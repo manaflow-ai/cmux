@@ -5092,14 +5092,6 @@ def ffi_input(path: str) -> bool:
 FFI_PIN_CHECK_CODE = ("scripts/cmux-next/check-app-ffi-pin.sh", "scripts/cmux-next/check_app_ffi_ops.py",
                       "scripts/ci/app_ffi_pin.py", "scripts/ci/api_call_log/",
                       "scripts/ci/base_red_excuse.py", ".github/workflows/cmux-next.yml")
-# Generated Swift that is data only, never a call into the app FFI: step A's "changes Swift" rule ignores it. A step-A
-# Rust PR that changes the daemon's request schema regenerates it in the same PR (generated-files.json keeps it fresh),
-# so the rule refused every such PR (cmux#40449 at d375f032 and #40455, 2026-11-12: their one Swift file is this). Only
-# a file whose generator emits literals and nothing callable belongs here.
-FFI_PIN_DATA_SWIFT = frozenset({
-    # scripts/cmux-next/gen-phone-lane-fields.py from cmux-tui/spec/sdk-schema.json: one [String: Set<String>] literal.
-    "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy+Fields.generated.swift",
-})
 FFI_RELEASE_SECONDS = 30
 FFI_ASSET = "CCmuxAppFFI.xcframework.zip"
 
@@ -5264,7 +5256,7 @@ def ffi_pin_step_a(repo: str, base: str, sha: str, name: str, steps: Counter, er
     if moved := [path for path in FFI_PIN_PATHS if path in paths]:
         why = (f"#{number} changes {moved[0]}: a PR that moves the pin must pin a release built from its own "
                "sources")
-    elif swift := [path for path in paths if path.endswith(".swift") and path not in FFI_PIN_DATA_SWIFT]:
+    elif swift := [path for path in paths if path.endswith(".swift")]:
         why = (f"#{number} changes Swift ({'; '.join(swift[:5])}): app code may call what the pinned library lacks; "
                "land the Rust alone, then the Swift after the re-pin")
     elif not any(ffi_input(path) for path in paths):
@@ -6916,8 +6908,6 @@ PACKAGE_JOBS = {
                   "cmux-tui/vendor/smoltcp/",
                   # CmuxDeviceHub's glyph plugin reads the device kinds from the web (#43444)
                   "webviews/src/ui/deviceGlyphKinds.json",
-                  # cmux-mobile-host's tests read the Mac's lane policy to keep the two in step
-                  "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy.swift",
                   # the kit's Swift tests read the shared specs from the repository root at run time
                   "cmux-tui/spec/full-access-modes.json", "schemas/deeplinks/agent-link.json",
                   # the crates cmux-next-ios/rust reaches since (cargo_crates at feat-cmux-next, 2026-11-26)

@@ -1281,7 +1281,7 @@ export class SettingsStore {
     return this.request("cmux.settings.billing.summary", {});
   }
 
-  /** Settings > Cloud > Included models: the backend's inference status; the refusal where the host has none. */
+  /** Settings > Models > Included models: the backend's inference status; the refusal where the host has none. */
   async cloudInference(): Promise<Reply<InferenceTiers>> {
     return this.request("cmux.settings.cloud.inference.get", {});
   }
