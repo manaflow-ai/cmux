@@ -111,6 +111,12 @@ def shift_click(row):
     return rpc("debug.terminal.links").get("opened") or []
 
 
+def snap(name):
+    """The window as the app draws it (no screen recording needed), one frame of the before/after clip."""
+    time.sleep(0.6)  # sleep-ok: the page's first paint before the frame
+    rpc("debug.window_snapshot", {"path": os.path.join(opts.out, f"frame-{name}.png")})
+
+
 def terminal_text():
     for window in rpc("debug.surfaces", {"text": True}).get("windows") or []:
         for pane in window.get("panes") or []:
@@ -174,12 +180,14 @@ try:
                "the printed links", timeout=20, raise_on_timeout=False)
     check(len(panes()) == 1, f"the workspace starts with one pane ({len(panes())})")
 
+    snap("0-start")
     # 1. Shift-click on a link: a new split on the right shows it.
     opened = shift_click(0)
     check(f"browser-split:{LINK_A}" in opened, f"Shift-click on a link asks for the split on the right ({opened})")
     right = quiet_wait(lambda: next((p for p in others() if any(LINK_A in u for u in browser_urls(p))), None), 15)
     check(bool(right), f"the link shows in a new pane beside the terminal ({json.dumps(panes())[:600]})")
     check(len(panes()) == 2, f"one split, two panes ({len(panes())})")
+    snap("1-first-shift-click")
 
     # 2. A second Shift-click reuses that split: a tab there, no third pane.
     opened = shift_click(1)
@@ -187,11 +195,13 @@ try:
     reused = quiet_wait(lambda: next((p for p in others() if any(LINK_B in u for u in browser_urls(p))), None), 15)
     check(bool(reused) and right and reused.get("id") == right.get("id"), "the second link is a tab in the same right pane")
     check(len(panes()) == 2, f"still two panes ({len(panes())})")
+    snap("2-second-shift-click")
 
     # 3. Shift-click on plain text opens nothing.
     opened = shift_click(2)
     check(opened == [], f"Shift-click on plain text opens nothing ({opened})")
     check(len(panes()) == 2, f"plain text adds no pane ({len(panes())})")
+    snap("3-plain-text")
 
     # 4. An agent chat's Shift-clicked link takes the same path.
     rpc("action.run", {"action": "palette.goToTab", "target": {"kind": "tab", "id": TERMINAL}, "origin": "script"})
