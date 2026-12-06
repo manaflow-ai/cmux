@@ -18,17 +18,17 @@ public import Observation
 public final class SettingsController {
     /// Serialized, off-main file reads and the writes it sends to the writer (also backs `settings.get/set`).
     @ObservationIgnored public let file: CmuxConfigFile
-    /// Diagnostics from the last load: bad values, unknown action IDs,
-    /// unsupported chords, and shortcut conflicts.
+    /// Diagnostics from the last load: bad values, unknown action IDs, unsupported chords, and shortcut conflicts.
     public private(set) var diagnostics: [SettingsDiagnostic] = []
+    /// The sidebar's `workspaceGroups.byCwd` answers per anchor folder; a new config clears them (RFD 0226 section 5, item 4).
+    @ObservationIgnored public let groupEntries = WorkspaceGroupConfig.EntryCache()
     /// The last snapshot that loaded (even if nothing changed).
     public private(set) var snapshot: CmuxConfigSnapshot = .empty
     /// The dotted key the palette previews now (`preview`), or nil.
     public internal(set) var previewingKey: String?
     /// The snapshot a preview shows, or nil while none does (`preview`).
     public internal(set) var previewSnapshot: CmuxConfigSnapshot?
-    /// The settings in effect: a preview's snapshot while one shows, else the loaded one. Live
-    /// appearance the applier does not own (themes, the accent) follows this, so a preview shows.
+    /// The settings in effect: a preview's snapshot while one shows, else the loaded one. Live appearance the applier does not own (themes, the accent) follows this, so a preview shows.
     public var applied: CmuxConfigSnapshot { previewSnapshot ?? snapshot }
     /// Number of completed loads; tests and the App can await changes by it.
     public private(set) var loadCount = 0
