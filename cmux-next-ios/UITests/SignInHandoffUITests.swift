@@ -19,7 +19,7 @@ import XCTest
 /// tell a sheet that vanished from one that slid away fast. Light and dark. The run's `video` films
 /// it; `reducemotion=1` runs it with Reduce Motion. A host that starves the app's main thread gives
 /// frames that cannot show the motion: the route is tried again, and skipped with that reason if no
-/// try gives a verdict.
+/// try gives a verdict (failed instead if a try read a step it could not clear, `HandoffFrames.unclear`).
 final class SignInHandoffUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -28,6 +28,8 @@ final class SignInHandoffUITests: XCTestCase {
 
     /// Routes whose every try ran on a host that starved the app's main thread (`HandoffFrames.starved`).
     private var starvedRoutes: [String] = []
+    /// Per route, the last try that read a step it could not clear (`HandoffFrames.unclear`).
+    private var unclearReads: [String: String] = [:]
 
     /// Email code to setup: Aziz's route.
     @MainActor func testEmailCodeHandsOffToSetup() throws {
@@ -62,14 +64,19 @@ final class SignInHandoffUITests: XCTestCase {
     }
 
     /// A route is tried again when its frames came from a starved main thread, which cannot show the
-    /// motion (the render server runs it unread); after `tries` such tries it has no verdict, and the
-    /// test is skipped with that reason rather than passed or failed. It is also tried again when a
-    /// stall hid how the motion ended (`HandoffFrames.stallHidTheEnd`); its last try is judged as read.
+    /// motion (the render server runs it unread), or read a step they cannot clear
+    /// (`HandoffFrames.unclear`); its last try is judged as read. A route whose every try was starved
+    /// has no verdict, and the test is skipped with that reason rather than passed or failed; if one
+    /// of its tries read an unclear step, that step fails it.
     private static let tries = 3
 
     @MainActor private func retrying(_ name: String, _ route: @MainActor (_ attempt: Int) -> Bool) {
         for attempt in 1...Self.tries where route(attempt) { return }
-        starvedRoutes.append(name)
+        if let summary = unclearReads[name] {
+            XCTFail("\(name): a try read a step of \(Int(HandoffFrames.cutShare * 100))% or more of the next screen across a gap, and no later try gave a verdict (\(summary))")
+        } else {
+            starvedRoutes.append(name)
+        }
     }
 
     @MainActor private func skipIfStarved() throws {
@@ -157,7 +164,9 @@ final class SignInHandoffUITests: XCTestCase {
     /// Judges the meter's frames (see the class comment), and that the arrived screen stays put after.
     /// `still`: the screen that arrives has nothing moving of its own (setup's first page, Welcome),
     /// so it must not change once settled; Home's mock content may.
-    /// Returns false when the frames came from a starved main thread (no verdict; the route is tried again).
+    /// Returns false, with nothing asserted, when the try has no verdict and the route is tried again:
+    /// its frames came from a starved main thread, or read an unclear step before the last try. A cut
+    /// read between two frames in a row, or a frame of bare background, is a verdict on any try.
     @MainActor private func judge(_ name: String, attempt: Int, frames: [MeterFrame]?, app: XCUIApplication, arrived: XCUIElement,
                                   still: Bool) -> Bool {
         pause(0.5)
@@ -165,29 +174,32 @@ final class SignInHandoffUITests: XCTestCase {
         let settled = XCUIScreen.main.screenshot()
         pause(1.2)
         let later = XCUIScreen.main.screenshot()
-        XCTAssertEqual(arrived.frame.minY, frame.minY, accuracy: 0.5, "\(name): the arriving screen's control stays put")
-        XCTAssertEqual(arrived.frame.minX, frame.minX, accuracy: 0.5, "\(name): the arriving screen's control stays put")
+        let moved = (x: arrived.frame.minX - frame.minX, y: arrived.frame.minY - frame.minY)
+        var changed: Double?
         if still, let a = HandoffPixels(settled.image, width: 118), let b = HandoffPixels(later.image, width: 118) {
-            XCTAssertLessThan(a.distance(b), 1.0, "\(name): the screen changed after it settled")
+            changed = a.distance(b)
         }
+        let verdict: HandoffFrames? = frames.flatMap { HandoffFrames($0) }
+        if let frames, !(verdict?.clearlyFails ?? false) {
+            if verdict?.starved ?? (frames.count < HandoffFrames.minFrames) {
+                print("T48-HANDOFF \(name) starved (try \(attempt) of \(Self.tries)): \(verdict?.summary ?? "\(frames.count) frames read")")
+                if let verdict { attach("\(name)-starved\(attempt)", frames: frames, verdict: verdict) }
+                return false
+            }
+            if let verdict, verdict.unclear, attempt < Self.tries {
+                print("T48-HANDOFF \(name) unclear (try \(attempt) of \(Self.tries)) \(verdict.summary)")
+                attach("\(name)-unclear\(attempt)", frames: frames, verdict: verdict)
+                unclearReads[name] = verdict.summary
+                return false
+            }
+        }
+        XCTAssertEqual(moved.y, 0, accuracy: 0.5, "\(name): the arriving screen's control stays put")
+        XCTAssertEqual(moved.x, 0, accuracy: 0.5, "\(name): the arriving screen's control stays put")
+        if let changed { XCTAssertLessThan(changed, 1.0, "\(name): the screen changed after it settled") }
         guard let frames else { return true }
-        if frames.count < HandoffFrames.minFrames {
-            print("T48-HANDOFF \(name) starved (try \(attempt) of \(Self.tries)): \(frames.count) frames read")
-            return false
-        }
-        guard let verdict = HandoffFrames(frames) else {
-            XCTFail("\(name): the meter's frames could not be read")
+        guard let verdict else {
+            XCTFail("\(name): the meter's frames could not be read (\(frames.count))")
             return true
-        }
-        if verdict.starved {
-            print("T48-HANDOFF \(name) starved (try \(attempt) of \(Self.tries)) \(verdict.summary)")
-            attach("\(name)-starved\(attempt)", frames: frames, verdict: verdict)
-            return false
-        }
-        if verdict.stallHidTheEnd, attempt < Self.tries {
-            print("T48-HANDOFF \(name) stall hid the end (try \(attempt) of \(Self.tries)) \(verdict.summary)")
-            attach("\(name)-stall\(attempt)", frames: frames, verdict: verdict)
-            return false
         }
         print("T48-HANDOFF \(name) \(verdict.summary)")
         attach(name, frames: frames, verdict: verdict)
@@ -257,6 +269,7 @@ final class SignInHandoffUITests: XCTestCase {
             return nil
         }
         var frames: [MeterFrame] = []
+        var unreadable: [String] = []
         for line in index.split(separator: "\n") {
             var fields: [String: String] = [:]
             for part in line.split(separator: " ") {
@@ -265,9 +278,14 @@ final class SignInHandoffUITests: XCTestCase {
             }
             guard let n = fields["n"].flatMap(Int.init), let t = fields["t"].flatMap(Double.init),
                   let image = UIImage(contentsOfFile: dir + String(format: "/%03d.png", n)),
-                  let pixels = HandoffPixels(image) else { continue }
+                  let pixels = HandoffPixels(image) else {
+                unreadable.append(String(line))
+                continue
+            }
             frames.append(MeterFrame(t: t, gapMs: fields["gap"].flatMap(Double.init) ?? 0, image: image, pixels: pixels))
         }
+        // A frame missing from the meter's own index is the meter's fault, not the host's: no retry.
+        XCTAssertTrue(unreadable.isEmpty, "\(name): \(unreadable.count) of the meter's frames are not readable: \(unreadable.prefix(3))")
         return frames
     }
 
@@ -346,20 +364,26 @@ private struct MeterFrame {
 ///   a cut, from about 0 to about 1 between two frames.
 /// - `distances`: how far each frame is from the settled screen (mean channel difference, 0 to 255).
 private struct HandoffFrames {
-    /// More than this share of the next screen coming between two frames read in a row is a cut. A
-    /// cut: setup came at once when the email sheet went (T48), 70 to 100% of it between two frames.
-    /// A crossfade or a sheet's slide over a quarter of a second or more brings at most about a third
-    /// between two display frames.
+    /// This share of the next screen or more coming between two frames is a cut. A cut: setup came at
+    /// once when the email sheet went (T48), 58 to 100% of it between two frames. A crossfade or a
+    /// sheet's slide over a quarter of a second or more brings at most about a third between two
+    /// display frames.
     static let cutShare = 0.5
-    /// The meter reads on the main thread; a sheet's slide and a fade run in the render server. Across
-    /// a longer gap than one display frame and a half (a frame missed; or the main thread held: Home's
-    /// first build, 0.5 to 0.7 s on a loaded fleet host) the motion went on unread, so a step across
-    /// it is a cut only when the frame after it already shows `arrivedShare` of the next screen: it
-    /// ended with nothing left to move. T48's returning account: 54% across a 647 ms gap, the sheet
-    /// still two thirds of the way down and sliding in that frame (the recording shows the slide over
-    /// 16 frames); Reduce Motion's `snap` crossfade (0.25 s): 59% across a 39 ms gap, then 76, 84, 90%.
-    /// Every cut on the base came between two frames 17 ms apart, or ended on the next screen.
+    /// The meter reads on the main thread; a sheet's slide and a fade run in the render server. Two
+    /// frames at most this far apart (one display frame, or a little late) show every step: a step of
+    /// `cutShare` between them is a cut on any try (`clearStep`). Every cut on the base came between
+    /// two frames 17 ms apart, or across a stall into the settled screen. The meter reads every
+    /// display frame at the median; a frame is missed now and then.
     static let judgedGapMs = 25.0
+    /// Across a longer gap the motion went on unread, and a step of `cutShare` cannot be told from a
+    /// cut when the gap is under three display frames or the step ends on the next screen
+    /// (`arrivedShare`): `unclearStep`, tried again and judged as a cut on the last try. Reduce
+    /// Motion's `snap` crossfade (0.25 s) once brought 59% across a 39 ms gap, then 76, 84, 90%.
+    /// Across a longer stall that ends short of the next screen (the main thread held: Home's first
+    /// build, 0.5 to 0.7 s on a loaded fleet host) the frames show the motion was still going:
+    /// `movedUnread`. T48's returning account: 54% across a 647 ms gap, the sheet two thirds of the
+    /// way down and sliding in that frame (the recording shows the slide over 16 frames).
+    static let unreadGapMs = 50.0
     static let arrivedShare = 0.9
     /// A main thread held over a second, or under this many frames read in the meter's 2 s run: the host
     /// starved the app (seen at a load average near 550: 3 frames in 2 s), and the frames cannot show the
@@ -376,16 +400,20 @@ private struct HandoffFrames {
     let gaps: [Double]
     /// The distance of the screen being left from the settled one.
     let span: Double
-    /// The largest rise of `newShares` between two frames read in a row (`judgedGapMs`).
-    let biggestStep: (index: Int, share: Double, gapMs: Double)
+    /// The largest rise of `newShares` between two frames read at most `judgedGapMs` apart.
+    let clearStep: (index: Int, share: Double, gapMs: Double)
+    /// The largest rise across a longer gap that is under `unreadGapMs` or ends at `arrivedShare`.
+    let unclearStep: (index: Int, share: Double, gapMs: Double)
+    /// The larger of the two: the step a judged try is failed on.
+    var biggestStep: (index: Int, share: Double, gapMs: Double) { unclearStep.share > clearStep.share ? unclearStep : clearStep }
     /// The last frame showing 10% or less of the next screen, and the first within 4% of the settled
     /// screen after it.
     let leftAt: Int?
     let arrivedAt: Int?
     let betweenFrames: Int
-    /// Between `leftAt` and `arrivedAt`, a step of `cutShare` or more across a main-thread stall that the
-    /// cut rule does not judge (`judgedGapMs`, `arrivedShare`): the motion went on in the render server,
-    /// unread. T48's returning account under Reduce Motion: 0 to 87% of Home across a 588 ms stall.
+    /// Between `leftAt` and `arrivedAt`, a step of `cutShare` or more across a gap over `unreadGapMs`
+    /// that ends short of `arrivedShare`: the motion went on in the render server, unread. T48's
+    /// returning account under Reduce Motion: 0 to 87% of Home across a 588 ms stall.
     let movedUnread: Bool
     /// Frames that show only the background color (no text, no controls), when neither screen does.
     let blankFrames: [Int]
@@ -400,11 +428,14 @@ private struct HandoffFrames {
         let scale = max(span, 0.001)
         let reach = max(old.distance(end, over: changed), 0.001)
         let newShares = frames.map { max(0, min(1, 1 - $0.pixels.distance(end, over: changed) / reach)) }
-        var biggest = (index: 0, share: 0.0, gapMs: 0.0)
+        var clear = (index: 0, share: 0.0, gapMs: 0.0), unclear = clear
         for index in frames.indices.dropFirst() {
-            let rise = newShares[index] - newShares[index - 1]
-            let judged = frames[index].gapMs <= Self.judgedGapMs || newShares[index] >= Self.arrivedShare
-            if judged, rise > biggest.share { biggest = (index, rise, frames[index].gapMs) }
+            let rise = newShares[index] - newShares[index - 1], gap = frames[index].gapMs
+            if gap <= Self.judgedGapMs {
+                if rise > clear.share { clear = (index, rise, gap) }
+            } else if gap <= Self.unreadGapMs || newShares[index] >= Self.arrivedShare {
+                if rise > unclear.share { unclear = (index, rise, gap) }
+            }
         }
         let firstArrived = distances.indices.first { distances[$0] <= 0.04 * scale }
         let left = newShares.indices.last { $0 < (firstArrived ?? frames.count) && newShares[$0] <= 0.1 }
@@ -414,14 +445,15 @@ private struct HandoffFrames {
         times = frames.map(\.t)
         gaps = frames.map(\.gapMs)
         self.span = span
-        biggestStep = biggest
+        clearStep = clear
+        unclearStep = unclear
         leftAt = left
         arrivedAt = arrived
         betweenFrames = left.flatMap { left in arrived.map { max(0, $0 - left - 1) } } ?? 0
         movedUnread = left.flatMap { left in
             arrived.map { arrived in
                 ((left + 1)...arrived).contains {
-                    frames[$0].gapMs > Self.judgedGapMs && newShares[$0] < Self.arrivedShare
+                    frames[$0].gapMs > Self.unreadGapMs && newShares[$0] < Self.arrivedShare
                         && newShares[$0] - newShares[$0 - 1] >= Self.cutShare
                 }
             }
@@ -434,15 +466,13 @@ private struct HandoffFrames {
 
     var starved: Bool { times.count < Self.minFrames || (gaps.max() ?? 0) > Self.starvedGapMs }
 
-    /// The cut is judged only by `arrivedShare`: it spans a main-thread stall and starts from a frame
-    /// already part of the way to the next screen (after `leftAt`). The frames cannot tell a cut from
-    /// the end of a motion the render server ran unread, so the route is tried again; the last try is
-    /// judged as it reads. T48's returning account under Reduce Motion: 45% of Home after a 495 ms
-    /// stall, 99% 192 ms later.
-    var stallHidTheEnd: Bool {
-        guard let leftAt, biggestStep.share >= Self.cutShare, biggestStep.gapMs > Self.judgedGapMs else { return false }
-        return biggestStep.index - 1 > leftAt
-    }
+    /// A cut between two frames read in a row, or a frame of bare background: a failure on any try.
+    var clearlyFails: Bool { clearStep.share >= Self.cutShare || !blankFrames.isEmpty }
+
+    /// Nothing clearly fails, but `unclearStep` is a cut or the end of a motion the render server ran
+    /// unread; the frames cannot tell which. T48's returning account under Reduce Motion: 45% of Home
+    /// after a 495 ms stall, 99% 192 ms later.
+    var unclear: Bool { !clearlyFails && unclearStep.share >= Self.cutShare }
 
     var summary: String {
         let sorted = gaps.dropFirst().sorted()

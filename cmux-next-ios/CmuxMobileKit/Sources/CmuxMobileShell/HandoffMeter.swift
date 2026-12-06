@@ -8,8 +8,8 @@ import UIKit
 /// frame: `n=<n> t=<s> gap=<ms>`). The first frame is read in the update that changes the screen,
 /// before it is drawn: the screen being left. `drawHierarchy(afterScreenUpdates: false)` draws what was
 /// on screen then, sheets and animations in flight included; the keyboard is another window and is
-/// not in the frames. A read costs about 10 to 20 ms on a fleet simulator, so it reads about every
-/// display frame or every other one (`gap=`).
+/// not in the frames. A read costs about 10 to 20 ms on a fleet simulator; T48's runs read every
+/// display frame at the median (17 ms), missing one now and then (`gap=`).
 ///
 /// SignInHandoffUITests judges the frames: T48 (Aziz, 2026-12-05, "code success to onboarding had no
 /// transition"): the email sheet went in one frame when its code signed in. A screenshot loop in the
