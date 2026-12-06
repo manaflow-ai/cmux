@@ -124,7 +124,7 @@ fn a_ticket_both_see_is_served_once_and_the_relay_says_by_whom() {
         {"id": "mac-viewer", "platform": "macos"},
         {"id": "phone", "platform": "ios"},
     ]}));
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, mut rx) = super::state::subscriber();
     shared.subscribe(tx);
     assert!(shared.app_attached());
     // A Mac viewer: the daemon serves it, and the app's copy says so.
@@ -1380,6 +1380,38 @@ fn a_running_unit_is_the_joins_only_when_cmux_rd_records_that_join() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An app channel that subscribes and then never reads: the host relays 100k pushes of 1 KB
+/// (about 100 MB). The channel holds at most `SUBSCRIBER_BYTES` of them, then is dropped, so the
+/// app reconnects and subscribes again rather than the daemon keeping every push for it.
+#[test]
+fn a_subscriber_that_stops_reading_holds_bounded_bytes_and_is_dropped() {
+    let home = tempfile::tempdir().unwrap();
+    let shared = shared(home.path());
+    let (tx, mut rx) = super::state::subscriber();
+    shared.subscribe(tx);
+    let text = "x".repeat(1024);
+    for _ in 0..100_000 {
+        shared.relay(&text);
+    }
+    assert!(rx.held() <= super::state::SUBSCRIBER_BYTES);
+    let mut held = 0usize;
+    let mut ended = false;
+    loop {
+        match rx.try_recv() {
+            Ok(line) => held += line.len(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                ended = true;
+                break;
+            }
+        }
+    }
+    eprintln!("bytes held for a stalled subscriber: {held}");
+    assert!(held <= super::state::SUBSCRIBER_BYTES, "a stalled subscriber held {held} bytes");
+    assert!(ended, "a stalled subscriber's channel stays open");
+    assert!(!shared.app_attached());
+}
+
 /// `cmux remote-host share off` on a joined Mac turns the share host's own device off at the hub,
 /// with no app; a machine with no share host keeps the caller's path; a joined Linux machine
 /// names cmux-rd's switch; a failed hub call says why and what to do (design Z4).
@@ -1612,7 +1644,7 @@ fn a_watching_app_hears_each_time_the_daemon_comes_online_signed_in() {
         (json!({"id": 1, "ok": true, "result": {}}), After::Watch)
     );
     // Not online yet: nothing now, so an app that read no `user_id` waits for the event.
-    let (early, mut early_lines) = tokio::sync::mpsc::unbounded_channel();
+    let (early, mut early_lines) = super::state::subscriber();
     host.watch(early);
     assert!(early_lines.try_recv().is_err());
     host.update_link(|link| link.state = "online");
@@ -1621,7 +1653,7 @@ fn a_watching_app_hears_each_time_the_daemon_comes_online_signed_in() {
     let id = host.hub().device.id.clone();
     assert_eq!(event, json!({"event": "online", "id": id, "user_id": "u"}));
     // Online already: a new watcher hears it at once.
-    let (late, mut late_lines) = tokio::sync::mpsc::unbounded_channel();
+    let (late, mut late_lines) = super::state::subscriber();
     host.watch(late);
     assert_eq!(late_lines.try_recv().unwrap(), event.to_string());
     // A new device (the hub refused the old one) online again: every watcher hears its id.
