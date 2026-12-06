@@ -31,6 +31,7 @@ import CmuxNextCompat
     /// Any other gesture (another key, a native menu choice or shortcut) ends the last one.
     public func record(click: Bool = false, press: Bool = false) {
         questionReturn = nil
+        startPicks = nil
         last = now()
         lastScope = last
         lastUpload = last
@@ -265,6 +266,46 @@ import CmuxNextCompat
     private var tickets: [String: Ticket] = [:]
     private var issued = 0
 
+    /// The picks one Send reserves together: a new chat's mode and each of its options (a Cloud chat's
+    /// machine size beside its mode). Each is still one ticket for its exact pick.
+    nonisolated static let startPickMethods: Set<String> = ["session/set_mode", "session/set_config_option"]
+    /// What one Send of a new chat reserves together: its prompt's ticket beside its picks.
+    nonisolated static let startMethods: Set<String> = startPickMethods.union(["session/prompt"])
+    /// How long the gesture that paid for one part of a start (a pick's ticket, the prompt's ticket, the
+    /// start's folder) pays for the same Send's other parts: as long as the gesture itself lasts
+    /// (``lifetime``). The page asks for them in the one handler, but each is its own call to the app,
+    /// and the start's `session/new` follows them: on a loaded Mac they arrived seconds apart, past the
+    /// one second this was, and the chat came up with "Click the choice again to apply it." or its start
+    /// was refused with "This folder is outside the folders this pane may use." It ends sooner with the
+    /// person's next key press or click (``record(click:press:)``), with the start's prompt going out
+    /// (``clearTicketsKeepingPrompts()``) and with its connection.
+    nonisolated static let startPicksWindow: TimeInterval = 30
+    /// The most pick tickets one gesture pays for.
+    nonisolated static let startPicksMax = 8
+    /// The gesture that last paid for a part of a start: its connection, when, and how many parts it paid for.
+    private var startPicks: (connection: Int, at: TimeInterval, count: Int)?
+
+    /// Whether the gesture that just paid for a part of a start on `connection` pays for one more.
+    private func takeStartPick(connection: Int) -> Bool {
+        guard let held = startPicks, held.connection == connection, now() - held.at <= Self.startPicksWindow,
+              held.count < Self.startPicksMax else { return false }
+        startPicks = (held.connection, held.at, held.count + 1)
+        return true
+    }
+
+    /// The gesture a new chat's start needs for a folder outside the pane's roots (`session/new`): the person's
+    /// own, or the one that just paid for the same Send's pick ticket on `connection` (``startPicksWindow``). A
+    /// start that carries a mode reserves that ticket before the start goes out, which spent the one gesture
+    /// and left the folder refused ("This folder is outside the folders this pane may use").
+    /// In either order: the folder first leaves the same Send's picks paid for (``startPicksWindow``).
+    func consumeForStart(connection: Int) -> Bool {
+        if consume() {
+            startPicks = (connection, now(), 1)
+            return true
+        }
+        return takeStartPick(connection: connection)
+    }
+
     /// The uploads whose send ticket ended while they held it (a newer send's ticket, a prompt that
     /// went out, the connection's end, a stall): the uploader cancels them. Finish and cancel
     /// (``releaseUpload(_:)``) are not reported.
@@ -295,10 +336,20 @@ import CmuxNextCompat
     func reserve(connection: Int, intent: AgentPaneGestureIntent, paid: Bool, personOnly: Bool = false) -> String? {
         var postedUnder: Int?
         var postedBy: (holder: AgentPaneActAsMe.Holder, driver: AgentPaneActAsMe.Driver)?
+        // A part of a start (a pick, or the Send's prompt): one gesture pays for all of one Send's, in any order.
+        let start = Self.startMethods.contains(intent.method)
+        // A prompt's ticket takes a gesture however old (``consumeForSend()``): only a live one pays for more.
+        let live = isAvailable
         if !paid, !(intent.method == "session/prompt" ? consumeForSend() : consume()) {
-            guard !personOnly, let posted = takePosted(for: intent.method), let actAsMe else { return nil }
-            postedUnder = actAsMe.revocations
-            postedBy = posted
+            if Self.startPickMethods.contains(intent.method), !personOnly, takeStartPick(connection: connection) {
+                // One Send's other pick (``startPicksWindow``): the person's gesture paid for the first part.
+            } else {
+                guard !personOnly, let posted = takePosted(for: intent.method), let actAsMe else { return nil }
+                postedUnder = actAsMe.revocations
+                postedBy = posted
+            }
+        } else if !paid, start, live {
+            startPicks = (connection, now(), 1)
         }
         let at = now()
         dropTickets { !$1.isFresh(at) || ($1.connection == connection && $1.intent.slot == intent.slot) }
@@ -373,11 +424,12 @@ import CmuxNextCompat
 
     /// Drops every ticket (a reconnect, the end of a harness switch, the page's release).
     /// A seeded prompt's ticket stays: it belongs to the pane's one seed, not to a connection.
-    public func clearTickets() { dropTickets { _, _ in true } }
+    public func clearTickets() { startPicks = nil; dropTickets { _, _ in true } }
 
     /// Drops picks after a prompt goes out, but keeps every other prompt's own send ticket. A
     /// rapid second Enter must not be invalidated by the first prompt reaching the relay first.
     public func clearTicketsKeepingPrompts() {
+        startPicks = nil
         dropTickets { _, ticket in ticket.intent.method != "session/prompt" }
     }
 
@@ -397,9 +449,9 @@ import CmuxNextCompat
         for key in tickets.keys { tickets[key]?.connection = connection }
     }
 
-    /// A send ticket the person's own gesture paid for, with no upload holding it.
+    /// A send ticket the person's own gesture paid for, with no upload holding it (`session/prompt` or `cloud.startChat`, cmux#73990).
     private static func isCarriedSend(_ ticket: Ticket) -> Bool {
-        ticket.intent.method == "session/prompt" && ticket.postedUnder == nil && ticket.uploads.isEmpty
+        ["session/prompt", "cloud.startChat"].contains(ticket.intent.method) && ticket.postedUnder == nil && ticket.uploads.isEmpty
     }
 
     // MARK: A send ticket held by its uploads
