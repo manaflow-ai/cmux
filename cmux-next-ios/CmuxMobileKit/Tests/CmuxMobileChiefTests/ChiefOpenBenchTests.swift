@@ -16,11 +16,15 @@ import Testing
         #expect(report.error == nil)
         #expect(Set(report.timings.keys) == ["five", "three", "two"])
         #expect(report.timings.values.allSatisfy { $0.runs == 2 && $0.p95Ms >= $0.p50Ms })
-        // Per open: five reads the list twice and asks for three snapshots; two asks for one.
+        // Per open: five reads the list twice; five and three ask for the tail-1 state and the store's page,
+        // two for the one opening page. Nothing else (no history sync read: it is the same in all three).
         let commands = writes.commands
         #expect(commands.filter { $0 == "conversation-list" }.count == 2 * (2 + 1 + 1))
         #expect(commands.filter { $0 == "subscribe" }.count == 2 * 3)
-        #expect(commands.filter { $0 == "conversation-snapshot" }.count == 2 * (3 + 3 + 1))
+        #expect(commands.filter { $0 == "conversation-snapshot" }.count == 2 * (2 + 2 + 1))
+        #expect(writes.tails.filter { $0 == 100 }.count == 2)
+        #expect(writes.tails.filter { $0 == 50 }.count == 4)
+        #expect(writes.tails.filter { $0 == 1 }.count == 4)
     }
 
     @Test func percentilesReadTheSortedSamples() {
@@ -34,9 +38,15 @@ import Testing
 final class WriteLog: @unchecked Sendable {
     private let lock = NSLock()
     private var lines: [String] = []
+    private var tailList: [Int] = []
     func add(_ request: Data) {
         let object = (try? JSONSerialization.jsonObject(with: request.dropLast()) as? [String: Any]) ?? [:]
-        lock.withLock { lines.append(object["cmd"] as? String ?? "") }
+        lock.withLock {
+            lines.append(object["cmd"] as? String ?? "")
+            if let tail = object["tail"] as? Int { tailList.append(tail) }
+        }
     }
     var commands: [String] { lock.withLock { lines } }
+    /// Each snapshot's `tail`, in order.
+    var tails: [Int] { lock.withLock { tailList } }
 }
