@@ -491,6 +491,8 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
           foot,
           gap: (composer?.getBoundingClientRect().top ?? view.bottom) - foot,
           end: Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop),
+          minimal: scroller.closest('[data-chat-motion="minimal"]') ? 1 : 0,
+          drift: thread ? Number.parseFloat(getComputedStyle(thread).translate.split(" ")[1] ?? "") || 0 : 0,
         });
       });
       w.__pstop = stopFrames;
