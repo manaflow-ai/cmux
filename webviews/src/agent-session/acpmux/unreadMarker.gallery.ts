@@ -254,6 +254,49 @@ const arrivals: Play = async (ctx) => {
     throw new Error(`the view moved while the reader was up: the bar went from ${before} to ${after}`);
 };
 
+/// The perf check, in whatever webview shows the stage (Gallery Stage in the app: WebKit). On a long
+/// return (157 new messages) with the bar drawn: (1) idle, 3 s with nothing arriving: DOM mutations
+/// and running animations, both 0 when nothing draws while idle; (2) a scroll up of 120 frames, 24 px
+/// each: per frame, the time from the frame's start (the rAF time) to a task posted from its rAF
+/// callback, which runs after the frame's scroll handlers, style, layout and paint. The numbers go in a
+/// fixed note at the stage's top for the window snapshot, and in `data-unread-perf` on the root.
+const perf: Play = async (ctx) => {
+  await landed(ctx);
+  const doc = ctx.document;
+  const view = doc.defaultView!;
+  const scroller = doc.querySelector<HTMLElement>(".acpmux-scroll");
+  if (!scroller) throw new Error("no transcript scroller");
+  const nextFrame = () => new Promise<number>((done) => view.requestAnimationFrame(done));
+  // Let the landing settle, then count what changes with nothing arriving.
+  for (let frame = 0; frame < 30; frame += 1) await nextFrame();
+  let mutations = 0;
+  const watcher = new view.MutationObserver((records) => (mutations += records.length));
+  watcher.observe(doc.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  await new Promise((done) => view.setTimeout(done, 3_000));
+  watcher.disconnect();
+  const running = doc.getAnimations().filter((animation) => animation.playState === "running").length;
+  const spans: number[] = [];
+  const channel = new view.MessageChannel();
+  for (let frame = 0; frame < 120; frame += 1) {
+    const start = await nextFrame();
+    scroller.scrollTop = Math.max(0, scroller.scrollTop - 24);
+    await new Promise<void>((done) => {
+      channel.port1.onmessage = () => done();
+      channel.port2.postMessage(0);
+    });
+    spans.push(view.performance.now() - start);
+  }
+  spans.sort((a, b) => a - b);
+  const at = (q: number) => spans[Math.min(spans.length - 1, Math.floor(q * spans.length))]!.toFixed(1);
+  const result = `idle 3 s: ${mutations} DOM changes, ${running} running animations. Scroll 120 frames: p50 ${at(0.5)} ms, p95 ${at(0.95)} ms, max ${at(1)} ms`;
+  doc.documentElement.dataset.unreadPerf = result;
+  const note = doc.createElement("div");
+  note.textContent = result;
+  note.style.cssText =
+    "position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483647;padding:4px 10px;border-radius:6px;font:12px/1.4 -apple-system,system-ui;background:#000c;color:#fff;pointer-events:none";
+  doc.body.append(note);
+};
+
 export default agentPaneEntry({
   id: "agent-pane.unread-marker",
   title: "Unread marker",
@@ -353,6 +396,18 @@ export default agentPaneEntry({
       snapshot: fewNew,
       play: arrivals,
       experiments: { [unreadBarLook.id]: "quiet" },
+    },
+    perf: {
+      note: "Measured in the stage's webview: DOM changes and running animations over 3 idle seconds, and per-frame time of a 120-frame scroll (p50, p95, max), on a 157-message return (the quiet arm).",
+      snapshot: manyNew,
+      play: perf,
+      experiments: { [unreadBarLook.id]: "quiet" },
+    },
+    "perf-current": {
+      note: "The same measurement with today's bar, for the before number.",
+      snapshot: manyNew,
+      play: perf,
+      experiments: { [unreadBarLook.id]: "current" },
     },
     "image-background": {
       note: "Over a background image: the glass banner and the accent line, all from the theme's tokens.",
