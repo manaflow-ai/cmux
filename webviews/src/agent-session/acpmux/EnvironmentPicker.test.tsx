@@ -254,7 +254,7 @@ test("before the app answers whether the person is signed in, a Cloud pick signs
   // Nothing says the person is signed out yet, so the row reads Cloud, never Sign in for Cloud (cmux#75337).
   const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
   expect(row.textContent).not.toContain(translate("composer.cloudSignIn"));
-  expect(row.textContent).toContain(translate("composer.cloudRunDetail"));
+  expect(row.querySelector(".acpmux-menu-description")).toBeNull();
   await choose('[data-mode="cloud"]');
   expect(modes).toEqual([]);
   expect(connects).toEqual(["cloudSignIn"]);
