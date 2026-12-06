@@ -149,7 +149,8 @@ policy = "unreviewed"
 file = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/LiveSnapshotStore.swift"
 const = "formatVersion"
 name = "LiveSnapshotStore#formatVersion"
-policy = "unreviewed"
+policy = "rebuild"
+why = "the iPhone Workspaces list's launch cache (list.sqlite, one database an account): a copy of what each Mac listed last, there to paint the first screen before a link is up. A cache of another version is deleted at launch and written again from each Mac's next list; losing it costs that one launch's first paint, no work"
 
 [[format]]
 file = "webviews/src/agent-session/acpmux/chatSnapshot/shared.ts"
