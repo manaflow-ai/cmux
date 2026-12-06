@@ -34,6 +34,8 @@ pub use cli::{OffHere, share_off_here};
 pub(crate) mod approval;
 #[cfg(unix)]
 mod channel;
+#[cfg(all(feature = "hub-carrier", any(target_os = "macos", all(test, acpmux_tests_rest))))]
+pub(crate) mod grant_pane;
 #[cfg(unix)]
 mod helper;
 #[cfg(unix)]
@@ -327,10 +329,12 @@ fn computer_name() -> String {
         reason = "the daemon starts it on macOS; elsewhere it is compiled and tested"
     )
 )]
-pub(crate) fn start(scope: &cmux_scope::Scope) {
+pub(crate) fn start(daemon: &std::sync::Arc<crate::hub::Hub>) {
+    let scope = &daemon.scope;
+    let daemon = std::sync::Arc::downgrade(daemon);
     let home = crate::config::home();
     let why = match machine_hub(&home, true) {
-        Ok(hub) => return serve(scope, home, hub),
+        Ok(hub) => return serve(scope, home, hub, daemon),
         Err(why) => why,
     };
     tracing::info!("{LOG}: not running: {why}");
@@ -361,17 +365,23 @@ pub(crate) fn start(scope: &cmux_scope::Scope) {
             }
         };
         tracing::info!("{LOG}: this machine is joined now; the share host starts");
-        serve(&host, home, hub);
+        serve(&host, home, hub, daemon);
         host.cancelled().await;
     });
 }
 
 /// [`start`]'s host for `hub`, as tasks of `scope`.
 #[cfg(unix)]
-fn serve(scope: &cmux_scope::Scope, home: PathBuf, hub: cmux_hub_host::hub::Hub) {
+fn serve(
+    scope: &cmux_scope::Scope,
+    home: PathBuf,
+    hub: cmux_hub_host::hub::Hub,
+    _daemon: std::sync::Weak<crate::hub::Hub>,
+) {
     let shared = state::Shared::install(home.clone(), hub);
     #[cfg(target_os = "macos")]
-    scope.spawn_until_cancelled("share-host-readiness", readiness::refresh(shared.clone()));
+    scope
+        .spawn_until_cancelled("share-host-readiness", readiness::refresh(shared.clone(), _daemon));
     scope.spawn_until_cancelled(
         "share-host-device-channel",
         channel::serve(shared.clone(), dir(&home).join(SOCKET)),
