@@ -19,6 +19,10 @@ public final class TerminalSurfaceModel {
     public internal(set) var bellCount: Int = 0
     /// URL under the pointer while hovering a link.
     public internal(set) var hoveredLink: String?
+    /// The keys of the click whose release opens a link now (Ghostty opens it inside the release), nil outside a
+    /// release: the open reads Shift alone (the split on the right) from the click itself, not from whichever
+    /// event AppKit holds as current.
+    @ObservationIgnored public internal(set) var linkClickFlags: NSEvent.ModifierFlags?
     public internal(set) var progress: TerminalProgress?
     public internal(set) var lastCommand: TerminalCommandResult?
     public internal(set) var scrollbar: TerminalScrollbar?

@@ -74,9 +74,9 @@ import GhosttyNextKit
     /// Whether any button is down: the left one as this view saw it, the others as the hardware says.
     var buttonsDown: Bool { isPressing || NSEvent.pressedMouseButtons & ~1 != 0 }
 
-    /// Command, without Control (Control-click is the context menu).
+    /// Command, without Control (Control-click is the context menu), or Shift alone (the split on the right).
     static func isLinkChord(_ flags: NSEvent.ModifierFlags) -> Bool {
-        flags.contains(.command) && !flags.contains(.control)
+        flags.contains(.command) && !flags.contains(.control) || TerminalPointerMods.shiftOnly(flags)
     }
 
     /// The keys held now.
