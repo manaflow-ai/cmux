@@ -76,7 +76,12 @@ test("a pointer move where the pointer already was is not a hand: the reader sti
   // cursor's same point every 30 to 40 s, as Chromium sends one after a layout or scroll moves content
   // under a still pointer (to update hover). Each one reset the idle time, so a chat left on screen
   // never went away and its replies read as seen: no "New since you looked".
-  const at = (x: number, y: number, screenX = x + 1000, screenY = y + 100) => ({ clientX: x, clientY: y, screenX, screenY });
+  const at = (x: number, y: number, screenX = x + 1000, screenY = y + 100) => ({
+    clientX: x,
+    clientY: y,
+    screenX,
+    screenY,
+  });
   const h = harness();
   h.fire("pointermove", at(300, 713));
   for (let i = 0; i < 6; i++) {
