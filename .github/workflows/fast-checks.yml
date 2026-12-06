@@ -565,7 +565,9 @@ jobs:
           ref: ${{ github.sha }}
           path: .fast-checks-cargo-tools
           persist-credentials: false
-          sparse-checkout: scripts/ci/cargo_package_workspace_check.py
+          sparse-checkout: |
+            scripts/ci/cargo_package_workspace_check.py
+            scripts/ci/cargo-mem-clamp.sh
           sparse-checkout-cone-mode: false
 
       # FAST_CHECKS_OUT is an empty directory the command may write files to (screenshots,
@@ -658,6 +660,16 @@ jobs:
                       mem = 0
                   opts = (opts + ' ' if opts else '') + '--max-old-space-size=%d' % max(4096, mem * 3 // 4)
               env['NODE_OPTIONS'] = opts
+              # A CARGO_BUILD_JOBS the command exports beats the pool's memory-sized cargo config; a `cargo` first on
+              # PATH lowers it to what the slot's memory holds (run 47659653256: four rustc in 8 GiB, SIGKILL).
+              clamp = pathlib.Path(os.environ.get('GITHUB_WORKSPACE', '/nonexistent'), '.fast-checks-cargo-tools', 'scripts', 'ci', 'cargo-mem-clamp.sh')
+              if sys.platform == 'linux' and clamp.is_file():
+                  shim = pathlib.Path(os.environ['RUNNER_TEMP'], 'cargo-mem-clamp-bin')
+                  shim.mkdir(exist_ok=True)
+                  link = shim / 'cargo'
+                  if not link.exists():
+                      link.symlink_to(clamp.resolve())
+                  env['PATH'] = str(shim) + os.pathsep + env.get('PATH', '')
               return env
 
           command = subprocess.Popen(
