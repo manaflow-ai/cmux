@@ -185,14 +185,28 @@ struct QuickSlideLandingTests {
         let spring = DockPagePopCurve.spring
         #expect(DockPagePopCurve.rest == 0.95)
         #expect(spring.duration == 0.22)
-        let up = KeyframeTimeline(initialValue: DockPagePopCurve.rest) { DockPagePopCurve.keyframes(up: true) }
-        #expect(up.value(time: 0) == 0.95)
-        #expect(abs(up.value(time: 0.15) - 1) < 0.002)
-        #expect(abs(up.value(time: up.duration) - 1) < 0.0005)
-        let back = KeyframeTimeline(initialValue: CGFloat(1)) { DockPagePopCurve.keyframes(up: false) }
-        #expect(back.value(time: 0) == 1)
-        #expect(abs(back.value(time: 0.15) - 0.95) < 0.003)
-        #expect(abs(back.value(time: back.duration) - 0.95) < 0.0005)
+        let t0 = Date(timeIntervalSinceReferenceDate: 1000)
+        let at = { (s: Double) in t0.addingTimeInterval(s) }
+        let rest = DockPagePopCurve.Leg.resting
+        #expect(rest.value(at: t0) == 0.95)
+        // Up: from rest to 1 by 0.15 s, and 1 once settled.
+        let up = rest.next(to: 1, at: t0)
+        #expect(up.from == 0.95 && up.velocity == 0)
+        #expect(abs(up.value(at: t0) - 0.95) < 1e-9)
+        #expect(abs(up.value(at: at(0.15)) - 1) < 0.002)
+        #expect(up.value(at: at(spring.settlingDuration + 0.001)) == 1)
+        // Never past 1 by more than a hair (damping 0.8).
+        for k in 0...40 { #expect(up.value(at: at(Double(k) * 0.01)) < 1.002) }
+        // Back: from 1 to rest by 0.15 s after it starts.
+        let back = up.next(to: 0.95, at: at(0.6))
+        #expect(abs(back.from - 1) < 1e-9 && back.velocity == 0)
+        #expect(abs(back.value(at: at(0.75)) - 0.95) < 0.003)
+        #expect(back.value(at: at(0.6 + spring.settlingDuration + 0.001)) == 0.95)
+        // A swap partway up turns back from where the page is, at the speed it had: no jump.
+        let turned = up.next(to: 0.95, at: at(0.05))
+        #expect(abs(turned.from - up.value(at: at(0.05))) < 1e-9 && turned.velocity > 0)
+        #expect(abs(turned.value(at: at(0.05)) - up.value(at: at(0.05))) < 1e-9)
+        #expect(abs(turned.value(at: at(0.055)) - up.value(at: at(0.055))) < 0.001)
 
         func seconds(_ d: Duration?) -> Double? {
             d.map { Double($0.components.seconds) + Double($0.components.attoseconds) * 1e-18 }

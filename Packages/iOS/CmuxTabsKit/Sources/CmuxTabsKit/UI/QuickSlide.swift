@@ -1152,17 +1152,23 @@ private nonisolated struct DockPreviewPage: View, Equatable {
 }
 
 /// The card's page, about the middle of what the card shows: the `phaseAnimator([0.95, 1.0], trigger:
-/// entry)` it replaces, drawn by keyframes. The page rests at 0.95; when another tab's page swaps in
+/// entry)` it replaces, drawn frame by frame. The page rests at 0.95; when another tab's page swaps in
 /// (`entry` changes) it springs to 1, and back to rest once its spring has run and the card has
 /// stopped moving (`cardMoves`); a swap while it is up sends it back to rest. That is what the phase
 /// animator did under the moving card: it moved to its next phase only once the card's glide was
 /// over (a probe app on the iPhone Duo simulator: 0.001-0.03 s after the glide's animation was
-/// removed; iPhone, base 1a74b198: back 0.67-0.83 s after the swap), and a trigger at its upper
-/// phase took it down. Keyframes, worked out on every frame, because the phase animator's scale was
-/// an animation of its own under the moving card: while it ran the page kept its place on screen as
-/// the card moved on, cut at the card's old edge with the dim beside it (iPhone Duo, 40 frames of
-/// one slide, by up to 59 points; the iPhone too); the probe pinned the page with any animated
-/// effect there, the scale or the opacity. No pop (Reduce Motion, the landing): 1.
+/// removed; iPhone, base 1a74b198: back 0.49-0.83 s after the swap), and a trigger at its upper
+/// phase took it down.
+///
+/// Drawn by a `TimelineView` from the leg's spring (`DockPagePopCurve.Leg`), only while a leg moves.
+/// The phase animator's scale was an animation of its own under the moving card: while it ran the
+/// page kept its place on screen as the card moved on, cut at the card's old edge with the dim
+/// beside it (iPhone Duo, 40 frames of one slide, by up to 59 points; the iPhone too), and the probe
+/// pinned the page with any animated effect there, the scale or the opacity. A `keyframeAnimator`
+/// followed the card, but a run it started as the card's glide ended (the way back) drew no frame
+/// between 1 and 0.95: the page jumped (iPhone, 3 runs at 8e0c5600; the probe, every such turn);
+/// its runs started during the glide or with nothing moving were drawn. No pop (Reduce Motion, the
+/// landing): 1.
 private struct DockPagePop: ViewModifier {
     var entry: Int
     /// Pops at all (no Reduce Motion, not while the card lands).
@@ -1171,6 +1177,9 @@ private struct DockPagePop: ViewModifier {
     var anchor: UnitPoint
     @State private var up = false
     @State private var poppedAt = ContinuousClock.now
+    @State private var leg = DockPagePopCurve.Leg.resting
+    /// The timeline ticks while `leg` moves.
+    @State private var drawing = false
 
     private struct Turn: Equatable {
         var up: Bool
@@ -1178,21 +1187,32 @@ private struct DockPagePop: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content
-            .keyframeAnimator(initialValue: DockPagePopCurve.rest, trigger: up) { page, scale in
-                page.scaleEffect(pops ? scale : 1, anchor: anchor)
-            } keyframes: { _ in
-                DockPagePopCurve.keyframes(up: up)
-            }
-            .onChange(of: entry) {
-                up.toggle()
-                if up { poppedAt = .now }
-            }
-            .task(id: Turn(up: up, cardMoves: cardMoves)) {
-                guard up, let hold = DockPagePopCurve.hold(after: poppedAt.duration(to: .now), cardMoves: cardMoves) else { return }
-                if hold > .zero { try? await Task.sleep(for: hold) }
-                if !Task.isCancelled { up = false }
-            }
+        TimelineView(.animation(minimumInterval: nil, paused: !drawing)) { context in
+            content.scaleEffect(pops ? leg.value(at: context.date) : 1, anchor: anchor)
+        }
+        .onChange(of: entry) {
+            up.toggle()
+            if up { poppedAt = .now }
+            spring(to: up ? 1 : DockPagePopCurve.rest)
+        }
+        .task(id: Turn(up: up, cardMoves: cardMoves)) {
+            guard up, let hold = DockPagePopCurve.hold(after: poppedAt.duration(to: .now), cardMoves: cardMoves) else { return }
+            if hold > .zero { try? await Task.sleep(for: hold) }
+            guard !Task.isCancelled else { return }
+            up = false
+            spring(to: DockPagePopCurve.rest)
+        }
+        .task(id: leg) {
+            // Past its settling, so the last frame drawn is the leg's end.
+            try? await Task.sleep(for: .seconds(DockPagePopCurve.spring.settlingDuration + 0.05))
+            if !Task.isCancelled { drawing = false }
+        }
+    }
+
+    /// A new leg from where the page is now, keeping its speed.
+    private func spring(to target: CGFloat) {
+        leg = leg.next(to: target, at: .now)
+        drawing = true
     }
 }
 
@@ -1201,9 +1221,31 @@ enum DockPagePopCurve {
     static let rest: CGFloat = 0.95
     static let spring = Spring(response: 0.22, dampingRatio: 0.8)
 
-    /// One leg of the pop, from wherever the page is: up to 1, or back to rest.
-    static func keyframes(up: Bool) -> some Keyframes<CGFloat> {
-        KeyframeTrack { SpringKeyframe<CGFloat>(up ? 1 : rest, spring: spring) }
+    /// One leg of the pop: from `from` (moving at `velocity`) to `to` on `spring`, from `start`.
+    struct Leg: Equatable {
+        var from: CGFloat
+        var to: CGFloat
+        var velocity: CGFloat = 0
+        var start: Date
+
+        static let resting = Leg(from: rest, to: rest, start: .distantPast)
+
+        func value(at date: Date) -> CGFloat {
+            let t = date.timeIntervalSince(start)
+            guard t < DockPagePopCurve.spring.settlingDuration else { return to }
+            return from + DockPagePopCurve.spring.value(target: to - from, initialVelocity: velocity, time: max(0, t))
+        }
+
+        func speed(at date: Date) -> CGFloat {
+            let t = date.timeIntervalSince(start)
+            guard t > 0, t < DockPagePopCurve.spring.settlingDuration else { return 0 }
+            return DockPagePopCurve.spring.velocity(target: to - from, initialVelocity: velocity, time: t)
+        }
+
+        /// The leg to `target` from where this one is at `date`.
+        func next(to target: CGFloat, at date: Date) -> Leg {
+            Leg(from: value(at: date), to: target, velocity: speed(at: date), start: date)
+        }
     }
 
     /// How much longer a pop `elapsed` after its swap stays up: the rest of its spring's duration
