@@ -4,8 +4,8 @@ import Foundation
 import Testing
 @testable import CmuxMobileTerminal
 
-/// Leo, 2026-11-14: "this is just such a f***ing hog of CPU and f***ing
-/// battery and f***ing RAM as well". The energy step's `hidden-terminals-4`
+/// Leo, 2026-11-14: "this is just such a hog of CPU and
+/// battery and RAM as well". The energy step's `hidden-terminals-4`
 /// case streams `stream 1000000 20` in four mock terminals. The mock made all
 /// million rows before writing the first, about 90 MB a terminal: 360 MB of
 /// the case's 450 MB footprint was the mock's rows, not the app, and their

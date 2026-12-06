@@ -23,6 +23,19 @@ struct ConversationHeaderPresentationTests {
         }
     }
 
+    /// A conversation shown under New Message's To: (no header of its own) takes the system's top
+    /// edge, in the style New Message's list takes under the same field: iOS 27's automatic one, a
+    /// navigation bar's (ConversationComposeViewController.edgeStyle).
+    @Test func underAnotherScreensFieldTheTopEdgeIsTheLists() {
+        let controller = makeController()
+        defer { controller.store.stop() }
+        controller.showsHeader = false
+        guard #available(iOS 26.0, *) else { return }
+        #expect(!controller.collectionView.topEdgeEffect.isHidden)
+        #expect(controller.collectionView.topEdgeEffect.style == ConversationComposeViewController.edgeStyle)
+        if #available(iOS 27.0, *) { #expect(controller.collectionView.topEdgeEffect.style == .automatic) }
+    }
+
     @Test func normalActionActivatesWithoutTouchDownAndCancelDoesNotInvite() {
         let controller = makeController(header: .init(actionAccessibilityLabel: "Invite"))
         defer { controller.store.stop() }
@@ -142,6 +155,39 @@ struct ConversationHeaderPresentationTests {
             #expect(overlay.content.contentOffset.y > 0)
             overlay.removeFromSuperview()
         }
+    }
+
+    /// A header whose store knows no conversation yet shows no unread count: its leading circle is
+    /// the plain one. A fresh header drew an empty pill beside its glyph until `configure` ran
+    /// (the Chief tab's root while Chief had not started on the Mac, 2026-12-06).
+    @Test func aHeaderWithNoConversationYetShowsNoUnreadPill() {
+        let controller = makeController(header: .init(leading: .init(symbol: "line.3.horizontal", accessibilityLabel: "Teams")))
+        defer { controller.store.stop() }
+        controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        controller.view.layoutIfNeeded()
+        #expect(controller.store.info == nil)
+        // The plain 44 pt circle with its glyph at rest, not the wider capsule a count takes.
+        #expect(controller.header.backGlass.frame.width == 44)
+        #expect(controller.header.backButton.frame.minX == 2)
+    }
+
+    /// The host's placeholder names the header until the store names the conversation; the store's
+    /// own info then replaces it.
+    @Test func thePlaceholderNamesTheHeaderUntilTheStoreDoes() {
+        let me = ConversationParticipant(id: "me", name: "You", initials: "", colorHex: "#8E8E93", isMe: true)
+        let chief = ConversationParticipant(id: "chief", name: "Chief", initials: "C", colorHex: "#636366", isMe: false)
+        let controller = makeController(header: .init(placeholder: .init(id: "", title: "Chief", kind: .direct, participants: [me, chief])))
+        // Its appearance makes it the theme's front conversation: it gives that back, or every
+        // conversation that appeared before it in this process (another suite's, between awaits)
+        // could no longer change the theme (ChiefConversationHooksTests' bubble colours).
+        defer { ConversationThemeOwners.disappeared(controller); controller.store.stop() }
+        controller.beginAppearanceTransition(true, animated: false)
+        controller.endAppearanceTransition()
+        #expect(controller.store.info == nil)
+        #expect(controller.header.nameButton.accessibilityLabel == "Chief")
+        controller.store.apply(.conversationChanged(.init(id: "conv", title: "Chief on Mac Studio", kind: .direct, participants: [me, chief])))
+        controller.setBackUnreadCount(0)
+        #expect(controller.header.nameButton.accessibilityLabel == "Chief on Mac Studio")
     }
 
     private func makeController(header: ConversationHeaderPresentation = .init(), history: [ConversationMessage] = []) -> ConversationViewController {

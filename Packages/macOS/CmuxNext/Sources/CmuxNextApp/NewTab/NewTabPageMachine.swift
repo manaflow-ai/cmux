@@ -34,6 +34,14 @@ struct NewTabPageMachine {
             ?? pane.flatMap { store.workspace(containing: $0.pane.handle) }
         (cwd, home, remoteFolders) = (selected?.cwd ?? workspace?.firstTabFolder, nil, store.tabFolders)
     }
+
+    /// Reserves `NewTabOmnibarRow`'s toolbar height on a parked spare before its bar view attaches so the spare renders at its exact destination height (`parkedSize == rest.size`).
+    @MainActor static func reserveOmnibarRowHeight(on view: AgentPaneView) {
+        guard view.topBar.view == nil else { return }
+        view.topBar.reserveHeight { [weak view] in
+            NewTabOmnibarRow.toolbarRowHeight(scale: view?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+        }
+    }
 }
 
 /// The New Tab page's omnibar row (``NewTabOmnibarRow``, a browser tab's own chrome) over the page, and the morph when a

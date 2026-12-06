@@ -89,6 +89,24 @@ built slot on any host before a cold one (a cold slot is an FFI and app build: o
 2026-11-29). `IOS_LIVE_SUPERVISE=0` keeps both off. The keeper starts no build on a host under its Data floor (below),
 and its builds take build slots like any other (below).
 
+## App cache: one build per commit per host
+
+A plain `up` at a commit (no patch, not a pair) installs the app from `~/ios-live/app-cache/SHA.XCODEBUILD` when an
+earlier `up` on the host built that commit with the same Xcode: the `.app` is cloned (`cp -c`) into the slot and
+installed, with no FFI or Xcode build (`state.json` `app_cache` "hit", `build_ms` 0). On a miss the first `up` takes
+the commit's lock, builds, and stores the app; an `up` of the same commit that waits on the lock then installs from
+it. `IOS_LIVE_APP_CACHE`: `1` (default) read and store, `publish` always build and store (the warm keeper), `only`
+install from the cache or fail, `0` off. The newest `IOS_LIVE_APP_CACHE_KEEP` (6) commits are kept.
+
+The supervisor's fill (supervisor_version 8) then brings every free slot whose base is not the tip up from the
+cache, one slot at a time, while the Data volume has `IOS_LIVE_FILL_GIB` (3) free above its floor; a slot whose fill
+failed is skipped for 10 minutes. `lease take` hands out a slot already at the tip (`dd_base` = base) first. `fill=0`
+in `host.own.conf` turns it off.
+
+`~/ios-live/host.own.conf` holds what the host itself sets: `build_slots=N`, `cold_slot_gib=N` (the measured size of
+a slot; the disk cap's room is `(free - floor) / cold_slot_gib`) and `fill=0`. No slot take rewrites it (`host.conf`
+is the client's, rewritten by every take). The environment still wins over both.
+
 ## Build slots and the FFI cache
 
 A host runs at most `IOS_LIVE_BUILD_SLOTS` builds at once (default a quarter of its cores, at least 1: 3 on a 14-core
@@ -184,7 +202,7 @@ lives in the launchd supervisor (`supervisor_version` 6: only a copy with a high
 
 Run it from your cmux checkout. "Your change" is that checkout against its merge base with
 `origin/feat-cmux-next`: commits, staged, unstaged and untracked files under `cmux-next-ios/` and
-`scripts/`. Nothing is pushed. Hosts are reached with `reach` (from a lane VM through the lane-gh broker, which relays the slot commands on an `ios` pool host with no whole-host fleet lease: the slot lease is the admission, so a CI step or another lane on the host does not block you; `ios-live` sets `REACH_AUTO_LEASE=0` so reach never takes the host); `ios-live help` lists every command.
+`scripts/`. Nothing is pushed. Hosts are reached with `reach` (from a lane VM through the lane-gh broker, which relays the slot commands on an `ios` pool host with no whole-host fleet lease: the slot lease is the admission, so a CI step or another lane on the host does not block you; `ios-live` sets `REACH_AUTO_LEASE=0` so reach never takes the host). ios-live runs the first reach of: PATH, `~/.local/share/ws-sync/deploy/tools/reach`, `~/Projects/leo-workspace/tools/reach`; with none, a host command stops at once and says so (before, `pair list` showed every pair as `no answer`). `ios-live help` lists every command.
 
 The broker relay takes a command of at most 16384 bytes and carries no stdin, so no command carries
 host.sh. The client names a commit on origin that has its host.sh (HEAD when it is pushed, else the

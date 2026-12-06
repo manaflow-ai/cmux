@@ -182,7 +182,8 @@ import UIKit
         let (host, _) = await Self.open(store)
         let rows = host.list.layout.items.count
         let landed = host.list.layoutsMadeOffMain
-        #expect(rows > 1000)
+        // 400 answers and 400 runs of reads: its 400 thoughts draw no row (cmux#74479).
+        #expect(rows >= 800)
         #expect(landed > 0, "the off-main layouts landed (\(landed) in 20 s; \(host.list.layoutsMadeNow) made on the main thread)")
         let bar = rows + landed + 8
         #expect(host.list.rowsWeighed <= bar,

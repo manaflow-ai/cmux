@@ -95,7 +95,9 @@ let package = Package(
             // CFNetwork: the system's proxy settings and PAC (cmux-mobile-link egress/apple.rs).
             linkerSettings: [.linkedFramework("Security"), .linkedFramework("SystemConfiguration"), .linkedFramework("CFNetwork")]
         ),
-        .target(name: "CmuxMobileTransport", dependencies: [.target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS]))]),
+        // Resources: the link errors' standalone lines (LinkError.displayLine) in every locale.
+        .target(name: "CmuxMobileTransport", dependencies: [.target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS]))],
+                resources: [.process("Resources")]),
         // Markdown: native block renderer for transcripts, WKWebView renderer (pooled) for the Feed and math.
         .target(name: "CmuxMobileMarkdown", dependencies: ["CmuxMobileDesign", "CmuxMobileModel"], resources: [.copy("Resources/web")]),
         // Diff model (line + word diff, unified parser) and the GitHub-mobile-style viewer.
@@ -134,6 +136,7 @@ let package = Package(
                 "CmuxMobileAuth",
                 "CmuxMobileDesign",
                 "CmuxMobileModel",
+                .product(name: "CmuxEgress", package: "CmuxEgress"),
                 .product(name: "CmuxSpinner", package: "CmuxSpinner"),
             ],
             resources: [.process("Resources")]
@@ -168,6 +171,8 @@ let package = Package(
             .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
             .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
             .product(name: "CmuxHomeCore", package: "CmuxHomeCore"),
+            // Chief's send outbox (ChiefSendOutbox): when a send waits, resends or is Not Delivered is Rust's.
+            .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
         ], resources: [.process("Resources")]),
         // Live data: device registry, presence, the Mac link state machine, the
         // daemon tree, acpmux chats, Feed events and Chief over the link.
@@ -270,7 +275,7 @@ let package = Package(
             .product(name: "CmuxConversationCore", package: "CmuxConversation"),
         ]),
         .testTarget(name: "CmuxMobileScreenSharingTests", dependencies: [
-            "CmuxMobileScreenSharing",
+            "CmuxMobileScreenSharing", "CmuxMobileDesign",
             .product(name: "CmuxDeviceHub", package: "CmuxDeviceHub"),
             .product(name: "CmuxScreenKit", package: "CmuxScreenKit", condition: .when(platforms: [.iOS])),
             // The tip CmuxScreenKit is a C ABI over Rust whose symbols ship in the link FFI.
@@ -314,6 +319,10 @@ let package = Package(
         .testTarget(name: "CmuxMobileOnboardingTests", dependencies: ["CmuxMobileOnboarding", "CmuxMobileDesign"]),
         .testTarget(name: "CmuxMobileChiefTests", dependencies: [
             "CmuxMobileChief", "CmuxMobileTransport", "CmuxMobileModel", "CmuxMobileAgentChat",
+            // ChiefTabTests: the design module the Chief screens draw with.
+            "CmuxMobileDesign",
+            // ChiefSendLinkDropTests: the send outbox's Rust core, linked on iOS only.
+            .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             .product(name: "CmuxChiefList", package: "CmuxChiefList"),
             .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
             .product(name: "CmuxConversationCore", package: "CmuxConversation"),
