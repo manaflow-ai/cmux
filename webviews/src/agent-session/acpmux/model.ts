@@ -66,7 +66,6 @@ import type { IncomingMessage, IncomingPrompt } from "./conversation/incomingMes
 import type { InboxNotice } from "./conversation/inboxNotice";
 import type { HookRun } from "./conversation/hookRun";
 import { MEMORY_OFFER, memoryCardState, type MemoryOffer } from "./conversation/memoryInbox";
-import { COACH_LINE_PX, coachLines, PROMPT_COACH, type PromptCoach } from "./conversation/promptCoach";
 import { PRESET_APPROVAL, type PresetApproval } from "./conversation/presetApproval";
 import type { TurnCopyPart } from "./conversation/turnCopy";
 import type { LiveWait } from "./conversation/liveWait";
@@ -585,8 +584,6 @@ export type AcpmuxRow = {
   planBuild?: PlanBuild;
   /// A memory inbox row's offer (conversation/memoryInbox.ts): facts for the instructions file.
   memory?: MemoryOffer;
-  /// A prompt coach row's rewrite of the chat's first prompt (conversation/promptCoach.ts).
-  coach?: PromptCoach;
   /// A no-prompt preset's approval card (conversation/presetApproval.ts): the preset an agent tried to
   /// start a chat on another machine from, and the person's answer.
   presetApproval?: PresetApproval;
@@ -3205,13 +3202,6 @@ function fallbackRowHeight(
         (card.error ? 22 : 0),
     );
   }
-  // A prompt coach card (conversation/PromptCoachCard.tsx): 12px padding, 24px label line, 8px,
-  // rewrite block 16px padding and 20px lines (max eight, then scrolls), 12px padding.
-  // Off in Settings, it draws nothing.
-  if (row.kind === PROMPT_COACH && row.coach)
-    return finish(
-      promptCoachEnabled() ? 12 + 24 + 8 + 16 + coachLines(row.coach.rewrite, width) * COACH_LINE_PX + 12 : 0,
-    );
   // A preset approval card (conversation/PresetApprovalCard.tsx): open, 8px padding around the
   // question, description, starts and warning (20px lines, English lengths), an error line, and a
   // 32px button foot, 1px edges, 8px row margins; closed, one 24px note.
@@ -4886,7 +4876,6 @@ import {
   currentChatMetrics,
   type ChatMetrics,
   drawnFontSize,
-  promptCoachEnabled,
   transcriptGapScale,
 } from "./chatDisplay";
 import { EDIT_DIFF_LANE, editDiffBox } from "./conversation/editDiffBox";

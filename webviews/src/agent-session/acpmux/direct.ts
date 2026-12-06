@@ -294,15 +294,6 @@ import {
   turnFramesParams,
   type TurnFrame,
 } from "./liveFrames/turnFrames";
-import {
-  coachIdOf,
-  coachOfferFromRecord,
-  coachRowId,
-  PROMPT_COACH,
-  promptCoachFromRecord,
-} from "./conversation/promptCoach";
-import { promptCoachDismissed, rememberPromptCoachDismissed } from "./conversation/promptCoachDismissed";
-import { promptCoachEnabled } from "./chatDisplay";
 import { showsChatSnapshot } from "./chatSnapshot/live";
 import { keyFrame } from "./schedule/keyFrame";
 import { afterNextPaint } from "./afterNextPaint";
@@ -1083,8 +1074,6 @@ const AGENT_LOGIN_CAPABILITIES = ["agent_login", "agent-login-v1"];
 const AGENT_LOGIN_MACHINE_FEATURE = "agent_login_machine";
 /// Memory inbox (`memory_offer`, `_acpmux/memory_resolve`); without it no card.
 const MEMORY_INBOX_CAPABILITY = "memory-inbox-v1";
-/// Prompt coach (`coach_offer`/`coach`, `_acpmux/prompt_coach`); else no rewrites.
-const PROMPT_COACH_CAPABILITY = "prompt-coach-v1";
 /// Remote (Cloud, SSH) machine opens side chats itself (`_acpmux/side_chat`).
 const SIDE_CHAT_FEATURE = "side_chat";
 /// `requestId` retries get the first fork (hub/fork_request.rs, #50084); old ones refuse.
@@ -10486,26 +10475,6 @@ export class AcpmuxDirectClient {
         // Some of an offer's facts settled (accepted or dismissed, here or on another client).
         const offerId = typeof msg.offerId === "string" ? msg.offerId : "";
         if (offerId) this.settleMemoryRow(offerId, msg);
-      } else if (event.kind === "coach_offer") {
-        // The chat qualified for the prompt coach (3+ corrections before moving on): no row. After the
-        // batch is folded, the page asks acpmux once for the rewrite, unless the batch already held it
-        // (`askCoaches`).
-        const offer = this.supportsPromptCoach ? coachOfferFromRecord(msg) : undefined;
-        if (offer) this.considerCoach(offer.coachId, this.selectedSessionId);
-      } else if (event.kind === "coach") {
-        // The rewrite acpmux wrote for a `coach_offer` (conversation/PromptCoachCard.tsx): one whole
-        // card under its turn, never asked again. A replay draws it too (no capabilities; only a
-        // coach-serving daemon logs one). A guest's fed page draws none: the card is the owner's
-        // feedback. Setting off, or a card dismissed on this device, draws nothing.
-        const coachId = coachIdOf(msg);
-        if (coachId) this.coachMade.add(coachId);
-        const sessionId = this.selectedSessionId ?? "";
-        const draws = !this.fedMode && (this.supportsPromptCoach || this.replayThrough !== undefined);
-        const coach = draws ? promptCoachFromRecord(msg, sessionId) : undefined;
-        if (coach && promptCoachEnabled() && !promptCoachDismissed(sessionId)) {
-          const id = coachRowId(coach.coachId);
-          this.rows.set(id, { id, version: 1, at: event.at, kind: PROMPT_COACH, coach });
-        }
       } else if (event.kind === "preset_approval_request") {
         // acpmux refused an agent start on another machine until the person approves its no-prompt
         // preset once: one card per preset and digest (conversation/PresetApprovalCard.tsx).
@@ -14666,10 +14635,6 @@ export class AcpmuxDirectClient {
   get supportsMachineLogin(): boolean {
     return this.features.has(AGENT_LOGIN_MACHINE_FEATURE);
   }
-  /// Whether this acpmux serves the prompt coach (`prompt-coach-v1`).
-  get supportsPromptCoach(): boolean {
-    return this.capabilities?.has(PROMPT_COACH_CAPABILITY) === true || this.features.has(PROMPT_COACH_CAPABILITY);
-  }
   /// Whether this acpmux serves the memory inbox (`memory-inbox-v1`).
   get supportsMemoryInbox(): boolean {
     return this.capabilities?.has(MEMORY_INBOX_CAPABILITY) === true || this.features.has(MEMORY_INBOX_CAPABILITY);
@@ -16514,47 +16479,6 @@ export class AcpmuxDirectClient {
       return;
     }
     if (this.rows.get(rowId)?.recap?.key !== key) return;
-    this.rows.delete(rowId);
-    this.emit();
-  }
-  /// Prompt coach ids whose `coach` record this page read: never asked again.
-  private readonly coachMade = new Set<string>();
-  /// Prompt coach ids this page asked acpmux for (`_acpmux/prompt_coach`): once each.
-  private readonly coachAsked = new Set<string>();
-  /// `coach_offer` records in the batch being applied, by coach id, with their chat.
-  private readonly coachWaiting = new Map<string, string>();
-  /// A `coach_offer` was folded: decide after its batch applies, as a history page with its `coach`
-  /// record has it after the offer.
-  private considerCoach(coachId: string, sessionId: string | undefined): void {
-    if (!sessionId || this.fedMode || this.replayThrough !== undefined) return;
-    if (this.coachAsked.has(coachId) || this.coachMade.has(coachId)) return;
-    const first = this.coachWaiting.size === 0;
-    this.coachWaiting.set(coachId, sessionId);
-    if (first) queueMicrotask(() => this.askCoaches());
-  }
-  /// Asks acpmux to write each waiting rewrite (`_acpmux/prompt_coach`, one small-model call logging
-  /// the `coach` record): only with the setting on, for a chat whose card wasn't dismissed here, and
-  /// none whose `coach` record was read meanwhile. Fire and forget: `{made: false}` is nothing to do;
-  /// failure is logged.
-  private askCoaches(): void {
-    const waiting = [...this.coachWaiting];
-    this.coachWaiting.clear();
-    if (this.closed || this.disposed) return;
-    for (const [coachId, sessionId] of waiting) {
-      if (this.coachMade.has(coachId) || this.coachAsked.has(coachId)) continue;
-      if (!promptCoachEnabled() || promptCoachDismissed(sessionId)) continue;
-      this.coachAsked.add(coachId);
-      this.typed("_acpmux/prompt_coach", { sessionId, coachId }).catch((error: unknown) =>
-        console.debug("cmux: prompt coach request failed", error),
-      );
-    }
-  }
-  /// The prompt coach card's ×: the chat never draws one again on this device; row removed only if
-  /// it is that chat's, not a card a switch drew since.
-  dismissPromptCoach(rowId: string, sessionId: string): void {
-    if (!sessionId) return;
-    rememberPromptCoachDismissed(sessionId);
-    if (this.rows.get(rowId)?.coach?.sessionId !== sessionId) return;
     this.rows.delete(rowId);
     this.emit();
   }
