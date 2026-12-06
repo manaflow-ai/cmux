@@ -331,6 +331,10 @@ UNRESCUED_WORKFLOW_PATHS = {
         "feat-cmux-next only, with no copy on main to list in SIDE_WORKFLOW_PATHS yet: its phone cells take the kit "
         "lane's pick (an owned simulator mini) on attempt 1 and Blacksmith macOS 26 from attempt 2, so a stuck or "
         "refused job ends at its 60-minute timeout and a person's re-run lands on Blacksmith",
+    ".github/workflows/ios-beta-testflight.yml":
+        "dispatch only, by a person cutting a cmux β release candidate (rc/cnx-ios-builder, no copy on main): its "
+        "archive takes the picker's fleet Xcode 27 label or the signer's ephemeral Mac, so a stuck or refused "
+        "archive ends at its 90-minute timeout and the person re-runs the failed jobs or cuts the RC again",
     ".github/workflows/ios-review-gate.yml":
         "feat-cmux-next only: its reviewer-path legs take the review-gate lane's pick in plan (an owned simulator mini) on "
         "attempt 1 and Blacksmith macOS 26 from attempt 2, so a stuck or refused leg ends at its 120-minute timeout "

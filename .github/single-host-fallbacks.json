@@ -596,6 +596,17 @@
       "constrained_by": "Kept in the maintainers' notes.",
       "empty_falls_back_to": "needs.pick-classic-sign-runner.outputs.runner, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression."
     },
+    "ios-beta-testflight.yml:pick-archive-runner.fallback": {
+      "labels": [
+        "vars.MACOS_RUNNER_26",
+        "blacksmith-6vcpu-macos-26",
+        "cmux-mac",
+        "xcode-27.2"
+      ],
+      "array_pin": "glaeda-runner-",
+      "constrained_by": "Kept in the maintainers' notes.",
+      "empty_falls_back_to": "the picker emits the fleet capability array [cmux-mac, xcode-27.2] when a live Xcode 27 runner exists; an empty output (the pick failed) takes the same array literal in the runs-on expression."
+    },
     "nightly.yml:route-visual-gate-nightly.runs_on": {
       "labels": [
         "glaeda-session-std-xcode-27.2",
