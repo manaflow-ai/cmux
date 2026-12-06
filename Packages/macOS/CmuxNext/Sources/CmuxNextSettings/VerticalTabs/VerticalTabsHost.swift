@@ -3,7 +3,7 @@ public import CmuxNextDesign
 
 /// The pane a vertical tabs row acts on, as the App sees it.
 public struct VerticalTabsPane: Equatable, Sendable {
-    /// The workspace whose choice the pane's tab bar follows (``WorkspaceVerticalTabs``).
+    /// The pane's workspace.
     public var workspaceID: String?
     /// The pane can show a tab bar at all: not an app's pane, not the Home Chief pane.
     public var takesVerticalTabs: Bool

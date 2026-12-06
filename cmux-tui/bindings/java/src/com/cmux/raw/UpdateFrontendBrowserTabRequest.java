@@ -12,6 +12,8 @@ import java.util.Objects;
 
 /** Immutable update-frontend-browser-tab request. Protocol v12; authority: control. */
 public final class UpdateFrontendBrowserTabRequest implements WireValue {
+    /** frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile. */
+    private final Field<String> engine;
     private final Field<String> faviconUrl;
     private final Field<String> owner;
     /** Move the frontend browser tab to this browser profile; null clears its profile. */
@@ -21,6 +23,7 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
     private final Field<String> url;
 
     private UpdateFrontendBrowserTabRequest(Builder builder) {
+        this.engine = builder.engine;
         this.faviconUrl = builder.faviconUrl;
         this.owner = builder.owner;
         this.profileId = builder.profileId;
@@ -32,6 +35,7 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
 
     public static Builder builder() { return new Builder(); }
 
+    public Field<String> engine() { return engine; }
     public Field<String> faviconUrl() { return faviconUrl; }
     public Field<String> owner() { return owner; }
     public Field<String> profileId() { return profileId; }
@@ -42,6 +46,10 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
     public static UpdateFrontendBrowserTabRequest fromWire(Object value) {
         Map<String, Object> object = Wire.object(value, "UpdateFrontendBrowserTabRequest");
         Builder builder = builder();
+        Object rawEngine = Wire.optional(object, "engine");
+        if (!Wire.isMissing(rawEngine)) {
+            builder.engine(rawEngine == null ? null : Wire.string(rawEngine, "UpdateFrontendBrowserTabRequest.engine"));
+        }
         Object rawFaviconUrl = Wire.optional(object, "favicon_url");
         if (!Wire.isMissing(rawFaviconUrl)) {
             builder.faviconUrl(rawFaviconUrl == null ? null : Wire.string(rawFaviconUrl, "UpdateFrontendBrowserTabRequest.favicon_url"));
@@ -70,6 +78,7 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
     @Override
     public Map<String, Object> toWire() {
         LinkedHashMap<String, Object> object = new LinkedHashMap<>();
+        Wire.put(object, "engine", engine);
         Wire.put(object, "favicon_url", faviconUrl);
         Wire.put(object, "owner", owner);
         Wire.put(object, "profile_id", profileId);
@@ -82,16 +91,17 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof UpdateFrontendBrowserTabRequest that)) return false;
-        return Objects.equals(faviconUrl, that.faviconUrl) && Objects.equals(owner, that.owner) && Objects.equals(profileId, that.profileId) && Objects.equals(surface, that.surface) && Objects.equals(title, that.title) && Objects.equals(url, that.url);
+        return Objects.equals(engine, that.engine) && Objects.equals(faviconUrl, that.faviconUrl) && Objects.equals(owner, that.owner) && Objects.equals(profileId, that.profileId) && Objects.equals(surface, that.surface) && Objects.equals(title, that.title) && Objects.equals(url, that.url);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(faviconUrl, owner, profileId, surface, title, url); }
+    public int hashCode() { return Objects.hash(engine, faviconUrl, owner, profileId, surface, title, url); }
 
     @Override
     public String toString() { return "UpdateFrontendBrowserTabRequest" + toWire(); }
 
     public static final class Builder {
+        private Field<String> engine = Field.omitted();
         private Field<String> faviconUrl = Field.omitted();
         private Field<String> owner = Field.omitted();
         private Field<String> profileId = Field.omitted();
@@ -100,6 +110,10 @@ public final class UpdateFrontendBrowserTabRequest implements WireValue {
         private Field<String> title = Field.omitted();
         private Field<String> url = Field.omitted();
 
+        public Builder engine(String value) {
+            this.engine = Field.ofNullable(value);
+            return this;
+        }
         public Builder faviconUrl(String value) {
             this.faviconUrl = Field.ofNullable(value);
             return this;

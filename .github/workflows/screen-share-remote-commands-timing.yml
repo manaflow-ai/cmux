@@ -59,7 +59,7 @@ env:
 jobs:
   resolve:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -199,13 +199,17 @@ jobs:
             /.gitmodules
           sparse-checkout-cone-mode: false
 
+      # Before the hub probe: it runs its URLSessionWebSocketTask check with `xcrun swift` (#72260).
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
+
       # Run 46586359839 on a Blacksmith macOS VM: the app's hub socket never connected ("socket connect timed out
       # after 15.0 seconds", 50 times) while the daemon reached the hub. Where it stops, plainly: the hub host's
       # addresses, the hub's WebSocket upgrade over IPv4 and IPv6 separately (connect and TLS times; an
       # unauthenticated upgrade answers 401, which still proves the path), and the system proxy. No secret.
       - name: Probe the device hub's WebSocket from this runner
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 6
         run: |
           set -uo pipefail
           hub=cmux-device-hub-dev.debussy.workers.dev
@@ -228,6 +232,41 @@ jobs:
             scutil --proxy 2>&1 | grep -vE '^\s*$' | head -20
             echo "== scutil --dns (resolvers)"
             scutil --dns 2>&1 | grep -E 'nameserver|resolver #' | head -10
+            # Run 46730551317: curl's upgrade answered in 0.1 s while the app's URLSessionWebSocketTask finished
+            # TLS in 40 ms and then heard nothing for 15 s, every attempt. The app's own transport, unauthenticated:
+            # a 401 at once means URLSession's upgrade works here; a timeout means it does not. The task's
+            # metrics name the protocol it negotiated (h2 or http/1.1).
+            echo "== URLSessionWebSocketTask upgrade (unauthenticated: expect 401)"
+            cat > "$RUNNER_TEMP/rct-ws-probe.swift" <<'SWIFT'
+          import Foundation
+          final class Metrics: NSObject, URLSessionTaskDelegate {
+              func urlSession(_ s: URLSession, task: URLSessionTask, didFinishCollecting m: URLSessionTaskMetrics) {
+                  for t in m.transactionMetrics {
+                      print("metrics: protocol=\(t.networkProtocolName ?? "-") reused=\(t.isReusedConnection) proxy=\(t.isProxyConnection) remote=\(t.remoteAddress ?? "-")")
+                  }
+              }
+          }
+          let host = CommandLine.arguments[1]
+          let config = URLSessionConfiguration.ephemeral
+          config.timeoutIntervalForRequest = 120
+          let session = URLSession(configuration: config, delegate: Metrics(), delegateQueue: nil)
+          let task = session.webSocketTask(with: URL(string: "wss://\(host)/v1/user/ws")!)
+          let start = Date()
+          let done = DispatchSemaphore(value: 0)
+          task.resume()
+          task.sendPing { error in
+              let status = (task.response as? HTTPURLResponse)?.statusCode ?? -1
+              print(String(format: "ping answered after %.3f s: status=%d error=%@", Date().timeIntervalSince(start), status, String(describing: error)))
+              done.signal()
+          }
+          if done.wait(timeout: .now() + 15) == .timedOut {
+              let status = (task.response as? HTTPURLResponse)?.statusCode ?? -1
+              print("ping NOT answered in 15 s: status=\(status) state=\(task.state.rawValue)")
+              task.cancel(with: .goingAway, reason: nil)
+          }
+          Thread.sleep(forTimeInterval: 1)
+          SWIFT
+            xcrun swift "$RUNNER_TEMP/rct-ws-probe.swift" "$hub" 2>&1 | tail -8 || echo "swift probe exit $?"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY" | tee "$RUNNER_TEMP/rct-out-probe.txt"
           mkdir -p "$RUNNER_TEMP/rct-out" && cp "$RUNNER_TEMP/rct-out-probe.txt" "$RUNNER_TEMP/rct-out/hub-probe.txt"
@@ -261,9 +300,6 @@ jobs:
             exit 0
           done
           echo "::warning::no published app FFI release among the newest 30 is in this tree; keeping the tree's pin"
-
-      - name: Select Xcode
-        run: ./scripts/select-ci-xcode.sh
 
       # The PR head's own pin (that checkout may predate .node-version), as web-bundle-key.py keys it.
       - name: Read the build tree's Node pin

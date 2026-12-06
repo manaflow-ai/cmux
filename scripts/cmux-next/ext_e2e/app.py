@@ -17,6 +17,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bench_cli_storm import Client  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 
 def app_path(tag):
@@ -87,8 +88,9 @@ def free_port():
 
 
 class TaggedApp:
-    def __init__(self, tag, extensions=(), fresh_profile=True, extra_switches=(), log_dir=None):
+    def __init__(self, tag, extensions=(), fresh_profile=True, extra_switches=(), log_dir=None, in_tree="keep"):
         self.tag = tag
+        self.in_tree = in_tree  # in_tree_mode.CHOICES: "off" for a run that drives Chromium's own windows
         self.path = app_path(tag)
         with open(os.path.join(self.path, "Contents/Info.plist"), "rb") as plist:
             self.bundle_id = plistlib.load(plist)["CFBundleIdentifier"]
@@ -135,6 +137,8 @@ class TaggedApp:
             "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
             "CMUX_NEXT_CEF_EXTRA_SWITCHES": ":".join(switches),
         }
+        # In-tree pages for this launch (in_tree_mode.py); "keep" passes on the caller's CMUX_IN_TREE_PAGES, if any.
+        in_tree_mode.apply(self.in_tree, env)
         # A key window lets the checks that need one run (action.openPopup, typing in
         # the omnibar); only on a host no person is using.
         activate = os.environ.get("CMUX_EXT_E2E_ACTIVATE") == "1"
