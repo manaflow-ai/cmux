@@ -88,9 +88,13 @@ final class FolderTrustUITests: UIStateCaptureCase {
         let alert = app.alerts.firstMatch
         XCTAssertTrue(alert.waitForExistence(timeout: 10), "the trust question shows")
         Self.alertButton(app, id: "folderTrust.notNow", title: "Not Now").tap()
-        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(C.label(app, contains: "back in New Task").waitForExistence(timeout: 8), "the toast says where the task went")
+        // The toast is a title-only one, up for 3 s from the answer: looked for (and its frame
+        // taken) first, before anything else spends that time.
+        let toast = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "back in New Task")).firstMatch
+        XCTAssertTrue(toast.waitForExistence(timeout: 4), "the toast says where the task went")
         attachShot(group: Self.group, id: "not-now", look: .light, miss: nil)
+        XCTAssertFalse(alert.exists, "the question went")
+        XCTAssertFalse(C.label(app, contains: Self.prompt).exists, "no workspace was made for the task")
         XCTAssertNil(C.tap(C.any(app, "workspaces.newTask"), "New Task button"))
         let field = C.any(app, "taskComposer.prompt")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
