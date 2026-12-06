@@ -160,6 +160,7 @@ impl WgNet {
         let wake = Arc::new(Notify::new());
         let max_datagram = usize::from(config.mtu).saturating_sub(datagram_ops::DATAGRAM_OVERHEAD);
         let ultra = Arc::new(UltraCounters::default());
+        let auto = auto.map(|auto| auto.on_carrier(underlay.reorders()));
         let mut underlay = UltraUnderlay::new(Box::new(underlay), mode, Arc::clone(&ultra));
         underlay.set_max_datagram(max_datagram);
         underlay.set_floor(auto.is_some());
@@ -1014,8 +1015,11 @@ impl Driver {
         // Both are taken every pass, so neither carries over.
         let roamed = self.underlay.take_path_change();
         if std::mem::take(&mut self.resumed) | roamed {
-            self.stack.path_changed(roamed);
-            self.pacer.path_changed(roamed);
+            // Starting over on another route is the carrier's to ask for:
+            // without it a reported change resends at once and keeps the rest.
+            let route = roamed && self.underlay.restarts_on_route_change();
+            self.stack.path_changed(route);
+            self.pacer.path_changed(route);
         }
         let path_rtt = self.path_rtt();
         self.stack.set_path_rtt(path_rtt);

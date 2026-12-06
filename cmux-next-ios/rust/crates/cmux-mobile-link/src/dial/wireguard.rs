@@ -2245,6 +2245,20 @@ impl Underlay for HybridUnderlay {
         changed
     }
 
+    /// This link's routes are unlike one another (a LAN, a TURN allocation,
+    /// cmux's relay), so on a reported change the tunnel's TCP starts over on
+    /// the new one instead of keeping the old route's round trip and window.
+    fn restarts_on_route_change(&self) -> bool {
+        true
+    }
+
+    /// Small datagrams overtake queued large ones on the relayed routes
+    /// (their send classes) and when a datagram is sent on every route, so
+    /// Auto repair does not read each gap that fills late as a loss.
+    fn reorders(&self) -> bool {
+        true
+    }
+
     fn has_peer(&self) -> bool {
         true
     }
@@ -3263,6 +3277,17 @@ mod tests {
         assert_eq!(underlay.paths.current(), Some(route), "the route is back");
         assert!(underlay.take_path_change(), "told of the silence, so told of its end");
         assert!(!underlay.take_path_change(), "told once per change");
+    }
+
+    /// Both tunnel behaviours that only this link's carrier asks of the
+    /// shared tunnel: without them a route change here stalls for seconds
+    /// and an upload on a relayed route collapses (the tunnel's own tests
+    /// pin that a carrier that does not ask gets neither).
+    #[tokio::test]
+    async fn this_carrier_asks_the_tunnel_for_the_route_restart_and_the_reorder_hold() {
+        let (underlay, _reaches, _control) = told_underlay("127.0.0.1:9".parse().unwrap()).await;
+        assert!(underlay.restarts_on_route_change());
+        assert!(underlay.reorders());
     }
 
     /// The selector leaves a relayed route that works for a direct one that

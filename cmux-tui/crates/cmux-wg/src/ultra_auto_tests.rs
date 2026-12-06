@@ -134,7 +134,7 @@ fn a_link_that_reorders_turns_auto_on_once_not_at_every_gap() {
     // Small datagrams that overtake a queue of large ones: a gap, filled a
     // moment later, again and again. Each onset and each end is a hello with
     // a new challenge, and those hellos overtook the queue too.
-    let mut auto = UltraChoice::AUTO.auto().unwrap();
+    let mut auto = UltraChoice::AUTO.auto().unwrap().on_carrier(true);
     let start = Instant::now();
     let mut changes = 0;
     for pass in 0..2000u32 {
@@ -148,7 +148,7 @@ fn a_link_that_reorders_turns_auto_on_once_not_at_every_gap() {
 
 #[test]
 fn a_loss_on_a_link_that_reorders_still_turns_auto_on() {
-    let mut auto = UltraChoice::AUTO.auto().unwrap();
+    let mut auto = UltraChoice::AUTO.auto().unwrap().on_carrier(true);
     let start = Instant::now();
     auto.observe(start, sample(1, 0, 0, 1), 0);
     assert!(auto.observe(start, sample(0, 1, 0, 1), 0), "filled late: off, and the link reorders");
@@ -156,14 +156,14 @@ fn a_loss_on_a_link_that_reorders_still_turns_auto_on() {
     assert!(!auto.observe(later, sample(3, 0, 0, 1), 0), "a gap alone waits here");
     assert!(auto.observe(later, sample(0, 0, 1, 64), 0), "one of them never came: on");
     assert!(auto.is_on());
-    let mut resent = UltraChoice::AUTO.auto().unwrap();
+    let mut resent = UltraChoice::AUTO.auto().unwrap().on_carrier(true);
     resent.observe(start, sample(1, 1, 0, 2), 0);
     assert!(resent.observe(later, sample(0, 0, 0, 1), 1), "a segment sent again: on");
 }
 
 #[test]
 fn a_gap_turns_auto_on_again_once_the_link_stopped_reordering() {
-    let mut auto = UltraChoice::AUTO.auto().unwrap();
+    let mut auto = UltraChoice::AUTO.auto().unwrap().on_carrier(true);
     let start = Instant::now();
     auto.observe(start, sample(1, 1, 0, 2), 0);
     // Each late fill starts the wait over.
@@ -181,8 +181,8 @@ fn a_jump_past_the_window_is_reordering_once_its_counters_arrive() {
     // One small datagram overtakes 200 queued ones. The window follows the
     // nearest 64 of them; before, all 200 counted as gaps and at most 64
     // could ever be filled, so Auto stayed on.
-    let mut meter = LossMeter::default();
-    let mut auto = UltraChoice::AUTO.auto().unwrap();
+    let mut meter = LossMeter::on_carrier(true);
+    let mut auto = UltraChoice::AUTO.auto().unwrap().on_carrier(true);
     let start = Instant::now();
     meter.observe(INDEX, 0, false);
     auto.observe(start, meter.take(), 0);
@@ -197,6 +197,48 @@ fn a_jump_past_the_window_is_reordering_once_its_counters_arrive() {
     assert_eq!((filled.late, filled.lost), (WINDOW, 0));
     assert!(auto.observe(start, filled, 0), "every followed counter came late: off");
     assert!(!auto.is_on());
+}
+
+/// A carrier that does not say its routes reorder (every one but the iPhone
+/// link's) is read as before the hold existed: each gap is a loss, so the
+/// same gaps and late fills turn repair on and off at every pass.
+#[test]
+fn a_carrier_that_did_not_ask_has_every_gap_read_as_a_loss() {
+    let mut auto = UltraChoice::AUTO.auto().unwrap();
+    let start = Instant::now();
+    let mut changes = 0;
+    for pass in 0..100u32 {
+        let now = start + Duration::from_millis(u64::from(pass) * 5);
+        changes += usize::from(auto.observe(now, sample(2, 0, 0, 1), 0));
+        changes += usize::from(auto.observe(now, sample(0, 2, 0, 2), 0));
+    }
+    assert_eq!(changes, 200, "on at each gap and off at each late fill");
+    // And asked for, with the same input: once.
+    let mut held = UltraChoice::AUTO.auto().unwrap().on_carrier(true);
+    let mut changes = 0;
+    for pass in 0..100u32 {
+        let now = start + Duration::from_millis(u64::from(pass) * 5);
+        changes += usize::from(held.observe(now, sample(2, 0, 0, 1), 0));
+        changes += usize::from(held.observe(now, sample(0, 2, 0, 2), 0));
+    }
+    assert_eq!(changes, 2);
+}
+
+/// The same for the meter: a jump past its window counts every counter it
+/// skipped unless the carrier says its routes reorder.
+#[test]
+fn a_carrier_that_did_not_ask_has_a_jump_counted_in_full() {
+    for (reorders, counted) in [(false, 200), (true, WINDOW)] {
+        let mut meter = LossMeter::on_carrier(reorders);
+        meter.observe(INDEX, 0, false);
+        meter.take();
+        meter.observe(INDEX, 201, false);
+        assert_eq!(meter.take().gaps, counted, "reorders: {reorders}");
+    }
+    let mut meter = LossMeter::default();
+    meter.observe(INDEX, 0, false);
+    meter.observe(INDEX, 201, false);
+    assert_eq!(meter.take().gaps, 200, "the default meter is the one that did not ask");
 }
 
 #[test]

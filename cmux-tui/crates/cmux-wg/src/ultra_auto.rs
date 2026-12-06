@@ -37,7 +37,9 @@
 //! datagrams; a datagram rebuilt from parity is a loss, so a lossy link that
 //! ultra mode repairs keeps it on.
 //!
-//! A link that was just seen to reorder gets no second turn at that: for
+//! On a carrier that says its routes reorder ([`crate::Underlay::reorders`];
+//! the iPhone link's, and no other), a link that was just seen to reorder
+//! gets no second turn at that: for
 //! [`REORDER_HOLD`] after a gap was filled late, a gap alone turns nothing
 //! on, and only a confirmed loss does (a counter that never came, a datagram
 //! rebuilt from parity, a segment sent again). Every turn on or off is told
@@ -213,9 +215,22 @@ pub(crate) struct LossMeter {
     /// passed yet, with their session: skipped, not missing.
     off_path: Vec<([u8; 4], u64)>,
     sample: LossSample,
+    /// The carrier's routes reorder ([`crate::Underlay::reorders`]): a jump
+    /// counts only the counters the window follows.
+    reorders: bool,
 }
 
 impl LossMeter {
+    /// The meter for a carrier whose routes reorder, or do not.
+    pub(crate) fn on_carrier(reorders: bool) -> Self {
+        Self { reorders, ..Self::default() }
+    }
+
+    /// The carrier under the tunnel was replaced.
+    pub(crate) fn set_reorders(&mut self, reorders: bool) {
+        self.reorders = reorders;
+    }
+
     /// An authenticated datagram arrived; `rebuilt` when parity rebuilt it.
     pub(crate) fn observe(&mut self, index: [u8; 4], counter: u64, rebuilt: bool) {
         self.sample.received += 1;
@@ -244,8 +259,10 @@ impl LossMeter {
             self.sample.lost += u64::from(leaving.count_ones());
             let kept = if shift >= WINDOW { 0 } else { self.missing << shift };
             let mut fresh = if gap >= WINDOW { u64::MAX } else { (1u64 << gap) - 1 };
+            let mut skipped = 0;
             for &(_, sent) in self.off_path.iter().filter(|(at, _)| *at == current) {
                 if sent > newest && sent < counter {
+                    skipped += 1;
                     let behind = counter - 1 - sent;
                     if behind < WINDOW {
                         fresh &= !(1u64 << behind);
@@ -253,12 +270,13 @@ impl LossMeter {
                 }
             }
             self.missing = kept | fresh;
-            // Only the counters the window follows, less the ones sent off
-            // the data path: a counter skipped further back can be neither
-            // filled late nor found lost here, so counting it left a jump
-            // past the window (a datagram that overtook a long queue) open
-            // for good, and Auto on with it.
-            self.sample.gaps += u64::from(fresh.count_ones());
+            // On a carrier that reorders, only the counters the window
+            // follows, less the ones sent off the data path: a counter
+            // skipped further back can be neither filled late nor found lost
+            // here, so counting it left a jump past the window (a datagram
+            // that overtook a long queue) open for good, and Auto on with it.
+            self.sample.gaps +=
+                if self.reorders { u64::from(fresh.count_ones()) } else { gap - skipped.min(gap) };
             self.current = Some((current, counter));
             self.forget_passed();
             return;
@@ -390,6 +408,10 @@ pub(crate) struct AutoUltra {
     /// that late datagrams explained, and each late fill within
     /// [`REORDER_HOLD`] of the one before).
     reordered_at: Option<Instant>,
+    /// The carrier's routes reorder ([`crate::Underlay::reorders`]): only
+    /// then does a late fill hold gaps back. Otherwise every gap is read as
+    /// a loss, as before the hold existed.
+    holds_after_reordering: bool,
 }
 
 impl AutoUltra {
@@ -406,7 +428,14 @@ impl AutoUltra {
             predicted: false,
             onset_unconfirmed: false,
             reordered_at: None,
+            holds_after_reordering: false,
         }
+    }
+
+    /// The controller for a carrier whose routes reorder, or do not.
+    pub(crate) fn on_carrier(mut self, reorders: bool) -> Self {
+        self.holds_after_reordering = reorders;
+        self
     }
 
     /// The mode this side asks for now, and whether its network is metered.
@@ -432,8 +461,8 @@ impl AutoUltra {
     pub(crate) fn observe(&mut self, now: Instant, sample: LossSample, resent: u64) -> bool {
         // On a link that reorders, a gap is most likely the next datagram
         // that overtook its neighbours: it waits to be confirmed.
-        let reorders =
-            self.reordered_at.is_some_and(|at| now.saturating_duration_since(at) < REORDER_HOLD);
+        let reorders = self.holds_after_reordering
+            && self.reordered_at.is_some_and(|at| now.saturating_duration_since(at) < REORDER_HOLD);
         if reorders && sample.late > 0 {
             self.reordered_at = Some(now);
         }

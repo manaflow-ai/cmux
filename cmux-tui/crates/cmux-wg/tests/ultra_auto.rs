@@ -367,6 +367,9 @@ impl<U: Underlay> Underlay for SmallFirst<U> {
     fn peer_hint(&self) -> Option<SocketAddr> {
         self.inner.peer_hint()
     }
+    fn reorders(&self) -> bool {
+        true
+    }
 }
 
 /// An upload beside a ping every 10 ms, through a carrier whose small
@@ -383,7 +386,13 @@ async fn small_datagrams_that_overtake_large_ones_turn_auto_on_once() {
     let link = LinkProfile { latency: Duration::from_millis(30), ..LinkProfile::default() };
     sim.set_link(addr(CLIENT_CLASSES), addr(SERVER_CLASSES), link);
     let configs = config_pair(addr(SERVER_CLASSES));
-    let server_path = SocketPath::new(sim.bind(addr(SERVER_CLASSES)).unwrap(), None);
+    // Both ends are the kind of carrier that says so ([`Underlay::reorders`]),
+    // as the two ends of the iPhone link are.
+    let server_path = SmallFirst {
+        inner: SocketPath::new(sim.bind(addr(SERVER_CLASSES)).unwrap(), None),
+        held: Vec::new(),
+        fresh: Vec::new(),
+    };
     let server = WgNet::start_with_choice(configs.server, server_path, UltraChoice::AUTO).unwrap();
     let mut listener = server.listen(7000).await.unwrap();
     tokio::spawn(async move {
