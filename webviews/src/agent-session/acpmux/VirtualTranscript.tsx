@@ -214,6 +214,7 @@ import { useComposerSettings } from "./composerSettings";
 import { type Folds } from "./conversation/viewFolds";
 import { noteSendFromLatest } from "./conversation/sendMorph";
 import { sinceDone } from "./conversation/unreadState";
+import { realTime } from "./conversation/unreadBar";
 import {
   readUnread,
   subscribeUnread,
@@ -7669,11 +7670,13 @@ function TranscriptView({
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the spans are new each render; their key is what changes
     [rows, sinceIndex, sinceHasNews, sinceHeldKey],
   );
+  // When the first message under the line came, for a bar that says since when (unreadBar.ts).
+  const sinceFirstAt = sinceIndex >= 0 ? realTime(rows[sinceIndex + 1]?.at) : undefined;
   useLayoutEffect(() => {
     if (sinceKey === undefined || sinceRow === undefined) return;
     noteUnreadNews(sinceKey, sinceHasNews);
-    noteUnreadCount(sinceKey, sinceMessages);
-  }, [sinceKey, sinceRow, sinceHasNews, sinceMessages]);
+    noteUnreadCount(sinceKey, sinceMessages, sinceFirstAt);
+  }, [sinceKey, sinceRow, sinceHasNews, sinceMessages, sinceFirstAt]);
   const jumpUp = jumpButton && jumpUpOn;
   const ownPrompt = jumpUp ? lastOwnPrompt(rows, promptScan, promptAuthor) : undefined;
   // The stretch's place row is read each render: its hint keeps the lookup O(1) while rows append.
