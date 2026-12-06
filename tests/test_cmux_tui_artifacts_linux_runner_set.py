@@ -69,7 +69,7 @@ NIGHTLY_JIT = "cmux-gcp-nightly-jit-x64"
 # Every x64 pool leads with our own one-job fleet label (#47803); its Blacksmith members follow in size order.
 FLEET = "cmux-fleet-linux-x64"
 LANE_BUILD = "cmux-gcp-lane-build-x64"
-LINUX_LABEL_JOBS = {"tree-preflight", "tree-owner-wait", "darwin-fallback-plan", "cmux-next-daemon-tests"}
+LINUX_LABEL_JOBS = {"tree-preflight", "tree-owner-wait", "darwin-fallback-plan", "cmux-next-daemon-tests", "publish"}
 # The one-label tail scripts/ci/one_linux_label.py writes (Leo, 2026-11-20: "Just send it somewhere"): after its fork
 # branch, every own-branch run takes cmux-linux.
 ONE_LABEL_TAIL = "|| 'cmux-linux' }}"
@@ -77,7 +77,9 @@ ONE_LABEL_TAIL = "|| 'cmux-linux' }}"
 
 def one_label(name: str, runs_on: str) -> bool:
     return name in LINUX_LABEL_JOBS or runs_on.rstrip().endswith(ONE_LABEL_TAIL)
-NIGHTLY_TREE_JOBS = ("publish", "publish-tree", "mark-tree-commits")
+# publish left the attempt-1 pin for its Blacksmith size (run 47627694623, 2026-12-06: its runner on
+# cmux-gcp-nightly-x64 was lost 17 min in after every leg was green); it holds only R2 credentials.
+NIGHTLY_TREE_JOBS = ("publish-tree", "mark-tree-commits")
 # RFD 0021 route by need: the essential nightly controls take the same attempt-1 pin, so no essential nightly job
 # shares a label with PR lanes (no PR job may ask for it: tests/test_ci_nightly_labels_reserved.py).
 NIGHTLY_CONTROL_JOBS = ("reject-untrusted-pin-ref", "push-gate", "tree-preflight", "tree-owner-wait",
