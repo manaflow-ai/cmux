@@ -96,7 +96,7 @@ public final class ConnectTimeline: @unchecked Sendable {
         let tick = clock.now()
         let (attempt, since, first, plan) = lock.withLock { () -> (String, TimeInterval, Bool, Plan?) in
             let first = seen.insert(step).inserted
-            return (self.attempt, now.timeIntervalSince(attemptStart), first, first ? plan(for: step, tick: tick) : nil)
+            return (self.attempt, now.timeIntervalSince(attemptStart), first, first ? self.plan(for: step, tick: tick) : nil)
         }
         guard first else { return }
         let total = now.timeIntervalSince(processStart)
