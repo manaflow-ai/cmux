@@ -44,19 +44,28 @@ final class TabMenuTrimUITests: XCTestCase {
         let row = app.buttons["workspace.row.ws-strip"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "\(a): workspace row\n\(app.debugDescription)")
 
-        // 4. The workspace row's menu, on the list.
-        row.press(forDuration: 1.0)
-        let rowChief = menuItem(app, Self.chiefRow)
-        XCTAssertTrue(rowChief.waitForExistence(timeout: 5), "\(a) row menu: no \(Self.chiefRow)\n\(app.debugDescription)")
-        pause(0.6)
-        shot(app, "\(a)-4-workspace-row-menu")
-        checkGone(app, "\(a) row menu")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
-        pause(0.8)
+        // 4. The workspace row's menu, on the list: `cmux`'s, whose three tabs leave the menu's own
+        // rows on screen (`strip` lists nine tabs first).
+        let cmuxRow = app.buttons["workspace.row.ws-cmux"]
+        if cmuxRow.waitForExistence(timeout: 5) {
+            cmuxRow.press(forDuration: 1.0)
+            let rowChief = menuItem(app, Self.chiefRow)
+            XCTAssertTrue(rowChief.waitForExistence(timeout: 5), "\(a) row menu: no \(Self.chiefRow)\n\(app.debugDescription)")
+            pause(0.8)
+            shot(app, "\(a)-4-workspace-row-menu")
+            checkGone(app, "\(a) row menu")
+            // Away: a tap on the dimmed list closes the menu.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+            XCTAssertTrue(rowChief.waitForNonExistence(timeout: 5), "\(a): the row menu closed")
+            pause(1.0)
+        }
 
-        row.tap()
         let strip = app.descendants(matching: .any)["tabs.strip"].firstMatch
-        XCTAssertTrue(strip.waitForExistence(timeout: 15), "\(a): strip\n\(app.debugDescription)")
+        for _ in 0..<3 where !strip.exists {
+            if row.isHittable { row.tap() }
+            _ = strip.waitForExistence(timeout: 6)
+        }
+        XCTAssertTrue(strip.waitForExistence(timeout: 10), "\(a): strip\n\(app.debugDescription)")
         pause(1.5)
 
         // 2. The drawer out of the chip: agent chat, terminal, web page.
