@@ -237,7 +237,7 @@ impl AgentRoster {
     /// [`ScreenNote`]. The screen detector sends one each 800 ms while a
     /// dialog is visible. On an entry a hook owns, the same report is
     /// evidence the roster orders by its time, so this says `false`.
-    pub(crate) fn plugin_report_moves_only_its_time(&self, event: &RosterEvent<'_>) -> bool {
+    pub fn plugin_report_moves_only_its_time(&self, event: &RosterEvent<'_>) -> bool {
         if event.plugin_event_name() != Some("state.changed") {
             return false;
         }

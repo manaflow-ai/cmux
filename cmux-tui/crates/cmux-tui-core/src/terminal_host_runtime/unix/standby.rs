@@ -7,15 +7,15 @@ use super::*;
 /// only `exec` and waits on its bootstrap pipe: no identity, no PTY, no
 /// child, no timers, so it uses no CPU. Dropping it exact-kills it; a
 /// daemon exit closes its pipe, and the host exits.
-pub(crate) struct StandbyTerminalHost {
-    pub(crate) process: SpawnedHostProcess,
-    pub(crate) stdin: std::process::ChildStdin,
-    pub(crate) stdout: std::process::ChildStdout,
-    pub(crate) host_pid: u32,
+pub struct StandbyTerminalHost {
+    pub process: SpawnedHostProcess,
+    pub stdin: std::process::ChildStdin,
+    pub stdout: std::process::ChildStdout,
+    pub host_pid: u32,
 }
 
 impl StandbyTerminalHost {
-    pub(crate) fn spawn() -> anyhow::Result<Self> {
+    pub fn spawn() -> anyhow::Result<Self> {
         // Exec the daemon's own running build (open inode on Linux): after an
         // in-place binary upgrade, resolving the executable path yields
         // "<path> (deleted)" and exec fails, which broke every new tab/split
@@ -59,7 +59,7 @@ impl StandbyTerminalHost {
 
     /// A stand-in for tests: `cat` also waits on its stdin and exits at EOF.
     #[cfg(test)]
-    pub(crate) fn spawn_stand_in() -> anyhow::Result<Self> {
+    pub fn spawn_stand_in() -> anyhow::Result<Self> {
         let mut command = Command::new("cat");
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         let child = command.spawn()?;
@@ -72,12 +72,12 @@ impl StandbyTerminalHost {
 
     /// The process id, for tests.
     #[cfg(test)]
-    pub(crate) fn pid(&self) -> u32 {
+    pub fn pid(&self) -> u32 {
         self.host_pid
     }
 
     /// False once the process has exited (killed, or crashed before use).
-    pub(crate) fn is_alive(&mut self) -> bool {
+    pub fn is_alive(&mut self) -> bool {
         self.process.is_alive()
     }
 }

@@ -33,12 +33,12 @@ use super::*;
 
 /// `workspaces.freeing.*` as the daemon reads them.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct FreeingSettings {
-    pub(crate) enabled: bool,
-    pub(crate) idle: Duration,
-    pub(crate) agents: bool,
+pub struct FreeingSettings {
+    pub enabled: bool,
+    pub idle: Duration,
+    pub agents: bool,
     /// `runningCommands: relaunch`.
-    pub(crate) relaunch_running_commands: bool,
+    pub relaunch_running_commands: bool,
 }
 
 impl Default for FreeingSettings {
@@ -56,7 +56,7 @@ impl Default for FreeingSettings {
 
 /// The freeing timer's state on the mux.
 #[derive(Default)]
-pub(crate) struct IdleFreeing {
+pub struct IdleFreeing {
     inner: Mutex<FreeingInner>,
     /// Freeing is on and no terminal is tracked: a launch wakes the reaper.
     wants_launch_wake: AtomicBool,
@@ -72,7 +72,7 @@ struct FreeingInner {
 
 /// The measure clock (module docs): wall time plus the advances a measurement asked for.
 #[derive(Debug, Default)]
-pub(crate) struct MeasureClock {
+pub struct MeasureClock {
     /// Asked for and not yet applied by a pass (ms).
     pending_ms: u64,
     /// Each applied advance: the wall time it was applied at and the total offset from then on
@@ -87,12 +87,12 @@ impl MeasureClock {
     }
 
     /// `wall_ms` on this clock.
-    pub(crate) fn at(&self, wall_ms: u64) -> u64 {
+    pub fn at(&self, wall_ms: u64) -> u64 {
         wall_ms.saturating_add(self.offset_at(wall_ms))
     }
 
     /// Applies the pending advance at wall time `wall_ms`; returns it (0: none).
-    pub(crate) fn apply_pending(&mut self, wall_ms: u64) -> u64 {
+    pub fn apply_pending(&mut self, wall_ms: u64) -> u64 {
         let advance = std::mem::take(&mut self.pending_ms);
         if advance > 0 {
             let offset = self.offset_at(u64::MAX).saturating_add(advance);
@@ -102,7 +102,7 @@ impl MeasureClock {
     }
 
     /// The total offset applied so far (ms).
-    pub(crate) fn offset_ms(&self) -> u64 {
+    pub fn offset_ms(&self) -> u64 {
         self.offset_at(u64::MAX)
     }
 }
@@ -132,11 +132,11 @@ impl FreeingInner {
 
 /// One live terminal as a freeing pass sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FreeingCandidate<'a> {
-    pub(crate) host: &'a str,
-    pub(crate) attached: bool,
-    pub(crate) attach_epoch: u64,
-    pub(crate) last_output_ms: Option<u64>,
+pub struct FreeingCandidate<'a> {
+    pub host: &'a str,
+    pub attached: bool,
+    pub attach_epoch: u64,
+    pub last_output_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -149,7 +149,7 @@ struct Tracked {
 
 /// Pure idle bookkeeping on a Unix-ms clock the caller passes.
 #[derive(Debug, Default)]
-pub(crate) struct FreeingTracker {
+pub struct FreeingTracker {
     tracked: HashMap<String, Tracked>,
     /// When tracking began: nothing counts as idle from before it.
     since_ms: Option<u64>,
@@ -157,14 +157,14 @@ pub(crate) struct FreeingTracker {
 
 impl FreeingTracker {
     /// Forgets everything (freeing turned off).
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.tracked.clear();
         self.since_ms = None;
     }
 
     /// Advances to `now_ms` and returns the hosts idle for at least `idle_ms`. Terminals absent
     /// from `candidates` are forgotten.
-    pub(crate) fn due(
+    pub fn due(
         &mut self,
         now_ms: u64,
         idle_ms: u64,
@@ -198,7 +198,7 @@ impl FreeingTracker {
     }
 
     /// A due terminal stays (refused or not parked): judged again a full period from `now_ms`.
-    pub(crate) fn restart(&mut self, host: &str, now_ms: u64) {
+    pub fn restart(&mut self, host: &str, now_ms: u64) {
         if let Some(entry) = self.tracked.get_mut(host) {
             entry.used_ms = now_ms;
         }
@@ -206,7 +206,7 @@ impl FreeingTracker {
 
     /// When the earliest unattached tracked terminal comes due (Unix ms); `None`: none will
     /// without a change (an attach ends with a detach, which wakes the pass).
-    pub(crate) fn next_deadline_ms(&self, idle_ms: u64) -> Option<u64> {
+    pub fn next_deadline_ms(&self, idle_ms: u64) -> Option<u64> {
         self.tracked
             .values()
             .filter(|entry| !entry.attached)
@@ -215,14 +215,14 @@ impl FreeingTracker {
     }
 
     #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.tracked.is_empty()
     }
 }
 
 impl Mux {
     /// Adopts `workspaces.freeing.*` from the settings file; the reaper looks again.
-    pub(crate) fn set_freeing_settings(&self, settings: FreeingSettings) {
+    pub fn set_freeing_settings(&self, settings: FreeingSettings) {
         let mut inner = self.idle_freeing.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if inner.settings == settings {
             return;
@@ -252,7 +252,7 @@ impl Mux {
     }
 
     /// Whether `--freeing-idle-seconds` turned freeing on.
-    pub(crate) fn freeing_overridden(&self) -> bool {
+    pub fn freeing_overridden(&self) -> bool {
         self.idle_freeing
             .inner
             .lock()
@@ -263,7 +263,7 @@ impl Mux {
 
     /// The waivers `park-tabs` allows: the agent path and `runningCommands: relaunch` follow
     /// the settings; a shell nobody used yet may park before its first prompt.
-    pub(crate) fn park_tabs_rules(&self) -> ParkRules {
+    pub fn park_tabs_rules(&self) -> ParkRules {
         let settings =
             self.idle_freeing.inner.lock().unwrap_or_else(PoisonError::into_inner).settings;
         ParkRules {
@@ -275,7 +275,7 @@ impl Mux {
 
     /// A terminal launched: wakes the reaper only when freeing is on and tracks nothing yet
     /// (otherwise the next deadline's pass finds the new terminal).
-    pub(crate) fn note_launch_for_freeing(&self) {
+    pub fn note_launch_for_freeing(&self) {
         if self.idle_freeing.wants_launch_wake.swap(false, Ordering::AcqRel) {
             self.wake_idle_close_reaper();
         }
@@ -283,7 +283,7 @@ impl Mux {
 
     /// One freeing pass at `now` (module docs): parks what came due, and returns when the next
     /// terminal comes due (`None`: freeing is off or nothing will without a change).
-    pub(crate) fn free_idle_terminals_until_next(&self, now: Instant) -> Option<Instant> {
+    pub fn free_idle_terminals_until_next(&self, now: Instant) -> Option<Instant> {
         let wall_ms = crate::workspace_registry::unix_epoch_ms().unwrap_or(0);
         let (now_ms, advance) = {
             let inner = self.idle_freeing.inner.lock().unwrap_or_else(PoisonError::into_inner);

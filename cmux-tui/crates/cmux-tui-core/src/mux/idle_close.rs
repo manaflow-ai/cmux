@@ -29,14 +29,14 @@ const IDLE_CLOSE_MUTATION_ORIGIN: &str = "cmux-tui-idle-close";
 
 /// One policy-bearing terminal as observed by a single reaper tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct IdleCandidate<'a> {
-    pub(crate) terminal_id: &'a str,
-    pub(crate) idle_close: Duration,
+pub struct IdleCandidate<'a> {
+    pub terminal_id: &'a str,
+    pub idle_close: Duration,
     /// Some client holds an attach stream on one of the terminal's views.
-    pub(crate) attached: bool,
+    pub attached: bool,
     /// Newest attach epoch over the terminal's views. A change means a view
     /// attached since the previous tick, even if it detached again.
-    pub(crate) attach_epoch: u64,
+    pub attach_epoch: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -47,7 +47,7 @@ struct Unattached {
 
 /// Pure idle bookkeeping, driven by an injected clock.
 #[derive(Debug, Default)]
-pub(crate) struct IdleCloseTracker {
+pub struct IdleCloseTracker {
     unattached: HashMap<String, Unattached>,
 }
 
@@ -55,7 +55,7 @@ impl IdleCloseTracker {
     /// Advance to `now` and return the terminals whose continuous unattached
     /// time has reached their policy. Terminals absent from `candidates` (no
     /// policy, closed, or cleared) are forgotten.
-    pub(crate) fn due(&mut self, now: Instant, candidates: &[IdleCandidate<'_>]) -> Vec<String> {
+    pub fn due(&mut self, now: Instant, candidates: &[IdleCandidate<'_>]) -> Vec<String> {
         let live: HashSet<&str> =
             candidates.iter().map(|candidate| candidate.terminal_id).collect();
         self.unattached.retain(|terminal_id, _| live.contains(terminal_id.as_str()));
@@ -78,7 +78,7 @@ impl IdleCloseTracker {
     }
 
     /// When the earliest tracked unattached terminal becomes due.
-    pub(crate) fn next_deadline(&self, candidates: &[IdleCandidate<'_>]) -> Option<Instant> {
+    pub fn next_deadline(&self, candidates: &[IdleCandidate<'_>]) -> Option<Instant> {
         candidates
             .iter()
             .filter(|candidate| !candidate.attached)
@@ -89,12 +89,12 @@ impl IdleCloseTracker {
             .min()
     }
 
-    pub(crate) fn forget(&mut self, terminal_id: &str) {
+    pub fn forget(&mut self, terminal_id: &str) {
         self.unattached.remove(terminal_id);
     }
 
     #[cfg(test)]
-    pub(crate) fn tracked(&self) -> usize {
+    pub fn tracked(&self) -> usize {
         self.unattached.len()
     }
 }
@@ -129,7 +129,7 @@ impl Mux {
 
     /// One reaper pass, plus when the next pass is due (`None`: no
     /// unattached policy-bearing terminal, wait for a change).
-    pub(crate) fn reap_idle_terminals_until_next(
+    pub fn reap_idle_terminals_until_next(
         &self,
         now: Instant,
     ) -> (Vec<String>, Option<Instant>) {
@@ -211,7 +211,7 @@ impl Mux {
     }
 
     /// Wakes the idle-close reaper (a policy or an attachment changed).
-    pub(crate) fn wake_idle_close_reaper(&self) {
+    pub fn wake_idle_close_reaper(&self) {
         if let Some(waker) = self.idle_close_waker.lock().unwrap().as_ref() {
             let _ = waker.send(ReaperMessage::Wake);
         }
@@ -246,7 +246,7 @@ fn views<'a>(
 /// Retry pause after the registry could not read idle-close policies.
 const IDLE_CLOSE_READ_RETRY: Duration = Duration::from_secs(30);
 
-pub(crate) enum ReaperMessage {
+pub enum ReaperMessage {
     Wake,
     Stop,
 }

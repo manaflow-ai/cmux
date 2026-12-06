@@ -23,23 +23,23 @@
 use std::time::{Duration, Instant};
 
 /// The bracketed paste end marker.
-pub(crate) const PASTE_END: &[u8] = b"\x1b[201~";
+pub const PASTE_END: &[u8] = b"\x1b[201~";
 /// How long input waits after the program read a paste: past the window in which an agent TUI joins reads that
 /// arrive close together into one paste (about 100 ms), with room for a loaded Mac.
-pub(crate) const SETTLE: Duration = Duration::from_millis(200);
+pub const SETTLE: Duration = Duration::from_millis(200);
 /// The longest input waits for a program to read a paste: one that stopped reading gets its input anyway.
-pub(crate) const DRAIN_LIMIT: Duration = Duration::from_secs(2);
+pub const DRAIN_LIMIT: Duration = Duration::from_secs(2);
 /// How often the child's input queue is checked while a paste is still being read.
 const POLL: Duration = Duration::from_millis(5);
 
 /// What the pacer waits with (tests drive a fake one).
-pub(crate) trait PaceClock {
+pub trait PaceClock {
     fn now(&self) -> Instant;
     fn sleep(&mut self, duration: Duration);
 }
 
 /// The real clock: the writer's thread sleeps.
-pub(crate) struct SystemClock;
+pub struct SystemClock;
 
 impl PaceClock for SystemClock {
     fn now(&self) -> Instant {
@@ -53,19 +53,19 @@ impl PaceClock for SystemClock {
 
 /// One PTY's pacing state: when its last paste was written, until the next input waited for it.
 #[derive(Default, Debug)]
-pub(crate) struct PastePacer {
+pub struct PastePacer {
     paste_written_at: Option<Instant>,
 }
 
 impl PastePacer {
     /// A paste was written just now (a paste frame, whose markers the writer added).
-    pub(crate) fn paste_written(&mut self, clock: &impl PaceClock) {
+    pub fn paste_written(&mut self, clock: &impl PaceClock) {
         self.paste_written_at = Some(clock.now());
     }
 
     /// Before input: waits until the program read the paste written before it, then [`SETTLE`] more. `unread` is
     /// the bytes the child has not read yet, or `None` when the PTY cannot say. Returns what it waited.
-    pub(crate) fn settle(
+    pub fn settle(
         &mut self,
         unread: &mut dyn FnMut() -> Option<usize>,
         clock: &mut impl PaceClock,
@@ -94,7 +94,7 @@ impl PastePacer {
     }
 
     /// Writes `payload` with `write`, cut after each paste end marker in it, each piece after [`Self::settle`].
-    pub(crate) fn write<E>(
+    pub fn write<E>(
         &mut self,
         payload: &[u8],
         unread: &mut dyn FnMut() -> Option<usize>,
@@ -113,7 +113,7 @@ impl PastePacer {
 }
 
 /// `payload` cut after each paste end marker: every piece but the last ends with one.
-pub(crate) fn pieces(payload: &[u8]) -> impl Iterator<Item = &[u8]> {
+pub fn pieces(payload: &[u8]) -> impl Iterator<Item = &[u8]> {
     let mut rest = payload;
     std::iter::from_fn(move || {
         if rest.is_empty() {

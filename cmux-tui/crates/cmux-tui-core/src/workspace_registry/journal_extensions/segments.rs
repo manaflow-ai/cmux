@@ -37,7 +37,7 @@ impl Drop for DeleteOfKeptRows<'_> {
 const JOURNAL_VACUUM_STEP_PAGES: u64 = 256;
 
 impl WorkspaceRegistry {
-    pub(crate) fn migrate_journal_auto_vacuum(&self) -> anyhow::Result<AutoVacuumMigration> {
+    pub fn migrate_journal_auto_vacuum(&self) -> anyhow::Result<AutoVacuumMigration> {
         migrate_journal_auto_vacuum(&self.connection.get())
     }
 
@@ -54,7 +54,7 @@ impl WorkspaceRegistry {
     /// pages end the file), while a free page a new row reuses costs
     /// nothing. Only whole steps, so a free list that sits at the reserve
     /// is not trimmed a few pages a commit.
-    pub(crate) fn incremental_journal_vacuum(&self, keep_free_pages: u64) -> anyhow::Result<bool> {
+    pub fn incremental_journal_vacuum(&self, keep_free_pages: u64) -> anyhow::Result<bool> {
         let db = self.connection.get();
         // A legacy registry (auto_vacuum 0) keeps its free pages until it is
         // converted, so they are no work for this call or a later one.
@@ -85,7 +85,7 @@ impl WorkspaceRegistry {
         step_due()
     }
 
-    pub(crate) fn journal_segments(&self) -> anyhow::Result<Vec<JournalSegment>> {
+    pub fn journal_segments(&self) -> anyhow::Result<Vec<JournalSegment>> {
         let db = self.connection.get();
         let mut statement = db.prepare(
             "SELECT segment_id, start_sequence, end_sequence, record_count, codec,
@@ -121,7 +121,7 @@ impl WorkspaceRegistry {
             .collect()
     }
 
-    pub(crate) fn journal_segments_end(&self) -> anyhow::Result<u64> {
+    pub fn journal_segments_end(&self) -> anyhow::Result<u64> {
         let end = self.connection.get().query_row(
             "SELECT COALESCE(MAX(end_sequence), 0) FROM journal_segments",
             [],
@@ -137,7 +137,7 @@ impl WorkspaceRegistry {
     /// The newest checkpoints stay for restore (terminal respawn reads the
     /// newest 16) and every unsealed one stays for the next seal. Returns how
     /// many it deleted.
-    pub(crate) fn prune_journal_checkpoints(&mut self) -> anyhow::Result<usize> {
+    pub fn prune_journal_checkpoints(&mut self) -> anyhow::Result<usize> {
         let deleted = self.connection.get().execute(
             "DELETE FROM journal_checkpoints WHERE checkpoint_id IN (
                SELECT checkpoint_id FROM journal_checkpoints
@@ -155,7 +155,7 @@ impl WorkspaceRegistry {
         Ok(deleted)
     }
 
-    pub(crate) fn begin_journal_segment_seal(
+    pub fn begin_journal_segment_seal(
         &mut self,
         requested_through: u64,
         origin: &str,
@@ -224,7 +224,7 @@ impl WorkspaceRegistry {
         }))
     }
 
-    pub(crate) fn commit_journal_segment_seal(
+    pub fn commit_journal_segment_seal(
         &mut self,
         prepared: PreparedJournalSegmentSeal,
         origin: &str,
@@ -375,7 +375,7 @@ impl WorkspaceRegistry {
 }
 
 impl JournalSegmentSealPlan {
-    pub(crate) fn prepare(
+    pub fn prepare(
         self,
         reader: &SessionJournalReader,
     ) -> anyhow::Result<PreparedJournalSegmentSeal> {

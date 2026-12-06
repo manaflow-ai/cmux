@@ -10,7 +10,7 @@ use super::*;
 
 /// One prepared `commit_terminal`.
 #[derive(Debug)]
-pub(crate) struct TerminalCommitIntent {
+pub struct TerminalCommitIntent {
     mutation: WorkspaceMutation,
     /// Canonical fingerprint.
     fingerprint: String,
@@ -29,7 +29,7 @@ pub(crate) struct TerminalCommitIntent {
 impl WorkspaceRegistry {
     /// Validate one terminal transition for [`Self::commit_terminal`].
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prepare_terminal_commit(
+    pub fn prepare_terminal_commit(
         &self,
         mutation: &WorkspaceMutation,
         fingerprint: &Value,
@@ -68,7 +68,7 @@ impl WorkspaceRegistry {
     /// transaction (one fsync), each under its own SAVEPOINT: an intent that
     /// fails rolls back alone and gets its own error. The caller holds the
     /// registry across prepare and commit, so no other writer runs between.
-    pub(crate) fn commit_terminals_together(
+    pub fn commit_terminals_together(
         &self,
         intents: Vec<TerminalCommitIntent>,
     ) -> anyhow::Result<Vec<Result<TerminalRegistryCommit, String>>> {

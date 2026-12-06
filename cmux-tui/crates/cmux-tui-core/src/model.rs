@@ -20,18 +20,18 @@ mod one_pane_screen;
 mod split_around;
 
 pub use layout_columns::{ColumnDock, DockEdge, DockMode, DockRole, ViewportColumn};
-pub(crate) use layout_columns::{
+pub use layout_columns::{
     ColumnProjection, LONE_DOCK_NEIGHBOR_WIDTH, LayoutColumn, LayoutMutationKey, LayoutResizeOwner,
     dock_columns_are_consistent, dock_flags_are_consistent, flags_are_lone_pinned,
     project_layout_columns,
 };
-#[cfg(test)]
-pub(crate) use layout_columns::{LONE_DOCK_WIDTH, normalize_dock_columns};
-pub(crate) use layout_rows::{LayoutRow, ROW_HEIGHT_PERMILLE};
-pub(crate) use layout_snapshot::ScreenLayoutSnapshot;
+#[cfg(any(test, feature = "test-support"))]
+pub use layout_columns::{LONE_DOCK_WIDTH, normalize_dock_columns};
+pub use layout_rows::{LayoutRow, ROW_HEIGHT_PERMILLE};
+pub use layout_snapshot::ScreenLayoutSnapshot;
 
 #[derive(Debug, Clone)]
-pub(crate) struct LayoutUndoEntry {
+pub struct LayoutUndoEntry {
     pub before: ScreenLayoutSnapshot,
     pub after_revision: u64,
     pub created_panes: Vec<PaneId>,
@@ -43,7 +43,7 @@ pub(crate) struct LayoutUndoEntry {
 
 /// Where a dragged tab came from, and the pane the drag created for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct LayoutUndoTabRestore {
+pub struct LayoutUndoTabRestore {
     pub surface: SurfaceId,
     pub origin_pane: PaneId,
     pub origin_index: usize,
@@ -142,7 +142,7 @@ impl Node {
         }
     }
 
-    pub(crate) fn contains_stack_pane(&self, target: PaneId) -> bool {
+    pub fn contains_stack_pane(&self, target: PaneId) -> bool {
         match self {
             Node::Leaf(_) => false,
             Node::Split { a, b, .. } => {
@@ -152,7 +152,7 @@ impl Node {
         }
     }
 
-    pub(crate) fn expand_stack_pane(&mut self, target: PaneId) -> bool {
+    pub fn expand_stack_pane(&mut self, target: PaneId) -> bool {
         match self {
             Node::Leaf(_) => false,
             Node::Split { a, b, .. } => a.expand_stack_pane(target) || b.expand_stack_pane(target),
@@ -164,7 +164,7 @@ impl Node {
         }
     }
 
-    pub(crate) fn stack_expanded_pane(&self) -> Option<PaneId> {
+    pub fn stack_expanded_pane(&self) -> Option<PaneId> {
         match self {
             Node::Leaf(_) => None,
             Node::Split { a, b, .. } => a.stack_expanded_pane().or_else(|| b.stack_expanded_pane()),
@@ -206,7 +206,7 @@ impl Node {
         }
     }
 
-    pub(crate) fn first_visible_pane(&self) -> PaneId {
+    pub fn first_visible_pane(&self) -> PaneId {
         match self {
             Node::Leaf(pane) => *pane,
             Node::Split { a, .. } => a.first_visible_pane(),
@@ -224,7 +224,7 @@ impl Node {
         }
     }
 
-    pub(crate) fn swap_leaves(&mut self, first: PaneId, second: PaneId) -> bool {
+    pub fn swap_leaves(&mut self, first: PaneId, second: PaneId) -> bool {
         if first == second || !self.contains(first) || !self.contains(second) {
             return false;
         }
@@ -232,7 +232,7 @@ impl Node {
         true
     }
 
-    pub(crate) fn swap_leaf_ids(&mut self, first: PaneId, second: PaneId) {
+    pub fn swap_leaf_ids(&mut self, first: PaneId, second: PaneId) {
         match self {
             Node::Leaf(id) if *id == first => *id = second,
             Node::Leaf(id) if *id == second => *id = first,
@@ -262,7 +262,7 @@ impl Node {
         }
     }
 
-    pub(crate) fn split_leaf(
+    pub fn split_leaf(
         &mut self,
         target: PaneId,
         split_id: SplitId,
@@ -323,7 +323,7 @@ impl Node {
 
     /// Remove a leaf, collapsing its parent split. Returns None when the
     /// whole node was the removed leaf.
-    pub(crate) fn remove_leaf(self, target: PaneId) -> Option<Node> {
+    pub fn remove_leaf(self, target: PaneId) -> Option<Node> {
         match self {
             Node::Leaf(id) if id == target => None,
             leaf @ Node::Leaf(_) => Some(leaf),
@@ -363,7 +363,7 @@ impl Node {
         }
     }
 
-    pub(crate) fn deepest_split_for_pane(&self, target: PaneId, dir: SplitDir) -> Option<SplitId> {
+    pub fn deepest_split_for_pane(&self, target: PaneId, dir: SplitDir) -> Option<SplitId> {
         fn walk(node: &Node, target: PaneId, dir: SplitDir) -> (bool, Option<SplitId>) {
             match node {
                 Node::Leaf(id) => (*id == target, None),
@@ -386,7 +386,7 @@ impl Node {
         walk(self, target, dir).1
     }
 
-    pub(crate) fn set_split_ratio(&mut self, target: SplitId, new_ratio: f32) -> bool {
+    pub fn set_split_ratio(&mut self, target: SplitId, new_ratio: f32) -> bool {
         match self {
             Node::Leaf(_) => false,
             Node::Split { id, ratio, a, b, .. } => {
@@ -404,7 +404,7 @@ impl Node {
     /// Set whether split `target`'s divider is hidden. `Some(true)` when the
     /// value changed, `Some(false)` when it already had that value, `None`
     /// when `target` is not in this tree.
-    pub(crate) fn set_divider_hidden(&mut self, target: SplitId, hidden: bool) -> Option<bool> {
+    pub fn set_divider_hidden(&mut self, target: SplitId, hidden: bool) -> Option<bool> {
         match self {
             Node::Leaf(_) | Node::Stack { .. } => None,
             Node::Split { id, divider_hidden, a, b, .. } => {
@@ -422,7 +422,7 @@ impl Node {
 
     /// Whether split `target`'s divider is hidden, or `None` when `target`
     /// is not in this tree.
-    pub(crate) fn divider_hidden(&self, target: SplitId) -> Option<bool> {
+    pub fn divider_hidden(&self, target: SplitId) -> Option<bool> {
         match self {
             Node::Leaf(_) | Node::Stack { .. } => None,
             Node::Split { id, divider_hidden, a, b, .. } => {
@@ -446,7 +446,7 @@ impl Node {
         }
     }
 
-    pub(crate) fn split_ratio(&self, target: SplitId) -> Option<f32> {
+    pub fn split_ratio(&self, target: SplitId) -> Option<f32> {
         match self {
             Node::Leaf(_) | Node::Stack { .. } => None,
             Node::Split { id, ratio, a, b, .. } => {
@@ -504,14 +504,14 @@ pub struct Screen {
     /// the ordinary single-tree behavior. `root`, `viewport_splits`, and
     /// `viewport_base_width` are derived compatibility projections while
     /// this list is non-empty.
-    pub(crate) layout_columns: Vec<LayoutColumn>,
+    pub layout_columns: Vec<LayoutColumn>,
     /// `floating-panes-v1`: the panes shown above the tiled layout, back to front (model/floating_panes.rs).
-    pub(crate) floating: Vec<cmux_layout_reducer::floating_panes::Floating<PaneId>>,
+    pub floating: Vec<cmux_layout_reducer::floating_panes::Floating<PaneId>>,
     /// Monotonic structural revision used to fence layout undo.
-    pub(crate) layout_revision: u64,
+    pub layout_revision: u64,
     /// In-memory only. Pane processes cannot be resurrected across daemon
     /// restarts, so persisting this history would create unsafe expectations.
-    pub(crate) layout_undo: VecDeque<LayoutUndoEntry>,
+    pub layout_undo: VecDeque<LayoutUndoEntry>,
 }
 
 impl Screen {
@@ -523,7 +523,7 @@ impl Screen {
         })
     }
 
-    pub(crate) fn layout_snapshot_for_coalescing_change(
+    pub fn layout_snapshot_for_coalescing_change(
         &self,
         key: Option<LayoutMutationKey>,
     ) -> Option<ScreenLayoutSnapshot> {
@@ -534,7 +534,7 @@ impl Screen {
         }
     }
 
-    pub(crate) fn record_layout_change(
+    pub fn record_layout_change(
         &mut self,
         before: ScreenLayoutSnapshot,
         created_panes: Vec<PaneId>,
@@ -543,7 +543,7 @@ impl Screen {
         self.record_prepared_layout_change(Some(before), created_panes, coalesce);
     }
 
-    pub(crate) fn record_prepared_layout_change(
+    pub fn record_prepared_layout_change(
         &mut self,
         before: Option<ScreenLayoutSnapshot>,
         created_panes: Vec<PaneId>,
@@ -580,7 +580,7 @@ impl Screen {
     /// Record a same-screen tab drag. `before` is this screen's layout
     /// before the drag; undo moves the tab back and restores it. The entry
     /// creates no pane that undo must close, so it never needs confirmation.
-    pub(crate) fn record_tab_drag_change(
+    pub fn record_tab_drag_change(
         &mut self,
         before: ScreenLayoutSnapshot,
         restore: LayoutUndoTabRestore,
@@ -598,12 +598,12 @@ impl Screen {
         }
     }
 
-    pub(crate) fn invalidate_layout_undo(&mut self) {
+    pub fn invalidate_layout_undo(&mut self) {
         self.layout_revision = self.layout_revision.saturating_add(1);
         self.layout_undo.clear();
     }
 
-    pub(crate) fn restore_layout_snapshot(&mut self, mut snapshot: ScreenLayoutSnapshot) {
+    pub fn restore_layout_snapshot(&mut self, mut snapshot: ScreenLayoutSnapshot) {
         let active_pane = self.active_pane;
         // Focus changes are not structural layout transactions. Preserve their
         // per-stack selection when an undo restores the same pane membership.
@@ -659,16 +659,16 @@ impl Workspace {
 
 /// A count of the workspaces named `workspace-N` by `N`: the highest one is the last key.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct WorkspaceNameNumbers(BTreeMap<usize, usize>);
+pub struct WorkspaceNameNumbers(BTreeMap<usize, usize>);
 
 impl WorkspaceNameNumbers {
     /// The `N` of a name `workspace-N`.
-    pub(crate) fn number(name: &str) -> Option<usize> {
+    pub fn number(name: &str) -> Option<usize> {
         name.strip_prefix("workspace-")?.parse::<usize>().ok()
     }
 
     /// The numbers of `workspaces` (a walk of the list: a restore or an index rebuild).
-    pub(crate) fn of(workspaces: &[Workspace]) -> Self {
+    pub fn of(workspaces: &[Workspace]) -> Self {
         let mut numbers = Self::default();
         for workspace in workspaces {
             numbers.add(&workspace.name);
@@ -676,13 +676,13 @@ impl WorkspaceNameNumbers {
         numbers
     }
 
-    pub(crate) fn add(&mut self, name: &str) {
+    pub fn add(&mut self, name: &str) {
         if let Some(number) = Self::number(name) {
             *self.0.entry(number).or_default() += 1;
         }
     }
 
-    pub(crate) fn remove(&mut self, name: &str) {
+    pub fn remove(&mut self, name: &str) {
         let Some(number) = Self::number(name) else { return };
         if let std::collections::btree_map::Entry::Occupied(mut entry) = self.0.entry(number) {
             *entry.get_mut() -= 1;
@@ -693,7 +693,7 @@ impl WorkspaceNameNumbers {
     }
 
     /// The highest `N`, or 0 when no workspace is named `workspace-N`.
-    pub(crate) fn highest(&self) -> usize {
+    pub fn highest(&self) -> usize {
         self.0.last_key_value().map_or(0, |(number, _)| *number)
     }
 }
@@ -703,11 +703,11 @@ impl WorkspaceNameNumbers {
 #[derive(Clone)]
 pub struct State {
     pub workspaces: Vec<Workspace>,
-    pub(crate) workspace_index_by_id: HashMap<WorkspaceId, usize>,
-    pub(crate) workspace_id_by_key: HashMap<String, WorkspaceId>,
+    pub workspace_index_by_id: HashMap<WorkspaceId, usize>,
+    pub workspace_id_by_key: HashMap<String, WorkspaceId>,
     /// The `N` of each workspace named `workspace-N`, so the next default name reads the
     /// highest one without a walk of the list (`Mux::default_workspace_name`).
-    pub(crate) workspace_name_numbers: WorkspaceNameNumbers,
+    pub workspace_name_numbers: WorkspaceNameNumbers,
     /// Monotonic version of the ordered workspace registry. Pane, screen, and
     /// tab-only mutations do not advance this counter.
     pub workspace_revision: u64,
@@ -717,32 +717,32 @@ pub struct State {
     /// Monotonic version of the public resource tree. Every atomic resource
     /// mutation advances this counter exactly once.
     pub resource_revision: u64,
-    pub(crate) focus_sequence: u64,
+    pub focus_sequence: u64,
     pub active_workspace: usize,
     pub panes: HashMap<PaneId, Pane>,
     /// View placements keyed by daemon-local placement identity.
     pub surfaces: crate::route_table::RouteTable<SurfaceId, Arc<Surface>>,
     /// Stable terminal content kept alive independently of view placement.
-    pub(crate) terminal_catalog: crate::route_table::RouteTable<TerminalPublicId, Arc<Surface>>,
+    pub terminal_catalog: crate::route_table::RouteTable<TerminalPublicId, Arc<Surface>>,
     /// Reverse lookup for catalog owners addressed by daemon-local runtime ID.
-    pub(crate) terminal_catalog_by_runtime:
+    pub terminal_catalog_by_runtime:
         crate::route_table::RouteTable<SurfaceId, TerminalPublicId>,
     /// Host terminal id -> catalog owner (mux/terminal_catalog_index.rs). Copy-on-write and published with the
     /// routes, so the live-terminal lookup reads it with no lock (R-DAEMON-STATE stage S1).
-    pub(crate) terminal_catalog_by_host: crate::route_table::RouteTable<String, TerminalPublicId>,
-    pub(crate) split_screens: HashMap<SplitId, (usize, usize, ScreenId)>,
-    pub(crate) resource_indexes: PublicSlotIndexes,
+    pub terminal_catalog_by_host: crate::route_table::RouteTable<String, TerminalPublicId>,
+    pub split_screens: HashMap<SplitId, (usize, usize, ScreenId)>,
+    pub resource_indexes: PublicSlotIndexes,
     /// The tab creations that have a place (`tab-create-place-v1`): one value for each copy.
-    pub(crate) tab_places: crate::mux::tab_strip::tab_place::SharedPlaceLists,
+    pub tab_places: crate::mux::tab_strip::tab_place::SharedPlaceLists,
 }
 
 impl State {
-    pub(crate) fn next_focus_sequence(&mut self) -> u64 {
+    pub fn next_focus_sequence(&mut self) -> u64 {
         self.focus_sequence = self.focus_sequence.saturating_add(1);
         self.focus_sequence
     }
 
-    pub(crate) fn insert_pane(&mut self, pane: Pane) {
+    pub fn insert_pane(&mut self, pane: Pane) {
         let id = pane.id;
         let public_id = pane.public_id.clone();
         let replaced = self.panes.insert(id, pane);
@@ -757,7 +757,7 @@ impl State {
         }
     }
 
-    pub(crate) fn remove_pane(&mut self, pane: PaneId) -> Option<Pane> {
+    pub fn remove_pane(&mut self, pane: PaneId) -> Option<Pane> {
         let removed = self.panes.remove(&pane);
         if let Some(removed) = removed.as_ref() {
             self.resource_indexes.panes.remove(&removed.public_id);
@@ -768,7 +768,7 @@ impl State {
         removed
     }
 
-    pub(crate) fn push_workspace(&mut self, workspace: Workspace) {
+    pub fn push_workspace(&mut self, workspace: Workspace) {
         let index = self.workspaces.len();
         debug_assert!(!self.workspace_index_by_id.contains_key(&workspace.id));
         debug_assert!(!self.workspace_id_by_key.contains_key(&workspace.key));
@@ -782,14 +782,14 @@ impl State {
 
     /// Rename the workspace at `index` (the rename's only writer of a live workspace's name,
     /// so [`Self::workspace_name_numbers`] follows it).
-    pub(crate) fn set_workspace_name(&mut self, index: usize, name: String) {
+    pub fn set_workspace_name(&mut self, index: usize, name: String) {
         let Some(workspace) = self.workspaces.get_mut(index) else { return };
         self.workspace_name_numbers.remove(&workspace.name);
         self.workspace_name_numbers.add(&name);
         workspace.name = name;
     }
 
-    pub(crate) fn remove_workspace(&mut self, index: usize) -> Workspace {
+    pub fn remove_workspace(&mut self, index: usize) -> Workspace {
         let workspace = self.workspaces.remove(index);
         self.resource_indexes.workspaces.remove(&workspace.public_id);
         self.resource_indexes.workspace_ids.remove(&workspace.id);
@@ -797,7 +797,7 @@ impl State {
         workspace
     }
 
-    pub(crate) fn move_workspace(&mut self, old_index: usize, new_index: usize) {
+    pub fn move_workspace(&mut self, old_index: usize, new_index: usize) {
         let workspace = self.workspaces.remove(old_index);
         self.workspaces.insert(new_index, workspace);
         // Only the workspaces between the two positions changed place; the keys did not change.
@@ -809,7 +809,7 @@ impl State {
         }
     }
 
-    pub(crate) fn rebuild_workspace_indexes(&mut self) {
+    pub fn rebuild_workspace_indexes(&mut self) {
         self.workspace_index_by_id.clear();
         self.workspace_id_by_key.clear();
         self.workspace_name_numbers = WorkspaceNameNumbers::of(&self.workspaces);
@@ -822,7 +822,7 @@ impl State {
     /// Record the durable identity of one tab slot. This is the only writer
     /// of tab identity, so a slot can never disagree with the topology it is
     /// placed in.
-    pub(crate) fn register_tab_identity(
+    pub fn register_tab_identity(
         &mut self,
         slot: SurfaceId,
         identity: &TabResourceIdentity,
@@ -843,7 +843,7 @@ impl State {
     /// Placing a live surface's slot in a pane records the identity the
     /// surface was created with when the topology has none, so a placement
     /// can never leave a tab without durable identity (cx-95uaf).
-    pub(crate) fn register_placed_tab_identity(&mut self, slot: SurfaceId) {
+    pub fn register_placed_tab_identity(&mut self, slot: SurfaceId) {
         if self.resource_indexes.tab_ids.contains_key(&slot)
             && self.resource_indexes.content_ids.contains_key(&slot)
         {
@@ -868,7 +868,7 @@ impl State {
     /// Every placed tab must carry a durable identity. Losing one would make
     /// the next projection tombstone live durable rows, so this fails the
     /// mutation instead of silently dropping the tab.
-    pub(crate) fn ensure_tab_identity_coverage(&self) -> anyhow::Result<()> {
+    pub fn ensure_tab_identity_coverage(&self) -> anyhow::Result<()> {
         for pane in self.panes.values() {
             for slot in &pane.tabs {
                 anyhow::ensure!(
@@ -881,7 +881,7 @@ impl State {
         Ok(())
     }
 
-    pub(crate) fn rebuild_resource_indexes(&mut self) {
+    pub fn rebuild_resource_indexes(&mut self) {
         #[cfg(test)]
         crate::walk_counters::index_rebuild_visited(self.workspaces.len());
         let mut indexes = PublicSlotIndexes::default();
@@ -964,7 +964,7 @@ impl State {
     /// identity its live surface was created with. The fallback repairs a
     /// slot whose record was lost, so one bad slot cannot fail every later
     /// projection; a slot with neither still fails loudly.
-    pub(crate) fn tab_identity_of(
+    pub fn tab_identity_of(
         &self,
         slot: SurfaceId,
     ) -> Option<(TabPublicId, ContentPublicId)> {
@@ -1016,19 +1016,19 @@ impl State {
         Some(*placement)
     }
 
-    pub(crate) fn workspace_index(&self, id: WorkspaceId) -> Option<usize> {
+    pub fn workspace_index(&self, id: WorkspaceId) -> Option<usize> {
         self.workspace_index_by_id.get(&id).copied()
     }
 
-    pub(crate) fn workspace_by_id(&self, id: WorkspaceId) -> Option<&Workspace> {
+    pub fn workspace_by_id(&self, id: WorkspaceId) -> Option<&Workspace> {
         self.workspace_index(id).and_then(|index| self.workspaces.get(index))
     }
 
-    pub(crate) fn workspace_by_key(&self, key: &str) -> Option<&Workspace> {
+    pub fn workspace_by_key(&self, key: &str) -> Option<&Workspace> {
         self.workspace_id_by_key.get(key).and_then(|id| self.workspace_by_id(*id))
     }
 
-    pub(crate) fn workspace_index_by_key(&self, key: &str) -> Option<usize> {
+    pub fn workspace_index_by_key(&self, key: &str) -> Option<usize> {
         self.workspace_id_by_key.get(key).and_then(|id| self.workspace_index(*id))
     }
 

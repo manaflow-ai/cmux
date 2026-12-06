@@ -13,47 +13,7 @@ mod follow;
 mod load;
 mod mark_columns;
 
-pub(crate) fn open_restart_mux(root: &Path, session: &str) -> Arc<Mux> {
-    Mux::from_workspace_registry(
-        session.into(),
-        SurfaceOptions::default(),
-        WorkspaceRegistry::open(root, session).unwrap(),
-        ProviderWorkspaceState::default(),
-        true,
-    )
-    .unwrap()
-}
-
-/// Seeds the restore fixture with its first screen changed by `edit`.
-pub(crate) fn seed(name: &str, edit: impl FnOnce(&mut RegistryScreen)) -> (PathBuf, String) {
-    seed_screens(name, |screens| {
-        let first = restore_screen_id(1);
-        edit(screens.iter_mut().find(|screen| screen.public_id == first).unwrap());
-    })
-}
-
-/// Seeds the restore fixture with its screens changed by `edit`.
-fn seed_screens(name: &str, edit: impl FnOnce(&mut [RegistryScreen])) -> (PathBuf, String) {
-    let root = std::env::temp_dir()
-        .join(format!("cmux-floating-{name}-{}", WorkspacePublicId::random().unwrap()));
-    let session = format!("floating-{name}");
-    let (fixture_snapshot, mut fixture_topology) = resource_restore_fixture();
-    edit(fixture_topology.screens.as_mut_slice());
-    let mut registry = WorkspaceRegistry::open(&root, &session).unwrap();
-    registry
-        .commit_resource_patch(
-            &WorkspaceMutation::daemon(format!("seed-floating-{name}"), "test").unwrap(),
-            "session.restore_fixture",
-            &serde_json::json!({"fixture":"floating"}),
-            None,
-            Some(0),
-            &resource_restore_patch(&fixture_snapshot, &fixture_topology),
-            &serde_json::json!({"restored":true}),
-            &serde_json::json!([{"event":"session.restored"}]),
-        )
-        .unwrap();
-    (root, session)
-}
+pub(crate) use crate::mux::test_fixtures::floating_panes::{open_restart_mux, seed, seed_screens};
 
 /// The stored list of the fixture's first screen.
 fn stored_list(root: &Path, session: &str) -> Vec<Floating<PanePublicId>> {

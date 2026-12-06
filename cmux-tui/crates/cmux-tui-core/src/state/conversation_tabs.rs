@@ -42,7 +42,7 @@ use cmux_json::JsonSet as _;
 /// home workspace starts empty), or a new pane split from a pane
 /// (`conversation-tab-split-v1`).
 #[derive(Debug, Clone)]
-pub(crate) enum ConversationTabTarget {
+pub enum ConversationTabTarget {
     Pane(Option<PaneId>),
     Workspace(WorkspaceId),
     /// A new pane split from a pane that holds only the tab ([`TabSplit`]).
@@ -50,13 +50,13 @@ pub(crate) enum ConversationTabTarget {
 }
 
 /// A created or replayed conversation tab.
-pub(crate) struct ConversationTabOutcome {
-    pub(crate) surface: Arc<Surface>,
-    pub(crate) replayed: bool,
+pub struct ConversationTabOutcome {
+    pub surface: Arc<Surface>,
+    pub replayed: bool,
 }
 
 impl Mux {
-    pub(crate) fn new_conversation_tab_as(
+    pub fn new_conversation_tab_as(
         self: &Arc<Self>,
         actor: &Actor,
         target: ConversationTabTarget,
@@ -244,7 +244,7 @@ impl Mux {
     /// and its harness to `harness` when given ([`swap_agent_session`]).
     /// Returns the record and whether the call was a replay (the tab already
     /// had `session` and that harness).
-    pub(crate) fn bind_conversation_tab_session_as(
+    pub fn bind_conversation_tab_session_as(
         &self,
         actor: &Actor,
         surface: SurfaceId,
@@ -293,14 +293,14 @@ impl Mux {
     }
 
     /// The conversation record of a tab surface, if it is a conversation tab.
-    pub(crate) fn conversation_tab_of(&self, surface: &Surface) -> Option<ConversationTabRecord> {
+    pub fn conversation_tab_of(&self, surface: &Surface) -> Option<ConversationTabRecord> {
         let identity = surface.resource_identity()?;
         let ContentPublicId::Browser(id) = &identity.content_id else { return None };
         self.presentation_snapshot().conversation_tabs.get(id.as_str()).cloned()
     }
 
     /// Drop conversation contents from a `browser.list` result.
-    pub(crate) fn retain_browser_pages(&self, browsers: &mut Value) {
+    pub fn retain_browser_pages(&self, browsers: &mut Value) {
         let presentation = self.presentation_snapshot();
         if let Some(items) = browsers.as_array_mut() {
             items.retain(|item| {
@@ -312,7 +312,7 @@ impl Mux {
     }
 
     /// `browser.get` of a conversation content is refused (`validation.invalid`).
-    pub(crate) fn refuse_conversation_content(&self, browser: &Value) -> Result<(), ResourceError> {
+    pub fn refuse_conversation_content(&self, browser: &Value) -> Result<(), ResourceError> {
         let conversation = browser["id"]
             .as_str()
             .is_some_and(|id| self.presentation_snapshot().conversation_tabs.contains_key(id));
@@ -326,7 +326,7 @@ impl Mux {
     }
 
     /// v2 browser operations refuse a conversation tab (`validation.invalid`).
-    pub(crate) fn refuse_conversation_browser(
+    pub fn refuse_conversation_browser(
         &self,
         surface: &Surface,
     ) -> Result<(), ResourceError> {
@@ -346,7 +346,7 @@ impl Mux {
     }
 
     /// Raw browser commands refuse a conversation tab (`validation.invalid`).
-    pub(crate) fn refuse_conversation_tab(&self, surface: &Surface) -> anyhow::Result<()> {
+    pub fn refuse_conversation_tab(&self, surface: &Surface) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.conversation_tab_of(surface).is_none(),
             "bad request: a conversation tab is not a browser page"
@@ -360,10 +360,10 @@ impl Mux {
 }
 
 /// Key-less test form: acts as the daemon (P8 landing 3a).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[allow(dead_code, reason = "test convenience")]
 impl Mux {
-    pub(crate) fn new_conversation_tab(
+    pub fn new_conversation_tab(
         self: &Arc<Self>,
         target: ConversationTabTarget,
         record: ConversationTabRecord,

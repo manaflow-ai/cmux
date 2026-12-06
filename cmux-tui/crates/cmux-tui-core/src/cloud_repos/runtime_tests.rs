@@ -458,21 +458,6 @@ fn cloud_repo_runtime_transport_failure_keeps_saved_job_for_resume() {
 }
 
 #[test]
-fn cloud_repo_runtime_uses_actual_bound_custom_daemon_socket() {
-    let fixture = Fixture::new();
-    let path = fixture.root.join("custom-daemon.sock");
-    let pending = (crate::server_hooks::server_hooks().serve_session_socket_for_test)(
-        &fixture.session,
-        path.clone(),
-        fixture.mux.clone(),
-    )
-    .expect("serve the test session socket");
-    let runtime = Runtime::new(&fixture.mux, fixture.root.join("home"));
-    assert_eq!(runtime.seed_socket, path);
-    drop(pending);
-}
-
-#[test]
 fn cloud_repo_runtime_resumes_saved_seed_job_without_starting_a_duplicate() {
     let fixture = Fixture::new();
     store::set_job(

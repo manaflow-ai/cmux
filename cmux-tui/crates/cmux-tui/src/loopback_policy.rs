@@ -3,11 +3,11 @@
 
 /// `server.loopback_forward` from cmux-tui.json. An invalid value turns
 /// forwarding off instead of widening access.
-use cmux_tui_core::server::loopback_forward::MuxLoopbackForwardExt;
+use cmux_tui_core_server::loopback_forward::MuxLoopbackForwardExt;
 pub(crate) fn loopback_forward_policy(
     value: Option<&serde_json::Value>,
-) -> cmux_tui_core::server::LoopbackForwardPolicy {
-    use cmux_tui_core::server::LoopbackForwardPolicy;
+) -> cmux_tui_core_server::LoopbackForwardPolicy {
+    use cmux_tui_core_server::LoopbackForwardPolicy;
     let Some(value) = value else { return LoopbackForwardPolicy::default() };
     match LoopbackForwardPolicy::from_config_value(value) {
         Ok(policy) => policy,
@@ -25,7 +25,7 @@ pub(crate) fn loopback_forward_policy(
 /// forwarded connection (the audit trail beside `loopback-status`).
 pub(crate) fn install(
     mux: &cmux_tui_core::Mux,
-    policy: cmux_tui_core::server::LoopbackForwardPolicy,
+    policy: cmux_tui_core_server::LoopbackForwardPolicy,
 ) {
     mux.set_loopback_forward_policy(policy);
     mux.set_loopback_forward_audit_reporter(std::sync::Arc::new(|line| {
@@ -37,7 +37,7 @@ pub(crate) fn install(
 /// page can never reach the daemon itself. Port 0 (not yet bound) is skipped.
 #[cfg(unix)]
 pub(crate) fn deny_daemon_listener_ports<const N: usize>(
-    policy: &mut cmux_tui_core::server::LoopbackForwardPolicy,
+    policy: &mut cmux_tui_core_server::LoopbackForwardPolicy,
     addresses: [Option<std::net::SocketAddr>; N],
 ) {
     for address in addresses.into_iter().flatten().filter(|address| address.port() != 0) {

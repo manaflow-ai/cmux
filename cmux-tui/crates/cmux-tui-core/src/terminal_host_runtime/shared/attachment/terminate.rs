@@ -39,7 +39,7 @@ impl HostAttachment {
         Ok(())
     }
 
-    pub(crate) fn terminate_before_reader_taken(&mut self) -> anyhow::Result<()> {
+    pub fn terminate_before_reader_taken(&mut self) -> anyhow::Result<()> {
         let request_id = self.next_request.fetch_add(1, Ordering::Relaxed);
         anyhow::ensure!(request_id != 0, "terminal host control request id exhausted");
         let mut request = Frame::new(MessageKind::Terminate, Vec::new());
@@ -119,7 +119,7 @@ impl HostAttachment {
 
     /// After [`Self::request_termination`]: the host's exit receipt, waited
     /// for as long as [`Self::terminate_and_wait_for_exit`] waits.
-    pub(crate) fn wait_for_requested_exit(&mut self) -> anyhow::Result<TerminalHostExitRecord> {
+    pub fn wait_for_requested_exit(&mut self) -> anyhow::Result<TerminalHostExitRecord> {
         let deadline = Instant::now()
             .checked_add(HOST_LAUNCH_ROLLBACK_WAIT)
             .ok_or_else(|| anyhow::anyhow!("terminal-host termination timeout overflow"))?;

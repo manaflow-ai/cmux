@@ -48,7 +48,7 @@ impl NotificationSource {
     /// The source of a durable notification written before sources existed,
     /// from its idempotency key: agent hooks mint `agent-hook-notification-*`;
     /// every other producer then was `notify` or `notification.create`.
-    pub(crate) fn from_legacy_key(idempotency_key: &str) -> Self {
+    pub fn from_legacy_key(idempotency_key: &str) -> Self {
         if idempotency_key.starts_with("agent-hook-notification-") {
             NotificationSource::Agent
         } else {
@@ -117,7 +117,7 @@ pub struct ResourceNotification {
     pub workspace_id: Option<WorkspacePublicId>,
     pub created_at_ms: u64,
     pub source: NotificationSource,
-    pub(crate) surface: Option<SurfaceId>,
+    pub surface: Option<SurfaceId>,
     /// false: the app shows no desktop banner (`notify --desktop false`).
     pub desktop: bool,
     /// true: the banner takes a typed reply for the terminal (`notify --reply`).
@@ -139,7 +139,7 @@ impl NotificationPoster {
     /// The poster of a terminal whose PTY child is `pid`: `group` finds the foreground
     /// process-group leader of `pid`, `executable` names a process. One group lookup, so the PID
     /// and the executable always name the same program even while the foreground changes.
-    pub(crate) fn of_terminal(
+    pub fn of_terminal(
         pid: u32,
         group: impl Fn(u32) -> Option<u32>,
         executable: impl Fn(u32) -> Option<String>,

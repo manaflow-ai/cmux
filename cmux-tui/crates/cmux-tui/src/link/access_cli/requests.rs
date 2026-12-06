@@ -168,7 +168,7 @@ fn default_socket() -> Result<PathBuf, Failure> {
     if let Some(socket) = std::env::var_os("CMUX_TUI_SOCKET").filter(|socket| !socket.is_empty()) {
         return Ok(PathBuf::from(socket));
     }
-    cmux_tui_core::server::try_default_socket_path("cloud")
+    cmux_tui_core_server::try_default_socket_path("cloud")
         .map_err(|error| Failure::new("no_socket", format!("{error:#}")))
 }
 

@@ -23,7 +23,7 @@ pub use resource_projection::{
     CommitSpans, ProjectionSpans, ResourceProjectionSnapshot, ResourceProjectionStats,
 };
 mod command_stats;
-pub(crate) use command_stats::{
+pub use command_stats::{
     ClientKind, CommandStats, ConnectionKind, answered_later, line_is_named,
 };
 pub use command_stats::{CommandConnections, CommandRow, CommandStatsSnapshot};
@@ -39,22 +39,22 @@ pub use disk_usage::{
     JOURNAL_KIND_BUDGETS, REGISTRY_BYTES_PER_SESSION_PER_DAY, bytes_per_day, journal_kind_budget,
     read_disk_usage,
 };
-#[cfg(test)]
-pub(crate) use disk_usage::{journal_bytes_by_kind, read_segments_for_test};
+#[cfg(any(test, feature = "test-support"))]
+pub use disk_usage::{journal_bytes_by_kind, read_segments_for_test};
 pub use long_connections::LongConnectionsFull;
 pub use terminal_seats::{
     HostSeat, HostSeating, KeptHost, KeptHostSeat, KeptSeatClass, KeptSeatClassNow, SeatedTerminal,
     TerminalSeat,
 };
 mod hook_queue;
-pub(crate) mod request_log;
+pub mod request_log;
 mod write_path;
 pub use hook_queue::{
     HOOK_SPOOL_DIR, HOOK_SPOOL_DROPPED_EVENTS, HOOK_SPOOL_UNDELIVERABLE_EVENTS, HookQueueSnapshot,
     JOURNAL_APPEND_LONGEST_WAIT, add_undeliverable_hook_events, drop_session_hook_queues,
     hook_spool_dir, names_this_file, open_spool_file, queue_prefix, spool_name_part,
 };
-pub(crate) use write_path::writer_took_registry_lock;
+pub use write_path::writer_took_registry_lock;
 pub use write_path::{WritePathSnapshot, WritePathStats};
 
 /// Sub-buckets per power of two. Four keeps the reported percentile within
@@ -274,7 +274,7 @@ impl LockStats {
 
     /// From now on, a hold of this lock (`name`) of [`LOCK_STALL_THRESHOLD`] or more gets a
     /// line in `log` with the holder's site.
-    pub(crate) fn report_long_holds(
+    pub fn report_long_holds(
         &self,
         name: &'static str,
         log: std::sync::Arc<request_log::RequestLog>,
@@ -580,21 +580,21 @@ impl JournalWriterStats {
 
     /// Call before the event becomes visible to the writer, so a drain can
     /// never observe a depth below the events it removes.
-    pub(crate) fn enqueued(&self, lane: JournalLane) {
+    pub fn enqueued(&self, lane: JournalLane) {
         self.queued(lane).fetch_add(1, Ordering::Relaxed);
     }
 
     /// Events of `lane` that producers queued and the writer has not drained.
-    pub(crate) fn queued_depth(&self, lane: JournalLane) -> usize {
+    pub fn queued_depth(&self, lane: JournalLane) -> usize {
         self.queued(lane).load(Ordering::Relaxed)
     }
 
     /// Undo [`Self::enqueued`] when the channel refused the event.
-    pub(crate) fn enqueue_failed(&self, lane: JournalLane) {
+    pub fn enqueue_failed(&self, lane: JournalLane) {
         self.drained(lane, 1);
     }
 
-    pub(crate) fn drained(&self, lane: JournalLane, count: usize) {
+    pub fn drained(&self, lane: JournalLane, count: usize) {
         // Saturate so a miscounted path degrades to a wrong gauge, never a
         // wrapped one.
         let _ = self.queued(lane).fetch_update(Ordering::Relaxed, Ordering::Relaxed, |depth| {
@@ -762,13 +762,13 @@ pub struct ConnectionStats {
 
 impl ConnectionStats {
     /// The request counters of the session (`diagnostics/command_stats.rs`).
-    pub(crate) fn commands(&self) -> &std::sync::Arc<CommandStats> {
+    pub fn commands(&self) -> &std::sync::Arc<CommandStats> {
         &self.commands
     }
 
     /// Opens the session's slow request log in `directory`, once, with `clock` as its wall
     /// clock; the log, if there is one.
-    pub(crate) fn open_request_log(
+    pub fn open_request_log(
         &self,
         directory: &std::path::Path,
         clock: request_log::Clock,
@@ -782,7 +782,7 @@ impl ConnectionStats {
     }
 
     /// The session's slow request log, when it is open.
-    pub(crate) fn request_log(&self) -> Option<&std::sync::Arc<request_log::RequestLog>> {
+    pub fn request_log(&self) -> Option<&std::sync::Arc<request_log::RequestLog>> {
         self.request_log.get()
     }
 

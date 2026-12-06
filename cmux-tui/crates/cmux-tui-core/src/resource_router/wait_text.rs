@@ -14,7 +14,7 @@ use crate::resource::ResourceError;
 /// What one `terminal.wait` reads on each check. With `new` it holds a
 /// tracked row of the terminal's page list, released under the terminal
 /// lock when the wait ends (as every other access to it is).
-pub(crate) struct WaitText<'a> {
+pub struct WaitText<'a> {
     surface: &'a Surface,
     anchor: Option<TrackedScreenPoint>,
 }
@@ -22,7 +22,7 @@ pub(crate) struct WaitText<'a> {
 impl<'a> WaitText<'a> {
     /// The wait's text source for the request `fields`: an anchor on the
     /// cursor's line now when `new` is true, else the live screen.
-    pub(crate) fn start(
+    pub fn start(
         surface: &'a Surface,
         fields: &Map<String, Value>,
     ) -> Result<Self, ResourceError> {
@@ -41,7 +41,7 @@ impl<'a> WaitText<'a> {
 
     /// The text to match now: the live screen's rows, or the logical lines
     /// printed after the anchored line.
-    pub(crate) fn read(&self) -> Result<String, ResourceError> {
+    pub fn read(&self) -> Result<String, ResourceError> {
         self.surface
             .try_with_terminal(|terminal| match &self.anchor {
                 Some(anchor) => terminal.text_after_anchor(anchor),

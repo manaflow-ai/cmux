@@ -11,7 +11,7 @@ fn daemon_shutdown_event_marks_the_following_eof_as_expected() {
         test_session(Box::new(CloseTrackingWriter { closed: Arc::new(AtomicBool::new(false)) }));
 
     session.handle_line(json!({
-        "event": cmux_tui_core::server::DAEMON_SHUTDOWN_EVENT,
+        "event": cmux_tui_core_server::DAEMON_SHUTDOWN_EVENT,
     }));
     session.disconnect_transport_with_reason(Some("the daemon closed the connection".into()));
 
@@ -53,11 +53,11 @@ fn a_request_refused_during_a_pending_shutdown_ends_as_daemon_shutdown() {
         "id": id,
         "ok": false,
         "error": "daemon shutdown is in progress; request was not executed",
-        "error_code": cmux_tui_core::server::DAEMON_SHUTDOWN_PENDING_CODE,
+        "error_code": cmux_tui_core_server::DAEMON_SHUTDOWN_PENDING_CODE,
     }));
     std::thread::sleep(Duration::from_millis(50));
     session.handle_line(json!({
-        "event": cmux_tui_core::server::DAEMON_SHUTDOWN_EVENT,
+        "event": cmux_tui_core_server::DAEMON_SHUTDOWN_EVENT,
     }));
 
     let error = worker
@@ -99,7 +99,7 @@ fn a_request_refused_during_a_cancelled_shutdown_stays_rejected() {
         "id": id,
         "ok": false,
         "error": "daemon shutdown is in progress; request was not executed",
-        "error_code": cmux_tui_core::server::DAEMON_SHUTDOWN_PENDING_CODE,
+        "error_code": cmux_tui_core_server::DAEMON_SHUTDOWN_PENDING_CODE,
     }));
 
     let (result, logs) = worker.join().expect("request worker panicked");
@@ -112,7 +112,7 @@ fn a_request_refused_during_a_cancelled_shutdown_stays_rejected() {
     );
     assert_eq!(
         error.downcast_ref::<RemoteRequestError>().and_then(RemoteRequestError::rejection_code),
-        Some(cmux_tui_core::server::DAEMON_SHUTDOWN_PENDING_CODE),
+        Some(cmux_tui_core_server::DAEMON_SHUTDOWN_PENDING_CODE),
         "{error:#}"
     );
 }
@@ -134,7 +134,7 @@ fn daemon_shutdown_event_cancels_an_inflight_request_as_expected() {
         std::thread::yield_now();
     }
     session.handle_line(json!({
-        "event": cmux_tui_core::server::DAEMON_SHUTDOWN_EVENT,
+        "event": cmux_tui_core_server::DAEMON_SHUTDOWN_EVENT,
     }));
 
     let error = worker

@@ -301,9 +301,9 @@ pub(super) fn apply_cli(
             // tab-create-terminal-after-v1; an older daemon gets the strip's
             // end, as before).
             let capability = if creates_browser {
-                cmux_tui_core::server::TAB_CREATE_BROWSER_AFTER_CAPABILITY
+                cmux_tui_core_server::TAB_CREATE_BROWSER_AFTER_CAPABILITY
             } else {
-                cmux_tui_core::server::TAB_CREATE_TERMINAL_AFTER_CAPABILITY
+                cmux_tui_core_server::TAB_CREATE_TERMINAL_AFTER_CAPABILITY
             };
             let after = super::launch_credential::advertises(reader, daemon_socket, capability)
                 .then(|| {

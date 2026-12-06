@@ -8,15 +8,15 @@ use base64::Engine as _;
 use sha2::Digest as _;
 
 /// The clock window the specification asks for.
-pub(crate) const TIME_WINDOW_SECS: u64 = 60;
+pub const TIME_WINDOW_SECS: u64 = 60;
 /// Elements kept per command; the minimum a terminal must take is 64.
-pub(crate) const MAX_ARGV: usize = 256;
+pub const MAX_ARGV: usize = 256;
 /// Keys this terminal implements (what `need` may name).
 const IMPLEMENTED: &[&str] = &["pid", "time", "mac", "argv", "cwd", "clear", "need"];
 
 /// What one report asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Verdict {
+pub enum Verdict {
     /// No effect at all: reserved body, bad or missing mac, bad or stale
     /// time, no usable pid.
     Ignore,
@@ -31,7 +31,7 @@ pub(crate) enum Verdict {
 /// Checks `body` (the bytes after `7577;`) against the pane's `token` at
 /// `now_secs`. `last_time(pid)` is the time of the last accepted report of
 /// that pid on this pane.
-pub(crate) fn evaluate(
+pub fn evaluate(
     body: &[u8],
     token: &str,
     now_secs: u64,

@@ -6,20 +6,20 @@ use super::*;
 impl WorkspaceRegistry {
     /// Full topology reads on this thread (test hook).
     #[cfg(test)]
-    pub(crate) fn full_topology_reads_for_test() -> u64 {
+    pub fn full_topology_reads_for_test() -> u64 {
         FULL_TOPOLOGY_READS.with(Cell::get)
     }
 
     /// Side table rows that loads on this thread read for a screen they did
     /// not load (test hook).
     #[cfg(test)]
-    pub(crate) fn other_screen_side_rows_read_for_test() -> u64 {
+    pub fn other_screen_side_rows_read_for_test() -> u64 {
         screen_rows::other_screen_side_rows_read_for_test()
     }
 
     /// The stored subtrees of `workspaces` only; see
     /// [`load_resource_topology_scoped`].
-    pub(crate) fn resource_topology_scoped(
+    pub fn resource_topology_scoped(
         &self,
         workspaces: &[WorkspacePublicId],
     ) -> anyhow::Result<ResourceTopologySnapshot> {
@@ -35,7 +35,7 @@ impl WorkspaceRegistry {
     /// screen of `workspaces` only, for a projection that removes and moves
     /// no workspace (a created view). It reads no row of another workspace,
     /// so its cost does not follow the count of workspaces.
-    pub(crate) fn resource_topology_of_scope(
+    pub fn resource_topology_of_scope(
         &self,
         workspaces: &[WorkspacePublicId],
     ) -> anyhow::Result<ResourceTopologySnapshot> {
@@ -51,7 +51,7 @@ impl WorkspaceRegistry {
     }
 
     /// Whether the store holds a live row of this workspace.
-    pub(crate) fn workspace_row_is_live(
+    pub fn workspace_row_is_live(
         &self,
         workspace: &WorkspacePublicId,
     ) -> anyhow::Result<bool> {
@@ -68,7 +68,7 @@ impl WorkspaceRegistry {
     }
 
     /// How many live workspace rows the store holds.
-    pub(crate) fn live_workspace_row_count(&self) -> anyhow::Result<usize> {
+    pub fn live_workspace_row_count(&self) -> anyhow::Result<usize> {
         let count = self.connection.get().query_row(
             "SELECT COUNT(*) FROM resource_workspaces WHERE deleted_revision IS NULL",
             [],
@@ -85,7 +85,7 @@ impl WorkspaceRegistry {
     /// the focus leaves and of the one it goes to (two screens at most),
     /// which its public deltas restate. The rest of the topology is not
     /// read: the whole of it made every create read the session.
-    pub(crate) fn resource_topology_for_workspace_commit(
+    pub fn resource_topology_for_workspace_commit(
         &self,
         live: &[RegistryWorkspace],
         active: Option<&WorkspacePublicId>,
@@ -124,7 +124,7 @@ impl WorkspaceRegistry {
     /// for that case): the frame of the two ends of a focus move only (the workspace the focus
     /// leaves and `active`, which may be the new one, without a row yet), and their active
     /// screens' subtrees when the focus moves. No row of another workspace is read.
-    pub(crate) fn resource_topology_for_workspace_insert(
+    pub fn resource_topology_for_workspace_insert(
         &self,
         active: Option<&WorkspacePublicId>,
     ) -> anyhow::Result<ResourceTopologySnapshot> {
@@ -158,7 +158,7 @@ impl WorkspaceRegistry {
     /// The stored subtrees of the active workspace and of `workspaces`: what
     /// a focus change reads, since it changes only the workspace it leaves and
     /// the one it focuses. One frame read names the active workspace.
-    pub(crate) fn resource_topology_with_active(
+    pub fn resource_topology_with_active(
         &self,
         workspaces: &[WorkspacePublicId],
     ) -> anyhow::Result<ResourceTopologySnapshot> {
@@ -188,7 +188,7 @@ impl WorkspaceRegistry {
 
     /// One terminal's durable record unless it is tombstoned, as
     /// [`Self::terminal_snapshot`] lists it.
-    pub(crate) fn live_terminal_record(
+    pub fn live_terminal_record(
         &self,
         terminal_id: &str,
     ) -> anyhow::Result<Option<RegistryTerminal>> {
@@ -199,7 +199,7 @@ impl WorkspaceRegistry {
 
     /// The host of every active stored terminal row that a live tab of
     /// `panes` shows, keyed by terminal public id.
-    pub(crate) fn active_terminal_hosts_of_panes(
+    pub fn active_terminal_hosts_of_panes(
         &self,
         panes: &[PanePublicId],
     ) -> anyhow::Result<HashMap<TerminalPublicId, String>> {
@@ -225,7 +225,7 @@ impl WorkspaceRegistry {
     }
 
     /// One live browser row, or `None` when it is gone.
-    pub(crate) fn live_browser(
+    pub fn live_browser(
         &self,
         browser_id: &BrowserPublicId,
     ) -> anyhow::Result<Option<RegistryBrowser>> {
@@ -234,7 +234,7 @@ impl WorkspaceRegistry {
     }
 
     /// The live tab rows that show `content_id`, in no particular order.
-    pub(crate) fn resource_tabs_of_content(
+    pub fn resource_tabs_of_content(
         &self,
         content_id: &str,
     ) -> anyhow::Result<Vec<RegistryTab>> {
@@ -243,7 +243,7 @@ impl WorkspaceRegistry {
 
     /// Whether a live `resource` row ("screen", "pane" or "tab") has this
     /// public id.
-    pub(crate) fn resource_is_live(&self, resource: &str, public_id: &str) -> anyhow::Result<bool> {
+    pub fn resource_is_live(&self, resource: &str, public_id: &str) -> anyhow::Result<bool> {
         let table = match resource {
             "screen" => "resource_screens",
             "pane" => "resource_panes",
@@ -270,7 +270,7 @@ thread_local! {
 /// Load the live resource topology from `connection`. The registry's
 /// snapshot and the startup repair (which runs inside the open transaction,
 /// before this open's generation exists) share it.
-pub(crate) fn load_resource_topology(
+pub fn load_resource_topology(
     connection: &Connection,
     session_id: SessionPublicId,
     generation: String,
@@ -293,7 +293,7 @@ pub(crate) fn load_resource_topology(
 /// `pane.list` with no scope reads. No tabs, no browsers and no screen side
 /// tables: a pane's public value names its screen's workspace, active pane
 /// and zoomed pane only.
-pub(crate) fn load_session_panes(
+pub fn load_session_panes(
     connection: &Connection,
     session_id: SessionPublicId,
     generation: String,
@@ -307,7 +307,7 @@ pub(crate) fn load_session_panes(
 /// The stored panes and tabs of the whole session, with the frame: what a
 /// `tab.list` with no scope reads. No screens and no browsers: a tab's
 /// public value names its pane's active tab only.
-pub(crate) fn load_session_tabs(
+pub fn load_session_tabs(
     connection: &Connection,
     session_id: SessionPublicId,
     generation: String,
@@ -320,7 +320,7 @@ pub(crate) fn load_session_tabs(
 
 /// The stored terminal tabs of the whole session, in the full load's order:
 /// what a `terminal.list` with no scope reads.
-pub(crate) fn load_terminal_tabs(connection: &Connection) -> anyhow::Result<Vec<RegistryTab>> {
+pub fn load_terminal_tabs(connection: &Connection) -> anyhow::Result<Vec<RegistryTab>> {
     load_tabs(connection, " AND t.content_kind = 'terminal'", &[])
 }
 
@@ -328,7 +328,7 @@ pub(crate) fn load_terminal_tabs(connection: &Connection) -> anyhow::Result<Vec<
 /// `workspaces` only, with the complete workspace list, active workspace and
 /// revision. A scoped projection diffs against this, so its read cost follows
 /// the size of the workspaces it changes, not the size of the session.
-pub(crate) fn load_resource_topology_scoped(
+pub fn load_resource_topology_scoped(
     connection: &Connection,
     session_id: SessionPublicId,
     generation: String,
@@ -378,7 +378,7 @@ fn load_subtrees(
 /// One live tab row and whether its pane shows it (the tab is its pane's
 /// active tab), by point reads: what a restatement of one tab needs,
 /// whatever the size of the session. `None` when the tab has no live row.
-pub(crate) fn load_tab_with_focus(
+pub fn load_tab_with_focus(
     connection: &Connection,
     tab_id: &str,
 ) -> anyhow::Result<Option<(RegistryTab, bool)>> {
@@ -399,7 +399,7 @@ pub(crate) fn load_tab_with_focus(
 }
 
 /// Revision, active workspace and every live workspace's active screen.
-pub(crate) fn load_topology_frame(
+pub fn load_topology_frame(
     connection: &Connection,
     session_id: SessionPublicId,
     generation: String,

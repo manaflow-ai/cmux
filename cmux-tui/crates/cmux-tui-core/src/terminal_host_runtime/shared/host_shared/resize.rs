@@ -4,7 +4,7 @@ use super::*;
 use crate::panic_free::RecoverPoison;
 
 impl HostShared {
-    pub(crate) fn set_viewer_size(
+    pub fn set_viewer_size(
         &self,
         client: u64,
         cols: u16,
@@ -33,7 +33,7 @@ impl HostShared {
         Ok(acknowledgement_queued)
     }
 
-    pub(crate) fn remove_viewer_size(&self, client: u64) {
+    pub fn remove_viewer_size(&self, client: u64) {
         let _ = mutate_viewer_sizes(
             &self.viewer_sizes,
             |viewer_sizes| viewer_sizes.release(client),
@@ -41,7 +41,7 @@ impl HostShared {
         );
     }
 
-    pub(crate) fn apply_viewer_minimum(
+    pub fn apply_viewer_minimum(
         &self,
         desired: Option<(u16, u16)>,
         acknowledge_with_replay: bool,
@@ -146,7 +146,7 @@ impl HostShared {
 
     /// The parser's resize when the PTY has not changed yet (tests).
     #[cfg(test)]
-    pub(crate) fn apply_parser_resize(
+    pub fn apply_parser_resize(
         &self,
         cols: u16,
         rows: u16,
@@ -170,7 +170,7 @@ impl HostShared {
     /// already holds the new size; a failure before the grid changes puts
     /// the PTY back to `pty_previous`.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn apply_parser_resize_after_pty(
+    pub fn apply_parser_resize_after_pty(
         &self,
         cols: u16,
         rows: u16,

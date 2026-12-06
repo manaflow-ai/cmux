@@ -6,7 +6,7 @@ use super::{LayoutColumn, Node, Screen};
 use crate::{PaneId, SplitId};
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ScreenLayoutSnapshot {
+pub struct ScreenLayoutSnapshot {
     pub root: Node,
     pub active_pane: PaneId,
     pub zoomed_pane: Option<PaneId>,
@@ -18,7 +18,7 @@ pub(crate) struct ScreenLayoutSnapshot {
 }
 
 impl Screen {
-    pub(crate) fn layout_snapshot(&self) -> ScreenLayoutSnapshot {
+    pub fn layout_snapshot(&self) -> ScreenLayoutSnapshot {
         ScreenLayoutSnapshot {
             root: self.root.clone(),
             active_pane: self.active_pane,

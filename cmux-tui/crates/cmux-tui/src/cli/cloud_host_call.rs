@@ -110,7 +110,7 @@ pub(in crate::cli) fn carry(
         Answer::Refused(json!({"code": "transport.failed", "message": message, "details": {},
                                "retryable": true}))
     };
-    let mut stream = match cmux_tui_core::server::connect_session_socket(socket, derived) {
+    let mut stream = match cmux_tui_core_server::connect_session_socket(socket, derived) {
         Ok(stream) => stream,
         Err(error) => return failed(format!("cmux: cannot reach this machine's daemon: {error}")),
     };

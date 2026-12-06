@@ -35,13 +35,13 @@ use super::liveness::{LeaseKind, lock_file, unlock_file};
 
 /// Proof that a directory is ours and owner-only ([`file_owner`]).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct FileOwner {
+pub struct FileOwner {
     _proven: (),
 }
 
 /// The directory `path` is owned by our token user and its DACL allows only
 /// that user; otherwise `PermissionDenied`.
-pub(crate) fn file_owner(path: &Path) -> io::Result<FileOwner> {
+pub fn file_owner(path: &Path) -> io::Result<FileOwner> {
     let me = cmux::local_socket::win::current_identity()?;
     let owner = cmux::local_socket::win::owner_of(path)?;
     if owner != me.user_sid
@@ -61,45 +61,45 @@ fn is_reparse_point(metadata: &fs::Metadata) -> bool {
 
 /// A regular file (not a link or other reparse point) in a directory that
 /// [`file_owner`] proved ours and owner-only.
-pub(crate) fn is_private_file(metadata: &fs::Metadata, _owner: FileOwner) -> bool {
+pub fn is_private_file(metadata: &fs::Metadata, _owner: FileOwner) -> bool {
     metadata.file_type().is_file() && !is_reparse_point(metadata)
 }
 
 /// Always true: a hard link needs write-attributes access to the file, which
 /// the owner-only DACL gives nobody else, and we never link records.
-pub(crate) fn has_single_link(_metadata: &fs::Metadata) -> bool {
+pub fn has_single_link(_metadata: &fs::Metadata) -> bool {
     true
 }
 
 /// This user's endpoint directory (`endpoint.rs`).
-pub(crate) fn endpoint_dir(_owner: FileOwner) -> PathBuf {
+pub fn endpoint_dir(_owner: FileOwner) -> PathBuf {
     endpoint::endpoint_dir()
 }
 
 /// The only endpoint a record of ours may name: this user's endpoint
 /// directory (`endpoint.rs`).
-pub(crate) fn canonical_endpoint(_owner: FileOwner, terminal_id: &str) -> PathBuf {
+pub fn canonical_endpoint(_owner: FileOwner, terminal_id: &str) -> PathBuf {
     endpoint::endpoint_dir().join(format!("{terminal_id}.sock"))
 }
 
 /// Windows keeps one flat endpoint directory per user (no per-install
 /// directory yet, cx-t2sqm.13).
-pub(crate) fn install_endpoint_dir(owner: FileOwner, _record_root: &Path) -> PathBuf {
+pub fn install_endpoint_dir(owner: FileOwner, _record_root: &Path) -> PathBuf {
     endpoint_dir(owner)
 }
 
 /// The directory [`host_endpoint`] binds in.
-pub(crate) fn host_endpoint_dir(owner: FileOwner, _record_root: &Path) -> PathBuf {
+pub fn host_endpoint_dir(owner: FileOwner, _record_root: &Path) -> PathBuf {
     endpoint_dir(owner)
 }
 
 /// Where a new host binds its endpoint.
-pub(crate) fn host_endpoint(owner: FileOwner, _record_root: &Path, terminal_id: &str) -> PathBuf {
+pub fn host_endpoint(owner: FileOwner, _record_root: &Path, terminal_id: &str) -> PathBuf {
     canonical_endpoint(owner, terminal_id)
 }
 
 /// The endpoints a record may name.
-pub(crate) fn canonical_endpoints(
+pub fn canonical_endpoints(
     owner: FileOwner,
     record_root: &Path,
     terminal_id: &str,
@@ -111,14 +111,14 @@ pub(crate) fn canonical_endpoints(
 /// An AF_UNIX socket file is a reparse point (`IO_REPARSE_TAG_AF_UNIX`);
 /// std does not expose the tag, so any non-directory reparse point counts.
 /// Callers only remove such an entry inside our owner-only directory.
-pub(crate) fn is_endpoint_file(metadata: &fs::Metadata) -> bool {
+pub fn is_endpoint_file(metadata: &fs::Metadata) -> bool {
     !metadata.is_dir() && is_reparse_point(metadata)
 }
 
 /// Opens a record file. The `NoFollow` kinds open a link itself
 /// (`FILE_FLAG_OPEN_REPARSE_POINT`) and refuse it, as `O_NOFOLLOW` does.
 /// New files inherit the owner-only DACL of their directory.
-pub(crate) fn open_private(path: &Path, how: PrivateOpen) -> io::Result<File> {
+pub fn open_private(path: &Path, how: PrivateOpen) -> io::Result<File> {
     let mut options = OpenOptions::new();
     let no_follow = match how {
         PrivateOpen::ExistingNoFollow => {
@@ -152,7 +152,7 @@ pub(crate) fn open_private(path: &Path, how: PrivateOpen) -> io::Result<File> {
 }
 
 /// Try the exclusive lease on `file` without waiting, and drop it at once.
-pub(crate) fn probe_lease(file: &File) -> LeaseProbe {
+pub fn probe_lease(file: &File) -> LeaseProbe {
     match lock_file(file, LeaseKind::Exclusive, false) {
         Ok(true) => {
             unlock_file(file);
@@ -164,25 +164,25 @@ pub(crate) fn probe_lease(file: &File) -> LeaseProbe {
 }
 
 /// True when the exclusive lease on `file` was free (then released at once).
-pub(crate) fn lease_was_free(file: &File) -> bool {
+pub fn lease_was_free(file: &File) -> bool {
     probe_lease(file) == LeaseProbe::Free
 }
 
 /// Block until the exclusive lease on `file` is ours; held until it closes.
-pub(crate) fn wait_lease_exclusive(file: &File) -> io::Result<()> {
+pub fn wait_lease_exclusive(file: &File) -> io::Result<()> {
     lock_file(file, LeaseKind::Exclusive, true).map(|_| ())
 }
 
 /// The host's process-lifetime liveness lease: an exclusive lock on a new
 /// `.live` file, released by the kernel when the host's handle closes or
 /// the host ends.
-pub(crate) struct HostLivenessLease {
-    pub(crate) file: File,
-    pub(crate) path: PathBuf,
+pub struct HostLivenessLease {
+    pub file: File,
+    pub path: PathBuf,
 }
 
 impl HostLivenessLease {
-    pub(crate) fn acquire(path: PathBuf) -> anyhow::Result<Self> {
+    pub fn acquire(path: PathBuf) -> anyhow::Result<Self> {
         let file = open_private(&path, PrivateOpen::CreateNewNoFollow)?;
         if !lock_file(&file, LeaseKind::Exclusive, false)? {
             let _ = fs::remove_file(&path);
@@ -194,7 +194,7 @@ impl HostLivenessLease {
 
     /// The Unix side defers its lease sync past the host's Ready; Windows
     /// syncs at once (no deferred file).
-    pub(crate) fn acquire_deferring_sync(path: PathBuf) -> anyhow::Result<(Self, Option<File>)> {
+    pub fn acquire_deferring_sync(path: PathBuf) -> anyhow::Result<(Self, Option<File>)> {
         Ok((Self::acquire(path)?, None))
     }
 }
@@ -207,7 +207,7 @@ impl Drop for HostLivenessLease {
 
 /// Positive proof that no live process has `pid`: no such process, or one
 /// that has exited. Access errors and live processes are not proof.
-pub(crate) fn process_definitely_gone(pid: u32) -> bool {
+pub fn process_definitely_gone(pid: u32) -> bool {
     // SAFETY: plain call; a null handle is failure.
     let process =
         unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
@@ -230,7 +230,7 @@ pub(crate) fn process_definitely_gone(pid: u32) -> bool {
 /// `terminate_and_wait` goes on to
 /// the child kill and the escalation; `Kill` ends every process in the job.
 impl super::super::super::shared::host_shared::HostShared {
-    pub(crate) fn signal_terminal_process_groups(&self, signal: super::super::GroupSignal) {
+    pub fn signal_terminal_process_groups(&self, signal: super::super::GroupSignal) {
         if signal == super::super::GroupSignal::Kill {
             cmux_pty::windows_jobs::terminate_every_job(1);
         }
@@ -241,7 +241,7 @@ impl super::super::super::shared::host_shared::HostShared {
 /// caller holds proof of). Ok(false) when no such process is open to us.
 /// Its terminal's job sets no kill-on-close, so the shell tree is not ended
 /// with it (the Unix `killpg` ends the host's group).
-pub(crate) fn kill_process_group(pid: u32) -> anyhow::Result<bool> {
+pub fn kill_process_group(pid: u32) -> anyhow::Result<bool> {
     // SAFETY: plain call; a null handle is failure.
     let process = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
     if process.is_null() {
@@ -258,17 +258,17 @@ pub(crate) fn kill_process_group(pid: u32) -> anyhow::Result<bool> {
 }
 
 /// NTFS journals directory changes; there is no directory flush to call.
-pub(crate) fn sync_dir(_dir: &Path) -> io::Result<()> {
+pub fn sync_dir(_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
 /// `FlushFileBuffers`: data reaches the disk before the rename that
 /// publishes it.
-pub(crate) fn barrier_sync(file: &File) -> io::Result<()> {
+pub fn barrier_sync(file: &File) -> io::Result<()> {
     file.sync_all()
 }
 
-pub(crate) fn barrier_sync_dir(_dir: &Path) -> io::Result<()> {
+pub fn barrier_sync_dir(_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
@@ -279,7 +279,7 @@ fn wide(path: &Path) -> Vec<u16> {
 
 /// `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`: an existing `to` stays
 /// and the error kind is `AlreadyExists`.
-pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     let (from, to) = (wide(from), wide(to));
     // SAFETY: two NUL-terminated paths.
     if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
@@ -291,20 +291,20 @@ pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Makes `path` an owner-only directory of ours, or checks an existing one
 /// (a wider one is refused).
-pub(crate) fn prepare_private_dir(path: &Path) -> anyhow::Result<()> {
+pub fn prepare_private_dir(path: &Path) -> anyhow::Result<()> {
     cmux::local_socket::private_directory(path)?;
     Ok(())
 }
 
 /// The endpoint directory is per user under the per-user temp folder; it is
 /// made and checked like any private directory.
-pub(crate) fn prepare_endpoint_dir(path: &Path) -> anyhow::Result<()> {
+pub fn prepare_endpoint_dir(path: &Path) -> anyhow::Result<()> {
     prepare_private_dir(path)
 }
 
 /// Connect to a host endpoint whose socket file is owned by our token user
 /// (`connect_same_user`), retrying a host still starting.
-pub(crate) fn connect_with_retry(path: &Path) -> anyhow::Result<HostStream> {
+pub fn connect_with_retry(path: &Path) -> anyhow::Result<HostStream> {
     Ok(cmux::local_socket::connect_with_deadline(
         path,
         HOST_CONNECT_RETRY_WINDOW,
@@ -314,7 +314,7 @@ pub(crate) fn connect_with_retry(path: &Path) -> anyhow::Result<HostStream> {
 }
 
 /// The host's accept-loop waker: a manual-reset event.
-pub(crate) struct AcceptWaker {
+pub struct AcceptWaker {
     event: std::os::windows::io::OwnedHandle,
 }
 
@@ -323,7 +323,7 @@ unsafe impl Send for AcceptWaker {}
 unsafe impl Sync for AcceptWaker {}
 
 impl AcceptWaker {
-    pub(crate) fn new() -> io::Result<Self> {
+    pub fn new() -> io::Result<Self> {
         // SAFETY: an unnamed manual-reset event, initially unset.
         let event = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
         if event.is_null() {
@@ -338,22 +338,22 @@ impl AcceptWaker {
         Ok(Self { event })
     }
 
-    pub(crate) fn raw(&self) -> HANDLE {
+    pub fn raw(&self) -> HANDLE {
         self.event.as_raw_handle() as HANDLE
     }
 
-    pub(crate) fn wake(&self) {
+    pub fn wake(&self) {
         // SAFETY: the event this value owns.
         unsafe { SetEvent(self.raw()) };
     }
 
-    pub(crate) fn drain(&self) {
+    pub fn drain(&self) {
         // SAFETY: the event this value owns.
         unsafe { ResetEvent(self.raw()) };
     }
 
     /// Wait up to `timeout` (at least 1 ms) for a wake. Ok(false) on timeout.
-    pub(crate) fn wait_readable(&self, timeout: Duration) -> io::Result<bool> {
+    pub fn wait_readable(&self, timeout: Duration) -> io::Result<bool> {
         let millis = u32::try_from(timeout.as_millis().max(1)).unwrap_or(u32::MAX - 1);
         // SAFETY: the event this value owns.
         match unsafe { WaitForSingleObject(self.raw(), millis) } {

@@ -15,26 +15,26 @@
 //! connections are refused until agent principals land (phase 3).
 
 #[cfg(unix)]
-pub(crate) mod router;
+pub mod router;
 #[cfg(unix)]
 mod slot;
 
 #[cfg(unix)]
-pub(crate) use slot::{Answer, LogBudget, ScriptsSlot, timeout_from};
+pub use slot::{Answer, LogBudget, ScriptsSlot, timeout_from};
 
 /// Stub for platforms without the script host (no Unix sandbox yet).
 #[cfg(not(unix))]
 #[derive(Default)]
-pub(crate) struct ScriptsSlot;
+pub struct ScriptsSlot;
 
 #[cfg(not(unix))]
 impl ScriptsSlot {
-    pub(crate) fn disconnect(&self, _client: u64) {}
+    pub fn disconnect(&self, _client: u64) {}
 }
 
 /// The error code a daemon without a script host answers.
 #[cfg(unix)]
-pub(crate) const UNAVAILABLE: &str = "script.unavailable";
+pub const UNAVAILABLE: &str = "script.unavailable";
 /// The error code for a connection that may not run scripts.
 #[cfg(unix)]
-pub(crate) const FORBIDDEN: &str = "script.forbidden";
+pub const FORBIDDEN: &str = "script.forbidden";

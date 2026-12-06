@@ -42,7 +42,7 @@ const STAGED_FOR: Duration = Duration::from_secs(15 * 60);
 
 /// A fetched, validated package not yet installed at this commit.
 #[derive(Clone)]
-pub(crate) struct Staged {
+pub struct Staged {
     at: Instant,
     pub source: GitSource,
     pub package: Package,
@@ -58,7 +58,7 @@ type Done = (String, String, String, String);
 const DONE_KEPT: usize = 256;
 
 #[derive(Default)]
-pub(crate) struct GitState {
+pub struct GitState {
     /// Staged packages by `reference#commit`: each card's commit stays its own.
     staged: Mutex<HashMap<String, Staged>>,
     done: Mutex<std::collections::VecDeque<Done>>,
@@ -84,7 +84,7 @@ pub(super) fn git_error(code: &str) -> impl Fn(String) -> ApiError + '_ {
 
 /// Whether App Store op `op` with `args` may fetch from the network, so the
 /// wire answers it off the connection's thread.
-pub(crate) fn store_op_fetches(op: &str, args: &Value) -> bool {
+pub fn store_op_fetches(op: &str, args: &Value) -> bool {
     let reference = args.get("app").and_then(Value::as_str).is_some_and(RepoRef::looks_like);
     match op.strip_prefix("cmux.").unwrap_or(op) {
         "apps.update" => true,
@@ -102,7 +102,7 @@ fn merge(value: &mut Value, fields: serde_json::Map<String, Value>) {
 impl Supervisor {
     /// Replaces the network (tests use a local fixture).
     #[cfg(test)]
-    pub(crate) fn set_git_transport(&self, transport: Arc<dyn GitTransport>) {
+    pub fn set_git_transport(&self, transport: Arc<dyn GitTransport>) {
         let _ = self.git.transport.set(transport);
     }
 
@@ -231,7 +231,7 @@ impl Supervisor {
 
     /// Fetches `reference` at the commit its ref names and validates it:
     /// the staged package an install of the same reference takes.
-    pub(crate) fn git_stage(&self, reference: &str) -> Result<Staged, ApiError> {
+    pub fn git_stage(&self, reference: &str) -> Result<Staged, ApiError> {
         let staged = self.git_fetch(reference)?;
         let key = RepoRef::parse(reference).map_err(git_error("apps.git.reference"))?.reference();
         self.git
@@ -451,7 +451,7 @@ impl Supervisor {
     /// optional scopes too. Origin user only: the person confirmed the card.
     /// A retry with the same `idempotency_key` replays the finished answer.
     /// Answers the app's state as `apps.install` does, with its source fields.
-    pub(crate) fn install_from_git(
+    pub fn install_from_git(
         &self,
         client: u64,
         reference: &str,

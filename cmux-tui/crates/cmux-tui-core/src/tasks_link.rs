@@ -34,12 +34,12 @@ const CALL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The owner ops a page may run through `tasks.<verb>` (spec/page-router.json
 /// `namespaces.tasks.mutation`, owner `task.<verb>`).
-pub(crate) const MUTATIONS: &[&str] = &["create", "update", "move", "archive", "delegate"];
+pub const MUTATIONS: &[&str] = &["create", "update", "move", "archive", "delegate"];
 
 /// The daemon's Tasks owner link: where the owner listens, and whether the
 /// event watcher runs.
 #[derive(Default)]
-pub(crate) struct TasksLink {
+pub struct TasksLink {
     /// The owner socket; `None` resolves the local team's
     /// (`cmux_tasks::owner::resolve`, `CMUX_TASKS_HOME`).
     socket: Mutex<Option<PathBuf>>,
@@ -50,7 +50,7 @@ pub(crate) struct TasksLink {
 impl TasksLink {
     /// Points the link at `socket` (tests).
     #[cfg(test)]
-    pub(crate) fn set_socket(&self, socket: PathBuf) {
+    pub fn set_socket(&self, socket: PathBuf) {
         *self.socket.lock().unwrap_or_else(PoisonError::into_inner) = Some(socket);
     }
 
@@ -78,7 +78,7 @@ fn unreachable(operation: &str, message: impl Into<String>) -> ResourceError {
 
 /// One routed `tasks.*` request (page_router.rs). `params` carries the
 /// routed `idempotency_key` of a mutation.
-pub(crate) fn call(
+pub fn call(
     mux: &Arc<Mux>,
     operation: &str,
     mut params: serde_json::Map<String, Value>,

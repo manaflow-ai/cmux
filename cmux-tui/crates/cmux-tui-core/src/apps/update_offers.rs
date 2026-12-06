@@ -20,15 +20,15 @@ use super::supervisor::Supervisor;
 use crate::panic_free::RecoverPoison;
 
 /// How often the background check runs while the setting is on.
-pub(crate) const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// How long after the daemon starts the first check waits.
-pub(crate) const FIRST_CHECK_AFTER: Duration = Duration::from_secs(2 * 60);
+pub const FIRST_CHECK_AFTER: Duration = Duration::from_secs(2 * 60);
 
 impl Supervisor {
     /// Runs one update check now (network; off the request path) and answers
     /// every update known after it, by app id. A repository that does not
     /// answer keeps its earlier offer.
-    pub(crate) fn check_extension_updates_now(&self) -> BTreeMap<String, UpdateRow> {
+    pub fn check_extension_updates_now(&self) -> BTreeMap<String, UpdateRow> {
         let mut changed = false;
         let community = self.community();
         if community.claim_due_refresh() {

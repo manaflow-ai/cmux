@@ -66,7 +66,7 @@ struct CatalogListParams {
 /// want to ship THOSE as standard apps").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub(crate) enum Shelf {
+pub enum Shelf {
     /// Discover: the first-party apps cmux ships as default apps (Cloud),
     /// cmux's own store apps (the `cmux/` packages the build
     /// writes to `AppPlatform/store` from a `first-party-apps/<name>/STORE`
@@ -87,7 +87,7 @@ pub(crate) enum Shelf {
 const FIRST_PARTY_PUBLISHER: &str = "cmux/";
 
 impl Shelf {
-    pub(crate) fn of(package: &Package) -> Self {
+    pub fn of(package: &Package) -> Self {
         match package.source {
             // A git-installed app is the person's own install, like User.
             Source::Default | Source::User | Source::Git => Self::Store,
@@ -137,7 +137,7 @@ struct AppRef {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct CatalogListResult {
+pub struct CatalogListResult {
     listings: Vec<Listing>,
     next_cursor: Option<String>,
     /// The install mirror revision the install fields reflect.
@@ -149,7 +149,7 @@ pub(crate) struct CatalogListResult {
 
 /// One store row.
 #[derive(Debug, Serialize)]
-pub(crate) struct Listing {
+pub struct Listing {
     /// `publisher/name`.
     app: String,
     name: String,
@@ -191,7 +191,7 @@ enum IconRef {
 /// up, the scopes it asks for and, for an app with a `deploy` block, where it
 /// runs.
 #[derive(Debug, Serialize)]
-pub(crate) struct AppDetail {
+pub struct AppDetail {
     #[serde(flatten)]
     listing: Listing,
     /// Package paths; the page loads each through `asset.get`.
@@ -362,7 +362,7 @@ struct AvailableUpdate {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct InstalledListResult {
+pub struct InstalledListResult {
     revision: u64,
     apps: Vec<InstalledApp>,
 }
@@ -539,7 +539,7 @@ fn matches(package: &Package, query: &str) -> bool {
 /// or the person's widget layout (`widgets.layout.edit`): the wire admits
 /// it only from the verified cmux app connection (Gate A2), whatever origin
 /// it claims.
-pub(crate) fn store_op_mutates(op: &str) -> bool {
+pub fn store_op_mutates(op: &str) -> bool {
     matches!(
         op.strip_prefix("cmux.").unwrap_or(op),
         "apps.set"

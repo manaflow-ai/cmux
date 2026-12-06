@@ -3,20 +3,20 @@ mod events_page;
 use super::*;
 use crate::JournalIngress;
 use crate::resource::{NotificationPublicId, TerminalPublicId};
-pub(crate) use events_page::{query_resource_event_changes_at, query_resource_events_after};
+pub use events_page::{query_resource_event_changes_at, query_resource_events_after};
 use serde_json::json;
 mod invariants;
 mod patch_apply;
 mod terminal_live;
 mod topology_load;
 use invariants::validate_contiguous_positions;
-pub(crate) use invariants::validate_resource_invariants;
+pub use invariants::validate_resource_invariants;
 use patch_apply::decorate_snapshot_result;
-pub(crate) use patch_apply::{
+pub use patch_apply::{
     apply_resource_patch, apply_resource_patch_timed, apply_resource_patch_unrecorded,
 };
-pub(crate) use terminal_live::{LiveTerminalRows, query_live_terminal};
-pub(crate) use topology_load::{
+pub use terminal_live::{LiveTerminalRows, query_live_terminal};
+pub use topology_load::{
     load_resource_topology, load_resource_topology_scoped, load_session_panes, load_session_tabs,
     load_tab_with_focus, load_terminal_tabs, load_topology_frame,
 };
@@ -25,18 +25,18 @@ pub(crate) use topology_load::{
 /// runs in batches, so a live registry may temporarily retain the interval as
 /// slack; startup always restores the hard bound. Non-terminal effect or
 /// creation receipts remain protected by their authoritative receipt tables.
-pub(crate) const RESOURCE_MUTATION_REPLAY_CAPACITY: usize = 4096;
-pub(crate) const RESOURCE_MUTATION_PRUNE_INTERVAL: u64 = 128;
+pub const RESOURCE_MUTATION_REPLAY_CAPACITY: usize = 4096;
+pub const RESOURCE_MUTATION_PRUNE_INTERVAL: u64 = 128;
 const RESOURCE_EVENT_PAGE_SIZE: usize = 1024;
-pub(crate) const AGENT_HOOK_RETRY_PAGE_SIZE: i64 = 64;
+pub const AGENT_HOOK_RETRY_PAGE_SIZE: i64 = 64;
 // Rows that reach this cap stay durable as dead-letter records. Selectors
 // exclude them, so a permanent projection failure cannot spin forever.
-pub(crate) const AGENT_HOOK_MAX_ATTEMPTS: i64 = 8;
-pub(crate) const AGENT_HOOK_MAX_RETRY_PAGES_PER_WAKE: usize = 16;
-pub(crate) const AGENT_HOOK_DEAD_LETTER_CAP: i64 = 1024;
+pub const AGENT_HOOK_MAX_ATTEMPTS: i64 = 8;
+pub const AGENT_HOOK_MAX_RETRY_PAGES_PER_WAKE: usize = 16;
+pub const AGENT_HOOK_DEAD_LETTER_CAP: i64 = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AgentHookRetryClass {
+pub enum AgentHookRetryClass {
     Transient,
     Permanent,
 }
@@ -44,24 +44,24 @@ pub(crate) enum AgentHookRetryClass {
 /// Why a durable hook projection stays pending, bounded by the retry budget
 /// that `retry_class` selects.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct AgentHookPendingFailure<'a> {
+pub struct AgentHookPendingFailure<'a> {
     pub error: &'a str,
     pub retry_class: AgentHookRetryClass,
 }
 
 /// `(producer_id, origin, idempotency_key, event_sequence, ingress)` of one
 /// pending hook projection row.
-pub(crate) type PendingAgentHookProjection = (String, String, String, u64, JournalIngress);
+pub type PendingAgentHookProjection = (String, String, String, u64, JournalIngress);
 
 /// `(event_sequence, idempotency_key, rowid)` resume cursor for paged reads.
-pub(crate) type PendingAgentHookCursor = (u64, String, i64);
+pub type PendingAgentHookCursor = (u64, String, i64);
 
 /// Indexes every open adds to a registry of any age (each `IF NOT EXISTS`,
 /// so older builds keep opening it). The live panes of one screen were read
 /// by scanning every pane row: once per screen at each open (the resource
 /// invariants), so an open at 4,000 workspaces spent 0.5 s there, and once
 /// per create (its stored subtree).
-pub(crate) fn create_lookup_indexes(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_lookup_indexes(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE INDEX IF NOT EXISTS live_resource_panes_by_screen
            ON resource_panes(screen_id) WHERE deleted_revision IS NULL;",
@@ -69,7 +69,7 @@ pub(crate) fn create_lookup_indexes(transaction: &Transaction<'_>) -> anyhow::Re
     Ok(())
 }
 
-pub(crate) fn create_resource_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_resource_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS resource_identities (
            public_id TEXT PRIMARY KEY NOT NULL,
@@ -329,7 +329,7 @@ pub(crate) fn create_resource_schema(transaction: &Transaction<'_>) -> anyhow::R
 }
 
 /// Additive migration: pre-authority labels remain user-owned.
-pub(crate) fn migrate_tab_name_authority(connection: &Connection) -> anyhow::Result<()> {
+pub fn migrate_tab_name_authority(connection: &Connection) -> anyhow::Result<()> {
     let columns = connection
         .prepare("PRAGMA table_info(resource_tabs)")?
         .query_map([], |row| row.get::<_, String>(1))?
@@ -362,7 +362,7 @@ pub(crate) fn migrate_tab_name_authority(connection: &Connection) -> anyhow::Res
 /// any number of live tabs, while browser content retains its single-view
 /// invariant. Foreign keys are disabled by the caller for this table rebuild
 /// and checked immediately after the migration commits.
-pub(crate) fn migrate_resource_tabs_to_multiview(
+pub fn migrate_resource_tabs_to_multiview(
     transaction: &Transaction<'_>,
 ) -> anyhow::Result<()> {
     let duplicate_live_browser = transaction.query_row(
@@ -421,7 +421,7 @@ pub(crate) fn migrate_resource_tabs_to_multiview(
 /// Detect a legacy table-level `UNIQUE(content_id)` constraint or a missing or
 /// malformed browser-view index. Any such shape must be rebuilt before terminal
 /// content can have multiple views without weakening the one-live-view browser rule.
-pub(crate) fn resource_tabs_needs_multiview_normalization(
+pub fn resource_tabs_needs_multiview_normalization(
     connection: &Connection,
 ) -> anyhow::Result<bool> {
     const CANONICAL_BROWSER_VIEW_INDEX: &str = concat!(
@@ -470,7 +470,7 @@ pub(crate) fn resource_tabs_needs_multiview_normalization(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AgentHookProjectionState {
+pub struct AgentHookProjectionState {
     pub agent_session_id: String,
     pub applied_sequence: u64,
     pub ended: bool,
@@ -479,7 +479,7 @@ pub(crate) struct AgentHookProjectionState {
     pub ended_at_ms: Option<u64>,
 }
 
-pub(crate) fn migrate_resource_agent_projections(
+pub fn migrate_resource_agent_projections(
     transaction: &Transaction<'_>,
 ) -> anyhow::Result<()> {
     transaction.execute(
@@ -510,7 +510,7 @@ pub(crate) fn migrate_resource_agent_projections(
     Ok(())
 }
 
-pub(crate) fn migrate_resource_mutations_to_session_scope(
+pub fn migrate_resource_mutations_to_session_scope(
     transaction: &Transaction<'_>,
 ) -> anyhow::Result<()> {
     transaction.execute_batch(
@@ -540,13 +540,13 @@ pub(crate) fn migrate_resource_mutations_to_session_scope(
     Ok(())
 }
 
-pub(crate) fn initialize_resource_mutation_retention(
+pub fn initialize_resource_mutation_retention(
     transaction: &Transaction<'_>,
 ) -> anyhow::Result<()> {
     compact_resource_mutations(transaction)
 }
 
-pub(crate) fn prune_resource_mutations(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn prune_resource_mutations(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     if transaction_resource_revision(transaction)? % RESOURCE_MUTATION_PRUNE_INTERVAL != 0 {
         return Ok(());
     }
@@ -587,7 +587,7 @@ fn compact_resource_mutations(transaction: &Transaction<'_>) -> anyhow::Result<(
     effect_store::compact_resource_receipts(transaction)
 }
 
-pub(crate) fn migrate_resource_browser_metadata(
+pub fn migrate_resource_browser_metadata(
     transaction: &Transaction<'_>,
 ) -> anyhow::Result<()> {
     let columns = {
@@ -655,12 +655,12 @@ impl WorkspaceRegistry {
         Ok(())
     }
     /// Retry rows this thread cleared in a commit of their own (test seam).
-    #[cfg(test)]
-    pub(crate) fn agent_hook_clears_own_commit_for_test() -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn agent_hook_clears_own_commit_for_test() -> usize {
         AGENT_HOOK_CLEARS_OWN_COMMIT.with(Cell::get)
     }
 
-    pub(crate) fn stage_agent_hook_pending(
+    pub fn stage_agent_hook_pending(
         transaction: &Transaction<'_>,
         producer_id: &str,
         origin: &str,
@@ -698,7 +698,7 @@ impl WorkspaceRegistry {
     // These fields mirror the durable retry key and payload columns. Keep the
     // storage boundary explicit so callers cannot accidentally omit a field.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn enqueue_agent_hook_pending(
+    pub fn enqueue_agent_hook_pending(
         &mut self,
         producer_id: &str,
         origin: &str,
@@ -769,7 +769,7 @@ impl WorkspaceRegistry {
         Ok(())
     }
 
-    pub(crate) fn purge_agent_hook_pending_for_terminal(
+    pub fn purge_agent_hook_pending_for_terminal(
         &mut self,
         terminal_id: &TerminalPublicId,
     ) -> anyhow::Result<()> {
@@ -786,7 +786,7 @@ impl WorkspaceRegistry {
         origin: &str,
         idempotency_key: &str,
     ) -> anyhow::Result<()> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         AGENT_HOOK_CLEARS_OWN_COMMIT.with(|count| count.set(count.get() + 1));
         clear_agent_hook_pending_on(&self.connection.get(), producer_id, origin, idempotency_key)
     }
@@ -813,8 +813,8 @@ impl WorkspaceRegistry {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn pending_agent_hook_projections(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn pending_agent_hook_projections(
         &self,
     ) -> anyhow::Result<Vec<PendingAgentHookProjection>> {
         let db = self.connection.get();
@@ -845,7 +845,7 @@ impl WorkspaceRegistry {
             .collect()
     }
 
-    pub(crate) fn pending_agent_hook_projections_for_terminal(
+    pub fn pending_agent_hook_projections_for_terminal(
         &self,
         terminal_id: &TerminalPublicId,
     ) -> anyhow::Result<Vec<PendingAgentHookProjection>> {
@@ -856,7 +856,7 @@ impl WorkspaceRegistry {
     /// out after commit admission. Reading the retry queue avoids scanning terminal history.
     /// Quarantined rows (at the attempt cap) are skipped, so one permanently failing hook
     /// cannot stall every later hook of its terminal.
-    pub(crate) fn pending_agent_hook_projections_before(
+    pub fn pending_agent_hook_projections_before(
         &self,
         terminal_id: &TerminalPublicId,
         sequence: u64,
@@ -920,7 +920,7 @@ impl WorkspaceRegistry {
         Ok(pending)
     }
 
-    pub(crate) fn pending_agent_hook_projections_page(
+    pub fn pending_agent_hook_projections_page(
         &self,
         after: Option<PendingAgentHookCursor>,
     ) -> anyhow::Result<(Vec<PendingAgentHookProjection>, Option<PendingAgentHookCursor>)> {
@@ -993,7 +993,7 @@ impl WorkspaceRegistry {
     /// Only the requested marks are written; eviction pruning is a separate
     /// exact step (`prune_notification_reads`) driven by committed creates.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn commit_notification_ack(
+    pub fn commit_notification_ack(
         &mut self,
         mutation: &WorkspaceMutation,
         fingerprint: &Value,
@@ -1070,7 +1070,7 @@ impl WorkspaceRegistry {
     /// is committed. A row can sit in the live ledger before its receipt
     /// commits; clearing such a row would mask a receipt that lands later, so
     /// a clear names only what is durable.
-    pub(crate) fn committed_notification_ids(
+    pub fn committed_notification_ids(
         &self,
         candidates: &[NotificationPublicId],
     ) -> anyhow::Result<Vec<NotificationPublicId>> {
@@ -1097,7 +1097,7 @@ impl WorkspaceRegistry {
     /// Mask cleared notifications from later rebuilds, drop their read marks and publish the
     /// delete deltas as one revision; `extra` (the local feed reads) writes in the same transaction.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn commit_notification_clear(
+    pub fn commit_notification_clear(
         &mut self,
         mutation: &WorkspaceMutation,
         fingerprint: &Value,
@@ -1174,7 +1174,7 @@ impl WorkspaceRegistry {
     /// receipts no longer retain. Returns the candidates still retained, so
     /// the caller keeps them queued. Retention here is the same query the
     /// projection rebuild uses, so memory and disk agree after a restart.
-    pub(crate) fn prune_notification_reads(
+    pub fn prune_notification_reads(
         &mut self,
         candidates: &[NotificationPublicId],
     ) -> anyhow::Result<Vec<NotificationPublicId>> {
@@ -1287,7 +1287,7 @@ impl WorkspaceRegistry {
     }
 
     pub fn resource_topology_snapshot(&self) -> anyhow::Result<ResourceTopologySnapshot> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.topology_snapshot_failures_remaining.get() > 0 {
             self.topology_snapshot_failures_remaining
                 .set(self.topology_snapshot_failures_remaining.get() - 1);
@@ -1328,7 +1328,7 @@ impl WorkspaceRegistry {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn commit_resource_patch_with_workspace_ledger(
+    pub fn commit_resource_patch_with_workspace_ledger(
         &mut self,
         mutation: &WorkspaceMutation,
         operation: &str,
@@ -1566,8 +1566,8 @@ impl WorkspaceRegistry {
         Ok(ResourcePatchCommit { revision, result: result.clone(), replayed: false })
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_resource_patch_failure(&self, enabled: bool) -> anyhow::Result<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_resource_patch_failure(&self, enabled: bool) -> anyhow::Result<()> {
         if enabled {
             self.connection.get().execute_batch(
                 "CREATE TEMP TRIGGER cmux_test_fail_resource_patch
@@ -1583,8 +1583,8 @@ impl WorkspaceRegistry {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn resource_mutation_count_for_test(&self) -> anyhow::Result<u64> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn resource_mutation_count_for_test(&self) -> anyhow::Result<u64> {
         let count = self.connection.get().query_row(
             "SELECT COUNT(*) FROM resource_mutations",
             [],
@@ -1593,8 +1593,8 @@ impl WorkspaceRegistry {
         u64::try_from(count).context("resource mutation count is negative")
     }
 
-    #[cfg(test)]
-    pub(crate) fn resource_agent_projection_count_for_test(&self) -> anyhow::Result<u64> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn resource_agent_projection_count_for_test(&self) -> anyhow::Result<u64> {
         let count = self.connection.get().query_row(
             "SELECT COUNT(*) FROM resource_agent_projections",
             [],
@@ -1603,8 +1603,8 @@ impl WorkspaceRegistry {
         u64::try_from(count).context("resource agent projection count is negative")
     }
 
-    #[cfg(test)]
-    pub(crate) fn agent_hook_pending_retry_state_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn agent_hook_pending_retry_state_for_test(
         &self,
         producer_id: &str,
         origin: &str,
@@ -1735,7 +1735,7 @@ fn validate_registry_browser(browser: &RegistryBrowser) -> anyhow::Result<()> {
 }
 
 mod screen_rows;
-pub(crate) use screen_rows::repair_resources_at_open;
+pub use screen_rows::repair_resources_at_open;
 mod viewport;
 use screen_rows::upsert_resource_screen;
 use viewport::validate_registry_viewport;
@@ -1792,7 +1792,7 @@ pub struct RegistryTab {
 /// `(host id, terminal id)`, in creation order. The registry's read and a
 /// committed read (a `terminal.list` with no scope, which takes no registry
 /// lock) share it.
-pub(crate) fn load_live_terminal_resource_ids(
+pub fn load_live_terminal_resource_ids(
     connection: &Connection,
 ) -> anyhow::Result<Vec<(String, TerminalPublicId)>> {
     let mut statement = connection.prepare(
@@ -1924,7 +1924,7 @@ pub struct ResourceEventPage {
 
 impl WorkspaceRegistry {}
 
-pub(crate) fn collect_split_public_ids(layout: &RegistryLayoutNode, output: &mut Vec<String>) {
+pub fn collect_split_public_ids(layout: &RegistryLayoutNode, output: &mut Vec<String>) {
     match layout {
         RegistryLayoutNode::Leaf { .. } | RegistryLayoutNode::Stack { .. } => {}
         RegistryLayoutNode::Split { split, first, second, .. } => {
@@ -1935,7 +1935,7 @@ pub(crate) fn collect_split_public_ids(layout: &RegistryLayoutNode, output: &mut
     }
 }
 
-pub(crate) fn collect_screen_split_public_ids(
+pub fn collect_screen_split_public_ids(
     layout: &RegistryLayoutNode,
     viewport: &RegistryViewport,
     output: &mut Vec<String>,
@@ -1948,7 +1948,7 @@ pub(crate) fn collect_screen_split_public_ids(
     }
 }
 
-pub(crate) fn resource_patch_replay(
+pub fn resource_patch_replay(
     transaction: &Connection,
     mutation: &WorkspaceMutation,
     operation: &str,
@@ -1990,7 +1990,7 @@ pub(crate) fn resource_patch_replay(
     }))
 }
 
-pub(crate) fn validate_resource_patch(patch: &ResourcePatch) -> anyhow::Result<()> {
+pub fn validate_resource_patch(patch: &ResourcePatch) -> anyhow::Result<()> {
     let mut targets = HashSet::new();
     let mut singleton_changes = HashSet::new();
     for change in &patch.changes {
@@ -2131,7 +2131,7 @@ fn validate_layout_node<'a>(
     Ok(())
 }
 
-pub(crate) fn validate_registry_screen_projection(
+pub fn validate_registry_screen_projection(
     screen: &RegistryScreen,
     expected_panes: &HashSet<PanePublicId>,
 ) -> anyhow::Result<()> {
@@ -2146,7 +2146,7 @@ pub(crate) fn validate_registry_screen_projection(
     validate_registry_viewport(&screen.viewport, &screen.layout, &layout_pane_refs, &layout_splits)
 }
 
-pub(crate) fn complete_terminal_close_patch(
+pub fn complete_terminal_close_patch(
     transaction: &Transaction<'_>,
     terminals: &[(String, Option<String>)],
     patch: &ResourcePatch,
@@ -2217,7 +2217,7 @@ pub(crate) fn complete_terminal_close_patch(
 /// pane (its index and focus may move) and every screen that holds such a
 /// pane (its layout lists the pane's tabs and active tab), so an event-feed
 /// client converges without waiting for the next full topology projection.
-pub(crate) fn repair_dangling_terminal_resources(
+pub fn repair_dangling_terminal_resources(
     transaction: &Transaction<'_>,
 ) -> anyhow::Result<()> {
     let current_revision = current_resource_revision(transaction)?;
@@ -2528,7 +2528,7 @@ fn apply_effective_resource_patch(
 /// child is validated against its parent's order in the same patch, and an
 /// earlier write in the transaction (the legacy workspace ledger) may
 /// already have stored the new order.
-pub(crate) fn prune_unchanged_resource_changes(
+pub fn prune_unchanged_resource_changes(
     transaction: &Transaction<'_>,
     patch: &ResourcePatch,
 ) -> anyhow::Result<ResourcePatch> {
@@ -2633,7 +2633,7 @@ pub(crate) fn prune_unchanged_resource_changes(
 /// True when `change` (a `SetWorkspaceOrder`) names the stored live workspaces in their stored order.
 /// The projection cross-check reads it: the prune keeps an unchanged order whenever a workspace
 /// upsert is kept, and a scoped walk that knows nothing moved leaves the order out.
-pub(crate) fn workspace_order_is_stored(
+pub fn workspace_order_is_stored(
     transaction: &Transaction<'_>,
     change: &ResourceChange,
 ) -> anyhow::Result<bool> {
@@ -3869,7 +3869,7 @@ fn end_agent_record_of_terminal(
 ///
 /// Cost: one scan of each table with one primary-key probe of `resource_terminals` for each
 /// row, so O(agent records), not O(terminals).
-pub(crate) fn prune_agent_records_of_closed_terminals_at_open(
+pub fn prune_agent_records_of_closed_terminals_at_open(
     transaction: &Transaction<'_>,
 ) -> anyhow::Result<()> {
     for table in ["resource_agent_projections", "resource_agent_hook_state"] {
@@ -4533,13 +4533,13 @@ fn validate_touched_pane(transaction: &Transaction<'_>, pane_id: &str) -> anyhow
 /// O(changed), never O(tabs in the pane). One count per database, so a test reads only its own registry's commits:
 /// one process-wide count also took the tabs of every test that ran beside it (`cargo test` runs them in threads
 /// of one process) and failed under a full run.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 static TABS_VALIDATED: std::sync::Mutex<std::collections::BTreeMap<String, u64>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// The tabs [`validate_touched_tab`] checked so far in commits on `connection`'s database (test only).
-#[cfg(test)]
-pub(crate) fn tabs_validated(connection: &Connection) -> u64 {
+#[cfg(any(test, feature = "test-support"))]
+pub fn tabs_validated(connection: &Connection) -> u64 {
     let key = connection.path().unwrap_or_default();
     TABS_VALIDATED
         .lock()
@@ -4550,7 +4550,7 @@ pub(crate) fn tabs_validated(connection: &Connection) -> u64 {
 }
 
 fn validate_touched_tab(transaction: &Transaction<'_>, tab_id: &str) -> anyhow::Result<()> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
         let key = transaction.path().unwrap_or_default().to_owned();
         *TABS_VALIDATED
@@ -4762,14 +4762,14 @@ fn upsert_resource_identity(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static AGENT_HOOK_CLEARS_OWN_COMMIT: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Delete a projected hook's retry row on `connection` (its own commit, or a
 /// statement of the caller's transaction: the journal writer's batch).
-pub(crate) fn clear_agent_hook_pending_on(
+pub fn clear_agent_hook_pending_on(
     connection: &Connection,
     producer_id: &str,
     origin: &str,

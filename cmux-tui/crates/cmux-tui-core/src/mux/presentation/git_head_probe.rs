@@ -88,23 +88,23 @@ pub(super) fn on_read(directory: &Path) {
 /// The seams as a test calls them.
 impl crate::mux::Mux {
     /// The git HEAD reads that this thread has made.
-    pub(crate) fn git_head_reads_on_this_thread() -> u64 {
+    pub fn git_head_reads_on_this_thread() -> u64 {
         reads_on_this_thread()
     }
 
     /// Counts from zero the git HEAD reads of a directory below `root`, on each thread, and
     /// holds each of them while `held`.
-    pub(crate) fn watch_git_head_reads_below(root: &Path, held: bool) {
+    pub fn watch_git_head_reads_below(root: &Path, held: bool) {
         watch_reads_below(root, held);
     }
 
     /// The git HEAD reads below `root`, watched.
-    pub(crate) fn watched_git_head_reads(root: &Path) -> u64 {
+    pub fn watched_git_head_reads(root: &Path) -> u64 {
         watched_reads(root)
     }
 
     /// The background refreshes of git HEADs that run now.
-    pub(crate) fn git_head_refreshes_running() -> usize {
+    pub fn git_head_refreshes_running() -> usize {
         refreshes_running()
     }
 }

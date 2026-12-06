@@ -36,26 +36,26 @@ use std::time::{Duration, Instant};
 use crate::panic_free::RecoverPoison;
 
 /// The capability `identify` advertises for `shell-run`, `shell-read` and `shell-stop`.
-pub(crate) const CAPABILITY: &str = "shell-runs-v1";
-pub(crate) const MAX_KEPT: usize = 16;
-pub(crate) const MAX_KEPT_TOTAL: usize = 64;
-pub(crate) const MAX_BUFFER: usize = 1 << 20;
-pub(crate) const MAX_READ: usize = 256 << 10;
-pub(crate) const READ_WAIT: Duration = Duration::from_secs(10);
+pub const CAPABILITY: &str = "shell-runs-v1";
+pub const MAX_KEPT: usize = 16;
+pub const MAX_KEPT_TOTAL: usize = 64;
+pub const MAX_BUFFER: usize = 1 << 20;
+pub const MAX_READ: usize = 256 << 10;
+pub const READ_WAIT: Duration = Duration::from_secs(10);
 /// The stack of each run's reader, exit waiter and Stop escalation, and of a read that waits:
 /// each blocks in one syscall or condvar wait (the reader's 64 KiB buffer is on the heap), so
 /// the default 2 MiB is reserve no run uses.
-pub(crate) const THREAD_STACK_BYTES: usize = 128 << 10;
+pub const THREAD_STACK_BYTES: usize = 128 << 10;
 /// The longest command text and scope name a run takes.
-pub(crate) const MAX_COMMAND_BYTES: usize = 64 << 10;
-pub(crate) const MAX_SCOPE_BYTES: usize = 128;
+pub const MAX_COMMAND_BYTES: usize = 64 << 10;
+pub const MAX_SCOPE_BYTES: usize = 128;
 const STOP_ESCALATION: Duration = Duration::from_secs(2);
 const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(250);
 const PIPE_READ_BYTES: usize = 64 << 10;
 
 /// Why a request did nothing. Answered to the app as its code (`as_str`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Refusal {
+pub enum Refusal {
     FolderMissing,
     SpawnFailed,
     UnknownRun,
@@ -64,7 +64,7 @@ pub(crate) enum Refusal {
 }
 
 impl Refusal {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::FolderMissing => "folder_missing",
             Self::SpawnFailed => "spawn_failed",
@@ -77,38 +77,38 @@ impl Refusal {
 
 /// How a command ended: its exit code, or the signal that ended it; neither when it is unknown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct Exit {
-    pub(crate) code: Option<i32>,
-    pub(crate) signal: Option<i32>,
+pub struct Exit {
+    pub code: Option<i32>,
+    pub signal: Option<i32>,
 }
 
 /// One read's answer: output from `after` (whole UTF-8 characters only while it runs), the
 /// offset to read from next, whether output before `after` was dropped, and the exit once the
 /// command ended and every byte was read.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Chunk {
-    pub(crate) output: String,
-    pub(crate) next: u64,
-    pub(crate) truncated: bool,
-    pub(crate) exit: Option<Exit>,
+pub struct Chunk {
+    pub output: String,
+    pub next: u64,
+    pub truncated: bool,
+    pub exit: Option<Exit>,
 }
 
 /// What a read finds without waiting: the answer, or that it has to wait for one.
-pub(crate) enum ReadStart {
+pub enum ReadStart {
     Ready(Chunk),
     Wait,
 }
 
 /// The shell, home folder and environment changes runs start with; tests choose them.
 #[derive(Debug, Clone)]
-pub(crate) struct Config {
-    pub(crate) shell: PathBuf,
-    pub(crate) home: PathBuf,
+pub struct Config {
+    pub shell: PathBuf,
+    pub home: PathBuf,
 }
 
 impl Config {
     /// The daemon's own: `$SHELL` when it is an absolute executable, else bash or sh; `$HOME`.
-    pub(crate) fn from_process() -> Self {
+    pub fn from_process() -> Self {
         let shell = std::env::var_os("SHELL")
             .map(PathBuf::from)
             .filter(|shell| shell.is_absolute() && is_executable(shell))
@@ -131,7 +131,7 @@ fn is_executable(path: &Path) -> bool {
         .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
-pub(crate) struct ShellRuns {
+pub struct ShellRuns {
     shared: Arc<Shared>,
     config: Config,
 }
@@ -184,7 +184,7 @@ impl Run {
 }
 
 impl ShellRuns {
-    pub(crate) fn new(config: Config) -> Self {
+    pub fn new(config: Config) -> Self {
         Self {
             shared: Arc::new(Shared { state: Mutex::default(), changed: Condvar::new() }),
             config,
@@ -194,7 +194,7 @@ impl ShellRuns {
     /// Starts `command` in `cwd` (the home folder when `None`; `~` and `~/…` are in it) for
     /// `scope` (one chat pane) on connection `client`, and returns its id.
     #[cfg(test)]
-    pub(crate) fn run(
+    pub fn run(
         &self,
         scope: &str,
         client: u64,
@@ -207,7 +207,7 @@ impl ShellRuns {
     /// ``run``, under the id the caller chose (`run_` and 32 lowercase hex digits, one no run
     /// has), or a new random one when `None`. A caller that chose the id can stop the command
     /// even when the start's answer never reached it (a stalled link).
-    pub(crate) fn run_as(
+    pub fn run_as(
         &self,
         scope: &str,
         client: u64,
@@ -319,7 +319,7 @@ impl ShellRuns {
     }
 
     /// Output after `after` now, or `Wait` to wait for some ([`Self::wait_read`]).
-    pub(crate) fn start_read(&self, id: &str, after: u64) -> Result<ReadStart, Refusal> {
+    pub fn start_read(&self, id: &str, after: u64) -> Result<ReadStart, Refusal> {
         let state = self.shared.state.lock().recover_poison();
         let run = state.runs.get(id).ok_or(Refusal::UnknownRun)?;
         if run.has_news(after) {
@@ -329,7 +329,7 @@ impl ShellRuns {
     }
 
     /// Output after `after`, waiting up to `wait` (at most [`READ_WAIT`]) for some.
-    pub(crate) fn wait_read(&self, id: &str, after: u64, wait: Duration) -> Result<Chunk, Refusal> {
+    pub fn wait_read(&self, id: &str, after: u64, wait: Duration) -> Result<Chunk, Refusal> {
         let deadline = Instant::now() + wait.min(READ_WAIT);
         let mut state = self.shared.state.lock().recover_poison();
         loop {
@@ -344,7 +344,7 @@ impl ShellRuns {
 
     /// Output after `after`, waiting up to `wait` for some (tests and in-process callers).
     #[cfg(test)]
-    pub(crate) fn read(&self, id: &str, after: u64, wait: Duration) -> Result<Chunk, Refusal> {
+    pub fn read(&self, id: &str, after: u64, wait: Duration) -> Result<Chunk, Refusal> {
         match self.start_read(id, after)? {
             ReadStart::Ready(chunk) => Ok(chunk),
             ReadStart::Wait => self.wait_read(id, after, wait),
@@ -353,7 +353,7 @@ impl ShellRuns {
 
     /// Interrupts the command's process group, as Ctrl-C in a terminal does; what ignores it is
     /// terminated, then killed. A command that already ended is left as it is.
-    pub(crate) fn stop(&self, id: &str) -> Result<(), Refusal> {
+    pub fn stop(&self, id: &str) -> Result<(), Refusal> {
         let mut state = self.shared.state.lock().recover_poison();
         let run = state.runs.get_mut(id).ok_or(Refusal::UnknownRun)?;
         if run.exit.is_some() || run.stopping {
@@ -395,7 +395,7 @@ impl ShellRuns {
     }
 
     /// Connection `client` closed: its running commands get a hangup, as a closed terminal sends.
-    pub(crate) fn client_left(&self, client: u64) {
+    pub fn client_left(&self, client: u64) {
         let state = self.shared.state.lock().recover_poison();
         for run in state.runs.values().filter(|run| run.client == client && run.exit.is_none()) {
             signal_group(run.pgid, libc::SIGHUP);
@@ -560,7 +560,7 @@ fn chunk(run: &Run, after: u64) -> Chunk {
 }
 
 /// How many leading bytes of `bytes` end on a whole UTF-8 character.
-pub(crate) fn utf8_complete(bytes: &[u8]) -> usize {
+pub fn utf8_complete(bytes: &[u8]) -> usize {
     let count = bytes.len();
     for (back, &byte) in bytes.iter().rev().take(4).enumerate() {
         if byte & 0xC0 != 0x80 {

@@ -50,15 +50,15 @@ struct ParkedMirror {
 /// changes a parked screen, so a reader that only asks this (the output
 /// store's snapshot pass deciding that no snapshot is due) rebuilds nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ParkedLook {
+pub struct ParkedLook {
     /// The output store's content digest of the screen (`None`: unreadable).
-    pub(crate) digest: Option<u64>,
+    pub digest: Option<u64>,
     /// Columns and rows.
-    pub(crate) size: (u16, u16),
+    pub size: (u16, u16),
     /// The alternate screen is active.
-    pub(crate) alternate: bool,
+    pub alternate: bool,
     /// A Kitty image upload was being assembled.
-    pub(crate) upload: bool,
+    pub upload: bool,
 }
 
 impl ParkedLook {
@@ -82,7 +82,7 @@ pub(super) struct ParkMirror<'a> {
 }
 
 /// The `pty.term` lock, with a mirror that may be parked behind it.
-pub(crate) struct TerminalMirror {
+pub struct TerminalMirror {
     /// `None` while parked: the parsed terminal is gone, `parked` holds its
     /// snapshot. Every guard handed out holds `Some`.
     term: RankedMutex<Option<Box<Terminal>>>,
@@ -96,7 +96,7 @@ pub(crate) struct TerminalMirror {
 }
 
 impl TerminalMirror {
-    pub(crate) fn new(term: Box<Terminal>, scrollback: usize) -> Self {
+    pub fn new(term: Box<Terminal>, scrollback: usize) -> Self {
         Self {
             term: RankedMutex::new(LockRank::Terminal, "pty.term", Some(term)),
             parked: Mutex::new(None),
@@ -106,14 +106,14 @@ impl TerminalMirror {
     }
 
     #[track_caller]
-    pub(crate) fn lock(&self) -> LockResult<MirrorGuard<'_>> {
+    pub fn lock(&self) -> LockResult<MirrorGuard<'_>> {
         match self.term.lock() {
             Ok(guard) => Ok(self.unparked(guard)),
             Err(poison) => Err(PoisonError::new(self.unparked(poison.into_inner()))),
         }
     }
 
-    pub(crate) fn try_lock(&self) -> TryLockResult<MirrorGuard<'_>> {
+    pub fn try_lock(&self) -> TryLockResult<MirrorGuard<'_>> {
         match self.term.try_lock() {
             Ok(guard) => Ok(self.unparked(guard)),
             Err(TryLockError::WouldBlock) => Err(TryLockError::WouldBlock),
@@ -126,7 +126,7 @@ impl TerminalMirror {
     /// Locks the mirror only while it is not parked; a parked one stays
     /// parked and gives `None`. Parking happens under this lock, so the
     /// answer cannot go stale before the caller reads the terminal.
-    pub(crate) fn lock_unparked(&self) -> Option<MirrorGuard<'_>> {
+    pub fn lock_unparked(&self) -> Option<MirrorGuard<'_>> {
         let guard = self.term.lock().unwrap_or_else(PoisonError::into_inner);
         guard.is_some().then_some(MirrorGuard { guard })
     }
@@ -143,7 +143,7 @@ impl TerminalMirror {
     /// for `f`, with the same [`ParkedLook`], and dropped after, so its page
     /// pool goes with it. A replay that cannot be rebuilt unparks, as a lock
     /// would.
-    pub(crate) fn with_terminal_kept_parked<R>(
+    pub fn with_terminal_kept_parked<R>(
         &self,
         look: impl FnOnce(&ParkedLook) -> Option<R>,
         f: impl FnOnce(&mut Terminal, Option<&ParkedLook>) -> R,
@@ -171,7 +171,7 @@ impl TerminalMirror {
 
     /// Scratch terminals built so far for looks at the parked mirror.
     #[cfg(test)]
-    pub(crate) fn scratch_builds(&self) -> usize {
+    pub fn scratch_builds(&self) -> usize {
         self.scratch_builds.load(Ordering::Relaxed)
     }
 
@@ -184,7 +184,7 @@ impl TerminalMirror {
 
     /// Whether the mirror is parked now. A lock rebuilds it.
     #[cfg(test)]
-    pub(crate) fn is_parked(&self) -> bool {
+    pub fn is_parked(&self) -> bool {
         self.term.lock().unwrap_or_else(PoisonError::into_inner).is_none()
     }
 
@@ -240,7 +240,7 @@ impl TerminalMirror {
 
 /// A held lock on an unparked mirror: derefs to the terminal like the
 /// guard it wraps did.
-pub(crate) struct MirrorGuard<'a> {
+pub struct MirrorGuard<'a> {
     guard: RankedGuard<'a, Option<Box<Terminal>>>,
 }
 
@@ -328,7 +328,7 @@ impl PtySurface {
     /// writes to it again, and a kept or exited tab can sit for days. A
     /// shown tab locks it, which rebuilds it with the same screen and
     /// history. Returns whether it parked.
-    pub(crate) fn park_exited_mirror(&self) -> bool {
+    pub fn park_exited_mirror(&self) -> bool {
         if !self.dead.load(Ordering::Acquire)
             || self.stream_progress.has_resource_waiters()
             || !self.taps.lock().map(|taps| taps.is_empty()).unwrap_or(false)
@@ -421,14 +421,14 @@ impl HostedReader {
 
 impl Surface {
     /// See [`PtySurface::park_exited_mirror`].
-    pub(crate) fn park_exited_mirror(&self) -> bool {
+    pub fn park_exited_mirror(&self) -> bool {
         self.as_pty().is_some_and(PtySurface::park_exited_mirror)
     }
 
     /// Runs `f` on the terminal unless its mirror is parked, which it leaves
     /// parked. For upkeep that must not rebuild what nobody views (the
     /// scrollback budget); `None` for a parked mirror or a browser.
-    pub(crate) fn try_with_live_terminal<R>(
+    pub fn try_with_live_terminal<R>(
         &self,
         f: impl FnOnce(&mut Terminal) -> R,
     ) -> Option<R> {
@@ -438,13 +438,13 @@ impl Surface {
 
     /// The terminal's daemon mirror is parked (rebuilt by the next lock).
     #[cfg(test)]
-    pub(crate) fn mirror_parked(&self) -> bool {
+    pub fn mirror_parked(&self) -> bool {
         self.as_pty().is_some_and(|pty| pty.term.is_parked())
     }
 
     /// Scratch terminals built for looks at this terminal's parked mirror.
     #[cfg(test)]
-    pub(crate) fn mirror_scratch_builds(&self) -> usize {
+    pub fn mirror_scratch_builds(&self) -> usize {
         self.as_pty().map_or(0, |pty| pty.term.scratch_builds())
     }
 }

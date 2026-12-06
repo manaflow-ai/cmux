@@ -57,7 +57,7 @@ impl GateState {
 
 /// Also the respawn gate after a kill of everything (`Mux::respawn_gate`,
 /// mux/terminal_respawn.rs), with its own slot count.
-pub(crate) struct StartupAdoptionGate {
+pub struct StartupAdoptionGate {
     state: Mutex<GateState>,
     changed: Condvar,
     slots: usize,
@@ -74,7 +74,7 @@ impl Default for StartupAdoptionGate {
 
 /// A place in line, taken when the adoption is scheduled. Dropping it before
 /// its turn gives the place up, so no later ticket waits on it.
-pub(crate) struct Ticket {
+pub struct Ticket {
     number: u64,
     gate: Arc<StartupAdoptionGate>,
     used: bool,
@@ -98,7 +98,7 @@ impl Drop for Ticket {
 }
 
 /// A running first attempt; its drop frees the slot.
-pub(crate) struct Turn<'a> {
+pub struct Turn<'a> {
     gate: &'a StartupAdoptionGate,
     /// The turn of a waiter that went first.
     first: bool,

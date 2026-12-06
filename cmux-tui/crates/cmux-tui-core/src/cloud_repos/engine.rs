@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub(crate) struct Repo {
+pub struct Repo {
     #[serde(rename = "fullName")]
     pub full_name: String,
     pub private: bool,
@@ -12,7 +12,7 @@ pub(crate) struct Repo {
 }
 
 #[derive(Default)]
-pub(crate) struct Catalog {
+pub struct Catalog {
     pub repos: Vec<Repo>,
     pub install_url: Option<String>,
     /// Installation state is independent of whether a safe recovery URL
@@ -21,7 +21,7 @@ pub(crate) struct Catalog {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Failure(pub Value);
+pub struct Failure(pub Value);
 impl Failure {
     pub fn new(code: &str, message: &str) -> Self {
         Self(json!({"code":code,"message":message}))
@@ -60,7 +60,7 @@ pub(super) fn install_link_required() -> Failure {
     )
 }
 
-pub(crate) trait Backend {
+pub trait Backend {
     fn sources(&self) -> Result<Vec<Repo>, Failure>;
     fn connector(&self, query: Option<&str>) -> Result<Catalog, Failure>;
     fn attached(&self, session: &str) -> Result<Vec<Value>, Failure>;
@@ -73,7 +73,7 @@ pub(crate) trait Backend {
     fn record(&self, session: &str, attached: &Value) -> Result<(), Failure>;
 }
 
-pub(crate) fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 100
         && name != "."
@@ -81,7 +81,7 @@ pub(crate) fn valid_name(name: &str) -> bool {
         && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c))
 }
 
-pub(crate) fn valid_repo(repo: &str) -> bool {
+pub fn valid_repo(repo: &str) -> bool {
     repo.split_once('/').is_some_and(|(owner, name)| {
         !owner.is_empty()
             && owner.len() <= 39
@@ -91,7 +91,7 @@ pub(crate) fn valid_repo(repo: &str) -> bool {
 }
 
 /// URLs are normalized without passing credentials, options or arbitrary hosts to git.
-pub(crate) fn normalize(input: &str) -> Result<String, Failure> {
+pub fn normalize(input: &str) -> Result<String, Failure> {
     let input = input.trim();
     let candidate = if let Some(path) = input.strip_prefix("git@github.com:") {
         path.trim_end_matches('/')
@@ -158,7 +158,7 @@ fn merge(repos: impl IntoIterator<Item = Repo>, query: Option<&str>) -> Vec<Repo
         .collect()
 }
 
-pub(crate) fn list(backend: &impl Backend, query: Option<&str>) -> Result<Value, Failure> {
+pub fn list(backend: &impl Backend, query: Option<&str>) -> Result<Value, Failure> {
     let sources = backend.sources()?;
     let catalog = backend.connector(query)?;
     let mut result = json!({"repos":merge(sources.into_iter().chain(catalog.repos), query)});
@@ -224,7 +224,7 @@ fn choose(matches: Vec<Repo>) -> Result<String, Failure> {
     ))
 }
 
-pub(crate) fn add(backend: &impl Backend, args: &Value) -> Result<Value, Failure> {
+pub fn add(backend: &impl Backend, args: &Value) -> Result<Value, Failure> {
     let session =
         args.get("session").and_then(Value::as_str).filter(|s| valid_name(s)).ok_or_else(|| {
             Failure::new("seed.bad_request", "Pass the chat ID of an open Cloud chat.")
@@ -285,7 +285,7 @@ pub(crate) fn add(backend: &impl Backend, args: &Value) -> Result<Value, Failure
     })
 }
 
-pub(crate) fn seed_failure(value: &Value) -> Failure {
+pub fn seed_failure(value: &Value) -> Failure {
     let code = value
         .get("error_code")
         .and_then(Value::as_str)

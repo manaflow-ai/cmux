@@ -20,14 +20,14 @@ use super::personal_store::{
 };
 use super::presentation_store::validate_workspace_group_id;
 use super::{WorkspaceRegistry, new_uuid_v4, unix_epoch_ms};
-pub(crate) mod group_archive;
+pub mod group_archive;
 mod group_marks;
 mod inputs;
 mod mixed_order;
 #[cfg(test)]
 mod mixed_order_tests;
-pub(crate) mod room_archive;
-pub(crate) mod row_position;
+pub mod room_archive;
+pub mod row_position;
 pub use inputs::{PersonalWorkspaceUpdate, ProfileDeletion, ProfileInput, ProfileUpdate};
 
 pub fn new_profile_id() -> String {
@@ -37,7 +37,7 @@ pub fn new_profile_id() -> String {
 /// How long a session record belongs to the machine (`transport.machine`)
 /// that last wrote it: within it, another machine's put of the same session
 /// id is refused (`ensure_one_machine_holds`).
-pub(crate) const SESSION_MACHINE_HOLD_MS: i64 = 10 * 60 * 1000;
+pub const SESSION_MACHINE_HOLD_MS: i64 = 10 * 60 * 1000;
 
 fn qualified(session_id: &str, workspace_key: &str) -> String {
     format!("{session_id}/{workspace_key}")
@@ -65,7 +65,7 @@ impl WorkspaceRegistry {
 
     /// Create a room at `index` (default last). The same id and name again
     /// is an idempotent retry that returns the stored room with `false`.
-    pub(crate) fn create_profile_in(
+    pub fn create_profile_in(
         tx: &Transaction<'_>,
         input: ProfileInput,
     ) -> anyhow::Result<(PersonalProfile, bool)> {
@@ -134,7 +134,7 @@ impl WorkspaceRegistry {
         Ok((profile, true))
     }
 
-    pub(crate) fn update_profile_in(
+    pub fn update_profile_in(
         tx: &Transaction<'_>,
         id: &str,
         update: ProfileUpdate,
@@ -206,7 +206,7 @@ impl WorkspaceRegistry {
         Ok((after, changed))
     }
 
-    pub(crate) fn move_profile_in(
+    pub fn move_profile_in(
         tx: &Transaction<'_>,
         id: &str,
         index: usize,
@@ -238,7 +238,7 @@ impl WorkspaceRegistry {
     /// Delete a room. Its pins and groups move to `move_to`, or the pins are
     /// removed and the groups deleted (members ungrouped). Follows go with
     /// the room. `default` is refused.
-    pub(crate) fn delete_profile_in(
+    pub fn delete_profile_in(
         tx: &Transaction<'_>,
         id: &str,
         move_to: Option<&str>,
@@ -299,7 +299,7 @@ impl WorkspaceRegistry {
         Ok(ProfileDeletion { moved_to: move_to.map(str::to_string), unpinned })
     }
 
-    pub(crate) fn set_profile_follows_in(
+    pub fn set_profile_follows_in(
         tx: &Transaction<'_>,
         id: &str,
         sessions: &[String],
@@ -332,7 +332,7 @@ impl WorkspaceRegistry {
     /// Pin a qualified workspace to a room (exclusive; replaces any pin).
     /// The key need not exist yet. A personal group in another room is
     /// cleared from the workspace.
-    pub(crate) fn pin_workspace_in(
+    pub fn pin_workspace_in(
         tx: &Transaction<'_>,
         session: &str,
         key: &str,
@@ -372,7 +372,7 @@ impl WorkspaceRegistry {
         Ok(changed)
     }
 
-    pub(crate) fn unpin_workspace_in(
+    pub fn unpin_workspace_in(
         tx: &Transaction<'_>,
         session: &str,
         key: &str,
@@ -398,7 +398,7 @@ impl WorkspaceRegistry {
     /// is a read: no timestamp, revision, journal entry or WAL write. A new
     /// session is followed by `default` and by `follow_with` when given.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn put_session_in(
+    pub fn put_session_in(
         tx: &Transaction<'_>,
         session: &str,
         machine_name: Option<&str>,
@@ -544,7 +544,7 @@ impl WorkspaceRegistry {
     /// terminal rows.
     /// Refused while a room pins one of its workspaces unless `force`, which
     /// also removes those pins.
-    pub(crate) fn forget_session_in(
+    pub fn forget_session_in(
         tx: &Transaction<'_>,
         session: &str,
         force: bool,
@@ -583,7 +583,7 @@ impl WorkspaceRegistry {
 
     /// The app's one-time copy of a remote daemon's shared groups and order.
     /// A no-op returning false once the session is marked migrated.
-    pub(crate) fn import_session_organization_in(
+    pub fn import_session_organization_in(
         tx: &Transaction<'_>,
         session: &str,
         groups: &[(String, String, Option<String>, bool)],
@@ -646,7 +646,7 @@ impl WorkspaceRegistry {
 
     /// Create a personal group in a room (default `default`) at `index`
     /// among all personal groups. The same id and name is a no-op retry.
-    pub(crate) fn create_personal_group_in(
+    pub fn create_personal_group_in(
         tx: &Transaction<'_>,
         id: Option<String>,
         profile: Option<&str>,
@@ -690,7 +690,7 @@ impl WorkspaceRegistry {
 
     /// Rename, recolor, collapse, or move a group to another room. Moving it
     /// pins every member workspace to that room in the same transaction.
-    pub(crate) fn update_personal_group_in(
+    pub fn update_personal_group_in(
         tx: &Transaction<'_>,
         id: &str,
         name: Option<&str>,
@@ -755,7 +755,7 @@ impl WorkspaceRegistry {
     }
 
     /// Delete a group; its workspaces become ungrouped. Returns them.
-    pub(crate) fn delete_personal_group_in(
+    pub fn delete_personal_group_in(
         tx: &Transaction<'_>,
         id: &str,
     ) -> anyhow::Result<Vec<(String, String)>> {
@@ -783,7 +783,7 @@ impl WorkspaceRegistry {
         Ok(members)
     }
 
-    pub(crate) fn move_personal_group_in(
+    pub fn move_personal_group_in(
         tx: &Transaction<'_>,
         id: &str,
         index: usize,
@@ -818,7 +818,7 @@ impl WorkspaceRegistry {
     /// slots at its old and new place) is written: positions have gaps
     /// ([`row_position`]). Writes no journal record: the caller's commit
     /// states the change.
-    pub(crate) fn move_personal_row_in(
+    pub fn move_personal_row_in(
         tx: &Transaction<'_>,
         session: &str,
         key: &str,
@@ -829,7 +829,7 @@ impl WorkspaceRegistry {
 
     /// [`Self::move_personal_row_in`] right after the row `after` (None:
     /// first), so a caller that knows the neighbor needs no ordinal.
-    pub(crate) fn move_personal_row_after(
+    pub fn move_personal_row_after(
         tx: &Transaction<'_>,
         session: &str,
         key: &str,
@@ -842,7 +842,7 @@ impl WorkspaceRegistry {
     /// is its final position in the personal order (absent on create:
     /// last). The daemon does not check that a group belongs to the room
     /// showing the workspace; the app evaluates membership.
-    pub(crate) fn set_personal_workspace_in(
+    pub fn set_personal_workspace_in(
         tx: &Transaction<'_>,
         session: &str,
         key: &str,

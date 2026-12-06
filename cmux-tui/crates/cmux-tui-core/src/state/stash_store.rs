@@ -41,16 +41,16 @@ pub const CAPABILITY: &str = "stash-v1";
 /// `kind: "workspace"` members.
 pub const WORKSPACES_CAPABILITY: &str = "stash-workspaces-v1";
 /// The resource kind of a stash on `session.events`.
-pub(crate) const RESOURCE: &str = "stash";
+pub const RESOURCE: &str = "stash";
 /// The longest URL a stash keeps (an import refuses longer ones).
 const MAX_URL_BYTES: usize = 8192;
 /// The most tabs `stash.list` shows of one stashed workspace (`tabs`);
 /// `tab_count` counts them all.
 const MAX_LISTED_WORKSPACE_TABS: usize = 50;
 /// The longest stash name `stash.create` takes, in UTF-8 bytes.
-pub(crate) const MAX_NAME_BYTES: usize = 1024;
+pub const MAX_NAME_BYTES: usize = 1024;
 
-pub(crate) fn create_stash_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_stash_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS stashed_groups (
            seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -69,7 +69,7 @@ pub(crate) fn create_stash_schema(transaction: &Transaction<'_>) -> anyhow::Resu
     Ok(())
 }
 
-pub(crate) fn new_stash_id() -> String {
+pub fn new_stash_id() -> String {
     format!("stash_{}", new_uuid_v4().replace('-', ""))
 }
 
@@ -81,7 +81,7 @@ fn new_member_id() -> String {
 
 /// The members of a stash named by `ids` and the rest, in stash order. An
 /// id the stash does not hold is `resource.not_found` (nothing changes).
-pub(crate) fn choose_members(
+pub fn choose_members(
     members: Vec<Value>,
     ids: Option<&[String]>,
 ) -> anyhow::Result<(Vec<Value>, Vec<Value>)> {
@@ -96,7 +96,7 @@ pub(crate) fn choose_members(
 
 /// The close in this transaction stashes `tabs`: `capture_closed` records
 /// none of them in the closed history.
-pub(crate) fn mark_capture(transaction: &Transaction<'_>, tabs: &[String]) -> anyhow::Result<()> {
+pub fn mark_capture(transaction: &Transaction<'_>, tabs: &[String]) -> anyhow::Result<()> {
     clear_capture_mark(transaction)?;
     for tab in tabs {
         transaction
@@ -107,7 +107,7 @@ pub(crate) fn mark_capture(transaction: &Transaction<'_>, tabs: &[String]) -> an
 
 /// The tabs this transaction's close stashes (none for any other close),
 /// cleared as they are read.
-pub(crate) fn take_capture_mark(transaction: &Transaction<'_>) -> anyhow::Result<HashSet<String>> {
+pub fn take_capture_mark(transaction: &Transaction<'_>) -> anyhow::Result<HashSet<String>> {
     let tabs = {
         let mut statement = transaction.prepare("SELECT tab_id FROM stash_capture_tabs")?;
         statement
@@ -118,7 +118,7 @@ pub(crate) fn take_capture_mark(transaction: &Transaction<'_>) -> anyhow::Result
     Ok(tabs)
 }
 
-pub(crate) fn clear_capture_mark(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn clear_capture_mark(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute("DELETE FROM stash_capture_tabs", [])?;
     transaction.execute("DELETE FROM stash_capture_workspaces", [])?;
     Ok(())
@@ -127,7 +127,7 @@ pub(crate) fn clear_capture_mark(transaction: &Transaction<'_>) -> anyhow::Resul
 /// The close in this transaction stashes the workspaces it closes, whole,
 /// as stash `stash_id` named `name`: `capture_closed` stores them there
 /// ([`take_workspace_stash`]) and records nothing in the closed history.
-pub(crate) fn pend_workspace_stash(
+pub fn pend_workspace_stash(
     transaction: &Transaction<'_>,
     stash_id: &str,
     name: Option<&str>,
@@ -142,7 +142,7 @@ pub(crate) fn pend_workspace_stash(
 
 /// The whole-workspace stash this transaction's close stores (none for any
 /// other close): its id and name, cleared as it is read.
-pub(crate) fn take_workspace_stash(
+pub fn take_workspace_stash(
     transaction: &Transaction<'_>,
 ) -> anyhow::Result<Option<(String, Option<String>)>> {
     let pending = transaction
@@ -158,7 +158,7 @@ pub(crate) fn take_workspace_stash(
 /// tab groups they held) as stash `stash_id`, and queue its public upsert.
 /// A member of another kind means a workspace stayed open (a session that
 /// keeps emptied workspaces): the close fails, so nothing is half stashed.
-pub(crate) fn store_workspace_stash(
+pub fn store_workspace_stash(
     transaction: &Transaction<'_>,
     stash_id: &str,
     name: Option<&str>,
@@ -189,7 +189,7 @@ pub(crate) fn store_workspace_stash(
 }
 
 /// Why a tab cannot be stashed.
-pub(crate) enum Refusal {
+pub enum Refusal {
     /// In an incognito workspace, or no longer open.
     Private,
     /// A terminal, a conversation, a remote terminal, an app tab or a page
@@ -199,7 +199,7 @@ pub(crate) enum Refusal {
 
 /// The stash member of open tab `tab_id` (read while its rows are live), with
 /// its page title, or why it cannot be stashed.
-pub(crate) fn stash_member(
+pub fn stash_member(
     connection: &Connection,
     tab_id: &str,
 ) -> anyhow::Result<Result<Value, Refusal>> {
@@ -250,7 +250,7 @@ fn is_app_tab(connection: &Connection, tab_id: &str) -> anyhow::Result<bool> {
 }
 
 /// The public tab ids of a workspace's open tabs, in sidebar order.
-pub(crate) fn workspace_tabs(
+pub fn workspace_tabs(
     connection: &Connection,
     workspace_id: &str,
 ) -> anyhow::Result<Vec<String>> {
@@ -268,7 +268,7 @@ pub(crate) fn workspace_tabs(
 }
 
 /// The name of the workspace a stash is named after.
-pub(crate) fn workspace_name(
+pub fn workspace_name(
     connection: &Connection,
     workspace_id: &str,
 ) -> anyhow::Result<Option<String>> {
@@ -286,7 +286,7 @@ pub(crate) fn workspace_name(
 
 /// One member of an imported page: a tab with no place, restored like a
 /// closed tab whose pane is gone.
-pub(crate) fn imported_member(url: &str, title: Option<&str>, engine: Option<&str>) -> Value {
+pub fn imported_member(url: &str, title: Option<&str>, engine: Option<&str>) -> Value {
     json!({
         "kind": "tab",
         "name": null,
@@ -307,7 +307,7 @@ pub(crate) fn imported_member(url: &str, title: Option<&str>, engine: Option<&st
 
 /// An http or https URL with a host, at most 8192 bytes: what an import
 /// keeps (a stash only ever reopens web pages).
-pub(crate) fn is_web_url(raw: &str) -> bool {
+pub fn is_web_url(raw: &str) -> bool {
     raw.len() <= MAX_URL_BYTES
         && !raw.chars().any(char::is_control)
         && url::Url::parse(raw).is_ok_and(|url| {
@@ -317,7 +317,7 @@ pub(crate) fn is_web_url(raw: &str) -> bool {
 }
 
 /// Store a stash of `members` named `name`; returns its public upsert.
-pub(crate) fn insert_stash(
+pub fn insert_stash(
     transaction: &Transaction<'_>,
     stash_id: &str,
     name: Option<&str>,
@@ -361,7 +361,7 @@ fn insert_stash_with(
     Ok(super::store::state_upsert(RESOURCE, stash_id, public_stash(&record)))
 }
 
-pub(crate) fn stash_record(
+pub fn stash_record(
     connection: &Connection,
     stash_id: &str,
 ) -> anyhow::Result<Option<Value>> {
@@ -377,7 +377,7 @@ pub(crate) fn stash_record(
 
 /// Keep only `keep` of a stash; with none left it is removed. Returns the
 /// public change and how many members remain.
-pub(crate) fn keep_stash_members(
+pub fn keep_stash_members(
     transaction: &Transaction<'_>,
     stash_id: &str,
     mut record: Value,
@@ -398,7 +398,7 @@ pub(crate) fn keep_stash_members(
 
 /// `StashSnapshot`: the group and its pages (or workspaces), never their
 /// back/forward history.
-pub(crate) fn public_stash(record: &Value) -> Value {
+pub fn public_stash(record: &Value) -> Value {
     let members = record["members"]
         .as_array()
         .into_iter()
@@ -468,7 +468,7 @@ fn public_workspace_member(member: &Value) -> Value {
 }
 
 /// Every stash, newest first.
-pub(crate) fn stash_list(connection: &Connection) -> anyhow::Result<Vec<Value>> {
+pub fn stash_list(connection: &Connection) -> anyhow::Result<Vec<Value>> {
     let mut statement = connection
         .prepare("SELECT record_json FROM stashed_groups ORDER BY created_at_ms DESC, seq DESC")?;
     let rows =

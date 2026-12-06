@@ -7,7 +7,7 @@ use super::*;
 /// The `pane.split` `direction` field of a split along `dir`: `right` or
 /// `down`, or `left` or `up` when the new pane goes before the target
 /// (`split-before-v1`).
-pub(crate) fn split_direction_field(dir: SplitDir, before: bool) -> &'static str {
+pub fn split_direction_field(dir: SplitDir, before: bool) -> &'static str {
     match (dir, before) {
         (SplitDir::Right, false) => "right",
         (SplitDir::Right, true) => "left",
@@ -17,7 +17,7 @@ pub(crate) fn split_direction_field(dir: SplitDir, before: bool) -> &'static str
 }
 
 impl Mux {
-    pub(crate) fn create_terminal_result_in_workspace_as(
+    pub fn create_terminal_result_in_workspace_as(
         self: &Arc<Self>,
         actor: &Actor,
         workspace: WorkspaceId,
@@ -91,7 +91,7 @@ impl Mux {
         Ok((surface, placement))
     }
 
-    pub(crate) fn new_browser_tab_with_fields_as(
+    pub fn new_browser_tab_with_fields_as(
         self: &Arc<Self>,
         actor: &Actor,
         url: String,
@@ -153,7 +153,7 @@ impl Mux {
     /// A browser tab at `url` in `workspace`'s active pane, or in a new first
     /// pane of an empty workspace (its first tab), in one commit. The target
     /// is the workspace named, never the active one.
-    pub(crate) fn new_browser_tab_in_workspace_with_fields_as(
+    pub fn new_browser_tab_in_workspace_with_fields_as(
         self: &Arc<Self>,
         actor: &Actor,
         url: String,
@@ -251,7 +251,7 @@ impl Mux {
 
     /// New screen with a name (set in the creating commit) and the spawn
     /// options (directory, env, terminal id, program) of its first terminal.
-    pub(crate) fn new_screen_named_as(
+    pub fn new_screen_named_as(
         self: &Arc<Self>,
         actor: &Actor,
         workspace: Option<WorkspaceId>,
@@ -265,7 +265,7 @@ impl Mux {
     /// `new_screen_named_as` that also returns the new screen. Both ids are
     /// resolved under the creation handoff, which an exit-close also takes,
     /// so a terminal that exits at once cannot close the screen first.
-    pub(crate) fn new_screen_created_as(
+    pub fn new_screen_created_as(
         self: &Arc<Self>,
         actor: &Actor,
         workspace: Option<WorkspaceId>,
@@ -387,7 +387,7 @@ impl Mux {
     /// `new_workspace_as` whose first terminal starts with `spawn`
     /// (directory, environment, reserved terminal id; Reopen Closed of a
     /// workspace).
-    pub(crate) fn new_workspace_with_spawn_as(
+    pub fn new_workspace_with_spawn_as(
         self: &Arc<Self>,
         actor: &Actor,
         name: Option<String>,
@@ -410,7 +410,7 @@ impl Mux {
         self.ordinary_created_surface(&commit)
     }
 
-    pub(crate) fn run_command_result_with_options_as(
+    pub fn run_command_result_with_options_as(
         self: &Arc<Self>,
         actor: &Actor,
         argv: Vec<String>,
@@ -532,7 +532,7 @@ impl Mux {
 
     /// Runs a command and optionally creates its workspace with a caller-owned
     /// stable key. The key is only meaningful when `new_workspace` is true.
-    pub(crate) fn run_command_surface_with_options_as(
+    pub fn run_command_surface_with_options_as(
         self: &Arc<Self>,
         actor: &Actor,
         argv: Vec<String>,
@@ -543,7 +543,7 @@ impl Mux {
             .context("command exited before its surface could be returned")
     }
 
-    pub(crate) fn new_screen_with_cwd_as(
+    pub fn new_screen_with_cwd_as(
         self: &Arc<Self>,
         actor: &Actor,
         workspace: Option<WorkspaceId>,
@@ -747,7 +747,7 @@ impl Mux {
     }
 
     /// A topology op of `actor` on the legacy and TUI paths (P8 landing 3a).
-    pub(crate) fn commit_ordinary_topology_operation_by(
+    pub fn commit_ordinary_topology_operation_by(
         self: &Arc<Self>,
         actor: &Actor,
         operation: ResourceOperation,

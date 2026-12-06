@@ -59,7 +59,7 @@ use std::thread::JoinHandle;
 
 use super::*;
 use crate::state::kept_tab_store::{KeptTab, LastCommand, kept_title};
-pub(crate) use announce::TerminalReaperSlot;
+pub use announce::TerminalReaperSlot;
 use attached::over_grace_cap;
 
 /// Default reap grace period for a terminal with no placement.
@@ -67,24 +67,24 @@ pub const DEFAULT_TERMINAL_REAP_GRACE: Duration = Duration::from_secs(30);
 
 /// The most closed terminals that wait out the reap grace with their PTY at once (STATUS 7998).
 /// Past it, the reaper ends the longest-closed at once (its screen archived as at any reap).
-pub(crate) const MAX_TERMINALS_IN_REAP_GRACE: usize = 16;
+pub const MAX_TERMINALS_IN_REAP_GRACE: usize = 16;
 /// Largest accepted reap grace period: one week.
 pub const MAX_TERMINAL_REAP_GRACE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// How long the app's frontend may stay away with the graces of its closed terminals held. Past
 /// it the app is taken as not coming back, and each terminal ends at its own grace again.
-pub(crate) const MAX_FRONTEND_AWAY_HOLD: Duration = Duration::from_secs(24 * 60 * 60);
+pub const MAX_FRONTEND_AWAY_HOLD: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// How long a terminal an owner inherited past its grace waits for the app to attach again when
 /// no frontend has connected (see "Cold adoption" above). Once per terminal, not per owner start.
-pub(crate) const COLD_ADOPTION_HOLD: Duration = Duration::from_secs(5 * 60);
+pub const COLD_ADOPTION_HOLD: Duration = Duration::from_secs(5 * 60);
 
 const TERMINAL_REAP_MUTATION_ORIGIN: &str = "cmux-tui-terminal-reap";
 pub(super) const END_TERMINALS_MUTATION_ORIGIN: &str = "cmux-tui-end-terminals";
 
 /// Result of one reap attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReapOutcome {
+pub enum ReapOutcome {
     /// The terminal was ended.
     Reaped,
     /// A client holds an attach stream on the unplaced terminal.
@@ -95,7 +95,7 @@ pub(crate) enum ReapOutcome {
 
 /// Per-terminal reap deadlines, driven by an injected clock.
 #[derive(Debug, Default)]
-pub(crate) struct ReapSchedule {
+pub struct ReapSchedule {
     deadlines: HashMap<String, Instant>,
     /// Terminals an attempt left running (`Retained`) or still listed
     /// (`Reaped`): the earliest the next attempt may come, kept while each
@@ -133,7 +133,7 @@ impl ReapSchedule {
     /// capped, growing delay. A past-due deadline left in place made the
     /// reaper thread wait zero time and re-scan in a hot loop for as long as
     /// the scan kept failing.
-    pub(crate) fn defer_due_after_failed_scan(&mut self, now: Instant) -> Instant {
+    pub fn defer_due_after_failed_scan(&mut self, now: Instant) -> Instant {
         let delay = SCAN_RETRY_INITIAL
             .saturating_mul(1_u32 << self.scan_failures.min(10))
             .min(SCAN_RETRY_MAX);
@@ -152,7 +152,7 @@ impl ReapSchedule {
     /// that becomes reapable gets `now + grace - unplaced_for`; a terminal
     /// that is no longer reapable (placed again, kept, or closed) loses its
     /// deadline.
-    pub(crate) fn observe_unplaced(
+    pub fn observe_unplaced(
         &mut self,
         now: Instant,
         grace: Duration,
@@ -178,7 +178,7 @@ impl ReapSchedule {
     /// gone (up to [`MAX_FRONTEND_AWAY_HOLD`]) no terminal's own grace runs
     /// out either, and each gets a whole grace from the reconnect. An owner
     /// that never served an app (headless, CLI only) keeps the cap.
-    pub(crate) fn relaunch_hold(
+    pub fn relaunch_hold(
         &mut self,
         now: Instant,
         grace: Duration,
@@ -207,7 +207,7 @@ impl ReapSchedule {
 
     /// The adoption holds this owner read at its first pass: each terminal's adoption time as
     /// how long ago it was (`adopted_for`).
-    pub(crate) fn adopt(&mut self, now: Instant, adopted_for: HashMap<String, Duration>) {
+    pub fn adopt(&mut self, now: Instant, adopted_for: HashMap<String, Duration>) {
         self.adoption_read = true;
         self.adoption_retry = None;
         self.adoption_rows = adopted_for.keys().cloned().collect();
@@ -225,7 +225,7 @@ impl ReapSchedule {
     /// end; from the pass that first sees a frontend connected it waits one `grace`, the time
     /// the window takes to attach again, and never past the hold's end. A terminal the owner
     /// finishes adopting later gets the same from the pass that first lists it.
-    pub(crate) fn hold_adopted(&mut self, now: Instant, grace: Duration, connected: bool) {
+    pub fn hold_adopted(&mut self, now: Instant, grace: Duration, connected: bool) {
         self.adopted.retain(|_, limit| *limit > now);
         self.adoption_applied.retain(|terminal_id| self.adopted.contains_key(terminal_id));
         if self.adopted.is_empty() {
@@ -244,7 +244,7 @@ impl ReapSchedule {
     }
 
     /// The terminals in an adoption hold now: the cap and the PTY reclaim leave them.
-    pub(crate) fn adoption_held(&self, now: Instant) -> HashSet<String> {
+    pub fn adoption_held(&self, now: Instant) -> HashSet<String> {
         self.adopted
             .iter()
             .filter(|(terminal_id, limit)| {
@@ -256,7 +256,7 @@ impl ReapSchedule {
     }
 
     /// This owner has read the adoption holds: [`ReapSchedule::adoption_held`] is complete.
-    pub(crate) fn adoption_read(&self) -> bool {
+    pub fn adoption_read(&self) -> bool {
         self.adoption_read
     }
 
@@ -280,13 +280,13 @@ impl ReapSchedule {
 
     /// [`ReapSchedule::observe_unplaced`] for terminals unplaced just now.
     #[cfg(test)]
-    pub(crate) fn observe(&mut self, now: Instant, grace: Duration, reapable: &HashSet<String>) {
+    pub fn observe(&mut self, now: Instant, grace: Duration, reapable: &HashSet<String>) {
         let reapable = reapable.iter().map(|id| (id.clone(), Duration::ZERO)).collect();
         self.observe_unplaced(now, grace, &reapable);
     }
 
     /// Terminals whose deadline is at or before `now`, in a stable order.
-    pub(crate) fn due(&self, now: Instant) -> Vec<String> {
+    pub fn due(&self, now: Instant) -> Vec<String> {
         let mut due: Vec<String> = self
             .deadlines
             .iter()
@@ -297,19 +297,19 @@ impl ReapSchedule {
         due
     }
 
-    pub(crate) fn postpone(&mut self, terminal_id: &str, until: Instant) {
+    pub fn postpone(&mut self, terminal_id: &str, until: Instant) {
         if let Some(deadline) = self.deadlines.get_mut(terminal_id) {
             *deadline = until;
         }
     }
 
-    pub(crate) fn forget(&mut self, terminal_id: &str) {
+    pub fn forget(&mut self, terminal_id: &str) {
         self.deadlines.remove(terminal_id);
     }
 
     /// A reap of a due terminal was attempted at `now`; `outcome` is `None`
     /// when the attempt failed.
-    pub(crate) fn tried(
+    pub fn tried(
         &mut self,
         terminal_id: &str,
         outcome: Option<ReapOutcome>,
@@ -334,7 +334,7 @@ impl ReapSchedule {
         }
     }
 
-    pub(crate) fn next_deadline(&self) -> Option<Instant> {
+    pub fn next_deadline(&self) -> Option<Instant> {
         let earliest = self.deadlines.values().min().copied();
         match (earliest, self.adoption_retry) {
             (Some(deadline), Some(retry)) => Some(deadline.min(retry)),
@@ -343,7 +343,7 @@ impl ReapSchedule {
     }
 
     #[cfg(test)]
-    pub(crate) fn deadline(&self, terminal_id: &str) -> Option<Instant> {
+    pub fn deadline(&self, terminal_id: &str) -> Option<Instant> {
         self.deadlines.get(terminal_id).copied()
     }
 }
@@ -397,7 +397,7 @@ impl Mux {
     /// Whether a client streams terminal `public_id` (`terminal attach`).
     /// The reaper and a guarded `terminal.close` (`if_unplaced`) leave such
     /// a terminal running.
-    pub(crate) fn terminal_attached(&self, public_id: &TerminalPublicId) -> bool {
+    pub fn terminal_attached(&self, public_id: &TerminalPublicId) -> bool {
         self.resource_surface_for_terminal(public_id)
             .is_some_and(|runtime| self.clients.attach_observation(&[runtime]).0)
     }
@@ -411,7 +411,7 @@ impl Mux {
     /// Host ids of every live hosted terminal that has no tab placement and
     /// is not marked `keep` (reapable), and of the other hosted terminals
     /// this owner serves (placed or kept), whose unplaced times are cleared.
-    pub(crate) fn reapable_and_retained_terminals(
+    pub fn reapable_and_retained_terminals(
         &self,
     ) -> anyhow::Result<(HashSet<String>, HashSet<String>)> {
         let (mut unplaced, mut retained) = self.unplaced_and_placed_terminals();
@@ -443,7 +443,7 @@ impl Mux {
 
     /// Host ids of the hosted terminals with no tab placement and of those
     /// with one, read under the state lock alone (no registry access).
-    pub(crate) fn unplaced_and_placed_terminals(&self) -> (HashSet<String>, HashSet<String>) {
+    pub fn unplaced_and_placed_terminals(&self) -> (HashSet<String>, HashSet<String>) {
         let state = self.state.lock().unwrap();
         let placed_runtimes: HashSet<SurfaceId> =
             state.surfaces.values().filter_map(|view| view.terminal_runtime_id()).collect();
@@ -549,7 +549,7 @@ impl Mux {
     /// are repeated atomically with the close, so a terminal that gained a
     /// view, was kept or got an attach stream since the caller looked is
     /// retained.
-    pub(crate) fn reap_unplaced_terminal(&self, terminal_id: &str) -> anyhow::Result<ReapOutcome> {
+    pub fn reap_unplaced_terminal(&self, terminal_id: &str) -> anyhow::Result<ReapOutcome> {
         let (runtime_view, public_id) = {
             let state = self.state.lock().unwrap();
             let found = state.terminal_catalog.iter().find(|(_, runtime)| {
@@ -607,7 +607,7 @@ impl Mux {
     /// burst of closed tabs is reaped within the grace period plus the
     /// slowest single reap instead of their sum. Returns the host ids it
     /// ended.
-    pub(crate) fn reap_unplaced_terminals(
+    pub fn reap_unplaced_terminals(
         self: &Arc<Self>,
         schedule: &mut ReapSchedule,
         now: Instant,
@@ -697,7 +697,7 @@ impl Mux {
     /// waits for the owner's adoption read: before it, the held set is empty, and under PTY
     /// pressure the reclaim ended inherited terminals the reap pass had not classified yet (a
     /// first read that failed). Returns the host ids the reap pass ended.
-    pub(crate) fn reaper_turn(
+    pub fn reaper_turn(
         self: &Arc<Self>,
         schedule: &mut ReapSchedule,
         reclaim: &mut pty_reclaim::ReclaimClock,
@@ -915,7 +915,7 @@ impl Mux {
     /// [`Self::end_all_terminals_keeping_layout`] does for every terminal.
     /// Tabs that show no live terminal are skipped. Returns the surfaces whose
     /// terminal was parked.
-    pub(crate) fn park_terminal_tabs(
+    pub fn park_terminal_tabs(
         &self,
         surfaces: &[SurfaceId],
     ) -> anyhow::Result<Vec<SurfaceId>> {
@@ -1032,7 +1032,7 @@ impl Mux {
     /// Of `ids`, the parked terminals (`output_store/parked_trim.rs`): the workspace store keeps a tab of
     /// each (`kept_tabs`) and no shell of it runs (no catalog surface, as after a daemon restart, or a dead one).
     /// A terminal whose facts cannot be read is not parked.
-    pub(crate) fn parked_terminal_ids(
+    pub fn parked_terminal_ids(
         &self,
         ids: impl IntoIterator<Item = TerminalPublicId>,
     ) -> HashSet<TerminalPublicId> {

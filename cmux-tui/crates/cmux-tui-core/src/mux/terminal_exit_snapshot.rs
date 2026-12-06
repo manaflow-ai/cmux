@@ -54,7 +54,7 @@ const MAX_RENDER_SCROLLBACK_BYTES: usize = 64 * 1024 * 1024;
 /// oldest page (a page is far under a quarter of the budget). The window is
 /// too large to render whole; read a smaller one.
 #[derive(Debug)]
-pub(crate) struct ProjectionTooLarge;
+pub struct ProjectionTooLarge;
 
 impl fmt::Display for ProjectionTooLarge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

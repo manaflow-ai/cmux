@@ -176,8 +176,8 @@ pub const CLEAR_HISTORY_STREAM_TIMEOUT_ERROR: &str =
     "terminal output did not reach a safe clear-history boundary";
 pub const CLEAR_HISTORY_FALLBACK_WRITE_TIMEOUT_ERROR: &str =
     "terminal input did not accept clear-history fallback before timeout";
-pub(crate) const CLEAR_HISTORY_STREAM_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
-pub(crate) const CLEAR_HISTORY_KEY_TEXT_MAX_BYTES: usize = 4 * 1024;
+pub const CLEAR_HISTORY_STREAM_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
+pub const CLEAR_HISTORY_KEY_TEXT_MAX_BYTES: usize = 4 * 1024;
 const CLEAR_HISTORY_FALLBACK_WRITE_TIMEOUT: Duration = Duration::from_millis(250);
 pub(super) const LOCAL_PASTE_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 // Kitty associated-text encoding can expand each ASCII input byte to a
@@ -229,7 +229,7 @@ fn clear_history_write_failure(error: std::io::Error, delivered: usize) -> Clear
     }
 }
 
-pub(crate) fn write_clear_history_fallback(
+pub fn write_clear_history_fallback(
     master: &dyn MasterPty,
     writer: &mut dyn Write,
     bytes: &[u8],
@@ -269,14 +269,14 @@ pub(crate) fn write_clear_history_fallback(
     }
 }
 
-pub(crate) enum ClearHistoryTransition {
+pub enum ClearHistoryTransition {
     Cleared(Vec<u8>),
     Blocked,
     EncodedFallback(Vec<u8>),
     Noop,
 }
 
-pub(crate) fn apply_clear_history_transition(
+pub fn apply_clear_history_transition(
     term: &mut Terminal,
     fallback_key: Option<&KeyInput>,
 ) -> anyhow::Result<ClearHistoryTransition> {

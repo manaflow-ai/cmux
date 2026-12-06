@@ -33,7 +33,7 @@ use super::supervisor::{ApiError, Supervisor};
 use crate::panic_free::RecoverPoison;
 
 /// How old the last check may be before a listing starts another.
-pub(crate) const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// The least time between two checks asked for with `{check: true}`.
 const FORCED_AT_MOST_EVERY: Duration = Duration::from_secs(60);
@@ -49,7 +49,7 @@ struct Offer {
 }
 
 #[derive(Default)]
-pub(crate) struct Updates {
+pub struct Updates {
     checking: bool,
     checked_at: Option<Instant>,
     checked_unix: Option<u64>,
@@ -84,7 +84,7 @@ impl Supervisor {
     /// to fetch: a listing starts nothing, and an asked-for check (`force`)
     /// is recorded as done at once, with no offers, so `checked_at` answers
     /// that it ran.
-    pub(crate) fn check_updates_if_due(&self, force: bool) -> bool {
+    pub fn check_updates_if_due(&self, force: bool) -> bool {
         let installed = self.installed_git_apps();
         if installed.is_empty() {
             if force {
@@ -126,7 +126,7 @@ impl Supervisor {
 
     /// Checks every installed git app for a new commit now, on this thread,
     /// and records the offers.
-    pub(crate) fn check_updates_now(&self) {
+    pub fn check_updates_now(&self) {
         let apps = self.installed_git_apps();
         let mut offers = BTreeMap::new();
         let mut errors = BTreeMap::new();

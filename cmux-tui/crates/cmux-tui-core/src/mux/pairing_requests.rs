@@ -20,7 +20,7 @@ impl Mux {
         responded
     }
 
-    pub(crate) fn resource_resolve_pairing_selected(
+    pub fn resource_resolve_pairing_selected(
         &self,
         selectors: crate::ResourceSelectors,
         pairing_id: &PairingRequestPublicId,

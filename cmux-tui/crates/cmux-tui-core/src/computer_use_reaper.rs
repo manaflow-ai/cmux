@@ -39,18 +39,18 @@ use crate::mux::Mux;
 
 /// A row that has not acted for this long is not listed (the worker's own
 /// table drops it after the same time, `computer_use_host/activity.rs`).
-pub(crate) const FORGET_AFTER_MS: i64 = crate::computer_use_host::activity::FORGET_AFTER_MS;
+pub const FORGET_AFTER_MS: i64 = crate::computer_use_host::activity::FORGET_AFTER_MS;
 /// A chat whose turn is over keeps its row this long after its last action
 /// (the turn end's own `session/idle` usually ends it first).
-pub(crate) const IDLE_GRACE_MS: i64 = 2 * 60 * 1000;
+pub const IDLE_GRACE_MS: i64 = 2 * 60 * 1000;
 /// How often listed rows are checked again with nothing else changing.
-pub(crate) const SWEEP_EVERY: Duration = Duration::from_secs(30);
+pub const SWEEP_EVERY: Duration = Duration::from_secs(30);
 /// The most chats whose phase is kept; past it the ones not running go.
 const CHATS_MAX: usize = 4096;
 
 /// Which worker a row came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Source {
+pub enum Source {
     /// The daemon's own worker (`computer_use_host.rs`).
     Own,
     /// cmux Remote's worker (`remote_host/unix.rs`).
@@ -59,7 +59,7 @@ pub(crate) enum Source {
 
 /// What happens to one row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Verdict {
+pub enum Verdict {
     /// Listed.
     Keep,
     /// Not listed: it went quiet ([`FORGET_AFTER_MS`]).
@@ -72,7 +72,7 @@ pub(crate) enum Verdict {
 
 impl Verdict {
     /// The worker request that goes with it, if any.
-    pub(crate) fn method(self) -> Option<&'static str> {
+    pub fn method(self) -> Option<&'static str> {
         match self {
             Self::Idle => Some("session/idle"),
             Self::End => Some("session/end"),
@@ -83,7 +83,7 @@ impl Verdict {
 
 /// What the daemon knows of an agent chat (`mux/agent_chat_notices.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ChatPhase {
+pub enum ChatPhase {
     /// A turn runs.
     Running,
     /// No turn runs.
@@ -93,7 +93,7 @@ pub(crate) enum ChatPhase {
 }
 
 /// Who owns the sessions, as the daemon knows it now.
-pub(crate) trait Owners {
+pub trait Owners {
     /// Whether process `pid` still runs.
     fn pid_alive(&self, pid: u32) -> bool;
     /// What the daemon knows of chat `session`; `None` when it knows nothing.
@@ -115,7 +115,7 @@ fn terminal_pid(key: &str) -> Option<u32> {
 }
 
 /// The verdict on session `key` that last acted at `last_action_ms`, at `now_ms`.
-pub(crate) fn verdict(key: &str, last_action_ms: i64, now_ms: i64, owners: &dyn Owners) -> Verdict {
+pub fn verdict(key: &str, last_action_ms: i64, now_ms: i64, owners: &dyn Owners) -> Verdict {
     let quiet_ms = now_ms.saturating_sub(last_action_ms);
     if key.starts_with("terminal:") {
         if terminal_pid(key).is_some_and(|pid| !owners.pid_alive(pid)) {
@@ -140,7 +140,7 @@ fn row_last_action_ms(row: &Value) -> i64 {
 }
 
 /// The rows of `rows` that are listed at `now_ms`.
-pub(crate) fn listed(rows: &Value, now_ms: i64, owners: &dyn Owners) -> Value {
+pub fn listed(rows: &Value, now_ms: i64, owners: &dyn Owners) -> Value {
     let rows = rows.as_array().map(Vec::as_slice).unwrap_or_default();
     Value::Array(
         rows.iter()
@@ -156,16 +156,16 @@ pub(crate) fn listed(rows: &Value, now_ms: i64, owners: &dyn Owners) -> Value {
 
 /// One pass over a source's rows: what the app is sent and the worker told.
 #[derive(Debug, Default, PartialEq)]
-pub(crate) struct Pass {
+pub struct Pass {
     /// The listed rows, when they differ from the ones sent last (or `always`).
-    pub(crate) show: Option<Value>,
+    pub show: Option<Value>,
     /// The sessions to idle or end on the worker, each told once.
-    pub(crate) tell: Vec<(String, Verdict)>,
+    pub tell: Vec<(String, Verdict)>,
 }
 
 /// The rows each source reported last, what the app was sent, and the chats.
 #[derive(Default)]
-pub(crate) struct ReaperState {
+pub struct ReaperState {
     reported: HashMap<Source, Value>,
     shown: HashMap<Source, Value>,
     /// The sessions whose worker was told, with what: told again only after
@@ -177,7 +177,7 @@ pub(crate) struct ReaperState {
 impl ReaperState {
     /// Notes what the daemon knows of chat `session` (a closed chat stays
     /// closed until it runs again).
-    pub(crate) fn note_chat(&mut self, session: &str, phase: ChatPhase) {
+    pub fn note_chat(&mut self, session: &str, phase: ChatPhase) {
         if phase == ChatPhase::Idle && self.chats.get(session) == Some(&ChatPhase::Closed) {
             return;
         }
@@ -189,7 +189,7 @@ impl ReaperState {
 
     /// Takes `rows` from `source` (`None`: the same rows again, a sweep) at
     /// `now_ms`. `always`: the listed rows are returned even when unchanged.
-    pub(crate) fn pass(
+    pub fn pass(
         &mut self,
         source: Source,
         rows: Option<Value>,
@@ -250,7 +250,7 @@ impl Owners for StateOwners<'_> {
 
 /// Whether process `pid` runs (signal 0 only asks).
 #[cfg(unix)]
-pub(crate) fn pid_alive(pid: u32) -> bool {
+pub fn pid_alive(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else { return true };
     if pid <= 0 {
         return true;
@@ -265,7 +265,7 @@ pub(crate) fn pid_alive(pid: u32) -> bool {
 
 /// No process check off Unix: a terminal agent's row goes only when it goes quiet.
 #[cfg(not(unix))]
-pub(crate) fn pid_alive(_pid: u32) -> bool {
+pub fn pid_alive(_pid: u32) -> bool {
     true
 }
 
@@ -277,7 +277,7 @@ fn now_ms() -> i64 {
 
 /// The daemon's reaper: [`ReaperState`] and its sweep.
 #[derive(Default)]
-pub(crate) struct Reaper {
+pub struct Reaper {
     state: Mutex<ReaperState>,
     sweeping: AtomicBool,
 }
@@ -288,7 +288,7 @@ impl Reaper {
     }
 
     /// The rows of `rows` listed now (a status read; tells no worker).
-    pub(crate) fn listed(&self, rows: &Value) -> Value {
+    pub fn listed(&self, rows: &Value) -> Value {
         let state = self.state();
         listed(rows, now_ms(), &StateOwners { chats: &state.chats, pids: &pid_alive })
     }
@@ -298,7 +298,7 @@ impl Mux {
     /// Relays a worker's `computer-use-activity` payload from `source` to the
     /// app with only the rows whose owner lives ([`verdict`]); the rest are
     /// idled or ended on that worker.
-    pub(crate) fn relay_computer_use_activity(self: &Arc<Self>, source: Source, payload: Value) {
+    pub fn relay_computer_use_activity(self: &Arc<Self>, source: Source, payload: Value) {
         let rows = payload.get("sessions").cloned().unwrap_or_else(|| json!([]));
         let pass =
             self.computer_use_reaper.state().pass(source, Some(rows), now_ms(), true, &pid_alive);
@@ -307,12 +307,12 @@ impl Mux {
     }
 
     /// What the daemon learned of chat `session` (`mux/agent_chat_notices.rs`).
-    pub(crate) fn note_computer_use_chat(&self, session: &str, phase: ChatPhase) {
+    pub fn note_computer_use_chat(&self, session: &str, phase: ChatPhase) {
         self.computer_use_reaper.state().note_chat(session, phase);
     }
 
     /// The rows of a status's `activity` the app may list.
-    pub(crate) fn listed_computer_use(&self, rows: &Value) -> Value {
+    pub fn listed_computer_use(&self, rows: &Value) -> Value {
         self.computer_use_reaper.listed(rows)
     }
 

@@ -50,7 +50,7 @@ impl PtyTerminalRuntime {
 impl super::Surface {
     /// Record the `host_respawn` marker at the start of a respawned
     /// terminal's generation (cx-6so.49).
-    pub(crate) fn journal_respawn_gap(&self, mux: &Arc<Mux>) {
+    pub fn journal_respawn_gap(&self, mux: &Arc<Mux>) {
         if let Some(pty) = self.as_pty() {
             pty.journal_output_gap(mux, "host_respawn");
         }

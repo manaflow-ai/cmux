@@ -10,18 +10,18 @@ use serde_json::{Map, Value};
 use crate::Mux;
 
 /// The setting's dotted key.
-pub(crate) const SITE_ENGINES_SETTING: &str = cmux_config::site_engines::KEY;
+pub const SITE_ENGINES_SETTING: &str = cmux_config::site_engines::KEY;
 
 /// Hosts the app learned open in WebKit: a Chromium tab of theirs failed to
 /// play protected (DRM) media, so the tab moved to WebKit and the host was
 /// added here (CmuxNextBrowserTabs `BrowserDRMFallback`). The person sees and
 /// removes them in Settings > Browser.
-pub(crate) const LEARNED_WEBKIT_SITES_SETTING: &str = "browser.learnedWebKitSites";
+pub const LEARNED_WEBKIT_SITES_SETTING: &str = "browser.learnedWebKitSites";
 
 /// The frontend engine tag (`cef`, `webkit`) the person's
 /// `browser.siteEngines` and learned WebKit sites give `url`, `None` when no
 /// rule matches.
-pub(crate) fn site_engine_for(mux: &Arc<Mux>, url: &str) -> Option<&'static str> {
+pub fn site_engine_for(mux: &Arc<Mux>, url: &str) -> Option<&'static str> {
     let read = |key: &str| {
         let target = cmux_config::Target::Key(key.to_string());
         mux.with_settings(|state| state.get(&target).row.and_then(|row| row.value))
@@ -39,7 +39,7 @@ pub(crate) fn site_engine_for(mux: &Arc<Mux>, url: &str) -> Option<&'static str>
 /// (CmuxNextSettings `BrowserSiteEngines.learning`): a host a rule already
 /// names, or one a rule sends to Chromium (the person's choice), is left as
 /// the rules say.
-pub(crate) fn with_learned(rules: &Map<String, Value>, learned: &[&str]) -> Map<String, Value> {
+pub fn with_learned(rules: &Map<String, Value>, learned: &[&str]) -> Map<String, Value> {
     let mut merged = cmux_config::site_engines::normalized(rules);
     for host in learned {
         let Some(pattern) = cmux_config::site_engines::normalize(host) else { continue };
@@ -55,7 +55,7 @@ pub(crate) fn with_learned(rules: &Map<String, Value>, learned: &[&str]) -> Map<
 }
 
 /// The frontend engine tag the most specific rule of `rules` gives `url`.
-pub(crate) fn site_engine(rules: &Map<String, Value>, url: &str) -> Option<&'static str> {
+pub fn site_engine(rules: &Map<String, Value>, url: &str) -> Option<&'static str> {
     let parsed = url::Url::parse(url).ok()?;
     let engine = cmux_config::site_engines::engine(
         rules,

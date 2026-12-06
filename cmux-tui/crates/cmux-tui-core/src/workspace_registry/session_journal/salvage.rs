@@ -15,21 +15,21 @@ use super::*;
 
 /// A journal range that a salvaging read could not decode.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SkippedJournalRange {
-    pub(crate) start_sequence: u64,
-    pub(crate) end_sequence: u64,
+pub struct SkippedJournalRange {
+    pub start_sequence: u64,
+    pub end_sequence: u64,
     /// The sealed segment that holds the range, when one does.
-    pub(crate) segment_id: Option<String>,
+    pub segment_id: Option<String>,
     /// A fixed description. Decode errors are not kept: their text can
     /// quote stored record contents, and skips are logged.
-    pub(crate) reason: &'static str,
+    pub reason: &'static str,
 }
 
 const UNDECODABLE_SEGMENT: &str = "sealed segment does not decode";
 const UNDECODABLE_ROW: &str = "journal row does not decode";
 const MISSING_RANGE: &str = "no sealed segment or journal row holds these sequences";
 
-pub(crate) enum SalvagedJournalPage {
+pub enum SalvagedJournalPage {
     Page(SessionJournalPage),
     /// No record follows the cursor until after this range. The next read
     /// starts at `end_sequence`.
@@ -40,7 +40,7 @@ impl WorkspaceRegistry {
     /// [`WorkspaceRegistry::session_journal_after`], except that a range
     /// whose stored bytes do not decode is returned as a skip instead of an
     /// error. A page never contains records after a skipped range.
-    pub(crate) fn session_journal_after_salvaging(
+    pub fn session_journal_after_salvaging(
         &self,
         sequence: u64,
         limit: usize,
@@ -53,7 +53,7 @@ impl WorkspaceRegistry {
     /// Distinct subject ids of one kind that records in `start..=end` name.
     /// It reads the append-only subject index, so it works for a range whose
     /// records do not decode.
-    pub(crate) fn journal_subject_ids_in_range(
+    pub fn journal_subject_ids_in_range(
         &self,
         kind: &str,
         start: u64,
@@ -77,7 +77,7 @@ impl SessionJournalReader {
     /// The journal head without decoding any record or sealed segment.
     /// Startup reads only the head here, so a bad first segment cannot stop
     /// the daemon before any fold has a chance to skip it.
-    pub(crate) fn head(&self) -> anyhow::Result<u64> {
+    pub fn head(&self) -> anyhow::Result<u64> {
         query_journal_head(&self.connection)
     }
 }

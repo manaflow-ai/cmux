@@ -31,7 +31,7 @@ const FLOAT_PANE_OPERATION: &str = "pane.float";
 /// it against the layout of `root` and `columns`
 /// ([`Screen::settled_floating_panes`]), with public pane ids. So the store
 /// never has an entry that the live screen does not keep.
-pub(crate) fn registry_floating_panes(
+pub fn registry_floating_panes(
     state: &State,
     root: &Node,
     columns: &[LayoutColumn],
@@ -51,7 +51,7 @@ pub(crate) fn registry_floating_panes(
 /// does it for the live screen: a floating pane that gets the focus comes to
 /// the front. A plan that writes the focus into the stored record of a screen
 /// calls this, so the store has the list of the live screen.
-pub(crate) fn focus_registry_pane(screen: &mut RegistryScreen, pane: &PanePublicId) {
+pub fn focus_registry_pane(screen: &mut RegistryScreen, pane: &PanePublicId) {
     let previous = std::mem::replace(&mut screen.active_pane, pane.clone());
     focus_moved(&mut screen.floating, pane, &previous);
 }

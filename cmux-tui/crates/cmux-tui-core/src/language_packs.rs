@@ -49,9 +49,9 @@ use sha2::{Digest as _, Sha256};
 use crate::resource::ResourceError;
 
 /// The operation's wire name; only the verified app sends it.
-pub(crate) const OPERATION: &str = "language_packs.ensure";
+pub const OPERATION: &str = "language_packs.ensure";
 /// Advertised in identify: the daemon answers `language_packs.ensure`.
-pub(crate) const CAPABILITY: &str = "language-packs-v1";
+pub const CAPABILITY: &str = "language-packs-v1";
 
 /// The marker written last into a pack folder: a folder with it is whole.
 const COMPLETE: &str = ".complete";
@@ -84,7 +84,7 @@ const CHROMIUM_DIR: &str = "ChromiumLocales";
 /// framework's `.lproj` names. Each has four files upstream, one per grammatical gender
 /// (`_MASCULINE`, `_FEMININE`, `_NEUTER`): 220 folders, the count people see; cmux ships none of
 /// the gendered ones. `en` (en-US) stays in the app; every other one is a download.
-pub(crate) const CHROMIUM_LOCALES: [&str; 55] = [
+pub const CHROMIUM_LOCALES: [&str; 55] = [
     "af", "am", "ar", "bg", "bn", "ca", "cs", "da", "de", "el", "en", "en_GB", "es", "es_419",
     "et", "fa", "fi", "fil", "fr", "gu", "he", "hi", "hr", "hu", "id", "it", "ja", "kn", "ko",
     "lt", "lv", "ml", "mr", "ms", "nb", "nl", "pl", "pt_BR", "pt_PT", "ro", "ru", "sk", "sl", "sr",
@@ -93,21 +93,21 @@ pub(crate) const CHROMIUM_LOCALES: [&str; 55] = [
 
 /// Whether `catalog` is a Chromium locale pak a pack may carry: one of [`CHROMIUM_LOCALES`] but
 /// `en`, which the app keeps.
-pub(crate) fn is_downloadable_chromium_locale(catalog: &str) -> bool {
+pub fn is_downloadable_chromium_locale(catalog: &str) -> bool {
     catalog != "en" && CHROMIUM_LOCALES.contains(&catalog)
 }
 
 /// One request's fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Request {
-    pub(crate) language: String,
-    pub(crate) manifest: PathBuf,
-    pub(crate) cache: PathBuf,
+pub struct Request {
+    pub language: String,
+    pub manifest: PathBuf,
+    pub cache: PathBuf,
 }
 
 /// The request in `fields` (the catalog already checked the types): both paths absolute and
 /// without `..`. Errors never echo a path.
-pub(crate) fn parse_request(fields: &Map<String, Value>) -> Result<Request, ResourceError> {
+pub fn parse_request(fields: &Map<String, Value>) -> Result<Request, ResourceError> {
     let text = |name: &str| fields.get(name).and_then(Value::as_str).unwrap_or_default();
     let path = |name: &str| -> Result<PathBuf, ResourceError> {
         let path = PathBuf::from(text(name));
@@ -129,7 +129,7 @@ pub(crate) fn parse_request(fields: &Map<String, Value>) -> Result<Request, Reso
 
 /// Why a pack is unavailable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Code {
+pub enum Code {
     Offline,
     Verify,
     BadManifest,
@@ -137,7 +137,7 @@ pub(crate) enum Code {
 }
 
 impl Code {
-    pub(crate) const fn wire_name(self) -> &'static str {
+    pub const fn wire_name(self) -> &'static str {
         match self {
             Self::Offline => "language_packs.offline",
             Self::Verify => "language_packs.verify",
@@ -161,7 +161,7 @@ impl Code {
 
 /// The answer to one request.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Outcome {
+pub enum Outcome {
     Bundled,
     /// The pack's folder, and its Chromium locale pak when it carries one.
     Ready {
@@ -173,7 +173,7 @@ pub(crate) enum Outcome {
 
 impl Outcome {
     /// The reply's data (`LanguagePackState`).
-    pub(crate) fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         match self {
             Self::Bundled => json!({"state": "bundled"}),
             Self::Ready { root, chromium_pak } => {
@@ -193,7 +193,7 @@ impl Outcome {
 
 /// The manifest the build writes into the signed app.
 #[derive(Debug, Clone, Deserialize)]
-pub(crate) struct Manifest {
+pub struct Manifest {
     version: u32,
     #[serde(default)]
     packs: BTreeMap<String, Pack>,
@@ -201,16 +201,16 @@ pub(crate) struct Manifest {
 
 /// One language's pinned pack.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub(crate) struct Pack {
-    pub(crate) url: String,
-    pub(crate) sha256: String,
-    pub(crate) size: u64,
+pub struct Pack {
+    pub url: String,
+    pub sha256: String,
+    pub size: u64,
     /// The Chromium catalog the pack carries (`ChromiumLocales/<catalog>.lproj/locale.pak`).
     #[serde(default)]
-    pub(crate) chromium: Option<String>,
+    pub chromium: Option<String>,
     /// Whether the pack carries cmux's own strings; the first manifests' packs all did.
     #[serde(default = "carries_strings")]
-    pub(crate) strings: bool,
+    pub strings: bool,
 }
 
 const fn carries_strings() -> bool {
@@ -226,13 +226,13 @@ impl Pack {
 }
 
 /// `text` when it is 64 lowercase hex digits.
-pub(crate) fn is_sha256(text: &str) -> bool {
+pub fn is_sha256(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// The manifest in `bytes`: version 1, and every pack it names well formed (one bad pack makes
 /// the whole manifest bad: the build wrote it, so it is wrong as a whole).
-pub(crate) fn parse_manifest(bytes: &[u8]) -> Result<Manifest, Code> {
+pub fn parse_manifest(bytes: &[u8]) -> Result<Manifest, Code> {
     let manifest: Manifest = serde_json::from_slice(bytes).map_err(|_| Code::BadManifest)?;
     if manifest.version != MANIFEST_VERSION {
         return Err(Code::BadManifest);
@@ -257,7 +257,7 @@ pub(crate) fn parse_manifest(bytes: &[u8]) -> Result<Manifest, Code> {
 
 /// `https://files-next.cmux.com/...` with no user, port or fragment; in debug builds and tests
 /// also `http://127.0.0.1` or `http://localhost` (the tests' server).
-pub(crate) fn allowed_url(text: &str) -> bool {
+pub fn allowed_url(text: &str) -> bool {
     let Ok(url) = url::Url::parse(text) else { return false };
     if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
         return false;
@@ -277,7 +277,7 @@ fn is_bundled_language(language: &str) -> bool {
 }
 
 /// Answers one request. Runs on a worker thread: it may download for up to two minutes.
-pub(crate) fn ensure(request: &Request) -> Outcome {
+pub fn ensure(request: &Request) -> Outcome {
     if is_bundled_language(&request.language) {
         return Outcome::Bundled;
     }
@@ -397,16 +397,16 @@ fn shared(cache: &Path, pack: &Pack) -> Outcome {
 }
 
 /// Whether `root` is a folder (not a link) with its marker.
-pub(crate) fn is_complete(root: &Path) -> bool {
+pub fn is_complete(root: &Path) -> bool {
     std::fs::symlink_metadata(root).is_ok_and(|meta| meta.is_dir())
         && std::fs::symlink_metadata(root.join(COMPLETE)).is_ok_and(|meta| meta.is_file())
 }
 
 /// How long a download that could not reach the server keeps trying
 /// (short in tests, so the offline test stays fast).
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const OFFLINE_WAIT: Duration = Duration::from_secs(20);
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const OFFLINE_WAIT: Duration = Duration::from_millis(300);
 
 /// Runs `attempt` again while it fails with [`Code::Offline`], up to `wait`.
@@ -425,7 +425,7 @@ fn retry_offline(
 }
 
 /// Downloads, checks, unpacks and puts `pack` in place; its folder.
-pub(crate) fn install(cache: &Path, pack: &Pack) -> Result<PathBuf, Code> {
+pub fn install(cache: &Path, pack: &Pack) -> Result<PathBuf, Code> {
     std::fs::create_dir_all(cache).map_err(|_| Code::Io)?;
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let n = SEQUENCE.fetch_add(1, Ordering::Relaxed);
@@ -475,7 +475,7 @@ pub(crate) fn install(cache: &Path, pack: &Pack) -> Result<PathBuf, Code> {
 
 /// Streams `pack.url` into `archive`: exactly `pack.size` bytes whose SHA-256 is `pack.sha256`.
 #[cfg(unix)]
-pub(crate) fn download(pack: &Pack, archive: &Path) -> Result<(), Code> {
+pub fn download(pack: &Pack, archive: &Path) -> Result<(), Code> {
     if !allowed_url(&pack.url) {
         return Err(Code::BadManifest);
     }
@@ -519,12 +519,12 @@ pub(crate) fn download(pack: &Pack, archive: &Path) -> Result<(), Code> {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn download(_pack: &Pack, _archive: &Path) -> Result<(), Code> {
+pub fn download(_pack: &Pack, _archive: &Path) -> Result<(), Code> {
     Err(Code::Offline)
 }
 
 #[cfg(unix)]
-pub(crate) fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -546,7 +546,7 @@ fn entry_path(path: &Path) -> Option<PathBuf> {
 /// every name relative without `..`, and not the marker. Anything else is `Verify`; a write
 /// that fails is `Io`.
 #[cfg(unix)]
-pub(crate) fn unpack(archive: &Path, into: &Path) -> Result<(), Code> {
+pub fn unpack(archive: &Path, into: &Path) -> Result<(), Code> {
     let file = std::fs::File::open(archive).map_err(|_| Code::Io)?;
     let decoder = zstd::stream::read::Decoder::new(file).map_err(|_| Code::Verify)?;
     let mut tar = tar::Archive::new(decoder);
@@ -598,13 +598,13 @@ pub(crate) fn unpack(archive: &Path, into: &Path) -> Result<(), Code> {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn unpack(_archive: &Path, _into: &Path) -> Result<(), Code> {
+pub fn unpack(_archive: &Path, _into: &Path) -> Result<(), Code> {
     Err(Code::Io)
 }
 
 /// Removes from `cache` each pack folder whose SHA-256 is not in `keep`, and each `.partial-*`
 /// older than an hour at `now`. Links are never followed; a failure is left for the next run.
-pub(crate) fn prune(cache: &Path, keep: &HashSet<&str>, now: SystemTime) {
+pub fn prune(cache: &Path, keep: &HashSet<&str>, now: SystemTime) {
     let Ok(entries) = std::fs::read_dir(cache) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();

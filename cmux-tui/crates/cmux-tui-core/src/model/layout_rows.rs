@@ -19,23 +19,23 @@ use super::{LayoutColumn, Node, Screen};
 use crate::{PaneId, SplitDir, SplitId};
 
 // Shortest and tallest row, in thousandths of the column's viewport height.
-pub(crate) use cmux_layout_reducer::ROW_HEIGHT_PERMILLE;
+pub use cmux_layout_reducer::ROW_HEIGHT_PERMILLE;
 
 /// Height of the implicit row of a column without row records.
-pub(crate) const FULL_ROW_HEIGHT: u16 = 1000;
+pub const FULL_ROW_HEIGHT: u16 = 1000;
 
 /// One row of a column: its id (allocated as a split id) and height.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LayoutRow {
-    pub(crate) id: SplitId,
-    pub(crate) height: u16,
+pub struct LayoutRow {
+    pub id: SplitId,
+    pub height: u16,
     /// The row's panes at the last normalize. Read only to tell which of
     /// rows 1 and 2 survived when the chain split between them collapsed.
     members: Vec<PaneId>,
 }
 
 impl LayoutRow {
-    pub(crate) fn new(id: SplitId, height: u16) -> Self {
+    pub fn new(id: SplitId, height: u16) -> Self {
         Self { id, height, members: Vec::new() }
     }
 }
@@ -79,7 +79,7 @@ fn fold(rows: &[LayoutRow], trees: Vec<Node>) -> Node {
 impl LayoutColumn {
     /// Each row with its tree, top to bottom. Empty for a column without row
     /// records. Requires a normalized column.
-    pub(crate) fn row_trees(&self) -> Vec<(LayoutRow, Node)> {
+    pub fn row_trees(&self) -> Vec<(LayoutRow, Node)> {
         if self.rows.len() < 2 {
             return Vec::new();
         }
@@ -94,13 +94,13 @@ impl LayoutColumn {
     }
 
     /// Whether `split` is a synthetic split of the compat chain.
-    pub(crate) fn is_row_split(&self, split: SplitId) -> bool {
+    pub fn is_row_split(&self, split: SplitId) -> bool {
         self.rows.iter().skip(1).any(|row| row.id == split)
     }
 
     /// Restores the row invariants after any change to `root`, as described
     /// in the module documentation. Idempotent.
-    pub(crate) fn normalize_rows(&mut self) {
+    pub fn normalize_rows(&mut self) {
         if self.rows.is_empty() {
             return;
         }
@@ -141,7 +141,7 @@ impl LayoutColumn {
 
     /// Adds `row` holding `tree` below the row of `target`. A column without
     /// row records first gets its implicit row as `base_row` (1000).
-    pub(crate) fn insert_row_below(
+    pub fn insert_row_below(
         &mut self,
         target: PaneId,
         base_row: SplitId,
@@ -165,7 +165,7 @@ impl LayoutColumn {
     }
 
     /// Writes heights by row id (validated by the caller) and refolds.
-    pub(crate) fn write_row_heights(&mut self, heights: &[(SplitId, u16)]) {
+    pub fn write_row_heights(&mut self, heights: &[(SplitId, u16)]) {
         let trees = self.row_trees().into_iter().map(|(_, tree)| tree).collect::<Vec<_>>();
         for row in &mut self.rows {
             if let Some((_, height)) = heights.iter().find(|(id, _)| *id == row.id) {
@@ -180,7 +180,7 @@ impl LayoutColumn {
     /// Runs `edit` on the tree of the row holding `pane` (the whole root for
     /// a column without rows) with the auto-layout order that tree owns:
     /// the column's, or none for a row, so an auto layout stays inside it.
-    pub(crate) fn edit_row_of(
+    pub fn edit_row_of(
         &mut self,
         pane: PaneId,
         edit: impl FnOnce(&mut Node, &mut Option<Vec<PaneId>>),
@@ -200,7 +200,7 @@ impl LayoutColumn {
     }
 
     /// Row ids for the resource index (row 1's id is in no tree).
-    pub(crate) fn row_ids(&self) -> impl Iterator<Item = SplitId> + '_ {
+    pub fn row_ids(&self) -> impl Iterator<Item = SplitId> + '_ {
         self.rows.iter().map(|row| row.id)
     }
 }
@@ -209,7 +209,7 @@ impl Screen {
     /// `new-row`: a row of `row.height` holding `pane` below the row of
     /// `target`. On a split screen the tree first becomes the only row of
     /// one column `base_column`.
-    pub(crate) fn insert_layout_row_below(
+    pub fn insert_layout_row_below(
         &mut self,
         target: PaneId,
         base_column: SplitId,
@@ -233,7 +233,7 @@ impl Screen {
     }
 
     /// A screen in columns mode with one column, which then has 2+ rows.
-    pub(crate) fn has_lone_row_column(&self) -> bool {
+    pub fn has_lone_row_column(&self) -> bool {
         self.layout_columns.len() == 1 && self.layout_columns[0].rows.len() >= 2
     }
 }

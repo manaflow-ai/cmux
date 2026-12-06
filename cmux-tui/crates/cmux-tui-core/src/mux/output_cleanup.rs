@@ -109,7 +109,7 @@ fn env_duration(_name: &str) -> Option<Duration> {
 }
 
 impl Mux {
-    pub(crate) fn output_cleanup_pending(&self) -> bool {
+    pub fn output_cleanup_pending(&self) -> bool {
         self.output_cleanup.pending.load(Ordering::Acquire)
     }
 

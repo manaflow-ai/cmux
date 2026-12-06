@@ -37,7 +37,7 @@ pub(super) fn replacement_verified(exited: bool, group: Result<(), String>) -> b
 }
 
 impl RemoteHostSupervisor {
-    pub(crate) fn capture(
+    pub fn capture(
         &self,
         method: &str,
         params: Value,

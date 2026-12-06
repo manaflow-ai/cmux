@@ -48,7 +48,7 @@ fn workspace_extra(
 /// point read that runs once for each row of a list (a scoped tab list, the
 /// screens of a snapshot, each upsert of a change batch) compiles its
 /// statement once per connection, not once per row. Same statement, same row.
-pub(crate) fn query_row_cached<T, P: rusqlite::Params>(
+pub fn query_row_cached<T, P: rusqlite::Params>(
     connection: &Connection,
     sql: &str,
     params: P,
@@ -100,7 +100,7 @@ fn screen_extra(connection: &Connection, screen_id: &str) -> anyhow::Result<Map<
 }
 
 /// Add the state fields of one public value in place.
-pub(crate) fn decorate_value(
+pub fn decorate_value(
     connection: &Connection,
     resource: &str,
     value: &mut Value,
@@ -132,7 +132,7 @@ fn merge_tab_extra(value: &mut Value, fields: Map<String, Value>) {
 
 /// How many `tab_state` rows a session-wide tab list holds after its read.
 #[cfg(test)]
-pub(crate) fn session_tab_state_rows(connection: &Connection) -> anyhow::Result<usize> {
+pub fn session_tab_state_rows(connection: &Connection) -> anyhow::Result<usize> {
     Ok(tab_extra::SessionTabExtras::read(connection)?.state_rows())
 }
 
@@ -140,7 +140,7 @@ pub(crate) fn session_tab_state_rows(connection: &Connection) -> anyhow::Result<
 /// [`decorate_value`] adds to each, with each state table read one time for
 /// the list, not one time for each tab. Run it in the read transaction that
 /// loaded `tabs`.
-pub(crate) fn decorate_session_tabs(
+pub fn decorate_session_tabs(
     connection: &Connection,
     tabs: &mut [Value],
 ) -> anyhow::Result<()> {
@@ -162,7 +162,7 @@ fn is_upsert_of(change: &Value, resource: &str) -> bool {
 /// Decorate every ordinary upsert of a change batch. The workspace upserts are read together, with
 /// a fixed number of statements for all of them (`state/workspace_extras.rs`): a close states each
 /// workspace after the closed one again.
-pub(crate) fn decorate_changes(connection: &Connection, changes: &mut Value) -> anyhow::Result<()> {
+pub fn decorate_changes(connection: &Connection, changes: &mut Value) -> anyhow::Result<()> {
     let Some(changes) = changes.as_array_mut() else { return Ok(()) };
     if !super::store::state_tables_ready(connection)? {
         return Ok(());
@@ -198,7 +198,7 @@ pub(crate) fn decorate_changes(connection: &Connection, changes: &mut Value) -> 
 /// with the 7 statements of [`workspace_extras`] for the whole list, not 7 for each workspace
 /// (`workspace.list` and the session snapshot: 2e5a10e4 made the one-workspace read those same 7
 /// statements with one id, so a list of N workspaces ran 7 x N).
-pub(crate) fn decorate_workspaces(
+pub fn decorate_workspaces(
     connection: &Connection,
     workspaces: &mut [Value],
 ) -> anyhow::Result<()> {
@@ -260,7 +260,7 @@ fn session_screen_extras(
 /// [`decorate_value`] gives it, with a fixed number of statements for the whole session
 /// ([`decorate_workspaces`], two screen statements, [`decorate_session_tabs`]) in place of
 /// statements for each value. Run it in the read transaction that loaded the values.
-pub(crate) fn decorate_snapshot(
+pub fn decorate_snapshot(
     connection: &Connection,
     snapshot: &mut Value,
 ) -> anyhow::Result<()> {
@@ -290,7 +290,7 @@ pub(crate) fn decorate_snapshot(
 /// The snapshot decoration before the bulk reads: [`decorate_value`] on each value (test
 /// reference for the equality check of [`decorate_snapshot`]).
 #[cfg(test)]
-pub(crate) fn decorate_snapshot_one_by_one(
+pub fn decorate_snapshot_one_by_one(
     connection: &Connection,
     snapshot: &mut Value,
 ) -> anyhow::Result<()> {
@@ -307,7 +307,7 @@ pub(crate) fn decorate_snapshot_one_by_one(
 }
 
 /// The public value of a live workspace, decorated, or `None` when it is gone.
-pub(crate) fn workspace_value(
+pub fn workspace_value(
     connection: &Connection,
     workspace_id: &str,
 ) -> anyhow::Result<Option<Value>> {
@@ -347,7 +347,7 @@ pub(crate) fn workspace_value(
 /// restatement of tabs costs the same on a session of any size. Only a
 /// screen's value, which names its panes and their tabs, reads the stored
 /// topology.
-pub(crate) fn fresh_upserts(
+pub fn fresh_upserts(
     connection: &Connection,
     workspaces: &[String],
     screens: &[String],
@@ -403,7 +403,7 @@ pub(crate) fn fresh_upserts(
 }
 
 /// The value a fresh upsert list holds for `(resource, id)`.
-pub(crate) fn upserted_value(changes: &[Value], resource: &str, id: &str) -> Option<Value> {
+pub fn upserted_value(changes: &[Value], resource: &str, id: &str) -> Option<Value> {
     changes
         .iter()
         .rev()
@@ -414,12 +414,12 @@ pub(crate) fn upserted_value(changes: &[Value], resource: &str, id: &str) -> Opt
 }
 
 /// The session's own registry id (the personal-state session key).
-pub(crate) fn local_registry_id(connection: &Connection) -> anyhow::Result<String> {
+pub fn local_registry_id(connection: &Connection) -> anyhow::Result<String> {
     required_meta(connection, "registry_id")
 }
 
 /// The live public id of this session's workspace `workspace_key`.
-pub(crate) fn workspace_public_id_for_key(
+pub fn workspace_public_id_for_key(
     connection: &Connection,
     workspace_key: &str,
 ) -> anyhow::Result<Option<String>> {
@@ -434,7 +434,7 @@ pub(crate) fn workspace_public_id_for_key(
 }
 
 /// A session-qualified personal workspace reference in its public form.
-pub(crate) fn workspace_ref(
+pub fn workspace_ref(
     connection: &Connection,
     local_session: &str,
     session_id: &str,

@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 /// The restore step that runs now, in restore order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RestorePhase {
+pub enum RestorePhase {
     /// Session locks, an interrupted output cleanup swap, the connection.
     RegistryOpen,
     Schema,
@@ -41,7 +41,7 @@ pub(crate) enum RestorePhase {
 }
 
 impl RestorePhase {
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::RegistryOpen => "registry_open",
             Self::Schema => "schema",
@@ -66,7 +66,7 @@ struct Step {
 }
 
 /// The restore's progress: a phase change or a new `done` count advances it.
-pub(crate) struct RestoreProgress {
+pub struct RestoreProgress {
     started: Instant,
     step: Mutex<Step>,
 }
@@ -87,7 +87,7 @@ impl RestoreProgress {
 
     /// This process's record. The clock starts at the first call: the owner
     /// makes it when it binds its socket, before the restore.
-    pub(crate) fn global() -> &'static Self {
+    pub fn global() -> &'static Self {
         static PROGRESS: OnceLock<RestoreProgress> = OnceLock::new();
         PROGRESS.get_or_init(Self::new)
     }
@@ -97,13 +97,13 @@ impl RestoreProgress {
     }
 
     /// `phase` starts now; its counts are not known yet.
-    pub(crate) fn enter(&self, phase: RestorePhase) {
+    pub fn enter(&self, phase: RestorePhase) {
         *self.step() = Step { phase, done: None, total: None, last_advance: Instant::now() };
     }
 
     /// The phase did `done` of `total` (when known). Only a new `done`
     /// advances the restore.
-    pub(crate) fn advance(&self, done: u64, total: Option<u64>) {
+    pub fn advance(&self, done: u64, total: Option<u64>) {
         let mut step = self.step();
         step.total = total;
         if step.done != Some(done) {
@@ -115,7 +115,7 @@ impl RestoreProgress {
     /// The wire form: the phase, its counts (null when unknown), the time
     /// since the restore started, and when (in that time) it last advanced.
     /// A restore that hangs keeps `last_advance_ms` while `elapsed_ms` grows.
-    pub(crate) fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         let step = self.step();
         let ms = |took: Duration| u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
         json!({
@@ -129,19 +129,19 @@ impl RestoreProgress {
 }
 
 /// [`RestoreProgress::enter`] on this process's record.
-pub(crate) fn enter(phase: RestorePhase) {
+pub fn enter(phase: RestorePhase) {
     RestoreProgress::global().enter(phase);
 }
 
 /// [`RestoreProgress::advance`] on this process's record.
-pub(crate) fn advance(done: u64, total: Option<u64>) {
+pub fn advance(done: u64, total: Option<u64>) {
     RestoreProgress::global().advance(done, total);
 }
 
 /// Test hook (fault injection, debug builds): `CMUX_TUI_TEST_RESTORE_DELAY_MS`
 /// makes the agent roster step this much slower, advancing every 50 ms as a
 /// long journal fold does, so a test can ask the owner while it restores.
-pub(crate) fn test_delay() {
+pub fn test_delay() {
     #[cfg(debug_assertions)]
     if let Some(ms) =
         std::env::var("CMUX_TUI_TEST_RESTORE_DELAY_MS").ok().and_then(|ms| ms.parse::<u64>().ok())

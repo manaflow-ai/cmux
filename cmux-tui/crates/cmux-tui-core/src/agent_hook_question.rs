@@ -112,7 +112,7 @@ pub fn agent_hook_live_question(native_event: &str, native: &Value) -> Option<St
 
 /// A kept question as Feed text: each question (after its header), then its options, one per
 /// line with its description. `None` when it holds no question text.
-pub(crate) fn question_text(question: &Value) -> Option<String> {
+pub fn question_text(question: &Value) -> Option<String> {
     let blocks: Vec<String> = question
         .get("questions")?
         .as_array()?
@@ -139,7 +139,7 @@ pub(crate) fn question_text(question: &Value) -> Option<String> {
 }
 
 /// See `the_second_hook_keeps_the_first_hooks_tool_use_id`.
-pub(crate) fn carry_tool_use_id(question: &mut Value, previous: Option<&Value>) {
+pub fn carry_tool_use_id(question: &mut Value, previous: Option<&Value>) {
     if question.get("tool_use_id").is_some() {
         return;
     }
@@ -180,7 +180,7 @@ fn fit(mut question: Value) -> Option<String> {
 /// `text` (a `live_question`) as the question the daemon keeps: valid JSON
 /// with at least one question, within the byte bound. A hook that skipped
 /// `agent_hook_live_question` cannot plant anything else.
-pub(crate) fn kept_question(text: &str) -> Option<Value> {
+pub fn kept_question(text: &str) -> Option<Value> {
     if text.len() > MAX_QUESTION_JSON_BYTES {
         return None;
     }

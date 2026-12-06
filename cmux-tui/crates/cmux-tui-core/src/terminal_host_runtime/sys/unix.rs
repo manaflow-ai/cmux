@@ -13,11 +13,11 @@ use std::time::Instant;
 use super::super::{HOST_CONNECT_RETRY_INTERVAL, HOST_CONNECT_RETRY_WINDOW};
 use super::{HostStream, LeaseProbe, PrivateOpen};
 
-pub(crate) use super::super::unix::PtyCustody;
-pub(crate) use super::super::unix::StandbyTerminalHost;
-pub(crate) use super::super::unix::remove_released as remove_released_pty_lock;
-pub(crate) use super::super::unix::serve_pty_custody;
-pub(crate) use super::super::unix::{HostChild, adopt_launch, host_signals};
+pub use super::super::unix::PtyCustody;
+pub use super::super::unix::StandbyTerminalHost;
+pub use super::super::unix::remove_released as remove_released_pty_lock;
+pub use super::super::unix::serve_pty_custody;
+pub use super::super::unix::{HostChild, adopt_launch, host_signals};
 mod barrier_sync;
 mod host_reaper;
 mod lease;
@@ -28,30 +28,30 @@ mod pty_readiness;
 mod record_root_watch;
 mod spawned_host;
 mod waker;
-pub(crate) use crate::terminal_loss_log::remove_signals as remove_terminal_loss_signals;
-pub(crate) use barrier_sync::{barrier_sync, barrier_sync_dir};
-pub(crate) use lease::*;
-pub(crate) use listener::HostListener;
-pub(crate) use process::{
+pub use crate::terminal_loss_log::remove_signals as remove_terminal_loss_signals;
+pub use barrier_sync::{barrier_sync, barrier_sync_dir};
+pub use lease::*;
+pub use listener::HostListener;
+pub use process::{
     kill_process_group, process_definitely_absent as process_definitely_gone,
 };
-pub(crate) use pty_readiness::{
+pub use pty_readiness::{
     pty_readable_now, pty_reads_without_waiting, wait_for_pty_readable_or_forced_drain,
 };
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
-pub(crate) use record_root_watch::follow_record_root_removal;
+pub use record_root_watch::follow_record_root_removal;
 
 /// Other Unix targets do not watch their record directory yet (#36625):
 /// their hosts keep the build's orphan grace only.
 #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
-pub(crate) fn follow_record_root_removal(
+pub fn follow_record_root_removal(
     _dir: &std::path::Path,
     _on_removed: impl FnOnce() + Send + 'static,
 ) -> std::io::Result<()> {
     Ok(())
 }
-pub(crate) use spawned_host::SpawnedHostProcess;
-pub(crate) use waker::AcceptWaker;
+pub use spawned_host::SpawnedHostProcess;
+pub use waker::AcceptWaker;
 
 /// Kernel send buffer of a host's client connection. macOS gives a Unix
 /// stream socket 8 KiB, and on macOS the sender's buffer alone bounds what a
@@ -59,12 +59,12 @@ pub(crate) use waker::AcceptWaker;
 /// a batch of queued Output frames took one write and one daemon wake per
 /// 8 KiB. 256 KiB holds one whole writer batch (`MAX_BATCH_BYTES`); the
 /// kernel holds it only while the daemon lags.
-pub(crate) const CLIENT_SEND_BUFFER_BYTES: libc::c_int = 256 * 1024;
+pub const CLIENT_SEND_BUFFER_BYTES: libc::c_int = 256 * 1024;
 
 /// Sizes `stream`'s kernel send buffer ([`CLIENT_SEND_BUFFER_BYTES`]). Best
 /// effort: a socket that refuses keeps its default, which only costs more
 /// writes.
-pub(crate) fn size_client_send_buffer(stream: &HostStream) {
+pub fn size_client_send_buffer(stream: &HostStream) {
     let size = CLIENT_SEND_BUFFER_BYTES;
     // SAFETY: the descriptor is `stream`'s open socket for this call, and
     // setsockopt reads one c_int from a live local of the given length.
@@ -80,19 +80,19 @@ pub(crate) fn size_client_send_buffer(stream: &HostStream) {
 }
 
 /// The host process's bootstrap streams: its private stdin and stdout pipes.
-pub(crate) fn host_bootstrap_streams(
+pub fn host_bootstrap_streams(
     _args: &[String],
 ) -> std_io::Result<(Box<dyn std_io::Read>, Box<dyn std_io::Write>)> {
     Ok((Box::new(std_io::stdin().lock()), Box::new(std_io::stdout().lock())))
 }
 
 /// Unix hosts hand their PTY to a replacement host (`pty_custody.rs`).
-pub(crate) const SUPPORTS_PTY_CUSTODY: bool = true;
+pub const SUPPORTS_PTY_CUSTODY: bool = true;
 
 /// The PTY master descriptor the reader polls.
-pub(crate) type PtyPollHandle = std::os::fd::RawFd;
+pub type PtyPollHandle = std::os::fd::RawFd;
 
-pub(crate) fn pty_poll_handle(master: &dyn cmux_pty::MasterPty) -> anyhow::Result<PtyPollHandle> {
+pub fn pty_poll_handle(master: &dyn cmux_pty::MasterPty) -> anyhow::Result<PtyPollHandle> {
     use anyhow::Context;
 
     master.as_raw_fd().context("open terminal-host PTY poll fd")
@@ -103,7 +103,7 @@ pub(crate) fn pty_poll_handle(master: &dyn cmux_pty::MasterPty) -> anyhow::Resul
 /// description that the reader, the writer and every dup share, so once the
 /// reader drains without polling the writer must wait on `WouldBlock`: a
 /// paste is never cut.
-pub(crate) fn nonblocking_pty_writer(
+pub fn nonblocking_pty_writer(
     pty: PtyPollHandle,
     writer: Box<dyn std::io::Write + Send>,
 ) -> anyhow::Result<Box<dyn std::io::Write + Send>> {
@@ -120,32 +120,32 @@ pub(crate) fn nonblocking_pty_writer(
 }
 
 /// The session id of an adopted (non-child) process.
-pub(crate) type SessionId = libc::pid_t;
+pub type SessionId = libc::pid_t;
 
 /// The owner of a file: its uid.
-pub(crate) type FileOwner = u32;
+pub type FileOwner = u32;
 
-pub(crate) fn file_owner(path: &Path) -> std_io::Result<FileOwner> {
+pub fn file_owner(path: &Path) -> std_io::Result<FileOwner> {
     Ok(fs::metadata(path)?.uid())
 }
 
 /// A regular file owned by `owner` that no group or other user can access.
-pub(crate) fn is_private_file(metadata: &fs::Metadata, owner: FileOwner) -> bool {
+pub fn is_private_file(metadata: &fs::Metadata, owner: FileOwner) -> bool {
     metadata.file_type().is_file() && metadata.uid() == owner && metadata.mode() & 0o077 == 0
 }
 
-pub(crate) fn has_single_link(metadata: &fs::Metadata) -> bool {
+pub fn has_single_link(metadata: &fs::Metadata) -> bool {
     metadata.nlink() == 1
 }
 
 /// The shared directory that holds `owner`'s host sockets. macOS limits
 /// sockaddr_un paths to about one hundred bytes, so it stays short.
-pub(crate) fn endpoint_dir(owner: FileOwner) -> PathBuf {
+pub fn endpoint_dir(owner: FileOwner) -> PathBuf {
     PathBuf::from("/tmp").join(format!("cmux-th-{owner}"))
 }
 
 /// The legacy flat endpoint of `owner`'s host (hosts from before cx-t2sqm.13).
-pub(crate) fn canonical_endpoint(owner: FileOwner, terminal_id: &str) -> PathBuf {
+pub fn canonical_endpoint(owner: FileOwner, terminal_id: &str) -> PathBuf {
     PathBuf::from("/tmp").join(format!("cmux-th-{owner}")).join(format!("{terminal_id}.sock"))
 }
 
@@ -155,7 +155,7 @@ pub(crate) fn canonical_endpoint(owner: FileOwner, terminal_id: &str) -> PathBuf
 /// one per build: the app session names the bundle id and tag), else a
 /// token of the record directory's path. A build's cleanup of its own socket
 /// directory cannot touch another build's sockets.
-pub(crate) fn install_endpoint_dir(owner: FileOwner, record_root: &Path) -> PathBuf {
+pub fn install_endpoint_dir(owner: FileOwner, record_root: &Path) -> PathBuf {
     let token = record_root
         .file_name()
         .and_then(|name| name.to_str())
@@ -178,7 +178,7 @@ pub(crate) fn install_endpoint_dir(owner: FileOwner, record_root: &Path) -> Path
 /// switches the bind (cx-t2sqm.18) once builds without this acceptance are
 /// out of the rollback window. Debug builds bind per-install when
 /// `CMUX_TUI_TEST_HOST_INSTALL_ENDPOINT=1` (behavior tests).
-pub(crate) fn host_endpoint(owner: FileOwner, record_root: &Path, terminal_id: &str) -> PathBuf {
+pub fn host_endpoint(owner: FileOwner, record_root: &Path, terminal_id: &str) -> PathBuf {
     if bind_per_install() {
         install_endpoint_dir(owner, record_root).join(format!("{terminal_id}.sock"))
     } else {
@@ -187,7 +187,7 @@ pub(crate) fn host_endpoint(owner: FileOwner, record_root: &Path, terminal_id: &
 }
 
 /// The directory [`host_endpoint`] binds in.
-pub(crate) fn host_endpoint_dir(owner: FileOwner, record_root: &Path) -> PathBuf {
+pub fn host_endpoint_dir(owner: FileOwner, record_root: &Path) -> PathBuf {
     if bind_per_install() { install_endpoint_dir(owner, record_root) } else { endpoint_dir(owner) }
 }
 
@@ -205,7 +205,7 @@ fn bind_per_install() -> bool {
 /// The endpoints a record in `record_root` may name: its install's
 /// directory, or the legacy flat directory (a host an older build spawned
 /// keeps working after an update).
-pub(crate) fn canonical_endpoints(
+pub fn canonical_endpoints(
     owner: FileOwner,
     record_root: &Path,
     terminal_id: &str,
@@ -216,11 +216,11 @@ pub(crate) fn canonical_endpoints(
     ]
 }
 
-pub(crate) fn is_endpoint_file(metadata: &fs::Metadata) -> bool {
+pub fn is_endpoint_file(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_socket()
 }
 
-pub(crate) fn open_private(path: &Path, how: PrivateOpen) -> std_io::Result<File> {
+pub fn open_private(path: &Path, how: PrivateOpen) -> std_io::Result<File> {
     match how {
         PrivateOpen::ExistingNoFollow => OpenOptions::new()
             .read(true)
@@ -247,7 +247,7 @@ pub(crate) fn open_private(path: &Path, how: PrivateOpen) -> std_io::Result<File
 }
 
 /// Try the exclusive lease on `file` without waiting, and drop it at once.
-pub(crate) fn probe_lease(file: &File) -> LeaseProbe {
+pub fn probe_lease(file: &File) -> LeaseProbe {
     loop {
         // SAFETY: flock only observes/changes the advisory lock associated
         // with this valid, owned file descriptor.
@@ -274,12 +274,12 @@ pub(crate) fn probe_lease(file: &File) -> LeaseProbe {
 }
 
 /// Make the directory entry changes in `dir` durable.
-pub(crate) fn sync_dir(dir: &Path) -> std_io::Result<()> {
+pub fn sync_dir(dir: &Path) -> std_io::Result<()> {
     File::open(dir)?.sync_all()
 }
 
 #[cfg(target_vendor = "apple")]
-pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> std_io::Result<()> {
+pub fn rename_no_replace(from: &Path, to: &Path) -> std_io::Result<()> {
     let from = CString::new(from.as_os_str().as_bytes()).map_err(|_| {
         std_io::Error::new(std_io::ErrorKind::InvalidInput, "temporary path has NUL")
     })?;
@@ -295,7 +295,7 @@ pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> std_io::Result<()> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> std_io::Result<()> {
+pub fn rename_no_replace(from: &Path, to: &Path) -> std_io::Result<()> {
     let from = CString::new(from.as_os_str().as_bytes()).map_err(|_| {
         std_io::Error::new(std_io::ErrorKind::InvalidInput, "temporary path has NUL")
     })?;
@@ -322,7 +322,7 @@ pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> std_io::Result<()> {
     }
 }
 
-pub(crate) fn prepare_private_dir(path: &Path) -> anyhow::Result<()> {
+pub fn prepare_private_dir(path: &Path) -> anyhow::Result<()> {
     fs::create_dir_all(path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     Ok(())
@@ -330,7 +330,7 @@ pub(crate) fn prepare_private_dir(path: &Path) -> anyhow::Result<()> {
 
 /// The shared `/tmp` directory that holds host sockets. Every user can
 /// create names there, so the directory must be a real one this user owns.
-pub(crate) fn prepare_endpoint_dir(path: &Path) -> anyhow::Result<()> {
+pub fn prepare_endpoint_dir(path: &Path) -> anyhow::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
             anyhow::bail!(
@@ -360,7 +360,7 @@ pub(crate) fn prepare_endpoint_dir(path: &Path) -> anyhow::Result<()> {
 
 /// Connect to a host endpoint. Hosts run as this user, so a listener
 /// owned by anyone else never receives the owner capability.
-pub(crate) fn connect_with_retry(path: &Path) -> anyhow::Result<HostStream> {
+pub fn connect_with_retry(path: &Path) -> anyhow::Result<HostStream> {
     let deadline = Instant::now() + HOST_CONNECT_RETRY_WINDOW;
     loop {
         match HostStream::connect(path) {

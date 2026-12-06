@@ -21,19 +21,19 @@ use cmux_json::JsonSet as _;
 pub const CHIEF_LIVE_CAPABILITY: &str = "chief-live-v1";
 
 /// Most characters of one `step.delta`.
-pub(crate) const MAX_DELTA_CHARS: usize = 4096;
+pub const MAX_DELTA_CHARS: usize = 4096;
 /// Most characters of a "working on" line.
-pub(crate) const MAX_LINE_CHARS: usize = 80;
+pub const MAX_LINE_CHARS: usize = 80;
 /// Most bytes of one step's text the owner keeps (the tail).
-pub(crate) const MAX_STEP_BYTES: usize = 64 * 1024;
+pub const MAX_STEP_BYTES: usize = 64 * 1024;
 /// Most streamed steps of one run the owner keeps.
 /// Measured: memory; 256 steps × MAX_STEP_BYTES (64 KiB) is at most 16 MiB of step text per
 /// live run, held in the owner's memory until the run ends.
-pub(crate) const MAX_RUN_STEPS: usize = 256;
+pub const MAX_RUN_STEPS: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum LiveKind {
+pub enum LiveKind {
     Talk,
     Thought,
 }
@@ -50,7 +50,7 @@ impl LiveKind {
 /// One frame a Chief publishes.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type")]
-pub(crate) enum LiveFrame {
+pub enum LiveFrame {
     /// Text appended to a talk or thought step; `final` ends the step (its
     /// step row with the whole text follows on the run).
     #[serde(rename = "step.delta")]
@@ -92,14 +92,14 @@ fn invalid() -> anyhow::Error {
 }
 
 impl LiveFrame {
-    pub(crate) fn run(&self) -> &str {
+    pub fn run(&self) -> &str {
         match self {
             Self::StepDelta { run, .. } | Self::RunActivity { run, .. } => run,
         }
     }
 
     /// The frame's own checks: its conversation, keys, text and line.
-    pub(crate) fn validate(&self, conversation: &str) -> anyhow::Result<()> {
+    pub fn validate(&self, conversation: &str) -> anyhow::Result<()> {
         let ok = match self {
             Self::StepDelta { conversation: of, run, step, text, .. } => {
                 of == conversation
@@ -120,7 +120,7 @@ impl LiveFrame {
     }
 
     /// The frame as every client receives it, with its run's agent.
-    pub(crate) fn wire(&self, author: &str) -> Value {
+    pub fn wire(&self, author: &str) -> Value {
         match self {
             Self::StepDelta { conversation, run, step, kind, seq, text, last, .. } => {
                 let mut value = json!({
@@ -185,13 +185,13 @@ struct LiveRun {
 
 /// A running run whose agent sent no frame for this long is dropped from the
 /// buffer (a Chief that crashed leaves its run `running`).
-pub(crate) const STALE_LIVE: Duration = Duration::from_secs(30 * 60);
+pub const STALE_LIVE: Duration = Duration::from_secs(30 * 60);
 /// Most streaming runs one conversation keeps (the least recent goes first).
-pub(crate) const MAX_CONVERSATION_RUNS: usize = 16;
+pub const MAX_CONVERSATION_RUNS: usize = 16;
 
 /// What an accepted frame does.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Applied {
+pub enum Applied {
     /// Send the frame to the clients.
     Frame,
     /// A step began again at `seq` 0 (its producer retried): its text was
@@ -202,7 +202,7 @@ pub(crate) enum Applied {
 /// The text so far of every running run that streamed, by conversation and
 /// run (memory only).
 #[derive(Debug, Default)]
-pub(crate) struct LiveBuffers {
+pub struct LiveBuffers {
     runs: BTreeMap<(String, String), LiveRun>,
 }
 
@@ -210,7 +210,7 @@ impl LiveBuffers {
     /// Applies a validated frame of `author`'s running run: a delta follows
     /// its step's last frame (`seq` +1, from 0) and comes before the step's
     /// end; `seq` 0 on a streaming step starts it again ([`Applied::Reset`]).
-    pub(crate) fn apply(
+    pub fn apply(
         &mut self,
         conversation: &str,
         author: &str,
@@ -250,13 +250,13 @@ impl LiveBuffers {
     }
 
     /// The run ended: its live text goes.
-    pub(crate) fn end(&mut self, conversation: &str, run: &str) {
+    pub fn end(&mut self, conversation: &str, run: &str) {
         self.runs.remove(&(conversation.to_owned(), run.to_owned()));
     }
 
     /// The run's rows of these talk and thought steps were written: a step
     /// whose stream ended (`final`) is freed, and later frames of it are refused.
-    pub(crate) fn rows_written(&mut self, conversation: &str, run: &str, steps: &[String]) {
+    pub fn rows_written(&mut self, conversation: &str, run: &str, steps: &[String]) {
         let Some(live) = self.runs.get_mut(&(conversation.to_owned(), run.to_owned())) else {
             return;
         };
@@ -269,14 +269,14 @@ impl LiveBuffers {
     }
 
     /// The runs of `conversation` that streamed.
-    pub(crate) fn runs_of(&self, conversation: &str) -> Vec<String> {
+    pub fn runs_of(&self, conversation: &str) -> Vec<String> {
         self.runs.keys().filter(|(of, _)| of == conversation).map(|(_, run)| run.clone()).collect()
     }
 
     /// The `run.live` snapshot of `conversation`: of `listed` (the runs asked
     /// about), those still running (`running`), by run id; the text of a
     /// listed run that is not running goes.
-    pub(crate) fn snapshot(
+    pub fn snapshot(
         &mut self,
         conversation: &str,
         listed: &[String],

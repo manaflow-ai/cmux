@@ -61,7 +61,7 @@ pub(super) struct LiveTreeInput<'a> {
 /// scoped walk states again for the workspaces outside its scope. A workspace in the scope is
 /// always stated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WorkspaceRows {
+pub enum WorkspaceRows {
     /// Every live workspace (a change that can move any of them).
     All,
     /// Only the workspaces at this live position and after it: the caller knows that the row and
@@ -107,12 +107,12 @@ fn escaped(what: String) -> anyhow::Error {
     anyhow::Error::new(ScopeEscaped(what))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static CROSSCHECK_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Full live-tree projections run on this thread.
     pub(super) static FULL_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -123,8 +123,8 @@ thread_local! {
 }
 
 /// Run `body` with the cross-check off on this thread, as release builds run.
-#[cfg(test)]
-pub(crate) fn without_crosscheck<R>(body: impl FnOnce() -> R) -> R {
+#[cfg(any(test, feature = "test-support"))]
+pub fn without_crosscheck<R>(body: impl FnOnce() -> R) -> R {
     CROSSCHECK_OFF.with(|off| off.set(true));
     let result = body();
     CROSSCHECK_OFF.with(|off| off.set(false));
@@ -133,9 +133,9 @@ pub(crate) fn without_crosscheck<R>(body: impl FnOnce() -> R) -> R {
 
 /// Debug builds always compare; release builds when the daemon runs with
 /// `CMUX_TUI_PROJECTION_CROSSCHECK=1`.
-pub(crate) fn crosscheck_enabled() -> bool {
+pub fn crosscheck_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if CROSSCHECK_OFF.with(std::cell::Cell::get) {
         return false;
     }
@@ -147,15 +147,15 @@ pub(crate) fn crosscheck_enabled() -> bool {
 
 impl Mux {
     /// Full live-tree projections run on this thread (test hook).
-    #[cfg(test)]
-    pub(crate) fn full_projections_for_test() -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn full_projections_for_test() -> u64 {
         FULL_PROJECTIONS.with(std::cell::Cell::get)
     }
 
     /// Workspaces that live-tree projections restated on this thread (test
     /// hook).
-    #[cfg(test)]
-    pub(crate) fn workspaces_projected_for_test() -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn workspaces_projected_for_test() -> u64 {
         WORKSPACES_PROJECTED.with(std::cell::Cell::get)
     }
 
@@ -163,7 +163,7 @@ impl Mux {
     /// changed one workspace, so only that workspace is projected. That does
     /// not wait for the registry's fold of the journal: the fold only drops
     /// values the journal states already, and a fold that was lost drops none.
-    pub(crate) fn created_view_projection_locked(
+    pub fn created_view_projection_locked(
         &self,
         registry: &WorkspaceRegistry,
         state: &mut State,
@@ -187,7 +187,7 @@ impl Mux {
     /// [`Self::created_view_projection_locked`] for several created views
     /// committed together (a creation group): the scope is all their
     /// workspaces, and `result` is the first view's.
-    pub(crate) fn created_views_projection_locked(
+    pub fn created_views_projection_locked(
         &self,
         registry: &WorkspaceRegistry,
         state: &mut State,
@@ -218,7 +218,7 @@ impl Mux {
     /// [`Self::resource_effect_projection_locked`] for a change confined to
     /// `workspaces`. Same fence contract: the caller holds registry -> state
     /// and commits the returned patch before releasing either.
-    pub(crate) fn resource_effect_projection_scoped_locked(
+    pub fn resource_effect_projection_scoped_locked(
         &self,
         registry: &WorkspaceRegistry,
         state: &mut State,
@@ -240,7 +240,7 @@ impl Mux {
     /// scope is stated and the stored side is read for the scope only, so the hold and the
     /// journal record follow the size of those workspaces. A store that does not hold exactly
     /// the workspaces of the live list states each workspace row, as a created view does.
-    pub(crate) fn changed_workspaces_projection_locked(
+    pub fn changed_workspaces_projection_locked(
         &self,
         registry: &WorkspaceRegistry,
         state: &mut State,
@@ -272,7 +272,7 @@ impl Mux {
     /// follows that row: `retarget_terminal_workspace` in `mux/tab_drag.rs`). A change that
     /// marks a new workspace whole before its first commit must send this move to the full
     /// projection.
-    pub(crate) fn changed_state_projection_locked(
+    pub fn changed_state_projection_locked(
         &self,
         registry: &WorkspaceRegistry,
         before: &State,
@@ -308,7 +308,7 @@ impl Mux {
     /// not whole, and the next commit in one of them states it. A part also has no debug
     /// cross-check: the reference is one full projection for each part, and it writes the rows
     /// of the workspaces that no part has reached, which a part must not write.
-    pub(crate) fn restate_part_projection_locked(
+    pub fn restate_part_projection_locked(
         &self,
         registry: &WorkspaceRegistry,
         state: &mut State,
@@ -328,7 +328,7 @@ impl Mux {
     /// does not reach them, because no workspace owns them). The walk needs a scope: it is
     /// `workspace`, which states nothing when the fold holds it whole. `None` when there is no
     /// such terminal, or when the walk met a resource that crossed its scope.
-    pub(crate) fn restate_unplaced_terminals_projection_locked(
+    pub fn restate_unplaced_terminals_projection_locked(
         &self,
         registry: &WorkspaceRegistry,
         state: &mut State,
@@ -362,7 +362,7 @@ impl Mux {
     /// scope in `restated`: the caller marks it whole after the commit
     /// (`WorkspaceRegistry::mark_workspaces_whole`). So a change that comes before the
     /// restatement after a start reached its workspace states that workspace in its own commit.
-    pub(crate) fn resource_effect_projection_scoped_rows_locked(
+    pub fn resource_effect_projection_scoped_rows_locked(
         &self,
         registry: &WorkspaceRegistry,
         state: &mut State,
@@ -392,10 +392,10 @@ impl Mux {
             state.resource_indexes = indexes;
             registry.resource_projection_stats().crosschecked(difference.is_none());
             if let Some(difference) = difference {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 // crash-allow: unit tests only; a release daemon counts and logs it.
                 panic!("scoped projection differs from the full projection: {difference}");
-                #[cfg(not(test))]
+                #[cfg(not(any(test, feature = "test-support")))]
                 eprintln!(
                     "cmux-tui: scoped projection differs from the full projection: {difference}"
                 );
@@ -597,14 +597,14 @@ pub(super) fn check_scope_containment(
 /// The most workspaces that the projection of a changed state walks as a scope
 /// ([`Mux::changed_state_projection_locked`]); a change that differs in more takes the full
 /// projection.
-pub(crate) const CHANGED_WORKSPACES_MAX: usize = 8;
+pub const CHANGED_WORKSPACES_MAX: usize = 8;
 
 /// The workspaces whose stored rows or public values differ between `before` and `after`: an
 /// added workspace, a workspace that got or lost the focus, and a workspace whose name, screen
 /// list, a screen's row (its layout, columns, rows, active and zoomed pane, as the walk would
 /// write it) or a pane's name, tabs or active tab differ. `None` when the change needs the
 /// full projection (see [`Mux::changed_state_projection_locked`]).
-pub(crate) fn changed_workspaces(before: &State, after: &State) -> Option<Vec<WorkspacePublicId>> {
+pub fn changed_workspaces(before: &State, after: &State) -> Option<Vec<WorkspacePublicId>> {
     if after.workspaces.len() < before.workspaces.len() {
         return None;
     }
@@ -745,7 +745,7 @@ fn created_view_rows(registry: &WorkspaceRegistry, state: &State) -> anyhow::Res
 
 /// The workspace of a created terminal or browser view (an effect's created
 /// path), the one workspace its projection changes.
-pub(crate) fn created_view_workspace(result: &Value) -> Option<WorkspacePublicId> {
+pub fn created_view_workspace(result: &Value) -> Option<WorkspacePublicId> {
     if !matches!(result["kind"].as_str(), Some("terminal" | "browser"))
         || !result["tab_id"].is_string()
     {

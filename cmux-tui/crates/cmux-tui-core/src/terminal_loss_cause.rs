@@ -16,12 +16,12 @@ use serde_json::{Value, json};
 
 /// The host's crash sidecar (its last panic, written by the host's panic
 /// hook) for the discovery record at `record_path`.
-pub(crate) fn crash_path(record_path: &Path) -> PathBuf {
+pub fn crash_path(record_path: &Path) -> PathBuf {
     record_path.with_extension("crash")
 }
 
 /// The host's last panic, only when it belongs to `incarnation`.
-pub(crate) fn read_crash(record_path: &Path, incarnation: Option<&str>) -> Option<Value> {
+pub fn read_crash(record_path: &Path, incarnation: Option<&str>) -> Option<Value> {
     let incarnation = incarnation?;
     let text = fs::read_to_string(crash_path(record_path)).ok()?;
     let crash = serde_json::from_str::<Value>(&text).ok()?;
@@ -29,7 +29,7 @@ pub(crate) fn read_crash(record_path: &Path, incarnation: Option<&str>) -> Optio
 }
 
 /// The conventional name of a signal number.
-pub(crate) fn signal_name(signal: i64) -> String {
+pub fn signal_name(signal: i64) -> String {
     // Windows hosts record no signals.
     #[cfg(windows)]
     let known: [(i32, &str); 0] = [];
@@ -81,7 +81,7 @@ fn describe_signal(line: &Value) -> Option<String> {
 }
 
 /// The cause text for the loss log.
-pub(crate) fn cause_text(signals: &[Value], crash: Option<&Value>) -> String {
+pub fn cause_text(signals: &[Value], crash: Option<&Value>) -> String {
     let senders = signals.iter().filter_map(describe_signal).collect::<Vec<_>>();
     let mut cause = if senders.is_empty() {
         "no catchable signal recorded: SIGKILL, a crash, or memory pressure".to_string()
@@ -105,7 +105,7 @@ pub(crate) fn cause_text(signals: &[Value], crash: Option<&Value>) -> String {
 
 /// The structured cause for the tab's `end.cause`, or `None` when the host
 /// left no evidence (no signal, no panic).
-pub(crate) fn cause_summary(signals: &[Value], crash: Option<&Value>) -> Option<Value> {
+pub fn cause_summary(signals: &[Value], crash: Option<&Value>) -> Option<Value> {
     let first = signals.iter().find(|line| line.get("signal").is_some());
     if first.is_none() && crash.is_none() {
         return None;

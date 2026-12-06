@@ -45,7 +45,7 @@ const MAX_OPS_BYTES: usize = 256 * 1024;
 const MAX_OPS: usize = 500;
 
 /// The reducer ops of one `sidebar.*` mutation's fields.
-pub(crate) fn ops_of(operation: &str, fields: &Map<String, Value>) -> anyhow::Result<Vec<Op>> {
+pub fn ops_of(operation: &str, fields: &Map<String, Value>) -> anyhow::Result<Vec<Op>> {
     anyhow::ensure!(
         serde_json::to_string(fields)?.len() <= MAX_OPS_BYTES,
         "bad request: request exceeds {MAX_OPS_BYTES} bytes"
@@ -80,7 +80,7 @@ fn client_ops(ops: Vec<Op>) -> anyhow::Result<Vec<Op>> {
 /// workspaces that are not open (a reset or an unpin moves them from Pinned
 /// or a custom section into their machine section, which does not keep
 /// closed items).
-pub(crate) fn closes_for_reset(
+pub fn closes_for_reset(
     connection: &Connection,
     doc: &Doc,
     ops: &mut Vec<Op>,
@@ -117,7 +117,7 @@ pub(crate) fn closes_for_reset(
 /// the group and the place from the personal row the close kept for Reopen
 /// Closed: the workspace came back outside its group, and a group the close
 /// had emptied was recorded with no member, so its Undo brought it back empty.
-pub(crate) fn drop_closed_adopts(
+pub fn drop_closed_adopts(
     connection: &Connection,
     doc: &Doc,
     ops: &mut [Op],
@@ -161,7 +161,7 @@ pub(crate) fn drop_closed_adopts(
 /// every unplaced workspace at once, so one adopt can hold several machines'
 /// refs, or a new one beside one placed already: each machine's new refs are
 /// placed on their own (cmux#47677: such a batch listed a new Cloud workspace last).
-pub(crate) fn place_remote_adopts(
+pub fn place_remote_adopts(
     connection: &Connection,
     doc: &Doc,
     ops: &mut Vec<Op>,
@@ -266,7 +266,7 @@ impl Mux {
     /// section behind (issue 74711: 55 sections of deleted Cloud machines).
     /// This machine's own session is never forgotten here. `None` when the
     /// store has no document.
-    pub(crate) fn state_sidebar_forget_machine(
+    pub fn state_sidebar_forget_machine(
         &self,
         session: &str,
     ) -> anyhow::Result<Option<StateCommit>> {
@@ -292,7 +292,7 @@ impl Mux {
     }
 
     /// Commit `ops` of `operation` under `mutation`'s idempotency key.
-    pub(crate) fn state_sidebar_apply(
+    pub fn state_sidebar_apply(
         &self,
         mutation: &WorkspaceMutation,
         operation: &str,
@@ -308,7 +308,7 @@ impl Mux {
     /// `mutation`'s idempotency key and `fingerprint`: the rows, the
     /// `session.events` batch and the write-back to the old personal rows,
     /// as every `sidebar.*` mutation does. The result is `{revision, inverse}`.
-    pub(crate) fn commit_sidebar_ops(
+    pub fn commit_sidebar_ops(
         &self,
         mutation: &WorkspaceMutation,
         operation: &str,

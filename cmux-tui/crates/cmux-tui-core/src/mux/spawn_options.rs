@@ -9,15 +9,15 @@ use crate::resource::{ResourceError, TabPublicId, TabResourceIdentity, TerminalP
 
 /// Creation fields carrying the caller-minted public ids of a new pane and
 /// of its tab.
-pub(crate) const CLIENT_PANE_ID_FIELD: &str = "pane_id";
-pub(crate) const CLIENT_TAB_ID_FIELD: &str = "tab_id";
+pub const CLIENT_PANE_ID_FIELD: &str = "pane_id";
+pub const CLIENT_TAB_ID_FIELD: &str = "tab_id";
 /// `split-client-split-id-v1`: the creation field carrying the caller-minted
 /// public id (`split_<32 hex>`) of the split a `split` makes.
-pub(crate) const CLIENT_SPLIT_ID_FIELD: &str = "split_id";
+pub const CLIENT_SPLIT_ID_FIELD: &str = "split_id";
 /// `split-around-v1`: the creation field naming (by its handle) the split
 /// whose whole subtree the new split wraps. The target pane must be that
 /// split's last leaf, and the new pane goes after it (`right` or `down`).
-pub(crate) const AROUND_SPLIT_FIELD: &str = "around_split";
+pub const AROUND_SPLIT_FIELD: &str = "around_split";
 
 /// How to start the terminal a placement command creates.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -60,7 +60,7 @@ pub struct PaneSurfaceCreation {
 }
 
 /// A new terminal tab identity under the caller's tab id, else a random one.
-pub(crate) fn terminal_identity(
+pub fn terminal_identity(
     tab_id: Option<TabPublicId>,
 ) -> Result<TabResourceIdentity, ResourceError> {
     let tab_id = match tab_id {

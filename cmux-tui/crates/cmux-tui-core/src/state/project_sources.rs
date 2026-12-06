@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 
 use crate::state::projects::Observation;
 
-pub(crate) use app_stores::{scan_codex_app, scan_conductor, scan_t3code};
-pub(crate) use vscode::scan_vscode_family;
-pub(crate) use zed::scan_zed;
+pub use app_stores::{scan_codex_app, scan_conductor, scan_t3code};
+pub use vscode::scan_vscode_family;
+pub use zed::scan_zed;
 
 /// A watched JSON source is small state, never an archive. The bounded read
 /// also defeats a grow-after-stat race.
@@ -34,14 +34,14 @@ pub(super) const MAX_SOURCE_TIMESTAMP_BYTES: usize = 128;
 
 /// Everything one source currently lists (`project.observe` with `complete`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SourceScan {
+pub struct SourceScan {
     pub source: &'static str,
     pub entries: Vec<Observation>,
 }
 
 /// Where the editors keep their state on one OS.
 #[derive(Clone, Debug)]
-pub(crate) struct Layout {
+pub struct Layout {
     /// VS Code family root (`<root>/<product>/User`).
     config: PathBuf,
     /// Zed's data root (`<root>/<zed>/db/0-stable/db.sqlite`).
@@ -54,7 +54,7 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
-    pub(crate) fn macos(home: &Path) -> Self {
+    pub fn macos(home: &Path) -> Self {
         let support = home.join("Library").join("Application Support");
         Self::with_home(support.clone(), support, "Zed", home)
     }
@@ -65,14 +65,14 @@ impl Layout {
     }
 
     /// `CODEX_HOME` when set.
-    pub(crate) fn with_codex_home(mut self, codex_home: Option<PathBuf>) -> Self {
+    pub fn with_codex_home(mut self, codex_home: Option<PathBuf>) -> Self {
         if let Some(codex_home) = codex_home {
             self.codex_home = codex_home;
         }
         self
     }
 
-    pub(crate) fn linux(home: &Path, xdg_config: Option<&Path>, xdg_data: Option<&Path>) -> Self {
+    pub fn linux(home: &Path, xdg_config: Option<&Path>, xdg_data: Option<&Path>) -> Self {
         Self::with_home(
             xdg_config.map_or_else(|| home.join(".config"), Path::to_path_buf),
             xdg_data.map_or_else(|| home.join(".local").join("share"), Path::to_path_buf),
@@ -81,12 +81,12 @@ impl Layout {
         )
     }
 
-    pub(crate) fn windows(home: &Path, roaming: &Path, local: &Path) -> Self {
+    pub fn windows(home: &Path, roaming: &Path, local: &Path) -> Self {
         Self::with_home(roaming.to_path_buf(), local.to_path_buf(), "Zed", home)
     }
 
     /// This machine's layout, or none without a home folder.
-    pub(crate) fn current() -> Option<Self> {
+    pub fn current() -> Option<Self> {
         let env = |name: &str| {
             std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
         };
@@ -101,32 +101,32 @@ impl Layout {
         Some(layout.with_codex_home(env("CODEX_HOME")))
     }
 
-    pub(crate) fn vscode_user_dir(&self, product: &str) -> PathBuf {
+    pub fn vscode_user_dir(&self, product: &str) -> PathBuf {
         self.config.join(product).join("User")
     }
 
-    pub(crate) fn codex_global_state(&self) -> PathBuf {
+    pub fn codex_global_state(&self) -> PathBuf {
         self.codex_home.join(".codex-global-state.json")
     }
 
     /// t3code's stores, newest generation first.
-    pub(crate) fn t3code_dbs(&self) -> [PathBuf; 2] {
+    pub fn t3code_dbs(&self) -> [PathBuf; 2] {
         let userdata = self.home.join(".t3").join("userdata");
         [userdata.join("statev2.sqlite"), userdata.join("state.sqlite")]
     }
 
-    pub(crate) fn conductor_db(&self) -> PathBuf {
+    pub fn conductor_db(&self) -> PathBuf {
         self.config.join("com.conductor.app").join("conductor.db")
     }
 
-    pub(crate) fn zed_db(&self) -> PathBuf {
+    pub fn zed_db(&self) -> PathBuf {
         self.data.join(self.zed).join("db").join("0-stable").join("db.sqlite")
     }
 }
 
 /// Whether this daemon reads the editor and app sources
 /// (`CMUX_PROJECT_SOURCES=off` turns them off).
-pub(crate) fn enabled() -> bool {
+pub fn enabled() -> bool {
     std::env::var_os("CMUX_PROJECT_SOURCES").is_none_or(|value| value != "off")
 }
 
@@ -136,7 +136,7 @@ impl Layout {
     /// until a checkpoint). Not a database's shared-memory index (`-shm`):
     /// the scan's own read-only open writes it, so watching it would make
     /// every scan wake the next one.
-    pub(crate) fn watch_files(&self) -> Vec<PathBuf> {
+    pub fn watch_files(&self) -> Vec<PathBuf> {
         let with_log = |db: PathBuf| {
             let mut log = db.clone().into_os_string();
             log.push("-wal");
@@ -159,7 +159,7 @@ impl Layout {
 }
 
 /// Every editor source on this machine (daemon start, `project.sync`).
-pub(crate) fn scan_all(layout: &Layout) -> Vec<SourceScan> {
+pub fn scan_all(layout: &Layout) -> Vec<SourceScan> {
     let mut scans = scan_vscode_family(layout);
     scans.extend(scan_zed(layout));
     scans.extend(scan_codex_app(layout));

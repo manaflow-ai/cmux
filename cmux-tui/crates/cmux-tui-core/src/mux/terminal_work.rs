@@ -27,7 +27,7 @@ mod standby_host;
 /// Upper bound on concurrent terminal starts and reaps. A start is mostly
 /// process creation and a host handshake, so a few workers overlap them
 /// without starving the rest of the machine.
-pub(crate) const MAX_TERMINAL_WORKERS: usize = 8;
+pub const MAX_TERMINAL_WORKERS: usize = 8;
 
 /// Jobs queued beyond the running ones. A caller whose job does not fit
 /// runs it inline, as before this pool existed.
@@ -45,7 +45,7 @@ struct TerminalWorkState {
 /// and exit when the queue is empty, so an idle owner holds none and a
 /// dropped owner never joins a worker that holds its last reference.
 #[derive(Default)]
-pub(crate) struct TerminalWorkPool {
+pub struct TerminalWorkPool {
     state: Arc<Mutex<TerminalWorkState>>,
     /// The host process started ahead of the next new tab (R81, cap one).
     #[cfg(any(unix, windows))]
@@ -55,7 +55,7 @@ pub(crate) struct TerminalWorkPool {
 impl TerminalWorkPool {
     /// Queue `job`. Returns it when the queue is full or no worker thread
     /// could start, so the caller can run it inline.
-    pub(crate) fn try_submit(&self, job: TerminalJob) -> Result<(), TerminalJob> {
+    pub fn try_submit(&self, job: TerminalJob) -> Result<(), TerminalJob> {
         let spawn = {
             let mut state = self.state.lock().unwrap();
             if state.queue.len() >= MAX_QUEUED_TERMINAL_JOBS {
@@ -111,7 +111,7 @@ impl TerminalWorkPool {
     /// Run every job on the pool, or inline when it is full, and return
     /// their results in input order once all finished. A job that panicked
     /// reports `Err` with its payload instead of losing its result.
-    pub(crate) fn run_all<T: Send + 'static>(
+    pub fn run_all<T: Send + 'static>(
         &self,
         jobs: Vec<Box<dyn FnOnce() -> T + Send>>,
     ) -> Vec<std::thread::Result<T>> {
@@ -138,7 +138,7 @@ impl TerminalWorkPool {
 
 /// A host launched for a creation that has not committed yet.
 #[cfg(any(unix, windows))]
-pub(crate) struct PrelaunchedTerminal {
+pub struct PrelaunchedTerminal {
     /// Spawn options before the surface identity environment, which the
     /// registry records as the launch spec.
     launch_opts: SurfaceOptions,
@@ -147,11 +147,11 @@ pub(crate) struct PrelaunchedTerminal {
 
 #[cfg(any(unix, windows))]
 impl PrelaunchedTerminal {
-    pub(crate) fn launch_opts(&self) -> &SurfaceOptions {
+    pub fn launch_opts(&self) -> &SurfaceOptions {
         &self.launch_opts
     }
 
-    pub(crate) fn into_host(self) -> crate::surface::PrelaunchedHost {
+    pub fn into_host(self) -> crate::surface::PrelaunchedHost {
         self.host
     }
 }
@@ -159,7 +159,7 @@ impl PrelaunchedTerminal {
 impl Mux {
     /// Queue `job` on the terminal work pool. Returns it when the pool is
     /// saturated, so the caller runs it inline.
-    pub(crate) fn submit_terminal_work(
+    pub fn submit_terminal_work(
         &self,
         job: Box<dyn FnOnce() + Send>,
     ) -> Result<(), Box<dyn FnOnce() + Send>> {
@@ -174,7 +174,7 @@ impl Mux {
     ///
     /// The caller must finish with [`Mux::discard_prelaunched_terminal`],
     /// which ends the host when the create did not adopt it.
-    pub(crate) fn prelaunch_tab_terminal(
+    pub fn prelaunch_tab_terminal(
         self: &Arc<Self>,
         pane: Option<PaneId>,
         terminal_id: Option<TerminalId>,
@@ -283,7 +283,7 @@ impl Mux {
     /// The prelaunched host reserved under `terminal_hex`, for the creation
     /// that reserves the same id.
     #[cfg(any(unix, windows))]
-    pub(crate) fn take_prelaunched_terminal(
+    pub fn take_prelaunched_terminal(
         &self,
         terminal_hex: &str,
     ) -> Option<PrelaunchedTerminal> {
@@ -292,7 +292,7 @@ impl Mux {
 
     /// End the prelaunched host under `terminal_hex` unless its creation
     /// adopted it.
-    pub(crate) fn discard_prelaunched_terminal(&self, terminal_hex: &str) {
+    pub fn discard_prelaunched_terminal(&self, terminal_hex: &str) {
         #[cfg(any(unix, windows))]
         {
             // Drop outside the lock: dropping kills and waits the host.
@@ -308,7 +308,7 @@ impl Mux {
     /// caller refills the slot after its launch
     /// ([`Self::refill_spare_terminal_host`]).
     #[cfg(any(unix, windows))]
-    pub(crate) fn take_spare_terminal_host(
+    pub fn take_spare_terminal_host(
         &self,
     ) -> Option<crate::terminal_host_runtime::StandbyTerminalHost> {
         // Holder terminals start on the holder: a spare would only be killed.
@@ -320,7 +320,7 @@ impl Mux {
 
     /// Start the next spare in the background when one is wanted.
     #[cfg(any(unix, windows))]
-    pub(crate) fn refill_spare_terminal_host(&self) {
+    pub fn refill_spare_terminal_host(&self) {
         self.terminal_work.standby.refill(&self.terminal_work);
     }
 
@@ -328,9 +328,9 @@ impl Mux {
     /// in-process surfaces).
     #[cfg(any(unix, windows))]
     fn uses_terminal_host_runtime(&self) -> bool {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         return !self.test_surface_runtime;
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         true
     }
 

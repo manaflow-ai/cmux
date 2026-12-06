@@ -23,15 +23,15 @@ use crate::terminal_tail::Throttle;
 use crate::workspace_registry::WorkspaceMutation;
 
 /// The status key prefix of a tail entry.
-pub(crate) const TAIL_KEY_PREFIX: &str = "tail:";
+pub const TAIL_KEY_PREFIX: &str = "tail:";
 /// Keys under this prefix are the daemon's own (`tail:term_…`): a request
 /// may clear one but never set one (`state/workspace.rs`), so a key of this
 /// form marks a pin's record.
-pub(crate) const RESERVED_TAIL_KEY_PREFIX: &str = "tail:term_";
+pub const RESERVED_TAIL_KEY_PREFIX: &str = "tail:term_";
 const TAIL_ICON: &str = "terminal";
 
 #[derive(Default)]
-pub(crate) struct TerminalTailPins {
+pub struct TerminalTailPins {
     state: Mutex<PinsState>,
     wake: Condvar,
     /// Held across one publication's take and commit, and by an unpin or an
@@ -70,7 +70,7 @@ impl Mux {
     /// at once. A private (incognito) terminal is never pinned: its output
     /// stays off disk, and a status entry is durable. Returns the terminal's
     /// public id.
-    pub(crate) fn set_terminal_tail_pin(
+    pub fn set_terminal_tail_pin(
         self: &Arc<Self>,
         view: SurfaceId,
         pinned: bool,
@@ -125,7 +125,7 @@ impl Mux {
 
     /// A tab that shows terminal `terminal` (its public `term_` id), for a pin
     /// named by terminal.
-    pub(crate) fn placed_surface_of_terminal(&self, terminal: &str) -> Option<SurfaceId> {
+    pub fn placed_surface_of_terminal(&self, terminal: &str) -> Option<SurfaceId> {
         self.with_state(|state| {
             state.surfaces.iter().find_map(|(id, surface)| {
                 let shows =
@@ -137,7 +137,7 @@ impl Mux {
 
     /// End the pin of terminal `terminal` (its public `term_` id) found by its
     /// record, for a terminal no tab shows. Returns whether one was pinned.
-    pub(crate) fn end_terminal_tail_of(&self, terminal: &str) -> bool {
+    pub fn end_terminal_tail_of(&self, terminal: &str) -> bool {
         let _publishing = self.terminal_tail_pins.publishing();
         let found = {
             let state = self.terminal_tail_pins.lock();
@@ -155,14 +155,14 @@ impl Mux {
 
     /// Whether `view`'s terminal is pinned.
     #[cfg(test)]
-    pub(crate) fn terminal_tail_pinned(&self, view: SurfaceId) -> bool {
+    pub fn terminal_tail_pinned(&self, view: SurfaceId) -> bool {
         self.surface(view).and_then(|surface| surface.tail_pin().map(|slot| slot.is_pinned()))
             == Some(true)
     }
 
     /// The output reader's side: `runtime`'s tail changed. Never waits for
     /// the registry; starts the publisher thread when none runs.
-    pub(crate) fn queue_terminal_tail(self: &Arc<Self>, runtime: SurfaceId) {
+    pub fn queue_terminal_tail(self: &Arc<Self>, runtime: SurfaceId) {
         let pins = &self.terminal_tail_pins;
         let mut state = pins.lock();
         let Some(pin) = state.pins.get(&runtime) else { return };
@@ -185,7 +185,7 @@ impl Mux {
 
     /// `surface`'s terminal ended: drop its pin and its entry (the owner
     /// watch would too, later).
-    pub(crate) fn forget_terminal_tail(&self, surface: &Surface) {
+    pub fn forget_terminal_tail(&self, surface: &Surface) {
         let (Some(slot), Some(id)) = (surface.tail_pin(), surface.terminal_runtime_id()) else {
             return;
         };
@@ -213,7 +213,7 @@ impl Mux {
 
     /// Remove the tail entries an earlier daemon run left (pins do not
     /// outlive the daemon). Runs once at daemon start.
-    pub(crate) fn clear_stale_terminal_tails(&self) {
+    pub fn clear_stale_terminal_tails(&self) {
         let stale = self.read_registry_state(|connection| {
             let mut statement = connection.prepare(
                 // Only this feature's records: a reserved key
@@ -361,7 +361,7 @@ impl Mux {
     }
 
     /// This machine's and session's routing selectors for `workspace`.
-    pub(crate) fn local_workspace_selectors(&self, workspace: &str) -> crate::ResourceSelectors {
+    pub fn local_workspace_selectors(&self, workspace: &str) -> crate::ResourceSelectors {
         crate::ResourceSelectors {
             machine: Some(self.machine_public_id.as_str().into()),
             session: Some(self.session_public_id.as_str().into()),
@@ -370,7 +370,7 @@ impl Mux {
         }
     }
 
-    pub(crate) fn workspace_public_id_of_surface(&self, view: SurfaceId) -> Option<String> {
+    pub fn workspace_public_id_of_surface(&self, view: SurfaceId) -> Option<String> {
         let workspace = self.surface_workspace(view)?;
         self.with_state(|state| {
             let index = state.workspace_index(workspace)?;
@@ -389,7 +389,7 @@ impl TerminalTailPins {
     }
 
     #[cfg(test)]
-    pub(crate) fn worker_running(&self) -> bool {
+    pub fn worker_running(&self) -> bool {
         self.lock().worker
     }
 }

@@ -249,7 +249,7 @@ impl KeptHost {
 
     /// [`Self::read`] with the daemon's own start and the read of a start
     /// given.
-    pub(crate) fn read_by(
+    pub fn read_by(
         process: u32,
         daemon_started: Option<ProcessStart>,
         start_of: fn(u32) -> Option<ProcessStart>,
@@ -332,7 +332,7 @@ impl HostSeating {
 
     /// [`Self::seat`] for a process whose ended children keep their process
     /// ids (`id_is_kept`) or do not.
-    pub(crate) fn seat_when(&self, host: u32, id_is_kept: bool) -> HostSeat {
+    pub fn seat_when(&self, host: u32, id_is_kept: bool) -> HostSeat {
         if !id_is_kept {
             return HostSeat::default();
         }

@@ -16,7 +16,7 @@ use crate::workspace_registry::ResourcePatch;
 
 /// Append the resource record of `revision` with the state as it is now in `transaction`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn append_resource_journal_record(
+pub fn append_resource_journal_record(
     transaction: &Transaction<'_>,
     revision: u64,
     previous_revision: u64,
@@ -44,7 +44,7 @@ pub(crate) fn append_resource_journal_record(
 /// [`append_resource_journal_record`], and gives the changes as the record states them: `changes`
 /// with the state fields of each upsert and with the state changes that the transaction queued.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn journal_resource_record(
+pub fn journal_resource_record(
     transaction: &Transaction<'_>,
     revision: u64,
     previous_revision: u64,

@@ -194,7 +194,7 @@ impl BrowserSurface {
         }
     }
 
-    pub(crate) fn wake_pointer_cleanup(&self) {
+    pub fn wake_pointer_cleanup(&self) {
         let Ok(tx) = self.command_sender() else { return };
         let mut order = self.command_order.lock().unwrap();
         let wake = order.sequence(BrowserCommand::WakeLatest);

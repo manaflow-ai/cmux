@@ -120,7 +120,7 @@ pub(super) fn call_socket(
     let wire = format!("cloud.{}", request.call);
     let operation: ResourceOperation = serde_json::from_value(json!(wire))
         .map_err(|_| Failure::Transport(format!("no cloud api call {:?}", request.call)))?;
-    let stream = cmux_tui_core::server::connect_session_socket(socket, derived)
+    let stream = cmux_tui_core_server::connect_session_socket(socket, derived)
         .map_err(|e| Failure::Transport(format!("the cmux daemon could not be reached: {e}")))?;
     let wait = cmux_cloud_api::longest(request).saturating_add(REPLY_MARGIN);
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));

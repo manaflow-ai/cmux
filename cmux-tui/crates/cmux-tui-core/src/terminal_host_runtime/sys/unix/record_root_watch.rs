@@ -27,7 +27,7 @@ use std::path::Path;
 /// is removed or renamed away (at once when it is already gone or replaced
 /// by the time the watch is armed). An error only when the watch cannot
 /// start for another reason; the host then keeps today's behavior.
-pub(crate) fn follow_record_root_removal(
+pub fn follow_record_root_removal(
     dir: &Path,
     on_removed: impl FnOnce() + Send + 'static,
 ) -> io::Result<()> {

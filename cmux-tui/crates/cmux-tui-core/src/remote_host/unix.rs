@@ -56,13 +56,13 @@ const QUIT_INTENT: &str = "person quit cmux Remote";
 /// What the person turned on (`config.json`, kept for the next daemon start).
 /// The app sends its switches at every launch; until then this file is the last word.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct RemoteConfig {
+pub struct RemoteConfig {
     #[serde(default)]
-    pub(crate) computer_use: bool,
+    pub computer_use: bool,
     #[serde(default)]
-    pub(crate) screen_sharing: bool,
+    pub screen_sharing: bool,
     #[serde(default = "yes")]
-    pub(crate) headless: bool,
+    pub headless: bool,
 }
 
 fn yes() -> bool {
@@ -104,15 +104,15 @@ impl HostRecord {
 
 /// Where one daemon's host lives.
 #[derive(Clone, Debug)]
-pub(crate) struct Paths {
+pub struct Paths {
     /// Sockets and the record: `rh-<digest>` beside the daemon socket (0700).
-    pub(crate) runtime: PathBuf,
+    pub runtime: PathBuf,
     /// Persistent: the staged bundle, `config.json`, the worker's device state.
-    pub(crate) state: PathBuf,
+    pub state: PathBuf,
     /// This app build's scope (the worker's Keychain items, one device per build).
-    pub(crate) scope: String,
+    pub scope: String,
     /// The daemon's own socket: the host admits a supervisor only when it is the process serving it.
-    pub(crate) daemon_socket: PathBuf,
+    pub daemon_socket: PathBuf,
 }
 
 impl Paths {
@@ -136,7 +136,7 @@ impl Paths {
 }
 
 /// The paths for the daemon on `daemon_socket` with durable state under `state_root`.
-pub(crate) fn paths_for(daemon_socket: &Path, state_root: &Path) -> Paths {
+pub fn paths_for(daemon_socket: &Path, state_root: &Path) -> Paths {
     use sha2::{Digest, Sha256};
     let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
     let socket_digest = digest(daemon_socket.as_os_str().as_encoded_bytes());
@@ -159,7 +159,7 @@ pub(crate) fn paths_for(daemon_socket: &Path, state_root: &Path) -> Paths {
 
 /// The daemon's view of its host.
 #[derive(Default)]
-pub(crate) struct RemoteHostSupervisor {
+pub struct RemoteHostSupervisor {
     inner: Arc<Inner>,
 }
 
@@ -228,7 +228,7 @@ struct Connection {
 impl RemoteHostSupervisor {
     /// Lets this daemon run cmux Remote: reads the person's last choices and
     /// adopts or starts the host when one is wanted.
-    pub(crate) fn configure(&self, paths: Paths, owner: Weak<crate::mux::Mux>) {
+    pub fn configure(&self, paths: Paths, owner: Weak<crate::mux::Mux>) {
         *lock(&self.inner.owner) = owner;
         let config = read_config(&paths.config());
         *lock(&self.inner.capture) = capture_lease::Admission::load(&paths.state);
@@ -252,7 +252,7 @@ impl RemoteHostSupervisor {
 
     /// The person's choices changed (the app's settings): saved, sent to the
     /// host, and the host started or stopped to match.
-    pub(crate) fn set_config(&self, update: &Value) -> Result<Value, String> {
+    pub fn set_config(&self, update: &Value) -> Result<Value, String> {
         let _starting = lock(&self.inner.starting);
         capture::require_open(&self.inner)?;
         let previous = lock(&self.inner.config).clone();
@@ -305,13 +305,13 @@ impl RemoteHostSupervisor {
 
     /// The verified app's own Screen Recording and Accessibility, for `status()`'s
     /// `app.permissions`. Never saved, never starts or stops the host, never touches the switches.
-    pub(crate) fn set_app_permissions(&self, permissions: super::AppPermissions) -> Value {
+    pub fn set_app_permissions(&self, permissions: super::AppPermissions) -> Value {
         *lock(&self.inner.app_permissions) = Some(permissions);
         self.status()
     }
 
     /// One request to the host, starting it first when it is wanted and none runs.
-    pub(crate) fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+    pub fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         // Held only for admission and start: the request itself never serializes other calls.
         // A capture that begins later is fenced by the host's own child admission.
         let connection = {
@@ -333,12 +333,12 @@ impl RemoteHostSupervisor {
     }
 
     /// Calls `observer` with whether a viewer is connected, on each host status (set once).
-    pub(crate) fn observe_viewer(&self, observer: Box<dyn Fn(bool) + Send + Sync>) {
+    pub fn observe_viewer(&self, observer: Box<dyn Fn(bool) + Send + Sync>) {
         let _ = self.inner.viewer_observer.set(observer);
     }
 
     /// The host's state for `remote-host-status` (never starts one).
-    pub(crate) fn status(&self) -> Value {
+    pub fn status(&self) -> Value {
         let config = lock(&self.inner.config).clone();
         let mut status = json!({
             "config": {
@@ -379,7 +379,7 @@ impl RemoteHostSupervisor {
     }
 
     /// Latest authenticated worker screen identity, if one is serving.
-    pub(crate) fn screen_device_id(&self) -> Option<String> {
+    pub fn screen_device_id(&self) -> Option<String> {
         lock(&self.inner.screen_device_id).clone()
     }
 }
@@ -1068,7 +1068,7 @@ fn bundled() -> bool {
 
 /// A live process's start time (macOS), for the app grant.
 #[cfg(target_os = "macos")]
-pub(crate) fn process_stamp(pid: u32) -> Option<(u64, u64)> {
+pub fn process_stamp(pid: u32) -> Option<(u64, u64)> {
     platform::process_start(pid)
 }
 

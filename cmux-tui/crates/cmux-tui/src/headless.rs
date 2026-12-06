@@ -31,9 +31,9 @@ where
     cmux_tui_core::hotpatch::connect();
     // The daemon is ready: apps with an `always` server start off this path.
     #[cfg(unix)]
-    cmux_tui_core::server::start_apps_when_ready(mux);
+    cmux_tui_core_server::start_apps_when_ready(mux);
     // Send Later: what came due while the daemon was down goes now.
-    cmux_tui_core::server::start_scheduled_sender(mux);
+    cmux_tui_core_server::start_scheduled_sender(mux);
     // The brains of the Chiefs that are not the default, when the app asked
     // for them (CMUX_TUI_CHIEF_BRAINS); they end with this owner.
     let chief_brains = cmux_tui_core::chief_brains::start(mux, socket_path);
@@ -150,11 +150,11 @@ fn app_owned_session(session: &str) -> bool {
 fn start_owner_keepers(
     mux: &Arc<Mux>,
     reached_only_by_socket: bool,
-) -> Option<cmux_tui_core::server::OwnerKeepersWatch> {
+) -> Option<cmux_tui_core_server::OwnerKeepersWatch> {
     if !(app_owned_session(&mux.session) && reached_only_by_socket) {
         return None;
     }
-    let watched = cmux_tui_core::server::watch_owner_keepers(mux, |mux, keepers| {
+    let watched = cmux_tui_core_server::watch_owner_keepers(mux, |mux, keepers| {
         crate::client_log::stderr_log!(
             "lifecycle",
             "{BIN}: stopped the owner of session {}: its app left and nothing keeps it \

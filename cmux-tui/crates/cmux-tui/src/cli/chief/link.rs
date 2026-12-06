@@ -69,7 +69,7 @@ fn origin_claim() -> Option<&'static str> {
 impl Link {
     pub(super) fn connect(socket: &Path, derived: bool) -> io::Result<Self> {
         if derived {
-            cmux_tui_core::server::verify_session_socket_directory(socket)?;
+            cmux_tui_core_server::verify_session_socket_directory(socket)?;
         }
         let config = cmux::Config::from_socket_path(socket)
             .with_timeout(REQUEST_TIMEOUT)

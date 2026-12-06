@@ -35,7 +35,7 @@ const CLIENT_WORDS: [&str; 15] = [
 /// A short ASCII word that passed one of the grammars below: the only text a record holds.
 /// Two labels are equal when their words are: the bytes after `len` are always 0.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Label {
+pub struct Label {
     len: u8,
     bytes: [u8; LABEL_BYTES],
 }
@@ -102,19 +102,19 @@ impl Label {
     }
 
     /// A client's own name or kind (`set-client-info`), only when it is one of `CLIENT_WORDS`.
-    pub(crate) fn client(text: &str) -> Option<Self> {
+    pub fn client(text: &str) -> Option<Self> {
         CLIENT_WORDS.contains(&text).then(|| Self::copied(text.as_bytes()))
     }
 
     /// The kind word of a connection whose kind is the session's journal plugin
     /// (`ClientKind::Plugin`): the daemon's own word, not a text of the client.
-    pub(crate) fn plugin() -> Option<Self> {
+    pub fn plugin() -> Option<Self> {
         Self::token("plugin")
     }
 
     /// The 16 hex digits that end a session folder's name (`<name>-<hash>`). The name before them
     /// is the person's own text when the daemon was started with `--session NAME`: not written.
-    pub(crate) fn session_hash(folder: &str) -> Option<Self> {
+    pub fn session_hash(folder: &str) -> Option<Self> {
         let (_, hash) = folder.rsplit_once('-')?;
         let fits = hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
         fits.then(|| Self::copied(hash.as_bytes()))
@@ -122,7 +122,7 @@ impl Label {
 
     /// A thread's name up to its first `:` (an app host thread has an app id after it): at most
     /// 48 bytes, every byte outside `[A-Za-z0-9_.-]` replaced by `_`.
-    pub(crate) fn thread(name: &str) -> Option<Self> {
+    pub fn thread(name: &str) -> Option<Self> {
         Self::word(name.split(':').next().unwrap_or_default())
     }
 

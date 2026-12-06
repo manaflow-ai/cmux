@@ -28,25 +28,25 @@
 /// A reserved journal producer id. Development builds before
 /// `terminal-command-history-v1` journaled commands under it; it stays
 /// reserved so no plugin or client can append records that look like them.
-pub(crate) const SHELL_PRODUCER_ID: &str = "cmux_shell";
+pub const SHELL_PRODUCER_ID: &str = "cmux_shell";
 
 /// Longest command line kept, in UTF-8 bytes (cut at a character boundary).
-pub(crate) const MAX_COMMAND_BYTES: usize = 1024;
+pub const MAX_COMMAND_BYTES: usize = 1024;
 /// Longest working directory kept, in UTF-8 bytes; a longer one is dropped.
-pub(crate) const MAX_CWD_BYTES: usize = 4096;
+pub const MAX_CWD_BYTES: usize = 4096;
 /// Marks waiting for the owner to take them; a reader that never drains
 /// keeps only the newest.
-pub(crate) const MAX_PENDING_MARKS: usize = 32;
+pub const MAX_PENDING_MARKS: usize = 32;
 /// Most finished commands one terminal records in one second; the rest drop.
-pub(crate) const MAX_COMMANDS_PER_SECOND: usize = 10;
+pub const MAX_COMMANDS_PER_SECOND: usize = 10;
 /// Finished commands waiting for the history worker; beyond it they drop.
-pub(crate) const MAX_QUEUED_COMMANDS: usize = 256;
+pub const MAX_QUEUED_COMMANDS: usize = 256;
 /// Rows scanned up from the cursor for the submitted input block.
-pub(crate) const MAX_INPUT_ROWS: u32 = 32;
+pub const MAX_INPUT_ROWS: u32 = 32;
 
 /// One OSC 133 mark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ShellMark {
+pub enum ShellMark {
     PromptStart,
     InputStart,
     CommandStart,
@@ -56,7 +56,7 @@ pub(crate) enum ShellMark {
 impl ShellMark {
     /// Parses the data after `133;` (for example `A`, `B`, `C;...`,
     /// `D;0`, `D;130;aid=12`). Unknown marks are ignored.
-    pub(crate) fn parse(data: &[u8]) -> Option<Self> {
+    pub fn parse(data: &[u8]) -> Option<Self> {
         let mut fields = data.split(|byte| *byte == b';');
         let mark = match fields.next()? {
             b"A" => Self::PromptStart,
@@ -77,16 +77,16 @@ impl ShellMark {
 
 /// A command that ran and finished.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FinishedCommand {
-    pub(crate) command: Option<String>,
-    pub(crate) cwd: Option<String>,
-    pub(crate) exit_code: Option<i32>,
-    pub(crate) started_at_ms: u64,
-    pub(crate) duration_ms: u64,
+pub struct FinishedCommand {
+    pub command: Option<String>,
+    pub cwd: Option<String>,
+    pub exit_code: Option<i32>,
+    pub started_at_ms: u64,
+    pub duration_ms: u64,
 }
 
 /// What the tracker reads from the terminal when a mark arrives.
-pub(crate) trait CommandScreen {
+pub trait CommandScreen {
     /// The submitted command line: the newest block of input cells.
     fn input_text(&mut self) -> Option<String>;
     /// The terminal's working directory, as a local path.
@@ -95,7 +95,7 @@ pub(crate) trait CommandScreen {
 
 /// What a terminal's tracker does with OSC 133 marks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Recording {
+pub enum Recording {
     /// Marks are dropped and no screen text is read.
     Off,
     /// Only the newest finished command is kept, in memory
@@ -108,7 +108,7 @@ pub(crate) enum Recording {
 
 /// Per-terminal state between marks.
 #[derive(Debug, Default)]
-pub(crate) struct CommandTracker {
+pub struct CommandTracker {
     running: Option<RunningCommand>,
     /// The newest finished command that had a command line.
     last: Option<FinishedCommand>,
@@ -125,7 +125,7 @@ struct RunningCommand {
 
 impl CommandTracker {
     /// Applies one mark at `now_ms`; returns a command when one finished.
-    pub(crate) fn apply(
+    pub fn apply(
         &mut self,
         mark: ShellMark,
         now_ms: u64,
@@ -147,20 +147,20 @@ impl CommandTracker {
     }
 
     /// Forgets a running command and the last one (recording turned off).
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.running = None;
         self.last = None;
     }
 
     /// The newest finished command that had a command line.
-    pub(crate) fn last(&self) -> Option<&FinishedCommand> {
+    pub fn last(&self) -> Option<&FinishedCommand> {
         self.last.as_ref()
     }
 
     /// The command a park ends: the one that runs now, as ended at `now_ms`
     /// with no status, else the newest finished one. A freed shell types it
     /// again on show (`workspaces.freeing.runningCommands: relaunch`).
-    pub(crate) fn kept(&self, now_ms: u64) -> Option<FinishedCommand> {
+    pub fn kept(&self, now_ms: u64) -> Option<FinishedCommand> {
         let running = self.running.as_ref().filter(|running| running.command.is_some());
         let Some(running) = running else { return self.last.clone() };
         Some(FinishedCommand {
@@ -198,7 +198,7 @@ impl CommandTracker {
 /// The local path of an OSC 7 report (`file://host/path`), or `None` for
 /// another host's directory, an unreadable report, or a path longer than
 /// [`MAX_CWD_BYTES`] (no store keeps an unbounded program-supplied string).
-pub(crate) fn command_cwd(report: &str) -> Option<String> {
+pub fn command_cwd(report: &str) -> Option<String> {
     crate::platform::terminal_pwd_to_local_path(report)
         .map(|path| path.to_string_lossy().into_owned())
         .filter(|path| path.len() <= MAX_CWD_BYTES)
@@ -206,7 +206,7 @@ pub(crate) fn command_cwd(report: &str) -> Option<String> {
 
 /// A command line as stored: trimmed, without control characters, cut to
 /// [`MAX_COMMAND_BYTES`] at a character boundary; `None` when empty.
-pub(crate) fn clean_command(text: &str) -> Option<String> {
+pub fn clean_command(text: &str) -> Option<String> {
     // Leading-space history entries are commonly used for commands a person
     // does not want retained. Drop them before trimming so suggestion ranking
     // cannot accidentally reintroduce a deliberately hidden command.
@@ -226,7 +226,7 @@ pub(crate) fn clean_command(text: &str) -> Option<String> {
 }
 
 /// [`CommandScreen`] over a live terminal.
-pub(crate) struct TerminalCommandScreen<'a>(pub(crate) &'a mut ghostty_vt::Terminal);
+pub struct TerminalCommandScreen<'a>(pub &'a mut ghostty_vt::Terminal);
 
 impl CommandScreen for TerminalCommandScreen<'_> {
     fn input_text(&mut self) -> Option<String> {

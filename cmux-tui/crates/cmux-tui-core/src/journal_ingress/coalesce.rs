@@ -32,11 +32,11 @@ use super::{
 /// How long a batch of plain terminal output waits for more output before it
 /// commits. A crash can lose at most this much output that no caller waited
 /// on; a barrier (`flush_terminal`) still commits at once.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 pub(super) const TERMINAL_OUTPUT_COALESCE_WINDOW: Duration = Duration::from_millis(250);
 /// Short in unit tests: they read the journal right after sending output and
 /// must not each pay the production window.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) const TERMINAL_OUTPUT_COALESCE_WINDOW: Duration = Duration::from_millis(20);
 
 /// Unmerged terminal input one held batch may collect: the same 4 MiB bound

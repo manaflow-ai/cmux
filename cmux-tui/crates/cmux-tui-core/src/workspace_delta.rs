@@ -25,26 +25,26 @@ pub const WORKSPACE_LIST_DELTA_CAPABILITY: &str = "workspace-list-delta-v1";
 
 /// The changed or removed ids the ring holds at most. Past it, the oldest seqs leave the ring,
 /// and a cursor from before them gets the whole tree.
-pub(crate) const WORKSPACE_DELTA_RING_IDS: usize = 256;
+pub const WORKSPACE_DELTA_RING_IDS: usize = 256;
 
 /// A client's cursor (`since`): the `epoch` and `seq` of the last reply it applied.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-pub(crate) struct DeltaCursor {
-    pub(crate) epoch: String,
-    pub(crate) seq: u64,
+pub struct DeltaCursor {
+    pub epoch: String,
+    pub seq: u64,
 }
 
 /// What changed past a cursor: the ids to send (as changed entries or as removed ids), and
 /// whether the sidebar order or the groups changed.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Delta {
-    pub(crate) ids: BTreeSet<u64>,
-    pub(crate) order: bool,
-    pub(crate) groups: bool,
+pub struct Delta {
+    pub ids: BTreeSet<u64>,
+    pub order: bool,
+    pub groups: bool,
 }
 
 /// The digests of the last tree read and the ring of what changed, by seq.
-pub(crate) struct WorkspaceDeltaRing {
+pub struct WorkspaceDeltaRing {
     epoch: String,
     seq: u64,
     /// A cursor at or past this seq is answered from the ring: every seq after it is held.
@@ -61,7 +61,7 @@ pub(crate) struct WorkspaceDeltaRing {
 }
 
 impl WorkspaceDeltaRing {
-    pub(crate) fn new(epoch: String, capacity: usize) -> Self {
+    pub fn new(epoch: String, capacity: usize) -> Self {
         Self {
             epoch,
             seq: 0,
@@ -78,17 +78,17 @@ impl WorkspaceDeltaRing {
         }
     }
 
-    pub(crate) fn epoch(&self) -> &str {
+    pub fn epoch(&self) -> &str {
         &self.epoch
     }
 
-    pub(crate) fn seq(&self) -> u64 {
+    pub fn seq(&self) -> u64 {
         self.seq
     }
 
     /// Records a read of the tree: `entries` are each workspace's id and the digest of its
     /// entry, in the tree's order. Moves `seq` when anything differs from the last read.
-    pub(crate) fn record(&mut self, entries: &[(u64, u64)], groups: u64) -> u64 {
+    pub fn record(&mut self, entries: &[(u64, u64)], groups: u64) -> u64 {
         let order = entries.iter().map(|(id, _)| *id).collect::<Vec<_>>();
         let digests = entries.iter().copied().collect::<HashMap<_, _>>();
         if !self.baseline {
@@ -133,7 +133,7 @@ impl WorkspaceDeltaRing {
 
     /// What changed past `cursor`, or `None` when the ring cannot say (another daemon run, a
     /// seq older than the ring, or one it never gave out).
-    pub(crate) fn since(&self, cursor: &DeltaCursor) -> Option<Delta> {
+    pub fn since(&self, cursor: &DeltaCursor) -> Option<Delta> {
         if !self.baseline
             || cursor.epoch != self.epoch
             || cursor.seq < self.floor
@@ -157,7 +157,7 @@ impl WorkspaceDeltaRing {
 
 /// The ring and the last tree it read, for `list-workspaces {since}`. One request reads, diffs
 /// and answers at a time, so the digests always follow the trees in the order they were read.
-pub(crate) struct WorkspaceDelta {
+pub struct WorkspaceDelta {
     state: Mutex<WorkspaceDeltaState>,
 }
 
@@ -174,7 +174,7 @@ impl Default for WorkspaceDelta {
 }
 
 impl WorkspaceDelta {
-    pub(crate) fn new(capacity: usize) -> Self {
+    pub fn new(capacity: usize) -> Self {
         Self {
             state: Mutex::new(WorkspaceDeltaState {
                 ring: WorkspaceDeltaRing::new(random_epoch(), capacity),
@@ -222,7 +222,7 @@ impl WorkspaceDelta {
     /// `read_tree` only when the revision moved since the last read), diffed against the ring
     /// and answered for `since`. `server` passes its tree read, so this state holds no server
     /// type and `Mux` holds it without depending on `server`.
-    pub(crate) fn reply(
+    pub fn reply(
         &self,
         revision: impl FnOnce() -> String,
         read_tree: impl FnOnce() -> anyhow::Result<Value>,

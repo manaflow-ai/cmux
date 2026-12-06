@@ -67,7 +67,7 @@ const MAX_BLOB: usize = crate::surface::VT_REPLAY_MAX_BYTES;
 const MAX_ARGV: usize = 256;
 const MAX_ENV: usize = 1024;
 const MAX_RENDERER_CAPABILITY_TTL: std::time::Duration = std::time::Duration::from_secs(60);
-pub(crate) const CONTROL_RESPONSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+pub const CONTROL_RESPONSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 const HOST_HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 const HOST_CONNECT_RETRY_WINDOW: std::time::Duration = std::time::Duration::from_secs(1);
 const HOST_CONNECT_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(10);
@@ -91,9 +91,9 @@ const HOST_START_NONCE_LEN: usize = 32;
 /// The largest terminal side, in cells. `crate::mux::clamp_terminal_size`
 /// applies it (and the area limit) to every request; the host keeps the
 /// check for sizes that come over its socket.
-pub(crate) const TERMINAL_DIMENSION_MAX: u16 = 10_000;
+pub const TERMINAL_DIMENSION_MAX: u16 = 10_000;
 /// The largest terminal grid, in cells.
-pub(crate) const TERMINAL_CELL_AREA_MAX: u64 = 4_000_000;
+pub const TERMINAL_CELL_AREA_MAX: u64 = 4_000_000;
 const DEFAULT_CELL_PIXELS: (u16, u16) = (8, 16);
 const CELL_PIXEL_SIZE_ENCODED_LEN: usize = 2 * size_of::<u16>();
 const KITTY_GRAPHICS_LIMITS_ENCODED_LEN: usize = 4 * size_of::<u64>();
@@ -114,7 +114,7 @@ const _: () = assert!(
 );
 const _: () = assert!(SMART_RENDERER_PROTOCOL_VERSION <= PROTOCOL_VERSION);
 
-pub(crate) fn normalize_terminal_geometry(cols: u16, rows: u16) -> anyhow::Result<(u16, u16)> {
+pub fn normalize_terminal_geometry(cols: u16, rows: u16) -> anyhow::Result<(u16, u16)> {
     let cols = cols.clamp(1, TERMINAL_DIMENSION_MAX);
     let rows = rows.clamp(1, TERMINAL_DIMENSION_MAX);
     if u64::from(cols) * u64::from(rows) > TERMINAL_CELL_AREA_MAX {
@@ -350,7 +350,7 @@ impl std::fmt::Debug for RendererGrant {
 }
 
 #[derive(Debug)]
-pub(crate) struct DeferredCellPixelAck;
+pub struct DeferredCellPixelAck;
 
 impl std::fmt::Display for DeferredCellPixelAck {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -364,7 +364,7 @@ impl std::fmt::Display for DeferredCellPixelAck {
 impl std::error::Error for DeferredCellPixelAck {}
 
 #[derive(Debug)]
-pub(crate) struct CellPixelRequestDeadlineElapsed;
+pub struct CellPixelRequestDeadlineElapsed;
 
 impl std::fmt::Display for CellPixelRequestDeadlineElapsed {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -392,12 +392,16 @@ mod unix {
     use std::process::{Command, Stdio};
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
+    #[cfg(any(test, feature = "test-support"))]
+    use std::sync::atomic::AtomicU64;
     #[cfg(test)]
-    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
     #[cfg(test)]
     use std::sync::mpsc::{channel as mpsc_channel, sync_channel};
     #[cfg(test)]
-    use std::sync::{Condvar, Mutex};
+    use std::sync::Condvar;
+    #[cfg(any(test, feature = "test-support"))]
+    use std::sync::Mutex;
     use std::thread;
     use std::time::Duration;
     #[cfg(test)]
@@ -426,7 +430,7 @@ mod unix {
     /// for it.  Every fallible setup step after `pty.spawn` keeps this guard
     /// alive, so a failed reader, writer, callback, or thread setup cannot
     /// leave the interactive child detached from its parent.
-    pub(crate) struct SpawnedPtyChild {
+    pub struct SpawnedPtyChild {
         child: Box<dyn cmux_pty::Child + Send + Sync>,
         /// False once the child is reaped: Drop then leaves it alone.
         armed: bool,
@@ -517,15 +521,15 @@ mod unix {
         }
     }
 
-    pub(crate) mod adopt_launch;
+    pub mod adopt_launch;
     mod adopted_child;
     mod host_scope;
     mod host_session;
-    pub(crate) mod host_signals;
+    pub mod host_signals;
     mod host_start;
     mod pty_custody;
     mod pty_lock;
-    pub(crate) mod session_cleanup;
+    pub mod session_cleanup;
     mod standby;
     use super::shared::attachment::*;
     use super::shared::clipboard_read::OwnerIntent;
@@ -534,16 +538,16 @@ mod unix {
     #[cfg(test)]
     use super::shared::host_parser::{ParserSignals, run_guarded_host_parser, run_host_parser};
     use super::shared::host_start::start_host_runtime;
-    pub(crate) use adopt_launch::launch_terminal_host_adopting_with_program_status;
+    pub use adopt_launch::launch_terminal_host_adopting_with_program_status;
     pub use adopt_launch::{TerminalHostAdoption, launch_terminal_host_adopting};
     pub use host_session::enter_terminal_host_process;
-    pub(crate) use host_session::{OWNER_FLAG, host_malloc_env, host_owner_args, host_session_env};
-    pub(crate) use host_start::HostChild;
-    pub(crate) use pty_custody::serve as serve_pty_custody;
+    pub use host_session::{OWNER_FLAG, host_malloc_env, host_owner_args, host_session_env};
+    pub use host_start::HostChild;
+    pub use pty_custody::serve as serve_pty_custody;
     pub use pty_custody::{PtyCustody, request_terminal_host_pty_custody};
     pub use pty_lock::PtyFenceWait;
-    pub(crate) use pty_lock::{remove_released, sweep_released_pty_locks};
-    pub(crate) use standby::StandbyTerminalHost;
+    pub use pty_lock::{remove_released, sweep_released_pty_locks};
+    pub use standby::StandbyTerminalHost;
 
     pub fn terminal_host_root(state_root: &Path, session: &str) -> PathBuf {
         crate::platform::normalize_filesystem_path(
@@ -640,8 +644,13 @@ mod unix {
         start_host_runtime(launch, bootstrapped, master, child, &launch.seed, None)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    #[path = "fixtures_tests.rs"]
+    mod fixtures;
+    #[cfg(any(test, feature = "test-support"))]
+    pub use fixtures::{input_ack_surface_fixture, record_fixture};
     #[cfg(test)]
-    pub(crate) use tests::{input_ack_surface_fixture, record_fixture};
+    pub(super) use fixtures::test_kitty_state;
 
     #[cfg(test)]
     mod tests;
@@ -649,45 +658,45 @@ mod unix {
 
 #[cfg(any(unix, windows))]
 pub use shared::attachment::HostAttachment;
-pub(crate) use shared::attachment::HostInputRoute;
+pub use shared::attachment::HostInputRoute;
 #[cfg(unix)]
-pub(crate) use shared::attachment::INLINE_FRAME_MAX;
+pub use shared::attachment::INLINE_FRAME_MAX;
 #[cfg(any(unix, windows))]
-pub(crate) use shared::attachment::launch::adopt_terminal_host_with_kitty_limits;
+pub use shared::attachment::launch::adopt_terminal_host_with_kitty_limits;
 #[cfg(any(unix, windows))]
 pub use shared::attachment::launch::{
     adopt_terminal_host, launch_terminal_host, launch_terminal_host_with_identity,
 };
 #[cfg(any(unix, windows))]
-pub(crate) use shared::attachment::launch::{
+pub use shared::attachment::launch::{
     launch_terminal_host_from, launch_terminal_host_seeded,
 };
 #[cfg(all(test, target_vendor = "apple"))]
-pub(crate) use shared::attachment::room_check_queues;
+pub use shared::attachment::room_check_queues;
 #[cfg(any(unix, windows))]
-pub(crate) use shared::clipboard_read::ClipboardReadSignal;
+pub use shared::clipboard_read::ClipboardReadSignal;
 #[cfg(any(unix, windows))]
-pub(crate) use shared::codec::{
+pub use shared::codec::{
     DecodedHostResize, decode_host_resize_payload_for_version, decode_resync_kitty_graphics_limits,
 };
 #[cfg(any(unix, windows))]
 pub use shared::codec::{decode_host_snapshot_payload, encode_host_snapshot_payload};
 #[cfg(any(unix, windows))]
-pub(crate) use shared::control_responses::{ControlResponses, DeferredCellPixelResolution};
+pub use shared::control_responses::{ControlResponses, DeferredCellPixelResolution};
 #[cfg(any(unix, windows))]
 pub use shared::host_serve::{serve_terminal_host_process, serve_terminal_host_stdio};
-pub(crate) use shared::host_state::HOST_TERMINATE_WAIT;
+pub use shared::host_state::HOST_TERMINATE_WAIT;
 pub use shared::host_state::set_dev_host_orphan_grace;
 #[cfg(unix)]
-pub(crate) use shared::host_state::spawned_orphan_grace;
+pub use shared::host_state::spawned_orphan_grace;
 #[cfg(any(unix, windows))]
-pub(crate) use shared::records::live_successor_record;
+pub use shared::records::live_successor_record;
 #[cfg(unix)]
-pub(crate) use shared::records::load_terminal_host_records_for_reset;
+pub use shared::records::load_terminal_host_records_for_reset;
 #[cfg(unix)]
-pub(crate) use shared::records::record_owner_token;
+pub use shared::records::record_owner_token;
 #[cfg(any(unix, windows))]
-pub(crate) use shared::records::wait_for_terminal_host_record_removals;
+pub use shared::records::wait_for_terminal_host_record_removals;
 #[cfg(any(unix, windows))]
 pub use shared::records::{
     acknowledge_terminal_host_exit_record, load_terminal_host_exit_records,
@@ -701,28 +710,28 @@ pub use shared::unadoptable::*;
 // written before a rename. The name is a new one: the files of this module
 // name the function `sys::barrier_sync`, and they see each name of this file.
 #[cfg(unix)]
-pub(crate) use sys::barrier_sync as sync_before_rename;
+pub use sys::barrier_sync as sync_before_rename;
 // The shared directory of this user's host sockets (`/tmp/cmux-th-<uid>`),
 // for the process census's look for sockets no record names.
 #[cfg(unix)]
-pub(crate) use sys::endpoint_dir as terminal_host_endpoint_dir;
+pub use sys::endpoint_dir as terminal_host_endpoint_dir;
 #[cfg(windows)]
-pub(crate) use sys::{HostProcessStartFailed, kill_process_group};
+pub use sys::{HostProcessStartFailed, kill_process_group};
 #[cfg(any(unix, windows))]
-pub(crate) use sys::{HostStream, StandbyTerminalHost, acquire_terminal_host_reset_lock};
+pub use sys::{HostStream, StandbyTerminalHost, acquire_terminal_host_reset_lock};
 #[cfg(all(unix, test))]
-pub(crate) use sys::{
+pub use sys::{
     acquire_terminal_host_publication_lock, prepare_terminal_host_publication_lock,
 };
 #[cfg(unix)]
-pub(crate) use unix::launch_terminal_host_adopting_with_program_status;
+pub use unix::launch_terminal_host_adopting_with_program_status;
 #[cfg(unix)]
-pub(crate) use unix::sweep_released_pty_locks;
-#[cfg(all(unix, test))]
-pub(crate) use unix::{input_ack_surface_fixture, record_fixture};
+pub use unix::sweep_released_pty_locks;
+#[cfg(all(unix, any(test, feature = "test-support")))]
+pub use unix::{input_ack_surface_fixture, record_fixture};
 // The holder launch marks the holder with the same owner (holder_runtime).
 #[cfg(unix)]
-pub(crate) use unix::host_owner_args;
+pub use unix::host_owner_args;
 #[cfg(unix)]
 pub use unix::{
     PtyCustody, PtyFenceWait, TerminalHostAdoption, enter_terminal_host_process,
@@ -743,7 +752,7 @@ pub fn isolate_terminal_host_process_fds() -> anyhow::Result<()> {
 
 /// Windows v1 takes no PTY ownership locks (no custody).
 #[cfg(not(unix))]
-pub(crate) fn sweep_released_pty_locks(_root: &Path) {}
+pub fn sweep_released_pty_locks(_root: &Path) {}
 
 /// Windows hosts set nothing up before they serve (no inherited handle).
 #[cfg(not(unix))]

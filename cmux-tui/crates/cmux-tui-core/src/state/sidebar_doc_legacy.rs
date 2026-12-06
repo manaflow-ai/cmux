@@ -32,7 +32,7 @@ use super::values::local_registry_id;
 use crate::workspace_registry::personal_store::{read_groups, read_workspaces};
 
 /// A random item id (`itm_<uuid>`).
-pub(crate) fn mint_item_id() -> ItemId {
+pub fn mint_item_id() -> ItemId {
     // An empty fallback made every item `itm_` (one id for all of them):
     // a failed random source gets a process-unique id instead.
     match crate::workspace_registry::try_new_uuid_v4() {
@@ -169,7 +169,7 @@ fn read_state(connection: &Connection) -> anyhow::Result<LegacyState> {
 }
 
 /// The migration input: the old stores as they are now.
-pub(crate) fn legacy_input(connection: &Connection) -> anyhow::Result<LegacyInput> {
+pub fn legacy_input(connection: &Connection) -> anyhow::Result<LegacyInput> {
     let state = read_state(connection)?;
     Ok(LegacyInput {
         local_session: state.local,
@@ -185,7 +185,7 @@ pub(crate) fn legacy_input(connection: &Connection) -> anyhow::Result<LegacyInpu
 /// tiles (groups are not shown: the old layout has no group tile), and each
 /// section's `align` and `gap` from the document (the workspaces section's
 /// from the first machine section).
-pub(crate) fn project_layout(stored: &Document, doc: &Doc) -> Document {
+pub fn project_layout(stored: &Document, doc: &Doc) -> Document {
     let mut projected = stored.clone();
     projected.revision = stored.revision + doc.revision;
     let first_machine =
@@ -257,7 +257,7 @@ pub(crate) fn project_layout(stored: &Document, doc: &Doc) -> Document {
 /// `gap` (`sidebar_layout.update` `section.update`): onto the document
 /// section of the same id, or every machine section for the old
 /// workspaces section.
-pub(crate) fn section_field_ops(before: &Document, after: &Document, doc: &Doc) -> Vec<Op> {
+pub fn section_field_ops(before: &Document, after: &Document, doc: &Doc) -> Vec<Op> {
     let mut ops = Vec::new();
     for section in &after.sections {
         let Some(old) = before.sections.iter().find(|old| old.id == section.id) else { continue };
@@ -303,7 +303,7 @@ fn pinned_tiles(layout: &Document) -> Vec<sidebar_layout::Item> {
 
 /// The document ops a `sidebar_layout.update` makes when it adds, removes or
 /// reorders `sec_pinned` tiles (`before` is the projection it reduced on).
-pub(crate) fn pinned_ops(before: &Document, after: &Document, doc: &Doc) -> Vec<Op> {
+pub fn pinned_ops(before: &Document, after: &Document, doc: &Doc) -> Vec<Op> {
     let old = pinned_tiles(before);
     let new = pinned_tiles(after);
     let old_ids: HashSet<&str> = old.iter().map(|tile| tile.id.as_str()).collect();
@@ -405,7 +405,7 @@ pub(crate) fn pinned_ops(before: &Document, after: &Document, doc: &Doc) -> Vec<
 /// This machine's live workspace ids in document order (Pinned, custom and
 /// machine sections, groups' children in place), then the old personal
 /// order for any the document does not place.
-pub(crate) fn workspace_order(connection: &Connection) -> anyhow::Result<Vec<String>> {
+pub fn workspace_order(connection: &Connection) -> anyhow::Result<Vec<String>> {
     let legacy = super::personal_order::sidebar_workspace_ids(connection)?;
     if !store::is_migrated(connection)? {
         return Ok(legacy);

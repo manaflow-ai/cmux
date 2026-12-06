@@ -31,7 +31,7 @@ use crate::workspace_registry::{
 
 const SAVED_GROUPS_MIGRATED_META_KEY: &str = "personal_saved_tab_groups_v1";
 
-pub(crate) fn create_state_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_state_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS workspace_state (
            workspace_id TEXT PRIMARY KEY NOT NULL,
@@ -118,7 +118,7 @@ pub(crate) fn create_state_schema(transaction: &Transaction<'_>) -> anyhow::Resu
 /// Whether this registry has the state tables yet. Migrations of older
 /// registries append resource journal batches before the current schema
 /// exists; those batches carry no state.
-pub(crate) fn state_tables_ready(connection: &Connection) -> anyhow::Result<bool> {
+pub fn state_tables_ready(connection: &Connection) -> anyhow::Result<bool> {
     Ok(connection
         .query_row(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'state_pending_changes'",
@@ -132,7 +132,7 @@ pub(crate) fn state_tables_ready(connection: &Connection) -> anyhow::Result<bool
 /// One-time move of the shared saved tab groups into the personal table,
 /// all in the `default` room. Idempotent: a `meta` flag records it, and the
 /// shared rows are read only here.
-pub(crate) fn migrate_saved_tab_groups_to_personal(connection: &Connection) -> anyhow::Result<()> {
+pub fn migrate_saved_tab_groups_to_personal(connection: &Connection) -> anyhow::Result<()> {
     let tx = connection.unchecked_transaction()?;
     let migrated =
         tx.query_row("SELECT 1 FROM meta WHERE key = ?1", [SAVED_GROUPS_MIGRATED_META_KEY], |_| {
@@ -159,16 +159,16 @@ pub(crate) fn migrate_saved_tab_groups_to_personal(connection: &Connection) -> a
 }
 
 /// What one state mutation wrote: its result and its public changes.
-pub(crate) struct StateChanges {
-    pub(crate) result: Value,
-    pub(crate) changes: Vec<Value>,
+pub struct StateChanges {
+    pub result: Value,
+    pub changes: Vec<Value>,
     /// The mutation found the stored state equal to what it asks for and
     /// wrote nothing ([`StateChanges::unchanged`]).
-    pub(crate) unchanged: bool,
+    pub unchanged: bool,
 }
 
 impl StateChanges {
-    pub(crate) fn new(result: Value, changes: Vec<Value>) -> Self {
+    pub fn new(result: Value, changes: Vec<Value>) -> Self {
         Self { result, changes, unchanged: false }
     }
 
@@ -177,19 +177,19 @@ impl StateChanges {
     /// commits nothing: no revision, no ledger row, no journal record, no
     /// WAL frame. A retry under the same key applies again and gets the same
     /// answer, so no ledger row is needed to replay it.
-    pub(crate) fn unchanged(result: Value) -> Self {
+    pub fn unchanged(result: Value) -> Self {
         Self { result, changes: Vec::new(), unchanged: true }
     }
 }
 
 /// The outcome of a committed or replayed state mutation.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct StateCommit {
-    pub(crate) revision: u64,
-    pub(crate) result: Value,
-    pub(crate) replayed: bool,
+pub struct StateCommit {
+    pub revision: u64,
+    pub result: Value,
+    pub replayed: bool,
     /// The new `personal_revision` when personal rows changed.
-    pub(crate) personal_revision: Option<u64>,
+    pub personal_revision: Option<u64>,
 }
 
 impl From<ResourcePatchCommit> for StateCommit {
@@ -204,22 +204,22 @@ impl From<ResourcePatchCommit> for StateCommit {
 }
 
 /// An ordinary resource upsert. Sequences are assigned at commit.
-pub(crate) fn resource_upsert(resource: &str, id: &str, value: Value) -> Value {
+pub fn resource_upsert(resource: &str, id: &str, value: Value) -> Value {
     json!({"kind": "upsert", "sequence": 0, "resource": resource, "id": id, "value": value})
 }
 
-pub(crate) fn state_upsert(resource: &str, id: &str, value: Value) -> Value {
+pub fn state_upsert(resource: &str, id: &str, value: Value) -> Value {
     json!({"kind": "state_upsert", "sequence": 0, "resource": resource, "id": id, "value": value})
 }
 
-pub(crate) fn state_delete(resource: &str, id: &str) -> Value {
+pub fn state_delete(resource: &str, id: &str) -> Value {
     json!({"kind": "state_delete", "sequence": 0, "resource": resource, "id": id})
 }
 
 /// Keep the last change for each `(kind family, resource, id)` and number
 /// the batch. A later restatement of the same resource supersedes an earlier
 /// one in the same batch.
-pub(crate) fn finish_changes(changes: Vec<Value>) -> Vec<Value> {
+pub fn finish_changes(changes: Vec<Value>) -> Vec<Value> {
     let key = |change: &Value| {
         let family = match change["kind"].as_str() {
             Some("upsert" | "delete") => "resource",
@@ -247,7 +247,7 @@ impl WorkspaceRegistry {
     /// Commit one state mutation. `apply` runs only when the idempotency key
     /// is new and the revision precondition holds; a replay returns the
     /// stored result without calling it.
-    pub(crate) fn commit_state_mutation(
+    pub fn commit_state_mutation(
         &mut self,
         mutation: &WorkspaceMutation,
         operation: &str,
@@ -328,7 +328,7 @@ impl WorkspaceRegistry {
     /// key, or its refusal of a key reused with other input or of a stale
     /// `expected_revision`; `None` when it would apply. For a mutation that
     /// acts outside the registry before its commit.
-    pub(crate) fn state_mutation_replay(
+    pub fn state_mutation_replay(
         &self,
         mutation: &WorkspaceMutation,
         operation: &str,
@@ -356,7 +356,7 @@ impl WorkspaceRegistry {
 
     /// Write registry metadata that is no resource and no state change in one transaction:
     /// it takes no resource revision, writes no journal record and publishes nothing.
-    pub(crate) fn write_meta<T>(
+    pub fn write_meta<T>(
         &self,
         write: impl FnOnce(&Transaction<'_>) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
@@ -368,7 +368,7 @@ impl WorkspaceRegistry {
     }
 
     /// Run a read against the registry connection.
-    pub(crate) fn read_state<T>(
+    pub fn read_state<T>(
         &self,
         read: impl FnOnce(&Connection) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
@@ -378,7 +378,7 @@ impl WorkspaceRegistry {
     /// Run a read against the registry connection with one try for it:
     /// `None` while another thread holds the connection (the journal writer
     /// at a commit), and the read did not run.
-    pub(crate) fn try_read_state<T>(
+    pub fn try_read_state<T>(
         &self,
         read: impl FnOnce(&Connection) -> anyhow::Result<T>,
     ) -> Option<anyhow::Result<T>> {
@@ -388,7 +388,7 @@ impl WorkspaceRegistry {
 }
 
 /// The state resources for a session snapshot's `extra.state`.
-pub(crate) fn state_snapshot(connection: &Connection) -> anyhow::Result<Value> {
+pub fn state_snapshot(connection: &Connection) -> anyhow::Result<Value> {
     Ok(json!({
         "tab_groups": super::tab_state_store::tab_group_snapshots(connection, None)?,
         "saved_tab_groups": super::tab_state_store::saved_tab_group_snapshots(connection, None)?,
@@ -406,7 +406,7 @@ pub(crate) fn state_snapshot(connection: &Connection) -> anyhow::Result<Value> {
 }
 
 /// Write a workspace's shared identity (title, color, icon).
-pub(crate) fn write_workspace_identity(
+pub fn write_workspace_identity(
     transaction: &Transaction<'_>,
     workspace_key: &str,
     update: &crate::workspace_registry::WorkspacePresentationUpdate,
@@ -420,7 +420,7 @@ pub(crate) fn write_workspace_identity(
 }
 
 /// Mark a workspace ephemeral: the daemon closes it at its next start.
-pub(crate) fn mark_workspace_ephemeral(
+pub fn mark_workspace_ephemeral(
     transaction: &Transaction<'_>,
     workspace_id: &str,
 ) -> anyhow::Result<()> {
@@ -442,7 +442,7 @@ static NOTED_EPHEMERAL: std::sync::Mutex<std::collections::BTreeSet<String>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
 
 /// Remember that workspace `workspace_id` is ephemeral.
-pub(crate) fn note_ephemeral(workspace_id: &str) {
+pub fn note_ephemeral(workspace_id: &str) {
     use crate::panic_free::RecoverPoison;
     NOTED_EPHEMERAL.lock().recover_poison().insert(workspace_id.to_string());
 }
@@ -450,13 +450,13 @@ pub(crate) fn note_ephemeral(workspace_id: &str) {
 /// Whether any workspace was ever ephemeral in this process: a remote
 /// device's `list-workspaces` revision is then a digest of what it may see
 /// (server.rs `list_workspaces_reply_since`).
-pub(crate) fn any_ephemeral_noted() -> bool {
+pub fn any_ephemeral_noted() -> bool {
     use crate::panic_free::RecoverPoison;
     !NOTED_EPHEMERAL.lock().recover_poison().is_empty()
 }
 
 /// Whether workspace `workspace_id` was ever ephemeral in this process.
-pub(crate) fn was_ephemeral(workspace_id: &str) -> bool {
+pub fn was_ephemeral(workspace_id: &str) -> bool {
     use crate::panic_free::RecoverPoison;
     NOTED_EPHEMERAL.lock().recover_poison().contains(workspace_id)
 }
@@ -470,20 +470,20 @@ static NOTED_INCOGNITO_SAVED: std::sync::Mutex<std::collections::BTreeSet<String
     std::sync::Mutex::new(std::collections::BTreeSet::new());
 
 /// Remember that saved group `saved_id` holds an incognito workspace's group.
-pub(crate) fn note_incognito_saved(saved_id: &str) {
+pub fn note_incognito_saved(saved_id: &str) {
     use crate::panic_free::RecoverPoison;
     NOTED_INCOGNITO_SAVED.lock().recover_poison().insert(saved_id.to_string());
 }
 
 /// Every saved group noted by [`note_incognito_saved`].
-pub(crate) fn incognito_saved() -> Vec<String> {
+pub fn incognito_saved() -> Vec<String> {
     use crate::panic_free::RecoverPoison;
     NOTED_INCOGNITO_SAVED.lock().recover_poison().iter().cloned().collect()
 }
 
 /// Note saved tab group `saved_id` when pane `pane_id` (public id), whose
 /// strip holds the group it was written from, is in an ephemeral workspace.
-pub(crate) fn note_saved_from_pane(
+pub fn note_saved_from_pane(
     connection: &Connection,
     pane_id: &str,
     saved_id: &str,
@@ -503,7 +503,7 @@ pub(crate) fn note_saved_from_pane(
 }
 
 /// Live ephemeral workspaces, which the daemon closes at start.
-pub(crate) fn ephemeral_workspaces(connection: &Connection) -> anyhow::Result<Vec<String>> {
+pub fn ephemeral_workspaces(connection: &Connection) -> anyhow::Result<Vec<String>> {
     let mut statement = connection.prepare(
         "SELECT s.workspace_id FROM workspace_state AS s
          JOIN resource_workspaces AS rw ON rw.public_id = s.workspace_id
@@ -514,7 +514,7 @@ pub(crate) fn ephemeral_workspaces(connection: &Connection) -> anyhow::Result<Ve
 
 /// Whether workspace `workspace_key` is ephemeral (incognito). False before
 /// the state tables exist.
-pub(crate) fn workspace_key_is_ephemeral(
+pub fn workspace_key_is_ephemeral(
     connection: &Connection,
     workspace_key: &str,
 ) -> anyhow::Result<bool> {
@@ -556,7 +556,7 @@ fn terminal_is_ephemeral(connection: &Connection, terminal_id: &str) -> anyhow::
 
 /// The public ids of the terminals created in workspace `workspace_id`
 /// (a public id), placed or not.
-pub(crate) fn workspace_terminal_public_ids(
+pub fn workspace_terminal_public_ids(
     connection: &Connection,
     workspace_id: &str,
 ) -> anyhow::Result<Vec<String>> {
@@ -573,7 +573,7 @@ pub(crate) fn workspace_terminal_public_ids(
 
 /// [`terminal_is_ephemeral`] by public terminal id; `None` for a terminal
 /// the session does not (yet) have.
-pub(crate) fn public_terminal_is_ephemeral(
+pub fn public_terminal_is_ephemeral(
     connection: &Connection,
     public_id: &str,
 ) -> anyhow::Result<Option<bool>> {

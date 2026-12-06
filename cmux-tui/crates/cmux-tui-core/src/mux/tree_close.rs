@@ -3,7 +3,7 @@
 use super::*;
 
 impl Mux {
-    pub(crate) fn close_surface_for_resource_effect(
+    pub fn close_surface_for_resource_effect(
         &self,
         target: SurfaceId,
     ) -> anyhow::Result<bool> {
@@ -176,12 +176,12 @@ impl Mux {
         Ok(true)
     }
 
-    pub(crate) fn close_pane_for_resource_effect(&self, target: PaneId) -> anyhow::Result<bool> {
+    pub fn close_pane_for_resource_effect(&self, target: PaneId) -> anyhow::Result<bool> {
         self.close_tree_target(TreeCloseTarget::Pane(target))
             .with_context(|| format!("close pane {target}"))
     }
 
-    pub(crate) fn close_screen_for_resource_effect(
+    pub fn close_screen_for_resource_effect(
         &self,
         target: ScreenId,
     ) -> anyhow::Result<bool> {
@@ -210,7 +210,7 @@ impl Mux {
             .map(|(_, _, revision)| revision))
     }
 
-    pub(crate) fn close_workspace_selector_at_revision(
+    pub fn close_workspace_selector_at_revision(
         &self,
         actor: &Actor,
         id: Option<WorkspaceId>,
@@ -228,7 +228,7 @@ impl Mux {
         )
     }
 
-    pub(crate) fn close_workspace_at_revision_for_resource_effect(
+    pub fn close_workspace_at_revision_for_resource_effect(
         &self,
         actor: &Actor,
         target: WorkspaceId,
@@ -256,7 +256,7 @@ impl Mux {
     /// or with the next workspace commit, which writes the list from memory.
     /// Returns whether the workspace was in memory, or the typed reason it
     /// could not be discarded (memory is then unchanged).
-    pub(crate) fn discard_unpublished_workspace_from_memory(
+    pub fn discard_unpublished_workspace_from_memory(
         &self,
         target: WorkspaceId,
     ) -> Result<bool, DiscardUnpublishedError> {
@@ -384,7 +384,7 @@ impl Mux {
             .map(|(_, _, revision)| revision))
     }
 
-    pub(crate) fn close_provider_managed_workspace_authorized(
+    pub fn close_provider_managed_workspace_authorized(
         &self,
         actor: &Actor,
         id: WorkspaceId,
@@ -628,7 +628,7 @@ impl Mux {
 
 /// Why [`Mux::discard_unpublished_workspace_from_memory`] left memory as it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DiscardUnpublishedError {
+pub enum DiscardUnpublishedError {
     /// The workspace is in memory, but its tree entity (and so its close
     /// delta for subscribers) could not be built.
     NoCloseDelta(WorkspaceId),

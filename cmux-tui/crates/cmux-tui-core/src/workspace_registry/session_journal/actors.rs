@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 /// The actor stored for the effect `idempotency_key`, if any. Its receipt
 /// comes first: the receipt is keyed by exactly this key, and a close writes
 /// its mutation row with the receipt's actor.
-pub(crate) fn ledger_actor(
+pub fn ledger_actor(
     transaction: &Transaction<'_>,
     idempotency_key: &str,
 ) -> anyhow::Result<Option<String>> {
@@ -40,7 +40,7 @@ const RESOURCE_EFFECT_ORIGIN: &str = "resource-api";
 /// commit, its `terminal_mutations` or `mutations` row (NULL there reads
 /// `legacy`); else, for an effect commit, its receipt; with no row at all,
 /// the daemon's own.
-pub(crate) fn resource_record_actor(
+pub fn resource_record_actor(
     transaction: &Transaction<'_>,
     origin: &str,
     idempotency_key: &str,
@@ -75,7 +75,7 @@ pub(crate) fn resource_record_actor(
 /// that sealed it. `None`: no actor was stored (legacy) or no such record.
 /// Read by tests until the wire carries the actor (`journal-actor-v1`).
 #[cfg_attr(not(test), expect(dead_code, reason = "journal-actor-v1 reads it later"))]
-pub(crate) fn journal_actor(
+pub fn journal_actor(
     connection: &Connection,
     sequence: u64,
 ) -> anyhow::Result<Option<String>> {
@@ -104,7 +104,7 @@ pub(crate) fn journal_actor(
 
 /// The `actors_json` of a segment that seals live records
 /// `start..=end`: their stored actors by sequence, or `None` when none has one.
-pub(crate) fn segment_actors_json(
+pub fn segment_actors_json(
     transaction: &Transaction<'_>,
     start: u64,
     end: u64,

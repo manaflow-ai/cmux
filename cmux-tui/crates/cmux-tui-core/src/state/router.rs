@@ -29,7 +29,7 @@ use crate::{Mux, ResourceSelectors, WorkspaceMutation};
 mod agent_message_router;
 mod checklist_router;
 
-pub(crate) fn handles(operation: ResourceOperation) -> bool {
+pub fn handles(operation: ResourceOperation) -> bool {
     use ResourceOperation as Op;
     matches!(
         operation,
@@ -279,7 +279,7 @@ fn found(value: Option<Value>, scope: &str, id: &str) -> Result<Value, ResourceE
     })
 }
 
-pub(crate) fn dispatch(
+pub fn dispatch(
     mux: &Arc<Mux>,
     request: ParsedResourceRequest,
 ) -> Result<Value, ResourceError> {

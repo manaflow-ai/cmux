@@ -39,7 +39,7 @@ use cmux_json::JsonSet as _;
 /// What acpmux answered a withdraw of one delivered message.
 #[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Withdrawn {
+pub enum Withdrawn {
     Unsent,
     Retracted,
     TooLate,
@@ -53,7 +53,7 @@ pub(crate) enum Withdrawn {
 /// Why acpmux could not answer a withdraw.
 #[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum WithdrawError {
+pub enum WithdrawError {
     /// acpmux is not running, or did not answer.
     Unavailable,
     /// acpmux refused it, with its reason (`withdraw.edited`,
@@ -62,35 +62,35 @@ pub(crate) enum WithdrawError {
 }
 
 /// One delivery of the message, as stored before acpmux is asked.
-pub(crate) struct Target {
-    pub(crate) recipient: String,
-    pub(crate) state: String,
+pub struct Target {
+    pub recipient: String,
+    pub state: String,
     attempts: i64,
 }
 
 impl Target {
     /// Whether no hand-over of this delivery was ever tried, so without
     /// acpmux's answer it is still the daemon's alone.
-    pub(crate) fn never_tried(&self) -> bool {
+    pub fn never_tried(&self) -> bool {
         self.state == "queued" && self.attempts == 0
     }
 
     /// Whether acpmux decides this delivery's outcome: an acpmux recipient
     /// the message may have reached.
-    pub(crate) fn asks_acpmux(&self) -> bool {
+    pub fn asks_acpmux(&self) -> bool {
         self.recipient.starts_with("acp:")
             && matches!(self.state.as_str(), "queued" | "failed" | "delivered" | "acknowledged")
     }
 
     /// Whether a delivery path handed the message over.
-    pub(crate) fn handed_over(&self) -> bool {
+    pub fn handed_over(&self) -> bool {
         matches!(self.state.as_str(), "delivered" | "acknowledged")
     }
 }
 
 /// The sender of `message_id` and its deliveries (only `recipient`'s when
 /// given); not found when the message, or that delivery, is not stored.
-pub(crate) fn targets(
+pub fn targets(
     connection: &Connection,
     message_id: &str,
     recipient: Option<&str>,
@@ -118,14 +118,14 @@ pub(crate) fn targets(
 
 /// How long an unsend asks acpmux again while it does not answer or a
 /// hand-over is still on its way (a request path: short; short in tests).
-#[cfg(not(test))]
-pub(crate) const UNSEND_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
-#[cfg(test)]
-pub(crate) const UNSEND_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
+#[cfg(not(any(test, feature = "test-support")))]
+pub const UNSEND_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+#[cfg(any(test, feature = "test-support"))]
+pub const UNSEND_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// The `error` of a `failed` outcome: acpmux did not answer for `recipient`
 /// (it was asked again for [`UNSEND_WAIT`]).
-pub(crate) fn unavailable(recipient: &str) -> Value {
+pub fn unavailable(recipient: &str) -> Value {
     let message = format!(
         "acpmux did not answer for {recipient}, so the message could not be taken back; it may still run there"
     );
@@ -134,7 +134,7 @@ pub(crate) fn unavailable(recipient: &str) -> Value {
 
 /// The `error` of a `failed` outcome: a hand-over to `recipient` went out
 /// and acpmux holds no such prompt yet, so it may still take it and run it.
-pub(crate) fn in_flight(recipient: &str) -> Value {
+pub fn in_flight(recipient: &str) -> Value {
     let message = format!(
         "the hand-over to {recipient} was still on its way, so the message could not be taken back; it may still run there"
     );
@@ -142,7 +142,7 @@ pub(crate) fn in_flight(recipient: &str) -> Value {
 }
 
 /// The `error` of a `failed` outcome: acpmux refused, with its `reason`.
-pub(crate) fn refused(recipient: &str, reason: &str) -> Value {
+pub fn refused(recipient: &str, reason: &str) -> Value {
     let message = format!("acpmux refused to withdraw it from {recipient} ({reason})");
     json!({"reason": "withdraw_refused", "acpmux_reason": reason,
         "message": clip(&message, MESSAGE_MAX)})
@@ -153,7 +153,7 @@ const MESSAGE_MAX: usize = 1024;
 
 /// At most `max` UTF-8 bytes of `text`, cut on a character boundary (the
 /// catalog counts a string's length in bytes).
-pub(crate) fn clip(text: &str, max: usize) -> String {
+pub fn clip(text: &str, max: usize) -> String {
     let mut end = text.len().min(max);
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -167,7 +167,7 @@ pub(crate) fn clip(text: &str, max: usize) -> String {
 /// error?}], message}`. `outcome` is `failed` when any delivery failed, else
 /// `too_late` when any was too late, else `retracted` when any was
 /// retracted, else `unsent`.
-pub(crate) fn unsend(
+pub fn unsend(
     transaction: &Transaction<'_>,
     session_id: &str,
     message_id: &str,

@@ -33,7 +33,7 @@ use crate::{Mux, ResolvedResourcePath};
 /// A snapshot whose `collection` (`workspaces`, `screens`, `panes` or
 /// `tabs`) lists `id` as the session snapshot does: the rows of the path's
 /// workspace alone when they hold it, else the session snapshot.
-pub(crate) fn snapshot_holding(
+pub fn snapshot_holding(
     mux: &Mux,
     path: &ResolvedResourcePath,
     collection: &str,
@@ -55,7 +55,7 @@ pub(crate) fn snapshot_holding(
 /// A snapshot whose `panes` lists `pane` as the session snapshot does, from
 /// the workspace whose stored rows hold the pane (`pane.neighbor.get`: the
 /// neighbor comes from the live layout, with no resolved path of its own).
-pub(crate) fn snapshot_holding_pane(
+pub fn snapshot_holding_pane(
     mux: &Mux,
     pane: &PanePublicId,
 ) -> Result<Value, ResourceError> {

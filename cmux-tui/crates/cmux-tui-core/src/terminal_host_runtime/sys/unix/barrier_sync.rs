@@ -26,7 +26,7 @@ use std::path::Path;
 
 /// Order `file`'s writes before later writes. Falls back to the full sync
 /// where the filesystem refuses the barrier, and on other platforms.
-pub(crate) fn barrier_sync(file: &File) -> io::Result<()> {
+pub fn barrier_sync(file: &File) -> io::Result<()> {
     if let Some(delay) = slow_discovery_sync_delay() {
         std::thread::sleep(delay);
     }
@@ -60,7 +60,7 @@ fn slow_discovery_sync_delay() -> Option<std::time::Duration> {
 }
 
 /// [`barrier_sync`] for the directory entry changes in `dir`.
-pub(crate) fn barrier_sync_dir(dir: &Path) -> io::Result<()> {
+pub fn barrier_sync_dir(dir: &Path) -> io::Result<()> {
     barrier_sync(&File::open(dir)?)
 }
 

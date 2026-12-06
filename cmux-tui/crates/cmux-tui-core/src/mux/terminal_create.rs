@@ -17,7 +17,7 @@ impl Mux {
             .context("created terminal result has no durable host id")
     }
 
-    pub(crate) fn created_terminal_run_result(
+    pub fn created_terminal_run_result(
         &self,
         terminal_id: &str,
     ) -> anyhow::Result<RunCommandResult> {
@@ -74,13 +74,13 @@ impl Mux {
         anyhow::bail!("created running terminal has no placement")
     }
 
-    pub(crate) fn reap_created_terminal_surface(self: &Arc<Self>, surface: Option<SurfaceId>) {
+    pub fn reap_created_terminal_surface(self: &Arc<Self>, surface: Option<SurfaceId>) {
         if let Some(surface) = surface.and_then(|surface| self.surface(surface)) {
             self.reap_if_dead(&surface);
         }
     }
 
-    pub(crate) fn activate_created_terminal_surface(
+    pub fn activate_created_terminal_surface(
         &self,
         surface: Option<SurfaceId>,
     ) -> anyhow::Result<()> {

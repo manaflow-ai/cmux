@@ -126,7 +126,7 @@ fn first_line(child: &mut cmux_process::Child, token: &[u8; 32]) -> io::Result<S
 
 /// The standalone holder this daemon starts, when it has one whose wire
 /// range it speaks (`cmux-holder --version`).
-pub(crate) fn standalone_holder() -> Option<PathBuf> {
+pub fn standalone_holder() -> Option<PathBuf> {
     crate::host_exe::holder_executable(&|answer| {
         cmux_holder::parse_version_line(answer).is_some_and(|(min, max)| {
             min <= cmux_holder::wire::VERSION && max >= cmux_holder::wire::MIN_VERSION
@@ -138,8 +138,8 @@ pub(crate) fn standalone_holder() -> Option<PathBuf> {
 /// background thread, so the first terminal of a session does not pay for
 /// the copy, its hash and its first exec. Only with the holder model on.
 /// A daemon calls it when it starts serving (unit tests start none).
-#[cfg(not(test))]
-pub(crate) fn prepare_in_background() {
+#[cfg(not(any(test, feature = "test-support")))]
+pub fn prepare_in_background() {
     if !super::super::enabled() {
         return;
     }

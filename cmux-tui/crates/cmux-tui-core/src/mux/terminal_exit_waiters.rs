@@ -8,6 +8,7 @@ pub(super) struct TerminalExitDetachTracker {
     pub(super) changed: Condvar,
 }
 
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
 impl TerminalExitDetachTracker {
     pub(super) fn acquire(
         self: &Arc<Self>,
@@ -26,12 +27,12 @@ impl TerminalExitDetachTracker {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn contains(&self, terminal_id: &str) -> bool {
         self.active.lock().unwrap().contains(terminal_id)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn wait_until_finished(&self, terminal_id: &str, deadline: Instant) -> bool {
         let mut active = self.active.lock().unwrap();
         while active.contains(terminal_id) {
@@ -65,7 +66,7 @@ pub(super) struct TerminalExitWaiters {
     pub(super) waiters: Mutex<HashMap<TerminalPublicId, HashMap<u64, Weak<ResourceWaitWake>>>>,
 }
 
-pub(crate) struct TerminalExitSubscription<'a> {
+pub struct TerminalExitSubscription<'a> {
     pub(super) owner: &'a TerminalExitWaiters,
     pub(super) terminal_id: TerminalPublicId,
     pub(super) waiter_id: u64,
@@ -92,18 +93,18 @@ impl TerminalExitWaiters {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn waiter_count(&self, terminal_id: &TerminalPublicId) -> usize {
         self.waiters.lock().unwrap().get(terminal_id).map(HashMap::len).unwrap_or_default()
     }
 }
 
 impl TerminalExitSubscription<'_> {
-    pub(crate) fn wake(&self) -> Arc<ResourceWaitWake> {
+    pub fn wake(&self) -> Arc<ResourceWaitWake> {
         self.wake.clone()
     }
 
-    pub(crate) fn wait_until(&self, deadline: Option<Instant>) -> bool {
+    pub fn wait_until(&self, deadline: Option<Instant>) -> bool {
         self.wake.wait_until(deadline)
     }
 }
@@ -121,10 +122,10 @@ impl Drop for TerminalExitSubscription<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) struct TerminalExitStateQueryGuard<'a>(pub(super) &'a AtomicU64);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Drop for TerminalExitStateQueryGuard<'_> {
     fn drop(&mut self) {
         // Count completed queries. Tests use this release/acquire edge to

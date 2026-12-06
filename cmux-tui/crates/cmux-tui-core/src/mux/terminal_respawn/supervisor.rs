@@ -38,7 +38,7 @@ const BACKOFF_ENV: &str = "CMUX_TUI_TEST_RESPAWN_BACKOFF_MS";
 
 /// The crash-loop bound: attempt start times per terminal.
 #[derive(Debug)]
-pub(crate) struct RespawnGuard {
+pub struct RespawnGuard {
     schedule: Vec<Duration>,
     attempts: HashMap<String, VecDeque<Instant>>,
 }
@@ -50,7 +50,7 @@ impl Default for RespawnGuard {
 }
 
 impl RespawnGuard {
-    pub(crate) fn from_env() -> Self {
+    pub fn from_env() -> Self {
         #[cfg(debug_assertions)]
         if let Ok(value) = std::env::var(BACKOFF_ENV) {
             let schedule = value
@@ -67,7 +67,7 @@ impl RespawnGuard {
 
     /// Admit an attempt for `terminal_id` at `now`: the delay before it
     /// starts, or `None` when the terminal used every attempt in the window.
-    pub(crate) fn admit(&mut self, terminal_id: &str, now: Instant) -> Option<Duration> {
+    pub fn admit(&mut self, terminal_id: &str, now: Instant) -> Option<Duration> {
         // Terminals whose attempts all aged out leave the map.
         self.attempts.retain(|_, attempts| {
             attempts.retain(|at| now.saturating_duration_since(*at) < RESPAWN_WINDOW);
@@ -82,19 +82,19 @@ impl RespawnGuard {
     }
 
     /// Forget a closed terminal's attempts.
-    pub(crate) fn forget(&mut self, terminal_id: &str) {
+    pub fn forget(&mut self, terminal_id: &str) {
         self.attempts.remove(terminal_id);
     }
 
     /// The attempt bound per window.
-    pub(crate) fn limit(&self) -> usize {
+    pub fn limit(&self) -> usize {
         self.schedule.len()
     }
 }
 
 impl TerminalRespawns {
     /// Wake every respawn worker that waits out a backoff delay.
-    pub(crate) fn wake_all(&self) {
+    pub fn wake_all(&self) {
         let _lock = self.wake.0.lock().unwrap_or_else(PoisonError::into_inner);
         self.wake.1.notify_all();
     }
@@ -235,7 +235,7 @@ impl Mux {
     /// respawn a daemon restart or logout cut off, a shell a session
     /// shutdown ended). Runs once, after host adoption.
     #[cfg(any(unix, windows))]
-    pub(crate) fn respawn_lost_terminals_at_start(self: &Arc<Self>) {
+    pub fn respawn_lost_terminals_at_start(self: &Arc<Self>) {
         let snapshot = self
             .workspace_registry
             .lock()

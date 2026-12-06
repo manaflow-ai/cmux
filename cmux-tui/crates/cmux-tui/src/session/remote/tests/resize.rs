@@ -247,7 +247,7 @@ fn real_server_attach_and_resize_preserve_kitty_number_aliases() {
         .try_with_terminal(|terminal| terminal.kitty_graphics_snapshot().unwrap().images[0].id)
         .unwrap();
 
-    let socket = cmux_tui_core::server::serve(mux.clone(), None).unwrap();
+    let socket = cmux_tui_core_server::serve(mux.clone(), None).unwrap();
     let remote = RemoteSession::connect(&socket).unwrap();
     let mirror = attached_surface(
         remote
@@ -307,7 +307,7 @@ fn real_server_attach_and_resize_preserve_kitty_number_aliases() {
 
     remote.begin_shutdown();
     let _ = mux.close_surface(authoritative.id);
-    cmux_tui_core::server::cleanup(&socket);
+    cmux_tui_core_server::cleanup(&socket);
 }
 
 #[cfg(unix)]

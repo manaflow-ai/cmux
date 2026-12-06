@@ -33,7 +33,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual((p["lane"], p["appliers"]), ("web", ["web"]))
 
     def test_daemon_rust_takes_the_daemon_lane(self):
-        self.assertEqual(lane([("M", "cmux-tui/crates/cmux-tui-core/src/server/cmd_server.rs")])["lane"], "daemon")
+        self.assertEqual(lane([("M", "cmux-tui/crates/cmux-tui-core-server/src/server/cmd_server.rs")])["lane"], "daemon")
 
     def test_rust_the_app_links_needs_the_full_build(self):
         p = lane([("M", "cmux-tui/crates/cmux-app-ffi/src/lib.rs")])

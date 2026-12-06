@@ -40,14 +40,14 @@ use crate::state::projects::Observation;
 /// both end when it drops (the watch first, so no mark comes after the
 /// worker stops).
 #[derive(Default)]
-pub(crate) struct ProjectWatch {
+pub struct ProjectWatch {
     watch: Mutex<Option<cmux_config::watch::Watcher>>,
     worker: Mutex<Option<ImportWorker>>,
 }
 
 /// Arms the watch and its worker; the watch's first hint runs the start-up
 /// import on the worker. Returns at once.
-pub(crate) fn start(mux: &Arc<Mux>) {
+pub fn start(mux: &Arc<Mux>) {
     // In-crate tests build many a `Mux`: none reads the real HOME's editor data (the daemon
     // binary's socket tests set their own HOME).
     if cfg!(test) || !project_sources::enabled() {
@@ -93,7 +93,7 @@ fn watch_files(
 /// What the watch and the worker share: whether an import is wanted, whether
 /// the worker must stop, and how many passes it ran (for tests).
 #[derive(Default)]
-pub(crate) struct Marks {
+pub struct Marks {
     state: Mutex<MarkState>,
     changed: Condvar,
 }
@@ -107,7 +107,7 @@ struct MarkState {
 
 impl Marks {
     /// The watch thread's whole work for a hint: one flag and a wake.
-    pub(crate) fn mark(&self) {
+    pub fn mark(&self) {
         lock(&self.state).wanted = true;
         self.changed.notify_all();
     }
@@ -119,7 +119,7 @@ impl Marks {
 
     /// Waits until the worker finished `passes` passes; false after `limit`.
     #[cfg(test)]
-    pub(crate) fn wait_passes(&self, passes: u64, limit: std::time::Duration) -> bool {
+    pub fn wait_passes(&self, passes: u64, limit: std::time::Duration) -> bool {
         let state = lock(&self.state);
         let (state, _) = self
             .changed
@@ -129,19 +129,19 @@ impl Marks {
     }
 
     #[cfg(test)]
-    pub(crate) fn passes(&self) -> u64 {
+    pub fn passes(&self) -> u64 {
         lock(&self.state).passes
     }
 }
 
 /// The import worker's thread and its marks.
-pub(crate) struct ImportWorker {
-    pub(crate) shared: Arc<Marks>,
+pub struct ImportWorker {
+    pub shared: Arc<Marks>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl ImportWorker {
-    pub(crate) fn start(
+    pub fn start(
         files: Vec<PathBuf>,
         mut import: impl FnMut() + Send + 'static,
     ) -> std::io::Result<Self> {
@@ -212,7 +212,7 @@ fn fingerprint(files: &[PathBuf]) -> Vec<Option<(u64, SystemTime, u64)>> {
 
 /// Rescans every source and commits the ones whose list changed. Nothing
 /// when the daemon is gone.
-pub(crate) fn import_changed(
+pub fn import_changed(
     mux: &Weak<Mux>,
     layout: &Layout,
     imported: &mut HashMap<&'static str, Vec<Observation>>,

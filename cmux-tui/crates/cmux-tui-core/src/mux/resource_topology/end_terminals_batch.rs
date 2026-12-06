@@ -24,7 +24,7 @@
 use super::*;
 
 /// What one batched end committed.
-pub(crate) struct EndedTerminalBatch {
+pub struct EndedTerminalBatch {
     /// Host ids the commit ended.
     pub ended: Vec<String>,
     /// Host ids the batch did not take (no resource row, a changed host, a
@@ -37,7 +37,7 @@ impl Mux {
     /// each ended or pending one with none. Emptied workspaces stay, as with
     /// a per-terminal close from `end_terminals`. Nothing changes unless the
     /// whole batch commits.
-    pub(crate) fn end_terminals_in_one_commit(
+    pub fn end_terminals_in_one_commit(
         &self,
         terminal_ids: &[String],
         mutation: &WorkspaceMutation,

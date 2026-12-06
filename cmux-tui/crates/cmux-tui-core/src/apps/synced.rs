@@ -30,7 +30,7 @@ use super::supervisor::{HostKey, Inner, Supervisor};
 use crate::cloud_conversations::{AppKvRow, AppKvWrite, CloudError, CloudEvent, Target};
 
 /// The event an app hears when another device changed its synced keys.
-pub(crate) const STORAGE_CHANGED: &str = "app.storage.changed";
+pub const STORAGE_CHANGED: &str = "app.storage.changed";
 /// The daemon's own subscriber id on the cloud link: no connection has it
 /// (theirs count up from 1), so no disconnect ends the subscription.
 const APPKV_CLIENT: u64 = u64::MAX - 1;
@@ -44,7 +44,7 @@ const IDLE_CHECK: Duration = Duration::from_secs(60);
 
 /// Why one op did not reach the cloud.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SendError {
+pub enum SendError {
     /// Refused for good (`app.limit`, a bad request): dropped.
     Refused(String),
     /// Signed out, offline, 5xx: sent again later with the same key.
@@ -53,7 +53,7 @@ pub(crate) enum SendError {
 
 /// The cloud link synced storage uses (the daemon's `CloudConversations`;
 /// a fake in tests).
-pub(crate) trait AppKvCloud: Send + Sync {
+pub trait AppKvCloud: Send + Sync {
     /// The signed-in account, `None` signed out.
     fn account(&self) -> Option<String>;
     /// Sends one op queued for `account`, only on a lease of that account;
@@ -96,7 +96,7 @@ impl Signal {
 
 /// Synced storage's state on the supervisor.
 #[derive(Default)]
-pub(crate) struct SyncState {
+pub struct SyncState {
     cloud: OnceLock<Arc<dyn AppKvCloud>>,
     signal: Arc<Signal>,
     started: AtomicBool,
@@ -134,7 +134,7 @@ enum Flush {
 
 impl Supervisor {
     /// Installs the cloud link (once) and starts the outbox sender.
-    pub(crate) fn set_appkv_cloud(&self, cloud: Arc<dyn AppKvCloud>) {
+    pub fn set_appkv_cloud(&self, cloud: Arc<dyn AppKvCloud>) {
         if self.synced.cloud.set(cloud).is_err() || self.synced.started.swap(true, Ordering::SeqCst)
         {
             return;
@@ -209,7 +209,7 @@ impl Supervisor {
     }
 
     /// One event of the `appkv:<user>` stream (routed here by the mux).
-    pub(crate) fn on_appkv_event(&self, event: &CloudEvent) {
+    pub fn on_appkv_event(&self, event: &CloudEvent) {
         if let CloudEvent::SubscriptionState { state, .. } = event {
             // Live after a sign-in or a reconnect: the outbox can go now.
             if *state == "live" {
@@ -421,12 +421,12 @@ fn flusher(me: &Weak<Supervisor>, signal: &Signal) {
 }
 
 /// The daemon's cloud link as synced storage's [`AppKvCloud`].
-pub(crate) struct MuxCloud {
+pub struct MuxCloud {
     mux: Weak<crate::Mux>,
 }
 
 impl MuxCloud {
-    pub(crate) fn new(mux: &Arc<crate::Mux>) -> Self {
+    pub fn new(mux: &Arc<crate::Mux>) -> Self {
         Self { mux: Arc::downgrade(mux) }
     }
 

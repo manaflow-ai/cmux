@@ -4,7 +4,7 @@ use super::{JournalIngressCompletion, QueuedJournalEvent};
 
 /// The writer's result for one batch event, in batch order.
 #[derive(Debug)]
-pub(crate) enum JournalBatchReceipt {
+pub enum JournalBatchReceipt {
     /// Terminal bytes, barriers and frontend events: durable, no receipt.
     None,
     /// A producer append receipt.

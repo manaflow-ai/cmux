@@ -27,7 +27,7 @@
 //! The daemon started with `CMUX_TUI_NO_LOGIN_SHELL=1` marks nothing.
 
 /// The env key that asks the spawner for a login(1) start. Never reaches the shell.
-pub(crate) const MARKER: &str = "CMUX_TUI_LOGIN_SHELL";
+pub const MARKER: &str = "CMUX_TUI_LOGIN_SHELL";
 
 /// Daemon env: `1` turns the login(1) start off.
 const DISABLE: &str = "CMUX_TUI_NO_LOGIN_SHELL";
@@ -40,7 +40,7 @@ const SCRIPT: &str = "export SHELL=\"$0\"; exec -l \"$0\" \"$@\"";
 
 /// Marks `env` for a login(1) start of `argv`, the frontend's shell
 /// (macOS only).
-pub(crate) fn mark(env: &mut Vec<(String, String)>, argv: Option<&[String]>) {
+pub fn mark(env: &mut Vec<(String, String)>, argv: Option<&[String]>) {
     if !cfg!(target_os = "macos")
         || std::env::var_os(DISABLE).is_some_and(|value| value == "1")
         || !argv.is_some_and(crate::workspace_registry::relaunch_store::is_interactive_shell)
@@ -52,14 +52,14 @@ pub(crate) fn mark(env: &mut Vec<(String, String)>, argv: Option<&[String]>) {
 }
 
 /// Whether `key` is the marker: a spawner never passes it to the child.
-pub(crate) fn is_marker(key: &str) -> bool {
+pub fn is_marker(key: &str) -> bool {
     key == MARKER
 }
 
 /// The argv the spawner runs for `argv` with launch env `env`: the login(1)
 /// start when `env` is marked and `argv` is an interactive shell, else None
 /// (run `argv` itself).
-pub(crate) fn wrap(argv: &[String], env: &[(String, String)]) -> Option<Vec<String>> {
+pub fn wrap(argv: &[String], env: &[(String, String)]) -> Option<Vec<String>> {
     if !env.iter().any(|(key, value)| is_marker(key) && value == "1") {
         return None;
     }

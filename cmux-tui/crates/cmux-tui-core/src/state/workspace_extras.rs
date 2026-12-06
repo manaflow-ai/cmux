@@ -66,7 +66,7 @@ const KEY: &str = "SELECT entry.value, rw.workspace_key
 
 /// Every statement that [`workspace_extras`] runs, in the order it runs them.
 #[cfg(test)]
-pub(crate) const STATEMENTS: [(&str, &str); 7] = [
+pub const STATEMENTS: [(&str, &str); 7] = [
     ("presentation", PRESENTATION),
     ("ephemeral", EPHEMERAL),
     ("kind", KIND),
@@ -99,7 +99,7 @@ fn read(
 /// has no entry. The fields of one workspace are added in the order of the statements: title,
 /// color, icon, description, task_status, ephemeral, kind, app, agent_folder, name_source,
 /// name_revision, created_by, key.
-pub(crate) fn workspace_extras(connection: &Connection, ids: &[&str]) -> anyhow::Result<Extras> {
+pub fn workspace_extras(connection: &Connection, ids: &[&str]) -> anyhow::Result<Extras> {
     let mut extras = Extras::new();
     if ids.is_empty() {
         return Ok(extras);

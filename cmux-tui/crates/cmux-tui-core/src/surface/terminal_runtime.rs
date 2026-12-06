@@ -354,6 +354,7 @@ impl PtyTerminalRuntime {
 /// `geometry`: collect the event under the lock, release it, then emit.
 /// Parser callbacks run inside `vt_write` under `term`, so they only record
 /// flags or counters that the reader publishes after it unlocks.
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
 pub struct PtyTerminalRuntime {
     pub(super) event_surface_id: SurfaceId,
     /// Stable public content identity. This belongs to the terminal runtime,
@@ -400,14 +401,14 @@ pub struct PtyTerminalRuntime {
     pub(super) terminal_metadata: Mutex<crate::terminal_metadata::TerminalMetadata>,
     /// The last line of a pinned terminal (`terminal-tail-pin-v1`); idle
     /// unless the terminal is pinned.
-    pub(crate) tail_pin: crate::terminal_tail::TailPinSlot,
+    pub tail_pin: crate::terminal_tail::TailPinSlot,
     /// Set when the terminal printed since the last ports pass
     /// (`mux/terminal_port_watch.rs`); the reader only sets it.
-    pub(crate) port_mark: crate::mux::PortMark,
+    pub port_mark: crate::mux::PortMark,
     /// What the daemon last saw of the foreground job, for a hookless
     /// agent CLI's session (`mux/hookless_agent.rs`); idle until the
     /// terminal publishes.
-    pub(crate) hookless_probe: Mutex<crate::mux::HooklessProbe>,
+    pub hookless_probe: Mutex<crate::mux::HooklessProbe>,
     /// OSC 133 command tracking (`terminal-command-history-v1`); idle unless
     /// the daemon records terminal commands.
     pub(super) command_tracker: Mutex<crate::shell_history::CommandTracker>,
@@ -475,13 +476,13 @@ pub struct PtyTerminalRuntime {
     /// reconnecting reader needs that lock), so this keeps a slower request
     /// from committing its limits after a newer one.
     pub(super) kitty_limits_request: RankedMutex<()>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) geometry_test_hook: Mutex<Option<PtyGeometryTestHook>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) deferred_cell_pixel_ack_test_hook: Mutex<Option<DeferredCellPixelAckTestHook>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) test_master_control: Option<Arc<TestMasterPtyControl>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) vt_replay_builds: AtomicUsize,
     pub(super) mux: Weak<Mux>,
     /// Live output subscribers (attach streams). Guarded by the terminal
@@ -518,14 +519,14 @@ pub struct PtyTerminalRuntime {
     /// Published by [`Self::replace_runtime`] and the constructors, so the port never takes the runtime lock.
     #[cfg(any(unix, windows))]
     pub(super) input_route: arc_swap::ArcSwapOption<input_port::InputRoute>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) frame_producer_before_upgrade: FrameProducerTestHook,
 }
 
-pub(crate) struct TerminalJournalGap {
-    pub(crate) terminal_id: Arc<TerminalPublicId>,
-    pub(crate) generation: Arc<str>,
-    pub(crate) reason: &'static str,
+pub struct TerminalJournalGap {
+    pub terminal_id: Arc<TerminalPublicId>,
+    pub generation: Arc<str>,
+    pub reason: &'static str,
 }
 
 pub(super) enum PtyRuntime {

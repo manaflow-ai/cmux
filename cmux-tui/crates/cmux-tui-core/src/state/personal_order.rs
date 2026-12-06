@@ -23,11 +23,11 @@ use crate::workspace_registry::{ResourceChange, ResourcePatch, WorkspaceRegistry
 
 /// Advertises `workspace_group.update {top_index}`, `top_index` on group
 /// snapshots, `workspace.list {order}` and the create-time personal row.
-pub(crate) const PERSONAL_MIXED_ORDER_CAPABILITY: &str = "personal-mixed-order-v1";
+pub const PERSONAL_MIXED_ORDER_CAPABILITY: &str = "personal-mixed-order-v1";
 
 /// The live public ids of this session's workspaces in the personal sidebar
 /// order. Workspaces without a personal row are not listed.
-pub(crate) fn sidebar_workspace_ids(connection: &Connection) -> anyhow::Result<Vec<String>> {
+pub fn sidebar_workspace_ids(connection: &Connection) -> anyhow::Result<Vec<String>> {
     let local = local_registry_id(connection)?;
     let rows = read_workspaces(connection)?;
     let groups = read_groups(connection)?;
@@ -65,7 +65,7 @@ pub(crate) fn sidebar_workspace_ids(connection: &Connection) -> anyhow::Result<V
 }
 
 /// The workspaces a patch creates, read before it applies.
-pub(crate) struct CreatedWorkspaces {
+pub struct CreatedWorkspaces {
     /// Their keys (no live resource row yet), in patch order.
     keys: Vec<String>,
     /// The key of the session's active workspace before the patch: the
@@ -79,7 +79,7 @@ pub(crate) struct CreatedWorkspaces {
 
 /// The workspaces `patch` creates (no live resource row yet). Read before
 /// the patch applies.
-pub(crate) fn created_workspaces(
+pub fn created_workspaces(
     transaction: &Transaction<'_>,
     patch: &ResourcePatch,
 ) -> anyhow::Result<CreatedWorkspaces> {
@@ -135,7 +135,7 @@ pub(crate) fn created_workspaces(
 /// record of its own (one record per commit); it bumps `personal_revision`,
 /// and the placement changes join the creating commit's `session.events`
 /// batch so clients that rebuild from events see them.
-pub(crate) fn place_created_workspaces(
+pub fn place_created_workspaces(
     transaction: &Transaction<'_>,
     created: &CreatedWorkspaces,
 ) -> anyhow::Result<()> {
@@ -145,7 +145,7 @@ pub(crate) fn place_created_workspaces(
     place_created_workspaces_at(transaction, created, NewWorkspacePlacement::current())
 }
 
-pub(crate) fn place_created_workspaces_at(
+pub fn place_created_workspaces_at(
     transaction: &Transaction<'_>,
     created: &CreatedWorkspaces,
     placement: NewWorkspacePlacement,

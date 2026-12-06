@@ -8,7 +8,7 @@ impl SessionJournalReader {
     /// The durable rows of `terminal` in one read transaction on this
     /// reader's own read-only connection (no registry lock), so the rows
     /// and their revision are one cut of the registry.
-    pub(crate) fn live_terminal(
+    pub fn live_terminal(
         &self,
         terminal: &TerminalPublicId,
     ) -> anyhow::Result<resource_store::LiveTerminalRows> {

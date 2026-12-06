@@ -18,7 +18,7 @@ impl BrowserSurface {
         self.resize_reporting_completion(cols, rows, report, None)
     }
 
-    pub(crate) fn resize_reporting_completion(
+    pub fn resize_reporting_completion(
         &self,
         cols: u16,
         rows: u16,
@@ -69,7 +69,7 @@ impl BrowserSurface {
             .map(|reservation_id| reservation_id.is_some())
     }
 
-    pub(crate) fn cell_pixel_size(&self) -> (u16, u16) {
+    pub fn cell_pixel_size(&self) -> (u16, u16) {
         *self.cell_pixels.lock().unwrap()
     }
 
@@ -114,7 +114,7 @@ impl BrowserSurface {
         Some(queued)
     }
 
-    pub(crate) fn pending_resize_completion(
+    pub fn pending_resize_completion(
         &self,
         cols: u16,
         rows: u16,
@@ -277,7 +277,7 @@ impl BrowserSurface {
             .map_err(|error| BrowserReconfigureCommandError { error, definitely_unchanged: false })
     }
 
-    pub(crate) fn resize_needed(&self, cols: u16, rows: u16) -> bool {
+    pub fn resize_needed(&self, cols: u16, rows: u16) -> bool {
         let geometry = self.resize_geometry(cols, rows);
         let mut state = self.state.lock().unwrap();
         if state.reconfigure_failure.is_some_and(|failure| failure.geometry != geometry) {

@@ -35,16 +35,16 @@ use crate::Mux;
 use crate::resource::ResourceError;
 
 /// Advertised in identify: the daemon answers `palette.rank`.
-pub(crate) const CAPABILITY: &str = "palette-rank-v1";
+pub const CAPABILITY: &str = "palette-rank-v1";
 /// Advertised in identify: `palette.rank` takes `typoPass`, answers
 /// `strictMatches`, and its entry caps are 1024-byte titles and 64 keywords of
 /// 400 bytes (a v1 daemon refuses `typoPass` and has 512, 32 and 256).
-pub(crate) const BATCH_CAPABILITY: &str = "palette-rank-v2";
+pub const BATCH_CAPABILITY: &str = "palette-rank-v2";
 
 /// Most usage-history entries (`frecency.entries`) one request may carry.
-pub(crate) const MAX_HISTORY_ENTRIES: usize = 5_000;
+pub const MAX_HISTORY_ENTRIES: usize = 5_000;
 /// Most aliased actions (`aliases`) one request may carry.
-pub(crate) const MAX_ALIASED_ACTIONS: usize = 1_000;
+pub const MAX_ALIASED_ACTIONS: usize = 1_000;
 
 pub(super) fn dispatch(
     mux: &Arc<Mux>,
@@ -55,7 +55,7 @@ pub(super) fn dispatch(
 }
 
 /// The answer to one catalog-validated request's fields.
-pub(crate) fn rank(mut fields: Map<String, Value>) -> Result<Value, ResourceError> {
+pub fn rank(mut fields: Map<String, Value>) -> Result<Value, ResourceError> {
     // The catalog allows null for every optional field; null means absent (the ranker's
     // default), as `operation: null` must rank rather than fail.
     fields.retain(|_, value| !value.is_null());

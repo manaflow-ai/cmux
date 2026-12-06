@@ -42,12 +42,12 @@ pub(super) fn detached_adoption_binding(
 }
 
 /// What a detached terminal runs: the spawn part of `create-terminal`.
-pub(crate) struct DetachedTerminalSpawn {
-    pub(crate) argv: Option<Vec<String>>,
-    pub(crate) cwd: Option<String>,
-    pub(crate) name: Option<String>,
-    pub(crate) size: Option<(u16, u16)>,
-    pub(crate) env: Vec<(String, String)>,
+pub struct DetachedTerminalSpawn {
+    pub argv: Option<Vec<String>>,
+    pub cwd: Option<String>,
+    pub name: Option<String>,
+    pub size: Option<(u16, u16)>,
+    pub env: Vec<(String, String)>,
 }
 
 impl Mux {
@@ -58,7 +58,7 @@ impl Mux {
     /// other. The caller commits the resource projection, which gives it the
     /// resource-terminal row that a later attach or `terminal.project`
     /// selects by its public id.
-    pub(crate) fn create_detached_terminal_with_mutation(
+    pub fn create_detached_terminal_with_mutation(
         self: &Arc<Self>,
         spawn: DetachedTerminalSpawn,
         requested_terminal_id: Option<&str>,
@@ -131,7 +131,7 @@ impl Mux {
     /// projection committed. Nothing else would end it (it is kept and has no
     /// tab), and the caller was told the creation failed. It has no resource
     /// row yet, so its exit commits to the terminal registry alone.
-    pub(crate) fn end_unpublished_detached_terminal(
+    pub fn end_unpublished_detached_terminal(
         &self,
         terminal_id: &str,
         incarnation: Option<&str>,

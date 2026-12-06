@@ -18,13 +18,13 @@ use super::closed_history_store::is_ephemeral;
 use crate::workspace_registry::resource_store::{ResourceChange, ResourcePatch};
 
 /// The refusal for a move between an ephemeral and a normal workspace.
-pub(crate) const MIXED_MOVE_ERROR: &str =
+pub const MIXED_MOVE_ERROR: &str =
     "bad request: content cannot move between an ephemeral workspace and a normal one";
 
 /// Carry the ephemeral flag into the workspaces `patch` creates for moved
 /// content, and refuse a move between an ephemeral and a normal workspace.
 /// Runs before the patch is applied, while the rows show the old places.
-pub(crate) fn carry_ephemeral(
+pub fn carry_ephemeral(
     transaction: &Transaction<'_>,
     patch: &ResourcePatch,
 ) -> anyhow::Result<()> {

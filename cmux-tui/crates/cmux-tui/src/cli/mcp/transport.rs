@@ -102,7 +102,7 @@ pub(super) fn resource(
             .with_key(key.as_deref())
     })?;
     let stream =
-        cmux_tui_core::server::connect_session_socket(&socket, derived).map_err(|error| {
+        cmux_tui_core_server::connect_session_socket(&socket, derived).map_err(|error| {
             let message = format!("cannot connect to session socket {}: {error}", socket.display());
             fail(NotRun, "transport.unavailable", message)
         })?;
@@ -252,7 +252,7 @@ pub(super) fn session_events(
         CallFailure { kind: NotRun, error: wire::resolve_failure(&error), idempotency_key: None }
     })?;
     let stream =
-        cmux_tui_core::server::connect_session_socket(&socket, derived).map_err(|error| {
+        cmux_tui_core_server::connect_session_socket(&socket, derived).map_err(|error| {
             let message = format!("cannot connect to session socket {}: {error}", socket.display());
             local("transport.unavailable", message)
         })?;

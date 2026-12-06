@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use ghostty_vt::ClipboardReadRequest;
 
 use super::{PtyRuntime, Surface};
@@ -69,22 +69,22 @@ impl Surface {
     // checks who answers; no crate user may complete a read directly.
 
     /// Whether this surface's host connection negotiated clipboard reads.
-    #[cfg(test)]
-    pub(crate) fn clipboard_reads_negotiated(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn clipboard_reads_negotiated(&self) -> bool {
         self.with_host(HostAttachment::clipboard_reads_negotiated).unwrap_or(false)
     }
 
     /// The clipboard read the host is waiting on, if any.
-    #[cfg(test)]
-    pub(crate) fn pending_clipboard_read(&self) -> Option<ClipboardReadRequest> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn pending_clipboard_read(&self) -> Option<ClipboardReadRequest> {
         self.with_host(HostAttachment::pending_clipboard_read).flatten()
     }
 
     /// Answers the pending read `token`: `Some(text)` grants it, `None`
     /// refuses it. False, with nothing sent, when `token` is not pending
     /// (answered, replaced, or the connection changed).
-    #[cfg(test)]
-    pub(crate) fn complete_clipboard_read(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn complete_clipboard_read(
         &self,
         token: u64,
         text: Option<Vec<u8>>,
@@ -94,49 +94,6 @@ impl Surface {
     }
 }
 
-#[cfg(all(test, unix))]
-pub(crate) mod test_fixture {
-    use std::os::unix::net::UnixStream;
-    use std::sync::Arc;
-    use std::time::Duration;
-
-    use super::super::{HostedSurfaceLaunch, PtyLifetime};
-    use super::Surface;
-    use crate::resource::TerminalPublicId;
-    use crate::{Mux, SurfaceOptions};
-
-    /// A hosted surface for `terminal` on a negotiated fake host connection,
-    /// and the host's end of it.
-    pub(crate) fn hosted_surface_for_clipboard_test(
-        mux: &Arc<Mux>,
-        terminal: TerminalPublicId,
-    ) -> (Arc<Surface>, UnixStream) {
-        let workspace = mux.create_empty_workspace(None, None, None).unwrap();
-        let (mut attachment, host) = crate::terminal_host_runtime::input_ack_surface_fixture();
-        attachment.negotiate_clipboard_reads_for_test();
-        let terminal_id = attachment.record.terminal_id.clone();
-        attachment.record.workspace_key = workspace.key.clone();
-        mux.seed_launching_terminal_for_test(&terminal_id, &workspace.key).unwrap();
-        let surface = Surface::spawn_hosted(
-            1,
-            SurfaceOptions::default(),
-            Arc::downgrade(mux),
-            HostedSurfaceLaunch {
-                adopted: false,
-                attachment,
-                kitty_reservation: None,
-                terminate_on_error: false,
-                defer_launch_activation: false,
-                lifetime: PtyLifetime::SessionOwned,
-                terminal_public_id: Some(terminal),
-                resource_identity: None,
-            },
-        )
-        .unwrap();
-        // A safety bound for a late thread under full-suite load, not a
-        // timing assertion.
-        host.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
-        host.set_write_timeout(Some(Duration::from_secs(30))).unwrap();
-        (surface, host)
-    }
-}
+#[cfg(all(any(test, feature = "test-support"), unix))]
+#[path = "clipboard_read_fixture_tests.rs"]
+pub mod test_fixture;

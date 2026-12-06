@@ -362,7 +362,7 @@ impl RemoteSession {
                     self.emit(MuxEvent::SurfaceOutput(id));
                 }
             }
-            Some(cmux_tui_core::server::DAEMON_SHUTDOWN_EVENT) => {
+            Some(cmux_tui_core_server::DAEMON_SHUTDOWN_EVENT) => {
                 self.disconnect_state.record_shutdown_notice(
                     crate::session::DaemonShutdownNotice::from_event(&value),
                 );

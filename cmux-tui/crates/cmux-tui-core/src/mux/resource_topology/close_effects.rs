@@ -37,7 +37,7 @@ impl Mux {
         )
     }
 
-    pub(crate) fn commit_resource_surface_close_effect(
+    pub fn commit_resource_surface_close_effect(
         &self,
         surface: SurfaceId,
         idempotency_key: &str,
@@ -79,7 +79,7 @@ impl Mux {
     /// with [`TerminalCloseGuardFailed::PlacedOrKept`] and nothing changes;
     /// the check runs under the commit's registry lock, so no placement can
     /// land between the check and the close.
-    pub(crate) fn commit_resource_terminal_close_effect(
+    pub fn commit_resource_terminal_close_effect(
         &self,
         terminal_id: &TerminalPublicId,
         idempotency_key: &str,

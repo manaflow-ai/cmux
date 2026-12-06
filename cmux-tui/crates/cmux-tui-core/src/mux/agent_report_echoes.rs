@@ -33,9 +33,9 @@
 use super::*;
 
 /// Appends of one failed echo before it is given up.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const ECHO_ATTEMPTS: u32 = 8;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const ECHO_ATTEMPTS: u32 = 3;
 
 /// A direct report's journal echo ([`Mux::append_agent_report_echo`]).
@@ -257,7 +257,7 @@ impl Mux {
     /// Whether `terminal_id`'s roster state may be older than its projected
     /// records: a hook or an echo not folded, a write owed, or an echo given
     /// up. A guarded send to it is refused.
-    pub(crate) fn agent_report_unsettled(&self, terminal_id: &TerminalPublicId) -> bool {
+    pub fn agent_report_unsettled(&self, terminal_id: &TerminalPublicId) -> bool {
         let cursor = self.agent_roster_cursor();
         let fences = self.agent_hook_fences.lock().unwrap_or_else(PoisonError::into_inner);
         if hook_unfolded(&fences, terminal_id, cursor) {
@@ -328,7 +328,7 @@ impl Mux {
                 .collect::<Vec<_>>();
             (host.cursor, marks, entries)
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(seam) = self
             .agent_roster_worker
             .settle_seam

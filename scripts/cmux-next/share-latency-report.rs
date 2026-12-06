@@ -3,7 +3,7 @@
 //! This CLI and the fake-room report both include `share_latency_report.rs`,
 //! the shared implementation extracted from cmux#52169 (68b153f8).
 
-#[path = "../../cmux-tui/crates/cmux-tui-core/src/server/share_latency_report.rs"]
+#[path = "../../cmux-tui/crates/cmux-tui-core-server/src/server/share_latency_report.rs"]
 mod share_latency_report;
 
 use share_latency_report::{summarize, Summary};

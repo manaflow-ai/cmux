@@ -14,7 +14,7 @@ use crate::terminal_backend::{End, LinkAnswer, LinkEvent, LinkRegistry, RelaySet
 
 /// The supervisor's terminal state: connector links and their relays.
 #[derive(Default)]
-pub(crate) struct Terminals {
+pub struct Terminals {
     pub links: Arc<LinkRegistry>,
     pub relays: RelaySet,
     pub backends: crate::terminal_backend::terminals::TerminalRegistry,
@@ -94,7 +94,7 @@ impl Supervisor {
     }
 
     /// `apps-terminal-links`: every open link and its socket.
-    pub(crate) fn terminal_links_list(&self) -> Value {
+    pub fn terminal_links_list(&self) -> Value {
         let links: Vec<Value> = self
             .terminals
             .links

@@ -6,7 +6,7 @@ use crate::mux::resource_content::collect_screen_split_ids;
 impl Mux {
     /// The revision of what `list-workspaces` shows (`list-workspaces-known-v1`,
     /// mux/tree_revision.rs). Read it before reading the tree.
-    pub(crate) fn tree_revision(&self) -> String {
+    pub fn tree_revision(&self) -> String {
         self.tree_revision.current()
     }
 
@@ -21,7 +21,7 @@ impl Mux {
     /// The events that can change which terminals are live (topology,
     /// terminal registry, surface exits): the terminal reaper's filter, for
     /// the owner's keepers watch (server/owner_keepers.rs).
-    pub(crate) fn subscribe_terminal_lifecycle(&self) -> MuxEventReceiver {
+    pub fn subscribe_terminal_lifecycle(&self) -> MuxEventReceiver {
         self.subscribers.subscribe_terminal_topology()
     }
 
@@ -114,11 +114,11 @@ impl Mux {
     /// notes it, not only the one that dirties the terminal: with no renderer taking frames (a bytes-mode attach,
     /// the wake-echo probe) the terminal stays dirty after its first output and no later output reaches
     /// [`Self::emit_terminal_output`] (RFD 0167: the census saw 1 echo in 782 wakes). One atomic load unless armed.
-    pub(crate) fn note_terminal_output_for_echo(&self, runtime_id: SurfaceId) {
+    pub fn note_terminal_output_for_echo(&self, runtime_id: SurfaceId) {
         self.activity.note_output(runtime_id);
     }
 
-    pub(crate) fn emit_terminal_output(&self, runtime_id: SurfaceId) {
+    pub fn emit_terminal_output(&self, runtime_id: SurfaceId) {
         self.activity.note_output(runtime_id);
         for placement in self.terminal_event_placements(runtime_id) {
             self.emit(MuxEvent::SurfaceOutput(placement));
@@ -153,13 +153,13 @@ impl Mux {
         }
     }
 
-    pub(crate) fn emit_terminal_title(&self, surface: SurfaceId, title: Arc<str>) {
+    pub fn emit_terminal_title(&self, surface: SurfaceId, title: Arc<str>) {
         for placement in self.terminal_event_placements(surface) {
             self.emit(MuxEvent::terminal_title(placement, title.clone()));
         }
     }
 
-    pub(crate) fn emit_terminal_program_status(
+    pub fn emit_terminal_program_status(
         &self,
         surface: SurfaceId,
         status: Option<crate::program_status::ShownProgramStatus>,
@@ -169,13 +169,13 @@ impl Mux {
         }
     }
 
-    pub(crate) fn emit_terminal_bell(&self, surface: SurfaceId) {
+    pub fn emit_terminal_bell(&self, surface: SurfaceId) {
         for placement in self.terminal_event_placements(surface) {
             self.emit(MuxEvent::Bell(placement));
         }
     }
 
-    pub(crate) fn emit_terminal_resized(
+    pub fn emit_terminal_resized(
         &self,
         surface: SurfaceId,
         cols: u16,
@@ -187,7 +187,7 @@ impl Mux {
         }
     }
 
-    pub(crate) fn emit_terminal_scroll(&self, surface: SurfaceId, offset: u64, at_bottom: bool) {
+    pub fn emit_terminal_scroll(&self, surface: SurfaceId, offset: u64, at_bottom: bool) {
         for placement in self.terminal_event_placements(surface) {
             self.emit(MuxEvent::ScrollChanged { surface: placement, offset, at_bottom });
         }
@@ -252,7 +252,7 @@ impl Mux {
     /// `collect_screen_split_ids` of the screen as it was before the change. Splits that left
     /// the screen drop out of both indexes; panes it holds are (re)recorded. A change that
     /// removes panes from the screen needs the full rebuild.
-    pub(crate) fn reindex_screen_after_growth(
+    pub fn reindex_screen_after_growth(
         state: &mut State,
         workspace_index: usize,
         screen_index: usize,
@@ -301,7 +301,7 @@ impl Mux {
 
     /// After the workspaces `low..=high` changed positions (a move), record their new positions
     /// in `split_screens`: the splits of those workspaces only, not a walk of the session.
-    pub(crate) fn reindex_workspace_positions(state: &mut State, low: usize, high: usize) {
+    pub fn reindex_workspace_positions(state: &mut State, low: usize, high: usize) {
         let high = high.min(state.workspaces.len().saturating_sub(1));
         for workspace_index in low..=high {
             #[cfg(test)]
@@ -315,7 +315,7 @@ impl Mux {
         }
     }
 
-    pub(crate) fn rebuild_split_screen_index(state: &mut State) {
+    pub fn rebuild_split_screen_index(state: &mut State) {
         #[cfg(test)]
         crate::walk_counters::index_rebuild_visited(state.workspaces.len());
         let mut index = HashMap::new();

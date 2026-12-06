@@ -10,7 +10,7 @@ impl Node {
     /// (`before`) or after it, when `target` is in this tree and `edge` is
     /// the leaf of `target` that touches the new pane (its first leaf when
     /// `before`, else its last). False, with nothing changed, otherwise.
-    pub(crate) fn split_around(
+    pub fn split_around(
         &mut self,
         target: SplitId,
         edge: PaneId,
@@ -47,7 +47,7 @@ impl Node {
 
     /// Whether split `target` is in this tree and `pane` is its last leaf
     /// (what [`Self::split_around`] needs to wrap it with a pane after it).
-    pub(crate) fn split_ends_at(&self, target: SplitId, pane: PaneId) -> bool {
+    pub fn split_ends_at(&self, target: SplitId, pane: PaneId) -> bool {
         match self {
             Node::Split { id, .. } if *id == target => self.edge_pane(false) == Some(pane),
             Node::Split { a, b, .. } => {

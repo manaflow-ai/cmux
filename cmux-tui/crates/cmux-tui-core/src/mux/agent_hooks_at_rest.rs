@@ -235,15 +235,15 @@ type RowGate = Box<dyn Fn(&str, crate::JournalSensitivity) -> bool + Send + Sync
 
 /// What one live journal stream asked for, for the follower diagnostic.
 #[derive(Clone, Debug)]
-pub(crate) struct JournalFollowerFilter {
-    pub(crate) client: u64,
-    pub(crate) stream_id: String,
+pub struct JournalFollowerFilter {
+    pub client: u64,
+    pub stream_id: String,
     /// The client is not on the local socket: its limit is `metadata`.
-    pub(crate) remote: bool,
+    pub remote: bool,
     /// The kind filter as sent (`agent.*`); empty for every kind.
-    pub(crate) kinds: Vec<String>,
+    pub kinds: Vec<String>,
     /// `None`: no limit.
-    pub(crate) max_sensitivity: Option<crate::JournalSensitivity>,
+    pub max_sensitivity: Option<crate::JournalSensitivity>,
 }
 
 struct Follower {
@@ -321,7 +321,7 @@ impl JournalRowFollowers {
 /// One live journal stream, counted as a journal follower for its life and
 /// for [`FOLLOWER_GRACE`] after.
 #[derive(Debug)]
-pub(crate) struct JournalRowFollower {
+pub struct JournalRowFollower {
     followers: Arc<Mutex<JournalRowFollowers>>,
     id: u64,
 }
@@ -391,14 +391,14 @@ pub(super) struct AgentHooksAtRest {
     activity: Mutex<AgentActivity>,
     /// The daemon's clock as a test sets it, in Unix milliseconds (0: the
     /// wall clock).
-    #[cfg(all(test, unix))]
+    #[cfg(all(any(test, feature = "test-support"), unix))]
     clock_ms_for_test: AtomicU64,
 }
 
 /// The journal gets at most one agent activity row per this long.
 const ACTIVITY_ROW_INTERVAL_MS: u64 = 5 * 60 * 1000;
 /// The native event of the coalesced activity row (adapter `cmux`).
-pub(crate) const ACTIVITY_NATIVE_EVENT: &str = "AgentActivityObserved";
+pub const ACTIVITY_NATIVE_EVENT: &str = "AgentActivityObserved";
 /// Stamps in one activity row: about 150 bytes each, so a row stays far under
 /// the journal's 1 MiB payload limit. A session with more reporting terminals
 /// than this writes the rest in the next row.
@@ -550,7 +550,7 @@ impl AgentHooksAtRest {
     }
 
     /// Terminals with a table entry.
-    #[cfg(all(test, unix))]
+    #[cfg(all(any(test, feature = "test-support"), unix))]
     fn slots(&self) -> usize {
         self.terminals().len()
     }
@@ -616,14 +616,14 @@ fn kind_filter_matches_at_rest_kind(kinds: &[String]) -> bool {
 }
 
 impl Mux {
-    #[cfg(all(test, unix))]
-    pub(crate) fn agent_hook_slots_for_test(&self) -> usize {
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub fn agent_hook_slots_for_test(&self) -> usize {
         self.agent_hooks_at_rest.slots()
     }
 
     /// The daemon's clock for the activity row interval.
     fn agent_activity_now_ms(&self) -> u64 {
-        #[cfg(all(test, unix))]
+        #[cfg(all(any(test, feature = "test-support"), unix))]
         {
             let set = self.agent_hooks_at_rest.clock_ms_for_test.load(Ordering::Relaxed);
             if set != 0 {
@@ -638,7 +638,7 @@ impl Mux {
     /// `None`). The one way into the live activity table: no journal row, no
     /// registry lock. History reads it at once; the journal gets it with the
     /// next coalesced row (`save_agent_activity`).
-    pub(crate) fn note_agent_activity(
+    pub fn note_agent_activity(
         &self,
         terminal: &TerminalPublicId,
         provider: &str,
@@ -658,7 +658,7 @@ impl Mux {
     /// The newest report time of each agent session that reports at rest,
     /// keyed `<provider>/<session id>`: what a reader of History in this
     /// daemon gets on top of the journal's fold.
-    pub(crate) fn live_agent_activity(&self) -> HashMap<String, i64> {
+    pub fn live_agent_activity(&self) -> HashMap<String, i64> {
         self.agent_hooks_at_rest.activity_times()
     }
 
@@ -689,8 +689,8 @@ impl Mux {
 
     /// Sets the daemon's clock for the agent activity time, so a test runs
     /// hours of reports with no sleep.
-    #[cfg(all(test, unix))]
-    pub(crate) fn set_agent_activity_clock_for_test(&self, now_ms: u64) {
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub fn set_agent_activity_clock_for_test(&self, now_ms: u64) {
         self.agent_hooks_at_rest.clock_ms_for_test.store(now_ms, Ordering::Relaxed);
     }
 
@@ -699,7 +699,7 @@ impl Mux {
     /// record of a kind at a sensitivity. From here on, and for
     /// [`FOLLOWER_GRACE`] after the guard drops, a report whose row it would
     /// be sent is appended.
-    pub(crate) fn follow_journal(
+    pub fn follow_journal(
         &self,
         filter: JournalFollowerFilter,
         reads: impl Fn(&str, crate::JournalSensitivity) -> bool + Send + Sync + 'static,
@@ -769,16 +769,16 @@ impl Mux {
     }
 
     /// Live journal followers.
-    #[cfg(all(test, unix))]
-    pub(crate) fn journal_row_followers_for_test(&self) -> usize {
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub fn journal_row_followers_for_test(&self) -> usize {
         let followers = self.agent_hooks_at_rest.followers();
         followers.followers.values().filter(|follower| follower.left.is_none()).count()
     }
 
     /// Makes each follower's leave and the start of the daemon's grace
     /// [`FOLLOWER_GRACE`] older, as if that time passed.
-    #[cfg(all(test, unix))]
-    pub(crate) fn pass_journal_follower_grace_for_test(&self) {
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub fn pass_journal_follower_grace_for_test(&self) {
         let mut followers = self.agent_hooks_at_rest.followers();
         followers.keep_all_until =
             followers.keep_all_until.and_then(|until| until.checked_sub(FOLLOWER_GRACE));

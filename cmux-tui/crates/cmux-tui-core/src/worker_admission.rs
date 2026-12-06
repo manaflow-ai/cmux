@@ -11,11 +11,11 @@ use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::time::Instant;
 
-pub(crate) const SERVER_SURFACE_WORKER_CAPACITY: usize = 16;
-pub(crate) const SERVER_SURFACE_RETAINED_BYTE_CAPACITY: usize = 16 * 1024 * 1024;
+pub const SERVER_SURFACE_WORKER_CAPACITY: usize = 16;
+pub const SERVER_SURFACE_RETAINED_BYTE_CAPACITY: usize = 16 * 1024 * 1024;
 
 #[derive(Default)]
 struct ResourceWorkerAdmissionState {
@@ -23,21 +23,21 @@ struct ResourceWorkerAdmissionState {
     active_by_client: HashMap<u64, usize>,
 }
 
-pub(crate) struct ResourceWorkerAdmission {
-    pub(crate) per_client_capacity: usize,
-    pub(crate) server_capacity: usize,
+pub struct ResourceWorkerAdmission {
+    pub per_client_capacity: usize,
+    pub server_capacity: usize,
     state: Mutex<ResourceWorkerAdmissionState>,
-    pub(crate) changed: Condvar,
+    pub changed: Condvar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ResourceWorkerAdmissionError {
+pub enum ResourceWorkerAdmissionError {
     ClientCapacity,
     ServerCapacity,
 }
 
 #[derive(Clone)]
-pub(crate) struct ResourceWorkerPermit {
+pub struct ResourceWorkerPermit {
     _lease: Arc<ResourceWorkerPermitLease>,
 }
 
@@ -64,12 +64,12 @@ impl Drop for ResourceWorkerPermitLease {
 impl ResourceWorkerAdmission {
     /// Counts permits and never refuses one: work whose cost is bounded per
     /// item (resource streams, detached waits). The count is for draining.
-    pub(crate) fn counting() -> Arc<Self> {
+    pub fn counting() -> Arc<Self> {
         Self::new(usize::MAX, usize::MAX)
     }
 
     /// A permit of a [`Self::counting`] admission, which never refuses.
-    pub(crate) fn reserve(self: &Arc<Self>, client: u64) -> ResourceWorkerPermit {
+    pub fn reserve(self: &Arc<Self>, client: u64) -> ResourceWorkerPermit {
         let mut state = self.state.lock().recover_poison();
         state.active += 1;
         *state.active_by_client.entry(client).or_default() += 1;
@@ -78,7 +78,7 @@ impl ResourceWorkerAdmission {
         }
     }
 
-    pub(crate) fn new(per_client_capacity: usize, server_capacity: usize) -> Arc<Self> {
+    pub fn new(per_client_capacity: usize, server_capacity: usize) -> Arc<Self> {
         Arc::new(Self {
             per_client_capacity,
             server_capacity,
@@ -87,7 +87,7 @@ impl ResourceWorkerAdmission {
         })
     }
 
-    pub(crate) fn try_reserve(
+    pub fn try_reserve(
         self: &Arc<Self>,
         client: u64,
     ) -> Result<ResourceWorkerPermit, ResourceWorkerAdmissionError> {
@@ -107,13 +107,13 @@ impl ResourceWorkerAdmission {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn active(&self) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn active(&self) -> usize {
         self.state.lock().recover_poison().active
     }
 
-    #[cfg(test)]
-    pub(crate) fn wait_until_idle(&self, deadline: Instant) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_until_idle(&self, deadline: Instant) -> bool {
         let mut state = self.state.lock().recover_poison();
         while state.active != 0 {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -144,7 +144,7 @@ struct ServerSurfaceOperationState {
 /// reservations, so no request, and no key of the person, waits for another connection's reservation. With it off,
 /// the old mutex counts (deleted with the switch when the stage passes).
 #[derive(Default)]
-pub(crate) struct ServerSurfaceOperationAdmission {
+pub struct ServerSurfaceOperationAdmission {
     /// The old arm's counters (stage S1 off).
     state: Mutex<ServerSurfaceOperationState>,
     /// The lane's counters (stage S1 on).
@@ -155,11 +155,11 @@ pub(crate) struct ServerSurfaceOperationAdmission {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ServerSurfaceAdmissionError {
+pub enum ServerSurfaceAdmissionError {
     RetainedByteCapacity,
 }
 
-pub(crate) struct ServerSurfaceWorkerPermit {
+pub struct ServerSurfaceWorkerPermit {
     admission: Arc<ServerSurfaceOperationAdmission>,
     /// The arm it reserved from; it releases to the same one.
     lock_free: bool,
@@ -176,9 +176,9 @@ impl Drop for ServerSurfaceWorkerPermit {
     }
 }
 
-pub(crate) struct ServerSurfaceBytesPermit {
-    pub(crate) admission: Arc<ServerSurfaceOperationAdmission>,
-    pub(crate) retained_bytes: usize,
+pub struct ServerSurfaceBytesPermit {
+    pub admission: Arc<ServerSurfaceOperationAdmission>,
+    pub retained_bytes: usize,
     /// The arm it reserved from; it releases to the same one.
     lock_free: bool,
 }
@@ -212,31 +212,31 @@ fn release(counter: &AtomicUsize, amount: usize) {
 
 impl ServerSurfaceOperationAdmission {
     /// The admission of a mux whose stage S1 switch is `lock_free` (R-DAEMON-STATE).
-    pub(crate) fn new(lock_free: bool) -> Self {
+    pub fn new(lock_free: bool) -> Self {
         Self { lock_free: AtomicBool::new(lock_free), ..Self::default() }
     }
 
     /// Turns stage S1 on or off (tests, before any request reserves).
-    #[cfg(test)]
-    pub(crate) fn set_lock_free_for_test(&self, on: bool) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_lock_free_for_test(&self, on: bool) {
         self.lock_free.store(on, Ordering::Relaxed);
     }
 
     /// The clear-history workers reserved now, on either arm (tests).
-    #[cfg(test)]
-    pub(crate) fn reserved_workers(&self) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reserved_workers(&self) -> usize {
         self.workers.load(Ordering::Acquire) + self.state.lock().recover_poison().workers
     }
 
     /// Runs `hold` while this thread holds the old arm's lock (test hook: a person's key must not wait for it,
     /// R-DAEMON-STATE stage S1).
-    #[cfg(test)]
-    pub(crate) fn hold_for_test(&self, hold: impl FnOnce()) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_for_test(&self, hold: impl FnOnce()) {
         let _state = self.state.lock().recover_poison();
         hold();
     }
 
-    pub(crate) fn try_reserve_worker(self: &Arc<Self>) -> Option<ServerSurfaceWorkerPermit> {
+    pub fn try_reserve_worker(self: &Arc<Self>) -> Option<ServerSurfaceWorkerPermit> {
         if self.lock_free.load(Ordering::Relaxed) {
             return reserve(&self.workers, 1, SERVER_SURFACE_WORKER_CAPACITY)
                 .then(|| ServerSurfaceWorkerPermit { admission: self.clone(), lock_free: true });
@@ -249,7 +249,7 @@ impl ServerSurfaceOperationAdmission {
         Some(ServerSurfaceWorkerPermit { admission: self.clone(), lock_free: false })
     }
 
-    pub(crate) fn try_reserve_bytes(
+    pub fn try_reserve_bytes(
         self: &Arc<Self>,
         retained_bytes: usize,
     ) -> Result<ServerSurfaceBytesPermit, ServerSurfaceAdmissionError> {

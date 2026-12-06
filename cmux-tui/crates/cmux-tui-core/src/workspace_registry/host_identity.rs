@@ -325,14 +325,14 @@ const FORMER_IDS_META_KEY: &str = "registry_former_ids";
 /// The registry's former ids and its current one: text stored before a
 /// move ([`RECEIPT_TABLES`]) is served with its references moved, as the
 /// rehome's scan moves them elsewhere.
-pub(crate) struct StoredIds {
+pub struct StoredIds {
     current: String,
     former: Vec<String>,
 }
 
 impl StoredIds {
     /// One `meta` read; no former ids for a registry that never moved.
-    pub(crate) fn load(connection: &Connection) -> anyhow::Result<Self> {
+    pub fn load(connection: &Connection) -> anyhow::Result<Self> {
         let former = meta_value(connection, FORMER_IDS_META_KEY)?
             .map(|raw| serde_json::from_str::<Vec<String>>(&raw))
             .transpose()
@@ -347,7 +347,7 @@ impl StoredIds {
     }
 
     /// `text` with its references to a former id moved to the current one.
-    pub(crate) fn text(&self, text: String) -> String {
+    pub fn text(&self, text: String) -> String {
         self.former.iter().fold(text, |text, old| {
             if !text.contains(old.as_str()) {
                 return text;
@@ -359,7 +359,7 @@ impl StoredIds {
     }
 
     /// A stored canonical fingerprint, moved and canonical again.
-    pub(crate) fn fingerprint(&self, stored: String) -> anyhow::Result<String> {
+    pub fn fingerprint(&self, stored: String) -> anyhow::Result<String> {
         let moved = self.text(stored.clone());
         if moved == stored {
             return Ok(stored);

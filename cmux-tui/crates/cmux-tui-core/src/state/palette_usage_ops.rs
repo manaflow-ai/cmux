@@ -31,7 +31,7 @@ fn digest(parts: &[&str]) -> String {
 }
 
 /// The daemon's clock: every use is stamped here, never by a client.
-pub(crate) fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
@@ -41,7 +41,7 @@ pub(crate) fn now_ms() -> u64 {
 impl Mux {
     /// One use of palette row `key`, run for `query` ("" when the query was
     /// empty), under `mutation`'s idempotency key.
-    pub(crate) fn state_palette_usage_record(
+    pub fn state_palette_usage_record(
         &self,
         mutation: &WorkspaceMutation,
         key: &str,
@@ -63,7 +63,7 @@ impl Mux {
 
     /// Merges a former history from `source` once (a source seen before
     /// commits nothing new).
-    pub(crate) fn state_palette_usage_import(
+    pub fn state_palette_usage_import(
         &self,
         mutation: &WorkspaceMutation,
         source: &str,
@@ -87,7 +87,7 @@ impl Mux {
     }
 
     /// Hides row `key` from the palette, or shows it again (`hidden` false).
-    pub(crate) fn state_palette_usage_hide(
+    pub fn state_palette_usage_hide(
         &self,
         mutation: &WorkspaceMutation,
         key: &str,
@@ -105,7 +105,7 @@ impl Mux {
     }
 
     /// Reset Ranking: forgets row `key`'s uses and learned picks.
-    pub(crate) fn state_palette_usage_forget(
+    pub fn state_palette_usage_forget(
         &self,
         mutation: &WorkspaceMutation,
         key: &str,

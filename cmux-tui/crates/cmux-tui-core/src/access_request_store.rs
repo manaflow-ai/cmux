@@ -12,27 +12,27 @@ use zeroize::Zeroizing;
 
 /// The requests this daemon keeps.
 #[derive(Default)]
-pub(crate) struct AccessRequests {
-    pub(crate) requests: Mutex<BTreeMap<String, Request>>,
+pub struct AccessRequests {
+    pub requests: Mutex<BTreeMap<String, Request>>,
 }
 
-pub(crate) struct Request {
-    pub(crate) kind: &'static str,
+pub struct Request {
+    pub kind: &'static str,
     /// A file request's path on the Mac.
-    pub(crate) path: Option<String>,
+    pub path: Option<String>,
     /// A secret request's name.
-    pub(crate) name: Option<String>,
-    pub(crate) session: Option<String>,
-    pub(crate) reason: Option<String>,
+    pub name: Option<String>,
+    pub session: Option<String>,
+    pub reason: Option<String>,
     /// The asker's capability to read a secret's value: answered to the
     /// `access-request` call only, never listed.
-    pub(crate) read_token: Zeroizing<String>,
-    pub(crate) made: Instant,
+    pub read_token: Zeroizing<String>,
+    pub made: Instant,
     /// When it was answered, and how.
-    pub(crate) answer: Option<(Instant, Answer)>,
+    pub answer: Option<(Instant, Answer)>,
 }
 
-pub(crate) enum Answer {
+pub enum Answer {
     Delivered(String),
     /// A secret the person shared, until its first status read takes it
     /// (then None). Wiped from memory when taken or forgotten.

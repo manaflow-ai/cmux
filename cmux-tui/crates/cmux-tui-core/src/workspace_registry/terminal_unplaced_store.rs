@@ -201,7 +201,7 @@ impl WorkspaceRegistry {
 impl WorkspaceRegistry {
     /// Moves `terminal_id`'s unplaced time back by `by`, as if it had been
     /// closed that much earlier (an owner restart in between).
-    pub(crate) fn backdate_terminal_unplaced(
+    pub fn backdate_terminal_unplaced(
         &mut self,
         terminal_id: &str,
         by: std::time::Duration,
@@ -217,7 +217,7 @@ impl WorkspaceRegistry {
 
     /// Moves every adoption time back by `by`, as if the owner that gave the
     /// holds had started that much earlier.
-    pub(crate) fn backdate_terminal_adoptions(
+    pub fn backdate_terminal_adoptions(
         &mut self,
         by: std::time::Duration,
     ) -> anyhow::Result<usize> {
@@ -229,7 +229,7 @@ impl WorkspaceRegistry {
     }
 
     /// How many adoption times the registry holds.
-    pub(crate) fn terminal_adoption_count(&self) -> anyhow::Result<usize> {
+    pub fn terminal_adoption_count(&self) -> anyhow::Result<usize> {
         let count: i64 = self.connection.get().query_row(
             "SELECT COUNT(*) FROM terminal_unplaced_adopted",
             [],
@@ -240,7 +240,7 @@ impl WorkspaceRegistry {
 
     /// Makes every adoption read and write fail (`broken`), or work again:
     /// the table is renamed away and back.
-    pub(crate) fn break_terminal_adoptions(&mut self, broken: bool) -> anyhow::Result<()> {
+    pub fn break_terminal_adoptions(&mut self, broken: bool) -> anyhow::Result<()> {
         let sql = if broken {
             "ALTER TABLE terminal_unplaced_adopted RENAME TO terminal_unplaced_adopted_away"
         } else {

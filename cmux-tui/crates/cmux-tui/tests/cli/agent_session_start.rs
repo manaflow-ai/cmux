@@ -173,7 +173,7 @@ impl Daemon {
 
     /// The verified cmux app connection (install-key hello).
     fn verified_app(&self) -> Conn {
-        use cmux_tui_core::server::frontend_proof::{NONCE_LEN, hello_proof, unhex};
+        use cmux_tui_core_server::frontend_proof::{NONCE_LEN, hello_proof, unhex};
         let mut app = self.client();
         let challenge =
             app.rpc(json!({"cmd": "client-hello", "role": "main", "install_id": INSTALL_ID}));

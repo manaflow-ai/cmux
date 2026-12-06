@@ -23,15 +23,15 @@ mod service;
 mod sink;
 mod terminal;
 
-#[cfg(not(test))]
-pub(crate) use service::prepare_in_background;
-pub(crate) use service::{HolderReach, HolderService};
-pub(crate) use sink::HolderSink;
-pub(crate) use terminal::{HolderTerminal, holder_local_launch};
+#[cfg(not(any(test, feature = "test-support")))]
+pub use service::prepare_in_background;
+pub use service::{HolderReach, HolderService};
+pub use sink::HolderSink;
+pub use terminal::{HolderTerminal, holder_local_launch};
 
 /// New session-owned terminals run on the holder (when it is available:
 /// [`serves`]).
-pub(crate) fn enabled() -> bool {
+pub fn enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| {
         model_enabled(std::env::var("CMUX_TUI_TERMINAL_HOST_MODEL").ok().as_deref())
@@ -42,7 +42,7 @@ pub(crate) fn enabled() -> bool {
 /// on and the holder runs or starts ([`HolderService::available`]). `false`
 /// sends the create to a host process of its own, the path every terminal
 /// took before the holder.
-pub(crate) fn serves(host_root: &std::path::Path) -> bool {
+pub fn serves(host_root: &std::path::Path) -> bool {
     enabled() && HolderService::for_root(host_root).is_ok_and(|service| service.available())
 }
 

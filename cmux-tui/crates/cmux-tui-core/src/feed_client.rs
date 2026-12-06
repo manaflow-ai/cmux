@@ -99,65 +99,65 @@ pub struct GitHubConfig {
     pub interval_s: u64,
 }
 
-pub(crate) struct State {
-    pub(crate) mirror: Mirror,
-    pub(crate) owner: IntegrationOwner,
-    pub(crate) stream: CloudStream,
+pub struct State {
+    pub mirror: Mirror,
+    pub owner: IntegrationOwner,
+    pub stream: CloudStream,
     /// Frames for the cloud socket, sent by the driver.
-    pub(crate) outbox: Vec<String>,
+    pub outbox: Vec<String>,
     /// Ends the driver's pending receive (a frame waits in the outbox).
-    pub(crate) wire_wake: Option<WireInterrupt>,
+    pub wire_wake: Option<WireInterrupt>,
     /// The account the cloud part belongs to (the welcome's user).
-    pub(crate) account: Option<String>,
+    pub account: Option<String>,
     /// The person of the lease the account was read on (`driver::lease_identity`).
-    pub(crate) lease_identity: Option<String>,
+    pub lease_identity: Option<String>,
     /// That person's user id (the lease's account), when the lease names one.
-    pub(crate) lease_user: Option<String>,
-    pub(crate) github: GitHubSync,
-    pub(crate) github_config: GitHubConfig,
+    pub lease_user: Option<String>,
+    pub github: GitHubSync,
+    pub github_config: GitHubConfig,
     /// Bumped by every configure, refresh and account change: the poller's
     /// wait ends on it.
-    pub(crate) github_generation: u64,
+    pub github_generation: u64,
     /// Bumped on every account change and configure: a poll answer read
     /// before it is dropped, so the old account's rows, or rows of a poller
     /// turned off, never come back.
-    pub(crate) github_epoch: u64,
-    pub(crate) github_running: bool,
-    pub(crate) github_error: Option<String>,
-    pub(crate) reports: Reports,
+    pub github_epoch: u64,
+    pub github_running: bool,
+    pub github_error: Option<String>,
+    pub reports: Reports,
     /// Bumped on every account change and wakeup: the reader's wait ends.
-    pub(crate) reports_generation: u64,
+    pub reports_generation: u64,
     /// Bumped whenever the basket is emptied for an account or lease change:
     /// the reader starts over from cursor 0 and drops a page read before.
-    pub(crate) reports_epoch: u64,
+    pub reports_epoch: u64,
     /// The app's active state as the owner hears it: true while any
     /// verified frontend connection that set it active is still open.
-    pub(crate) presence: bool,
+    pub presence: bool,
     /// The frontend connections whose last `feed.presence.set` was active.
     /// A connection that closes without saying inactive (the app crashed)
     /// leaves this set; the owner hears inactive when the last one goes.
-    pub(crate) presence_holders: HashSet<u64>,
+    pub presence_holders: HashSet<u64>,
     waiters: HashMap<String, Vec<SyncSender<Result<(), Reject>>>>,
     recent: VecDeque<(String, Result<(), Reject>)>,
     started: bool,
 }
 
-pub(crate) struct Inner {
-    pub(crate) state: Mutex<State>,
+pub struct Inner {
+    pub state: Mutex<State>,
     /// Wakes the poller and the reader (paired with `state`).
-    pub(crate) wake: Condvar,
-    pub(crate) deps: FeedDeps,
-    pub(crate) shutdown: AtomicBool,
+    pub wake: Condvar,
+    pub deps: FeedDeps,
+    pub shutdown: AtomicBool,
     /// The Cloud pushes GitHub changes on the live feed socket (`integration.watching {live}`,
     /// or a change it pushed); false while signed out, offline or with no GitHub connection.
-    pub(crate) github_push_live: AtomicBool,
+    pub github_push_live: AtomicBool,
     reply: Mutex<Option<ReplySender>>,
 }
 
 /// The daemon's feed client. Cheap to clone.
 #[derive(Clone)]
 pub struct FeedClient {
-    pub(crate) inner: Arc<Inner>,
+    pub inner: Arc<Inner>,
 }
 
 /// One refusal of a `feed.*` op: the owner's or this client's code.
@@ -171,26 +171,26 @@ pub enum FeedError {
 }
 
 impl Inner {
-    pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
+    pub fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn now(&self) -> i64 {
+    pub fn now(&self) -> i64 {
         (self.deps.now_ms)()
     }
 
-    pub(crate) fn stopped(&self) -> bool {
+    pub fn stopped(&self) -> bool {
         self.shutdown.load(Ordering::SeqCst)
     }
 
-    pub(crate) fn emit(&self, events: Vec<FeedEvent>) {
+    pub fn emit(&self, events: Vec<FeedEvent>) {
         for event in events {
             (self.deps.sink)(event);
         }
     }
 
     /// Owner events of the integration owner into the mirror.
-    pub(crate) fn local_events(
+    pub fn local_events(
         state: &mut State,
         events: Vec<OwnerEvent>,
         now: i64,
@@ -212,7 +212,7 @@ impl Inner {
 
     /// One owner's settle line for `key`; resolves the waiters once every
     /// owner it went to settled.
-    pub(crate) fn settle(
+    pub fn settle(
         state: &mut State,
         key: &str,
         reject: Option<Reject>,
@@ -232,14 +232,14 @@ impl Inner {
     }
 
     /// Frames go out at once: the driver's receive ends early.
-    pub(crate) fn wake_wire(state: &State) {
+    pub fn wake_wire(state: &State) {
         if let Some(wake) = &state.wire_wake {
             wake();
         }
     }
 }
 
-pub(crate) fn view_event(commit: Commit) -> FeedEvent {
+pub fn view_event(commit: Commit) -> FeedEvent {
     FeedEvent::View { revision: commit.revision, changed: commit.changed }
 }
 

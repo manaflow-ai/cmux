@@ -18,15 +18,15 @@ use crate::workspace_registry::{
 };
 use crate::{ResourceSelectors, ResourceTarget, SurfaceId};
 use live_screen::registry_screen_from_live;
-pub(crate) use projection_crosscheck::JournalCheck;
+pub use projection_crosscheck::JournalCheck;
 use published_screens::PublishedScreens;
-pub(crate) use scoped_projection::CHANGED_WORKSPACES_MAX;
-pub(crate) use scoped_projection::WorkspaceRows;
-pub(crate) use scoped_projection::crosscheck_enabled;
-#[cfg(all(test, unix))]
-pub(crate) use scoped_projection::without_crosscheck;
-pub(crate) use split_ids::collect_screen_split_ids;
-pub(crate) use split_ids::ensure_screen_split_public_ids;
+pub use scoped_projection::CHANGED_WORKSPACES_MAX;
+pub use scoped_projection::WorkspaceRows;
+pub use scoped_projection::crosscheck_enabled;
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub use scoped_projection::without_crosscheck;
+pub use split_ids::collect_screen_split_ids;
+pub use split_ids::ensure_screen_split_public_ids;
 use split_ids::ensure_split_public_ids;
 
 mod full_projection;
@@ -39,7 +39,7 @@ mod scoped_projection_tests;
 mod split_ids;
 
 impl Mux {
-    pub(crate) fn resource_project_terminal_selected(
+    pub fn resource_project_terminal_selected(
         self: &std::sync::Arc<Self>,
         selectors: ResourceSelectors,
         destination: ResourceSelectors,
@@ -314,7 +314,7 @@ impl Mux {
         }
     }
 
-    pub(crate) fn resource_move_terminal_selected(
+    pub fn resource_move_terminal_selected(
         self: &std::sync::Arc<Self>,
         selectors: ResourceSelectors,
         destination: ResourceSelectors,
@@ -724,18 +724,18 @@ impl Mux {
 
 /// Durable replacement projection and its public delta batch after an
 /// externally confirmed content effect has already changed live state.
-pub(crate) struct ResourceEffectProjection {
-    pub(crate) patch: ResourcePatch,
-    pub(crate) changes: Value,
-    pub(crate) result: Value,
+pub struct ResourceEffectProjection {
+    pub patch: ResourcePatch,
+    pub changes: Value,
+    pub result: Value,
     /// `changes` restate every live resource (a full projection), so a
     /// commit may seed the registry's public topology fold from them.
-    pub(crate) restates_all: bool,
+    pub restates_all: bool,
     /// The workspaces of which `changes` state each live value again (a scoped walk of a
     /// workspace that the fold did not hold whole). The commit marks them whole
     /// (`WorkspaceRegistry::mark_workspaces_whole`). Empty for a full projection: the fold
     /// that folds it is complete.
-    pub(crate) restated: Vec<crate::resource::WorkspacePublicId>,
+    pub restated: Vec<crate::resource::WorkspacePublicId>,
 }
 
 impl ResourceEffectProjection {

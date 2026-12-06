@@ -43,7 +43,7 @@ mod composer;
 mod deploy;
 #[cfg(unix)]
 mod egress;
-pub(crate) mod envelope;
+pub mod envelope;
 #[cfg(unix)]
 mod git_install;
 #[cfg(unix)]
@@ -57,7 +57,7 @@ mod grants;
 #[cfg(unix)]
 mod update_offers;
 #[cfg(unix)]
-pub(crate) use update_offers::{CHECK_EVERY, FIRST_CHECK_AFTER};
+pub use update_offers::{CHECK_EVERY, FIRST_CHECK_AFTER};
 #[cfg(unix)]
 mod host;
 #[cfg(unix)]
@@ -78,7 +78,7 @@ mod signals_cache;
 /// The person's locale as a BCP-47 tag (`ja-JP`), read once (`locale::current`): the language of Home's
 /// preview words (`server::conversations`).
 #[cfg(unix)]
-pub(crate) fn person_locale() -> &'static str {
+pub fn person_locale() -> &'static str {
     locale::current()
 }
 
@@ -112,7 +112,7 @@ mod relay;
 #[cfg(unix)]
 mod rollback;
 #[cfg(unix)]
-pub(crate) mod routing;
+pub mod routing;
 #[cfg(unix)]
 mod runs;
 #[cfg(unix)]
@@ -138,7 +138,7 @@ mod signal_sources;
 #[cfg(unix)]
 mod status_items;
 #[cfg(unix)]
-pub(crate) mod storage;
+pub mod storage;
 #[cfg(unix)]
 mod store;
 #[cfg(unix)]
@@ -148,9 +148,10 @@ mod store_sections;
 #[cfg(unix)]
 mod store_trust;
 #[cfg(unix)]
-mod streams;
+#[doc(hidden)]
+pub mod streams;
 #[cfg(unix)]
-pub(crate) use streams::AppStreamSink;
+pub use streams::AppStreamSink;
 #[cfg(unix)]
 mod subscriptions;
 #[cfg(unix)]
@@ -170,7 +171,7 @@ mod terminal_links;
 #[cfg(unix)]
 mod terminal_ops;
 #[cfg(unix)]
-pub(crate) mod timer;
+pub mod timer;
 #[cfg(unix)]
 mod toolbar;
 #[cfg(unix)]
@@ -183,25 +184,25 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::panic_free::RecoverPoison;
 
 #[cfg(unix)]
-pub(crate) use chat_actions::{ChatActionRequest, ChatMessage};
+pub use chat_actions::{ChatActionRequest, ChatMessage};
 #[cfg(unix)]
-pub(crate) use git_install::store_op_fetches;
+pub use git_install::store_op_fetches;
 #[cfg(unix)]
-pub(crate) use mirror::{HiddenAccess, Origin, SetOp};
+pub use mirror::{HiddenAccess, Origin, SetOp};
 #[cfg(unix)]
-pub(crate) use provider::{ProviderClaim, admit_origin, hosting_app_connection};
+pub use provider::{ProviderClaim, admit_origin, hosting_app_connection};
 #[cfg(unix)]
-pub(crate) use runs::{Caller, RunRequest};
+pub use runs::{Caller, RunRequest};
 #[cfg(unix)]
-pub(crate) use safe_mode_bisect::bisect_step_runs_extensions;
+pub use safe_mode_bisect::bisect_step_runs_extensions;
 #[cfg(unix)]
-pub(crate) use store::store_op_mutates;
+pub use store::store_op_mutates;
 #[cfg(unix)]
-pub(crate) use subscriptions::{
+pub use subscriptions::{
     AGENT_INVENTORY_INVALIDATION_CAPABILITY, PROVIDER_CHANGED_CAPABILITY,
 };
 #[cfg(unix)]
-pub(crate) use supervisor::{ApiError, Supervisor};
+pub use supervisor::{ApiError, Supervisor};
 
 /// The capability string; advertised only when the app host binary exists.
 pub const CAPABILITY: &str = "apps-v1";
@@ -222,7 +223,7 @@ type ServerObservers = Arc<Mutex<Vec<Box<dyn Fn() + Send + Sync>>>>;
 
 /// The supervisor of one daemon, created on the first `apps-*` command.
 #[derive(Default)]
-pub(crate) struct AppsSlot {
+pub struct AppsSlot {
     #[cfg(unix)]
     supervisor: OnceLock<Arc<Supervisor>>,
     #[cfg(not(unix))]
@@ -234,7 +235,7 @@ pub(crate) struct AppsSlot {
 
 impl AppsSlot {
     #[cfg(unix)]
-    pub(crate) fn get_or_init(&self, mux: &Arc<crate::Mux>) -> Arc<Supervisor> {
+    pub fn get_or_init(&self, mux: &Arc<crate::Mux>) -> Arc<Supervisor> {
         let mut created = false;
         let supervisor = self
             .supervisor
@@ -319,7 +320,7 @@ impl AppsSlot {
     /// `client` cancels its own request `target` (`cancel-request`). Before
     /// the first `apps-*` command no run exists, so there is nothing to do.
     #[cfg(unix)]
-    pub(crate) fn cancel_request(&self, client: u64, target: &serde_json::Value) {
+    pub fn cancel_request(&self, client: u64, target: &serde_json::Value) {
         if let Some(supervisor) = self.supervisor.get() {
             supervisor.cancel_request(client, target);
         }
@@ -327,7 +328,7 @@ impl AppsSlot {
 
     /// Whether `app` is installed and enabled here (`app-screens-v1`
     /// refuses a workspace for any other app). Apps never run on Windows.
-    pub(crate) fn app_active(&self, mux: &Arc<crate::Mux>, app: &str) -> bool {
+    pub fn app_active(&self, mux: &Arc<crate::Mux>, app: &str) -> bool {
         #[cfg(unix)]
         {
             self.get_or_init(mux).app_active(app)
@@ -339,7 +340,7 @@ impl AppsSlot {
         }
     }
 
-    pub(crate) fn disconnect(&self, client: u64) {
+    pub fn disconnect(&self, client: u64) {
         #[cfg(unix)]
         if let Some(supervisor) = self.supervisor.get() {
             supervisor.disconnect(client);
@@ -351,7 +352,7 @@ impl AppsSlot {
     /// App servers that keep the daemon's owner (the supervisor's
     /// `kept_servers`; none before the supervisor exists, and none off Unix,
     /// where apps never run).
-    pub(crate) fn kept_servers(&self) -> usize {
+    pub fn kept_servers(&self) -> usize {
         #[cfg(unix)]
         {
             self.supervisor.get().map_or(0, |supervisor| supervisor.kept_servers())
@@ -366,30 +367,30 @@ impl AppsSlot {
     /// starts or stops, a crash restart is scheduled, fired or cancelled).
     /// It runs from the supervisor's event delivery, outside the
     /// supervisor's lock, and must not call back into the supervisor.
-    pub(crate) fn add_server_observer(&self, observer: impl Fn() + Send + Sync + 'static) {
+    pub fn add_server_observer(&self, observer: impl Fn() + Send + Sync + 'static) {
         self.server_observers.lock().recover_poison().push(Box::new(observer));
     }
 }
 
 /// The capabilities `identify` advertises for apps: `apps-v1` and
 /// `cancel-request-v1` when this build can run apps here, else none.
-pub(crate) fn advertised_capabilities() -> Vec<&'static str> {
+pub fn advertised_capabilities() -> Vec<&'static str> {
     advertised_with(advertised().is_some())
 }
 
-pub(crate) fn advertised_with(app_host: bool) -> Vec<&'static str> {
+pub fn advertised_with(app_host: bool) -> Vec<&'static str> {
     if app_host { vec![CAPABILITY, CANCEL_REQUEST_CAPABILITY] } else { Vec::new() }
 }
 
 /// The `cmux-app-host` binary, when this build has one here (apps and
 /// script sessions both run in it).
 #[cfg(unix)]
-pub(crate) fn host_binary() -> Option<std::path::PathBuf> {
+pub fn host_binary() -> Option<std::path::PathBuf> {
     host::resolve_binary()
 }
 
 /// The capability to advertise, if this build can run apps here.
-pub(crate) fn advertised() -> Option<&'static str> {
+pub fn advertised() -> Option<&'static str> {
     #[cfg(unix)]
     {
         host::resolve_binary().map(|_| CAPABILITY)

@@ -54,7 +54,7 @@ mod worktree_recipe;
 mod worktree_remove;
 mod worktree_setup;
 
-pub(crate) use pr_review::POST as REVIEW_POST_OPERATION;
+pub use pr_review::POST as REVIEW_POST_OPERATION;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -75,58 +75,58 @@ const DEFAULT_BRANCH_LIMIT: u64 = 200;
 
 /// Advertised in identify: the session host owns `git.checkpoint.create`,
 /// `get`, `list`, `pin` and `unpin`.
-pub(crate) const CHECKPOINTS_CAPABILITY: &str = "git-checkpoints-v1";
+pub const CHECKPOINTS_CAPABILITY: &str = "git-checkpoints-v1";
 
 /// Advertised in identify: the session host answers `git.files.search`.
-pub(crate) const FILES_SEARCH_CAPABILITY: &str = "git-files-search-v1";
+pub const FILES_SEARCH_CAPABILITY: &str = "git-files-search-v1";
 
 /// Advertised in identify: the session host answers `git.files.list`.
-pub(crate) const FILES_LIST_CAPABILITY: &str = "git-files-list-v1";
+pub const FILES_LIST_CAPABILITY: &str = "git-files-list-v1";
 
 /// Advertised in identify: the session host answers `git.fingerprint`.
-pub(crate) const FINGERPRINT_CAPABILITY: &str = "git-fingerprint-v1";
+pub const FINGERPRINT_CAPABILITY: &str = "git-fingerprint-v1";
 
 /// Advertised in identify: the session host owns `diff.comments.list`,
 /// `save` and `delete`.
-pub(crate) const DIFF_COMMENTS_CAPABILITY: &str = diff_comments::CAPABILITY;
+pub const DIFF_COMMENTS_CAPABILITY: &str = diff_comments::CAPABILITY;
 
 /// Advertised in identify: the session host owns `git.review.start`,
 /// `comment` and `post`.
-pub(crate) const REVIEW_CAPABILITY: &str = pr_review::CAPABILITY;
+pub const REVIEW_CAPABILITY: &str = pr_review::CAPABILITY;
 
 /// Advertised in identify: the session host answers `diff.comments.send`.
-pub(crate) const DIFF_COMMENTS_SEND_CAPABILITY: &str = diff_comments::SEND_CAPABILITY;
+pub const DIFF_COMMENTS_SEND_CAPABILITY: &str = diff_comments::SEND_CAPABILITY;
 
 /// Advertised in identify: the session host keeps review threads.
-pub(crate) const DIFF_COMMENTS_THREADS_CAPABILITY: &str = diff_comments::THREADS_CAPABILITY;
+pub const DIFF_COMMENTS_THREADS_CAPABILITY: &str = diff_comments::THREADS_CAPABILITY;
 
 /// Advertised in identify: the session host answers `git.branches`.
-pub(crate) const BRANCHES_CAPABILITY: &str = "git-branches-v1";
+pub const BRANCHES_CAPABILITY: &str = "git-branches-v1";
 
 /// Advertised in identify: the session host owns `git.commit`.
-pub(crate) const COMMIT_CAPABILITY: &str = "git-commit-v1";
+pub const COMMIT_CAPABILITY: &str = "git-commit-v1";
 
 /// Advertised in identify: the session host owns `git.push`.
-pub(crate) const PUSH_CAPABILITY: &str = "git-push-v1";
+pub const PUSH_CAPABILITY: &str = "git-push-v1";
 
 /// Advertised in identify: the session host owns `git.worktree.create`.
-pub(crate) const WORKTREE_CAPABILITY: &str = "git-worktree-v1";
+pub const WORKTREE_CAPABILITY: &str = "git-worktree-v1";
 
 /// Advertised in identify: the session host owns `git.worktree.apply`.
-pub(crate) const WORKTREE_APPLY_CAPABILITY: &str = "git-worktree-apply-v1";
+pub const WORKTREE_APPLY_CAPABILITY: &str = "git-worktree-apply-v1";
 
 /// Advertised in identify: the session host owns `git.worktree.remove`.
-pub(crate) const WORKTREE_REMOVE_CAPABILITY: &str = "git-worktree-remove-v1";
+pub const WORKTREE_REMOVE_CAPABILITY: &str = "git-worktree-remove-v1";
 
 /// Advertised in identify: a new worktree is set up from the project's
 /// recipe, and the session host answers `git.worktree.setup`.
-pub(crate) const WORKTREE_SETUP_CAPABILITY: &str = "git-worktree-setup-v1";
+pub const WORKTREE_SETUP_CAPABILITY: &str = "git-worktree-setup-v1";
 
 /// Advertised in identify: a repository recipe's setup waits for the
 /// person's approval, and the session host answers `git.worktree.setup.run`.
-pub(crate) const WORKTREE_SETUP_RUN_CAPABILITY: &str = "git-worktree-setup-run-v1";
+pub const WORKTREE_SETUP_RUN_CAPABILITY: &str = "git-worktree-setup-run-v1";
 
-pub(crate) fn handles(operation: ResourceOperation) -> bool {
+pub fn handles(operation: ResourceOperation) -> bool {
     matches!(
         operation,
         ResourceOperation::GitDiff
@@ -148,7 +148,7 @@ pub(crate) fn handles(operation: ResourceOperation) -> bool {
         || pr_review::handles(operation)
 }
 
-pub(crate) fn dispatch(
+pub fn dispatch(
     mux: &Arc<Mux>,
     request: ParsedResourceRequest,
 ) -> Result<Value, ResourceError> {

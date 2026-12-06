@@ -197,7 +197,7 @@ fn shared_sizing_focus_keeps_a_counts_choice_made_elsewhere() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let socket = dir.join("mux.sock");
-    cmux_tui_core::server::serve(mux.clone(), Some(socket.clone())).unwrap();
+    cmux_tui_core_server::serve(mux.clone(), Some(socket.clone())).unwrap();
     let session = Session::Remote(super::RemoteSession::connect(&socket).unwrap());
     session.refresh_tree().unwrap();
     assert!(matches!(
@@ -241,7 +241,7 @@ impl RemoteTerminalTab {
         let dir = std::path::PathBuf::from(format!("/tmp/cmux-rtt-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        cmux_tui_core::server::serve(mux.clone(), Some(dir.join("mux.sock"))).unwrap();
+        cmux_tui_core_server::serve(mux.clone(), Some(dir.join("mux.sock"))).unwrap();
         let mut tab = Self { mux, dir, surface: 0 };
         let created = tab.request(serde_json::json!({
             "id": 1, "cmd": "new-remote-terminal-tab",

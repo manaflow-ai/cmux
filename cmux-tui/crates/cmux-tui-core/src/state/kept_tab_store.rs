@@ -44,7 +44,7 @@ pub struct KeptTabRecord {
 
 /// One tab to record as kept (public tab id, shell directory, last title).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct KeptTab {
+pub struct KeptTab {
     pub tab_id: String,
     pub cwd: Option<String>,
     pub title: Option<String>,
@@ -59,7 +59,7 @@ pub(crate) struct KeptTab {
 /// restored marker line: about 100 bytes plus the command line, which
 /// `shell_history::clean_command` already cut to 1 KiB.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct LastCommand {
+pub struct LastCommand {
     pub command: String,
     /// None when the shell reported no status (a prompt without `D`).
     pub exit_code: Option<i32>,
@@ -69,7 +69,7 @@ pub(crate) struct LastCommand {
 
 impl LastCommand {
     /// The kept form of `finished`; none without a command line.
-    pub(crate) fn from_finished(finished: &crate::shell_history::FinishedCommand) -> Option<Self> {
+    pub fn from_finished(finished: &crate::shell_history::FinishedCommand) -> Option<Self> {
         Some(Self {
             command: finished.command.clone()?,
             exit_code: finished.exit_code,
@@ -88,11 +88,11 @@ impl LastCommand {
 }
 
 /// Longest accepted directory, in bytes.
-pub(crate) const MAX_KEPT_TAB_CWD_BYTES: usize = 4096;
+pub const MAX_KEPT_TAB_CWD_BYTES: usize = 4096;
 /// Longest kept title, in bytes; a longer one is cut at a char boundary.
-pub(crate) const MAX_KEPT_TAB_TITLE_BYTES: usize = 4096;
+pub const MAX_KEPT_TAB_TITLE_BYTES: usize = 4096;
 
-pub(crate) fn create_kept_tab_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_kept_tab_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS kept_tabs (
            tab_id TEXT PRIMARY KEY NOT NULL,
@@ -124,7 +124,7 @@ pub(crate) fn create_kept_tab_schema(transaction: &Transaction<'_>) -> anyhow::R
 }
 
 /// Kept rows of live tabs, by public tab id.
-pub(crate) fn read_kept_tabs(
+pub fn read_kept_tabs(
     connection: &Connection,
 ) -> anyhow::Result<HashMap<String, KeptTabRecord>> {
     let mut statement = connection.prepare(
@@ -146,7 +146,7 @@ pub(crate) fn read_kept_tabs(
 
 /// The `extra.relaunch` of one tab: `{cwd}` for a kept tab (with
 /// `on_show: true` for a parked one), else null.
-pub(crate) fn relaunch_value(connection: &Connection, tab_id: &str) -> anyhow::Result<Value> {
+pub fn relaunch_value(connection: &Connection, tab_id: &str) -> anyhow::Result<Value> {
     let row = super::values::query_row_cached(
         connection,
         "SELECT cwd, on_show FROM kept_tabs WHERE tab_id = ?1",
@@ -159,7 +159,7 @@ pub(crate) fn relaunch_value(connection: &Connection, tab_id: &str) -> anyhow::R
 
 /// [`relaunch_value`] of each kept tab, by tab id, for a list of the
 /// session's tabs: the table is read one time, not one time for each tab.
-pub(crate) fn relaunch_values(connection: &Connection) -> anyhow::Result<HashMap<String, Value>> {
+pub fn relaunch_values(connection: &Connection) -> anyhow::Result<HashMap<String, Value>> {
     let mut statement = connection.prepare("SELECT tab_id, cwd, on_show FROM kept_tabs")?;
     let rows = statement.query_map([], |row| {
         let (cwd, on_show) = (row.get::<_, Option<String>>(1)?, row.get::<_, i64>(2)? != 0);
@@ -169,12 +169,12 @@ pub(crate) fn relaunch_values(connection: &Connection) -> anyhow::Result<HashMap
 }
 
 /// `{cwd}`, with `on_show: true` for a tab parked by `park-tabs`.
-pub(crate) fn relaunch_json(cwd: Option<&str>, on_show: bool) -> Value {
+pub fn relaunch_json(cwd: Option<&str>, on_show: bool) -> Value {
     if on_show { json!({"cwd": cwd, "on_show": true}) } else { json!({"cwd": cwd}) }
 }
 
 /// Validate kept rows before a commit.
-pub(crate) fn validate_kept_tabs(tabs: &[KeptTab]) -> anyhow::Result<()> {
+pub fn validate_kept_tabs(tabs: &[KeptTab]) -> anyhow::Result<()> {
     for KeptTab { tab_id, cwd, .. } in tabs {
         anyhow::ensure!(
             tab_id.starts_with("tab_") && tab_id.len() <= 64,
@@ -189,7 +189,7 @@ pub(crate) fn validate_kept_tabs(tabs: &[KeptTab]) -> anyhow::Result<()> {
 }
 
 /// A title cut to [`MAX_KEPT_TAB_TITLE_BYTES`]; an empty one is none.
-pub(crate) fn kept_title(title: &str) -> Option<String> {
+pub fn kept_title(title: &str) -> Option<String> {
     let mut end = title.len().min(MAX_KEPT_TAB_TITLE_BYTES);
     while !title.is_char_boundary(end) {
         end -= 1;
@@ -200,7 +200,7 @@ pub(crate) fn kept_title(title: &str) -> Option<String> {
 
 /// Record `tabs` as kept, replacing an earlier row of the same tab and
 /// pruning rows of closed tabs.
-pub(crate) fn write_kept_tabs(
+pub fn write_kept_tabs(
     transaction: &Transaction<'_>,
     tabs: &[KeptTab],
 ) -> anyhow::Result<()> {
@@ -246,7 +246,7 @@ pub(crate) fn write_kept_tabs(
 
 /// Remove the records of `tab_ids` (a cancelled keep-layout handoff).
 /// Returns the ids that had a record.
-pub(crate) fn delete_kept_tabs(
+pub fn delete_kept_tabs(
     transaction: &Transaction<'_>,
     tab_ids: &[String],
 ) -> anyhow::Result<Vec<String>> {
@@ -274,7 +274,7 @@ pub(crate) fn delete_kept_tabs(
 impl WorkspaceRegistry {
     /// The kept rows of `tab_ids` (a restart of a kept tab reads them under
     /// the registry lock, `terminal_respawn/manual.rs`).
-    pub(crate) fn kept_tabs_of(&self, tab_ids: &[String]) -> anyhow::Result<Vec<KeptTab>> {
+    pub fn kept_tabs_of(&self, tab_ids: &[String]) -> anyhow::Result<Vec<KeptTab>> {
         let db = self.connection.get();
         let mut statement = db.prepare(
             "SELECT cwd, title, on_show, last_command_json FROM kept_tabs WHERE tab_id = ?1",
@@ -299,7 +299,7 @@ impl WorkspaceRegistry {
 
     /// The id of each kept tab, read with one statement (the parked read of the output store asks for each
     /// terminal of the session, `Mux::parked_terminal_ids`).
-    pub(crate) fn kept_tab_ids(&self) -> anyhow::Result<HashSet<String>> {
+    pub fn kept_tab_ids(&self) -> anyhow::Result<HashSet<String>> {
         let db = self.connection.get();
         let mut statement = db.prepare("SELECT tab_id FROM kept_tabs")?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;

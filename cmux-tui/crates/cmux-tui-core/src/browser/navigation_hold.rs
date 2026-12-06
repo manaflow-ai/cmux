@@ -59,7 +59,7 @@ impl NavigationHold {
 
 impl crate::Mux {
     /// Raw `browser-navigate`: see [`Self::refuse_frontend_browser`].
-    pub(crate) fn navigate_browser_surface(
+    pub fn navigate_browser_surface(
         &self,
         surface: &crate::Surface,
         url: &str,
@@ -70,7 +70,7 @@ impl crate::Mux {
 
     /// A frontend-rendered page has no daemon CDP target, so raw navigation
     /// and history commands are refused instead of acknowledged and dropped.
-    pub(crate) fn refuse_frontend_browser(&self, surface: &crate::Surface) -> anyhow::Result<()> {
+    pub fn refuse_frontend_browser(&self, surface: &crate::Surface) -> anyhow::Result<()> {
         anyhow::ensure!(
             !self.is_frontend_browser_surface(surface),
             "browser surface is rendered by the frontend; drive it through its record"
@@ -119,7 +119,7 @@ impl BrowserSurface {
 
     /// A bootstrap failed for good: fail the surface, drop any held
     /// navigation and refuse new ones until a new bootstrap attempt starts.
-    pub(crate) fn abandon_attach(&self, message: String) {
+    pub fn abandon_attach(&self, message: String) {
         {
             let mut hold = self.navigation_hold.lock().unwrap();
             hold.attach_failure = Some(message.clone());
@@ -138,7 +138,7 @@ impl BrowserSurface {
         self.navigation_hold.lock().unwrap().attach_failure = None;
     }
 
-    pub(crate) fn navigate_confirmed(&self, url: &str) -> anyhow::Result<()> {
+    pub fn navigate_confirmed(&self, url: &str) -> anyhow::Result<()> {
         self.execute_confirmed(BrowserCommand::Navigate(url.to_string()))
     }
 

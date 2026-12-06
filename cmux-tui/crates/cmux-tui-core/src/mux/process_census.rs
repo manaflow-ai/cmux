@@ -163,7 +163,7 @@ pub struct GcVerdict {
 /// Whether a workspace still references a host: the answering daemon's live
 /// registry for its own root, the on-disk registry for a free root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reference<'a> {
+pub enum Reference<'a> {
     None,
     Referenced,
     /// The registry could not be read: why.
@@ -172,26 +172,26 @@ pub(crate) enum Reference<'a> {
 
 /// The facts one host is classified on.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct HostFacts<'a> {
-    pub(crate) owner: RootOwner,
+pub struct HostFacts<'a> {
+    pub owner: RootOwner,
     /// Live or indeterminate: a dead host is a stale record, not a host.
-    pub(crate) liveness: TerminalHostLiveness,
-    pub(crate) incarnation: &'a str,
-    pub(crate) held: Option<&'a HeldHost>,
-    pub(crate) reference: Reference<'a>,
-    pub(crate) shell_ended: bool,
+    pub liveness: TerminalHostLiveness,
+    pub incarnation: &'a str,
+    pub held: Option<&'a HeldHost>,
+    pub reference: Reference<'a>,
+    pub shell_ended: bool,
     /// How long it has been seen with its session guard free and no owner
     /// run since, from the earliest saved sighting (a free root only); `None`
     /// when no sighting is saved: it is seen now.
-    pub(crate) unowned_for: Option<Duration>,
+    pub unowned_for: Option<Duration>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Verdict {
-    pub(crate) state: HostState,
-    pub(crate) reason: String,
-    pub(crate) stream_held: bool,
-    pub(crate) gc: GcVerdict,
+pub struct Verdict {
+    pub state: HostState,
+    pub reason: String,
+    pub stream_held: bool,
+    pub gc: GcVerdict,
 }
 
 fn millis(duration: Duration) -> u64 {
@@ -214,7 +214,7 @@ fn refused(state: HostState, reason: impl Into<String>, refusal: &str) -> Verdic
 
 /// The census and gc rule for one live or indeterminate host. `grace` is
 /// [`unowned_host_grace`] outside tests.
-pub(crate) fn classify(facts: &HostFacts<'_>, grace: impl Fn(bool) -> Duration) -> Verdict {
+pub fn classify(facts: &HostFacts<'_>, grace: impl Fn(bool) -> Duration) -> Verdict {
     let stream_held = facts.owner == RootOwner::ThisDaemon
         && facts.held.is_some_and(|held| held.connected && held.incarnation == facts.incarnation);
     let mut verdict = classify_state(facts, grace);

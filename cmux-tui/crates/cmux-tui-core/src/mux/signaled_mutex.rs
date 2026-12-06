@@ -23,7 +23,7 @@ thread_local! {
 
 /// Marks this thread's registry locks interactive until it drops. Nested
 /// scopes are fine.
-pub(crate) struct InteractiveScope(());
+pub struct InteractiveScope(());
 
 impl Drop for InteractiveScope {
     fn drop(&mut self) {
@@ -32,7 +32,7 @@ impl Drop for InteractiveScope {
 }
 
 /// Run the rest of the current request's registry locks as interactive.
-pub(crate) fn interactive_scope() -> InteractiveScope {
+pub fn interactive_scope() -> InteractiveScope {
     INTERACTIVE.with(|depth| depth.set(depth.get().saturating_add(1)));
     InteractiveScope(())
 }
@@ -58,7 +58,7 @@ const MAX_INTERACTIVE_STREAK: usize = 4;
 /// [`MAX_INTERACTIVE_STREAK`] interactive turns in a row; then the
 /// interactive lockers step aside the same way until a plain one has had
 /// its turn.
-pub(crate) struct SignaledMutex<T> {
+pub struct SignaledMutex<T> {
     value: Mutex<T>,
     release_epoch: Mutex<u64>,
     released: Condvar,
@@ -69,7 +69,7 @@ pub(crate) struct SignaledMutex<T> {
     /// Plain lockers waiting for `value`.
     plain_waiters: AtomicUsize,
     /// Plain acquisitions so far (test probe, [`plain_turns_ahead_on_this_thread`]).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     plain_turns: std::sync::atomic::AtomicU64,
     /// Contention record with `#[track_caller]` attribution, reported by
     /// `server-stats` so lock convoys are visible without external sampling.
@@ -85,7 +85,7 @@ impl<T> SignaledMutex<T> {
             interactive_waiters: AtomicUsize::new(0),
             interactive_streak: AtomicUsize::new(0),
             plain_waiters: AtomicUsize::new(0),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             plain_turns: std::sync::atomic::AtomicU64::new(0),
             stats: crate::diagnostics::LockStats::new(),
         }
@@ -104,7 +104,7 @@ impl<T> SignaledMutex<T> {
     ) -> SignaledMutexGuard<'a, T> {
         let waited = waited_from.elapsed();
         self.stats.acquired(site, waited, blocker);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         REGISTRY_LOCKS_TAKEN.with(|taken| taken.set(taken.get() + 1));
         SignaledMutexGuard {
             value: Some(value),
@@ -117,19 +117,19 @@ impl<T> SignaledMutex<T> {
     }
 
     #[track_caller]
-    pub(crate) fn lock(&self) -> LockResult<SignaledMutexGuard<'_, T>> {
+    pub fn lock(&self) -> LockResult<SignaledMutexGuard<'_, T>> {
         debug_assert_not_journal_writer_commit();
         HeldRank::check(LockRank::WorkspaceRegistry, REGISTRY_LOCK_NAME);
         let site = std::panic::Location::caller();
         let waited_from = Instant::now();
         let blocker = self.stats.wait_started();
         let interactive = in_interactive_scope();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let turns_before = self.plain_turns.load(Ordering::Acquire);
         let locked = if interactive { self.lock_interactive() } else { self.lock_plain() };
         // Read with the lock held: each plain turn counted since `turns_before` took the lock in front of this
         // take (a plain take counts itself once, which is not in front of it).
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         PLAIN_TURNS_AHEAD.with(|ahead| {
             let turns = self.plain_turns.load(Ordering::Acquire).saturating_sub(turns_before);
             ahead.set(ahead.get() + turns.saturating_sub(u64::from(!interactive)));
@@ -175,7 +175,7 @@ impl<T> SignaledMutex<T> {
         self.interactive_streak.store(0, Ordering::Release);
         self.plain_waiters.fetch_sub(1, Ordering::AcqRel);
         // With the lock held, so a waiter that takes the lock next reads this turn.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.plain_turns.fetch_add(1, Ordering::AcqRel);
         locked
     }
@@ -183,7 +183,7 @@ impl<T> SignaledMutex<T> {
     /// How many lockers of both kinds wait for this mutex now (each from its call to its take).
     /// Work that can wait reads this before it takes the lock and stands back while a locker
     /// waits (`mux/startup_restore/restate_parts.rs`).
-    pub(crate) fn waiters(&self) -> usize {
+    pub fn waiters(&self) -> usize {
         self.interactive_waiters
             .load(Ordering::Acquire)
             .saturating_add(self.plain_waiters.load(Ordering::Acquire))
@@ -193,7 +193,7 @@ impl<T> SignaledMutex<T> {
     /// another thread holds it. The take does not queue behind the lockers
     /// that wait.
     #[track_caller]
-    pub(crate) fn try_lock_free(&self) -> Option<LockResult<SignaledMutexGuard<'_, T>>> {
+    pub fn try_lock_free(&self) -> Option<LockResult<SignaledMutexGuard<'_, T>>> {
         let (site, waited_from) = (std::panic::Location::caller(), Instant::now());
         match self.value.try_lock() {
             Ok(value) => Some(Ok(self.guard(value, site, waited_from, None))),
@@ -236,13 +236,15 @@ impl<T> SignaledMutex<T> {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[track_caller]
+    #[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
     pub(super) fn try_lock(&self) -> TryLockResult<SignaledMutexGuard<'_, T>> {
         self.try_lock_at(std::panic::Location::caller(), Instant::now(), None)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
     fn try_lock_at(
         &self,
         site: crate::diagnostics::LockSite,
@@ -260,8 +262,9 @@ impl<T> SignaledMutex<T> {
 
     /// Deadline wait. The session journal writer used it on the registry
     /// before it moved to the registry connection lock; only tests use it now.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[track_caller]
+    #[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
     pub(super) fn lock_until(
         &self,
         deadline: Instant,
@@ -310,7 +313,7 @@ impl<T> SignaledMutex<T> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static PLAIN_TURNS_AHEAD: Cell<u64> = const { Cell::new(0) };
 }
@@ -321,8 +324,8 @@ thread_local! {
 /// has not counted itself yet can add 1 to that take. Only `lock` counts: `try_lock` and `lock_until` do not. A
 /// test proves with it that a person's request does not queue behind a crowd of writers by counting turns, with
 /// no timing: a wait in wall time grows with the host's load, a place in the queue does not.
-#[cfg(test)]
-pub(crate) fn plain_turns_ahead_on_this_thread() -> u64 {
+#[cfg(any(test, feature = "test-support"))]
+pub fn plain_turns_ahead_on_this_thread() -> u64 {
     PLAIN_TURNS_AHEAD.with(Cell::get)
 }
 
@@ -341,7 +344,7 @@ fn debug_assert_not_journal_writer_commit() {
     );
 }
 
-pub(crate) struct SignaledMutexGuard<'a, T> {
+pub struct SignaledMutexGuard<'a, T> {
     value: Option<MutexGuard<'a, T>>,
     owner: &'a SignaledMutex<T>,
     site: crate::diagnostics::LockSite,
@@ -394,7 +397,7 @@ impl<T> Drop for SignaledMutexGuard<'_, T> {
 /// this thread holds state (lock order: registry -> connection -> state).
 /// Its acquisitions feed hold and wait telemetry by `#[track_caller]` site
 /// (`server-stats` `locks.state`), as the registry's do.
-pub(crate) struct StateMutex {
+pub struct StateMutex {
     value: Mutex<State>,
     stats: crate::diagnostics::LockStats,
     /// The routing tables of the last finished change (R-DAEMON-STATE stage S1): a guard that changed them publishes
@@ -406,7 +409,7 @@ pub(crate) struct StateMutex {
 }
 
 /// A held mux state lock.
-pub(crate) struct StateGuard<'a> {
+pub struct StateGuard<'a> {
     /// Dropped after `Drop::drop` records the release (fields drop after
     /// the body), so the release is recorded while the lock is held.
     guard: MutexGuard<'a, State>,
@@ -442,7 +445,7 @@ impl<'a> StateGuard<'a> {
         }
         debug_assert!(!on_writer, "the journal writer took the mux state lock");
         crate::workspace_registry::registry_connection::note_state_lock(true);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         STATE_LOCKS_TAKEN.with(|taken| taken.set(taken.get() + 1));
         let waited = waited_from.elapsed();
         stats.acquired(site, waited, blocker);
@@ -462,27 +465,27 @@ impl<'a> StateGuard<'a> {
 
 const STATE_LOCK_NAME: &str = "mux.state";
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static STATE_LOCKS_TAKEN: Cell<u64> = const { Cell::new(0) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static REGISTRY_LOCKS_TAKEN: Cell<u64> = const { Cell::new(0) };
 }
 
 /// How many times this thread has taken the workspace registry lock (test hook): a test proves a read never takes
 /// the writer's lock by counting, with no timing (REGISTRY WAL, the snapshot read).
-#[cfg(test)]
-pub(crate) fn registry_locks_taken_on_this_thread() -> u64 {
+#[cfg(any(test, feature = "test-support"))]
+pub fn registry_locks_taken_on_this_thread() -> u64 {
     REGISTRY_LOCKS_TAKEN.with(Cell::get)
 }
 
 /// How many times this thread has taken the mux state lock (test hook): a test proves a path never takes the session
 /// lock by counting, with no timing (TYPING UNDER LOAD F4).
-#[cfg(test)]
-pub(crate) fn state_locks_taken_on_this_thread() -> u64 {
+#[cfg(any(test, feature = "test-support"))]
+pub fn state_locks_taken_on_this_thread() -> u64 {
     STATE_LOCKS_TAKEN.with(Cell::get)
 }
 
@@ -524,7 +527,7 @@ impl DerefMut for StateGuard<'_> {
 
 impl StateMutex {
     /// `publish_routes` is the mux's stage S1 switch (R-DAEMON-STATE).
-    pub(crate) fn new(state: State, publish_routes: bool) -> Self {
+    pub fn new(state: State, publish_routes: bool) -> Self {
         let routes = arc_swap::ArcSwap::from_pointee(if publish_routes {
             crate::route_table::RouteSnapshot::of(&state)
         } else {
@@ -539,8 +542,8 @@ impl StateMutex {
     }
 
     /// Turns route publication on or off (tests); on, the current tables are published first, under the lock.
-    #[cfg(test)]
-    pub(crate) fn set_route_publishing_for_test(&self, on: bool) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_route_publishing_for_test(&self, on: bool) {
         let state = self.value.lock().unwrap_or_else(PoisonError::into_inner);
         let snapshot = if on {
             crate::route_table::RouteSnapshot::of(&state)
@@ -552,24 +555,24 @@ impl StateMutex {
     }
 
     /// Whether a writer panicked while it held the session state.
-    pub(crate) fn is_poisoned(&self) -> bool {
+    pub fn is_poisoned(&self) -> bool {
         self.value.is_poisoned()
     }
 
     /// The routing tables as of the last finished change: one atomic load, never a wait (R-DAEMON-STATE stage S1).
-    pub(crate) fn routes(
+    pub fn routes(
         &self,
     ) -> arc_swap::Guard<std::sync::Arc<crate::route_table::RouteSnapshot>> {
         self.routes.load()
     }
 
     /// Hold and wait telemetry by site (`server-stats` `locks.state`).
-    pub(crate) fn stats(&self) -> &crate::diagnostics::LockStats {
+    pub fn stats(&self) -> &crate::diagnostics::LockStats {
         &self.stats
     }
 
     #[track_caller]
-    pub(crate) fn lock(&self) -> LockResult<StateGuard<'_>> {
+    pub fn lock(&self) -> LockResult<StateGuard<'_>> {
         HeldRank::check(LockRank::MuxState, STATE_LOCK_NAME);
         let site = std::panic::Location::caller();
         let waited_from = Instant::now();
@@ -590,7 +593,7 @@ impl StateMutex {
     /// `resource_api/committed_snapshot.rs`).
     /// A try cannot deadlock, so it skips the rank check `lock` makes.
     #[track_caller]
-    pub(crate) fn try_lock(&self) -> TryLockResult<StateGuard<'_>> {
+    pub fn try_lock(&self) -> TryLockResult<StateGuard<'_>> {
         let site = std::panic::Location::caller();
         let waited_from = Instant::now();
         match self.value.try_lock() {
@@ -608,7 +611,7 @@ impl StateMutex {
 /// waits for a journal writer receipt while it holds one: it drops it first
 /// (the writer needs the connection, and state readers must not queue
 /// behind the disk).
-pub(crate) struct PinnedState<'a> {
+pub struct PinnedState<'a> {
     state: StateGuard<'a>,
     _connection: RegistryConnectionPin,
 }
@@ -631,8 +634,8 @@ impl Mux {
     /// The test hook a state mutation runs after the part that reads the
     /// session (`set_state_commit_after_apply_hook_for_test`); nothing
     /// outside tests.
-    pub(crate) fn run_state_commit_after_apply_hook(&self) {
-        #[cfg(test)]
+    pub fn run_state_commit_after_apply_hook(&self) {
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(hook) = self.state_commit_after_apply.lock().unwrap().clone() {
             hook();
         }
@@ -646,7 +649,7 @@ impl Mux {
     /// commits that arrived since (cx-g1fa.3): their state updates and
     /// revisions land before this flow reads state.
     #[track_caller]
-    pub(crate) fn lock_state_pinned(
+    pub fn lock_state_pinned(
         &self,
         registry: &WorkspaceRegistry,
     ) -> LockResult<PinnedState<'_>> {

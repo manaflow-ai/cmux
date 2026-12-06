@@ -22,18 +22,18 @@ use crate::terminal_end::TerminalEnd;
 use crate::terminal_loss_cause::{cause_summary, cause_text, crash_path, read_crash};
 
 /// File name of the loss log in the session state directory.
-pub(crate) const LOSS_LOG_FILE: &str = "terminal-losses.jsonl";
+pub const LOSS_LOG_FILE: &str = "terminal-losses.jsonl";
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
 const MAX_SIGNAL_LINES: usize = 64;
 
 /// The host's signal breadcrumbs for the discovery record at `record_path`.
-pub(crate) fn signals_path(record_path: &Path) -> PathBuf {
+pub fn signals_path(record_path: &Path) -> PathBuf {
     record_path.with_extension("signals")
 }
 
 /// Remove a host's signal breadcrumbs and crash sidecar (its terminal ended
 /// or its host was replaced, and that was recorded).
-pub(crate) fn remove_signals(record_path: &Path) {
+pub fn remove_signals(record_path: &Path) {
     let _ = fs::remove_file(signals_path(record_path));
     let _ = fs::remove_file(crash_path(record_path));
 }
@@ -56,7 +56,7 @@ fn read_signals(record_path: &Path, incarnation: Option<&str>) -> Vec<serde_json
 }
 
 /// The loss line for a host-lost terminal; `None` for any other end.
-pub(crate) fn loss_line(
+pub fn loss_line(
     record_path: &Path,
     terminal_id: &str,
     incarnation: Option<&str>,
@@ -86,7 +86,7 @@ pub(crate) fn loss_line(
 /// already durable then: an owner stopped right after the exit is visible
 /// still names it on the dead tab after its restart. The breadcrumbs are
 /// removed after the commit ([`HostLoss::record`]).
-pub(crate) struct HostLoss {
+pub struct HostLoss {
     record_path: PathBuf,
     terminal_id: String,
     line: Option<serde_json::Value>,
@@ -96,7 +96,7 @@ pub(crate) struct HostLoss {
 impl HostLoss {
     /// Reads the loss of `terminal_id` (no line for an end that is not a
     /// host loss). Read-only: nothing is removed or appended.
-    pub(crate) fn read(
+    pub fn read(
         record_path: &Path,
         terminal_id: &str,
         incarnation: Option<&str>,
@@ -116,7 +116,7 @@ impl HostLoss {
 
     /// Appends the loss to the session's loss log, once. Best effort: a
     /// failure never affects the exit commit.
-    pub(crate) fn log(&mut self) {
+    pub fn log(&mut self) {
         if std::mem::replace(&mut self.logged, true) {
             return;
         }
@@ -132,7 +132,7 @@ impl HostLoss {
     }
 
     /// The loss's structured cause (tab `end.cause`), if the host left one.
-    pub(crate) fn cause(&self) -> Option<&serde_json::Value> {
+    pub fn cause(&self) -> Option<&serde_json::Value> {
         self.line.as_ref()?.get("summary").filter(|summary| !summary.is_null())
     }
 
@@ -140,7 +140,7 @@ impl HostLoss {
     /// breadcrumbs (also for an end that is not a loss), so a later
     /// incarnation never inherits them. Best effort: a failure never affects
     /// the exit commit.
-    pub(crate) fn record(mut self) {
+    pub fn record(mut self) {
         self.log();
         remove_signals(&self.record_path);
     }
@@ -149,7 +149,7 @@ impl HostLoss {
 /// The structured cause of the last loss of each terminal in the loss log
 /// next to the record directory `root` (the current file, then the rotated
 /// one), so an owner that restarts still names it on the dead tab.
-pub(crate) fn logged_summaries(
+pub fn logged_summaries(
     root: &Path,
 ) -> std::collections::HashMap<String, serde_json::Value> {
     let mut summaries = std::collections::HashMap::new();
@@ -175,7 +175,7 @@ pub(crate) fn logged_summaries(
 /// shell (cx-6so.49 L1.2) and remove the dead host's breadcrumbs. A
 /// replacement is not a loss: the terminal keeps its incarnation and shell.
 #[cfg(unix)]
-pub(crate) fn record_host_replaced(
+pub fn record_host_replaced(
     record_path: &Path,
     terminal_id: &str,
     incarnation: &str,
@@ -212,7 +212,7 @@ pub(crate) fn record_host_replaced(
 /// What a respawned terminal's new shell was given to run, as decided at
 /// the respawn (before its prompt shows).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Prefilled {
+pub enum Prefilled {
     /// An agent resume command (`claude --resume`, `codex resume`), run once
     /// the shell's own empty prompt shows; skipped (and named on the marker
     /// line) when it does not.
@@ -230,7 +230,7 @@ pub(crate) enum Prefilled {
 }
 
 impl Prefilled {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Harness => "harness",
             Self::Resume => "resume",
@@ -242,7 +242,7 @@ impl Prefilled {
 }
 
 /// The respawn line for `terminal_id` (cx-6so.49 L2).
-pub(crate) fn respawn_line(
+pub fn respawn_line(
     terminal_id: &str,
     (old_incarnation, new_incarnation): (&str, &str),
     cause: &str,
@@ -263,7 +263,7 @@ pub(crate) fn respawn_line(
 /// Append that terminal `terminal_id`, whose shell was lost with its host
 /// (`cause`, the `host_lost` reason), runs a new shell under the same id
 /// (cx-6so.49 L2). `root` is the terminal-host record directory.
-pub(crate) fn record_terminal_respawned(
+pub fn record_terminal_respawned(
     root: &Path,
     terminal_id: &str,
     incarnations: (&str, &str),
@@ -286,7 +286,7 @@ pub(crate) fn record_terminal_respawned(
 /// external stop of the owner is named. `root` is the terminal-host record
 /// directory.
 #[cfg(unix)]
-pub(crate) fn record_daemon_signal(
+pub fn record_daemon_signal(
     root: &Path,
     signal: i32,
     (sender_pid, sender_uid): (i32, Option<u32>),
@@ -317,14 +317,14 @@ pub(crate) fn record_daemon_signal(
 
 /// Next to [`LOSS_LOG_FILE`]: each terminal host `cmux gc --apply` ended or
 /// failed to end, with the proof it was an orphan.
-pub(crate) const GC_LOG_FILE: &str = "terminal-host-gc.jsonl";
+pub const GC_LOG_FILE: &str = "terminal-host-gc.jsonl";
 
 /// Append one `cmux gc` line (`line`, which carries its own `event`: the
 /// intent before an end is asked for, then its outcome) to the gc log of the
 /// state root that holds `record_path`'s record directory, rotated as the
 /// loss log is. Returns the log's path once the line is written, else the
 /// error: a caller reports a log it did not write, never one it did.
-pub(crate) fn record_host_gc(
+pub fn record_host_gc(
     record_path: &Path,
     line: &serde_json::Value,
 ) -> std::io::Result<PathBuf> {
@@ -368,4 +368,4 @@ fn try_append_rotating(log: &Path, line: &serde_json::Value) -> std::io::Result<
 /// see each other's losses.
 #[cfg(test)]
 #[path = "terminal_loss_log_log_hook_tests.rs"]
-pub(crate) mod log_hook;
+pub mod log_hook;

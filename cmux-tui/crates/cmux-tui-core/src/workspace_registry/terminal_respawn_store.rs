@@ -39,7 +39,7 @@ const RESPAWN_ORIGIN: &str = "cmux-tui-runtime";
 
 /// The previous screen of a terminal as one VT replay.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TerminalReplay {
+pub struct TerminalReplay {
     pub cols: u16,
     pub rows: u16,
     pub bytes: Vec<u8>,
@@ -57,7 +57,7 @@ impl WorkspaceRegistry {
     /// revision, or `None` when the terminal was closed, relaunched or ended
     /// otherwise. `old_incarnation` None matches only a user restart of a row
     /// left without one by a respawn launch that failed after this step.
-    pub(crate) fn begin_terminal_respawn(
+    pub fn begin_terminal_respawn(
         &mut self,
         terminal_id: &str,
         old_incarnation: Option<&str>,
@@ -116,7 +116,7 @@ impl WorkspaceRegistry {
     /// `terminal_snapshot` is the public terminal value to publish (its `id`
     /// must be the terminal's public id). Returns the terminal and resource
     /// revisions, or `None` when a close won meanwhile.
-    pub(crate) fn commit_terminal_respawned(
+    pub fn commit_terminal_respawned(
         &mut self,
         terminal_id: &str,
         incarnation: &str,
@@ -216,7 +216,7 @@ impl WorkspaceRegistry {
 
     /// The replay of terminal `terminal_public_id` in the latest journal
     /// checkpoint that captured it, verified against its digest.
-    pub(crate) fn latest_checkpoint_terminal_replay(
+    pub fn latest_checkpoint_terminal_replay(
         &self,
         terminal_public_id: &str,
     ) -> anyhow::Result<Option<TerminalReplay>> {

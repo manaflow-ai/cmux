@@ -27,7 +27,7 @@ mod closed;
 mod commands;
 mod hidden_doc;
 mod journal_feed;
-pub(crate) mod ledger;
+pub mod ledger;
 mod merged;
 mod pages;
 mod sources;
@@ -41,37 +41,37 @@ use crate::Mux;
 use crate::resource::{ResourceError, ResourceOperation};
 use crate::resource_router::ParsedResourceRequest;
 
-pub(crate) use merged::HistoryHost;
+pub use merged::HistoryHost;
 use pages::run;
 
 /// Advertised in identify: the daemon answers `history.*` and publishes
 /// `history-changed`.
-pub(crate) const CAPABILITY: &str = "history-v1";
+pub const CAPABILITY: &str = "history-v1";
 /// Advertised in identify: `history.clear` takes `until_ms`, the end of a
 /// clear that waited in the app's queue (its click time).
-pub(crate) const CLEAR_UNTIL_CAPABILITY: &str = "history-clear-until-v1";
+pub const CLEAR_UNTIL_CAPABILITY: &str = "history-clear-until-v1";
 /// The one history operation only the user may run (request_origin.rs
 /// gate A2): it deletes the undo of a delete.
-pub(crate) const PURGE_OPERATION: &str = "history.backups.purge";
+pub const PURGE_OPERATION: &str = "history.backups.purge";
 /// Page visits and their titles come from the hosting app, the verified
 /// app connection (origin user): a forged visit cannot come from an agent.
-pub(crate) const RECORD_OPERATION: &str = "history.visit.record";
-pub(crate) const TITLE_OPERATION: &str = "history.visit.title";
+pub const RECORD_OPERATION: &str = "history.visit.record";
+pub const TITLE_OPERATION: &str = "history.visit.title";
 /// The app hands over its own visit log from before the daemon owned page
 /// history, by path: only the verified app may make the daemon read a file.
-pub(crate) const IMPORT_OPERATION: &str = "history.visit.import";
+pub const IMPORT_OPERATION: &str = "history.visit.import";
 /// The location trail's steps come from the hosting app (the window the
 /// person moved in), the verified app connection: an agent cannot add a
 /// place the person never went to.
-pub(crate) const TRAIL_RECORD_OPERATION: &str = "history.trail.record";
+pub const TRAIL_RECORD_OPERATION: &str = "history.trail.record";
 
 /// `history.entries.list` answers at most this many entries.
-pub(crate) const MAX_LIST: usize = 5000;
+pub const MAX_LIST: usize = 5000;
 /// `history.entries.remove` takes at most this many ids.
-pub(crate) const MAX_IDS: usize = 1000;
+pub const MAX_IDS: usize = 1000;
 const DEFAULT_LIMIT: usize = 500;
 
-pub(crate) fn handles(operation: ResourceOperation) -> bool {
+pub fn handles(operation: ResourceOperation) -> bool {
     matches!(
         operation,
         ResourceOperation::HistoryEntriesList
@@ -92,7 +92,7 @@ pub(crate) fn handles(operation: ResourceOperation) -> bool {
 /// Answers one `history.*` request. Reads answer at once; a mutation runs
 /// once per idempotency key (a retry answers the first result and changes
 /// nothing again), then emits `history-changed` for the kinds it changed.
-pub(crate) fn dispatch(
+pub fn dispatch(
     mux: &Arc<Mux>,
     request: ParsedResourceRequest,
 ) -> Result<Value, ResourceError> {
@@ -136,7 +136,7 @@ pub(crate) fn dispatch(
 /// passes the router's catalog check, so a test of the handler alone also
 /// fails on an answer that the router refuses to send.
 #[cfg(test)]
-pub(crate) fn list_for_test(
+pub fn list_for_test(
     mux: &Arc<Mux>,
     fields: &Map<String, Value>,
 ) -> Result<Value, ResourceError> {
@@ -151,13 +151,13 @@ pub(crate) fn list_for_test(
 /// daemon's own budget). With zero the list answers while its fold is behind
 /// the journal head, as it does after a start on a large journal.
 #[cfg(test)]
-pub(crate) fn set_list_fold_budget_for_test(mux: &Mux, budget: Option<std::time::Duration>) {
+pub fn set_list_fold_budget_for_test(mux: &Mux, budget: Option<std::time::Duration>) {
     mux.history.set_list_fold_budget_for_test(budget);
 }
 
 /// One `history.*` mutation for a test, with no request envelope.
 #[cfg(test)]
-pub(crate) fn mutate_for_test(
+pub fn mutate_for_test(
     mux: &Arc<Mux>,
     key: &str,
     operation: &str,
@@ -172,7 +172,7 @@ pub(crate) fn mutate_for_test(
 /// Saves the agent fold as if it had never been saved, the way the history
 /// feed does after a fold, and returns the cursor it saved.
 #[cfg(test)]
-pub(crate) fn resave_agent_fold_for_test(mux: &Mux) -> u64 {
+pub fn resave_agent_fold_for_test(mux: &Mux) -> u64 {
     let _turn = mux.history.turn();
     let cursor = mux.history.mark_unsaved_for_test();
     mux.history.save(mux);
@@ -181,7 +181,7 @@ pub(crate) fn resave_agent_fold_for_test(mux: &Mux) -> u64 {
 
 /// Logs a `history.trail.record` the origin rules refused on `client` (the
 /// trail's failure log, cx-hnmbt.14).
-pub(crate) fn log_trail_refusal(mux: &Mux, client: u64, error: &ResourceError) {
+pub fn log_trail_refusal(mux: &Mux, client: u64, error: &ResourceError) {
     let (code, message, details) = (&error.code, &error.message, &error.details);
     trail::log(mux, format!("refused on client {client} ({code}: {message} {details})"));
 }
@@ -191,7 +191,7 @@ fn invalid(field: &str, reason: impl Into<String>) -> ResourceError {
 }
 
 /// The clock the module uses.
-pub(crate) fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
@@ -218,7 +218,7 @@ fn day_start_ms(fields: &Map<String, Value>, now_ms: i64) -> Result<i64, Resourc
 
 /// Local midnight of today in the daemon's time zone.
 #[cfg(unix)]
-pub(crate) fn local_day_start_ms(now_ms: i64) -> i64 {
+pub fn local_day_start_ms(now_ms: i64) -> i64 {
     let secs = now_ms.div_euclid(1000) as libc::time_t;
     // SAFETY: localtime_r writes only into `tm`, which outlives the call.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -232,7 +232,7 @@ pub(crate) fn local_day_start_ms(now_ms: i64) -> i64 {
 
 /// UTC midnight: no local time zone lookup on this platform yet.
 #[cfg(not(unix))]
-pub(crate) fn local_day_start_ms(now_ms: i64) -> i64 {
+pub fn local_day_start_ms(now_ms: i64) -> i64 {
     now_ms - now_ms.rem_euclid(86_400_000)
 }
 

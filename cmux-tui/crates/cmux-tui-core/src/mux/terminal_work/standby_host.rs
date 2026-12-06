@@ -35,7 +35,7 @@ struct StandbyState {
 }
 
 /// The spare host slot of one owner (cap one).
-pub(crate) struct StandbyHostSlot {
+pub struct StandbyHostSlot {
     state: Mutex<StandbyState>,
     /// Starts a spare process ([`StandbyTerminalHost::spawn`]; tests start a
     /// stand-in that also waits on its stdin).
@@ -57,7 +57,7 @@ impl StandbyHostSlot {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn with_spawner(spawn: fn() -> anyhow::Result<StandbyTerminalHost>) -> Self {
+    pub fn with_spawner(spawn: fn() -> anyhow::Result<StandbyTerminalHost>) -> Self {
         Self {
             state: Mutex::default(),
             spawn,
@@ -69,7 +69,7 @@ impl StandbyHostSlot {
     /// The spare for a new tab, if one is alive; marks spares as wanted.
     /// A spare killed before adoption is dropped here: the tab launches as
     /// before, with no error.
-    pub(crate) fn take(&self) -> Option<StandbyTerminalHost> {
+    pub fn take(&self) -> Option<StandbyTerminalHost> {
         let mut host = {
             let mut state = self.state();
             state.wanted = true;
@@ -108,7 +108,7 @@ impl StandbyHostSlot {
     /// is dropped and no new one starts; back to normal, the next new tab
     /// refills it.
     #[cfg(any(target_os = "macos", test))]
-    pub(crate) fn set_memory_pressure(&self, pressured: bool) {
+    pub fn set_memory_pressure(&self, pressured: bool) {
         let host = {
             let mut state = self.state();
             state.suppressed = pressured;
@@ -118,18 +118,18 @@ impl StandbyHostSlot {
     }
 
     #[cfg(test)]
-    pub(crate) fn has_spare(&self) -> bool {
+    pub fn has_spare(&self) -> bool {
         self.state().host.is_some()
     }
 
     #[cfg(test)]
-    pub(crate) fn finish_refill_for_test(&self, host: StandbyTerminalHost) {
+    pub fn finish_refill_for_test(&self, host: StandbyTerminalHost) {
         self.state().refilling = true;
         self.finish_refill(Some(host));
     }
 
     /// Starts one refill on `pool` when a spare is wanted and none exists.
-    pub(crate) fn refill(self: &Arc<Self>, pool: &super::TerminalWorkPool) {
+    pub fn refill(self: &Arc<Self>, pool: &super::TerminalWorkPool) {
         if !self.begin_refill() {
             return;
         }

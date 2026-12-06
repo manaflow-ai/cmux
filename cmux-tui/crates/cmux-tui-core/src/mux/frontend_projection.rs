@@ -103,7 +103,7 @@ impl Mux {
         Ok(commit)
     }
 
-    pub(crate) fn resource_put_frontend_projection_selected(
+    pub fn resource_put_frontend_projection_selected(
         &self,
         selectors: crate::ResourceSelectors,
         projection_id: &FrontendProjectionPublicId,

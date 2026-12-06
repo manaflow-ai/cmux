@@ -15,12 +15,13 @@ ROOT = Path(__file__).resolve().parents[2]
 TUI = ROOT / "cmux-tui"
 SPEC = TUI / "spec"
 BINDINGS = TUI / "bindings"
-SERVER = TUI / "crates/cmux-tui-core/src/server.rs"
+SERVER = TUI / "crates/cmux-tui-core-server/src/server.rs"
+CORE_SRC = TUI / "crates/cmux-tui-core/src"
 RUNTIME_NAMED_REQUEST_REFS = {
-    "crate::conversation_store::ImportedMessage": "ConversationImportMessage",
+    "cmux_tui_core::conversation_store::ImportedMessage": "ConversationImportMessage",
     "BrowserProviderTargetRequest": "BrowserProviderTarget",
-    "crate::FrontendJournalEvent": "FrontendJournalEvent",
-    "crate::ResourceSelectors": "ResourceSelectors",
+    "cmux_tui_core::FrontendJournalEvent": "FrontendJournalEvent",
+    "cmux_tui_core::ResourceSelectors": "ResourceSelectors",
     "ProtocolKeyInput": "TerminalKeyInput",
     "TabRef": "TabRef",
     "PaneRef": "PaneRef",
@@ -30,12 +31,12 @@ RUNTIME_NAMED_REQUEST_REFS = {
     "HostSizePolicyRequest": "HostSizePolicyRequest",
     "ClientIdentityWire": "SizingIdentity",
     "SplitRespawnRequest": "SplitRespawn",
-    "crate::mux::CloseReason": "CloseReason",
-    "crate::resource_name::NameSource": "NameSource",
+    "cmux_tui_core::mux::CloseReason": "CloseReason",
+    "cmux_tui_core::resource_name::NameSource": "NameSource",
     "AgentSessionParams": "AgentSessionSource",
     "ConversationTabSplitParams": "ConversationTabSplit",
     "TabPlaceRequest": "TabPlace",
-    "crate::model::ColumnDock": "ColumnPin",
+    "cmux_tui_core::model::ColumnDock": "ColumnPin",
     "SnapshotHave": "SnapshotRequestHave",
     "RowMarkerPoint": "RowMarkerPoint",
     "RowHeight": "RowHeight",
@@ -44,10 +45,10 @@ RUNTIME_NAMED_REQUEST_REFS = {
     "cmd_workspaces::KnownTree": "ListWorkspacesKnown",
     "list_workspaces_delta::DeltaCursor": "ListWorkspacesSince",
     "frontend_browser_history::FirstTabParams": "WorkspaceFirstTab",
-    "crate::command_context::Intent": "TerminalCommandContextIntent",
-    "crate::remote_host::AppPermissions": "RemoteHostAppPermissions",
-    "crate::SplitSizingPolicy": "SplitSizingPolicy",
-    "crate::CloseSizingPolicy": "CloseSizingPolicy",
+    "cmux_tui_core::command_context::Intent": "TerminalCommandContextIntent",
+    "cmux_tui_core::remote_host::AppPermissions": "RemoteHostAppPermissions",
+    "cmux_tui_core::SplitSizingPolicy": "SplitSizingPolicy",
+    "cmux_tui_core::CloseSizingPolicy": "CloseSizingPolicy",
 }
 
 # Request fields the server takes as raw JSON and then decodes element by
@@ -226,15 +227,21 @@ def runtime_command_fields() -> dict[str, dict[str, RuntimeField]]:
             index += 1
             continue
         # A request struct in a handler module: `Variant(module::Params)`
-        # reads `server/<module>.rs`; `Variant(crate::module::Params)` reads
-        # the crate-level `src/<module>.rs`.
+        # reads `server/<module>.rs`; `Variant(cmux_tui_core::module::Params)`
+        # reads `cmux-tui-core/src/<module>.rs`; `Variant(crate::module::Params)`
+        # reads `cmux-tui-core-server/src/<module>.rs`.
         external = re.fullmatch(
-            r"    ([A-Z][A-Za-z0-9]*)\((crate::)?([a-z_]+)::([A-Z][A-Za-z0-9]*)\),",
+            r"    ([A-Z][A-Za-z0-9]*)\((cmux_tui_core::|crate::)?([a-z_]+)::([A-Z][A-Za-z0-9]*)\),",
             line,
         )
         if external:
-            variant, crate_level, module, request_type = external.groups()
-            module_dir = SERVER.parent if crate_level else SERVER.with_suffix("")
+            variant, prefix, module, request_type = external.groups()
+            if prefix == "cmux_tui_core::":
+                module_dir = CORE_SRC
+            elif prefix == "crate::":
+                module_dir = SERVER.parent
+            else:
+                module_dir = SERVER.with_suffix("")
             module_path = module_dir / f"{module}.rs"
             try:
                 module_source = module_path.read_text(encoding="utf-8")

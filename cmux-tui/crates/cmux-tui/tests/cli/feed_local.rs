@@ -7,7 +7,7 @@
 
 use std::os::unix::net::UnixStream;
 
-use cmux_tui_core::server::frontend_proof::{NONCE_LEN, hello_proof, unhex};
+use cmux_tui_core_server::frontend_proof::{NONCE_LEN, hello_proof, unhex};
 use serde_json::{Value, json};
 
 use super::*;

@@ -26,7 +26,7 @@ impl Surface {
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn set_kitty_graphics_limits(
+    pub fn set_kitty_graphics_limits(
         &self,
         bytes: u64,
         inflight_bytes: u64,
@@ -41,7 +41,7 @@ impl Surface {
         )
     }
 
-    pub(crate) fn set_kitty_graphics_limits_until(
+    pub fn set_kitty_graphics_limits_until(
         &self,
         requested: KittyGraphicsLimits,
         deadline: Instant,
@@ -113,7 +113,7 @@ impl Surface {
     /// viewport-text transition is applied. Callers can snapshot terminal
     /// state after reading this value, then wait on the same revision without
     /// losing an intervening update.
-    pub(crate) fn terminal_stream_revision(&self) -> ghostty_vt::Result<u64> {
+    pub fn terminal_stream_revision(&self) -> ghostty_vt::Result<u64> {
         let Some(pty) = self.as_pty() else {
             return Err(ghostty_vt::Error::InvalidValue);
         };
@@ -121,8 +121,8 @@ impl Surface {
     }
 
     /// [`Self::terminal_screen_snapshot_with`] of the live screen's rows.
-    #[cfg(test)]
-    pub(crate) fn terminal_screen_snapshot(&self) -> anyhow::Result<TerminalScreenSnapshot> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn terminal_screen_snapshot(&self) -> anyhow::Result<TerminalScreenSnapshot> {
         self.terminal_screen_snapshot_with(ScreenText::Rows)
     }
 
@@ -131,7 +131,7 @@ impl Surface {
     /// for), generic terminal metadata, and stream revision while the parser
     /// lock is held. This is the only screen-read path that can safely use
     /// the revision as a scheduling watermark.
-    pub(crate) fn terminal_screen_snapshot_with(
+    pub fn terminal_screen_snapshot_with(
         &self,
         text: ScreenText,
     ) -> anyhow::Result<TerminalScreenSnapshot> {
@@ -162,7 +162,7 @@ impl Surface {
         })
     }
 
-    pub(crate) fn subscribe_terminal_stream_change(
+    pub fn subscribe_terminal_stream_change(
         &self,
     ) -> ghostty_vt::Result<TerminalStreamSubscription<'_>> {
         let Some(pty) = self.as_pty() else {
@@ -173,7 +173,7 @@ impl Surface {
 
     /// Wait until PTY output advances beyond `observed`, or until `deadline`.
     /// Unlike an attach stream, this wakeup is coalesced and cannot overflow.
-    pub(crate) fn wait_for_terminal_stream_change(
+    pub fn wait_for_terminal_stream_change(
         &self,
         observed: u64,
         deadline: Option<Instant>,
@@ -184,8 +184,8 @@ impl Surface {
         Ok(pty.stream_progress.wait_for_change_until(observed, deadline))
     }
 
-    #[cfg(test)]
-    pub(crate) fn apply_stream_output_for_test(&self, bytes: &[u8]) -> Option<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn apply_stream_output_for_test(&self, bytes: &[u8]) -> Option<()> {
         let pty = self.as_pty()?;
         let mut term = pty.term.lock().unwrap();
         term.vt_write(bytes);
@@ -197,8 +197,8 @@ impl Surface {
 
     /// Apply PTY bytes the way the local reader does: parse them under the
     /// terminal lock and publish the normalized bytes to byte attachments.
-    #[cfg(test)]
-    pub(crate) fn apply_local_pty_output_for_test(&self, bytes: &[u8]) -> Option<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn apply_local_pty_output_for_test(&self, bytes: &[u8]) -> Option<()> {
         let pty = self.as_pty()?;
         let mut term = pty.term.lock().unwrap();
         let normalized = term.vt_write_with_normalized(bytes).into_owned();
@@ -207,13 +207,13 @@ impl Surface {
         Some(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn terminal_stream_waiter_count_for_test(&self) -> Option<usize> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn terminal_stream_waiter_count_for_test(&self) -> Option<usize> {
         Some(self.as_pty()?.stream_progress.waiter_count())
     }
 
-    #[cfg(test)]
-    pub(crate) fn terminal_stream_subscription_count_for_test(&self) -> Option<u64> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn terminal_stream_subscription_count_for_test(&self) -> Option<u64> {
         Some(self.as_pty()?.stream_progress.resource_subscription_count())
     }
 
@@ -226,7 +226,7 @@ impl Surface {
 
     /// [`Self::try_with_terminal`] for a reader that only looks: a parked
     /// mirror stays parked (`TerminalMirror::with_terminal_kept_parked`).
-    pub(crate) fn try_with_terminal_kept_parked<R>(
+    pub fn try_with_terminal_kept_parked<R>(
         &self,
         look: impl FnOnce(&ParkedLook) -> Option<R>,
         f: impl FnOnce(&mut Terminal, Option<&ParkedLook>) -> R,
@@ -241,7 +241,7 @@ impl Surface {
     /// terminal/output fence is held. The synthetic CAN bytes are published to
     /// byte attachments before the fence is released, so their parsers stay
     /// synchronized with the authoritative terminal.
-    pub(crate) fn discard_unreplayable_replay_with<R>(
+    pub fn discard_unreplayable_replay_with<R>(
         &self,
         f: impl FnOnce(&mut Terminal) -> R,
     ) -> anyhow::Result<Option<R>> {

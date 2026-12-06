@@ -193,7 +193,7 @@ fn wait(global: &GlobalArgs, selector: &str, until: Until, timeout: Option<Durat
         Err(code) => return code,
     };
     let deadline = timeout.and_then(|timeout| Instant::now().checked_add(timeout));
-    let held = cmux_tui_core::server::connect_session_socket(&socket, derived)
+    let held = cmux_tui_core_server::connect_session_socket(&socket, derived)
         .map_err(|error| Failure::Local {
             error: json!({
                 "code": "socket.unreachable",

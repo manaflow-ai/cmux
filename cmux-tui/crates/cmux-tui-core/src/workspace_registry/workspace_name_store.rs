@@ -15,7 +15,7 @@ use crate::resource_name::{NAME_PINNED, NameSource, is_default_workspace_name, n
 /// Older daemons keep opening the registry and omit both columns on their
 /// writes; the trigger makes such a rename a user rename that advances the
 /// name revision, so a pending automatic callback cannot overwrite it.
-pub(crate) fn migrate_workspace_name_authority(connection: &Connection) -> anyhow::Result<()> {
+pub fn migrate_workspace_name_authority(connection: &Connection) -> anyhow::Result<()> {
     let columns = connection
         .prepare("PRAGMA table_info(workspaces)")?
         .query_map([], |row| row.get::<_, String>(1))?
@@ -54,7 +54,7 @@ pub(crate) fn migrate_workspace_name_authority(connection: &Connection) -> anyho
 }
 
 /// The provenance a `workspaces` row stores.
-pub(crate) fn stored_name_provenance(
+pub fn stored_name_provenance(
     source: &str,
     revision: i64,
 ) -> anyhow::Result<(NameSource, u64)> {
@@ -63,7 +63,7 @@ pub(crate) fn stored_name_provenance(
 }
 
 /// The provenance columns a `workspaces` write stores.
-pub(crate) fn sql_name_provenance(
+pub fn sql_name_provenance(
     source: NameSource,
     revision: u64,
 ) -> anyhow::Result<(&'static str, i64)> {
@@ -73,10 +73,10 @@ pub(crate) fn sql_name_provenance(
 }
 
 /// The name a `workspaces` row stores, as the commit's transaction reads it.
-pub(crate) struct StoredName<'a> {
-    pub(crate) name: &'a str,
-    pub(crate) source: NameSource,
-    pub(crate) revision: u64,
+pub struct StoredName<'a> {
+    pub name: &'a str,
+    pub source: NameSource,
+    pub revision: u64,
 }
 
 /// Refuses a workspace write whose name provenance storage has moved past.
@@ -87,7 +87,7 @@ pub(crate) struct StoredName<'a> {
 /// keeps the stored provenance passes; a rename must advance it by exactly one
 /// revision; anything else is `revision.conflict`. An automatic rename over a
 /// stored user name is refused as in memory.
-pub(crate) fn fence_stored_name(
+pub fn fence_stored_name(
     stored: Option<StoredName<'_>>,
     desired: &RegistryWorkspace,
 ) -> anyhow::Result<()> {
@@ -136,7 +136,7 @@ pub(crate) fn fence_stored_name(
 }
 
 /// [`fence_stored_name`] against the live row for `desired.key`.
-pub(crate) fn fence_stored_row(
+pub fn fence_stored_row(
     transaction: &Transaction<'_>,
     desired: &RegistryWorkspace,
 ) -> anyhow::Result<()> {

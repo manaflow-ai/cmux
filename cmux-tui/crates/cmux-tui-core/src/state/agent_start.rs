@@ -32,13 +32,13 @@ use crate::Mux;
 use crate::resource::ResourceError;
 
 /// Advertised by `identify` once `workspace.agent_start.get` exists.
-pub(crate) const CAPABILITY: &str = "workspace-agent-start-v1";
+pub const CAPABILITY: &str = "workspace-agent-start-v1";
 /// The longest seed accepted (PATH_MAX on macOS and Linux).
 const MAX_PATH_BYTES: usize = 4096;
 
 /// Why a folder is no start folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Skip {
+pub enum Skip {
     Home,
     AboveHome,
     AgentHome,
@@ -57,7 +57,7 @@ impl Skip {
 }
 
 /// What the rules read: plain values, so the rules run without a daemon.
-pub(crate) struct Inputs<'a> {
+pub struct Inputs<'a> {
     pub seed: Option<&'a str>,
     pub chosen: Option<&'a str>,
     pub tab_folders: &'a [String],
@@ -71,7 +71,7 @@ pub(crate) struct Inputs<'a> {
 /// `%APPDATA%` on Windows, `$XDG_DATA_HOME` (else `~/.local/share`)
 /// elsewhere, as `dirs::data_dir` (acpmux's `trust::agent_home_root`) and the
 /// app's `AgentHome.standard` name it.
-pub(crate) fn agent_home_base(home: Option<&Path>) -> Option<PathBuf> {
+pub fn agent_home_base(home: Option<&Path>) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     let data = home.map(|home| home.join("Library").join("Application Support"));
     #[cfg(windows)]
@@ -95,7 +95,7 @@ fn canonical(path: &Path) -> PathBuf {
 }
 
 /// `path` canonical when it is a start folder, else why not.
-pub(crate) fn check(
+pub fn check(
     path: &str,
     home: Option<&Path>,
     agent_home_base: Option<&Path>,
@@ -140,7 +140,7 @@ fn named_agent_home(seed: &str, base: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// The answer for `inputs` (the rules in the module comment).
-pub(crate) fn resolve(inputs: &Inputs<'_>) -> Value {
+pub fn resolve(inputs: &Inputs<'_>) -> Value {
     let mut agent_home = inputs
         .agent_home_base
         .filter(|_| safe_id(inputs.workspace_id))
@@ -196,7 +196,7 @@ pub(crate) fn resolve(inputs: &Inputs<'_>) -> Value {
 
 /// The folders of `workspace`'s terminal tabs, in screen, pane and tab order,
 /// read from the public snapshot (`snapshot.terminals[].cwd`).
-pub(crate) fn tab_folders(snapshot: &Value, workspace: &str) -> Vec<String> {
+pub fn tab_folders(snapshot: &Value, workspace: &str) -> Vec<String> {
     let list = |key: &str| snapshot[key].as_array().cloned().unwrap_or_default();
     let ordered = |mut items: Vec<Value>| {
         items.sort_by_key(|item| item["index"].as_u64().unwrap_or(u64::MAX));
@@ -239,7 +239,7 @@ pub(crate) fn tab_folders(snapshot: &Value, workspace: &str) -> Vec<String> {
 
 impl Mux {
     /// `workspace.agent_start.get`.
-    pub(crate) fn agent_start(
+    pub fn agent_start(
         &self,
         selectors: &crate::ResourceSelectors,
         seed: Option<&str>,

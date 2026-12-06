@@ -19,7 +19,7 @@ use super::room_archive::{insert_rows, reinsert, rows};
 
 /// The record of `group` before its delete: its row, its place in the
 /// group order and its members in personal order.
-pub(crate) fn snapshot_group(connection: &Connection, group: &str) -> anyhow::Result<Value> {
+pub fn snapshot_group(connection: &Connection, group: &str) -> anyhow::Result<Value> {
     let index = read_groups(connection)?.iter().position(|candidate| candidate.id == group);
     let members = rows(
         connection,
@@ -39,7 +39,7 @@ pub(crate) fn snapshot_group(connection: &Connection, group: &str) -> anyhow::Re
 }
 
 /// The public summary of a group record (`ClosedItemSnapshot.group`).
-pub(crate) fn public_group(archive: &Value) -> Value {
+pub fn public_group(archive: &Value) -> Value {
     let row = &archive["row"][0];
     json!({"id": archive["id"], "name": row["name"], "color": row["color"], "icon": row["icon"]})
 }
@@ -48,7 +48,7 @@ pub(crate) fn public_group(archive: &Value) -> Value {
 /// closed and reopened in the same reopen are found by their new key
 /// (`placements`: closed key, reopened key). Returns whether personal rows
 /// changed.
-pub(crate) fn restore_group(
+pub fn restore_group(
     transaction: &Transaction<'_>,
     archive: &Value,
     session: &str,

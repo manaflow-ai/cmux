@@ -63,9 +63,9 @@ R1 | cmux-tui/crates/cmux-tui-core/src/holder_runtime/service.rs | edc0083fa232 
 R1 | cmux-tui/crates/cmux-tui-core/src/mux/agent_chat_notices.rs | cb65358ce552 | let stream = match UnixStream::connect(socket) {
 R1 | cmux-tui/crates/cmux-tui-core/src/mux/project_chats.rs | 81d72e8ec504 | let Ok(stream) = UnixStream::connect(socket) else { continue };
 R1 | cmux-tui/crates/cmux-tui-core/src/remote_host/unix.rs | a24162d8accd | let stream = std::os::unix::net::UnixStream::connect(&record.socket)
-R1 | cmux-tui/crates/cmux-tui-core/src/server/remote_entry.rs | b2e3a1b4a148 | let woke = UnixStream::connect(&self.path).is_ok();
-R1 | cmux-tui/crates/cmux-tui-core/src/server/remote_entry.rs | e7aa997bf6b8 | match UnixStream::connect(path) {
-R1 | cmux-tui/crates/cmux-tui-core/src/server/websocket_listener.rs | f5d09b8d6c7b | if let Ok(stream) = TcpStream::connect(self.local_addr) {
+R1 | cmux-tui/crates/cmux-tui-core-server/src/server/remote_entry.rs | b2e3a1b4a148 | let woke = UnixStream::connect(&self.path).is_ok();
+R1 | cmux-tui/crates/cmux-tui-core-server/src/server/remote_entry.rs | e7aa997bf6b8 | match UnixStream::connect(path) {
+R1 | cmux-tui/crates/cmux-tui-core-server/src/server/websocket_listener.rs | f5d09b8d6c7b | if let Ok(stream) = TcpStream::connect(self.local_addr) {
 R1 | cmux-tui/crates/cmux-tui-core/src/terminal_backend/relay.rs | 27e9d7d386e2 | let _ = UnixStream::connect(&relay.path);
 R1 | cmux-tui/crates/cmux-tui/src/carrier/ssh.rs | bf89894d15e8 | std::os::unix::net::UnixStream::connect(socket).is_ok()
 R1 | cmux-tui/crates/cmux-tui/src/cli/app.rs | 5197bebf12fb | let stream = UnixStream::connect(socket)?;
@@ -148,7 +148,7 @@ R2 | cmux-tui/crates/cmux-tui-core/src/git_ops/worktree_setup.rs | da763fae4bd4 
 R2 | cmux-tui/crates/cmux-tui-core/src/holder_runtime/service.rs | 8820a328c754 | let mut command = cmux_process::Command::new(&path);
 R2 | cmux-tui/crates/cmux-tui-core/src/journal_hooks.rs | 723b1fbf36a1 | let mut command = Command::new(program);
 R2 | cmux-tui/crates/cmux-tui-core/src/remote_host/macos.rs | 98f1c081ef06 | let mut command = Command::new(&staged.executable);
-R2 | cmux-tui/crates/cmux-tui-core/src/server/browser_runtime.rs | 8fabf9800632 | let mut command = Command::new(executable);
+R2 | cmux-tui/crates/cmux-tui-core-server/src/server/browser_runtime.rs | 8fabf9800632 | let mut command = Command::new(executable);
 R2 | cmux-tui/crates/cmux-tui-core/src/shell_integration/fork_watch.rs | 5bd8047efc26 | let mut child = std::process::Command::new(std::env::current_exe().unwrap())
 R2 | cmux-tui/crates/cmux-tui-core/src/shell_integration/fork_watch.rs | abf6a57b23f4 | let mut child = std::process::Command::new("/bin/sh")
 R2 | cmux-tui/crates/cmux-tui-core/src/shell_runs.rs | ba3108f2ec43 | let mut builder = cmux_process::Command::new(&self.config.shell);
@@ -408,8 +408,8 @@ R3 | cmux-tui/crates/cmux-remote/src/workspace/process.rs | a89573bdb26a | tokio
 R3 | cmux-tui/crates/cmux-remote/src/workspace/process.rs | a89573bdb26a | tokio::spawn(async move {
 R3 | cmux-tui/crates/cmux-remote/src/workspace/process.rs | a89573bdb26a | tokio::spawn(async move {
 R3 | cmux-tui/crates/cmux-remote/src/workspace/process.rs | a89573bdb26a | tokio::spawn(async move {
-R3 | cmux-tui/crates/cmux-tui-core/src/server/agent_session_share_relay.rs | 55c7c532ebea | tokio::spawn(run(BufReader::new(read), link, receiver));
-R3 | cmux-tui/crates/cmux-tui-core/src/server/agent_session_share_room.rs | a89573bdb26a | tokio::spawn(async move {
+R3 | cmux-tui/crates/cmux-tui-core-server/src/server/agent_session_share_relay.rs | 55c7c532ebea | tokio::spawn(run(BufReader::new(read), link, receiver));
+R3 | cmux-tui/crates/cmux-tui-core-server/src/server/agent_session_share_room.rs | a89573bdb26a | tokio::spawn(async move {
 R3 | cmux-tui/crates/cmux-tui/src/carrier/adopt.rs | a89573bdb26a | tokio::spawn(async move {
 R3 | cmux-tui/crates/cmux-tui/src/carrier/held.rs | a89573bdb26a | tokio::spawn(async move {
 R3 | cmux-tui/crates/cmux-tui/src/carrier/held.rs | a89573bdb26a | tokio::spawn(async move {

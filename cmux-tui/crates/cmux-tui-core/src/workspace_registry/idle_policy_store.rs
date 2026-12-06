@@ -12,7 +12,7 @@ use super::{TerminalLifecycle, WorkspaceRegistry, read_terminal, validate_termin
 
 /// Largest accepted idle-close duration: ten years. The bound keeps every
 /// deadline representable as an `Instant` offset on all supported platforms.
-pub(crate) const MAX_TERMINAL_IDLE_CLOSE_SECONDS: u64 = 10 * 365 * 24 * 60 * 60;
+pub const MAX_TERMINAL_IDLE_CLOSE_SECONDS: u64 = 10 * 365 * 24 * 60 * 60;
 
 /// One live terminal with an idle-close policy.
 #[derive(Debug, Clone, PartialEq, Eq)]

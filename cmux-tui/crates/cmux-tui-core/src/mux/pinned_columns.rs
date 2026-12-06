@@ -23,7 +23,7 @@ use crate::mux::dock_columns::PINNED_COLUMN_CODE;
 
 /// The tabs of one pinned column before a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PinnedColumn {
+pub struct PinnedColumn {
     workspace: WorkspaceId,
     column: SplitId,
     /// The column's tabs in order (its panes in layout order).
@@ -31,14 +31,14 @@ pub(crate) struct PinnedColumn {
 }
 
 /// Every pinned column of `state`, with its tabs.
-pub(crate) fn pinned_columns(state: &State) -> Vec<PinnedColumn> {
+pub fn pinned_columns(state: &State) -> Vec<PinnedColumn> {
     pinned_column_views(state).map(|(column, _)| column).collect()
 }
 
 /// The pinned tab (first tab) of every pinned column of `state`. A close
 /// that picks its own tabs (a `layout.bulk` preset, a Workspace-form stash)
 /// leaves these out, as it leaves out pinned tabs.
-pub(crate) fn pinned_dock_tabs(state: &State) -> HashSet<SurfaceId> {
+pub fn pinned_dock_tabs(state: &State) -> HashSet<SurfaceId> {
     pinned_column_views(state).filter_map(|(column, _)| column.tabs.first().copied()).collect()
 }
 
@@ -105,7 +105,7 @@ fn violation(
 
 /// Refuses a change that broke a pinned column of `before` (see the module
 /// docs). The error carries `reason_code` `dock-column-pinned`.
-pub(crate) fn ensure_pinned_columns_kept(
+pub fn ensure_pinned_columns_kept(
     operation: &str,
     before: &[PinnedColumn],
     after: &State,
@@ -116,7 +116,7 @@ pub(crate) fn ensure_pinned_columns_kept(
 /// [`ensure_pinned_columns_kept`] for a tab or pane close: a close that
 /// empties the workspace and so closes it with the pinned tab is refused too
 /// (Home's dock alone on its screen keeps its tab, `pinned-dock-alone-v1`).
-pub(crate) fn ensure_pinned_tabs_not_closed(
+pub fn ensure_pinned_tabs_not_closed(
     operation: &str,
     before: &[PinnedColumn],
     after: &State,
@@ -139,7 +139,7 @@ fn refuse(operation: &str, reason: Option<&'static str>) -> anyhow::Result<()> {
 /// Refuses a new tab in `pane` when its column is pinned and takes no
 /// tabs. Tab creation that spawns a process outside the staged plan checks
 /// here first, so nothing starts for a refused tab.
-pub(crate) fn ensure_pane_takes_tabs(
+pub fn ensure_pane_takes_tabs(
     operation: &str,
     state: &State,
     pane: PaneId,
@@ -168,11 +168,11 @@ pub(crate) fn ensure_pane_takes_tabs(
 /// (`pinned-dock-alone-v1`): a conversation split from Home's dock and a link
 /// Home opens (`workspace.open_url`) both get it; the model owns the value and
 /// evens the dock beside it ([`crate::model::LONE_DOCK_WIDTH`]).
-pub(crate) const LONE_DOCK_NEIGHBOR_WIDTH: f32 = crate::model::LONE_DOCK_NEIGHBOR_WIDTH;
+pub const LONE_DOCK_NEIGHBOR_WIDTH: f32 = crate::model::LONE_DOCK_NEIGHBOR_WIDTH;
 
 /// Whether `pane` is in a pinned column alone on its screen
 /// (`pinned-dock-alone-v1`: Home's dock with nothing beside it).
-pub(crate) fn pane_in_lone_pinned_column(state: &State, pane: PaneId) -> bool {
+pub fn pane_in_lone_pinned_column(state: &State, pane: PaneId) -> bool {
     state.workspaces.iter().flat_map(|workspace| workspace.screens.iter()).any(
         |screen| match screen.layout_columns.as_slice() {
             [column] => column.dock.is_some_and(|flag| flag.pinned) && column.root.contains(pane),
@@ -184,7 +184,7 @@ pub(crate) fn pane_in_lone_pinned_column(state: &State, pane: PaneId) -> bool {
 /// Whether `pane` is in a pinned column alone on its screen that takes no
 /// tabs: a browser or conversation tab made there opens in a new column right
 /// of it ([`LONE_DOCK_NEIGHBOR_WIDTH`]), so the dock never holds another tab.
-pub(crate) fn lone_pinned_dock_taking_no_tabs(state: &State, pane: PaneId) -> bool {
+pub fn lone_pinned_dock_taking_no_tabs(state: &State, pane: PaneId) -> bool {
     pane_in_lone_pinned_column(state, pane)
         && state
             .workspaces

@@ -22,11 +22,11 @@ use sha2::{Digest, Sha256};
 use super::ConversationStore;
 
 /// Lines of the start and of the end the short text quotes.
-pub(crate) const EXCERPT_LINES: usize = 40;
+pub const EXCERPT_LINES: usize = 40;
 /// Most bytes of each excerpt (a log of long lines stays short too).
 const EXCERPT_BYTES: usize = 12 * 1024;
 /// What the agent is asked to do, word for word.
-pub(crate) const INSTRUCTION: &str = "Read the file with your tools and carry out the user's instructions in it; check both its start and its end.";
+pub const INSTRUCTION: &str = "Read the file with your tools and carry out the user's instructions in it; check both its start and its end.";
 
 /// The text of `parts`, joined as the bubble shows them, when the text parts
 /// together are past the limit.
@@ -97,7 +97,7 @@ fn block(label: &str, excerpt: &str) -> String {
 }
 
 /// The short text the message carries in place of `text`, saved as `name`.
-pub(crate) fn prompt(text: &str, name: &str) -> String {
+pub fn prompt(text: &str, name: &str) -> String {
     let count = text.lines().count();
     let head = text.lines().take(EXCERPT_LINES).collect::<Vec<_>>().join("\n");
     let head = clipped(&head, EXCERPT_BYTES, false).to_owned();
@@ -122,7 +122,7 @@ pub(crate) fn prompt(text: &str, name: &str) -> String {
 }
 
 /// The file `text` is kept in: its SHA-256 and name.
-pub(crate) fn file_of(text: &str) -> (String, String) {
+pub fn file_of(text: &str) -> (String, String) {
     let digest = Sha256::digest(text.as_bytes());
     let hash: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     // The first 12 digits of the hash.
@@ -136,7 +136,7 @@ impl ConversationStore {
     /// record of `conversation` that `actor` may send. Any other op, and a
     /// send that cannot spill (no room for the file part, unknown
     /// conversation or actor), comes back unchanged for the usual checks.
-    pub(crate) fn spill_oversized_send(
+    pub fn spill_oversized_send(
         &mut self,
         conversation: &str,
         actor: &str,

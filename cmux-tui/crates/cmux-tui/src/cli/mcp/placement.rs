@@ -351,7 +351,7 @@ impl<B: Backend> Server<B> {
     ) -> Option<String> {
         let identity = self.backend.daemon(json!({"cmd": "identify"})).ok()?;
         let capabilities = crate::session::parse_identity_capabilities(&identity).ok()?;
-        if !capabilities.contains(cmux_tui_core::server::TAB_CREATE_TERMINAL_AFTER_CAPABILITY) {
+        if !capabilities.contains(cmux_tui_core_server::TAB_CREATE_TERMINAL_AFTER_CAPABILITY) {
             return None;
         }
         let list = crate::cli::beside::pane_tabs_params(create, workspace, pane);

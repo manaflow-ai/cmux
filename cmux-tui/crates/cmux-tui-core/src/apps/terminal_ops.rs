@@ -51,7 +51,7 @@ impl OpenTokenGate for GateAt<'_> {
 impl Supervisor {
     /// The registry of connector links on this machine.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn terminal_links(&self) -> &LinkRegistry {
+    pub fn terminal_links(&self) -> &LinkRegistry {
         &self.terminals.links
     }
 
@@ -168,7 +168,7 @@ impl Supervisor {
     /// The host closes a link: the registry ends it now and the app's server
     /// gets `cmux.terminal.connector.close {channel}`; its later `end` frame
     /// finds no link and is dropped. The relay's client leaving calls this.
-    pub(crate) fn close_terminal_link(&self, channel: &str) -> Result<LinkEvent, BackendError> {
+    pub fn close_terminal_link(&self, channel: &str) -> Result<LinkEvent, BackendError> {
         let event = self.terminals.links.close(channel)?;
         let ended = self.link_ended(&event);
         {

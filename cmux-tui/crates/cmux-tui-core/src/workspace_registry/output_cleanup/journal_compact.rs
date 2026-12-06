@@ -103,9 +103,9 @@ use super::{CleanupMode, DISK_MARGIN_BYTES, disk_margin};
 
 /// Registry meta key set once the compaction swapped (or found an empty
 /// journal): a registry with this key is never compacted again.
-pub(crate) const DONE_META_KEY: &str = "journal_compact_v1";
+pub const DONE_META_KEY: &str = "journal_compact_v1";
 /// The environment variable that turns the compaction on (`1`).
-pub(crate) const OPT_IN_ENV: &str = "CMUX_TUI_JOURNAL_COMPACT";
+pub const OPT_IN_ENV: &str = "CMUX_TUI_JOURNAL_COMPACT";
 /// Records past which the compaction does not run: the pack copies each of
 /// them (2.4M records of a 10 GB registry staged and packed in minutes).
 pub(super) const MAX_KEPT_RECORDS: u64 = 8_000_000;
@@ -123,19 +123,19 @@ pub(super) const COMPACT_STATE: [(&str, &str); 3] = [
 ];
 
 /// Whether `value` (of [`OPT_IN_ENV`]) asks for the compaction.
-pub(crate) fn requested(value: Option<&OsStr>) -> bool {
+pub fn requested(value: Option<&OsStr>) -> bool {
     value.is_some_and(|value| value == "1")
 }
 
 /// Whether this process was started with the opt-in.
-pub(crate) fn requested_by_env() -> bool {
+pub fn requested_by_env() -> bool {
     requested(std::env::var_os(OPT_IN_ENV).as_deref())
 }
 
 /// The cleanup the owner schedules at start, if any: the compaction when it
 /// is asked for and not done, else the output cleanup when that is not
 /// done.
-pub(crate) fn scheduled_mode(
+pub fn scheduled_mode(
     compact_requested: bool,
     compact_done: bool,
     output_done: bool,

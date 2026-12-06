@@ -36,26 +36,26 @@ use super::{
     WorkspaceRegistry, new_uuid_v4, unix_epoch_ms,
 };
 mod saved_tab_groups;
-pub(crate) use saved_tab_groups::{
+pub use saved_tab_groups::{
     delete_saved_tab_group_in, put_saved_tab_group_in, read_saved_tab_groups,
 };
 
 mod frontend_browser_history;
 mod frontend_browser_profiles;
-pub(crate) use frontend_browser_profiles::clear_frontend_browser_profile;
+pub use frontend_browser_profiles::clear_frontend_browser_profile;
 mod icon;
 pub use icon::{
     IconAssetKind, is_sha256_hex, parse_icon_asset, validate_icon_value,
     validate_presentation_icon_asset,
 };
-pub(crate) mod svg_icon;
+pub mod svg_icon;
 
 /// Longest accepted group name or workspace title, in characters.
 pub const MAX_PRESENTATION_TEXT_CHARS: usize = 256;
 /// Longest accepted client-chosen group id, in bytes.
 pub const MAX_WORKSPACE_GROUP_ID_BYTES: usize = 64;
 
-pub(crate) fn create_presentation_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_presentation_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS workspace_groups (
            group_id TEXT PRIMARY KEY NOT NULL,
@@ -162,7 +162,7 @@ fn migrate_workspace_presentation_add_pinned(transaction: &Transaction<'_>) -> a
 /// Additive: a tab or screen group table an older build created has no
 /// icon column (`tab-group-icon-v1`). Older builds name their columns, so
 /// they keep reading and writing the table.
-pub(crate) fn add_group_icon_column(
+pub fn add_group_icon_column(
     transaction: &Transaction<'_>,
     table: &str,
 ) -> anyhow::Result<()> {
@@ -483,7 +483,7 @@ pub fn new_saved_tab_group_id() -> String {
 }
 
 /// Replace every tab group row in the caller's transaction.
-pub(crate) fn write_tab_group_state(
+pub fn write_tab_group_state(
     transaction: &Transaction<'_>,
     state: &TabGroupState,
 ) -> anyhow::Result<()> {
@@ -782,7 +782,7 @@ fn transaction_session_id(transaction: &Transaction<'_>) -> anyhow::Result<Strin
 }
 
 /// Append the immutable fact for one presentation mutation in the caller's transaction.
-pub(crate) fn append_presentation_record(
+pub fn append_presentation_record(
     transaction: &Transaction<'_>,
     kind: &str,
     subjects: Vec<JournalSubject>,
@@ -897,7 +897,7 @@ fn read_workspace_presentation(
 
 /// Write one workspace's presentation row inside a workspace-registry
 /// transaction. A named group must exist.
-pub(crate) fn write_workspace_presentation(
+pub fn write_workspace_presentation(
     transaction: &Transaction<'_>,
     workspace_key: &str,
     update: &WorkspacePresentationUpdate,
@@ -1292,7 +1292,7 @@ impl WorkspaceRegistry {
 
     /// Notification ids acknowledged as read on the shared console. A
     /// restart restores an unread marker only for unacknowledged ones.
-    pub(crate) fn acked_notification_ids(&self) -> anyhow::Result<HashSet<String>> {
+    pub fn acked_notification_ids(&self) -> anyhow::Result<HashSet<String>> {
         acked_notification_ids_in(&self.connection.get())
     }
 
@@ -1300,7 +1300,7 @@ impl WorkspaceRegistry {
     /// (`notification_acks`) or a client's read (`resource_notification_reads`),
     /// whichever came first. Both tables keep only retained notifications, so
     /// this is bounded by the ledger.
-    pub(crate) fn notification_first_reads(&self) -> anyhow::Result<HashMap<String, u64>> {
+    pub fn notification_first_reads(&self) -> anyhow::Result<HashMap<String, u64>> {
         let db = self.connection.get();
         let mut statement = db.prepare(
             "SELECT notification_id, MIN(at) FROM (
@@ -1346,7 +1346,7 @@ impl WorkspaceRegistry {
 }
 
 /// The acknowledged notification ids, read on `db` (the registry's connection or the read-only one).
-pub(crate) fn acked_notification_ids_in(db: &Connection) -> anyhow::Result<HashSet<String>> {
+pub fn acked_notification_ids_in(db: &Connection) -> anyhow::Result<HashSet<String>> {
     let mut statement = db.prepare("SELECT notification_id FROM notification_acks")?;
     let ids = statement
         .query_map([], |row| row.get::<_, String>(0))?

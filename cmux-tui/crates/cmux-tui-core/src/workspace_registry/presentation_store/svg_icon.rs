@@ -38,12 +38,12 @@ use std::fmt::Write as _;
 /// Largest accepted SVG icon asset, before and after sanitizing.
 pub const MAX_SVG_ICON_BYTES: usize = 64 * 1024;
 /// Deepest accepted element nesting, counting the root and dropped elements.
-pub(crate) const MAX_SVG_ICON_DEPTH: usize = 32;
+pub const MAX_SVG_ICON_DEPTH: usize = 32;
 /// Most elements accepted in one icon, counting the root and dropped elements.
-pub(crate) const MAX_SVG_ICON_ELEMENTS: usize = 4096;
+pub const MAX_SVG_ICON_ELEMENTS: usize = 4096;
 /// Most elements a renderer draws for masks and clip paths: the sum, over
 /// every `mask`/`clip-path` reference, of the referenced subtree's size.
-pub(crate) const MAX_SVG_ICON_REFERENCE_WORK: usize = 16 * 1024;
+pub const MAX_SVG_ICON_REFERENCE_WORK: usize = 16 * 1024;
 
 const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
 /// Every kept `id` and `url(#id)` target starts with this prefix.

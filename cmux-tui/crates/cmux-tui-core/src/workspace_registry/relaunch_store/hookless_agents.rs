@@ -26,9 +26,9 @@ use super::resumable_session_id;
 
 /// One agent CLI whose session its open files name.
 #[derive(Debug)]
-pub(crate) struct HooklessAgent {
+pub struct HooklessAgent {
     /// The harness its session resumes as (`relaunch_store::agent_launch`).
-    pub(crate) harness: &'static str,
+    pub harness: &'static str,
     /// The files that name the session, most telling first: the file's
     /// stem is the session id.
     held_files: &'static [HeldFile],
@@ -61,7 +61,7 @@ impl HooklessAgent {
     /// A=1 agy`). A word that only names a file (`vim agy`) matches too, and
     /// is harmless: such a process holds no session file and has no session
     /// flag, so it names no session.
-    pub(crate) fn of_job(argv: &[String]) -> Option<&'static Self> {
+    pub fn of_job(argv: &[String]) -> Option<&'static Self> {
         let words = argv.iter().take_while(|word| *word != "--");
         let words = words.collect::<Vec<_>>();
         HOOKLESS_AGENTS
@@ -73,7 +73,7 @@ impl HooklessAgent {
     /// name: the stem of its file in the first of its folders where all of
     /// its open files name one session. A name that is not a resumable id
     /// is never taken.
-    pub(crate) fn held_session(&self, open: &[PathBuf]) -> Option<String> {
+    pub fn held_session(&self, open: &[PathBuf]) -> Option<String> {
         self.held_files.iter().find_map(|held| {
             let mut sessions = open.iter().filter_map(|path| held.session(path));
             let first = sessions.next()?;
@@ -83,7 +83,7 @@ impl HooklessAgent {
 
     /// The session `argv` picks with one of the CLI's session flags
     /// (`--conversation <id>`, `--conversation=<id>`, `-r <id>`).
-    pub(crate) fn picked_session(&self, argv: &[String]) -> Option<String> {
+    pub fn picked_session(&self, argv: &[String]) -> Option<String> {
         let mut words = argv.iter().skip(1);
         while let Some(word) = words.next() {
             if word == "--" {

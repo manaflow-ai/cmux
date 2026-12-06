@@ -1,6 +1,6 @@
 use super::*;
 
-pub(crate) fn read_saved_tab_groups(
+pub fn read_saved_tab_groups(
     connection: &Connection,
 ) -> anyhow::Result<Vec<SavedTabGroupRecord>> {
     let mut statement = connection.prepare(
@@ -38,7 +38,7 @@ pub(crate) fn read_saved_tab_groups(
 
 /// Create or replace a saved tab group in the caller's transaction, keeping
 /// its bar position and room (new records go last, in `record.room`).
-pub(crate) fn put_saved_tab_group_in(
+pub fn put_saved_tab_group_in(
     transaction: &Transaction<'_>,
     record: &SavedTabGroupRecord,
 ) -> anyhow::Result<()> {
@@ -103,7 +103,7 @@ pub(crate) fn put_saved_tab_group_in(
 
 /// Delete a saved tab group in the caller's transaction and unlink live
 /// groups from it. Returns whether it existed.
-pub(crate) fn delete_saved_tab_group_in(
+pub fn delete_saved_tab_group_in(
     transaction: &Transaction<'_>,
     saved_id: &str,
 ) -> anyhow::Result<bool> {

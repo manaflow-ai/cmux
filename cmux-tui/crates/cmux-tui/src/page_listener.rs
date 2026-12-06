@@ -12,12 +12,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use cmux_tui_core::Mux;
-use cmux_tui_core::server::{WebSocketAccess, WebSocketServer};
+use cmux_tui_core_server::{WebSocketAccess, WebSocketServer};
 use serde_json::{Value, json};
 
 use crate::websocket_credential::{self, CredentialFile};
 use cmux_json::JsonSet as _;
-use cmux_tui_core::server::page_listener::MuxPageListenerExt;
+use cmux_tui_core_server::page_listener::MuxPageListenerExt;
 
 /// A bound listener and, for a minted credential, its file.
 pub(crate) type Listener = (WebSocketServer, Option<CredentialFile>);
@@ -107,13 +107,13 @@ impl PageListener {
             }
         }
         let token = websocket_credential::mint_token()?;
-        let server = cmux_tui_core::server::serve_websocket_with_pages(
+        let server = cmux_tui_core_server::serve_websocket_with_pages(
             mux.clone(),
             SocketAddr::from(([127, 0, 0, 1], 0)),
             Some(token.clone()),
             false,
             &access,
-            cmux_tui_core::server::page_bundle_dir(),
+            cmux_tui_core_server::page_bundle_dir(),
         )?;
         let addr = server.local_addr();
         // A forwarded page must never reach the daemon's own control port.

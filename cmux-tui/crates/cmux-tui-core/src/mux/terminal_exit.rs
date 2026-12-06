@@ -11,8 +11,8 @@ use crate::terminal_end::TerminalEnd;
 use cmux_json::JsonSet as _;
 
 impl Mux {
-    #[cfg(test)]
-    pub(crate) fn persist_terminal_exit_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn persist_terminal_exit_for_test(
         &self,
         terminal_id: &TerminalPublicId,
         exit: &TerminalExit,
@@ -34,14 +34,14 @@ impl Mux {
     }
 
     /// Test seam: the session shutdown clock reads `now_ms` from now on.
-    #[cfg(test)]
-    pub(crate) fn set_session_clock_now_for_test(&self, now_ms: u64) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_session_clock_now_for_test(&self, now_ms: u64) {
         self.session_shutdown.set_now_for_test(now_ms);
     }
 
     /// Test seam: run the deferred exit detaches whose shutdown lead passed.
-    #[cfg(test)]
-    pub(crate) fn run_due_exit_settles_for_test(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn run_due_exit_settles_for_test(&self) {
         self.run_due_exit_settles();
     }
 

@@ -23,9 +23,9 @@ use crate::Mux;
 use crate::resource::ResourceError;
 
 /// Advertised in identify: the daemon answers `browser_import.read`.
-pub(crate) const CAPABILITY: &str = "browser-import-v1";
+pub const CAPABILITY: &str = "browser-import-v1";
 /// Only the verified app sends it (`request_origin::USER_ONLY_OPERATIONS`).
-pub(crate) const OPERATION: &str = "browser_import.read";
+pub const OPERATION: &str = "browser_import.read";
 
 pub(super) fn dispatch(
     mux: &Arc<Mux>,
@@ -42,7 +42,7 @@ fn home() -> Option<PathBuf> {
 }
 
 /// The reply to one request's fields, with `home`'s protected folders refused.
-pub(crate) fn read(
+pub fn read(
     mut fields: serde_json::Map<String, Value>,
     home: Option<&std::path::Path>,
 ) -> Result<Value, ResourceError> {

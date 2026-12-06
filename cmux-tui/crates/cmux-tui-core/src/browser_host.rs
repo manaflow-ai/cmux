@@ -36,14 +36,14 @@ use crate::backoff::Backoff;
 /// browser host in every terminal the daemon creates.
 pub const BROWSER_HOST_SOCKET_ENV: &str = "CMUX_BROWSER_HOST_SOCKET";
 /// Advertised by `identify` once `browser-host-provider` exists.
-pub(crate) const BROWSER_HOST_PROVIDER_CAPABILITY: &str = "browser-host-provider-v1";
+pub const BROWSER_HOST_PROVIDER_CAPABILITY: &str = "browser-host-provider-v1";
 /// How long a starting host may take to report that its sockets listen.
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
 /// A host that ran at least this long before it stopped restarts at the
 /// first backoff delay again.
 const HEALTHY_RUN: Duration = Duration::from_secs(30);
 /// How long the host may serve nothing before it exits (the idle stop).
-pub(crate) const DEFAULT_IDLE_EXIT: Duration = Duration::from_secs(5 * 60);
+pub const DEFAULT_IDLE_EXIT: Duration = Duration::from_secs(5 * 60);
 // The host puts its provider socket (`browser-host-provider.sock`) beside its agent socket.
 use cmux_tui_platform::browser_host_socket::PROVIDER_SOCKET_FILE;
 
@@ -97,18 +97,18 @@ fn resolve_binary() -> Option<PathBuf> {
 
 /// What the verified app needs to dial the provider socket.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct ProviderCredentials {
+pub struct ProviderCredentials {
     /// The provider socket (`browser-host-provider.sock`).
-    pub(crate) socket: PathBuf,
+    pub socket: PathBuf,
     /// The host launch's provider secret (64 lowercase hex digits).
-    pub(crate) secret: String,
+    pub secret: String,
     /// The host process.
-    pub(crate) host_pid: u32,
+    pub host_pid: u32,
     /// The process that holds the listening socket: this daemon under socket
     /// activation, else the host. A socket's peer pid is the listen(2) caller
     /// on Linux and the last process that used the server end on macOS, so
     /// the app accepts a peer that is either of the two, and no other.
-    pub(crate) listener_pid: u32,
+    pub listener_pid: u32,
 }
 
 impl std::fmt::Debug for ProviderCredentials {
@@ -125,7 +125,7 @@ impl std::fmt::Debug for ProviderCredentials {
 /// The daemon's one browser host. Unconfigured until
 /// [`Mux::configure_browser_host`](crate::mux::Mux::configure_browser_host).
 #[derive(Default)]
-pub(crate) struct BrowserHostSupervisor {
+pub struct BrowserHostSupervisor {
     inner: Arc<Inner>,
 }
 
@@ -175,7 +175,7 @@ struct Running {
 }
 
 impl BrowserHostSupervisor {
-    pub(crate) fn configure(&self, binary: Option<PathBuf>, socket: PathBuf) {
+    pub fn configure(&self, binary: Option<PathBuf>, socket: PathBuf) {
         self.configure_with_idle_exit(binary, socket, DEFAULT_IDLE_EXIT);
     }
 
@@ -183,7 +183,7 @@ impl BrowserHostSupervisor {
     /// a binary, binds the host's sockets and waits for the first agent
     /// connect; a bind failure leaves the host to bind them itself, without
     /// activation or idle stop.
-    pub(crate) fn configure_with_idle_exit(
+    pub fn configure_with_idle_exit(
         &self,
         binary: Option<PathBuf>,
         socket: PathBuf,
@@ -204,20 +204,20 @@ impl BrowserHostSupervisor {
 
     /// Hands every host this daemon starts one end of a history link to
     /// `mux` (browser_host_history; the five history operations only).
-    pub(crate) fn set_history_link(&self, mux: Weak<crate::mux::Mux>) {
+    pub fn set_history_link(&self, mux: Weak<crate::mux::Mux>) {
         *lock(&self.inner.history) = Some(mux);
     }
 
     /// The running host's credentials, starting the host first when none
     /// runs. `Err` names why there is no host (no configuration, no binary,
     /// a start failure); it never carries the secret.
-    pub(crate) fn credentials(&self) -> Result<ProviderCredentials, String> {
+    pub fn credentials(&self) -> Result<ProviderCredentials, String> {
         Inner::credentials(&self.inner)
     }
 
     /// The running host's pid, if any (tests).
-    #[cfg(test)]
-    pub(crate) fn running_pid(&self) -> Option<u32> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn running_pid(&self) -> Option<u32> {
         match &*lock(&self.inner.state) {
             State::Running(running) => Some(running.pid),
             State::Idle => None,
@@ -225,13 +225,13 @@ impl BrowserHostSupervisor {
     }
 
     /// Whether a host runs now.
-    pub(crate) fn is_running(&self) -> bool {
+    pub fn is_running(&self) -> bool {
         matches!(&*lock(&self.inner.state), State::Running(_))
     }
 
     /// Calls `observer` after each host start and stop, with the state lock
     /// released. It must not start a host (see `state_observers`).
-    pub(crate) fn add_state_observer(&self, observer: impl Fn() + Send + Sync + 'static) {
+    pub fn add_state_observer(&self, observer: impl Fn() + Send + Sync + 'static) {
         lock(&self.inner.state_observers).push(Box::new(observer));
     }
 }

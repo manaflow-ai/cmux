@@ -28,16 +28,16 @@ use rusqlite::{Connection, OptionalExtension, Transaction};
 use crate::workspace_registry::personal_store::read_workspaces;
 use crate::workspace_registry::{PersonalWorkspaceUpdate, WorkspaceRegistry};
 
-pub(crate) const WORKSPACE_KIND_CAPABILITY: &str = "workspace-kind-v1";
+pub const WORKSPACE_KIND_CAPABILITY: &str = "workspace-kind-v1";
 /// The raw tree marks the recovery workspace (`Workspace.recovered`, `server/home.rs`): every tab
 /// in it is a terminal the daemon recovered from an orphaned host (`mux/orphan_hosts.rs`), so it is
 /// not a workspace the person made.
-pub(crate) const WORKSPACE_RECOVERED_CAPABILITY: &str = "workspace-recovered-v1";
-pub(crate) const HOME_KIND: &str = "home";
+pub const WORKSPACE_RECOVERED_CAPABILITY: &str = "workspace-recovered-v1";
+pub const HOME_KIND: &str = "home";
 /// The fixed idempotency key and correlation key of the home creation.
-pub(crate) const HOME_CREATION_KEY: &str = "home";
+pub const HOME_CREATION_KEY: &str = "home";
 
-pub(crate) fn create_home_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_home_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS workspace_kind (
            workspace_id TEXT PRIMARY KEY NOT NULL,
@@ -92,7 +92,7 @@ fn rebuild_home_only_kind_table(transaction: &Transaction<'_>) -> anyhow::Result
 
 /// The state row an empty workspace creation writes in its own commit.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) enum EmptyWorkspaceMark {
+pub enum EmptyWorkspaceMark {
     #[default]
     None,
     Ephemeral,
@@ -102,11 +102,11 @@ pub(crate) enum EmptyWorkspaceMark {
 }
 
 impl EmptyWorkspaceMark {
-    pub(crate) fn ephemeral(ephemeral: bool) -> Self {
+    pub fn ephemeral(ephemeral: bool) -> Self {
         if ephemeral { Self::Ephemeral } else { Self::None }
     }
 
-    pub(crate) fn writes(&self) -> bool {
+    pub fn writes(&self) -> bool {
         *self != Self::None
     }
 
@@ -115,12 +115,12 @@ impl EmptyWorkspaceMark {
     /// `workspace-added` entity, so the event names the kind every later tree read names
     /// (`workspace-kind-v1`, `app-screens-v1`): a home announced as `normal` showed as an
     /// ordinary workspace row until the next tree read.
-    pub(crate) fn shows_in_tree(&self) -> bool {
+    pub fn shows_in_tree(&self) -> bool {
         matches!(self, Self::Home | Self::App(_))
     }
 
     /// The field the creation fingerprint carries for this mark.
-    pub(crate) fn fingerprint_field(&self) -> Option<(&'static str, serde_json::Value)> {
+    pub fn fingerprint_field(&self) -> Option<(&'static str, serde_json::Value)> {
         match self {
             Self::None => None,
             Self::Ephemeral => Some(("ephemeral", serde_json::Value::Bool(true))),
@@ -131,7 +131,7 @@ impl EmptyWorkspaceMark {
 
     /// The rows this mark writes in the transaction that creates the
     /// workspace.
-    pub(crate) fn write(
+    pub fn write(
         &self,
         transaction: &Transaction<'_>,
         workspace_id: &str,
@@ -174,7 +174,7 @@ fn mark_workspace_app(
 }
 
 /// The live app workspace of `app`: its public id and key.
-pub(crate) fn live_app_workspace(
+pub fn live_app_workspace(
     connection: &Connection,
     app: &str,
 ) -> anyhow::Result<Option<(String, String)>> {
@@ -195,7 +195,7 @@ pub(crate) fn live_app_workspace(
 /// which the staging commit of a new app workspace writes with its kind row,
 /// so the workspace's first tree delta already shows its kind (its resource
 /// row comes later, with the projection).
-pub(crate) fn live_app_workspaces(
+pub fn live_app_workspaces(
     connection: &Connection,
 ) -> anyhow::Result<std::collections::HashMap<String, String>> {
     let mut statement = connection.prepare(
@@ -261,7 +261,7 @@ fn place_home_first(transaction: &Transaction<'_>, workspace_key: &str) -> anyho
 }
 
 /// The live home workspace of this store: its public id and key.
-pub(crate) fn live_home(connection: &Connection) -> anyhow::Result<Option<(String, String)>> {
+pub fn live_home(connection: &Connection) -> anyhow::Result<Option<(String, String)>> {
     Ok(connection
         .query_row(
             "SELECT k.workspace_id, rw.workspace_key
@@ -276,7 +276,7 @@ pub(crate) fn live_home(connection: &Connection) -> anyhow::Result<Option<(Strin
 
 /// A refused change to the home workspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HomeRuleKind {
+pub enum HomeRuleKind {
     NotClosable,
     PinnedFirst,
 }
@@ -285,7 +285,7 @@ pub(crate) enum HomeRuleKind {
 /// (`home.not_closable`, `home.pinned_first`) and the raw `error_code`
 /// (`home_not_closable`, `home_pinned_first`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct HomeRule {
+pub struct HomeRule {
     kind: HomeRuleKind,
     workspace: String,
 }
@@ -296,7 +296,7 @@ impl HomeRule {
     }
 
     /// The `cmux.protocol/2` catalog error code.
-    pub(crate) fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self.kind {
             HomeRuleKind::NotClosable => "home.not_closable",
             HomeRuleKind::PinnedFirst => "home.pinned_first",
@@ -304,14 +304,14 @@ impl HomeRule {
     }
 
     /// The raw protocol `error_code`.
-    pub(crate) fn raw_code(&self) -> &'static str {
+    pub fn raw_code(&self) -> &'static str {
         match self.kind {
             HomeRuleKind::NotClosable => "home_not_closable",
             HomeRuleKind::PinnedFirst => "home_pinned_first",
         }
     }
 
-    pub(crate) fn workspace(&self) -> &str {
+    pub fn workspace(&self) -> &str {
         &self.workspace
     }
 }
@@ -334,19 +334,19 @@ impl fmt::Display for HomeRule {
 impl std::error::Error for HomeRule {}
 
 /// The standard resource failure of a refused home change.
-pub(crate) fn resource_error(error: &anyhow::Error) -> Option<crate::resource::ResourceError> {
+pub fn resource_error(error: &anyhow::Error) -> Option<crate::resource::ResourceError> {
     let rule = error.downcast_ref::<HomeRule>()?;
     let details = serde_json::json!({"workspace_id": rule.workspace()});
     Some(crate::resource::ResourceError::new(rule.code(), rule.to_string(), details, false))
 }
 
 /// The raw `error_code` of a refused home change.
-pub(crate) fn error_code(error: &anyhow::Error) -> Option<String> {
+pub fn error_code(error: &anyhow::Error) -> Option<String> {
     error.downcast_ref::<HomeRule>().map(|rule| rule.raw_code().to_string())
 }
 
 /// Refuse to close the workspace with this key when it is the home.
-pub(crate) fn refuse_close_key(connection: &Connection, workspace_key: &str) -> anyhow::Result<()> {
+pub fn refuse_close_key(connection: &Connection, workspace_key: &str) -> anyhow::Result<()> {
     match live_home(connection)? {
         Some((workspace, key)) if key == workspace_key => {
             Err(HomeRule::new(HomeRuleKind::NotClosable, workspace).into())
@@ -357,7 +357,7 @@ pub(crate) fn refuse_close_key(connection: &Connection, workspace_key: &str) -> 
 
 /// Refuse to tombstone the workspace with this public id when it is the
 /// home. Every durable workspace close passes here.
-pub(crate) fn refuse_close_id(connection: &Connection, workspace_id: &str) -> anyhow::Result<()> {
+pub fn refuse_close_id(connection: &Connection, workspace_id: &str) -> anyhow::Result<()> {
     match live_home(connection)? {
         Some((workspace, _)) if workspace == workspace_id => {
             Err(HomeRule::new(HomeRuleKind::NotClosable, workspace).into())
@@ -369,7 +369,7 @@ pub(crate) fn refuse_close_id(connection: &Connection, workspace_id: &str) -> an
 /// Whether the home row of the local session is ungrouped and the first
 /// ungrouped row (the top section). Grouped rows may precede it. None for a
 /// store without a home, or a home without a row.
-pub(crate) fn home_first(connection: &Connection) -> anyhow::Result<Option<(bool, String)>> {
+pub fn home_first(connection: &Connection) -> anyhow::Result<Option<(bool, String)>> {
     let Some((workspace, key)) = live_home(connection)? else { return Ok(None) };
     let local = crate::state::values::local_registry_id(connection)?;
     let rows = read_workspaces(connection)?;
@@ -392,7 +392,7 @@ pub(crate) fn home_first(connection: &Connection) -> anyhow::Result<Option<(bool
 /// change. The rule judges the change, not the order: an order that already
 /// had home elsewhere (a synced order, an older store) does not block every
 /// other move (2026-10-20, home at index 13 refused every `workspace.place`).
-pub(crate) fn require_home_first(
+pub fn require_home_first(
     connection: &Connection,
     before: Option<(bool, String)>,
 ) -> anyhow::Result<()> {

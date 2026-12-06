@@ -30,16 +30,16 @@ const KEPT: usize = 256;
 
 /// What a create request asked for, as its creation gives it to the list.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Asked<'a> {
+pub struct Asked<'a> {
     /// The connection of the request.
-    pub(crate) client: u64,
+    pub client: u64,
     /// The `transaction` of the request: a later request of the connection
     /// names the creation by it (`place.after_creation`).
-    pub(crate) transaction: Option<&'a str>,
+    pub transaction: Option<&'a str>,
     /// The `place` of the request; none is the end of the strip.
-    pub(crate) place: Option<&'a TabPlace>,
+    pub place: Option<&'a TabPlace>,
     /// The tab asks for the active tab of its pane when it comes.
-    pub(crate) activate: bool,
+    pub activate: bool,
 }
 
 /// The active tab of a pane and the stamp of its last change by a request
@@ -47,20 +47,20 @@ pub(crate) struct Asked<'a> {
 /// focus of the pane and a new tab that takes the active tab write a new
 /// stamp. A close writes none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ActiveNow {
+pub struct ActiveNow {
     /// The active tab; none for a pane with no tab.
-    pub(crate) tab: Option<SurfaceId>,
-    pub(crate) at: u64,
+    pub tab: Option<SurfaceId>,
+    pub at: u64,
 }
 
 /// The strip of a pane when a creation commits its tab.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct StripNow<'a> {
+pub struct StripNow<'a> {
     /// The pane's tabs.
-    pub(crate) tabs: &'a [Slot],
+    pub tabs: &'a [Slot],
     /// The id of each tab group run of `tabs`.
-    pub(crate) groups: &'a [String],
-    pub(crate) active: ActiveNow,
+    pub groups: &'a [String],
+    pub active: ActiveNow,
 }
 
 /// One entry of the list of a pane.
@@ -136,7 +136,7 @@ struct ActiveTab {
 /// The tab creations that have a `place` or a `transaction`, and the list of
 /// each pane that has one.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct PlaceLists {
+pub struct PlaceLists {
     /// The number of the last creation.
     last: u64,
     /// The creations, the oldest first.
@@ -152,7 +152,7 @@ impl PlaceLists {
     /// A create request for `pane` arrived: its creation takes its slot among
     /// `tabs` (the pane's tabs now, with the id of each tab group run in
     /// `groups`). Gives the number of the creation.
-    pub(crate) fn admit(
+    pub fn admit(
         &mut self,
         pane: PaneId,
         tabs: &[Slot],
@@ -185,7 +185,7 @@ impl PlaceLists {
     /// and if the tab takes the active tab of the pane
     /// ([`PlaceLists::takes_active`]). A creation that the list does not
     /// know takes its slot now, as the last creation.
-    pub(crate) fn commit(
+    pub fn commit(
         &mut self,
         pane: PaneId,
         strip: StripNow<'_>,
@@ -252,7 +252,7 @@ impl PlaceLists {
     /// gets it only while the active tab of the pane is where a close left
     /// it ([`Awaited::holds`]): one by one, a request that changed the
     /// active tab after the close is the later change.
-    pub(crate) fn takes_active(
+    pub fn takes_active(
         &mut self,
         pane: PaneId,
         number: u64,
@@ -307,7 +307,7 @@ impl PlaceLists {
     /// The cost: a pane with no creation of the record, and a close of a
     /// tab that is not the active tab while no creation is kept, return
     /// before a read of the creations.
-    pub(crate) fn tab_closes(
+    pub fn tab_closes(
         &mut self,
         pane: PaneId,
         tabs: &[SurfaceId],
@@ -386,7 +386,7 @@ impl PlaceLists {
     /// a creation with a name keeps its slot for the requests that name it,
     /// and a close that picked its slot gives the active tab to no later
     /// tab. Nothing for a creation that has ended.
-    pub(crate) fn end(&mut self, number: u64, tab: Option<SurfaceId>) {
+    pub fn end(&mut self, number: u64, tab: Option<SurfaceId>) {
         let pending = |creation: &Creation| creation.number == number && creation.pending;
         if let Some(position) = self.creations.iter().position(pending) {
             if tab.is_none() {
@@ -405,7 +405,7 @@ impl PlaceLists {
 
     /// The connection `client` closed: no later request names its creations.
     /// A creation that has not ended keeps its slot, with no name.
-    pub(crate) fn forget_client(&mut self, client: u64) {
+    pub fn forget_client(&mut self, client: u64) {
         self.creations.retain_mut(|creation| {
             if creation.client != client {
                 return true;

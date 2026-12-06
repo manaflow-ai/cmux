@@ -58,20 +58,20 @@ pub const CAPABILITY: &str = "classic-import-v1";
 pub const PROBE_CAPABILITY: &str = "classic-import-probe-v1";
 
 /// Why there is no plan when the ledger is a newer build's.
-pub(crate) const NEWER_LEDGER: &str = "ledger from a newer cmux";
+pub const NEWER_LEDGER: &str = "ledger from a newer cmux";
 /// Only the verified app runs these (`request_origin::USER_ONLY_OPERATIONS`).
-pub(crate) const PLAN_OPERATION: &str = "classic_import.plan";
-pub(crate) const RECORD_OPERATION: &str = "classic_import.record";
-pub(crate) const UNREADABLE_LEDGER: &str = "ledger could not be read";
+pub const PLAN_OPERATION: &str = "classic_import.plan";
+pub const RECORD_OPERATION: &str = "classic_import.record";
+pub const UNREADABLE_LEDGER: &str = "ledger could not be read";
 
 /// The most a plan's JSON takes in its `classic_import.plan` reply: the
 /// server's control-reply limit (`REMOTE_SESSION_MESSAGE_MAX_BYTES`, past
 /// which `send_control` closes the connection) less room for the envelope,
 /// the source, the backups and the preview. A bigger plan keeps each
 /// terminal's newest scrollback (`Plan::fit`).
-pub(crate) const PLAN_REPLY_BUDGET: usize = crate::REMOTE_SESSION_MESSAGE_MAX_BYTES - 1024 * 1024;
+pub const PLAN_REPLY_BUDGET: usize = crate::REMOTE_SESSION_MESSAGE_MAX_BYTES - 1024 * 1024;
 
-pub(crate) fn handles(operation: ResourceOperation) -> bool {
+pub fn handles(operation: ResourceOperation) -> bool {
     matches!(
         operation,
         ResourceOperation::ClassicImportPlan | ResourceOperation::ClassicImportRecord
@@ -81,21 +81,21 @@ pub(crate) fn handles(operation: ResourceOperation) -> bool {
 /// Where classic's files are and where the ledger goes: the daemon's own
 /// home and environment, never the caller's.
 #[derive(Debug, Clone)]
-pub(crate) struct Places {
-    pub(crate) home: PathBuf,
+pub struct Places {
+    pub home: PathBuf,
     /// Classic's Application Support: `<home>/Library/Application Support`, or a DEV build's own folder
     /// ([`CLASSIC_DIR_ENV`]), which also holds the ledger (`cmux-next/<bundle id>/classic-migration`).
-    pub(crate) support: PathBuf,
+    pub support: PathBuf,
     /// The home whose classic socket locks say classic runs: `home`, or the DEV build's own folder.
-    pub(crate) probe_home: PathBuf,
+    pub probe_home: PathBuf,
     /// Classic's config home (`XDG_CONFIG_HOME`, else `~/.config`): its
     /// `cmux/cmux.json` may hold inline harness profiles.
-    pub(crate) config_home: PathBuf,
+    pub config_home: PathBuf,
     /// NEXT's settings folder, where a consented import snapshots Classic's layers.
-    pub(crate) settings_directory: PathBuf,
-    pub(crate) xdg_state_home: Option<String>,
+    pub settings_directory: PathBuf,
+    pub xdg_state_home: Option<String>,
     /// Where classic's `/tmp` socket lock is (`/tmp`; a test's own folder).
-    pub(crate) tmp: PathBuf,
+    pub tmp: PathBuf,
 }
 
 impl Places {
@@ -107,7 +107,7 @@ impl Places {
     /// ([`CLASSIC_DIR_ENV`]): classic's files, the ledger and whether classic runs are all read there, so a DEV
     /// build never imports (or records against) the person's classic, production data. The folder starts
     /// empty; a test puts a classic session in it.
-    pub(crate) fn from_vars(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<Self> {
+    pub fn from_vars(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<Self> {
         let home_var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
         let home = PathBuf::from(var(home_var).filter(|value| !value.is_empty())?);
         let fixture = var(CLASSIC_DIR_ENV).filter(|value| !value.is_empty()).map(PathBuf::from);
@@ -256,7 +256,7 @@ fn mode(fields: &Map<String, Value>) -> Result<Mode, ResourceError> {
 
 /// One `classic_import.record` step.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Event {
+pub enum Event {
     /// A launch's first contact with no session to record: a completed, empty ledger.
     Seen,
     /// A launch's first contact while cmux NEXT was already in use: every
@@ -295,15 +295,15 @@ pub(crate) enum Event {
 
 /// What `classic_import.record` sets.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Record {
-    pub(crate) bundle_id: String,
-    pub(crate) event: Event,
+pub struct Record {
+    pub bundle_id: String,
+    pub event: Event,
     observed: Option<String>,
     fingerprint: Value,
 }
 
 impl Record {
-    pub(crate) fn parse(fields: &Map<String, Value>) -> Result<Self, ResourceError> {
+    pub fn parse(fields: &Map<String, Value>) -> Result<Self, ResourceError> {
         let source = |required: bool| -> Result<Option<Source>, ResourceError> {
             match fields.get("source") {
                 None | Some(Value::Null) if !required => Ok(None),
@@ -492,7 +492,7 @@ impl Mux {
     }
 
     /// `classic_import.plan` for `bundle_id` (this app's) under `places`.
-    pub(crate) fn classic_import_probe(
+    pub fn classic_import_probe(
         &self,
         places: Option<&Places>,
         bundle_id: &str,
@@ -583,7 +583,7 @@ impl Mux {
         Ok(Value::Object(reply))
     }
 
-    pub(crate) fn classic_import_plan(
+    pub fn classic_import_plan(
         &self,
         places: Option<&Places>,
         bundle_id: &str,
@@ -689,7 +689,7 @@ impl Mux {
     /// `classic_import.record`: one ledger step, committed with its
     /// idempotency key so a retried step replays its first result. The
     /// ledger file is written inside the commit; a failed write fails it.
-    pub(crate) fn classic_import_record(
+    pub fn classic_import_record(
         &self,
         places: Option<&Places>,
         mutation: &WorkspaceMutation,
@@ -778,7 +778,7 @@ impl Mux {
     }
 }
 
-pub(crate) fn dispatch(
+pub fn dispatch(
     mux: &std::sync::Arc<Mux>,
     request: ParsedResourceRequest,
 ) -> Result<Value, ResourceError> {
@@ -786,7 +786,7 @@ pub(crate) fn dispatch(
 }
 
 /// [`dispatch`] under `places` (a test's own home instead of the daemon's).
-pub(crate) fn dispatch_in(
+pub fn dispatch_in(
     mux: &std::sync::Arc<Mux>,
     request: ParsedResourceRequest,
     places: Option<Places>,
@@ -822,7 +822,7 @@ pub(crate) fn dispatch_in(
 
 /// The daemon's places; a test that drives the wire names its own home.
 fn dispatch_places() -> Option<Places> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(home) = TEST_HOME.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     {
         return Some(places_for_test(&home));
@@ -830,8 +830,8 @@ fn dispatch_places() -> Option<Places> {
     Places::from_env()
 }
 
-#[cfg(test)]
-pub(crate) fn places_for_test(home: &std::path::Path) -> Places {
+#[cfg(any(test, feature = "test-support"))]
+pub fn places_for_test(home: &std::path::Path) -> Places {
     Places {
         home: home.to_path_buf(),
         support: home.join("Library/Application Support"),
@@ -844,5 +844,5 @@ pub(crate) fn places_for_test(home: &std::path::Path) -> Places {
 }
 
 /// The home the wire's `classic_import.*` reads in a test, in place of `HOME`.
-#[cfg(test)]
-pub(crate) static TEST_HOME: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+#[cfg(any(test, feature = "test-support"))]
+pub static TEST_HOME: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);

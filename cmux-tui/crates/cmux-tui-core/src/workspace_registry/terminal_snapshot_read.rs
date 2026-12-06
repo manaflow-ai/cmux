@@ -5,7 +5,7 @@ use super::*;
 impl WorkspaceRegistry {
     /// Rows of terminals that run or are about to (launching, adopting,
     /// running): one count, no row read.
-    pub(crate) fn live_terminal_row_count(&self) -> anyhow::Result<usize> {
+    pub fn live_terminal_row_count(&self) -> anyhow::Result<usize> {
         let count: i64 = self.connection.get().query_row(
             "SELECT COUNT(*) FROM terminal_hosts
              WHERE lifecycle IN ('launching', 'adopting', 'running')",
@@ -23,7 +23,7 @@ impl WorkspaceRegistry {
 }
 
 /// The terminal placement projection, read on `db` (the registry's connection or the read-only one).
-pub(crate) fn terminal_snapshot_in(
+pub fn terminal_snapshot_in(
     db: &Connection,
     registry_id: &str,
     generation: &str,
@@ -40,16 +40,16 @@ pub(crate) fn terminal_snapshot_in(
 
 /// The rows of one whole-session snapshot: read on one connection, in one read transaction on the read-only one,
 /// so the journal head, the topology and the projections are one committed revision.
-pub(crate) struct SessionRows {
-    pub(crate) journal_head: u64,
-    pub(crate) registry: RegistrySnapshot,
-    pub(crate) topology: ResourceTopologySnapshot,
-    pub(crate) terminals: TerminalRegistrySnapshot,
-    pub(crate) terminal_resource_ids: Vec<(String, TerminalPublicId)>,
-    pub(crate) projections: RegistryPublicProjections,
+pub struct SessionRows {
+    pub journal_head: u64,
+    pub registry: RegistrySnapshot,
+    pub topology: ResourceTopologySnapshot,
+    pub terminals: TerminalRegistrySnapshot,
+    pub terminal_resource_ids: Vec<(String, TerminalPublicId)>,
+    pub projections: RegistryPublicProjections,
 }
 
-pub(crate) fn read_session_rows(
+pub fn read_session_rows(
     db: &Connection,
     registry_id: &str,
     generation: &str,
@@ -73,7 +73,7 @@ pub(crate) fn read_session_rows(
 /// The non-tombstoned terminal rows of `connection`, in creation order. The
 /// registry's terminal snapshot and a committed read (a `terminal.list` with
 /// no scope, which takes no registry lock) share it.
-pub(crate) fn load_terminal_rows(connection: &Connection) -> anyhow::Result<Vec<RegistryTerminal>> {
+pub fn load_terminal_rows(connection: &Connection) -> anyhow::Result<Vec<RegistryTerminal>> {
     let mut statement = connection.prepare(
         "SELECT terminal_id, workspace_key, incarnation, lifecycle,
                 launch_spec_json, exit_json, on_exit

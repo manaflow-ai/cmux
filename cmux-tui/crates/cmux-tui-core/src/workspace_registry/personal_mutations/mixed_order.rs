@@ -88,7 +88,7 @@ impl WorkspaceRegistry {
 
     /// [`Self::set_personal_group_top`] inside the caller's transaction
     /// (the v2 `workspace_group.update {top_index}` commit).
-    pub(crate) fn set_personal_group_top_in(
+    pub fn set_personal_group_top_in(
         tx: &Transaction<'_>,
         id: &str,
         top_index: Option<usize>,

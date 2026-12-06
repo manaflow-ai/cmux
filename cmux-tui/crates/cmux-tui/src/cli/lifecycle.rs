@@ -125,7 +125,7 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
                 );
             }
             if let Some(session) = global.session.as_deref()
-                && cmux_tui_core::server::validate_session_name(session).is_err()
+                && cmux_tui_core_server::validate_session_name(session).is_err()
             {
                 return local_error_with_details(
                     "usage.invalid",
@@ -218,7 +218,7 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
     // owner binds it in a moment, so a missing listener is worth waiting for.
     let mut owner_seen = false;
     let (mut connection, identity, deadline) = loop {
-        let stream = match cmux_tui_core::server::connect_session_socket(&socket, socket_is_derived)
+        let stream = match cmux_tui_core_server::connect_session_socket(&socket, socket_is_derived)
         {
             Ok(stream) => stream,
             Err(error) if restart && is_absent(&error) => {
@@ -380,7 +380,7 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
         // app runs `server status` first and ensures only when it fails, so
         // say it is not running and the app's ensure replaces it (#32621).
         ServerAction::Status
-            if cmux_tui_core::server::connect_session_socket(&socket, socket_is_derived)
+            if cmux_tui_core_server::connect_session_socket(&socket, socket_is_derived)
                 .is_ok_and(|stream| crate::local_owner::is_wedged(stream, None)) =>
         {
             local_error(
@@ -728,7 +728,7 @@ impl StopWait<'_> {
                 std::thread::sleep(STOP_POLL_INTERVAL);
             }
             let Ok(stream) =
-                cmux_tui_core::server::connect_session_socket(self.socket, self.socket_is_derived)
+                cmux_tui_core_server::connect_session_socket(self.socket, self.socket_is_derived)
             else {
                 // Absent or unreachable: the lifecycle exchange reports it.
                 return Ok(());
@@ -900,7 +900,7 @@ fn read_reply(
 /// Reads the install key straight from standard input (descriptor 0, or
 /// the stdin handle on Windows): no buffered stdin copy outlives it; the
 /// parsed key is zeroized on drop.
-fn read_install_key_from_stdin() -> std::io::Result<cmux_tui_core::server::FrontendKey> {
+fn read_install_key_from_stdin() -> std::io::Result<cmux_tui_core_server::FrontendKey> {
     #[cfg(unix)]
     let stdin = {
         use std::os::fd::AsFd;
@@ -911,7 +911,7 @@ fn read_install_key_from_stdin() -> std::io::Result<cmux_tui_core::server::Front
         use std::os::windows::io::AsHandle;
         std::fs::File::from(std::io::stdin().as_handle().try_clone_to_owned()?)
     };
-    cmux_tui_core::server::read_frontend_key(stdin)
+    cmux_tui_core_server::read_frontend_key(stdin)
 }
 
 /// `server ensure`: connect to a ready owner, spawning a detached one when
@@ -925,7 +925,7 @@ fn read_install_key_from_stdin() -> std::io::Result<cmux_tui_core::server::Front
 fn run_ensure(
     expected_session: Option<String>,
     (terminal_reap_grace, exit_with_pid): (Option<Duration>, Option<crate::local_owner::ExitWith>),
-    install_key: Option<cmux_tui_core::server::FrontendKey>,
+    install_key: Option<cmux_tui_core_server::FrontendKey>,
     (socket, socket_is_derived): (std::path::PathBuf, bool),
     (progress, replace_unresponsive): (bool, bool),
     (websocket, stopped): (
@@ -1124,7 +1124,7 @@ impl Adopted {
 fn wait_for_adoption(socket: &std::path::Path, socket_is_derived: bool) -> Adopted {
     let deadline = Instant::now() + ADOPTION_DEADLINE;
     let mut last = Adopted::default();
-    let Ok(stream) = cmux_tui_core::server::connect_session_socket(socket, socket_is_derived)
+    let Ok(stream) = cmux_tui_core_server::connect_session_socket(socket, socket_is_derived)
     else {
         return last;
     };
@@ -1374,9 +1374,9 @@ fn wait_for_exit(pid: u32, deadline: Instant) -> Result<(), String> {
 /// (`end_stopped_terminal_state`). Returns the removed path, or none when
 /// there is no lock file or a start holds it for 500 ms.
 fn remove_start_lock(socket: &std::path::Path) -> Vec<String> {
-    let lock = cmux_tui_core::server::socket_start_lock_path(socket);
+    let lock = cmux_tui_core_server::socket_start_lock_path(socket);
     let deadline = Instant::now() + Duration::from_millis(500);
-    match cmux_tui_core::server::remove_socket_start_lock(socket, deadline) {
+    match cmux_tui_core_server::remove_socket_start_lock(socket, deadline) {
         Ok(true) => vec![lock.display().to_string()],
         Ok(false) | Err(_) => Vec::new(),
     }

@@ -28,11 +28,11 @@ use crate::workspace_registry::ScreenPresentationState;
 
 /// Advertises `icon` on `screen_group.update`, `ScreenGroupSnapshot`, the
 /// raw `update-screen-group`, screen group runs and saved screen groups.
-pub(crate) const SCREEN_GROUP_ICON_CAPABILITY: &str = "screen-group-icon-v1";
+pub const SCREEN_GROUP_ICON_CAPABILITY: &str = "screen-group-icon-v1";
 
 /// What a screen change returns as its v2 result.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) enum ScreenResult {
+pub enum ScreenResult {
     #[default]
     None,
     /// The decorated `ScreenSnapshot` of a screen (public id).
@@ -46,16 +46,16 @@ pub(crate) enum ScreenResult {
 }
 
 /// The screen rows a change edits, starting from the committed ones.
-pub(crate) struct ScreenEdit {
-    pub(crate) screens: ScreenPresentationState,
-    pub(crate) result: ScreenResult,
+pub struct ScreenEdit {
+    pub screens: ScreenPresentationState,
+    pub result: ScreenResult,
     /// An ungrouped screen group, kept as one closed-history group.
-    pub(crate) ungrouped: Option<Value>,
+    pub ungrouped: Option<Value>,
 }
 
 /// One v2 screen request.
 #[derive(Debug, Clone)]
-pub(crate) enum ScreenChange {
+pub enum ScreenChange {
     Update {
         selectors: crate::ResourceSelectors,
         update: ScreenMetaUpdate,
@@ -91,7 +91,7 @@ pub(crate) enum ScreenChange {
 
 impl StripRequest {
     /// A raw screen command of `actor`: a fresh local mutation that never replays.
-    pub(crate) fn local_screens(actor: &Actor, operation: &str) -> Self {
+    pub fn local_screens(actor: &Actor, operation: &str) -> Self {
         Self {
             mutation: WorkspaceMutation::local("cmux-tui-screens", actor.clone()),
             ..Self::local(actor, operation)
@@ -177,7 +177,7 @@ fn screen_rows_write(
 
 impl Mux {
     /// The live screen with this public id.
-    pub(crate) fn screen_id_of(&self, public: &str) -> Option<ScreenId> {
+    pub fn screen_id_of(&self, public: &str) -> Option<ScreenId> {
         self.with_state(|state| {
             state
                 .workspaces
@@ -193,7 +193,7 @@ impl Mux {
     /// rows; both commit together, then the clone replaces the live state.
     /// Returns `mutate`'s output (`None` on a replay, which runs nothing).
     #[track_caller]
-    pub(crate) fn commit_screen_request<R>(
+    pub fn commit_screen_request<R>(
         self: &Arc<Self>,
         request: StripRequest,
         mutate: impl FnOnce(&Arc<Mux>, &mut State, &mut ScreenEdit) -> anyhow::Result<R>,
@@ -302,7 +302,7 @@ impl Mux {
 
     /// Commit screen rows that leave screen order alone (color, icon, group
     /// name, color and collapsed state, ungroup, saved links).
-    pub(crate) fn commit_screen_rows<R>(
+    pub fn commit_screen_rows<R>(
         &self,
         request: StripRequest,
         mutate: impl FnOnce(&State, &mut ScreenEdit) -> anyhow::Result<R>,
@@ -344,7 +344,7 @@ impl Mux {
 
     /// The v2 screen operations: `screen.update`, `screen.move`, and
     /// `screen_group.create|add_screens|remove_screens|update|ungroup`.
-    pub(crate) fn state_screen_change(
+    pub fn state_screen_change(
         self: &Arc<Self>,
         request: StripRequest,
         change: ScreenChange,
@@ -402,7 +402,7 @@ impl Mux {
 
     /// Set a screen's color, icon, and pin in one commit. Pinning reorders
     /// (pinned screens first) and leaves the screen's group.
-    pub(crate) fn update_screen_presentation(
+    pub fn update_screen_presentation(
         self: &Arc<Self>,
         request: StripRequest,
         screen: ScreenId,

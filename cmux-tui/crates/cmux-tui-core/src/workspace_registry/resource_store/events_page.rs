@@ -12,7 +12,7 @@ impl WorkspaceRegistry {
 /// record states them; `None` when the journal holds no record of that
 /// revision. A mutation whose ledger row names its change instead of storing
 /// it answers a retry from here (`window_record.put`).
-pub(crate) fn query_resource_event_changes_at(
+pub fn query_resource_event_changes_at(
     connection: &Connection,
     revision: u64,
 ) -> anyhow::Result<Option<Value>> {
@@ -37,7 +37,7 @@ pub(crate) fn query_resource_event_changes_at(
 /// by `SessionJournalReader` (a stream's read-only connection, no registry
 /// lock), so a `session.events` stream that wakes on every journal commit
 /// never holds the registry lock while it reads.
-pub(crate) fn query_resource_events_after(
+pub fn query_resource_events_after(
     connection: &Connection,
     generation: &str,
     revision: u64,

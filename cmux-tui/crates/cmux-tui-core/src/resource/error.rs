@@ -180,7 +180,7 @@ impl ResourceError {
     }
 }
 
-pub(crate) const RESOURCE_ERROR_CODES: &[&str] = &[
+pub const RESOURCE_ERROR_CODES: &[&str] = &[
     "confirmation.required",
     "creation.conflict",
     "cursor.gap",
@@ -212,7 +212,7 @@ pub(crate) const RESOURCE_ERROR_CODES: &[&str] = &[
     "validation.invalid",
 ];
 
-pub(crate) fn is_catalog_error_code(code: &str) -> bool {
+pub fn is_catalog_error_code(code: &str) -> bool {
     RESOURCE_ERROR_CODES.contains(&code)
 }
 

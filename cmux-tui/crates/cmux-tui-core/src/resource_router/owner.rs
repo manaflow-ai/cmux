@@ -448,6 +448,6 @@ pub(super) const fn operation_owner(operation: ResourceOperation) -> OperationOw
     }
 }
 
-pub(crate) const fn requires_connection_context(operation: ResourceOperation) -> bool {
+pub const fn requires_connection_context(operation: ResourceOperation) -> bool {
     matches!(operation_owner(operation), OperationOwner::Connection)
 }

@@ -482,12 +482,12 @@ pub(super) fn run(args: &[String]) -> i32 {
 fn outdated_line(action: &str, socket: Option<&Path>, attach: bool) -> Option<Value> {
     let needed = match action {
         "triage" | "answer" => {
-            cmux_tui_core::server::agent_transfer::access_requests::ACCESS_REQUEST_CAPABILITY
+            cmux_tui_core_server::agent_transfer::access_requests::ACCESS_REQUEST_CAPABILITY
         }
         "grant" | "sync" | "upload" | "upload-cancel" => cmux_tui_core::fs_ops::FS_CAPABILITY,
         _ => return None,
     };
-    let chat_folders = cmux_tui_core::server::agent_transfer::chat_folders::CHAT_FOLDER_CAPABILITY;
+    let chat_folders = cmux_tui_core_server::agent_transfer::chat_folders::CHAT_FOLDER_CAPABILITY;
     let needs: &[&str] = if attach { &[needed, chat_folders] } else { &[needed] };
     super::machine_gate::outdated(socket?, needs).map(|outdated| outdated.line())
 }

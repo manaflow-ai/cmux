@@ -7,7 +7,7 @@ use crate::terminal_host_runtime::shared::host_refusal::{
     adoption_failed, is_refused_host_hello, no_common_protocol_if_refused, read_host_hello,
 };
 
-pub(crate) fn connect_record(
+pub fn connect_record(
     record: TerminalHostRecord,
     record_path: PathBuf,
     intent: OwnerIntent,
@@ -15,7 +15,7 @@ pub(crate) fn connect_record(
     connect_record_with_timeout(record, record_path, HOST_HANDSHAKE_TIMEOUT, intent)
 }
 
-pub(crate) fn connect_record_with_timeout(
+pub fn connect_record_with_timeout(
     record: TerminalHostRecord,
     record_path: PathBuf,
     handshake_timeout: Duration,
@@ -83,7 +83,7 @@ pub(crate) fn connect_record_with_timeout(
     Err(adoption_failed(&failures, every_attempt_refused))
 }
 
-pub(crate) fn connect_current_record_with_timeout(
+pub fn connect_current_record_with_timeout(
     record: TerminalHostRecord,
     record_path: PathBuf,
     handshake_timeout: Duration,
@@ -113,7 +113,7 @@ pub(crate) fn connect_current_record_with_timeout(
     connect_record_with_timeout(record, record_path, handshake_timeout, intent)
 }
 
-pub(crate) fn is_transient_handshake_transport(error: &anyhow::Error) -> bool {
+pub fn is_transient_handshake_transport(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause.downcast_ref::<std_io::Error>().is_some_and(|error| {
             matches!(
@@ -126,7 +126,7 @@ pub(crate) fn is_transient_handshake_transport(error: &anyhow::Error) -> bool {
     })
 }
 
-pub(crate) fn connect_record_at_version(
+pub fn connect_record_at_version(
     record: TerminalHostRecord,
     record_path: PathBuf,
     handshake_timeout: Duration,

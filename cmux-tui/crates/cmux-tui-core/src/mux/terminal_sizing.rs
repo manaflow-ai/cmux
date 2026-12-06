@@ -6,10 +6,11 @@ mod agent_layout_hold;
 mod grid_hold;
 mod handheld_ceiling;
 mod handheld_yield;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[path = "terminal_sizing/test_hooks_tests.rs"]
 mod test_hooks;
 pub(super) use grid_hold::AppliedSeat;
-pub(crate) mod host_policy;
+pub mod host_policy;
 
 impl Mux {
     /// Activity by one client view: attach, explicit focus-click, or keyboard,
@@ -53,7 +54,7 @@ impl Mux {
     ///
     /// Takes the terminal the input was written to, not its id: a key's turn never looks it up through the session
     /// lock, which automation's lists, snapshots and durable mutations hold (TYPING UNDER LOAD F4).
-    pub(crate) fn note_terminal_input(&self, surface: &Surface, client: u64) {
+    pub fn note_terminal_input(&self, surface: &Surface, client: u64) {
         // The key's view is the terminal's settled newest: the note would change nothing, so the key takes no sizing
         // lock (R-DAEMON-STATE stage S1, mux/sizing_fast_path.rs).
         if self.input_lane.on() && surface.skips_sizing_note(client) {
@@ -93,7 +94,7 @@ impl Mux {
     /// sub-views, for example a phone whose input a Mac mirror forwards.
     /// `None` means the terminal or participant does not exist; otherwise
     /// whether the published size state changed.
-    pub(crate) fn note_terminal_activity(
+    pub fn note_terminal_activity(
         &self,
         surface: SurfaceId,
         client: u64,
@@ -104,7 +105,7 @@ impl Mux {
     }
 
     /// [`Self::note_terminal_activity`] for a terminal the caller holds (no session lock).
-    pub(crate) fn note_terminal_activity_of(
+    pub fn note_terminal_activity_of(
         &self,
         surface: &Surface,
         client: u64,
@@ -166,7 +167,7 @@ impl Mux {
 
     /// Mirror a client view's attachment and latest report into the sizing
     /// engine after an attach commits. Idempotent.
-    pub(crate) fn sync_terminal_client_view(&self, surface: SurfaceId, client: u64) {
+    pub fn sync_terminal_client_view(&self, surface: SurfaceId, client: u64) {
         let Some(runtime) = self.surface(surface).and_then(|surface| surface.terminal_runtime_id())
         else {
             return;
@@ -177,7 +178,7 @@ impl Mux {
     }
 
     /// Push a client's changed identity into every engine it participates in.
-    pub(crate) fn refresh_terminal_client_identity(&self, client: u64) {
+    pub fn refresh_terminal_client_identity(&self, client: u64) {
         let mut sizing = self.client_sizing.lock().unwrap();
         let identity = self.client_sizing_identity(client);
         let runtimes = sizing.terminal_sizing.keys().copied().collect::<Vec<_>>();
@@ -211,7 +212,7 @@ impl Mux {
     /// Create or update one relay sub-view (for example a phone behind a Mac
     /// mirror) and record its viewport. Returns the host participant id and
     /// whether the view now sets a dimension of the grid.
-    pub(crate) fn report_terminal_sub_view(
+    pub fn report_terminal_sub_view(
         &self,
         surface: SurfaceId,
         client: u64,
@@ -266,7 +267,7 @@ impl Mux {
     }
 
     /// Forget one relay sub-view's viewport and keep it attached.
-    pub(crate) fn release_terminal_sub_view(
+    pub fn release_terminal_sub_view(
         &self,
         surface: SurfaceId,
         client: u64,
@@ -286,7 +287,7 @@ impl Mux {
     }
 
     /// Remove one relay sub-view. The next owner takes the grid.
-    pub(crate) fn detach_terminal_sub_view(
+    pub fn detach_terminal_sub_view(
         &self,
         surface: SurfaceId,
         client: u64,
@@ -308,7 +309,7 @@ impl Mux {
 
     /// Resolve a host participant id on any terminal to its connection,
     /// placement and relay sub-view name.
-    pub(crate) fn terminal_participant_member(
+    pub fn terminal_participant_member(
         &self,
         participant: &str,
     ) -> Option<(u64, SurfaceId, Option<String>)> {
@@ -323,7 +324,7 @@ impl Mux {
 
     /// Resolve a host participant id on one terminal (participant ids are
     /// per terminal, so the same `c<client>` can name views of several).
-    pub(crate) fn terminal_participant_member_on(
+    pub fn terminal_participant_member_on(
         &self,
         surface: SurfaceId,
         participant: &str,
@@ -341,7 +342,7 @@ impl Mux {
     /// Detach one connection's own view of a terminal placement, keeping the
     /// connection, its stream and its relay sub-views. The view stays out of
     /// the engine until [`Self::reattach_terminal_own_view`].
-    pub(crate) fn detach_terminal_own_view(
+    pub fn detach_terminal_own_view(
         &self,
         placement: SurfaceId,
         client: u64,
@@ -361,7 +362,7 @@ impl Mux {
     /// Restore a view detached by [`Self::detach_terminal_own_view`], with
     /// its latest report. `counts` sets its counts override (a viewer
     /// reattaches with `Some(false)`). Returns the view's participant id.
-    pub(crate) fn reattach_terminal_own_view(
+    pub fn reattach_terminal_own_view(
         &self,
         placement: SurfaceId,
         client: u64,
@@ -432,7 +433,7 @@ impl Mux {
 
     /// Set (`Some`) or clear (`None`) a workspace's default policy and apply
     /// it to every live terminal in that workspace without an override.
-    pub(crate) fn set_workspace_size_policy(
+    pub fn set_workspace_size_policy(
         &self,
         workspace: WorkspaceId,
         policy: Option<TerminalSizingPolicy>,
@@ -486,7 +487,7 @@ impl Mux {
     /// changes workspaces. The move has already committed, so the placement
     /// lookup is outside the topology mutation and the sizing engine can
     /// apply the new policy immediately.
-    pub(crate) fn refresh_terminal_size_policy(&self, surface: SurfaceId) {
+    pub fn refresh_terminal_size_policy(&self, surface: SurfaceId) {
         let Some(runtime) = self.surface(surface).and_then(|surface| surface.terminal_runtime_id())
         else {
             return;
@@ -519,7 +520,7 @@ impl Mux {
         Some(view_participant_id(runtime, surface, client))
     }
 
-    pub(crate) fn client_sizing_identity(&self, client: u64) -> ClientSizingIdentity {
+    pub fn client_sizing_identity(&self, client: u64) -> ClientSizingIdentity {
         if client == 0 {
             // The in-process frontend, named after its host like a remote TUI.
             static DEVICE_NAME: OnceLock<String> = OnceLock::new();

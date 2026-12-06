@@ -8,7 +8,7 @@ use super::adopted_child::AdoptedChild;
 use super::*;
 
 /// The process a host's PTY runs.
-pub(crate) enum HostChild {
+pub enum HostChild {
     /// Spawned by this host: it waits on and reaps it.
     Spawned(SpawnedPtyChild),
     /// A running session of an earlier host of this terminal.
@@ -16,21 +16,21 @@ pub(crate) enum HostChild {
 }
 
 impl HostChild {
-    pub(crate) fn process_id(&self) -> Option<u32> {
+    pub fn process_id(&self) -> Option<u32> {
         match self {
             Self::Spawned(child) => child.child().process_id(),
             Self::Adopted(child) => Some(child.pid()),
         }
     }
 
-    pub(crate) fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+    pub fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
         match self {
             Self::Spawned(child) => child.child().clone_killer(),
             Self::Adopted(child) => child.killer(),
         }
     }
 
-    pub(crate) fn adopted_session(&self) -> Option<libc::pid_t> {
+    pub fn adopted_session(&self) -> Option<libc::pid_t> {
         match self {
             Self::Spawned(_) => None,
             Self::Adopted(child) => Some(child.session_id()),
@@ -39,7 +39,7 @@ impl HostChild {
 
     /// Block until the child ended, without reaping it. False when that
     /// cannot be observed (the caller then waits and reaps directly).
-    pub(crate) fn wait_exit_observed(&self) -> bool {
+    pub fn wait_exit_observed(&self) -> bool {
         match self {
             Self::Spawned(child) => child
                 .child()
@@ -53,7 +53,7 @@ impl HostChild {
         }
     }
 
-    pub(crate) fn wait_and_disarm(&mut self) -> TerminalExit {
+    pub fn wait_and_disarm(&mut self) -> TerminalExit {
         match self {
             Self::Spawned(child) => child.wait_and_disarm(),
             // Not this host's child: its status went to its real parent.

@@ -76,7 +76,7 @@ pub(super) fn progress_log_interval() -> Duration {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum StageOutcome {
+pub enum StageOutcome {
     /// No stored terminal output and too few session puts to matter:
     /// nothing to clean up.
     NotNeeded,
@@ -92,18 +92,18 @@ pub(crate) enum StageOutcome {
     Skipped(String),
 }
 
-pub(crate) struct StageControl<'a> {
+pub struct StageControl<'a> {
     /// Called once the registry is known to need a cleanup, before staging.
-    pub(crate) on_pending: &'a dyn Fn(),
+    pub on_pending: &'a dyn Fn(),
     /// Called before each segment and build step; `false` stops staging.
-    pub(crate) next_segment: &'a dyn Fn() -> bool,
+    pub next_segment: &'a dyn Fn() -> bool,
     /// After the build: waits until the next catch-up with the records the
     /// owner appended; `false` once the owner is stopping.
-    pub(crate) catch_up: &'a dyn Fn() -> bool,
+    pub catch_up: &'a dyn Fn() -> bool,
     /// Whether the owner is stopping. Also read while a read of the registry
     /// runs, so a stop cuts a long scan (the live row counts) short instead
     /// of holding the owner's shutdown until it ends.
-    pub(crate) stopped: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
+    pub stopped: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 /// SQLite virtual machine steps between two stop checks during a read.
@@ -111,7 +111,7 @@ const STOP_CHECK_STEPS: std::ffi::c_int = 10_000;
 
 /// [`stage_registry_in`] for the output cleanup.
 #[cfg(test)]
-pub(crate) fn stage_registry(
+pub fn stage_registry(
     db_path: &Path,
     control: &StageControl<'_>,
 ) -> anyhow::Result<StageOutcome> {
@@ -123,7 +123,7 @@ pub(crate) fn stage_registry(
 /// with the opt-in (`journal_compact.rs`). Whatever fails once the owner is
 /// stopping (a read the stop cut short) is a stop: the staged work so far
 /// stays and the next start resumes it.
-pub(crate) fn stage_registry_in(
+pub fn stage_registry_in(
     db_path: &Path,
     control: &StageControl<'_>,
     mode: CleanupMode,

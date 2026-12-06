@@ -80,14 +80,14 @@ impl Mux {
 
     /// The laps that [`Self::record_session_restate`] took, for tests.
     #[cfg(test)]
-    pub(crate) fn session_restate_laps_for_test(&self) -> Option<Value> {
+    pub fn session_restate_laps_for_test(&self) -> Option<Value> {
         self.startup_timings.after_ready.lock().unwrap_or_else(PoisonError::into_inner).laps.clone()
     }
 
     /// Opens the session's slow request log (`diagnostics/request_log.rs`) in `session_dir`,
     /// names the two session locks to it, and writes its start line. `clock` is the log's
     /// wall clock: the daemon passes [`unix_now_ms`].
-    pub(crate) fn open_slow_request_log(
+    pub fn open_slow_request_log(
         &self,
         session_dir: &Path,
         database: Option<&Path>,

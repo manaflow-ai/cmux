@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use super::super::super::shared::host_state::HOST_FORCED_DRAIN_WINDOW;
 
-pub(crate) fn wait_for_pty_readable_or_forced_drain(
+pub fn wait_for_pty_readable_or_forced_drain(
     pty_fd: RawFd,
     drain_waiter: &mut UnixStream,
     force_drain: &AtomicBool,
@@ -86,7 +86,7 @@ pub(crate) fn wait_for_pty_readable_or_forced_drain(
 /// and held a 200 MB burst near 110 MB/s (CMUX-571). Asked once per frame,
 /// since the flag belongs to an open file description other processes share.
 // perf-hot: 1us terminal-host-output (every PTY frame)
-pub(crate) fn pty_reads_without_waiting(pty_fd: RawFd) -> bool {
+pub fn pty_reads_without_waiting(pty_fd: RawFd) -> bool {
     // SAFETY: fcntl on a descriptor the caller owns.
     let flags = unsafe { libc::fcntl(pty_fd, libc::F_GETFL) };
     flags >= 0 && flags & libc::O_NONBLOCK != 0
@@ -98,7 +98,7 @@ pub(crate) fn pty_reads_without_waiting(pty_fd: RawFd) -> bool {
 /// most 1 KiB), and each published frame costs a parser hand-off and a
 /// daemon frame; a lone key echo finds nothing more and goes out at once.
 // perf-hot: 1us terminal-host-output (every PTY read)
-pub(crate) fn pty_readable_now(pty_fd: RawFd) -> bool {
+pub fn pty_readable_now(pty_fd: RawFd) -> bool {
     let mut poll_fd = libc::pollfd { fd: pty_fd, events: libc::POLLIN, revents: 0 };
     // SAFETY: one initialized pollfd; the caller owns the descriptor.
     let ready = unsafe { libc::poll(&mut poll_fd, 1, 0) };

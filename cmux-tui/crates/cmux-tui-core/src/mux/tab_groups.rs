@@ -26,11 +26,11 @@ use crate::workspace_registry::{
     validate_tab_group_name, validate_workspace_group_id,
 };
 mod blocks;
-pub(crate) use blocks::place_block;
+pub use blocks::place_block;
 mod public_ids;
 mod reopen_saved;
 mod sizing;
-pub(crate) use public_ids::{is_pinned, pane_by_public_id, pane_public_id, tab_public_id};
+pub use public_ids::{is_pinned, pane_by_public_id, pane_public_id, tab_public_id};
 
 /// One contiguous group run in a pane's tab strip, as frontends see it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +73,7 @@ pub struct TabGroupOutcome {
 /// member in strip order; a member after a gap is reported ungrouped, so
 /// frontends always see contiguous groups even after a legacy path moved a
 /// tab into the middle of a strip.
-pub(crate) fn pane_tab_groups(
+pub fn pane_tab_groups(
     state: &State,
     presentation: &PresentationSnapshot,
     pane: PaneId,
@@ -112,7 +112,7 @@ pub(crate) fn pane_tab_groups(
 }
 
 /// The current members of `group` in strip order.
-pub(crate) fn group_members(state: &State, groups: &TabGroupState, group: &str) -> Vec<SurfaceId> {
+pub fn group_members(state: &State, groups: &TabGroupState, group: &str) -> Vec<SurfaceId> {
     let Some(record) = groups.groups.get(group) else { return Vec::new() };
     let Some(pane) = pane_by_public_id(state, &record.pane_id) else { return Vec::new() };
     state.panes[&pane]
@@ -132,7 +132,7 @@ pub(crate) fn group_members(state: &State, groups: &TabGroupState, group: &str) 
 
 /// Remove `group` from `groups` and return its member placements, for a
 /// batch close that commits the group rows with the closed members.
-pub(crate) fn take_tab_group(
+pub fn take_tab_group(
     state: &State,
     groups: &mut TabGroupState,
     group: &str,
@@ -146,7 +146,7 @@ pub(crate) fn take_tab_group(
 
 /// Drop memberships whose tab is gone or left the group's pane, and groups
 /// left without members.
-pub(crate) fn prune_tab_groups(state: &State, groups: &mut TabGroupState) {
+pub fn prune_tab_groups(state: &State, groups: &mut TabGroupState) {
     let live = state
         .panes
         .values()
@@ -175,7 +175,7 @@ pub(crate) fn prune_tab_groups(state: &State, groups: &mut TabGroupState) {
 
 /// Move `members` (in order) into `pane` at insertion index `index`, across
 /// panes when needed. Returns the members that changed workspace.
-pub(crate) fn move_members_into(
+pub fn move_members_into(
     mux: &Mux,
     state: &mut State,
     members: &[SurfaceId],
@@ -217,7 +217,7 @@ impl Mux {
         }
     }
 
-    pub(crate) fn tab_group_outcome(&self, group: &str) -> TabGroupOutcome {
+    pub fn tab_group_outcome(&self, group: &str) -> TabGroupOutcome {
         let presentation = self.presentation_snapshot();
         self.with_state(|state| {
             let record = presentation.tab_groups.groups.get(group).cloned();
@@ -261,7 +261,7 @@ impl Mux {
     /// The shared body of raw `create-tab-group` and v2 `tab_group.create`.
     /// `tabs` resolves the members against the locked state. `icon` is the
     /// group's icon (a closed record's reopen forms the group with it).
-    pub(crate) fn tab_group_create(
+    pub fn tab_group_create(
         self: &Arc<Self>,
         request: StripRequest,
         tabs: impl FnOnce(&State) -> anyhow::Result<Vec<SurfaceId>>,
@@ -356,7 +356,7 @@ impl Mux {
         Ok(self.tab_group_outcome(group))
     }
 
-    pub(crate) fn tab_group_update(
+    pub fn tab_group_update(
         self: &Arc<Self>,
         request: StripRequest,
         group: &str,
@@ -424,7 +424,7 @@ impl Mux {
     }
 
     /// `index` is the position inside the group (default: the end).
-    pub(crate) fn tab_group_add(
+    pub fn tab_group_add(
         self: &Arc<Self>,
         request: StripRequest,
         group: &str,
@@ -498,7 +498,7 @@ impl Mux {
         Ok(touched.unwrap_or_default())
     }
 
-    pub(crate) fn tab_group_remove(
+    pub fn tab_group_remove(
         self: &Arc<Self>,
         request: StripRequest,
         tabs: impl FnOnce(&State) -> anyhow::Result<Vec<SurfaceId>>,
@@ -689,7 +689,7 @@ impl Mux {
         Ok(members)
     }
 
-    pub(crate) fn tab_group_ungroup(
+    pub fn tab_group_ungroup(
         self: &Arc<Self>,
         request: StripRequest,
         group: &str,
@@ -717,7 +717,7 @@ impl Mux {
     /// v2 `tab_group.move` into a strip: `pane` (default: the group's own
     /// pane) at insertion index `index` among that pane's other tabs,
     /// clamped behind its pinned tabs.
-    pub(crate) fn tab_group_move_to_strip(
+    pub fn tab_group_move_to_strip(
         self: &Arc<Self>,
         request: StripRequest,
         group: &str,
@@ -760,7 +760,7 @@ impl Mux {
 
     /// Add a new view of a running terminal to `pane`: its last tab, or at
     /// the strip index of a [`super::tab_strip::tab_slot::scoped`] creation in `pane`.
-    pub(crate) fn project_terminal_into_pane(
+    pub fn project_terminal_into_pane(
         self: &Arc<Self>,
         actor: &Actor,
         terminal_id: &str,
@@ -826,7 +826,7 @@ impl Mux {
 
     /// The refreshed saved record of a live group linked to one, built from
     /// `state` (the projected state of the change being committed).
-    pub(crate) fn saved_record_for(
+    pub fn saved_record_for(
         &self,
         state: &State,
         groups: &TabGroupState,
@@ -868,7 +868,7 @@ impl Mux {
 
     /// Save a live group into `room` (default: its existing room, else
     /// `default`), or refresh the record it already links to.
-    pub(crate) fn tab_group_save(
+    pub fn tab_group_save(
         self: &Arc<Self>,
         request: StripRequest,
         group: &str,

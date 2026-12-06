@@ -14,15 +14,15 @@ use std::sync::Weak;
 
 mod committed_snapshot;
 #[cfg(test)]
-pub(crate) use committed_snapshot::{
+pub use committed_snapshot::{
     decorated_snapshot_values_for_test, retained_public_bytes_for_test,
     undecorated_snapshot_values_for_test,
 };
 mod machines;
-pub(crate) mod scoped_get;
+pub mod scoped_get;
 mod terminal_extra;
 
-pub(crate) const MACHINE_CATALOG_READ_CAPABILITY: &str = "machine-catalog-read-v1";
+pub const MACHINE_CATALOG_READ_CAPABILITY: &str = "machine-catalog-read-v1";
 
 use anyhow::Context;
 use serde_json::{Map, Value, json};
@@ -40,9 +40,9 @@ use crate::workspace_registry::{
 };
 use crate::{Mux, ResourceSelectors};
 
-pub(crate) use committed_snapshot::CommittedSnapshots;
+pub use committed_snapshot::CommittedSnapshots;
 #[cfg(test)]
-pub(crate) use committed_snapshot::{
+pub use committed_snapshot::{
     route_wait_times_on_this_thread, route_waits_on_this_thread,
     set_live_terminal_hook_on_this_thread, set_route_wait_start_hook_on_this_thread,
 };
@@ -53,7 +53,7 @@ thread_local! {
         RefCell::new(None);
 }
 
-pub(crate) fn public_frontend_projection_snapshot(
+pub fn public_frontend_projection_snapshot(
     session_id: &SessionPublicId,
     id: &FrontendProjectionPublicId,
     stored: &FrontendProjection,
@@ -82,7 +82,7 @@ pub(crate) fn public_frontend_projection_snapshot(
 }
 
 #[cfg(test)]
-pub(crate) fn set_snapshot_before_projection_hook(hook: impl FnOnce() + 'static) {
+pub fn set_snapshot_before_projection_hook(hook: impl FnOnce() + 'static) {
     SNAPSHOT_BEFORE_PROJECTION_HOOK.with(|slot| {
         *slot.borrow_mut() = Some(Box::new(hook));
     });
@@ -96,7 +96,7 @@ thread_local! {
 }
 
 #[cfg(test)]
-pub(crate) fn set_snapshot_after_routes_hook(hook: impl FnOnce() + 'static) {
+pub fn set_snapshot_after_routes_hook(hook: impl FnOnce() + 'static) {
     SNAPSHOT_AFTER_ROUTES_HOOK.with(|slot| {
         *slot.borrow_mut() = Some(Box::new(hook));
     });
@@ -134,7 +134,7 @@ pub trait ResourceMachineService: Send + Sync {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct LocalResourceContext {
+pub struct LocalResourceContext {
     pub machine_id: MachinePublicId,
     pub session_id: SessionPublicId,
     pub session_name: String,
@@ -146,12 +146,12 @@ pub(crate) struct LocalResourceContext {
     pub journal_head: u64,
 }
 
-pub(crate) struct LocalResourceMachineService {
+pub struct LocalResourceMachineService {
     mux: Weak<Mux>,
 }
 
 impl LocalResourceMachineService {
-    pub(crate) fn new(mux: Weak<Mux>) -> Self {
+    pub fn new(mux: Weak<Mux>) -> Self {
         Self { mux }
     }
 
@@ -327,7 +327,7 @@ fn local_mutation_result(
 
 /// Cause logged when a request replays a key whose earlier attempt left an
 /// indeterminate outcome.
-pub(crate) const EARLIER_ATTEMPT_CAUSE: &str =
+pub const EARLIER_ATTEMPT_CAUSE: &str =
     "an earlier attempt with this key has an indeterminate outcome";
 
 fn local_indeterminate_error(key: &str, operation: &str) -> ResourceError {
@@ -362,14 +362,14 @@ fn machine_snapshot(context: &LocalResourceContext, catalog: bool) -> Value {
     machine
 }
 
-pub(crate) fn machine_platform() -> Value {
+pub fn machine_platform() -> Value {
     json!({
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
     })
 }
 
-pub(crate) fn machine_capabilities() -> Value {
+pub fn machine_capabilities() -> Value {
     json!(["terminal", "workspace", "agent_session"])
 }
 
@@ -482,14 +482,14 @@ fn require_absent(
     }
 }
 
-pub(crate) fn operation_failed(error: anyhow::Error) -> ResourceError {
+pub fn operation_failed(error: anyhow::Error) -> ResourceError {
     if let Some(resource) = error.downcast_ref::<ResourceError>() {
         return resource.clone();
     }
     ResourceError::operation_failed("resource.runtime", error.to_string(), json!({}))
 }
 
-pub(crate) fn terminal_tab_ids_in_canonical_order(
+pub fn terminal_tab_ids_in_canonical_order(
     tabs: impl IntoIterator<Item = (TerminalPublicId, PanePublicId, usize, TabPublicId)>,
 ) -> HashMap<TerminalPublicId, Vec<TabPublicId>> {
     let mut tabs = tabs.into_iter().collect::<Vec<_>>();
@@ -507,7 +507,7 @@ pub(crate) fn terminal_tab_ids_in_canonical_order(
     ordered
 }
 
-pub(crate) fn public_terminal_snapshot(
+pub fn public_terminal_snapshot(
     terminal_id: &TerminalPublicId,
     durable: &RegistryTerminal,
     surface: Option<&crate::Surface>,
@@ -570,7 +570,7 @@ pub(crate) fn public_terminal_snapshot(
     Ok(terminal)
 }
 
-pub(crate) fn public_session_snapshot(mux: &Mux) -> Result<Value, ResourceError> {
+pub fn public_session_snapshot(mux: &Mux) -> Result<Value, ResourceError> {
     session_snapshot_with_journal_head(mux, true).map(|(snapshot, _)| snapshot)
 }
 
@@ -590,7 +590,7 @@ pub(crate) fn public_session_snapshot(mux: &Mux) -> Result<Value, ResourceError>
 /// keeps in memory only (`mux/agent_prompts.rs`): an agent's last reply
 /// (`extra.last_reply`) and a terminal's last harness session
 /// (`extra.agent_session_id`).
-pub(crate) fn public_session_snapshot_with_journal_head(
+pub fn public_session_snapshot_with_journal_head(
     mux: &Mux,
 ) -> Result<(Value, u64), ResourceError> {
     session_snapshot_with_journal_head(mux, false)
@@ -972,7 +972,7 @@ fn load_terminal_list_rows(connection: &rusqlite::Connection) -> anyhow::Result<
 /// values with no lock held. A surface that changes after the read gives its
 /// newer live fields (title, size, directory), as it does to a list that
 /// runs a moment later.
-pub(crate) fn public_terminals(mux: &Mux) -> Result<Vec<Value>, ResourceError> {
+pub fn public_terminals(mux: &Mux) -> Result<Vec<Value>, ResourceError> {
     // Memory only, as in the snapshot: not under a session lock.
     let last_sessions = mux.agent_last_sessions();
     let (durable_terminals, terminal_resource_ids, tabs) =
@@ -1025,7 +1025,7 @@ pub(crate) fn public_terminals(mux: &Mux) -> Result<Vec<Value>, ResourceError> {
 /// one committed read. It reads no tabs, terminals, browsers, notifications,
 /// agents or live state, and takes no registry lock (on a file registry) and
 /// no state lock.
-pub(crate) fn public_panes(mux: &Mux) -> Result<Vec<Value>, ResourceError> {
+pub fn public_panes(mux: &Mux) -> Result<Vec<Value>, ResourceError> {
     read_committed_registry(mux, |connection, ids| {
         let topology = crate::workspace_registry::load_session_panes(
             connection,
@@ -1047,7 +1047,7 @@ pub(crate) fn public_panes(mux: &Mux) -> Result<Vec<Value>, ResourceError> {
 /// tabs as one committed read. It reads no screens, terminal hosts,
 /// notifications, agents or live state, and takes no registry lock (on a
 /// file registry) and no state lock.
-pub(crate) fn public_tabs(mux: &Mux) -> Result<Vec<Value>, ResourceError> {
+pub fn public_tabs(mux: &Mux) -> Result<Vec<Value>, ResourceError> {
     read_committed_registry(mux, |connection, ids| {
         let topology = crate::workspace_registry::load_session_tabs(
             connection,
@@ -1070,7 +1070,7 @@ pub(crate) fn public_tabs(mux: &Mux) -> Result<Vec<Value>, ResourceError> {
 /// workspace rows and the topology frame. It reads no screens, panes, tabs,
 /// terminals, notifications, agents or live state, and holds only the
 /// registry lock, not state.
-pub(crate) fn public_workspaces(mux: &Mux) -> Result<Vec<Value>, ResourceError> {
+pub fn public_workspaces(mux: &Mux) -> Result<Vec<Value>, ResourceError> {
     read_committed_registry(mux, |connection, ids| {
         let registry_snapshot = crate::workspace_registry::registry_snapshot_in(
             connection,
@@ -1096,7 +1096,7 @@ pub(crate) fn public_workspaces(mux: &Mux) -> Result<Vec<Value>, ResourceError> 
 }
 
 /// What a committed registry read needs besides its connection.
-pub(crate) struct RegistryReadIds {
+pub struct RegistryReadIds {
     registry_id: String,
     generation: String,
     session_id: SessionPublicId,
@@ -1109,7 +1109,7 @@ pub(crate) struct RegistryReadIds {
 /// state mutation: 281 ms max under the L1 storm, STATUS 6838) never
 /// delays a list or a ping. An in-memory registry has no reader: the read
 /// runs on the registry's own connection under its lock, as before.
-pub(crate) fn read_committed_registry<T>(
+pub fn read_committed_registry<T>(
     mux: &Mux,
     read: impl FnOnce(&rusqlite::Connection, &RegistryReadIds) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
@@ -1194,7 +1194,7 @@ fn public_tab_values(
 /// from the workspace's stored subtree. It reads no other workspace, no
 /// terminals, projections or journal, and holds only the registry lock, not
 /// state, so a list costs the workspace's size, not the session's.
-pub(crate) fn public_workspace_topology(
+pub fn public_workspace_topology(
     mux: &Mux,
     workspace: &WorkspacePublicId,
 ) -> Result<Value, ResourceError> {
@@ -1246,7 +1246,7 @@ pub(crate) fn public_workspace_topology(
 /// read and walks no workspace (the topology frame it read before walked
 /// every workspace for an active-screen list the cursor does not show; its
 /// generation is the registry's, as here).
-pub(crate) fn public_session_cursor(mux: &Mux) -> Result<Value, ResourceError> {
+pub fn public_session_cursor(mux: &Mux) -> Result<Value, ResourceError> {
     let (_, generation) = mux.registry_identity();
     let revision = match mux.registry_connection.committed_resource_revision() {
         Some(revision) => revision,

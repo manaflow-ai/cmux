@@ -16,7 +16,7 @@ use crate::workspace_registry::WorkspacePresentationUpdate;
 /// One workspace status mutation.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "change", rename_all = "snake_case")]
-pub(crate) enum WorkspaceStatusChange {
+pub enum WorkspaceStatusChange {
     Set {
         key: String,
         text: String,
@@ -45,7 +45,7 @@ pub(crate) enum WorkspaceStatusChange {
 
 impl Mux {
     /// `workspace.update`: set or clear the shared title, color, and icon.
-    pub(crate) fn state_update_workspace(
+    pub fn state_update_workspace(
         &self,
         mutation: &WorkspaceMutation,
         expected_revision: Option<u64>,
@@ -101,7 +101,7 @@ impl Mux {
     }
 
     /// `workspace_status.*`, `workspace_progress.*`, `workspace_log.*`.
-    pub(crate) fn state_workspace_status(
+    pub fn state_workspace_status(
         &self,
         mutation: &WorkspaceMutation,
         operation: &'static str,
@@ -201,7 +201,7 @@ impl Mux {
     }
 
     /// Status snapshots: one workspace, or every workspace with status.
-    pub(crate) fn workspace_status_snapshots(
+    pub fn workspace_status_snapshots(
         &self,
         selectors: &crate::ResourceSelectors,
     ) -> Result<Vec<Value>, ResourceError> {
@@ -222,7 +222,7 @@ impl Mux {
     }
 
     /// The newest `limit` log lines of one workspace, oldest first.
-    pub(crate) fn workspace_log_lines(
+    pub fn workspace_log_lines(
         &self,
         selectors: &crate::ResourceSelectors,
         limit: usize,
@@ -241,7 +241,7 @@ impl Mux {
 impl Mux {
     /// Close every ephemeral workspace left by an earlier run, and end the
     /// terminals that only it showed. Runs once at daemon start.
-    pub(crate) fn close_ephemeral_workspaces(self: &Arc<Self>) -> anyhow::Result<()> {
+    pub fn close_ephemeral_workspaces(self: &Arc<Self>) -> anyhow::Result<()> {
         // Owned status entries a previous run left: re-arm their watches and
         // drop the ones whose TTL passed while the daemon was down.
         crate::state::status_owners::resume(self);
@@ -260,7 +260,7 @@ impl Mux {
     /// `guard` [`TerminalCloseGuard::UnplacedAndNotKept`] (a running
     /// daemon), the placement check repeats atomically with each terminal's
     /// close, so a terminal another connection placed since keeps running.
-    pub(crate) fn close_ephemeral_workspace(
+    pub fn close_ephemeral_workspace(
         self: &Arc<Self>,
         workspace_id: &str,
         guard: TerminalCloseGuard,

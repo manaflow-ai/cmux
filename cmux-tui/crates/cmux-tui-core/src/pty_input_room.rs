@@ -19,7 +19,7 @@ use cmux_pty::MasterPty;
 
 /// Writes `payload` to the PTY child of `master` through `writer`, unless
 /// [`admits`] drops it. Returns false when the payload was dropped.
-pub(crate) fn write_input(
+pub fn write_input(
     master: Option<&dyn MasterPty>,
     writer: &mut dyn Write,
     payload: &[u8],
@@ -37,7 +37,7 @@ pub(crate) fn write_input(
 /// Whether `payload` goes to the PTY child of `master` now: any input but
 /// wheel and motion reports, and those only while the child's input queue
 /// has room for all of them. Never blocks.
-pub(crate) fn admits(master: &dyn MasterPty, payload: &[u8]) -> bool {
+pub fn admits(master: &dyn MasterPty, payload: &[u8]) -> bool {
     #[cfg(unix)]
     let master_fd = master.as_raw_fd();
     #[cfg(not(unix))]
@@ -59,7 +59,7 @@ fn admits_fd(master_fd: Option<MasterFd>, payload: &[u8]) -> bool {
 
 /// [`write_input`] for the PTY master `master_fd`.
 #[cfg(all(test, target_os = "macos"))]
-pub(crate) fn write_input_fd(
+pub fn write_input_fd(
     master_fd: Option<RawFd>,
     writer: &mut dyn Write,
     payload: &[u8],
@@ -102,7 +102,7 @@ fn lossy_input_fits(master_fd: Option<MasterFd>, len: usize) -> bool {
 /// The bytes the PTY child of `master` has not read yet (`FIONREAD` on the macOS master), for the paste pacer
 /// (`paste_pacing`). `None` when the PTY cannot say: elsewhere the master's count is its output, not the child's
 /// input.
-pub(crate) fn unread_input(master: &dyn MasterPty) -> Option<usize> {
+pub fn unread_input(master: &dyn MasterPty) -> Option<usize> {
     #[cfg(target_os = "macos")]
     {
         let fd = master.as_raw_fd()?;
@@ -128,7 +128,7 @@ fn lossy_input_fits(_master_fd: Option<MasterFd>, _len: usize) -> bool {
 
 /// Whether `payload` is nothing but mouse wheel and motion reports, in the
 /// SGR (and SGR pixel), URXVT or X10 encoding.
-pub(crate) fn is_lossy_mouse_input(payload: &[u8]) -> bool {
+pub fn is_lossy_mouse_input(payload: &[u8]) -> bool {
     let mut rest = payload;
     while !rest.is_empty() {
         let Some((button, len)) = mouse_report(rest) else {

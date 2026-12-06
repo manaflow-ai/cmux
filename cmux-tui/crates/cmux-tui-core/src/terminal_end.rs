@@ -25,7 +25,7 @@ use crate::terminal_host_protocol::{HostLaunchFailureKind, TerminalExit, Termina
 
 /// The end of one terminal incarnation.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TerminalEnd {
+pub enum TerminalEnd {
     /// The terminal's process ended and its end was observed: the host's
     /// live `Exit` frame, the host's durable exit sidecar, or the owner's
     /// wait on a direct child. The outcome is usually an exit status or a
@@ -52,20 +52,20 @@ pub(crate) enum TerminalEnd {
 /// The exit reason of a replacement host that adopted a running session
 /// (terminal-host `LaunchAdopt`): it saw the process end but, not being its
 /// parent, could not read the status. This is a real process end.
-pub(crate) const EXIT_UNOBSERVED: &str = "exit-unobserved";
+pub const EXIT_UNOBSERVED: &str = "exit-unobserved";
 
 /// The exit reason a host records when it ended its terminal because its
 /// owner daemon was gone for the orphan grace, or a `SIGTERM` reached it
 /// while orphaned (cx-3ryj). An `unknown` outcome, so the next owner reads a
 /// host loss and keeps the tabs instead of detaching them.
-pub(crate) const EXIT_OWNER_GONE: &str = "owner-gone";
+pub const EXIT_OWNER_GONE: &str = "owner-gone";
 
 /// The detail prefix of a respawn whose launch failed (cx-6so.49): the
 /// terminal stays ended as `restart_failed` and never respawns again.
 const RESPAWN_FAILED_DETAIL: &str = "respawn-failed";
 /// The detail prefix of a terminal that used every respawn attempt of the
 /// supervisor's window (cx-6so.49): `restart_exhausted`, never respawned.
-pub(crate) const RESPAWN_EXHAUSTED_DETAIL: &str = "restart-exhausted";
+pub const RESPAWN_EXHAUSTED_DETAIL: &str = "restart-exhausted";
 /// The code word directly after [`RESPAWN_FAILED_DETAIL`] in the detail of a
 /// respawn whose launch found no free PTY. The tab's `end` gives it as
 /// `launch_failure`, so a client can say what the person can do.
@@ -75,7 +75,7 @@ const RESPAWN_NO_PTY_CODE: &str = HostLaunchFailureKind::PtyCapacityExhausted.re
 /// code word of the cause when the launch found no free PTY (`no_pty`), then
 /// the error. It is stored in the exit receipt, so a later owner reads the
 /// same cause.
-pub(crate) fn respawn_failed_detail(error: &anyhow::Error, no_pty: bool) -> String {
+pub fn respawn_failed_detail(error: &anyhow::Error, no_pty: bool) -> String {
     if no_pty {
         format!("{RESPAWN_FAILED_DETAIL}: {RESPAWN_NO_PTY_CODE}: {error:#}")
     } else {
@@ -116,14 +116,14 @@ fn host_lost_reason(detail: &str) -> &'static str {
 /// abandoned the launch. Constructed only by [`TerminalEnd::detach_proof`];
 /// required by the exit-detach projection.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct DetachProof(());
+pub struct DetachProof(());
 
 impl TerminalEnd {
-    pub(crate) fn host_lost(reason: impl Into<String>) -> Self {
+    pub fn host_lost(reason: impl Into<String>) -> Self {
         Self::HostLost(TerminalExit::unknown(reason))
     }
 
-    pub(crate) fn launch_failed(reason: impl Into<String>) -> Self {
+    pub fn launch_failed(reason: impl Into<String>) -> Self {
         Self::LaunchFailed(TerminalExit::unknown(reason))
     }
 
@@ -133,7 +133,7 @@ impl TerminalEnd {
     /// sidecar): a process end, except a host that ended its terminal
     /// because its owner was gone ([`EXIT_OWNER_GONE`]), which is a host
     /// loss, so its tabs stay (cx-3ryj).
-    pub(crate) fn from_host_exit(exit: TerminalExit) -> Self {
+    pub fn from_host_exit(exit: TerminalExit) -> Self {
         match &exit.outcome {
             TerminalExitOutcome::Unknown { reason } if reason == EXIT_OWNER_GONE => {
                 Self::HostLost(exit)
@@ -142,7 +142,7 @@ impl TerminalEnd {
         }
     }
 
-    pub(crate) fn from_receipt(receipt: Option<&Value>) -> Self {
+    pub fn from_receipt(receipt: Option<&Value>) -> Self {
         let outcome = receipt.and_then(|receipt| receipt.get("outcome")).and_then(|outcome| {
             serde_json::from_value::<TerminalExitOutcome>(outcome.clone()).ok()
         });
@@ -168,7 +168,7 @@ impl TerminalEnd {
         }
     }
 
-    pub(crate) fn exit(&self) -> &TerminalExit {
+    pub fn exit(&self) -> &TerminalExit {
         match self {
             Self::ProcessEnded(exit) | Self::HostLost(exit) | Self::LaunchFailed(exit) => exit,
         }
@@ -178,7 +178,7 @@ impl TerminalEnd {
     /// plans/cmux-next/durable-sessions.md section 7). `kind` is `exited`,
     /// `signaled`, `host_lost` or `launch_failed`; a host loss names a stable
     /// `reason` so a client never words an infrastructure loss as an exit.
-    pub(crate) fn wire_json(&self) -> Value {
+    pub fn wire_json(&self) -> Value {
         match self {
             Self::ProcessEnded(exit) => match &exit.outcome {
                 TerminalExitOutcome::Exit { code } => {
@@ -225,7 +225,7 @@ impl TerminalEnd {
 
     /// The only way to obtain a [`DetachProof`]. A host loss never yields
     /// one (invariant 3).
-    pub(crate) fn detach_proof(&self) -> Option<DetachProof> {
+    pub fn detach_proof(&self) -> Option<DetachProof> {
         match self {
             Self::ProcessEnded(_) | Self::LaunchFailed(_) => Some(DetachProof(())),
             Self::HostLost(_) => None,

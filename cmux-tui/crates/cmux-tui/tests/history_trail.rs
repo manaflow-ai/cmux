@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use cmux_tui_core::server::frontend_proof::{NONCE_LEN, hello_proof, unhex};
+use cmux_tui_core_server::frontend_proof::{NONCE_LEN, hello_proof, unhex};
 use serde_json::{Value, json};
 use sha2::Digest;
 use tokio_tungstenite::tungstenite::{self, Message, client::IntoClientRequest};

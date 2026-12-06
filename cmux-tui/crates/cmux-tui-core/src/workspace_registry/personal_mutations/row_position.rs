@@ -23,10 +23,10 @@ use super::mixed_order;
 
 /// The space between two rows after a renumbering, and after the last row
 /// for a new one.
-pub(crate) const GAP: i64 = 1 << 16;
+pub const GAP: i64 = 1 << 16;
 /// The position of the first row after a renumbering (and of the first row
 /// of an empty list): room for 2^24 moves to the top before the next one.
-pub(crate) const FIRST: i64 = 1 << 40;
+pub const FIRST: i64 = 1 << 40;
 
 /// `(position, session_id, workspace_key)`: one row's place in the order.
 type Place = (i64, String, String);
@@ -124,7 +124,7 @@ fn next_other(
 
 /// Move the row `(session, key)` to ordinal `index` among the other rows
 /// (past the end: last).
-pub(crate) fn move_to_index(
+pub fn move_to_index(
     tx: &Transaction<'_>,
     session: &str,
     key: &str,
@@ -135,7 +135,7 @@ pub(crate) fn move_to_index(
 }
 
 /// Move the row `(session, key)` right after the row `after` (None: first).
-pub(crate) fn move_after(
+pub fn move_after(
     tx: &Transaction<'_>,
     session: &str,
     key: &str,

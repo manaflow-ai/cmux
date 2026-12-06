@@ -25,14 +25,14 @@ const FIRST_BACKOFF: Duration = Duration::from_millis(20);
 const MAX_BACKOFF: Duration = Duration::from_secs(1);
 
 /// The accept loop's spacing after an error; `reset` once a client is handed off.
-pub(crate) fn accept_backoff() -> Backoff {
+pub fn accept_backoff() -> Backoff {
     Backoff::new(FIRST_BACKOFF, MAX_BACKOFF).with_jitter(0.0)
 }
 
 /// Note `error` (one log line per streak) and wait until the next backoff
 /// passes or the waker reports a lifecycle change (terminal exit, last
 /// client stream closed), which the loop checks next.
-pub(crate) fn wait_after_error(backoff: &mut Backoff, shared: &HostShared, error: &std::io::Error) {
+pub fn wait_after_error(backoff: &mut Backoff, shared: &HostShared, error: &std::io::Error) {
     if backoff.attempts() == 0 {
         eprintln!("terminal-host: accepting a client failed; retrying: {error}");
     }
@@ -61,7 +61,7 @@ pub(crate) fn wait_after_error(backoff: &mut Backoff, shared: &HostShared, error
 
 /// Hand an accepted client to its own thread. An error drops this client
 /// only; the caller backs off and keeps serving the terminal.
-pub(crate) fn serve_accepted(shared: &Arc<HostShared>, stream: HostStream) -> std::io::Result<()> {
+pub fn serve_accepted(shared: &Arc<HostShared>, stream: HostStream) -> std::io::Result<()> {
     // Accepted sockets inherit O_NONBLOCK from the listener on macOS. Client
     // protocol threads use blocking framed reads, so normalize it here.
     stream.set_nonblocking(false)?;

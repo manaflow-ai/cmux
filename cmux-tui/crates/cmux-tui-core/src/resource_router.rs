@@ -7,7 +7,7 @@ use cmux_json::JsonSet as _;
 
 mod auxiliary;
 mod browser_engine;
-pub(crate) mod browser_import;
+pub mod browser_import;
 mod chat_column;
 mod chats;
 mod close_value;
@@ -18,20 +18,20 @@ mod effects;
 mod mouse;
 mod open_url;
 mod owner;
-pub(crate) mod palette_rank;
+pub mod palette_rank;
 mod revision_conflict;
 mod session;
-pub(crate) mod theme_scheme;
+pub mod theme_scheme;
 mod topology;
 mod wait_text;
-pub(crate) use wait_text::WaitText;
+pub use wait_text::WaitText;
 
-pub(crate) use open_url::CAPABILITY as OPEN_URL_CAPABILITY;
-pub(crate) use open_url::is_web_url;
-pub(crate) use open_url::right_pane_beside_focused_dock;
-pub(crate) use owner::requires_connection_context;
+pub use open_url::CAPABILITY as OPEN_URL_CAPABILITY;
+pub use open_url::is_web_url;
+pub use open_url::right_pane_beside_focused_dock;
+pub use owner::requires_connection_context;
 use owner::{OperationOwner, operation_owner};
-pub(crate) use revision_conflict::is_revision_conflict;
+pub use revision_conflict::is_revision_conflict;
 use revision_conflict::revision_conflict_values;
 
 use std::collections::{HashMap, HashSet};
@@ -55,12 +55,12 @@ use mouse::{validate_browser_mouse, validate_terminal_mouse};
 
 mod catalog_validation;
 use catalog_validation::*;
-pub(crate) use catalog_validation::{validate_operation_error, validate_operation_outcome};
+pub use catalog_validation::{validate_operation_error, validate_operation_outcome};
 
 /// Resolve a live terminal path or an unscoped durable terminal receipt.
 /// Nested selectors keep normal topology containment, so a detached receipt
 /// cannot satisfy a stale workspace, screen, pane, or tab path.
-pub(crate) fn resolve_terminal_wait_exit_id(
+pub fn resolve_terminal_wait_exit_id(
     mux: &Mux,
     selectors: &ResourceSelectors,
 ) -> Result<TerminalPublicId, ResourceError> {
@@ -97,7 +97,7 @@ pub(crate) fn resolve_terminal_wait_exit_id(
 }
 
 #[derive(Debug)]
-pub(crate) struct ParsedResourceRequest {
+pub struct ParsedResourceRequest {
     pub envelope: RequestEnvelope,
     pub selectors: ResourceSelectors,
     pub fields: Map<String, Value>,
@@ -111,14 +111,14 @@ pub(crate) struct ParsedResourceRequest {
 /// checks this value and [`validate_resource_envelope`] then turns the same
 /// value into the dispatched request, so no check reads the line a second
 /// time and none can read it differently.
-pub(crate) fn parse_resource_line(message: &str) -> Option<Result<RequestEnvelope, ResourceError>> {
+pub fn parse_resource_line(message: &str) -> Option<Result<RequestEnvelope, ResourceError>> {
     parse_resource_line_given(message, || serde_json::from_str::<Value>(message).ok())
 }
 
 /// [`parse_resource_line`] for a caller that may hold the line's JSON value
 /// already: `value` gives the line parsed as a `Value` (`None` when it is not
 /// JSON), and is called only when the line is not a typed envelope.
-pub(crate) fn parse_resource_line_given<V: std::borrow::Borrow<Value>>(
+pub fn parse_resource_line_given<V: std::borrow::Borrow<Value>>(
     message: &str,
     value: impl FnOnce() -> Option<V>,
 ) -> Option<Result<RequestEnvelope, ResourceError>> {
@@ -134,8 +134,8 @@ pub(crate) fn parse_resource_line_given<V: std::borrow::Borrow<Value>>(
     }
 }
 
-#[cfg(test)]
-pub(crate) fn handle_resource_message(
+#[cfg(any(test, feature = "test-support"))]
+pub fn handle_resource_message(
     mux: &Arc<Mux>,
     message: &str,
 ) -> Result<Value, ResourceError> {
@@ -143,7 +143,7 @@ pub(crate) fn handle_resource_message(
     handle_parsed_resource_request(mux, request)
 }
 
-pub(crate) fn handle_parsed_resource_request(
+pub fn handle_parsed_resource_request(
     mux: &Arc<Mux>,
     request: ParsedResourceRequest,
 ) -> Result<Value, ResourceError> {
@@ -166,7 +166,7 @@ pub(crate) fn handle_parsed_resource_request(
     })
 }
 
-pub(crate) fn commit_session_shutdown(
+pub fn commit_session_shutdown(
     mux: &Arc<Mux>,
     request: ParsedResourceRequest,
 ) -> Result<Value, ResourceError> {
@@ -174,14 +174,14 @@ pub(crate) fn commit_session_shutdown(
     session::commit_shutdown(mux, request)
 }
 
-pub(crate) fn handle_trusted_local_auxiliary(
+pub fn handle_trusted_local_auxiliary(
     mux: &Arc<Mux>,
     request: ParsedResourceRequest,
 ) -> Result<Value, ResourceError> {
     auxiliary::dispatch_trusted_local(mux, request)
 }
 
-pub(crate) fn malformed_resource_response(message: &str, error: ResourceError) -> Value {
+pub fn malformed_resource_response(message: &str, error: ResourceError) -> Value {
     let request = serde_json::from_str::<Value>(message).ok();
     let raw_id = request.as_ref().and_then(|value| value.get("id"));
     let id = raw_id
@@ -215,7 +215,7 @@ pub(crate) fn malformed_resource_response(message: &str, error: ResourceError) -
 
 impl ParsedResourceRequest {
     /// The durable mutation of this catalog-validated request, caused by its actor.
-    pub(crate) fn mutation(&self) -> anyhow::Result<crate::WorkspaceMutation> {
+    pub fn mutation(&self) -> anyhow::Result<crate::WorkspaceMutation> {
         let key = self.envelope.idempotency_key.clone();
         let key = key.expect("catalog-validated mutations have an idempotency key");
         crate::WorkspaceMutation::new(key, "resource-api", self.actor.clone())
@@ -223,7 +223,7 @@ impl ParsedResourceRequest {
 }
 
 /// One request of `actor`, parsed and validated.
-pub(crate) fn parse_resource_request_as(
+pub fn parse_resource_request_as(
     message: &str,
     actor: crate::workspace_registry::Actor,
 ) -> Result<ParsedResourceRequest, ResourceError> {
@@ -231,8 +231,8 @@ pub(crate) fn parse_resource_request_as(
 }
 
 /// Tests: a request of the local user.
-#[cfg(test)]
-pub(crate) fn parse_resource_request(
+#[cfg(any(test, feature = "test-support"))]
+pub fn parse_resource_request(
     message: &str,
 ) -> Result<ParsedResourceRequest, ResourceError> {
     parse_resource_request_as(message, crate::workspace_registry::Actor::local_user())
@@ -255,7 +255,7 @@ fn parse_resource_envelope(message: &str) -> Result<RequestEnvelope, ResourceErr
 
 /// Envelope rules and the operation's catalog params, on an envelope that
 /// is already parsed (it is moved into the request, never parsed again).
-pub(crate) fn validate_resource_envelope(
+pub fn validate_resource_envelope(
     mut envelope: RequestEnvelope,
     actor: crate::workspace_registry::Actor,
 ) -> Result<ParsedResourceRequest, ResourceError> {
@@ -1108,7 +1108,7 @@ pub(super) fn expected_revision(fields: &Map<String, Value>) -> Result<Option<u6
         .transpose()
 }
 
-pub(super) fn required_string<'a>(
+pub fn required_string<'a>(
     fields: &'a Map<String, Value>,
     field: &str,
 ) -> Result<&'a str, ResourceError> {
@@ -1133,13 +1133,13 @@ pub(super) fn optional_string(
         .transpose()
 }
 
-pub(super) fn required_u64(fields: &Map<String, Value>, field: &str) -> Result<u64, ResourceError> {
+pub fn required_u64(fields: &Map<String, Value>, field: &str) -> Result<u64, ResourceError> {
     fields.get(field).and_then(Value::as_u64).ok_or_else(|| {
         validation_error("required unsigned integer field is missing", json!({"field":field}))
     })
 }
 
-pub(super) fn resource_operation_error(error: anyhow::Error) -> ResourceError {
+pub fn resource_operation_error(error: anyhow::Error) -> ResourceError {
     if let Some(resource) = error.downcast_ref::<ResourceError>() {
         return resource.clone();
     }

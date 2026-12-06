@@ -34,7 +34,7 @@ use crate::workspace_registry::terminal_archive_store::{
 const ARCHIVE_EVICTION_MUTATION_ORIGIN: &str = "cmux-tui-terminal-archive";
 
 /// What one archived terminal keeps (see the module docs).
-pub(crate) struct TerminalArchive {
+pub struct TerminalArchive {
     /// The public terminal id.
     terminal_id: String,
     /// The incarnation the close stops.
@@ -51,7 +51,7 @@ impl Mux {
     /// close kept out of history is never archived). Unix only: only Unix
     /// reopens a terminal seeded with its archive. Store them with
     /// [`Self::store_terminal_archives`] once the close committed.
-    pub(crate) fn capture_terminal_archives(
+    pub fn capture_terminal_archives(
         &self,
         runtimes: &[Arc<Surface>],
     ) -> Vec<TerminalArchive> {
@@ -80,7 +80,7 @@ impl Mux {
     /// grace; a crash or power loss inside the grace would otherwise lose its
     /// screen, so a Reopen Closed after the restart had only its directory
     /// (cx-jc9vh).
-    pub(crate) fn archive_unplaced_terminals(&self, closed_views: &[Arc<Surface>]) {
+    pub fn archive_unplaced_terminals(&self, closed_views: &[Arc<Surface>]) {
         if !cfg!(unix) || closed_views.is_empty() {
             return;
         }
@@ -108,7 +108,7 @@ impl Mux {
 
     /// Store `archives` in one registry transaction. Best effort: a failure
     /// costs the reopened tab its screen, never the close.
-    pub(crate) fn store_terminal_archives(&self, archives: Vec<TerminalArchive>) {
+    pub fn store_terminal_archives(&self, archives: Vec<TerminalArchive>) {
         if archives.is_empty() {
             return;
         }
@@ -131,7 +131,7 @@ impl Mux {
     /// as [`Self::store_terminal_archives`]. The closed groups whose screen
     /// the budget cleared are published again in the next commit, so a
     /// client that follows the change stream shows `scrollback_not_kept`.
-    pub(crate) fn put_terminal_archive_rows(
+    pub fn put_terminal_archive_rows(
         &self,
         rows: &[ArchiveRow<'_>],
         blob_budget_bytes: u64,
@@ -211,7 +211,7 @@ impl Mux {
     /// archive, on a reserved terminal id whose launch is seeded with it.
     /// The returned guard removes an unused seed when it drops, so a failed
     /// creation leaves none behind.
-    pub(crate) fn reopen_terminal_spawn(
+    pub fn reopen_terminal_spawn(
         &self,
         tab: &Value,
     ) -> (TerminalSpawnOptions, SeedGuard<'_>, Option<(u16, u16)>) {
@@ -294,7 +294,7 @@ fn plain_screen_bytes(text: &str) -> Vec<u8> {
 }
 
 /// Removes a reserved terminal's seed that its launch did not take.
-pub(crate) struct SeedGuard<'a> {
+pub struct SeedGuard<'a> {
     mux: &'a Mux,
     terminal_id: Option<String>,
 }

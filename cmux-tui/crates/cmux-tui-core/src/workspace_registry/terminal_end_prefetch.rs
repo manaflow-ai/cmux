@@ -30,11 +30,11 @@ const PREFETCH_THREADS: usize = 8;
 
 /// One index probe: a journal subject `(kind, id)`, or a terminal's event log
 /// (`("terminal_events", terminal_id)`).
-pub(crate) type PrefetchKey = (String, String);
+pub type PrefetchKey = (String, String);
 
 /// The journal subjects an end of each live terminal appends, and each live
 /// terminal's event-log key: the pages its end record writes.
-pub(crate) fn terminal_end_prefetch_keys(
+pub fn terminal_end_prefetch_keys(
     connection: &Connection,
 ) -> anyhow::Result<Vec<PrefetchKey>> {
     let mut statement = connection.prepare(
@@ -90,7 +90,7 @@ fn probe_all(connection: &Connection, shard: &[PrefetchKey]) -> anyhow::Result<(
 
 /// Warm the pages of [`terminal_end_prefetch_keys`] on `PREFETCH_THREADS`
 /// read-only connections. Returns the keys read.
-pub(crate) fn prefetch_terminal_end_pages(database: &Path) -> anyhow::Result<usize> {
+pub fn prefetch_terminal_end_pages(database: &Path) -> anyhow::Result<usize> {
     let keys = terminal_end_prefetch_keys(&open_registry_database_read_only(database)?)?;
     let count = keys.len();
     let mut shards = vec![Vec::new(); PREFETCH_THREADS];
@@ -113,7 +113,7 @@ pub(crate) fn prefetch_terminal_end_pages(database: &Path) -> anyhow::Result<usi
 
 /// Start [`prefetch_terminal_end_pages`] on a detached thread. Best effort:
 /// nothing waits for it and its errors are dropped.
-pub(crate) fn start_terminal_end_prefetch(database: PathBuf) {
+pub fn start_terminal_end_prefetch(database: PathBuf) {
     let _ = std::thread::Builder::new().name("terminal-end-prefetch".into()).spawn(move || {
         let _ = prefetch_terminal_end_pages(&database);
     });

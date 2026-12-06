@@ -128,7 +128,7 @@ impl Mux {
     /// folders when it went off and skipped its lists since, so the list kept as imported no
     /// longer says what the store holds: forget it and read the index again. The read comes
     /// from a new connection (its watch answer), so no second writer shares the one in use.
-    pub(crate) fn reimport_project_chats(&self, source: &str) {
+    pub fn reimport_project_chats(&self, source: &str) {
         let mut wakes = self.project_chats.lock();
         let Some(wake) = wakes.wake.clone() else { return };
         wakes.forget.push(source.to_owned());

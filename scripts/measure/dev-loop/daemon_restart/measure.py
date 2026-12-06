@@ -54,7 +54,7 @@ BIN_FILE = "cmux-tui/crates/cmux-tui/src/bin/cmux-tui.rs"  # the daemon binary c
 # The crate rust-live's edit lands in (crate name, crate type): the cmux-tui binary crate.
 EDITED_CRATE = ("cmux_tui", "bin")
 # The core-edit round (core_edit_s): a field in `ping`'s answer, in cmux-tui-core.
-CORE_FILE = "cmux-tui/crates/cmux-tui-core/src/server/cmd_server.rs"
+CORE_FILE = "cmux-tui/crates/cmux-tui-core-server/src/server/cmd_server.rs"
 CORE_ANCHOR = '        "ok": true,\n'
 STAGES = ["fs_event", "compile", "link", "swap", "first_answer"]
 

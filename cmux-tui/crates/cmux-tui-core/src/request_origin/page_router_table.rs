@@ -16,12 +16,12 @@ const PAGE_ROUTER_JSON: &str = include_str!("../../../../spec/page-router.json")
 
 /// Advertised by `identify`: page ids on connections, the per-page allow
 /// list, and the routed v2 namespaces.
-pub(crate) const PAGE_ROUTER_CAPABILITY: &str = "page-router-v1";
+pub const PAGE_ROUTER_CAPABILITY: &str = "page-router-v1";
 
 /// Advertised by `identify`: a page relay's `client-hello` reply carries
 /// `page_events`, and a page relay whose page names events may `subscribe`
 /// and hears only those events.
-pub(crate) const PAGE_EVENTS_CAPABILITY: &str = "page-events-v1";
+pub const PAGE_EVENTS_CAPABILITY: &str = "page-events-v1";
 
 #[derive(Deserialize)]
 struct Table {
@@ -54,7 +54,7 @@ fn table() -> &'static Table {
 
 /// What a page may do with one operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PageGrant {
+pub enum PageGrant {
     /// The page may call it.
     Read,
     /// The page may call it only with the person's gesture: a host
@@ -70,7 +70,7 @@ pub(crate) enum PageGrant {
 }
 
 /// A page id: 1 to 64 characters of `[a-z0-9-]`, starting with a letter.
-pub(crate) fn valid_page_id(id: &str) -> bool {
+pub fn valid_page_id(id: &str) -> bool {
     (1..=64).contains(&id.len())
         && id.as_bytes()[0].is_ascii_lowercase()
         && id.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
@@ -78,7 +78,7 @@ pub(crate) fn valid_page_id(id: &str) -> bool {
 
 /// The page id of a host's page origin: `cmux-page://cmux.<page>` (the
 /// app's pages; the web view sets the Origin, page script cannot change it).
-pub(crate) fn page_from_origin(origin: &str) -> Option<String> {
+pub fn page_from_origin(origin: &str) -> Option<String> {
     // The listener compares origins lowercase; so does the page id, or a
     // native client's `CMUX.history` would pass the handshake with no page.
     let origin = origin.to_ascii_lowercase();
@@ -87,12 +87,12 @@ pub(crate) fn page_from_origin(origin: &str) -> Option<String> {
 }
 
 /// Whether `page` is a page of the table (`page-credential {page}`).
-pub(crate) fn known_page(page: &str) -> bool {
+pub fn known_page(page: &str) -> bool {
     table().pages.contains_key(page)
 }
 
 /// What `page` may do with `operation` (its wire name).
-pub(crate) fn grant(page: &str, operation: &str) -> PageGrant {
+pub fn grant(page: &str, operation: &str) -> PageGrant {
     let Some(entry) = table().pages.get(page) else { return PageGrant::None };
     if entry.read.iter().any(|name| name == operation) {
         PageGrant::Read
@@ -107,7 +107,7 @@ pub(crate) fn grant(page: &str, operation: &str) -> PageGrant {
 
 /// `page`'s entry for the `client-hello` reply: `{read, gesture, confirm}`
 /// (all empty for a page with no entry).
-pub(crate) fn page_operations(page: &str) -> Value {
+pub fn page_operations(page: &str) -> Value {
     match table().pages.get(page) {
         Some(entry) => {
             json!({"read": entry.read, "gesture": entry.gesture, "confirm": entry.confirm})
@@ -119,12 +119,12 @@ pub(crate) fn page_operations(page: &str) -> Value {
 /// The subscribe events a page relay of `page` hears (`page-router-v1`
 /// events): empty for a page with no entry or no events, and such a relay
 /// gets no event stream.
-pub(crate) fn page_events(page: &str) -> &'static [String] {
+pub fn page_events(page: &str) -> &'static [String] {
     table().pages.get(page).map_or(&[], |entry| entry.events.as_slice())
 }
 
 /// The refusal reason of a grant without the person's confirmation.
-pub(crate) const fn missing_confirmation_reason(grant: PageGrant) -> Option<&'static str> {
+pub const fn missing_confirmation_reason(grant: PageGrant) -> Option<&'static str> {
     match grant {
         PageGrant::Read => None,
         PageGrant::Gesture => Some("gesture_required"),
@@ -135,13 +135,13 @@ pub(crate) const fn missing_confirmation_reason(grant: PageGrant) -> Option<&'st
 
 /// A routed v2 operation (not a catalog operation): its namespace's owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Routed {
-    pub(crate) owner: &'static str,
-    pub(crate) mutation: bool,
+pub struct Routed {
+    pub owner: &'static str,
+    pub mutation: bool,
 }
 
 /// The route of `operation`, when a routed namespace names it.
-pub(crate) fn routed(operation: &str) -> Option<Routed> {
+pub fn routed(operation: &str) -> Option<Routed> {
     let (namespace, _) = operation.split_once('.')?;
     let entry = table().namespaces.get(namespace)?;
     let owner = entry.owner.as_str();

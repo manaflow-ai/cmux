@@ -68,7 +68,7 @@
 mod build;
 mod chunks;
 mod codec;
-pub(crate) mod journal_compact;
+pub mod journal_compact;
 mod mode;
 mod pruned;
 mod session_puts;
@@ -83,11 +83,11 @@ use rusqlite::{Connection, params};
 use super::open_guard::sidecar_path;
 use super::{WorkspaceRegistry, meta_value};
 
-pub(crate) use mode::CleanupMode;
-pub(crate) use pruned::{PRUNED_RANGES_SCHEMA, pruned_gap, pruned_head};
+pub use mode::CleanupMode;
+pub use pruned::{PRUNED_RANGES_SCHEMA, pruned_gap, pruned_head};
 #[cfg(test)]
-pub(crate) use stage::stage_registry;
-pub(crate) use stage::{StageControl, StageOutcome, stage_registry_in};
+pub use stage::stage_registry;
+pub use stage::{StageControl, StageOutcome, stage_registry_in};
 pub(super) use swap::{
     finish_pending_rollback, note_full_start, refuse_open_beside_backup,
     remove_previous_registry_when_started, restore_interrupted_swap, roll_back_swap,
@@ -98,10 +98,10 @@ pub(super) use swap::{
 /// cleanup is one-time: a registry with this key is never staged again.
 /// Version 2 also drops superseded session puts (`session_puts.rs`), so a
 /// registry the version 1 cleanup finished or found clean runs it once more.
-pub(crate) const DONE_META_KEY: &str = "output_cleanup_v2";
+pub const DONE_META_KEY: &str = "output_cleanup_v2";
 /// The version 1 key: a swap of that version wrote it (its backup is still
 /// recognized), but it no longer marks the cleanup done.
-pub(crate) const V1_DONE_META_KEY: &str = "output_cleanup_v1";
+pub const V1_DONE_META_KEY: &str = "output_cleanup_v1";
 const STAGING_SUFFIX: &str = ".output-cleanup";
 const PREVIOUS_SUFFIX: &str = ".pre-output-cleanup";
 /// Written when a swap failed for a reason other than free space; no later
@@ -141,23 +141,23 @@ fn max_staged_bytes() -> u64 {
     MAX_STAGED_BYTES
 }
 
-pub(crate) fn staging_path(db_path: &Path) -> PathBuf {
+pub fn staging_path(db_path: &Path) -> PathBuf {
     sidecar_path(db_path, STAGING_SUFFIX)
 }
 
-pub(crate) fn previous_path(db_path: &Path) -> PathBuf {
+pub fn previous_path(db_path: &Path) -> PathBuf {
     sidecar_path(db_path, PREVIOUS_SUFFIX)
 }
 
-pub(crate) fn failed_path(db_path: &Path) -> PathBuf {
+pub fn failed_path(db_path: &Path) -> PathBuf {
     sidecar_path(db_path, FAILED_SUFFIX)
 }
 
-pub(crate) fn rollback_pending_path(db_path: &Path) -> PathBuf {
+pub fn rollback_pending_path(db_path: &Path) -> PathBuf {
     sidecar_path(db_path, ROLLBACK_PENDING_SUFFIX)
 }
 
-pub(crate) fn refused_path(db_path: &Path) -> PathBuf {
+pub fn refused_path(db_path: &Path) -> PathBuf {
     sidecar_path(db_path, REFUSED_SUFFIX)
 }
 
@@ -388,7 +388,7 @@ fn build_stamp() -> String {
 
 /// True when an earlier attempt of this same build failed for a reason that
 /// would fail again. A marker of another build is removed.
-pub(crate) fn failed_for_this_build(db_path: &Path) -> bool {
+pub fn failed_for_this_build(db_path: &Path) -> bool {
     let marker = failed_path(db_path);
     let Ok(text) = std::fs::read_to_string(&marker) else { return false };
     if text.lines().next() == Some(build_stamp().as_str()) {
@@ -479,18 +479,18 @@ mod journal_compact_tests;
 
 impl WorkspaceRegistry {
     /// The cleanup ran (or found no output) for this registry.
-    pub(crate) fn output_cleanup_done(&self) -> anyhow::Result<bool> {
+    pub fn output_cleanup_done(&self) -> anyhow::Result<bool> {
         Ok(meta_value(&self.connection.get(), DONE_META_KEY)?.is_some())
     }
 
     /// The cleanup of `mode` ran (or was not needed) for this registry.
-    pub(crate) fn cleanup_done(&self, mode: CleanupMode) -> anyhow::Result<bool> {
+    pub fn cleanup_done(&self, mode: CleanupMode) -> anyhow::Result<bool> {
         Ok(meta_value(&self.connection.get(), done_meta_key(mode))?.is_some())
     }
 
     /// Records that the cleanup of `mode` has nothing to do in this registry
     /// (for the output cleanup: it holds no stored terminal output).
-    pub(crate) fn mark_cleanup_done(&self, mode: CleanupMode, value: &str) -> anyhow::Result<()> {
+    pub fn mark_cleanup_done(&self, mode: CleanupMode, value: &str) -> anyhow::Result<()> {
         self.connection.get().execute(
             "INSERT INTO meta(key, value) VALUES(?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",

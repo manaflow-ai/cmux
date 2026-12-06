@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use cmux_json::JsonSet as _;
 use serde_json::{Map, Value, json};
 
-pub(crate) fn catalog() -> &'static Value {
+pub fn catalog() -> &'static Value {
     static CATALOG: OnceLock<Value> = OnceLock::new();
     // crash-allow: compiled-in catalog JSON (include_str!); a parse failure fails every catalog test
     CATALOG.get_or_init(|| {
@@ -17,19 +17,19 @@ pub(crate) fn catalog() -> &'static Value {
     })
 }
 
-pub(crate) fn error(code: &str, message: impl Into<String>) -> Value {
+pub fn error(code: &str, message: impl Into<String>) -> Value {
     json!({ "code": code, "message": message.into(), "retryable": false })
 }
 
 /// True when this daemon's own dispatcher owns `op`.
 #[cfg_attr(not(unix), allow(dead_code))] // only app routing (unix) asks
-pub(crate) fn is_daemon_op(op: &str) -> bool {
+pub fn is_daemon_op(op: &str) -> bool {
     catalog()["operations"].get(op).is_some()
 }
 
 /// Builds the protocol request: `machine`/`session` default to `current`
 /// when the op takes them; everything else is the app's params as given.
-pub(crate) fn request(
+pub fn request(
     op: &str,
     params: Value,
     idempotency_key: Option<String>,
@@ -66,7 +66,7 @@ pub(crate) fn request(
 
 /// Response envelope to the ABI body: reads answer `{value}`, mutations
 /// already answer a `MutationResult` (`{value, revision, replayed, …}`).
-pub(crate) fn answer(op: &str, response: Value) -> Result<Value, Value> {
+pub fn answer(op: &str, response: Value) -> Result<Value, Value> {
     if response["ok"] == true {
         let result = response.get("result").cloned().unwrap_or(Value::Null);
         let mutation = catalog()["operations"][op]["class"] == "mutation";

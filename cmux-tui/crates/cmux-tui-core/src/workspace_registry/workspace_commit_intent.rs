@@ -15,11 +15,11 @@ use cmux_json::JsonGet as _;
 
 #[path = "workspace_insert_commit.rs"]
 mod insert;
-pub(crate) use insert::WorkspaceInsert;
+pub use insert::WorkspaceInsert;
 
 /// One prepared workspace registry commit.
 #[derive(Debug)]
-pub(crate) struct WorkspaceCommitIntent {
+pub struct WorkspaceCommitIntent {
     mutation: WorkspaceMutation,
     /// Canonical fingerprint.
     fingerprint: String,
@@ -61,17 +61,17 @@ impl std::fmt::Debug for ExtraRows {
 
 /// A committed (or replayed) workspace registry revision.
 #[derive(Debug)]
-pub(crate) struct WorkspaceCommitReceipt {
-    pub(crate) commit: RegistryCommit,
+pub struct WorkspaceCommitReceipt {
+    pub commit: RegistryCommit,
     /// The resource revision the commit installed (`project_resource`, not
     /// replayed).
-    pub(crate) resource_revision: Option<u64>,
+    pub resource_revision: Option<u64>,
 }
 
 impl WorkspaceRegistry {
     /// Validate a workspace registry commit and read what it needs.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prepare_workspace_commit(
+    pub fn prepare_workspace_commit(
         &mut self,
         mutation: &WorkspaceMutation,
         fingerprint: &Value,
@@ -174,7 +174,7 @@ impl WorkspaceRegistry {
 impl WorkspaceCommitIntent {
     /// Write `extra` after the ledger, before the resource batch.
     #[allow(dead_code)]
-    pub(crate) fn with_extra_rows(mut self, extra: OwnedTransactionWrite) -> Self {
+    pub fn with_extra_rows(mut self, extra: OwnedTransactionWrite) -> Self {
         self.extra = Some(ExtraRows(extra));
         self
     }

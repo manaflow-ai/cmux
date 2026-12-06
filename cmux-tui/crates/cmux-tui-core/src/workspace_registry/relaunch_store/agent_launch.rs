@@ -31,14 +31,14 @@ use super::{TOKEN_PREFIXES, names_secret, stored_argv};
 
 /// The variable the cmux `claude` and `codex` shims set on the CLI they start
 /// to the arguments they were given, as a JSON array of strings.
-pub(crate) const SHIM_ARGS_ENV: &str = "CMUX_TUI_AGENT_ARGS";
+pub const SHIM_ARGS_ENV: &str = "CMUX_TUI_AGENT_ARGS";
 
 /// The environment keys read from an agent's process.
-pub(crate) const AGENT_JOB_ENV_KEYS: &[&str] = &["CLAUDE_CONFIG_DIR", "CODEX_HOME", SHIM_ARGS_ENV];
+pub const AGENT_JOB_ENV_KEYS: &[&str] = &["CLAUDE_CONFIG_DIR", "CODEX_HOME", SHIM_ARGS_ENV];
 
 /// What an agent CLI was started with.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct AgentLaunch {
+pub struct AgentLaunch {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
     /// The launcher words before the harness's name (`["sr2"]`), else none.
@@ -47,13 +47,13 @@ pub(crate) struct AgentLaunch {
 
 /// Whether a respawn knows how to resume a session of `harness`: Claude
 /// Code, Codex, Muse Code and Antigravity (`antigravity`, its CLI `agy`).
-pub(crate) fn resumable_harness(harness: &str) -> bool {
+pub fn resumable_harness(harness: &str) -> bool {
     matches!(harness, "claude" | "codex" | "muse" | "antigravity")
 }
 
 /// The name `harness`'s CLI runs as: `agy` for Antigravity, else the
 /// harness's own name.
-pub(crate) fn harness_program(harness: &str) -> &str {
+pub fn harness_program(harness: &str) -> &str {
     match harness {
         "antigravity" => "agy",
         _ => harness,
@@ -62,7 +62,7 @@ pub(crate) fn harness_program(harness: &str) -> &str {
 
 /// The account directory variable of a resumable harness, when it has one
 /// (Muse Code keeps its sign-in in its own data folder).
-pub(crate) fn account_env_key(harness: &str) -> Option<&'static str> {
+pub fn account_env_key(harness: &str) -> Option<&'static str> {
     match harness {
         "claude" => Some("CLAUDE_CONFIG_DIR"),
         "codex" => Some("CODEX_HOME"),
@@ -73,7 +73,7 @@ pub(crate) fn account_env_key(harness: &str) -> Option<&'static str> {
 /// The launch of `harness` from its process's `argv` and `env` (the keys of
 /// [`AGENT_JOB_ENV_KEYS`] it has). `None` when the process is not that
 /// harness's CLI or is not an interactive session of it.
-pub(crate) fn agent_launch_from_job(
+pub fn agent_launch_from_job(
     harness: &str,
     argv: &[String],
     env: &[(String, String)],
@@ -113,7 +113,7 @@ const INTERPRETERS: &[&str] = &[
 /// path (`/bin/bash /Users/a/bin/sr2 claude`): the interpreter is dropped when
 /// the next word is an absolute path to an executable file, which runs by
 /// itself. `program` is `None` when read back from a stored record.
-pub(crate) fn kept_wrapper(
+pub fn kept_wrapper(
     harness: &str,
     before: &[String],
     program: Option<&String>,
@@ -252,7 +252,7 @@ const AGY_SUBCOMMANDS: &[&str] = &[
 /// reports cannot be resumed. Only these known forms count: a run this does
 /// not recognize (`codex "fix the bug"`, a new subcommand) is interactive, as
 /// are another program and another harness.
-pub(crate) fn job_is_non_interactive(
+pub fn job_is_non_interactive(
     harness: &str,
     argv: &[String],
     env: &[(String, String)],
@@ -319,7 +319,7 @@ fn harness_args(harness: &str, argv: &[String], env: &[(String, String)]) -> Opt
 }
 
 /// The arguments of a stored launch as read back: filtered again as on write.
-pub(crate) fn kept_agent_args(harness: &str, args: &[String]) -> Vec<String> {
+pub fn kept_agent_args(harness: &str, args: &[String]) -> Vec<String> {
     session_free(harness, args).map(|args| stored_args(harness, args)).unwrap_or_default()
 }
 

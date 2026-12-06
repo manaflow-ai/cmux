@@ -59,7 +59,7 @@ fn websocket(flags: &mut Flags) -> Result<Option<EnsureWebSocket>, UsageError> {
         (true, Some(list)) => {
             let mut allow_origins = Vec::new();
             for origin in list.split(',') {
-                let origin = cmux_tui_core::server::parse_websocket_origin(origin).ok_or_else(|| {
+                let origin = cmux_tui_core_server::parse_websocket_origin(origin).ok_or_else(|| {
                     UsageError::new(
                         "--ws-allow-origin needs scheme://host[:port] (a comma-separated list), with no path; null is never allowed",
                     )

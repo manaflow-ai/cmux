@@ -6,7 +6,7 @@ use super::*;
 mod created_views;
 mod effect_commit;
 
-pub(crate) use created_views::CreatedViewCommit;
+pub use created_views::CreatedViewCommit;
 
 impl Mux {
     /// The registry's id and generation. Both are fixed when the registry
@@ -26,7 +26,7 @@ impl Mux {
             .map_err(|_| anyhow::anyhow!("resource machine service is already installed"))
     }
 
-    pub(crate) fn resource_machine_service(
+    pub fn resource_machine_service(
         self: &Arc<Self>,
     ) -> Arc<dyn crate::ResourceMachineService> {
         self.resource_machine_service
@@ -39,7 +39,7 @@ impl Mux {
     }
 
     #[track_caller]
-    pub(crate) fn local_resource_context(
+    pub fn local_resource_context(
         &self,
     ) -> anyhow::Result<crate::resource_api::LocalResourceContext> {
         let registry = self.workspace_registry.lock().unwrap();
@@ -55,7 +55,7 @@ impl Mux {
     }
 
     #[track_caller]
-    pub(crate) fn with_resource_projection<R>(
+    pub fn with_resource_projection<R>(
         &self,
         project: impl FnOnce(&WorkspaceRegistry, &State) -> anyhow::Result<R>,
     ) -> anyhow::Result<R> {
@@ -65,7 +65,7 @@ impl Mux {
     }
 
     #[track_caller]
-    pub(crate) fn lookup_resource_effect(
+    pub fn lookup_resource_effect(
         &self,
         idempotency_key: &str,
         operation: &str,
@@ -78,7 +78,7 @@ impl Mux {
         )
     }
 
-    pub(crate) fn resource_input_receipt_hmac(
+    pub fn resource_input_receipt_hmac(
         &self,
         idempotency_key: &str,
         operation: &str,
@@ -95,7 +95,7 @@ impl Mux {
     /// fence used to preserve hook ordering across retries and restarts.
     #[allow(clippy::too_many_arguments)]
     #[track_caller]
-    pub(crate) fn prepare_resource_effect(
+    pub fn prepare_resource_effect(
         &self,
         mutation: &WorkspaceMutation,
         operation: &str,
@@ -117,7 +117,7 @@ impl Mux {
     /// One durable commit that records a new effect intent as `executing`
     /// (`WorkspaceRegistry::prepare_resource_effect_executing_for`).
     #[track_caller]
-    pub(crate) fn prepare_resource_effect_executing(
+    pub fn prepare_resource_effect_executing(
         &self,
         mutation: &WorkspaceMutation,
         operation: &str,
@@ -138,7 +138,7 @@ impl Mux {
     }
 
     #[track_caller]
-    pub(crate) fn mark_resource_effect_executing(
+    pub fn mark_resource_effect_executing(
         &self,
         idempotency_key: &str,
         operation: &str,
@@ -152,7 +152,7 @@ impl Mux {
     }
 
     #[track_caller]
-    pub(crate) fn commit_resource_effect(
+    pub fn commit_resource_effect(
         &self,
         idempotency_key: &str,
         operation: &str,
@@ -191,7 +191,7 @@ impl Mux {
     /// locked again to install the committed revision. Readers in between see
     /// the pre-commit state and revision, as before publication.
     #[track_caller]
-    pub(crate) fn commit_resource_effect_projection(
+    pub fn commit_resource_effect_projection(
         &self,
         idempotency_key: &str,
         operation: &str,
@@ -242,7 +242,7 @@ impl Mux {
     }
 
     #[track_caller]
-    pub(crate) fn commit_full_resource_effect_projection(
+    pub fn commit_full_resource_effect_projection(
         &self,
         idempotency_key: &str,
         operation: &str,
@@ -369,7 +369,7 @@ impl Mux {
     }
 
     #[track_caller]
-    pub(crate) fn commit_full_resource_projection_with_mutation(
+    pub fn commit_full_resource_projection_with_mutation(
         &self,
         mutation: &WorkspaceMutation,
         operation: &str,
@@ -401,7 +401,7 @@ impl Mux {
     /// 650 KB on the session stream per create at 290 workspaces in the
     /// classic import.
     #[track_caller]
-    pub(crate) fn commit_created_terminal_projection_with_mutation(
+    pub fn commit_created_terminal_projection_with_mutation(
         &self,
         mutation: &WorkspaceMutation,
         operation: &str,
@@ -444,7 +444,7 @@ impl Mux {
     /// `mutation.indeterminate` response carries no cause, so this log line is
     /// the only evidence of it. `cause` must not hold raw transport text that
     /// can name private sockets or credentials.
-    pub(crate) fn report_resource_effect_indeterminate(
+    pub fn report_resource_effect_indeterminate(
         &self,
         idempotency_key: &str,
         operation: &str,
@@ -456,7 +456,7 @@ impl Mux {
     }
 
     #[track_caller]
-    pub(crate) fn mark_resource_effect_indeterminate(
+    pub fn mark_resource_effect_indeterminate(
         &self,
         idempotency_key: &str,
     ) -> anyhow::Result<()> {
@@ -464,7 +464,7 @@ impl Mux {
     }
 
     #[track_caller]
-    pub(crate) fn resource_surface_for_terminal(
+    pub fn resource_surface_for_terminal(
         &self,
         terminal_id: &TerminalPublicId,
     ) -> Option<SurfaceId> {
@@ -473,7 +473,7 @@ impl Mux {
 
     /// The surface a client's tab shows `terminal_id` in ([`State::terminal_view_surface`]):
     /// what an agent event names, not the runtime id a key or a renderer routes by.
-    pub(crate) fn agent_view_surface_for_terminal(
+    pub fn agent_view_surface_for_terminal(
         &self,
         terminal_id: &TerminalPublicId,
     ) -> Option<SurfaceId> {
@@ -483,14 +483,14 @@ impl Mux {
     /// The surface a client's tab shows `terminal_id` in ([`State::terminal_view_surface`]): the
     /// view an identity-only `attach-surface` attaches to, so its stream names the surface the
     /// client's tab has. After a reopen or a projection that is not the runtime's catalog id.
-    pub(crate) fn view_surface_for_terminal(
+    pub fn view_surface_for_terminal(
         &self,
         terminal_id: &TerminalPublicId,
     ) -> Option<SurfaceId> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner).terminal_view_surface(terminal_id)
     }
 
-    pub(crate) fn resource_selectors_for_pane(
+    pub fn resource_selectors_for_pane(
         &self,
         pane: Option<PaneId>,
     ) -> anyhow::Result<crate::ResourceSelectors> {
@@ -512,7 +512,7 @@ impl Mux {
         })
     }
 
-    pub(crate) fn resource_selectors_for_workspace(
+    pub fn resource_selectors_for_workspace(
         &self,
         workspace: Option<WorkspaceId>,
     ) -> anyhow::Result<crate::ResourceSelectors> {
@@ -536,7 +536,7 @@ impl Mux {
         })
     }
 
-    pub(crate) fn resource_surface_for_created_path(
+    pub fn resource_surface_for_created_path(
         &self,
         result: &Value,
     ) -> anyhow::Result<SurfaceId> {
@@ -557,7 +557,7 @@ impl Mux {
             .context("created tab no longer has a live view")
     }
 
-    pub(crate) fn has_durable_terminal_receipt(
+    pub fn has_durable_terminal_receipt(
         &self,
         terminal_id: &TerminalPublicId,
     ) -> anyhow::Result<bool> {

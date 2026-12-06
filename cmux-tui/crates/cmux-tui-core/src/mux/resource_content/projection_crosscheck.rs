@@ -15,24 +15,24 @@ use super::*;
 /// What the journal states (by the registry's fold) against one full projection of the live
 /// tree.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct JournalCheck {
+pub struct JournalCheck {
     /// Values of the full projection that the journal states as the projection does.
-    pub(crate) equal: usize,
+    pub equal: usize,
     /// Values of the full projection that the fold cannot tell about (it does not hold them and
     /// it is not complete; or it is lost).
-    pub(crate) unknown: usize,
+    pub unknown: usize,
     /// The first value that the journal states in another way, or the first delete that the
     /// full projection has.
-    pub(crate) difference: Option<String>,
+    pub difference: Option<String>,
     /// How long the compare held the registry and state locks.
-    pub(crate) hold: Duration,
+    pub hold: Duration,
 }
 
 impl Mux {
     /// [`Self::session_journal_check`] in a build that runs the cross-check (a Debug build, or a
     /// daemon with `CMUX_TUI_PROJECTION_CROSSCHECK=1`); `None` in any other build. A compare
     /// that fails is a difference. One line on stderr for a difference.
-    pub(crate) fn session_journal_crosscheck(&self) -> Option<JournalCheck> {
+    pub fn session_journal_crosscheck(&self) -> Option<JournalCheck> {
         if !crosscheck_enabled() {
             return None;
         }
@@ -53,7 +53,7 @@ impl Mux {
     /// locks (one hold that grows with the session). It commits nothing and it does not count
     /// as a full projection in the projection stats. The reference rebuilds each index, so the
     /// indexes of the state are put back, as the cross-check of a scoped commit does.
-    pub(crate) fn session_journal_check(&self) -> anyhow::Result<JournalCheck> {
+    pub fn session_journal_check(&self) -> anyhow::Result<JournalCheck> {
         let mut registry =
             self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let held = Instant::now();

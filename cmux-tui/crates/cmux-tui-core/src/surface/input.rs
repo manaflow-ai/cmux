@@ -36,7 +36,7 @@ impl Surface {
 
     /// [`Self::write_bytes`] answering as `reply` says on the input lane: the person's keys pass
     /// [`InputReply::Accepted`] and return when the terminal's input port took them.
-    pub(crate) fn write_bytes_replying(
+    pub fn write_bytes_replying(
         &self,
         bytes: &[u8],
         reply: InputReply,
@@ -232,7 +232,7 @@ impl Surface {
     /// short runtime lock, then releases that lock before waiting for `InputAck`.
     /// Other receipted writes can therefore enter the host channel while an
     /// earlier caller is waiting. Interactive input continues to use `write_bytes`.
-    pub(crate) fn write_bytes_confirmed(&self, bytes: &[u8]) -> Result<(), ConfirmedInputFailure> {
+    pub fn write_bytes_confirmed(&self, bytes: &[u8]) -> Result<(), ConfirmedInputFailure> {
         let Some(pty) = self.as_pty() else {
             return Err(ConfirmedInputFailure::Known(std::io::Error::new(
                 std::io::ErrorKind::Unsupported,
@@ -271,7 +271,7 @@ impl Surface {
     }
 
     /// [`Self::write_paste`] answering as `reply` says on the input lane ([`Self::write_bytes_replying`]).
-    pub(crate) fn write_paste_replying(
+    pub fn write_paste_replying(
         &self,
         bytes: &[u8],
         reply: InputReply,
@@ -285,7 +285,7 @@ impl Surface {
     /// PTY masters are switched to nonblocking mode for this operation and
     /// polled until the same two-second bound, so a full PTY cannot retain an
     /// image-paste reservation indefinitely.
-    pub(crate) fn write_paste_bounded(&self, bytes: &[u8]) -> std::io::Result<()> {
+    pub fn write_paste_bounded(&self, bytes: &[u8]) -> std::io::Result<()> {
         self.write_paste_with_timeout(bytes, Some(LOCAL_PASTE_WRITE_TIMEOUT), InputReply::Written)
     }
 
@@ -358,8 +358,8 @@ impl Surface {
         result
     }
 
-    #[cfg(test)]
-    pub(crate) fn replace_input_writer_for_test(&self, replacement: Box<dyn Write + Send>) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn replace_input_writer_for_test(&self, replacement: Box<dyn Write + Send>) {
         let pty = self.as_pty().expect("input test requires a terminal");
         let mut runtime = pty.runtime.lock().unwrap();
         let PtyRuntime::Local { writer, .. } = &mut *runtime else {

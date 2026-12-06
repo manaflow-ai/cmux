@@ -40,7 +40,7 @@ pub(super) fn requested_client_pane_id(
 
 /// Refuses `pane_id` when a live or deleted resource has it: a caller-minted pane id of a tab
 /// drag's new pane (`tab-column-client-pane-v1`).
-pub(crate) fn ensure_client_pane_id_unused(
+pub fn ensure_client_pane_id_unused(
     state: &State,
     registry: &WorkspaceRegistry,
     pane_id: &PanePublicId,

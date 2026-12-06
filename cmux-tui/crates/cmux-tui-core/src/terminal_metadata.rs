@@ -15,13 +15,13 @@ use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 const MAX_OSC_BODY_BYTES: usize = 4096;
-pub(crate) const MAX_PROGRESS_CHARS: usize = 256;
+pub const MAX_PROGRESS_CHARS: usize = 256;
 /// Shown text bounds for a terminal notification.
-pub(crate) const MAX_NOTIFICATION_TITLE_CHARS: usize = 256;
-pub(crate) const MAX_NOTIFICATION_BODY_CHARS: usize = 1024;
+pub const MAX_NOTIFICATION_TITLE_CHARS: usize = 256;
+pub const MAX_NOTIFICATION_BODY_CHARS: usize = 1024;
 /// Notifications waiting for the owner to take them. A reader that never
 /// drains the queue (a terminal host) keeps only the newest ones.
-pub(crate) const MAX_PENDING_NOTIFICATIONS: usize = 8;
+pub const MAX_PENDING_NOTIFICATIONS: usize = 8;
 /// Kitty accumulates chunked title and body text per notification; Ghostty
 /// bounds each buffer at `Parser.MAX_BUF`.
 const MAX_KITTY_PENDING_BYTES: usize = 2048;
@@ -389,7 +389,7 @@ fn find_scan_stop(bytes: &[u8]) -> usize {
 
 /// The state of an OSC 9;4 progress report (ConEmu and Windows Terminal).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ProgressState {
+pub enum ProgressState {
     Normal,
     Error,
     Indeterminate,
@@ -398,14 +398,14 @@ pub(crate) enum ProgressState {
 
 /// A terminal's OSC 9;4 progress while one is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TerminalProgress {
-    pub(crate) state: ProgressState,
+pub struct TerminalProgress {
+    pub state: ProgressState,
     /// Percent, 0-100; absent for indeterminate progress.
-    pub(crate) value: Option<u8>,
+    pub value: Option<u8>,
 }
 
 impl TerminalProgress {
-    pub(crate) fn to_json(self) -> serde_json::Value {
+    pub fn to_json(self) -> serde_json::Value {
         let state = match self.state {
             ProgressState::Normal => "normal",
             ProgressState::Error => "error",
@@ -418,7 +418,7 @@ impl TerminalProgress {
 
 /// Parse retained OSC 9 text as `4;state[;percent]`. State 0 removes the
 /// progress; any other OSC 9 text (a notification) is not progress.
-pub(crate) fn parse_progress(text: &str) -> Option<TerminalProgress> {
+pub fn parse_progress(text: &str) -> Option<TerminalProgress> {
     let mut parts = text.strip_prefix("4;")?.split(';');
     let state = parts.next()?.trim();
     let value = parts
@@ -437,7 +437,7 @@ pub(crate) fn parse_progress(text: &str) -> Option<TerminalProgress> {
 
 /// A desktop notification a program in the terminal asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TerminalNotification {
+pub struct TerminalNotification {
     /// Never empty: a notification with only body text shows it as the title,
     /// as Ghostty's kitty parser does.
     pub title: String,
@@ -462,7 +462,7 @@ impl TerminalNotification {
     }
 
     /// The notification an OSC 7501 record asks for.
-    pub(crate) fn from_program_status(alert: crate::program_status::ProgramStatusAlert) -> Self {
+    pub fn from_program_status(alert: crate::program_status::ProgramStatusAlert) -> Self {
         let level = match alert.state {
             ghostty_vt::ProgramStatusState::Error => crate::NotificationLevel::Error,
             ghostty_vt::ProgramStatusState::Done => crate::NotificationLevel::Info,
@@ -619,13 +619,13 @@ fn osc9_is_notification(data: &[u8]) -> bool {
 /// Ghostty's desktop notification limits, per terminal. Computed on arrival:
 /// no timer runs for it.
 #[derive(Debug, Default)]
-pub(crate) struct NotificationGate {
+pub struct NotificationGate {
     last: Option<(Instant, u64)>,
 }
 
 impl NotificationGate {
     /// Whether `notification` may be shown at `now`; records it when it may.
-    pub(crate) fn admit(&mut self, notification: &TerminalNotification, now: Instant) -> bool {
+    pub fn admit(&mut self, notification: &TerminalNotification, now: Instant) -> bool {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         notification.title.hash(&mut hasher);
@@ -646,7 +646,7 @@ impl NotificationGate {
 
 /// Generic terminal metadata retained from the output stream.
 #[derive(Debug, Default)]
-pub(crate) struct TerminalMetadata {
+pub struct TerminalMetadata {
     osc: OscCollector,
     progress: String,
     /// The parsed progress last handed to the public graph.
@@ -660,7 +660,7 @@ pub(crate) struct TerminalMetadata {
     /// replaced mirror terminal (resize, reconnect) keeps feeding them.
     program_status: crate::program_status::SharedProgramStatus,
     /// The running shell command (`terminal-activity-v1`).
-    pub(crate) activity: crate::terminal_activity::ShellActivity,
+    pub activity: crate::terminal_activity::ShellActivity,
     /// OSC 7577 report bodies (after `7577;`) since the last take, raw: only
     /// the daemon, which holds the pane's token, can check them.
     program_resume: crate::program_resume::PendingReports,
@@ -669,7 +669,7 @@ pub(crate) struct TerminalMetadata {
 impl TerminalMetadata {
     /// Observe raw child output. The fast path avoids the state machine for
     /// ordinary output, which is the common case for non-OSC terminals.
-    pub(crate) fn observe_output(&mut self, bytes: &[u8]) {
+    pub fn observe_output(&mut self, bytes: &[u8]) {
         // A framed string can cross reader chunks. Continue feeding bytes
         // while the collector is inside a control sequence, even when this
         // chunk contains no new ESC or C1 introducer.
@@ -689,7 +689,7 @@ impl TerminalMetadata {
     /// in one walk of the bytes: the host parser's per-frame scan. Returns
     /// `bytes` with their title ops rewritten, for
     /// `crate::prompt_mode_reset::write_rewritten_output`.
-    pub(crate) fn observe_output_rewriting_titles<'a>(
+    pub fn observe_output_rewriting_titles<'a>(
         &mut self,
         titles: &mut crate::terminal_title::TitleTracker,
         bytes: &'a [u8],
@@ -792,14 +792,14 @@ impl TerminalMetadata {
     /// Metadata that keeps feeding `program_status` (a reconnect replaces the
     /// rest).
     #[cfg_attr(not(unix), allow(dead_code))]
-    pub(crate) fn with_program_status(
+    pub fn with_program_status(
         program_status: crate::program_status::SharedProgramStatus,
     ) -> Self {
         Self { program_status, ..Self::default() }
     }
 
     /// Replaces the OSC 7501 records with a terminal host's.
-    pub(crate) fn restore_program_status(
+    pub fn restore_program_status(
         &self,
         snapshot: crate::program_status::ProgramStatusSnapshot,
     ) {
@@ -810,33 +810,33 @@ impl TerminalMetadata {
     }
 
     /// The OSC 7501 records this metadata publishes.
-    pub(crate) fn program_status(&self) -> crate::program_status::SharedProgramStatus {
+    pub fn program_status(&self) -> crate::program_status::SharedProgramStatus {
         self.program_status.clone()
     }
 
     /// OSC 7577 bodies and whether a prompt started, since the last call.
-    pub(crate) fn take_program_resume(&mut self) -> crate::program_resume::PendingReports {
+    pub fn take_program_resume(&mut self) -> crate::program_resume::PendingReports {
         std::mem::take(&mut self.program_resume)
     }
 
     /// The program word of a command that just started, for the next
     /// [`Self::take_program_resume`] (mux/agent_resume_offer.rs).
-    pub(crate) fn note_started_program(&mut self, program: String) {
+    pub fn note_started_program(&mut self, program: String) {
         self.program_resume.started_program = Some(program);
     }
 
     /// OSC 133 marks parsed since the last call, oldest first.
-    pub(crate) fn take_shell_marks(&mut self) -> Vec<crate::shell_history::ShellMark> {
+    pub fn take_shell_marks(&mut self) -> Vec<crate::shell_history::ShellMark> {
         std::mem::take(&mut self.shell_marks)
     }
 
     /// Desktop notifications parsed since the last call, oldest first.
-    pub(crate) fn take_notifications(&mut self) -> Vec<TerminalNotification> {
+    pub fn take_notifications(&mut self) -> Vec<TerminalNotification> {
         std::mem::take(&mut self.notifications)
     }
 
     /// `take_notifications` filtered by this terminal's rate limit.
-    pub(crate) fn take_admitted_notifications(
+    pub fn take_admitted_notifications(
         &mut self,
         now: Instant,
     ) -> Vec<TerminalNotification> {
@@ -851,7 +851,7 @@ impl TerminalMetadata {
     /// The OSC 7501 `alerts` that pass this terminal's rate limit (the same
     /// one as OSC 9, 777 and 99: the specification asks terminals to
     /// rate-limit anything a record causes outside the terminal).
-    pub(crate) fn admit_program_status_alerts(
+    pub fn admit_program_status_alerts(
         &mut self,
         alerts: Vec<crate::program_status::ProgramStatusAlert>,
         now: Instant,
@@ -863,18 +863,18 @@ impl TerminalMetadata {
             .collect()
     }
 
-    pub(crate) fn osc_progress(&self) -> &str {
+    pub fn osc_progress(&self) -> &str {
         &self.progress
     }
 
     /// The parsed OSC 9;4 progress, when the retained text is one.
-    pub(crate) fn progress(&self) -> Option<TerminalProgress> {
+    pub fn progress(&self) -> Option<TerminalProgress> {
         parse_progress(&self.progress)
     }
 
     /// The parsed progress when it differs from the last one taken, marking
     /// it taken. `Some(None)` reports a removed progress.
-    pub(crate) fn take_progress_change(&mut self) -> Option<Option<TerminalProgress>> {
+    pub fn take_progress_change(&mut self) -> Option<Option<TerminalProgress>> {
         let current = self.progress();
         (current != self.published_progress).then(|| {
             self.published_progress = current;
@@ -883,7 +883,7 @@ impl TerminalMetadata {
     }
 
     /// The running shell command's state and start time, if one runs.
-    pub(crate) fn command_activity(
+    pub fn command_activity(
         &self,
     ) -> Option<(crate::terminal_activity::CommandActivity, u64)> {
         self.activity.command()
@@ -892,7 +892,7 @@ impl TerminalMetadata {
     /// Applies the terminal modes after an output chunk (`modes` reads
     /// them) to the running command; reads them only while the command
     /// still counts as non-interactive.
-    pub(crate) fn observe_modes(
+    pub fn observe_modes(
         &mut self,
         modes: impl FnOnce() -> crate::terminal_activity::TerminalModes,
     ) {
@@ -903,26 +903,26 @@ impl TerminalMetadata {
 
     /// Whether the command or prompt fact changed since the last call (marks
     /// it taken): a durable edge, one terminal upsert commit.
-    pub(crate) fn take_busy_change(&mut self) -> bool {
+    pub fn take_busy_change(&mut self) -> bool {
         self.activity.take_edge_change()
     }
 
     /// Whether the last output moved a whole publish interval since the last
     /// call (marks it taken): a live fact, never a commit.
-    pub(crate) fn take_output_change(&mut self) -> bool {
+    pub fn take_output_change(&mut self) -> bool {
         self.activity.take_output_change()
     }
 
     /// Whether `take_progress_change` or `take_busy_change` would report a
     /// change now; marks nothing.
-    pub(crate) fn has_publication_change(&self) -> bool {
+    pub fn has_publication_change(&self) -> bool {
         self.progress() != self.published_progress || self.activity.has_change()
     }
 
     /// Restore a progress value carried by an authenticated terminal-host
     /// snapshot. Reject malformed values instead of silently changing the
     /// host's state at a reconnect boundary.
-    pub(crate) fn set_osc_progress(&mut self, progress: &str) -> bool {
+    pub fn set_osc_progress(&mut self, progress: &str) -> bool {
         if progress.chars().count() > MAX_PROGRESS_CHARS || progress.chars().any(char::is_control) {
             return false;
         }

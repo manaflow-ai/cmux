@@ -491,7 +491,7 @@ impl Daemon {
     fn connect(global: &GlobalArgs) -> Result<Self, String> {
         let (socket, derived) = super::wire::resolve_socket_with_origin(global)
             .map_err(|error| super::wire::resolve_failure_message(&error))?;
-        let stream = cmux_tui_core::server::connect_session_socket(&socket, derived)
+        let stream = cmux_tui_core_server::connect_session_socket(&socket, derived)
             .map_err(|error| format!("cannot connect to {}: {error}", socket.display()))?;
         let _ = stream.set_read_timeout(Some(DAEMON_READ_TIMEOUT));
         Ok(Self { reader: BufReader::new(stream), next_id: 1 })
@@ -597,7 +597,7 @@ fn first_text(value: &Value, keys: &[&str]) -> String {
 fn browser(global: &GlobalArgs, query: &str, limit: usize) -> Result<Vec<Row>, String> {
     let (socket, derived) = super::wire::resolve_socket_with_origin(global)
         .map_err(|error| super::wire::resolve_failure_message(&error))?;
-    let stream = cmux_tui_core::server::connect_session_socket(&socket, derived)
+    let stream = cmux_tui_core_server::connect_session_socket(&socket, derived)
         .map_err(|error| format!("cannot connect to {}: {error}", socket.display()))?;
     let _ = stream.set_read_timeout(Some(DAEMON_READ_TIMEOUT));
     let mut reader = BufReader::new(stream);

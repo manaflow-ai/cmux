@@ -20,7 +20,7 @@ pub(super) fn ensure_split_public_ids(state: &mut State) -> anyhow::Result<()> {
 /// index) that has no public id yet, so a layout the daemon sends names each
 /// of its splits from the first time it holds them (`split_id`,
 /// `split-client-split-id-v1`). O(the screen's splits).
-pub(crate) fn ensure_screen_split_public_ids(
+pub fn ensure_screen_split_public_ids(
     state: &mut State,
     location: (usize, usize),
 ) -> anyhow::Result<()> {
@@ -35,7 +35,7 @@ pub(crate) fn ensure_screen_split_public_ids(
 }
 
 /// Every split of one screen: its layout splits, viewport columns and rows.
-pub(crate) fn collect_screen_split_ids(
+pub fn collect_screen_split_ids(
     screen: &crate::model::Screen,
     splits: &mut HashSet<crate::SplitId>,
 ) {

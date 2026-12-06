@@ -4,7 +4,7 @@ use crate::resource_api::{public_terminal_snapshot, terminal_tab_ids_in_canonica
 impl Mux {
     /// Commit terminal cwd under the same registry -> state fence as topology.
     /// A late reader from a replaced runtime cannot update its successor.
-    pub(crate) fn publish_terminal_directory(
+    pub fn publish_terminal_directory(
         &self,
         source: &Surface,
         observed: &Option<String>,
@@ -93,7 +93,7 @@ impl Mux {
 
     /// Close the startup race where the first prompt preceded runtime registration.
     #[track_caller]
-    pub(crate) fn publish_pending_terminal_directories(&self) {
+    pub fn publish_pending_terminal_directories(&self) {
         // Every resource commit runs this: clone only the terminals with a
         // report waiting, not the whole catalog, under the state lock.
         let pending = self

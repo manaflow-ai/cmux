@@ -22,13 +22,13 @@ impl PtyTerminalRuntime {
 
 impl Surface {
     /// The terminal's OSC 9;4 progress while one is shown.
-    pub(crate) fn terminal_progress(&self) -> Option<crate::terminal_metadata::TerminalProgress> {
+    pub fn terminal_progress(&self) -> Option<crate::terminal_metadata::TerminalProgress> {
         self.as_pty()?.terminal_metadata.lock().unwrap().progress()
     }
 
     /// The terminal's running shell command: how it uses the terminal and
     /// when it started (`terminal-activity-v1`).
-    pub(crate) fn terminal_command_activity(
+    pub fn terminal_command_activity(
         &self,
     ) -> Option<(crate::terminal_activity::CommandActivity, u64)> {
         self.as_pty()?
@@ -40,7 +40,7 @@ impl Surface {
 
     /// When the terminal's shell drew the prompt it sits at (OSC 133 A, until
     /// the next command starts): `extra.prompt` (`terminal-activity-v1`).
-    pub(crate) fn terminal_prompt_since(&self) -> Option<u64> {
+    pub fn terminal_prompt_since(&self) -> Option<u64> {
         self.as_pty()?
             .terminal_metadata
             .lock()
@@ -51,13 +51,13 @@ impl Surface {
 
     /// What the daemon last saw of the terminal's foreground job, for a
     /// hookless agent CLI (`Mux::probe_hookless_agent`); none for a browser.
-    pub(crate) fn hookless_probe(&self) -> Option<&Mutex<crate::mux::HooklessProbe>> {
+    pub fn hookless_probe(&self) -> Option<&Mutex<crate::mux::HooklessProbe>> {
         Some(&self.as_pty()?.hookless_probe)
     }
 
     /// The last command the terminal's shell finished (OSC 133 `D`):
     /// `extra.last_command` (`terminal-exit-status-v1`).
-    pub(crate) fn terminal_last_command(&self) -> Option<crate::terminal_activity::LastCommand> {
+    pub fn terminal_last_command(&self) -> Option<crate::terminal_activity::LastCommand> {
         self.as_pty()?
             .terminal_metadata
             .lock()
@@ -68,7 +68,7 @@ impl Surface {
 
     /// The newest command the terminal's shell finished, read from its screen
     /// now (`terminal-command-context`); `None` without one to read.
-    pub(crate) fn terminal_command_context(
+    pub fn terminal_command_context(
         &self,
     ) -> Option<crate::command_context::CommandContext> {
         // The status is read under the terminal lock too: the output thread
@@ -85,7 +85,7 @@ impl Surface {
 
     /// When a client last wrote input: `extra.last_input`
     /// (`terminal-activity-v1`, read-time only).
-    pub(crate) fn terminal_last_input(&self) -> Option<u64> {
+    pub fn terminal_last_input(&self) -> Option<u64> {
         self.as_pty()?
             .terminal_metadata
             .lock()
@@ -95,7 +95,7 @@ impl Surface {
     }
 
     /// Notes that a client wrote input to this terminal now.
-    pub(crate) fn note_terminal_input(&self) {
+    pub fn note_terminal_input(&self) {
         let Some(pty) = self.as_pty() else { return };
         let now_ms = crate::workspace_registry::unix_epoch_ms().unwrap_or(0);
         pty.terminal_metadata
@@ -107,7 +107,7 @@ impl Surface {
 
     /// When the terminal last printed anything: `extra.last_output`
     /// (`terminal-activity-v1`).
-    pub(crate) fn terminal_last_output(&self) -> Option<u64> {
+    pub fn terminal_last_output(&self) -> Option<u64> {
         self.as_pty()?
             .terminal_metadata
             .lock()
@@ -119,7 +119,7 @@ impl Surface {
     /// The terminal's OSC 7501 program status records as the public value
     /// (`extra.program_status`); `running` false hides the records that end
     /// with the process. `None` when nothing is shown.
-    pub(crate) fn terminal_program_status(&self, running: bool) -> Option<serde_json::Value> {
+    pub fn terminal_program_status(&self, running: bool) -> Option<serde_json::Value> {
         let records = self.as_pty()?.program_status_records();
         let records = records.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         records.to_json(running)
@@ -145,7 +145,7 @@ impl Surface {
     ///   already queued, which publishes the latest state), so a client that
     ///   opens the notification finds the record, and after the
     ///   notifications that earlier output queued.
-    pub(crate) fn queue_pending_publications(self: &Arc<Self>) {
+    pub fn queue_pending_publications(self: &Arc<Self>) {
         let Some(mux) = self.as_pty().and_then(|pty| pty.mux.upgrade()) else { return };
         let alerts = self.take_program_status_alerts();
         if self.publication_due() {
@@ -195,14 +195,14 @@ impl Surface {
     /// records asked for (after the upsert, so a client that opens the
     /// notification finds the record). Adoption, the first view of an app
     /// terminal and its readiness call this directly.
-    pub(crate) fn publish_pending_progress(&self) {
+    pub fn publish_pending_progress(&self) {
         self.publish_progress_change(true);
     }
 
     /// `publish_pending_progress` for the terminal publisher: the output
     /// reader took the alerts itself, in output order
     /// (`queue_pending_publications`).
-    pub(crate) fn publish_pending_state(&self) {
+    pub fn publish_pending_state(&self) {
         self.publish_progress_change(false);
     }
 
@@ -271,7 +271,7 @@ impl Surface {
     }
 
     /// Raw VT state is only a candidate. Public state changes after its ordered commit.
-    pub(crate) fn published_directory(&self) -> Option<String> {
+    pub fn published_directory(&self) -> Option<String> {
         self.as_pty().and_then(|pty| match &*pty.published_directory.lock().unwrap() {
             PublishedDirectory::Unreported | PublishedDirectory::Cleared => None,
             PublishedDirectory::Reported(value) => value.clone(),
@@ -284,7 +284,7 @@ impl Surface {
     /// (https://github.com/manaflow-ai/cmux/issues/10756).
     /// Only committed state decides: a report the reader recorded but has not
     /// committed yet must not turn the initial absent state into a clear.
-    pub(crate) fn presented_directory(&self) -> Option<String> {
+    pub fn presented_directory(&self) -> Option<String> {
         let pty = self.as_pty()?;
         match &*pty.published_directory.lock().unwrap() {
             PublishedDirectory::Reported(Some(directory)) => Some(directory.clone()),
@@ -295,11 +295,11 @@ impl Surface {
 
     /// Whether the shell has ever reported a directory, which makes a later
     /// absent report an explicit clear.
-    pub(crate) fn directory_was_reported(&self) -> bool {
+    pub fn directory_was_reported(&self) -> bool {
         self.as_pty().is_some_and(|pty| pty.directory_reported.load(Ordering::Acquire))
     }
 
-    pub(crate) fn directory_publication_matches(&self, directory: &Option<String>) -> bool {
+    pub fn directory_publication_matches(&self, directory: &Option<String>) -> bool {
         self.as_pty().is_some_and(|pty| match &*pty.published_directory.lock().unwrap() {
             PublishedDirectory::Unreported => false,
             PublishedDirectory::Cleared => directory.is_none(),
@@ -307,7 +307,7 @@ impl Surface {
         })
     }
 
-    pub(crate) fn commit_published_directory(&self, directory: Option<String>) {
+    pub fn commit_published_directory(&self, directory: Option<String>) {
         if let Some(pty) = self.as_pty() {
             let mut published = pty.published_directory.lock().unwrap();
             let cleared = directory.is_none()
@@ -324,11 +324,11 @@ impl Surface {
     }
 
     /// Whether a directory report waits for `publish_pending_directory`.
-    pub(crate) fn directory_publication_pending(&self) -> bool {
+    pub fn directory_publication_pending(&self) -> bool {
         self.as_pty().is_some_and(|pty| pty.directory_pending.load(Ordering::Acquire))
     }
 
-    pub(crate) fn publish_pending_directory(&self) {
+    pub fn publish_pending_directory(&self) {
         let Some(pty) = self.as_pty() else { return };
         if !pty.directory_pending.load(Ordering::Acquire) {
             return;

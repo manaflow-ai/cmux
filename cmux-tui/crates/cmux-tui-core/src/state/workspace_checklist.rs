@@ -12,12 +12,12 @@ use crate::state::store::{StateChanges, StateCommit, state_upsert};
 use crate::state::workspace_checklist_store as store;
 
 /// The capability that advertises the `workspace_checklist.*` operations.
-pub(crate) const CAPABILITY: &str = "workspace-checklist-v1";
+pub const CAPABILITY: &str = "workspace-checklist-v1";
 
 /// One workspace checklist mutation.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "change", rename_all = "snake_case")]
-pub(crate) enum WorkspaceChecklistChange {
+pub enum WorkspaceChecklistChange {
     Add { text: String, state: Option<String>, origin: String, index: Option<usize> },
     Update { item: String, update: store::ChecklistItemUpdate },
     Remove { item: String },
@@ -25,7 +25,7 @@ pub(crate) enum WorkspaceChecklistChange {
 
 impl Mux {
     /// `workspace_checklist.add`, `.update` and `.remove`.
-    pub(crate) fn state_workspace_checklist(
+    pub fn state_workspace_checklist(
         &self,
         mutation: &WorkspaceMutation,
         operation: &'static str,
@@ -79,7 +79,7 @@ impl Mux {
     }
 
     /// Checklists: one workspace's, or every workspace's that has items.
-    pub(crate) fn workspace_checklist_snapshots(
+    pub fn workspace_checklist_snapshots(
         &self,
         selectors: &crate::ResourceSelectors,
     ) -> Result<Vec<Value>, ResourceError> {

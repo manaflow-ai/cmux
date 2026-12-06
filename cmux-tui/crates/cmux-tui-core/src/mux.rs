@@ -8,8 +8,8 @@ mod agent_hooks_at_rest;
 mod agent_plugin_reports_at_rest;
 mod agent_reports_at_rest;
 mod terminal_size_clamp;
-pub(crate) use journal_plugin_demand::demand_tapped as journal_plugin_demand_tapped;
-pub(crate) use terminal_size_clamp::clamp_terminal_size;
+pub use journal_plugin_demand::demand_tapped as journal_plugin_demand_tapped;
+pub use terminal_size_clamp::clamp_terminal_size;
 mod terminal_exit_snapshot;
 use terminal_exit_snapshot::{
     ProjectionTooLarge, render_terminal_output_plain, render_terminal_output_plain_lossy,
@@ -31,9 +31,9 @@ use terminal_host_records::{
     terminal_host_record_liveness, terminate_discovered_terminal_host_in,
 };
 mod detached_terminals;
-pub(crate) use agent_hooks_at_rest::{JournalFollowerFilter, JournalRowFollower};
+pub use agent_hooks_at_rest::{JournalFollowerFilter, JournalRowFollower};
 pub use agent_hooks_at_rest::{JournalFollowerSnapshot, JournalFollowersSnapshot};
-pub(crate) use detached_terminals::DetachedTerminalSpawn;
+pub use detached_terminals::DetachedTerminalSpawn;
 mod terminal_runtime_index;
 use terminal_runtime_index::{
     insert_restored_terminal_runtime_checked, insert_surface_checked,
@@ -45,7 +45,7 @@ mod restore;
 #[cfg(test)]
 use restore::expected_panes_by_screen;
 use restore::{restore_layout_node_from_known_splits, restore_resource_state};
-pub(crate) mod tree_edit;
+pub mod tree_edit;
 use tree_edit::{
     active_tree_selection, append_to_auto_layout, clamp_split_ratio, close_pane_delta,
     close_screen_delta, close_surface_delta, close_workspace_delta, collapse_empty_pane,
@@ -67,80 +67,80 @@ use kitty_budget_state::KITTY_IMAGE_PROCESS_BUDGET_BYTES;
 use kitty_budget_state::KITTY_IMAGE_PROCESS_BUDGET_COUNT;
 #[cfg(test)]
 use kitty_budget_state::KITTY_OBJECT_OWNERS_PER_SURFACE;
-pub(crate) use kitty_budget_state::KittyImageAdoptionExpectation;
+pub use kitty_budget_state::KittyImageAdoptionExpectation;
 use kitty_budget_state::KittyImageBudgetEntry;
-pub(crate) use kitty_budget_state::KittyImageBudgetReservation;
+pub use kitty_budget_state::KittyImageBudgetReservation;
 use kitty_budget_state::KittyImageBudgetState;
-pub(crate) use kitty_budget_state::KittyImageSurfaceExpectation;
-pub(crate) use kitty_budget_state::KittyImageWaveExpectation;
+pub use kitty_budget_state::KittyImageSurfaceExpectation;
+pub use kitty_budget_state::KittyImageWaveExpectation;
 use kitty_budget_state::PendingKittyImageBudgetOperation;
-pub(crate) use kitty_budget_state::RENDER_ATTACHMENT_LIMIT;
-pub(crate) use kitty_budget_state::RenderAttachmentPermit;
+pub use kitty_budget_state::RENDER_ATTACHMENT_LIMIT;
+pub use kitty_budget_state::RenderAttachmentPermit;
 use kitty_budget_state::kitty_image_budget_capacity;
 use kitty_budget_state::kitty_image_limits_for_capacity;
 #[cfg(test)]
 use kitty_budget_state::kitty_surface_byte_reservation;
 mod cell_pixel_state;
 use cell_pixel_state::CELL_PIXEL_RETRY_MAX_ATTEMPTS;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use cell_pixel_state::CellPixelBeforePublishHook;
 use cell_pixel_state::CellPixelCompletionTracker;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use cell_pixel_state::CellPixelOperationHook;
 use cell_pixel_state::CellPixelRetryQueue;
 use cell_pixel_state::CellPixelRetryTask;
 pub use cell_pixel_state::CellPixelUpdate;
 pub use cell_pixel_state::CellPixelUpdateFailure;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use cell_pixel_state::KittyImageBudgetOperationHook;
 use cell_pixel_state::PendingCellPixelOperation;
 use cell_pixel_state::PendingCellPixelUpdate;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use cell_pixel_state::TerminalSpawnAfterCellPixelSnapshotHook;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use cell_pixel_state::TerminalSpawnBeforeCellPixelReconcileHook;
 use cell_pixel_state::apply_cell_pixel_size_until;
 use cell_pixel_state::cell_pixel_retry_delay;
 use cell_pixel_state::validate_cell_pixel_convergence;
 mod client_sizing_state;
 /// A key's sizing note without the sizing lock (R-DAEMON-STATE stage S1).
-pub(crate) mod sizing_fast_path;
+pub mod sizing_fast_path;
 use client_sizing_state::AppliedClientSize;
 use client_sizing_state::ClientResizeRequest;
-pub(crate) use client_sizing_state::ClientSizeRollback;
-pub(crate) use client_sizing_state::ClientSizeUpdate;
-pub(crate) use client_sizing_state::ClientSizingIdentity;
+pub use client_sizing_state::ClientSizeRollback;
+pub use client_sizing_state::ClientSizeUpdate;
+pub use client_sizing_state::ClientSizingIdentity;
 use client_sizing_state::ClientSizingRollbackToken;
 use client_sizing_state::ClientSizingState;
-pub(crate) use client_sizing_state::ControlClientResize;
+pub use client_sizing_state::ControlClientResize;
 use client_sizing_state::PreparedControlClientResize;
 use client_sizing_state::SizingMember;
 use client_sizing_state::SurfaceResizeCompletion;
 use client_sizing_state::SurfaceResizeRestore;
 use client_sizing_state::TerminalSizingEntry;
 use client_sizing_state::entry_owns;
-pub(crate) use client_sizing_state::sub_view_participant_id;
-pub(crate) use client_sizing_state::view_participant_id;
+pub use client_sizing_state::sub_view_participant_id;
+pub use client_sizing_state::view_participant_id;
 mod terminal_exit_waiters;
 use terminal_exit_waiters::TerminalExitDetachTracker;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use terminal_exit_waiters::TerminalExitStateQueryGuard;
-pub(crate) use terminal_exit_waiters::TerminalExitSubscription;
+pub use terminal_exit_waiters::TerminalExitSubscription;
 use terminal_exit_waiters::TerminalExitWaiters;
 mod results;
 use results::BrowserSurfaceAttach;
 pub use results::ConfigReloadError;
-pub(crate) use results::DaemonHandoffRequest;
-pub(crate) use results::DaemonIdentity;
-pub(crate) use results::RESERVED_TERMINAL_ID_FIELD;
-pub(crate) use results::RunCommandOptions;
-pub(crate) use results::RunCommandResult;
+pub use results::DaemonHandoffRequest;
+pub use results::DaemonIdentity;
+pub use results::RESERVED_TERMINAL_ID_FIELD;
+pub use results::RunCommandOptions;
+pub use results::RunCommandResult;
 pub use results::RunPlacement;
 pub use results::SidebarPluginOptions;
 use results::SidebarPluginRuntime;
 pub use results::SidebarPluginStatus;
-pub(crate) use results::TerminalCloseGuard;
-pub(crate) use results::TerminalCloseGuardFailed;
+pub use results::TerminalCloseGuard;
+pub use results::TerminalCloseGuardFailed;
 pub use results::TerminalCloseResult;
 pub use results::TerminalMoveResult;
 pub use results::TerminalPlacementResult;
@@ -151,54 +151,54 @@ use results::WorkspaceMutationAuthority;
 pub use results::WorkspaceMutationResult;
 pub use results::WorkspacePlacement;
 use results::terminal_env_field;
-pub(crate) use results::validate_terminal_env;
+pub use results::validate_terminal_env;
 mod guards;
 use guards::CLIENT_FOCUS_MEMORY_LIMIT;
 use guards::ClientFocusRecord;
 use guards::ConfigReloadState;
 #[cfg(any(unix, windows))]
-pub(crate) use guards::PendingTerminalHostBinding;
+pub use guards::PendingTerminalHostBinding;
 #[cfg(any(unix, windows))]
 use guards::PendingTerminalHostRelease;
 use guards::PendingWorkspaceSurface;
-pub(crate) use guards::ResourceWaitWake;
+pub use guards::ResourceWaitWake;
 mod agent_reports;
 mod agent_roster_fold;
-pub(crate) mod agent_roster_restore;
+pub mod agent_roster_restore;
 mod apply_layout;
 mod browser_create;
 mod browser_providers;
 mod browser_tab_create;
 mod closed_workspace_replay;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod legacy_actor_test_wrappers;
 mod spawn_options;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod test_actor_wrappers;
 mod test_hooks;
 mod topology_edit;
 mod topology_ops;
-pub(crate) use browser_tab_create::{
+pub use browser_tab_create::{
     FRONTEND_BROWSER_ACTIVATE_CAPABILITY, FRONTEND_BROWSER_INSERT_AFTER_CAPABILITY,
     FrontendTabPlacement, TRANSACTION_FIELD as FRONTEND_BROWSER_TRANSACTION_FIELD,
     effect_transaction as frontend_browser_transaction, frontend_fields as frontend_browser_fields,
 };
-pub(crate) use spawn_options::{
+pub use spawn_options::{
     AROUND_SPLIT_FIELD, CLIENT_PANE_ID_FIELD, CLIENT_SPLIT_ID_FIELD, CLIENT_TAB_ID_FIELD,
     terminal_identity,
 };
 pub use spawn_options::{PaneSurfaceCreation, TerminalSpawnOptions};
-pub(crate) use topology_ops::split_direction_field;
+pub use topology_ops::split_direction_field;
 mod agent_chat_columns;
 #[cfg(unix)]
 mod agent_chat_notices;
 #[cfg(unix)]
 mod agent_failure_code;
-pub(crate) mod agent_message_pump;
+pub mod agent_message_pump;
 mod agent_notice_stats;
-pub(crate) mod app_terminals;
+pub mod app_terminals;
 mod cell_pixels;
-pub(crate) mod chat_index;
+pub mod chat_index;
 mod client_resize;
 mod cloud_conversations;
 mod construct;
@@ -215,7 +215,7 @@ mod column_move;
 mod dock_columns;
 mod event_emit;
 mod exit_settle;
-pub(crate) mod feed_local;
+pub mod feed_local;
 mod focus;
 mod frontend_projection;
 mod history_search;
@@ -236,7 +236,7 @@ mod ledger_maintenance;
 mod output_cleanup;
 mod park_eligibility;
 mod pinned_columns;
-pub(crate) mod program_resume;
+pub mod program_resume;
 #[cfg(unix)]
 mod project_chats;
 mod pty_reclaim;
@@ -248,7 +248,7 @@ use kitty_reservation::kitty_image_limits_exceed;
 mod agent_presence;
 mod agent_prompts;
 pub use agent_presence::{AgentActivity, AgentPresence};
-pub(crate) use agent_prompts::{
+pub use agent_prompts::{
     with_agent_list_replies, with_agent_session, with_kept_session, with_last_reply,
 };
 mod agent_notification_delivery;
@@ -261,7 +261,7 @@ use agent_types::{
 };
 mod divider_visibility;
 mod events;
-pub(crate) mod layout_invariants;
+pub mod layout_invariants;
 mod layout_ratio_error;
 mod layout_resize;
 mod layout_sizes;
@@ -283,14 +283,14 @@ pub use notification_types::{
     NotificationDelivery, NotificationDesktopOutcome, NotificationEvent, NotificationPost,
     NotificationPoster, NotificationSource, ResourceNotification, SurfaceNotification,
 };
-pub(crate) use notifications::NotificationClearScope;
+pub use notifications::NotificationClearScope;
 mod notification_level;
 pub use notification_level::NotificationLevel;
 mod pairing_requests;
 mod personal;
 mod presentation;
 mod provider_authority;
-pub(crate) use provider_authority::ProviderWorkspaceState;
+pub use provider_authority::ProviderWorkspaceState;
 pub use provider_authority::{
     ProviderWorkspaceAuthority, ProviderWorkspaceAuthorityStatus,
     ProviderWorkspaceAuthorityUpdateError,
@@ -304,38 +304,38 @@ mod resource_tab_deltas;
 #[cfg(test)]
 mod resource_tab_deltas_tests;
 mod resource_topology;
-pub(crate) use resource_topology::with_group_join_notice;
+pub use resource_topology::with_group_join_notice;
 mod resource_workspace;
 mod rows;
 mod screen_changed;
-pub(crate) mod screen_groups;
+pub mod screen_groups;
 mod signaled_mutex;
-#[cfg(test)]
-pub(crate) use signaled_mutex::plain_turns_ahead_on_this_thread;
-#[cfg(test)]
-pub(crate) use signaled_mutex::registry_locks_taken_on_this_thread;
-#[cfg(test)]
-pub(crate) use signaled_mutex::state_locks_taken_on_this_thread;
-pub(crate) use signaled_mutex::{SignaledMutex, interactive_scope};
+#[cfg(any(test, feature = "test-support"))]
+pub use signaled_mutex::plain_turns_ahead_on_this_thread;
+#[cfg(any(test, feature = "test-support"))]
+pub use signaled_mutex::registry_locks_taken_on_this_thread;
+#[cfg(any(test, feature = "test-support"))]
+pub use signaled_mutex::state_locks_taken_on_this_thread;
+pub use signaled_mutex::{SignaledMutex, interactive_scope};
 mod command_history;
-pub(crate) mod keybindings;
+pub mod keybindings;
 mod new_terminal_cwd;
 mod session_paths;
-pub(crate) mod settings;
+pub mod settings;
 mod shell_history_feed;
 mod sidebar_plugin;
 mod startup_restore;
 mod surface_spawn;
-pub(crate) mod tab_drag;
-pub(crate) mod tab_groups;
-pub(crate) mod tab_strip;
+pub mod tab_drag;
+pub mod tab_groups;
+pub mod tab_strip;
 mod tab_workspace_name;
 mod time;
-pub(crate) use time::now_ms;
+pub use time::now_ms;
 
-pub(crate) use crate::state::{PersonalChange, ScreenChange, WorkspaceStatusChange};
-pub(crate) use tab_strip::StripRequest;
-pub(crate) mod creating_input;
+pub use crate::state::{PersonalChange, ScreenChange, WorkspaceStatusChange};
+pub use tab_strip::StripRequest;
+pub mod creating_input;
 #[cfg(unix)]
 mod holder_late;
 mod loss_causes;
@@ -346,7 +346,7 @@ pub mod process_census;
 mod startup_adoption_gate;
 mod startup_record;
 mod terminal_adoption;
-pub(crate) mod terminal_archive;
+pub mod terminal_archive;
 mod terminal_catalog_index;
 mod terminal_close;
 mod terminal_create;
@@ -361,24 +361,24 @@ mod terminal_exit;
 mod terminal_exit_wait;
 mod terminal_host_link;
 mod terminal_live;
-pub(crate) use terminal_live::TerminalProgressFollower;
+pub use terminal_live::TerminalProgressFollower;
 mod terminal_move;
 mod terminal_move_topology;
 mod terminal_port_watch;
 mod terminal_progress;
 mod terminal_publisher;
 mod terminal_reap;
-pub(crate) use terminal_port_watch::PortMark;
+pub use terminal_port_watch::PortMark;
 mod terminal_tail_pins;
-pub(crate) use terminal_tail_pins::RESERVED_TAIL_KEY_PREFIX;
+pub use terminal_tail_pins::RESERVED_TAIL_KEY_PREFIX;
 mod hookless_agent;
 #[cfg(unix)]
 mod terminal_rehost;
 mod terminal_relaunch;
-pub(crate) use hookless_agent::HooklessProbe;
-pub(crate) mod terminal_respawn;
+pub use hookless_agent::HooklessProbe;
+pub mod terminal_respawn;
 mod terminal_sizing;
-pub(crate) use terminal_sizing::host_policy;
+pub use terminal_sizing::host_policy;
 mod terminal_work;
 mod topology_result;
 mod tree_close;
@@ -395,22 +395,22 @@ use agent_hook_errors::{
 };
 
 pub use agent_chat_columns::AGENT_CHAT_COLUMN_CODE;
-pub(crate) use agent_chat_columns::{
+pub use agent_chat_columns::{
     agent_chat_columns, ensure_agent_chat_columns_unsplit, ensure_pane_column_not_agent_chat,
     is_agent_chat_top, pane_is_agent_chat_top, release_agent_chat_role,
 };
 pub use column_move::{ColumnMoveDirection, ColumnMoveError};
-pub(crate) use divider_visibility::DIVIDER_HIDDEN_FIELD;
+pub use divider_visibility::DIVIDER_HIDDEN_FIELD;
 pub use divider_visibility::{DividerVisibilityError, SPLIT_DIVIDER_VISIBILITY_CAPABILITY};
 pub use dock_columns::PINNED_COLUMN_CODE;
 pub use dock_columns::{
     ColumnDockError, ColumnDockOutcome, PERMANENT_COLUMN_CODE, parse_column_dock,
 };
-pub(crate) use dock_columns::{ensure_permanent_columns_kept, permanent_columns};
+pub use dock_columns::{ensure_permanent_columns_kept, permanent_columns};
 pub use idle_close::{IDLE_CLOSE_REAP_INTERVAL, IdleTerminalReaper, start_idle_terminal_reaper};
 pub use layout_ratio_error::LayoutRatioError;
 pub use layout_sizes::{LayoutSizeValue, LayoutSizesError};
-pub(crate) use pinned_columns::{
+pub use pinned_columns::{
     LONE_DOCK_NEIGHBOR_WIDTH, ensure_pane_takes_tabs, ensure_pinned_columns_kept,
     ensure_pinned_tabs_not_closed, lone_pinned_dock_taking_no_tabs, pane_in_lone_pinned_column,
     pinned_columns, pinned_dock_tabs,
@@ -419,29 +419,29 @@ pub use presentation::{
     PendingTerminal, TabDirectory, TabNotificationAck, TabPinChange, TreeDecorations,
     WorkspaceGroupChange,
 };
-pub(crate) use resource_content::ResourceEffectProjection;
+pub use resource_content::ResourceEffectProjection;
 use resource_content::ensure_screen_split_public_ids;
 #[cfg(unix)]
-pub(crate) use resource_topology::AgentCLIJobBusy;
-pub(crate) use resource_topology::{
+pub use resource_topology::AgentCLIJobBusy;
+pub use resource_topology::{
     BatchCloseOutcome, BatchCloseTarget, CloseReason, PANE_BROWSER_URL_FIELD, PANE_SPLIT_FIT_FIELD,
     PANE_SPLIT_FOCUS_FIELD, RoomClose, SCREEN_CREATE_FOCUS_FIELD, TabSplit,
     WORKSPACE_CREATE_FOCUS_FIELD,
 };
 pub use rows::{RowHeightsOutcome, RowsError};
-pub(crate) use screen_groups::workspace_screen_groups;
+pub use screen_groups::workspace_screen_groups;
 pub use screen_groups::{
     ScreenDestination, ScreenGroupOutcome, ScreenMoveOutcome, ScreenSpec, WorkspaceScreenGroup,
 };
 use tab_drag::restore_dragged_tab;
 pub use tab_drag::{ColumnMove, SplitRespawn, TabDragOutcome, TabDropEdge};
-pub(crate) use tab_groups::{PaneTabGroup, pane_tab_groups};
+pub use tab_groups::{PaneTabGroup, pane_tab_groups};
 pub use tab_groups::{TabGroupDestination, TabGroupOutcome};
 pub use terminal_reap::{
     DEFAULT_TERMINAL_REAP_GRACE, MAX_TERMINAL_REAP_GRACE, TerminalReaper, start_terminal_reaper,
     validate_terminal_reap_grace,
 };
-pub(crate) use workspace_close_guard::workspace_not_empty_code;
+pub use workspace_close_guard::workspace_not_empty_code;
 
 use public_projections::{RestoredPublicProjections, restore_public_projections};
 use registry_viewport::restore_registry_viewport;
@@ -495,7 +495,7 @@ use crate::sizing_policy::{
 use crate::surface::{DefaultColors, Surface, SurfaceOptions};
 use crate::terminal_end::TerminalEnd;
 use crate::terminal_host::TerminalId;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::terminal_host_protocol::TerminalExit;
 use crate::terminal_host_runtime::TerminalHostIdentity;
 #[cfg(any(unix, windows))]
@@ -523,11 +523,11 @@ pub type SurfaceResizeReporter = Arc<dyn Fn(SurfaceId, (u16, u16), Option<u64>) 
 /// log, so the core does not need to know how diagnostics are persisted.
 pub type DiagnosticReporter = Arc<dyn Fn(&str) + Send + Sync + 'static>;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 type WorkspaceRenameHook = Arc<dyn Fn(&WorkspacePublicId) + Send + Sync>;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 type WorkspaceDeltaBeforeEmitHook = Arc<dyn Fn(u64) + Send + Sync>;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 type TerminalReservationHook = Arc<dyn Fn(&str) + Send + Sync>;
 type RestoredViewport = (std::collections::BTreeMap<SplitId, f32>, Option<f32>, Vec<LayoutColumn>);
 
@@ -543,7 +543,7 @@ const TERMINAL_READER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
 /// The index `delta` steps from `active` in a ring of `len` items (`len > 0`,
 /// `active < len`). `delta` comes from a client and can be any `isize`: it is
 /// reduced into the ring first, so the sum is below `2 * len` and never overflows.
-pub(crate) fn ring_step(active: usize, delta: isize, len: usize) -> usize {
+pub fn ring_step(active: usize, delta: isize, len: usize) -> usize {
     let len_signed = isize::try_from(len).unwrap_or(isize::MAX);
     let step = usize::try_from(delta.rem_euclid(len_signed)).unwrap_or(0);
     active.saturating_add(step) % len
@@ -551,7 +551,7 @@ pub(crate) fn ring_step(active: usize, delta: isize, len: usize) -> usize {
 
 /// A durable client install identity: non-empty, at most 128 ASCII graphic
 /// bytes. Shared by per-client focus memory and per-client notification reads.
-pub(crate) fn validate_client_id(client_id: &str) -> anyhow::Result<()> {
+pub fn validate_client_id(client_id: &str) -> anyhow::Result<()> {
     if client_id.is_empty()
         || client_id.len() > 128
         || !client_id.bytes().all(|byte| byte.is_ascii_graphic())
@@ -561,19 +561,20 @@ pub(crate) fn validate_client_id(client_id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 type ScreenCreatedHook = Box<dyn FnOnce(SurfaceId) + Send>;
 
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
 pub struct Mux {
     /// The journal writer's only lock; declared first to drop first (see `RegistryConnection`).
-    pub(crate) registry_connection: Arc<crate::workspace_registry::RegistryConnection>,
+    pub registry_connection: Arc<crate::workspace_registry::RegistryConnection>,
     /// The control socket actually bound at startup, including an explicit
     /// --socket path. Internal clients must not reconstruct it from session.
-    pub(crate) bound_socket_path: OnceLock<std::path::PathBuf>,
+    pub bound_socket_path: OnceLock<std::path::PathBuf>,
     /// Serializes durable commits and their projection; lock order: registry, connection, state.
-    pub(crate) workspace_registry: SignaledMutex<WorkspaceRegistry>,
-    pub(crate) session_public_id: SessionPublicId,
-    pub(crate) machine_public_id: crate::resource::MachinePublicId,
+    pub workspace_registry: SignaledMutex<WorkspaceRegistry>,
+    pub session_public_id: SessionPublicId,
+    pub machine_public_id: crate::resource::MachinePublicId,
     /// The launch keys (plans/cmux-next/identity.md section 2).
     launch_identity: crate::launch_credential::LaunchIdentity,
     /// Control-socket admission counters, shared with the accept loop.
@@ -583,14 +584,14 @@ pub struct Mux {
     registry_identity: (String, String),
     /// The session snapshot's committed rows and their read-only connection
     /// (`resource_api/committed_snapshot.rs`); `None` for an in-memory registry.
-    pub(crate) committed_snapshots: Option<crate::resource_api::CommittedSnapshots>,
+    pub committed_snapshots: Option<crate::resource_api::CommittedSnapshots>,
     /// Clone of the registry's projection spans, read without its lock.
     resource_projection_stats: Arc<crate::diagnostics::ResourceProjectionStats>,
     started_at: Instant,
     /// The route generations of `state`'s routing tables, read without the session lock
     /// (`crate::route_table::RouteGenerations`).
-    pub(crate) route_generations: crate::route_table::RouteGenerations,
-    pub(crate) state: signaled_mutex::StateMutex,
+    pub route_generations: crate::route_table::RouteGenerations,
+    pub state: signaled_mutex::StateMutex,
     subscribers: MuxEventBroadcaster,
     config_reload: Mutex<ConfigReloadState>,
     config_reload_changed: Condvar,
@@ -598,7 +599,7 @@ pub struct Mux {
     next_notification_id: AtomicU64,
     next_active_at: AtomicU64,
     next_in_process_resize_owner: AtomicU64,
-    pub(crate) surface_options: Mutex<SurfaceOptions>,
+    pub surface_options: Mutex<SurfaceOptions>,
     provider_workspace: Mutex<ProviderWorkspaceState>,
     /// `provider_workspace.managed`, readable under the registry and state
     /// locks (the provider lock orders before them; the flag is one-way).
@@ -627,72 +628,72 @@ pub struct Mux {
     /// The history search index (`history-search-v1`), installed by the
     /// binary with its feeds; absent otherwise.
     history_search: OnceLock<crate::history_search::HistorySearch>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     client_resize_before_apply: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     terminal_move_before_projection: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     tab_changed_after_decorations: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     client_rollback_before_wait: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     workspace_close_before_empty_check: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     workspace_close_after_selector_resolution: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     workspace_delta_before_emit: Mutex<Option<WorkspaceDeltaBeforeEmitHook>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     resource_rename_after_selector_resolution: Mutex<Option<WorkspaceRenameHook>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     layout_apply_after_workspace_reservation: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     terminal_create_after_empty_check: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     terminal_create_after_materialization_lock: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     terminal_create_after_workspace_reservation: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     terminal_spawn_after_cell_pixel_snapshot:
         Mutex<Option<TerminalSpawnAfterCellPixelSnapshotHook>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     terminal_spawn_before_cell_pixel_reconcile:
         Mutex<Option<TerminalSpawnBeforeCellPixelReconcileHook>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     terminal_create_after_terminal_reservation: Mutex<Option<TerminalReservationHook>>,
     pending_terminal_hosts: Mutex<HashMap<SurfaceId, TerminalHostIdentity>>,
     program_resume: Mutex<program_resume::ProgramResumeState>, // OSC 7577 (program_resume.rs)
     reserved_in_process_terminals: Mutex<HashMap<SurfaceId, TerminalHostIdentity>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     viewport_split_after_spawn: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// Runs in an effectful topology operation after its intent is marked
     /// executing and before the effect runs (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     topology_effect_before_execute: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     resource_mutation_metrics: Mutex<Option<ResourceMutationMetrics>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     resource_projection_before_commit: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     resource_close_before_commit: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// Runs in a browser target adoption after its commit failed and before
     /// its rollback closes the adopted tab (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     browser_adopt_before_rollback: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     resource_close_after_commit: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// Runs in a state mutation after its apply step (inside its open
     /// registry transaction) and in a terminal progress publish after its
     /// session read: a test stands in for a slow write there.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     state_commit_after_apply: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     layout_undo_before_commit: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     resource_close_cleanup: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// Runs in a session journal stream that caught up on its database
     /// reader, just before it moves to the shared ring (tests).
-    #[cfg(test)]
-    pub(crate) journal_stream_before_ring_switch: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub journal_stream_before_ring_switch: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     browser_providers: Arc<BrowserProviderRegistry>,
     browser_runtime: Mutex<Option<Arc<BrowserRuntime>>>,
     active_render_attachments: Arc<AtomicUsize>,
@@ -706,20 +707,20 @@ pub struct Mux {
     #[cfg(debug_assertions)]
     terminal_host_test_disconnect_after_spawn_ms: AtomicU64,
     /// Tests: how many hosted readers' frame demultiplexers fail to start.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     host_frames_spawn_failures: AtomicU64,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     kitty_image_budget_operation: Mutex<Option<KittyImageBudgetOperationHook>>,
     cell_pixel_lifecycle: Mutex<()>,
     next_cell_pixel_generation: AtomicU64,
     cell_pixels: Mutex<(u16, u16)>,
     pending_cell_pixels: Mutex<Option<PendingCellPixelUpdate>>,
     cell_pixel_retries: Mutex<CellPixelRetryQueue>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     cell_pixel_before_publish: Mutex<Option<CellPixelBeforePublishHook>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     cell_pixel_operation: Mutex<Option<CellPixelOperationHook>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     cell_pixel_fanout_timeout: Mutex<Option<Duration>>,
     default_colors: crate::lock_rank::RankedMutex<DefaultColors>,
     durable_terminal_defaults: AtomicBool,
@@ -756,7 +757,7 @@ pub struct Mux {
     /// Every ACP chat acpmux knows, for `chat.list` (`chat_index.rs`).
     chat_index: chat_index::ChatIndex,
     /// The editor and app project sources' file watch (`state/project_watch.rs`).
-    pub(crate) project_watch: crate::state::project_watch::ProjectWatch,
+    pub project_watch: crate::state::project_watch::ProjectWatch,
     /// Nonterminal notifications remain placement-local. Terminal unread state is keyed by
     /// stable content identity so every view of one terminal shares the same attention marker.
     placement_notifications: Mutex<HashMap<SurfaceId, SurfaceNotification>>,
@@ -805,7 +806,7 @@ pub struct Mux {
     journal_kernel: Arc<crate::journal_kernel::JournalKernel>,
     journal_ingress: crate::journal_ingress::JournalIngressSender,
     /// Terminal output, outside the journal (output_store.rs).
-    pub(crate) output_store: crate::output_store::OutputStore,
+    pub output_store: crate::output_store::OutputStore,
     /// Keys of the incognito (ephemeral) workspaces this run created
     /// (incognito_terminals.rs): a terminal created with its workspace
     /// spawns before the workspace's row is published.
@@ -843,14 +844,14 @@ pub struct Mux {
     /// (the maintenance worker, a client's seal, the registry generator)
     /// take turns, so none commits a segment another is preparing.
     journal_seal: Mutex<()>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     journal_segment_prepare_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs right after a new screen's creation handoff is released, where a
     /// terminal that exits at once can already close its screen.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     screen_created_hook: Mutex<Option<ScreenCreatedHook>>,
     terminal_exit_waiters: TerminalExitWaiters,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     terminal_exit_state_queries: AtomicU64,
     /// Keeps a close from removing a just-created surface before legacy
     /// callers have resolved the committed public result back to its runtime.
@@ -868,7 +869,7 @@ pub struct Mux {
     resource_creation_execution: Mutex<()>,
     creation_groups: resource_topology::CreationGroups,
     /// Test seams of a burst of creations (`CreationBurstSeams`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     creation_burst_seams: resource_topology::CreationBurstSeams,
     #[cfg(unix)]
     agent_cli_job_execution: Mutex<()>,
@@ -926,39 +927,39 @@ pub struct Mux {
     daemon_shutdown_waker: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     /// The daemon's connection table behind its port (clients_port.rs). `server` reads the table itself
     /// with `Mux::control_clients()`.
-    pub(crate) clients: Arc<dyn crate::clients_port::ClientsPort>,
+    pub clients: crate::clients_port::ClientsSlot,
     /// The daemon's app supervisor slot (`app-screens-v1` checks installs). The connection table holds a
     /// clone: a connection that leaves ends its app calls.
-    pub(crate) apps: Arc<crate::apps::AppsSlot>,
+    pub apps: Arc<crate::apps::AppsSlot>,
     /// The local Tasks owner link of the routed `tasks` namespace (tasks_link.rs).
-    pub(crate) tasks: crate::tasks_link::TasksLink,
+    pub tasks: crate::tasks_link::TasksLink,
     /// Script sessions by connection (`script-*`, crate::scripts). The connection table holds a clone.
-    pub(crate) scripts: Arc<crate::scripts::ScriptsSlot>,
-    pub(crate) browser_host: crate::browser_host::BrowserHostSupervisor,
-    pub(crate) remote_host: crate::remote_host::RemoteHostSupervisor,
+    pub scripts: Arc<crate::scripts::ScriptsSlot>,
+    pub browser_host: crate::browser_host::BrowserHostSupervisor,
+    pub remote_host: crate::remote_host::RemoteHostSupervisor,
     /// Agent tickets and the agent share's auto-off (remote_host/agent_share.rs).
-    pub(crate) remote_agents: Arc<crate::remote_host::agent_share::AgentShare>,
+    pub remote_agents: Arc<crate::remote_host::agent_share::AgentShare>,
     /// The Linux and Windows Computer Use worker (computer_use_host.rs).
-    pub(crate) computer_use: crate::computer_use_host::ComputerUseHost,
+    pub computer_use: crate::computer_use_host::ComputerUseHost,
     /// What the app's menu bar may list of the workers' Computer Use sessions (computer_use_reaper.rs).
-    pub(crate) computer_use_reaper: crate::computer_use_reaper::Reaper,
+    pub computer_use_reaper: crate::computer_use_reaper::Reaper,
     /// R-DAEMON-STATE stage S1 (`CMUX_TUI_RDS_INPUT`), shared with the connection table: the line and key
     /// paths read published facts and routes instead of taking the registry and session locks.
-    pub(crate) input_lane: Arc<crate::rds_switch::InputLaneSwitch>,
+    pub input_lane: Arc<crate::rds_switch::InputLaneSwitch>,
     /// One whole-tree `list-workspaces` build for concurrent readers.
-    pub(crate) tree_reply_flight: crate::tree_reply_flight::TreeReplyFlight,
+    pub tree_reply_flight: crate::tree_reply_flight::TreeReplyFlight,
     /// The ring of changed workspace ids for `list-workspaces {since}`
     /// (workspace_delta.rs; the request side is server/list_workspaces_delta.rs).
-    pub(crate) workspace_delta: crate::workspace_delta::WorkspaceDelta,
+    pub workspace_delta: crate::workspace_delta::WorkspaceDelta,
     /// Guarded chat moves (`agent-transfer-v1`, server/agent_transfer.rs).
     #[cfg(unix)]
-    pub(crate) agent_transfers: crate::agent_transfer_state::AgentTransfers,
+    pub agent_transfers: crate::agent_transfer_state::AgentTransfers,
     /// A Cloud machine's agents' requests for files of the person's Mac
     /// (`access-request-v1`, server/agent_transfer/access_requests.rs).
     #[cfg(unix)]
-    pub(crate) access_requests: crate::access_request_store::AccessRequests,
+    pub access_requests: crate::access_request_store::AccessRequests,
     /// VM activity facts for `subscribe-activity` (server/activity.rs).
-    pub(crate) activity: crate::server::activity::ActivityStream,
+    pub activity: crate::activity_stream::ActivityStream,
     idle_close: Mutex<idle_close::IdleCloseTracker>,
     /// Wakes the idle-close reaper when a policy changes.
     idle_close_waker: Mutex<Option<std::sync::mpsc::Sender<idle_close::ReaperMessage>>>,
@@ -988,16 +989,16 @@ pub struct Mux {
     #[cfg(any(unix, windows))]
     prelaunched_terminals: Mutex<HashMap<String, terminal_work::PrelaunchedTerminal>>,
     #[cfg(unix)]
-    pub(crate) image_pastes: crate::image_paste::ImagePasteStore,
+    pub image_pastes: crate::image_paste::ImagePasteStore,
     /// Shell mode's commands on this machine (`shell-runs-v1`, `server/shell_wire.rs`).
     #[cfg(unix)]
-    pub(crate) shell_runs: crate::shell_runs::ShellRuns,
+    pub shell_runs: crate::shell_runs::ShellRuns,
     /// The history module's session state: journal folds and revision.
-    pub(crate) history: crate::history_ops::HistoryHost,
-    pub(crate) surface_operation_admission:
+    pub history: crate::history_ops::HistoryHost,
+    pub surface_operation_admission:
         Arc<crate::worker_admission::ServerSurfaceOperationAdmission>,
     pairing: PairingBroker,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     test_surface_runtime: bool,
     pub session: String,
 }
@@ -1094,7 +1095,7 @@ impl Mux {
     /// lock (the session snapshot). With stage S1 off they are not published: one short state lock hold copies
     /// the tables' `Arc`s, never a walk.
     #[track_caller]
-    pub(crate) fn published_routes(
+    pub fn published_routes(
         &self,
     ) -> anyhow::Result<Arc<crate::route_table::RouteSnapshot>> {
         if self.input_lane.on() {
@@ -1125,7 +1126,7 @@ impl Mux {
     /// The catalog owner of `terminal_id`; recovers a poisoned state, as the shutdown that calls it does (the output
     /// store's last write looks terminals up here, inside `Mux::drop`).
     #[track_caller]
-    pub(crate) fn terminal_resource_surface(
+    pub fn terminal_resource_surface(
         &self,
         terminal_id: &TerminalPublicId,
     ) -> Option<Arc<Surface>> {
@@ -1137,14 +1138,14 @@ impl Mux {
             .cloned()
     }
 
-    #[cfg(test)]
-    pub(crate) fn remove_surface_runtime_for_test(&self, id: SurfaceId) -> Option<Arc<Surface>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn remove_surface_runtime_for_test(&self, id: SurfaceId) -> Option<Arc<Surface>> {
         self.state.lock().unwrap().surfaces.remove(&id)
     }
 
     /// Turns R-DAEMON-STATE stage S1 (the input lane) on or off for this mux (tests).
-    #[cfg(test)]
-    pub(crate) fn set_input_lane_for_test(&self, on: bool) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_input_lane_for_test(&self, on: bool) {
         self.state.set_route_publishing_for_test(on);
         self.clients.set_input_lane_for_test(on);
         self.remote_relay().peers.set_publishing_for_test(on);
@@ -1153,14 +1154,14 @@ impl Mux {
         self.activity.set_lock_free_for_test(on);
     }
 
-    #[cfg(test)]
-    pub(crate) fn insert_surface_runtime_for_test(&self, surface: Arc<Surface>) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn insert_surface_runtime_for_test(&self, surface: Arc<Surface>) {
         let previous = self.state.lock().unwrap().surfaces.insert(surface.id, surface);
         assert!(previous.is_none(), "test surface id already exists");
     }
 
-    #[cfg(test)]
-    pub(crate) fn remove_terminal_catalog_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn remove_terminal_catalog_for_test(
         &self,
         terminal_id: &TerminalPublicId,
     ) -> Option<Arc<Surface>> {
@@ -1285,5 +1286,10 @@ impl Drop for Mux {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+#[path = "mux/test_fixtures_tests.rs"]
+pub mod test_fixtures;
+
 #[cfg(test)]
-pub(crate) mod tests;
+pub mod tests;

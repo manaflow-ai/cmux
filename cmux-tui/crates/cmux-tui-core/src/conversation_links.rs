@@ -13,11 +13,11 @@ use super::{ConversationStore, load_head, load_message_by_id, load_message_by_se
 
 /// Most parent steps a path follows. A tree deeper than this gives a path
 /// that starts below the root (`truncated`); the UI still opens the message.
-pub(crate) const MAX_PATH: usize = 256;
+pub const MAX_PATH: usize = 256;
 
 /// `conversation-link-resolve` data.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct ResolvedLink {
+pub struct ResolvedLink {
     /// The canonical link.
     pub url: String,
     pub conversation: Summary,
@@ -40,7 +40,7 @@ impl ConversationStore {
     /// The conversation and message `link` names. An unknown conversation is
     /// `unknown_conversation`; an unknown message, or one of another
     /// conversation, is `unknown_message`.
-    pub(crate) fn resolve_link(&mut self, link: &ConversationLink) -> anyhow::Result<ResolvedLink> {
+    pub fn resolve_link(&mut self, link: &ConversationLink) -> anyhow::Result<ResolvedLink> {
         let transaction = self.connection.transaction()?;
         let head = load_head(&transaction, &link.conversation)?
             .ok_or_else(|| rejected(Reject::UnknownConversation))?;

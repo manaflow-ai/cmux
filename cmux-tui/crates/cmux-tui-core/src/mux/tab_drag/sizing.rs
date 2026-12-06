@@ -45,7 +45,7 @@ impl Mux {
     /// the sibling split it left); off `pane` alone when `around` is None or
     /// no longer such a split.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn move_tab_to_split_around_as(
+    pub fn move_tab_to_split_around_as(
         self: &Arc<Self>,
         actor: &Actor,
         surface: SurfaceId,

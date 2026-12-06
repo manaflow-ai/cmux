@@ -6,13 +6,13 @@
 use rusqlite::{Connection, OptionalExtension};
 
 /// Created with the session journal schema of every registry.
-pub(crate) const PRUNED_RANGES_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS journal_pruned_ranges (
+pub const PRUNED_RANGES_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS journal_pruned_ranges (
        start_sequence INTEGER PRIMARY KEY CHECK(start_sequence > 0),
        end_sequence INTEGER NOT NULL CHECK(end_sequence >= start_sequence)
      );";
 
 /// The last removed sequence, including a fully pruned journal's tail.
-pub(crate) fn pruned_head(connection: &Connection) -> anyhow::Result<u64> {
+pub fn pruned_head(connection: &Connection) -> anyhow::Result<u64> {
     // Ranges are disjoint and keyed by start: the last range has the largest
     // end. MAX(end_sequence) would scan every range on each head read.
     let end = connection
@@ -33,7 +33,7 @@ pub(crate) fn pruned_head(connection: &Connection) -> anyhow::Result<u64> {
 /// True when the sequences strictly between `after` and `next` are all
 /// inside one pruned range. `after` may itself be a pruned sequence (a
 /// cursor or checkpoint that pointed at removed output).
-pub(crate) fn pruned_gap(connection: &Connection, after: u64, next: u64) -> anyhow::Result<bool> {
+pub fn pruned_gap(connection: &Connection, after: u64, next: u64) -> anyhow::Result<bool> {
     let Some(first_missing) = after.checked_add(1) else { return Ok(false) };
     if next <= first_missing {
         return Ok(false);

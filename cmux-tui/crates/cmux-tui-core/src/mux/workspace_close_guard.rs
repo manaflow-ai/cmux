@@ -15,13 +15,13 @@ use super::*;
 
 /// `workspace_not_empty`: `close-workspace` with `if_empty` found a tab.
 #[derive(Debug)]
-pub(crate) struct WorkspaceNotEmpty {
+pub struct WorkspaceNotEmpty {
     key: String,
     tabs: usize,
 }
 
 impl WorkspaceNotEmpty {
-    pub(crate) const CODE: &'static str = "workspace_not_empty";
+    pub const CODE: &'static str = "workspace_not_empty";
 }
 
 impl fmt::Display for WorkspaceNotEmpty {
@@ -39,7 +39,7 @@ impl fmt::Display for WorkspaceNotEmpty {
 impl std::error::Error for WorkspaceNotEmpty {}
 
 /// The raw `error_code` of an `if_empty` refusal, read from the whole chain.
-pub(crate) fn workspace_not_empty_code(error: &anyhow::Error) -> Option<String> {
+pub fn workspace_not_empty_code(error: &anyhow::Error) -> Option<String> {
     error
         .chain()
         .any(|cause| cause.downcast_ref::<WorkspaceNotEmpty>().is_some())

@@ -13,7 +13,7 @@ use super::RegistryTerminal;
 /// workspace. The live-workspace check runs only when a row's key changes,
 /// so an older binary that updates the row keeps accepting it; adoption binds
 /// a terminal by its durable resource row, never by this key.
-pub(crate) const DETACHED_TERMINAL_WORKSPACE_KEY: &str = "detached";
+pub const DETACHED_TERMINAL_WORKSPACE_KEY: &str = "detached";
 
 /// Keep a newly reserved detached terminal in the transaction that reserves
 /// it, so no later failure can leave it reapable or replay a receipt for a

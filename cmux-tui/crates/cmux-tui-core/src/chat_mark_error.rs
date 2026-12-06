@@ -4,7 +4,7 @@
 
 /// Why a chat mark did not happen.
 #[derive(Debug)]
-pub(crate) enum ChatMarkError {
+pub enum ChatMarkError {
     /// No acpmux socket, or acpmux did not answer.
     Unavailable(String),
     /// acpmux (or the chat's peer) answered with an error.

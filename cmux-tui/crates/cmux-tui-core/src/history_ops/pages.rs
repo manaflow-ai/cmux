@@ -216,7 +216,7 @@ fn at_ms(fields: &Map<String, Value>) -> Result<i64, ResourceError> {
 /// `now_ms` (`day_start_ms`: the local start of today, for range `today`).
 /// `history.entries.list` here lists page visits only; the module merges
 /// the other kinds (merged.rs).
-pub(crate) fn run(
+pub fn run(
     stores: &mut VisitStores,
     operation: &str,
     fields: &Map<String, Value>,

@@ -91,7 +91,7 @@ fn resolve_socket_inner(
         {
             return Ok((path, true));
         }
-        return Ok((cmux_tui_core::server::try_default_socket_path(session)?, true));
+        return Ok((cmux_tui_core_server::try_default_socket_path(session)?, true));
     }
     // A `cmux` bundled in another app than this terminal's: that app's daemon
     // and Chief sockets are not this build's (per-build isolation S4).
@@ -165,7 +165,7 @@ fn resolve_socket_inner(
     if let Some(path) = cloud_socket() {
         return Ok((path, true));
     }
-    Ok((cmux_tui_core::server::try_default_socket_path("main")?, true))
+    Ok((cmux_tui_core_server::try_default_socket_path("main")?, true))
 }
 
 /// Whether this call reaches the session of the caller's own terminal, so

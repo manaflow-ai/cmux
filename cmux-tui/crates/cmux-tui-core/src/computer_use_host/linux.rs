@@ -22,7 +22,7 @@ use cmux_process::{Command, Stdio};
 use super::{Launcher, NO_NEW_PRIVS_ENV, WORKER_MODE, WorkerProcess};
 
 /// The machine's desktop starter (see the module docs).
-pub(crate) const DESKTOP_STARTER: &str = "/etc/cmux/computer-use-desktop";
+pub const DESKTOP_STARTER: &str = "/etc/cmux/computer-use-desktop";
 /// How long the starter may take (a display and its AT-SPI bus).
 const STARTER_LIMIT: Duration = Duration::from_secs(60);
 /// The most of the starter's output read (its variables, its reason).
@@ -76,12 +76,12 @@ fn process_env(own: impl Fn(&str) -> Option<OsString>) -> Vec<(String, OsString)
     PROCESS_VARS.iter().filter_map(|name| own(name).map(|v| ((*name).to_string(), v))).collect()
 }
 
-pub(crate) struct NativeLauncher {
+pub struct NativeLauncher {
     exe: PathBuf,
 }
 
 impl NativeLauncher {
-    pub(crate) fn new(exe: PathBuf) -> Self {
+    pub fn new(exe: PathBuf) -> Self {
         Self { exe }
     }
 }
@@ -186,7 +186,7 @@ fn captured(mut file: File) -> String {
 /// the [`STARTER_VARS`] it printed. `Err` says why there is no desktop: the
 /// file is not trusted, did not run, failed (with what it said) or took
 /// longer than [`STARTER_LIMIT`].
-pub(crate) fn run_starter(
+pub fn run_starter(
     path: &Path,
     trust: impl Fn(&Path) -> Result<(), String>,
 ) -> Result<Vec<(String, OsString)>, String> {
@@ -227,7 +227,7 @@ pub(crate) fn run_starter(
 /// The worker's whole environment: the graphical session's variables and
 /// the plain process ones from `own`; with no display, those of the desktop
 /// `starter` (when one exists) over them.
-pub(crate) fn worker_env(
+pub fn worker_env(
     own: impl Fn(&str) -> Option<OsString>,
     starter: &Path,
     trust: impl Fn(&Path) -> Result<(), String>,

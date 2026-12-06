@@ -50,7 +50,7 @@ struct Flow {
 
 impl AppStreamSink {
     /// A held sink: items wait until [`Self::start`]. `deliver` sends one body to the host.
-    pub(crate) fn new(deliver: impl Fn(Value) + Send + Sync + 'static) -> Self {
+    pub fn new(deliver: impl Fn(Value) + Send + Sync + 'static) -> Self {
         Self {
             state: Arc::new(SinkState {
                 flow: Mutex::new(Flow { in_flight: STREAM_WINDOW, closed: false }),
@@ -66,17 +66,17 @@ impl AppStreamSink {
     }
 
     /// Fires when the stream closes: a worker's source wakes on it.
-    pub(crate) fn closed_signal(&self) -> &Arc<StreamInterrupt> {
+    pub fn closed_signal(&self) -> &Arc<StreamInterrupt> {
         &self.state.closed
     }
 
     #[cfg(test)]
-    pub(crate) fn is_closed(&self) -> bool {
+    pub fn is_closed(&self) -> bool {
         self.flow().closed
     }
 
     /// Blocks until one more item may go out; false once the stream is closed.
-    pub(crate) fn wait_for_room(&self) -> bool {
+    pub fn wait_for_room(&self) -> bool {
         let mut flow = self.flow();
         while !flow.closed && flow.in_flight >= STREAM_WINDOW {
             flow = self.state.changed.wait(flow).unwrap_or_else(PoisonError::into_inner);
@@ -85,7 +85,7 @@ impl AppStreamSink {
     }
 
     /// Sends one item (after [`Self::wait_for_room`]); false once the stream is closed.
-    pub(crate) fn item(&self, item: Value) -> bool {
+    pub fn item(&self, item: Value) -> bool {
         {
             let mut flow = self.flow();
             if flow.closed {
@@ -98,20 +98,20 @@ impl AppStreamSink {
     }
 
     /// Ends the stream with `end` (a `StreamEnd`, `{reason, error?}`); nothing goes out after it.
-    pub(crate) fn end(&self, end: Value) {
+    pub fn end(&self, end: Value) {
         if self.close() {
             (self.state.deliver)(json!({ "end": end }));
         }
     }
 
     /// The open was answered: items may flow.
-    pub(crate) fn start(&self) {
+    pub fn start(&self) {
         self.flow().in_flight = 0;
         self.state.changed.notify_all();
     }
 
     /// The app handled one item.
-    pub(crate) fn consumed(&self) {
+    pub fn consumed(&self) {
         let mut flow = self.flow();
         flow.in_flight = flow.in_flight.saturating_sub(1);
         drop(flow);
@@ -119,7 +119,7 @@ impl AppStreamSink {
     }
 
     /// Closes the stream; true when it was open.
-    pub(crate) fn close(&self) -> bool {
+    pub fn close(&self) -> bool {
         let was_open = !std::mem::replace(&mut self.flow().closed, true);
         self.state.changed.notify_all();
         self.state.closed.fire();
@@ -128,7 +128,7 @@ impl AppStreamSink {
 }
 
 /// A host's open stream; dropping it closes the stream.
-pub(crate) struct OpenStream {
+pub struct OpenStream {
     sink: AppStreamSink,
 }
 

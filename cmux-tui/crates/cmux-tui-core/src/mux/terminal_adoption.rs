@@ -1200,7 +1200,7 @@ impl Mux {
     /// ended, and has it start at once instead of after the owner says ready
     /// or after its turn in the start's adoption gate. Holds no other lock
     /// while it waits.
-    pub(crate) fn wait_for_terminal_adoption(&self, terminal_id: &str, bound: Duration) {
+    pub fn wait_for_terminal_adoption(&self, terminal_id: &str, bound: Duration) {
         self.terminal_adoptions_now
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1240,7 +1240,7 @@ impl Mux {
     /// new view instead of a new process. A restarted owner answers before it
     /// adopted its surviving terminals (#23561): a terminal that still adopts
     /// is waited for (at most `REOPEN_ADOPTION_WAIT`), not taken for gone.
-    pub(crate) fn resolve_running_terminal(&self, terminal_id: &str) -> Option<TerminalResolution> {
+    pub fn resolve_running_terminal(&self, terminal_id: &str) -> Option<TerminalResolution> {
         let resolution = self.resolve_terminal(terminal_id).ok().flatten()?;
         let resolution = if resolution.terminal.lifecycle == TerminalLifecycle::Adopting {
             self.wait_for_terminal_adoption(&resolution.terminal.terminal_id, REOPEN_ADOPTION_WAIT);

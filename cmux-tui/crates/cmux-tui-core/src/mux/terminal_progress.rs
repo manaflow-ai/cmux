@@ -16,7 +16,7 @@ impl Mux {
     /// facts) as one resource revision named `mutation`, for a durable
     /// edge. A replaced runtime or a terminal that is not running publishes
     /// nothing.
-    pub(crate) fn publish_terminal_progress(
+    pub fn publish_terminal_progress(
         &self,
         source: &Surface,
         mutation: &'static str,
@@ -95,7 +95,7 @@ impl Mux {
     /// (`Working`, `Idle`) waiting on the person. Called by the terminal's
     /// publication after its upsert, never under the session or registry
     /// lock.
-    pub(crate) fn record_program_status_evidence(
+    pub fn record_program_status_evidence(
         &self,
         source: &Surface,
         state: ghostty_vt::ProgramStatusState,

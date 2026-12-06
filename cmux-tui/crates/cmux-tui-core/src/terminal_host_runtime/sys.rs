@@ -9,14 +9,14 @@
 /// `platform::transport` already uses there). Same API on both: clone,
 /// shutdown, read/write timeouts.
 #[cfg(unix)]
-pub(crate) type HostStream = std::os::unix::net::UnixStream;
+pub type HostStream = std::os::unix::net::UnixStream;
 #[cfg(windows)]
-pub(crate) type HostStream = uds_windows::UnixStream;
+pub type HostStream = uds_windows::UnixStream;
 
 /// How `open_private` opens a record file. Creating opens give the file
 /// owner-only access; the `NoFollow` kinds refuse a symlink at `path`.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum PrivateOpen {
+pub enum PrivateOpen {
     /// Read and write an existing file (the liveness lease probe).
     ExistingNoFollow,
     /// Create a new file; fail if it exists.
@@ -28,7 +28,7 @@ pub(crate) enum PrivateOpen {
 
 /// The result of a non-blocking try of a host's exclusive lease.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LeaseProbe {
+pub enum LeaseProbe {
     /// Nobody holds it: the host that took it has ended.
     Free,
     /// A live process holds it.
@@ -39,7 +39,7 @@ pub(crate) enum LeaseProbe {
 
 /// A signal to a terminal's process groups (the ProcessTree seam).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum GroupSignal {
+pub enum GroupSignal {
     /// A graceful hangup (SIGHUP on Unix).
     Hangup,
     /// A polite request to end, for programs that outlived the hangup
@@ -52,30 +52,30 @@ pub(crate) enum GroupSignal {
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub(crate) use unix::*;
+pub use unix::*;
 
 #[cfg(windows)]
-pub(crate) use windows::host_runtime::{
+pub use windows::host_runtime::{
     HostChild, PtyPollHandle, adopt_launch, nonblocking_pty_writer, pty_poll_handle,
     pty_readable_now, pty_reads_without_waiting, wait_for_pty_readable_or_forced_drain,
 };
 #[cfg(windows)]
-pub(crate) use windows::lease::*;
+pub use windows::lease::*;
 #[cfg(windows)]
-pub(crate) use windows::listener::HostListener;
+pub use windows::listener::HostListener;
 #[cfg(windows)]
-pub(crate) use windows::seams::*;
+pub use windows::seams::*;
 #[cfg(windows)]
-pub(crate) use windows::standby::{
+pub use windows::standby::{
     HostProcessStartFailed, SpawnedHostProcess, StandbyTerminalHost, host_bootstrap_streams,
 };
 #[cfg(windows)]
-pub(crate) use windows_stubs::*;
+pub use windows_stubs::*;
 
 /// The Windows system layer (cx-ko2e, GPUI lane): leases, endpoints, named
 /// jobs, the host spawn, the listener and the ConPTY host runtime.
 #[cfg(windows)]
-pub(crate) mod windows;
+pub mod windows;
 
 #[cfg(windows)]
 mod windows_stubs {
@@ -92,15 +92,15 @@ mod windows_stubs {
     }
 
     /// Windows keeps the default send buffer of a client connection.
-    pub(crate) fn size_client_send_buffer(_stream: &HostStream) {}
+    pub fn size_client_send_buffer(_stream: &HostStream) {}
 
     /// Windows v1 hosts never hand over PTY custody (`supports_pty_custody:
     /// false`), so no value of this type exists there.
-    pub(crate) enum PtyCustody {}
+    pub enum PtyCustody {}
 
     /// Windows v1 hosts never hand over PTY custody, so a custody hello is
     /// refused.
-    pub(crate) fn serve_pty_custody(
+    pub fn serve_pty_custody(
         _host: &super::super::shared::host_shared::HostShared,
         _stream: HostStream,
         _hello_frame: &super::super::Frame,
@@ -112,14 +112,14 @@ mod windows_stubs {
 
     /// Service-manager stop and signal breadcrumbs. Windows hosts install
     /// none yet.
-    pub(crate) mod host_signals {
+    pub mod host_signals {
         use std::path::PathBuf;
 
-        pub(crate) fn on_service_manager_stop(_terminate: Box<dyn Fn() + Send + Sync>) {}
+        pub fn on_service_manager_stop(_terminate: Box<dyn Fn() + Send + Sync>) {}
 
-        pub(crate) fn on_orphan_check(_orphaned: Box<dyn Fn() -> bool + Send + Sync>) {}
+        pub fn on_orphan_check(_orphaned: Box<dyn Fn() -> bool + Send + Sync>) {}
 
-        pub(crate) fn set_breadcrumb_path(
+        pub fn set_breadcrumb_path(
             _path: PathBuf,
             _terminal_id: String,
             _incarnation: String,
@@ -128,12 +128,12 @@ mod windows_stubs {
     }
 
     /// Windows v1 hosts advertise no PTY custody in their records.
-    pub(crate) const SUPPORTS_PTY_CUSTODY: bool = false;
+    pub const SUPPORTS_PTY_CUSTODY: bool = false;
 
     /// An adopted session id. Windows v1 adopts no session.
-    pub(crate) enum SessionId {}
+    pub enum SessionId {}
 
-    pub(crate) fn remove_released_pty_lock(
+    pub fn remove_released_pty_lock(
         _record_path: &Path,
         _terminal_id: &str,
         _incarnation: &str,
@@ -141,10 +141,10 @@ mod windows_stubs {
     }
 
     /// Windows hosts write no signal breadcrumbs yet.
-    pub(crate) fn remove_terminal_loss_signals(_record_path: &Path) {}
+    pub fn remove_terminal_loss_signals(_record_path: &Path) {}
 
     /// Windows hosts do not watch their record directory yet (#36625).
-    pub(crate) fn follow_record_root_removal(
+    pub fn follow_record_root_removal(
         _dir: &Path,
         _on_removed: impl FnOnce() + Send + 'static,
     ) -> io::Result<()> {

@@ -37,26 +37,26 @@ use crate::workspace_registry::PresentationSnapshot;
 use cmux_json::JsonSet as _;
 
 /// The daemon serves `layout.bulk`.
-pub(crate) const CAPABILITY: &str = "layout-bulk-v1";
+pub const CAPABILITY: &str = "layout-bulk-v1";
 
 /// A workspace-level `layout.bulk` closes the chosen workspaces with no tab
 /// too, reports already-gone selection ids as `gone_ids`, and skips a chosen
 /// tab that left before the commit.
-pub(crate) const BARE_CAPABILITY: &str = "layout-bulk-bare-v1";
+pub const BARE_CAPABILITY: &str = "layout-bulk-bare-v1";
 
 /// The most tabs one call closes, as for `close-tabs`.
 const MAX_BULK_TABS: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum BulkVerb {
+pub enum BulkVerb {
     /// Archive: the objects leave the layout as one closed group.
     Close,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum BulkLevel {
+pub enum BulkLevel {
     Tab,
     Pane,
     Screen,
@@ -65,7 +65,7 @@ pub(crate) enum BulkLevel {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum BulkSelector {
+pub enum BulkSelector {
     This,
     Others,
     ToRight,
@@ -76,27 +76,27 @@ pub(crate) enum BulkSelector {
 
 /// One `layout.bulk` request.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-pub(crate) struct BulkRequest {
-    pub(crate) verb: BulkVerb,
-    pub(crate) level: BulkLevel,
-    pub(crate) selector: BulkSelector,
+pub struct BulkRequest {
+    pub verb: BulkVerb,
+    pub level: BulkLevel,
+    pub selector: BulkSelector,
     /// The object the selector is relative to (public id at `level`); None:
     /// the request's selectors name it.
     #[serde(default)]
-    pub(crate) anchor: Option<String>,
+    pub anchor: Option<String>,
     /// The objects of `selection` (public ids at `level`).
     #[serde(default)]
-    pub(crate) ids: Option<Vec<String>>,
+    pub ids: Option<Vec<String>>,
     #[serde(default)]
-    pub(crate) include_pinned: bool,
+    pub include_pinned: bool,
     /// End the terminals whose every view closes (as a workspace close does).
     #[serde(default)]
-    pub(crate) end_terminals: bool,
+    pub end_terminals: bool,
 }
 
 impl BulkRequest {
     /// The request in `fields`; a bad field is a `bad request`.
-    pub(crate) fn from_fields(fields: &serde_json::Map<String, Value>) -> anyhow::Result<Self> {
+    pub fn from_fields(fields: &serde_json::Map<String, Value>) -> anyhow::Result<Self> {
         let mut fields = fields.clone();
         fields.remove("expected_revision");
         let request: Self = serde_json::from_value(Value::Object(fields))
@@ -307,7 +307,7 @@ fn choose(
 impl Mux {
     /// Run one `layout.bulk` request as one commit and one closed group.
     /// A retry with the same key replays before the objects resolve.
-    pub(crate) fn state_layout_bulk(
+    pub fn state_layout_bulk(
         &self,
         mutation: &WorkspaceMutation,
         selectors: &crate::ResourceSelectors,

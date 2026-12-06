@@ -33,21 +33,21 @@ const MAX_PLUGIN_COMMAND_ARG_BYTES: usize = 4096;
 /// counter on every short-lived spawn and retry forever at one second.
 const STABLE_RUNTIME: Duration = Duration::from_secs(30);
 
-pub(crate) type JournalPluginExitHandler = Arc<dyn Fn(&str, u64) + Send + Sync + 'static>;
+pub type JournalPluginExitHandler = Arc<dyn Fn(&str, u64) + Send + Sync + 'static>;
 
 /// One restart that the supervisor scheduled after a child exit or a failed launch. Numbers
 /// only: no plugin id and no exit text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct JournalPluginRestart {
+pub struct JournalPluginRestart {
     /// The restarts since the daemon started. Nothing resets it.
-    pub(crate) restarts: u64,
+    pub restarts: u64,
     /// The failures in a row: 1 again after a child that lived for [`STABLE_RUNTIME`].
-    pub(crate) failures: u32,
+    pub failures: u32,
     /// The wait before the next launch.
-    pub(crate) delay: Duration,
+    pub delay: Duration,
 }
 
-pub(crate) type JournalPluginRestartHandler =
+pub type JournalPluginRestartHandler =
     Arc<dyn Fn(JournalPluginRestart) + Send + Sync + 'static>;
 
 /// A plugin child plus the OS-owned boundary used to stop its descendants.
@@ -117,7 +117,7 @@ fn resume_suspended_journal_plugin(child: &Child) -> std::io::Result<()> {
 }
 
 /// See [`JournalPluginRuntime::hold_waiter`].
-pub(crate) struct JournalPluginHoldWaiter {
+pub struct JournalPluginHoldWaiter {
     state: Arc<(Mutex<SupervisorState>, Condvar)>,
 }
 
@@ -125,7 +125,7 @@ impl JournalPluginHoldWaiter {
     /// Block until an `on_demand` plugin is configured and held (true), or
     /// until it can never be: it was demanded or the runtime shut down
     /// (false). Configuration changes wake it; nothing else does.
-    pub(crate) fn wait_until_held(&self) -> bool {
+    pub fn wait_until_held(&self) -> bool {
         let (lock, changed) = &*self.state;
         let mut state = lock.lock().unwrap_or_else(|error| error.into_inner());
         loop {
@@ -305,14 +305,14 @@ impl JournalPluginRuntime {
     /// Install the callback used to turn an unexpected child exit into a
     /// generic journal lifecycle event. The callback runs without the
     /// supervisor mutex held.
-    pub(crate) fn set_exit_handler(&self, handler: Option<JournalPluginExitHandler>) {
+    pub fn set_exit_handler(&self, handler: Option<JournalPluginExitHandler>) {
         let (lock, _) = &*self.state;
         lock.lock().unwrap_or_else(|error| error.into_inner()).exit_handler = handler;
     }
 
     /// Install the callback that gets each restart the supervisor schedules (a child exit or a
     /// failed launch). The callback runs without the supervisor mutex held.
-    pub(crate) fn set_restart_handler(&self, handler: Option<JournalPluginRestartHandler>) {
+    pub fn set_restart_handler(&self, handler: Option<JournalPluginRestartHandler>) {
         let (lock, _) = &*self.state;
         lock.lock().unwrap_or_else(|error| error.into_inner()).restart_handler = handler;
     }
@@ -322,7 +322,7 @@ impl JournalPluginRuntime {
     /// spawn until the child is recorded, so a connection the child makes
     /// can never be checked before its group is known here.
     #[cfg(unix)]
-    pub(crate) fn process_group(&self) -> Option<libc::pid_t> {
+    pub fn process_group(&self) -> Option<libc::pid_t> {
         let (lock, _) = &*self.state;
         let state = lock.lock().unwrap_or_else(|error| error.into_inner());
         state.child.as_ref().map(|child| child.process_group_id).filter(|group| *group > 0)
@@ -361,7 +361,7 @@ impl JournalPluginRuntime {
     /// A handle that blocks until an `on_demand` plugin is held, for the
     /// daemon's demand watch (`mux/journal_plugin_demand.rs`). It holds the
     /// supervisor's state, not the runtime.
-    pub(crate) fn hold_waiter(&self) -> JournalPluginHoldWaiter {
+    pub fn hold_waiter(&self) -> JournalPluginHoldWaiter {
         JournalPluginHoldWaiter { state: Arc::clone(&self.state) }
     }
 
@@ -374,7 +374,7 @@ impl JournalPluginRuntime {
     /// Starts supervision with a generation reserved by the durable session
     /// registry. The seed is applied only before the first supervisor start;
     /// later child restarts continue to use the in-memory increment.
-    pub(crate) fn start_with_generation_seed(
+    pub fn start_with_generation_seed(
         &self,
         socket: PathBuf,
         session: String,

@@ -26,7 +26,7 @@ class RustEnumVariantTests(unittest.TestCase):
     def test_command_names_include_bare_final_variant(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
-            server = tui / "crates/cmux-tui-core/src/server.rs"
+            server = tui / "crates/cmux-tui-core-server/src/server.rs"
             server.parent.mkdir(parents=True)
             server.write_text(
                 """\
@@ -158,7 +158,7 @@ class RuntimeMetadataTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
             spec = tui / "spec"
-            server = tui / "crates/cmux-tui-core/src/server.rs"
+            server = tui / "crates/cmux-tui-core-server/src/server.rs"
             server.parent.mkdir(parents=True)
             spec.mkdir()
             server.write_text(
@@ -210,7 +210,7 @@ fn handle_command_with_cancellation(cmd: Command) {
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
             spec = tui / "spec"
-            server = tui / "crates/cmux-tui-core/src/server.rs"
+            server = tui / "crates/cmux-tui-core-server/src/server.rs"
             server.parent.mkdir(parents=True)
             spec.mkdir()
             server.write_text(
@@ -257,9 +257,10 @@ fn handle_command_with_cancellation(cmd: Command) {
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
             spec = tui / "spec"
-            server = tui / "crates/cmux-tui-core/src/server.rs"
+            server = tui / "crates/cmux-tui-core-server/src/server.rs"
             mux = tui / "crates/cmux-tui-core/src/mux.rs"
             server.parent.mkdir(parents=True)
+            mux.parent.mkdir(parents=True)
             spec.mkdir()
             server.write_text(
                 """\
@@ -319,9 +320,10 @@ impl TreeDeltaKind {
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
             spec = tui / "spec"
-            server = tui / "crates/cmux-tui-core/src/server.rs"
+            server = tui / "crates/cmux-tui-core-server/src/server.rs"
             mux = tui / "crates/cmux-tui-core/src/mux.rs"
             server.parent.mkdir(parents=True)
+            mux.parent.mkdir(parents=True)
             spec.mkdir()
             server.write_text(
                 """\
@@ -746,11 +748,13 @@ class InventoryContractTests(unittest.TestCase):
             for attribute in ("#[cfg(test)]\nmod tests", "  # [ cfg ( test ) ]\n#[allow(dead_code)]\npub(crate) mod overflow_tests"):
                 with self.subTest(module=module, attribute=attribute), tempfile.TemporaryDirectory() as directory:
                     tui = Path(directory)
-                    source = tui / "crates/cmux-tui-core/src"
-                    source.mkdir(parents=True)
-                    (source / "server.rs").write_text("")
-                    (source / "mux.rs").write_text('impl TreeDeltaKind {\n}\n')
-                    target = source / module
+                    core_source = tui / "crates/cmux-tui-core/src"
+                    core_source.mkdir(parents=True)
+                    server_source = tui / "crates/cmux-tui-core-server/src"
+                    server_source.mkdir(parents=True)
+                    (server_source / "server.rs").write_text("")
+                    (core_source / "mux.rs").write_text('impl TreeDeltaKind {\n}\n')
+                    target = server_source / module
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_text(
                         'fn before() { json!({"event": "before-event"}); }\n'
@@ -778,9 +782,10 @@ mod production {
     def test_event_discovery_scans_early_production_serializers(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
-            server = tui / "crates/cmux-tui-core/src/server.rs"
+            server = tui / "crates/cmux-tui-core-server/src/server.rs"
             mux = tui / "crates/cmux-tui-core/src/mux.rs"
             server.parent.mkdir(parents=True)
+            mux.parent.mkdir(parents=True)
             server.write_text(
                 """\
 fn early_serializer() {
@@ -818,7 +823,9 @@ impl TreeDeltaKind {
             tui = Path(directory)
             source = tui / "crates/cmux-tui-core/src"
             source.mkdir(parents=True)
-            (source / "server.rs").write_text(
+            server_source = tui / "crates/cmux-tui-core-server/src"
+            server_source.mkdir(parents=True)
+            (server_source / "server.rs").write_text(
                 """\
 fn tree_delta_json() {
     let _ = json!({"event": "tree-changed"});
@@ -862,8 +869,10 @@ impl ConversationEvent {
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
             source = tui / "crates/cmux-tui-core/src"
-            (source / "server").mkdir(parents=True)
-            (source / "server.rs").write_text("fn noop() {}\n")
+            source.mkdir(parents=True)
+            server_source = tui / "crates/cmux-tui-core-server/src"
+            (server_source / "server").mkdir(parents=True)
+            (server_source / "server.rs").write_text("fn noop() {}\n")
             (source / "mux.rs").write_text(
                 """\
 impl TreeDeltaKind {
@@ -895,8 +904,10 @@ fn machine_event(record: Value) -> Value {
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
             source = tui / "crates/cmux-tui-core/src"
-            (source / "server").mkdir(parents=True)
-            (source / "server.rs").write_text("fn noop() {}\n")
+            source.mkdir(parents=True)
+            server_source = tui / "crates/cmux-tui-core-server/src"
+            (server_source / "server").mkdir(parents=True)
+            (server_source / "server.rs").write_text("fn noop() {}\n")
             (source / "mux.rs").write_text(
                 """\
 impl TreeDeltaKind {
@@ -958,9 +969,10 @@ pub enum Kind {
     def test_event_discovery_ignores_event_shaped_comments(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
-            server = tui / "crates/cmux-tui-core/src/server.rs"
+            server = tui / "crates/cmux-tui-core-server/src/server.rs"
             mux = tui / "crates/cmux-tui-core/src/mux.rs"
             server.parent.mkdir(parents=True)
+            mux.parent.mkdir(parents=True)
             server.write_text(
                 """\
 //! This is documentation, not a serializer: json!({"event": "comment-only"})
@@ -994,9 +1006,10 @@ impl TreeDeltaKind {
     def test_event_discovery_handles_field_order_constants_and_insertions(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
-            server = tui / "crates/cmux-tui-core/src/server.rs"
+            server = tui / "crates/cmux-tui-core-server/src/server.rs"
             mux = tui / "crates/cmux-tui-core/src/mux.rs"
             server.parent.mkdir(parents=True)
+            mux.parent.mkdir(parents=True)
             server.write_text(
                 """\
 const CONSTANT_EVENT: &str = "constant-event";

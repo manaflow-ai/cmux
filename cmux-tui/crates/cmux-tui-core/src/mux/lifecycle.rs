@@ -306,9 +306,9 @@ impl Mux {
         self.start_journal_follower_grace();
         // The first terminal must not pay for the host executable's install
         // (cx-b4sjc); unit tests start no daemon and install nothing.
-        #[cfg(all(unix, not(test)))]
+        #[cfg(all(unix, not(any(test, feature = "test-support"))))]
         crate::host_exe::prepare_in_background();
-        #[cfg(all(unix, not(test)))]
+        #[cfg(all(unix, not(any(test, feature = "test-support"))))]
         crate::holder_runtime::prepare_in_background();
     }
 
@@ -341,7 +341,7 @@ impl Mux {
     /// forced, this proves no other native browser owns the mux. New control
     /// clients and native-browser ownership changes are rejected until the
     /// reservation is cancelled or shutdown completes.
-    pub(crate) fn begin_daemon_handoff(
+    pub fn begin_daemon_handoff(
         &self,
         requesting_client: u64,
         request: DaemonHandoffRequest,
@@ -360,7 +360,7 @@ impl Mux {
         Ok(actual_identity)
     }
 
-    pub(crate) fn commit_daemon_handoff_after_ack(
+    pub fn commit_daemon_handoff_after_ack(
         &self,
         requesting_client: u64,
         acknowledge: impl FnOnce() -> std::io::Result<()>,
@@ -368,13 +368,13 @@ impl Mux {
         self.clients.commit_daemon_handoff_after_ack(requesting_client, Box::new(acknowledge))
     }
 
-    pub(crate) fn daemon_handoff_in_progress(&self) -> bool {
+    pub fn daemon_handoff_in_progress(&self) -> bool {
         self.clients.daemon_handoff_in_progress()
     }
 
     /// The handoff was acknowledged to its requester; it can no longer be
     /// cancelled.
-    pub(crate) fn daemon_handoff_committed(&self) -> bool {
+    pub fn daemon_handoff_committed(&self) -> bool {
         self.clients.daemon_handoff_committed()
     }
 
@@ -394,7 +394,7 @@ impl Mux {
     /// so a release before the raise refuses the raise and a release after it
     /// is followed by this; a release of an older reservation leaves the fence
     /// of a newer one alone. Never called with the workspace registry locked.
-    pub(crate) fn settle_idle_stop_fence(&self) {
+    pub fn settle_idle_stop_fence(&self) {
         let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(owner) = registry.idle_stop_fence_owner() else { return };
         if self.clients.daemon_handoff_held_by(owner) {

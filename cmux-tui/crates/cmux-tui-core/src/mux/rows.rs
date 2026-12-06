@@ -18,7 +18,7 @@ use cmux_layout_reducer::{LayoutOp, LayoutOpKind, Reject};
 const ROW_HEIGHTS_OPERATION: &str = "column.row_heights.set";
 
 /// `reason_code` of a layout document applied to a screen with rows.
-pub(crate) const ROWS_LAYOUT_REPLACE_UNSUPPORTED: &str = "rows-layout-replace-unsupported";
+pub const ROWS_LAYOUT_REPLACE_UNSUPPORTED: &str = "rows-layout-replace-unsupported";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RowsError {

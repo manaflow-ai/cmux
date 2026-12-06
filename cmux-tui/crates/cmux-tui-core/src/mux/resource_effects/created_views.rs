@@ -15,11 +15,11 @@ use crate::workspace_registry::EffectCommitReceipt;
 use anyhow::Context as _;
 
 /// One created view of a group commit.
-pub(crate) struct CreatedViewCommit<'a> {
-    pub(crate) idempotency_key: &'a str,
-    pub(crate) operation: &'a str,
-    pub(crate) fingerprint: &'a Value,
-    pub(crate) result: &'a Value,
+pub struct CreatedViewCommit<'a> {
+    pub idempotency_key: &'a str,
+    pub operation: &'a str,
+    pub fingerprint: &'a Value,
+    pub result: &'a Value,
 }
 
 impl Mux {
@@ -27,7 +27,7 @@ impl Mux {
     /// registry -> state fence as [`Self::commit_resource_effect_projection`].
     /// Answers each view's commit, in order.
     #[track_caller]
-    pub(crate) fn commit_created_views_projection(
+    pub fn commit_created_views_projection(
         &self,
         views: &[CreatedViewCommit<'_>],
     ) -> anyhow::Result<Vec<ResourcePatchCommit>> {

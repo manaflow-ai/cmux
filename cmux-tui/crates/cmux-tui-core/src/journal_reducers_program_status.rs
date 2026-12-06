@@ -21,14 +21,14 @@ use crate::{AgentSource, AgentState};
 
 /// The native event of the daemon's program status evidence
 /// (`agent.state.changed`, adapter [`PROGRAM_STATUS_ADAPTER`]).
-pub(crate) const PROGRAM_STATUS_NATIVE_EVENT: &str = "ProgramStatusObserved";
+pub const PROGRAM_STATUS_NATIVE_EVENT: &str = "ProgramStatusObserved";
 /// The adapter of program status evidence: the daemon, not an agent.
-pub(crate) const PROGRAM_STATUS_ADAPTER: &str = "cmux";
+pub const PROGRAM_STATUS_ADAPTER: &str = "cmux";
 
 /// Whether a journal record is the daemon's program status evidence, whose
 /// roster delta the host applies like a plugin's (hook deltas are the hook
 /// projector's).
-pub(crate) fn is_program_status_evidence(producer_id: &str, payload: &Value) -> bool {
+pub fn is_program_status_evidence(producer_id: &str, payload: &Value) -> bool {
     producer_id == AGENT_HOOK_PRODUCER_ID
         && payload.pointer("/adapter/id").and_then(Value::as_str) == Some(PROGRAM_STATUS_ADAPTER)
         && payload.get("native_event").and_then(Value::as_str) == Some(PROGRAM_STATUS_NATIVE_EVENT)

@@ -18,23 +18,23 @@ use super::agent_message_release::{expire_held, hold_deadline};
 use super::agent_message_schema::DELIVERY_STATES;
 
 /// Bytes of UTF-8 one body may hold.
-pub(crate) const MAX_BODY_BYTES: usize = 32 * 1024;
+pub const MAX_BODY_BYTES: usize = 32 * 1024;
 /// Distinct recipients of one message.
-pub(crate) const MAX_RECIPIENTS: usize = 64;
+pub const MAX_RECIPIENTS: usize = 64;
 /// Characters of a sender's display name.
-pub(crate) const MAX_SENDER_NAME_CHARS: usize = 64;
+pub const MAX_SENDER_NAME_CHARS: usize = 64;
 /// Messages kept once every receipt has left `queued` and `held`. Messages
 /// with a queued or held receipt are never pruned.
 const KEEP_SETTLED_MESSAGES: i64 = 2000;
 /// The sender of a message the person sends: a request with no verified
 /// agent identity (no terminal or ACP session launch credential).
-pub(crate) const CLI_SENDER: &str = "cli";
+pub const CLI_SENDER: &str = "cli";
 
 fn bad_request(message: impl Into<String>) -> anyhow::Error {
     anyhow::anyhow!("bad request: {}", message.into())
 }
 
-pub(crate) fn not_found(id: &str) -> anyhow::Error {
+pub fn not_found(id: &str) -> anyhow::Error {
     anyhow::Error::new(crate::resource::ResourceError::new(
         "resource.not_found",
         format!("no agent message {id:?}"),
@@ -45,32 +45,32 @@ pub(crate) fn not_found(id: &str) -> anyhow::Error {
 
 /// A message as `agent.message.send` received it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct NewAgentMessage {
+pub struct NewAgentMessage {
     /// The sender the caller wrote, if any. The sender is the verified
     /// actor; a claim that names anyone else is refused.
-    pub(crate) sender: Option<String>,
-    pub(crate) sender_name: Option<String>,
+    pub sender: Option<String>,
+    pub sender_name: Option<String>,
     /// Empty for a reply that goes to its parent's sender.
-    pub(crate) recipients: Vec<String>,
-    pub(crate) body: String,
-    pub(crate) thread_id: Option<String>,
-    pub(crate) in_reply_to: Option<String>,
+    pub recipients: Vec<String>,
+    pub body: String,
+    pub thread_id: Option<String>,
+    pub in_reply_to: Option<String>,
 }
 
 /// Filters of `agent.message.list`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct AgentMessageFilter {
-    pub(crate) recipient: Option<String>,
-    pub(crate) sender: Option<String>,
-    pub(crate) thread_id: Option<String>,
-    pub(crate) state: Option<String>,
+pub struct AgentMessageFilter {
+    pub recipient: Option<String>,
+    pub sender: Option<String>,
+    pub thread_id: Option<String>,
+    pub state: Option<String>,
     /// The oldest messages first instead of the newest.
-    pub(crate) oldest_first: bool,
+    pub oldest_first: bool,
 }
 
 /// Whether `value` names a recipient: a terminal agent (`term_<32 hex>`) or
 /// an acpmux session (`acp:<session id>`).
-pub(crate) fn is_recipient_address(value: &str) -> bool {
+pub fn is_recipient_address(value: &str) -> bool {
     if let Some(hex) = value.strip_prefix("term_") {
         return hex.len() == 32
             && hex.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
@@ -84,14 +84,14 @@ pub(crate) fn is_recipient_address(value: &str) -> bool {
 }
 
 /// What `send` knows about the request beyond its fields.
-pub(crate) struct SendContext<'a> {
+pub struct SendContext<'a> {
     /// The verified sender's address; `None` for the person.
-    pub(crate) agent: Option<&'a str>,
+    pub agent: Option<&'a str>,
     /// Whether a `term_` recipient is a terminal of this session.
-    pub(crate) terminal_exists: &'a dyn Fn(&str) -> anyhow::Result<bool>,
+    pub terminal_exists: &'a dyn Fn(&str) -> anyhow::Result<bool>,
     /// The public id of the workspace an address runs in, when known.
-    pub(crate) workspace_of: &'a dyn Fn(&str) -> Option<String>,
-    pub(crate) rule: CrossWorkspace,
+    pub workspace_of: &'a dyn Fn(&str) -> Option<String>,
+    pub rule: CrossWorkspace,
 }
 
 /// Text only: newlines and tabs are the only control characters, so no
@@ -136,7 +136,7 @@ fn validate_message_id(label: &str, id: &str) -> anyhow::Result<()> {
 }
 
 /// A fresh `msg_<32 hex>` id.
-pub(crate) fn new_message_id() -> anyhow::Result<String> {
+pub fn new_message_id() -> anyhow::Result<String> {
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes).map_err(|error| anyhow::anyhow!("random message id: {error}"))?;
     let mut id = String::with_capacity(36);
@@ -150,7 +150,7 @@ pub(crate) fn new_message_id() -> anyhow::Result<String> {
 /// Store one message with one receipt per recipient, each started by the
 /// workspace rule, and return its snapshot. Nothing is stored when the
 /// sender claim, a limit or the workspace rule refuses the message.
-pub(crate) fn send(
+pub fn send(
     transaction: &Transaction<'_>,
     session_id: &str,
     message_id: &str,
@@ -309,7 +309,7 @@ fn validate(message: &NewAgentMessage, sender: &str) -> anyhow::Result<()> {
 /// read-only. `send` checks them all again under the commit's lock. A
 /// retry of a stored send (`idempotency_key` in the ledger) skips them, so
 /// the commit returns the first result.
-pub(crate) fn precheck(
+pub fn precheck(
     connection: &Connection,
     idempotency_key: &str,
     message: &NewAgentMessage,
@@ -417,7 +417,7 @@ fn transition_allowed(from: &str, to: &str) -> bool {
 /// already has that state is left as it is (a failure with a new error is
 /// recorded as another attempt).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn mark(
+pub fn mark(
     transaction: &Transaction<'_>,
     session_id: &str,
     ids: &[String],
@@ -480,7 +480,7 @@ pub(crate) fn mark(
 }
 
 /// Newest messages first, or oldest first with [`AgentMessageFilter::oldest_first`].
-pub(crate) fn list(
+pub fn list(
     connection: &Connection,
     session_id: &str,
     filter: &AgentMessageFilter,
@@ -532,7 +532,7 @@ pub(crate) fn list(
 }
 
 /// The sender of message `id`, if it is stored.
-pub(crate) fn sender_of(connection: &Connection, id: &str) -> anyhow::Result<Option<String>> {
+pub fn sender_of(connection: &Connection, id: &str) -> anyhow::Result<Option<String>> {
     Ok(load_envelope(connection, id)?.map(|envelope| envelope.sender))
 }
 
@@ -575,7 +575,7 @@ fn optional_decimal(value: Option<i64>) -> Value {
 }
 
 /// The public `AgentMessageSnapshot` of one message as of `now_ms`.
-pub(crate) fn snapshot(
+pub fn snapshot(
     connection: &Connection,
     session_id: &str,
     id: &str,

@@ -227,9 +227,9 @@ impl DiskFullRetry {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl super::JournalIngressSender {
-    pub(crate) fn disk_full_for_test(&self) -> bool {
+    pub fn disk_full_for_test(&self) -> bool {
         self.state.disk_full.is_full()
     }
 }

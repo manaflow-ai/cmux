@@ -503,7 +503,7 @@ pub fn zellij_default_pane_layout(panes: &[PaneId]) -> Option<Node> {
     })
 }
 
-pub(crate) fn zellij_default_pane_layout_with_ids(
+pub fn zellij_default_pane_layout_with_ids(
     panes: &[PaneId],
     next_split_id: &mut impl FnMut() -> SplitId,
 ) -> Option<Node> {

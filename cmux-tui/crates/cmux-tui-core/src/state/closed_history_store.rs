@@ -19,14 +19,14 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
 use super::closed_history_privacy as privacy;
-pub(crate) use super::closed_history_query::closed_items;
+pub use super::closed_history_query::closed_items;
 use super::closed_history_query::public_item;
 use super::store::{state_delete, state_upsert};
 use crate::workspace_registry::resource_store::{ResourceChange, ResourcePatch};
 use crate::workspace_registry::{new_uuid_v4, unix_epoch_ms};
 use cmux_json::JsonSet as _;
 
-pub(crate) fn create_closed_history_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_closed_history_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS closed_groups (
            seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -191,7 +191,7 @@ fn member_of(record: &Value) -> Value {
 
 /// Queue one public state change into the current transaction's journal
 /// batch (also used by the home placement of `workspace-kind-v1`).
-pub(crate) fn queue_change(transaction: &Transaction<'_>, change: &Value) -> anyhow::Result<()> {
+pub fn queue_change(transaction: &Transaction<'_>, change: &Value) -> anyhow::Result<()> {
     transaction.execute(
         "INSERT INTO state_pending_changes(change_json) VALUES(?1)",
         [serde_json::to_string(change)?],
@@ -202,7 +202,7 @@ pub(crate) fn queue_change(transaction: &Transaction<'_>, change: &Value) -> any
 /// Move queued state changes into `changes` (a journal batch array).
 /// Returns the placement shift the queued markers name
 /// ([`super::placement_shift`]); markers are not changes.
-pub(crate) fn drain_pending_changes(
+pub fn drain_pending_changes(
     transaction: &Transaction<'_>,
     changes: &mut Value,
 ) -> anyhow::Result<Option<super::placement_shift::PlacementShift>> {
@@ -485,7 +485,7 @@ fn insert_record(
 /// window groups; the record's `kind` is the group's level. An incognito
 /// window (`keys` are only ephemeral workspaces) records nothing: None.
 /// Returns the group's public change.
-pub(crate) fn insert_window_group(
+pub fn insert_window_group(
     transaction: &Transaction<'_>,
     window: &str,
     name: Option<String>,
@@ -515,7 +515,7 @@ pub(crate) fn insert_window_group(
 
 /// Remove the window groups of window record `window` (it opened again or
 /// is gone). Returns their public deletes.
-pub(crate) fn remove_window_groups(
+pub fn remove_window_groups(
     transaction: &Transaction<'_>,
     window: &str,
 ) -> anyhow::Result<Vec<Value>> {
@@ -537,7 +537,7 @@ pub(crate) fn remove_window_groups(
 }
 
 /// The name of the workspace whose key is `key`, for a window group's title.
-pub(crate) fn workspace_name(
+pub fn workspace_name(
     transaction: &Transaction<'_>,
     key: &str,
 ) -> anyhow::Result<Option<String>> {
@@ -554,7 +554,7 @@ pub(crate) fn workspace_name(
 /// one group with no member, since its tabs or screens stay open, in the
 /// window that lists its workspace. Reopening it forms the group again
 /// around them. An incognito workspace records nothing.
-pub(crate) fn record_ungrouped_group(
+pub fn record_ungrouped_group(
     transaction: &Transaction<'_>,
     field: &str,
     archive: &Value,
@@ -571,7 +571,7 @@ pub(crate) fn record_ungrouped_group(
 /// The sequence of the newest stored closed group (0: none, or no closed
 /// history yet). With [`closed_ids_after`] a close finds the groups its own
 /// transaction stored (`closed_ids`, GPUI Undo of a bulk close).
-pub(crate) fn closed_seq(connection: &Connection) -> anyhow::Result<i64> {
+pub fn closed_seq(connection: &Connection) -> anyhow::Result<i64> {
     if !super::store::state_tables_ready(connection)? {
         return Ok(0);
     }
@@ -580,7 +580,7 @@ pub(crate) fn closed_seq(connection: &Connection) -> anyhow::Result<i64> {
 }
 
 /// The ids of the closed groups stored after sequence `seq`, oldest first.
-pub(crate) fn closed_ids_after(connection: &Connection, seq: i64) -> anyhow::Result<Vec<String>> {
+pub fn closed_ids_after(connection: &Connection, seq: i64) -> anyhow::Result<Vec<String>> {
     if !super::store::state_tables_ready(connection)? {
         return Ok(Vec::new());
     }
@@ -590,14 +590,14 @@ pub(crate) fn closed_ids_after(connection: &Connection, seq: i64) -> anyhow::Res
 }
 
 /// A new closed group id.
-pub(crate) fn new_closed_id() -> String {
+pub fn new_closed_id() -> String {
     format!("closed_{}", new_uuid_v4().replace('-', ""))
 }
 
 /// Announce, inside a transaction, the next group it stores: that group
 /// gets `closed_id` and the fields of `extra` (a deleted space's record).
 /// [`flush_pending_group`] stores it with no member when no close does.
-pub(crate) fn pend_group(
+pub fn pend_group(
     transaction: &Transaction<'_>,
     closed_id: &str,
     extra: &Value,
@@ -621,7 +621,7 @@ fn take_pending_group(transaction: &Transaction<'_>) -> anyhow::Result<Option<(S
 }
 
 /// Store the announced group that no close stored (no member).
-pub(crate) fn flush_pending_group(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn flush_pending_group(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     let pending: bool =
         transaction
             .query_row("SELECT EXISTS(SELECT 1 FROM closed_group_pending)", [], |row| row.get(0))?;
@@ -630,7 +630,7 @@ pub(crate) fn flush_pending_group(transaction: &Transaction<'_>) -> anyhow::Resu
 
 /// The highest level among the members: a group with a screen is a screen
 /// group, with a workspace a workspace group.
-pub(crate) fn group_kind(members: &[Value]) -> &'static str {
+pub fn group_kind(members: &[Value]) -> &'static str {
     let has = |kind: &str| members.iter().any(|member| member["kind"] == kind);
     if has("workspace") {
         "workspace"
@@ -738,7 +738,7 @@ impl Capture {
 
 /// Record the top-most objects `patch` closes as ONE group, before it
 /// applies, and drop the per-workspace state of closed workspaces.
-pub(crate) fn capture_closed(
+pub fn capture_closed(
     transaction: &Transaction<'_>,
     patch: &ResourcePatch,
 ) -> anyhow::Result<()> {
@@ -853,7 +853,7 @@ fn capture_screen(
 /// The member of one closing tab, unless its screen or workspace closes
 /// with it (they record it) or its workspace is ephemeral. A tab whose
 /// pane closes with it keeps where that pane was split (`split`).
-pub(crate) fn tab_member(
+pub fn tab_member(
     transaction: &Connection,
     tab_id: &str,
     closing_workspaces: &HashSet<String>,

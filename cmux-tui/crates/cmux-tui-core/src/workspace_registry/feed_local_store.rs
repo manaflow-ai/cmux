@@ -40,11 +40,11 @@ use super::*;
 use crate::resource::NotificationPublicId;
 
 /// Meta key set once the notification ledger migrated into local items.
-pub(crate) const FEED_LOCAL_MIGRATION_META_KEY: &str = "feed_local_ledger_migrated_v1";
+pub const FEED_LOCAL_MIGRATION_META_KEY: &str = "feed_local_ledger_migrated_v1";
 
 /// Meta key set once the folded set covers every retained ledger entry the
 /// local owner took (see `migrate_feed_local_from_ledger`).
-pub(crate) const FEED_LOCAL_FOLDED_META_KEY: &str = "feed_local_folded_v1";
+pub const FEED_LOCAL_FOLDED_META_KEY: &str = "feed_local_folded_v1";
 
 pub(super) fn create_feed_local_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
@@ -67,7 +67,7 @@ pub(super) fn create_feed_local_schema(transaction: &Transaction<'_>) -> anyhow:
 }
 
 /// Write one op's changed rows in the caller's transaction.
-pub(crate) fn write_feed_local_changes(
+pub fn write_feed_local_changes(
     transaction: &Transaction<'_>,
     changes: &Changes,
 ) -> anyhow::Result<()> {
@@ -98,7 +98,7 @@ pub(crate) fn write_feed_local_changes(
 
 /// Record in the caller's transaction that the local owner took
 /// `notification` into `item`.
-pub(crate) fn record_feed_local_folded(
+pub fn record_feed_local_folded(
     transaction: &Transaction<'_>,
     notification: &str,
     item: &str,
@@ -140,14 +140,14 @@ pub(super) fn trim_feed_local_folded(transaction: &Transaction<'_>) -> anyhow::R
 /// notification's public id so the migration and a live post agree. It has
 /// the cloud owner's item id shape (`fi_` plus 20 of `[a-z0-9]`), because
 /// `feed.adopt` keeps the id and FeedDO refuses any other shape.
-pub(crate) fn feed_item_id(notification: &NotificationPublicId) -> String {
+pub fn feed_item_id(notification: &NotificationPublicId) -> String {
     let digest = Sha256::digest(format!("cmux-feed-item:{}", notification.as_str()));
     let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     format!("fi_{}", &hex[..20])
 }
 
 /// `notify:<daemon session>:<public notification id>` (section 9.1 item 3).
-pub(crate) fn notify_dedupe_key(
+pub fn notify_dedupe_key(
     session: &SessionPublicId,
     notification: &NotificationPublicId,
 ) -> String {
@@ -156,7 +156,7 @@ pub(crate) fn notify_dedupe_key(
 
 impl WorkspaceRegistry {
     /// Every stored local item, oldest first.
-    pub(crate) fn feed_local_items(&self) -> anyhow::Result<Vec<Item>> {
+    pub fn feed_local_items(&self) -> anyhow::Result<Vec<Item>> {
         let db = self.connection.get();
         let mut statement = db.prepare(
             "SELECT item_json FROM feed_local_items ORDER BY created_at_ms ASC, item_id ASC",
@@ -177,7 +177,7 @@ impl WorkspaceRegistry {
     /// Run the ledger pass and the closed-content sweep, then load the local
     /// owner's items. A failed step is logged and the daemon opens with the
     /// stored items; the next open runs it again.
-    pub(crate) fn open_feed_local(&mut self) -> anyhow::Result<Feed> {
+    pub fn open_feed_local(&mut self) -> anyhow::Result<Feed> {
         if let Err(error) = self.migrate_feed_local_from_ledger() {
             eprintln!("cmux-tui: local feed ledger pass failed, using the stored items: {error:#}");
         }
@@ -190,7 +190,7 @@ impl WorkspaceRegistry {
     /// Read the unread items whose terminal is tombstoned, or whose tab
     /// (for an item without a terminal) is closed: a crash between a close
     /// and its feed read leaves them. Idempotent. Returns how many it read.
-    pub(crate) fn sweep_closed_feed_local_items(&mut self) -> anyhow::Result<usize> {
+    pub fn sweep_closed_feed_local_items(&mut self) -> anyhow::Result<usize> {
         let terminals: HashSet<String> = self
             .live_terminal_public_ids()?
             .iter()
@@ -246,7 +246,7 @@ impl WorkspaceRegistry {
 
     /// B4, on every open (at most 256 entries); see the module comment.
     /// Read is one-way. Returns how many items it added.
-    pub(crate) fn migrate_feed_local_from_ledger(&mut self) -> anyhow::Result<usize> {
+    pub fn migrate_feed_local_from_ledger(&mut self) -> anyhow::Result<usize> {
         let live = self.live_terminal_public_ids()?;
         let entries = self.durable_notifications(&live)?;
         let acked = self.acked_notification_ids()?;
@@ -352,7 +352,7 @@ impl WorkspaceRegistry {
     }
 
     /// Notification id -> item id of every folded notification.
-    pub(crate) fn feed_local_folded(&self) -> anyhow::Result<HashMap<String, String>> {
+    pub fn feed_local_folded(&self) -> anyhow::Result<HashMap<String, String>> {
         let db = self.connection.get();
         let mut statement = db.prepare("SELECT notification_id, item_id FROM feed_local_folded")?;
         let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
@@ -360,7 +360,7 @@ impl WorkspaceRegistry {
     }
 
     /// Commit a handoff op's rows with one advisory journal record.
-    pub(crate) fn commit_feed_local_handoff(
+    pub fn commit_feed_local_handoff(
         &mut self,
         item: &Item,
         changes: &Changes,

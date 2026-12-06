@@ -1,6 +1,6 @@
 use super::*;
 
-pub(crate) fn tab_public_id(state: &State, surface: SurfaceId) -> anyhow::Result<String> {
+pub fn tab_public_id(state: &State, surface: SurfaceId) -> anyhow::Result<String> {
     state
         .resource_indexes
         .tab_ids
@@ -9,7 +9,7 @@ pub(crate) fn tab_public_id(state: &State, surface: SurfaceId) -> anyhow::Result
         .with_context(|| format!("surface {surface} has no tab identity"))
 }
 
-pub(crate) fn pane_public_id(state: &State, pane: PaneId) -> anyhow::Result<String> {
+pub fn pane_public_id(state: &State, pane: PaneId) -> anyhow::Result<String> {
     state
         .resource_indexes
         .pane_ids
@@ -18,7 +18,7 @@ pub(crate) fn pane_public_id(state: &State, pane: PaneId) -> anyhow::Result<Stri
         .with_context(|| format!("unknown pane {pane}"))
 }
 
-pub(crate) fn pane_by_public_id(state: &State, pane: &str) -> Option<PaneId> {
+pub fn pane_by_public_id(state: &State, pane: &str) -> Option<PaneId> {
     state
         .resource_indexes
         .panes
@@ -26,7 +26,7 @@ pub(crate) fn pane_by_public_id(state: &State, pane: &str) -> Option<PaneId> {
         .find_map(|(id, slot)| (id.as_str() == pane).then_some(*slot))
 }
 
-pub(crate) fn is_pinned(
+pub fn is_pinned(
     state: &State,
     presentation: &PresentationSnapshot,
     surface: SurfaceId,

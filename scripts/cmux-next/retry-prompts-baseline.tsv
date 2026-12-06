@@ -245,7 +245,7 @@ cmux-tui/crates/cmux-tui-cdp/src/client.rs	1
 cmux-tui/crates/cmux-tui-core/src/apps/git_source.rs	1
 cmux-tui/crates/cmux-tui-core/src/mux/journal.rs	1
 cmux-tui/crates/cmux-tui-core/src/resource_router.rs	1
-cmux-tui/crates/cmux-tui-core/src/server/agent_session_refusal.rs	1
+cmux-tui/crates/cmux-tui-core-server/src/server/agent_session_refusal.rs	1
 cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/app_build.rs	1
 cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/cu_upgrade.rs	2
 cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/clone_wait.rs	1

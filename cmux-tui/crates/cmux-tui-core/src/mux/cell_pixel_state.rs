@@ -41,21 +41,21 @@ pub(super) struct CellPixelCompletionTracker {
     pub(super) completed: Mutex<HashSet<SurfaceId>>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) type CellPixelBeforePublishHook = Arc<dyn Fn((u16, u16)) + Send + Sync>;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) type CellPixelOperationHook =
     Arc<dyn Fn(&Arc<Surface>, (u16, u16), Instant) -> anyhow::Result<Option<u64>> + Send + Sync>;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) type KittyImageBudgetOperationHook =
     Arc<dyn Fn(&Arc<Surface>, KittyGraphicsLimits, Instant) -> anyhow::Result<()> + Send + Sync>;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) type TerminalSpawnAfterCellPixelSnapshotHook = Arc<dyn Fn(bool) + Send + Sync>;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) type TerminalSpawnBeforeCellPixelReconcileHook =
     Arc<dyn Fn(&Arc<Surface>) + Send + Sync>;
 
@@ -75,7 +75,7 @@ pub(super) struct CellPixelRetryTask {
     pub(super) completion: Arc<CellPixelCompletionTracker>,
     pub(super) report: SurfaceResizeReporter,
     pub(super) timeout: Duration,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) operation_hook: Option<CellPixelOperationHook>,
 }
 
@@ -90,12 +90,12 @@ pub(super) fn apply_cell_pixel_size_until(
     target: (u16, u16),
     deadline: Instant,
     report: &SurfaceResizeReporter,
-    #[cfg(test)] operation_hook: Option<&CellPixelOperationHook>,
+    #[cfg(any(test, feature = "test-support"))] operation_hook: Option<&CellPixelOperationHook>,
 ) -> CellPixelSurfaceResult {
     let id = surface.id;
     let size = surface.size();
     let callback = report.clone();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(hook) = operation_hook {
         let result =
             validate_cell_pixel_convergence(surface, target, hook(surface, target, deadline));

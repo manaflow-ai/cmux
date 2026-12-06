@@ -45,7 +45,7 @@ const SHUTDOWN_CAPTURE_RETRY: Duration = Duration::from_millis(50);
 
 /// Pure coalescing state, driven by an injected clock.
 #[derive(Debug)]
-pub(crate) struct RetentionSchedule {
+pub struct RetentionSchedule {
     interval: Duration,
     settle: Duration,
     pending: BTreeSet<TerminalPublicId>,
@@ -59,7 +59,7 @@ pub(crate) struct RetentionSchedule {
 }
 
 impl RetentionSchedule {
-    pub(crate) fn new(interval: Duration, settle: Duration) -> Self {
+    pub fn new(interval: Duration, settle: Duration) -> Self {
         Self {
             interval,
             settle,
@@ -75,7 +75,7 @@ impl RetentionSchedule {
     }
 
     /// A terminal's replay boundary moved: a later checkpoint must cover it.
-    pub(crate) fn note(&mut self, terminal: TerminalPublicId, now: Instant) {
+    pub fn note(&mut self, terminal: TerminalPublicId, now: Instant) {
         if self.pending.is_empty() {
             self.first_pending_at = Some(now);
         }
@@ -85,7 +85,7 @@ impl RetentionSchedule {
 
     /// When the next capture may run; `None` while nothing is pending, a
     /// teardown is ending terminals, or the mux is shutting down.
-    pub(crate) fn due_at(&self) -> Option<Instant> {
+    pub fn due_at(&self) -> Option<Instant> {
         if self.shutdown || self.teardowns > 0 || self.pending.is_empty() {
             return None;
         }
@@ -103,7 +103,7 @@ impl RetentionSchedule {
     }
 
     /// Take the pending terminals when a capture is due at `now`.
-    pub(crate) fn take_due(&mut self, now: Instant) -> Option<Vec<TerminalPublicId>> {
+    pub fn take_due(&mut self, now: Instant) -> Option<Vec<TerminalPublicId>> {
         if self.due_at()? > now {
             return None;
         }
@@ -112,7 +112,7 @@ impl RetentionSchedule {
         Some(std::mem::take(&mut self.pending).into_iter().collect())
     }
 
-    pub(crate) fn captured(&mut self, now: Instant) {
+    pub fn captured(&mut self, now: Instant) {
         self.last_capture_at = Some(now);
         self.retry_at = None;
         self.failures = 0;
@@ -120,7 +120,7 @@ impl RetentionSchedule {
 
     /// The capture failed: keep the batch pending and retry after a growing
     /// delay, capped at the interval.
-    pub(crate) fn failed(&mut self, batch: Vec<TerminalPublicId>, now: Instant) {
+    pub fn failed(&mut self, batch: Vec<TerminalPublicId>, now: Instant) {
         if self.pending.is_empty() && !batch.is_empty() {
             self.first_pending_at = Some(now);
             self.last_note_at = Some(now);
@@ -133,22 +133,22 @@ impl RetentionSchedule {
 
     /// A teardown began after this batch was taken: keep it pending without
     /// counting a failure.
-    pub(crate) fn requeue(&mut self, batch: Vec<TerminalPublicId>, now: Instant) {
+    pub fn requeue(&mut self, batch: Vec<TerminalPublicId>, now: Instant) {
         for terminal in batch {
             self.note(terminal, now);
         }
     }
 
-    pub(crate) fn begin_teardown(&mut self) {
+    pub fn begin_teardown(&mut self) {
         self.teardowns += 1;
     }
 
-    pub(crate) fn end_teardown(&mut self) {
+    pub fn end_teardown(&mut self) {
         self.teardowns = self.teardowns.saturating_sub(1);
     }
 
     #[cfg(test)]
-    pub(crate) fn pending_len(&self) -> usize {
+    pub fn pending_len(&self) -> usize {
         self.pending.len()
     }
 }
@@ -159,7 +159,7 @@ struct RetentionShared {
 }
 
 /// Mux-owned handle: the schedule and its lazily started worker thread.
-pub(crate) struct JournalRetention {
+pub struct JournalRetention {
     shared: Arc<RetentionShared>,
     worker_started: AtomicBool,
     captures: AtomicU64,
@@ -217,7 +217,7 @@ enum CaptureOutcome {
 }
 
 /// Ends a teardown window when dropped; see [`Mux::begin_terminal_teardown`].
-pub(crate) struct TerminalTeardown<'a> {
+pub struct TerminalTeardown<'a> {
     retention: &'a JournalRetention,
 }
 
@@ -239,7 +239,7 @@ impl Mux {
     /// surface/journal_reconnect.rs) or a record the full terminal lane
     /// refused (`Mux::journal_terminal_resize`). Marks the terminal for the
     /// next coalesced checkpoint.
-    pub(crate) fn note_terminal_host_reconnect(self: &Arc<Self>, terminal_id: TerminalPublicId) {
+    pub fn note_terminal_host_reconnect(self: &Arc<Self>, terminal_id: TerminalPublicId) {
         let retention = &self.journal_retention;
         retention
             .shared
@@ -263,7 +263,7 @@ impl Mux {
 
     /// Postpone coalesced checkpoints while terminals are being ended; the
     /// returned guard ends the window.
-    pub(crate) fn begin_terminal_teardown(&self) -> TerminalTeardown<'_> {
+    pub fn begin_terminal_teardown(&self) -> TerminalTeardown<'_> {
         self.journal_retention
             .shared
             .schedule
@@ -275,7 +275,7 @@ impl Mux {
 
     /// Coalesced checkpoints committed by the retention worker.
     #[cfg(test)]
-    pub(crate) fn coalesced_reconnect_checkpoints(&self) -> u64 {
+    pub fn coalesced_reconnect_checkpoints(&self) -> u64 {
         self.journal_retention.captures.load(Ordering::Acquire)
     }
 

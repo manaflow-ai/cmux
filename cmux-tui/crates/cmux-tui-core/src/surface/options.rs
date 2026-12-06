@@ -137,7 +137,7 @@ impl Default for DefaultColors {
 /// cursor blinking, while still allowing DEC mode 12 to change the live mode;
 /// the low-level VT engine needs that initial visual supplied explicitly.
 /// Explicit `true` and `false` values pass through unchanged.
-pub(crate) fn replace_ghostty_cursor_defaults(term: &mut Terminal, colors: DefaultColors) {
+pub fn replace_ghostty_cursor_defaults(term: &mut Terminal, colors: DefaultColors) {
     term.replace_default_cursor(colors.cursor_style, Some(colors.cursor_blink.unwrap_or(true)));
 }
 

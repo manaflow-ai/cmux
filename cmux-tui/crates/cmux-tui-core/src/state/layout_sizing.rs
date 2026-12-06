@@ -39,16 +39,16 @@ pub const LAYOUT_REVISION_FENCE_CAPABILITY: &str = "layout-revision-fence-v1";
 pub const STALE_LAYOUT_REVISION_CODE: &str = "stale-layout-revision";
 
 /// Internal `pane.split` intent field name for [`SplitSizingPolicy`].
-pub(crate) const SPLIT_SIZING_FIELD: &str = "sizing";
+pub const SPLIT_SIZING_FIELD: &str = "sizing";
 
 /// Internal close intent field name for [`CloseSizingPolicy`].
-pub(crate) const CLOSE_SIZING_FIELD: &str = "close_sizing";
+pub const CLOSE_SIZING_FIELD: &str = "close_sizing";
 
 /// Internal layout mutation field name for `expected_layout_revision`.
-pub(crate) const EXPECTED_LAYOUT_REVISION_FIELD: &str = "expected_layout_revision";
+pub const EXPECTED_LAYOUT_REVISION_FIELD: &str = "expected_layout_revision";
 
 /// Extracts `around`, `reopen_chain`, and atomic `sizing` fields from a split intent JSON object.
-pub(crate) fn split_intent_fields(
+pub fn split_intent_fields(
     intent: &Value,
     around_field: &str,
 ) -> (
@@ -75,14 +75,14 @@ pub enum SplitSizingPolicy {
 }
 
 impl SplitSizingPolicy {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Even => "even",
             Self::Halve => "halve",
         }
     }
 
-    pub(crate) fn parse_str(value: &str) -> Option<Self> {
+    pub fn parse_str(value: &str) -> Option<Self> {
         match value {
             "even" => Some(Self::Even),
             "halve" => Some(Self::Halve),
@@ -90,11 +90,11 @@ impl SplitSizingPolicy {
         }
     }
 
-    pub(crate) fn from_fields(fields: Option<&Map<String, Value>>) -> Option<Self> {
+    pub fn from_fields(fields: Option<&Map<String, Value>>) -> Option<Self> {
         fields?.get(SPLIT_SIZING_FIELD)?.as_str().and_then(Self::parse_str)
     }
 
-    pub(crate) fn insert_field(self, fields: &mut Map<String, Value>) {
+    pub fn insert_field(self, fields: &mut Map<String, Value>) {
         fields.insert(SPLIT_SIZING_FIELD.into(), Value::String(self.as_str().into()));
     }
 }
@@ -115,16 +115,16 @@ pub struct CloseSizingPolicy {
 }
 
 impl CloseSizingPolicy {
-    pub(crate) fn is_active(self) -> bool {
+    pub fn is_active(self) -> bool {
         self.even || self.fit_columns
     }
 
-    pub(crate) fn from_fields(fields: Option<&Map<String, Value>>) -> Option<Self> {
+    pub fn from_fields(fields: Option<&Map<String, Value>>) -> Option<Self> {
         let value = fields?.get(CLOSE_SIZING_FIELD)?;
         serde_json::from_value::<Self>(value.clone()).ok().filter(|policy| policy.is_active())
     }
 
-    pub(crate) fn insert_field(self, fields: &mut Map<String, Value>) {
+    pub fn insert_field(self, fields: &mut Map<String, Value>) {
         if self.is_active()
             && let Ok(value) = serde_json::to_value(self)
         {
@@ -135,7 +135,7 @@ impl CloseSizingPolicy {
 
 /// Equalizes the same-axis split chain containing `pane` along `dir` inside
 /// `screen`, respecting column and row boundaries.
-pub(crate) fn equalize_split_chain_in_screen(screen: &mut Screen, pane: PaneId, dir: SplitDir) {
+pub fn equalize_split_chain_in_screen(screen: &mut Screen, pane: PaneId, dir: SplitDir) {
     if screen.layout_columns_active() {
         let Some(col) = screen.layout_column_for_pane_mut(pane) else { return };
         let row_splits: HashSet<SplitId> = col.rows.iter().map(|row| row.id).collect();
@@ -158,7 +158,7 @@ pub(crate) fn equalize_split_chain_in_screen(screen: &mut Screen, pane: PaneId, 
 /// Applies `policy` atomically to every surviving screen in `changed_screens`
 /// inside `after_state`, using `before_state` to identify closed panes and
 /// their pre-close same-axis chains and scrolling-column counts.
-pub(crate) fn apply_close_sizing(
+pub fn apply_close_sizing(
     before_state: &State,
     after_state: &mut State,
     changed_screens: &[ScreenId],
@@ -174,7 +174,7 @@ pub(crate) fn apply_close_sizing(
     }
 }
 
-pub(crate) fn apply_close_sizing_to_screen(
+pub fn apply_close_sizing_to_screen(
     before_screen: &Screen,
     after_screen: &mut Screen,
     policy: CloseSizingPolicy,
@@ -266,7 +266,7 @@ pub(crate) fn apply_close_sizing_to_screen(
 }
 
 /// Captures pre-close screen snapshots for `panes` when `close_sizing` is active.
-pub(crate) fn capture_screens_for_panes(
+pub fn capture_screens_for_panes(
     state: &State,
     panes: &[PaneId],
     close_sizing: Option<CloseSizingPolicy>,
@@ -288,7 +288,7 @@ pub(crate) fn capture_screens_for_panes(
 }
 
 /// Applies `close_sizing` to each live screen matching `before_screens`.
-pub(crate) fn apply_close_sizing_for_screens(
+pub fn apply_close_sizing_for_screens(
     state: &mut State,
     before_screens: &[Screen],
     close_sizing: Option<CloseSizingPolicy>,
@@ -309,7 +309,7 @@ pub(crate) fn apply_close_sizing_for_screens(
 /// Re-equalizes collapsed source chains (same-screen or cross-screen) and the
 /// destination split chain after `move-tab-to-split` / `move-tab-group-to-split`
 /// with `sizing: "even"` empties its source pane.
-pub(crate) fn re_equalize_after_tab_drag_collapse(
+pub fn re_equalize_after_tab_drag_collapse(
     state: &mut State,
     before_source_screen: Option<&Screen>,
     target_screen: ScreenId,

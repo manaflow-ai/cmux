@@ -14,17 +14,17 @@ use std::io::{BufRead, BufReader, Read};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use subjects::{collect_patch_subjects, collect_subjects};
-pub(crate) use subjects::{expand_topology_subjects, terminal_topology_subjects_batch};
+pub use subjects::{expand_topology_subjects, terminal_topology_subjects_batch};
 
-pub(crate) mod salvage;
+pub mod salvage;
 const JOURNAL_RECORD_SCHEMA_VERSION: u32 = 1;
 const MAX_JOURNAL_PAGE_SIZE: usize = 1024;
 /// How long one call of the legacy kind backfill decodes
 /// ([`backfill_legacy_journal_segment_kinds`]).
 const KIND_BACKFILL_SLICE: std::time::Duration = std::time::Duration::from_millis(100);
-pub(crate) const MAX_JOURNAL_SEGMENT_UNCOMPRESSED_BYTES: usize = 16 * 1024 * 1024;
-pub(crate) const MAX_JOURNAL_SEGMENT_COMPRESSED_BYTES: usize = 32 * 1024 * 1024;
-pub(crate) const MAX_JOURNAL_CONTENT_BYTES: usize = 256 * 1024;
+pub const MAX_JOURNAL_SEGMENT_UNCOMPRESSED_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_JOURNAL_SEGMENT_COMPRESSED_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_JOURNAL_CONTENT_BYTES: usize = 256 * 1024;
 const MIGRATION_EVENT_ID: &str = "event_session_journal_v9_migration";
 const MIGRATION_EVENT_KIND: &str = "session.journal.migrated";
 
@@ -38,7 +38,7 @@ pub enum JournalClass {
 }
 
 impl JournalClass {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::State => "state",
             Self::Observation => "observation",
@@ -57,7 +57,7 @@ pub enum JournalReplayPolicy {
 }
 
 impl JournalReplayPolicy {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Required => "required",
             Self::Advisory => "advisory",
@@ -76,7 +76,7 @@ pub enum JournalSensitivity {
 }
 
 impl JournalSensitivity {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Public => "public",
             Self::Metadata => "metadata",
@@ -136,7 +136,7 @@ pub struct SessionJournalRecord {
     /// choose their own bounded encoding without duplicating it in payload
     /// JSON.
     #[serde(skip)]
-    pub(crate) terminal_output: Option<Arc<[u8]>>,
+    pub terminal_output: Option<Arc<[u8]>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -145,38 +145,38 @@ pub struct SessionJournalPage {
     pub records: Vec<SessionJournalRecord>,
 }
 
-pub(crate) struct SessionJournalSubjectPage {
-    pub(crate) head_sequence: u64,
-    pub(crate) scanned_through: u64,
-    pub(crate) records: Vec<SessionJournalRecord>,
+pub struct SessionJournalSubjectPage {
+    pub head_sequence: u64,
+    pub scanned_through: u64,
+    pub records: Vec<SessionJournalRecord>,
 }
 
 /// One retained `terminal.output` record's content and stream coverage
 /// (test-only: shipped builds read output from output_store.rs).
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TerminalOutputChunk {
-    pub(crate) stream_offset_start: u64,
-    pub(crate) stream_offset_end: u64,
-    pub(crate) bytes: Arc<[u8]>,
+pub struct TerminalOutputChunk {
+    pub stream_offset_start: u64,
+    pub stream_offset_end: u64,
+    pub bytes: Arc<[u8]>,
 }
 
 /// A record-boundary window over one terminal generation's output stream.
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TerminalOutputRecordsWindow {
-    pub(crate) chunks: Vec<TerminalOutputChunk>,
+pub struct TerminalOutputRecordsWindow {
+    pub chunks: Vec<TerminalOutputChunk>,
     /// More retained records follow this window (the byte budget cut it).
-    pub(crate) truncated: bool,
+    pub truncated: bool,
 }
 
 /// A short-lived WAL reader owned by one subscriber thread. It never shares
 /// the registry writer connection or its mutex.
-pub(crate) struct SessionJournalReader {
+pub struct SessionJournalReader {
     connection: Connection,
 }
 
-pub(crate) struct JournalRestoreCursor {
+pub struct JournalRestoreCursor {
     connection: Connection,
     source_sequence: u64,
     target_head: u64,
@@ -193,30 +193,30 @@ pub(crate) struct JournalRestoreCursor {
     segment_content_load_count: usize,
 }
 
-pub(crate) struct JournalAppend<'a> {
-    pub(crate) event_id: &'a str,
-    pub(crate) schema_version: u32,
-    pub(crate) kind: &'a str,
-    pub(crate) class: JournalClass,
-    pub(crate) replay: JournalReplayPolicy,
-    pub(crate) occurred_at_ms: u64,
-    pub(crate) producer: &'a JournalProducer,
-    pub(crate) authority: Option<&'a JournalAuthority>,
-    pub(crate) causation_id: Option<&'a str>,
-    pub(crate) correlation_id: Option<&'a str>,
-    pub(crate) causation_depth: u16,
-    pub(crate) subjects: &'a [JournalSubject],
-    pub(crate) sensitivity: JournalSensitivity,
-    pub(crate) payload: &'a Value,
-    pub(crate) content: Option<&'a [u8]>,
-    pub(crate) resource_revision: Option<u64>,
-    pub(crate) previous_resource_revision: Option<u64>,
+pub struct JournalAppend<'a> {
+    pub event_id: &'a str,
+    pub schema_version: u32,
+    pub kind: &'a str,
+    pub class: JournalClass,
+    pub replay: JournalReplayPolicy,
+    pub occurred_at_ms: u64,
+    pub producer: &'a JournalProducer,
+    pub authority: Option<&'a JournalAuthority>,
+    pub causation_id: Option<&'a str>,
+    pub correlation_id: Option<&'a str>,
+    pub causation_depth: u16,
+    pub subjects: &'a [JournalSubject],
+    pub sensitivity: JournalSensitivity,
+    pub payload: &'a Value,
+    pub content: Option<&'a [u8]>,
+    pub resource_revision: Option<u64>,
+    pub previous_resource_revision: Option<u64>,
     /// [`crate::Actor::wire`] of the caller; stored beside the record JSON.
-    pub(crate) actor: Option<&'a str>,
+    pub actor: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ResourceEffectJournalState {
+pub enum ResourceEffectJournalState {
     Succeeded,
     Failed,
     Indeterminate,
@@ -232,7 +232,7 @@ impl ResourceEffectJournalState {
     }
 }
 
-pub(crate) fn create_session_journal_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_session_journal_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     let table_exists = |name: &str| {
         transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
@@ -379,7 +379,7 @@ fn ensure_session_journal_content_schema(transaction: &Transaction<'_>) -> anyho
     Ok(())
 }
 
-pub(crate) fn ensure_journal_event_index_schema(
+pub fn ensure_journal_event_index_schema(
     transaction: &Transaction<'_>,
 ) -> anyhow::Result<()> {
     let columns = {
@@ -496,7 +496,7 @@ pub(crate) fn ensure_journal_event_index_schema(
     Ok(())
 }
 
-pub(crate) fn migrate_resource_events_to_session_journal(
+pub fn migrate_resource_events_to_session_journal(
     transaction: &Transaction<'_>,
 ) -> anyhow::Result<()> {
     create_session_journal_schema(transaction)?;
@@ -627,7 +627,7 @@ pub(crate) fn migrate_resource_events_to_session_journal(
     Ok(())
 }
 
-pub(crate) fn append_resource_effect_journal_record(
+pub fn append_resource_effect_journal_record(
     transaction: &Transaction<'_>,
     idempotency_key: &str,
     operation: &str,
@@ -819,7 +819,7 @@ fn note_write_budget(append: &JournalAppend<'_>, payload_json: &str, now_ms: u64
     }
 }
 
-pub(crate) fn append_journal_record(
+pub fn append_journal_record(
     transaction: &Transaction<'_>,
     append: &JournalAppend<'_>,
 ) -> anyhow::Result<u64> {
@@ -951,7 +951,7 @@ impl WorkspaceRegistry {
     /// Persisted fold position of one journal reducer: (version, cursor,
     /// snapshot). A version mismatch on load discards the snapshot so the
     /// reducer re-folds from the journal head.
-    pub(crate) fn journal_reducer_state(
+    pub fn journal_reducer_state(
         &self,
         reducer_id: &str,
     ) -> anyhow::Result<Option<(u32, u64, String)>> {
@@ -982,7 +982,7 @@ impl WorkspaceRegistry {
     /// its rebuild from the whole journal has not finished; `None` when the
     /// state is the current reducer's own fold. A separate `meta` row, so an
     /// older build, which reads only `journal_reducer.<id>`, ignores it.
-    pub(crate) fn journal_reducer_rebuild_pending(
+    pub fn journal_reducer_rebuild_pending(
         &self,
         reducer_id: &str,
     ) -> anyhow::Result<Option<u32>> {
@@ -1010,7 +1010,7 @@ impl WorkspaceRegistry {
     /// transaction: a migrated snapshot is never saved at the current version
     /// without its mark, or a later start would trust it as the current
     /// reducer's fold.
-    pub(crate) fn start_journal_reducer_rebuild(
+    pub fn start_journal_reducer_rebuild(
         &self,
         reducer_id: &str,
         from_version: u32,
@@ -1035,7 +1035,7 @@ impl WorkspaceRegistry {
 
     /// [`RegistryConnection::finish_journal_reducer_rebuild`] on this
     /// registry's connection.
-    pub(crate) fn finish_journal_reducer_rebuild(
+    pub fn finish_journal_reducer_rebuild(
         &self,
         reducer_id: &str,
         version: u32,
@@ -1047,7 +1047,7 @@ impl WorkspaceRegistry {
 
     /// Durably record a reducer's fold position and state snapshot
     /// ([`RegistryConnection::put_journal_reducer_state`]).
-    pub(crate) fn put_journal_reducer_state(
+    pub fn put_journal_reducer_state(
         &self,
         reducer_id: &str,
         version: u32,
@@ -1060,7 +1060,7 @@ impl WorkspaceRegistry {
     /// The most recently started journal output stream for one terminal:
     /// its generation and the exclusive end offset of its journaled bytes.
     #[cfg(test)]
-    pub(crate) fn terminal_stream_latest(
+    pub fn terminal_stream_latest(
         &self,
         terminal_id: &str,
     ) -> anyhow::Result<Option<(String, u64)>> {
@@ -1094,7 +1094,7 @@ impl WorkspaceRegistry {
     /// terminal exit snapshot for exited ones) and readers see the coverage
     /// clamp through the window's start offset.
     #[cfg(test)]
-    pub(crate) fn terminal_output_records_after(
+    pub fn terminal_output_records_after(
         &self,
         terminal_id: &str,
         generation: &str,
@@ -1158,7 +1158,7 @@ impl WorkspaceRegistry {
     }
 }
 
-pub(crate) fn query_session_journal_after(
+pub fn query_session_journal_after(
     connection: &Connection,
     sequence: u64,
     limit: usize,
@@ -1396,7 +1396,7 @@ fn unproven_kind_maps_after(
 /// older build (a downgrade) maps a segment one kind at a time, and a
 /// read-only reader cannot run the backfill that would finish it. The active
 /// journal's `(kind, sequence)` index is always whole.
-pub(crate) fn unproven_kind_maps(
+pub fn unproven_kind_maps(
     connection: &Connection,
 ) -> anyhow::Result<Option<(u64, Option<u64>)>> {
     let marker = connection
@@ -1420,7 +1420,7 @@ impl WorkspaceRegistry {
     /// backfill: segments sealed before kind maps with no marker get their
     /// maps from the reducer record backfill
     /// ([`Self::plan_reducer_record_backfill`]).
-    pub(crate) fn continue_legacy_kind_backfill(&self) -> anyhow::Result<bool> {
+    pub fn continue_legacy_kind_backfill(&self) -> anyhow::Result<bool> {
         let db = self.connection.get();
         if unproven_kind_maps(&db)?.is_none() {
             return Ok(false);
@@ -1444,7 +1444,7 @@ pub(super) fn kind_slice() -> std::time::Duration {
 thread_local! {
     /// Test seam: how long one kind backfill call, and one kind read's sealed
     /// part, may decode on this thread ([`kind_slice`]).
-    pub(crate) static BACKFILL_SLICE_FOR_TEST: Cell<Option<std::time::Duration>> =
+    pub static BACKFILL_SLICE_FOR_TEST: Cell<Option<std::time::Duration>> =
         const { Cell::new(None) };
 }
 
@@ -1454,7 +1454,7 @@ thread_local! {
     /// part and its active rows ([`query_session_journal_after`],
     /// [`query_session_journal_sequences`]), where a concurrent seal can
     /// commit.
-    pub(crate) static BETWEEN_JOURNAL_READS_FOR_TEST: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+    pub static BETWEEN_JOURNAL_READS_FOR_TEST: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -1552,7 +1552,7 @@ pub(super) fn query_journal_head(connection: &Connection) -> anyhow::Result<u64>
     Ok(head_sequence.max(output_cleanup::pruned_head(connection)?))
 }
 
-pub(crate) fn query_session_journal_sequences(
+pub fn query_session_journal_sequences(
     connection: &Connection,
     sequences: &[u64],
 ) -> anyhow::Result<Vec<SessionJournalRecord>> {
@@ -2131,7 +2131,7 @@ fn encode_bytes_hex(bytes: &[u8]) -> String {
     encoded
 }
 
-pub(crate) fn journal_record_for_archive(record: &SessionJournalRecord) -> SessionJournalRecord {
+pub fn journal_record_for_archive(record: &SessionJournalRecord) -> SessionJournalRecord {
     let mut archived = record.clone();
     if let Some(bytes) = record.terminal_output.as_deref()
         && let Some(payload) = archived.payload.as_object_mut()
@@ -2165,7 +2165,7 @@ fn table_exists(transaction: &Transaction<'_>, table: &str) -> anyhow::Result<bo
         .is_some())
 }
 
-pub(crate) fn unix_epoch_ms() -> anyhow::Result<u64> {
+pub fn unix_epoch_ms() -> anyhow::Result<u64> {
     let duration = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .context("system clock is before the Unix epoch")?;
@@ -2173,26 +2173,26 @@ pub(crate) fn unix_epoch_ms() -> anyhow::Result<u64> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+pub mod tests;
 
 mod actors;
 mod digest_reader;
 #[cfg(test)]
 mod kind_map_backfill_tests;
-pub(crate) mod kind_read;
+pub mod kind_read;
 #[cfg(test)]
-pub(crate) mod kind_read_tests;
+pub mod kind_read_tests;
 mod live_terminal;
-pub(crate) mod reducer_records;
+pub mod reducer_records;
 mod resource_record;
 use digest_reader::DigestReader;
-pub(crate) use resource_record::{append_resource_journal_record, journal_resource_record};
+pub use resource_record::{append_resource_journal_record, journal_resource_record};
 #[cfg(test)]
 mod actor_tests;
 
 #[cfg(test)]
-pub(crate) use actors::journal_actor;
-pub(crate) use actors::{ledger_actor, resource_record_actor, segment_actors_json};
+pub use actors::journal_actor;
+pub use actors::{ledger_actor, resource_record_actor, segment_actors_json};
 
 /// Reducer snapshots on the connection alone (issue 23038). A snapshot row
 /// (`journal_reducer.<id>` in `meta`) is one statement of its own, written
@@ -2206,7 +2206,7 @@ impl RegistryConnection {
     /// values are stored as strings so 64-bit sequences survive JSON. The
     /// caller need not hold the workspace registry lock.
     #[track_caller]
-    pub(crate) fn put_journal_reducer_state(
+    pub fn put_journal_reducer_state(
         &self,
         reducer_id: &str,
         version: u32,
@@ -2218,7 +2218,7 @@ impl RegistryConnection {
 
     /// Save a reducer state rebuilt from the whole journal and clear its
     /// stale mark, in one transaction.
-    pub(crate) fn finish_journal_reducer_rebuild(
+    pub fn finish_journal_reducer_rebuild(
         &self,
         reducer_id: &str,
         version: u32,
@@ -2240,7 +2240,7 @@ fn journal_reducer_rebuild_key(reducer_id: &str) -> String {
 
 /// The `meta` row of a reducer's fold position and snapshot, written on
 /// `connection` (the registry's own, or the synthetic registry writer's).
-pub(crate) fn write_journal_reducer_state(
+pub fn write_journal_reducer_state(
     connection: &Connection,
     reducer_id: &str,
     version: u32,

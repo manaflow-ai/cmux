@@ -597,20 +597,20 @@ fn away_teller() -> &'static OnceLock<AwayTeller> {
 
 /// Sends every projection's away notices through `teller` (the first call wins): the daemon
 /// hands each one to the agent sessions working in the folder.
-pub(crate) fn tell_away_with(
+pub fn tell_away_with(
     teller: impl Fn(&Path, Option<&str>, &str, &str, &str) + Send + Sync + 'static,
 ) {
     let _ = away_teller().set(Box::new(teller));
 }
 
 /// The sender an away notice names.
-pub(crate) const AWAY_SENDER: &str = "cmux";
+pub const AWAY_SENDER: &str = "cmux";
 
 /// The title and body of the notice that tells the agent about away episode `report` of the
 /// projection mounted at `at` (RFD 0007: "The session tells the agent once, in its context, that
 /// the Mac is away and which reads failed; it does not retry on its own").
 #[must_use]
-pub(crate) fn away_notice(at: &Path, report: &cmux_projection::away::Report) -> (String, String) {
+pub fn away_notice(at: &Path, report: &cmux_projection::away::Report) -> (String, String) {
     let reads = if report.failed == 1 { "read" } else { "reads" };
     let title = if report.back {
         format!("The Mac was away: {} {reads} in a projected folder failed", report.failed)
@@ -647,7 +647,7 @@ pub(crate) fn away_notice(at: &Path, report: &cmux_projection::away::Report) -> 
 /// The prompt text of a notice from [`AWAY_SENDER`] (acpmux's `prompt_provenance::notice_text`
 /// for a `warn` notice with no host or links), so an agent or page that knows no notice reads it.
 #[must_use]
-pub(crate) fn away_prompt(title: &str, body: &str) -> String {
+pub fn away_prompt(title: &str, body: &str) -> String {
     format!("[notice from {AWAY_SENDER} · WARN] {title}\n{body}")
 }
 
@@ -1045,7 +1045,7 @@ fn free(cmd: &str, line: &WayBackLine, state: &Path) -> Result<Value, Refusal> {
 
 /// The notice that tells the agent folder `at` was removed from its chat.
 #[must_use]
-pub(crate) fn detach_notice(at: &Path) -> (String, String) {
+pub fn detach_notice(at: &Path) -> (String, String) {
     let title = format!("The folder {} was removed from this chat", at.display());
     let body = format!(
         "The person removed {} from this chat. It is no longer mounted here: new reads of it fail \
@@ -1684,7 +1684,7 @@ fn end_at_head(_name: &str, _projected: &Projected, _reason: &str) -> Result<boo
 
 /// The title and body of the notice that tells the agent a projected folder ended at its head.
 #[must_use]
-pub(crate) fn head_only_notice(at: &Path, reason: &str) -> (String, String) {
+pub fn head_only_notice(at: &Path, reason: &str) -> (String, String) {
     let title = "Only the top of a projected folder is on this machine".to_owned();
     let body = format!(
         "The Mac could not send the whole listing of {} ({reason}). This machine has the folder's \
@@ -2063,7 +2063,7 @@ fn mount(
 /// is not under `home` (fs-v1 does not serve it), or the state folder is under it too, as the
 /// default state folder (`~/.local/state`) is. fs-v1 matches its root as given and canonical.
 #[cfg(target_os = "linux")]
-pub(crate) fn swap_link_served(at: &Path, state: &Path, home: Option<&Path>) -> bool {
+pub fn swap_link_served(at: &Path, state: &Path, home: Option<&Path>) -> bool {
     let Some(home) = home else { return true };
     let spellings: Vec<PathBuf> = [Some(home.to_path_buf()), std::fs::canonicalize(home).ok()]
         .into_iter()

@@ -19,7 +19,7 @@ const MAX_FRAME_BYTES: usize = 64 * 1024;
 
 /// A channel that ended, exactly once.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ChannelEnd {
+pub struct ChannelEnd {
     pub app: String,
     pub channel: String,
     pub end: End,
@@ -27,7 +27,7 @@ pub(crate) struct ChannelEnd {
 
 /// What one frame from an app caused.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct FrameOutcome {
+pub struct FrameOutcome {
     /// Frames to send back to the app (the `end` after a violation).
     pub to_app: Vec<Frame>,
     /// The channel ended.
@@ -55,7 +55,7 @@ struct Table<M> {
     ends: HashMap<String, End>,
 }
 
-pub(crate) struct ChannelTable<M> {
+pub struct ChannelTable<M> {
     prefix: &'static str,
     state: Mutex<Table<M>>,
     /// Signalled on data or credit from an app and on every end.
@@ -64,7 +64,7 @@ pub(crate) struct ChannelTable<M> {
 
 impl<M: Clone> ChannelTable<M> {
     /// Channel ids are `<prefix>-<n>`.
-    pub(crate) fn new(prefix: &'static str) -> Self {
+    pub fn new(prefix: &'static str) -> Self {
         Self {
             prefix,
             state: Mutex::new(Table { channels: BTreeMap::new(), next: 0, ends: HashMap::new() }),
@@ -73,13 +73,13 @@ impl<M: Clone> ChannelTable<M> {
     }
 
     /// Adds a channel of `app`; answers its id.
-    pub(crate) fn insert(&self, app: &str, meta: M, window_bytes: u32, drain: bool) -> String {
+    pub fn insert(&self, app: &str, meta: M, window_bytes: u32, drain: bool) -> String {
         self.insert_at(app, meta, window_bytes, drain, 0)
     }
 
     /// Adds a channel whose app-to-host offsets continue from `offset`
     /// (a resumed terminal).
-    pub(crate) fn insert_at(
+    pub fn insert_at(
         &self,
         app: &str,
         meta: M,
@@ -106,7 +106,7 @@ impl<M: Clone> ChannelTable<M> {
     }
 
     /// The first open channel whose app and metadata match.
-    pub(crate) fn find(&self, pred: impl Fn(&str, &M) -> bool) -> Option<String> {
+    pub fn find(&self, pred: impl Fn(&str, &M) -> bool) -> Option<String> {
         let state = self.state.lock().recover_poison();
         state
             .channels
@@ -116,13 +116,13 @@ impl<M: Clone> ChannelTable<M> {
     }
 
     /// Open channels of `app`.
-    pub(crate) fn count(&self, app: &str) -> usize {
+    pub fn count(&self, app: &str) -> usize {
         let state = self.state.lock().recover_poison();
         state.channels.values().filter(|c| c.end.is_none() && c.app == app).count()
     }
 
     /// The app and metadata of an open channel.
-    pub(crate) fn get(&self, channel: &str) -> Option<(String, M)> {
+    pub fn get(&self, channel: &str) -> Option<(String, M)> {
         let state = self.state.lock().recover_poison();
         state
             .channels
@@ -132,7 +132,7 @@ impl<M: Clone> ChannelTable<M> {
     }
 
     /// Every open channel: id, app, metadata.
-    pub(crate) fn list(&self) -> Vec<(String, String, M)> {
+    pub fn list(&self) -> Vec<(String, String, M)> {
         let state = self.state.lock().recover_poison();
         state
             .channels
@@ -146,7 +146,7 @@ impl<M: Clone> ChannelTable<M> {
     /// is `invalid` and changes nothing. A gap, an overlap, data past the
     /// credit or a credit for the wrong direction ends the channel with
     /// `lost` (sent back to the app).
-    pub(crate) fn receive_from_app(
+    pub fn receive_from_app(
         &self,
         app: &str,
         frame: Frame,
@@ -158,7 +158,7 @@ impl<M: Clone> ChannelTable<M> {
 
     /// Takes up to `max` received bytes without waiting and credits them at
     /// once; answers the bytes and the credit frame for the app.
-    pub(crate) fn take_received(
+    pub fn take_received(
         &self,
         channel: &str,
         max: usize,
@@ -176,7 +176,7 @@ impl<M: Clone> ChannelTable<M> {
     /// Waits until the channel holds received bytes, then takes up to `max`.
     /// They stay uncredited until [`Self::consumed`]. `invalid` once the
     /// channel ended and holds nothing more.
-    pub(crate) fn wait_received(&self, channel: &str, max: usize) -> Result<Vec<u8>, BackendError> {
+    pub fn wait_received(&self, channel: &str, max: usize) -> Result<Vec<u8>, BackendError> {
         let mut state = self.state.lock().recover_poison();
         loop {
             let c = state.channels.get_mut(channel).ok_or_else(BackendError::not_open)?;
@@ -196,7 +196,7 @@ impl<M: Clone> ChannelTable<M> {
 
     /// The consumer took `bytes`; answers the credit frame for the app
     /// (none once the channel ended).
-    pub(crate) fn consumed(
+    pub fn consumed(
         &self,
         channel: &str,
         bytes: u64,
@@ -212,7 +212,7 @@ impl<M: Clone> ChannelTable<M> {
     /// Sends all of `bytes` as data frames of at most 64 KiB, waiting for
     /// the app's credit between frames; each frame goes to `emit` outside
     /// the lock, in order. `invalid` once the channel ended.
-    pub(crate) fn send_all(
+    pub fn send_all(
         &self,
         channel: &str,
         mut bytes: &[u8],
@@ -240,7 +240,7 @@ impl<M: Clone> ChannelTable<M> {
     }
 
     /// The host ends a channel with `end` (a close, or the app lost access).
-    pub(crate) fn close(&self, channel: &str, end: End) -> Result<ChannelEnd, BackendError> {
+    pub fn close(&self, channel: &str, end: End) -> Result<ChannelEnd, BackendError> {
         let mut state = self.state.lock().recover_poison();
         let c = state.channels.remove(channel).filter(|c| c.end.is_none());
         let c = c.ok_or_else(BackendError::not_open)?;
@@ -252,7 +252,7 @@ impl<M: Clone> ChannelTable<M> {
     }
 
     /// Ends every channel of `app`, in id order.
-    pub(crate) fn end_app(&self, app: &str, lost: &Lost) -> Vec<ChannelEnd> {
+    pub fn end_app(&self, app: &str, lost: &Lost) -> Vec<ChannelEnd> {
         let channels: Vec<String> = {
             let state = self.state.lock().recover_poison();
             let open = state.channels.iter().filter(|(_, c)| c.app == app && c.end.is_none());
@@ -265,7 +265,7 @@ impl<M: Clone> ChannelTable<M> {
     /// host close) and takes it. A channel this table does not know ends as
     /// lost.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn wait_end(&self, channel: &str) -> End {
+    pub fn wait_end(&self, channel: &str) -> End {
         let mut state = self.state.lock().recover_poison();
         loop {
             if let Some(end) = state.ends.remove(channel) {

@@ -7,7 +7,7 @@ use crate::{PaneId, ScreenId};
 impl Screen {
     /// A new screen whose tree is the one pane `pane`. The pane has the focus and the screen follows the default
     /// auto layout. It has no zoom, no viewport columns, no floating pane and no layout history.
-    pub(crate) fn with_one_pane(
+    pub fn with_one_pane(
         id: ScreenId,
         public_id: ScreenPublicId,
         name: Option<String>,

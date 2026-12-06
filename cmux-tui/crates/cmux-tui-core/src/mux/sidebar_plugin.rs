@@ -93,7 +93,7 @@ impl Mux {
     }
 
     #[cfg(test)]
-    pub(crate) fn sidebar_plugin_status(&self) -> SidebarPluginStatus {
+    pub fn sidebar_plugin_status(&self) -> SidebarPluginStatus {
         let runtime = self.sidebar_plugin.lock().unwrap();
         let now = Instant::now();
         let surface = runtime
@@ -108,12 +108,12 @@ impl Mux {
         }
     }
 
-    pub(crate) fn sidebar_plugin_surface(&self) -> Option<Arc<Surface>> {
+    pub fn sidebar_plugin_surface(&self) -> Option<Arc<Surface>> {
         let surface = self.sidebar_plugin.lock().unwrap().surface?;
         self.surface(surface)
     }
 
-    pub(crate) fn sidebar_plugin_resource_status(
+    pub fn sidebar_plugin_resource_status(
         &self,
     ) -> (SidebarPluginStatus, Option<(u16, u16)>, bool) {
         let runtime = self.sidebar_plugin.lock().unwrap();
@@ -134,7 +134,7 @@ impl Mux {
         )
     }
 
-    pub(crate) fn reload_sidebar_plugin(
+    pub fn reload_sidebar_plugin(
         self: &Arc<Self>,
         cols: u16,
         rows: u16,
@@ -157,7 +157,7 @@ impl Mux {
         self.ensure_sidebar_plugin(cols, rows, true)
     }
 
-    pub(crate) fn resource_resize_sidebar_selected(
+    pub fn resource_resize_sidebar_selected(
         &self,
         selectors: crate::ResourceSelectors,
         sidebar_id: &SidebarViewPublicId,

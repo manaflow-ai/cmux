@@ -16,13 +16,13 @@ use super::{Attachments, Piece, ReadReply};
 use crate::conversation_store::ConversationStore;
 
 /// How long a link answers (the cloud owner's `downloadTtlMs`).
-pub(crate) const LINK_TTL: Duration = Duration::from_secs(10 * 60);
+pub const LINK_TTL: Duration = Duration::from_secs(10 * 60);
 /// Links kept at once; the oldest goes first when a new one does not fit.
 const MAX_LINKS: usize = 4_096;
 
 /// What one link reads, and for whom.
 #[derive(Debug, Clone)]
-pub(crate) struct Link {
+pub struct Link {
     pub actor: String,
     pub conversation: String,
     pub hash: String,
@@ -51,7 +51,7 @@ fn new_token() -> anyhow::Result<String> {
 }
 
 /// A token is 64 lowercase hex digits; anything else is never looked up.
-pub(crate) fn valid_token(token: &str) -> bool {
+pub fn valid_token(token: &str) -> bool {
     token.len() == 64 && token.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -59,7 +59,7 @@ impl ConversationStore {
     /// A new link to `piece` of `hash` for `actor`, who must be a participant
     /// that may read the record now (the same rule as
     /// `conversation-attachment-read`). Returns the token.
-    pub(crate) fn attachment_link(
+    pub fn attachment_link(
         &mut self,
         actor: &str,
         conversation: &str,
@@ -74,7 +74,7 @@ impl ConversationStore {
 
     /// A link to a cloud conversation's attachment; the caller already had the
     /// cloud owner sign a URL for it (the owner's access check).
-    pub(crate) fn attachment_cloud_link(
+    pub fn attachment_cloud_link(
         &mut self,
         actor: &str,
         conversation: &str,
@@ -124,7 +124,7 @@ impl ConversationStore {
     }
 
     /// The live link of `token`, or None (unknown or expired).
-    pub(crate) fn attachment_link_target(&mut self, token: &str) -> Option<Link> {
+    pub fn attachment_link_target(&mut self, token: &str) -> Option<Link> {
         if !valid_token(token) {
             return None;
         }
@@ -142,7 +142,7 @@ impl ConversationStore {
     /// One read through a link: the participant and record are checked
     /// again on every request (a member who left, or a record that was
     /// swept, reads nothing).
-    pub(crate) fn attachment_link_read(
+    pub fn attachment_link_read(
         &self,
         link: &Link,
         offset: u64,

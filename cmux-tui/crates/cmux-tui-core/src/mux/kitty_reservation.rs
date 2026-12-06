@@ -20,7 +20,7 @@ impl Mux {
     /// expectation), and the hysteresis kept the larger bucket after it.
     /// In one step, the worker never grows the other terminals in between
     /// only to shrink them again before the respawn may reserve.
-    pub(crate) fn expect_kitty_image_respawn(
+    pub fn expect_kitty_image_respawn(
         self: &Arc<Self>,
         old_runtime: Option<&Arc<Surface>>,
         slot: SurfaceId,
@@ -43,7 +43,7 @@ impl Mux {
 
     /// Size the Kitty image budget for `count` terminals a respawn wave will
     /// add before any of them is planned ([`KittyImageWaveExpectation`]).
-    pub(crate) fn expect_kitty_image_wave(
+    pub fn expect_kitty_image_wave(
         self: &Arc<Self>,
         count: usize,
     ) -> KittyImageWaveExpectation {
@@ -59,7 +59,7 @@ impl Mux {
     /// Size the Kitty image budget for `count` surviving terminals a start
     /// will adopt, one [`KittyImageAdoptionExpectation`] each, before any of
     /// them reserves.
-    pub(crate) fn expect_kitty_image_adoptions(
+    pub fn expect_kitty_image_adoptions(
         self: &Arc<Self>,
         count: usize,
     ) -> Vec<KittyImageAdoptionExpectation> {
@@ -129,7 +129,7 @@ impl Mux {
         self.start_kitty_image_budget_worker();
     }
 
-    pub(crate) fn reserve_kitty_image_surface(
+    pub fn reserve_kitty_image_surface(
         self: &Arc<Self>,
         surface: SurfaceId,
     ) -> anyhow::Result<KittyImageBudgetReservation> {

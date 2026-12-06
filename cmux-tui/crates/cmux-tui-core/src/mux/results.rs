@@ -3,23 +3,23 @@
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DaemonIdentity {
-    pub(crate) pid: u32,
-    pub(crate) generation: String,
+pub struct DaemonIdentity {
+    pub pid: u32,
+    pub generation: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DaemonHandoffRequest {
-    pub(crate) expected_identity: Option<DaemonIdentity>,
-    pub(crate) force: bool,
+pub struct DaemonHandoffRequest {
+    pub expected_identity: Option<DaemonIdentity>,
+    pub force: bool,
 }
 
 impl DaemonHandoffRequest {
-    pub(crate) fn unfenced(force: bool) -> Self {
+    pub fn unfenced(force: bool) -> Self {
         Self { expected_identity: None, force }
     }
 
-    pub(crate) fn fenced(pid: u32, generation: String, force: bool) -> Self {
+    pub fn fenced(pid: u32, generation: String, force: bool) -> Self {
         Self { expected_identity: Some(DaemonIdentity { pid, generation }), force }
     }
 }
@@ -33,14 +33,14 @@ pub struct RunPlacement {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct RunCommandResult {
+pub struct RunCommandResult {
     pub placement: Option<RunPlacement>,
     pub terminal: RegistryTerminal,
     pub terminal_revision: u64,
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct RunCommandOptions {
+pub struct RunCommandOptions {
     pub pane: Option<PaneId>,
     pub new_workspace: bool,
     pub workspace_key: Option<String>,
@@ -60,7 +60,7 @@ pub struct TerminalCloseResult {
 
 /// A precondition checked atomically with a terminal close.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TerminalCloseGuard {
+pub enum TerminalCloseGuard {
     None,
     /// The terminal has no tab placement and is not marked `keep`
     /// (`terminal-reap-v1`).
@@ -74,19 +74,19 @@ pub(crate) enum TerminalCloseGuard {
 
 impl TerminalCloseGuard {
     /// The close needs the terminal without a placement and not kept.
-    pub(crate) fn requires_unplaced(self) -> bool {
+    pub fn requires_unplaced(self) -> bool {
         !matches!(self, Self::None)
     }
 
     /// The close needs no attach stream on the terminal.
-    pub(crate) fn requires_detached(self) -> bool {
+    pub fn requires_detached(self) -> bool {
         matches!(self, Self::UnplacedNotKeptAndDetached)
     }
 }
 
 /// The close guard did not hold, so nothing changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TerminalCloseGuardFailed {
+pub enum TerminalCloseGuardFailed {
     /// The terminal has a placement or is marked `keep`.
     PlacedOrKept,
     /// A client holds an attach stream on the terminal.
@@ -115,8 +115,8 @@ pub struct TerminalPlacementResult {
     pub terminal_incarnation: Option<String>,
     pub terminal_revision: u64,
     pub replayed: bool,
-    pub(crate) created_path: Option<Value>,
-    pub(crate) created_surface: Option<SurfaceId>,
+    pub created_path: Option<Value>,
+    pub created_surface: Option<SurfaceId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -151,7 +151,7 @@ pub(super) const MAX_TERMINAL_ENV_ENTRIES: usize = 1024;
 pub(super) const MAX_TERMINAL_ENV_BYTES: usize = 256 * 1024;
 
 /// Validate a per-terminal environment and return it as ordered pairs.
-pub(crate) fn validate_terminal_env(
+pub fn validate_terminal_env(
     env: &std::collections::BTreeMap<String, String>,
 ) -> anyhow::Result<Vec<(String, String)>> {
     anyhow::ensure!(
@@ -174,7 +174,7 @@ pub(crate) fn validate_terminal_env(
 }
 
 /// Internal creation field carrying a caller-chosen terminal host id.
-pub(crate) const RESERVED_TERMINAL_ID_FIELD: &str = "reserved_terminal_id";
+pub const RESERVED_TERMINAL_ID_FIELD: &str = "reserved_terminal_id";
 
 /// Environment pairs stored in a creation's `env` field.
 pub(super) fn terminal_env_field(fields: &Value) -> Vec<(String, String)> {

@@ -153,10 +153,10 @@ pub struct ResolvedResourcePath {
 }
 
 /// Finds the runtime id of the in-process terminal with a host id.
-pub(crate) type InProcessHostLookup<'a> = &'a dyn Fn(&str) -> Option<SurfaceId>;
+pub type InProcessHostLookup<'a> = &'a dyn Fn(&str) -> Option<SurfaceId>;
 
 #[derive(Clone)]
-pub(crate) struct ResourceSelectorContext<'a> {
+pub struct ResourceSelectorContext<'a> {
     pub machine_id: &'a MachinePublicId,
     pub machine_name: Option<&'a str>,
     pub session_id: &'a SessionPublicId,
@@ -169,7 +169,7 @@ pub(crate) struct ResourceSelectorContext<'a> {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ResolvedResourceSlots {
+pub struct ResolvedResourceSlots {
     pub path: ResolvedResourcePath,
     pub workspace: Option<WorkspaceId>,
     pub screen: Option<ScreenId>,
@@ -177,7 +177,7 @@ pub(crate) struct ResolvedResourceSlots {
     pub tab: Option<SurfaceId>,
 }
 
-pub(crate) fn resolve_resource_selectors(
+pub fn resolve_resource_selectors(
     state: &State,
     context: ResourceSelectorContext<'_>,
     target: ResourceTarget,

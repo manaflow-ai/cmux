@@ -665,7 +665,7 @@ fn fresh(
     // (`machine_outdated`) instead of failing the receive or the begin.
     // `side` says which: the app names a machine only when it is the machine.
     for (side, socket) in [("target", &args.to), ("source", &args.from)] {
-        let capability = cmux_tui_core::server::agent_transfer::AGENT_TRANSFER_CAPABILITY;
+        let capability = cmux_tui_core_server::agent_transfer::AGENT_TRANSFER_CAPABILITY;
         if let Some(outdated) = super::machine_gate::outdated(socket, &[capability]) {
             // Not "update the machine": the outdated side may be this Mac's own daemon.
             let build = outdated.build.as_deref().unwrap_or("unknown build");
@@ -1075,7 +1075,7 @@ fn sync_frozen(sync: &Sync) -> Result<(), Failed> {
 /// boundary (`--tool-wait`). False for what it does not say, or
 /// when it does not answer.
 fn source_serves(socket: &std::path::Path) -> (bool, bool, bool) {
-    use cmux_tui_core::server::agent_transfer::{
+    use cmux_tui_core_server::agent_transfer::{
         AGENT_TRANSFER_BEGIN_TOKEN_CAPABILITY, AGENT_TRANSFER_CONTINUES_CAPABILITY,
         AGENT_TRANSFER_TOOL_BOUNDARY_CAPABILITY,
     };
@@ -1195,7 +1195,7 @@ fn refused_login(refusal: login::Refusal) -> Failed {
 /// trusts its own record, so it is refused unless the Cloud API said `owner`.
 fn target_vm_kind(args: &Args) -> Result<Option<String>, Failed> {
     let Some(kind) = &args.vm_kind else { return Ok(None) };
-    let capability = cmux_tui_core::server::agent_transfer::AGENT_TRANSFER_VM_KIND_CAPABILITY;
+    let capability = cmux_tui_core_server::agent_transfer::AGENT_TRANSFER_VM_KIND_CAPABILITY;
     let identity = super::machine_gate::reach(&args.to).ok();
     let served = identity.as_ref().and_then(super::machine_gate::served);
     if served.is_some_and(|served| served.contains(&capability)) {
@@ -1233,7 +1233,7 @@ fn up_to_finish(
         failed.side = Some("target");
         return Err(failed);
     }
-    use cmux_tui_core::server::agent_transfer::{
+    use cmux_tui_core_server::agent_transfer::{
         AGENT_TRANSFER_SHARES_CAPABILITY, SHARE_MANIFEST_FIELD,
     };
     if manifest.get(SHARE_MANIFEST_FIELD).is_some() {

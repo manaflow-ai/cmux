@@ -19,8 +19,8 @@ use crate::panic_free::RecoverPoison;
 
 mod launch;
 
-#[cfg(not(test))]
-pub(crate) use launch::prepare_in_background;
+#[cfg(not(any(test, feature = "test-support")))]
+pub use launch::prepare_in_background;
 
 /// The current link and the CLOSEs waiting for one. Held only for a
 /// moment: never while connecting, launching or re-adopting.
@@ -36,7 +36,7 @@ struct LinkSlot {
 }
 
 /// The holder of one terminal host root (one daemon session).
-pub(crate) struct HolderService {
+pub struct HolderService {
     socket: PathBuf,
     token: [u8; 32],
     /// The session's `<host root>/holder.token`, which the holder it starts
@@ -108,7 +108,7 @@ const UNAVAILABLE_RETRY: Duration = Duration::from_secs(30);
 
 /// What one ask of the holder found ([`HolderService::reach`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum HolderReach {
+pub enum HolderReach {
     /// The holder answered: its link is open.
     Linked,
     /// The holder took the connect and did not answer while the caller
@@ -126,7 +126,7 @@ pub(crate) enum HolderReach {
 impl HolderService {
     /// The service of `host_root`, made on first use. One per root in the
     /// process: every surface of a session reaches the same holder.
-    pub(crate) fn for_root(host_root: &Path) -> io::Result<Arc<Self>> {
+    pub fn for_root(host_root: &Path) -> io::Result<Arc<Self>> {
         static SERVICES: OnceLock<Mutex<HashMap<PathBuf, Arc<HolderService>>>> = OnceLock::new();
         let services = SERVICES.get_or_init(Mutex::default);
         let mut services = services.lock().recover_poison();
@@ -176,26 +176,26 @@ impl HolderService {
 
     /// Whether a holder of `host_root` may run: its socket exists. Asking
     /// costs no file, process or token when none does.
-    pub(crate) fn may_run(host_root: &Path) -> bool {
+    pub fn may_run(host_root: &Path) -> bool {
         socket_path(host_root).is_ok_and(|socket| socket.exists())
     }
 
     /// The socket of `host_root`'s holder, for a test that stands in for one.
     #[cfg(test)]
-    pub(crate) fn socket_for_test(host_root: &Path) -> io::Result<PathBuf> {
+    pub fn socket_for_test(host_root: &Path) -> io::Result<PathBuf> {
         socket_path(host_root)
     }
 
     /// For a test that stands in for a holder: this service connects no
     /// more, so the end of the stand-in's link starts no real holder.
     #[cfg(test)]
-    pub(crate) fn retire_for_test(&self) {
+    pub fn retire_for_test(&self) {
         self.superseded.store(true, Ordering::Release);
     }
 
     /// The live link: connects to a running holder, else starts one. A link
     /// made after a lost one hands every live terminal to the new holder.
-    pub(crate) fn link(self: &Arc<Self>) -> io::Result<Arc<HolderLink>> {
+    pub fn link(self: &Arc<Self>) -> io::Result<Arc<HolderLink>> {
         self.link_or_launch(true)
     }
 
@@ -205,7 +205,7 @@ impl HolderService {
     /// runs the terminal on a host of its own (the per-terminal fallback),
     /// so a holder that cannot start never costs a terminal. After a failure
     /// the holder is not asked again for [`UNAVAILABLE_RETRY`].
-    pub(crate) fn available(self: &Arc<Self>) -> bool {
+    pub fn available(self: &Arc<Self>) -> bool {
         if self.open_link().is_some() {
             return true;
         }
@@ -249,7 +249,7 @@ impl HolderService {
     /// of the socket and bounds that read). Says how the ask ended; a
     /// [`HolderReach::Silent`] holder keeps the connect, and a later ask (or
     /// any other use of the link) waits on the same one.
-    pub(crate) fn reach(self: &Arc<Self>, left: &dyn Fn() -> Duration) -> HolderReach {
+    pub fn reach(self: &Arc<Self>, left: &dyn Fn() -> Duration) -> HolderReach {
         match self.link_or_launch_while(false, Some(left)) {
             Ok(_) => HolderReach::Linked,
             Err(error) => match error.kind() {
@@ -281,7 +281,7 @@ impl HolderService {
 
     /// Whether another daemon of the session took the holder: this daemon is
     /// on its way out and does not reach the holder again.
-    pub(crate) fn gave_way(&self) -> bool {
+    pub fn gave_way(&self) -> bool {
         self.superseded.load(Ordering::Acquire)
     }
 
@@ -400,7 +400,7 @@ impl HolderService {
     /// Start `request` on the holder. Returns the terminal (its custody
     /// master, pid and output sink); `seed` reaches the parser before the
     /// shell's first byte.
-    pub(crate) fn spawn(
+    pub fn spawn(
         self: &Arc<Self>,
         request: &SpawnRequest,
         seed: &[u8],
@@ -427,7 +427,7 @@ impl HolderService {
     /// streaming its kept output from the oldest byte, with the custody dup
     /// of its master the holder passed in its WELCOME. `None` when the
     /// holder does not run it.
-    pub(crate) fn reattach(
+    pub fn reattach(
         self: &Arc<Self>,
         id: &[u8; 16],
     ) -> io::Result<Option<Arc<HolderTerminal>>> {
@@ -449,7 +449,7 @@ impl HolderService {
 
     /// Whether the holder ran terminal `id` (running or ended) when this
     /// daemon reached it.
-    pub(crate) fn lists(self: &Arc<Self>, id: &[u8; 16]) -> bool {
+    pub fn lists(self: &Arc<Self>, id: &[u8; 16]) -> bool {
         self.link_or_launch(false).is_ok() && self.listed.lock().recover_poison().contains_key(id)
     }
 
@@ -459,7 +459,7 @@ impl HolderService {
     /// for them, so the holder does not keep those shells, PTYs and rings for
     /// ever. Any other unclaimed terminal stays held for the next start (QUIT
     /// P0: a start never ends a shell a person still has). Starts no holder.
-    pub(crate) fn release_unclaimed(self: &Arc<Self>, ended: impl Fn(&[u8; 16]) -> bool) {
+    pub fn release_unclaimed(self: &Arc<Self>, ended: impl Fn(&[u8; 16]) -> bool) {
         let Ok(link) = self.link_or_launch(false) else { return };
         let unclaimed: Vec<([u8; 16], Listed)> =
             self.listed.lock().recover_poison().drain().collect();
@@ -500,7 +500,7 @@ impl HolderService {
     /// its own locks. The CLOSE is kept until `chan` is untracked and each
     /// new link (a holder restart) sends it again; without an open link
     /// this returns an error, so the caller can signal the shell itself.
-    pub(crate) fn close(&self, chan: u32, grace_ms: u32) -> io::Result<()> {
+    pub fn close(&self, chan: u32, grace_ms: u32) -> io::Result<()> {
         let link = {
             let mut slot = self.link.lock().recover_poison();
             slot.pending_close.insert(chan, grace_ms);
@@ -519,14 +519,14 @@ impl HolderService {
 
     /// The daemon leaves `chan` running on the holder for its shutdown.
     /// Never connects.
-    pub(crate) fn detach(&self, chan: u32) {
+    pub fn detach(&self, chan: u32) {
         if let Some(link) = self.open_link() {
             let _ = link.detach(chan);
         }
     }
 
     /// Stop tracking `chan` (its terminal ended or its surface left).
-    pub(crate) fn untrack(&self, chan: u32) {
+    pub fn untrack(&self, chan: u32) {
         self.live.lock().recover_poison().remove(&chan);
         let link = {
             let mut slot = self.link.lock().recover_poison();

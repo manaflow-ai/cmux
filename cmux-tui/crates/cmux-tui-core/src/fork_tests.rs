@@ -11,10 +11,10 @@
 /// async-signal-safe calls. It calls `pause` in a loop and nothing else: it never returns from
 /// [`Keeper::fork`], allocates, takes a lock, unwinds or calls `_exit` or `exit` itself. The
 /// parent's drop ends it with SIGKILL (from outside the child) and reaps it with `waitpid`.
-pub(crate) struct Keeper(libc::pid_t);
+pub struct Keeper(libc::pid_t);
 
 impl Keeper {
-    pub(crate) fn fork() -> Keeper {
+    pub fn fork() -> Keeper {
         // SAFETY: the child calls only pause, which is async-signal-safe, until SIGKILL ends it.
         let child = unsafe { libc::fork() };
         assert!(child >= 0, "fork failed");
@@ -41,7 +41,7 @@ impl Drop for Keeper {
 
 /// Whether an exclusive flock on a new description of `path` is taken now; one taken is
 /// unlocked before the close, so a child another test forks meanwhile keeps nothing.
-pub(crate) fn free(path: &std::path::Path) -> bool {
+pub fn free(path: &std::path::Path) -> bool {
     use std::os::fd::AsRawFd as _;
     let file = std::fs::OpenOptions::new().read(true).open(path).unwrap();
     // SAFETY: flock on a descriptor `file` keeps open through both calls.
@@ -55,10 +55,10 @@ pub(crate) fn free(path: &std::path::Path) -> bool {
 }
 
 /// A new empty folder of this test's own; dropping it removes the folder.
-pub(crate) struct Scratch(pub(crate) std::path::PathBuf);
+pub struct Scratch(pub std::path::PathBuf);
 
 impl Scratch {
-    pub(crate) fn new(name: &str) -> Scratch {
+    pub fn new(name: &str) -> Scratch {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
             "cmux-fork-lock-{name}-{}-{}",
@@ -70,7 +70,7 @@ impl Scratch {
         Scratch(dir)
     }
 
-    pub(crate) fn path(&self) -> &std::path::Path {
+    pub fn path(&self) -> &std::path::Path {
         &self.0
     }
 }

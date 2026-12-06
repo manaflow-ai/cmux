@@ -13,14 +13,14 @@ use cmux_json::JsonSet as _;
 /// `sidebar_layout.get|update` and `extra.state.sidebar_layout`.
 pub const CAPABILITY: &str = "sidebar-layout-v1";
 /// The resource kind of the layout on `session.events`.
-pub(crate) const RESOURCE: &str = "sidebar_layout";
+pub const RESOURCE: &str = "sidebar_layout";
 /// The id of the one layout (per user, so per home session).
-pub(crate) const ID: &str = "user";
+pub const ID: &str = "user";
 /// The largest stored document. Unknown keys are kept verbatim (L5), so the
 /// size is bounded here rather than by the catalog.
-pub(crate) const MAX_DOCUMENT_BYTES: usize = 1024 * 1024;
+pub const MAX_DOCUMENT_BYTES: usize = 1024 * 1024;
 
-pub(crate) fn create_sidebar_layout_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_sidebar_layout_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS sidebar_layout (
            id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -31,7 +31,7 @@ pub(crate) fn create_sidebar_layout_schema(transaction: &Transaction<'_>) -> any
 }
 
 /// The stored document, or the defaults when it was never written.
-pub(crate) fn document(connection: &Connection) -> anyhow::Result<Document> {
+pub fn document(connection: &Connection) -> anyhow::Result<Document> {
     let stored: Option<String> = connection
         .query_row("SELECT document_json FROM sidebar_layout WHERE id = 1", [], |row| row.get(0))
         .optional()?;
@@ -48,7 +48,7 @@ pub(crate) fn document(connection: &Connection) -> anyhow::Result<Document> {
     })
 }
 
-pub(crate) fn write_document(
+pub fn write_document(
     transaction: &Transaction<'_>,
     document: &Document,
 ) -> anyhow::Result<()> {
@@ -68,7 +68,7 @@ pub(crate) fn write_document(
 /// The document as `sidebar_layout.get`, the mutation result, the
 /// `state_upsert` value and `extra.state.sidebar_layout` carry it
 /// (`SidebarLayoutSnapshot`: the revision as a decimal string).
-pub(crate) fn snapshot_value(document: &Document) -> anyhow::Result<Value> {
+pub fn snapshot_value(document: &Document) -> anyhow::Result<Value> {
     let mut value = serde_json::to_value(document)?;
     value.set("revision", Value::String(document.revision.to_string()));
     Ok(value)
@@ -76,7 +76,7 @@ pub(crate) fn snapshot_value(document: &Document) -> anyhow::Result<Value> {
 
 /// The layout clients read: the stored one with the sidebar document's
 /// Pinned items as its `sec_pinned` tiles (sidebar-doc-v1).
-pub(crate) fn snapshot(connection: &Connection) -> anyhow::Result<Value> {
+pub fn snapshot(connection: &Connection) -> anyhow::Result<Value> {
     if !super::sidebar_doc_store::is_migrated(connection)? {
         // Its migration failed at open: the stored tiles, as before.
         return snapshot_value(&document(connection)?);

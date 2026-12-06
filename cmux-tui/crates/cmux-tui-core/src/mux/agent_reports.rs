@@ -96,7 +96,7 @@ impl Mux {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn resource_report_agent_selected(
+    pub fn resource_report_agent_selected(
         &self,
         selectors: crate::ResourceSelectors,
         terminal_id: &TerminalPublicId,
@@ -530,7 +530,7 @@ impl Mux {
                 );
             }
             if origin == AgentReportOrigin::Direct {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 if let Some(seam) = self
                     .agent_roster_worker
                     .report_echo_seam
@@ -677,7 +677,7 @@ impl Mux {
 impl Mux {
     /// The adapter (`claude`, `codex`, ...) of the agent `terminal` runs now, from its live
     /// agent record: `None` when no agent reported, its report named no adapter, or it ended.
-    pub(crate) fn running_agent_adapter(&self, terminal: &TerminalPublicId) -> Option<String> {
+    pub fn running_agent_adapter(&self, terminal: &TerminalPublicId) -> Option<String> {
         let records = self.agent_records.lock().unwrap_or_else(PoisonError::into_inner);
         records
             .get(terminal)
@@ -686,8 +686,8 @@ impl Mux {
     }
 
     /// Test only: `terminal` runs the agent `adapter`, as its hook would report.
-    #[cfg(test)]
-    pub(crate) fn note_running_agent_for_test(&self, terminal: &TerminalPublicId, adapter: &str) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn note_running_agent_for_test(&self, terminal: &TerminalPublicId, adapter: &str) {
         let now = now_ms();
         self.agent_records.lock().unwrap_or_else(PoisonError::into_inner).insert(
             terminal.clone(),

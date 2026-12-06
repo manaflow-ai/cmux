@@ -35,15 +35,15 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use super::WorkspaceRegistry;
 
 /// Largest VT replay one archive keeps, uncompressed.
-pub(crate) const ARCHIVE_MAX_SCREEN_BYTES: usize = 1024 * 1024;
+pub const ARCHIVE_MAX_SCREEN_BYTES: usize = 1024 * 1024;
 /// Most archives kept; the oldest go first.
-pub(crate) const MAX_ARCHIVES: usize = 100;
+pub const MAX_ARCHIVES: usize = 100;
 /// Most gzip screen bytes all archives keep (`history.closed.blobBudgetMB`,
 /// plans/cmux-next/reopen-closed.md section 2); past it the oldest archives
 /// lose their screen first.
-pub(crate) const ARCHIVE_BLOB_BUDGET_BYTES: u64 = 2048 * 1024 * 1024;
+pub const ARCHIVE_BLOB_BUDGET_BYTES: u64 = 2048 * 1024 * 1024;
 /// An archive older than this is deleted (a printed secret does not stay).
-pub(crate) const MAX_ARCHIVE_AGE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+pub const MAX_ARCHIVE_AGE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 /// Longest stored program name, in bytes (cut at a character boundary).
 const MAX_PROGRAM_BYTES: usize = 255;
 
@@ -56,7 +56,7 @@ const MAX_PROGRAM_BYTES: usize = 255;
 /// daemon ignores both tables; the triggers live in the database, so its
 /// closes and reopens keep them correct too. Trigger names carry a version:
 /// a changed body gets a new name and the old trigger is dropped.
-pub(crate) fn create_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     let index_is_new: bool = transaction.query_row(
         "SELECT NOT EXISTS(
            SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'closed_group_terminals'
@@ -131,7 +131,7 @@ pub(crate) fn create_schema(transaction: &Transaction<'_>) -> anyhow::Result<()>
 }
 
 /// One archive to store.
-pub(crate) struct ArchiveRow<'a> {
+pub struct ArchiveRow<'a> {
     pub terminal_id: &'a str,
     pub generation: &'a str,
     pub program: Option<&'a str>,
@@ -143,7 +143,7 @@ pub(crate) struct ArchiveRow<'a> {
 
 /// A stored archive, as reopen reads it.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct StoredArchive {
+pub struct StoredArchive {
     pub program: Option<String>,
     pub cols: u16,
     pub rows: u16,
@@ -194,7 +194,7 @@ impl WorkspaceRegistry {
     /// [`MAX_ARCHIVES`] and, of their screens, only the newest that fit in
     /// `blob_budget_bytes` ([`ARCHIVE_BLOB_BUDGET_BYTES`] outside tests).
     /// Returns the closed groups whose terminal lost its screen here.
-    pub(crate) fn put_terminal_archives(
+    pub fn put_terminal_archives(
         &mut self,
         archives: &[ArchiveRow<'_>],
         now_ms: u64,
@@ -278,7 +278,7 @@ impl WorkspaceRegistry {
     }
 
     /// The archive of public terminal `terminal_id`.
-    pub(crate) fn terminal_archive(
+    pub fn terminal_archive(
         &self,
         terminal_id: &str,
     ) -> anyhow::Result<Option<StoredArchive>> {
@@ -309,7 +309,7 @@ impl WorkspaceRegistry {
 
     /// Whether a closed-history group can reopen public terminal
     /// `terminal_id` (its record names it).
-    pub(crate) fn closed_history_mentions_terminal(
+    pub fn closed_history_mentions_terminal(
         &self,
         terminal_id: &str,
     ) -> anyhow::Result<bool> {
@@ -328,7 +328,7 @@ impl WorkspaceRegistry {
 
 /// The terminals whose archive lost its screen to the byte budget: their
 /// reopened tabs start without scrollback. Empty before the table exists.
-pub(crate) fn evicted_terminals(connection: &Connection) -> anyhow::Result<HashSet<String>> {
+pub fn evicted_terminals(connection: &Connection) -> anyhow::Result<HashSet<String>> {
     let exists: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'terminal_archives')",
         [],

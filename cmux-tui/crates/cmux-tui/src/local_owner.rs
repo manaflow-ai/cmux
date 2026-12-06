@@ -271,7 +271,7 @@ pub(crate) struct OwnerSpec {
     pub exit_with_pid: Option<ExitWith>,
     /// The app's install key for an owner this call spawns (`server ensure
     /// --install-key-stdin`); a running owner never receives it.
-    pub install_key: Option<cmux_tui_core::server::FrontendKey>,
+    pub install_key: Option<cmux_tui_core_server::FrontendKey>,
     /// `CMUX_TUI_CHIEF_TOOLS_SOCKET` for an owner this call spawns: the
     /// Chief brain's tools socket, so the owner serves chief.engine.* and
     /// chief.stop (only `cmux chief` sets it, for its Chief home's owner).
@@ -399,7 +399,7 @@ pub(crate) fn ensure_owner(
     deadline: Instant,
     progress: &RestoreProgress<'_>,
 ) -> Result<Ensured, EnsureError> {
-    cmux_tui_core::server::prepare_socket_parent(&spec.socket, spec.socket_is_derived)
+    cmux_tui_core_server::prepare_socket_parent(&spec.socket, spec.socket_is_derived)
         .map_err(|error| EnsureError::Spawn(io::Error::other(error)))?;
     let bound = RestoreBound::new(deadline);
     let restore_deadline = &bound;
@@ -436,9 +436,9 @@ pub(crate) fn ensure_owner(
         }
         // Every holder keeps this lock only across a probe and a spawn or a
         // bind, so the start lock's own short bound applies.
-        let lock = cmux_tui_core::server::SocketStartLock::acquire(
+        let lock = cmux_tui_core_server::SocketStartLock::acquire(
             &spec.socket,
-            Instant::now() + cmux_tui_core::server::START_LOCK_DEADLINE,
+            Instant::now() + cmux_tui_core_server::START_LOCK_DEADLINE,
         )
         .map_err(EnsureError::Spawn)?;
         // One probe under the lock: a concurrent ensure may have spawned the
@@ -762,7 +762,7 @@ fn attempt(
 ) -> Result<Attempt, EnsureError> {
     OWNER_RESTORE.set(None);
     let stream =
-        match cmux_tui_core::server::connect_session_socket(&spec.socket, spec.socket_is_derived) {
+        match cmux_tui_core_server::connect_session_socket(&spec.socket, spec.socket_is_derived) {
             Ok(stream) => stream,
             Err(_) => return Ok(Attempt::Gone),
         };
@@ -787,7 +787,7 @@ fn attempt(
         return Err(EnsureError::WrongOwner);
     }
     if identity.get("protocol").and_then(Value::as_u64)
-        != Some(u64::from(cmux_tui_core::server::PROTOCOL_VERSION))
+        != Some(u64::from(cmux_tui_core_server::PROTOCOL_VERSION))
     {
         return Err(EnsureError::UnsupportedProtocol);
     }

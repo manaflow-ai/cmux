@@ -46,7 +46,7 @@ pub(super) fn claim_install_key_stdin() -> Result<(), String> {
 static STDIN_CLAIMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(windows)]
-static STDIN_INSTALL_KEY: std::sync::Mutex<Option<cmux_tui_core::server::FrontendKey>> =
+static STDIN_INSTALL_KEY: std::sync::Mutex<Option<cmux_tui_core_server::FrontendKey>> =
     std::sync::Mutex::new(None);
 
 /// Parses `OWNER_INSTALL_KEY_STDIN_ARG` (once) and reads the key at once,
@@ -81,7 +81,7 @@ pub(super) fn claim_install_key_stdin() -> Result<(), String> {
         .as_handle()
         .try_clone_to_owned()
         .map_err(|e| format!("{OWNER_INSTALL_KEY_STDIN_ARG}: {e}"))?;
-    let key = cmux_tui_core::server::read_frontend_key(std::fs::File::from(pipe)).ok();
+    let key = cmux_tui_core_server::read_frontend_key(std::fs::File::from(pipe)).ok();
     *STDIN_INSTALL_KEY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = key;
     Ok(())
 }
@@ -93,27 +93,27 @@ pub(super) fn claim_install_key_stdin() -> Result<(), String> {
 /// leaves the daemon without a key: no connection proves itself with one.
 pub(crate) fn install_key_from_launcher(mux: &cmux_tui_core::Mux, fd: Option<i32>) {
     if let Some(key) = launcher_key(fd) {
-        cmux_tui_core::server::install_frontend_key(mux, key);
+        cmux_tui_core_server::install_frontend_key(mux, key);
     }
 }
 
 #[cfg(unix)]
-fn launcher_key(fd: Option<i32>) -> Option<cmux_tui_core::server::FrontendKey> {
+fn launcher_key(fd: Option<i32>) -> Option<cmux_tui_core_server::FrontendKey> {
     use std::os::fd::FromRawFd;
     let fd = fd?;
     // SAFETY: `claim_inherited_fd` validated this inherited descriptor, and
     // this is its only use; the File closes it on drop.
     let pipe = unsafe { std::fs::File::from_raw_fd(fd) };
-    cmux_tui_core::server::read_frontend_key(pipe).ok()
+    cmux_tui_core_server::read_frontend_key(pipe).ok()
 }
 
 #[cfg(windows)]
-fn launcher_key(_fd: Option<i32>) -> Option<cmux_tui_core::server::FrontendKey> {
+fn launcher_key(_fd: Option<i32>) -> Option<cmux_tui_core_server::FrontendKey> {
     STDIN_INSTALL_KEY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
 }
 
 #[cfg(not(any(unix, windows)))]
-fn launcher_key(_fd: Option<i32>) -> Option<cmux_tui_core::server::FrontendKey> {
+fn launcher_key(_fd: Option<i32>) -> Option<cmux_tui_core_server::FrontendKey> {
     None
 }
 
@@ -124,7 +124,7 @@ fn launcher_key(_fd: Option<i32>) -> Option<cmux_tui_core::server::FrontendKey> 
 #[cfg(unix)]
 pub(super) fn install_key_pipe(
     command: &mut Command,
-    key: &cmux_tui_core::server::FrontendKey,
+    key: &cmux_tui_core_server::FrontendKey,
 ) -> io::Result<io::PipeReader> {
     use std::os::fd::AsRawFd;
     use std::os::unix::process::CommandExt;
@@ -151,7 +151,7 @@ pub(super) fn install_key_pipe(
 #[cfg(windows)]
 pub(super) fn send_over_stdin(
     child: &mut std::process::Child,
-    key: Option<&cmux_tui_core::server::FrontendKey>,
+    key: Option<&cmux_tui_core_server::FrontendKey>,
 ) {
     if let (Some(key), Some(mut stdin)) = (key, child.stdin.take()) {
         let _ = stdin.write_all(key.to_payload().as_bytes());

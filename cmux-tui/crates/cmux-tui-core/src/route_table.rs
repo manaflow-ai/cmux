@@ -177,7 +177,7 @@ impl<K: Eq + Hash + Clone + RouteKey<V>, V: Clone> RouteTable<K, V> {
 
 impl<K, V> RouteTable<K, V> {
     /// The map as it is now, shared with no copy (a [`RouteSnapshot`]).
-    pub(crate) fn shared(&self) -> Arc<HashMap<K, V>> {
+    pub fn shared(&self) -> Arc<HashMap<K, V>> {
         Arc::clone(&self.0)
     }
 
@@ -190,7 +190,7 @@ impl<K, V> RouteTable<K, V> {
 /// no lock. The session state's guard publishes it when it drops after a change (`signaled_mutex::StateGuard`), so
 /// a reader sees each change once its guard is released, as a reader that waited for the lock would.
 #[derive(Default)]
-pub(crate) struct RouteSnapshot {
+pub struct RouteSnapshot {
     surfaces: Arc<HashMap<SurfaceId, Arc<Surface>>>,
     catalog: Arc<HashMap<TerminalPublicId, Arc<Surface>>>,
     by_runtime: Arc<HashMap<SurfaceId, TerminalPublicId>>,
@@ -199,7 +199,7 @@ pub(crate) struct RouteSnapshot {
 
 impl RouteSnapshot {
     /// The tables of `state`, shared with no copy.
-    pub(crate) fn of(state: &crate::State) -> Self {
+    pub fn of(state: &crate::State) -> Self {
         Self {
             surfaces: state.surfaces.shared(),
             catalog: state.terminal_catalog.shared(),
@@ -209,7 +209,7 @@ impl RouteSnapshot {
     }
 
     /// Whether `state` still has the tables of this snapshot (no route changed since it was taken).
-    pub(crate) fn is_current(&self, state: &crate::State) -> bool {
+    pub fn is_current(&self, state: &crate::State) -> bool {
         state.surfaces.shares(&self.surfaces)
             && state.terminal_catalog.shares(&self.catalog)
             && state.terminal_catalog_by_runtime.shares(&self.by_runtime)
@@ -218,7 +218,7 @@ impl RouteSnapshot {
 
     /// The surface `id` routes to: its placement, else the catalog owner of the runtime `id` names (the lookup of
     /// `Mux::surface`).
-    pub(crate) fn surface(&self, id: SurfaceId) -> Option<Arc<Surface>> {
+    pub fn surface(&self, id: SurfaceId) -> Option<Arc<Surface>> {
         self.surfaces
             .get(&id)
             .or_else(|| self.by_runtime.get(&id).and_then(|terminal| self.catalog.get(terminal)))
@@ -226,14 +226,14 @@ impl RouteSnapshot {
     }
 
     /// The catalog owner of terminal `id` (the lookup of `State::terminal_catalog`).
-    pub(crate) fn catalog_terminal(&self, id: &TerminalPublicId) -> Option<&Arc<Surface>> {
+    pub fn catalog_terminal(&self, id: &TerminalPublicId) -> Option<&Arc<Surface>> {
         self.catalog.get(id)
     }
 
     /// The placed surfaces of each browser content, by the content their resource identity names: the session
     /// snapshot shows a browser's live values only when exactly one surface shows it, as
     /// `State::single_placement_of_content` does.
-    pub(crate) fn browser_surfaces_by_content(
+    pub fn browser_surfaces_by_content(
         &self,
     ) -> HashMap<&crate::resource::ContentPublicId, Vec<&Arc<Surface>>> {
         let mut shown: HashMap<_, Vec<_>> = HashMap::new();
@@ -248,14 +248,14 @@ impl RouteSnapshot {
     }
 
     /// The live terminal whose host id is `terminal_id` (the lookup of `Mux::live_surface_for_terminal`).
-    pub(crate) fn live_terminal(&self, terminal_id: &str) -> Option<Arc<Surface>> {
+    pub fn live_terminal(&self, terminal_id: &str) -> Option<Arc<Surface>> {
         live_terminal(&self.surfaces, &self.catalog, &self.by_host, terminal_id).cloned()
     }
 }
 
 /// The catalog owner the host index names for host id `terminal_id`, if it still carries that identity: the index
 /// is a verified cache (mux/terminal_catalog_index.rs).
-pub(crate) fn indexed_owner<'a>(
+pub fn indexed_owner<'a>(
     catalog: &'a HashMap<TerminalPublicId, Arc<Surface>>,
     by_host: &HashMap<String, TerminalPublicId>,
     terminal_id: &str,
@@ -268,7 +268,7 @@ pub(crate) fn indexed_owner<'a>(
 
 /// The live terminal whose host id is `terminal_id`: the indexed catalog owner while it is placed, else the placement
 /// whose terminal has that identity. The session state and a published snapshot answer with these same tables.
-pub(crate) fn live_terminal<'a>(
+pub fn live_terminal<'a>(
     surfaces: &'a HashMap<SurfaceId, Arc<Surface>>,
     catalog: &'a HashMap<TerminalPublicId, Arc<Surface>>,
     by_host: &HashMap<String, TerminalPublicId>,

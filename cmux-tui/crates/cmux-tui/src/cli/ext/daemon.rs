@@ -63,7 +63,7 @@ impl Daemon {
     ) -> Result<Self, String> {
         let (socket, derived) = crate::cli::wire::resolve_socket_with_origin(global)
             .map_err(|error| crate::cli::wire::resolve_failure_message(&error))?;
-        let stream = cmux_tui_core::server::connect_session_socket(&socket, derived)
+        let stream = cmux_tui_core_server::connect_session_socket(&socket, derived)
             .map_err(|error| crate::cli::wire::connect_failure(&socket, &error))?;
         Self::over(stream, sender, wakes).map_err(|error| error.to_string())
     }

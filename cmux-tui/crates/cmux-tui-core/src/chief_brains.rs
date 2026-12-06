@@ -142,7 +142,7 @@ fn config() -> Option<BrainsConfig> {
 
 /// The Chief home of this daemon's brains config (`home`), when it runs
 /// brains: the default Chief's own brain home, and the root of the others'.
-pub(crate) fn configured_home() -> Option<PathBuf> {
+pub fn configured_home() -> Option<PathBuf> {
     config().map(|config| config.home)
 }
 
@@ -336,7 +336,7 @@ enum Signal {
 /// The supervisor's inbox on the Chief registry host: empty until
 /// [`start`] runs.
 #[derive(Default)]
-pub(crate) struct Slot {
+pub struct Slot {
     sender: Mutex<Option<mpsc::Sender<Signal>>>,
     /// What came before [`start`] ran (the control socket accepts clients
     /// before the owner loop starts the supervisor): a Chief created then
@@ -362,13 +362,13 @@ pub(crate) struct Slot {
 /// the supervisor did not answer in time, it may still start). A create made
 /// while the supervisor starts waits for its real answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum BrainStart {
+pub enum BrainStart {
     Started,
     NotStarted(&'static str),
 }
 
 impl BrainStart {
-    pub(crate) fn wire(&self) -> serde_json::Value {
+    pub fn wire(&self) -> serde_json::Value {
         match self {
             Self::Started => serde_json::json!({"state": "started"}),
             Self::NotStarted(reason) => {
@@ -379,14 +379,14 @@ impl BrainStart {
 }
 
 /// A new Chief's brain outcome, known or to wait for.
-pub(crate) enum BrainPending {
+pub enum BrainPending {
     Ready(BrainStart),
     Wait(mpsc::Receiver<BrainStart>),
 }
 
 impl BrainPending {
     /// The outcome; a supervisor that does not answer in 5 s is an error.
-    pub(crate) fn resolve(self) -> BrainStart {
+    pub fn resolve(self) -> BrainStart {
         match self {
             Self::Ready(start) => start,
             Self::Wait(answer) => answer
@@ -406,7 +406,7 @@ impl Slot {
     /// owner only while its link is up, and the owner's stop ends every
     /// brain (cutting a turn), so a link gap, a start or a backoff must not
     /// let the owner stop. 0 once the supervisor stopped.
-    pub(crate) fn kept(&self) -> usize {
+    pub fn kept(&self) -> usize {
         use std::sync::atomic::Ordering;
         if self.stopped.load(Ordering::Acquire) {
             return 0;
@@ -454,7 +454,7 @@ impl Slot {
     }
 
     /// A mux event: committed messages and typing go to the supervisor.
-    pub(crate) fn observe(&self, event: &ConversationEvent) {
+    pub fn observe(&self, event: &ConversationEvent) {
         let signal = match event {
             ConversationEvent::Changed { conversation, change, .. }
                 if change.get("kind").and_then(|k| k.as_str()) == Some("message") =>
@@ -479,7 +479,7 @@ impl Slot {
     /// brain when it does not run now. The answer says whether a brain
     /// process runs now; `None` while the supervisor has not started yet.
     #[cfg_attr(not(unix), allow(dead_code))]
-    pub(crate) fn start_for_control(&self, chief: &str) -> Option<mpsc::Receiver<bool>> {
+    pub fn start_for_control(&self, chief: &str) -> Option<mpsc::Receiver<bool>> {
         let sender = self.sender.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(sender) = sender.as_ref() {
             let (reply, answer) = mpsc::channel();
@@ -494,7 +494,7 @@ impl Slot {
     /// A committed registry write (not a replay). For a new Chief, what
     /// happens to its brain: known now, or the supervisor's answer to wait
     /// for (never under the registry lock: the supervisor reads it).
-    pub(crate) fn chief_written(
+    pub fn chief_written(
         &self,
         record: &ChiefRecord,
         created: bool,
@@ -621,7 +621,7 @@ pub fn start(mux: &Arc<Mux>, socket: &Path) -> Option<ChiefBrains> {
 /// `OPTCHAT_CHIEF_*` values it reads before `MUX_HARNESS` and its defaults.
 /// The brain's own `engine.json` (`cmux chief engine`) still wins, so a
 /// switch made later is not undone at the next start.
-pub(crate) fn record_engine_env(engine: &crate::chief_registry::Engine) -> Vec<(String, String)> {
+pub fn record_engine_env(engine: &crate::chief_registry::Engine) -> Vec<(String, String)> {
     [
         ("OPTCHAT_CHIEF_HARNESS", &engine.harness),
         ("OPTCHAT_CHIEF_MODEL", &engine.model),

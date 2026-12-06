@@ -201,7 +201,7 @@ pub(super) fn start_surface_thread(
 /// `browser-surface-<id>-worker` thread (perf100 tui lane: 353 such threads,
 /// each parked for good, in one Chief daemon). Dropping the last sender
 /// kicks too, so the lane sees the queue disconnect.
-pub(crate) struct BrowserCommandTx {
+pub struct BrowserCommandTx {
     /// `None` only inside `drop`.
     tx: Option<SyncSender<SequencedBrowserCommand>>,
     lane: Arc<OnceLock<Lane>>,

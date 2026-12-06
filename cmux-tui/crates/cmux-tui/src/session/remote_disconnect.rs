@@ -15,7 +15,7 @@ pub(super) const SHUTDOWN_PENDING_GRACE: Duration = Duration::from_secs(7);
 /// stable code, or the message of a daemon that predates the code.
 pub(super) fn is_shutdown_pending_refusal(code: Option<&str>, error: &str) -> bool {
     match code {
-        Some(code) => code == cmux_tui_core::server::DAEMON_SHUTDOWN_PENDING_CODE,
+        Some(code) => code == cmux_tui_core_server::DAEMON_SHUTDOWN_PENDING_CODE,
         None => error == "daemon shutdown is in progress; request was not executed",
     }
 }

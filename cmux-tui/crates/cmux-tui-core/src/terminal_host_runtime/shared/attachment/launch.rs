@@ -74,7 +74,7 @@ pub fn adopt_terminal_host(
     Ok(attachment)
 }
 
-pub(crate) fn adopt_current_terminal_host(
+pub fn adopt_current_terminal_host(
     record: TerminalHostRecord,
     record_path: PathBuf,
 ) -> anyhow::Result<HostAttachment> {
@@ -87,7 +87,7 @@ pub(crate) fn adopt_current_terminal_host(
     )
 }
 
-pub(crate) fn adopt_terminal_host_with_kitty_limits(
+pub fn adopt_terminal_host_with_kitty_limits(
     record: TerminalHostRecord,
     record_path: PathBuf,
     ceiling: KittyGraphicsLimits,
@@ -130,7 +130,7 @@ pub(crate) fn adopt_terminal_host_with_kitty_limits(
 /// environment and size reach the host only now, in its Launch frame, with
 /// the workspace its first record names (`workspace_key`, empty for none).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn launch_terminal_host_from(
+pub fn launch_terminal_host_from(
     options: &SurfaceOptions,
     root: &Path,
     default_colors: DefaultColors,
@@ -154,12 +154,12 @@ pub(crate) fn launch_terminal_host_from(
 }
 
 /// The default colors, cell pixel size and Kitty limits a host starts with.
-pub(crate) type HostPresentation = (DefaultColors, (u16, u16), KittyGraphicsLimits);
+pub type HostPresentation = (DefaultColors, (u16, u16), KittyGraphicsLimits);
 
 /// [`launch_terminal_host_from`] whose host applies `seed` (VT replay) to
 /// its parser before the child's first byte and never writes it to the PTY
 /// (cx-6so.49 L2: a respawned terminal shows its previous screen).
-pub(crate) fn launch_terminal_host_seeded(
+pub fn launch_terminal_host_seeded(
     options: &SurfaceOptions,
     root: &Path,
     presentation: HostPresentation,

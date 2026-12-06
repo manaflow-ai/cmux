@@ -8,41 +8,47 @@
 //! [`MuxEvent`]s and read surface state; they never own terminal state
 //! themselves, which is what makes the backend attachable.
 
-// `cmux_tui_core::` paths resolve here too: server/identify_reply.rs compiles a
-// file written for the cmux-tui binary crate into this one.
-extern crate self as cmux_tui_core;
-
-mod access_request_store;
+#[doc(hidden)]
+pub mod access_request_store;
+#[doc(hidden)]
+pub mod activity_stream;
 mod agent_hook_question;
-mod agent_hooks;
+#[doc(hidden)]
+pub mod agent_hooks;
 pub mod agent_launch;
 pub mod agent_message_prompt;
 pub mod agent_start_launch;
 mod agent_status;
 #[cfg(unix)]
-mod agent_transfer_state;
+#[doc(hidden)]
+pub mod agent_transfer_state;
 pub mod agent_view;
 pub mod agy_model;
-mod apps;
+#[doc(hidden)]
+pub mod apps;
 pub mod packed_catalogs;
 pub mod route_table;
 /// Daemon primitives; the cmux-tui-util crate, re-exported at the old paths.
 pub use cmux_tui_util::backoff;
 pub use cmux_tui_util::retry;
-mod browser;
+#[doc(hidden)]
+pub mod browser;
 pub mod browser_host;
 mod browser_host_history;
-mod browser_provider;
+#[doc(hidden)]
+pub mod browser_provider;
 /// The Linux and Windows Computer Use worker the daemon supervises.
 pub mod computer_use_host;
 /// Computer Use sessions whose owner is gone: not listed, ended on the worker.
 mod computer_use_reaper;
 /// Where the daemon finds the first-party app packages (cx-0uo1, cx-e0cs).
 pub mod first_party_dir;
-#[cfg(all(test, unix))]
-mod fork_tests;
+#[cfg(all(any(test, feature = "test-support"), unix))]
+#[doc(hidden)]
+pub mod fork_tests;
 #[cfg(unix)]
-mod forum_owner;
+#[doc(hidden)]
+pub mod forum_owner;
 pub mod live_auto;
 mod lock_rank;
 /// The machine-state sockets: the daemon's for the app, and `cmux vm new --wait`'s (cmux-tui vm_ready.rs).
@@ -50,43 +56,63 @@ mod lock_rank;
 pub mod machine_state_push;
 pub mod remote_host;
 /// `list-workspaces {since}` state that `Mux` holds; the request side is `server::list_workspaces_delta`.
-pub(crate) mod workspace_delta;
+#[doc(hidden)]
+pub mod workspace_delta;
 /// The cloud conversations proxy; its own crate, re-exported at the old path.
 pub use cmux_tui_cloud_conversations as cloud_conversations;
-mod chat_mark_error;
+#[doc(hidden)]
+pub mod chat_mark_error;
 pub mod chief_brains;
-mod chief_registry;
-mod client_public_id;
-mod clients_port;
+#[doc(hidden)]
+pub mod chief_registry;
+#[doc(hidden)]
+pub mod client_public_id;
+#[doc(hidden)]
+pub mod clients_port;
 #[cfg(any(unix, windows))]
-mod clipboard_read_signal;
-mod command_context;
-mod conversation_drafts;
-mod conversation_inbox_once;
-mod conversation_live;
-mod conversation_search;
-mod conversation_store;
+#[doc(hidden)]
+pub mod clipboard_read_signal;
+#[doc(hidden)]
+pub mod command_context;
+#[doc(hidden)]
+pub mod conversation_drafts;
+#[doc(hidden)]
+pub mod conversation_inbox_once;
+#[doc(hidden)]
+pub mod conversation_live;
+#[doc(hidden)]
+pub mod conversation_search;
+#[doc(hidden)]
+pub mod conversation_store;
 pub mod daemon_env;
-mod server_hooks;
-mod thread_qos;
-use cmux_tui_util::debug_spans;
+#[doc(hidden)]
+pub mod server_hooks;
+#[doc(hidden)]
+pub mod thread_qos;
+#[doc(hidden)]
+pub use cmux_tui_util::debug_spans;
 #[cfg(unix)]
 pub mod blob_fetch;
-mod browser_profile_ops;
+#[doc(hidden)]
+pub mod browser_profile_ops;
 mod browser_site_engines;
 pub mod device_setup;
 pub mod diagnostics;
-mod event_bus;
+#[doc(hidden)]
+pub mod event_bus;
 pub mod feed_client;
 #[cfg(unix)]
-pub mod fs_ops;
-mod git_ops;
+pub use cmux_tui_fs_ops as fs_ops;
+#[doc(hidden)]
+pub mod git_ops;
 #[cfg(unix)]
-pub mod git_seed;
-mod history_ops;
+pub use cmux_git_seed as git_seed;
+#[doc(hidden)]
+pub mod history_ops;
 pub mod history_search;
 /// `language_packs.ensure`: the app's languages, downloaded on first use.
-pub(crate) mod language_packs;
+#[doc(hidden)]
+pub mod language_packs;
 #[cfg(unix)]
 pub mod live_sync;
 #[cfg(unix)]
@@ -98,23 +124,32 @@ pub mod projection_ns;
 pub mod tool_packs;
 /// The image paste spool; the cmux-tui-image-paste crate, re-exported at the old path.
 #[cfg(unix)]
-use cmux_tui_image_paste::image_paste;
+#[doc(hidden)]
+pub use cmux_tui_image_paste::image_paste;
 mod journal_checkpoint;
 mod journal_hooks;
-mod journal_ingress;
-mod journal_kernel;
-mod journal_plugin;
+#[doc(hidden)]
+pub mod journal_ingress;
+#[doc(hidden)]
+pub mod journal_kernel;
+#[doc(hidden)]
+pub mod journal_plugin;
 mod journal_reducers;
 pub mod launch_credential;
-mod launch_snapshot_flush;
+#[doc(hidden)]
+pub mod launch_snapshot_flush;
 pub use cmux_tui_util::machine_name;
-mod model;
-mod mux;
+#[doc(hidden)]
+pub mod model;
+#[doc(hidden)]
+pub mod mux;
 /// Remote access state; the cmux-tui-remote-access crate, re-exported at the old paths.
-use cmux_tui_remote_access::pairing;
+#[doc(hidden)]
+pub use cmux_tui_remote_access::pairing;
 mod output_store;
 /// `RecoverPoison` and `JsonFields` (panic-free lane).
-mod panic_free;
+#[doc(hidden)]
+pub mod panic_free;
 mod paste_pacing;
 mod program_resume;
 mod program_status;
@@ -126,49 +161,67 @@ mod pty_write;
 mod pty_write_marks;
 pub mod session_ledger;
 /// A mutex-guarded value whose readers load a published projection without the lock (R-DAEMON-STATE).
-use cmux_tui_util::published;
+#[doc(hidden)]
+pub use cmux_tui_util::published;
 mod terminal_title;
-use cmux_tui_remote_access::remote_relay_state;
-mod login_shell;
+#[doc(hidden)]
+pub use cmux_tui_remote_access::remote_relay_state;
+#[doc(hidden)]
+pub mod login_shell;
 /// The R-DAEMON-STATE stage switches (one per stage, deleted when the stage passes).
-mod rds_switch;
+#[doc(hidden)]
+pub mod rds_switch;
 pub mod release;
-mod request_origin;
+#[doc(hidden)]
+pub mod request_origin;
 pub mod resource;
-mod resource_api;
+#[doc(hidden)]
+pub mod resource_api;
 mod resource_mutation;
 pub mod resource_name;
-mod resource_router;
+#[doc(hidden)]
+pub mod resource_router;
 mod resource_screen;
 mod resource_selector;
 mod resource_tab;
-mod restore_progress;
+#[doc(hidden)]
+pub mod restore_progress;
 pub mod safe_mode_flag;
-mod scripts;
+#[doc(hidden)]
+pub mod scripts;
 pub mod scrolled_back_anchor;
 mod serial_lanes;
 mod session_shutdown;
-mod shell_history;
+#[doc(hidden)]
+pub mod shell_history;
 mod shell_integration;
 #[cfg(unix)]
-mod shell_runs;
+#[doc(hidden)]
+pub mod shell_runs;
 mod shell_state;
 pub mod startup_timings;
 use cmux_tui_util::short_id;
-mod sidebar_resource;
+#[doc(hidden)]
+pub mod sidebar_resource;
 pub mod sizing_policy;
-mod state;
+#[doc(hidden)]
+pub mod state;
 pub mod store_schemas;
 pub mod wait_pattern;
-use cmux_tui_util::stream_interrupt;
+#[doc(hidden)]
+pub use cmux_tui_util::stream_interrupt;
 #[cfg(unix)]
 mod holder_runtime;
 #[cfg(feature = "hotpatch")]
 pub mod hotpatch;
-mod surface;
-mod tab_projection;
-mod tasks_link;
-mod terminal_activity;
+#[doc(hidden)]
+pub mod surface;
+#[doc(hidden)]
+pub mod tab_projection;
+#[doc(hidden)]
+pub mod tasks_link;
+#[doc(hidden)]
+pub mod terminal_activity;
 #[cfg(unix)]
 mod terminal_backend;
 mod terminal_end;
@@ -178,13 +231,17 @@ mod terminal_loss_cause;
 mod terminal_loss_log;
 mod terminal_metadata;
 mod terminal_tail;
-mod tree_reply_flight;
-mod tree_reply_text;
+#[doc(hidden)]
+pub mod tree_reply_flight;
+#[doc(hidden)]
+pub mod tree_reply_text;
 pub use cmux_tui_util::terminal_respawn_text;
 #[cfg(test)]
 mod walk_counters;
-mod worker_admission;
-mod workspace_registry;
+#[doc(hidden)]
+pub mod worker_admission;
+#[doc(hidden)]
+pub mod workspace_registry;
 /// A synthetic registry of a long-lived owner's shape (startup measurements).
 pub use workspace_registry::synth as synth_registry;
 
@@ -197,14 +254,18 @@ pub use cmux_tui_platform::platform;
 #[cfg(unix)]
 use cmux_tui_platform::process_identity;
 pub use cmux_tui_platform::process_resources;
-mod protocol_key;
-pub mod server;
-mod server_protocol;
+#[doc(hidden)]
+pub mod protocol_key;
+#[doc(hidden)]
+pub mod server_protocol;
 pub mod session_state_import;
-mod socket_path;
+#[doc(hidden)]
+pub mod socket_path;
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
-mod starter;
-mod tree_wire;
+#[doc(hidden)]
+pub mod starter;
+#[doc(hidden)]
+pub mod tree_wire;
 // The terminal host's wire is its own crate (cmux-remote and acpmux build without this one).
 pub use cmux_terminal_host_protocol::{net_keepalive, terminal_host, terminal_host_protocol};
 pub mod terminal_host_runtime;
@@ -241,7 +302,8 @@ pub use layout::{
 pub use model::{
     ColumnDock, DockEdge, DockMode, DockRole, Node, Pane, Screen, State, ViewportColumn, Workspace,
 };
-pub(crate) use mux::BatchCloseTarget;
+#[doc(hidden)]
+pub use mux::BatchCloseTarget;
 #[cfg(any(unix, windows))]
 pub use mux::process_census;
 pub use mux::program_resume::AgentResumeMatcher;

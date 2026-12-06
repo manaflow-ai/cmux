@@ -26,7 +26,7 @@ impl Mux {
 
     /// Whether workspace `workspace_key` is incognito. A registry error
     /// reads as incognito (fail closed: history off, nothing kept).
-    pub(crate) fn workspace_key_is_ephemeral(&self, workspace_key: &str) -> bool {
+    pub fn workspace_key_is_ephemeral(&self, workspace_key: &str) -> bool {
         if self
             .incognito_workspace_keys
             .lock()
@@ -51,7 +51,7 @@ impl Mux {
 
     /// [`Self::terminal_spawn_options`] for a terminal of `workspace_key`:
     /// an incognito workspace's shell starts with history off.
-    pub(crate) fn terminal_spawn_options_in(
+    pub fn terminal_spawn_options_in(
         &self,
         cwd: Option<String>,
         command: Option<Vec<String>>,

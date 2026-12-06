@@ -227,7 +227,7 @@ impl RenderAttachFrameReceiver {
     }
 
     /// Wakes a blocked `recv_until_interrupted` when `interrupt` fires.
-    pub(crate) fn wake_on(&self, interrupt: &crate::stream_interrupt::StreamInterrupt) {
+    pub fn wake_on(&self, interrupt: &crate::stream_interrupt::StreamInterrupt) {
         let state = Arc::downgrade(&self.state);
         interrupt.on_fire(move || {
             if let Some(state) = state.upgrade() {
@@ -239,7 +239,7 @@ impl RenderAttachFrameReceiver {
 
     /// Blocks for an event. Returns `Timeout` once `interrupt` has fired
     /// and nothing is queued.
-    pub(crate) fn recv_until_interrupted(
+    pub fn recv_until_interrupted(
         &self,
         interrupt: &crate::stream_interrupt::StreamInterrupt,
     ) -> Result<RenderAttachFrame, RecvTimeoutError> {
@@ -367,5 +367,5 @@ pub(super) struct InitialGraphicsSnapshot {
     snapshot: Arc<ghostty_vt::KittyGraphicsSnapshot>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) type FrameProducerTestHook = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;

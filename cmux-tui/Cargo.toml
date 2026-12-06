@@ -62,12 +62,15 @@ members = [
     "crates/cmux-browser-host",
     "crates/cmux-git",
     "crates/cmux-git-cache",
+    "crates/cmux-git-seed",
+    "crates/cmux-tui-fs-ops",
     "crates/cmux-transport-rewrite",
     "crates/cmux-worktree-care",
     "crates/cmux-conductor-import",
     "crates/cmux-migrate",
     "crates/cmux-classic-import",
     "crates/cmux-tui-core",
+    "crates/cmux-tui-core-server",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
     "crates/cmux-tui-image-paste",
@@ -286,12 +289,15 @@ default-members = [
     "crates/cmux-browser-host",
     "crates/cmux-git",
     "crates/cmux-git-cache",
+    "crates/cmux-git-seed",
+    "crates/cmux-tui-fs-ops",
     "crates/cmux-transport-rewrite",
     "crates/cmux-worktree-care",
     "crates/cmux-conductor-import",
     "crates/cmux-migrate",
     "crates/cmux-classic-import",
     "crates/cmux-tui-core",
+    "crates/cmux-tui-core-server",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
     "crates/cmux-tui-image-paste",
@@ -503,8 +509,11 @@ cmux-tailnet-front = { path = "crates/cmux-tailnet-front" }
 ghostty-vt-sys = { path = "crates/ghostty-vt-sys" }
 ghostty-vt = { path = "crates/ghostty-vt" }
 cmux-tui-core = { path = "crates/cmux-tui-core" }
+cmux-tui-core-server = { path = "crates/cmux-tui-core-server" }
 cmux-git = { path = "crates/cmux-git" }
 cmux-git-cache = { path = "crates/cmux-git-cache" }
+cmux-git-seed = { path = "crates/cmux-git-seed" }
+cmux-tui-fs-ops = { path = "crates/cmux-tui-fs-ops" }
 cmux-transport-rewrite = { path = "crates/cmux-transport-rewrite" }
 cmux-supervise-core = { path = "crates/cmux-supervise-core" }
 cmux-file-lock = { path = "crates/cmux-file-lock" }

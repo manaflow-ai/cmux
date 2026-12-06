@@ -12,7 +12,7 @@ use crate::state::stash_store;
 use crate::state::store::StateCommit;
 use crate::{Mux, ResourceTarget};
 
-pub(crate) fn handles(operation: ResourceOperation) -> bool {
+pub fn handles(operation: ResourceOperation) -> bool {
     use ResourceOperation as Op;
     matches!(
         operation,
@@ -180,7 +180,7 @@ fn result(mux: &Mux, commit: StateCommit) -> Result<Value, ResourceError> {
     mutation_result(mux, commit.result, commit.revision, commit.replayed)
 }
 
-pub(crate) fn dispatch(
+pub fn dispatch(
     mux: &Arc<Mux>,
     request: ParsedResourceRequest,
 ) -> Result<Value, ResourceError> {

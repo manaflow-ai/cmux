@@ -19,64 +19,64 @@ use serde_json::Value;
 
 /// A score halves every three days (the palette's former UserDefaults
 /// history used the same half-life, so imported scores keep their meaning).
-pub(crate) const HALF_LIFE_MS: u64 = 3 * 24 * 60 * 60 * 1000;
+pub const HALF_LIFE_MS: u64 = 3 * 24 * 60 * 60 * 1000;
 /// A learned pick halves every seven days.
-pub(crate) const PICK_HALF_LIFE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+pub const PICK_HALF_LIFE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// Rows kept; the least recently used row goes first beyond this.
-pub(crate) const MAX_ENTRIES: usize = 500;
+pub const MAX_ENTRIES: usize = 500;
 /// Query starts kept for learned picks, and rows kept per query start.
-pub(crate) const MAX_PICK_PREFIXES: usize = 512;
-pub(crate) const MAX_PICKS_PER_PREFIX: usize = 8;
+pub const MAX_PICK_PREFIXES: usize = 512;
+pub const MAX_PICKS_PER_PREFIX: usize = 8;
 /// Learned picks are kept for query starts of 1 to this many characters.
-pub(crate) const MAX_PICK_PREFIX_CHARS: usize = 8;
+pub const MAX_PICK_PREFIX_CHARS: usize = 8;
 /// The longest row key (`action:<id>`, `setting:<id>`, `workspace:<id>`).
-pub(crate) const MAX_KEY_CHARS: usize = 512;
+pub const MAX_KEY_CHARS: usize = 512;
 /// A row or pick decayed below this is forgotten at the next use (about
 /// 20 half-lives: two months for a row, five months for a pick).
-pub(crate) const FORGET_BELOW: f64 = 1e-6;
+pub const FORGET_BELOW: f64 = 1e-6;
 /// Rows that may be hidden at once.
-pub(crate) const MAX_HIDDEN: usize = 2048;
+pub const MAX_HIDDEN: usize = 2048;
 /// The largest score an imported row keeps (a damaged former history must
 /// not overflow the sum to infinity, which would not serialize).
-pub(crate) const MAX_IMPORTED_SCORE: f64 = 1e6;
+pub const MAX_IMPORTED_SCORE: f64 = 1e6;
 /// Rows one import may carry.
-pub(crate) const MAX_IMPORT_ENTRIES: usize = MAX_ENTRIES;
+pub const MAX_IMPORT_ENTRIES: usize = MAX_ENTRIES;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Entry {
+pub struct Entry {
     /// The decayed use count as of `last_used_ms`.
-    pub(crate) score: f64,
-    pub(crate) last_used_ms: u64,
+    pub score: f64,
+    pub last_used_ms: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Document {
+pub struct Document {
     #[serde(default)]
-    pub(crate) revision: u64,
+    pub revision: u64,
     #[serde(default)]
-    pub(crate) entries: BTreeMap<String, Entry>,
+    pub entries: BTreeMap<String, Entry>,
     /// Normalized query start -> the rows picked for it.
     #[serde(default)]
-    pub(crate) picks: BTreeMap<String, Picks>,
+    pub picks: BTreeMap<String, Picks>,
     /// Sources already imported, so each imports once.
     #[serde(default)]
-    pub(crate) imported: Vec<String>,
+    pub imported: Vec<String>,
     /// Rows the user hid from the palette (shown again only by an explicit show).
     #[serde(default)]
-    pub(crate) hidden: std::collections::BTreeSet<String>,
+    pub hidden: std::collections::BTreeSet<String>,
     /// Keys a newer daemon wrote, kept verbatim (L5).
     #[serde(flatten)]
-    pub(crate) extra: BTreeMap<String, Value>,
+    pub extra: BTreeMap<String, Value>,
 }
 
 /// The rows picked for one query start, and the latest of them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Picks {
+pub struct Picks {
     #[serde(default)]
-    pub(crate) rows: BTreeMap<String, Entry>,
+    pub rows: BTreeMap<String, Entry>,
     /// The row picked most recently for this query start.
     #[serde(default)]
-    pub(crate) last: String,
+    pub last: String,
 }
 
 fn decay(entry: &Entry, now_ms: u64, half_life_ms: u64) -> f64 {
@@ -85,24 +85,24 @@ fn decay(entry: &Entry, now_ms: u64, half_life_ms: u64) -> f64 {
 }
 
 /// A row's score decayed from `entry.last_used_ms` to `now_ms`.
-pub(crate) fn decayed(entry: &Entry, now_ms: u64) -> f64 {
+pub fn decayed(entry: &Entry, now_ms: u64) -> f64 {
     decay(entry, now_ms, HALF_LIFE_MS)
 }
 
 /// A learned pick decayed to `now_ms`.
-pub(crate) fn decayed_pick(entry: &Entry, now_ms: u64) -> f64 {
+pub fn decayed_pick(entry: &Entry, now_ms: u64) -> f64 {
     decay(entry, now_ms, PICK_HALF_LIFE_MS)
 }
 
 /// The query as learned picks key it: trimmed, lowercased, inner runs of
 /// white space as one space.
-pub(crate) fn normalized_query(query: &str) -> String {
+pub fn normalized_query(query: &str) -> String {
     query.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
 /// The query starts a pick is recorded under: 1 to
 /// [`MAX_PICK_PREFIX_CHARS`] characters of the normalized query.
-pub(crate) fn pick_prefixes(query: &str) -> Vec<String> {
+pub fn pick_prefixes(query: &str) -> Vec<String> {
     let normalized = normalized_query(query);
     let chars: Vec<char> = normalized.chars().collect();
     (1..=chars.len().min(MAX_PICK_PREFIX_CHARS))
@@ -149,14 +149,14 @@ fn newest(picks: &Picks) -> (u64, f64) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Reject {
+pub enum Reject {
     KeyRequired,
     KeyTooLong,
     SourceRequired,
 }
 
 impl Reject {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::KeyRequired => "key_required",
             Self::KeyTooLong => "key_too_long",
@@ -177,7 +177,7 @@ fn check_key(key: &str) -> Result<(), Reject> {
 
 /// One use of row `key` at `now_ms`, run for `query` (empty: picked with no
 /// query, so no learned pick).
-pub(crate) fn record(
+pub fn record(
     document: &Document,
     key: &str,
     query: &str,
@@ -205,7 +205,7 @@ pub(crate) fn record(
 
 /// Hides row `key` from the palette, or shows it again. Hiding an already
 /// hidden row (or showing a shown one) changes nothing.
-pub(crate) fn set_hidden(document: &Document, key: &str, hidden: bool) -> Result<Document, Reject> {
+pub fn set_hidden(document: &Document, key: &str, hidden: bool) -> Result<Document, Reject> {
     check_key(key)?;
     if document.hidden.contains(key) == hidden {
         return Ok(document.clone());
@@ -228,7 +228,7 @@ fn insert_bounded(set: &mut std::collections::BTreeSet<String>, key: &str) {
 
 /// Reset Ranking: forgets every use and learned pick of row `key`. A row
 /// with no history changes nothing.
-pub(crate) fn forget(document: &Document, key: &str) -> Result<Document, Reject> {
+pub fn forget(document: &Document, key: &str) -> Result<Document, Reject> {
     check_key(key)?;
     let has_picks = document.picks.values().any(|picks| picks.rows.contains_key(key));
     if !document.entries.contains_key(key) && !has_picks {
@@ -257,7 +257,7 @@ pub(crate) fn forget(document: &Document, key: &str) -> Result<Document, Reject>
 /// source never imports twice) once: each score is decayed to `now_ms` and
 /// added to the row's score. A source imported before changes nothing.
 /// Invalid keys in `entries` are skipped.
-pub(crate) fn import(
+pub fn import(
     document: &Document,
     source: &str,
     entries: &[(String, Entry)],

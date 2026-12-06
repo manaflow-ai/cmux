@@ -28,12 +28,12 @@ use crate::Mux;
 use crate::resource::{ResourceError, ResourceOperation};
 
 /// Advertised in identify: the daemon answers `theme.scheme.*`.
-pub(crate) const CAPABILITY: &str = "theme-scheme-v1";
+pub const CAPABILITY: &str = "theme-scheme-v1";
 /// Advertised in identify: the daemon answers `theme.slots.resolve`.
-pub(crate) const SLOTS_CAPABILITY: &str = "theme-slots-v1";
+pub const SLOTS_CAPABILITY: &str = "theme-slots-v1";
 
 /// Most pixels `from_image` takes (256 x 256).
-pub(crate) const MAX_IMAGE_PIXELS: u64 = 256 * 256;
+pub const MAX_IMAGE_PIXELS: u64 = 256 * 256;
 
 pub(super) fn dispatch(
     mux: &Arc<Mux>,
@@ -79,7 +79,7 @@ fn hex(color: Rgb) -> String {
 }
 
 /// A scheme as the catalog's `ThemeScheme`.
-pub(crate) fn scheme_json(scheme: &Scheme) -> Value {
+pub fn scheme_json(scheme: &Scheme) -> Value {
     let optional = |color: Option<Rgb>| color.map_or(Value::Null, |c| Value::String(hex(c)));
     json!({
         "name": scheme.name,
@@ -99,7 +99,7 @@ pub(crate) fn scheme_json(scheme: &Scheme) -> Value {
 /// `{text, file?, from?, to?}`: reads `text` (format `from`, else detected
 /// from `file`'s extension and the text) and writes it as `to` (Ghostty by
 /// default).
-pub(crate) fn convert(fields: &Map<String, Value>) -> Result<Value, ResourceError> {
+pub fn convert(fields: &Map<String, Value>) -> Result<Value, ResourceError> {
     let text = string(fields, "text")
         .ok_or_else(|| ResourceError::validation_invalid(Some("text"), "text is required"))?;
     let file = string(fields, "file").unwrap_or("scheme");
@@ -118,7 +118,7 @@ pub(crate) fn convert(fields: &Map<String, Value>) -> Result<Value, ResourceErro
 
 /// `{name, format?}`: the installed theme `name` written as `format`
 /// (base16 by default).
-pub(crate) fn export(fields: &Map<String, Value>, env: &Env) -> Result<Value, ResourceError> {
+pub fn export(fields: &Map<String, Value>, env: &Env) -> Result<Value, ResourceError> {
     let name = string(fields, "name")
         .ok_or_else(|| ResourceError::validation_invalid(Some("name"), "name is required"))?;
     let to = format_field(fields, "format")?.unwrap_or(SchemeFormat::Base16);
@@ -151,7 +151,7 @@ pub(crate) fn export(fields: &Map<String, Value>, env: &Env) -> Result<Value, Re
 /// `{width, height, channels, pixels, appearance?, format?}`: the scheme of
 /// an image's pixels (base64 RGB or RGBA rows), with its accent and glass
 /// tint, written as `format` (Ghostty by default).
-pub(crate) fn from_image(fields: &Map<String, Value>) -> Result<Value, ResourceError> {
+pub fn from_image(fields: &Map<String, Value>) -> Result<Value, ResourceError> {
     let number = |key: &str| {
         fields.get(key).and_then(Value::as_u64).ok_or_else(|| {
             ResourceError::validation_invalid(Some(key), format!("{key} is required"))
@@ -211,7 +211,7 @@ pub(crate) fn from_image(fields: &Map<String, Value>) -> Result<Value, ResourceE
 /// design-token spring and fade overrides, clamped to `cmux.motion/1`; all empty
 /// when the file has none), so a theme file edit reaches the chrome's motion on
 /// the path that already re-asks on every change.
-pub(crate) fn resolve_slots(fields: &Map<String, Value>) -> Result<Value, ResourceError> {
+pub fn resolve_slots(fields: &Map<String, Value>) -> Result<Value, ResourceError> {
     let text = string(fields, "text")
         .ok_or_else(|| ResourceError::validation_invalid(Some("text"), "text is required"))?;
     let name =

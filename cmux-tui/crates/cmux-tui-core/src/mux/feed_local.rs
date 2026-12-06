@@ -46,12 +46,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The wire code of a refused feed op, for the raw protocol's `error_code`.
-pub(crate) fn feed_error_code(error: &anyhow::Error) -> Option<String> {
+pub fn feed_error_code(error: &anyhow::Error) -> Option<String> {
     error.downcast_ref::<FeedError>().map(|error| error.code().to_string())
 }
 
 /// What `ack-tab-notifications` could not read: items owned elsewhere.
-pub(crate) fn refused_json(refused: &[FeedError]) -> Value {
+pub fn refused_json(refused: &[FeedError]) -> Value {
     Value::Array(
         refused
             .iter()
@@ -105,7 +105,7 @@ impl Mux {
     /// that acknowledges on the event reads the committed item.
     #[allow(clippy::too_many_arguments)]
     #[track_caller]
-    pub(crate) fn commit_notification_effect(
+    pub fn commit_notification_effect(
         &self,
         actor: &crate::Actor,
         idempotency_key: &str,
@@ -502,7 +502,7 @@ impl Mux {
     /// installed. The feed is not copied when no matching item is unread.
     /// `notification.clear` and the close paths use it, so no unread item
     /// outlives what it points at. Returns whether reads were written.
-    pub(crate) fn read_feed_items_in(
+    pub fn read_feed_items_in(
         &self,
         matches: impl Fn(&Item) -> bool,
         commit: impl FnOnce(
@@ -520,7 +520,7 @@ impl Mux {
     /// `read_feed_items_in` whose selection is resolved under the feed lock
     /// (`resolve`), so no notification can commit its ring and item between
     /// what the selection saw and the items it reads.
-    pub(crate) fn read_feed_items_resolved<S>(
+    pub fn read_feed_items_resolved<S>(
         &self,
         resolve: impl FnOnce() -> S,
         matches: impl Fn(&S, &Item) -> bool,
@@ -560,7 +560,7 @@ impl Mux {
 
     /// A closed terminal: read its open items and drop its ring, in one step
     /// under the feed lock.
-    pub(crate) fn close_terminal_feed_items(&self, terminal: &TerminalPublicId) {
+    pub fn close_terminal_feed_items(&self, terminal: &TerminalPublicId) {
         let of_terminal = |item: &Item| item.context.terminal.as_deref() == Some(terminal.as_str());
         let result = self.read_feed_items_in(of_terminal, |extra, _| {
             self.write_feed_reads(extra)?;
@@ -574,7 +574,7 @@ impl Mux {
     /// A closed placement: read the open items of tabs without a terminal
     /// (a browser tab) that are gone, and drop its ring, under the feed lock.
     /// Terminal items follow the terminal (`close_terminal_feed_items`).
-    pub(crate) fn close_placement_feed_items(&self, surface: SurfaceId) {
+    pub fn close_placement_feed_items(&self, surface: SurfaceId) {
         let live: HashSet<String> = self.with_state(|state| {
             state.resource_indexes.tab_ids.values().map(|tab| tab.as_str().to_string()).collect()
         });
@@ -604,7 +604,7 @@ impl Mux {
     /// then clear the tab's marker. Returns whether a marker cleared, whether
     /// `ids` were acked (not while an unread item is left), and the unread
     /// items it could not read (owned elsewhere).
-    pub(crate) fn ack_notifications_and_feed(
+    pub fn ack_notifications_and_feed(
         &self,
         ids: &[String],
         terminal: Option<&TerminalPublicId>,

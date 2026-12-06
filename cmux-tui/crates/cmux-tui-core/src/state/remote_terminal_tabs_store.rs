@@ -24,18 +24,18 @@ use crate::workspace_registry::presentation_store::{
 use crate::workspace_registry::{JournalSubject, WorkspaceRegistry};
 use cmux_json::JsonSet as _;
 
-pub(crate) const REMOTE_TERMINAL_TABS_CAPABILITY: &str = "remote-terminal-tabs-v1";
+pub const REMOTE_TERMINAL_TABS_CAPABILITY: &str = "remote-terminal-tabs-v1";
 /// The raw tab `kind` of a remote-terminal tab.
-pub(crate) const REMOTE_TERMINAL_KIND: &str = "remote-terminal";
+pub const REMOTE_TERMINAL_KIND: &str = "remote-terminal";
 /// The frontend record of a remote-terminal tab: no page is loaded.
-pub(crate) const REMOTE_TERMINAL_TAB_URL: &str = "about:blank";
-pub(crate) const REMOTE_TERMINAL_TAB_ENGINE: &str = "webkit";
+pub const REMOTE_TERMINAL_TAB_URL: &str = "about:blank";
+pub const REMOTE_TERMINAL_TAB_ENGINE: &str = "webkit";
 /// Longest accepted session name, in bytes.
-pub(crate) const MAX_SESSION_NAME_BYTES: usize = 255;
+pub const MAX_SESSION_NAME_BYTES: usize = 255;
 /// Largest accepted text snapshot, in UTF-8 bytes.
-pub(crate) const MAX_SNAPSHOT_BYTES: usize = 64 * 1024;
+pub const MAX_SNAPSHOT_BYTES: usize = 64 * 1024;
 
-pub(crate) fn create_remote_terminal_tabs_schema(
+pub fn create_remote_terminal_tabs_schema(
     transaction: &Transaction<'_>,
 ) -> anyhow::Result<()> {
     transaction.execute_batch(
@@ -87,7 +87,7 @@ impl RemoteTerminalRecord {
     }
 
     /// The tab's `remote` object on the wire.
-    pub(crate) fn wire(&self) -> serde_json::Value {
+    pub fn wire(&self) -> serde_json::Value {
         json!({
             "session_id": self.session_id,
             "terminal_id": self.terminal_id,
@@ -146,7 +146,7 @@ pub struct RemoteTerminalChange {
 }
 
 /// Write the reference in the transaction that registers its frontend row.
-pub(crate) fn write_remote_terminal(
+pub fn write_remote_terminal(
     transaction: &Transaction<'_>,
     browser_id: &str,
     record: &RemoteTerminalRecord,
@@ -167,7 +167,7 @@ pub(crate) fn write_remote_terminal(
 
 /// Every remote-terminal record whose placeholder browser is not
 /// tombstoned, keyed by that browser's content id.
-pub(crate) fn read_remote_terminals(
+pub fn read_remote_terminals(
     connection: &Connection,
 ) -> anyhow::Result<HashMap<String, RemoteTerminalRecord>> {
     let mut statement = connection.prepare(
@@ -199,7 +199,7 @@ fn browser_subject(browser_id: &str) -> JournalSubject {
 /// Apply `update` to the record of `browser_id`. A title or session name
 /// change also rewrites the frontend row's title (what a restart restores)
 /// and appends one presentation record; the snapshot is stored silently.
-pub(crate) fn update_remote_terminal(
+pub fn update_remote_terminal(
     registry: &mut WorkspaceRegistry,
     browser_id: &str,
     update: &RemoteTerminalUpdate,
@@ -275,7 +275,7 @@ pub(crate) fn update_remote_terminal(
 }
 
 /// The stored text snapshot of the remote-terminal tab `browser_id`.
-pub(crate) fn read_snapshot(
+pub fn read_snapshot(
     connection: &Connection,
     browser_id: &str,
 ) -> anyhow::Result<Option<String>> {
@@ -292,7 +292,7 @@ pub(crate) fn read_snapshot(
 /// The reference of the remote-terminal tab `tab_id` as a closed-history
 /// record (`remote` plus `title`), so Reopen Closed Tab brings it back as a
 /// remote-terminal tab; `None` when it is no remote-terminal tab.
-pub(crate) fn tab_remote_wire(
+pub fn tab_remote_wire(
     connection: &Connection,
     tab_id: &str,
 ) -> anyhow::Result<Option<serde_json::Value>> {
@@ -322,7 +322,7 @@ pub(crate) fn tab_remote_wire(
 
 impl RemoteTerminalRecord {
     /// The record [`tab_remote_wire`] stored for a closed tab.
-    pub(crate) fn from_wire(value: &serde_json::Value) -> Option<Self> {
+    pub fn from_wire(value: &serde_json::Value) -> Option<Self> {
         Some(Self {
             session_id: value["session_id"].as_str()?.to_string(),
             terminal_id: value["terminal_id"].as_str()?.to_string(),

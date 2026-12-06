@@ -43,8 +43,8 @@
 
 #[cfg(any(unix, windows))]
 pub(super) mod launch;
-pub(crate) mod lazy;
-pub(crate) mod manual;
+pub mod lazy;
+pub mod manual;
 #[cfg(any(unix, windows))]
 mod prefill;
 #[cfg(any(unix, windows))]
@@ -63,7 +63,7 @@ use crate::terminal_host_protocol::TerminalExit;
 #[cfg(any(unix, windows))]
 use crate::terminal_loss_log::Prefilled;
 
-pub(crate) use supervisor::RespawnGuard;
+pub use supervisor::RespawnGuard;
 
 /// Disables respawn for a daemon (tests that exercise dead tabs).
 const DISABLE_ENV: &str = "CMUX_TUI_TEST_DISABLE_RESPAWN";
@@ -121,7 +121,7 @@ const RESPAWN_REASONS: &[&str] = &[
 
 /// The owner's respawn state.
 #[derive(Debug)]
-pub(crate) struct TerminalRespawns {
+pub struct TerminalRespawns {
     disabled: bool,
     delay: Option<Duration>,
     guard: Mutex<RespawnGuard>,
@@ -155,7 +155,7 @@ pub(crate) struct TerminalRespawns {
 }
 
 /// At most this many command argvs are kept; the oldest goes first.
-pub(crate) const ARGV_LIMIT: usize = 512;
+pub const ARGV_LIMIT: usize = 512;
 
 #[derive(Debug, Default)]
 struct ArgvMemory {
@@ -194,7 +194,7 @@ fn injected_launch_errors() -> u64 {
 }
 
 impl TerminalRespawns {
-    pub(crate) fn from_env() -> Self {
+    pub fn from_env() -> Self {
         Self {
             // Unit tests of this crate model a host loss as a dead tab
             // (invariant 3); the respawn is covered by the daemon's
@@ -237,28 +237,28 @@ impl TerminalRespawns {
     }
 
     /// Give the launch of reserved terminal `terminal_id` the seed `seed`.
-    pub(crate) fn stash_seed(&self, terminal_id: &str, seed: Vec<u8>) {
+    pub fn stash_seed(&self, terminal_id: &str, seed: Vec<u8>) {
         self.seeds.lock().unwrap_or_else(PoisonError::into_inner).insert(terminal_id.into(), seed);
     }
 
     /// The seed of reserved terminal `terminal_id`, once.
-    pub(crate) fn take_seed(&self, terminal_id: &str) -> Option<Vec<u8>> {
+    pub fn take_seed(&self, terminal_id: &str) -> Option<Vec<u8>> {
         self.seeds.lock().unwrap_or_else(PoisonError::into_inner).remove(terminal_id)
     }
 
     /// Remember the argv of command terminal `terminal_id`.
-    pub(crate) fn remember_argv(&self, terminal_id: &str, argv: &[String]) {
+    pub fn remember_argv(&self, terminal_id: &str, argv: &[String]) {
         self.argv.lock().unwrap_or_else(PoisonError::into_inner).insert(terminal_id, argv);
     }
 
     /// Forget the argv and the respawn attempts of a closed terminal.
-    pub(crate) fn forget_argv(&self, terminal_id: &str) {
+    pub fn forget_argv(&self, terminal_id: &str) {
         self.argv.lock().unwrap_or_else(PoisonError::into_inner).remove(terminal_id);
         self.guard.lock().unwrap_or_else(PoisonError::into_inner).forget(terminal_id);
         self.lazy_created.lock().unwrap_or_else(PoisonError::into_inner).remove(terminal_id);
     }
 
-    pub(crate) fn argv(&self, terminal_id: &str) -> Option<Vec<String>> {
+    pub fn argv(&self, terminal_id: &str) -> Option<Vec<String>> {
         self.argv
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

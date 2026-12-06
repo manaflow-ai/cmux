@@ -27,10 +27,10 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 /// The most sessions remembered; the least recently touched goes first.
-pub(crate) const MAX_PLACES: usize = 64;
+pub const MAX_PLACES: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Size {
+pub enum Size {
     Small,
     Large,
     Full,
@@ -56,11 +56,11 @@ impl Size {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Place {
-    pub(crate) x: f64,
-    pub(crate) y: f64,
-    pub(crate) size: Size,
-    pub(crate) hidden: bool,
+pub struct Place {
+    pub x: f64,
+    pub y: f64,
+    pub size: Size,
+    pub hidden: bool,
 }
 
 impl Default for Place {
@@ -100,7 +100,7 @@ struct Entry {
 
 /// The places of the sessions' cards (see the module docs).
 #[derive(Default)]
-pub(crate) struct PreviewPlaces {
+pub struct PreviewPlaces {
     entries: HashMap<String, Entry>,
     tick: u64,
 }
@@ -133,7 +133,7 @@ impl PreviewPlaces {
     /// The person moved, resized, hid or showed `session`'s card
     /// (`{x?, y?, size?, hidden?}`; a missing key keeps its value). Returns
     /// the card's line to send now (decorated), when the session has one.
-    pub(crate) fn update(
+    pub fn update(
         &mut self,
         session: &str,
         update: &Value,
@@ -180,7 +180,7 @@ impl PreviewPlaces {
 
     /// One preview line from the worker: the line to relay (with the card's
     /// place), or None when it only brings a new frame to a hidden card.
-    pub(crate) fn relay(&mut self, line: Value) -> Option<Value> {
+    pub fn relay(&mut self, line: Value) -> Option<Value> {
         let session = line.get("session").and_then(Value::as_str).unwrap_or_default().to_string();
         let has_card = line.get("card").is_some_and(|card| card.is_object());
         if session.is_empty() {
@@ -219,7 +219,7 @@ impl PreviewPlaces {
 }
 
 /// `line` with its card's place: `card.place {x, y, size}` and `card.hidden`.
-pub(crate) fn decorate(mut line: Value, place: Place) -> Value {
+pub fn decorate(mut line: Value, place: Place) -> Value {
     if let Some(card) = line.get_mut("card").and_then(Value::as_object_mut) {
         card.insert("place".into(), json!({"x": place.x, "y": place.y, "size": place.size.name()}));
         card.insert("hidden".into(), json!(place.hidden));

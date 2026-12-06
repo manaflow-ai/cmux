@@ -277,7 +277,7 @@ pub fn open_bootstrap_pipes(base: &str) -> io::Result<(File, File)> {
 
 /// The host process's bootstrap streams: the named pipes its last argument
 /// names ([`open_bootstrap_pipes`]).
-pub(crate) fn host_bootstrap_streams(
+pub fn host_bootstrap_streams(
     args: &[String],
 ) -> io::Result<(Box<dyn io::Read>, Box<dyn io::Write>)> {
     let base = args.last().map(String::as_str).unwrap_or_default();
@@ -554,20 +554,20 @@ fn quote_arg(arg: &str) -> String {
 /// Launch-time ownership of a host process (the `SpawnedHostProcess` seam,
 /// Windows side): until the launch is committed, dropping it ends the exact
 /// process it started and waits for it.
-pub(crate) struct SpawnedHostProcess {
+pub struct SpawnedHostProcess {
     process: Option<HostProcess>,
     ends_with_daemon_job: bool,
 }
 
 impl SpawnedHostProcess {
     /// The launch is committed: the host lives on its own.
-    pub(crate) fn commit(mut self) {
+    pub fn commit(mut self) {
         if let Some(process) = self.process.take() {
             process.detach();
         }
     }
 
-    pub(crate) fn wait_timeout(&mut self, timeout: Duration) -> bool {
+    pub fn wait_timeout(&mut self, timeout: Duration) -> bool {
         let Some(process) = self.process.as_ref() else { return true };
         if process.wait_timeout(timeout) {
             self.process = None;
@@ -578,7 +578,7 @@ impl SpawnedHostProcess {
 
     /// The host runs inside the daemon's kill-on-close job
     /// ([`HostProcess::ends_with_daemon_job`]).
-    pub(crate) fn ends_with_daemon_job(&self) -> bool {
+    pub fn ends_with_daemon_job(&self) -> bool {
         self.ends_with_daemon_job
     }
 }
@@ -587,18 +587,18 @@ impl SpawnedHostProcess {
 /// of `unix/standby.rs`): it has opened its bootstrap pipes and waits on
 /// them. Dropping it ends the exact process; a daemon exit closes its pipes,
 /// and the host exits.
-pub(crate) struct StandbyTerminalHost {
-    pub(crate) process: SpawnedHostProcess,
-    pub(crate) stdin: File,
-    pub(crate) stdout: File,
-    pub(crate) host_pid: u32,
+pub struct StandbyTerminalHost {
+    pub process: SpawnedHostProcess,
+    pub stdin: File,
+    pub stdout: File,
+    pub host_pid: u32,
 }
 
 /// A host process that did not start (spawn or bootstrap-pipe failure).
 /// The daemon then runs the terminal in its own process and marks it
 /// `TerminalHostFallback::HostStartFailed`.
 #[derive(Debug)]
-pub(crate) struct HostProcessStartFailed(pub(crate) String);
+pub struct HostProcessStartFailed(pub String);
 
 impl std::fmt::Display for HostProcessStartFailed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -614,7 +614,7 @@ impl StandbyTerminalHost {
     /// creator image Defender scans on the shell's first `CreateProcessW`
     /// stays a few MB per terminal instead of the 49 MB `cmux-tui.exe`
     /// (cx-1vlzr).
-    pub(crate) fn spawn() -> anyhow::Result<Self> {
+    pub fn spawn() -> anyhow::Result<Self> {
         let start = || -> Result<Self, String> {
             let (exe, args) = terminal_host_command().map_err(|error| error.to_string())?;
             let mut host = spawn_host_process(&exe, &args).map_err(|error| error.to_string())?;
@@ -630,7 +630,7 @@ impl StandbyTerminalHost {
     }
 
     /// False once the process has exited (killed, or crashed before use).
-    pub(crate) fn is_alive(&mut self) -> bool {
+    pub fn is_alive(&mut self) -> bool {
         self.process.process.as_ref().is_some_and(HostProcess::is_alive)
     }
 }

@@ -17,7 +17,7 @@
 use rusqlite::{OptionalExtension, Transaction};
 
 /// Every delivery state, in the order a delivery usually moves.
-pub(crate) const DELIVERY_STATES: [&str; 8] =
+pub const DELIVERY_STATES: [&str; 8] =
     ["held", "queued", "delivered", "acknowledged", "failed", "unsent", "retracted", "declined"];
 
 const DELIVERIES_TABLE: &str = "agent_message_deliveries (
@@ -40,7 +40,7 @@ const DELIVERIES_TABLE: &str = "agent_message_deliveries (
            PRIMARY KEY(message_id, recipient)
          )";
 
-pub(crate) fn create_agent_message_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn create_agent_message_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS agent_messages (
            message_id TEXT PRIMARY KEY NOT NULL,

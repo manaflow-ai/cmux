@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::surface::CLEAR_HISTORY_KEY_TEXT_MAX_BYTES;
 
-pub(crate) const PROTOCOL_KEY_TEXT_MAX_BYTES: usize = CLEAR_HISTORY_KEY_TEXT_MAX_BYTES;
+pub const PROTOCOL_KEY_TEXT_MAX_BYTES: usize = CLEAR_HISTORY_KEY_TEXT_MAX_BYTES;
 
 macro_rules! protocol_keys {
     ($($variant:ident => $constant:ident),+ $(,)?) => {
@@ -325,14 +325,14 @@ impl TryFrom<ProtocolKeyInput> for KeyInput {
     }
 }
 
-pub(crate) fn encode_terminal_host_clear_history(
+pub fn encode_terminal_host_clear_history(
     fallback_key: Option<&KeyInput>,
 ) -> anyhow::Result<Vec<u8>> {
     let fallback_key = fallback_key.map(ProtocolKeyInput::try_from).transpose()?;
     Ok(serde_json::to_vec(&fallback_key)?)
 }
 
-pub(crate) fn decode_terminal_host_clear_history(
+pub fn decode_terminal_host_clear_history(
     payload: &[u8],
 ) -> anyhow::Result<Option<KeyInput>> {
     let fallback_key: Option<ProtocolKeyInput> = serde_json::from_slice(payload)?;

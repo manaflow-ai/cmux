@@ -4,14 +4,14 @@
 //! dropped on an exited host's final screen, or refused for want of room, is no hop.
 
 /// Bytes the daemon wrote to its own PTY.
-pub(crate) fn daemon_wrote(terminal: &str) {
+pub fn daemon_wrote(terminal: &str) {
     cmux_flow_trace::hop("daemon.pty.write", 0, terminal);
     #[cfg(test)]
     MARKED.with(|marked| marked.borrow_mut().push("daemon.pty.write"));
 }
 
 /// Bytes a terminal host wrote to its PTY.
-pub(crate) fn host_wrote(terminal: &[u8; 16]) {
+pub fn host_wrote(terminal: &[u8; 16]) {
     cmux_flow_trace::hop_id("host.pty.write", 0, terminal);
     #[cfg(test)]
     MARKED.with(|marked| marked.borrow_mut().push("host.pty.write"));
@@ -24,6 +24,6 @@ thread_local! {
 
 /// The marks this thread made since the last call.
 #[cfg(test)]
-pub(crate) fn take_marked() -> Vec<&'static str> {
+pub fn take_marked() -> Vec<&'static str> {
     MARKED.with(|marked| std::mem::take(&mut *marked.borrow_mut()))
 }

@@ -13,7 +13,7 @@ use crate::state::store::{StateChanges, StateCommit, state_upsert};
 
 impl Mux {
     /// Stores custom `device` (a custom device with its title is replaced).
-    pub(crate) fn state_browser_device_add(
+    pub fn state_browser_device_add(
         &self,
         mutation: &WorkspaceMutation,
         device: &Value,
@@ -34,7 +34,7 @@ impl Mux {
     }
 
     /// Removes custom device `title`; removing a missing one changes nothing.
-    pub(crate) fn state_browser_device_remove(
+    pub fn state_browser_device_remove(
         &self,
         mutation: &WorkspaceMutation,
         title: &str,

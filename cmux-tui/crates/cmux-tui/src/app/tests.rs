@@ -81,8 +81,9 @@ use cmux_tui_core::resource::FrontendProjectionPublicId;
 use cmux_tui_core::{
     AgentSource, AgentState, BrowserFrame, BrowserStatus, Direction, LayoutUndoError, Mux,
     MuxEvent, Node, PointerSnapshotProbe, Rect, SplitDir, SurfaceId, SurfaceKind, SurfaceOptions,
-    VirtualRect, ZoomMode, layout_screen, server,
+    VirtualRect, ZoomMode, layout_screen,
 };
+use cmux_tui_core_server as server;
 use crossterm::event::{
     EnhancedKeyEvent, Event, KeyCode, KeyEvent, KeyModifiers, KeyboardEnhancementFlags,
     ModifierKeyCode, MouseButton, MouseEvent, MouseEventKind,

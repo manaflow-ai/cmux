@@ -16,9 +16,9 @@ mod input_receipts;
 mod receipt_presence;
 mod receipt_retention;
 use creation_record::read_creation_record;
-pub(crate) use effect_intent::{EffectCommitFinish, EffectCommitIntent, EffectCommitReceipt};
+pub use effect_intent::{EffectCommitFinish, EffectCommitIntent, EffectCommitReceipt};
 use input_receipts::{prune_resource_input_receipts, record_resource_input_receipt_completion};
-pub(crate) use receipt_retention::compact_resource_receipts;
+pub use receipt_retention::compact_resource_receipts;
 
 /// Transient input and viewport interactions keep a finite exactly-once replay
 /// window. Cleanup runs in batches so high-frequency traffic does not pay for
@@ -67,7 +67,7 @@ pub struct ResourceCreationRecovery {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ResourceWorkspaceClose {
+pub struct ResourceWorkspaceClose {
     pub workspace_key: String,
     pub remaining_workspaces: Vec<RegistryWorkspace>,
     pub active_workspace: Option<WorkspacePublicId>,
@@ -75,7 +75,7 @@ pub(crate) struct ResourceWorkspaceClose {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ResourceCloseCommit {
+pub struct ResourceCloseCommit {
     pub resource: ResourcePatchCommit,
     pub workspace_revision: Option<u64>,
     pub terminal_batch: TerminalBatchClose,
@@ -934,22 +934,22 @@ impl WorkspaceRegistry {
         self.finish_effect_commit(finish, receipt)?.into_patch_commit()
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_resource_patch_failures_remaining(&self, failures: u64) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_resource_patch_failures_remaining(&self, failures: u64) {
         self.resource_patch_failures_remaining.set(failures);
     }
 
     /// Makes the next `failures` topology snapshot reads fail (tests).
-    #[cfg(test)]
-    pub(crate) fn fail_next_topology_snapshots_for_test(&self, failures: u64) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fail_next_topology_snapshots_for_test(&self, failures: u64) {
         self.topology_snapshot_failures_remaining.set(failures);
     }
 
     /// Makes every later effect outcome commit fail inside SQLite, as a full
     /// disk or an I/O error does, while intent and indeterminate marks still
     /// commit.
-    #[cfg(test)]
-    pub(crate) fn reject_resource_effect_commits_for_test(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reject_resource_effect_commits_for_test(&self) {
         self.connection
             .get()
             .execute_batch(
@@ -967,7 +967,7 @@ impl WorkspaceRegistry {
     /// effect receipt, so a crash can observe only the complete old or new
     /// topology.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn commit_resource_close_patch(
+    pub fn commit_resource_close_patch(
         &mut self,
         idempotency_key: &str,
         operation: &str,

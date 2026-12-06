@@ -33,7 +33,7 @@ const CREATIONS_PAST_WINDOW: &str = "SELECT correlation_key FROM resource_creati
    ORDER BY rowid DESC
    LIMIT -1 OFFSET ?1";
 
-pub(crate) fn compact_resource_receipts(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+pub fn compact_resource_receipts(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     let window = i64::try_from(RESOURCE_MUTATION_REPLAY_CAPACITY)?;
     // The effects of the creations about to go, while those still name them.
     transaction.execute(

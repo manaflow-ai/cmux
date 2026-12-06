@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 /// The file at the repository root that lists what to copy.
-pub(crate) const FILE_NAME: &str = ".worktreeinclude";
+pub const FILE_NAME: &str = ".worktreeinclude";
 /// The folders the walk may visit, for every pattern together.
 const MAX_VISITED_DIRECTORIES: usize = 20_000;
 /// The names a pattern may have, and the `**` among them: both bound the
@@ -39,7 +39,7 @@ const MAX_LISTED: usize = 20;
 
 /// One pattern line.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Pattern {
+pub struct Pattern {
     segments: Vec<String>,
     negated: bool,
     directory_only: bool,
@@ -47,13 +47,13 @@ pub(crate) struct Pattern {
 
 /// The patterns of some lines, and the lines that are not patterns.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Patterns {
+pub struct Patterns {
     pub patterns: Vec<Pattern>,
     pub problems: Vec<String>,
 }
 
 /// Reads pattern lines (the file's, or a saved list's).
-pub(crate) fn parse<'a>(lines: impl IntoIterator<Item = &'a str>) -> Patterns {
+pub fn parse<'a>(lines: impl IntoIterator<Item = &'a str>) -> Patterns {
     let mut parsed = Patterns::default();
     for (index, line) in lines.into_iter().enumerate() {
         match pattern(line) {
@@ -124,7 +124,7 @@ fn trim_line(line: &str) -> String {
 
 /// What a copy did, for the setup output and the status.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Report {
+pub struct Report {
     /// Files and links made in the new worktree.
     pub copied: u64,
     /// Paths left alone because the worktree already has them.
@@ -147,7 +147,7 @@ impl Report {
 /// `destination` (the new worktree), until `cancelled` says to stop. Both
 /// trees are opened once and then only gone through by folder handle,
 /// never through a link, so neither can be swapped for one mid-copy.
-pub(crate) fn copy(
+pub fn copy(
     source: &Path,
     destination: &Path,
     patterns: &Patterns,
@@ -207,7 +207,7 @@ pub(crate) fn copy(
 /// The paths (relative to `root`) the patterns select: each positive
 /// pattern's matches that [`deciding`] keeps, and whether
 /// the walk stopped at its folder budget before it was done.
-pub(crate) fn select(root: &Path, patterns: &[Pattern]) -> (Vec<PathBuf>, bool) {
+pub fn select(root: &Path, patterns: &[Pattern]) -> (Vec<PathBuf>, bool) {
     let mut budget = Budget { left: MAX_VISITED_DIRECTORIES, ran_out: false };
     let mut found = BTreeSet::new();
     for pattern in patterns.iter().filter(|pattern| !pattern.negated) {

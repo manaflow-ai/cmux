@@ -19,7 +19,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread;
 
 /// Collect `child`'s exit status when it exits, without a thread of its own.
-pub(crate) fn reap_when_exited(mut child: Child) {
+pub fn reap_when_exited(mut child: Child) {
     if matches!(child.try_wait(), Ok(Some(_))) {
         return;
     }

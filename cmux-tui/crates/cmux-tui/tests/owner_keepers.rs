@@ -86,7 +86,7 @@ impl Owner {
                 panic!("ensure: {stdout} {}", String::from_utf8_lossy(&output.stderr))
             });
         let pid = endpoint["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()).unwrap();
-        let started = cmux_tui_core::server::Starter::current(pid)
+        let started = cmux_tui_core_server::Starter::current(pid)
             .unwrap_or_else(|| panic!("no start time for the owner {pid}"));
         self.identity = Some((pid, started.started_ms));
         self.socket = PathBuf::from(endpoint["socket"].as_str().unwrap());
@@ -137,7 +137,7 @@ impl Owner {
     /// start time, so a reused pid never counts).
     fn running(&self) -> bool {
         let (pid, started_ms) = self.identity.unwrap();
-        cmux_tui_core::server::Starter::current(pid).map(|it| it.started_ms) == Some(started_ms)
+        cmux_tui_core_server::Starter::current(pid).map(|it| it.started_ms) == Some(started_ms)
     }
 
     /// Fails unless the owner stops within `STOP_BOUND`.

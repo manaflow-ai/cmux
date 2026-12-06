@@ -29,7 +29,7 @@ use std::time::Instant;
 
 use crate::local_actor::me;
 use cmux_tui_core::resource::ResourceOperation;
-use cmux_tui_core::server::{
+use cmux_tui_core_server::{
     CLIENT_FOCUS_CAPABILITY, CREATION_RECEIPTS_CAPABILITY, CREATION_SELECTOR_FALLBACKS_CAPABILITY,
     FRONTEND_JOURNAL_CAPABILITY, LAYOUT_UNDO_CAPABILITY, MACHINE_USAGE_CAPABILITY,
     MAX_CREATION_SELECTOR_FALLBACKS, PROVIDER_MANAGED_WORKSPACE_GUARD_CAPABILITY,
@@ -610,7 +610,7 @@ impl Session {
     pub fn disconnect_client(&self, client: u64) -> anyhow::Result<()> {
         match self {
             Session::Local(mux) => {
-                if cmux_tui_core::server::detach_control_client(mux, client) {
+                if cmux_tui_core_server::detach_control_client(mux, client) {
                     Ok(())
                 } else {
                     anyhow::bail!("unknown client {client}")
@@ -687,7 +687,7 @@ impl Session {
     ) -> anyhow::Result<()> {
         match self {
             Session::Local(mux) => {
-                cmux_tui_core::server::detach_size_participant(mux, 0, participant, Some(surface))
+                cmux_tui_core_server::detach_size_participant(mux, 0, participant, Some(surface))
             }
             Session::Remote(remote) => remote
                 .request(json!({"cmd": "detach-client", "client": participant, "surface": surface}))
@@ -1167,7 +1167,7 @@ impl Session {
             Session::Remote(remote) => {
                 let mut request = json!({"cmd": "release-surface-size", "surface": id});
                 if remote
-                    .supports_capability(cmux_tui_core::server::VIEW_ATTACHMENT_LEASE_CAPABILITY)
+                    .supports_capability(cmux_tui_core_server::VIEW_ATTACHMENT_LEASE_CAPABILITY)
                 {
                     let Some(lease) = remote.attachment_lease(id) else {
                         // The attachment may disappear before a queued release
@@ -1666,7 +1666,7 @@ impl Session {
         match self {
             Session::Local(_) => true,
             Session::Remote(remote) => {
-                remote.supports_capability(cmux_tui_core::server::TAB_WORKSPACE_MOVE_CAPABILITY)
+                remote.supports_capability(cmux_tui_core_server::TAB_WORKSPACE_MOVE_CAPABILITY)
             }
         }
     }

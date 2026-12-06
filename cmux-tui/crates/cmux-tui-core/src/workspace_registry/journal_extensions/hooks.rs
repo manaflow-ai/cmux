@@ -4,7 +4,7 @@
 use super::*;
 
 impl WorkspaceRegistry {
-    pub(crate) fn journal_hook_states(&self) -> anyhow::Result<Vec<JournalHookState>> {
+    pub fn journal_hook_states(&self) -> anyhow::Result<Vec<JournalHookState>> {
         let db = self.connection.get();
         let mut statement = db.prepare(
             "SELECT manifest_json, enabled, cursor_sequence
@@ -28,7 +28,7 @@ impl WorkspaceRegistry {
             .collect()
     }
 
-    pub(crate) fn journal_events_caused_by_hooks(
+    pub fn journal_events_caused_by_hooks(
         &self,
         hook_ids: &[String],
         event_ids: &[String],
@@ -53,7 +53,7 @@ impl WorkspaceRegistry {
             .map_err(Into::into)
     }
 
-    pub(crate) fn put_journal_hook(
+    pub fn put_journal_hook(
         &mut self,
         manifest: &JournalHookManifest,
         origin: &str,
@@ -166,7 +166,7 @@ impl WorkspaceRegistry {
         Ok(JournalAppendCommit { sequence, event_id, replayed: false })
     }
 
-    pub(crate) fn schedule_journal_hook_deliveries(
+    pub fn schedule_journal_hook_deliveries(
         &mut self,
         scans: &[JournalHookScan],
     ) -> anyhow::Result<Vec<bool>> {
@@ -230,7 +230,7 @@ impl WorkspaceRegistry {
 
     /// The earliest `next_attempt_at_ms` of a scheduled delivery of an
     /// enabled hook: the dispatcher's next retry deadline.
-    pub(crate) fn next_journal_hook_attempt_at_ms(&self) -> anyhow::Result<Option<u64>> {
+    pub fn next_journal_hook_attempt_at_ms(&self) -> anyhow::Result<Option<u64>> {
         let next: Option<i64> = self.connection.get().query_row(
             "SELECT MIN(d.next_attempt_at_ms)
              FROM journal_hook_deliveries d
@@ -243,7 +243,7 @@ impl WorkspaceRegistry {
         Ok(next.map(|value| u64::try_from(value).unwrap_or(0)))
     }
 
-    pub(crate) fn pending_journal_hook_deliveries(
+    pub fn pending_journal_hook_deliveries(
         &self,
         now_ms: u64,
         limit: usize,
@@ -301,7 +301,7 @@ impl WorkspaceRegistry {
             .collect()
     }
 
-    pub(crate) fn start_journal_hook_deliveries(
+    pub fn start_journal_hook_deliveries(
         &mut self,
         deliveries: &[JournalHookDelivery],
     ) -> anyhow::Result<Vec<JournalHookAttempt>> {
@@ -354,7 +354,7 @@ impl WorkspaceRegistry {
         Ok(attempts)
     }
 
-    pub(crate) fn finish_journal_hook_deliveries(
+    pub fn finish_journal_hook_deliveries(
         &mut self,
         results: &[JournalHookDeliveryResult],
     ) -> anyhow::Result<()> {

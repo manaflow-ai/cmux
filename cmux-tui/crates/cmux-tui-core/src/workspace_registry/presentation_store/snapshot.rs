@@ -10,7 +10,7 @@ thread_local! {
 impl WorkspaceRegistry {
     /// Whole presentation reads on this thread (test hook).
     #[cfg(test)]
-    pub(crate) fn presentation_reads_for_test() -> u64 {
+    pub fn presentation_reads_for_test() -> u64 {
         PRESENTATION_READS.with(std::cell::Cell::get)
     }
 

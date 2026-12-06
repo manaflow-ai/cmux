@@ -30,7 +30,7 @@ use super::servers::line;
 use super::supervisor::{Inner, Supervisor};
 
 /// The largest `team.event` line `apps-team-event` passes on.
-pub(crate) const TEAM_EVENT_MAX_BYTES: usize = 64 * 1024;
+pub const TEAM_EVENT_MAX_BYTES: usize = 64 * 1024;
 
 /// Why the link details could not be given.
 pub(super) enum HostLinkError {
@@ -131,7 +131,7 @@ impl Supervisor {
     /// Cloud server, which applies it to its machine projection). Only
     /// `cloud.` events of at most [`TEAM_EVENT_MAX_BYTES`]. Answers
     /// `{servers: N}`.
-    pub(crate) fn team_event(&self, event: &str, data: &Value) -> Result<Value, super::ApiError> {
+    pub fn team_event(&self, event: &str, data: &Value) -> Result<Value, super::ApiError> {
         if !event.starts_with("cloud.") || event.len() > 128 {
             return Err(super::ApiError::new(
                 "validation.invalid",
@@ -188,7 +188,7 @@ impl Supervisor {
     /// Calls coalesce: while one runs, another call only marks that a new
     /// round is due and returns 0; the running call then runs one more round,
     /// so the last registration change always reaches the servers.
-    pub(crate) fn host_link_changed(&self) -> usize {
+    pub fn host_link_changed(&self) -> usize {
         {
             let mut state =
                 self.link_changed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

@@ -181,7 +181,7 @@ impl Connection {
                 exit: super::wire::RESOLVE_FAILURE_EXIT,
             })?;
         let stream =
-            cmux_tui_core::server::connect_session_socket(&socket, derived).map_err(|error| {
+            cmux_tui_core_server::connect_session_socket(&socket, derived).map_err(|error| {
                 Failure::Transport(format!(
                     "cannot connect to session socket {}: {error}",
                     socket.display()

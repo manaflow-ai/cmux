@@ -410,7 +410,7 @@ fn enable_report(flags: &Flags) -> anyhow::Result<Value> {
     config.enabled = true;
     config.owner = Some(owner);
     if let Some(session) = flags.value("session") {
-        cmux_tui_core::server::try_default_socket_path(session)
+        cmux_tui_core_server::try_default_socket_path(session)
             .map_err(|e| usage(format!("--session: {e}")))?;
         config.session = Some(session.to_owned());
     }

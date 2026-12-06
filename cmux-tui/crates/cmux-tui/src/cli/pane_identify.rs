@@ -116,7 +116,7 @@ fn read_identity_at(
     terminal: Option<&str>,
 ) -> Result<Value, Failure> {
     let stream =
-        cmux_tui_core::server::connect_session_socket(socket, derived).map_err(|error| {
+        cmux_tui_core_server::connect_session_socket(socket, derived).map_err(|error| {
             Failure::Local {
                 error: json!({
                     "code": "socket.unreachable",

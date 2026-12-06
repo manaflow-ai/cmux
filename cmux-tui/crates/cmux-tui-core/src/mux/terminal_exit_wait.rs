@@ -81,8 +81,8 @@ impl Mux {
         self.output_store.make_recovery_cut(text, end)
     }
 
-    #[cfg(test)]
-    pub(crate) fn terminal_output_read(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn terminal_output_read(
         &self,
         terminal_id: &TerminalPublicId,
         after: Option<u64>,
@@ -97,7 +97,7 @@ impl Mux {
     /// A read that raced a capture or an epoch change ([`RecoveryRace`])
     /// passes on a later try, so it is tried again here, briefly, instead of
     /// handing the caller an error that only says "retry".
-    pub(crate) fn terminal_output_read_with_recovery(
+    pub fn terminal_output_read_with_recovery(
         &self,
         terminal_id: &TerminalPublicId,
         after: Option<u64>,
@@ -144,7 +144,7 @@ impl Mux {
 
     /// `after: "end"`: an empty window at the stream's end, so a reader that
     /// wants only new output starts there (FEEDBACK 9b).
-    pub(crate) fn terminal_output_read_from_end(
+    pub fn terminal_output_read_from_end(
         &self,
         terminal_id: &TerminalPublicId,
     ) -> anyhow::Result<Value> {
@@ -231,11 +231,11 @@ impl Mux {
     /// Read only public terminal completion state. The host UUID and
     /// incarnation remain an internal fencing mechanism and never enter the
     /// resource API result.
-    pub(crate) fn terminal_exit_state(
+    pub fn terminal_exit_state(
         &self,
         terminal_id: &TerminalPublicId,
     ) -> anyhow::Result<Value> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _query = TerminalExitStateQueryGuard(&self.terminal_exit_state_queries);
         let registry = self.workspace_registry.lock().unwrap();
         let host_id = registry
@@ -421,7 +421,7 @@ impl Mux {
     /// terminal) its exit snapshot's coverage, else 0. `after: "end"` reads
     /// from here; `terminal.get`'s `output_end_offset` is the output store's
     /// end only (no registry read on a get).
-    pub(crate) fn terminal_output_end(
+    pub fn terminal_output_end(
         &self,
         terminal_id: &TerminalPublicId,
     ) -> anyhow::Result<u64> {
@@ -474,7 +474,7 @@ impl Mux {
         Some((public_terminal_id, generation.to_string(), covered_through, blob))
     }
 
-    pub(crate) fn subscribe_terminal_exit(
+    pub fn subscribe_terminal_exit(
         &self,
         terminal_id: &TerminalPublicId,
     ) -> TerminalExitSubscription<'_> {
@@ -512,7 +512,7 @@ impl Mux {
         }
     }
 
-    pub(crate) fn wait_for_terminal_exit(
+    pub fn wait_for_terminal_exit(
         &self,
         terminal_id: &TerminalPublicId,
         timeout: Option<Duration>,
@@ -537,21 +537,21 @@ impl Mux {
         self.terminal_exit_state(terminal_id)
     }
 
-    #[cfg(test)]
-    pub(crate) fn terminal_exit_waiter_count_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn terminal_exit_waiter_count_for_test(
         &self,
         terminal_id: &TerminalPublicId,
     ) -> usize {
         self.terminal_exit_waiters.waiter_count(terminal_id)
     }
 
-    #[cfg(test)]
-    pub(crate) fn reset_terminal_exit_state_query_count_for_test(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reset_terminal_exit_state_query_count_for_test(&self) {
         self.terminal_exit_state_queries.store(0, Ordering::Release);
     }
 
-    #[cfg(test)]
-    pub(crate) fn terminal_exit_state_query_count_for_test(&self) -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn terminal_exit_state_query_count_for_test(&self) -> u64 {
         self.terminal_exit_state_queries.load(Ordering::Acquire)
     }
 }

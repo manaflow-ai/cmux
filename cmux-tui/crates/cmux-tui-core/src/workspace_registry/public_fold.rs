@@ -49,7 +49,7 @@ const DECORATION_FIELDS: [&str; 2] = ["content_kind", "extra"];
 /// The fields of a published value that a live surface changes on its own threads (output
 /// revision, title, size, directory, status): two walks a moment apart may read different ones,
 /// so the debug cross-check compares values without them (`projection_crosscheck.rs`).
-pub(crate) fn volatile_fields(resource: &str) -> &'static [&'static str] {
+pub fn volatile_fields(resource: &str) -> &'static [&'static str] {
     match resource {
         "terminal" => &["stream_revision", "title", "cols", "rows", "cwd", "extra"],
         "browser" => &["title", "loading", "status", "error", "frames_stalled", "size"],
@@ -86,7 +86,7 @@ type ValueDigest = [u8; 16];
 /// same (`0.0` and `-0.0` differ). A digest that differs only keeps an upsert the journal could
 /// have dropped.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StatedDigests {
+pub struct StatedDigests {
     /// The whole value.
     whole: ValueDigest,
     /// Without [`volatile_fields`], for a resource that has them.
@@ -127,20 +127,20 @@ impl StatedDigests {
     }
 
     /// Whether the held value is `value`.
-    pub(crate) fn is(&self, value: &Value) -> bool {
+    pub fn is(&self, value: &Value) -> bool {
         self.whole == value_digest(value)
     }
 
     /// Whether the held value without its [`volatile_fields`] is `stable` (a value that has
     /// none of them).
-    pub(crate) fn is_stable(&self, stable: &Value) -> bool {
+    pub fn is_stable(&self, stable: &Value) -> bool {
         self.stable.unwrap_or(self.whole) == value_digest(stable)
     }
 
     /// Whether `raw` (the object of a raw, undecorated workspace upsert) has only fields that
     /// the held workspace value has with the same value, the fields of an `extra` object
     /// compared one by one with the held `extra`'s.
-    pub(crate) fn holds_fields(&self, raw: &serde_json::Map<String, Value>) -> bool {
+    pub fn holds_fields(&self, raw: &serde_json::Map<String, Value>) -> bool {
         let none: &[ValueDigest] = &[];
         let (fields, extra) = self
             .workspace
@@ -158,13 +158,14 @@ impl StatedDigests {
     }
 
     /// Whether the held workspace value's `extra.key` is the string `key`.
-    pub(crate) fn has_workspace_key(&self, key: &str) -> bool {
+    pub fn has_workspace_key(&self, key: &str) -> bool {
         let key = field_digest("key", &Value::String(key.to_string()));
         self.workspace.as_ref().is_some_and(|workspace| workspace.extra.binary_search(&key).is_ok())
     }
 
     /// The bytes that this entry keeps, besides its key.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
     fn retained_bytes(&self) -> usize {
         size_of::<Self>()
             + self.workspace.as_ref().map_or(0, |workspace| {
@@ -307,7 +308,7 @@ fn hash_fields(hasher: &mut Sha256, mut fields: Vec<(&str, Field<'_>)>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Reads of [`PublicTopologyFold::holds_every_resource`] on this thread.
     static COMPLETE_READS: Cell<u64> = const { Cell::new(0) };
@@ -319,7 +320,7 @@ impl PublicTopologyFold {
     /// the values the fold holds. The debug cross-check is its one reader, and
     /// `complete_reads_for_test` counts each read.
     fn holds_every_resource(&self) -> bool {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         COMPLETE_READS.with(|reads| reads.set(reads.get() + 1));
         self.complete
     }
@@ -402,7 +403,7 @@ impl PublicTopologyFold {
 
 /// Whether `stated` (a folded value) already says what the decorated upsert `value` says: equal,
 /// or equal without `extra.key` (a raw projection value never carries it; [`without_key_digest`]).
-pub(crate) fn workspace_value_stated(stated: &StatedDigests, value: &Value) -> bool {
+pub fn workspace_value_stated(stated: &StatedDigests, value: &Value) -> bool {
     stated.is(value)
         || stated
             .workspace
@@ -455,7 +456,7 @@ impl WorkspaceRegistry {
     /// against it inside its transaction (`WorkspaceCommitIntent`, which may run on the journal writer, away
     /// from the registry). The fold reads that commit back from the journal at its next catch-up, as it does
     /// every other commit.
-    pub(crate) fn stated_workspaces(&mut self) -> Option<(u64, HashMap<String, StatedDigests>)> {
+    pub fn stated_workspaces(&mut self) -> Option<(u64, HashMap<String, StatedDigests>)> {
         self.catch_up_public_fold();
         let fold = self.public_fold.as_ref()?;
         let workspaces = fold
@@ -469,7 +470,7 @@ impl WorkspaceRegistry {
 
     /// [`Self::stated_workspaces`] for the workspaces `ids` only: a commit that changes only these
     /// (a workspace insert) copies their digests, not one for each workspace of the session.
-    pub(crate) fn stated_workspaces_of(
+    pub fn stated_workspaces_of(
         &mut self,
         ids: &[&str],
     ) -> Option<(u64, HashMap<String, StatedDigests>)> {
@@ -486,15 +487,15 @@ impl WorkspaceRegistry {
     }
 
     /// Whether the fold holds every live topology resource (a full projection was folded).
-    #[cfg(test)]
-    pub(crate) fn public_fold_complete_for_test(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn public_fold_complete_for_test(&self) -> bool {
         self.public_fold.as_ref().is_some_and(|fold| fold.complete)
     }
 
     /// Reads of the fold's `complete` flag on this thread (see
     /// `PublicTopologyFold::holds_every_resource`).
-    #[cfg(test)]
-    pub(crate) fn complete_reads_for_test() -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn complete_reads_for_test() -> u64 {
         COMPLETE_READS.with(Cell::get)
     }
 
@@ -567,7 +568,7 @@ impl WorkspaceRegistry {
     /// `deltas` without the projection upserts the journal already states,
     /// or `None` when the fold is lost and cannot start again (the journal
     /// head cannot be read): nothing to prune against.
-    pub(crate) fn prune_stated_projection_deltas(
+    pub fn prune_stated_projection_deltas(
         &mut self,
         deltas: &Value,
     ) -> anyhow::Result<Option<Value>> {
@@ -583,7 +584,7 @@ impl WorkspaceRegistry {
     /// `Mux::commit_full_resource_projection_locked`, which record no other
     /// way): the fold holds every live resource after it. `journaled` is
     /// what the record states, pruned or not.
-    pub(crate) fn record_full_projection_fold(&mut self, revision: u64, journaled: &Value) {
+    pub fn record_full_projection_fold(&mut self, revision: u64, journaled: &Value) {
         match self.public_fold.as_ref().map(|fold| fold.revision) {
             // Held before this commit: it reads the commit back from the journal. Each upsert
             // of the projection is then one it held with that value (pruned) or one the record
@@ -608,7 +609,7 @@ impl WorkspaceRegistry {
     /// that the journal cannot bring to its head (a gap, a read failure), starts again empty at
     /// the head: it then drops nothing, which is exact at any revision. Returns whether the fold
     /// held before the call is the one held after it.
-    pub(crate) fn catch_up_public_fold(&mut self) -> bool {
+    pub fn catch_up_public_fold(&mut self) -> bool {
         let held = self.public_fold.take().and_then(|fold| self.caught_up(fold));
         let kept = held.is_some();
         self.public_fold = held.or_else(|| {
@@ -622,13 +623,13 @@ impl WorkspaceRegistry {
     /// (a shared borrow): a fold that is behind the journal still holds the workspace whole,
     /// because each record that it has yet to fold states its own values. A commit path may
     /// read this; it does not read the `complete` flag.
-    pub(crate) fn workspace_is_whole(&self, workspace: &WorkspacePublicId) -> bool {
+    pub fn workspace_is_whole(&self, workspace: &WorkspacePublicId) -> bool {
         self.public_fold.as_ref().is_some_and(|fold| fold.whole.contains(workspace.as_str()))
     }
 
     /// Whether the fold holds a value of this resource: the journal states one. No catch-up,
     /// as [`Self::workspace_is_whole`].
-    pub(crate) fn fold_holds(&self, resource: &str, id: &str) -> bool {
+    pub fn fold_holds(&self, resource: &str, id: &str) -> bool {
         self.public_fold
             .as_ref()
             .is_some_and(|fold| fold.values.contains_key(&(resource.to_string(), id.to_string())))
@@ -639,7 +640,7 @@ impl WorkspaceRegistry {
     /// with that value. So the fold holds them whole once it has folded that record. A fold
     /// that started at or after `revision` did not fold it and marks none: the next scoped
     /// commit in such a workspace states it again.
-    pub(crate) fn mark_workspaces_whole(
+    pub fn mark_workspaces_whole(
         &mut self,
         revision: u64,
         workspaces: &[WorkspacePublicId],
@@ -662,8 +663,8 @@ impl WorkspaceRegistry {
     }
 
     /// How many workspaces the fold holds whole.
-    #[cfg(test)]
-    pub(crate) fn whole_workspaces_for_test(&self) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn whole_workspaces_for_test(&self) -> usize {
         self.public_fold.as_ref().map_or(0, |fold| fold.whole.len())
     }
 
@@ -696,7 +697,7 @@ impl WorkspaceRegistry {
     /// `Some(None)` when it states none, or `None` when the fold cannot tell (it is lost, behind
     /// the store, or does not hold the resource and is not complete). No catch-up: callers hold
     /// only a shared registry borrow. The debug cross-check is the one caller.
-    pub(crate) fn stated_topology_value(
+    pub fn stated_topology_value(
         &self,
         resource: &str,
         id: &str,
@@ -716,8 +717,8 @@ impl WorkspaceRegistry {
     /// fold is lost and cannot start again. The fold keeps digests, so the value is the last one
     /// that the records it folded state (from the record at `since`, which a fold started from
     /// a record's own changes folded), checked against the digest it holds.
-    #[cfg(test)]
-    pub(crate) fn stated_topology_value_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stated_topology_value_for_test(
         &mut self,
         resource: &str,
         id: &str,

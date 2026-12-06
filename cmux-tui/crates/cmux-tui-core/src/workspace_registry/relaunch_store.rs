@@ -45,13 +45,13 @@ use super::WorkspaceRegistry;
 use cmux_json::JsonSet as _;
 
 mod agent_launch;
-pub(crate) use agent_launch::{
+pub use agent_launch::{
     AGENT_JOB_ENV_KEYS, AgentLaunch, account_env_key, agent_launch_from_job, harness_program,
     job_is_non_interactive, kept_agent_args, kept_wrapper, resumable_harness,
 };
 
 mod hookless_agents;
-pub(crate) use hookless_agents::HooklessAgent;
+pub use hookless_agents::HooklessAgent;
 
 /// The environment keys a relaunch record keeps, by exact name.
 ///
@@ -67,7 +67,7 @@ pub(crate) use hookless_agents::HooklessAgent;
 /// `CMUX_PANE_ID`, `CMUX_WORKSPACE_ID`) are left out: a reopened terminal gets
 /// new ids and its creator sets them again; a stale id would point the CLI at
 /// the wrong surface.
-pub(crate) const ENV_KEYS: &[&str] = &[
+pub const ENV_KEYS: &[&str] = &[
     "TERM",
     "TERMINFO",
     "COLORTERM",
@@ -84,18 +84,18 @@ const SECRET_WORDS: &[&str] =
 
 /// The largest argv (as JSON) a relaunch record stores; a longer one keeps
 /// only its program name.
-pub(crate) const ARGV_CAP: usize = 64 * 1024;
+pub const ARGV_CAP: usize = 64 * 1024;
 
 /// Prefixes of well-known tokens (OpenAI and Anthropic `sk-`, GitHub,
 /// Slack `xox?-`). An argument or `name=value` value starting with one is
 /// never stored.
-pub(crate) const TOKEN_PREFIXES: &[&str] =
+pub const TOKEN_PREFIXES: &[&str] =
     &["sk-", "ghp_", "gho_", "ghs_", "ghu_", "github_pat_", "xox"];
 
 /// Shells whose argv may still be "the user's shell" with integration flags.
 const SHELLS: &[&str] = &["bash", "zsh", "fish", "nu", "elvish", "sh", "dash", "ksh", "tcsh"];
 
-pub(crate) fn names_secret(key: &str) -> bool {
+pub fn names_secret(key: &str) -> bool {
     let key = key.to_ascii_uppercase();
     SECRET_WORDS.iter().any(|word| key.contains(word))
 }
@@ -105,7 +105,7 @@ fn keeps_env_key(key: &str) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RelaunchKind {
+pub enum RelaunchKind {
     Shell,
     Command,
 }
@@ -121,7 +121,7 @@ impl RelaunchKind {
 
 /// What a terminal's launch contributes to its relaunch record.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RelaunchRecord {
+pub struct RelaunchRecord {
     pub cwd: Option<String>,
     pub kind: RelaunchKind,
     pub shell_path: Option<String>,
@@ -134,7 +134,7 @@ pub(crate) struct RelaunchRecord {
 impl RelaunchRecord {
     /// The record of a terminal launched in `cwd` running `argv` (None: the
     /// default shell `default_shell`) with environment `env`.
-    pub(crate) fn from_launch(
+    pub fn from_launch(
         cwd: Option<&str>,
         argv: Option<&[String]>,
         default_shell: &str,
@@ -165,7 +165,7 @@ impl RelaunchRecord {
 /// [`ARGV_CAP`]. Dropping single arguments would change what the offered
 /// command does (`find <path> -delete` offered as `find -delete`); without
 /// an argv the marker names the program instead.
-pub(crate) fn stored_argv(argv: &[String]) -> Option<Vec<String>> {
+pub fn stored_argv(argv: &[String]) -> Option<Vec<String>> {
     let (_, arguments) = argv.split_first()?;
     if argv.iter().any(|argument| argument.chars().any(char::is_control))
         || arguments.iter().any(|argument| carries_secret(argument))
@@ -252,7 +252,7 @@ fn absolute(path: &str) -> Option<String> {
 /// only flags (`--posix`, `-l`, ...) and nushell's integration `--execute
 /// 'use ghostty *'`. A command flag (`-c`, `-lc`, `--command`) or a script
 /// argument makes it a command.
-pub(crate) fn is_interactive_shell(argv: &[String]) -> bool {
+pub fn is_interactive_shell(argv: &[String]) -> bool {
     let Some((program, arguments)) = argv.split_first() else { return false };
     if !SHELLS.contains(&basename(program).as_str()) {
         return false;
@@ -303,7 +303,7 @@ fn now_ms() -> anyhow::Result<i64> {
 impl WorkspaceRegistry {
     /// Record a launched terminal. A replayed launch of the same id keeps the
     /// existing row, so a directory reported since is not lost.
-    pub(crate) fn record_terminal_relaunch(
+    pub fn record_terminal_relaunch(
         &mut self,
         terminal_id: &str,
         record: &RelaunchRecord,
@@ -330,7 +330,7 @@ impl WorkspaceRegistry {
 
     /// The shell reported `cwd` (already validated as a local directory). A
     /// cleared report keeps the last directory.
-    pub(crate) fn record_terminal_relaunch_cwd(
+    pub fn record_terminal_relaunch_cwd(
         &mut self,
         terminal_id: &str,
         cwd: Option<&str>,
@@ -346,7 +346,7 @@ impl WorkspaceRegistry {
 
 /// A terminal's stored relaunch record, as the L2 respawn reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StoredRelaunch {
+pub struct StoredRelaunch {
     pub cwd: Option<String>,
     pub kind: RelaunchKind,
     pub shell_path: Option<String>,
@@ -362,14 +362,14 @@ pub(crate) struct StoredRelaunch {
 
 /// Whether `session_id` may be stored and offered to a resume command:
 /// 1 to 128 of `[A-Za-z0-9._-]`.
-pub(crate) fn resumable_session_id(session_id: &str) -> bool {
+pub fn resumable_session_id(session_id: &str) -> bool {
     (1..=128).contains(&session_id.len())
         && session_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
 impl WorkspaceRegistry {
     /// The relaunch record of terminal `terminal_id`, if one was stored.
-    pub(crate) fn terminal_relaunch_record(
+    pub fn terminal_relaunch_record(
         &self,
         terminal_id: &str,
     ) -> anyhow::Result<Option<StoredRelaunch>> {
@@ -429,7 +429,7 @@ impl WorkspaceRegistry {
     /// one, what is already stored for the same session is kept: its launch,
     /// or that it is a non-interactive run (`AgentStart::NonInteractive`),
     /// which no respawn resumes. An id that is not resumable is never stored.
-    pub(crate) fn record_terminal_relaunch_agent(
+    pub fn record_terminal_relaunch_agent(
         &mut self,
         terminal_public_id: &str,
         agent: Option<(&str, &str)>,
@@ -489,7 +489,7 @@ impl WorkspaceRegistry {
 
 /// What a session-start hook read of how the agent's CLI was started.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum AgentStart<'a> {
+pub enum AgentStart<'a> {
     /// Not read (a later hook, or the process could not be read).
     Unknown,
     /// An interactive session, started like this.
@@ -556,7 +556,7 @@ fn stored_agent_launch(agent: &Value) -> Option<AgentLaunch> {
 }
 
 /// The relaunch fields a closed tab keeps for the terminal `terminal_public_id`.
-pub(crate) fn closed_fields(
+pub fn closed_fields(
     connection: &Connection,
     terminal_public_id: &str,
 ) -> anyhow::Result<Option<Value>> {
@@ -589,7 +589,7 @@ pub(crate) fn closed_fields(
 /// an absolute directory (else the default), and its allowlisted environment.
 /// Both kinds start the default shell, which the host integrates; a command
 /// is never run again.
-pub(crate) fn replay(tab: &Value) -> (Option<String>, Vec<(String, String)>) {
+pub fn replay(tab: &Value) -> (Option<String>, Vec<(String, String)>) {
     let cwd = tab["cwd"].as_str().and_then(absolute).filter(|path| Path::new(path).is_dir());
     let env = tab["relaunch"]["env"].as_object().cloned().unwrap_or_default();
     let terminfo_usable =

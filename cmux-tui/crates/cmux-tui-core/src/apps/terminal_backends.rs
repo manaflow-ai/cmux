@@ -25,13 +25,13 @@ use crate::terminal_backend::{BACKEND_INTERFACE, BackendError, OpenTokenGate, Pt
 pub(super) const PLACEMENT: Duration = Duration::from_secs(60);
 
 /// One backend terminal's surface and placement deadline.
-pub(crate) struct Placement {
+pub struct Placement {
     pub surface: crate::SurfaceId,
     pub deadline: Instant,
 }
 
 /// Backend terminal state beside the channel table.
-pub(crate) struct Backends {
+pub struct Backends {
     pub placements: Mutex<HashMap<String, Placement>>,
     pub ssh: Mutex<Box<dyn SshTransport>>,
 }
@@ -167,7 +167,7 @@ impl Supervisor {
     /// At `now`, every backend terminal whose deadline passed leaves the
     /// deadline list; the ones that never had a view are closed. Answers the
     /// closed ids.
-    pub(crate) fn close_unplaced_terminals_at(&self, now: Instant) -> Vec<String> {
+    pub fn close_unplaced_terminals_at(&self, now: Instant) -> Vec<String> {
         let due: Vec<(String, crate::SurfaceId)> = {
             let mut placements = self.terminals.backend.placements.lock().unwrap();
             let due: Vec<String> = placements

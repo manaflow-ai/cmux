@@ -27,7 +27,7 @@ impl Mux {
         }
     }
 
-    pub(crate) fn terminal_notification(
+    pub fn terminal_notification(
         &self,
         terminal_id: &TerminalPublicId,
     ) -> Option<SurfaceNotification> {
@@ -43,7 +43,7 @@ impl Mux {
     /// durable path as `notification.create`, under a fresh key, so remote
     /// subscribers of the resource feed and a restarted daemon see it too.
     #[cfg(test)]
-    pub(crate) fn post_notification(
+    pub fn post_notification(
         &self,
         title: String,
         body: String,
@@ -81,7 +81,7 @@ impl Mux {
     /// (`mux/terminal_publisher.rs`); the reader already applied the rate
     /// limit. Adoption and a terminal's first view post a record's alerts
     /// directly (`Surface::publish_pending_progress`).
-    pub(crate) fn post_terminal_notifications(
+    pub fn post_terminal_notifications(
         &self,
         surface: SurfaceId,
         notifications: Vec<crate::terminal_metadata::TerminalNotification>,
@@ -110,7 +110,7 @@ impl Mux {
     /// an unread notification, so a program that rings in a loop marks its tab
     /// once and never pushes real notifications out of the ledger. The terminal's
     /// reader also posts at most one per cooldown (`PendingBells`).
-    pub(crate) fn post_bell_notification(&self, surface: SurfaceId) {
+    pub fn post_bell_notification(&self, surface: SurfaceId) {
         if self.surface_notification(surface).is_some_and(|marker| marker.unread) {
             return;
         }
@@ -134,7 +134,7 @@ impl Mux {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn post_resource_notification(
+    pub fn post_resource_notification(
         &self,
         public_id: NotificationPublicId,
         title: String,
@@ -272,7 +272,7 @@ impl Mux {
     /// The public snapshot row for one ledger entry. Every producer of a
     /// `notification` resource value goes through here so create results,
     /// acknowledgement deltas, and session snapshots cannot drift.
-    pub(crate) fn notification_snapshot_value(
+    pub fn notification_snapshot_value(
         &self,
         notification: &ResourceNotification,
         session_id: &SessionPublicId,
@@ -311,7 +311,7 @@ impl Mux {
     /// The snapshot row of a notification being created. Its ring goes up
     /// in the commit (`commit_notification_effect`), after this value is
     /// built, so a terminal's new notification is unread here explicitly.
-    pub(crate) fn created_notification_value(
+    pub fn created_notification_value(
         &self,
         notification: &ResourceNotification,
         session_id: &SessionPublicId,
@@ -343,7 +343,7 @@ impl Mux {
     /// with the resource API and survive a daemon restart. A fresh post
     /// returns the session-local legacy notification id.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn create_durable_notification(
+    pub fn create_durable_notification(
         &self,
         actor: &Actor,
         idempotency_key: &str,
@@ -370,7 +370,7 @@ impl Mux {
     /// `create_durable_notification` with `desktop`: false records the
     /// notification and its unread mark with no desktop banner (a bell).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn create_durable_notification_with(
+    pub fn create_durable_notification_with(
         &self,
         actor: &Actor,
         idempotency_key: &str,
@@ -399,7 +399,7 @@ impl Mux {
     /// Delete durable read marks for evicted notifications that the committed
     /// receipts no longer retain. Called after a notification create commits;
     /// ids still retained durably stay queued for a later create.
-    pub(crate) fn prune_evicted_notification_reads(&self) {
+    pub fn prune_evicted_notification_reads(&self) {
         let candidates = std::mem::take(&mut *self.notification_read_prunes.lock().unwrap());
         if candidates.is_empty() {
             return;
@@ -422,7 +422,7 @@ impl Mux {
     /// acknowledgement of something already gone is complete by definition.
     /// The refreshed rows are published as one resource revision so every
     /// subscribed client converges on the same `read_by` sets.
-    pub(crate) fn ack_notifications(
+    pub fn ack_notifications(
         &self,
         mutation: &WorkspaceMutation,
         expected_revision: Option<u64>,
@@ -508,7 +508,7 @@ impl Mux {
     /// for the terminal is dropped.
     /// `clear_notifications_in` for one terminal or the session (tests).
     #[cfg(test)]
-    pub(crate) fn clear_notifications(
+    pub fn clear_notifications(
         &self,
         mutation: &WorkspaceMutation,
         expected_revision: Option<u64>,
@@ -524,7 +524,7 @@ impl Mux {
     /// `clear_notifications` for one terminal, one workspace (its own rows
     /// and those of every terminal and tab it shows), or the whole session.
     /// A workspace that is not in this session is an error.
-    pub(crate) fn clear_notifications_in(
+    pub fn clear_notifications_in(
         &self,
         mutation: &WorkspaceMutation,
         expected_revision: Option<u64>,
@@ -721,7 +721,7 @@ impl Mux {
 
 /// What a `notification.clear` removes.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum NotificationClearScope<'a> {
+pub enum NotificationClearScope<'a> {
     /// Every retained notification of the session.
     Session,
     /// One terminal's notifications.
@@ -737,7 +737,7 @@ pub(crate) enum NotificationClearScope<'a> {
 /// The terminals, views and tabs one workspace shows, read before the clear
 /// takes the feed and registry locks.
 #[derive(Debug, Default)]
-pub(crate) struct WorkspaceNotificationMembers {
+pub struct WorkspaceNotificationMembers {
     terminals: HashSet<TerminalPublicId>,
     surfaces: HashSet<SurfaceId>,
     tabs: HashMap<SurfaceId, TabPublicId>,
@@ -795,7 +795,7 @@ impl Mux {
     /// What a one-row clear of `notification` reads with it: the row's
     /// terminal, or its view and tab for a row without one, when no other
     /// ledger row of that source remains; else nothing (its marker stays).
-    pub(crate) fn notification_row_members(
+    pub fn notification_row_members(
         &self,
         notification: &NotificationPublicId,
     ) -> WorkspaceNotificationMembers {
@@ -837,7 +837,7 @@ impl Mux {
 
     /// The terminals, views and tabs `workspace` shows; None when it is not
     /// a workspace of this session.
-    pub(crate) fn workspace_notification_members(
+    pub fn workspace_notification_members(
         &self,
         workspace: &WorkspacePublicId,
     ) -> Option<WorkspaceNotificationMembers> {

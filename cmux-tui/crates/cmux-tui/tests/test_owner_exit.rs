@@ -63,7 +63,7 @@ impl Fixture {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let started = cmux_tui_core::server::Starter::current(owner.id())
+        let started = cmux_tui_core_server::Starter::current(owner.id())
             .expect("the stand-in test process runs");
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         // Short: the socket path must stay under the macOS limit.
@@ -278,7 +278,7 @@ fn under_nextest_a_daemon_names_the_test_process_that_started_it() {
         std::thread::sleep(Duration::from_millis(25));
     };
     assert_eq!(named.len(), 2, "both shells wrote their owner: {named:?}");
-    let ours = cmux_tui_core::server::Starter::current(std::process::id()).unwrap();
+    let ours = cmux_tui_core_server::Starter::current(std::process::id()).unwrap();
     for value in named {
         assert_eq!(
             value.trim(),

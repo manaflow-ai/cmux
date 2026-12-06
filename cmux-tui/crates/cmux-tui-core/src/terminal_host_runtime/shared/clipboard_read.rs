@@ -54,19 +54,19 @@ use std::sync::{MutexGuard, PoisonError};
 /// A poisoned lock still guards consistent broker state (every critical
 /// section leaves it whole), so the broker keeps working instead of
 /// panicking on it.
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// How long the user has to answer one read.
-pub(crate) const CLIPBOARD_READ_TIMEOUT: Duration = Duration::from_secs(60);
-pub(crate) const CLIPBOARD_READ_REFUSED: u8 = 0;
-pub(crate) const CLIPBOARD_READ_GRANTED: u8 = 1;
-pub(crate) const CLIPBOARD_READ_REQUEST_LEN: usize = size_of::<u64>() + 1;
+pub const CLIPBOARD_READ_TIMEOUT: Duration = Duration::from_secs(60);
+pub const CLIPBOARD_READ_REFUSED: u8 = 0;
+pub const CLIPBOARD_READ_GRANTED: u8 = 1;
+pub const CLIPBOARD_READ_REQUEST_LEN: usize = size_of::<u64>() + 1;
 
 /// What the owner connection tells the daemon broker about the host's read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ClipboardReadSignal {
+pub enum ClipboardReadSignal {
     /// The host asks the user about this read.
     Request(ClipboardReadRequest),
     /// The host refused the read with this token itself, or the connection
@@ -75,9 +75,9 @@ pub(crate) enum ClipboardReadSignal {
 }
 
 /// Called on the connection's frame reader thread; it must not block.
-pub(crate) type ClipboardReadHandler = Arc<dyn Fn(ClipboardReadSignal) + Send + Sync>;
+pub type ClipboardReadHandler = Arc<dyn Fn(ClipboardReadSignal) + Send + Sync>;
 
-pub(crate) fn decode_clipboard_read_cancel(payload: &[u8]) -> anyhow::Result<u64> {
+pub fn decode_clipboard_read_cancel(payload: &[u8]) -> anyhow::Result<u64> {
     let mut decoder = PayloadDecoder::new(payload);
     let token = decoder.u64()?;
     decoder.finish()?;
@@ -87,7 +87,7 @@ pub(crate) fn decode_clipboard_read_cancel(payload: &[u8]) -> anyhow::Result<u64
 
 /// Sends the host's own refusal of `open` to the owner it asked, under the
 /// broadcast lock like every targeted frame.
-pub(crate) fn send_cancel(
+pub fn send_cancel(
     owners: &[ClipboardOwner],
     open: &OpenClipboardRead,
     broadcast_lock: &Mutex<()>,
@@ -103,7 +103,7 @@ pub(crate) fn send_cancel(
 /// take that right; a one-shot connection would take the reads it cannot
 /// answer and leave them to time out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OwnerIntent {
+pub enum OwnerIntent {
     /// The surface's long-lived owner (launch, adoption, reconnect).
     Surface,
     /// One command, then disconnect (terminate an unadopted host).
@@ -111,7 +111,7 @@ pub(crate) enum OwnerIntent {
 }
 
 /// The rights a daemon asks of a host for one owner connection.
-pub(crate) fn owner_rights_for(
+pub fn owner_rights_for(
     record: &TerminalHostRecord,
     protocol_version: u16,
     intent: OwnerIntent,
@@ -128,7 +128,7 @@ pub(crate) fn owner_rights_for(
 
 /// Rights the owner token may grant: any non-empty part of `ADMIN` as
 /// before, and `CLIPBOARD_READ` only together with all of `ADMIN`.
-pub(crate) fn owner_rights_allowed(requested: CapabilityRights) -> bool {
+pub fn owner_rights_allowed(requested: CapabilityRights) -> bool {
     if requested.contains(CapabilityRights::CLIPBOARD_READ) {
         requested == CapabilityRights::ADMIN | CapabilityRights::CLIPBOARD_READ
     } else {
@@ -136,7 +136,7 @@ pub(crate) fn owner_rights_allowed(requested: CapabilityRights) -> bool {
     }
 }
 
-pub(crate) fn encode_clipboard_read_request(request: ClipboardReadRequest) -> Vec<u8> {
+pub fn encode_clipboard_read_request(request: ClipboardReadRequest) -> Vec<u8> {
     let mut payload = Vec::with_capacity(CLIPBOARD_READ_REQUEST_LEN);
     payload.extend_from_slice(&request.token.to_le_bytes());
     payload.push(match request.location {
@@ -147,7 +147,7 @@ pub(crate) fn encode_clipboard_read_request(request: ClipboardReadRequest) -> Ve
     payload
 }
 
-pub(crate) fn decode_clipboard_read_request(
+pub fn decode_clipboard_read_request(
     payload: &[u8],
 ) -> anyhow::Result<ClipboardReadRequest> {
     let mut decoder = PayloadDecoder::new(payload);
@@ -164,7 +164,7 @@ pub(crate) fn decode_clipboard_read_request(
 }
 
 /// `None`, or text over the cap, is a refusal.
-pub(crate) fn encode_clipboard_read_reply(token: u64, text: Option<&[u8]>) -> Vec<u8> {
+pub fn encode_clipboard_read_reply(token: u64, text: Option<&[u8]>) -> Vec<u8> {
     let text = text.filter(|text| text.len() <= MAX_CLIPBOARD_READ_BYTES);
     let body = text.unwrap_or_default();
     let mut payload = Vec::with_capacity(13 + body.len());
@@ -175,7 +175,7 @@ pub(crate) fn encode_clipboard_read_reply(token: u64, text: Option<&[u8]>) -> Ve
     payload
 }
 
-pub(crate) fn decode_clipboard_read_reply(
+pub fn decode_clipboard_read_reply(
     payload: &[u8],
 ) -> anyhow::Result<(u64, Option<Vec<u8>>)> {
     let mut decoder = PayloadDecoder::new(payload);
@@ -193,7 +193,7 @@ pub(crate) fn decode_clipboard_read_reply(
 }
 
 /// The host's time source for the read timeout. Tests inject a fake.
-pub(crate) trait ClipboardClock: Send + Sync {
+pub trait ClipboardClock: Send + Sync {
     fn now(&self) -> Instant;
 
     /// Waits on `changed` until it is notified or `timeout` passes on this
@@ -215,7 +215,7 @@ pub(crate) trait ClipboardClock: Send + Sync {
     }
 }
 
-pub(crate) struct SystemClock;
+pub struct SystemClock;
 
 impl ClipboardClock for SystemClock {
     fn now(&self) -> Instant {
@@ -232,48 +232,48 @@ impl ClipboardClock for SystemClock {
     }
 }
 
-pub(crate) struct ClipboardOwner {
-    pub(crate) client: u64,
-    pub(crate) tap: HostTap,
+pub struct ClipboardOwner {
+    pub client: u64,
+    pub tap: HostTap,
 }
 
-pub(crate) struct OpenClipboardRead {
-    pub(crate) token: u64,
-    pub(crate) client: u64,
-    pub(crate) deadline: Instant,
+pub struct OpenClipboardRead {
+    pub token: u64,
+    pub client: u64,
+    pub deadline: Instant,
 }
 
 #[derive(Default)]
-pub(crate) struct ClipboardReadState {
+pub struct ClipboardReadState {
     /// Attached `CLIPBOARD_READ` connections; the newest one is asked. A
     /// transient owner connection therefore cannot strand the long-lived
     /// one when it leaves.
-    pub(crate) owners: Vec<ClipboardOwner>,
-    pub(crate) open: Option<OpenClipboardRead>,
-    pub(crate) ended: bool,
+    pub owners: Vec<ClipboardOwner>,
+    pub open: Option<OpenClipboardRead>,
+    pub ended: bool,
     /// The timeout worker runs. It starts with the first read that opens,
     /// so a terminal that never reads the clipboard has no thread for it.
-    pub(crate) timer_running: bool,
+    pub timer_running: bool,
 }
 
-pub(crate) struct ClipboardReadsShared {
-    pub(crate) state: Mutex<ClipboardReadState>,
-    pub(crate) changed: Condvar,
-    pub(crate) clock: Arc<dyn ClipboardClock>,
+pub struct ClipboardReadsShared {
+    pub state: Mutex<ClipboardReadState>,
+    pub changed: Condvar,
+    pub clock: Arc<dyn ClipboardClock>,
 }
 
 /// Host-side broker. Lock order: terminal, then this state, then the
 /// host's broadcast lock.
-pub(crate) struct ClipboardReads {
-    pub(crate) shared: Arc<ClipboardReadsShared>,
+pub struct ClipboardReads {
+    pub shared: Arc<ClipboardReadsShared>,
     /// Reads the terminal reported during the current `vt_write`.
-    pub(crate) queued: Arc<Mutex<Vec<ClipboardReadRequest>>>,
+    pub queued: Arc<Mutex<Vec<ClipboardReadRequest>>>,
     /// The host whose open reads time out ([`Self::bind_timer`]).
     timer_host: OnceLock<Weak<HostShared>>,
 }
 
 impl ClipboardReads {
-    pub(crate) fn new(clock: Arc<dyn ClipboardClock>) -> Self {
+    pub fn new(clock: Arc<dyn ClipboardClock>) -> Self {
         Self {
             shared: Arc::new(ClipboardReadsShared {
                 state: Mutex::new(ClipboardReadState::default()),
@@ -286,30 +286,33 @@ impl ClipboardReads {
     }
 
     /// The terminal callback: it runs inside `vt_write`, so it only queues.
-    pub(crate) fn callback(&self) -> ClipboardReadFn {
+    pub fn callback(&self) -> ClipboardReadFn {
         let queued = self.queued.clone();
         Box::new(move |request| lock(&queued).push(request))
     }
 
-    #[cfg(test)]
-    pub(crate) fn owner_count_for_test(&self) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
+    pub fn owner_count_for_test(&self) -> usize {
         lock(&self.shared.state).owners.len()
     }
 
-    #[cfg(test)]
-    pub(crate) fn open_token_for_test(&self) -> Option<u64> {
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
+    pub fn open_token_for_test(&self) -> Option<u64> {
         lock(&self.shared.state).open.as_ref().map(|open| open.token)
     }
 
-    #[cfg(test)]
-    pub(crate) fn notify_timer(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
+    pub fn notify_timer(&self) {
         let _state = lock(&self.shared.state);
         self.shared.changed.notify_all();
     }
 
     /// Parser thread, terminal locked, right after `vt_write`: asks the
     /// newest owner about the first read, refuses the rest.
-    pub(crate) fn dispatch(&self, term: &mut Terminal, broadcast_lock: &Mutex<()>) {
+    pub fn dispatch(&self, term: &mut Terminal, broadcast_lock: &Mutex<()>) {
         let requests = std::mem::take(&mut *lock(&self.queued));
         for request in requests {
             if !self.open(request, broadcast_lock) {
@@ -318,7 +321,7 @@ impl ClipboardReads {
         }
     }
 
-    pub(crate) fn open(&self, request: ClipboardReadRequest, broadcast_lock: &Mutex<()>) -> bool {
+    pub fn open(&self, request: ClipboardReadRequest, broadcast_lock: &Mutex<()>) -> bool {
         let mut state = lock(&self.shared.state);
         if state.ended || state.open.is_some() {
             return false;
@@ -348,7 +351,7 @@ impl ClipboardReads {
 
     /// A connection granted `CLIPBOARD_READ` joined: reads are deferred
     /// from now on and asked of it.
-    pub(crate) fn register_owner(&self, term: &Mutex<Terminal>, client: u64, tap: HostTap) {
+    pub fn register_owner(&self, term: &Mutex<Terminal>, client: u64, tap: HostTap) {
         let mut term = lock(term);
         let mut state = lock(&self.shared.state);
         if state.ended {
@@ -361,7 +364,7 @@ impl ClipboardReads {
     /// Any connection left. Returns the open read it owned, which the
     /// caller refuses on the parser thread. The last owner turns deferral
     /// off, so reads are ignored again.
-    pub(crate) fn unregister_owner(&self, term: &Mutex<Terminal>, client: u64) -> Option<u64> {
+    pub fn unregister_owner(&self, term: &Mutex<Terminal>, client: u64) -> Option<u64> {
         if !lock(&self.shared.state).owners.iter().any(|owner| owner.client == client) {
             return None;
         }
@@ -376,7 +379,7 @@ impl ClipboardReads {
         Some(open.token)
     }
 
-    pub(crate) fn take_open(&self, client: u64, token: u64) -> bool {
+    pub fn take_open(&self, client: u64, token: u64) -> bool {
         let mut state = lock(&self.shared.state);
         let taken = state.open.take_if(|open| open.client == client && open.token == token);
         self.shared.changed.notify_all();
@@ -385,7 +388,7 @@ impl ClipboardReads {
 
     /// Parser thread, at the terminal's end: refuses every open and queued
     /// read, cancels the open one with its owner, and stops the timer.
-    pub(crate) fn end(&self, term: &mut Terminal, broadcast_lock: &Mutex<()>) {
+    pub fn end(&self, term: &mut Terminal, broadcast_lock: &Mutex<()>) {
         let mut tokens: Vec<u64> =
             std::mem::take(&mut *lock(&self.queued)).iter().map(|r| r.token).collect();
         {
@@ -409,14 +412,14 @@ impl ClipboardReads {
 /// `CLIPBOARD_READ`, and the host's open read. A newer request replaces an
 /// older one, which the host has already refused by its timeout.
 #[derive(Default)]
-pub(crate) struct ClipboardReadInbox {
-    pub(crate) negotiated: AtomicBool,
-    pub(crate) pending: Mutex<Option<ClipboardReadRequest>>,
-    pub(crate) handler: Mutex<Option<ClipboardReadHandler>>,
+pub struct ClipboardReadInbox {
+    pub negotiated: AtomicBool,
+    pub pending: Mutex<Option<ClipboardReadRequest>>,
+    pub handler: Mutex<Option<ClipboardReadHandler>>,
 }
 
 impl ClipboardReadInbox {
-    pub(crate) fn signal(&self, signal: ClipboardReadSignal) {
+    pub fn signal(&self, signal: ClipboardReadSignal) {
         let handler = lock(&self.handler).clone();
         if let Some(handler) = handler {
             handler(signal);
@@ -425,7 +428,7 @@ impl ClipboardReadInbox {
 }
 
 /// The frame envelope every clipboard frame carries, in both directions.
-pub(crate) fn clipboard_envelope_valid(frame: &Frame, protocol_version: u16) -> bool {
+pub fn clipboard_envelope_valid(frame: &Frame, protocol_version: u16) -> bool {
     frame.version == protocol_version
         && frame.flags == 0
         && frame.request_id == 0
@@ -433,29 +436,29 @@ pub(crate) fn clipboard_envelope_valid(frame: &Frame, protocol_version: u16) -> 
 }
 
 impl ControlResponses {
-    pub(crate) fn with_clipboard_reads(negotiated: bool) -> Self {
+    pub fn with_clipboard_reads(negotiated: bool) -> Self {
         let responses = Self::new();
         responses.clipboard_reads.negotiated.store(negotiated, Ordering::Release);
         responses
     }
 
-    #[cfg(test)]
-    pub(crate) fn negotiate_clipboard_reads_for_test(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn negotiate_clipboard_reads_for_test(&self) {
         self.clipboard_reads.negotiated.store(true, Ordering::Release);
     }
 
-    pub(crate) fn clipboard_reads_negotiated(&self) -> bool {
+    pub fn clipboard_reads_negotiated(&self) -> bool {
         self.clipboard_reads.negotiated.load(Ordering::Acquire)
     }
 
     /// Installs the broker's handler for this connection's reads.
-    pub(crate) fn set_clipboard_read_handler(&self, handler: ClipboardReadHandler) {
+    pub fn set_clipboard_read_handler(&self, handler: ClipboardReadHandler) {
         *lock(&self.clipboard_reads.handler) = Some(handler);
     }
 
     /// The connection's frame reader got a `ClipboardReadRequest`. False
     /// ends the connection: unnegotiated, or a malformed envelope or payload.
-    pub(crate) fn accept_clipboard_read_request(
+    pub fn accept_clipboard_read_request(
         &self,
         frame: &Frame,
         protocol_version: u16,
@@ -475,7 +478,7 @@ impl ControlResponses {
     /// The connection's frame reader got a `ClipboardReadCancel`. A cancel
     /// for a read that is no longer pending (answered, or replaced) is stale
     /// and ignored. False ends the connection, as for a request.
-    pub(crate) fn accept_clipboard_read_cancel(
+    pub fn accept_clipboard_read_cancel(
         &self,
         frame: &Frame,
         protocol_version: u16,
@@ -495,19 +498,19 @@ impl ControlResponses {
 
     /// The connection's stream ended: its host refused the pending read, so
     /// the broker withdraws it.
-    pub(crate) fn end_clipboard_reads(&self) {
+    pub fn end_clipboard_reads(&self) {
         let pending = lock(&self.clipboard_reads.pending).take();
         if let Some(pending) = pending {
             self.clipboard_reads.signal(ClipboardReadSignal::Cancel(pending.token));
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn pending_clipboard_read(&self) -> Option<ClipboardReadRequest> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn pending_clipboard_read(&self) -> Option<ClipboardReadRequest> {
         *lock(&self.clipboard_reads.pending)
     }
 
-    pub(crate) fn take_clipboard_read(&self, token: u64) -> bool {
+    pub fn take_clipboard_read(&self, token: u64) -> bool {
         self.clipboard_reads
             .pending
             .lock()
@@ -520,7 +523,7 @@ impl ControlResponses {
 impl ClipboardReads {
     /// Binds the timeout worker to `host` (whose broker this is), before
     /// its parser runs. The worker starts with the first read that opens.
-    pub(crate) fn bind_timer(&self, host: &Arc<HostShared>) {
+    pub fn bind_timer(&self, host: &Arc<HostShared>) {
         let _ = self.timer_host.set(Arc::downgrade(host));
     }
 
@@ -556,14 +559,15 @@ impl ClipboardReads {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn timer_running_for_test(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
+    pub fn timer_running_for_test(&self) -> bool {
         lock(&self.shared.state).timer_running
     }
 }
 
 impl ClipboardReadsShared {
-    pub(crate) fn run_timer(&self, host: &Weak<HostShared>) {
+    pub fn run_timer(&self, host: &Weak<HostShared>) {
         let mut state = lock(&self.state);
         loop {
             if state.ended {
@@ -595,7 +599,7 @@ impl ClipboardReadsShared {
 
 impl HostShared {
     /// Refuses the open read of a connection that left (see `remove_client`).
-    pub(crate) fn release_clipboard_owner(&self, client: u64) {
+    pub fn release_clipboard_owner(&self, client: u64) {
         if let Some(token) = self.clipboard.unregister_owner(&self.term, client) {
             let _ = self
                 .parser_commands
@@ -607,7 +611,7 @@ impl HostShared {
     /// it lacks the right or sent a malformed envelope or reply. Stale or
     /// unknown tokens, and tokens another connection was asked about, are
     /// ignored.
-    pub(crate) fn apply_clipboard_read_reply(
+    pub fn apply_clipboard_read_reply(
         &self,
         client: u64,
         granted_rights: CapabilityRights,
@@ -630,26 +634,26 @@ impl HostShared {
 }
 
 impl HostAttachment {
-    #[cfg(test)]
-    pub(crate) fn clipboard_reads_negotiated(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn clipboard_reads_negotiated(&self) -> bool {
         self.control_responses.clipboard_reads_negotiated()
     }
 
-    #[cfg(test)]
-    pub(crate) fn negotiate_clipboard_reads_for_test(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn negotiate_clipboard_reads_for_test(&self) {
         self.control_responses.negotiate_clipboard_reads_for_test();
     }
 
-    #[cfg(test)]
-    pub(crate) fn pending_clipboard_read(&self) -> Option<ClipboardReadRequest> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn pending_clipboard_read(&self) -> Option<ClipboardReadRequest> {
         self.control_responses.pending_clipboard_read()
     }
 
     /// Answers the pending read `token`: `Some(text)` grants, `None`
     /// refuses. False, with nothing sent, when `token` is not pending.
     /// Tests only: production answers go through the broker's replier.
-    #[cfg(test)]
-    pub(crate) fn complete_clipboard_read(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn complete_clipboard_read(
         &self,
         token: u64,
         text: Option<&[u8]>,
@@ -658,7 +662,7 @@ impl HostAttachment {
     }
 
     /// This connection's answering side, for the daemon broker.
-    pub(crate) fn clipboard_replier(&self) -> ClipboardReplier {
+    pub fn clipboard_replier(&self) -> ClipboardReplier {
         ClipboardReplier {
             writer: Arc::downgrade(&self.writer),
             responses: Arc::downgrade(&self.control_responses),
@@ -673,19 +677,19 @@ impl HostAttachment {
 /// connection weakly: once the attachment is gone it sends nothing, and it
 /// never keeps the host socket open.
 #[derive(Clone)]
-pub(crate) struct ClipboardReplier {
-    pub(crate) writer: Weak<Mutex<HostStream>>,
-    pub(crate) responses: Weak<ControlResponses>,
-    pub(crate) protocol_version: u16,
+pub struct ClipboardReplier {
+    pub writer: Weak<Mutex<HostStream>>,
+    pub responses: Weak<ControlResponses>,
+    pub protocol_version: u16,
     /// The terminal's input port order: the reply goes after the keys the port took before it (S1.6b).
-    pub(crate) input_order: Option<crate::surface::input_port::PortOrder>,
+    pub input_order: Option<crate::surface::input_port::PortOrder>,
 }
 
 impl ClipboardReplier {
     /// Answers the pending read `token`: `Some(text)` grants, `None`
     /// refuses. False, with nothing sent, when `token` is not pending
     /// (answered, replaced, or the connection is gone).
-    pub(crate) fn complete(&self, token: u64, text: Option<&[u8]>) -> std::io::Result<bool> {
+    pub fn complete(&self, token: u64, text: Option<&[u8]>) -> std::io::Result<bool> {
         let (Some(writer), Some(responses)) = (self.writer.upgrade(), self.responses.upgrade())
         else {
             return Ok(false);

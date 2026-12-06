@@ -38,7 +38,7 @@ use crate::platform;
 const FULL_STARTS_META_KEY: &str = "output_cleanup_full_starts";
 
 /// Opens a built registry file the way the owner does and reads its layout.
-pub(crate) type VerifyOpen<'a> = &'a dyn Fn(&Path) -> anyhow::Result<()>;
+pub type VerifyOpen<'a> = &'a dyn Fn(&Path) -> anyhow::Result<()>;
 
 enum Swap {
     NotReady,
@@ -69,7 +69,7 @@ struct SwapStats {
 /// registry file was replaced. On any failure the registry is unchanged and
 /// the reason is logged: a temporary failure keeps the staged work for the
 /// next start, any other one removes it and stops the cleanup for this build.
-pub(crate) fn swap_at_open(db_path: &Path, verify_open: VerifyOpen<'_>) -> bool {
+pub fn swap_at_open(db_path: &Path, verify_open: VerifyOpen<'_>) -> bool {
     restore_interrupted_swap(db_path);
     if !staging_path(db_path).is_file() || !db_path.is_file() {
         return false;
@@ -153,7 +153,7 @@ pub(crate) fn swap_at_open(db_path: &Path, verify_open: VerifyOpen<'_>) -> bool 
 /// thread of the failed open, a sharing violation on Windows), the start is
 /// refused, and the next start finishes the rollback before anything opens
 /// the registry ([`finish_pending_rollback`]).
-pub(crate) fn roll_back_swap(db_path: &Path, error: &anyhow::Error) -> anyhow::Result<()> {
+pub fn roll_back_swap(db_path: &Path, error: &anyhow::Error) -> anyhow::Result<()> {
     eprintln!(
         "cmux-tui: output cleanup: the new registry did not open ({error:#}); \
          restoring the previous registry"
@@ -211,7 +211,7 @@ fn write_synced(path: &Path, contents: &str) -> anyhow::Result<()> {
 /// anything opens the registry. The record is the rollback marker, or, when
 /// that could not be written, the failure marker beside a swap no full start
 /// confirmed (only a rollback writes the failure marker after a swap).
-pub(crate) fn finish_pending_rollback(db_path: &Path) -> anyhow::Result<()> {
+pub fn finish_pending_rollback(db_path: &Path) -> anyhow::Result<()> {
     let pending = rollback_pending_path(db_path);
     let unrecorded_rollback =
         || super::failed_path(db_path).is_file() && rollback_possible(db_path);
@@ -227,7 +227,7 @@ pub(crate) fn finish_pending_rollback(db_path: &Path) -> anyhow::Result<()> {
 
 /// Refuses an open while the registry exists only as the backup of a swap
 /// (the restore of an interrupted swap failed). The error names the backup.
-pub(crate) fn refuse_open_beside_backup(db_path: &Path) -> anyhow::Result<()> {
+pub fn refuse_open_beside_backup(db_path: &Path) -> anyhow::Result<()> {
     let previous = previous_path(db_path);
     anyhow::ensure!(
         !rollback_pending_path(db_path).is_file(),
@@ -291,7 +291,7 @@ fn swapped_registry(db_path: &Path) -> anyhow::Result<bool> {
 
 /// A previous registry exists and no owner got through a full start on the
 /// registry that replaced it: a failed owner build may still roll back.
-pub(crate) fn rollback_possible(db_path: &Path) -> bool {
+pub fn rollback_possible(db_path: &Path) -> bool {
     if !previous_path(db_path).is_file() || !db_path.is_file() || !is_swapped_registry(db_path) {
         return false;
     }
@@ -312,7 +312,7 @@ pub(crate) fn rollback_possible(db_path: &Path) -> bool {
 
 /// Records a full owner start (restore done) on a registry that still has
 /// the file a swap replaced.
-pub(crate) fn note_full_start(db_path: &Path) -> anyhow::Result<()> {
+pub fn note_full_start(db_path: &Path) -> anyhow::Result<()> {
     if !previous_path(db_path).exists() {
         return Ok(());
     }
@@ -361,7 +361,7 @@ pub(crate) fn note_full_start(db_path: &Path) -> anyhow::Result<()> {
 /// At an open after a swap: the previous file goes, off the start path, once
 /// an owner got through a full start on the new registry. Until then it stays
 /// so the original can be put back.
-pub(crate) fn remove_previous_registry_when_started(db_path: &Path) {
+pub fn remove_previous_registry_when_started(db_path: &Path) {
     let previous = previous_path(db_path);
     if !previous.exists() {
         // Sidecars an older build left without their backup.
@@ -421,7 +421,7 @@ fn remove_previous_with_sidecars(previous: &Path) -> anyhow::Result<()> {
 
 /// Without hard links the swap renames the registry aside first; a crash
 /// between the two renames leaves only the previous file.
-pub(crate) fn restore_interrupted_swap(db_path: &Path) {
+pub fn restore_interrupted_swap(db_path: &Path) {
     let previous = previous_path(db_path);
     if db_path.exists() || !previous.is_file() {
         return;

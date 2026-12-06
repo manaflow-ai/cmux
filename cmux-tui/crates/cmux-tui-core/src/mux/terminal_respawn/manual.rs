@@ -39,7 +39,7 @@ const USER_RESTART_CAUSE: &str = "user_restart";
 
 /// A refused restart, with its stable `error_code`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TabRestartError {
+pub enum TabRestartError {
     /// The tab shows no daemon terminal (a browser, page or chat tab).
     NotTerminal,
     /// The tab's terminal runs, launches, adopts or already restarts.
@@ -50,7 +50,7 @@ pub(crate) enum TabRestartError {
 }
 
 impl TabRestartError {
-    pub(crate) fn code(self) -> &'static str {
+    pub fn code(self) -> &'static str {
         match self {
             Self::NotTerminal => "tab-not-terminal",
             Self::NotDead => "tab-not-dead",
@@ -75,12 +75,12 @@ impl std::error::Error for TabRestartError {}
 /// An accepted restart: the worker has its place in line; the tree shows the
 /// tab restarting, then running (or dead again when its launch tries fail).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TabRestart {
+pub struct TabRestart {
     /// The public terminal id (`term_…`), the same before and after.
-    pub(crate) terminal: String,
+    pub terminal: String,
     /// None when the terminal's last respawn launch failed after its row
     /// reopened: no incarnation was left to replace.
-    pub(crate) previous_incarnation: Option<String>,
+    pub previous_incarnation: Option<String>,
 }
 
 impl Mux {
@@ -88,7 +88,7 @@ impl Mux {
     /// terminal id. Returns once the worker has its place in the respawn
     /// gate's line.
     #[cfg(unix)]
-    pub(crate) fn restart_dead_tab(
+    pub fn restart_dead_tab(
         self: &Arc<Self>,
         surface: SurfaceId,
     ) -> anyhow::Result<TabRestart> {
@@ -125,7 +125,7 @@ impl Mux {
     }
 
     #[cfg(not(unix))]
-    pub(crate) fn restart_dead_tab(
+    pub fn restart_dead_tab(
         self: &Arc<Self>,
         _surface: SurfaceId,
     ) -> anyhow::Result<TabRestart> {

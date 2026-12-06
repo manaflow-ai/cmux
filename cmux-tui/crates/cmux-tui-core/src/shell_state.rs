@@ -40,16 +40,16 @@ use std::time::{Duration, Instant};
 use crate::resource::TerminalPublicId;
 
 /// The shell's path prefix for its state files (`<dir>/<terminal id>`).
-pub(crate) const SHELL_STATE_ENV: &str = "CMUX_TUI_SHELL_STATE";
+pub const SHELL_STATE_ENV: &str = "CMUX_TUI_SHELL_STATE";
 
 /// The longest wait for a shell's ack.
-pub(crate) const SAVE_TIMEOUT: Duration = Duration::from_millis(500);
+pub const SAVE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// How often a wait reads the state files.
 const POLL: Duration = Duration::from_millis(5);
 
 /// The directory name under the session's registry directory.
-pub(crate) const DIRECTORY: &str = "shell-state";
+pub const DIRECTORY: &str = "shell-state";
 
 const REQUEST: &str = "request";
 const STATE: &str = "state";
@@ -60,7 +60,7 @@ const SUFFIXES: [&str; 5] = [REQUEST, STATE, HISTORY, RESTORE, RESTORE_HISTORY];
 
 /// What a shell answered to one save request.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SaveOutcome {
+pub enum SaveOutcome {
     /// The state file is complete and holds the shell's state.
     Saved,
     /// The shell answered that its state cannot be restored (`jobs`, an
@@ -72,18 +72,18 @@ pub(crate) enum SaveOutcome {
 
 /// One session's shell-state directory.
 #[derive(Debug, Clone)]
-pub(crate) struct ShellStateDir {
+pub struct ShellStateDir {
     root: PathBuf,
 }
 
 impl ShellStateDir {
-    pub(crate) fn new(root: PathBuf) -> Self {
+    pub fn new(root: PathBuf) -> Self {
         Self { root }
     }
 
     /// The prefix a terminal's shell gets in [`SHELL_STATE_ENV`], after the
     /// directory exists and is private. `None` when it cannot be made so.
-    pub(crate) fn prefix(&self, terminal: &TerminalPublicId) -> Option<PathBuf> {
+    pub fn prefix(&self, terminal: &TerminalPublicId) -> Option<PathBuf> {
         self.ensure().ok()?;
         Some(self.root.join(terminal.as_str()))
     }
@@ -148,7 +148,7 @@ impl ShellStateDir {
 
     /// Whether the terminal's last save is complete, saveable and at most
     /// `age` old.
-    pub(crate) fn saved_within(&self, terminal: &TerminalPublicId, age: Duration) -> bool {
+    pub fn saved_within(&self, terminal: &TerminalPublicId, age: Duration) -> bool {
         let written = fs::metadata(self.path(terminal, STATE)).and_then(|meta| meta.modified());
         written.is_ok_and(|written| written.elapsed().is_ok_and(|elapsed| elapsed <= age))
             && self.saved(terminal)
@@ -158,7 +158,7 @@ impl ShellStateDir {
     /// saveable state file (and history) become the restore files. Without
     /// one, stale restore files are removed, so a shell never restores an
     /// older state. Returns whether the next shell restores.
-    pub(crate) fn take_for_restore(&self, terminal: &TerminalPublicId) -> bool {
+    pub fn take_for_restore(&self, terminal: &TerminalPublicId) -> bool {
         let restore = self.path(terminal, RESTORE);
         let restore_history = self.path(terminal, RESTORE_HISTORY);
         let _ = fs::remove_file(&restore);
@@ -178,7 +178,7 @@ impl ShellStateDir {
 
     /// Removes every file of `terminal` (a respawn that is not a parked tab's
     /// restart: its shell starts fresh).
-    pub(crate) fn discard(&self, terminal: &TerminalPublicId) {
+    pub fn discard(&self, terminal: &TerminalPublicId) {
         for suffix in SUFFIXES {
             let _ = fs::remove_file(self.path(terminal, suffix));
         }
@@ -187,7 +187,7 @@ impl ShellStateDir {
     /// Removes the files of terminals not in `live` (a request's temporary
     /// file included), and leftovers that name no terminal. Returns how
     /// many files went.
-    pub(crate) fn remove_unowned(&self, live: &HashSet<TerminalPublicId>) -> usize {
+    pub fn remove_unowned(&self, live: &HashSet<TerminalPublicId>) -> usize {
         let Ok(entries) = fs::read_dir(&self.root) else { return 0 };
         let mut removed = 0_usize;
         for entry in entries.flatten() {
@@ -230,7 +230,7 @@ fn new_nonce() -> io::Result<String> {
 /// Asks each shell in `targets` (terminal, shell pid) to save its state and
 /// waits for all answers together, at most `timeout`. `signal` delivers the
 /// request (SIGWINCH to the pid; a test's own function).
-pub(crate) fn save_all(
+pub fn save_all(
     dir: &ShellStateDir,
     targets: &[(TerminalPublicId, u32)],
     timeout: Duration,
@@ -274,7 +274,7 @@ pub(crate) fn save_all(
 /// SIGWINCH to the shell `pid`. Only the shell itself, never its group: a
 /// program the shell runs is not asked.
 #[cfg(unix)]
-pub(crate) fn signal_shell(pid: u32) -> bool {
+pub fn signal_shell(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
     if pid <= 1 {
         return false;
@@ -285,14 +285,14 @@ pub(crate) fn signal_shell(pid: u32) -> bool {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn signal_shell(_pid: u32) -> bool {
+pub fn signal_shell(_pid: u32) -> bool {
     false
 }
 
 /// The pid to ask for a terminal whose top-level PTY child is `pid`: its
 /// shell while the shell holds the terminal (itself, or the shell under
 /// login(1)); `None` while a program it started runs in front.
-pub(crate) fn shell_pid(pid: u32) -> Option<u32> {
+pub fn shell_pid(pid: u32) -> Option<u32> {
     if !crate::platform::shell_holds_foreground(pid) {
         return None;
     }
@@ -300,7 +300,7 @@ pub(crate) fn shell_pid(pid: u32) -> Option<u32> {
 }
 
 /// The directory of a session whose registry lives in `registry_directory`.
-pub(crate) fn directory_in(registry_directory: &Path) -> ShellStateDir {
+pub fn directory_in(registry_directory: &Path) -> ShellStateDir {
     ShellStateDir::new(registry_directory.join(DIRECTORY))
 }
 

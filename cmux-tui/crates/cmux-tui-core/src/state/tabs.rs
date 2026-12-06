@@ -20,10 +20,10 @@ use crate::state::values::{fresh_upserts, upserted_value};
 
 /// Advertises `icon` on `tab_group.update`, `TabGroupSnapshot`,
 /// `SavedTabGroupSnapshot` and the raw `update-tab-group` and tab group runs.
-pub(crate) const TAB_GROUP_ICON_CAPABILITY: &str = "tab-group-icon-v1";
+pub const TAB_GROUP_ICON_CAPABILITY: &str = "tab-group-icon-v1";
 
 /// Resolve public tab ids against a locked state, in request order.
-pub(crate) fn resolve_tabs(state: &State, tabs: &[String]) -> anyhow::Result<Vec<SurfaceId>> {
+pub fn resolve_tabs(state: &State, tabs: &[String]) -> anyhow::Result<Vec<SurfaceId>> {
     tabs.iter()
         .map(|tab| {
             let id = TabPublicId::parse(tab.clone())?;
@@ -55,7 +55,7 @@ impl Mux {
     /// `tab.pin` / `tab.unpin`. A pinned tab leaves its group and moves to
     /// the end of its pane's pinned run; an unpinned tab moves to the start
     /// of the unpinned run.
-    pub(crate) fn state_pin_tab(
+    pub fn state_pin_tab(
         self: &Arc<Self>,
         request: StripRequest,
         selectors: crate::ResourceSelectors,
@@ -112,7 +112,7 @@ impl Mux {
     /// presentation, so its cost is the same on a session of any size
     /// (AGENT TRAFFIC 800: at 826 workspaces the tab strip commit held both
     /// locks for the whole session's projection).
-    pub(crate) fn state_update_tab(
+    pub fn state_update_tab(
         self: &Arc<Self>,
         request: StripRequest,
         selectors: crate::ResourceSelectors,
@@ -243,7 +243,7 @@ impl Mux {
     /// when the tab holds no such mark; otherwise a commit that decides again
     /// in its own transaction (a mark set on `page` meanwhile stays) and
     /// restates the tab when it cleared one.
-    pub(crate) fn clear_attention_after_navigation(
+    pub fn clear_attention_after_navigation(
         &self,
         actor: &Actor,
         surface: SurfaceId,
@@ -304,7 +304,7 @@ impl Mux {
     /// browser tab on its record, restating the tab on `session.events`.
     /// The raw `update-frontend-browser-tab {owner}` path; `tab.update`
     /// writes the same column in its own rows commit.
-    pub(crate) fn commit_browser_owner(
+    pub fn commit_browser_owner(
         &self,
         actor: &Actor,
         tab: &str,
@@ -335,7 +335,7 @@ impl Mux {
     }
 
     /// `tab_group.create`.
-    pub(crate) fn state_create_tab_group(
+    pub fn state_create_tab_group(
         self: &Arc<Self>,
         request: StripRequest,
         tabs: Vec<String>,
@@ -353,7 +353,7 @@ impl Mux {
     }
 
     /// `tab_group.add_tabs`.
-    pub(crate) fn state_add_tabs_to_group(
+    pub fn state_add_tabs_to_group(
         self: &Arc<Self>,
         request: StripRequest,
         group: &str,
@@ -364,7 +364,7 @@ impl Mux {
     }
 
     /// `tab_group.remove_tabs`.
-    pub(crate) fn state_remove_tabs_from_groups(
+    pub fn state_remove_tabs_from_groups(
         self: &Arc<Self>,
         request: StripRequest,
         tabs: Vec<String>,
@@ -374,7 +374,7 @@ impl Mux {
     }
 
     /// `tab_group.move`. A pane id that names no live pane is not found.
-    pub(crate) fn state_move_tab_group(
+    pub fn state_move_tab_group(
         self: &Arc<Self>,
         request: StripRequest,
         group: &str,
@@ -386,7 +386,7 @@ impl Mux {
 
     /// `saved_tab_group.delete` (and raw `delete-saved-tab-group`): the
     /// record goes, and live groups linked to it stay, unlinked.
-    pub(crate) fn saved_tab_group_delete(
+    pub fn saved_tab_group_delete(
         &self,
         mutation: &WorkspaceMutation,
         expected_revision: Option<u64>,
@@ -435,7 +435,7 @@ impl Mux {
     /// the request's key guards the whole: a retry returns the recorded
     /// result, and a reopen whose saved group already has a live group
     /// returns that group.
-    pub(crate) fn state_reopen_saved_tab_group(
+    pub fn state_reopen_saved_tab_group(
         self: &Arc<Self>,
         mutation: &WorkspaceMutation,
         expected_revision: Option<u64>,
@@ -486,7 +486,7 @@ impl Mux {
     }
 
     /// A v2 strip request for `operation` with a canonical fingerprint.
-    pub(crate) fn strip_request(
+    pub fn strip_request(
         mutation: WorkspaceMutation,
         operation: &str,
         fingerprint: Value,

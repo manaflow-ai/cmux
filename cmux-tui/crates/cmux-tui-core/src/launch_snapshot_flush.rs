@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 /// Requests for an immediate write (`flush-launch-snapshot`) and their
 /// answers. The Mux holds it while the writer runs.
-pub(crate) struct LaunchSnapshotFlush {
+pub struct LaunchSnapshotFlush {
     /// The writer's events, to wake it (replaced in place when it resubscribes).
     events: Arc<Mutex<MuxEventReceiver>>,
     state: Mutex<FlushState>,
@@ -33,7 +33,7 @@ struct FlushState {
 }
 
 impl LaunchSnapshotFlush {
-    pub(crate) fn new(events: Arc<Mutex<MuxEventReceiver>>) -> Self {
+    pub fn new(events: Arc<Mutex<MuxEventReceiver>>) -> Self {
         Self { events, state: Mutex::new(FlushState::default()), answered: Condvar::new() }
     }
 
@@ -41,7 +41,7 @@ impl LaunchSnapshotFlush {
     /// the file holds the snapshot as of this request (written now, or
     /// already the same); false when the write failed, the writer stopped or
     /// `wait` passed.
-    pub(crate) fn flush(&self, wait: Duration) -> bool {
+    pub fn flush(&self, wait: Duration) -> bool {
         let Some(ticket) = self.request() else { return false };
         let deadline = Instant::now() + wait;
         let mut state = self.state.lock().recover_poison();
@@ -71,7 +71,7 @@ impl LaunchSnapshotFlush {
 
     /// `client` wrote a native frontend projection (`put-frontend-projection`):
     /// it is the frontend whose window records the snapshot carries.
-    pub(crate) fn projection_writer(&self, client: u64) {
+    pub fn projection_writer(&self, client: u64) {
         self.state.lock().recover_poison().writers.insert(client);
     }
 
@@ -79,7 +79,7 @@ impl LaunchSnapshotFlush {
     /// app quit, was force quit, crashed or was killed: each closes its
     /// socket), the writer writes at once, as on `flush-launch-snapshot`,
     /// so a relaunch draws the records it saved last. Nothing waits for it.
-    pub(crate) fn client_left(&self, client: u64) {
+    pub fn client_left(&self, client: u64) {
         let wrote = self.state.lock().recover_poison().writers.remove(&client);
         if wrote {
             let _ = self.request();
@@ -87,19 +87,19 @@ impl LaunchSnapshotFlush {
     }
 
     /// The newest unanswered request, if any.
-    pub(crate) fn pending(&self) -> Option<u64> {
+    pub fn pending(&self) -> Option<u64> {
         let state = self.state.lock().recover_poison();
         (state.requested > state.answered).then_some(state.requested)
     }
 
-    pub(crate) fn answer(&self, ticket: u64, current: bool) {
+    pub fn answer(&self, ticket: u64, current: bool) {
         let mut state = self.state.lock().recover_poison();
         state.answered = state.answered.max(ticket);
         state.current = current;
         self.answered.notify_all();
     }
 
-    pub(crate) fn stop(&self) {
+    pub fn stop(&self) {
         self.state.lock().recover_poison().stopped = true;
         self.answered.notify_all();
     }

@@ -12,7 +12,7 @@ use crate::panic_free::RecoverPoison;
 /// A sent control request whose response has not been read yet. It keeps
 /// the connection's writer and response table, so it outlives a runtime
 /// swap of its attachment.
-pub(crate) struct PendingControlResponse {
+pub struct PendingControlResponse {
     request_kind: MessageKind,
     request_id: u64,
     receiver: Receiver<Frame>,
@@ -23,7 +23,7 @@ pub(crate) struct PendingControlResponse {
 
 impl HostAttachment {
     /// Register the waiter and write the request; `wait` reads the reply.
-    pub(crate) fn begin_control_request(
+    pub fn begin_control_request(
         &self,
         request_kind: MessageKind,
         response_kind: MessageKind,
@@ -83,7 +83,7 @@ impl PendingControlResponse {
     /// Advisory controls (Kitty graphics limits) use this: tearing down
     /// a healthy host over a slow ack forced a full terminal reconnect,
     /// which reset the budget blocklist and re-armed the retry storm.
-    pub(crate) fn wait(&self, disconnect_on_timeout: bool) -> Result<Vec<u8>, ClearHistoryFailure> {
+    pub fn wait(&self, disconnect_on_timeout: bool) -> Result<Vec<u8>, ClearHistoryFailure> {
         let remaining = self.deadline.saturating_duration_since(Instant::now());
         let response = if remaining.is_zero() {
             Err(RecvTimeoutError::Timeout)
@@ -106,26 +106,26 @@ impl PendingControlResponse {
     }
 
     /// Shut the request's connection down.
-    pub(crate) fn disconnect(&self) {
+    pub fn disconnect(&self) {
         let _ = self.writer.lock().recover_poison().shutdown(std::net::Shutdown::Both);
     }
 }
 
 /// A sent ClearHistory whose acknowledgement has not been read yet.
-pub(crate) struct PendingClearHistory {
+pub struct PendingClearHistory {
     pending: PendingControlResponse,
     smart_renderer: bool,
 }
 
 /// A sent SetKittyGraphicsLimits whose acknowledgement has not been read yet.
-pub(crate) struct PendingKittyGraphicsLimits {
+pub struct PendingKittyGraphicsLimits {
     pending: PendingControlResponse,
     limits: KittyGraphicsLimits,
 }
 
 impl HostAttachment {
     /// Send ClearHistory; `None` when the host does not support it.
-    pub(crate) fn begin_clear_history(
+    pub fn begin_clear_history(
         &self,
         fallback_key: Option<&KeyInput>,
     ) -> Result<Option<PendingClearHistory>, ClearHistoryFailure> {
@@ -144,7 +144,7 @@ impl HostAttachment {
     }
 
     /// Send SetKittyGraphicsLimits; `None` when the host predates them.
-    pub(crate) fn begin_kitty_graphics_limits(
+    pub fn begin_kitty_graphics_limits(
         &self,
         limits: KittyGraphicsLimits,
         deadline: Instant,
@@ -171,7 +171,7 @@ impl HostAttachment {
 }
 
 impl PendingClearHistory {
-    pub(crate) fn wait(&self) -> Result<(), ClearHistoryFailure> {
+    pub fn wait(&self) -> Result<(), ClearHistoryFailure> {
         let response = self.pending.wait(true)?;
         match response.as_slice() {
             [CLEAR_HISTORY_ACK_OK] => Ok(()),
@@ -196,7 +196,7 @@ impl PendingClearHistory {
 }
 
 impl PendingKittyGraphicsLimits {
-    pub(crate) fn wait(&self) -> anyhow::Result<()> {
+    pub fn wait(&self) -> anyhow::Result<()> {
         let response = self
             .pending
             // Advisory control: a missed ack must degrade graphics for this

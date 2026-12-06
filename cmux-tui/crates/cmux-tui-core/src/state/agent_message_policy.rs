@@ -20,37 +20,37 @@ use crate::workspace_registry::Actor;
 use cmux_json::JsonSet as _;
 
 /// Sends one sender may make in [`BURST_WINDOW_MS`].
-pub(crate) const BURST_LIMIT: i64 = 5;
-pub(crate) const BURST_WINDOW_MS: i64 = 10_000;
+pub const BURST_LIMIT: i64 = 5;
+pub const BURST_WINDOW_MS: i64 = 10_000;
 /// Messages one sender may address to one recipient in [`PAIR_WINDOW_MS`].
-pub(crate) const PAIR_LIMIT: i64 = 20;
-pub(crate) const PAIR_WINDOW_MS: i64 = 60_000;
+pub const PAIR_LIMIT: i64 = 20;
+pub const PAIR_WINDOW_MS: i64 = 60_000;
 /// Held or queued deliveries one recipient may have waiting.
-pub(crate) const QUEUE_CAP: i64 = 50;
+pub const QUEUE_CAP: i64 = 50;
 /// Replies above a thread's first message (its references).
-pub(crate) const MAX_REPLY_DEPTH: usize = 8;
+pub const MAX_REPLY_DEPTH: usize = 8;
 /// Messages one thread may hold.
-pub(crate) const THREAD_BUDGET: i64 = 40;
+pub const THREAD_BUDGET: i64 = 40;
 /// The same body from the same sender to the same recipient within this
 /// window is a duplicate.
-pub(crate) const DUPLICATE_WINDOW_MS: i64 = 10_000;
+pub const DUPLICATE_WINDOW_MS: i64 = 10_000;
 /// How long a held delivery waits for a person's decision.
-pub(crate) const HOLD_MS: i64 = 24 * 60 * 60 * 1000;
+pub const HOLD_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// The daemon's cross-workspace rule, read from this variable at each send:
 /// `hold` (the default and any other value), `refuse` or `allow`.
-pub(crate) const CROSS_WORKSPACE_ENV: &str = "CMUX_AGENT_MESSAGE_CROSS_WORKSPACE";
+pub const CROSS_WORKSPACE_ENV: &str = "CMUX_AGENT_MESSAGE_CROSS_WORKSPACE";
 
 /// What happens to a message between agents of different workspaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CrossWorkspace {
+pub enum CrossWorkspace {
     Hold,
     Refuse,
     Allow,
 }
 
 impl CrossWorkspace {
-    pub(crate) fn configured() -> Self {
+    pub fn configured() -> Self {
         match std::env::var(CROSS_WORKSPACE_ENV).ok().as_deref().map(str::trim) {
             Some("refuse") => Self::Refuse,
             Some("allow") => Self::Allow,
@@ -67,7 +67,7 @@ impl CrossWorkspace {
 /// A local process that leaves out its launch credential is the local user,
 /// so holds are advisory against an agent that hides its credential until
 /// credentials are mandatory.
-pub(crate) fn sender_address(actor: &Actor) -> Option<String> {
+pub fn sender_address(actor: &Actor) -> Option<String> {
     match actor {
         Actor::Frontend { .. } => None,
         Actor::User { .. } if *actor == Actor::local_user() => None,
@@ -79,13 +79,13 @@ pub(crate) fn sender_address(actor: &Actor) -> Option<String> {
 
 /// A workspace key in one comparable form: lowercase, without dashes (the
 /// app hands terminals and sessions the key's uppercase UUID form).
-pub(crate) fn workspace_key(value: &str) -> String {
+pub fn workspace_key(value: &str) -> String {
     value.chars().filter(|ch| *ch != '-').flat_map(char::to_lowercase).collect()
 }
 
 /// The start of one recipient's delivery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Start {
+pub enum Start {
     Queued,
     /// Held for a person's decision, with the reason the delivery records.
     Held(&'static str),
@@ -93,7 +93,7 @@ pub(crate) enum Start {
 
 /// The workspace rule for one recipient. `sender` is `None` for a person;
 /// a workspace is `None` when the daemon cannot tell it.
-pub(crate) fn start(
+pub fn start(
     sender: Option<Option<&str>>,
     recipient: Option<&str>,
     rule: CrossWorkspace,
@@ -113,12 +113,12 @@ pub(crate) fn start(
 }
 
 /// A refused send: `operation.failed` with a typed `reason`.
-pub(crate) fn refused(reason: &str, message: impl Into<String>, extra: Value) -> anyhow::Error {
+pub fn refused(reason: &str, message: impl Into<String>, extra: Value) -> anyhow::Error {
     refused_by("agent.message.send", reason, message, extra)
 }
 
 /// A refusal of `operation`: `operation.failed` with a typed `reason`.
-pub(crate) fn refused_by(
+pub fn refused_by(
     operation: &str,
     reason: &str,
     message: impl Into<String>,
@@ -132,7 +132,7 @@ pub(crate) fn refused_by(
 }
 
 /// A refused field: `validation.invalid` naming the field and the reason.
-pub(crate) fn invalid(field: &str, reason: &str, message: impl Into<String>) -> anyhow::Error {
+pub fn invalid(field: &str, reason: &str, message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(ResourceError::new(
         "validation.invalid",
         message,
@@ -142,18 +142,18 @@ pub(crate) fn invalid(field: &str, reason: &str, message: impl Into<String>) -> 
 }
 
 /// What the limits read about one send.
-pub(crate) struct Send<'a> {
-    pub(crate) sender: &'a str,
-    pub(crate) recipients: &'a [String],
-    pub(crate) body: &'a str,
-    pub(crate) thread_id: &'a str,
+pub struct Send<'a> {
+    pub sender: &'a str,
+    pub recipients: &'a [String],
+    pub body: &'a str,
+    pub thread_id: &'a str,
     /// The ancestors of a reply (empty for a first message).
-    pub(crate) depth: usize,
-    pub(crate) now_ms: i64,
+    pub depth: usize,
+    pub now_ms: i64,
 }
 
 /// Every limit, in the order a looping agent meets them.
-pub(crate) fn check_limits(connection: &Connection, send: &Send<'_>) -> anyhow::Result<()> {
+pub fn check_limits(connection: &Connection, send: &Send<'_>) -> anyhow::Result<()> {
     if send.depth > MAX_REPLY_DEPTH {
         return Err(refused(
             "reply_depth",
@@ -183,7 +183,7 @@ pub(crate) fn check_limits(connection: &Connection, send: &Send<'_>) -> anyhow::
 /// The limits on how much one sender sends: duplicates, the burst, and each
 /// recipient's pair rate and waiting queue. Read-only, so a send runs them
 /// before it asks acpmux anything, and again in its commit.
-pub(crate) fn check_traffic(
+pub fn check_traffic(
     connection: &Connection,
     sender: &str,
     recipients: &[String],
@@ -261,7 +261,7 @@ struct Traffic<'a> {
 /// An agent may put a message in an existing thread only when it takes part
 /// in it: it sent one of the thread's messages or one was addressed to it.
 /// A thread with no stored message is open to anyone.
-pub(crate) fn check_thread_member(
+pub fn check_thread_member(
     connection: &Connection,
     sender: &str,
     thread_id: &str,
@@ -288,7 +288,7 @@ pub(crate) fn check_thread_member(
 
 /// Count one more message in `thread_id`, and forget the counts of threads
 /// that have no stored message and no new one for a week.
-pub(crate) fn count_in_thread(
+pub fn count_in_thread(
     connection: &Connection,
     thread_id: &str,
     now_ms: i64,
@@ -328,7 +328,7 @@ fn waiting(connection: &Connection, recipient: &str, now_ms: i64) -> anyhow::Res
 /// milliseconds that the file `CMUX_TUI_TEST_AGENT_MESSAGE_CLOCK_FILE`
 /// holds, so a socket test can move time (expiry, rate windows) without
 /// waiting. Release builds have no seam.
-pub(crate) fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     let now = i64::try_from(crate::mux::now_ms()).unwrap_or(i64::MAX);
     now.saturating_add(test_clock_offset())
 }

@@ -18,22 +18,22 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Raw bytes one line keeps before its end; the rest of the line is dropped.
-pub(crate) const MAX_LINE_BYTES: usize = 1024;
+pub const MAX_LINE_BYTES: usize = 1024;
 /// The tail is cut to this many chars (a status entry takes 512 bytes; the
 /// sidebar row shows far fewer).
-pub(crate) const MAX_TAIL_CHARS: usize = 160;
+pub const MAX_TAIL_CHARS: usize = 160;
 /// And to this many bytes, under the status store's 512-byte text limit
 /// (`MAX_STATUS_TEXT_BYTES`), so a wide line is cut, never refused.
-pub(crate) const MAX_TAIL_BYTES: usize = 480;
+pub const MAX_TAIL_BYTES: usize = 480;
 const _: () =
     assert!(MAX_TAIL_BYTES <= crate::state::workspace_status_store::MAX_STATUS_TEXT_BYTES);
 /// A pinned terminal publishes its tail at most this often.
-pub(crate) const PUBLISH_INTERVAL: Duration = Duration::from_millis(500);
+pub const PUBLISH_INTERVAL: Duration = Duration::from_millis(500);
 
 /// A terminal runtime's pin. Unpinned, the output reader pays one relaxed
 /// load per chunk and nothing else.
 #[derive(Debug, Default)]
-pub(crate) struct TailPinSlot {
+pub struct TailPinSlot {
     pinned: AtomicBool,
     /// A publication of this terminal is queued and has not taken the tail
     /// yet: further output only updates the line.
@@ -44,7 +44,7 @@ pub(crate) struct TailPinSlot {
 impl TailPinSlot {
     /// Feeds output of a pinned terminal. True when the reader should queue
     /// a publication (the tail changed and none is queued).
-    pub(crate) fn feed(&self, bytes: &[u8]) -> bool {
+    pub fn feed(&self, bytes: &[u8]) -> bool {
         if !self.pinned.load(Ordering::Relaxed) || bytes.is_empty() {
             return false;
         }
@@ -54,7 +54,7 @@ impl TailPinSlot {
 
     /// Pins with `seed` (the screen's last line) as the first tail, or
     /// unpins and forgets the line. Returns whether the pin changed.
-    pub(crate) fn set_pinned(&self, pinned: bool, seed: Option<&str>) -> bool {
+    pub fn set_pinned(&self, pinned: bool, seed: Option<&str>) -> bool {
         let mut line = self.line.lock().unwrap_or_else(PoisonError::into_inner);
         let was = self.pinned.swap(pinned, Ordering::AcqRel);
         if was == pinned {
@@ -70,18 +70,18 @@ impl TailPinSlot {
     }
 
     /// Publish the current tail again on the next take (its row moved).
-    pub(crate) fn mark_changed(&self) {
+    pub fn mark_changed(&self) {
         let mut line = self.line.lock().unwrap_or_else(PoisonError::into_inner);
         line.changed = line.tail.is_some();
     }
 
-    pub(crate) fn is_pinned(&self) -> bool {
+    pub fn is_pinned(&self) -> bool {
         self.pinned.load(Ordering::Relaxed)
     }
 
     /// The publisher's take: the changed tail, if any. Output after this
     /// queues the next publication.
-    pub(crate) fn take_change(&self) -> Option<String> {
+    pub fn take_change(&self) -> Option<String> {
         let mut line = self.line.lock().unwrap_or_else(PoisonError::into_inner);
         self.queued.store(false, Ordering::Release);
         if !self.pinned.load(Ordering::Relaxed) {
@@ -111,7 +111,7 @@ enum Escape {
 
 /// One pinned terminal's last line.
 #[derive(Debug, Default)]
-pub(crate) struct TailLine {
+pub struct TailLine {
     /// The text bytes of the line being printed, escapes left out, up to `MAX_LINE_BYTES`.
     pending: Vec<u8>,
     escape: Escape,
@@ -128,7 +128,7 @@ const SUB: u8 = 0x1a;
 
 impl TailLine {
     /// Feeds raw output. Returns whether the tail has a change to take.
-    pub(crate) fn feed(&mut self, bytes: &[u8]) -> bool {
+    pub fn feed(&mut self, bytes: &[u8]) -> bool {
         for &byte in bytes {
             self.escape = match (self.escape, byte) {
                 (_, CAN | SUB) => Escape::None,
@@ -172,7 +172,7 @@ impl TailLine {
     }
 
     /// The tail, if it changed since the last call.
-    pub(crate) fn take_change(&mut self) -> Option<String> {
+    pub fn take_change(&mut self) -> Option<String> {
         if !std::mem::take(&mut self.changed) {
             return None;
         }
@@ -180,14 +180,14 @@ impl TailLine {
     }
 
     #[cfg(test)]
-    pub(crate) fn tail(&self) -> Option<&str> {
+    pub fn tail(&self) -> Option<&str> {
         self.tail.as_deref()
     }
 }
 
 /// One output line as the ticker shows it: no escapes or control
 /// characters, one space between words, at most `MAX_TAIL_CHARS`.
-pub(crate) fn clean_line(raw: &str) -> String {
+pub fn clean_line(raw: &str) -> String {
     let stripped = cmux_local_url::strip_ansi(raw);
     let mut out = String::with_capacity(stripped.len().min(MAX_TAIL_CHARS * 4));
     let mut chars = 0;
@@ -209,19 +209,19 @@ pub(crate) fn clean_line(raw: &str) -> String {
 /// When a pinned terminal may publish next: at once after a quiet
 /// `PUBLISH_INTERVAL`, else when the interval since the last one ends.
 #[derive(Debug, Default, Clone, Copy)]
-pub(crate) struct Throttle {
+pub struct Throttle {
     last: Option<Instant>,
 }
 
 impl Throttle {
-    pub(crate) fn next_at(&self, now: Instant) -> Instant {
+    pub fn next_at(&self, now: Instant) -> Instant {
         match self.last {
             Some(last) => (last + PUBLISH_INTERVAL).max(now),
             None => now,
         }
     }
 
-    pub(crate) fn ran(&mut self, at: Instant) {
+    pub fn ran(&mut self, at: Instant) {
         self.last = Some(at);
     }
 }

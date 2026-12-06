@@ -14,7 +14,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use cmux_tui_core::platform::transport;
-use cmux_tui_core::server::{CREATED_BY_DETAIL_CAPABILITY, WORKSPACE_CREATED_BY_CAPABILITY};
+use cmux_tui_core_server::{CREATED_BY_DETAIL_CAPABILITY, WORKSPACE_CREATED_BY_CAPABILITY};
 
 /// The creates that take `created_by`.
 const CREATES: [&str; 4] =

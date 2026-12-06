@@ -26,9 +26,9 @@ use std::sync::{Arc, Mutex};
 use super::{Frame, LinkRegistry};
 
 /// Sends one frame to the app that holds the link.
-pub(crate) type Emit = Arc<dyn Fn(Frame) + Send + Sync>;
+pub type Emit = Arc<dyn Fn(Frame) + Send + Sync>;
 /// Called once when the link's client leaves; the host closes the link.
-pub(crate) type ClientGone = Arc<dyn Fn(&str) + Send + Sync>;
+pub type ClientGone = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// Largest read from, or write to, a client at once.
 const CHUNK: usize = 64 * 1024;
@@ -53,7 +53,7 @@ fn socket_path(dir: &Path, channel: &str) -> PathBuf {
 
 /// The running relays, by channel.
 #[derive(Default)]
-pub(crate) struct RelaySet {
+pub struct RelaySet {
     relays: Mutex<HashMap<String, Relay>>,
 }
 
@@ -61,7 +61,7 @@ impl RelaySet {
     /// Binds the socket of `channel` (in `dir`, or in a per-user temporary
     /// directory when that path is too long) and starts accepting. Answers
     /// the socket path.
-    pub(crate) fn start(
+    pub fn start(
         &self,
         dir: &Path,
         links: &Arc<LinkRegistry>,
@@ -105,7 +105,7 @@ impl RelaySet {
 
     /// Stops the relay of an ended link: no new client, the client's socket
     /// shuts down, the file goes. Never waits for the threads.
-    pub(crate) fn stop(&self, channel: &str) {
+    pub fn stop(&self, channel: &str) {
         let Some(relay) = self.relays.lock().recover_poison().remove(channel) else {
             return;
         };
@@ -119,7 +119,7 @@ impl RelaySet {
     }
 
     /// The socket of an open link.
-    pub(crate) fn socket(&self, channel: &str) -> Option<PathBuf> {
+    pub fn socket(&self, channel: &str) -> Option<PathBuf> {
         self.relays.lock().recover_poison().get(channel).map(|r| r.path.clone())
     }
 }

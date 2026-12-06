@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The source of a path the user added by hand (a picker, Choose Folder).
-pub(crate) const USER_SOURCE: &str = "user";
+pub const USER_SOURCE: &str = "user";
 /// The longest path accepted (PATH_MAX on macOS and Linux).
 const MAX_PATH_BYTES: usize = 4096;
 /// The longest source id and display name accepted.
@@ -23,21 +23,21 @@ const MAX_NAME_BYTES: usize = 256;
 /// The most projects kept. Past it, the least recently used imports with no
 /// user edit and no `user` source go first (a chat index can name one folder
 /// per worktree or agent run).
-pub(crate) const MAX_PROJECTS: usize = 1000;
+pub const MAX_PROJECTS: usize = 1000;
 /// macOS's data volume firmlink: `/System/Volumes/Data/Users/me` is `/Users/me`.
 const DATA_VOLUME: &str = "/System/Volumes/Data";
 
 /// When one source first reported a project, and when it was last used there.
 /// (No "last seen" time: it would change on every resync and rewrite every row.)
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct SourceSeen {
+pub struct SourceSeen {
     pub first_seen_ms: i64,
     pub last_used_ms: i64,
 }
 
 /// The user's edits. A resync never changes them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Overlay {
+pub struct Overlay {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rename: Option<String>,
     #[serde(default)]
@@ -57,7 +57,7 @@ pub(crate) struct Overlay {
 /// line takes one of its back.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct WorktreeRecipe {
+pub struct WorktreeRecipe {
     /// Runs in a new worktree once its files are copied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<String>,
@@ -111,7 +111,7 @@ impl Overlay {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ProjectState {
+pub enum ProjectState {
     Present,
     /// Gone from every source and from disk: shown dimmed, removable, never
     /// deleted automatically.
@@ -119,7 +119,7 @@ pub(crate) enum ProjectState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Project {
+pub struct Project {
     pub path: String,
     pub sources: BTreeMap<String, SourceSeen>,
     #[serde(default)]
@@ -129,20 +129,20 @@ pub(crate) struct Project {
 
 impl Project {
     /// The display name: the user's rename, else the folder's last component.
-    pub(crate) fn name(&self) -> &str {
+    pub fn name(&self) -> &str {
         self.overlay.rename.as_deref().unwrap_or_else(|| {
             self.path.rsplit('/').find(|part| !part.is_empty()).unwrap_or(&self.path)
         })
     }
 
-    pub(crate) fn last_used_ms(&self) -> i64 {
+    pub fn last_used_ms(&self) -> i64 {
         self.sources.values().map(|seen| seen.last_used_ms).max().unwrap_or(0)
     }
 }
 
 /// One path a source reports, with when it was last used there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Observation {
+pub struct Observation {
     pub path: String,
     pub last_used_ms: i64,
 }
@@ -150,7 +150,7 @@ pub(crate) struct Observation {
 /// A user edit (`project.update`); an absent field is left as it is, JSON
 /// null clears a rename or an order (`Some(None)`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct OverlayEdit {
+pub struct OverlayEdit {
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub rename: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -180,7 +180,7 @@ where
 
 /// Why the store refuses a request.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ProjectReject {
+pub enum ProjectReject {
     InvalidPath(String),
     RefusedPath(String),
     UnknownProject(String),
@@ -188,7 +188,7 @@ pub(crate) enum ProjectReject {
 }
 
 impl ProjectReject {
-    pub(crate) fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidPath(_) => "invalid_path",
             Self::RefusedPath(_) => "refused_path",
@@ -201,7 +201,7 @@ impl ProjectReject {
 /// Paths that are never projects: the user's home, `/`, temp dirs, agent
 /// homes. `home` is the user's home folder in canonical form.
 #[derive(Clone, Debug)]
-pub(crate) struct Refusals {
+pub struct Refusals {
     pub home: String,
     /// Folders whose contents are never projects (agent config homes, cmux's
     /// agent-home), in canonical form.
@@ -212,7 +212,7 @@ impl Refusals {
     /// `path` in its stored form (absolute, no trailing slash, no `.` or `..`,
     /// the data volume firmlink removed), or why it is not a project. Lexical:
     /// nothing is read from disk.
-    pub(crate) fn normalize(&self, path: &str) -> Result<String, ProjectReject> {
+    pub fn normalize(&self, path: &str) -> Result<String, ProjectReject> {
         if path.is_empty() || path.len() > MAX_PATH_BYTES || path.contains('\0') {
             return Err(ProjectReject::InvalidPath(
                 "path must be 1 to 4096 bytes without NUL".into(),
@@ -278,33 +278,33 @@ fn check_source(source: &str) -> Result<(), ProjectReject> {
 
 /// The project list. Keyed by canonical path.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Projects {
+pub struct Projects {
     by_path: BTreeMap<String, Project>,
     /// Sources the user turned off: their reports are ignored.
     disabled: std::collections::BTreeSet<String>,
 }
 
 impl Projects {
-    pub(crate) fn from_projects(projects: impl IntoIterator<Item = Project>) -> Self {
+    pub fn from_projects(projects: impl IntoIterator<Item = Project>) -> Self {
         Self {
             by_path: projects.into_iter().map(|project| (project.path.clone(), project)).collect(),
             disabled: std::collections::BTreeSet::new(),
         }
     }
 
-    pub(crate) fn with_disabled(mut self, disabled: impl IntoIterator<Item = String>) -> Self {
+    pub fn with_disabled(mut self, disabled: impl IntoIterator<Item = String>) -> Self {
         self.disabled = disabled.into_iter().collect();
         self
     }
 
-    pub(crate) fn disabled(&self) -> &std::collections::BTreeSet<String> {
+    pub fn disabled(&self) -> &std::collections::BTreeSet<String> {
         &self.disabled
     }
 
     /// The user turns `source` on or off (`project.source.update`). Off: it
     /// leaves every project and its reports are ignored until it is on
     /// again. Returns the paths that changed.
-    pub(crate) fn set_source_enabled(
+    pub fn set_source_enabled(
         &mut self,
         source: &str,
         enabled: bool,
@@ -322,7 +322,7 @@ impl Projects {
     }
 
     /// Every source with its project count, on or off (Settings).
-    pub(crate) fn source_summaries(&self) -> Vec<(String, bool, usize)> {
+    pub fn source_summaries(&self) -> Vec<(String, bool, usize)> {
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         for project in self.by_path.values() {
             for source in project.sources.keys() {
@@ -341,13 +341,13 @@ impl Projects {
             .collect()
     }
 
-    pub(crate) fn get(&self, path: &str) -> Option<&Project> {
+    pub fn get(&self, path: &str) -> Option<&Project> {
         self.by_path.get(path)
     }
 
     /// Every project, the way readers show them: pinned first (by `order`,
     /// then name), then the most recently used. Hidden ones only when asked.
-    pub(crate) fn list(&self, include_hidden: bool) -> Vec<&Project> {
+    pub fn list(&self, include_hidden: bool) -> Vec<&Project> {
         let mut projects: Vec<&Project> = self
             .by_path
             .values()
@@ -374,7 +374,7 @@ impl Projects {
     /// loses that source (the project itself stays, see `reconcile`).
     /// Refused paths are skipped, never an error: a source is not the user.
     /// Returns the paths that changed.
-    pub(crate) fn observe(
+    pub fn observe(
         &mut self,
         source: &str,
         entries: &[Observation],
@@ -453,7 +453,7 @@ impl Projects {
 
     /// The user adds a folder (source `user`, rule 5). Unhides it. Returns the
     /// paths that changed (the project, and any import the cap dropped).
-    pub(crate) fn add(
+    pub fn add(
         &mut self,
         path: &str,
         now_ms: i64,
@@ -480,7 +480,7 @@ impl Projects {
     }
 
     /// The user's edit of a project's overlay. Returns whether it changed.
-    pub(crate) fn update(&mut self, path: &str, edit: &OverlayEdit) -> Result<bool, ProjectReject> {
+    pub fn update(&mut self, path: &str, edit: &OverlayEdit) -> Result<bool, ProjectReject> {
         if let Some(Some(name)) = &edit.rename
             && (name.trim().is_empty() || name.len() > MAX_NAME_BYTES || name.contains('\0'))
         {
@@ -516,7 +516,7 @@ impl Projects {
 
     /// The user removes a project. One a source still reports is hidden, so
     /// the next resync does not bring it back; any other one is deleted.
-    pub(crate) fn remove(&mut self, path: &str) -> Result<(), ProjectReject> {
+    pub fn remove(&mut self, path: &str) -> Result<(), ProjectReject> {
         let project = self
             .by_path
             .get_mut(path)
@@ -532,7 +532,7 @@ impl Projects {
 
     /// The user turned `source` off: it leaves every project. A project with
     /// nothing left (no source, no edit) goes; an edited one stays.
-    pub(crate) fn disable_source(&mut self, source: &str) -> Vec<String> {
+    pub fn disable_source(&mut self, source: &str) -> Vec<String> {
         let mut changed = Vec::new();
         self.by_path.retain(|path, project| {
             if project.sources.remove(source).is_some() {
@@ -548,7 +548,7 @@ impl Projects {
     /// Rule 4, with the disk facts the app checked (`project.sync`): a project
     /// in `gone` that no source other than the user reports is missing; one in
     /// `existing` is present. Returns the paths that changed.
-    pub(crate) fn apply_disk(&mut self, existing: &[String], gone: &[String]) -> Vec<String> {
+    pub fn apply_disk(&mut self, existing: &[String], gone: &[String]) -> Vec<String> {
         let mut changed = Vec::new();
         for (paths, state) in [(gone, ProjectState::Missing), (existing, ProjectState::Present)] {
             for path in paths {

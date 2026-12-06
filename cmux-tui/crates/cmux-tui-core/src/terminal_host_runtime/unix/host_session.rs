@@ -25,7 +25,7 @@ const NOFILE_SOFT_ENV: &str = "CMUX_TUI_HOST_NOFILE_SOFT";
 
 /// The environment a spawned host takes (nothing when the daemon did not
 /// raise its limit).
-pub(crate) fn host_session_env() -> Option<(&'static str, String)> {
+pub fn host_session_env() -> Option<(&'static str, String)> {
     cmux_pty::original_open_file_limit().map(|soft| (NOFILE_SOFT_ENV, soft.to_string()))
 }
 
@@ -48,7 +48,7 @@ const HOST_MALLOC_ENV: &str = "CMUX_TUI_HOST_MALLOC";
 /// lists them. A variable the person set reaches the host and its shell
 /// as before. libmalloc reads these only when a process starts, so they
 /// change nothing for the daemon. Nothing off macOS.
-pub(crate) fn host_malloc_env() -> Vec<(&'static str, String)> {
+pub fn host_malloc_env() -> Vec<(&'static str, String)> {
     if !cfg!(target_os = "macos") {
         return Vec::new();
     }
@@ -88,7 +88,7 @@ unsafe fn remove_host_malloc_env() {
 /// The flag that names the app that spawned a host (cx-hostorphan): with no
 /// path in the command line (cx-0tgl LF), `ps`, leak audits and benches
 /// still see which app and tag a host belongs to.
-pub(crate) const OWNER_FLAG: &str = "--owner";
+pub const OWNER_FLAG: &str = "--owner";
 
 /// `--owner <bundle>:<tag>@<daemon pid>` for a spawned host's command line.
 /// The pid names the daemon that spawned the host; after a restart the
@@ -98,7 +98,7 @@ pub(crate) const OWNER_FLAG: &str = "--owner";
 /// Each part keeps only `[A-Za-z0-9._-]` (others become `_`), so the value
 /// never holds a path, a space or `.app/`: `pkill -f "<app>.app"` still
 /// matches no host.
-pub(crate) fn host_owner_args() -> [String; 2] {
+pub fn host_owner_args() -> [String; 2] {
     static OWNER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let owner = OWNER.get_or_init(|| {
         let env = |name: &str| std::env::var(name).ok().filter(|value| !value.trim().is_empty());

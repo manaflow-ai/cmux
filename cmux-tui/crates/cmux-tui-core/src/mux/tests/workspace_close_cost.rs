@@ -146,9 +146,7 @@ struct Arms {
     one_read: Sql,
 }
 
-fn workspace_key(index: usize) -> String {
-    format!("018f6e21-7b70-7e70-8000-{index:012}")
-}
+use crate::mux::test_fixtures::workspace_close_cost::session_in_impl;
 
 /// `workspaces` workspaces with one running terminal each, the second one selected (no arm closes
 /// it), and the journal's public fold seeded, as in a live session.
@@ -160,52 +158,6 @@ pub(super) fn session(workspaces: usize) -> Arc<Mux> {
 /// file).
 pub(super) fn session_in(mux: Arc<Mux>, workspaces: usize) -> Arc<Mux> {
     session_in_impl(mux, workspaces)
-}
-
-/// [`session_in`] with `workspaces` workspaces in a new session whose registry is a file under
-/// `root`, built with the debug cross-check off, for the launch read bench
-/// (`server/launch_read_bench_tests.rs`).
-pub(crate) fn file_session_for_bench(root: &Path, workspaces: usize) -> Arc<Mux> {
-    let mux = open_persistent_test_mux("launch-read-bench", root);
-    assert!(mux.disk_usage_stats(false).is_some(), "the registry of this session is not a file");
-    without_crosscheck(|| session_in_impl(mux, workspaces))
-}
-
-fn session_in_impl(mux: Arc<Mux>, workspaces: usize) -> Arc<Mux> {
-    let mut terminals = Vec::with_capacity(workspaces);
-    for index in 0..workspaces {
-        mux.create_empty_workspace(Some(format!("ws {index}")), Some(workspace_key(index)), None)
-            .unwrap();
-        let number = index + 1;
-        terminals.push((
-            format!("00000000000040008000{number:012x}"),
-            format!("10000000000040008000{number:012x}"),
-            workspace_key(index),
-        ));
-    }
-    mux.seed_running_terminals_for_test(&terminals).unwrap();
-    mux.select_workspace(Some(1), None);
-    assert_eq!(mux.with_state(|state| state.active_workspace), 1, "the second workspace is active");
-    let (key, operation) = ("seed-public-fold", "test.seed_public_fold");
-    let fingerprint = serde_json::json!({"operation": operation, "fixture": key});
-    let expected_revision = mux.with_state(|state| state.resource_revision);
-    mux.prepare_resource_effect(
-        &WorkspaceMutation::daemon(key, "test").unwrap(),
-        operation,
-        &fingerprint,
-        &serde_json::json!({}),
-        None,
-        Some(expected_revision),
-    )
-    .unwrap();
-    mux.mark_resource_effect_executing(key, operation, &fingerprint).unwrap();
-    mux.commit_full_resource_effect_projection(key, operation, &fingerprint, serde_json::json!({}))
-        .unwrap();
-    assert!(
-        mux.workspace_registry.lock().unwrap().public_fold_complete_for_test(),
-        "the full projection did not make the fold complete"
-    );
-    mux
 }
 
 /// Runs `request` and counts what the registry connection ran for it on this thread (the close

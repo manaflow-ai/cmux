@@ -21,11 +21,11 @@ use crate::workspace_registry::program_resume_store::ProgramResumeRecord;
 #[path = "agent_resume_offer.rs"]
 mod agent_resume_offer;
 pub use agent_resume_offer::AgentResumeMatcher;
-pub(crate) use agent_resume_offer::{offers_enabled as agent_resume_offers_enabled, program_word};
+pub use agent_resume_offer::{offers_enabled as agent_resume_offers_enabled, program_word};
 
 /// What the Mux keeps in memory for OSC 7577.
 #[derive(Default)]
-pub(crate) struct ProgramResumeState {
+pub struct ProgramResumeState {
     /// Token by terminal public id (this daemon's launches, and those read
     /// back from the registry).
     tokens: HashMap<String, String>,
@@ -53,7 +53,7 @@ struct ResumeWatch {
     command_started: bool,
 }
 
-pub(crate) fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
@@ -74,7 +74,7 @@ impl Mux {
     /// A new token for the pty about to start for `terminal`, kept for its
     /// reports. `None` when no secure random source answers, or the daemon
     /// runs as root: then the pane gets an empty token and nothing verifies.
-    pub(crate) fn mint_program_resume_token(&self, terminal: &TerminalPublicId) -> Option<String> {
+    pub fn mint_program_resume_token(&self, terminal: &TerminalPublicId) -> Option<String> {
         if crate::program_resume::elevated() {
             return None;
         }
@@ -164,7 +164,7 @@ impl Mux {
     /// order, then the owner check of a prompt start. On the mux's terminal
     /// publisher (or the thread that settles an ended terminal), with no
     /// terminal lock held.
-    pub(crate) fn apply_program_resume(&self, surface: &Surface, pending: PendingReports) {
+    pub fn apply_program_resume(&self, surface: &Surface, pending: PendingReports) {
         if crate::program_resume::elevated() {
             return;
         }
@@ -416,7 +416,7 @@ impl Mux {
 
     /// The records of one terminal (stable host id), or of every terminal.
     /// Never the token.
-    pub(crate) fn program_resume_records(
+    pub fn program_resume_records(
         &self,
         terminal_id: Option<&str>,
     ) -> anyhow::Result<Vec<ProgramResumeRecord>> {

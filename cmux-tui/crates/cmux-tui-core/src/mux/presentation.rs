@@ -18,7 +18,7 @@ use std::ops::Deref;
 
 mod decoration_walks;
 mod frontend_browser_history;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod git_head_probe;
 mod git_heads;
 use decoration_walks::surface_directories_in_state;
@@ -82,7 +82,7 @@ pub struct TabDirectory {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GitHead {
+pub struct GitHead {
     name: String,
     detached: bool,
 }
@@ -111,8 +111,9 @@ fn read_git_head_file(git_dir: &Path) -> Option<GitHead> {
 
 /// Find the repository containing `directory` and read its HEAD without
 /// running git. A `.git` file (worktrees, submodules) names the git dir.
-#[cfg(test)]
-pub(crate) fn read_git_head(directory: &Path) -> Option<GitHead> {
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
+pub fn read_git_head(directory: &Path) -> Option<GitHead> {
     read_git_head_at(directory).0
 }
 
@@ -122,8 +123,8 @@ pub(crate) fn read_git_head(directory: &Path) -> Option<GitHead> {
 /// (git_heads.rs). The directory is its real path: a file watch names a changed file below the
 /// real path (FSEvents resolves `/var` to `/private/var` and each link), and the cache finds the
 /// directory by it.
-pub(crate) fn read_git_head_at(directory: &Path) -> (Option<GitHead>, std::path::PathBuf) {
-    #[cfg(test)]
+pub fn read_git_head_at(directory: &Path) -> (Option<GitHead>, std::path::PathBuf) {
+    #[cfg(any(test, feature = "test-support"))]
     git_head_probe::on_read(directory);
     let (head, at) = find_and_read_git_head(directory);
     let at = std::fs::canonicalize(&at).unwrap_or(at);
@@ -178,7 +179,7 @@ impl TreeDecorations {
     /// A tab's `end` with the recorded cause of a host loss (`cause`, cx-0tgl
     /// LA): the first recorded signal and its sender, and whether the host had
     /// panicked. Other ends are unchanged.
-    pub(crate) fn with_loss_cause(&self, terminal: Option<&str>, mut end: Value) -> Value {
+    pub fn with_loss_cause(&self, terminal: Option<&str>, mut end: Value) -> Value {
         let cause = terminal.and_then(|id| self.terminal_loss_causes.get(id));
         if let (Some(cause), Some(fields)) = (cause, end.as_object_mut())
             && fields.get("kind").and_then(Value::as_str) == Some("host_lost")
@@ -205,7 +206,7 @@ fn tab_is_pinned(state: &State, presentation: &PresentationSnapshot, surface: Su
         .is_some_and(|tab| presentation.pinned_tabs.contains(tab.as_str()))
 }
 
-pub(crate) fn tab_changed_delta(
+pub fn tab_changed_delta(
     state: &State,
     decorations: &TreeDecorations,
     surface: SurfaceId,
@@ -214,7 +215,7 @@ pub(crate) fn tab_changed_delta(
 }
 
 /// The `kind` tab delta (tab-added, tab-changed) of a placed `surface`.
-pub(crate) fn tab_delta(
+pub fn tab_delta(
     state: &State,
     decorations: &TreeDecorations,
     kind: TreeDeltaKind,
@@ -254,7 +255,7 @@ impl Mux {
 
     /// Reload the presentation snapshot from the registry. The caller holds
     /// the registry lock, so no other commit can interleave.
-    pub(crate) fn reload_presentation(&self, registry: &WorkspaceRegistry) -> anyhow::Result<()> {
+    pub fn reload_presentation(&self, registry: &WorkspaceRegistry) -> anyhow::Result<()> {
         let snapshot = registry.presentation_snapshot()?;
         *self.presentation.lock().unwrap() = Arc::new(snapshot);
         Ok(())
@@ -290,7 +291,7 @@ impl Mux {
     /// maps and copied every ended terminal's end: O(session) per delta, so
     /// a restart that ended n terminals cost O(n^2).
     #[track_caller]
-    pub(crate) fn tab_tree_decorations(&self, surfaces: &[SurfaceId]) -> TreeDecorations {
+    pub fn tab_tree_decorations(&self, surfaces: &[SurfaceId]) -> TreeDecorations {
         let (mut decorations, directories) = {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             self.tab_tree_decorations_parts(&state, surfaces)
@@ -302,7 +303,7 @@ impl Mux {
     /// [`Self::tab_tree_decorations`] for a caller that already holds the
     /// state lock: git HEADs come from the cache only, as
     /// [`Self::tree_decorations_in_state`].
-    pub(crate) fn tab_tree_decorations_in_state(
+    pub fn tab_tree_decorations_in_state(
         &self,
         state: &State,
         surfaces: &[SurfaceId],
@@ -391,7 +392,7 @@ impl Mux {
     /// at the next `tab-changed` (RESIZE VIDEOS T1). Its own directory is
     /// added here, read like every other tab's.
     #[track_caller]
-    pub(crate) fn tree_decorations_placing(&self, placing: &Surface) -> TreeDecorations {
+    pub fn tree_decorations_placing(&self, placing: &Surface) -> TreeDecorations {
         let mut decorations = self.tree_decorations();
         if let Some(directory) = placing.presented_directory() {
             decorations
@@ -405,7 +406,7 @@ impl Mux {
     /// `pane-added` or `tab-added` entity holds that tab only): its marker, its directory and
     /// its terminal's state, with no walk of the session's other surfaces.
     #[track_caller]
-    pub(crate) fn tab_decorations_placing(&self, placing: &Surface) -> TreeDecorations {
+    pub fn tab_decorations_placing(&self, placing: &Surface) -> TreeDecorations {
         let (mut decorations, mut directories) = {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             self.tab_tree_decorations_parts(&state, &[placing.id])
@@ -422,7 +423,7 @@ impl Mux {
     /// The same as [`Self::tree_decorations`] for a caller that already
     /// holds the state lock. It never touches the filesystem, so git HEADs
     /// come from the cache only.
-    pub(crate) fn tree_decorations_in_state(&self, state: &State) -> TreeDecorations {
+    pub fn tree_decorations_in_state(&self, state: &State) -> TreeDecorations {
         let presentation = self.presentation_snapshot();
         let notifications = self.surface_notifications_in_state(state);
         let directories = self.resolve_tab_directories(surface_directories_in_state(state), false);
@@ -440,7 +441,7 @@ impl Mux {
 
     /// [`Self::tree_decorations_in_state`] for a delta that serializes the one workspace at
     /// `workspace_index` (a rename, a move): the decorations of its tabs only.
-    pub(crate) fn workspace_tree_decorations_in_state(
+    pub fn workspace_tree_decorations_in_state(
         &self,
         state: &State,
         workspace_index: usize,
@@ -499,7 +500,7 @@ impl Mux {
 
     /// Tell subscribers that one tab's metadata (pin, directory, git HEAD,
     /// unread marker) changed, with the refreshed tab entity.
-    pub(crate) fn emit_tab_changed(&self, surface: SurfaceId) {
+    pub fn emit_tab_changed(&self, surface: SurfaceId) {
         self.emit_tab_changed_for_transaction(surface, None);
     }
 
@@ -508,7 +509,7 @@ impl Mux {
     /// carries no transaction), so the client settles its provisional tab. A
     /// tab added to an existing pane carries the transaction on its own
     /// `tab-added` instead and never gets this second one.
-    pub(crate) fn emit_tab_added_for_transaction(&self, surface: SurfaceId, transaction: Arc<str>) {
+    pub fn emit_tab_added_for_transaction(&self, surface: SurfaceId, transaction: Arc<str>) {
         let decorations = self.tab_tree_decorations(&[surface]);
         let delta = {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -522,7 +523,7 @@ impl Mux {
 
     /// Refresh the git HEAD for a terminal whose directory changed and emit
     /// `tab-changed` for each of its placements.
-    pub(crate) fn emit_terminal_tabs_changed(&self, terminal: &TerminalPublicId) {
+    pub fn emit_terminal_tabs_changed(&self, terminal: &TerminalPublicId) {
         let placements = self.with_state(|state| {
             state.placements_of_content(&ContentPublicId::Terminal(terminal.clone())).to_vec()
         });
@@ -977,11 +978,11 @@ impl Mux {
 impl Mux {
     /// Whether this browser surface's page is rendered by a frontend
     /// (WebKit or CEF) instead of a daemon-attached CDP target.
-    pub(crate) fn is_frontend_browser_surface(&self, surface: &Surface) -> bool {
+    pub fn is_frontend_browser_surface(&self, surface: &Surface) -> bool {
         self.frontend_browser_id(surface).is_some()
     }
 
-    pub(crate) fn frontend_browser_id(&self, surface: &Surface) -> Option<BrowserPublicId> {
+    pub fn frontend_browser_id(&self, surface: &Surface) -> Option<BrowserPublicId> {
         let identity = surface.resource_identity()?;
         let ContentPublicId::Browser(id) = &identity.content_id else { return None };
         self.presentation_snapshot().frontend_browsers.contains_key(id.as_str()).then(|| id.clone())
@@ -1016,7 +1017,7 @@ impl Mux {
     /// [`Mux::new_frontend_browser_tab_as`] with a [`FrontendTabPlacement`]: a
     /// background tab (`frontend-browser-activate-v1`) and a slot right
     /// after another tab of the pane (`frontend-browser-insert-after-v1`).
-    pub(crate) fn new_frontend_browser_tab_placed_as(
+    pub fn new_frontend_browser_tab_placed_as(
         self: &Arc<Self>,
         actor: &Actor,
         pane: Option<PaneId>,
@@ -1034,7 +1035,7 @@ impl Mux {
     /// the tab is created directly in a new pane split from `split.pane`, in
     /// one `pane.split` commit whose one `pane-added` delta holds the pane
     /// with the tab; the source pane never lists it.
-    pub(crate) fn new_frontend_browser_tab_split_as(
+    pub fn new_frontend_browser_tab_split_as(
         self: &Arc<Self>,
         actor: &Actor,
         split: TabSplit,
@@ -1050,7 +1051,7 @@ impl Mux {
     /// `new-frontend-browser-tab {workspace}` (`frontend-browser-tab-workspace-v1`):
     /// the tab goes in `workspace`'s active pane, or is the first tab of an
     /// empty workspace.
-    pub(crate) fn new_frontend_browser_tab_in_workspace_as(
+    pub fn new_frontend_browser_tab_in_workspace_as(
         self: &Arc<Self>,
         actor: &Actor,
         workspace: WorkspaceId,
@@ -1148,7 +1149,7 @@ impl Mux {
     /// Durably acknowledge the retained notifications of one terminal, or
     /// of one non-terminal placement, read the tab's local feed items in the
     /// same transaction, and clear its unread marker under the feed lock.
-    pub(crate) fn persist_notification_acks(
+    pub fn persist_notification_acks(
         &self,
         terminal: Option<&TerminalPublicId>,
         surface: SurfaceId,

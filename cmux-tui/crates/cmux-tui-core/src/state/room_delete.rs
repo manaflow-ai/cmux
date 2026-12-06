@@ -30,10 +30,10 @@ use crate::workspace_registry::personal_mutations::room_archive;
 use crate::workspace_registry::personal_store::{DEFAULT_PROFILE_ID, read_profile};
 
 /// What a room delete did.
-pub(crate) struct RoomDeleted {
-    pub(crate) commit: StateCommit,
+pub struct RoomDeleted {
+    pub commit: StateCommit,
     /// The pins the delete removed (session, workspace key); empty on replay.
-    pub(crate) unpinned: Vec<(String, String)>,
+    pub unpinned: Vec<(String, String)>,
 }
 
 /// What the delete closes and returns, read before it commits.
@@ -128,7 +128,7 @@ impl Mux {
 
     /// Delete `room`, closing its workspaces, as one closed group with id
     /// `closed_id`. A retry with the same key replays.
-    pub(crate) fn state_room_delete(
+    pub fn state_room_delete(
         &self,
         mutation: &WorkspaceMutation,
         operation: &str,

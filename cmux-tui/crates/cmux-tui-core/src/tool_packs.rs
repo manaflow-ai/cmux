@@ -34,11 +34,11 @@ use serde::Deserialize;
 use crate::language_packs::{self, Code};
 
 /// The pin's file name in `Contents/Resources`.
-pub(crate) const PIN_NAME: &str = "tool-packs.json";
+pub const PIN_NAME: &str = "tool-packs.json";
 /// The tools a pin may name: the names `cmux` answers to (main's `run_folded_host`).
-pub(crate) const TOOLS: [&str; 1] = ["cmux-mobile-host"];
+pub const TOOLS: [&str; 1] = ["cmux-mobile-host"];
 /// Overrides the cache folder (tests, and a person who wants it elsewhere); absolute.
-pub(crate) const CACHE_ENV: &str = "CMUX_TOOL_PACKS_CACHE";
+pub const CACHE_ENV: &str = "CMUX_TOOL_PACKS_CACHE";
 /// The only pin version this build reads.
 const PIN_VERSION: u32 = 1;
 /// The largest pin read; the real one is a few hundred bytes per tool.
@@ -55,7 +55,7 @@ const PARTIAL: &str = ".partial-";
 /// A `.partial-*` this old is no live run's.
 const STALE_PARTIAL: Duration = Duration::from_secs(60 * 60);
 /// The exit status when the tool cannot be had (sysexits `EX_UNAVAILABLE`).
-pub(crate) const UNAVAILABLE: i32 = 69;
+pub const UNAVAILABLE: i32 = 69;
 
 /// The pin the build writes into the signed app.
 #[derive(Debug, Clone, Deserialize)]
@@ -67,12 +67,12 @@ struct Pin {
 
 /// One tool's pinned pack.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub(crate) struct Tool {
-    pub(crate) url: String,
-    pub(crate) sha256: String,
-    pub(crate) size: u64,
-    pub(crate) file_sha256: String,
-    pub(crate) file_size: u64,
+pub struct Tool {
+    pub url: String,
+    pub sha256: String,
+    pub size: u64,
+    pub file_sha256: String,
+    pub file_size: u64,
 }
 
 impl Tool {
@@ -99,7 +99,7 @@ impl Tool {
 }
 
 /// Why a tool cannot be had, with the sentence a person reads (it names no path).
-pub(crate) fn message(code: Code) -> &'static str {
+pub fn message(code: Code) -> &'static str {
     match code {
         Code::Offline => {
             "cmux could not download this part of the app and will try again next time."
@@ -126,7 +126,7 @@ fn parse(bytes: &[u8], name: &str) -> Result<Option<Tool>, Code> {
 
 /// The pin beside `bin_dir` (`Contents/Resources/bin` -> `Contents/Resources/tool-packs.json`):
 /// its tool `name`, `Ok(None)` when there is no pin or it does not name the tool.
-pub(crate) fn pinned(bin_dir: &Path, name: &str) -> Result<Option<Tool>, Code> {
+pub fn pinned(bin_dir: &Path, name: &str) -> Result<Option<Tool>, Code> {
     let Some(resources) = bin_dir.parent() else { return Ok(None) };
     let file = match std::fs::File::open(resources.join(PIN_NAME)) {
         Ok(file) => file,
@@ -143,7 +143,7 @@ pub(crate) fn pinned(bin_dir: &Path, name: &str) -> Result<Option<Tool>, Code> {
 
 /// The tool packs' cache: `CMUX_TOOL_PACKS_CACHE` when absolute, else `~/Library/Caches/cmux-next/
 /// tool-packs` on macOS and `${XDG_CACHE_HOME:-~/.cache}/cmux/tool-packs` elsewhere.
-pub(crate) fn cache_dir() -> Option<PathBuf> {
+pub fn cache_dir() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os(CACHE_ENV).map(PathBuf::from).filter(|p| p.is_absolute()) {
         return Some(path);
     }
@@ -160,13 +160,13 @@ pub(crate) fn cache_dir() -> Option<PathBuf> {
 }
 
 /// Where `tool` named `name` is once it is in `cache`.
-pub(crate) fn tool_path(cache: &Path, tool: &Tool, name: &str) -> PathBuf {
+pub fn tool_path(cache: &Path, tool: &Tool, name: &str) -> PathBuf {
     cache.join(&tool.sha256).join(name)
 }
 
 /// Whether the file at `path` is the pinned tool: a regular file of the pinned size whose SHA-256
 /// is the pinned one.
-pub(crate) fn matches_pin(path: &Path, tool: &Tool) -> bool {
+pub fn matches_pin(path: &Path, tool: &Tool) -> bool {
     use sha2::{Digest as _, Sha256};
     let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
     if !meta.is_file() || meta.len() != tool.file_size {
@@ -188,7 +188,7 @@ pub(crate) fn matches_pin(path: &Path, tool: &Tool) -> bool {
 /// The tool `name` in `cache`, put there first when it is not: downloaded, checked against the
 /// pin and marked executable (0755). A folder already marked complete is answered without a
 /// network or a hash (the installer checked it; the daemon checks again before it trusts it).
-pub(crate) fn ensure(cache: &Path, tool: &Tool, name: &str) -> Result<PathBuf, Code> {
+pub fn ensure(cache: &Path, tool: &Tool, name: &str) -> Result<PathBuf, Code> {
     let root = cache.join(&tool.sha256);
     let path = root.join(name);
     if !(language_packs::is_complete(&root) && is_tool_file(&path)) {
@@ -226,7 +226,7 @@ fn set_executable(path: &Path) -> Result<(), Code> {
 /// Removes from `cache` each pack folder but `keep` that no run used within [`UNUSED`] at `now`
 /// (its `.used`, else the folder's own mtime). Links are never followed; a failure is left for
 /// the next install. A `.partial-*` an installer left (a run killed mid-download) goes after an hour.
-pub(crate) fn prune(cache: &Path, keep: &str, now: SystemTime) {
+pub fn prune(cache: &Path, keep: &str, now: SystemTime) {
     let Ok(entries) = std::fs::read_dir(cache) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -270,7 +270,7 @@ type Key = (PathBuf, u64, u64, u64, i64, i64, i64, i64);
 /// the cache and its bytes hash to the pin: what the daemon admits as that tool
 /// (`server/origin_gate.rs`). Nothing is downloaded. The hash is read again whenever the file's
 /// device, inode, size, mtime or ctime changed since the last check; any failure is `None`.
-pub(crate) fn verified(bin_dir: &Path, name: &str) -> Option<PathBuf> {
+pub fn verified(bin_dir: &Path, name: &str) -> Option<PathBuf> {
     use std::sync::Mutex;
     static CHECKED: Mutex<Option<Key>> = Mutex::new(None);
     verified_in(&cache_dir()?, bin_dir, name, &CHECKED)

@@ -46,7 +46,7 @@ pub(super) struct OwedTerminalGaps(BTreeMap<TerminalStream, &'static str>);
 
 /// What became of a record offered to the terminal lane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TerminalOffer {
+pub enum TerminalOffer {
     /// The record is in the lane (or no journal will ever record it: an
     /// ephemeral session, a closed or failed writer).
     Queued,
@@ -64,7 +64,7 @@ pub(crate) enum TerminalOffer {
 impl TerminalOffer {
     /// Whether the terminal's replay boundary moved, so that a later
     /// checkpoint must cover it.
-    pub(crate) fn needs_checkpoint(self) -> bool {
+    pub fn needs_checkpoint(self) -> bool {
         matches!(self, Self::QueuedAfterGap | Self::Owed)
     }
 }
@@ -79,7 +79,7 @@ enum LaneAnswer {
 impl JournalIngressSender {
     /// Offers a geometry change or a `terminal.output.gap` marker to the
     /// terminal lane without waiting for room. Callers hold terminal locks.
-    pub(crate) fn offer_terminal(&self, event: JournalIngressEvent) -> TerminalOffer {
+    pub fn offer_terminal(&self, event: JournalIngressEvent) -> TerminalOffer {
         let Some(sender) = &self.terminal_sender else { return TerminalOffer::Queued };
         let (stream, reason) = match &event {
             JournalIngressEvent::TerminalResize { terminal_id, generation, .. } => {
@@ -129,7 +129,7 @@ impl JournalIngressSender {
     /// Offers every owed marker to the lane, also above the resume depth: a
     /// checkpoint or the last barrier of a shutdown follows, not a flood.
     /// Returns how many markers the lane still owes.
-    pub(crate) fn offer_owed_terminal_gaps(&self) -> usize {
+    pub fn offer_owed_terminal_gaps(&self) -> usize {
         let Some(sender) = &self.terminal_sender else { return 0 };
         let _admission = self.state.enqueue_admission.lock().recover_poison();
         let mut owed = self.state.owed_terminal_gaps.lock().recover_poison();

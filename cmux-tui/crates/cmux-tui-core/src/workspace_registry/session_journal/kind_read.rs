@@ -14,14 +14,14 @@ use super::*;
 /// Which journal kinds a kind-scoped read returns. It is asked once per
 /// distinct kind (of the active journal, or of a sealed segment's kind map),
 /// never per record.
-pub(crate) type JournalKinds = fn(&str) -> bool;
+pub type JournalKinds = fn(&str) -> bool;
 
 impl WorkspaceRegistry {
     /// Records in `(sequence, through]` whose kind `kinds` accepts, oldest
     /// first, and the sequence the read covered through. A page holds at
     /// most `limit` active records; a sealed segment is consumed whole, so a
     /// page that decodes one can exceed `limit` by that segment's matches.
-    pub(crate) fn session_journal_kinds_after(
+    pub fn session_journal_kinds_after(
         &self,
         sequence: u64,
         through: u64,
@@ -38,7 +38,7 @@ impl SessionJournalReader {
     /// read transaction: the archive head and the active rows come from one
     /// snapshot, so a seal that commits between the two reads cannot hide
     /// the records it moved.
-    pub(crate) fn kinds_after(
+    pub fn kinds_after(
         &self,
         sequence: u64,
         through: u64,
@@ -50,7 +50,7 @@ impl SessionJournalReader {
     }
 }
 
-pub(crate) fn query_session_journal_kinds_after(
+pub fn query_session_journal_kinds_after(
     connection: &Connection,
     sequence: u64,
     through: u64,
@@ -379,7 +379,7 @@ fn segment_decode_workers() -> usize {
 thread_local! {
     /// Overrides [`segment_decode_workers`] on this thread, so a test can
     /// time the same read one segment at a time.
-    pub(crate) static SEGMENT_DECODE_WORKERS: Cell<Option<usize>> =
+    pub static SEGMENT_DECODE_WORKERS: Cell<Option<usize>> =
         const { Cell::new(None) };
 }
 

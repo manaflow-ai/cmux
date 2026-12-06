@@ -29,7 +29,9 @@ import { REPO_ROOT } from "./trees.ts"
 
 const CRATES = "cmux-tui/crates"
 const CORE = "cmux-tui/crates/cmux-tui-core/src"
-const CAPABILITIES_RS = `${CORE}/server/capabilities.rs`
+const SERVER = "cmux-tui/crates/cmux-tui-core-server/src"
+const CAPABILITIES_RS = `${SERVER}/server/capabilities.rs`
+const LEGACY_CAPABILITIES_RS = `${CORE}/server/capabilities.rs`
 const CHANNELS = "images/cmux-vm/channels"
 const WRANGLER = "backend/apps/api/wrangler.jsonc"
 const VARS: ReadonlyArray<SnapshotVar> = ["CLOUD_FREESTYLE_SNAPSHOT", "TEAM_VM_SNAPSHOT"]
@@ -123,10 +125,16 @@ const constIndex = (reader: SourceReader): Map<string, Array<{ file: string; val
  * `crate::a` that the core's lib.rs re-exports from another workspace crate
  * (`use cmux_tui_image_paste::image_paste;`) names that crate's module file. */
 const moduleFiles = (segments: Array<string>, reader: SourceReader): Array<string> => {
-  const rel = segments.filter((s) => s !== "crate" && s !== "super" && s !== "self")
+  const head = segments[0]
+  const rel = segments.filter((s) => s !== "crate" && s !== "cmux_tui_core" && s !== "super" && s !== "self")
   if (rel.length === 0) return []
   const p = rel.join("/")
-  const roots = segments[0] === "crate" ? [CORE] : [`${CORE}/server`, CORE]
+  const roots =
+    head === "cmux_tui_core"
+      ? [CORE]
+      : head === "crate"
+        ? [SERVER, CORE]
+        : [`${SERVER}/server`, `${CORE}/server`, CORE]
   const files = roots.flatMap((r) => [`${r}/${p}.rs`, `${r}/${p}/mod.rs`])
   // A child declared `#[path = "x.rs"] mod name;` in its parent's file lives at that path.
   if (rel.length > 1) {
@@ -137,12 +145,16 @@ const moduleFiles = (segments: Array<string>, reader: SourceReader): Array<strin
       if (decl) files.push(`${parent.slice(0, parent.lastIndexOf("/"))}/${decl[1]!}`)
     }
   }
-  if (segments[0] === "crate") {
+  if (head === "crate" || head === "cmux_tui_core") {
     const lib = stripComments(reader.read(`${CORE}/lib.rs`) ?? "")
-    const reexport = lib.match(new RegExp(`\\buse\\s+(\\w+)::${rel[0]}\\s*;`))
+    const reexport =
+      lib.match(new RegExp(`\\buse\\s+(\\w+)::${rel[0]}\\s*;`)) ??
+      lib.match(new RegExp(`\\buse\\s+(\\w+)\\s+as\\s+${rel[0]}\\s*;`))
     if (reexport && !["crate", "self", "super"].includes(reexport[1]!)) {
       const src = `${CRATES}/${reexport[1]!.replace(/_/g, "-")}/src`
-      files.push(`${src}/${p}.rs`, `${src}/${p}/mod.rs`)
+      const sub = rel.slice(1).join("/")
+      files.push(`${src}/${p}.rs`, `${src}/${p}/mod.rs`, `${src}/lib.rs`)
+      if (sub) files.push(`${src}/${sub}.rs`, `${src}/${sub}/mod.rs`)
     }
   }
   return files
@@ -190,7 +202,7 @@ const splitTopLevel = (text: string): Array<string> =>
 
 /** The tip's capability list from cmux-tui source (see the file comment). */
 export const tipCapabilities = (reader: SourceReader): TipCapabilities => {
-  const source = reader.read(CAPABILITIES_RS)
+  const source = reader.read(CAPABILITIES_RS) ?? reader.read(LEGACY_CAPABILITIES_RS)
   if (!source) throw new Error(`${CAPABILITIES_RS} is missing`)
   const text = stripComments(source)
   const index = constIndex(reader)

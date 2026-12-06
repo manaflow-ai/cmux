@@ -5,7 +5,7 @@ use super::*;
 
 /// The unplaced-terminal reaper's state on the mux.
 #[derive(Default)]
-pub(crate) struct TerminalReaperSlot {
+pub struct TerminalReaperSlot {
     /// The running reaper's event receiver, so keep and grace changes can wake it.
     pub(super) events: Option<MuxEventReceiver>,
     /// The owner starts the reaper ([`Mux::announce_terminal_reaper`]).

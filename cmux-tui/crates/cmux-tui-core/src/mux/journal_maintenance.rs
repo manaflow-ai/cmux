@@ -342,7 +342,7 @@ impl Mux {
         Ok(())
     }
 
-    pub(crate) fn stop_journal_maintenance(&self) {
+    pub fn stop_journal_maintenance(&self) {
         let maintenance =
             self.journal_maintenance.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(maintenance) = maintenance {
@@ -584,13 +584,13 @@ impl Mux {
         Ok(true)
     }
 
-    pub(crate) fn journal_hook_states(
+    pub fn journal_hook_states(
         &self,
     ) -> anyhow::Result<Vec<crate::workspace_registry::JournalHookState>> {
         self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner).journal_hook_states()
     }
 
-    pub(crate) fn journal_events_caused_by_hooks(
+    pub fn journal_events_caused_by_hooks(
         &self,
         hook_ids: &[String],
         event_ids: &[String],
@@ -601,7 +601,7 @@ impl Mux {
             .journal_events_caused_by_hooks(hook_ids, event_ids)
     }
 
-    pub(crate) fn put_journal_hook(
+    pub fn put_journal_hook(
         self: &Arc<Self>,
         manifest: &crate::JournalHookManifest,
         origin: &str,
@@ -626,21 +626,21 @@ impl Mux {
         Ok(commit)
     }
 
-    pub(crate) fn try_claim_journal_hook_dispatcher(&self) -> bool {
+    pub fn try_claim_journal_hook_dispatcher(&self) -> bool {
         self.journal_hook_dispatcher_started
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
     }
 
-    pub(crate) fn journal_hook_runtime(&self) -> Arc<crate::journal_hooks::JournalHookRuntime> {
+    pub fn journal_hook_runtime(&self) -> Arc<crate::journal_hooks::JournalHookRuntime> {
         self.journal_hook_runtime.clone()
     }
 
-    pub(crate) fn release_journal_hook_dispatcher(&self) {
+    pub fn release_journal_hook_dispatcher(&self) {
         self.journal_hook_dispatcher_started.store(false, Ordering::Release);
     }
 
-    pub(crate) fn schedule_journal_hook_deliveries(
+    pub fn schedule_journal_hook_deliveries(
         &self,
         scans: &[crate::workspace_registry::JournalHookScan],
     ) -> anyhow::Result<Vec<bool>> {
@@ -651,7 +651,7 @@ impl Mux {
     }
 
     /// When the next scheduled hook retry is due, if any.
-    pub(crate) fn next_journal_hook_attempt_deadline(&self) -> anyhow::Result<Option<Instant>> {
+    pub fn next_journal_hook_attempt_deadline(&self) -> anyhow::Result<Option<Instant>> {
         let now_ms = crate::workspace_registry::unix_epoch_ms()?;
         let next = self
             .workspace_registry
@@ -661,7 +661,7 @@ impl Mux {
         Ok(next.map(|at| Instant::now() + Duration::from_millis(at.saturating_sub(now_ms))))
     }
 
-    pub(crate) fn pending_journal_hook_deliveries(
+    pub fn pending_journal_hook_deliveries(
         &self,
         limit: usize,
     ) -> anyhow::Result<Vec<crate::workspace_registry::JournalHookDelivery>> {
@@ -672,7 +672,7 @@ impl Mux {
             .pending_journal_hook_deliveries(now_ms, limit)
     }
 
-    pub(crate) fn start_journal_hook_deliveries(
+    pub fn start_journal_hook_deliveries(
         &self,
         deliveries: &[crate::workspace_registry::JournalHookDelivery],
     ) -> anyhow::Result<Vec<crate::workspace_registry::JournalHookAttempt>> {
@@ -687,7 +687,7 @@ impl Mux {
         Ok(attempts)
     }
 
-    pub(crate) fn finish_journal_hook_deliveries(
+    pub fn finish_journal_hook_deliveries(
         &self,
         results: &[crate::workspace_registry::JournalHookDeliveryResult],
     ) -> anyhow::Result<()> {
@@ -705,7 +705,7 @@ impl Mux {
     /// frontend terminal. The first messages are retained when startup races
     /// sink installation, so a later startup message cannot replace an
     /// earlier one (the agent roster restore reports before hook retries).
-    pub(crate) fn report_internal_diagnostic(&self, message: impl Into<String>) {
+    pub fn report_internal_diagnostic(&self, message: impl Into<String>) {
         let message = message.into();
         if let Some(reporter) = self.diagnostic_reporter.get().cloned() {
             reporter(&message);
@@ -730,7 +730,7 @@ impl Mux {
     /// journal-replay optimization: skipping one only moves the next replay
     /// boundary back, so repeated skips are daemon-log noise, not per-toast
     /// news.
-    pub(crate) fn report_skipped_reconnect_checkpoint(
+    pub fn report_skipped_reconnect_checkpoint(
         &self,
         terminal_id: impl fmt::Display,
         error: &anyhow::Error,
@@ -762,7 +762,7 @@ impl Mux {
         true
     }
 
-    pub(crate) fn note_reconnect_checkpoint_captured(&self) {
+    pub fn note_reconnect_checkpoint_captured(&self) {
         self.reconnect_checkpoint_skip_reported.store(false, Ordering::Release);
     }
 
@@ -785,7 +785,7 @@ impl Mux {
         }
     }
 
-    pub(crate) fn create_journal_checkpoint(
+    pub fn create_journal_checkpoint(
         &self,
         origin: &str,
         idempotency_key: &str,
@@ -845,13 +845,13 @@ impl Mux {
         Err(last_error.expect("checkpoint retry loop must retain its last error"))
     }
 
-    pub(crate) fn journal_checkpoints(
+    pub fn journal_checkpoints(
         &self,
     ) -> anyhow::Result<Vec<crate::workspace_registry::JournalCheckpointSummary>> {
         self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner).journal_checkpoints()
     }
 
-    pub(crate) fn journal_restore_preview(&self, selector: &str) -> anyhow::Result<Value> {
+    pub fn journal_restore_preview(&self, selector: &str) -> anyhow::Result<Value> {
         let checkpoint = self
             .workspace_registry
             .lock()
@@ -908,11 +908,11 @@ impl Mux {
         reducer.finish(head_sequence)
     }
 
-    pub(crate) fn journal_segments(&self) -> anyhow::Result<Vec<crate::JournalSegment>> {
+    pub fn journal_segments(&self) -> anyhow::Result<Vec<crate::JournalSegment>> {
         self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner).journal_segments()
     }
 
-    pub(crate) fn seal_journal_segments(
+    pub fn seal_journal_segments(
         &self,
         through_sequence: u64,
         origin: &str,
@@ -941,7 +941,7 @@ impl Mux {
                 }
                 crate::workspace_registry::JournalSegmentSealStart::Prepare(plan) => plan,
             };
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if let Some(hook) = self.journal_segment_prepare_hook.lock().unwrap().take() {
                 hook();
             }
@@ -963,14 +963,14 @@ impl Mux {
 
     /// One maintenance tick, as the worker runs it; true when it settled
     /// (the worker would then sleep until the journal changes).
-    #[cfg(test)]
-    pub(crate) fn run_journal_maintenance_tick_for_test(&self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn run_journal_maintenance_tick_for_test(&self) -> bool {
         let mut ledgers = ledger_maintenance::LedgerMaintenance::default();
         self.run_journal_maintenance(&mut ledgers) == TickOutcome::Settled
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_screen_created_hook_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_screen_created_hook_for_test(
         &self,
         hook: impl FnOnce(SurfaceId) + Send + 'static,
     ) {
@@ -978,45 +978,45 @@ impl Mux {
             Some(Box::new(hook));
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_journal_segment_prepare_hook_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_journal_segment_prepare_hook_for_test(
         &self,
         hook: impl FnOnce() + Send + 'static,
     ) {
         *self.journal_segment_prepare_hook.lock().unwrap() = Some(Box::new(hook));
     }
 
-    #[cfg(test)]
-    pub(crate) fn journal_database_reader_count_for_test(&self) -> u64 {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn journal_database_reader_count_for_test(&self) -> u64 {
         self.journal_kernel.database_reader_count()
     }
 
-    #[cfg(test)]
-    pub(crate) fn resource_mutation_count_for_test(&self) -> anyhow::Result<u64> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn resource_mutation_count_for_test(&self) -> anyhow::Result<u64> {
         self.workspace_registry
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .resource_mutation_count_for_test()
     }
 
-    #[cfg(test)]
-    pub(crate) fn resource_agent_projection_count_for_test(&self) -> anyhow::Result<u64> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn resource_agent_projection_count_for_test(&self) -> anyhow::Result<u64> {
         self.workspace_registry
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .resource_agent_projection_count_for_test()
     }
 
-    #[cfg(test)]
-    pub(crate) fn corrupt_agent_projection_for_test(&self, terminal_id: &TerminalPublicId) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn corrupt_agent_projection_for_test(&self, terminal_id: &TerminalPublicId) {
         self.workspace_registry
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .corrupt_agent_projection_for_test(terminal_id);
     }
 
-    #[cfg(test)]
-    pub(crate) fn reject_resource_effect_commits_for_test(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reject_resource_effect_commits_for_test(&self) {
         self.workspace_registry
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

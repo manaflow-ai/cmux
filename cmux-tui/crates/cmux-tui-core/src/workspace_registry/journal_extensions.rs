@@ -23,17 +23,17 @@ const MAX_PRODUCER_EVENTS: usize = 64;
 const MAX_PRODUCER_MANIFEST_BYTES: usize = 1024 * 1024;
 pub(super) const MAX_EVENT_PAYLOAD_BYTES: usize = 1024 * 1024;
 const MAX_CAUSATION_DEPTH: u16 = 32;
-pub(crate) const JOURNAL_SEGMENT_RECORD_LIMIT: usize = 1_024;
+pub const JOURNAL_SEGMENT_RECORD_LIMIT: usize = 1_024;
 const MAX_CHECKPOINT_CONTENT_UNCOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
 /// Result arrays are capped by the embedded resource-operation catalog.
-pub(crate) const JOURNAL_LIST_MAX_ITEMS: usize = 4096;
+pub const JOURNAL_LIST_MAX_ITEMS: usize = 4096;
 /// The newest checkpoints always kept. The `journal_checkpoints_keep_recent`
 /// trigger repeats this number; keep the two equal.
-pub(crate) const JOURNAL_CHECKPOINTS_KEPT: usize = 16;
+pub const JOURNAL_CHECKPOINTS_KEPT: usize = 16;
 /// The newest checkpoint the prune keeps, counting from 0.
 const JOURNAL_CHECKPOINT_OLDEST_KEPT_OFFSET: usize = JOURNAL_CHECKPOINTS_KEPT - 1;
 /// The most checkpoints one maintenance tick deletes.
-pub(crate) const JOURNAL_CHECKPOINT_PRUNE_BATCH: usize = 64;
+pub const JOURNAL_CHECKPOINT_PRUNE_BATCH: usize = 64;
 
 fn ensure_journal_deadline(deadline: Option<Instant>) -> anyhow::Result<()> {
     if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
@@ -165,14 +165,14 @@ pub struct JournalHookManifest {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct JournalHookState {
+pub struct JournalHookState {
     pub manifest: JournalHookManifest,
     pub cursor_sequence: u64,
     pub enabled: bool,
 }
 
 #[derive(Debug)]
-pub(crate) struct JournalHookScan {
+pub struct JournalHookScan {
     pub hook_id: String,
     pub manifest_version: u32,
     pub expected_cursor: u64,
@@ -181,20 +181,20 @@ pub(crate) struct JournalHookScan {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct JournalHookDelivery {
+pub struct JournalHookDelivery {
     pub manifest: JournalHookManifest,
     pub event: SessionJournalRecord,
     pub attempt: u16,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct JournalHookAttempt {
+pub struct JournalHookAttempt {
     pub attempt: u16,
     pub causation_id: String,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct JournalHookDeliveryResult {
+pub struct JournalHookDeliveryResult {
     pub delivery: JournalHookDelivery,
     pub attempt: u16,
     pub exit_code: Option<i32>,
@@ -237,7 +237,7 @@ pub struct JournalCheckpoint {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct JournalCheckpointSummary {
+pub struct JournalCheckpointSummary {
     pub checkpoint_id: String,
     pub source_sequence: u64,
     pub reducer_version: u32,
@@ -247,14 +247,14 @@ pub(crate) struct JournalCheckpointSummary {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct JournalContentBlob {
+pub struct JournalContentBlob {
     pub reference: JournalContentRef,
     pub compressed: Vec<u8>,
     digest: [u8; 32],
 }
 
 impl JournalContentBlob {
-    pub(crate) fn verified(
+    pub fn verified(
         reference: JournalContentRef,
         compressed: Vec<u8>,
     ) -> anyhow::Result<Self> {
@@ -266,7 +266,7 @@ impl JournalContentBlob {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct JournalCheckpointCommit {
+pub struct JournalCheckpointCommit {
     pub checkpoint: JournalCheckpoint,
     pub journal: JournalAppendCommit,
 }
@@ -278,12 +278,12 @@ pub(crate) struct JournalCheckpointCommit {
 /// this snapshot and is therefore prunable by the journal seal/prune pass;
 /// reads answer from the snapshot plus the records after it.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TerminalExitSnapshot {
-    pub(crate) generation: String,
-    pub(crate) covered_through: u64,
-    pub(crate) cols: u16,
-    pub(crate) rows: u16,
-    pub(crate) replay_bytes: Vec<u8>,
+pub struct TerminalExitSnapshot {
+    pub generation: String,
+    pub covered_through: u64,
+    pub cols: u16,
+    pub rows: u16,
+    pub replay_bytes: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -305,25 +305,25 @@ pub struct JournalSegment {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct JournalSegmentSealCommit {
+pub struct JournalSegmentSealCommit {
     pub through_sequence: u64,
     pub segments: Vec<JournalSegment>,
     pub journal: JournalAppendCommit,
 }
 
-pub(crate) enum JournalSegmentSealStart {
+pub enum JournalSegmentSealStart {
     Replay(JournalSegmentSealCommit),
     Prepare(JournalSegmentSealPlan),
 }
 
-pub(crate) struct JournalSegmentSealPlan {
+pub struct JournalSegmentSealPlan {
     requested_through: u64,
     through_sequence: u64,
     archived_end: u64,
     fingerprint: [u8; 32],
 }
 
-pub(crate) struct PreparedJournalSegmentSeal {
+pub struct PreparedJournalSegmentSeal {
     plan: JournalSegmentSealPlan,
     segments: Vec<PreparedJournalSegment>,
 }
@@ -673,7 +673,7 @@ pub(super) fn table_columns(
         .map_err(Into::into)
 }
 
-pub(crate) fn validate_journal_producer_manifest(
+pub fn validate_journal_producer_manifest(
     manifest: &JournalProducerManifest,
 ) -> anyhow::Result<()> {
     validate_plugin_component("producer_id", &manifest.producer_id)?;
@@ -728,7 +728,7 @@ pub(crate) fn validate_journal_producer_manifest(
     Ok(())
 }
 
-pub(crate) fn validate_journal_hook_manifest(manifest: &JournalHookManifest) -> anyhow::Result<()> {
+pub fn validate_journal_hook_manifest(manifest: &JournalHookManifest) -> anyhow::Result<()> {
     validate_plugin_component("hook_id", &manifest.hook_id)?;
     anyhow::ensure!(manifest.manifest_version > 0, "hook manifest_version must be positive");
     anyhow::ensure!(
@@ -826,7 +826,7 @@ impl WorkspaceRegistry {
     /// current producer manifest. A retry can carry an older manifest version
     /// after a producer upgrade, but an ingress that has never committed must
     /// still pass current admission below.
-    pub(crate) fn replay_journal_ingress(
+    pub fn replay_journal_ingress(
         &self,
         ingress: &JournalIngress,
         origin: &str,
@@ -844,7 +844,7 @@ impl WorkspaceRegistry {
     }
 
     #[cfg(test)]
-    pub(crate) fn append_journal_ingress_events(
+    pub fn append_journal_ingress_events(
         &mut self,
         events: &[&crate::journal_ingress::JournalIngressEvent],
     ) -> anyhow::Result<Vec<crate::journal_ingress::JournalBatchReceipt>> {
@@ -861,7 +861,7 @@ impl WorkspaceRegistry {
 }
 
 impl WorkspaceRegistry {
-    pub(crate) fn journal_producer_manifests(
+    pub fn journal_producer_manifests(
         &self,
     ) -> anyhow::Result<Vec<JournalProducerManifest>> {
         let db = self.connection.get();
@@ -877,7 +877,7 @@ impl WorkspaceRegistry {
     /// The reserved cmux hook manifest remains in the internal table because
     /// the journal kernel and checkpoint code need it, but it uses the legacy
     /// `agent` namespace and is not a userland `plugin.<id>` manifest.
-    pub(crate) fn userland_journal_producer_manifests(
+    pub fn userland_journal_producer_manifests(
         &self,
     ) -> anyhow::Result<Vec<JournalProducerManifest>> {
         self.journal_producer_manifests().map(|manifests| {
@@ -891,7 +891,7 @@ impl WorkspaceRegistry {
         })
     }
 
-    pub(crate) fn put_journal_producer(
+    pub fn put_journal_producer(
         &mut self,
         manifest: &JournalProducerManifest,
         origin: &str,
@@ -1006,7 +1006,7 @@ impl WorkspaceRegistry {
         Ok(JournalAppendCommit { sequence, event_id, replayed: false })
     }
 
-    pub(crate) fn append_journal_ingress(
+    pub fn append_journal_ingress(
         &mut self,
         ingress: &JournalIngress,
         validated: &crate::journal_kernel::ValidatedJournalIngress,
@@ -1157,7 +1157,7 @@ fn append_journal_ingress_transaction(
 }
 
 impl WorkspaceRegistry {
-    pub(crate) fn journal_checkpoint_receipt(
+    pub fn journal_checkpoint_receipt(
         &self,
         origin: &str,
         idempotency_key: &str,
@@ -1188,7 +1188,7 @@ impl WorkspaceRegistry {
         Ok(Some(JournalCheckpointCommit { checkpoint, journal }))
     }
 
-    pub(crate) fn create_journal_checkpoint(
+    pub fn create_journal_checkpoint(
         &mut self,
         source_sequence: u64,
         reducer_version: u32,
@@ -1322,7 +1322,7 @@ impl WorkspaceRegistry {
     }
 
     /// Load and verify one terminal's exit snapshot, decoded to replay bytes.
-    pub(crate) fn terminal_exit_snapshot(
+    pub fn terminal_exit_snapshot(
         &self,
         terminal_id: &str,
     ) -> anyhow::Result<Option<TerminalExitSnapshot>> {
@@ -1411,7 +1411,7 @@ impl WorkspaceRegistry {
         Ok(Some(TerminalExitSnapshot { generation, covered_through, cols, rows, replay_bytes }))
     }
 
-    pub(crate) fn journal_checkpoints(&self) -> anyhow::Result<Vec<JournalCheckpointSummary>> {
+    pub fn journal_checkpoints(&self) -> anyhow::Result<Vec<JournalCheckpointSummary>> {
         let db = self.connection.get();
         let mut statement = db.prepare(
             "SELECT checkpoint_id, source_sequence, reducer_version, content_refs_json,
@@ -1461,7 +1461,7 @@ impl WorkspaceRegistry {
             .collect()
     }
 
-    pub(crate) fn journal_checkpoint(
+    pub fn journal_checkpoint(
         &self,
         selector: &str,
     ) -> anyhow::Result<Option<JournalCheckpoint>> {

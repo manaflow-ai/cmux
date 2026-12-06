@@ -56,7 +56,7 @@ const AGENT_SAVE_STRIDE: u64 = 512;
 
 /// The session's history state: the journal folds, the journal cursor they
 /// reached and the history revision.
-pub(crate) struct HistoryHost {
+pub struct HistoryHost {
     state: Mutex<HostState>,
     /// One journal page read and fold at a time: the feed thread and a list
     /// take turns page by page, so neither reads a page the other folds.
@@ -285,7 +285,7 @@ impl HistoryHost {
     }
 
     /// Bumps the history revision and emits `history-changed`.
-    pub(crate) fn changed(&self, mux: &Mux, kinds: &[HistoryKind]) {
+    pub fn changed(&self, mux: &Mux, kinds: &[HistoryKind]) {
         let revision = {
             let mut state = self.lock();
             state.revision += 1;

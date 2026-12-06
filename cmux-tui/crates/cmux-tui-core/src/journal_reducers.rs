@@ -26,7 +26,7 @@ use crate::agent_hooks::AGENT_HOOK_PRODUCER_ID;
 use crate::workspace_registry::SessionJournalRecord;
 use crate::{AgentSource, AgentState, JournalSubject};
 
-pub(crate) const AGENT_ROSTER_REDUCER_ID: &str = "agent_roster";
+pub const AGENT_ROSTER_REDUCER_ID: &str = "agent_roster";
 /// Bump to discard persisted snapshots and re-fold from the journal head.
 /// Version 2 added the agent adapter id to roster entries. Version 3
 /// added screen-detected events and hook/screen/socket arbitration. Version 5
@@ -42,7 +42,7 @@ pub(crate) const AGENT_ROSTER_REDUCER_ID: &str = "agent_roster";
 /// Version 9 lets the screen end a hook `working` row whose turn ended with no
 /// hook (Esc, a lost `Stop`) and end a hook session whose agent exited; the
 /// re-fold clears rows that stayed working after either.
-pub(crate) const AGENT_ROSTER_REDUCER_VERSION: u32 = 9;
+pub const AGENT_ROSTER_REDUCER_VERSION: u32 = 9;
 /// The oldest roster version whose snapshot [`AgentRoster::migrate`] takes.
 /// Version 6 added the hook session fences: a snapshot without them would
 /// let a late event from an ended session bring its row back while the
@@ -50,23 +50,23 @@ pub(crate) const AGENT_ROSTER_REDUCER_VERSION: u32 = 9;
 const AGENT_ROSTER_MIGRATES_FROM: u32 = 6;
 /// Stable envelope used by userland agent plugins. The producer id is the
 /// plugin identity; the payload id must match it before the event is folded.
-pub(crate) const AGENT_PLUGIN_FORMAT: &str = "cmux.agent-plugin.v1";
+pub const AGENT_PLUGIN_FORMAT: &str = "cmux.agent-plugin.v1";
 /// Legacy native event retained so journals written by the old in-core
 /// detector can still be replayed after the detector moves to userland. New
 /// detector processes must use the generic plugin event envelope instead.
-pub(crate) const LEGACY_SCREEN_DETECT_NATIVE_EVENT: &str = "ScreenDetect";
+pub const LEGACY_SCREEN_DETECT_NATIVE_EVENT: &str = "ScreenDetect";
 
 /// A hook-owned roster entry younger than this cannot be overwritten by a
 /// screen-detected state: live hooks are stronger evidence than screen
 /// scraping. An agent whose hooks stopped reporting for this long (dead
 /// helper, uninstalled hooks) falls back to screen detection.
-pub(crate) const STALE_HOOK_MS: u64 = 30_000;
+pub const STALE_HOOK_MS: u64 = 30_000;
 
 /// The adapter id and native event the socket report path uses for its echo
 /// journal events. The echo carries the explicit state in `normalized`, so
 /// the fold never has to guess a semantic mapping for it.
-pub(crate) const SOCKET_REPORT_ADAPTER: &str = "socket";
-pub(crate) const SOCKET_REPORT_NATIVE_EVENT: &str = "StateReport";
+pub const SOCKET_REPORT_ADAPTER: &str = "socket";
+pub const SOCKET_REPORT_NATIVE_EVENT: &str = "StateReport";
 
 fn agent_state_from_str(value: &str) -> Option<AgentState> {
     Some(match value {
@@ -111,7 +111,7 @@ fn state_for_hook_kind(kind: &str) -> Option<AgentState> {
 /// error blocks the agent (`state_for_hook_kind`) until the turn ends. A tool call that completes
 /// after the person answered (`PostToolUse`, or its failure) resumes a blocked agent instead:
 /// the agent runs on in its turn, so it is working, not waiting on the person.
-pub(crate) fn hook_roster_state(
+pub fn hook_roster_state(
     kind: &str,
     native_event: &str,
     current: Option<AgentState>,
@@ -128,18 +128,18 @@ pub(crate) fn hook_roster_state(
 /// from a live `JournalIngress` at commit time and from stored
 /// `SessionJournalRecord`s during tail replay, with identical semantics so
 /// both paths fold to the same state.
-pub(crate) struct RosterEvent<'a> {
-    pub(crate) producer_id: &'a str,
-    pub(crate) kind: &'a str,
-    pub(crate) subjects: &'a [JournalSubject],
-    pub(crate) payload: &'a Value,
+pub struct RosterEvent<'a> {
+    pub producer_id: &'a str,
+    pub kind: &'a str,
+    pub subjects: &'a [JournalSubject],
+    pub payload: &'a Value,
     /// Journal sequence. Hook session fences order lifecycles by it.
-    pub(crate) sequence: u64,
-    pub(crate) committed_at_ms: u64,
+    pub sequence: u64,
+    pub committed_at_ms: u64,
 }
 
 impl<'a> RosterEvent<'a> {
-    pub(crate) fn from_record(record: &'a SessionJournalRecord) -> Self {
+    pub fn from_record(record: &'a SessionJournalRecord) -> Self {
         Self {
             sequence: record.sequence,
             producer_id: &record.producer.id,
@@ -330,7 +330,7 @@ fn fresh_hook(existing: u64, incoming: u64) -> bool {
 /// Session-less adapters get a local generation token. The journal sequence
 /// is durable and strictly increasing, so a new legacy lifecycle cannot reuse
 /// the previous fence identity after restart.
-pub(crate) fn legacy_hook_session_id(terminal_id: &str, sequence: u64) -> String {
+pub fn legacy_hook_session_id(terminal_id: &str, sequence: u64) -> String {
     format!("legacy:{terminal_id}:{sequence}")
 }
 
@@ -340,7 +340,7 @@ pub(crate) fn legacy_hook_session_id(terminal_id: &str, sequence: u64) -> String
 /// that separates a late event of an ended incarnation from an event of a
 /// resumed incarnation that reuses the same session id. Events from older
 /// helpers and direct reports carry no stamp.
-pub(crate) fn hook_observed_at_ms(payload: &Value) -> Option<u64> {
+pub fn hook_observed_at_ms(payload: &Value) -> Option<u64> {
     let value = payload.get("normalized")?.get("observed_at_ms")?;
     decimal_string_u64(value)
 }
@@ -354,26 +354,26 @@ pub(crate) fn hook_observed_at_ms(payload: &Value) -> Option<u64> {
 /// [`HookFence::next`], so the two views accept and reject exactly the same
 /// events when they fold the journal in order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct HookFence {
-    pub(crate) session_id: String,
-    pub(crate) sequence: u64,
-    pub(crate) ended: bool,
+pub struct HookFence {
+    pub session_id: String,
+    pub sequence: u64,
+    pub ended: bool,
     /// Observed time of the latest end of `session_id` on this terminal. It
     /// is the incarnation boundary: an event of this session observed at or
     /// before it belongs to an ended incarnation, and one observed after it
     /// resumes the id as a new incarnation. It survives the
     /// resume and resets when another session takes the terminal.
     #[serde(default)]
-    pub(crate) ended_at_ms: Option<u64>,
+    pub ended_at_ms: Option<u64>,
 }
 
-pub(crate) enum JournalHookTransition {
+pub enum JournalHookTransition {
     Ignore,
     Apply(String),
 }
 
 /// Outcome of a direct (socket/SDK) hook-source report against a fence.
-pub(crate) enum DirectHookTransition {
+pub enum DirectHookTransition {
     Continue,
     /// A fresh session id follows an ended session: the fence restarts on it
     /// and keeps its applied sequence.
@@ -382,13 +382,13 @@ pub(crate) enum DirectHookTransition {
 
 /// Why a direct hook-source report was rejected by the fence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DirectHookRejection {
+pub enum DirectHookRejection {
     SessionEnded,
     SessionConflict,
 }
 
 impl DirectHookRejection {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::SessionEnded => "agent_session_ended",
             Self::SessionConflict => "agent_session_conflict",
@@ -401,7 +401,7 @@ impl HookFence {
     /// native session id; a session-less event continues the live legacy
     /// generation or starts a new one keyed by its sequence.
     /// `observed_at_ms` is [`hook_observed_at_ms`] of the event.
-    pub(crate) fn journal_transition(
+    pub fn journal_transition(
         current: Option<&Self>,
         terminal_id: &str,
         explicit_session_id: Option<&str>,
@@ -424,7 +424,7 @@ impl HookFence {
 
     /// Session ownership without lifecycle ordering. A child's completion may project
     /// after a later parent Stop; its caller supplies the session-boundary sequence fence.
-    pub(crate) fn session_transition(
+    pub fn session_transition(
         current: Option<&Self>,
         terminal_id: &str,
         explicit_session_id: Option<&str>,
@@ -487,7 +487,7 @@ impl HookFence {
     /// incarnation boundary carries over while the session keeps the
     /// terminal, moves to the observed end when the event ends it, and resets
     /// when another session takes the terminal.
-    pub(crate) fn next(
+    pub fn next(
         current: Option<&Self>,
         session_id: String,
         sequence: u64,
@@ -503,7 +503,7 @@ impl HookFence {
 
     /// Decide one direct hook-source report. Internal hook markers are not
     /// session identities.
-    pub(crate) fn direct_transition(
+    pub fn direct_transition(
         &self,
         session_id: Option<&str>,
     ) -> Result<DirectHookTransition, DirectHookRejection> {
@@ -527,29 +527,29 @@ impl HookFence {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct RosterEntry {
-    pub(crate) state: String,
-    pub(crate) source: String,
+pub struct RosterEntry {
+    pub state: String,
+    pub source: String,
     /// Producer identity for plugin-owned entries. This prevents one
     /// plugin's exit event from removing another plugin's observation.
     #[serde(default)]
-    pub(crate) producer: Option<String>,
+    pub producer: Option<String>,
     /// Supervisor child generation, when the plugin supplied it. This is a
     /// stronger restart fence than wall-clock timestamps.
     #[serde(default)]
-    pub(crate) producer_generation: Option<String>,
-    pub(crate) session: Option<String>,
+    pub producer_generation: Option<String>,
+    pub session: Option<String>,
     /// The reporting adapter id (`claude`, `codex`, ...). Direct socket
     /// reports do not know the agent behind the terminal, so it is absent
     /// there until a hook event claims the terminal.
     #[serde(default)]
-    pub(crate) agent: Option<String>,
-    pub(crate) updated_at_ms: u64,
+    pub agent: Option<String>,
+    pub updated_at_ms: u64,
     /// When the terminal's agent entered `state` (the journal's clock, like
     /// `updated_at_ms`): a report that keeps the state, source and session
     /// keeps it. Absent from entries written before it: `updated_at_ms`.
     #[serde(default)]
-    pub(crate) since_ms: Option<u64>,
+    pub since_ms: Option<u64>,
 }
 
 /// Restart fences retained after a plugin child exits. A tagged observation
@@ -565,15 +565,15 @@ struct PluginExitFence {
 
 impl RosterEntry {
     /// When the agent entered its state; `updated_at_ms` for an older entry.
-    pub(crate) fn since_ms(&self) -> u64 {
+    pub fn since_ms(&self) -> u64 {
         self.since_ms.unwrap_or(self.updated_at_ms)
     }
 
-    pub(crate) fn agent_state(&self) -> AgentState {
+    pub fn agent_state(&self) -> AgentState {
         agent_state_from_str(&self.state).unwrap_or(AgentState::Unknown)
     }
 
-    pub(crate) fn agent_source(&self) -> AgentSource {
+    pub fn agent_source(&self) -> AgentSource {
         agent_source_from_str(&self.source).unwrap_or(AgentSource::Hook)
     }
 }
@@ -582,7 +582,7 @@ impl RosterEntry {
 /// as side effects (projection commits, change broadcasts); the fold itself
 /// only mutates roster state.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RosterDelta {
+pub enum RosterDelta {
     Upsert {
         terminal_id: String,
         entry: RosterEntry,
@@ -609,8 +609,8 @@ pub(crate) enum RosterDelta {
 /// ignores socket reports so a slow poller cannot overwrite live hook
 /// state.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub(crate) struct AgentRoster {
-    pub(crate) entries: HashMap<String, RosterEntry>,
+pub struct AgentRoster {
+    pub entries: HashMap<String, RosterEntry>,
     /// Durable producer fences. The map is keyed by validated plugin id and
     /// grows only when a configured producer is observed by the journal.
     #[serde(default)]
@@ -658,7 +658,7 @@ impl AgentRoster {
     ///   [`hook_roster_state`] maps, which are `agent.*` kinds.
     ///
     /// `mux/tests/agent_roster_kind_scope.rs` checks this on a mixed stream.
-    pub(crate) fn folds_kind(kind: &str) -> bool {
+    pub fn folds_kind(kind: &str) -> bool {
         kind.starts_with("agent.")
             || (kind.starts_with("plugin.")
                 && (kind.ends_with(".agent.state.changed")
@@ -668,7 +668,7 @@ impl AgentRoster {
     /// Fold one committed record. Deterministic: identical event sequences
     /// produce identical rosters, so a snapshot plus the journal tail always
     /// reproduces the live state.
-    pub(crate) fn apply(&mut self, event: &RosterEvent<'_>) -> Vec<RosterDelta> {
+    pub fn apply(&mut self, event: &RosterEvent<'_>) -> Vec<RosterDelta> {
         if event.producer_id != AGENT_HOOK_PRODUCER_ID && !event.plugin_event() {
             return Vec::new();
         }
@@ -1088,7 +1088,7 @@ impl AgentRoster {
     /// Each terminal's hook session id (ended or not) and the harness its
     /// roster entry names, from the journal: a restarted daemon shows the
     /// session a resume needs again (W5-R).
-    pub(crate) fn hook_sessions(&self) -> Vec<(String, String, Option<String>)> {
+    pub fn hook_sessions(&self) -> Vec<(String, String, Option<String>)> {
         self.hook_fences
             .iter()
             .map(|(terminal, fence)| {
@@ -1101,7 +1101,7 @@ impl AgentRoster {
     /// Drop a terminal that left the session (tab closed, terminal
     /// tombstoned). Terminal lifecycle does not flow through `agent.*`
     /// events yet, so the host retires entries explicitly.
-    pub(crate) fn retire_terminal(&mut self, terminal_id: &str) -> bool {
+    pub fn retire_terminal(&mut self, terminal_id: &str) -> bool {
         let entry = self.entries.remove(terminal_id).is_some();
         let fence = self.hook_fences.remove(terminal_id).is_some();
         let evidence = self.screen_evidence.remove(terminal_id).is_some();
@@ -1147,7 +1147,7 @@ impl AgentRoster {
         }
     }
 
-    pub(crate) fn snapshot(&self) -> Value {
+    pub fn snapshot(&self) -> Value {
         serde_json::to_value(self).unwrap_or(Value::Null)
     }
 
@@ -1157,14 +1157,14 @@ impl AgentRoster {
     /// so a migrated roster can hold state the current reducer would not
     /// have produced: it is served marked stale while the full history is
     /// folded again in the background (`mux/agent_roster_rebuild.rs`).
-    pub(crate) fn migrate(from_version: u32, snapshot: &str) -> Option<Self> {
+    pub fn migrate(from_version: u32, snapshot: &str) -> Option<Self> {
         if !(AGENT_ROSTER_MIGRATES_FROM..=AGENT_ROSTER_REDUCER_VERSION).contains(&from_version) {
             return None;
         }
         Self::restore(snapshot)
     }
 
-    pub(crate) fn restore(snapshot: &str) -> Option<Self> {
+    pub fn restore(snapshot: &str) -> Option<Self> {
         let roster = serde_json::from_str::<Self>(snapshot).ok()?;
         if !roster.entries.values().all(valid_restored_entry) {
             return None;
@@ -1234,7 +1234,7 @@ use screen_evidence::{HookTurnStart, ScreenEvidence, ScreenNote};
 #[path = "journal_reducers_program_status.rs"]
 mod program_status;
 use program_status::ProgramStatusEvidence;
-pub(crate) use program_status::{PROGRAM_STATUS_NATIVE_EVENT, is_program_status_evidence};
+pub use program_status::{PROGRAM_STATUS_NATIVE_EVENT, is_program_status_evidence};
 
 #[cfg(test)]
 #[path = "journal_reducers_blocker_tests.rs"]

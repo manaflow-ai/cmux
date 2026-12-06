@@ -85,7 +85,7 @@ struct Slot {
 /// reinsert captured positions, so a delayed publisher cannot undo a newer
 /// scroll. A separate publication lock serializes flushes; recording never
 /// waits for a publisher that may be waiting for mux state.
-pub(crate) struct FrameRequests {
+pub struct FrameRequests {
     slot: Arc<Slot>,
     scroll: Mutex<Option<(u64, bool)>>,
     scroll_publication: Mutex<()>,

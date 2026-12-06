@@ -50,7 +50,7 @@ const SHELLS: [&str; 15] = [
     "elvish", "login", "busybox",
 ];
 
-pub(crate) fn wakes(event: &MuxEvent) -> bool {
+pub fn wakes(event: &MuxEvent) -> bool {
     matches!(
         event,
         MuxEvent::SurfaceOutput(_)
@@ -64,7 +64,7 @@ pub(crate) fn wakes(event: &MuxEvent) -> bool {
 
 /// What one event asks of the watch.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Wake {
+pub enum Wake {
     /// An agent reported itself: start now.
     Agent,
     /// Check this surface's terminal.
@@ -75,7 +75,7 @@ pub(crate) enum Wake {
     None,
 }
 
-pub(crate) fn wake_of(event: &MuxEvent) -> Wake {
+pub fn wake_of(event: &MuxEvent) -> Wake {
     match event {
         MuxEvent::AgentChanged { .. }
         | MuxEvent::AgentPresenceChanged { presence: Some(_), .. } => Wake::Agent,
@@ -92,13 +92,13 @@ static OPEN_TAPS: AtomicUsize = AtomicUsize::new(0);
 
 /// Whether a held plugin's watch listens: one load, on every terminal output
 /// and every mux event.
-pub(crate) fn demand_tapped() -> bool {
+pub fn demand_tapped() -> bool {
     OPEN_TAPS.load(Ordering::Relaxed) != 0
 }
 
 /// Where terminal output and mux events reach the watch while it runs.
 #[derive(Default)]
-pub(crate) struct DemandTap {
+pub struct DemandTap {
     inner: Arc<TapInner>,
 }
 
@@ -110,12 +110,12 @@ struct TapInner {
 }
 
 /// An open [`DemandTap`]; closing it (on drop) stops the sends.
-pub(crate) struct OpenTap {
+pub struct OpenTap {
     inner: Arc<TapInner>,
 }
 
 impl DemandTap {
-    pub(crate) fn open(&self) -> (OpenTap, Receiver<Wake>) {
+    pub fn open(&self) -> (OpenTap, Receiver<Wake>) {
         let (sender, wakes) = std::sync::mpsc::sync_channel(TAP_CAPACITY);
         let mut slot = self.inner.sender.lock().unwrap_or_else(PoisonError::into_inner);
         if slot.replace(sender).is_none() {
@@ -124,7 +124,7 @@ impl DemandTap {
         (OpenTap { inner: self.inner.clone() }, wakes)
     }
 
-    pub(crate) fn send(&self, wake: Wake) {
+    pub fn send(&self, wake: Wake) {
         let slot = self.inner.sender.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(sender) = slot.as_ref()
             && let Err(TrySendError::Full(_)) = sender.try_send(wake)
@@ -136,7 +136,7 @@ impl DemandTap {
 
 impl OpenTap {
     /// Whether a wake was dropped since the last call.
-    pub(crate) fn take_missed(&self) -> bool {
+    pub fn take_missed(&self) -> bool {
         self.inner.missed.swap(false, Ordering::Relaxed)
     }
 }
@@ -152,7 +152,7 @@ impl Drop for OpenTap {
 
 /// Whether `name` (a process name or path, as `platform::process_executable`
 /// gives it) is a shell.
-pub(crate) fn is_shell(name: &str) -> bool {
+pub fn is_shell(name: &str) -> bool {
     let first = name.split_whitespace().next().unwrap_or_default();
     let base = first.rsplit('/').next().unwrap_or(first);
     let base = base.strip_prefix('-').unwrap_or(base);
@@ -187,7 +187,7 @@ struct Seen {
 
 /// The watch's per-terminal state, keyed by the PTY child's pid.
 #[derive(Default)]
-pub(crate) struct DemandWatch {
+pub struct DemandWatch {
     seen: HashMap<u32, Seen>,
 }
 
@@ -198,7 +198,7 @@ impl DemandWatch {
     /// holding it checks once more [`RECHECK`] later: the echo of a typed
     /// command arrives before the shell forks it, and a silent program
     /// (`sleep`, a quiet build) sends no further event.
-    pub(crate) fn check(
+    pub fn check(
         &mut self,
         pid: u32,
         now: Instant,
@@ -236,12 +236,12 @@ impl DemandWatch {
     }
 
     /// The earliest due check.
-    pub(crate) fn next_due(&self) -> Option<Instant> {
+    pub fn next_due(&self) -> Option<Instant> {
         self.seen.values().filter_map(|seen| seen.due).min()
     }
 
     /// The pids whose check is due at `now`.
-    pub(crate) fn due(&self, now: Instant) -> Vec<u32> {
+    pub fn due(&self, now: Instant) -> Vec<u32> {
         self.seen
             .iter()
             .filter(|(_, seen)| seen.due.is_some_and(|due| due <= now))
@@ -250,7 +250,7 @@ impl DemandWatch {
     }
 
     /// Forget terminals no longer live.
-    pub(crate) fn retain(&mut self, live: &HashSet<u32>) {
+    pub fn retain(&mut self, live: &HashSet<u32>) {
         self.seen.retain(|pid, _| live.contains(pid));
     }
 }
@@ -282,12 +282,12 @@ impl Mux {
 
     /// Output of the terminal shown as `surface`, for the watch (the reader
     /// calls it when [`demand_tapped`]).
-    pub(crate) fn note_journal_plugin_demand_output(&self, surface: SurfaceId) {
+    pub fn note_journal_plugin_demand_output(&self, surface: SurfaceId) {
         self.journal_plugin_demand.send(Wake::Surface(surface));
     }
 
     /// A mux event, for the watch (`Mux::emit` calls it when [`demand_tapped`]).
-    pub(crate) fn note_journal_plugin_demand_event(&self, event: &MuxEvent) {
+    pub fn note_journal_plugin_demand_event(&self, event: &MuxEvent) {
         if wakes(event) {
             self.journal_plugin_demand.send(wake_of(event));
         }

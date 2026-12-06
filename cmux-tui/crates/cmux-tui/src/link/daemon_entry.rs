@@ -31,7 +31,7 @@ impl DaemonEntryStartup {
         enabled: bool,
         mux: &Arc<Mux>,
         session: &Path,
-    ) -> anyhow::Result<Option<cmux_tui_core::server::RemoteEntryServer>> {
+    ) -> anyhow::Result<Option<cmux_tui_core_server::RemoteEntryServer>> {
         super::start_link_entry(enabled, mux, session)
     }
 }

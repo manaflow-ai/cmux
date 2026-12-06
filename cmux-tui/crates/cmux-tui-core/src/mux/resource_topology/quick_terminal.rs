@@ -264,7 +264,7 @@ impl Mux {
     /// the state ([`planned_act`]). `frame`, `spawn` and `size` are for a make only: where
     /// the new pane floats, what its terminal runs, and the expected content
     /// size. Returns the surface of a quick terminal that the request made.
-    pub(crate) fn quick_terminal_as(
+    pub fn quick_terminal_as(
         self: &Arc<Self>,
         actor: &Actor,
         screen: ScreenId,

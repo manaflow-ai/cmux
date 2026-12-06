@@ -11,13 +11,13 @@ static LAYOUT_EMIT: Mutex<()> = Mutex::new(());
 
 impl Mux {
     /// Emit `screen-changed` (full screen and its index) for each screen.
-    pub(crate) fn emit_screen_changed(&self, screens: &[ScreenId]) {
+    pub fn emit_screen_changed(&self, screens: &[ScreenId]) {
         self.emit_screen_changed_for_transaction(screens, None);
     }
 
     /// [`Self::emit_screen_changed`] for a request that carried a client
     /// transaction, which every delta it causes echoes.
-    pub(crate) fn emit_screen_changed_for_transaction(
+    pub fn emit_screen_changed_for_transaction(
         &self,
         screens: &[ScreenId],
         transaction: Option<Arc<str>>,
@@ -62,7 +62,7 @@ impl Mux {
     /// re-fetching the tree. `transaction` is the request's decimal
     /// transaction (a divider or column drag), which lets the frontend that
     /// sent it recognize its own echo. Call without the state lock held.
-    pub(crate) fn emit_layout_changed(&self, screen: ScreenId, transaction: Option<Arc<str>>) {
+    pub fn emit_layout_changed(&self, screen: ScreenId, transaction: Option<Arc<str>>) {
         // Read and send under one lock, so two commits racing on one screen
         // send their layouts in the order they were read: each read sees a
         // state at least as new as the one before, and a client that applies

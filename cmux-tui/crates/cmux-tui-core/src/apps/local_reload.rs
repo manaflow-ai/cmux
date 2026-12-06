@@ -77,7 +77,7 @@ impl Supervisor {
     /// startup catalog's prints (`Inner::local_prints`, taken before its
     /// read, `PrintsBefore`). In-crate tests build many supervisors and read
     /// no real folders.
-    pub(crate) fn start_local_watch(self: &Arc<Self>) {
+    pub fn start_local_watch(self: &Arc<Self>) {
         if cfg!(test) {
             return;
         }
@@ -108,14 +108,14 @@ impl Supervisor {
     /// held the pass (`safeMode`), and the watched folders the catalog
     /// refused (`rejected`, each `{dir, issue}`; a refused new folder makes
     /// no event, since it never had a print).
-    pub(crate) fn reload_local_apps_now(&self) -> Value {
+    pub fn reload_local_apps_now(&self) -> Value {
         self.reload_local_apps_in(&Scope::All, |_| {})
     }
 
     /// `reload_local_apps_now` for a caller that names the package folders
     /// it wrote (`apps-reload-local`'s `folders`): only those are read when
     /// each is a watched package folder; any other name reads every folder.
-    pub(crate) fn reload_local_apps_named(&self, folders: Option<Vec<PathBuf>>) -> Value {
+    pub fn reload_local_apps_named(&self, folders: Option<Vec<PathBuf>>) -> Value {
         let sources = &self.config.sources;
         let scope = match folders {
             Some(folders) if folders.iter().all(|dir| is_watched_dir(sources, dir)) => {
@@ -128,7 +128,7 @@ impl Supervisor {
 
     /// `reload_local_apps_now` from the last pass's prints as `adjust` leaves
     /// them: a rollback drops its app's print so it reads as changed.
-    pub(crate) fn reload_local_apps_now_with(&self, adjust: impl FnOnce(&mut Prints)) -> Value {
+    pub fn reload_local_apps_now_with(&self, adjust: impl FnOnce(&mut Prints)) -> Value {
         self.reload_local_apps_in(&Scope::All, adjust)
     }
 
@@ -228,7 +228,7 @@ impl Supervisor {
     /// Reads the catalog again and applies what changed in local apps since
     /// `prints`; returns the new fingerprints.
     #[cfg(test)]
-    pub(crate) fn reload_local_apps(&self, prints: &Prints) -> Prints {
+    pub fn reload_local_apps(&self, prints: &Prints) -> Prints {
         self.pass(prints, &Scope::All, catalog::load_reusing).0
     }
 

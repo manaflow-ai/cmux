@@ -23,26 +23,26 @@ use cmux_process::{Command, Stdio};
 use super::{Launcher, WORKER_MODE, WorkerProcess};
 
 /// The helper's executable inside its bundle.
-pub(crate) const EXECUTABLE: &str = "cmux-screen-sharing";
+pub const EXECUTABLE: &str = "cmux-screen-sharing";
 /// A helper bundle in development (the app's `MacScreenHelper.bundled()` reads the same).
-pub(crate) const HELPER_ENV: &str = "CMUX_NEXT_SCREEN_HELPER_APP";
+pub const HELPER_ENV: &str = "CMUX_NEXT_SCREEN_HELPER_APP";
 /// This daemon's folder of the per-digest layout before the fixed path
 /// (`.../cmux-next/screen-sharing/<bundle id>/computer-use/<16 hex>/`), removed once.
 const LEGACY_SLOT: &str = "computer-use";
 
 /// The reason the endpoint and status show when the build carries no helper.
-pub(crate) const NO_HELPER: &str =
+pub const NO_HELPER: &str =
     "This cmux build can't run Computer Use. Install the latest cmux.";
 /// The reason when the helper could not be copied out of the app or failed its signature check.
-pub(crate) const NOT_STAGED: &str = "cmux couldn't start Computer Use. Restart cmux.";
+pub const NOT_STAGED: &str = "cmux couldn't start Computer Use. Restart cmux.";
 
-pub(crate) struct NativeLauncher {
+pub struct NativeLauncher {
     /// This daemon's own executable (the app's `Contents/Resources/bin/cmux-tui`).
     exe: PathBuf,
 }
 
 impl NativeLauncher {
-    pub(crate) fn new(exe: PathBuf) -> Self {
+    pub fn new(exe: PathBuf) -> Self {
         Self { exe }
     }
 }
@@ -52,7 +52,7 @@ impl NativeLauncher {
 /// acpmux share host searches (`cmux_signed_bundle::search_apps`). A daemon outside any app
 /// (acpmux, a standalone cmux-tui) so runs in the one stably signed helper, never as its own
 /// bare binary, a separate macOS permission entry that loses its grant on every update.
-pub(crate) fn find_helper(env: Option<PathBuf>, exe: &Path, installed: &[&str]) -> Option<PathBuf> {
+pub fn find_helper(env: Option<PathBuf>, exe: &Path, installed: &[&str]) -> Option<PathBuf> {
     if let Some(app) = env.filter(|path| !path.as_os_str().is_empty()) {
         return app.join("Contents/MacOS").join(EXECUTABLE).is_file().then_some(app);
     }
@@ -60,7 +60,7 @@ pub(crate) fn find_helper(env: Option<PathBuf>, exe: &Path, installed: &[&str]) 
 }
 
 /// Whether `id` is a cmux Screen Sharing helper's bundle id (`com.cmuxterm.app[.<tag>].screen-sharing`).
-pub(crate) fn is_helper_bundle_id(id: &str) -> bool {
+pub fn is_helper_bundle_id(id: &str) -> bool {
     id.strip_suffix(".screen-sharing")
         .is_some_and(|app| app == "com.cmuxterm.app" || app.starts_with("com.cmuxterm.app."))
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
@@ -68,7 +68,7 @@ pub(crate) fn is_helper_bundle_id(id: &str) -> bool {
 
 /// The folder of the helper with bundle id `bundle_id`'s one copy, shared with the acpmux
 /// share host and the app.
-pub(crate) fn staging_root(user_home: &Path, bundle_id: &str) -> PathBuf {
+pub fn staging_root(user_home: &Path, bundle_id: &str) -> PathBuf {
     cmux_signed_bundle::helper_folder(user_home, bundle_id)
 }
 
@@ -79,7 +79,7 @@ fn legacy_root(user_home: &Path, bundle_id: &str) -> (PathBuf, PathBuf) {
 }
 
 /// A verified copy of `helper` outside the app; its executable.
-pub(crate) fn stage(helper: &Path, user_home: &Path) -> Result<PathBuf, String> {
+pub fn stage(helper: &Path, user_home: &Path) -> Result<PathBuf, String> {
     let id = cmux_signed_bundle::bundle_id(helper).ok_or("the bundle has no identifier")?;
     if !is_helper_bundle_id(&id) {
         return Err(format!("{id} is not a cmux Screen Sharing helper"));

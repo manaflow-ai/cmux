@@ -10,7 +10,7 @@ impl Surface {
     }
 
     /// [`Self::scroll_delta`], returning whether the terminal viewport moved.
-    pub(crate) fn scroll_delta_moved(&self, delta: isize) -> anyhow::Result<bool> {
+    pub fn scroll_delta_moved(&self, delta: isize) -> anyhow::Result<bool> {
         Ok(self.apply_scroll_delta(None, delta)?.is_some_and(|(_, moved)| moved))
     }
 

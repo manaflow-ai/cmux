@@ -425,7 +425,7 @@ pub(super) fn record(
 /// (the owner's client log): each `history.trail.record` accept, drop or
 /// refusal with the step rule or reason. Places are machine and tab ids,
 /// never titles or paths.
-pub(crate) fn log(mux: &Mux, message: impl std::fmt::Display) {
+pub fn log(mux: &Mux, message: impl std::fmt::Display) {
     mux.report_internal_diagnostic(format!("{}: {message}", super::TRAIL_RECORD_OPERATION));
 }
 

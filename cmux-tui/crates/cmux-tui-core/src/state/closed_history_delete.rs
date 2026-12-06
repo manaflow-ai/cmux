@@ -25,18 +25,18 @@ const OPERATION: &str = "closed.delete";
 /// optional `members`) or `all` (with optional `since_ms`, `before_ms` and
 /// `keep_newest`).
 #[derive(Default)]
-pub(crate) struct DeleteRequest {
-    pub(crate) closed: Option<String>,
-    pub(crate) all: bool,
-    pub(crate) members: Option<Vec<usize>>,
-    pub(crate) since_ms: Option<i64>,
-    pub(crate) before_ms: Option<i64>,
-    pub(crate) keep_newest: Option<u32>,
+pub struct DeleteRequest {
+    pub closed: Option<String>,
+    pub all: bool,
+    pub members: Option<Vec<usize>>,
+    pub since_ms: Option<i64>,
+    pub before_ms: Option<i64>,
+    pub keep_newest: Option<u32>,
 }
 
 impl DeleteRequest {
     /// The request a `closed.delete` call's fields name.
-    pub(crate) fn from_fields(fields: &Map<String, Value>) -> Result<Self, ResourceError> {
+    pub fn from_fields(fields: &Map<String, Value>) -> Result<Self, ResourceError> {
         let decimal = |name: &'static str| match fields.get(name).and_then(Value::as_str) {
             Some(text) => text.parse::<i64>().map(Some).map_err(|_| {
                 ResourceError::validation_invalid(None, format!("{name} must be a decimal"))
@@ -249,7 +249,7 @@ fn delete_in(
 }
 
 impl Mux {
-    pub(crate) fn state_delete_closed(
+    pub fn state_delete_closed(
         self: &Arc<Self>,
         mutation: &WorkspaceMutation,
         expected_revision: Option<u64>,

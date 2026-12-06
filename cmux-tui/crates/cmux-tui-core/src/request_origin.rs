@@ -29,16 +29,16 @@ use sha2::{Digest, Sha256};
 use crate::resource::{ResourceError, ResourceOperation};
 
 mod page_access;
-pub(crate) mod page_router_table;
-pub(crate) use page_access::page_forbidden;
+pub mod page_router_table;
+pub use page_access::page_forbidden;
 
 /// Advertised by `identify` once client-hello step 1, the envelope `origin`
 /// field and `origin.confirmation.issue` exist.
-pub(crate) const ORIGIN_CLAIM_CAPABILITY: &str = "origin-claim-v1";
+pub const ORIGIN_CLAIM_CAPABILITY: &str = "origin-claim-v1";
 /// The operation that mints a confirmation token.
-pub(crate) const ISSUE_OPERATION: &str = "origin.confirmation.issue";
+pub const ISSUE_OPERATION: &str = "origin.confirmation.issue";
 /// How long an issued confirmation token is valid.
-pub(crate) const CONFIRMATION_TTL_MS: u64 = 60_000;
+pub const CONFIRMATION_TTL_MS: u64 = 60_000;
 /// Gate A2: operations that need origin `user`. The workspace's agent
 /// folder decides where agents run, so only the user sets it
 /// (AGENT-CWD-FOR-FOLDERLESS-WORKSPACE). A history backup is the undo of
@@ -57,7 +57,7 @@ pub(crate) const CONFIRMATION_TTL_MS: u64 = 60_000;
 /// macOS keeps from it (Full Disk Access) by asking the daemon instead.
 /// A language pack ensure reads the app bundle's manifest and writes the
 /// app's cache folder by path, and downloads: only the app itself asks.
-pub(crate) const USER_ONLY_OPERATIONS: [&str; 15] = [
+pub const USER_ONLY_OPERATIONS: [&str; 15] = [
     "apps.install",
     "apps.update",
     "apps.uninstall",
@@ -76,8 +76,8 @@ pub(crate) const USER_ONLY_OPERATIONS: [&str; 15] = [
 ];
 /// Unconsumed tokens one relay connection may hold; the oldest goes first.
 const MAX_CONFIRMATIONS_PER_RELAY: usize = 16;
-pub(crate) const ORIGIN_FORBIDDEN: &str = "origin.forbidden";
-pub(crate) const NEEDS_VERIFIED_APP: &str = "needs a verified cmux app connection";
+pub const ORIGIN_FORBIDDEN: &str = "origin.forbidden";
+pub const NEEDS_VERIFIED_APP: &str = "needs a verified cmux app connection";
 
 /// The origin of one request, least to most trusted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -90,7 +90,7 @@ pub enum RequestOrigin {
 }
 
 impl RequestOrigin {
-    pub(crate) const fn wire_name(self) -> &'static str {
+    pub const fn wire_name(self) -> &'static str {
         match self {
             Self::Page => "page",
             Self::Agent => "agent",
@@ -102,7 +102,7 @@ impl RequestOrigin {
 
 /// The role a connection fixes with `client-hello`; `Legacy` without one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum HelloRole {
+pub enum HelloRole {
     #[default]
     Legacy,
     Main,
@@ -111,7 +111,7 @@ pub(crate) enum HelloRole {
 
 impl HelloRole {
     /// A role a client may declare (`main` or `page_relay`).
-    pub(crate) fn declared(value: &str) -> Option<Self> {
+    pub fn declared(value: &str) -> Option<Self> {
         match value {
             "main" => Some(Self::Main),
             "page_relay" => Some(Self::PageRelay),
@@ -121,7 +121,7 @@ impl HelloRole {
 }
 
 /// `install_id`: 1 to 128 characters of `[A-Za-z0-9_-]`.
-pub(crate) fn valid_install_id(value: &str) -> bool {
+pub fn valid_install_id(value: &str) -> bool {
     (1..=128).contains(&value.len())
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
@@ -138,42 +138,42 @@ pub struct OriginClaim {
 /// What the daemon knows about one connection's origin. Lives in the
 /// connection's registry record, so it ends with the connection.
 #[derive(Default)]
-pub(crate) struct ConnectionOrigin {
-    pub(crate) role: HelloRole,
+pub struct ConnectionOrigin {
+    pub role: HelloRole,
     /// `token:<pid>.<pidversion>` of the socket peer, read at accept.
     /// The install-key proof never changes it (request-origin.md).
-    pub(crate) peer_key: Option<String>,
+    pub peer_key: Option<String>,
     /// Audit token retained from socket accept for exact-peer capture binding checks.
-    pub(crate) peer_token: Option<cmux_link::app_caller::PeerToken>,
+    pub peer_token: Option<cmux_link::app_caller::PeerToken>,
     /// Kernel-bound local peer class, set at accept. An exit of the peer, a
     /// change of its session, or a pass of its connected descriptor does not
     /// change it. One thing changes it: the seat of a kept host that gave it
     /// (`kept_seat`) gives it no more. The record then keeps its terminal
     /// only when the seat of the session that the peer had at accept names
     /// the same terminal, and has `Other` in each other case.
-    pub(crate) local_peer: LocalPeer,
+    pub local_peer: LocalPeer,
     /// The seat of a kept host that gave `local_peer`, while that seat gives
     /// it. At the seat's end `local_peer` is the same terminal or `Other`,
     /// and this is nil (`ClientRegistry::kept_seat_ended`).
-    pub(crate) kept_seat: Option<crate::diagnostics::KeptSeatClass>,
+    pub kept_seat: Option<crate::diagnostics::KeptSeatClass>,
     /// The socket peer at accept was this build's own bundled
     /// `cmux-mobile-host` (the executable beside the daemon's): a phone's
     /// spliced lane (`host-size-policy-v1`). Fixed at accept from the
     /// kernel's peer PID, never declared.
-    pub(crate) mobile_host: bool,
+    pub mobile_host: bool,
     /// Role main plus a proof (P8: install-key hello on DEV builds, the
     /// app's code signature on signed builds; server/client_hello.rs).
-    pub(crate) verified_app: bool,
+    pub verified_app: bool,
     /// The install id the install-key proof (prover B) proved, if any.
-    pub(crate) install_id: Option<String>,
+    pub install_id: Option<String>,
     /// The page this connection serves (`page-router-v1`): set once by a
     /// page relay's `client-hello {page}`, or from a WebSocket handshake's
     /// page Origin (`cmux-page://cmux.<page>`). Its allow list decides its
     /// v2 operations (page_access.rs).
-    pub(crate) page: Option<String>,
+    pub page: Option<String>,
     /// Admitted with a page-bound credential (`page-credential {page}`): its
     /// `subscribe` hears only its page's conversation events.
-    pub(crate) scoped_page: bool,
+    pub scoped_page: bool,
     /// Tokens issued for this connection as a relay (page relays only).
     confirmations: Vec<Confirmation>,
 }
@@ -189,7 +189,7 @@ struct Confirmation {
 }
 
 impl ConnectionOrigin {
-    pub(crate) fn derive(&self) -> RequestOrigin {
+    pub fn derive(&self) -> RequestOrigin {
         match self.role {
             HelloRole::PageRelay => RequestOrigin::Page,
             HelloRole::Main if self.verified_app => RequestOrigin::User,
@@ -200,7 +200,7 @@ impl ConnectionOrigin {
     /// The connection's base actor (identity.md section 3): the verified app
     /// is `frontend`, any other local connection starts as the local `user`.
     /// The server refines that user to a terminal from kernel peer ancestry.
-    pub(crate) fn actor(&self) -> crate::workspace_registry::Actor {
+    pub fn actor(&self) -> crate::workspace_registry::Actor {
         use crate::workspace_registry::Actor;
         match self.derive() {
             RequestOrigin::User => {
@@ -218,8 +218,8 @@ impl ConnectionOrigin {
 
     /// Stores a token minted for this relay connection. `deadline_ms` and
     /// `now_ms` are monotonic readings.
-    #[cfg(test)]
-    pub(crate) fn store_confirmation(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn store_confirmation(
         &mut self,
         token: String,
         operation: ResourceOperation,
@@ -233,7 +233,7 @@ impl ConnectionOrigin {
 
     /// [`Self::store_confirmation`] for an operation by wire name (catalog
     /// or routed).
-    pub(crate) fn store_named_confirmation(
+    pub fn store_named_confirmation(
         &mut self,
         token: String,
         operation: String,
@@ -274,7 +274,7 @@ impl ConnectionOrigin {
     /// narrowed by `claim`, then checked against the operation's needs.
     /// `operation`, `params` and `claim` come from the one typed parse of
     /// the request (`resource_router::parse_resource_line`).
-    pub(crate) fn request_origin(
+    pub fn request_origin(
         &mut self,
         operation: ResourceOperation,
         params: &Value,
@@ -361,7 +361,7 @@ impl ConnectionOrigin {
     /// [`Self::request_origin`], then the page's allow list for a page
     /// connection, default deny for a page relay without a page, and origin
     /// `user` for a mutation (Gate A2).
-    pub(crate) fn routed_origin(
+    pub fn routed_origin(
         &mut self,
         operation: &str,
         mutation: bool,
@@ -395,7 +395,7 @@ impl ConnectionOrigin {
 
 /// The local socket peer identity captured once while the accepted process is live.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum LocalPeer {
+pub enum LocalPeer {
     /// No stable peer PID/session/executable evidence. Owner-only ops fail closed.
     #[default]
     Unknown,
@@ -406,7 +406,7 @@ pub(crate) enum LocalPeer {
 }
 
 /// Gate A2 for one operation and origin.
-pub(crate) fn require_origin(operation: &str, origin: RequestOrigin) -> Result<(), ResourceError> {
+pub fn require_origin(operation: &str, origin: RequestOrigin) -> Result<(), ResourceError> {
     if USER_ONLY_OPERATIONS.contains(&operation) && origin != RequestOrigin::User {
         return Err(needs_user(origin));
     }
@@ -414,16 +414,16 @@ pub(crate) fn require_origin(operation: &str, origin: RequestOrigin) -> Result<(
 }
 
 /// The A2 refusal: `{required: "user", derived}`.
-pub(crate) fn needs_user(derived: RequestOrigin) -> ResourceError {
+pub fn needs_user(derived: RequestOrigin) -> ResourceError {
     forbidden(NEEDS_VERIFIED_APP, json!({"required": "user", "derived": derived.wire_name()}))
 }
 
-pub(crate) fn forbidden(message: &str, details: Value) -> ResourceError {
+pub fn forbidden(message: &str, details: Value) -> ResourceError {
     ResourceError::new(ORIGIN_FORBIDDEN, message, details, false)
 }
 
 /// A fresh confirmation token: 32 random bytes, base64url without padding.
-pub(crate) fn mint_token() -> Result<String, ResourceError> {
+pub fn mint_token() -> Result<String, ResourceError> {
     let mut bytes = [0_u8; 32];
     getrandom::fill(&mut bytes).map_err(|error| {
         ResourceError::operation_failed(
@@ -436,12 +436,12 @@ pub(crate) fn mint_token() -> Result<String, ResourceError> {
 }
 
 /// 64 lowercase hex digits.
-pub(crate) fn valid_sha256_hex(value: &str) -> bool {
+pub fn valid_sha256_hex(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// SHA-256 (lowercase hex) of `params` in canonical JSON.
-pub(crate) fn params_sha256(params: &Value) -> String {
+pub fn params_sha256(params: &Value) -> String {
     let mut canonical = String::new();
     write_canonical_json(params, &mut canonical);
     Sha256::digest(canonical.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
@@ -449,7 +449,7 @@ pub(crate) fn params_sha256(params: &Value) -> String {
 
 /// Canonical JSON: object keys sorted by code point, no whitespace, strings
 /// and numbers as serde_json writes them (no `/` escape, UTF-8 kept).
-pub(crate) fn write_canonical_json(value: &Value, out: &mut String) {
+pub fn write_canonical_json(value: &Value, out: &mut String) {
     match value {
         Value::Object(map) => {
             let mut keys = map.keys().collect::<Vec<_>>();
@@ -485,13 +485,13 @@ pub(crate) fn write_canonical_json(value: &Value, out: &mut String) {
 /// (milliseconds since the clock started, built on `Instant`), so a wall
 /// clock step neither extends nor cuts the TTL; the wall reading only
 /// labels `expires_at` for display. Tests freeze it and move each reading.
-pub(crate) struct OriginClock {
+pub struct OriginClock {
     base: Instant,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     manual: std::sync::Mutex<Option<ManualTime>>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy)]
 struct ManualTime {
     monotonic_ms: u64,
@@ -502,7 +502,7 @@ impl Default for OriginClock {
     fn default() -> Self {
         Self {
             base: Instant::now(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             manual: std::sync::Mutex::new(None),
         }
     }
@@ -510,8 +510,8 @@ impl Default for OriginClock {
 
 impl OriginClock {
     /// Monotonic milliseconds since this clock started.
-    pub(crate) fn monotonic_ms(&self) -> u64 {
-        #[cfg(test)]
+    pub fn monotonic_ms(&self) -> u64 {
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(time) = self.manual_time() {
             return time.monotonic_ms;
         }
@@ -519,8 +519,8 @@ impl OriginClock {
     }
 
     /// Wall-clock milliseconds since the Unix epoch (display only).
-    pub(crate) fn wall_ms(&self) -> u64 {
-        #[cfg(test)]
+    pub fn wall_ms(&self) -> u64 {
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(time) = self.manual_time() {
             return time.wall_ms;
         }
@@ -531,14 +531,14 @@ impl OriginClock {
         u64::try_from(self.base.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn manual_time(&self) -> Option<ManualTime> {
         *self.manual.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Freezes the clock at its current readings (first call), then
     /// applies `change`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn change_manual(&self, change: impl FnOnce(&mut ManualTime)) {
         let mut manual = self.manual.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut time = manual.unwrap_or(ManualTime {
@@ -550,8 +550,8 @@ impl OriginClock {
     }
 
     /// Moves both readings forward by `ms` (time passes).
-    #[cfg(test)]
-    pub(crate) fn advance(&self, ms: u64) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn advance(&self, ms: u64) {
         self.change_manual(|time| {
             time.monotonic_ms = time.monotonic_ms.saturating_add(ms);
             time.wall_ms = time.wall_ms.saturating_add(ms);
@@ -559,8 +559,8 @@ impl OriginClock {
     }
 
     /// Moves only the wall reading (an NTP step or a user change).
-    #[cfg(test)]
-    pub(crate) fn jump_wall(&self, delta_ms: i64) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn jump_wall(&self, delta_ms: i64) {
         self.change_manual(|time| time.wall_ms = time.wall_ms.saturating_add_signed(delta_ms));
     }
 }

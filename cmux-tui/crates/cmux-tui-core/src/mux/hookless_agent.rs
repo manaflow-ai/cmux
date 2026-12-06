@@ -28,7 +28,7 @@ use crate::workspace_registry::relaunch_store::{AGENT_JOB_ENV_KEYS, HooklessAgen
 
 /// What the last look at a terminal's foreground job found.
 #[derive(Debug, Default)]
-pub(crate) struct HooklessProbe {
+pub struct HooklessProbe {
     /// The foreground process group's leader whose command line was read
     /// and kept (not while it still read as a shell).
     leader: Option<u32>,
@@ -60,7 +60,7 @@ fn reads_as_shell(argv: &[String]) -> bool {
 impl Mux {
     /// Look at `surface`'s foreground job and keep the session of a
     /// hookless agent CLI it runs in the relaunch record (module docs).
-    pub(crate) fn probe_hookless_agent(&self, surface: &Surface) {
+    pub fn probe_hookless_agent(&self, surface: &Surface) {
         let (Some(slot), Some(terminal_id), Some(child)) =
             (surface.hookless_probe(), surface.terminal_public_id(), surface.process_id())
         else {

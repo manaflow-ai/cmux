@@ -24,7 +24,7 @@ const LISTED_SKIPPED_RANGES: usize = 4;
 
 /// How the restore fold reads and checkpoints the journal tail.
 #[derive(Clone, Copy)]
-pub(crate) struct RosterFoldLimits {
+pub struct RosterFoldLimits {
     /// Records per journal page.
     pub(super) page: usize,
     /// Pages between saves of the roster and its cursor. A replay from zero
@@ -208,46 +208,47 @@ impl RosterTarget for &Mutex<AgentRosterHost> {
 pub(super) fn restore_agent_roster(
     registry: &WorkspaceRegistry,
 ) -> anyhow::Result<RestoredAgentRoster> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let budget = STARTUP_BUDGET_FOR_TEST.with(std::cell::Cell::get).unwrap_or(STARTUP_BUDGET);
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let budget = STARTUP_BUDGET;
     #[allow(unused_mut)]
     let mut limits = RosterFoldLimits::STARTUP;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(page) = PAGE_FOR_TEST.with(std::cell::Cell::get) {
         limits.page = page;
     }
     restore_agent_roster_within(registry, limits, Some(budget))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Test seam: the start's roster budget on this thread.
-    pub(crate) static STARTUP_BUDGET_FOR_TEST: std::cell::Cell<Option<Duration>> =
+    pub static STARTUP_BUDGET_FOR_TEST: std::cell::Cell<Option<Duration>> =
         const { std::cell::Cell::new(None) };
     /// Test seam: the start's roster page size on this thread.
-    pub(crate) static PAGE_FOR_TEST: std::cell::Cell<Option<usize>> =
+    pub static PAGE_FOR_TEST: std::cell::Cell<Option<usize>> =
         const { std::cell::Cell::new(None) };
     /// Test seam: a mux opened on this thread hands its background replay a
     /// gate. Before each slice the owner signals the first end and waits on
     /// the second, and each slice folds one page. A dropped end opens it.
-    pub(crate) static REPLAY_GATE_FOR_TEST: std::cell::RefCell<
+    pub static REPLAY_GATE_FOR_TEST: std::cell::RefCell<
         Option<(std::sync::mpsc::SyncSender<()>, std::sync::mpsc::Receiver<()>)>,
     > = const { std::cell::RefCell::new(None) };
     /// Test seam: a mux opened on this thread runs this right after it
     /// hands the start's replay to the roster's owner, before anything else
     /// of its start.
-    pub(crate) static AFTER_REPLAY_SCHEDULED_FOR_TEST: std::cell::RefCell<Option<AfterReplayScheduled>> =
+    pub static AFTER_REPLAY_SCHEDULED_FOR_TEST: std::cell::RefCell<Option<AfterReplayScheduled>> =
         const { std::cell::RefCell::new(None) };
 }
 
 /// [`AFTER_REPLAY_SCHEDULED_FOR_TEST`]'s seam.
-#[cfg(test)]
-pub(crate) type AfterReplayScheduled = Box<dyn FnOnce(&crate::mux::Mux)>;
+#[cfg(any(test, feature = "test-support"))]
+pub type AfterReplayScheduled = Box<dyn FnOnce(&crate::mux::Mux)>;
 
 /// `restore_agent_roster` with no time budget: the whole tail is folded.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
 pub(super) fn restore_agent_roster_with(
     registry: &WorkspaceRegistry,
     limits: RosterFoldLimits,
@@ -383,13 +384,13 @@ pub(super) fn restore_agent_roster_within(
 
 impl AgentRosterReplay {
     /// Test seam: the next fold stops after one more page.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn stop_after_next_page(&mut self) {
         self.limits.stop_after_pages = Some(self.pages + 1);
     }
 
     /// Test seam: the fold runs on with no page limit.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn run_on(&mut self) {
         self.limits.stop_after_pages = None;
     }

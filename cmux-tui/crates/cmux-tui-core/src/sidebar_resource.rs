@@ -19,11 +19,11 @@ use crate::{
 };
 use cmux_json::JsonSet as _;
 
-pub(crate) const SIDEBAR_VIEW_NAME: &str = "sidebar";
+pub const SIDEBAR_VIEW_NAME: &str = "sidebar";
 
 /// Derive an independent stable opaque ID without persisting a second copy of
 /// the durable session identity.
-pub(crate) fn sidebar_view_id(
+pub fn sidebar_view_id(
     session_id: &SessionPublicId,
 ) -> Result<SidebarViewPublicId, ResourceError> {
     let mut digest = Sha256::new();
@@ -34,7 +34,7 @@ pub(crate) fn sidebar_view_id(
     SidebarViewPublicId::parse(format!("sidebar_view_{payload}"))
 }
 
-pub(crate) fn resolve_sidebar_view(
+pub fn resolve_sidebar_view(
     mux: &Mux,
     selectors: &ResourceSelectors,
 ) -> Result<(SidebarViewPublicId, SessionPublicId), ResourceError> {
@@ -62,7 +62,7 @@ pub(crate) fn resolve_sidebar_view(
     Ok((sidebar_id, session_id))
 }
 
-pub(crate) fn sidebar_snapshot(
+pub fn sidebar_snapshot(
     id: &SidebarViewPublicId,
     session_id: &SessionPublicId,
     last_size: (u16, u16),
@@ -83,14 +83,14 @@ pub(crate) fn sidebar_snapshot(
     })
 }
 
-pub(crate) struct SidebarRenderAttachment {
+pub struct SidebarRenderAttachment {
     pub sidebar_view_id: SidebarViewPublicId,
     pub sidebar_view: Value,
     pub initial: Arc<SurfaceRenderFrame>,
     pub stream: RenderAttachFrameReceiver,
 }
 
-pub(crate) fn attach_sidebar_render(
+pub fn attach_sidebar_render(
     id: SidebarViewPublicId,
     sidebar_view: Value,
     surface: &Arc<Surface>,
@@ -109,7 +109,7 @@ pub(crate) fn attach_sidebar_render(
     Ok(SidebarRenderAttachment { sidebar_view_id: id, sidebar_view, initial, stream })
 }
 
-pub(crate) fn sidebar_attach_snapshot(attachment: &SidebarRenderAttachment) -> Value {
+pub fn sidebar_attach_snapshot(attachment: &SidebarRenderAttachment) -> Value {
     json!({
         "kind":"snapshot",
         "sidebar_view":attachment.sidebar_view,
@@ -117,14 +117,14 @@ pub(crate) fn sidebar_attach_snapshot(attachment: &SidebarRenderAttachment) -> V
     })
 }
 
-pub(crate) struct SidebarRenderClientState {
+pub struct SidebarRenderClientState {
     size: (u16, u16),
     default_colors: (Rgb, Rgb),
     scrollback_rows: u32,
 }
 
 impl SidebarRenderClientState {
-    pub(crate) fn new(frame: &SurfaceRenderFrame) -> Self {
+    pub fn new(frame: &SurfaceRenderFrame) -> Self {
         Self {
             size: frame.frame.size,
             default_colors: frame.frame.default_colors,
@@ -132,7 +132,7 @@ impl SidebarRenderClientState {
         }
     }
 
-    pub(crate) fn patch(
+    pub fn patch(
         &mut self,
         sidebar_view_id: &SidebarViewPublicId,
         frame: &SurfaceRenderFrame,
@@ -177,7 +177,7 @@ impl SidebarRenderClientState {
         })
     }
 
-    pub(crate) fn scroll(
+    pub fn scroll(
         sidebar_view_id: &SidebarViewPublicId,
         offset: u64,
         at_bottom: bool,

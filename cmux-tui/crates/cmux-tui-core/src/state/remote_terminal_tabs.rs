@@ -51,7 +51,7 @@ impl PresentationSnapshot {
 
 impl Mux {
     /// The browser id behind a remote-terminal tab's placeholder surface.
-    pub(crate) fn remote_terminal_id(&self, surface: &Surface) -> Option<BrowserPublicId> {
+    pub fn remote_terminal_id(&self, surface: &Surface) -> Option<BrowserPublicId> {
         self.presentation_snapshot().remote_terminal_id(surface).cloned()
     }
 
@@ -65,7 +65,7 @@ impl Mux {
     /// Create a tab in `pane` (default: the active pane) that references
     /// terminal `record.terminal_id` on session `record.session_id`. A failed
     /// creation removes the stored reference.
-    pub(crate) fn new_remote_terminal_tab_as(
+    pub fn new_remote_terminal_tab_as(
         self: &Arc<Self>,
         actor: &Actor,
         pane: Option<PaneId>,
@@ -128,7 +128,7 @@ impl Mux {
     /// a tab change. A spinner frame of one text is stored and announces
     /// nothing, as a local terminal's does (`terminal_title::store`, D2); a
     /// snapshot is stored silently.
-    pub(crate) fn update_remote_terminal_tab(
+    pub fn update_remote_terminal_tab(
         &self,
         surface: SurfaceId,
         update: RemoteTerminalUpdate,
@@ -162,7 +162,7 @@ impl Mux {
     }
 
     /// The last text snapshot the frontend stored for a remote-terminal tab.
-    pub(crate) fn remote_terminal_snapshot(
+    pub fn remote_terminal_snapshot(
         &self,
         surface: SurfaceId,
     ) -> anyhow::Result<Option<String>> {
@@ -173,7 +173,7 @@ impl Mux {
     /// The public `term_` id of the terminal with host id `terminal_id`. It is
     /// a separate random id, so a frontend that knows only the host id (a
     /// remote-terminal reference) reads it here before attaching by identity.
-    pub(crate) fn terminal_public_id_for_host(
+    pub fn terminal_public_id_for_host(
         &self,
         terminal_id: &str,
     ) -> anyhow::Result<Option<TerminalPublicId>> {

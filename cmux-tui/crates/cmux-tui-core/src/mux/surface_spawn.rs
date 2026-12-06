@@ -66,7 +66,7 @@ impl Mux {
         let (opts, cell_pixels) =
             self.terminal_spawn_options_for(cwd, command, size, reservation_env, incognito);
         crate::debug_spans::mark("spawn.options");
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(hook) = self.terminal_spawn_after_cell_pixel_snapshot.lock().unwrap().clone() {
             let unlocked = match self.cell_pixel_lifecycle.try_lock() {
                 Ok(lifecycle) => {
@@ -77,9 +77,9 @@ impl Mux {
             };
             hook(unlocked);
         }
-        #[cfg(all(test, any(unix, windows)))]
+        #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
         let use_host_runtime = !self.test_surface_runtime;
-        #[cfg(all(not(test), any(unix, windows)))]
+        #[cfg(all(not(any(test, feature = "test-support")), any(unix, windows)))]
         let use_host_runtime = true;
         #[cfg(any(unix, windows))]
         if let (Some(_), Some(workspace_key), true) =
@@ -332,14 +332,14 @@ impl Mux {
             if !incognito {
                 self.record_terminal_relaunch(&terminal_hex, &opts);
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if let Some(hook) =
                 self.terminal_create_after_terminal_reservation.lock().unwrap().clone()
             {
                 hook(&terminal_hex);
             }
             let identity = self.spawn_identity(tab_id, incognito)?;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let surface_result = if self.test_surface_runtime {
                 Surface::spawn_for_test_with_resource_identity_at_cell_pixels(
                     id,
@@ -359,7 +359,7 @@ impl Mux {
                     cell_pixels,
                 )
             };
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let surface_result =
                 Surface::spawn_with_terminal_id_and_resource_identity_at_cell_pixels(
                     id,
@@ -408,7 +408,7 @@ impl Mux {
                 };
                 self.emit_terminal_registry_changed(&registry, revision);
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if let Some(hook) =
                 self.terminal_spawn_before_cell_pixel_reconcile.lock().unwrap().clone()
             {
@@ -442,13 +442,13 @@ impl Mux {
             self.reserved_in_process_terminals.lock().unwrap().insert(surface.id, identity);
             return Ok(surface);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let surface_result = if self.test_surface_runtime {
             Surface::spawn_for_test_at_cell_pixels(id, opts, Arc::downgrade(self), cell_pixels)
         } else {
             Surface::spawn_at_cell_pixels(id, opts, Arc::downgrade(self), cell_pixels)
         };
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let surface_result =
             Surface::spawn_at_cell_pixels(id, opts, Arc::downgrade(self), cell_pixels);
         let surface = match surface_result {
@@ -498,7 +498,7 @@ impl Mux {
             drop(cell_pixel_lifecycle);
             cell_pixels
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let surface = if self.test_surface_runtime {
             Surface::spawn_auxiliary_for_test_at_cell_pixels(
                 id,
@@ -509,7 +509,7 @@ impl Mux {
         } else {
             Surface::spawn_auxiliary_at_cell_pixels(id, opts, Arc::downgrade(self), cell_pixels)?
         };
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let surface =
             Surface::spawn_auxiliary_at_cell_pixels(id, opts, Arc::downgrade(self), cell_pixels)?;
         let cell_pixel_lifecycle = match self.reconcile_surface_cell_pixels_for_publish(&surface) {

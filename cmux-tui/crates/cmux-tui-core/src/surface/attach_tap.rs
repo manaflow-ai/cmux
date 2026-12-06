@@ -69,7 +69,7 @@ impl AttachFrameReceiver {
     }
 
     /// Wakes a blocked `recv_interruptible` when `interrupt` fires.
-    pub(crate) fn wake_on(&self, interrupt: &crate::stream_interrupt::StreamInterrupt) {
+    pub fn wake_on(&self, interrupt: &crate::stream_interrupt::StreamInterrupt) {
         let state = Arc::downgrade(&self.state);
         interrupt.on_fire(move || {
             if let Some(state) = state.upgrade() {
@@ -81,7 +81,7 @@ impl AttachFrameReceiver {
 
     /// Blocks for a frame until `deadline` (if any). Returns `Timeout` when
     /// the deadline passes or `interrupt` has fired with nothing queued.
-    pub(crate) fn recv_interruptible(
+    pub fn recv_interruptible(
         &self,
         interrupt: &crate::stream_interrupt::StreamInterrupt,
         deadline: Option<Instant>,
@@ -218,7 +218,7 @@ pub(super) enum AttachFrameMerge {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct AttachLifecycle {
+pub struct AttachLifecycle {
     state: Arc<AttachLifecycleState>,
 }
 
@@ -247,7 +247,7 @@ impl Default for AttachLifecycleState {
 }
 
 impl AttachLifecycle {
-    pub(crate) fn set_resumes_pending_sequence(&self, resumes: bool) {
+    pub fn set_resumes_pending_sequence(&self, resumes: bool) {
         self.state.resumes_pending_sequence.store(resumes, Ordering::Release);
     }
 
@@ -255,33 +255,33 @@ impl AttachLifecycle {
         self.state.resumes_pending_sequence.load(Ordering::Acquire)
     }
 
-    pub(crate) fn cancel(&self) {
+    pub fn cancel(&self) {
         self.state.canceled.store(true, Ordering::Release);
         self.state.canceled_interrupts.fire();
     }
 
     /// Fires `interrupt` when this attachment is canceled.
-    pub(crate) fn register_interrupt(
+    pub fn register_interrupt(
         &self,
         interrupt: &Arc<crate::stream_interrupt::StreamInterrupt>,
     ) {
         self.state.canceled_interrupts.register(interrupt);
     }
 
-    pub(crate) fn mark_overflow(&self) {
+    pub fn mark_overflow(&self) {
         self.state.overflowed.store(true, Ordering::Release);
         self.cancel();
     }
 
-    pub(crate) fn is_canceled(&self) -> bool {
+    pub fn is_canceled(&self) -> bool {
         self.state.canceled.load(Ordering::Acquire)
     }
 
-    pub(crate) fn overflowed(&self) -> bool {
+    pub fn overflowed(&self) -> bool {
         self.state.overflowed.load(Ordering::Acquire)
     }
 
-    pub(crate) fn claim_overflow_report(&self) -> bool {
+    pub fn claim_overflow_report(&self) -> bool {
         self.overflowed()
             && self
                 .state
@@ -355,7 +355,7 @@ impl AttachTapQueue {
 
 /// What a snapshot viewer's worker handles next.
 #[derive(Debug)]
-pub(crate) enum ViewerEvent {
+pub enum ViewerEvent {
     Frame(AttachFrame),
     /// Send a READY snapshot; queued bytes were dropped.
     Snapshot,
@@ -366,20 +366,20 @@ pub(crate) enum ViewerEvent {
 /// Lets a command outside the attach worker (`snapshot-request`) ask one
 /// snapshot viewer for a resync. Holds no strong reference to the queue.
 #[derive(Clone)]
-pub(crate) struct SnapshotRequestHandle {
+pub struct SnapshotRequestHandle {
     state: Weak<AttachTapState>,
 }
 
 impl SnapshotRequestHandle {
     /// Whether a snapshot is queued for the viewer (a deferred one is not:
     /// it waits for output, and a request may ask again).
-    pub(crate) fn snapshot_pending(&self) -> bool {
+    pub fn snapshot_pending(&self) -> bool {
         self.state.upgrade().is_some_and(|state| state.queue.lock().unwrap().needs_snapshot)
     }
 
     /// Wakes the worker's wait once (``AttachFrameReceiver::recv_viewer_event`` returns `Timeout`) so it rereads
     /// what it keeps outside the queue. Returns false when the viewer is gone.
-    pub(crate) fn poke(&self) -> bool {
+    pub fn poke(&self) -> bool {
         let Some(state) = self.state.upgrade() else { return false };
         state.queue.lock().unwrap().poked = true;
         state.ready.notify_all();
@@ -387,7 +387,7 @@ impl SnapshotRequestHandle {
     }
 
     /// Returns false when the viewer is gone.
-    pub(crate) fn request(&self) -> bool {
+    pub fn request(&self) -> bool {
         let Some(state) = self.state.upgrade() else { return false };
         let mut queue = state.queue.lock().unwrap();
         if !queue.receiver_alive || !queue.sender_alive {
@@ -401,13 +401,13 @@ impl SnapshotRequestHandle {
 }
 
 impl AttachFrameReceiver {
-    pub(crate) fn snapshot_request_handle(&self) -> SnapshotRequestHandle {
+    pub fn snapshot_request_handle(&self) -> SnapshotRequestHandle {
         SnapshotRequestHandle { state: Arc::downgrade(&self.state) }
     }
 
     /// Next event of a snapshot viewer: a pending snapshot comes before any
     /// frame. Blocks until an event, `deadline`, or `interrupt`.
-    pub(crate) fn recv_viewer_event(
+    pub fn recv_viewer_event(
         &self,
         interrupt: &crate::stream_interrupt::StreamInterrupt,
         deadline: Option<Instant>,
@@ -447,7 +447,7 @@ impl AttachFrameReceiver {
     /// Clear the pending snapshot and every queued frame. The caller holds
     /// the terminal lock while it encodes the snapshot and calls this, so
     /// the reader cannot queue a byte between the two.
-    pub(crate) fn finish_snapshot_locked(&self) {
+    pub fn finish_snapshot_locked(&self) {
         let mut queue = self.state.queue.lock().unwrap();
         queue.frames.clear();
         queue.retained_bytes = 0;
@@ -457,7 +457,7 @@ impl AttachFrameReceiver {
 
     /// The snapshot could not be encoded now: drop queued frames and retry
     /// at the next output instead of disconnecting the viewer.
-    pub(crate) fn defer_snapshot(&self) {
+    pub fn defer_snapshot(&self) {
         let mut queue = self.state.queue.lock().unwrap();
         queue.frames.clear();
         queue.retained_bytes = 0;
@@ -466,20 +466,20 @@ impl AttachFrameReceiver {
     }
 
     /// Opt this viewer into local-history READYs at resizes.
-    pub(crate) fn set_local_history(&self, enabled: bool) {
+    pub fn set_local_history(&self, enabled: bool) {
         self.state.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).local_history =
             enabled;
     }
 
     /// Bytes currently queued for this viewer.
     #[cfg(test)]
-    pub(crate) fn backlog_bytes(&self) -> usize {
+    pub fn backlog_bytes(&self) -> usize {
         self.state.queue.lock().unwrap().retained_bytes
     }
 
     /// Backlog resyncs since attach.
     #[cfg(test)]
-    pub(crate) fn resyncs(&self) -> u64 {
+    pub fn resyncs(&self) -> u64 {
         self.state.queue.lock().unwrap().resyncs
     }
 }

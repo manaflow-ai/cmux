@@ -3,10 +3,10 @@
 //! with it, so it must not need the server (RFD 0174 slice 5, step 2 of
 //! breaking `cmux-tui-core`'s cycle at `server`).
 
-pub(crate) mod home;
-pub(crate) mod raw_tab;
-pub(crate) mod screen_json;
-pub(crate) mod tree_json;
+pub mod home;
+pub mod raw_tab;
+pub mod screen_json;
+pub mod tree_json;
 
 use std::collections::HashMap;
 
@@ -21,20 +21,20 @@ use crate::state::remote_terminal_tabs_store::{REMOTE_TERMINAL_KIND, RemoteTermi
 use crate::{Node, PaneId, SplitDir, SplitId, TreeDecorations};
 
 use screen_json::screen_json;
-pub(crate) use screen_json::screen_layout_json;
-#[cfg(all(test, unix))]
-pub(crate) use tree_json::skip_entity_check_on_this_thread_for_bench as skip_tree_entity_check;
+pub use screen_json::screen_layout_json;
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub use tree_json::skip_entity_check_on_this_thread_for_bench as skip_tree_entity_check;
 use tree_json::{ShortIds, pane_json};
-#[cfg(test)]
-pub(crate) use tree_json::{panes_built_for_test, set_entity_check_hook_for_test};
-pub(crate) use tree_json::{
+#[cfg(any(test, feature = "test-support"))]
+pub use tree_json::{panes_built_for_test, set_entity_check_hook_for_test};
+pub use tree_json::{
     selection_changed_json, tree_entity_json, workspace_presentation_changed_json, workspaces_json,
 };
 
 /// One layout node. `split_ids`: the public ids of the splits
 /// (`State::resource_indexes`); a split with one carries it as `split_id`
 /// (`split-client-split-id-v1`).
-pub(crate) fn node_json(
+pub fn node_json(
     node: &Node,
     active_pane: PaneId,
     split_ids: &HashMap<SplitId, crate::resource::SplitPublicId>,
@@ -69,7 +69,7 @@ pub(crate) fn node_json(
 
 /// `Screen.floating`: one `{pane, x, y, w, h}` for each floating pane, back to
 /// front.
-pub(crate) fn floating_json(list: &[Floating<PaneId>]) -> Value {
+pub fn floating_json(list: &[Floating<PaneId>]) -> Value {
     Value::Array(
         list.iter()
             .map(|entry| {
@@ -83,11 +83,11 @@ pub(crate) fn floating_json(list: &[Floating<PaneId>]) -> Value {
 /// `Screen.quick_terminal`: the pane of the quick terminal, whether it is
 /// hidden, and `from`, the pane that gets the focus back at a hide (null when
 /// the mark names none).
-pub(crate) fn quick_terminal_json(pane: PaneId, mark: Quick<PaneId>) -> Value {
+pub fn quick_terminal_json(pane: PaneId, mark: Quick<PaneId>) -> Value {
     json!({"pane": pane, "hidden": mark.hidden, "from": mark.from})
 }
 
-pub(crate) fn pane_tab_group_json(run: &crate::mux::PaneTabGroup, pane: Option<PaneId>) -> Value {
+pub fn pane_tab_group_json(run: &crate::mux::PaneTabGroup, pane: Option<PaneId>) -> Value {
     let mut value = json!({
         "id": run.group.id,
         "name": run.group.name,
@@ -105,7 +105,7 @@ pub(crate) fn pane_tab_group_json(run: &crate::mux::PaneTabGroup, pane: Option<P
     value
 }
 
-pub(crate) fn workspace_group_json(
+pub fn workspace_group_json(
     group: &crate::workspace_registry::WorkspaceGroupRecord,
     index: usize,
 ) -> Value {
@@ -118,7 +118,7 @@ pub(crate) fn workspace_group_json(
     })
 }
 
-pub(crate) fn workspace_groups_json(
+pub fn workspace_groups_json(
     presentation: &crate::workspace_registry::PresentationSnapshot,
 ) -> Value {
     json!(
@@ -132,14 +132,14 @@ pub(crate) fn workspace_groups_json(
 }
 
 /// The raw tree `kind` of a tab: `conversation` for a conversation tab.
-pub(crate) fn raw_tab_kind(surface_kind: &'static str, conversation: bool) -> &'static str {
+pub fn raw_tab_kind(surface_kind: &'static str, conversation: bool) -> &'static str {
     if conversation { CONVERSATION_KIND } else { surface_kind }
 }
 
 /// Report a remote-terminal tab's placeholder as a remote-terminal tab:
 /// `kind:"remote-terminal"` with its `remote` reference and title, and none
 /// of the placeholder browser's or a local terminal's fields.
-pub(crate) fn remote_terminal_tab_apply(tab: &mut Value, remote: Option<&RemoteTerminalRecord>) {
+pub fn remote_terminal_tab_apply(tab: &mut Value, remote: Option<&RemoteTerminalRecord>) {
     let (Some(remote), Some(object)) = (remote, tab.as_object_mut()) else { return };
     for field in ["terminal_id", "terminal_resource_id", "terminal_incarnation"] {
         object.remove(field);

@@ -28,13 +28,13 @@ use crate::sizing_policy::TerminalSizingReason;
 
 /// The view a key may skip its sizing note for: a client's own view of one placement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SizingFastPath {
-    pub(crate) client: u64,
-    pub(crate) placement: SurfaceId,
+pub struct SizingFastPath {
+    pub client: u64,
+    pub placement: SurfaceId,
 }
 
 /// Where a terminal runtime publishes its [`SizingFastPath`]; every view (placement) of the runtime shares it.
-pub(crate) type SizingFastPathSlot = Arc<ArcSwapOption<SizingFastPath>>;
+pub type SizingFastPathSlot = Arc<ArcSwapOption<SizingFastPath>>;
 
 /// The sizing entries by terminal runtime. Every access marks the entry (the guard republishes it), except a
 /// lookup of keys or presence, which can change nothing.
@@ -127,7 +127,7 @@ impl SizingEntries {
     }
 
     /// Turns publishing on or off (tests); every entry publishes, or clears, at once.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn set_publishing(&mut self, on: bool) {
         self.publishing = on;
         for entry in self.map.values() {
@@ -221,7 +221,7 @@ impl SizingMutex {
     }
 
     /// Turns stage S1 on or off for the sizing (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::mux) fn set_publishing_for_test(&self, on: bool) {
         let mut guard = self.value.lock().unwrap_or_else(PoisonError::into_inner);
         guard.terminal_sizing.set_publishing(on);

@@ -33,7 +33,7 @@ const ADOPTED_PTY_FD: libc::c_int = 3;
 
 /// The PTY and session an adopting host serves.
 #[derive(Debug)]
-pub(crate) struct AdoptSpec {
+pub struct AdoptSpec {
     fd: RawFd,
     child_pid: u32,
     session_id: u32,
@@ -156,7 +156,7 @@ fn parse_fd(text: &str) -> Option<RawFd> {
 }
 
 /// The adopted PTY descriptor of the hidden host's arguments, if any.
-pub(crate) fn adopt_pty_fd(args: &[String]) -> anyhow::Result<Option<RawFd>> {
+pub fn adopt_pty_fd(args: &[String]) -> anyhow::Result<Option<RawFd>> {
     // A trailing `--owner <value>` only labels the process (host_session.rs).
     let args = match args {
         [rest @ .., flag, _] if flag == OWNER_FLAG => rest,
@@ -184,13 +184,13 @@ pub(super) fn adopt_pty_fd_from_process_args() -> Option<RawFd> {
 
 /// Both `Launch` (with its optional respawn seed, cx-6so.49 L2) and
 /// `LaunchAdopt` may carry a seed blob on top of the launch budget.
-pub(crate) fn max_payload(_adopt_fd: Option<RawFd>) -> usize {
+pub fn max_payload(_adopt_fd: Option<RawFd>) -> usize {
     MAX_LAUNCH_ADOPT_PAYLOAD
 }
 
 /// Decode the private-pipe launch frame. An adopting host takes the
 /// incarnation it adopts in place of the one `Bootstrap` drew.
-pub(crate) fn decode(
+pub fn decode(
     frame: &Frame,
     adopt_fd: Option<RawFd>,
     bootstrapped: &mut crate::terminal_host::BootstrappedHost,
@@ -219,7 +219,7 @@ pub(crate) fn decode(
 /// Take the incarnation's PTY ownership lock, then start the runtime on a
 /// new child or on the adopted session. The lock is held for the process
 /// lifetime; failing to take it is a launch failure.
-pub(crate) fn start(
+pub fn start(
     launch: &HostLaunch,
     adopt: Option<AdoptSpec>,
     bootstrapped: &crate::terminal_host::BootstrappedHost,
@@ -375,7 +375,7 @@ pub fn launch_terminal_host_adopting(
 
 /// [`launch_terminal_host_adopting`] whose host also starts with the
 /// owner's OSC 7501 records (cx-6so.36.10).
-pub(crate) fn launch_terminal_host_adopting_with_program_status(
+pub fn launch_terminal_host_adopting_with_program_status(
     root: &Path,
     adoption: TerminalHostAdoption<'_>,
     program_status: Option<ProgramStatusSnapshot>,
