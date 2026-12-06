@@ -437,6 +437,13 @@ def daemon_home_from_lock(socket_path, rows, open_files=None):
     return None
 
 
+def answered_tab(reply):
+    """The tab id an agent.openSessionTab run answered (AgentSessionOpenAnswer `tab`), at the top or under `result`."""
+    reply = reply if isinstance(reply, dict) else {}
+    inner = reply.get("result") if isinstance(reply.get("result"), dict) else {}
+    return reply.get("tab") or inner.get("tab")
+
+
 class Agents:
     """Chats on the app's own acpmux (the test agents registered as harnesses of the app)."""
 
@@ -503,6 +510,52 @@ class Agents:
                                   timeout=180, env=self.env)
             if sent.returncode != 0:
                 raise Unmeasurable(f"send turn {i}: {(sent.stdout + sent.stderr).strip()[-600:]}")
+        return session, round(time.monotonic() - started, 1)
+
+    def probe_new(self, text, limit=60):
+        """One `acpmux --json new -d` on the turns agent with `text`, bounded by `limit` s: (seconds, exit code or None
+        when it hung, its output, and on a hang what the CLI, daemon and agents were doing). Steps c6c7629d and
+        5f5314b0 (2026-11-30/12-01) hung 180 s on `new ... 'rows: N'` while `new ... 'turn: 0'` returned (diag
+        4f0fe012); this says where."""
+        started = time.monotonic()
+        argv = [self.cli, *self.new_argvs[0], "-d", "-m", TURNS_AGENT[0], text]
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=self.env)
+        try:
+            out, _ = proc.communicate(timeout=limit)
+            return round(time.monotonic() - started, 1), proc.returncode, out.strip()[-400:], {}
+        except subprocess.TimeoutExpired:
+            seen = {}
+            def run(name, cmd, cap=4000):
+                try:
+                    done = subprocess.run(cmd, capture_output=True, text=True, timeout=40, env=self.env)
+                    seen[name] = (done.stdout + done.stderr)[-cap:]
+                except (OSError, subprocess.SubprocessError) as error:
+                    seen[name] = f"{type(error).__name__}: {error}"
+            run("ls", [self.cli, "--json", "ls"], 6000)
+            run("ps", ["/bin/ps", "-axo", "pid,ppid,etime,stat,%cpu,command"], 200000)
+            seen["ps"] = "\n".join(l[:300] for l in seen["ps"].splitlines()
+                                   if "acpmux" in l or "chat_open_agent" in l or "fake_agent" in l)
+            run("sample", ["/usr/bin/sample", str(proc.pid), "3"], 12000)
+            proc.kill()
+            out, _ = proc.communicate()
+            return round(time.monotonic() - started, 1), None, (out or "").strip()[-400:], seen
+
+    def rows_chat(self, turns, rows):
+        """A chat of `turns` "rows: N" turns: short tool calls and one-line replies, unlike long_chat's turns."""
+        # Diagnostic (12-01): the same new with each first prompt, once, before the real one.
+        for text in ("turn: 0", f"rows: {rows}", "rows: 2"):
+            took, code, out, seen = self.probe_new(text)
+            say(f"  probe new {text!r}: {took} s, exit {code}, out {out!r}")
+            for name, value in seen.items():
+                for line in value.splitlines()[:120]:
+                    say(f"    probe {name}: {line[:400]}")
+        started = time.monotonic()
+        session = self.new(TURNS_AGENT[0], f"rows: {rows}")
+        for i in range(1, turns):
+            sent = subprocess.run([self.cli, "send", session, f"rows: {rows}"], capture_output=True, text=True,
+                                  timeout=180, env=self.env)
+            if sent.returncode != 0:
+                raise Unmeasurable(f"send rows turn {i}: {(sent.stdout + sent.stderr).strip()[-600:]}")
         return session, round(time.monotonic() - started, 1)
 
     def stream_chats(self, count):
@@ -690,8 +743,10 @@ class Harness:
         self.pane_id = (pane or {}).get("id")
         # The chat is optional: without it the terminal and page scenarios still run, the chat's reported unmeasured.
         order = ["terminal"]
+        answered = {}  # name -> the tab id agent.openSessionTab answered for its session
         if chat_session:
             reply = self.c.action("agent.openSessionTab", session=chat_session)
+            answered["chat"] = answered_tab(reply)
             if reply.get("error"):
                 self.chat_note = f"agent.openSessionTab: {reply['error']}"
             else:
@@ -700,6 +755,7 @@ class Harness:
                 time.sleep(4)  # test script: the long transcript loads
                 if second_session:
                     reply = self.c.action("agent.openSessionTab", session=second_session)
+                    answered["chat2"] = answered_tab(reply)
                     if reply.get("error"):
                         self.chat2_note = f"agent.openSessionTab (second chat): {reply['error']}"
                     else:
@@ -727,10 +783,32 @@ class Harness:
             raise Unmeasurable(f"the workspace's pane has {len(tabs)} tabs, want {len(order)} ({', '.join(order)}): {json.dumps(tabs)[:600]}")
         self.index = {name: i + 1 for i, name in enumerate(order)}
         self.ids = {name: tabs[i].get("id") for i, name in enumerate(order)}
+        # A chat is the tab its open answered, wherever the pane put it: the positions are only open order, and the
+        # two chats of chat-chat-return drew one picture (diag 4f0fe012, 2026-12-01: 0.16% differ).
+        self.bind_answered(tabs, answered)
+        for i, tab in enumerate(tabs):
+            named = [n for n, t in self.ids.items() if t == tab.get("id")]
+            say(f"  tab {i + 1}: id {tab.get('id')} {json.dumps({k: tab.get(k) for k in sorted(tab) if k != 'id'})[:300]}"
+                f" -> {','.join(named) or '-'}")
         pages = [n for n in ("chromium", "webkit") if n in self.ids]
         if not wait_until(lambda: self.pages_loaded(pages), "the pages loaded", timeout=30, raise_on_timeout=False):
             say(f"  note: {'+'.join(pages)} not readyState complete in 30 s")
         self.calibrate()
+
+    def bind_answered(self, tabs, answered):
+        """Point each chat at the tab its open answered (`answered`: name -> tab id or resource id), with its 1-based
+        position; a name whose answer names no tab of `tabs` keeps its open-order guess and says so."""
+        for name, want in answered.items():
+            if not want or name not in self.ids:
+                continue
+            at = next((i for i, t in enumerate(tabs) if want in (t.get("id"), t.get("resource_id"), t.get("resourceID"))),
+                      None)
+            if at is None:
+                say(f"  note: {name}'s answered tab {want} is not in the pane; keeping tab {self.index[name]}")
+                continue
+            if tabs[at].get("id") != self.ids[name]:
+                say(f"  note: {name} is tab {at + 1} (answered {want}), not tab {self.index[name]} by open order")
+            self.ids[name], self.index[name] = tabs[at].get("id"), at + 1
 
     def calibrate(self):
         """Each tab's picture, from one recorded block (a flip once the tab settled marks the frame that shows it), and
@@ -757,16 +835,23 @@ class Harness:
         if "chat" in self.index:
             chat = shown["chat"]
             cterm, cchat = (judge.crop(f, self.rec.w, self.content) for f in (terminal, chat))
-            if judge.diff_share(cterm, cchat) <= self.args.tolerance:
+            share = judge.diff_share(cterm, cchat)
+            say(f"  calibrate: chat vs terminal differ in {share:.2%} of the content (tolerance {self.args.tolerance:.2%})")
+            if share <= self.args.tolerance:
                 # Its tab stays in the pane (the indexes hold); its scenario is reported unmeasured.
-                self.chat_note = "the chat tab shows the same pixels as the terminal (its page not in the capture?)"
+                self.chat_note = (f"the chat tab shows the same pixels as the terminal ({share:.2%} differ; its page not "
+                                  "in the capture?)")
             else:
                 self.refs["chat"] = chat
         if "chat2" in self.index and "chat" in self.refs:
             second = shown["chat2"]
             cfirst, csecond = (judge.crop(f, self.rec.w, self.content) for f in (self.refs["chat"], second))
-            if judge.diff_share(cfirst, csecond) <= self.args.tolerance:
-                self.chat2_note = "the two chat tabs show the same pixels (the second chat's page not in the capture?)"
+            share = judge.diff_share(cfirst, csecond)
+            say(f"  calibrate: chat vs second chat differ in {share:.2%} of the content (tolerance "
+                f"{self.args.tolerance:.2%})")
+            if share <= self.args.tolerance:
+                self.chat2_note = (f"the two chat tabs show the same pixels ({share:.2%} differ; the second chat's page "
+                                   "not in the capture?)")
             else:
                 self.refs["chat2"] = second
 
@@ -1504,9 +1589,11 @@ def main(argv=None):
             say(f"long chat {session}: {args.chat_turns} turns in {seed_s} s")
             extra["seed_s"] = seed_s
             if "chat-chat-return" in scenarios:
+                # Another shape of turn than the long chat's: two transcripts of "turn: N" end on the same thought,
+                # tool calls and Markdown, so at 480 px their pictures were one (steps 3b98b12c, 97a84be1, 11-30). 30 rows a turn: 400 took over the 180 s a new session may take (c6c7629d, cmux17).
                 second_turns = max(2, min(40, args.chat_turns // 5))
-                second, second_s = agents.long_chat(second_turns)
-                say(f"second chat {second}: {second_turns} turns in {second_s} s")
+                second, second_s = agents.rows_chat(second_turns, 30)
+                say(f"second chat {second}: {second_turns} turns of 30 rows in {second_s} s")
         except Exception as error:  # noqa: BLE001 - reported on the chat's rows
             setup["chat"] = f"chat setup: {type(error).__name__}: {error}"[:600]
             say(setup["chat"])
@@ -1584,6 +1671,11 @@ def main(argv=None):
               f"{foreign.MAX_EXCLUDED_SHARE:.0%}): {json.dumps(foreign.by_owner(rows))}", flush=True)
         out["pass"] = False
         status = 3
+    if lost:
+        # Name what covered the app, not only its owner, so the window can be dismissed or answered at its cause.
+        out["foreign_windows_described"] = described = foreign.describe_covering(rows)
+        for item in described:
+            print("TSW-FOREIGN", json.dumps(item), flush=True)
     with open(os.path.join(args.out, "report.json"), "w") as handle:
         json.dump(out, handle, indent=1)
     with open(os.path.join(args.out, "table.md"), "w") as handle:
