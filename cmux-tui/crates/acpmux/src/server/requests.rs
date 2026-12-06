@@ -2568,7 +2568,14 @@ async fn dispatch_method(
                     "only the local app or unix socket may read the caller stats",
                 ));
             }
-            Ok(crate::caller_stats::global().report(&params))
+            // DIAGNOSTIC BUILD ONLY (a1212/cw-diag, never merged): the idle bench keeps this reply whole, so
+            // the chat watch's counts ride along.
+            let mut report = crate::caller_stats::global().report(&params);
+            if let (Some(service), Some(map)) = (hub.chat_index().cloned(), report.as_object_mut())
+            {
+                map.insert("chatWatch".into(), service.roots_view());
+            }
+            Ok(report)
         }
         // The live perf commentator (`perf_watch.rs`): this machine's own clients only. It names
         // chats and clients, and `on` writes its tail file.
