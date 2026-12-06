@@ -45,27 +45,58 @@ import Testing
 
     final class Box { var value: [(String, Bool)] = [] }
 
-    @Test func aRunSaysWhetherThePersonPressedTheActionsOwnKey() throws {
+    static func key(_ characters: String, _ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
         _ = NSApplication.shared
+        return try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+                                             context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                                             isARepeat: false, keyCode: keyCode))
+    }
+
+    static func click() throws -> NSEvent {
+        _ = NSApplication.shared
+        return try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                               context: nil, eventNumber: 0, clickCount: 2, pressure: 1))
+    }
+
+    @Test func aRunSaysWhetherThePersonPressedAKeyForIt() throws {
         let runs = Box()
         let registry = Self.registry(runs)
-        // The key dispatcher's run carries the key context.
+        let (commandT, enter, click) = (try Self.key("t", 17, .command), try Self.key("\r", 36), try Self.click())
+        // The key dispatcher's run of a pressed key carries the key context.
+        registry.dispatchingInputEvent = { commandT }
         #expect(registry.perform("test.new", invocation: ActionInvocation(keyContext: registry.context)))
-        // A menu bar click: no key context, no key being dispatched.
+        // The menu bar's key equivalent: the action's own key, run as a menu item.
         #expect(registry.perform("test.new"))
         // The palette's Return is a key, but not the action's own.
-        let enter = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
-                                                  context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
         registry.dispatchingInputEvent = { enter }
         #expect(registry.perform("test.new"))
-        // The menu bar's key equivalent: the action's own key, run as a menu item.
-        let commandT = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0, windowNumber: 0,
-                                                     context: nil, characters: "t", charactersIgnoringModifiers: "t", isARepeat: false, keyCode: 17))
-        registry.dispatchingInputEvent = { commandT }
+        // A double-click that passes a key context (a file in the explorer) is no key.
+        registry.dispatchingInputEvent = { click }
+        #expect(registry.perform("test.new", invocation: ActionInvocation(keyContext: registry.context)))
+        // A menu item chosen with the pointer runs after the menu's tracking, with no event.
+        registry.dispatchingInputEvent = { nil }
+        var picked = ActionInvocation()
+        picked.menuPick = true
+        #expect(registry.perform("test.new", invocation: picked))
+        #expect(runs.value.map(\.0) == Array(repeating: "test.new", count: 5))
+        #expect(runs.value.map(\.1) == [true, true, false, false, false])
+    }
+
+    @Test func runsThePersonDidNotMakeTeachNothing() throws {
+        let runs = Box()
+        let registry = Self.registry(runs)
+        // The app's own run with no gesture under way (a page's message).
         #expect(registry.perform("test.new"))
-        // Scripts and the CLI teach nobody.
+        // Scripts, the CLI and a run naming an agent chat, even during a click.
+        let click = try Self.click()
+        registry.dispatchingInputEvent = { click }
         #expect(registry.perform("test.new", invocation: ActionInvocation(origin: .cli)))
-        #expect(runs.value.map(\.0) == ["test.new", "test.new", "test.new", "test.new"])
-        #expect(runs.value.map(\.1) == [true, false, false, true])
+        var byAgent = ActionInvocation()
+        byAgent.callerAgentSession = "s1"
+        #expect(registry.perform("test.new", invocation: byAgent))
+        // A run a handler makes inside another run.
+        registry.register(Action(id: "test.outer", title: "Outer") { _ = registry.perform("test.new") })
+        #expect(registry.perform("test.outer"))
+        #expect(runs.value.map(\.0) == ["test.outer"])
     }
 }

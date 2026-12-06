@@ -47,5 +47,9 @@ describe("quiet asks", () => {
     expect(ring.headers.get("apns-priority")).toBe("10")
     expect(ring.headers.get("apns-collapse-id")).toBe(quiet.headers.get("apns-collapse-id"))
     expect(collapseId({ ...ask, eventId: "p-1:ring" })).toBe("p-1")
+    // A long ask id: the Mac's ring keeps its first 59 characters, and still replaces the quiet banner.
+    const long = `p-${"x".repeat(62)}`
+    const ringID = `${long.slice(0, 59)}:ring`
+    expect(collapseId({ ...ask, eventId: ringID })).toBe(collapseId({ ...ask, eventId: long }))
   })
 })

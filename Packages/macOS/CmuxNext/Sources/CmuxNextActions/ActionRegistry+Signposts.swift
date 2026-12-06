@@ -11,18 +11,21 @@ extension ActionRegistry {
     func signposted<T>(_ id: ActionID, index: UInt32, _ invocation: ActionInvocation, _ run: () -> T) -> T {
         endOpenGate()
         let result = runTiming.time(ActionRunKey(id: id, index: index), invocation.origin, input: { input(of: invocation) }, run)
-        if let onPersonRun, invocation.origin == .user, !invocation.viaControlSocket {
-            onPersonRun(canonicalID(for: id), ranByItsKey(id, invocation))
+        if let onPersonRun, invocation.isPersonsOwnRun, ActionRunScope.current == nil {
+            let event = dispatchingInputEvent()
+            // The person's gesture: a menu item chosen (run after the menu's tracking, with no event), or a click
+            // or key being dispatched now. Not a run the app makes on its own (a page's message), nor one a
+            // handler makes inside another run.
+            if invocation.menuPick || event != nil { onPersonRun(canonicalID(for: id), ranByKey(id, invocation, event)) }
         }
         return result
     }
 
-    /// Whether the person pressed `id`'s own key for this run: the key dispatcher ran it (a right-click menu row
-    /// carries its menu's facts as a key context too, so it is not), or the menu bar's key equivalent did.
-    private func ranByItsKey(_ id: ActionID, _ invocation: ActionInvocation) -> Bool {
-        if invocation.keyContext != nil, invocation.menuContext == nil { return true }
-        guard let event = dispatchingInputEvent(), event.type == .keyDown, let shortcut = effectiveShortcut(for: id) else { return false }
-        return shortcut.matches(event)
+    /// Whether a key press ran it: the key dispatcher's run (it carries the key context) or the menu bar's key
+    /// equivalent (the action's own key). A click that passes a key context (a file's double-click) is no key.
+    private func ranByKey(_ id: ActionID, _ invocation: ActionInvocation, _ event: NSEvent?) -> Bool {
+        guard let event, event.type == .keyDown else { return false }
+        return invocation.keyContext != nil || effectiveShortcut(for: id)?.matches(event) == true
     }
 
     /// Hands an action to a gate (the confirmation presenter or the argument collector) inside an

@@ -2794,10 +2794,13 @@ the person is here: every ask rings, as before.
 | absent | a host before 0.21.0 | as `ring` |
 
 When the person leaves the Mac (or turns `always` on, or the Mac goes to sleep), hostd sends each ask that went out `quiet` and is still open
-(its session still waits on the person) once more, as `ring`, with the event id `<id>:ring` (cut to 64 characters).
-The Worker gives it the quiet push's collapse id, so the ring replaces the quiet banner instead of adding a second
-one. An answer anywhere ends the session's wait, so that ask is not rung. A Worker before 0.21.0 ignores `alert`
-and rings every ask.
+(its session still waits on the person) once more, as `ring`, with the event id `<first 59 characters of id>:ring`.
+The Worker keys an ask's collapse id by the first 59 characters of its id without `:ring`, so the ring replaces the
+quiet banner instead of adding a second one. An answer anywhere (the session's `permission_decision` or
+`permission_resolved` record, or a status other than `waiting`) ends the session's open asks, so none of them is
+rung. Only the acpmux asks hostd's watch classifies go out quiet; a Needs-you push carries no `alert` and rings, as
+before. A sealed push keeps `alert` in clear (a routing field). A Worker before 0.21.0 ignores `alert` and rings
+every ask.
 
 ## Sealed pushes and the reply mailbox (API 0.14.0, `feat-cmux-next-ios-push-fallback`)
 

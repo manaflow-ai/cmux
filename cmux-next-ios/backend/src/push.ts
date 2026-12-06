@@ -424,14 +424,18 @@ const fnv = (text: string): string => {
  * so a newer one replaces the older on the lock screen; each ask keeps its own (every one needs an answer);
  * a terminal notification collapses per daemon ledger id.
  */
+/** Kinds that ask the person (`presence::is_ask` on the Mac). */
+const ASK_KINDS: ReadonlySet<string> = new Set(["question", "permission"])
+
 export const collapseId = (e: Pick<NotifyEvent, "eventId" | "kind" | "sessionId" | "notificationId"> & { readonly macId?: string }): string => {
   // Ledger ids repeat across Macs: scoped by Mac, so one Mac's notification never replaces another's.
   if (e.kind === "terminal" && e.notificationId) {
     const id = `term-${fnv(e.macId ?? "")}-${e.notificationId}`
     return id.length <= 64 ? id : `term-${fnv(`${e.macId ?? ""}:${e.notificationId}`)}`
   }
-  // An ask's ring when the person left the Mac (`<id>:ring`) replaces its quiet banner, not a second one.
-  if (!e.sessionId || !TURN_KINDS.has(e.kind)) return e.eventId.replace(/:ring$/, "").slice(0, 64)
+  // An ask's ring when the person left the Mac (`<id>:ring`) replaces its quiet banner, not a second one: the Mac
+  // cuts the id to 59 characters before `:ring`, so an ask's banner is keyed by those 59 both times.
+  if (!e.sessionId || !TURN_KINDS.has(e.kind)) return e.eventId.replace(/:ring$/, "").slice(0, ASK_KINDS.has(e.kind) ? 59 : 64)
   const id = `turn-${e.sessionId}`
   return id.length <= 64 ? id : `turn-${fnv(e.sessionId)}`
 }

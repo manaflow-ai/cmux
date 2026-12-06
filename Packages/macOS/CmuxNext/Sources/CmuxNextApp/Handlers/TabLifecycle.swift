@@ -75,13 +75,13 @@ enum TabLifecycle {
         let handle = pane.handle, options = SpawnOptions(cwd: tabCwd ?? pane.tabs.first?.cwd, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
         // Home's dock that no window shows opens nothing in itself either: the tab moves beside it, the focus kept; a dock taking no tab: a column right of it (as above).
         let beside = HomeDockOpens.opensBeside(pane, services: ctx.services), width = ctx.services.newColumnWidth(nextTo: pane)
-        let daemon = ctx.services.daemon(for: pane), store = daemon.store
-        let closed = store.pinnedDock(holding: pane.handle)?.takesTabs == false
+        let store = ctx.services.daemon(for: pane).store, closed = store.pinnedDock(holding: pane.handle)?.takesTabs == false
+        let group = closed || beside ? nil : AgentTabGroups.grouping(invocation, pane: pane, services: ctx.services, then: nil) // CMUX-2251
         ctx.send("new-tab") { connection in
             let target = try await store.daemonTarget(handle)
             if closed { _ = try await connection.newColumn(beside: target, left: false, width: width, options: options); return }
             let created = try await connection.newTab(in: target, options: options)
-            if beside { _ = try await connection.moveTabToColumn(created.surface, target: .pane(target), keepFocus: true) }
+            if beside { _ = try await connection.moveTabToColumn(created.surface, target: .pane(target), keepFocus: true) } else if let group { await group(created.surface) }
         }
     }
 

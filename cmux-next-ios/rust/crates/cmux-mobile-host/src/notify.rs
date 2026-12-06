@@ -315,9 +315,12 @@ impl Classifier {
                     self.sessions.insert(id, label);
                 }
                 let record = params.get("recordKind").or_else(|| params.get("kind")).and_then(Value::as_str);
-                // Not waiting on the person any more (answered, running, ended): its asks are not open.
+                // Not waiting on the person any more (answered, running, ended), or an ask of it answered: its asks
+                // are not open. The record names no ask, so a session still waiting on another one (parallel asks)
+                // rings none of them: the person was just there to answer.
                 if let Some(id) = session.get("sessionId").and_then(Value::as_str)
-                    && session.get("status").and_then(Value::as_str).is_some_and(|s| s != "waiting")
+                    && (session.get("status").and_then(Value::as_str).is_some_and(|s| s != "waiting")
+                        || matches!(record, Some("permission_decision" | "permission_resolved")))
                 {
                     self.open_asks.remove(id);
                 }
@@ -561,11 +564,6 @@ impl Reporter {
 
     /// Sends one event in the background.
     pub fn send(&self, event: NotifyEvent) {
-        let event = if crate::presence::is_ask(&event.kind) && event.alert.is_none() {
-            stamped(event, crate::presence::sense())
-        } else {
-            event
-        };
         if !self.wants(&event.kind) {
             return tracing::debug!(kind = event.kind, "push skipped: no phone wants it");
         }
@@ -613,15 +611,6 @@ impl Reporter {
             }
         });
     }
-}
-
-/// `event` with the `alert` an ask carries for `presence` (`presence.rs`); any other kind, or an ask that
-/// already says (a ring on leaving the Mac), as it is.
-pub fn stamped(mut event: NotifyEvent, presence: crate::presence::Presence) -> NotifyEvent {
-    if crate::presence::is_ask(&event.kind) && event.alert.is_none() {
-        event.alert = Some(presence.alert().into());
-    }
-    event
 }
 
 /// Whether the batches after a lead go out, from the lead's answer: only when
@@ -769,8 +758,15 @@ async fn watch_once(
                     None => std::future::pending().await,
                 }
             } => {
-                // A change reaches the presence branch above, which rings the open asks.
-                crate::presence::sense();
+                // Rung here, not only on a change the presence branch sees: a watch that already read away (one
+                // restarted after the Mac slept) sees no change, and would wait on a zero deadline again and again.
+                let now = crate::presence::sense();
+                if now.alert() == crate::presence::RING {
+                    for event in classifier.ring_open() {
+                        reporter.send(event);
+                    }
+                }
+                was = now;
                 continue;
             }
             () = async {
@@ -1256,15 +1252,25 @@ mod tests {
         c.presence = Some(|| Presence { away: true, phone_alerts: PhoneAlerts::WhenAway });
         assert_eq!(ask(&mut c, "s1", "p3").alert.as_deref(), Some("ring"));
         assert!(c.ring_open().is_empty());
-        // Only asks get an alert; the reporter leaves one already said as it is.
-        let at = Presence { away: false, phone_alerts: PhoneAlerts::WhenAway };
-        let turn = NotifyEvent { kind: "completed".into(), ..NotifyEvent::default() };
-        assert_eq!(stamped(turn, at).alert, None);
-        let question = NotifyEvent { kind: "question".into(), ..NotifyEvent::default() };
-        assert_eq!(stamped(question, at).alert.as_deref(), Some("quiet"));
-        let rung =
-            NotifyEvent { kind: "permission".into(), alert: Some("ring".into()), ..NotifyEvent::default() };
-        assert_eq!(stamped(rung, at).alert.as_deref(), Some("ring"));
+    }
+
+    /// An ask answered while its session still waits on another (parallel asks): the record names no ask, so
+    /// neither rings; the person was just there.
+    #[test]
+    fn an_answer_in_a_session_ends_its_open_asks() {
+        use crate::presence::{PhoneAlerts, Presence};
+        let mut c = Classifier {
+            presence: Some(|| Presence { away: false, phone_alerts: PhoneAlerts::WhenAway }),
+            ..Classifier::default()
+        };
+        c.load(&watch());
+        for id in ["p1", "p2"] {
+            c.handle(&json!({"method":"_acpmux/permission_pending","params":{"sessionId":"s3","permissionId":id,"request":{}}}));
+        }
+        assert!(c.has_open_asks());
+        c.handle(&json!({"method":"_acpmux/session_changed","params":{"recordKind":"permission_decision","session":{"sessionId":"s3","status":"waiting"}}}));
+        assert!(!c.has_open_asks());
+        assert!(c.ring_open().is_empty());
     }
 
     #[test]
