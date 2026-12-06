@@ -1811,24 +1811,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
         // Where the rows held start and end (`length` keeps room around them; else the content's ends).
         let held = heldExtent(collectionView)
-        // At the end of the rows it holds with more left out (or at their start, with rows before
-        // them): the page did not come before the scroll reached it. Counted once a stop.
-        // `length`: the list scrolls on into the room kept for those rows, so the miss is room on
-        // screen in a frame's layout (a band of the screen with no row), not a stop.
-        let over = screenOverRoom(collectionView)
-        let atEnd = indicatorMode == .length ? over.below
-            : hasMore && collectionView.contentSize.height > screen && collectionView.contentOffset.y >= highest - 0.5
-        let atStart = indicatorMode == .length ? over.above : pages.lowerBound > 0 && collectionView.contentOffset.y <= lowest + 0.5
-        if (atEnd || atStart) != atPageWall {
-            atPageWall = atEnd || atStart
-            if atPageWall {
-                pageWallCount += 1
-                noteReorderCounts()
-                #if DEBUG
-                ListApplyProbe.shared.onPageWall?("workspaces", "\(atEnd ? "end" : "start")|\(pageNote(collectionView))")
-                #endif
-            }
-        }
+        // (Not inside a fill: its rows are on their way in this same turn, and it looks again
+        // once they are in, `fillUnderScreen`.)
+        if !filling { notePageWall(collectionView, pages: pages) }
         let speed = scrollSpeed(at: collectionView.contentOffset.y)
         guard pagesAskedAt != pages else { return }
         // `length`: just sent to a place (a finger on the scroll indicator): the next place brings
@@ -1887,6 +1872,28 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 self.actions?.page?(wanted)
             }
         }
+    }
+
+    /// At the end of the rows the list holds with more left out (or at their start, with rows
+    /// before them): the page did not come before the scroll reached it. Counted once a stop.
+    /// `length`: the list scrolls on into the room kept for those rows, so the miss is room on
+    /// screen in a frame's layout (a band of the screen with no row), not a stop.
+    private func notePageWall(_ collectionView: UICollectionView, pages: Range<Int>) {
+        let screen = collectionView.bounds.height
+        let lowest = -collectionView.adjustedContentInset.top
+        let highest = max(lowest, collectionView.contentSize.height - screen + collectionView.adjustedContentInset.bottom)
+        let over = screenOverRoom(collectionView)
+        let atEnd = indicatorMode == .length ? over.below
+            : hasMore && collectionView.contentSize.height > screen && collectionView.contentOffset.y >= highest - 0.5
+        let atStart = indicatorMode == .length ? over.above : pages.lowerBound > 0 && collectionView.contentOffset.y <= lowest + 0.5
+        guard (atEnd || atStart) != atPageWall else { return }
+        atPageWall = atEnd || atStart
+        guard atPageWall else { return }
+        pageWallCount += 1
+        noteReorderCounts()
+        #if DEBUG
+        ListApplyProbe.shared.onPageWall?("workspaces", "\(atEnd ? "end" : "start")|\(pageNote(collectionView))")
+        #endif
     }
 
     // MARK: A list as long as all its rows
@@ -2265,7 +2272,11 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             return
         }
         filling = true
-        defer { filling = false }
+        defer {
+            filling = false
+            // The fill is done: room still on screen is a miss (`notePageWall`).
+            if let held = pageWindow { notePageWall(collectionView, pages: held) }
+        }
         if !sent {
             // The rows that stay are read from the cells, and the cells are the last pass's: the
             // list has moved since (this runs as it scrolls, before its layout pass).
