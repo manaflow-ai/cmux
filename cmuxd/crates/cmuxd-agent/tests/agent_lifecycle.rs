@@ -145,6 +145,7 @@ async fn graceful_mid_turn_cancellation() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn real_acp_stdio_subprocess_jsonrpc_roundtrip() {
     let engine = AgentEngine::new();

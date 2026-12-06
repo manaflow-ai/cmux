@@ -271,6 +271,7 @@ name = "cmuxd-cli"
 version = "0.2.0"
 dependencies = [
  "cmuxd",
+ "cmuxd-net",
  "cmuxd-proto",
  "cmuxd-rpc",
  "serde",

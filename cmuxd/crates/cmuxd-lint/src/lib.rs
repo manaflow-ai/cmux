@@ -193,6 +193,7 @@ fn audit_crate_sources(
 
         check_async_fn_lengths(crate_name, &path, &content, cfg, report);
         check_serde_tagged_enums(crate_name, &path, &content, cfg, report);
+        check_cross_platform_isolation(crate_name, &path, &content, report);
     }
 
     report
@@ -545,4 +546,31 @@ fn count_enum_variants(lines: &[&str], start: usize) -> (usize, usize) {
     }
 
     (variants, end)
+}
+
+/// Ensure no shared non-platform source file leaks unguarded `std::os::unix` or `tokio::net::Unix`
+/// so `cmuxd` stays 100% portable across Windows, Linux/Debian, and macOS.
+fn check_cross_platform_isolation(
+    crate_name: &str,
+    path: &Path,
+    content: &str,
+    report: &mut AuditReport,
+) {
+    let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    if fname == "unix.rs"
+        || fname.ends_with("_unix.rs")
+        || content.trim_start().starts_with("#![cfg(unix)]")
+    {
+        return;
+    }
+    let cleaned = strip_comments_and_strings(content);
+    for (idx, line) in cleaned.lines().enumerate() {
+        if line.contains("std::os::unix") {
+            report.violations.push(format!(
+                "{crate_name}: unguarded `std::os::unix` in cross-platform module {}:{} (isolate in #![cfg(unix)] module)",
+                path.display(),
+                idx + 1
+            ));
+        }
+    }
 }

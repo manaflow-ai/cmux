@@ -12,13 +12,16 @@ pub enum PeerIdentity {
     LocalUnix {
         socket_path: String,
     },
+    LocalPipe {
+        pipe_name: String,
+    },
     NoisePeer {
         fingerprint: String,
         label: Option<String>,
     },
 }
 
-/// Transport-level error covering Unix sockets, Noise handshakes, auth, and framing.
+/// Transport-level error covering local IPC, Noise handshakes, auth, and framing.
 #[derive(Debug)]
 pub enum NetError {
     Io(io::Error),
@@ -37,7 +40,7 @@ impl fmt::Display for NetError {
                 write!(f, "untrusted remote static key fingerprint: {fingerprint}")
             }
             Self::Codec(m) => write!(f, "frame codec error: {m}"),
-            Self::SocketInUse(p) => write!(f, "unix socket already owned by live daemon: {p}"),
+            Self::SocketInUse(p) => write!(f, "local endpoint already owned by live daemon: {p}"),
         }
     }
 }
@@ -50,7 +53,7 @@ impl From<io::Error> for NetError {
     }
 }
 
-/// Single 4-method unified transport trait implemented by local Unix sockets and Noise XX links.
+/// Single 4-method unified transport trait implemented by local IPC and Noise XX links.
 pub trait FrameTransport: Send {
     fn send_frame<'a>(&'a mut self, frame: &'a StreamFrame) -> BoxFuture<'a, Result<(), NetError>>;
     fn recv_frame(&mut self) -> BoxFuture<'_, Result<Option<StreamFrame>, NetError>>;

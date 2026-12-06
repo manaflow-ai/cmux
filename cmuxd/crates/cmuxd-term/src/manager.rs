@@ -1,4 +1,4 @@
-use crate::pty::{PtyProcess, PtySpawnSpec};
+use crate::pty::{PtyProcess, PtySession, PtySpawnSpec};
 use crate::screen::{DEFAULT_MAX_SCROLLBACK, PlainAnsiScreen, ScreenSnapshot, TerminalScreen};
 use cmuxd_proto::TerminalId;
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use tokio::sync::broadcast;
 /// Bounded raw byte output ring per terminal (256 KiB default) to protect daemon RSS.
 pub const DEFAULT_BYTE_RING_CAP: usize = 256 * 1024;
 
-/// Live chunk broadcast whenever a PTY emits output bytes.
+/// Live chunk broadcast whenever a terminal emits output bytes.
 #[derive(Debug, Clone)]
 pub struct TerminalOutputChunk {
     pub terminal_id: TerminalId,
@@ -34,14 +34,14 @@ pub struct TerminalInfo {
 }
 
 struct SessionInner {
-    pty: Mutex<PtyProcess>,
+    pty: Mutex<Box<dyn PtySession>>,
     screen: Mutex<Box<dyn TerminalScreen>>,
     byte_ring: Mutex<VecDeque<u8>>,
     byte_ring_cap: usize,
     output_seq: AtomicU64,
     alive: AtomicBool,
     exit_code: Mutex<Option<i32>>,
-    shutdown: AtomicBool,
+    shutdown: Arc<AtomicBool>,
 }
 
 struct ManagedTerminal {
@@ -50,7 +50,7 @@ struct ManagedTerminal {
     reader: Mutex<Option<JoinHandle<()>>>,
 }
 
-/// Concurrent manager owning live POSIX PTYs, screen state, and output broadcast channels.
+/// Concurrent manager owning live cross-platform terminal sessions, screens, and broadcasts.
 pub struct TerminalManager {
     sessions: Mutex<BTreeMap<TerminalId, Arc<ManagedTerminal>>>,
     next_counter: AtomicU64,
@@ -93,28 +93,44 @@ impl TerminalManager {
 
         let pty = PtyProcess::spawn(&spec)?;
         let pid = pty.child_pid();
-        let master_fd = pty.master_fd();
         let screen: Box<dyn TerminalScreen> =
             make_default_screen(spec.cols.max(1), spec.rows.max(1), self.max_scrollback);
         let backend = screen.backend_name().to_string();
+        let shutdown = Arc::new(AtomicBool::new(false));
 
         let inner = Arc::new(SessionInner {
-            pty: Mutex::new(pty),
+            pty: Mutex::new(Box::new(pty)),
             screen: Mutex::new(screen),
             byte_ring: Mutex::new(VecDeque::with_capacity(self.byte_ring_cap.min(16_384))),
             byte_ring_cap: self.byte_ring_cap,
             output_seq: AtomicU64::new(0),
             alive: AtomicBool::new(true),
             exit_code: Mutex::new(None),
-            shutdown: AtomicBool::new(false),
+            shutdown: Arc::clone(&shutdown),
         });
 
-        let reader_inner = Arc::clone(&inner);
-        let reader_id = id.clone();
-        let tx = self.tx.clone();
-        let handle = std::thread::Builder::new()
-            .name(format!("cmuxd-pty-{}", id))
-            .spawn(move || pty_reader_loop(reader_id, master_fd, reader_inner, tx))?;
+        let out_inner = Arc::clone(&inner);
+        let out_id = id.clone();
+        let out_tx = self.tx.clone();
+        let exit_inner = Arc::clone(&inner);
+
+        let handle = inner.pty.lock().unwrap().spawn_reader(
+            format!("cmuxd-pty-{id}"),
+            shutdown,
+            Box::new(move |chunk| {
+                handle_output_chunk(&out_id, &out_inner, &out_tx, chunk);
+            }),
+            Box::new(move |code| {
+                if let Some(c) = code {
+                    *exit_inner.exit_code.lock().unwrap() = Some(c);
+                } else if !exit_inner.shutdown.load(Ordering::SeqCst)
+                    && let Some(c) = exit_inner.pty.lock().unwrap().try_wait()
+                {
+                    *exit_inner.exit_code.lock().unwrap() = Some(c);
+                }
+                exit_inner.alive.store(false, Ordering::SeqCst);
+            }),
+        )?;
 
         let managed = Arc::new(ManagedTerminal {
             id: id.clone(),
@@ -218,6 +234,33 @@ impl Drop for TerminalManager {
     }
 }
 
+fn handle_output_chunk(
+    terminal_id: &TerminalId,
+    inner: &SessionInner,
+    tx: &broadcast::Sender<TerminalOutputChunk>,
+    chunk: &[u8],
+) {
+    {
+        let mut scr = inner.screen.lock().unwrap();
+        scr.feed(chunk);
+    }
+    {
+        let mut ring = inner.byte_ring.lock().unwrap();
+        for &b in chunk {
+            if ring.len() >= inner.byte_ring_cap {
+                ring.pop_front();
+            }
+            ring.push_back(b);
+        }
+    }
+    let seq = inner.output_seq.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = tx.send(TerminalOutputChunk {
+        terminal_id: terminal_id.clone(),
+        seq,
+        bytes: chunk.to_vec(),
+    });
+}
+
 fn session_info(sess: &ManagedTerminal) -> TerminalInfo {
     let pid = sess.inner.pty.lock().unwrap().child_pid();
     let (cols, rows, backend) = {
@@ -244,79 +287,4 @@ fn make_default_screen(cols: u16, rows: u16, max_scrollback: usize) -> Box<dyn T
         }
     }
     Box::new(PlainAnsiScreen::new(cols, rows, max_scrollback))
-}
-
-fn pty_reader_loop(
-    terminal_id: TerminalId,
-    master_fd: libc::c_int,
-    inner: Arc<SessionInner>,
-    tx: broadcast::Sender<TerminalOutputChunk>,
-) {
-    let mut buf = [0u8; 8192];
-    loop {
-        if inner.shutdown.load(Ordering::SeqCst) {
-            break;
-        }
-        let mut pfd = libc::pollfd {
-            fd: master_fd,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        let ready = unsafe { libc::poll(&mut pfd, 1, 25) };
-        if ready < 0 {
-            let err = io::Error::last_os_error();
-            if err.kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            break;
-        }
-        if ready == 0 {
-            if let Some(code) = inner.pty.lock().unwrap().try_wait() {
-                *inner.exit_code.lock().unwrap() = Some(code);
-                inner.alive.store(false, Ordering::SeqCst);
-                break;
-            }
-            continue;
-        }
-
-        let n = unsafe { libc::read(master_fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
-        if n > 0 {
-            let chunk = buf[..n as usize].to_vec();
-            {
-                let mut scr = inner.screen.lock().unwrap();
-                scr.feed(&chunk);
-            }
-            {
-                let mut ring = inner.byte_ring.lock().unwrap();
-                for &b in &chunk {
-                    if ring.len() >= inner.byte_ring_cap {
-                        ring.pop_front();
-                    }
-                    ring.push_back(b);
-                }
-            }
-            let seq = inner.output_seq.fetch_add(1, Ordering::SeqCst) + 1;
-            let _ = tx.send(TerminalOutputChunk {
-                terminal_id: terminal_id.clone(),
-                seq,
-                bytes: chunk,
-            });
-        } else if n == 0 {
-            break;
-        } else {
-            let err = io::Error::last_os_error();
-            if err.kind() == io::ErrorKind::WouldBlock || err.kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            // Linux returns EIO on PTY master once slave side closes.
-            break;
-        }
-    }
-
-    if !inner.shutdown.load(Ordering::SeqCst)
-        && let Some(code) = inner.pty.lock().unwrap().try_wait()
-    {
-        *inner.exit_code.lock().unwrap() = Some(code);
-    }
-    inner.alive.store(false, Ordering::SeqCst);
 }

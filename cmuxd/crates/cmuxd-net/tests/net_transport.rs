@@ -1,13 +1,15 @@
 use cmuxd_net::{
     FrameTransport, NetError, NoiseTransport, PeerAuthStore, PeerIdentity, ResumeCursor,
-    StaticKeypair, UnixFrameTransport, UnixSocketServer, handle_resume_subscribe,
-    send_resume_subscribe,
+    StaticKeypair, handle_resume_subscribe, send_resume_subscribe,
 };
-use cmuxd_proto::{
-    EventRecord, EventSeq, KernelEvent, PaneId, Request, Response, ScreenId, StreamFrame,
-    WorkspaceId,
-};
+#[cfg(unix)]
+use cmuxd_net::{UnixFrameTransport, UnixSocketServer};
+use cmuxd_proto::{EventRecord, EventSeq, KernelEvent, PaneId, ScreenId, StreamFrame, WorkspaceId};
+#[cfg(unix)]
+use cmuxd_proto::{Request, Response};
+#[cfg(unix)]
 use serde_json::json;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Mutex};
 use tokio::net::{TcpListener, TcpStream};
@@ -22,6 +24,7 @@ fn sample_event(seq: u64) -> EventRecord {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn unix_socket_permissions_stale_recovery_and_live_guard() {
     let sock_path = std::env::temp_dir().join(format!(

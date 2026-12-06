@@ -1,23 +1,25 @@
-//! `cmuxd-cli`: Lightweight schema-driven CLI client for `cmuxd` v2.
+//! `cmuxd-cli`: Cross-platform lightweight schema-driven CLI client for `cmuxd` v2.
 
 pub mod args;
 
 use args::{CliAction, ParsedInvocation, help_text};
+use cmuxd_net::connect_local_raw;
 use cmuxd_rpc::RpcClient;
 use serde_json::{Value, json};
 use std::time::Instant;
-use tokio::net::UnixStream;
 
 /// Execute a parsed CLI invocation and return the formatted stdout string.
 pub async fn run_invocation(inv: ParsedInvocation) -> Result<String, String> {
     match inv.action {
         CliAction::Help => Ok(help_text().to_string()),
         CliAction::Version => Ok(format!(
-            "cmuxd-cli {} (protocol v2)\n",
-            env!("CARGO_PKG_VERSION")
+            "cmuxd-cli {} (protocol v2, {}/{})\n",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH
         )),
         CliAction::Rpc { method, params } => {
-            let stream = UnixStream::connect(&inv.socket_path)
+            let stream = connect_local_raw(&inv.socket_path)
                 .await
                 .map_err(|e| format!("failed to connect to {}: {e}", inv.socket_path.display()))?;
             let mut client = RpcClient::json_lines(stream);
@@ -37,7 +39,7 @@ pub async fn run_invocation(inv: ParsedInvocation) -> Result<String, String> {
 }
 
 async fn run_bench(inv: &ParsedInvocation, iters: usize) -> Result<String, String> {
-    let stream = UnixStream::connect(&inv.socket_path)
+    let stream = connect_local_raw(&inv.socket_path)
         .await
         .map_err(|e| format!("failed to connect to {}: {e}", inv.socket_path.display()))?;
     let mut client = RpcClient::json_lines(stream);

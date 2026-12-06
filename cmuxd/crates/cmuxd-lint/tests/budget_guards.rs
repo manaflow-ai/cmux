@@ -34,6 +34,18 @@ fn architecture_rfd_exists() {
     let body = std::fs::read_to_string(&rfd)
         .unwrap_or_else(|e| panic!("missing RFD at {}: {e}", rfd.display()));
     assert!(body.contains("cmuxd"), "RFD should document cmuxd v2");
+    assert!(
+        body.contains("Windows"),
+        "RFD should document Windows portability"
+    );
+    assert!(
+        body.contains("Debian"),
+        "RFD should document Linux/Debian portability"
+    );
+    assert!(
+        body.contains("macOS"),
+        "RFD should document macOS portability"
+    );
     assert!(body.len() > 500, "RFD should be substantive");
 }
 

@@ -1,8 +1,8 @@
 use cmuxd::{DaemonConfig, DaemonServer};
+use cmuxd_net::connect_local_raw;
 use cmuxd_rpc::RpcClient;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
-use tokio::net::UnixStream;
 use tokio::sync::watch;
 
 fn temp_socket(name: &str) -> std::path::PathBuf {
@@ -28,10 +28,11 @@ async fn unified_daemon_end_to_end_workspace_pty_agent_and_stats() {
     })
     .expect("bind cmuxd");
 
+    let sock_bound = server.socket_path().to_path_buf();
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let srv_handle = tokio::spawn(async move { server.run_until_shutdown(shutdown_rx).await });
 
-    let stream = UnixStream::connect(&sock).await.expect("connect cmuxd");
+    let stream = connect_local_raw(&sock_bound).await.expect("connect cmuxd");
     let mut client = RpcClient::json_lines(stream);
 
     // 1. Identify + ping + schema catalog

@@ -41,10 +41,9 @@ async fn cli_live_dispatch_and_bench_against_cmuxd() {
         state_dir: None,
     })
     .unwrap();
+    let sock_str = server.socket_path().display().to_string();
     let (tx, rx) = watch::channel(false);
     let srv = tokio::spawn(async move { server.run_until_shutdown(rx).await });
-
-    let sock_str = sock.display().to_string();
 
     let out = run_invocation(parse_args(&s(&["--socket", &sock_str, "--json", "ping"])).unwrap())
         .await

@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Thin schema-driven CLI for cmuxd v2 with zero clap derive bloat"
+description = "Cross-platform thin schema-driven CLI for cmuxd v2 with zero clap derive bloat"
 
 [lib]
 name = "cmuxd_cli"
@@ -16,6 +16,7 @@ name = "cmuxd-cli"
 path = "src/main.rs"
 
 [dependencies]
+cmuxd-net.workspace = true
 cmuxd-proto.workspace = true
 cmuxd-rpc.workspace = true
 serde.workspace = true

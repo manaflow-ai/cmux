@@ -18,13 +18,18 @@ fn parse_args() -> Result<Option<DaemonConfig>, String> {
                 state_dir = Some(PathBuf::from(val));
             }
             "--version" | "-V" => {
-                println!("cmuxd {} (protocol v2)", env!("CARGO_PKG_VERSION"));
+                println!(
+                    "cmuxd {} (protocol v2, {}/{})",
+                    env!("CARGO_PKG_VERSION"),
+                    std::env::consts::OS,
+                    std::env::consts::ARCH
+                );
                 return Ok(None);
             }
             "--help" | "-h" => {
                 println!(
-                    "cmuxd {} — unified v2 microkernel daemon\n\n\
-                     USAGE:\n  cmuxd [--socket <path>] [--state-dir <dir>]\n",
+                    "cmuxd {} — cross-platform unified v2 microkernel daemon\n\n\
+                     USAGE:\n  cmuxd [--socket <path-or-pipe>] [--state-dir <dir>]\n",
                     env!("CARGO_PKG_VERSION")
                 );
                 return Ok(None);
@@ -36,6 +41,28 @@ fn parse_args() -> Result<Option<DaemonConfig>, String> {
         socket_path,
         state_dir,
     }))
+}
+
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut sigterm = signal(SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = async {
+                if let Some(ref mut s) = sigterm {
+                    s.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
@@ -58,14 +85,16 @@ async fn main() {
     };
 
     eprintln!(
-        "cmuxd {} listening on {}",
+        "cmuxd {} ({}/{}) listening on {}",
         env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
         server.socket_path().display()
     );
 
     let (tx, rx) = watch::channel(false);
     tokio::spawn(async move {
-        let _ = tokio::signal::ctrl_c().await;
+        wait_for_shutdown_signal().await;
         let _ = tx.send(true);
     });
 

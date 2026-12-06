@@ -1,6 +1,6 @@
 use crate::handlers::build_router;
 use crate::runtime::DaemonRuntime;
-use cmuxd_net::{NetError, UnixSocketServer};
+use cmuxd_net::{LocalServer, NetError, default_local_endpoint};
 use cmuxd_proto::ClientId;
 use cmuxd_rpc::{RpcContext, RpcRouter, WireMode, serve_connection};
 use std::path::PathBuf;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::watch;
 
-/// Configuration for running a `cmuxd` daemon instance.
+/// Configuration for running a cross-platform `cmuxd` daemon instance.
 #[derive(Debug, Clone)]
 pub struct DaemonConfig {
     pub socket_path: PathBuf,
@@ -25,20 +25,12 @@ impl Default for DaemonConfig {
 }
 
 pub fn default_socket_path() -> PathBuf {
-    if let Ok(path) = std::env::var("CMUXD_SOCKET_PATH")
-        && !path.is_empty()
-    {
-        return PathBuf::from(path);
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home).join(".local/state/cmux/cmuxd-v2.sock");
-    }
-    PathBuf::from("/tmp/cmuxd-v2.sock")
+    default_local_endpoint()
 }
 
-/// Running `cmuxd` daemon owning socket listener, microkernel runtime, and RPC router.
+/// Running `cmuxd` daemon owning cross-platform local IPC listener, microkernel runtime, and RPC router.
 pub struct DaemonServer {
-    server: UnixSocketServer,
+    server: LocalServer,
     runtime: Arc<DaemonRuntime>,
     router: Arc<RpcRouter>,
     next_client: AtomicU64,
@@ -46,9 +38,9 @@ pub struct DaemonServer {
 
 impl DaemonServer {
     pub fn bind(config: DaemonConfig) -> Result<Self, NetError> {
-        let server = UnixSocketServer::bind(&config.socket_path)?;
+        let server = LocalServer::bind(&config.socket_path)?;
         let runtime = Arc::new(DaemonRuntime::new(
-            config.socket_path,
+            server.path().to_path_buf(),
             config.state_dir.as_deref(),
         )?);
         let router = build_router(Arc::clone(&runtime));
@@ -68,7 +60,7 @@ impl DaemonServer {
         &self.runtime
     }
 
-    /// Accept and dispatch local Unix connections until `shutdown` transitions to `true`.
+    /// Accept and dispatch local IPC connections until `shutdown` transitions to `true`.
     pub async fn run_until_shutdown(
         self,
         mut shutdown: watch::Receiver<bool>,

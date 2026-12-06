@@ -1,13 +1,24 @@
-//! `cmuxd-net`: Unified Unix domain socket (0600) + Noise XX encrypted transport & resume.
+//! `cmuxd-net`: Cross-platform local IPC (Unix 0600 socket / Windows Named Pipe)
+//! + Noise XX encrypted remote link + `EventSeq` reconnect resume.
 
 pub mod keys;
+pub mod local;
 pub mod noise;
+pub mod paths;
 pub mod resume;
 pub mod transport;
+#[cfg(unix)]
 pub mod unix;
+#[cfg(windows)]
+pub mod windows_pipe;
 
 pub use keys::{NOISE_PATTERN, PeerAuthStore, StaticKeypair, key_fingerprint};
+pub use local::{LocalFrameTransport, LocalServer, LocalStream, connect_local_raw};
 pub use noise::NoiseTransport;
+pub use paths::{default_local_endpoint, default_state_dir};
 pub use resume::{ResumeCursor, handle_resume_subscribe, send_resume_subscribe};
 pub use transport::{BoxFuture, FrameTransport, NetError, PeerIdentity};
+#[cfg(unix)]
 pub use unix::{UnixFrameTransport, UnixSocketServer};
+#[cfg(windows)]
+pub use windows_pipe::{WindowsLocalStream, WindowsPipeServer, WindowsPipeTransport};

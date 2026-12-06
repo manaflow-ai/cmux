@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 use crate::transport::{BoxFuture, FrameTransport, NetError, PeerIdentity};
 use cmuxd_proto::{
     BINARY_HEADER_BYTES, StreamFrame, decode_binary_json, encode_binary_json, parse_binary_header,

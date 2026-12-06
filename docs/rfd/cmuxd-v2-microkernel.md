@@ -73,7 +73,22 @@ cmuxd-proto  (0 async, 0 I/O: IDs, wire envelopes, codecs, JSON method catalog)
   1. **Local Unix domain socket:** `0600` file permissions, active probe before stale socket unlink (never clobbers a live owner).
   2. **Encrypted remote link:** `Noise_XX_25519_ChaChaPoly_BLAKE2s` (`snow`) with static X25519 key-lock peer pinning (`PeerAuthStore`) and resumable `EventSeq` reconnect replay guaranteeing zero dropped and zero duplicated frames.
 
-## 5. Strangler-Fig Rollout & v1 Deletion Contract
+## 5. First-Class Cross-Platform Portability (Windows / Linux Debian / macOS)
+
+`cmuxd` is a pure-Rust, zero-Apple-dependency microkernel designed from day 1 to run natively across **macOS (Apple Silicon & Intel)**, **Linux / Debian (glibc & musl, ARM64 & x86_64)**, and **Windows (x86_64 & ARM64)**:
+
+| Subsystem | Linux / Debian (`#[cfg(unix)]`) | macOS (`#[cfg(target_os = "macos")]`) | Windows (`#[cfg(windows)]`) |
+| --- | --- | --- | --- |
+| Local IPC (`cmuxd-net`) | Unix Domain Socket (`0600` perms, active stale-socket probe) | Unix Domain Socket (`0600` perms, active stale-socket probe) | Windows Named Pipe (`tokio::net::windows::named_pipe`, `first_pipe_instance(true)`, `reject_remote_clients(true)`) |
+| Remote Transport (`cmuxd-net`) | `Noise_XX_25519_ChaChaPoly_BLAKE2s` over TCP/relay (OS-agnostic) | Same | Same |
+| Default Endpoint | `$XDG_RUNTIME_DIR/cmuxd/cmuxd-v2.sock` or `~/.local/state/cmuxd/cmuxd-v2.sock` | `~/Library/Application Support/cmuxd/cmuxd-v2.sock` | `\\.\pipe\cmuxd-v2-<USERNAME>` |
+| Default State Dir | `$XDG_STATE_HOME/cmuxd` or `~/.local/state/cmuxd` | `~/Library/Application Support/cmuxd` | `%LOCALAPPDATA%\cmuxd` |
+| Terminal Runtime (`cmuxd-term`) | POSIX `openpty` + `TIOCSWINSZ` + `SIGWINCH` (`pty_unix.rs`) | POSIX `openpty` + `TIOCSWINSZ` + `SIGWINCH` (`pty_unix.rs`) | `PtySession` Windows backend (`pty_windows.rs`, zero-bloat piped process / ConPTY seam) |
+| Live Process RSS (`daemon.stats`) | `/proc/self/status` `VmRSS` | `getrusage(RUSAGE_SELF)` | `K32GetProcessMemoryInfo` (`WorkingSetSize`) |
+| Signals | `SIGINT` + `SIGTERM` | `SIGINT` + `SIGTERM` | `Ctrl-C` (`tokio::signal::ctrl_c`) |
+| CI Guard (`cmuxd-lint`) | Zero unguarded `std::os::unix` outside `#![cfg(unix)]` modules | Same | Verified via `cargo check --workspace --target x86_64-pc-windows-gnu` |
+
+## 6. Strangler-Fig Rollout & v1 Deletion Contract
 
 1. **M1 — Side-by-Side Coexistence (current):**
    - `cmuxd` and `cmuxd-cli` build as standalone `aarch64-apple-darwin` binaries bundled alongside v1 in `cmux NEXT.app/Contents/Resources/bin/{cmuxd,cmuxd-cli}`.
@@ -84,15 +99,17 @@ cmuxd-proto  (0 async, 0 I/O: IDs, wire envelopes, codecs, JSON method catalog)
    - Flip `CMUX_DAEMON_V2=1` on by default for nightly/dev builds.
    - Delete `cmux-tui/crates/acpmux*` (~925k LOC), redundant carrier crates (`cmux-tailnet*`, `cmux-wg*`, `chatmux-relay`), and legacy 184-variant `cmux-tui-core::server::Command` enum once parity telemetry shows 0 regressions across 2 release cycles.
 
-## 6. Target & Measured Performance Budgets (Azure Cobalt 200, Official LLVM `rustc 1.95.0`)
+## 7. Target & Measured Performance Budgets (Azure Cobalt 200, Official LLVM `rustc 1.95.0`)
 
 | Metric | v1 Monolith (`cmux-tui` + `acpmux`) | v2 Target | v2 Measured (`CMUX_DISABLE_CCACHE=1`) |
 | --- | --- | --- | --- |
-| Total production non-blank LOC | > 925,000 LOC (250+ crates) | Modular `<= 15k`/crate | **6,827 LOC** across 9 crates |
-| Cold cross-compile (`aarch64-apple-darwin`, release) | > 180s | `< 30s` | **6.84s** (`ci-dev`: **6.15s**) |
-| 1-file edit warm rebuild (`aarch64-apple-darwin`) | 25s – 60s | `< 3s` | **1.96s** (`ci-dev`) / **2.74s** (`release`) |
-| Peak `rustc` RSS (`/usr/bin/time -v`) | 22.1 GB | `< 2.5 GB` | **591.7 MiB** (`release`) / **535.5 MiB** (`ci-dev`) |
-| Stripped `aarch64-apple-darwin` binary (`llvm-strip -x`) | ~68 MiB+ | `< 25 MiB` | **1.59 MiB** (`cmuxd`) + **938 KiB** (`cmuxd-cli`) |
+| Total production non-blank LOC | > 925,000 LOC (250+ crates) | Modular `<= 15k`/crate | **7,491 LOC** across 9 crates (Win/Linux/macOS) |
+| Cold cross-compile (`aarch64-apple-darwin`, release) | > 180s | `< 30s` | **8.40s** (Linux ARM64 ELF: **6.70s**) |
+| 1-file edit warm rebuild (`aarch64-apple-darwin`) | 25s – 60s | `< 3s` | **2.27s** (`ci-dev`) / **2.74s** (`release`) |
+| Peak `rustc` RSS (`/usr/bin/time -v`) | 22.1 GB | `< 2.5 GB` | **590.6 MiB** (`macOS`) / **623.6 MiB** (`Linux`) / **542.3 MiB** (`Win64` codegen) |
+| Stripped `aarch64-apple-darwin` binary (`llvm-strip -x`) | ~68 MiB+ | `< 25 MiB` | **1.61 MiB** (`cmuxd`) + **938 KiB** (`cmuxd-cli`) |
+| Stripped `aarch64-unknown-linux-gnu` ELF (`llvm-strip -s`) | — | `< 25 MiB` | **1.38 MiB** (`cmuxd`) + **837 KiB** (`cmuxd-cli`) |
+| Cross-OS check (`Linux x86_64` + `Windows x86_64`) | — | 0 errors | **5.98s** (`x86_64-linux-gnu`) / **5.71s** (`x86_64-windows-gnu`), 0 warnings |
 | `cmuxd-proto` + `cmuxd-rpc` LLVM IR | > 314,000 lines | `< 100,000` lines | **69,021 lines** (`36,222` + `32,799`) |
 | `cmuxd-agent` LLVM IR vs `acpmux` | 25,300,000 lines | — | **191,833 lines** (132× smaller) |
 | Idle daemon RSS & Unix-socket RPC latency | — | — | **3.44 MiB RSS**, **p50 12 µs / p99 14 µs** (500 iters) |

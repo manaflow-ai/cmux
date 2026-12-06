@@ -1,4 +1,7 @@
-use cmuxd_term::{PlainAnsiScreen, PtySpawnSpec, TerminalManager, TerminalScreen};
+use cmuxd_term::{PlainAnsiScreen, TerminalScreen};
+#[cfg(unix)]
+use cmuxd_term::{PtySpawnSpec, TerminalManager};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 #[test]
@@ -15,6 +18,7 @@ fn plain_ansi_screen_strips_escape_sequences_and_bounds_scrollback() {
     assert!(!snap.lines.iter().any(|l| l.contains("\x1b[32m")));
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn real_pty_spawn_echo_resize_and_clean_exit() {
     let mgr = TerminalManager::new(256, 65_536);

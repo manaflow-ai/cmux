@@ -18,15 +18,7 @@ pub enum CliAction {
 }
 
 pub fn default_socket_path() -> PathBuf {
-    if let Ok(path) = std::env::var("CMUXD_SOCKET_PATH")
-        && !path.is_empty()
-    {
-        return PathBuf::from(path);
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home).join(".local/state/cmux/cmuxd-v2.sock");
-    }
-    PathBuf::from("/tmp/cmuxd-v2.sock")
+    cmuxd_net::default_local_endpoint()
 }
 
 /// Parse CLI arguments into an RPC dispatch command without heavy proc-macro derives.
