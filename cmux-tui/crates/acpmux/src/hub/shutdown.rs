@@ -328,6 +328,57 @@ impl Hub {
         kept
     }
 
+    /// The retry stop of every chat in `order` (marked chats first), until `by`. Each stop reads
+    /// the chat's log back to its last turn boundary; one at a time, that cost a daemon's update
+    /// handoff 3 ms a chat (190 ms of a 205 ms stop at 60 chats, `reconnect_bench` update case).
+    /// A few threads take the chats in order, so a cut budget still leaves the unmarked ones.
+    fn stop_retries_at_shutdown(&self, order: &[&Arc<Session>], by: std::time::Instant) {
+        let began = std::time::Instant::now();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let stopped = std::sync::atomic::AtomicUsize::new(0);
+        // A stop may append a record, whose writers can spawn on the runtime: each thread enters it.
+        let runtime = tokio::runtime::Handle::try_current().ok();
+        let work = || loop {
+            let _runtime = runtime.as_ref().map(tokio::runtime::Handle::enter);
+            if std::time::Instant::now() >= by {
+                break;
+            }
+            let Some(s) = order.get(next.fetch_add(1, Ordering::SeqCst)) else { break };
+            self.stop_retry_at_shutdown(s, by);
+            stopped.fetch_add(1, Ordering::SeqCst);
+        };
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(RETRY_STOP_THREADS)
+            .min(order.len());
+        if threads <= 1 {
+            work();
+        } else {
+            std::thread::scope(|scope| {
+                for _ in 1..threads {
+                    let _ = std::thread::Builder::new()
+                        .name("shutdown-retry-stop".into())
+                        .spawn_scoped(scope, work);
+                }
+                work();
+            });
+        }
+        let done = stopped.into_inner();
+        if done < order.len() {
+            tracing::warn!(
+                "shutdown stopped the retries of {done} of {} chats within {RETRY_STOP_BUDGET:?}; leaving the rest",
+                order.len()
+            );
+        }
+        tracing::debug!(
+            target: crate::daemon::HANDOFF_TIMING,
+            chats = done,
+            threads,
+            ms = began.elapsed().as_millis() as u64,
+            "handoff timing: retries stopped"
+        );
+    }
+
     /// The agents' part of [`Self::shutdown_sessions`], after the shutdown fence.
     async fn end_sessions(
         &self,
@@ -375,17 +426,9 @@ impl Hub {
                 .iter()
                 .filter(|s| s.meta.lock().unwrap_or_else(|e| e.into_inner()).cold.is_none())
                 .partition(|s| self.has_auto_resume_mark(s));
-            let total = marked.len() + unmarked.len();
-            for (done, s) in marked.into_iter().chain(unmarked).enumerate() {
-                if tokio::time::Instant::now() >= budget {
-                    tracing::warn!(
-                        "shutdown stopped the retries of {done} of {total} chats within {RETRY_STOP_BUDGET:?}; leaving the rest"
-                    );
-                    break;
-                }
-                self.stop_retry_at_shutdown(s, budget.into_std());
-                tokio::task::yield_now().await;
-            }
+            let order: Vec<&Arc<Session>> = marked.into_iter().chain(unmarked).collect();
+            self.stop_retries_at_shutdown(&order, budget.into_std());
+            tokio::task::yield_now().await;
         }
         // Startup may have been cancelled before adoption reached these hosts. Keep their
         // state and router on an ordinary restart, even when no child link exists yet.
@@ -596,6 +639,8 @@ pub(crate) fn shutting_down_before_create() -> RpcError {
 /// How long an explicit shutdown spends stopping provider retries before it ends agents
 /// (`shutdown_sessions`): a part of the daemon's own shutdown budget.
 const RETRY_STOP_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
+/// How many threads read chats' logs back for [`Hub::stop_retries_at_shutdown`].
+const RETRY_STOP_THREADS: usize = 8;
 
 /// How long agents get between SIGTERM and SIGKILL when the daemon stops.
 pub const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
