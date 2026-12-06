@@ -153,8 +153,9 @@ final class SignInHandoffUITests: XCTestCase {
         XCTAssertNotNil(verdict.arrivedAt, "\(name): the next screen settled within the meter's run (\(verdict.summary))")
         XCTAssertTrue(verdict.blankFrames.isEmpty,
                       "\(name): \(verdict.blankFrames.count) frames showed only the background: \(verdict.blankFrames) (\(verdict.summary))")
-        XCTAssertLessThan(verdict.biggestStep.share, HandoffFrames.cutShare,
-                          "\(name): \(Int(verdict.biggestStep.share * 100))% of the next screen came between frame \(verdict.biggestStep.index - 1) and frame \(verdict.biggestStep.index), \(Int(verdict.biggestStep.gapMs)) ms apart: a cut, or a motion the main thread held unread (\(verdict.summary))")
+        if let cut = verdict.cut {
+            XCTFail("\(name): \(Int(cut.share * 100))% of the next screen came between frame \(cut.index - 1) and frame \(cut.index), \(Int(cut.gapMs)) ms apart: a cut, or a motion the main thread held unread (\(verdict.summary))")
+        }
         if !verdict.movedUnread {
             XCTAssertGreaterThanOrEqual(verdict.betweenFrames, HandoffFrames.minBetweenFrames,
                                         "\(name): \(verdict.betweenFrames) frames between the screen being left and the next one (\(verdict.summary))")
@@ -274,7 +275,7 @@ final class SignInHandoffUITests: XCTestCase {
                 let origin = CGPoint(x: 4 + CGFloat(slot % columns) * (tile.width + 4), y: 4 + CGFloat(slot / columns) * (tile.height + label + 4))
                 UIColor.black.setFill()
                 context.fill(CGRect(x: origin.x, y: origin.y, width: tile.width, height: label))
-                let bad = verdict.blankFrames.contains(index) || (index == verdict.biggestStep.index && verdict.biggestStep.share >= HandoffFrames.cutShare)
+                let bad = verdict.blankFrames.contains(index) || index == verdict.cut?.index
                 let text = String(format: "#%d %d ms\nnext %.0f%%", index, Int(frames[index].t * 1000), verdict.newShares[index] * 100)
                 (text as NSString).draw(in: CGRect(x: origin.x + 2, y: origin.y + 1, width: tile.width - 4, height: label),
                                         withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: 9, weight: .medium),
@@ -352,9 +353,11 @@ private struct HandoffStalls {
     /// Home's first build worked 450 to 870 ms of wall time on fleet hosts (a DEBUG build, under load);
     /// setup's and Welcome's 80 to 290 ms. Over a second, the person waits on a frozen screen.
     static let firstBudgetMs = 1000.0
-    /// Three display frames of the main thread's own work between two frames read while the screen moves.
-    /// Home's warm-ups take 40 to 60 ms (New Message's views) and about 35 ms (the terminal engine).
-    static let motionBudgetMs = 50.0
+    /// Six display frames of the main thread's own work between two frames read while the screen moves.
+    /// The largest such hold left is UIKit's: under Reduce Motion the email sheet's dismissal and Home's
+    /// second layout pass, about 60 ms, a frame into the crossfade (the render server keeps fading).
+    /// Home's warm-ups (40 to 60 ms and about 35 ms) are caught by when they ran (`ranEarly`) instead.
+    static let motionBudgetMs = 100.0
     /// A frame showing this share of the next screen has started to move.
     static let movingShare = 0.02
     /// Home's work that waits for the motion, by `ScreenHandoff.whenStill` name.
@@ -417,17 +420,23 @@ private struct HandoffFrames {
     /// two frames 17 ms apart, or across a stall into the settled screen. The meter reads every
     /// display frame at the median; a frame is missed now and then.
     static let judgedGapMs = 25.0
-    /// Across a longer gap the motion went on unread, and a step of `cutShare` cannot be told from a
-    /// cut when the gap is under three display frames or the step ends on the next screen
-    /// (`arrivedShare`): `unclearStep`, judged as a cut. The motion it hid is the main thread's hold
-    /// to fix (`HandoffStalls`), not a frame to read again. Reduce Motion's `snap` crossfade (0.25 s)
-    /// once brought 59% across a 39 ms gap, then 76, 84, 90%.
+    /// Across a longer gap the motion went on unread (`unclearStep`). A step that ends on the next
+    /// screen (`arrivedShare`) from `cutShare` or more below it cannot be told from a cut, whatever the
+    /// gap: judged as one. Across a gap up to `unreadGapMs` (a read or two missed) the step is a cut at
+    /// `missedReadCutShare`.
+    ///
     /// Across a longer stall that ends short of the next screen (the main thread held: Home's first
     /// build, 0.5 to 0.7 s on a loaded fleet host) the frames show the motion was still going:
     /// `movedUnread`. T48's returning account: 54% across a 647 ms gap, the sheet two thirds of the
     /// way down and sliding in that frame (the recording shows the slide over 16 frames).
     static let unreadGapMs = 50.0
     static let arrivedShare = 0.9
+    /// Two or three display frames of a motion bring more than one: Reduce Motion's `snap` crossfade
+    /// (0.25 s) brought up to 41% across two frames on a quiet host, and 56 to 60% across 32 to 39 ms
+    /// gaps on a loaded one, then 73, 83, 90%. Every cut on the
+    /// base brought 58 to 100% within one display frame, so one with a read missed beside it brings this
+    /// or more, unless it is one of the smallest (58 to 74%, ending short of `arrivedShare`).
+    static let missedReadCutShare = 0.75
     /// Frames read between the last one at the screen being left and the first at the next screen,
     /// unless the motion went on unread (`movedUnread`): then the frames read are no count of it.
     static let minBetweenFrames = 2
@@ -442,8 +451,12 @@ private struct HandoffFrames {
     let clearStep: (index: Int, share: Double, gapMs: Double)
     /// The largest rise across a longer gap that is under `unreadGapMs` or ends at `arrivedShare`.
     let unclearStep: (index: Int, share: Double, gapMs: Double)
-    /// The larger of the two: the step a hand-off is failed on.
+    /// The larger of the two (reported).
     var biggestStep: (index: Int, share: Double, gapMs: Double) { unclearStep.share > clearStep.share ? unclearStep : clearStep }
+    /// The step a hand-off is failed on: `clearStep` at `cutShare` or more, else the largest longer-gap
+    /// step that ends at `arrivedShare` from `cutShare` below, or brings `missedReadCutShare` within
+    /// `unreadGapMs`.
+    let cut: (index: Int, share: Double, gapMs: Double)?
     /// The last frame showing 10% or less of the next screen, and the first within 4% of the settled
     /// screen after it.
     let leftAt: Int?
@@ -467,12 +480,17 @@ private struct HandoffFrames {
         let reach = max(old.distance(end, over: changed), 0.001)
         let newShares = frames.map { max(0, min(1, 1 - $0.pixels.distance(end, over: changed) / reach)) }
         var clear = (index: 0, share: 0.0, gapMs: 0.0), unclear = clear
+        var unclearCut: (index: Int, share: Double, gapMs: Double)?
         for index in frames.indices.dropFirst() {
             let rise = newShares[index] - newShares[index - 1], gap = frames[index].gapMs
             if gap <= Self.judgedGapMs {
                 if rise > clear.share { clear = (index, rise, gap) }
             } else if gap <= Self.unreadGapMs || newShares[index] >= Self.arrivedShare {
                 if rise > unclear.share { unclear = (index, rise, gap) }
+                let landed = newShares[index] >= Self.arrivedShare
+                if rise >= (landed ? Self.cutShare : Self.missedReadCutShare), rise > (unclearCut?.share ?? 0) {
+                    unclearCut = (index, rise, gap)
+                }
             }
         }
         let firstArrived = distances.indices.first { distances[$0] <= 0.04 * scale }
@@ -485,6 +503,7 @@ private struct HandoffFrames {
         self.span = span
         clearStep = clear
         unclearStep = unclear
+        cut = clear.share >= Self.cutShare && clear.share >= (unclearCut?.share ?? 0) ? clear : unclearCut
         leftAt = left
         arrivedAt = arrived
         betweenFrames = left.flatMap { left in arrived.map { max(0, $0 - left - 1) } } ?? 0
