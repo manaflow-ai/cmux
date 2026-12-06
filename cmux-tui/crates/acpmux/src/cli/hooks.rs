@@ -42,8 +42,10 @@ pub enum ProviderCmd {
         #[arg(long)]
         env: Vec<String>,
     },
+    /// Lists the registered providers.
     #[command(alias = "list")]
     Ls,
+    /// Removes provider NAME; chats started after it no longer use it.
     #[command(alias = "remove")]
     Rm { name: String },
     /// POSTs a probe to each provider (or those named).
