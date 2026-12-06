@@ -36,7 +36,7 @@ public struct CLITelemetryConsent: Sendable {
     /// cannot be read, so it is treated as off.
     public init(appBundleIdentifier bundleIdentifier: String?, environment: [String: String]) {
         guard let appDefaults = bundleIdentifier.flatMap({ UserDefaults(suiteName: $0) }) else {
-            allowsReports = false
+            self.init(allowsReports: false)
             return
         }
         self.init(
@@ -49,6 +49,10 @@ public struct CLITelemetryConsent: Sendable {
             ),
             environment: environment
         )
+    }
+
+    private init(allowsReports: Bool) {
+        self.allowsReports = allowsReports
     }
 
     private static func doNotTrack(in environment: [String: String]) -> Bool {
