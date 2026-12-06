@@ -24,12 +24,15 @@ struct NativeBrowserPage: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             BrowserPage(model: model, insets: insets, isZoomGestureActive: isZoomGestureActive, reportScroll: reportScroll)
+                .browserPageSideInsets(insets)
                 .accessibilityIdentifier("browser.native")
             if let problem = model.problem {
                 NativeBrowserProblem(problem: problem, macName: macName, canMirror: canMirror,
                                      retry: { model.reloadOrStop() }, mirror: mirror)
                     .padding(.top, insets.top)
                     .padding(.bottom, insets.bottom)
+                    .padding(.leading, insets.leading)
+                    .padding(.trailing, insets.trailing)
                     .background(Color(uiColor: .systemBackground))
             } else if canMirror {
                 // Where the mirrored page has its keyboard button.
@@ -42,6 +45,7 @@ struct NativeBrowserPage: View {
                 .glassEffect(.regular.interactive(), in: .circle)
                 .padding(12)
                 .padding(.bottom, insets.bottom)
+                .padding(.trailing, insets.trailing)
                 .accessibilityLabel(Text("Mirror from \(macName)"))
                 .accessibilityHint(Text("This page is open on this iPhone. Shows \(macName)'s page instead."))
                 .accessibilityIdentifier("browser.mirror")
