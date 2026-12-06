@@ -59,6 +59,10 @@ public final class ConversationViewController: UIViewController {
             view.setNeedsLayout()
         }
     }
+    /// How far the message field rests below the bottom safe-area edge with no keyboard
+    /// (``ConversationKeyboardPinGeometry/restingFieldDrop``): a host whose bottom safe area ends
+    /// at its own bar adds it, and a gap, to keep the field off the bar.
+    public static var restingFieldDrop: CGFloat { ConversationKeyboardPinGeometry.restingFieldDrop }
     /// The host says why the conversation is not connected somewhere else (Chief's root shows a
     /// toast for the link to the Mac, no Mac, or Chief not started there): the header's
     /// "Connecting…" line stays off while it does, so the screen says one thing.
