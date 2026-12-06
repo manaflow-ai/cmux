@@ -987,6 +987,9 @@ in the available area (above the composer when one exists): symbol 28 pt `label`
     with Wake-on-LAN" (when supported, future) / "Retry".
   - Recovered: `checkmark` + "Connected" for 1.5 s then hides.
   Enter/exit: move from y - 12 + opacity, `snappy`. Never more than one banner.
+  It takes its room, never covers (T40): a list at its top moves down by the banner's height and
+  back when it goes, so the first header and row stay readable at every type size up to AX5; a
+  list scrolled into its rows does not move.
 - Stale data: lists keep the last snapshot visible with rows at full opacity; a `meta` "Updated
   2m ago" appears in the section header. Composers disable (4.3) with the reason.
 - Terminal: on disconnect the surface dims to 60% under a centered `FailureCard`-style glass
