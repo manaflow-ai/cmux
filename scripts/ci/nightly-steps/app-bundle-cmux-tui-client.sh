@@ -101,9 +101,19 @@ await_tree() {
   local left=$(( wait_budget - (SECONDS - wait_started) ))
   (( left > 0 )) || left=0
   [[ -n "${1:-}" ]] && (( $1 < left )) && left=$1
+  # The wait script checks elapsed time between probes. A blocked HTTP or GitHub read must also
+  # obey this caller's budget. Zero retains one look, but gives discovery at most 30 seconds.
+  local hard_limit="$left" rc=0
+  (( hard_limit > 0 )) || hard_limit=30
   CMUX_TUI_TREE_CLIENT_WAIT_SECONDS="$left" CMUX_TUI_TREE_CLIENT_REBUILD_GRACE_SECONDS=0 \
     CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS="$unreadable_checks" \
-    scripts/cmux-next/await-tree-client.sh "$CMUX_TUI_CLIENT_KEY" "${c[@]}"
+    bash scripts/ci/timeout.sh --kill-after=2 "$hard_limit" \
+    scripts/cmux-next/await-tree-client.sh "$CMUX_TUI_CLIENT_KEY" "${c[@]}" || rc=$?
+  if (( rc == 124 || rc == 137 )); then
+    echo "::warning title=cmux-tui client::tree discovery exceeded ${hard_limit}s for $CMUX_TUI_CLIENT_KEY" >&2
+    return 1
+  fi
+  return "$rc"
 }
 # Leo, 2026-11-26: "cant we just accept the nightly using an older tui version". TREE_FALLBACK is
 # searched once, in resolve-nightly-cmux-tui-client, about an hour before this step. A tree published
@@ -228,15 +238,35 @@ request_own_tree() {
   search_fallback_now "the requested publisher of tree $CMUX_TUI_CLIENT_KEY ended" || return 1
   cmux_tui_commit="$fallback_commit" client_key="$fallback_key" tree_used=fallback
 }
-if [[ "$TREE_PENDING" == true ]]; then
+# A successful prefetch already found and installed this exact tree beside the compile. The receipt
+# only avoids repeating discovery: install_client still verifies the commit and all required companions.
+# A malformed or other-key receipt is a miss, including after a reused runner or a changed build ref.
+prefetched_exact_commit() {
+  local receipt="$RUNNER_TEMP/cmux-tui-prefetch/exact.out" key commit extra
+  [[ -f "$receipt" ]] && read -r key commit extra <"$receipt" || return 1
+  [[ "$key" == "$CMUX_TUI_CLIENT_KEY" && "$key" =~ ^[0-9a-f]{40}$ && "$commit" =~ ^[0-9a-f]{40}$ && -z "$extra" ]] || return 1
+  printf '%s\n' "$commit"
+}
+if [[ "$TREE_PENDING" == true ]] && cmux_tui_commit="$(prefetched_exact_commit)"; then
+  echo "::notice title=cmux-tui client::exact tree $CMUX_TUI_CLIENT_KEY was verified by prefetch (${cmux_tui_commit:0:12}); skipping tree discovery"
+elif [[ "$TREE_PENDING" == true ]]; then
   read -r -a c < <(printf '%s\n' "$TREE_CANDIDATES")
+  cmux_tui_commit=""
   fallback_commit="" fallback_key=""
   read -r fallback_commit fallback_key _ < <(printf '%s\n' "${TREE_FALLBACK:-}") || true
   if ! [[ "$fallback_commit" =~ ^[0-9a-f]{40}$ && "$fallback_key" =~ ^[0-9a-f]{40}$ ]]; then
     fallback_commit="" fallback_key=""
-    search_fallback_now "TREE_FALLBACK='${TREE_FALLBACK:-}'" || true
+    # The exact tree may have landed during compilation. Check it before joining or starting a
+    # potentially expensive search for an older tree. Preserve the normal wait on a miss.
+    if cmux_tui_commit="$(await_tree 0)"; then
+      echo "::notice title=cmux-tui client::exact tree $CMUX_TUI_CLIENT_KEY is now available (${cmux_tui_commit:0:12})"
+    else
+      search_fallback_now "TREE_FALLBACK='${TREE_FALLBACK:-}'" || true
+    fi
   fi
-  if [[ "${CMUX_TUI_TREE_CLIENT_FALLBACK:-on}" != off && "$fallback_commit" =~ ^[0-9a-f]{40}$ && "$fallback_key" =~ ^[0-9a-f]{40}$ ]]; then
+  if [[ "$cmux_tui_commit" =~ ^[0-9a-f]{40}$ && -z "$fallback_commit" ]]; then
+    : # Exact discovery succeeded; continue to the normal verified install.
+  elif [[ "${CMUX_TUI_TREE_CLIENT_FALLBACK:-on}" != off && "$fallback_commit" =~ ^[0-9a-f]{40}$ && "$fallback_key" =~ ^[0-9a-f]{40}$ ]]; then
     if cmux_tui_commit="$(CMUX_TUI_TREE_CLIENT_REBUILD_ENDS="$rebuild_ends" CMUX_TUI_TREE_CLIENT_FAILED_ENDS="$failed_ends" CMUX_TUI_TREE_CLIENT_COMPILING_ENDS="$compiling_ends" await_tree "$wait_now")"; then
       echo "::notice title=cmux-tui client::exact tree $CMUX_TUI_CLIENT_KEY of the build commit, from ${cmux_tui_commit:0:12}"
     else

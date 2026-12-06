@@ -221,11 +221,16 @@ public final class LiveCoordinator {
     @ObservationIgnored let instants: ClockInstants
     @ObservationIgnored private var presence: PresenceListener?
     @ObservationIgnored private var isBackgrounded = false
+    /// When the scene last went to the background, on ``instants`` (the production clock is
+    /// `ContinuousClock`, which counts the time iOS kept the process suspended).
+    @ObservationIgnored private var backgroundedAt: ContinuousClock.Instant?
     /// Major connectivity incidents of a cmux team account, for the team's Slack (PROTOCOL.md
     /// "Connectivity incidents"); idle for everyone else.
     @ObservationIgnored let incidents: ConnectivityIncidentReporter
     @ObservationIgnored private var teamTask: Task<Void, Never>?
     @ObservationIgnored var bannerTask: Task<Void, Never>?
+    /// Looks at the Macs' header lines again when a redial's quiet ends (``updateLinkStatus()``).
+    @ObservationIgnored var linkStatusTask: Task<Void, Never>?
     /// Per Mac: a dropped list waiting out the shared quiet bound before it says "Offline" (`holdOffline`).
     @ObservationIgnored var offlineHolds: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var everConnected = false
@@ -301,6 +306,9 @@ public final class LiveCoordinator {
     static let workspacesDeadline: Duration = .seconds(10)
     /// What the Mac's status line says when the list did not come by `workspacesDeadline`.
     static let workspacesLate = "the Mac didn't send its workspaces"
+    /// The list's deadline after each word that cmux on the Mac is still starting (`macStarting`): the Mac
+    /// host's own stall bound (120 s, `daemon_ready.rs` `STALL`) and a margin for the link.
+    static let macStartingDeadline: Duration = .seconds(135)
 
     /// The personal space id for a user (PROTOCOL.md "Personal space").
     public static func personalTeamID(userID: String) -> String { "personal-\(userID)" }
@@ -1251,6 +1259,8 @@ public final class LiveCoordinator {
         incidents.stop()
         networkTask?.cancel()
         networkTask = nil
+        linkStatusTask?.cancel()
+        linkStatusTask = nil
         discovery.stop()
         teamTask?.cancel()
         presence?.stop()
@@ -1312,6 +1322,7 @@ public final class LiveCoordinator {
     /// Keep background work usable, but do not trust these links after suspension.
     public func background() {
         isBackgrounded = true
+        backgroundedAt = instants.now()
         incidents.appActive(false)
         for session in sessions.values { session.link.send(.background) }
         discovery.pause()
@@ -1329,8 +1340,16 @@ public final class LiveCoordinator {
         await incidents.signOut()
     }
 
-    /// App foreground: immediately replace stale links and refresh presence.
+    /// App foreground: keep the links a short suspension left alive, replace stale ones (the old
+    /// link kept beside the redial), refresh presence.
     public func foreground() {
+        let away = backgroundedAt.map { instants.now() - $0 }
+        backgroundedAt = nil
+        foreground(after: away)
+    }
+
+    /// `away` is how long the app was in the background; nil (unknown) redials every link.
+    func foreground(after away: Duration?) {
         isBackgrounded = false
         incidents.appActive(true)
         log.info("foreground: \(String(describing: self.link.phase), privacy: .public)")
@@ -1342,7 +1361,8 @@ public final class LiveCoordinator {
         presence?.backgrounded = false
         presence?.kick()
         discovery.resume()
-        for session in sessions.values { session.link.send(.resume) }
+        // How long the app was away decides whether a link is kept (LinkMachine.shortSuspend).
+        for session in sessions.values { session.link.send(away.map { .resumed(after: $0) } ?? .resume) }
     }
 
 }

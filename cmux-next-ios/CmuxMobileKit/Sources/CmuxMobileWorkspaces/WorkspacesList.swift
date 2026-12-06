@@ -49,8 +49,13 @@ public struct WorkspacesList: View {
     @State private var query = ""
     /// Offline Macs whose rows are unfolded (this session).
     @State private var unfolded: Set<String> = []
-    /// A refresh has taken long enough to say so.
-    @State private var showsUpdating = false
+    /// Holds "Updating…" until a refresh over the rows has run ``QuietStatusGate/threshold``
+    /// (``updatesOverRows``): a quick refresh says nothing.
+    @State private var updatingGate = QuietStatusGate()
+    /// "Updating…" for the shell's top toast (``ConnectionBannerState/updating(id:identity:)``),
+    /// which says it under any connection banner's place, never in the page's own subtitle (Aziz,
+    /// 2026-12-05: one toast for "Reconnecting" and "Updating" alike).
+    var updatingNotice: Binding<Bool>?
     /// The page's placeholder rows showed in this load: the list's own (below Mac lines) take
     /// over from them at once.
     @State private var placeholdersShown = false
@@ -96,6 +101,8 @@ public struct WorkspacesList: View {
     @State private var revealedRequest: Int?
     /// The list is on screen (not under a pushed workspace page): a reveal waits for it.
     @State private var isShown = false
+    /// A Mac's "Starting cmux on …" waits the shared quiet bound (`WorkspacesList+MacStarting.swift`).
+    @State var startingNotice = QuietStatusGate()
 
     public init(store: AppStore, creator: WorkspaceCreator, accountEmail: String? = nil,
                 reconnect: ((String) -> Void)? = nil, linking: MacLinking? = nil,
@@ -103,8 +110,10 @@ public struct WorkspacesList: View {
                 switchTeam: ((String) -> Void)? = nil, openAccount: (() -> Void)? = nil,
                 terminal: (any TerminalTabContent)? = nil,
                 filter: MacFilter = MacFilter(),
+                updating: Binding<Bool>? = nil,
                 open: @escaping (Workspace) -> Void) {
         self.store = store
+        self.updatingNotice = updating
         self.creator = creator
         self.accountEmail = accountEmail
         self.reconnect = reconnect
@@ -119,7 +128,7 @@ public struct WorkspacesList: View {
     }
 
     /// The listed Macs: every cmux build as its own Mac (`MacRoster`).
-    private var macs: [MacDevice] { macText.roster(store.activeTeam).visible }
+    var macs: [MacDevice] { macText.roster(store.activeTeam).visible }
     /// A remembered Mac that is no longer listed reads as All Macs.
     var scope: MacScope { MacFilter.resolve(filter.scope(in: store.activeTeam), macs: macs) }
     private var scopedMac: MacDevice? { scope.macID.flatMap { id in macs.first { $0.id == id } } }
@@ -182,6 +191,14 @@ public struct WorkspacesList: View {
     /// Refreshing: the team is loading, or the linked Mac's list has not arrived.
     var isRefreshing: Bool { store.teamDataState == .loading || inbox.isUpdating }
 
+    /// A refresh runs over the rows: not the first load or a failure (the page says those), not
+    /// over the list's own placeholder rows, not while a Mac says it is starting (its words show).
+    /// The shell's top toast says "Updating…" once this has lasted ``QuietStatusGate/threshold``.
+    var updatesOverRows: Bool {
+        guard isRefreshing, launchState.allowsUpdatingNotice, startingWait == nil else { return false }
+        return !Self.listShowsPlaceholder(inbox)
+    }
+
     /// The page's one state for the team's data (CMUX-49): first load, the list, no Mac, or failed.
     private var launchState: WorkspacesLaunchState {
         WorkspacesLaunchState.resolve(team: store.teamDataState, hasMacs: !macs.isEmpty,
@@ -200,11 +217,18 @@ public struct WorkspacesList: View {
         // are their own views (`WorkspacesListRows`, `WorkspacesToolbarHost`), so a Mac update re-runs
         // those, not this body with its dialogs, sheets and toolbar host.
         content
+            // Browse Folders…: the first-use alert and the folder browser (their own modifier, which
+            // reads only `creator.folders`).
+            .modifier(MacFolderPrompts(folders: creator.folders,
+                                       startsAgents: { creator.options(on: $0).agentsInAnyFolder }) { path, macID, agent in
+                create(agent ? .agent("") : .terminal, directory: path, on: macID)
+            })
             .navigationTitle("Workspaces")
             .background { WorkspacesToolbarHost(host: self) }
-            // Says "Updating…" only when a refresh is slow: it reads the inbox (every workspace),
-            // so it is its own view, re-run by a Mac update instead of this page.
-            .background { WorkspacesRefreshWatch(host: self, showsUpdating: $showsUpdating) }
+            // "Updating…" (the shell's top toast) only when a refresh is slow: it reads the inbox
+            // (every workspace), so it is its own view, re-run by a Mac update instead of this page.
+            .background { WorkspacesRefreshWatch(host: self, gate: updatingGate, shows: updatingNotice) }
+            .background { MacStartingWatch(host: self, gate: startingNotice) }
             // The chosen Mac is the linked Mac: on a choice, on launch with a
             // remembered choice, and when the chosen Mac comes online.
             .onChange(of: scope.macToLink(in: macs), initial: true) { _, id in
@@ -290,16 +314,15 @@ public struct WorkspacesList: View {
         return "Its workspaces stay open on \(name)."
     }
 
-    /// Filtered: the Mac and its presence. Else "Updating…" for a slow
-    /// refresh, "2 need you", or with several Macs how many are online.
+    /// Filtered: the Mac and its presence. Else "2 need you", or with several Macs how many are
+    /// online. A slow refresh says "Updating…" in the top toast, not here (``updatesOverRows``).
     /// It takes the inbox (nil before the list loads): only `WorkspacesListRows` reads the workspaces.
     func subtitle(_ inbox: WorkspaceInbox?) -> String {
+        // cmux on the Mac the page waits on is still starting: said over the cached rows too.
+        if let starting = startingMac { return startingSubtitle(starting) }
         if let mac = scopedMac { return Self.scopedSubtitle(mac, name: displayName(mac), now: MinuteClock.shared.now) }
-        let state = launchState
-        // One loading indicator at a time: over the placeholder rows the page already says it loads.
-        if showsUpdating && isRefreshing && state.allowsUpdatingSubtitle && !Self.listShowsPlaceholder(inbox) { return "Updating…" }
         // Rows are the last known only while none of their Macs is live (a live Mac's rows are current).
-        if case .content(refreshFailed: true) = state, let inbox, !inbox.rowMacIDs.isEmpty, liveRowMacs(inbox).isEmpty {
+        if case .content(refreshFailed: true) = launchState, let inbox, !inbox.rowMacIDs.isEmpty, liveRowMacs(inbox).isEmpty {
             return store.isOffline ? "Offline · last known" : "Couldn't refresh · last known"
         }
         let waiting = inbox?.needsYouCount ?? 0
@@ -457,7 +480,9 @@ public struct WorkspacesList: View {
         // placeholder-ok: nothing cached for this team (no list ever loaded); cached rows draw instead.
         let shows = showsSkeleton(inbox)
         return Group {
-            if shows { skeleton(store.isOffline ? "Waiting for a connection…" : "Loading workspaces…") }
+            if shows {
+                skeleton(store.isOffline ? "Waiting for a connection…" : startingMac.map(startingCaption) ?? "Loading workspaces…")
+            }
         }
         .onChange(of: shows || inbox?.isLoading == true, initial: true) { _, loading in
             placeholdersShown = loading && (placeholdersShown || shows)
@@ -785,7 +810,8 @@ public struct WorkspacesList: View {
             // Its show delay keeps a quick load from flashing rows. Taking over from the page's
             // rows, already on screen, it waited with nothing shown: the rows blinked out.
             AnyView(SkeletonList(rows: 4, leadingSquare: nil,
-                                 delay: placeholdersShown ? .zero : theme.motion.skeletonDelay)
+                                 delay: placeholdersShown ? .zero : theme.motion.skeletonDelay,
+                                 caption: startingMac.map(startingCaption))
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("workspaces.loading"))
         }
@@ -1262,7 +1288,8 @@ public struct WorkspacesList: View {
             tap: target.map { creator.tapStart(on: $0.id) },
             options: target.map { creator.options(on: $0.id) }, availableMacs: creator.availableMacs,
             grouping: grouping, canNewGroup: target.map { creator.canCreateGroup(on: $0.id) } ?? false,
-            agentDestinations: NewAgentChatDestination.all(creator)
+            agentDestinations: NewAgentChatDestination.all(creator),
+            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false
         )
         return WorkspacesToolbar(model: model, host: self).equatable()
     }
@@ -1311,23 +1338,21 @@ struct WorkspacesSkeletonHost: View {
     var body: some View { host.skeletonHost() }
 }
 
-/// The page's slow-refresh watch (`WorkspacesList.isRefreshing`): "Updating…" shows in the
-/// subtitle only when a refresh takes 1.5 s, not on every one. Its own view because it reads the
-/// inbox, which every Mac update changes.
+/// The page's slow-refresh watch (`WorkspacesList.updatesOverRows`): "Updating…" shows in the
+/// shell's top toast only once a refresh over the rows has run the shared quiet bound
+/// (``QuietStatusGate/threshold``, 10 s: it has nothing to tap), not on every refresh. Its own view
+/// because it reads the inbox, which every Mac update changes.
 struct WorkspacesRefreshWatch: View {
     let host: WorkspacesList
-    @Binding var showsUpdating: Bool
+    let gate: QuietStatusGate
+    let shows: Binding<Bool>?
 
     var body: some View {
-        let refreshing = host.isRefreshing
-        Color.clear.task(id: refreshing) {
-            guard refreshing else {
-                showsUpdating = false
-                return
+        Color.clear
+            .onChange(of: host.updatesOverRows, initial: true) { _, on in gate.update(down: on) }
+            .onChange(of: gate.isShown, initial: true) { _, shown in
+                if let shows, shows.wrappedValue != shown { shows.wrappedValue = shown }
             }
-            try? await Task.sleep(for: .seconds(1.5))
-            if !Task.isCancelled { showsUpdating = true }
-        }
     }
 }
 
@@ -1447,6 +1472,8 @@ struct WorkspacesToolbar: View, Equatable {
         var canNewGroup: Bool
         /// New Agent Chat ▸: each Mac that starts agent chats from a phone, with its folders.
         var agentDestinations: [NewAgentChatDestination] = []
+        /// Browse Folders… on the target Mac (`MacFolderBrowsing.offersBrowsing`).
+        var browsesFolders = false
     }
 
     let model: Model
@@ -1470,7 +1497,8 @@ struct WorkspacesToolbar: View, Equatable {
                                        macs: model.availableMacs, canNewGroup: model.canNewGroup,
                                        newGroup: { if let id = model.target?.id { host.startNewEmptyGroup(on: id) } },
                                        agentDestinations: model.agentDestinations,
-                                       createOn: { start, directory, macID in host.create(start, directory: directory, on: macID) }) { start, directory in
+                                       createOn: { start, directory, macID in host.create(start, directory: directory, on: macID) },
+                                       browsesFolders: model.browsesFolders) { start, directory in
                         host.create(start, directory: directory, on: model.target?.id)
                     }
                     .equatable()
@@ -2220,13 +2248,15 @@ struct NewWorkspaceButton: View, Equatable {
     var agentDestinations: [NewAgentChatDestination] = []
     /// Creates on a named Mac (New Agent Chat ▸ a Mac ▸ a folder).
     var createOn: (NewWorkspaceStart, String?, String) -> Void = { _, _, _ in }
+    /// Browse Folders…: the person may see the target Mac's folders, or will be asked to.
+    var browsesFolders = false
     let create: (NewWorkspaceStart, String?) -> Void
 
     /// Its values, not `creator` or `create` (actions only).
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.target == b.target && a.showsMacPicker == b.showsMacPicker && a.sameNames == b.sameNames && a.recents == b.recents
             && a.tap == b.tap && a.options == b.options && a.macs == b.macs && a.canNewGroup == b.canNewGroup
-            && a.agentDestinations == b.agentDestinations
+            && a.agentDestinations == b.agentDestinations && a.browsesFolders == b.browsesFolders
     }
     /// Open Folder…: the typed path, and why the last one was refused.
     @State private var openingFolder = false
@@ -2290,12 +2320,19 @@ struct NewWorkspaceButton: View, Equatable {
             } else {
                 Section { starts(options) }
             }
-            // 2. Open a place: a recent folder or a typed path.
+            // 2. Open a place: a recent folder, the Mac's folders, or a typed path.
             if !recents.isEmpty || options.directories {
                 Section {
                     if !recents.isEmpty { openRecent }
+                    if browsesFolders {
+                        // Any folder cmux can open on the Mac, after the person's Allow (MacFolderBrowsing).
+                        Button("Browse Folders…", systemImage: "folder") {
+                            creator.folders.browse(macID: mac.id, macName: displayName(mac))
+                        }
+                        .accessibilityIdentifier("workspaces.browseFolders")
+                    }
                     if options.directories {
-                        // The Mac's Open Folder… (⌘O): a typed path, since a phone browses no Mac folders.
+                        // The Mac's Open Folder… (⌘O): a typed path.
                         Button("Open Folder…", systemImage: "folder.badge.plus") {
                             folderText = ""
                             openingFolder = true
