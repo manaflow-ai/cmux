@@ -419,6 +419,11 @@ path = "tests/hub_carrier.rs"
 required-features = ["hub-carrier"]
 
 [[test]]
+name = "handoff_gap_path5"
+path = "tests/handoff_gap_path5.rs"
+required-features = ["hub-carrier"]
+
+[[test]]
 name = "pair_matrix_desktop"
 path = "tests/pair_matrix_desktop.rs"
 required-features = ["hub-carrier"]

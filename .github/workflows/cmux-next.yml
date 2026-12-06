@@ -2481,8 +2481,10 @@ jobs:
           path: ${{ steps.compiler-cache.outputs.dir }}
           key: ${{ steps.compiler-cache.outputs.key }}
 
+      # Saved from feat-cmux-next pushes only: its readers (ci-web.yml, cmux-next-base-autofix.yml) run on
+      # the base, and this run's Mac jobs get the bundles by artifact, so a pull request's entry went unread.
       - name: Cache the web bundles under this source key
-        if: steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: web-bundles-out
@@ -6266,12 +6268,11 @@ jobs:
         if: ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.fleet-app.outputs.ok != 'true' }}
         env:
           CMUX_NEXT_ACPMUX_ARCHS: arm64
-          # acpmux-tree-cache.sh: restores read this; saves sign, on feat-cmux-next pushes and dispatches only
+          # acpmux-tree-cache.sh restores through the public URL. No save credentials: they are secrets of the
+          # next-cache-writer environment, which this job does not enter, so they were always empty here and
+          # tests/test_ci_pull_request_caches_are_read_only.py refuses a job naming them outside it.
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           CI_CACHE_R2_BUCKET: cmux-ci-cache-next
-          AWS_ACCESS_KEY_ID: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
-          AWS_SECRET_ACCESS_KEY: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
-          CI_CACHE_R2_ENDPOINT: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/feat-cmux-next' && format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) || '' }}
         run: bash -e scripts/ci/cmux-next-steps/cmux-scheme-compile-build-in-tree-acpmux-for-the-app-bundle.sh
 
       # Why: 2026-11-24-cmux-scheme-compile-4.md, note-75
@@ -6867,12 +6868,11 @@ jobs:
         if: steps.dev-product.outputs.hit != 'true'
         env:
           CMUX_NEXT_ACPMUX_ARCHS: arm64
-          # acpmux-tree-cache.sh: restores read this; saves sign, on feat-cmux-next pushes and dispatches only
+          # acpmux-tree-cache.sh restores through the public URL. No save credentials: they are secrets of the
+          # next-cache-writer environment, which this job does not enter, so they were always empty here and
+          # tests/test_ci_pull_request_caches_are_read_only.py refuses a job naming them outside it.
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           CI_CACHE_R2_BUCKET: cmux-ci-cache-next
-          AWS_ACCESS_KEY_ID: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
-          AWS_SECRET_ACCESS_KEY: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
-          CI_CACHE_R2_ENDPOINT: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/feat-cmux-next' && format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) || '' }}
         run: bash -e scripts/ci/cmux-next-steps/dev-landing-compile-build-in-tree-acpmux-for-the-app-bundle.sh
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.dev-product.outputs.hit != 'true'
