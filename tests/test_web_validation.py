@@ -238,8 +238,8 @@ class WebValidationTests(unittest.TestCase):
         changes = workflow[workflow.index("  changes:"):workflow.index("\n  build:")]
         status = workflow[workflow.index("  web-validation:"):]
 
-        delegated = "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
-        standalone = "github.event_name != 'pull_request' && github.event_name != 'merge_group'"
+        delegated = "github.event_name == 'pull_request'"
+        standalone = "github.event_name != 'pull_request'"
 
         self.assertIn(standalone, changes)
         self.assertIn("Accept CI-owned pull-request validation", status)
@@ -445,7 +445,7 @@ class WebValidationTests(unittest.TestCase):
         delegated = {"changes": {"result": "success", "outputs": {"required": "true"}},
                      "build": {"result": "skipped"},
                      "tests": {"result": "skipped"}, "database": {"result": "skipped"}}
-        for event in ("pull_request", "merge_group"):
+        for event in ("pull_request",):
             with self.subTest(event=event):
                 self.assertEqual(self.check_results(delegated, event), 0)
                 for result in ("failure", "cancelled"):

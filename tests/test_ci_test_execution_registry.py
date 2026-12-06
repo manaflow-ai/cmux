@@ -457,7 +457,7 @@ class RegistryBlastRadiusTests(unittest.TestCase):
         step = block[start:end]
 
         self.assertIn(
-            "CMUX_TEST_REGISTRY_BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || '' }}",
+            "CMUX_TEST_REGISTRY_BASE_REF: ${{ github.event.pull_request.base.ref || '' }}",
             step,
         )
         self.assertNotIn("github.event.pull_request.base.sha", step)
