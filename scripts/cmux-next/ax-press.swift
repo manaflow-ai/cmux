@@ -4,6 +4,11 @@
 //   ax-press PID press ANCHOR LABEL           in tree order, after the first element whose text contains ANCHOR
 //                                             ("" for none), AXPress the first button whose text contains LABEL
 //   ax-press PID has TEXT                     exit 0 when some element's text contains TEXT
+//   ax-press PID click ANCHOR LABEL           as press, for any element that takes AXPress (a menu item, link, radio or
+//                                             pop-up button too: a web page's controls)
+//   ax-press PID set ANCHOR LABEL             focuses the first text field after ANCHOR whose text or placeholder contains
+//                                             LABEL and sets its value to $AX_VALUE (read from the environment, so a test
+//                                             account's password is never in the process list)
 // Exit: 0 done, 1 not found, 2 usage or no grant.
 import ApplicationServices
 import Foundation
@@ -27,7 +32,27 @@ func attr(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
 }
 func str(_ element: AXUIElement, _ name: String) -> String { (attr(element, name) as? String) ?? "" }
-func text(_ e: AXUIElement) -> String { [str(e, "AXTitle"), str(e, "AXDescription"), str(e, "AXValue")].filter { !$0.isEmpty }.joined(separator: " | ") }
+func text(_ e: AXUIElement) -> String {
+    [str(e, "AXTitle"), str(e, "AXDescription"), str(e, "AXValue"), str(e, "AXPlaceholderValue"), str(e, "AXDOMIdentifier")]
+        .filter { !$0.isEmpty }.joined(separator: " | ")
+}
+func actions(_ e: AXUIElement) -> [String] {
+    var names: CFArray?
+    return AXUIElementCopyActionNames(e, &names) == .success ? (names as? [String]) ?? [] : []
+}
+let fields: Set<String> = ["AXTextField", "AXSecureTextField", "AXTextArea", "AXComboBox"]
+/// The first element after ANCHOR (tree order; "" for none) that `matches`.
+func first(after anchor: String, _ matches: (AXUIElement, String) -> Bool) -> (AXUIElement?, Bool) {
+    var anchored = anchor.isEmpty
+    var found: AXUIElement?
+    _ = walk(app, 0) { e, _ in
+        let t = text(e)
+        if !anchored { if t.contains(anchor) { anchored = true }; return false }
+        if matches(e, t) { found = e; return true }
+        return false
+    }
+    return (found, anchored)
+}
 
 var visited = 0
 func walk(_ element: AXUIElement, _ depth: Int, _ visit: (AXUIElement, Int) -> Bool) -> Bool {
@@ -60,6 +85,24 @@ case "press" where args.count >= 5:
     guard let target = pressed else { print("notfound anchored=\(anchored) visited=\(visited)"); exit(1) }
     let result = AXUIElementPerformAction(target, kAXPressAction as CFString)
     print("pressed \(text(target)) result=\(result.rawValue)")
+    exit(result == .success ? 0 : 1)
+case "click" where args.count >= 5:
+    let label = args[4]
+    let (hit, anchored) = first(after: args[3]) { e, t in
+        t.contains(label) && !fields.contains(str(e, "AXRole")) && actions(e).contains(kAXPressAction as String)
+    }
+    guard let target = hit else { print("notfound anchored=\(anchored) visited=\(visited)"); exit(1) }
+    let result = AXUIElementPerformAction(target, kAXPressAction as CFString)
+    print("clicked \(str(target, "AXRole")) \(text(target).prefix(80)) result=\(result.rawValue)")
+    exit(result == .success ? 0 : 1)
+case "set" where args.count >= 5:
+    let label = args[4]
+    guard let value = ProcessInfo.processInfo.environment["AX_VALUE"] else { print("no AX_VALUE"); exit(2) }
+    let (hit, anchored) = first(after: args[3]) { e, t in fields.contains(str(e, "AXRole")) && t.contains(label) }
+    guard let target = hit else { print("notfound anchored=\(anchored) visited=\(visited)"); exit(1) }
+    AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    let result = AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, value as CFString)
+    print("set \(str(target, "AXRole")) \(str(target, "AXDOMIdentifier")) result=\(result.rawValue)")
     exit(result == .success ? 0 : 1)
 case "has" where args.count >= 4:
     let needle = args[3]

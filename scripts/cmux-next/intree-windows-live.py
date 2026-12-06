@@ -57,6 +57,7 @@ parser.add_argument("--only", default="", help="comma list of rows to run (defau
 parser.add_argument("--bitwarden", default="", help="an unpacked Bitwarden extension: loaded in place of the passkey probe")
 parser.add_argument("--bitwarden-server", default="", help="a test Bitwarden server (Vaultwarden) URL the bitwarden row signs in to")
 parser.add_argument("--bitwarden-account", default="", help="a JSON file {email, password} of a throwaway account on --bitwarden-server")
+parser.add_argument("--ax", default="", help="the built scripts/cmux-next/ax-press.swift (the bitwarden row's sign-in)")
 opts = parser.parse_args()
 ROWS = {"1255": 1, "1256": 1, "1257": 1, "1271": 1, "1272": 1, "window": 2, "split": 1, "1474": 1, "bitwarden": 1}  # rows each records
 ONLY = {x.strip() for x in opts.only.split(",") if x.strip()}
@@ -470,50 +471,75 @@ try:
     # 1272 with the real Bitwarden extension (`--bitwarden`): whether it took the page's WebAuthn get (its page script
     # wraps navigator.credentials only for a signed-in account), and how many popouts one press on Verify opened.
     def bitwarden_sign_in(extension):
-        """Signs Bitwarden in to the test server (`--bitwarden-server`, an account from `--bitwarden-account`): its popup
-        page in a tab of its own, the self-hosted server set in its storage (the state Bitwarden's region picker writes),
-        then the email and master password typed into its login form. Returns what the page showed at each stage."""
+        """Signs Bitwarden in to the test server (`--bitwarden-server`, an account from `--bitwarden-account`) through its
+        toolbar popup, as a person does: the region picker's Self-hosted, the server URL, the email, then the master
+        password. Automation may not script an extension's own pages (AgentURLPolicy), so the form is filled through the
+        accessibility API (`--ax`, scripts/cmux-next/ax-press.swift: AXValue and AXPress). Returns each stage's outcome."""
         with open(opts.bitwarden_account) as f:
             account = json.load(f)
-        opened = rpc("action.run", {"action": "openBrowser.chromium", "focus": True,
-                                    "args": {"url": f"chrome-extension://{extension}/popup/index.html#/login"}})
-        tab = ((opened or {}).get("created") or [None])[0]
-        seen = {"tab": tab}
-        here = lambda script: js(script, tab=tab)  # noqa: E731
-        seen["loaded"] = bool(wait(lambda: here("!!document.querySelector('[data-testid=login-email-input]')"), 30))
-        here("chrome.storage.local.set({global_environment_environment: {region: 'Self-hosted', urls: {base: %s}}})"
-             % json.dumps(opts.bitwarden_server))
-        here("location.reload()")
-        seen["reloaded"] = bool(wait(lambda: here("!!document.querySelector('[data-testid=login-email-input]')"), 30))
-        seen["server_shown"] = here("document.body.innerText.includes(%s)" % json.dumps(opts.bitwarden_server.split('//')[-1].rstrip('/')))
-        fill = ("(() => { const e = document.querySelector('[data-testid=%s]'); if (!e) return false; e.focus(); e.value = %s;"
-                " e.dispatchEvent(new Event('input', {bubbles: true})); e.dispatchEvent(new Event('change', {bubbles: true})); return true })()")
-        click = "(() => { const b = document.querySelector('[data-testid=%s]'); if (!b) return false; b.click(); return true })()"
-        seen["email"] = here(fill % ("login-email-input", json.dumps(account["email"])))
-        seen["continue"] = here(click % "login-continue-button")
-        seen["password_field"] = bool(wait(lambda: here("!!document.querySelector('[data-testid=login-master-password-input]')"), 20))
-        seen["password"] = here(fill % ("login-master-password-input", json.dumps(account["password"])))
-        seen["submit"] = here(click % "login-submit-button")
-        # Signed in: the login form is gone (the vault, or a page after it, shows).
-        seen["signed_in"] = bool(wait(lambda: here("!document.querySelector('[data-testid=login-master-password-input]')"
-                                                   " && !document.querySelector('[data-testid=login-email-input]')"), 60))
-        wait_stable(lambda: here("location.hash"), "Bitwarden after sign-in", timeout=10, interval=0.25, reads=8,
-                    raise_on_timeout=False)
-        seen["hash"] = here("location.hash")
-        seen["text"] = (here("document.body.innerText.slice(0, 300)") or "")
-        rpc("action.run", {"action": "closeTab", "focus": True})
-        wait(lambda: js("document.title", tab=TAB) == "in-tree windows", 10)
+        seen = {}
+
+        def ax(*argv, value=None, name=None):
+            env = {**os.environ, **({"AX_VALUE": value} if value is not None else {})}
+            out = subprocess.run([opts.ax, str(app.pid), *argv], capture_output=True, text=True, timeout=60, env=env)
+            if name:
+                seen[name] = out.stdout.strip()[-160:] or f"exit {out.returncode}"
+            return out.returncode == 0
+
+        def dump(name):
+            with open(os.path.join(opts.out, f"ax-{name}.txt"), "w") as f:
+                subprocess.run([opts.ax, str(app.pid), "dump"], stdout=f, stderr=subprocess.STDOUT, timeout=120)
+
+        seen["trusted"] = subprocess.run([opts.ax, str(app.pid), "trusted"], capture_output=True, text=True).stdout.strip()
+        seen["popup"] = rpc("debug.extensions.click", {"extension": extension})
+        seen["popup_open"] = bool(wait(lambda: (rpc("debug.extensions.popup") or {}).get("open_popup"), 10))
+        seen["login_shown"] = bool(wait(lambda: ax("has", "Email"), 30))
+        dump("1-login")
+        # The region picker ("bitwarden.com"), then Self-hosted, then the server URL.
+        ax("click", "", "bitwarden.com", name="region")
+        wait(lambda: ax("has", "Self-hosted"), 10)
+        ax("click", "", "Self-hosted", name="self_hosted")
+        wait(lambda: ax("has", "Server URL"), 10)
+        dump("2-server")
+        ax("set", "", "Server URL", value=opts.bitwarden_server, name="server_url")
+        ax("click", "Server URL", "Save", name="save")
+        wait(lambda: ax("has", "Email"), 15)
+        dump("3-email")
+        ax("set", "", "Email", value=account["email"], name="email")
+        ax("click", "", "Continue", name="continue")
+        seen["password_shown"] = bool(wait(lambda: ax("has", "Master password"), 30))
+        dump("4-password")
+        ax("set", "", "Master password", value=account["password"], name="password")
+        ax("click", "Master password", "Log in with master password", name="submit")
+        # Signed in: the master password field is gone (the vault, or a page after it, shows).
+        seen["signed_in"] = bool(wait(lambda: not ax("has", "Master password") and not ax("has", "Log in with master password"), 60))
+        dump("5-after")
+        rpc("debug.extensions.popup", {"hide": True})
+        wait(lambda: not (rpc("debug.extensions.popup") or {}).get("open_popup"), 5)
         return seen
+
+    def page(script):
+        """The test page's own tab (TAB), whatever tab has the focus (Bitwarden opens its welcome page on install)."""
+        return js(script, tab=TAB)
+
+    def show_test_page():
+        # Bitwarden opens its welcome page in a new tab when it installs: close tabs in front of the test page.
+        for _ in range(5):
+            wait_stable(lambda: js("location.href"), "the focused tab", timeout=4, interval=0.25, reads=6, raise_on_timeout=False)
+            if js("document.title") == "in-tree windows":
+                return True
+            step("close a tab in front of the test page", url=js("location.href"), reply=rpc("action.run", {"action": "closeTab"}))
+        return js("document.title") == "in-tree windows"
 
     def bitwarden_verify(label):
         """One press on Verify: what Bitwarden's page script saw and how many popouts opened."""
-        js("window.__bw = []; if (!window.__bwListen) { window.__bwListen = true; window.addEventListener('message', (e) => {"
+        page("window.__bw = []; if (!window.__bwListen) { window.__bwListen = true; window.addEventListener('message', (e) => {"
            " const d = e.data; if (d && d.SENDER === 'bitwarden-webauthn') window.__bw.push({t: Math.round(performance.now()),"
            " type: d.type, sender: String(d.senderId).slice(0, 8)}) }) }")
-        wrapped = wait(lambda: js("!String(navigator.credentials.get).includes('[native code]')"), 15)
+        wrapped = wait(lambda: page("!String(navigator.credentials.get).includes('[native code]')"), 15)
         p = page_point("#signin")
         step(f"press Verify ({label})", wrapped=wrapped, point=p, reply=press(p))
-        wait(lambda: panels() or str(js("window.__status") or "").startswith(("signed", "failed")), 15)
+        wait(lambda: panels() or str(page("window.__status") or "").startswith(("signed", "failed")), 15)
         wait_stable(lambda: json.dumps([x.get("url") for x in panels()]), "the popouts", timeout=8, interval=0.2, reads=10,
                     raise_on_timeout=False)
         shown = [(w["n"], w["x"], w["y"], w["w"], w["h"], round(w["alpha"], 2)) for x in onscreen(app.pid)[:1]
@@ -522,11 +548,12 @@ try:
         outer = [a for a in shown if not any(inside(a, b) for b in shown)]
         mine = [x for x in panels() if "chrome-extension://" in str(x.get("url", ""))]
         result = {"wrapped": wrapped, "bitwarden_popouts": len(mine), "panel_urls": [x.get("url") for x in panels()],
-                  "outer_windows": len(outer), "on_screen": shown, "page_status": js("window.__status"),
-                  "page_messages": jsj("window.__bw") or [], "log": (jsj("window.__log") or [])[-6:]}
+                  "outer_windows": len(outer), "on_screen": shown, "page_status": page("window.__status"),
+                  "page_messages": json.loads(page("JSON.stringify(window.__bw || [])") or "[]"),
+                  "log": json.loads(page("JSON.stringify(window.__log || [])") or "[]")[-6:]}
         rpc("debug.popups", {"action": "close"})
         wait(lambda: not panels(), 10)
-        js("window.__status = 'idle'")
+        page("window.__status = 'idle'")
         return result
 
     def row_bitwarden():
@@ -538,14 +565,16 @@ try:
         mine = [i for i in items if isinstance(i, dict) and "bitwarden" in str(i.get("title", "")).lower()]
         loaded = [i.get("title") for i in mine]
         extension = next((i.get("extension") for i in mine if i.get("extension")), None)
-        signed = bitwarden_sign_in(extension) if opts.bitwarden_server and extension else None
+        step("test page in front", shown=show_test_page())
+        signed = bitwarden_sign_in(extension) if opts.bitwarden_server and opts.ax and extension else None
         if signed is not None:
             step("Bitwarden sign-in", **signed)
             # The page was open before the sign-in: Bitwarden's sign-in puts its passkey scripts in every open tab.
             open_before = bitwarden_verify("page open before the sign-in")
             # A page loaded after the sign-in gets the scripts Bitwarden registered, as a site a person opens does.
-            js("location.reload()")
-            wait(lambda: js("document.readyState") == "complete" and js("document.title") == "in-tree windows", 20)
+            show_test_page()
+            page("location.reload()")
+            wait(lambda: page("document.readyState") == "complete" and page("document.title") == "in-tree windows", 20)
             loaded_after = bitwarden_verify("page loaded after the sign-in")
             passes = {"open_before": open_before, "loaded_after": loaded_after}
         else:
