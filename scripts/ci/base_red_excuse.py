@@ -8712,6 +8712,16 @@ UNITTEST_RAISED = re.compile(r"^[A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt
 # complete unittest summary would otherwise hide behind a failure the base shares (cmux#36219 F1).
 WS_CHECK_CRASH = re.compile(r"Segmentation fault|core dumped|Fatal Python error|\bKilled\b|\bAborted\b|"
                             r"MemoryError|died on signal|unexpected signal")
+
+
+class WsCheckCrashed(Refused):
+    """ws_check_step's refusal for a unit that crashed (a signal, WS_CHECK_CRASH): a crash is never a base red.
+
+    Its own type so a base commit's verdict (ws_check_verdict base=True) can leave that one unit out and read its
+    other units. 2026-12-06, lw#19323 at cc451515: main e51261b3's and 1412029f's verdicts, the only two on main's 100
+    newest commits, each had [test_perf_vm_replay.py] print a replay error naming "Segmentation fault"; that one unit
+    made the whole verdict unreadable, so "none of the 100 newest main commits has a ws-check verdict to compare with"
+    refused every leo-workspace PR red on any other unit (red_not_excused at 02:04Z and 02:10Z)."""
 # tools/ws_check_run.py's step line; since leo-workspace#3746 it also ends with the step's time (", 62.1 s"), and since
 # its units it carries the step's CPU first (", cpu 1.0 s, 30.0 s").
 WS_CHECK_STEP_EXIT = re.compile(r" \(exit (-?\d+), ran \d+, skipped \d+, gh calls \d+(?:, cpu [\d.]+ s)?(?:, [\d.]+ s)?\)$")
@@ -9058,9 +9068,9 @@ def ws_check_step(lines: list[str], end: int, step: str) -> dict:
     if code is None:
         raise Refused(f"'{step}': its result line names no exit code")
     if int(code[1]) < 0 or int(code[1]) > 128:
-        raise Refused(f"'{step}' exited {code[1]} (a signal): a crash is never a base red")
+        raise WsCheckCrashed(f"'{step}' exited {code[1]} (a signal): a crash is never a base red")
     if crashed := next((text for text in section if WS_CHECK_CRASH.search(text)), None):
-        raise Refused(f"'{step}' crashed ({crashed[:200]}): a crash is never a base red")
+        raise WsCheckCrashed(f"'{step}' crashed ({crashed[:200]}): a crash is never a base red")
     reds = [match[1] for text in section if (match := UNITTEST_RED.match(text))]
     counted = 0
     for text in section:
@@ -9275,10 +9285,12 @@ def ws_check_lane_published(repo: str, sha: str, state: str, github) -> dict | N
     return None
 
 
-def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
+def ws_check_verdict(repo: str, sha: str, github, *, base: bool = False) -> tuple[str, dict]:
     """(kind, verdict) of SHA's ws-check status: kind "none" (no result), "pass" or "fail". A fail's verdict has
     "steps" ({step: {"tests", "lines", "failures" ({test: its failure text})}}), "url" and "at" (the status time);
-    Refused when a failure cannot be read."""
+    Refused when a failure cannot be read. BASE (a base commit in the compared window, ws_check_base_verdict): a unit
+    of a split step that crashed (WsCheckCrashed) is left out, named in its step's "crashed", and the step's other
+    units are read; it only takes that unit's evidence away. A head's or merge-base's crash is refused as before."""
     status = ws_check_status(repo, sha, github)
     if status is None:
         return "none", {"why": "no ws-check status"}
@@ -9449,9 +9461,16 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
         if not ends:
             raise Refused(f"{where}: run {link[1]} has no 'ws-check step FAILED: {step}' line")
         tests, printed, failures, suites, line_suites = set(), set(), {}, set(), {}
+        crashed: list[str] = []
         try:
             for end, unit in ends:
-                red = ws_check_step(lines, end, step + unit)
+                try:
+                    red = ws_check_step(lines, end, step + unit)
+                except WsCheckCrashed as error:
+                    if not (base and unit):
+                        raise
+                    crashed.append(str(error))
+                    continue
                 # A test is named with its unit's suite ("[test_new.py] test_check (__main__.FastForward.test_check)"):
                 # every suite runs as __main__, so two suites' same-named tests read alike and one's red on the base
                 # excused the other's on the head (cmux#41298 F1). A shard number ("2/4") is dropped, since shards move.
@@ -9465,11 +9484,15 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
                     failures.setdefault(f"[{suite}] {test}" if suite else test, set()).update(body)
         except Refused as error:
             raise Refused(f"{where}: run {link[1]}: {error}") from None
+        if crashed and len(crashed) == len(ends):
+            # Every unit crashed: nothing of the step is read, so the verdict is passed over as before.
+            raise Refused(f"{where}: run {link[1]}: {crashed[0]}")
         # "suites": the step's red units by suite ("" for a step not split into units), and "line_suites" which units
         # printed each line: ws_check_red's per-suite base red (ws_check_suite_touched) reads them.
         steps[step] = {"tests": frozenset(tests), "lines": frozenset(printed),
                        "failures": {test: frozenset(body) for test, body in failures.items()},
-                       "suites": frozenset(suites), "line_suites": {line: frozenset(s) for line, s in line_suites.items()}}
+                       "suites": frozenset(suites), "line_suites": {line: frozenset(s) for line, s in line_suites.items()},
+                       **({"crashed": tuple(crashed)} if crashed else {})}
     return "fail", dict(found, steps=steps)
 
 
@@ -9577,7 +9600,7 @@ def ws_check_base_verdict(repo: str, commit: str, github) -> tuple[str, dict]:
     test_demand_scaler.py (leo-workspace tools/ws_check_collect.py quiet), 16 of 17 FAIL lines, and every
     leo-workspace PR was refused "its failing tests cannot be listed" on main's run, not its own."""
     try:
-        return ws_check_verdict(repo, commit, github)
+        return ws_check_verdict(repo, commit, github, base=True)
     except Refused as error:
         return "none", {"why": f"its verdict cannot be read ({str(error)[:300]})", "url": "", "unreadable": True}
 

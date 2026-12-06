@@ -10251,6 +10251,35 @@ class WsCheckPerTest(unittest.TestCase):
         with self.assertRaisesRegex(excuse.Refused, "its failing tests cannot be listed"):
             self.judge()
 
+    def test_a_crashed_unit_in_mains_verdict_leaves_its_other_units_read(self):
+        # Incident 2026-12-06, lw#19323 at cc451515, red_not_excused at 02:04Z and 02:10Z: "none of the 100 newest main
+        # commits has a ws-check verdict to compare with (2 unreadable, first e51261b31459: ... [test_perf_vm_replay.py]'
+        # crashed (perf-vm-replay: {... Segmentation fault ...})". main's only two verdicts each had one unit print a
+        # crash, which made the whole verdict unreadable; the head's reds were in other units.
+        perf = ['perf-vm-replay: {"frame_p95_ms": null, "error": "the replay wrote no reading in 2 tries: panic: '
+                'Segmentation fault at address 0x0 | Bun v1.4.4 (Linux x64)"}', *self.ws_deploy("test_replay")]
+        self.gh.verdict(self.gh.TIP, 2, {self.DEPLOY: {"test_a.py": self.ws_deploy("test_a"),
+                                                       "test_perf_vm_replay.py": perf}})
+        self.gh.verdict(HEAD, 1, {self.DEPLOY: {"test_a.py": self.ws_deploy("test_a")}})
+        audit = self.judge()
+        self.assertIn(f"excused 'ws-check': every failure on {HEAD[:12]} is red on main too", audit[0])
+        kind, verdict = excuse.ws_check_base_verdict(self.gh.REPO, self.gh.TIP, self.gh)
+        self.assertEqual(kind, "fail")
+        self.assertIn("test_perf_vm_replay.py", verdict["steps"][self.DEPLOY]["crashed"][0])
+        # The crashed unit itself is no evidence: a head red there is not excused by it.
+        self.gh.verdict(HEAD, 1, {self.DEPLOY: {"test_perf_vm_replay.py": self.ws_deploy("test_replay")}})
+        with self.assertRaises(excuse.Refused):
+            self.judge()
+        # The head's own crash is refused as before.
+        self.gh.verdict(HEAD, 1, {self.DEPLOY: {"test_perf_vm_replay.py": perf}})
+        with self.assertRaisesRegex(excuse.Refused, "a crash is never a base red"):
+            self.judge()
+        # A main verdict whose every unit of the step crashed is still passed over (none left to compare with).
+        self.gh.verdict(self.gh.TIP, 2, {self.DEPLOY: {"test_perf_vm_replay.py": perf}})
+        self.gh.verdict(HEAD, 1, {self.DEPLOY: {"test_a.py": self.ws_deploy("test_a")}})
+        with self.assertRaisesRegex(excuse.Refused, "1 unreadable, first .*crashed \\(perf-vm-replay"):
+            self.judge()
+
     def test_a_test_list_that_disagrees_with_its_summary_is_not_excused(self):
         red = {self.DEPLOY: self.ws_deploy("test_a")}
         self.gh.verdict(self.gh.TIP, 2, red)
