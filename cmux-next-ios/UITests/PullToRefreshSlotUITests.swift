@@ -10,9 +10,12 @@ import XCTest
 /// - while the wheel turns, the rows rest a 60 pt slot lower than before the pull, under the wheel;
 /// - frame by frame (the app's DEBUG ledger, read from the drawn layers), the wheel never drew over the
 ///   first row or header while it turned or shrank away;
-/// - the wheel turned at least as long as the read, and a read that answers at once still holds the rows
-///   in the slot for Mail's 0.7 s after the finger lifts;
-/// - once done, the rows are back where they were.
+/// - a read that answers at once still holds the rows in the slot for Mail's 0.7 s after the finger lifts,
+///   and none holds them past `ListPullToRefresh.longestHoldAfterLift` (2 s) after it: a read that never
+///   answers (Aziz's iPhone, 2026-12-05, Workspaces: "it also gets stuck on spinning every time") ends
+///   there too, the read carrying on unseen;
+/// - once done, the rows are back where they were and stay there: the slot never opens again without
+///   a new pull.
 /// Frames of each moment are attached; the run's video is the frame-by-frame proof.
 final class PullToRefreshSlotUITests: XCTestCase {
     override func setUp() {
@@ -28,6 +31,8 @@ final class PullToRefreshSlotUITests: XCTestCase {
     @MainActor func testHomeOneRowDark() { home(mode: "dark", rows: 1) }
     /// The Mac's link down (kept rows under "Can't reach"): the pull reconnects, the toast it had stays.
     @MainActor func testHomeLinkDownDark() { home(mode: "dark", demo: "retry-home-offline") }
+    /// A read that never answers: the wheel goes 2 s after the lift.
+    @MainActor func testHomeReadNeverAnswersLight() { home(mode: "light", rows: 1, fetch: 600) }
 
     // MARK: Workspaces
 
@@ -39,6 +44,8 @@ final class PullToRefreshSlotUITests: XCTestCase {
     @MainActor func testWorkspacesLargeTypeDark() { workspaces(mode: "dark", largeType: true) }
     /// A read that answers at once: Mail's hold, not a flick of the wheel.
     @MainActor func testWorkspacesInstantReadLight() { workspaces(mode: "light", fetch: 0) }
+    /// A read that never answers (Aziz's iPhone, 2026-12-05): the wheel goes 2 s after the lift.
+    @MainActor func testWorkspacesReadNeverAnswersDark() { workspaces(mode: "dark", fetch: 600) }
 
     // MARK: The screens
 
@@ -56,7 +63,7 @@ final class PullToRefreshSlotUITests: XCTestCase {
         defer { app.terminate() }
         let row = app.buttons[rows == nil ? "home.row.stress-4" : "home.row.stress-0"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 30), "Home's rows\n\(app.debugDescription)")
-        let name = "home\(rows.map { "-\($0)row" } ?? "")\(demo == "home-pull-refresh" ? "" : "-linkdown")-\(mode)"
+        let name = "home\(rows.map { "-\($0)row" } ?? "")\(demo == "home-pull-refresh" ? "" : "-linkdown")\(fetch > 60 ? "-noanswer" : "")-\(mode)"
         pull(app, row: row, name: name, fetch: fetch, start: CGVector(dx: 0.33, dy: 0.25))
     }
 
@@ -74,7 +81,7 @@ final class PullToRefreshSlotUITests: XCTestCase {
         defer { app.terminate() }
         let row = app.buttons["workspace.row.ws-cmux"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 30), "the Workspaces rows\n\(app.debugDescription)")
-        let name = "workspaces\(demo == nil ? "" : "-linkdown")\(largeType ? "-largetype" : "")\(fetch == 0 ? "-instant" : "")-\(mode)"
+        let name = "workspaces\(demo == nil ? "" : "-linkdown")\(largeType ? "-largetype" : "")\(fetch == 0 ? "-instant" : "")\(fetch > 60 ? "-noanswer" : "")-\(mode)"
         pull(app, row: row, name: name, fetch: fetch, start: CGVector(dx: 0.5, dy: 0.3))
     }
 
@@ -113,28 +120,38 @@ final class PullToRefreshSlotUITests: XCTestCase {
         // before the pull, never back up under the wheel. The pull arms about 3 s before the finger
         // lifts (the slow drag goes on to the bottom of the screen), so the read's `fetch` seconds
         // end about `fetch - 3` s after the lift: 1.5 s of samples are all inside it.
+        // Only reads that came back within 1.9 s of the lift count: before the 2 s deadline can close the
+        // slot. On a loaded host one read of the row takes most of a second (aws-m4pro-8, 2026-12-06: two
+        // reads in 1.5 s, the second back after the close had begun).
         var during: [CGFloat] = []
         if fetch > 0 {
             while Date().timeIntervalSince(lifted) < 1.5 {
-                during.append(row.frame.minY - rest)
-                if during.count == 2 { attach(app, "\(name)-2-refreshing") }
+                let moved = row.frame.minY - rest
+                guard Date().timeIntervalSince(lifted) < 1.9 else { break }
+                during.append(moved)
+                if during.count == 1 { attach(app, "\(name)-2-refreshing") }
             }
         } else {
             attach(app, "\(name)-2-refreshing")
         }
-        let ended = waitUntil(timeout: fetch + 8) { self.ledger(app).ended - before.ended >= 1 }
+        // Never past the deadline, 2 s after the lift, whatever the read does. The wheel's own end (its
+        // trace's `E`), not the read's: a read that never answers never counts as ended.
+        let ended = waitUntil(timeout: 8) { self.ledger(app).liftToEndMs >= 0 }
         let back = waitUntil(timeout: 5) { abs(row.frame.minY - rest) < 2 }
-        sleep(1)
+        // At rest it stays: the slot never opens again without a new pull (a 2 s watch).
+        var afterwards: [CGFloat] = []
+        let watched = Date()
+        while Date().timeIntervalSince(watched) < 2 { afterwards.append(row.frame.minY - rest) }
         let after = ledger(app)
         attach(app, "\(name)-3-done")
         // The record first, so a failing run keeps the wheel's trace.
-        let record = XCTAttachment(string: "\(name): before \(before.raw) | after \(after.raw) | rows moved during the refresh \(during) | rest \(rest), top \(top), now \(row.frame.minY)")
+        let record = XCTAttachment(string: "\(name): before \(before.raw) | after \(after.raw) | rows moved during the refresh \(during) | after it \(afterwards) | rest \(rest), top \(top), now \(row.frame.minY)")
         record.name = "\(name)-ledger"
         record.lifetime = .keepAlways
         add(record)
 
         if fetch > 0 {
-            XCTAssertGreaterThanOrEqual(during.count, 2, "\(name): no frame read while the refresh ran")
+            XCTAssertGreaterThanOrEqual(during.count, 1, "\(name): no frame read while the refresh ran")
             for (index, moved) in during.enumerated() {
                 XCTAssertGreaterThan(moved, 45, "\(name): sample \(index), the rows were \(moved) pt under where they rest, "
                     + "not a slot lower: they sprang back under the wheel (or the search field went); samples \(during); \(after)")
@@ -150,13 +167,32 @@ final class PullToRefreshSlotUITests: XCTestCase {
         XCTAssertEqual(after.overlapFrames, 0, "\(name): the wheel drew over the first row in \(after.overlapFrames) frames "
             + "(closest \(after.minClearance) pt); \(after)")
         XCTAssertGreaterThanOrEqual(after.minClearance, 0, "\(name): the wheel reached \(-after.minClearance) pt over the first row; \(after)")
-        XCTAssertGreaterThanOrEqual(after.lastTurnMs, Int(fetch * 1_000), "\(name): the wheel stopped before the read answered; \(after)")
+        // From the lift (the trace's last `L` before its `E`): Mail's 0.7 s hold at least. A read longer than
+        // the deadline (every case but the instant read: its `fetch` seconds end about `fetch - 1.5` s after
+        // the lift) is ended by the deadline (the trace's `D`), not by the read. The bound allows the deadline
+        // 1.5 s late: the UI test's own reads of the app hold its main actor on a loaded host (2.93 s on
+        // aws-m4pro-8 on 2026-12-06; 2.0 to 2.1 s on an idle one); #75220's control ended a 6 s read 4.98 s
+        // after the lift, and never ended one that never answers.
+        let liftToEnd = after.liftToEndMs
+        XCTAssertGreaterThanOrEqual(liftToEnd, 650, "\(name): the refresh ended \(liftToEnd) ms after the lift, before Mail's hold; \(after)")
+        XCTAssertLessThanOrEqual(liftToEnd, 3_500, "\(name): the wheel turned \(liftToEnd) ms after the lift, past the 2 s deadline; \(after)")
+        if fetch > 3 {
+            XCTAssertTrue(after.endedByDeadline, "\(name): a \(fetch) s read ended the refresh, not the 2 s deadline; \(after)")
+        }
         if fetch == 0 {
             // Mail's hold: the finger lifts at least 0.25 s after the arm, then 0.7 s at rest.
             XCTAssertGreaterThanOrEqual(after.lastTurnMs, 900, "\(name): an instant read flicked the wheel (\(after.lastTurnMs) ms); \(after)")
         }
-        XCTAssertLessThan(after.lastTurnMs, Int(fetch * 1_000) + 5_000, "\(name): the wheel kept turning; \(after)")
+        if fetch > 60 {
+            XCTAssertLessThan(after.lastTurnMs, 10_000, "\(name): the wheel waited for a read that never answered; \(after)")
+        }
         XCTAssertLessThan(abs(row.frame.minY - rest), 2, "\(name): the rows did not go back where they rest")
+        for (index, moved) in afterwards.enumerated() where abs(moved) >= 2 {
+            XCTFail("\(name): after the refresh, sample \(index) had the rows \(moved) pt from where they rest: the slot opened "
+                + "again with no pull; samples \(afterwards); \(after)")
+            break
+        }
+        XCTAssertEqual(ledger(app).began - before.began, 1, "\(name): a refresh started again with no pull; \(ledger(app))")
     }
 
     // MARK: Readout
@@ -171,6 +207,25 @@ final class PullToRefreshSlotUITests: XCTestCase {
         var wheelFrames: Int { values["wheelFrames"] ?? 0 }
         var overlapFrames: Int { values["overlapFrames"] ?? -1 }
         var minClearance: Int { values["minClearance"] ?? -999 }
+        /// From the finger's lift to the refresh's end, in ms: the trace's last `L` step before its `E`
+        /// (`STEP,tMS,...`, the times from the refresh's start); -1 without them.
+        var liftToEndMs: Int {
+            guard let trace = raw.components(separatedBy: " trace=").last?.components(separatedBy: " | ").first else { return -1 }
+            var lift: Int?
+            for step in trace.split(separator: ";") {
+                let fields = step.split(separator: ",")
+                guard let head = fields.first, fields.count > 1, fields[1].hasPrefix("t"), let t = Int(fields[1].dropFirst()) else { continue }
+                if head.hasPrefix("L"), t < 100_000 { lift = t }
+                if head == "E", let lift { return t - lift }
+            }
+            return -1
+        }
+
+        /// The trace has the deadline's step (`D`): the refresh ended at ``ListPullToRefresh/longestHoldAfterLift``.
+        var endedByDeadline: Bool {
+            guard let trace = raw.components(separatedBy: " trace=").last?.components(separatedBy: " | ").first else { return false }
+            return trace.split(separator: ";").contains { $0.split(separator: ",").first == "D" }
+        }
 
         init(_ raw: String) {
             self.raw = raw

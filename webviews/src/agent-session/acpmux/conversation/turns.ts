@@ -101,7 +101,6 @@ import { currentLanguage, translatorFor } from "../i18n";
 import { writeCall } from "./writeLabelModel";
 import { oneRowPerCall } from "./oneRowPerCall.experiment";
 import { MEMORY_OFFER } from "./memoryInbox";
-import { PROMPT_COACH } from "./promptCoach";
 import { PRESET_APPROVAL } from "./presetApproval";
 import { githubConnectNeed } from "./githubConnect";
 
@@ -3537,8 +3536,6 @@ const staysOut = (row: AcpmuxRow) =>
   row.kind === SINCE_DIVIDER ||
   // A memory offer awaits Accept or Dismiss (MemoryOfferCard.tsx).
   row.kind === MEMORY_OFFER ||
-  // A prompt coach card is about the chat's first prompt (PromptCoachCard.tsx).
-  row.kind === PROMPT_COACH ||
   // A preset approval awaits Approve or Not now (PresetApprovalCard.tsx).
   row.kind === PRESET_APPROVAL ||
   // A policy the harness cannot keep: the agent runs without the asks the person chose.

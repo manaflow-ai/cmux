@@ -137,9 +137,34 @@ impl Daemon {
     /// One request to this daemon over a local connection of the person's own, as the app
     /// sends it: its result, or its error.
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, Value> {
+        self.request_from(None, method, params).await
+    }
+
+    /// One request over a local connection that first says, at `initialize`, who it is (`hello`:
+    /// an agent's shell, with its proven chat or none): its result, or its error.
+    pub async fn request_from(
+        &self,
+        hello: Option<Value>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, Value> {
         let (tx, in_rx) = tokio::sync::mpsc::channel(8);
         let (out_tx, mut rx) = tokio::sync::mpsc::channel(4096);
         tokio::spawn(serve_connection_with(self.hub.clone(), in_rx, out_tx, Origin::Local));
+        if let Some(hello) = hello {
+            tx.send(Message::request(0, "initialize", hello).to_line()).await.expect("listens");
+            let greeted = async {
+                loop {
+                    let line = rx.recv().await.expect("the connection stays open");
+                    let message: Value = serde_json::from_str(&line).expect("a JSON line");
+                    if message.get("id") == Some(&json!(0)) && message.get("method").is_none() {
+                        assert!(message.get("error").is_none(), "initialize: {message}");
+                        return;
+                    }
+                }
+            };
+            tokio::time::timeout(super::logs::DEADLINE, greeted).await.expect("initialized");
+        }
         tx.send(Message::request(1, method, params).to_line()).await.expect("the daemon listens");
         let reply = async {
             loop {
