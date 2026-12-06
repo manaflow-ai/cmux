@@ -541,6 +541,17 @@ impl Mux {
                 }
                 Err(refusal) => refuse(refusal).await,
             },
+            // A daemon that handed its listeners to the one replacing it (RFD 0082 path 5)
+            // takes no new acpmux stream: one would ride this daemon's circuit to the listener
+            // and end with it as it exits, mid-handshake. Any refusal sends the dialer to a
+            // fresh circuit, which the relay gives the new daemon's registration.
+            Ok(CircuitService::Acpmux) if incoming.carrier.handover.on() => {
+                refuse(ServiceRefusal::new(
+                    "service.handed_over",
+                    "this daemon handed its listeners to the one replacing it",
+                ))
+                .await
+            }
             // The acpmux listener, reached as a plain circuit with no hello reaches it: the
             // peer link and its hub probe ride the pair's one kept circuit.
             Ok(CircuitService::Acpmux)

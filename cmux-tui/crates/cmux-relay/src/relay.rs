@@ -886,9 +886,6 @@ impl Relay {
             });
 
         let mut replaced = None;
-        // The slot's circuits no daemon joined yet, offered again to this registration once it
-        // replaced another (RFD 0082 path 5): the daemon it replaces may have left them for it.
-        let mut reoffered = Vec::new();
         {
             let mut state = self.inner.state.lock().await;
             if let Some((existing_ticket, existing_peer)) = state
@@ -905,17 +902,6 @@ impl Relay {
                 }
                 state.attachments.remove(&existing_peer.id);
                 replaced = Some(existing_peer);
-                reoffered = state
-                    .circuits
-                    .iter()
-                    .filter(|(_, c)| c.slot == slot && c.daemon.is_none())
-                    .map(|(id, c)| RelayControl::Incoming {
-                        circuit: id.clone(),
-                        lane: c.lane.clone(),
-                        generation: c.generation,
-                        join_ticket: c.daemon_join_ticket.clone(),
-                    })
-                    .collect();
             } else if state.controls.len() >= self.inner.config.max_slots {
                 return Err(RelayError::capacity(
                     "slot-limit",
@@ -956,17 +942,9 @@ impl Relay {
         let lease_seconds =
             deadline.saturating_duration_since(instant_now).as_secs().min(u64::from(u32::MAX))
                 as u32;
-        if let Err(error) =
-            peer.send_control(RelayControl::Registered { lease_seconds, reoffers: true })
-        {
+        if let Err(error) = peer.send_control(RelayControl::Registered { lease_seconds }) {
             self.disconnect(peer.id).await;
             return Err(error);
-        }
-        for incoming in reoffered {
-            if let Err(error) = peer.send_control(incoming) {
-                self.disconnect(peer.id).await;
-                return Err(error);
-            }
         }
         Ok(())
     }
