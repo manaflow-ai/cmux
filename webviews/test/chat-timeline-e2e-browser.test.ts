@@ -172,20 +172,35 @@ await requireBrowserLane("chat-timeline-e2e-browser.test.ts", async () => {
           expect(anchorAfter).not.toBeNull();
           expect(Math.abs(anchorAfter! - anchorBefore!.top)).toBeLessThanOrEqual(1.5);
 
-          // 4. Scroll up toward top to trigger older pagination cleanly without blank frames
+          // 4. Scroll up toward top to trigger older pagination, verify older rows arrive, and verify left minimap rail
+          const earliestBeforePage = await page.evaluate((rowSel) => {
+            const ids = [...document.querySelectorAll<HTMLElement>(rowSel)]
+              .map((el) => el.dataset.rowId ?? "")
+              .filter(Boolean);
+            return ids[0] ?? "";
+          }, TRANSCRIPT_ROW);
           await page.evaluate(() => {
             const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
             scroller.scrollTop = 20;
           });
-          await page.waitForFunction((rowSel) => {
-            const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
-            if (!scroller) return false;
-            const box = scroller.getBoundingClientRect();
-            return [...document.querySelectorAll<HTMLElement>(rowSel)].some((el) => {
-              const r = el.getBoundingClientRect();
-              return r.bottom > box.top && r.top < box.bottom && r.height > 0;
-            });
-          }, TRANSCRIPT_ROW);
+          await page.waitForFunction(
+            ({ rowSel, prevFirst }) => {
+              const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
+              if (!scroller) return false;
+              const rows = [...document.querySelectorAll<HTMLElement>(rowSel)];
+              const firstId = rows[0]?.dataset.rowId ?? "";
+              const box = scroller.getBoundingClientRect();
+              const hasVisible = rows.some((el) => {
+                const r = el.getBoundingClientRect();
+                return r.bottom > box.top && r.top < box.bottom && r.height > 0;
+              });
+              return hasVisible && firstId !== "" && firstId !== prevFirst;
+            },
+            { rowSel: TRANSCRIPT_ROW, prevFirst: earliestBeforePage },
+            { timeout: 10_000 },
+          );
+          const minimapTicks = await page.locator(".acpmux-minimap__tick").count();
+          expect(minimapTicks).toBeGreaterThanOrEqual(2);
 
           // 5. Click Jump to Latest and verify return to bottom
           await page.locator(JUMP_LATEST_SHOWN).click();
@@ -193,6 +208,18 @@ await requireBrowserLane("chat-timeline-e2e-browser.test.ts", async () => {
             const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
             return Boolean(scroller && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 80);
           });
+
+          // 5b. Click the "Worked for ..." fold toggle and verify folded tool content expands and collapses
+          const foldTrigger = page.locator("button.cv-fold-summary, .cv-worked button, button[aria-expanded]").last();
+          expect(await foldTrigger.count()).toBeGreaterThan(0);
+          const wasExpanded = await foldTrigger.getAttribute("aria-expanded");
+          await foldTrigger.click();
+          await nextFrame(page);
+          await nextFrame(page);
+          const afterToggle = await foldTrigger.getAttribute("aria-expanded");
+          expect(afterToggle).not.toBe(wasExpanded);
+          await foldTrigger.click();
+          await nextFrame(page);
 
           // 6. Roving keyboard navigation + Shift range selection
           const firstRow = page.locator(TRANSCRIPT_ROW).last();

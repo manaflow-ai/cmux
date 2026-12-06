@@ -76,7 +76,6 @@
   background: transparent;
   color: var(--agent-muted);
   font: inherit;
-  cursor: pointer;
 }
 
 .ui-chat-trace-panel {

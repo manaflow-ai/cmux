@@ -11,16 +11,17 @@ import {
 import { attachViewportListeners } from "./chatVirtualListeners";
 import {
   EMPTY_SNAPSHOT,
-  JUMP_HIDE_THRESHOLD,
+  attachAndMeasureVirtualNode,
   buildChatSnapshot,
   captureViewportAnchor,
+  computeDomFollowTransition,
   measureChatElement,
-  measureChatElementSync,
   observeChatViewportRect,
   reconcileVirtualNodes,
   resolveAnchoredScroll,
   sameSnapshot,
   scrollChatElement,
+  shouldAdjustChatScrollOnResize,
   type ChatVirtualSnapshot,
   type ChatVirtualizerOptions,
   type ParkedAnchor,
@@ -62,6 +63,8 @@ export class ChatVirtualStore {
     this.initialIndex = initial.initialIndex;
     this.initialOffsetInItem = initial.initialOffsetInItem ?? 0;
     this.virtualizer = new Virtualizer<HTMLDivElement, HTMLElement>(this.buildOptions(initial));
+    this.virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
+      shouldAdjustChatScrollOnResize(this.isFollowingState, item, instance);
     this.refreshSnapshot(false);
   }
 
@@ -180,32 +183,23 @@ export class ChatVirtualStore {
 
   private reconcileFromDom(): void {
     const el = this.scrollElement;
-    if (!el || !this.mounted) return;
-    const totalSize = this.virtualizer.getTotalSize();
-    const viewportHeight = el.clientHeight;
-    if (viewportHeight <= 0) return;
+    if (!el || !this.mounted || el.clientHeight <= 0) return;
     const scrollTop = el.scrollTop;
-    const distanceFromEnd = Math.max(0, Math.max(totalSize, el.scrollHeight) - viewportHeight - scrollTop);
-    const showThreshold = this.latestOptions.scrollEndThreshold ?? 80;
-    const movedUp = scrollTop < this.lastKnownScrollTop - 0.5;
-    const movedDown = scrollTop > this.lastKnownScrollTop + 0.5;
-    const scrollMoved = movedUp || movedDown;
+    const transition = computeDomFollowTransition({
+      scrollTop,
+      lastKnownScrollTop: this.lastKnownScrollTop,
+      totalSize: this.virtualizer.getTotalSize(),
+      scrollHeight: el.scrollHeight,
+      viewportHeight: el.clientHeight,
+      showThreshold: this.latestOptions.scrollEndThreshold ?? 80,
+      parkedExplicitly: this.parkedExplicitly,
+    });
     this.lastKnownScrollTop = scrollTop;
-
-    if (movedUp && distanceFromEnd > JUMP_HIDE_THRESHOLD) {
+    if (transition === "unfollow") {
       this.parkedExplicitly = false;
       this.setFollowing(false);
       this.captureParkedAnchor();
-    } else if (scrollMoved && distanceFromEnd > showThreshold) {
-      this.parkedExplicitly = false;
-      this.setFollowing(false);
-      this.captureParkedAnchor();
-    } else if (
-      movedDown &&
-      distanceFromEnd <= JUMP_HIDE_THRESHOLD &&
-      !this.parkedExplicitly &&
-      totalSize > viewportHeight
-    ) {
+    } else if (transition === "follow") {
       this.setFollowing(true);
     } else if (!this.isFollowingState) {
       this.captureParkedAnchor();
@@ -293,6 +287,11 @@ export class ChatVirtualStore {
   };
 
   updateOptions(opts: ChatVirtualizerOptions): void {
+    const prev = this.latestOptions;
+    const structural =
+      prev.count !== opts.count ||
+      prev.paddingStart !== opts.paddingStart ||
+      prev.paddingEnd !== opts.paddingEnd;
     this.latestOptions = opts;
     this.onWriteScrollTop = opts.onWriteScrollTop;
     this.onFollowingChange = opts.onFollowingChange;
@@ -305,11 +304,13 @@ export class ChatVirtualStore {
         this.lastKnownScrollTop = liveTop;
         this.notifyVirtualOffset?.(liveTop, false);
         this.captureParkedAnchor();
+      } else if (structural && !this.parkedAnchor) {
+        this.captureParkedAnchor();
       }
     }
     this.virtualizer.setOptions(this.buildOptions(opts));
     this.virtualizer._willUpdate();
-    this.reconcileMountedMeasurements();
+    if (structural) this.reconcileMountedMeasurements();
     this.applyInitialPosition(opts.count);
     this.refreshSnapshot(true);
   }
@@ -336,23 +337,14 @@ export class ChatVirtualStore {
     }
   }
 
-  readonly measureElement = (node: HTMLElement | null): void => {
-    if (!node) {
-      if (this.mounted) this.virtualizer.measureElement(null);
-      return;
-    }
-    const keyAttr = node.getAttribute("data-virtual-key");
-    if (keyAttr !== null) this.mountedNodes.set(keyAttr, node);
-    const index = Number(node.getAttribute("data-index"));
-    if (!Number.isFinite(index) || index < 0 || index >= this.virtualizer.options.count) return;
-    if (keyAttr !== null && String(this.virtualizer.options.getItemKey(index)) !== keyAttr) return;
-    if (this.mounted) {
-      this.virtualizer.measureElement(node);
-      this.observedNodes.add(node);
-    }
-    const measured = measureChatElementSync(node, this.virtualizer);
-    if (measured !== undefined) this.virtualizer.resizeItem(index, measured);
-  };
+  readonly measureElement = (node: HTMLElement | null): (() => void) | void =>
+    attachAndMeasureVirtualNode({
+      node,
+      mounted: this.mounted,
+      virtualizer: this.virtualizer,
+      mountedNodes: this.mountedNodes,
+      observedNodes: this.observedNodes,
+    });
 
   readonly park = (): void => {
     this.parkedExplicitly = true;
@@ -394,4 +386,5 @@ export class ChatVirtualStore {
   readonly getVirtualItemForOffset = (offset: number): VirtualItem | undefined =>
     this.virtualizer.getVirtualItemForOffset(offset);
   readonly getItemStart = (index: number): number | undefined => this.virtualizer.measurementsCache[index]?.start;
+  readonly getItemEnd = (index: number): number | undefined => this.virtualizer.measurementsCache[index]?.end;
 }

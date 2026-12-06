@@ -29,7 +29,6 @@ import type { IncomingMessage, IncomingPrompt } from "./conversation/incomingMes
 import type { InboxNotice } from "./conversation/inboxNotice";
 import type { HookRun } from "./conversation/hookRun";
 import type { MemoryOffer } from "./conversation/memoryInbox";
-import type { PromptCoach } from "./conversation/promptCoach";
 import type { PresetApproval } from "./conversation/presetApproval";
 import type { TurnCopyPart } from "./conversation/turnCopy";
 import type { LiveWait } from "./conversation/liveWait";
@@ -454,6 +453,10 @@ export type ClaimCheck = {
 /// The chat a fork came from, for the "Forked from" row (direct.ts `forked`): its session and title
 /// (conversation/ForkedFromLine.tsx links it).
 export type ForkedFrom = { parentId: string; chat: string };
+/// One side of a model switch: the harness and, when known, the model it ran.
+export type ModelSwitchSide = { harness: string; model?: string };
+/// A switch onto another harness's model (a fork onto it: `forked` with `harness` and `fromHarness`).
+export type ModelSwitch = { from: ModelSwitchSide; to: ModelSwitchSide };
 
 /// The person's own prompt (here or on another device), not another agent's message, task result or
 /// bookkeeping: what prompt recall and the scroll rail keep.
@@ -475,6 +478,9 @@ export type AcpmuxRow = {
   text?: string;
   /// A fork's "Forked from" notice: the chat its name links to (conversation/ForkedFromLine.tsx).
   forkedFrom?: ForkedFrom;
+  /// A model switch's line in place of "Forked from": from which model to which
+  /// (conversation/ModelSwitchLine.tsx).
+  modelSwitch?: ModelSwitch;
   /// A fork's parent harness id (`forked.fromHarness`, else the listed parent's harness), so
   /// copied historical failures above the divider still attribute to it.
   forkFromHarness?: string;
@@ -513,8 +519,6 @@ export type AcpmuxRow = {
   planBuild?: PlanBuild;
   /// A memory inbox row's offer (conversation/memoryInbox.ts): facts for the instructions file.
   memory?: MemoryOffer;
-  /// A prompt coach row's rewrite of the chat's first prompt (conversation/promptCoach.ts).
-  coach?: PromptCoach;
   /// A no-prompt preset's approval card (conversation/presetApproval.ts): the preset an agent tried to
   /// start a chat on another machine from, and the person's answer.
   presetApproval?: PresetApproval;
@@ -1151,6 +1155,8 @@ export type AcpmuxCatalogModel = {
   contextWindow?: number;
   /** The catalog release an alias stands for (picker catalog alias rows). */
   release?: string;
+  /** The Cloud plan's included model (cloudV2Inference.ts): this note beside its name, and its row leads the list. */
+  included?: string;
 };
 
 /// A change to a waiting prompt (`_acpmux/queue_edit`): text, place (0 runs next), send now (steered into
@@ -1311,8 +1317,9 @@ export type AcpmuxSnapshot = {
   /// Who else has a shared chat open and who types (multiplayer/participants.ts).
   presence?: ChatPresence;
   /// A Fork Conversation acpmux hasn't answered, since when (Unix ms): the line above the composer with
-  /// Cancel (ForkPendingLine.tsx).
-  forkPending?: { since: number };
+  /// Cancel (ForkPendingLine.tsx). `switching`: a switch onto another harness's model
+  /// (`forkTo`), which the line names as a switch, not a fork.
+  forkPending?: { since: number; switching?: true };
   /// Present only with an acpmux workflow event; Labs surface hidden otherwise.
   workflow?: AcpmuxWorkflowWire;
   /** Peer names the acpmux daemon advertises, including peers without chats. */

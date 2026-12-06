@@ -178,7 +178,12 @@ export function MessageScrollerItem({
   const itemNodeRef = useRef<HTMLElement | null>(null);
   const attachItem = (node: HTMLElement | null) => {
     itemNodeRef.current = node;
-    measureElement(node);
+    const cleanup = measureElement(node);
+    if (!node) return;
+    return () => {
+      if (itemNodeRef.current === node) itemNodeRef.current = null;
+      cleanup?.();
+    };
   };
 
   // Re-measure already-mounted rows synchronously before paint when content/gap/expansion/index changes.

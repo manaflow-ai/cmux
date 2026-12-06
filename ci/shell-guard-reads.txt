@@ -129,6 +129,7 @@ plans/cmux-next/web-ota.md
 schemas/keymap/key-styles.json
 scripts/agent-pane/bundle.mjs
 scripts/agent-pane/paneCssComments.mjs
+scripts/agent-pane/prerenderNewTab.mjs
 scripts/agent-pane/snapshotCss.mjs
 scripts/agent-pane/tailwind-css.mjs
 scripts/blacksmith-testbox-busy.sh
@@ -479,6 +480,7 @@ scripts/measure/swap-nightly.sh
 scripts/measure/tests/build-tree-removal.test.py
 scripts/mobile-bench/cut.py
 scripts/mobile-dev-launch.sh
+scripts/new-cmux-worktree.sh
 scripts/pages/bundle.mjs
 scripts/pages/gen-strings.mjs
 scripts/pages/pack-pages.mjs

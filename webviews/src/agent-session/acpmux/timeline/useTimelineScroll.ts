@@ -1,6 +1,6 @@
 // Viewport scroll handler for ChatTimeline: tracks following state, debounced session-restore
 // anchor, visible row reporting, and bidirectional history pagination directly in onScroll (zero useEffect).
-import { useRef, type UIEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, type UIEvent } from "react";
 import type { ChatVirtualizerHandle } from "../../../ui/chat/useChatVirtualizer";
 import type { AcpmuxRow } from "../model";
 import { SCROLL_ANCHOR_SETTLE_MS } from "../virtualTranscriptModel";
@@ -47,6 +47,23 @@ export function useTimelineScroll({
   const newerInFlightRef = useRef(false);
   const anchorTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const seenRangeRef = useRef<string>("");
+  const liveRowsRef = useRef(rows);
+  const liveOnAnchorRef = useRef(onAnchor);
+
+  useLayoutEffect(() => {
+    liveRowsRef.current = rows;
+    liveOnAnchorRef.current = onAnchor;
+  }, [rows, onAnchor]);
+
+  useEffect(
+    () => () => {
+      if (anchorTimerRef.current !== undefined) {
+        clearTimeout(anchorTimerRef.current);
+        anchorTimerRef.current = undefined;
+      }
+    },
+    [sessionId],
+  );
 
   return function syncTimelineScroll(event: UIEvent<HTMLDivElement>) {
     const node = event.currentTarget;
@@ -69,18 +86,23 @@ export function useTimelineScroll({
       }
     }
 
-    // Debounced settled scroll anchor for session restore.
+    // Debounced settled scroll anchor for session restore using live post-settle DOM and rows.
     if (onAnchor) {
       if (anchorTimerRef.current !== undefined) clearTimeout(anchorTimerRef.current);
       anchorTimerRef.current = setTimeout(() => {
         anchorTimerRef.current = undefined;
-        if (atEndNow) {
-          onAnchor(null);
+        const report = liveOnAnchorRef.current;
+        if (!report || !node.isConnected) return;
+        const settledTop = node.scrollTop;
+        const settledAtEnd = node.scrollHeight - node.clientHeight - settledTop <= SCROLL_END_THRESHOLD;
+        if (settledAtEnd) {
+          report(null);
           return;
         }
-        const topItem = virtualizer.getVirtualItemForOffset(node.scrollTop);
-        const topRow = topItem ? rows[topItem.index] : undefined;
-        onAnchor(topItem && topRow ? { rowId: topRow.id, offset: node.scrollTop - topItem.start } : null);
+        const liveRows = liveRowsRef.current;
+        const topItem = virtualizer.getVirtualItemForOffset(settledTop);
+        const topRow = topItem ? liveRows[topItem.index] : undefined;
+        report(topItem && topRow ? { rowId: topRow.id, offset: settledTop - topItem.start } : null);
       }, SCROLL_ANCHOR_SETTLE_MS);
     }
 

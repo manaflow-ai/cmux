@@ -54,7 +54,6 @@ export function JumpToLatest({
           data-focus-ring="none"
           style={lift > 0 ? ({ "--acpmux-dock-space": `${lift}px` } as React.CSSProperties) : undefined}
           aria-label={label}
-          title={label}
           inert={!shown}
           onClick={(event) => onJump(event.currentTarget === document.activeElement)}
         >
@@ -102,7 +101,6 @@ export function JumpUp({
         data-focus-ring="none"
         style={lift > 0 ? ({ "--acpmux-dock-space": `${lift}px` } as React.CSSProperties) : undefined}
         aria-label={label}
-        title={label}
         inert={!shown}
         onClick={onJump}
       >

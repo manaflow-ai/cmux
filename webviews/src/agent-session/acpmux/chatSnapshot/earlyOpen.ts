@@ -14,13 +14,7 @@
 // showing the rendered appearance and the bare interactivity or whatever and then gradually loading
 // the rest in but still doing that asap"). Shared by the boot script and the bundle, so it imports
 // only modules that import nothing (attachParams.ts, initializeParams.ts).
-import {
-  FIRST_PAGE_BYTES,
-  FIRST_PAGE_RECORDS,
-  HOLD_ATTACH_CAPABILITY,
-  SETTLED_ATTACH_CAPABILITY,
-  plainAttach,
-} from "../attachParams";
+import { HOLD_ATTACH_CAPABILITY, OPEN_PAGE_BYTES, SETTLED_ATTACH_CAPABILITY, plainAttach } from "../attachParams";
 import { initializeParams } from "../initializeParams";
 
 /// The global the boot script sets: the early asks and whether the bundle took them.
@@ -209,10 +203,7 @@ function startWire(connection: number, ready: Record<string, unknown>, now: () =
       wire.inbox.push(event);
       if (answered || wire.taken || !opensChat) return;
       for (const frame of event.frames ?? []) {
-        let reply: {
-          id?: unknown;
-          result?: { _meta?: { acpmux?: { capabilities?: unknown; origin?: unknown; v2Surfaces?: unknown } } };
-        };
+        let reply: { id?: unknown; result?: { _meta?: { acpmux?: { capabilities?: unknown; origin?: unknown } } } };
         try {
           reply = JSON.parse(frame);
         } catch {
@@ -224,13 +215,11 @@ function startWire(connection: number, ready: Record<string, unknown>, now: () =
         // A failed handshake sends nothing more: the bundle's own handles it.
         if (!reply.result) return;
         const capabilities = Array.isArray(meta?.capabilities) ? meta.capabilities.map(String) : [];
-        const v2Surfaces = Array.isArray(meta?.v2Surfaces) ? meta.v2Surfaces.map(String) : [];
-        const usesChatStore = capabilities.includes(HOLD_ATTACH_CAPABILITY) && v2Surfaces.includes("chat");
         const requests: { method: string; params: Record<string, unknown> }[] = [];
-        // Only hold back the 0-RTT attach when the daemon actually serves the chat row-store surface;
-        // otherwise send the exact FIRST_PAGE_BYTES / FIRST_PAGE_RECORDS attach that direct.ts issues
-        // so earlyWire.ts claims the response instead of discarding it.
-        if (!usesChatStore) {
+        // An acpmux with the row store's hold asks the app's switch before its attach (direct.ts
+        // `sendAttachAfterSwitch`), whose answer picks the hold or the plain page: neither is known
+        // here, so only the draft read goes. Every other one sends the plain attach the bundle sends.
+        if (!capabilities.includes(HOLD_ATTACH_CAPABILITY)) {
           wire.session = sessionId;
           requests.push({
             method: "_acpmux/attach",
@@ -239,8 +228,7 @@ function startWire(connection: number, ready: Record<string, unknown>, now: () =
               // direct.ts `readerHere`: the page shows; the reader counts as here until two idle minutes pass.
               visible: typeof document === "undefined" || document.visibilityState !== "hidden",
               local: meta?.origin === "local",
-              maxBytes: FIRST_PAGE_BYTES,
-              limit: FIRST_PAGE_RECORDS,
+              maxBytes: OPEN_PAGE_BYTES,
             }) as unknown as Record<string, unknown>,
           });
         }

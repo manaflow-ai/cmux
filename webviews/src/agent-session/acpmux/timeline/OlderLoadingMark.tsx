@@ -3,8 +3,6 @@
 import type { CSSProperties } from "react";
 import { Spinner } from "../conversation/icons";
 
-export const OLDER_SPINNER_BOX = 32;
-
 export function OlderLoadingMark({ label, style }: { label: string; style?: CSSProperties }) {
   return (
     <output className="acpmux-older-loading" aria-label={label} style={style}>

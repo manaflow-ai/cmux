@@ -18,6 +18,8 @@ export type ChatVirtualSnapshot = Readonly<{
   jumpShown: boolean;
   distanceFromEnd: number;
   scrollOffset: number;
+  viewportWidth: number;
+  viewportHeight: number;
 }>;
 
 export type ChatVirtualizerOptions = {
@@ -44,7 +46,7 @@ export type ChatVirtualizerHandle = Readonly<{
   snapshot: ChatVirtualSnapshot;
   getSnapshot: () => ChatVirtualSnapshot;
   viewportRef: (node: HTMLDivElement | null) => (() => void) | void;
-  measureElement: (node: HTMLElement | null) => void;
+  measureElement: (node: HTMLElement | null) => (() => void) | void;
   scrollToEnd: (options?: { behavior?: ScrollBehavior }) => void;
   scrollToIndex: (index: number, options?: ScrollToIndexOptions) => void;
   scrollToOffset: (offset: number, options?: ScrollToOptions) => void;
@@ -55,6 +57,7 @@ export type ChatVirtualizerHandle = Readonly<{
   getScrollElement: () => HTMLDivElement | null;
   getVirtualItemForOffset: (offset: number) => VirtualItem | undefined;
   getItemStart: (index: number) => number | undefined;
+  getItemEnd: (index: number) => number | undefined;
 }>;
 
 export type ParkedAnchor = {
@@ -109,6 +112,7 @@ export function buildChatSnapshot(args: {
   const items = virtualizer.getVirtualItems();
   const totalSize = virtualizer.getTotalSize();
   const scrollOffset = scrollElement ? scrollElement.scrollTop : (virtualizer.scrollOffset ?? 0);
+  const viewportWidth = scrollElement?.clientWidth ?? virtualizer.scrollRect?.width ?? 0;
   const viewportHeight = scrollElement?.clientHeight ?? virtualizer.scrollRect?.height ?? 0;
   const distanceFromEnd = scrollElement
     ? Math.max(0, totalSize - viewportHeight - scrollOffset)
@@ -128,6 +132,8 @@ export function buildChatSnapshot(args: {
     jumpShown,
     distanceFromEnd,
     scrollOffset,
+    viewportWidth,
+    viewportHeight,
   });
   return { snapshot, jumpShown };
 }
@@ -140,6 +146,8 @@ export const EMPTY_SNAPSHOT: ChatVirtualSnapshot = Object.freeze({
   jumpShown: false,
   distanceFromEnd: 0,
   scrollOffset: 0,
+  viewportWidth: 0,
+  viewportHeight: 0,
 });
 
 export function sameVirtualItems(a: readonly VirtualItem[], b: readonly VirtualItem[]): boolean {
@@ -168,6 +176,8 @@ export function sameSnapshot(a: ChatVirtualSnapshot, b: ChatVirtualSnapshot): bo
     a.jumpShown === b.jumpShown &&
     a.distanceFromEnd === b.distanceFromEnd &&
     a.scrollOffset === b.scrollOffset &&
+    a.viewportWidth === b.viewportWidth &&
+    a.viewportHeight === b.viewportHeight &&
     sameVirtualItems(a.virtualItems, b.virtualItems)
   );
 }
@@ -228,6 +238,77 @@ export function scrollChatElement(args: {
   }
   elementScroll(offset, options, instance);
   onSettled(el.scrollTop, options.behavior !== "smooth");
+}
+
+export function computeDomFollowTransition(args: {
+  scrollTop: number;
+  lastKnownScrollTop: number;
+  totalSize: number;
+  scrollHeight: number;
+  viewportHeight: number;
+  showThreshold: number;
+  parkedExplicitly: boolean;
+}): "unfollow" | "follow" | "keep" {
+  const { scrollTop, lastKnownScrollTop, totalSize, scrollHeight, viewportHeight, showThreshold, parkedExplicitly } =
+    args;
+  const distanceFromEnd = Math.max(0, Math.max(totalSize, scrollHeight) - viewportHeight - scrollTop);
+  const movedUp = scrollTop < lastKnownScrollTop - 0.5;
+  const movedDown = scrollTop > lastKnownScrollTop + 0.5;
+  if (movedUp && distanceFromEnd > JUMP_HIDE_THRESHOLD) return "unfollow";
+  if ((movedUp || movedDown) && distanceFromEnd > showThreshold) return "unfollow";
+  if (movedDown && distanceFromEnd <= JUMP_HIDE_THRESHOLD && !parkedExplicitly && totalSize > viewportHeight) {
+    return "follow";
+  }
+  return "keep";
+}
+
+export function pruneDisconnectedNodes(mountedNodes: Map<string, HTMLElement>): void {
+  for (const [key, mounted] of mountedNodes) {
+    if (!mounted.isConnected) mountedNodes.delete(key);
+  }
+}
+
+export function shouldAdjustChatScrollOnResize(
+  isFollowing: boolean,
+  item: VirtualItem,
+  instance: Virtualizer<HTMLDivElement, HTMLElement>,
+): boolean {
+  if (isFollowing) return false;
+  const offset = (instance.scrollOffset ?? 0) + instance.scrollAdjustments;
+  if (!instance.itemSizeCache.has(item.key)) return item.start < offset;
+  return item.end <= offset;
+}
+
+export function attachAndMeasureVirtualNode(args: {
+  node: HTMLElement | null;
+  mounted: boolean;
+  virtualizer: Virtualizer<HTMLDivElement, HTMLElement>;
+  mountedNodes: Map<string, HTMLElement>;
+  observedNodes: WeakSet<HTMLElement>;
+}): (() => void) | void {
+  const { node, mounted, virtualizer, mountedNodes, observedNodes } = args;
+  if (!node) {
+    pruneDisconnectedNodes(mountedNodes);
+    if (mounted) virtualizer.measureElement(null);
+    return;
+  }
+  const keyAttr = node.getAttribute("data-virtual-key");
+  if (keyAttr !== null) mountedNodes.set(keyAttr, node);
+  const index = Number(node.getAttribute("data-index"));
+  if (Number.isFinite(index) && index >= 0 && index < virtualizer.options.count) {
+    if (keyAttr === null || String(virtualizer.options.getItemKey(index)) === keyAttr) {
+      if (mounted) {
+        virtualizer.measureElement(node);
+        observedNodes.add(node);
+      }
+      const measured = measureChatElementSync(node, virtualizer);
+      if (measured !== undefined) virtualizer.resizeItem(index, measured);
+    }
+  }
+  if (keyAttr === null) return;
+  return () => {
+    if (mountedNodes.get(keyAttr) === node) mountedNodes.delete(keyAttr);
+  };
 }
 
 export function reconcileVirtualNodes(

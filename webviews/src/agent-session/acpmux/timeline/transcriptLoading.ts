@@ -1,5 +1,7 @@
-// Whether the chat on screen is still reading its rows with none drawn yet.
+// Whether the chat on screen is still reading its rows with none drawn yet, plus top spinner band height.
 import type { AcpmuxSnapshot } from "../model";
+
+export const OLDER_SPINNER_BOX = 32;
 
 export function transcriptLoading(
   snapshot: Pick<AcpmuxSnapshot, "sessionId" | "chatRead" | "chatAttached" | "peerCopy">,

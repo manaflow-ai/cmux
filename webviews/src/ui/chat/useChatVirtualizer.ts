@@ -89,5 +89,6 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     getScrollElement: store.getScrollElement,
     getVirtualItemForOffset: store.getVirtualItemForOffset,
     getItemStart: store.getItemStart,
+    getItemEnd: store.getItemEnd,
   };
 }

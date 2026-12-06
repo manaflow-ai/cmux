@@ -227,10 +227,19 @@ type ValueSearchEntry = {
 const staticFieldsCache = new WeakMap<SchemaRow, StaticSearchFields>();
 const valueEntryCache = new WeakMap<SchemaRow, ValueSearchEntry>();
 
+let textBuilds = 0;
+
+/** How many times a row's search text (its own fields or its value's) was built, not found in the
+ * caches: a search key should build none (searchPrepared.test). */
+export function searchTextBuilds(): number {
+  return textBuilds;
+}
+
 function staticSearchFields(row: SchemaRow): StaticSearchFields {
   const activeLocale = locale();
   const cached = staticFieldsCache.get(row);
   if (cached?.locale === activeLocale) return cached;
+  textBuilds += 1;
   const isEnglish = activeLocale === "en";
   const displayRaw = (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
   const titleParts = [displayRaw, text(row.title), row.title.text, PHASE1_TITLES[row.key] ?? ""].filter(Boolean);
@@ -277,6 +286,7 @@ function valueEntry(row: SchemaRow, value: unknown, context: SearchTextContext):
   ) {
     return cached;
   }
+  textBuilds += 1;
   const valueLower = valueText(row, value).toLowerCase();
   const entry: ValueSearchEntry = {
     locale: activeLocale,
@@ -288,6 +298,44 @@ function valueEntry(row: SchemaRow, value: unknown, context: SearchTextContext):
   };
   valueEntryCache.set(row, entry);
   return entry;
+}
+
+/** Every searchable row, in search order, for the user and the DEV build: built once, on first use. */
+const searchableRows: { user?: SchemaRow[]; dev?: SchemaRow[] } = {};
+function searchable(devBuild: boolean): SchemaRow[] {
+  const side = devBuild ? "dev" : "user";
+  // buildVisibleGroups already left out the unlisted rows.
+  return (searchableRows[side] ??= visibleSearchCandidates(devBuild).flatMap(({ groups }) =>
+    groups.flatMap((group) => group.rows),
+  ));
+}
+
+/**
+ * Builds, a few rows at a time, the search text a search of this state would build on its first
+ * key: each searchable row's own fields and its value's text. Each call to the returned step
+ * prepares up to `rows` more rows and says whether any are left. A row's own fields are built once;
+ * its value's text is kept per value, scope and revision, so a pass for a new revision (each write
+ * ends in one) formats every value again, in idle time, and a pass for the same revision costs
+ * cache lookups.
+ */
+export function searchTextPreparation({
+  valueOf,
+  devBuild = false,
+  scope = "user",
+  revision = 0,
+}: Omit<ListFilter, "query" | "within">): (rows: number) => boolean {
+  const context = { scope, revision };
+  const order = searchable(devBuild);
+  let next = 0;
+  return (rows) => {
+    const end = Math.min(order.length, next + rows);
+    for (; next < end; next += 1) {
+      const row = order[next]!;
+      staticSearchFields(row);
+      valueEntry(row, valueOf(row.key), context);
+    }
+    return next < order.length;
+  };
 }
 
 function matchWordScore(words: readonly string[], term: string, exactScore: number, prefixScore: number): number {
