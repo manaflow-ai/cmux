@@ -85,6 +85,16 @@ import UIKit
         }
         #expect(store.renders == first, "the tab on screen was drawn \(store.renders - first) times while its card changed")
 
+        // Its title changes with each turn of the answer (as its loading state does): no drawing
+        // either. Each one was 70 to 90 ms of the frames the reader scrolled.
+        var titled = tab
+        for turn in 1...4 {
+            titled.title = "Chat, turn \(turn)"
+            store.sync([titled, other], active: tab.id, layout: Self.layout, capturable: { _ in true }, make: make)
+            try await Task.sleep(for: .milliseconds(700))
+        }
+        #expect(store.renders == first, "the tab on screen was drawn \(store.renders - first) times while its title changed")
+
         // The dock opens over it: one picture of the screen, no drawing of the card.
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
             let window = UIWindow(windowScene: scene)
