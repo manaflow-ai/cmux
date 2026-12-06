@@ -35,7 +35,10 @@ pub(super) fn mode_to_replay(
     saved: &SessionMeta,
     last_mark: Option<&str>,
 ) -> Option<(String, bool)> {
-    if let Some(held) = &saved.mode_held {
+    // A harness with no declared modes (its mode is only its `mode` option) gets a held mode back
+    // with its options, as below; `restore_mode_mark` then gives the mark back from the hold.
+    let declared = saved.modes.as_ref().and_then(|m| m.get("currentModeId")).is_some();
+    if let Some(held) = saved.mode_held.as_ref().filter(|_| declared) {
         let by_cmux = held.set_by_cmux || last_mark == Some(held.mode.as_str());
         return Some((held.mode.clone(), by_cmux));
     }

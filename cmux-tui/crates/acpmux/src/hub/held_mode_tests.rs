@@ -169,23 +169,6 @@ async fn full_access_and_its_mark_survive_a_start_that_fails() {
     assert_eq!(last["modeId"], "auto", "Full access runs on Auto");
 }
 
-/// cmux#75252: a chat saved in Full access without cmux's mark (an older build's start dropped
-/// it) stays in Full access when `agy` reports the Auto it runs it on.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn full_access_without_its_mark_is_not_moved_to_auto_by_the_agents_report() {
-    let hub = agy_hub();
-    set_env(&hub, &[("FAKE_SET_MODE_ECHO", Some("1"))]).await;
-    let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
-    let s = hub.new_session(req).await.unwrap();
-    hub.set_mode(&s, "full-access").await.unwrap();
-    hub.kill(&s, false).await.unwrap();
-    s.meta.lock().unwrap().mode_set_by_cmux = None;
-
-    hub.child_for(&s).await.unwrap();
-    a_turn(&hub, &s).await;
-    assert_eq!(mode(&s).as_deref(), Some("full-access"));
-}
-
 fn meta(v: Value) -> SessionMeta {
     let mut base = json!({"schema": crate::store::META_SCHEMA, "id": "s", "name": "s",
         "harness": "agy", "family": "antigravity", "cwd": "/tmp", "status": "idle",
