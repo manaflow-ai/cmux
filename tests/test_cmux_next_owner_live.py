@@ -554,7 +554,7 @@ class Route(unittest.TestCase):
         git("add", "-A")
         git("commit", "-qm", "change")
         own = types.SimpleNamespace(base=base, head=git("rev-parse", "HEAD"))
-        rows = [row("gcp-agent-lane-19/ask-cbefa8bcf5-3", "ready", owns="PL-motion-core"), row("c/coord", "running"),
+        rows = [row("h19/ask-stale-tag", "ready", owns="PL-motion-core"), row("c/coord", "running"),
                 row("g17/moved-goal-next-code-shrinks-a-2-2", "running", owns="PL-motion-core")]
         sent = []
         with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a)):
