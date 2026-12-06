@@ -388,7 +388,7 @@ struct DiffSnippet: View {
             }
             .buttonStyle(.cmuxPressFill)
             .accessibilityLabel(Text("Edited \(file.fileName), \(file.additions) additions, \(file.deletions) deletions. Open diff"))
-            ScrollView(.horizontal) {
+            HorizontalScroll(fillsWidth: wrapCode) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(preview.lines.enumerated()), id: \.offset) { _, line in
                         HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -407,7 +407,7 @@ struct DiffSnippet: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, preview.remaining > 0 ? 4 : 16)
                 // Wrapping: as wide as the card, so lines break instead of scrolling.
-                .containerRelativeFrame(wrapCode ? .horizontal : [], alignment: .leading)
+                .scrollContentFrame(fills: wrapCode, alignment: .leading)
             }
             .scrollIndicators(.hidden)
             .trailingOverflowFade()
