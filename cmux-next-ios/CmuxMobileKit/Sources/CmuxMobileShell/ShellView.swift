@@ -163,6 +163,15 @@ struct ShellView: View {
             shell.toast = CmuxMobileToast(symbol: "desktopcomputer", text: "\(followed.macName) is in \(followed.teamName). Switched to it.")
         }
         .modifier(LinkSettingsObserver(shell: shell))
+        // A chat pushed outside Workspaces (Home, Feed) whose tab closed went back: its screen
+        // says what closed in the app's top toast, once (Workspaces shows it in its own slot).
+        .onChange(of: shell.store.closeNotice?.id) { _, _ in
+            guard shell.tab != .workspaces, let notice = shell.store.closeNotice else { return }
+            shell.store.closeNotice = nil
+            shell.toast = CmuxMobileToast(symbol: notice.symbol, text: notice.text, detail: notice.detail,
+                                          action: notice.actionTitle.map { title in CmuxMobileToast.Action(title) { notice.copyDraft() } },
+                                          staysUntilDismissed: notice.lifetime == nil, shownFor: notice.lifetime)
+        }
         // Notification taps: open now, or once the Mac's tree places the tab.
         .onChange(of: NotificationRouter.shared.pending, initial: true) { _, route in
             guard let route else { return }
@@ -243,6 +252,8 @@ struct ShellView: View {
             StressCodexLink.install()
             // `CMUX_MOBILE_STRESS_MOCK=N`: N workspaces of Codex chats, kept busy (Settings > Developer > Stress).
             StressMockFleet.shared.seedFromEnvironment(into: shell.store)
+            // `CMUX_MOBILE_CHAT_BENCH=1`: the first stress chat opens by itself (the chat scroll bench runs in it).
+            ChatBenchLaunch.openIfRequested(shell)
             await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif
         }
