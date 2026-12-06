@@ -18,12 +18,12 @@ enum ChiefMockControl {
         return ChiefControl(client: DaemonClient(channel: link.channelNow(service: "chief")))
     }
 
-    static let report: [String: Any] = [
+    static var report: [String: Any] { [
         "engine": ["harness": "claude", "model": "opus", "effort": "high"],
         "choice": ["harness": "claude", "model": "opus", "effort": "high"],
         "recent": [] as [Any],
         "offered": ["models": [["id": "opus", "name": "Opus"], ["id": "sonnet", "name": "Sonnet"]], "efforts": ["low", "high"]],
-    ]
+    ] }
 
     static func respond(_ request: Data) -> [Data] {
         let trimmed = request.last == 0x0A ? request.dropLast() : request

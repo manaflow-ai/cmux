@@ -10,10 +10,10 @@ import Foundation
 enum MockCloudService {
     static var isOn: Bool { MockFaults.mode("cloud.service") == "mock" }
 
-    static let chief: [String: Any] = [
+    static var chief: [String: Any] { [
         "id": "agent_mock_atlas", "display_name": "Atlas", "is_default": true,
         "main_conversation": "conv_mock_atlas", "rev": 1,
-    ]
+    ] }
 
     static func reply(_ method: String, _ path: String, body: Data?) async throws -> ChiefCloudHTTP.Reply? {
         guard isOn else { return nil }
