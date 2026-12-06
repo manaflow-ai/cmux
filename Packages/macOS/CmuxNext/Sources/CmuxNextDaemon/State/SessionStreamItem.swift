@@ -163,7 +163,7 @@ enum SessionWire {
             return SessionStateMirror.TabRecord(zoom: zoom, back: urls("back"), forward: urls("forward"),
                                                 icon: extra?["icon"]?.stringValue, emulation: extra?["emulation"],
                                                 markedUnread: extra?["marked_unread"] == .bool(true),
-                                                attention: TabAttention(extra?["attention"]))
+                                                attention: TabAttention(extra?["attention"]), color: extra?["color"]?.stringValue)
         }
 
         var progress: TerminalProgressReport? {

@@ -89,6 +89,8 @@ public struct TabItemMapping {
             if item.subtitle == nil, let cwd = tab.relaunch?.cwd { item.subtitle = SidebarMapping.shared.abbreviate(cwd) }
         }
         applyUserIcon(tab, to: &item, asset: asset)
+        // The tab's own color (tab-color-v1): the glass tint a colored screen draws (`TabCell+Glass`, `GlassTint`).
+        item.tint = tab.color.flatMap(GroupColor.init(rawValue:))
         return item
     }
 

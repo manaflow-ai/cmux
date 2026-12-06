@@ -37,9 +37,12 @@ public struct SessionStateMirror: Sendable, Hashable {
         public var markedUnread: Bool
         /// An agent needs the person to act in this tab (`extra.attention`, tab-attention-v1), or nil.
         public var attention: TabAttention?
+        /// The tab's own color (`extra.color`, tab-color-v1): a palette token, or nil.
+        public var color: String?
 
         public init(zoom: Double? = nil, back: [String] = [], forward: [String] = [], icon: String? = nil,
-                    emulation: JSONValue? = nil, markedUnread: Bool = false, attention: TabAttention? = nil) {
+                    emulation: JSONValue? = nil, markedUnread: Bool = false, attention: TabAttention? = nil,
+                    color: String? = nil) {
             self.zoom = zoom
             self.back = back
             self.forward = forward
@@ -47,10 +50,12 @@ public struct SessionStateMirror: Sendable, Hashable {
             self.emulation = emulation
             self.markedUnread = markedUnread
             self.attention = attention
+            self.color = color
         }
 
         var isEmpty: Bool {
             zoom == nil && back.isEmpty && forward.isEmpty && icon == nil && emulation == nil && !markedUnread && attention == nil
+                && color == nil
         }
     }
 

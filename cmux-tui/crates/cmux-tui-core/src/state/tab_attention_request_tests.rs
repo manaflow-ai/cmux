@@ -6,7 +6,7 @@ fn schema(connection: &Connection) {
         .execute_batch(
             "CREATE TABLE tab_state (tab_id TEXT PRIMARY KEY NOT NULL, zoom REAL,
          back_json TEXT, forward_json TEXT, icon TEXT, emulation_json TEXT,
-         marked_unread INTEGER, attention_json TEXT);",
+         marked_unread INTEGER, attention_json TEXT, color TEXT);",
         )
         .unwrap();
 }
