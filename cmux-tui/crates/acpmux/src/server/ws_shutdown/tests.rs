@@ -108,6 +108,7 @@ async fn restart_interrupts_a_blocked_writer_and_bounds_the_close() {
         stopped,
         shutdown.clone(),
         Default::default(),
+        Default::default(),
     ));
     tokio::task::yield_now().await;
     shutdown.close_clients();
@@ -130,8 +131,15 @@ async fn a_stop_ends_a_writer_blocked_on_a_client_that_reads_nothing() {
     out.send("the last line".to_owned()).await.unwrap();
     drop(out);
     let shutdown = WsShutdown::default();
-    let task =
-        tokio::spawn(write_link(sink, outbound, None, stopped, shutdown, Default::default()));
+    let task = tokio::spawn(write_link(
+        sink,
+        outbound,
+        None,
+        stopped,
+        shutdown,
+        Default::default(),
+        Default::default(),
+    ));
     tokio::task::yield_now().await;
     stop.send(()).unwrap();
     let before = tokio::time::Instant::now();
@@ -156,8 +164,15 @@ async fn late_writer_sees_restart_but_normal_connection_close_has_no_restart_cod
         } else {
             stop.send(()).unwrap();
         }
-        let task =
-            tokio::spawn(write_link(sink, outbound, None, stopped, shutdown, Default::default()));
+        let task = tokio::spawn(write_link(
+            sink,
+            outbound,
+            None,
+            stopped,
+            shutdown,
+            Default::default(),
+            Default::default(),
+        ));
         let frame = tokio::time::timeout(Duration::from_secs(5), client.next())
             .await
             .unwrap()
@@ -182,8 +197,15 @@ async fn ordinary_shutdown_uses_a_normal_close_code() {
     let (_stop, stopped) = oneshot::channel();
     let shutdown = WsShutdown::default();
     shutdown.normal_shutdown();
-    let task =
-        tokio::spawn(write_link(sink, outbound, None, stopped, shutdown, Default::default()));
+    let task = tokio::spawn(write_link(
+        sink,
+        outbound,
+        None,
+        stopped,
+        shutdown,
+        Default::default(),
+        Default::default(),
+    ));
     let frame = tokio::time::timeout(Duration::from_secs(5), client.next())
         .await
         .unwrap()
@@ -230,8 +252,15 @@ async fn a_writer_that_sees_the_close_before_the_normal_stop_closes_normally() {
     let (_stop, stopped) = oneshot::channel();
     let shared = WsShutdown::default();
     let (local, _draining) = shared.listener();
-    let task =
-        tokio::spawn(write_link(sink, outbound, None, stopped, local.clone(), Default::default()));
+    let task = tokio::spawn(write_link(
+        sink,
+        outbound,
+        None,
+        stopped,
+        local.clone(),
+        Default::default(),
+        Default::default(),
+    ));
     tokio::task::yield_now().await;
     // The listener's close of its clients reaches the writer first.
     local.close_clients();
@@ -262,8 +291,15 @@ async fn a_connection_that_ends_during_a_restart_closes_with_1012() {
     let (stop, stopped) = oneshot::channel();
     let shared = WsShutdown::default();
     let (local, _draining) = shared.listener();
-    let task =
-        tokio::spawn(write_link(sink, outbound, None, stopped, local.clone(), Default::default()));
+    let task = tokio::spawn(write_link(
+        sink,
+        outbound,
+        None,
+        stopped,
+        local.clone(),
+        Default::default(),
+        Default::default(),
+    ));
     tokio::task::yield_now().await;
     shared.restart();
     stop.send(()).unwrap();
@@ -302,4 +338,51 @@ async fn closing_a_kept_listener_leaves_the_keepers_copy_listening() {
             assert!(!accepted, "an unkept close stops admission");
         }
     }
+}
+
+/// The writer pings an idle connection every `PING_EVERY` (a vanished client is found), and this
+/// Mac's app none at all (`Keepalive::off`): its loopback socket closes when the app exits, and the
+/// ping was the only frame an idle app got (tests/web_pane_idle_frames.rs).
+#[tokio::test(start_paused = true)]
+async fn an_idle_link_is_pinged_and_this_macs_app_is_not() {
+    async fn frames_in(
+        keepalive: super::super::ws_read_ahead::Keepalive,
+        wait: std::time::Duration,
+    ) -> usize {
+        let (ours, theirs) = tokio::io::duplex(1 << 16);
+        let socket = WebSocketStream::from_raw_socket(ours, Role::Server, None).await;
+        let mut client = WebSocketStream::from_raw_socket(theirs, Role::Client, None).await;
+        let (sink, _source) = socket.split();
+        let (_out, outbound) = mpsc::channel::<String>(1);
+        let (_stop, stopped) = oneshot::channel();
+        let task = tokio::spawn(write_link(
+            sink,
+            outbound,
+            None,
+            stopped,
+            WsShutdown::default(),
+            Default::default(),
+            keepalive,
+        ));
+        let end = tokio::time::Instant::now() + wait;
+        let mut seen = 0;
+        while let Ok(Some(Ok(_))) = tokio::time::timeout_at(end, client.next()).await {
+            seen += 1;
+        }
+        task.abort();
+        seen
+    }
+    let ping = super::super::ws_read_ahead::PING_EVERY;
+    assert_eq!(
+        frames_in(Default::default(), ping + std::time::Duration::from_secs(1)).await,
+        1,
+        "an idle link's ping"
+    );
+    let app = super::super::ws_read_ahead::Keepalive::default();
+    app.off();
+    assert_eq!(
+        frames_in(app, std::time::Duration::from_secs(600)).await,
+        0,
+        "this Mac's app got a frame while idle"
+    );
 }
