@@ -91,7 +91,7 @@ final class TabCell {
     /// The selected tab runs into the card (``cornerFoot``); a lifted (dragged) tab is a pill again.
     var runsIntoCard: Bool { cornerFoot > 0 && isSelected && !isLifted }
     /// The share of the selected fill's alpha a background window's active tab keeps.
-    static let backgroundWindowSelectionShare: CGFloat = 0.55
+    static let backgroundWindowSelectionShare = PaneTabRowFieldRow.backgroundWindowFillShare
     /// Hover may start the title marquee (off while a drag or rename runs).
     var allowsMarquee = true { didSet { if !allowsMarquee { titleFade.stopMarquee(animated: false) } } }
     /// A closing tab keeps the content it showed when the close began
@@ -168,7 +168,7 @@ final class TabCell {
     // five layers each (architecture.md 3): spinner while busy, badge while
     // unread or showing status, close button on the selected/hovered tab.
     var spinnerLayer: StatusIndicatorLayer?
-    var isSpinnerExiting = false
+    var isSpinnerExiting = false; var spinnerFadeGeneration = 0
     /// The unread dot about to take the leaving spinner's place fades in with its exit (`TabBusyUnreadMark`).
     var dotFadesIn = false
     /// The leaving spinner fades out in the status slot it held, under the dot taking its place, never in the
@@ -365,8 +365,8 @@ final class TabCell {
         themeScope.perform {
             backgroundLayer.shadowColor = Palette.shadow.cgColor
             let multi = isMultiSelected && !isSelected
-            let selection = isWindowMain || isLifted ? Palette.selectionFill
-                : Palette.selectionFill.withAlphaComponent(Palette.selectionFill.alphaComponent * Self.backgroundWindowSelectionShare)
+            let selection = (isWindowMain || isLifted ? Palette.selectionFill
+                : Palette.selectionFill.withAlphaComponent(Palette.selectionFill.alphaComponent * Self.backgroundWindowSelectionShare)).onByteAlpha
             // On Subtle Tone's ink frame every state is one theme step over the frame (`Metrics.frameStateFills`,
             // `FrameTone`), the same ink and the same transparency as the frame, the goo and the folder.
             let onFrame = Metrics.frameStateFills(themeScope.tokens)
@@ -675,7 +675,7 @@ final class TabCell {
             } else {
                 titleFade.apply(geometry, frame: frame, animated: animatesCloseChange)
             }
-            // Leo 2026-11-23: "what the hell? you guys still didnt merge stuff for fixing this..." (a 1-2 px sliver of a
+            // Leo 2026-11-23: "what? you guys still didnt merge stuff for fixing this..." (a 1-2 px sliver of a
             // clipped title beside the icon). Marks that leave the title less than ~3 characters hide it: the icon
             // alone, never a sliver. A title shorter than that (an "A") still shows.
             //
