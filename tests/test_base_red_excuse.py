@@ -20132,7 +20132,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # The Make cmux Yours intro walk (#60998), path-gated on the onboarding page: a red is that page's.
             "intro-walk-check.yml",
             # Measurements of a product build on pull requests, not gates: iOS first connect on a hosted runner
-            # (#57443) and the pause-policy A/B on staging (#54833).
+            # (#57443), the pause-policy A/B on staging (#54833), and the agent turn overhead bench, whose
+            # Linux build and Cloud run read the measured product ref (#agent-turn-cloud).
             "ios-launch-tti-hosted.yml", "pause-ab.yml"),
         "bots, labels, receipts, comments and policy reads of the pull request or GitHub, not of the tree": (
             "classic-frozen-guard.yml", "labels-sync.yml",
