@@ -39,6 +39,13 @@ extension MainThreadWatchdog {
     /// How much longer the probe waits on a calm host (``nextProbeDelay(interval:host:)``).
     static let calmProbeFactor = 3
 
+    /// The probe's deadline (tests pass a manual clock, their own ledger and coalescer).
+    static func makeProbeTimer(clock: any Clock<Duration> = ContinuousClock(), ledger: WakeupLedger = .shared,
+                               coalescer: WakeCoalescer? = nil) -> DemandTimer {
+        DemandTimer(owner: "MainThreadWatchdog.starvationProbe", clock: clock, ledger: ledger,
+                    early: .milliseconds(2_500), coalescer: coalescer)
+    }
+
     /// One probe check (utility queue): nothing reaches the main thread unless the host is overloaded. Returns the
     /// load it read (nil when `getloadavg` fails), which sets the wait before the next check.
     @discardableResult
