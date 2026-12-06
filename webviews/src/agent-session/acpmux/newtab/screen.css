@@ -2087,13 +2087,7 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-mic:is([data-state="starti
   cursor: default;
   transition: background-color 90ms ease-out, color 90ms ease-out;
 }
-@media (hover: hover) and (pointer: fine) {
-  .nt-surface-menu-item:hover {
-    background: color-mix(in srgb, var(--agent-text, currentColor) 10%, transparent);
-    color: var(--agent-text, currentColor);
-  }
-}
-/* The row the menu highlights (the pointer's, or the arrow keys'): the hover fill. */
+/* The row the menu highlights (the pointer's, or the arrow keys'): the hover fill, on one row at a time. */
 .nt-surface-menu-item[data-highlighted] {
   background: color-mix(in srgb, var(--agent-text, currentColor) 10%, transparent);
   color: var(--agent-text, currentColor);
