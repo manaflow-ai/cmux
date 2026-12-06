@@ -64,7 +64,6 @@ MAC_BASELINE: dict[str, int] = {
     "ci.yml": 5,
     "cloud-command-deadlines.yml": 4,
     "cloud-machine-tests.yml": 2,
-    "cloud-mvp-nightly-readback.yml": 1,
     "cloud-task-local-tests.yml": 1,
     "cmux-next-cua-helper-dev-sign.yml": 1,
     "cmux-next-dev-daily.yml": 4,
