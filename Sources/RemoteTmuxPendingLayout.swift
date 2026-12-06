@@ -16,3 +16,10 @@ struct RemoteTmuxPendingLayout {
     var inFlight = false
     var retriesRemaining = 1
 }
+
+extension RemoteTmuxPendingLayout {
+    /// The raw tmux layout this pending tree was parsed from.
+    var raw: RemoteTmuxRawWindowLayout {
+        RemoteTmuxRawWindowLayout(node: node, visibleNode: visibleNode, zoomed: zoomed)
+    }
+}
