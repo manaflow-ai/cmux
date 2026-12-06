@@ -164,14 +164,18 @@ struct PagedTabStrip: View {
     /// stands in its middle).
     static let paneGap: CGFloat = 12
     /// How much of the New Tab chip shows at the strip's trailing edge while the row has not brought
-    /// it in (`StripPaging.heldLastStart`): its "+" whole and the start of its title, at rest on any
-    /// tab (Aziz, 2026-12-04: "ensure that a part of it is always visible").
+    /// it in (`StripPaging.heldLastStart`): its "+" whole, at rest on any tab (Aziz, 2026-12-04:
+    /// "ensure that a part of it is always visible"). Its title shows only once the strip's end no
+    /// longer cuts it (`StripPaging.lastTitleOpacity`).
     static let newTabPeek: CGFloat = 44
     /// The New Tab chip's own soft trailing edge: it is cut softly at the strip's end, as the
     /// terminal's key row cuts its last key, and its "+" stays whole.
     static let newTabEdge: CGFloat = 14
     /// The chips sliding under the held New Tab chip fade out over this many points before its "+".
     static let underNewTabFade: CGFloat = 16
+    /// The New Tab chip's title fades in over this many points of the row's travel once the strip's
+    /// soft trailing edge no longer reaches it (`StripPaging.lastTitleOpacity`).
+    static let newTabTitleRamp: CGFloat = 16
 
     /// The New Tab chip's place in `shown`: the last chip, when the workspace can make a tab.
     private var newTabIndex: Int? { shown.last?.isNewTab == true ? shown.count - 1 : nil }
@@ -244,7 +248,10 @@ struct PagedTabStrip: View {
                 // its place in the row; frame by frame, as the row springs (`NewTabHold`).
                 NewTabHold(part: .chip, paging: p, offset: x, peek: Self.newTabPeek, height: frame.height) {
                     chip(shown[newTab], index: newTab, width: p.widths[newTab],
-                         emphasis: max(0, 1 - abs(CGFloat(newTab) - at)))
+                         emphasis: max(0, 1 - abs(CGFloat(newTab) - at)),
+                         titleFade: NewTabTitleFade(paging: p, offset: x, peek: Self.newTabPeek,
+                                                    inset: theme.metrics.stripChipPadding, edge: Self.newTabEdge,
+                                                    ramp: Self.newTabTitleRamp))
                 }
                 .frame(width: frame.width, height: frame.height, alignment: .leading)
                 .mask(StripEdgeFade(width: frame.width, fade: fade, trailing: Self.newTabEdge))
@@ -708,7 +715,10 @@ struct PagedTabStrip: View {
 
     // MARK: Chips
 
-    @ViewBuilder private func chip(_ entry: StripEntry, index: Int, width: CGFloat, emphasis: CGFloat) -> some View {
+    /// `titleFade`: the New Tab chip's title, shown only where the strip's end does not cut it
+    /// (`NewTabTitleFade`); the "+" keeps its place either way.
+    @ViewBuilder private func chip(_ entry: StripEntry, index: Int, width: CGFloat, emphasis: CGFloat,
+                                   titleFade: NewTabTitleFade = .shown) -> some View {
         let m = theme.metrics
         let isActive = entry.id == activeID
         Button {
@@ -730,6 +740,7 @@ struct PagedTabStrip: View {
                     Text("New Tab")
                         .font(.system(size: m.stripChipFont, weight: .medium))
                         .lineLimit(1)
+                        .modifier(titleFade)
                 }
             }
             .foregroundStyle(theme.colors.label)
@@ -919,6 +930,32 @@ struct StripEdgeFade: View {
             .init(color: .black, location: 1 - trail),
             .init(color: .clear, location: 1),
         ], startPoint: .leading, endPoint: .trailing)
+    }
+}
+
+/// The New Tab chip's title, faded frame by frame from the row's animatable offset as `NewTabHold`
+/// places the chip (`StripPaging.lastTitleOpacity`): held or beside the current tab the chip is its
+/// "+" alone, and the title fades in as the row brings the whole chip in.
+/// Nonisolated: `Animatable` is a nonisolated protocol; only the body runs on the main actor.
+nonisolated struct NewTabTitleFade: ViewModifier, Animatable {
+    var paging: StripPaging
+    var offset: CGFloat
+    var peek: CGFloat
+    var inset: CGFloat
+    var edge: CGFloat
+    var ramp: CGFloat
+
+    /// Always shown (no row: `lastTitleOpacity` is 1).
+    static let shown = NewTabTitleFade(paging: StripPaging(widths: [], gap: 0, anchor: 0, viewport: 0), offset: 0,
+                                       peek: 0, inset: 0, edge: 0, ramp: 0)
+
+    var animatableData: CGFloat {
+        get { offset }
+        set { offset = newValue }
+    }
+
+    @MainActor func body(content: Content) -> some View {
+        content.opacity(paging.lastTitleOpacity(offset: offset, peek: peek, inset: inset, edge: edge, ramp: ramp))
     }
 }
 
