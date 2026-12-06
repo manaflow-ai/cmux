@@ -153,7 +153,7 @@ env:
 jobs:
   macos-compile-admission:
     name: macOS compile admission
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-build-cache-reader' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-build-cache-reader' || '' }}
     # Spend one macOS slot proving that the product compiles before
     # cli-product-tests (the shell regressions) starts. That job downloads
     # this run's build products, so a successful build is not repeated.
@@ -1582,7 +1582,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
           bun-version: "1.4.4"
 
       - name: Install pinned nushell (shell-integration tests)

@@ -1237,7 +1237,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          no-cache: &same-no-cache-2 ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: &same-no-cache-2 ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
           bun-version: "1.4.4"
 
       - &legacy-route-shared-6
@@ -7685,7 +7685,7 @@ jobs:
   # Why: docs/ci/nightly-workflow-notes/2026-11-29-nightly-next-prebuild.md
   # Why: docs/ci/nightly-workflow-notes/nightly-next-prebuild.md
   nightly-next-prebuild:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-build-runner]
     if: "!cancelled() && vars.NIGHTLY_NEXT_PREBUILD == 'on' && vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER == 'off' && github.repository_owner == 'manaflow-ai' && needs.decide.outputs.track == 'nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     # Why: docs/ci/nightly-workflow-notes/2026-12-03-nightly-next-prebuild-runs-on.md
@@ -7817,7 +7817,7 @@ jobs:
   # Why: docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-build-off-signer.md
   # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-build-half-of-the-signer.md
   nightly-next-build:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source]
     if: "!cancelled() && vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && github.repository_owner == 'manaflow-ai' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     continue-on-error: true
@@ -8565,7 +8565,7 @@ jobs:
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-published-in-3.md
   published-in:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [published-build, publish-nightly-next-github, generate-nightly-deltas, republish-nightly-deltas]
     if: "!cancelled() && github.ref == 'refs/heads/nightly-next' && needs.published-build.outputs.comment == 'true' && needs.published-build.outputs.run_tail == 'true'"
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-published-in-1.md
