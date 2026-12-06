@@ -1328,6 +1328,10 @@ jobs:
           print(f"{plists[0]} CMUXCommit {built} matches {commit}")
           PY
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        if: steps.once.outputs.exists != 'true'
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Publish and sign the Mac app build
         if: steps.once.outputs.exists != 'true'
         shell: bash

@@ -157,6 +157,20 @@ pub fn open_envelope(body: &[u8], keys: &[(String, [u8; 32])]) -> Result<Vec<u8>
     cmux_signed_envelope::open(body, keys)
 }
 
+/// [`open_envelope`] with an explicit persistent post-quantum ratchet file.
+pub fn open_envelope_with_ratchet(
+    body: &[u8],
+    keys: &[(String, [u8; 32])],
+    ratchet_path: Option<&std::path::Path>,
+) -> Result<Vec<u8>, String> {
+    cmux_signed_envelope::open_with_partners_and_ratchet(body, keys, &[], ratchet_path)
+}
+
+/// Persists the one-way post-quantum downgrade ratchet for `cmux-signed-envelope` at `path`.
+pub fn persist_ratchet_at(path: std::path::PathBuf) {
+    cmux_signed_envelope::hybrid::persist_ratchet_at(path);
+}
+
 /// The payload of `body` when a `keys` signature covers it and it is this
 /// channel's, unexpired at `now` (unix seconds); else why not.
 pub fn verify(body: &[u8], keys: &[(String, [u8; 32])], now: u64) -> Result<Payload, String> {

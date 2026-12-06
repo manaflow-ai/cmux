@@ -72,5 +72,49 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(run(["--check", "--out", str(Path(tmp) / "absent.md")]), 1)
 
 
+class FetchCratesTest(unittest.TestCase):
+    def test_repairs_incomplete_cached_crate_directory_missing_cargo_toml(self):
+        import hashlib
+        import tarfile
+        from unittest import mock
+
+        sys.path.insert(0, str(HERE.parent))
+        import fetch_crates
+
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as archive:
+            manifest = b'[package]\nname = "base64"\nversion = "0.22.1"\nlicense = "MIT"\n'
+            info = tarfile.TarInfo("base64-0.22.1/Cargo.toml")
+            info.size = len(manifest)
+            archive.addfile(info, io.BytesIO(manifest))
+        crate_bytes = buf.getvalue()
+        checksum = hashlib.sha256(crate_bytes).hexdigest()
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return crate_bytes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            pkg = {"name": "base64", "version": "0.22.1", "checksum": checksum}
+            dest = fetch_crates.crate_dir(cache, pkg)
+            # Simulate a broken/empty directory restored from an interrupted cache.
+            dest.mkdir(parents=True)
+            self.assertFalse(fetch_crates.is_complete_crate(dest))
+            with mock.patch.object(fetch_crates.urllib.request, "urlopen", return_value=FakeResponse()) as open_url:
+                fetch_crates.fetch_crate(cache, pkg)
+                self.assertEqual(open_url.call_count, 1)
+                self.assertTrue(fetch_crates.is_complete_crate(dest))
+                # Second call is a cache hit and does not re-download.
+                fetch_crates.fetch_crate(cache, pkg)
+                self.assertEqual(open_url.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -415,6 +415,7 @@ pub fn save_state(paths: &Paths, state: &State) -> io::Result<()> {
 }
 
 pub fn load_pending(paths: &Paths) -> Option<Pending> {
+    channel::persist_ratchet_at(paths.at(STATE_DIR).join("pq-ratchet.json"));
     fs::read(paths.at(PENDING_FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok())
 }
 

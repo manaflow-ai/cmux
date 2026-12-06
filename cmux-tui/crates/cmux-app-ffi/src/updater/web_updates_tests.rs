@@ -249,7 +249,7 @@ mod hybrid_envelope {
             "web_updates.open_envelope",
             &json!({"envelope": keys.envelope(true), "keys": keys.file(Some(true))}),
         );
-        assert_eq!(answer.unwrap(), json!({"ok": true}));
+        assert_eq!(answer.unwrap(), json!({"ok": true, "payload": SCRIPT_PAYLOAD}));
     }
 
     #[test]
@@ -270,7 +270,7 @@ mod hybrid_envelope {
             "web_updates.open_envelope",
             &json!({"envelope": keys.envelope(false), "keys": keys.file(None)}),
         );
-        assert_eq!(answer.unwrap(), json!({"ok": true}));
+        assert_eq!(answer.unwrap(), json!({"ok": true, "payload": SCRIPT_PAYLOAD}));
     }
 
     #[test]
@@ -283,5 +283,65 @@ mod hybrid_envelope {
         )
         .unwrap();
         assert_eq!(answer["refusal"]["kind"], json!("unsigned"));
+    }
+
+    #[test]
+    fn malformed_ml_dsa_partner_in_keys_fails_closed() {
+        let keys = Keys::new();
+        let bad_keys = json!({"keys": [{
+            "id": keys.ed_id(),
+            "ed25519": b64().encode(keys.ed.public_key().as_ref()),
+            "ml_dsa_87": {"id": "0000000000000000", "key": b64().encode(keys.pq.public_key().as_ref()), "required": false},
+        }]})
+        .to_string();
+        let answer = call(
+            "web_updates.open_envelope",
+            &json!({"envelope": keys.envelope(false), "keys": bad_keys}),
+        )
+        .unwrap();
+        assert_eq!(answer["refusal"]["kind"], json!("unsigned"), "{answer}");
+    }
+
+    #[test]
+    fn open_envelope_returns_verified_payload_and_respects_each_ratchet_path() {
+        let dir = scratch("ratchet-paths");
+        let path_a = dir.join("ratchet-a.json");
+        let path_b = dir.join("ratchet-b.json");
+        let keys = Keys::new();
+        let answer = call(
+            "web_updates.open_envelope",
+            &json!({"envelope": keys.envelope(true), "keys": keys.file(Some(false)), "ratchet": path_a}),
+        )
+        .unwrap();
+        assert_eq!(answer["ok"], json!(true), "{answer}");
+        assert_eq!(answer["payload"], json!(SCRIPT_PAYLOAD), "{answer}");
+        // path_a armed on the hybrid envelope: classical-only on path_a must be refused.
+        let refused_a = call(
+            "web_updates.open_envelope",
+            &json!({"envelope": keys.envelope(false), "keys": keys.file(Some(false)), "ratchet": path_a}),
+        )
+        .unwrap();
+        assert_eq!(refused_a["refusal"]["kind"], json!("unsigned"), "{refused_a}");
+        // path_b is an independent ratchet: classical-only opens until path_b itself arms.
+        let ok_b = call(
+            "web_updates.open_envelope",
+            &json!({"envelope": keys.envelope(false), "keys": keys.file(Some(false)), "ratchet": path_b}),
+        )
+        .unwrap();
+        assert_eq!(ok_b["ok"], json!(true), "{ok_b}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_pointer_refuses_purposed_and_expired_payloads() {
+        let with_purpose = payload(|b| {
+            b.insert("purpose".into(), json!("cmux-linux-release"));
+        });
+        assert!(read_pointer(&with_purpose, "every-merge").is_err());
+
+        let expired = payload(|b| {
+            b.insert("expires_at".into(), json!(1_700_000_000));
+        });
+        assert!(read_pointer(&expired, "every-merge").is_err());
     }
 }
