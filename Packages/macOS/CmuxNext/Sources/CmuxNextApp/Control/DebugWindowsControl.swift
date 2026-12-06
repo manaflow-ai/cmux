@@ -67,6 +67,7 @@ enum DebugWindowsControl {
         let width = controller.map { Double($0.sidebar.model.width) } ?? state?.sidebarWidth
         let hidden = controller.map { $0.sidebar.model.presentation == .hidden } ?? state?.sidebarHidden ?? false
         return [
+            "window_number": controller?.window.map { JSONValue($0.windowNumber) } ?? .null, // its `debug.window_list` row: frame, key, Dock
             "full_screen": .bool(controller?.window?.styleMask.contains(.fullScreen) == true),
             "restores_full_screen": .bool(state?.restoresFullScreen == true),
             "sidebar_width": width.map(JSONValue.number) ?? .null,
