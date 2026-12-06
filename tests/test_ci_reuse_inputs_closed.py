@@ -67,7 +67,7 @@ class Outside(unittest.TestCase):
         self.assertEqual(len(self.leaks(["a"])), 1)
 
 
-class BackendKeyIsClosed(unittest.TestCase):
+class BackendKeyIsClosed(unittest.TestCase):  # the real tree, not a fixture
     """The detector for backend.yml's reused jobs: on this tree its key holds every path its keyed files read."""
 
     def test_backend_reuse_inputs_are_closed(self):
