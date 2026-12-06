@@ -34,7 +34,8 @@ extension HomeTunables {
 
 /// Pure policy helpers for ``HomeTunables/topLeftButtons``, ``HomeTunables/multipleChiefs``, and
 /// ``HomeTunables/peopleMessaging``.
-public nonisolated enum HomeMessagingPolicy {
+public nonisolated struct HomeMessagingPolicy {
+    public nonisolated init() {}
     public static let multipleChiefsDisabledMessage = "Only one Chief is supported right now. Enable Multiple Chiefs in Debug Settings to create another."
     public static let peopleMessagingDisabledMessage = "Group chats and DMs to other people are disabled right now. Enable them in Debug Settings."
 

@@ -5,7 +5,8 @@ public import CmuxNextSettings
 
 /// Domain-package policy helpers for Home messaging visibility and `cmux.chief.profile.*`
 /// page routes (`HomeTunables.multipleChiefs`, `HomeTunables.peopleMessaging`).
-public enum ChiefProfilePagePolicy {
+public struct ChiefProfilePagePolicy {
+    public init() {}
     @MainActor
     public static func refuseIfDisabled(_ operation: String) throws {
         guard !HomeTunables.multipleChiefs.value else { return }
