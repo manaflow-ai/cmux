@@ -16,8 +16,8 @@
 //! `unread_turns`. Showing it again logs the `read` status with both (`since`, `turns`), so a
 //! client draws "New since you looked" above the first record after `since`. That return is kept
 //! as `last_return` while the person stays (the summary's `lastReturn`), so a client whose attach
-//! answers before its list read still draws it, until the person reads past `since` on any
-//! client. All are kept in `session.json` and change once per hide, show or turn, never per record.
+//! answers before its list read still draws it. All are kept in `session.json` and change once
+//! per hide, show or turn, never per record.
 //!
 //! Showing is not seeing (Leo, 2026-11-11: "if someone steps away from the computer for a bit,
 //! that doesn't mean they're necessarily watching it ... if they didn't move the mouse at all,
@@ -339,18 +339,8 @@ impl Hub {
             return before.unwrap_or(seq);
         }
         meta.read_through.insert(reader.to_owned(), seq);
-        // The person read past where their return starts, on any client: it is read, and no client
-        // answers it again (a desktop frozen while their phone read it drew "New since you looked"
-        // over replies already read, cmux#75845). A guest's read is theirs alone.
-        let read_return = reader == OWNER_READER
-            && meta.last_return.as_ref().is_some_and(|back| seq > back.since)
-            && meta.last_return.take().is_some();
         drop(meta);
         self.save_meta(session);
-        if read_return {
-            // The summary's `lastReturn` changes with no event to carry it (`list_guard.rs`).
-            self.events.row_changed(session);
-        }
         seq
     }
 
