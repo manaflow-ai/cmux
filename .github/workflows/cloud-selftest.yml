@@ -15,6 +15,9 @@ name: Cloud self-test (stub accounts on staging)
 # The model is the shared stub on each machine's loopback (no provider login). Production is refused by the script.
 
 on:
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/cloud-selftest.yml]
   workflow_dispatch:
     inputs:
       scenarios:
