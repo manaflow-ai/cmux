@@ -115,6 +115,8 @@ pub(super) struct WatchStats {
     messages: AtomicU64,
     entries: AtomicU64,
     passes: AtomicU64,
+    /// The index passes' time together, in microseconds.
+    pass_us: AtomicU64,
     paths: Mutex<HashMap<PathBuf, u64>>,
 }
 
@@ -149,6 +151,7 @@ impl WatchStats {
             "messages": self.messages.load(Ordering::Relaxed),
             "rootEntries": self.entries.load(Ordering::Relaxed),
             "passes": self.passes.load(Ordering::Relaxed),
+            "passMs": self.pass_us.load(Ordering::Relaxed) / 1000,
             "topPaths": top.iter().take(10).map(|(path, n)| serde_json::json!([path, n])).collect::<Vec<_>>(),
         })
     }
@@ -727,7 +730,9 @@ fn run(
         let Some(service) = service.upgrade() else { return false };
         stats.passes.fetch_add(1, Ordering::Relaxed);
         tracing::debug!(paths = ?burst.paths, rescan = burst.rescan, "chat watch: index pass");
+        let started = Instant::now();
         service.paths_changed(&burst.paths, burst.rescan);
+        stats.pass_us.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
         true
     });
 }
