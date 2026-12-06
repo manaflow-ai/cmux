@@ -1103,7 +1103,7 @@ app_cache_install() {
 # a pattern also matches any other process whose arguments name the service (the fleet rule lint).
 sim_create() {
   local err out
-  err="$(mktemp -t sim-create)"
+  err="$(mktemp "${TMPDIR:-/tmp}/sim-create.XXXXXX")"  # GNU mktemp needs XXXXXX in a template; it refuses `-t NAME` (Linux CI)
   if out="$(simctl create "$@" 2>"$err")"; then rm -f "$err"; printf '%s\n' "$out"; return 0; fi
   cat "$err" >&2
   if ! grep -q "runtime path not found" "$err" || pgrep -u "$(id -u)" -x launchd_sim >/dev/null; then
