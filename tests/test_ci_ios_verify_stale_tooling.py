@@ -104,8 +104,10 @@ class RefusalIsSeen(unittest.TestCase):
         branch = f'if [[ "$rc" == {ios_verify.STALE_TOOLING_EXIT} ]]; then'
         body = self.wf.split(branch, 1)[1].split("\n          fi\n", 1)[0]
         self.assertIn("::error title=cmux ios verify (auto)::", body)
-        self.assertIn('issues/$PR/comments', body)
-        self.assertIn("cmux-ios-verify-base-merge-first $SHA", body)
+        self.assertIn('publish=stale-tooling', body)
+        publish = self.wf.split('if [[ "$PUBLISH" == stale-tooling ]]; then', 1)[1].split("\n          fi\n", 1)[0]
+        self.assertIn('issues/$PR/comments', publish)
+        self.assertIn("cmux-ios-verify-base-merge-first $SHA", publish)
 
     def test_catch_up_reruns_red_verify_dispatches(self):
         catch = self.wf.split("  catch-up:", 1)[1]

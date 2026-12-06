@@ -418,30 +418,7 @@ jobs:
         if: ${{ steps.proved.outputs.go == 'true' }}
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
-      # The record's two writes (the comment, the PR body's visual-diff line) go out on cmux-bot: the CI pool's
-      # tokens are read-only, so GitHub refused every post on them ("Resource not accessible by integration
-      # (addComment)", run 46250069353), and the gate trusts cmux-bot[bot] (proof_record.DEFAULT_BOTS), never
-      # github-actions[bot]. ios_verify.py uses it for those writes only and scrubs it from the head's scripts.
-      - name: Mint the cmux-bot post token
-        id: post-token
-        if: ${{ steps.proved.outputs.go == 'true' && vars.CMUX_BOT_APP_ID != '' }}
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        # A Mac runner behind the egress front has HTTPS_PROXY in its env, and this action (Node 24) refuses to start
-        # without Node's proxy switch ("Set NODE_USE_ENV_PROXY=1 for this action step"): the token came back empty,
-        # the comment went out on a read-only pool token and GitHub refused it, 19 "proof was made but its post
-        # failed" reds in 24 h to 2026-11-29 21Z (job 141487489165). Without a proxy set the switch changes nothing.
-        env:
-          NODE_USE_ENV_PROXY: "1"
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-issues: write
-          permission-pull-requests: write
-      - name: Run cmux ios verify and post the record
+      - name: Run cmux ios verify
         id: verify
         if: ${{ steps.proved.outputs.go == 'true' }}
         env:
@@ -453,7 +430,6 @@ jobs:
           SHA: ${{ inputs.sha }}
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN }}
           IOS_VERIFY_GH_FALLBACK_TOKEN: ${{ github.token }}  # a pool token expires in 1 h; ios_verify retries a 401 on this
-          CMUX_IOS_VERIFY_POST_TOKEN: ${{ steps.post-token.outputs.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: 120
           # The CI Stack (dev) agent account (docs/ci/ios-e2e.md), so a pair-e2e step runs with
           # `cmux-ci run --sign-in agent`: without it ios_verify stops before the step (an unsigned one fails at
@@ -504,7 +480,8 @@ jobs:
           rc=0
           python3 -I scripts/ci/ios_verify.py --pr "$PR" --repo "$REPO" --no-merge-base \
             --queue-timeout "${QUEUE_TIMEOUT:-600}" --queued-out "$RUNNER_TEMP/ios-verify-queued" \
-            --scripts-at "$RUNNER_TEMP/ios-verify-head" --out "$RUNNER_TEMP/ios-verify-record.json" || rc=$?
+            --scripts-at "$RUNNER_TEMP/ios-verify-head" --out "$RUNNER_TEMP/ios-verify-record.json" \
+            --defer-post "$RUNNER_TEMP/ios-verify-post" || rc=$?
           # 75: a simulator step was still in the fleet queue at --queue-timeout. It keeps its place; the next step
           # saves the parked key, and cmux-next-ios-verify-requeue.yml dispatches this head again.
           if [[ "$rc" == 75 ]]; then
@@ -518,7 +495,7 @@ jobs:
             echo "### cmux ios verify #$PR at ${SHA:0:12}: parked in the fleet queue (${ids:-no step id}), park $n; cmux-next-ios-verify-requeue.yml dispatches it again after a backoff (20 min doubling to 180), for 12 h from the first park" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          # Exit 1 is a failing record, which is posted: the gate then says why. Anything else posted nothing.
+          # A completed record is published whether the verifier passed or failed.
           if [[ -s "$RUNNER_TEMP/ios-verify-record.json" ]]; then
             # No backslash inside an f-string: the Macs' python3 is older than 3.12, where that is a SyntaxError
             # (runs 46184439255, 46184226923 went red here after a record was written).
@@ -538,24 +515,74 @@ jobs:
           if [[ "$rc" == 4 ]]; then
             echo "::error title=cmux ios verify (auto)::#$PR at ${SHA:0:12} edits simulator step tooling feat-cmux-next also changed; merge the base into the PR, nothing was verified or posted"
             echo "### cmux ios verify #$PR at ${SHA:0:12}: base-merge first (stale simulator tooling); nothing verified, cmux/ios-fast stays pending" >> "$GITHUB_STEP_SUMMARY"
-            mark="<!-- cmux-ios-verify-base-merge-first $SHA -->"
-            ctoken="${CMUX_IOS_VERIFY_POST_TOKEN:-$GH_TOKEN}"
-            if ! GH_TOKEN="$ctoken" gh api "repos/$REPO/issues/$PR/comments?per_page=100" --jq '.[].body' 2>/dev/null | grep -qF -- "$mark"; then
-              body="$mark
-          **cmux ios verify: base-merge first** at \`${SHA:0:12}\`: this PR edits the simulator steps' harness (\`scripts/ci/cmux-next-ios-sim.sh\` or \`cmux_next_pair_e2e.py\`) and feat-cmux-next changed it too after this head forked; the steps run the head's copy, which the merge will not have. Nothing ran; \`cmux/ios-fast\` stays pending. Merge feat-cmux-next into this branch: the new head gets its own verify. ([run]($GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID))"
-              GH_TOKEN="$ctoken" gh api "repos/$REPO/issues/$PR/comments" -f body="$body" >/dev/null 2>&1 \
-                || echo "::warning title=cmux ios verify (auto)::could not comment the base-merge-first refusal on #$PR"
-            fi
+            echo "publish=stale-tooling" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           [[ "$rc" == 76 ]] && { echo "::notice title=cmux ios verify (auto)::steps detached in the fleet queue; their check runs dispatch this verify again when they end, which posts the record (cmux/ios-fast stays pending)"; echo "steps detached in the fleet queue: the record posts when they end" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
           [[ "$rc" == 75 ]] && { echo "::error title=cmux ios verify (auto)::a step was still queued for a simulator worker at 60 min; no verdict, nothing posted, cmux/ios-fast stays pending"; exit 75; }
-          # 5: the proof was made and GitHub refused its post even after retries; ios_verify.py kept it on this runner
-          # and printed `--repost DIR`. A rerun of this job posts the kept proof first and re-attaches to the same steps.
-          [[ "$rc" == 5 ]] && { echo "::error title=cmux ios verify (auto)::the proof was made but its post failed; it is kept on $RUNNER_NAME, rerun this job to post it"; exit 5; }
           [[ "$rc" -le 1 ]] || { echo "::error title=cmux ios verify (auto)::ios_verify.py exited $rc"; exit "$rc"; }
-          [[ "$rc" == 0 && ! -s "$RUNNER_TEMP/ios-verify-record.json" ]] && echo "not iOS-affecting at the plan: no record needed" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -s "$RUNNER_TEMP/ios-verify-post/post.json" ]]; then
+            echo "publish=proof" >> "$GITHUB_OUTPUT"
+          elif [[ -s "$RUNNER_TEMP/ios-verify-record.json" ]]; then
+            echo "::error title=cmux ios verify (auto)::the completed record could not be staged for publishing"
+            exit 5
+          elif [[ "$rc" == 0 ]]; then
+            echo "not iOS-affecting at the plan: no record needed" >> "$GITHUB_STEP_SUMMARY"
+          fi
           exit 0
+      # The record's two writes (the comment, the PR body's visual-diff line) go out on cmux-bot: the CI pool's
+      # tokens are read-only, so GitHub refused every post on them ("Resource not accessible by integration
+      # (addComment)", run 46250069353), and the gate trusts cmux-bot[bot] (proof_record.DEFAULT_BOTS), never
+      # github-actions[bot]. Mint after verification so the token is fresh for the comment, body edit and gate
+      # rerun even when the simulator work takes more than the token's one-hour lifetime.
+      - name: Mint the cmux-bot post token
+        id: post-token
+        if: ${{ steps.verify.outputs.publish != '' && vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        # A Mac runner behind the egress front has HTTPS_PROXY in its env, and this action (Node 24) refuses to start
+        # without Node's proxy switch ("Set NODE_USE_ENV_PROXY=1 for this action step"): the token came back empty,
+        # the comment went out on a read-only pool token and GitHub refused it, 19 "proof was made but its post
+        # failed" reds in 24 h to 2026-11-29 21Z (job 141487489165). Without a proxy set the switch changes nothing.
+        env:
+          NODE_USE_ENV_PROXY: "1"
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
+          permission-issues: write
+          permission-pull-requests: write
+      - name: Publish the iOS verification record
+        if: ${{ steps.verify.outputs.publish != '' }}
+        env:
+          PUBLISH: ${{ steps.verify.outputs.publish }}
+          REPO: ${{ github.repository }}
+          PR: ${{ inputs.pr }}
+          SHA: ${{ inputs.sha }}
+          GH_TOKEN: ${{ steps.post-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$PUBLISH" == stale-tooling ]]; then
+            if [[ -z "$GH_TOKEN" ]]; then
+              echo "::warning title=cmux ios verify (auto)::could not mint a token for the base-merge-first comment on #$PR"
+              exit 0
+            fi
+            mark="<!-- cmux-ios-verify-base-merge-first $SHA -->"
+            if ! gh api "repos/$REPO/issues/$PR/comments?per_page=100" --jq '.[].body' 2>/dev/null | grep -qF -- "$mark"; then
+              body="$mark
+          **cmux ios verify: base-merge first** at \`${SHA:0:12}\`: this PR edits the simulator steps' harness (\`scripts/ci/cmux-next-ios-sim.sh\` or \`cmux_next_pair_e2e.py\`) and feat-cmux-next changed it too after this head forked; the steps run the head's copy, which the merge will not have. Nothing ran; \`cmux/ios-fast\` stays pending. Merge feat-cmux-next into this branch: the new head gets its own verify. ([run]($GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID))"
+              gh api "repos/$REPO/issues/$PR/comments" -f body="$body" >/dev/null 2>&1 \
+                || echo "::warning title=cmux ios verify (auto)::could not comment the base-merge-first refusal on #$PR"
+            fi
+            exit 0
+          fi
+          if ! python3 -I scripts/ci/ios_verify.py --publish "$RUNNER_TEMP/ios-verify-post"; then
+            echo "::error title=cmux ios verify (auto)::the proof was made but its post failed; see the replay command above"
+            exit 5
+          fi
       # The parked key: an empty file under a key cmux-next-ios-verify-requeue.yml lists. Nothing reads its contents.
       - name: Park the head for cmux-next-ios-verify-requeue.yml
         if: ${{ steps.verify.outputs.parked != '' }}
