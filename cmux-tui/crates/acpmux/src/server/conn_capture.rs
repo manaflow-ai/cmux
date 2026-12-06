@@ -159,12 +159,14 @@ pub(super) async fn capture(
     let until = tokio::time::Instant::now() + IDLE_WITHIN;
     while !(inbound.is_empty() && super::prompt_carry::settled(conn, movable)) {
         if tokio::time::Instant::now() >= until {
+            eprintln!("DIAG capture idle refused pid={} inbound_empty={} running={:?}", std::process::id(), inbound.is_empty(), conn.in_flight.states());
             movable.refuse();
             return false;
         }
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
     if frame(conn, movable).is_none() {
+        eprintln!("DIAG capture frame1 none pid={}", std::process::id());
         movable.refuse();
         return false;
     }
@@ -172,9 +174,11 @@ pub(super) async fn capture(
     fan.abort();
     let _ = (&mut *fan).await;
     let Some(state) = frame(conn, movable) else {
+        eprintln!("DIAG capture frame2 none pid={}", std::process::id());
         movable.refuse();
         return true;
     };
+    eprintln!("DIAG captured pid={} v={} chats={} prompts={}", std::process::id(), state["v"], state["chats"].as_array().map_or(0, Vec::len), state["prompts"].as_array().map_or(0, Vec::len));
     movable.keep_state(state);
     conn.raise_gate();
     conn.out.push(FENCE.to_owned());
@@ -182,6 +186,7 @@ pub(super) async fn capture(
     while !movable.is_captured() && tokio::time::Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
+    eprintln!("DIAG fence pid={} captured={}", std::process::id(), movable.is_captured());
     true
 }
 

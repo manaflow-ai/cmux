@@ -71,6 +71,7 @@ pub(super) async fn serve_stream_from(
     let (in_tx, in_rx) = mpsc::channel::<String>(INBOUND_LINES);
     let (out_tx, out_rx) = mpsc::channel::<String>(4096);
     // A restored connection's replies to the replay never reach the client (`conn_capture.rs`).
+    if let Some(r) = &restored { eprintln!("DIAG restore pid={} v={} replay={}", std::process::id(), r["v"], super::conn_capture::replay(r).is_some()); }
     let out_tx = match restored.as_ref().and_then(super::conn_capture::replay) {
         Some(replay) => {
             for line in replay.lines {

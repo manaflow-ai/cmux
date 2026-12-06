@@ -308,6 +308,10 @@ pub(crate) fn park() -> Parked {
         })
         .cloned()
         .collect();
+    for m in LIVE.lock().unwrap_or_else(PoisonError::into_inner).iter().flat_map(HashMap::values) {
+        eprintln!("DIAG park pid={} initialized={} plain={} hello={} tainted={}", std::process::id(), initialized, m.plain.load(Ordering::SeqCst), m.hello().is_some(), m.tainted());
+    }
+    eprintln!("DIAG park pid={} asked={}", std::process::id(), asked.len());
     for movable in &asked {
         movable.capture_ok.store(initialized, Ordering::SeqCst);
         movable.park.notify_one();
