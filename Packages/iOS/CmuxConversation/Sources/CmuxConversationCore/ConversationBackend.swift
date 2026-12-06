@@ -82,8 +82,9 @@ public protocol ConversationBackend: AnyObject, Sendable {
 /// first page needs no read of its own. Only the store's first load after `.connected` takes it, once;
 /// `history` stays a fresh read for everyone else.
 public protocol ConversationOpeningPageBackend: ConversationBackend {
-    /// The newest `limit` messages read while the session started, or nil when there is none, it is
-    /// smaller than `limit` asks for, or a change came after it. A non-nil page is never returned twice.
+    /// The newest `limit` messages read while the session started (all of them when the conversation has
+    /// fewer), or nil when there is none, `limit` is more than was read, or a change came after it. The
+    /// page is handed out at most once.
     func takeOpeningPage(limit: Int) async -> ConversationHistoryPage?
 }
 

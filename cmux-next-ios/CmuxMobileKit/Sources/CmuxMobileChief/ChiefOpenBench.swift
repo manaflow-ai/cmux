@@ -9,18 +9,24 @@ import Network
 /// phone's real link to its Mac, for each way the phone has opened Chief:
 ///
 /// - `five`: before #75037. The coordinator's `conversation-list`, the backend's own, `subscribe`, a tail-1
-///   snapshot, then the store's tail 50 beside the history sync's tail 100. 5 round trips.
+///   snapshot, then the store's tail 50. 5 round trips.
 /// - `three`: #75037. One `conversation-list`, then `subscribe` and the tail-1 snapshot in one write, then
-///   the two pages. 3 round trips.
+///   the store's tail 50. 3 round trips.
 /// - `two`: the follow-up. One `conversation-list`, then `subscribe` and the tail-100 snapshot in one
 ///   write, which is the first page. 2 round trips.
 ///
+/// The clock stops when the first page's reply lands. The history sync's own tail-100 read is the same in
+/// all three and is answered after the first page on the ordered channel, so the bench does not send it.
+///
 /// A launch whose environment has `CMUX_MOBILE_CHIEF_OPEN_BENCH=N` runs N rounds once Chief is live and
 /// writes the report to ``relativePath`` in the app's data container (`scripts/chief-open-bench.sh` reads
-/// it with devicectl). Each round runs the three in turn, each on its own channel, rotating which goes
-/// first, so a slow moment of the network does not fall on one of them only.
+/// it with devicectl; `CMUX_MOBILE_CHIEF_OPEN_BENCH_NONCE` comes back in the report, so the script knows
+/// the report is this launch's whatever the phone's clock says). Each round runs the three in turn, each on
+/// its own channel, closed before the next opens, rotating which goes first, so a slow moment of the
+/// network does not fall on one of them only.
 public enum ChiefOpenBench {
     public static let environmentKey = "CMUX_MOBILE_CHIEF_OPEN_BENCH"
+    public static let nonceKey = "CMUX_MOBILE_CHIEF_OPEN_BENCH_NONCE"
     public static let relativePath = "Library/Application Support/cmux-dogfood/chief-open-bench.json"
 
     public enum Opening: String, CaseIterable, Codable, Sendable { case five, three, two }
@@ -33,6 +39,8 @@ public enum ChiefOpenBench {
     }
 
     public struct Report: Codable, Sendable {
+        /// The launch's `CMUX_MOBILE_CHIEF_OPEN_BENCH_NONCE`.
+        public var nonce: String?
         public var startedAt: Date
         public var finishedAt: Date
         /// The interfaces the phone's default route used while it ran (`cellular`, `wifi`, ...).
@@ -50,8 +58,10 @@ public enum ChiefOpenBench {
     public static func startIfAsked(link: any MacLink, environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard let value = environment[environmentKey], let runs = Int(value), runs > 0 else { return }
         guard started.set() else { return }
+        let nonce = environment[nonceKey]
         Task.detached(priority: .userInitiated) {
-            let report = await run(link: link, runs: min(runs, 200))
+            var report = await run(link: link, runs: min(runs, 200))
+            report.nonce = nonce
             write(report)
         }
     }
@@ -82,32 +92,44 @@ public enum ChiefOpenBench {
             timings[sequence.rawValue] = Timing(p50Ms: percentile(values, 0.5), p95Ms: percentile(values, 0.95),
                                                 runs: values.count, samplesMs: values)
         }
-        return Report(startedAt: startedAt, finishedAt: Date(), interfaces: interfaces, transport: "\(link.transport)",
+        return Report(nonce: nil, startedAt: startedAt, finishedAt: Date(), interfaces: interfaces, transport: "\(link.transport)",
                       messagesInChat: messages, timings: timings, error: failure)
     }
 
-    /// One open on a fresh channel: milliseconds to the first page, and that page's size.
+    /// One open on a fresh channel: milliseconds to the first page, and the chat's newest seq. The channel
+    /// is closed before this returns, so opens never pile up on the link.
     static func time(_ sequence: Opening, link: any MacLink) async throws -> (Double, Int) {
         let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: DaemonClient.compressedLineArgs)
         let client = DaemonClient(channel: channel, compressedLines: true)
-        defer { Task { await channel.close(code: "eof", reason: "bench done") } }
+        do {
+            let result = try await time(sequence, client: client)
+            await client.close()
+            return result
+        } catch {
+            await client.close()
+            throw error
+        }
+    }
+
+    private static func time(_ sequence: Opening, client: DaemonClient) async throws -> (Double, Int) {
         let clock = ContinuousClock()
         let start = clock.now
         let list = try data(try await client.request("conversation-list"))
         guard let id = ChiefDaemonBackend.chiefConversation(in: list["conversations"] as? [[String: Any]] ?? []) else {
             throw ConversationBenchError("Chief is not started on this Mac")
         }
+        let storePage: [String: Any] = ["conversation": id, "tail": 50]
         let page: [String: Any]
         switch sequence {
         case .five:
             _ = try data(try await client.request("conversation-list"))
             _ = try data(try await client.request("subscribe"))
             _ = try data(try await client.request("conversation-snapshot", params: ["conversation": id, "tail": 1]))
-            page = try await storeAndSyncPages(client, id)
+            page = try data(try await client.request("conversation-snapshot", params: storePage))
         case .three:
             let replies = await client.requests([("subscribe", [:]), ("conversation-snapshot", ["conversation": id, "tail": 1])])
             for reply in replies { _ = try data(try reply.get()) }
-            page = try await storeAndSyncPages(client, id)
+            page = try data(try await client.request("conversation-snapshot", params: storePage))
         case .two:
             let replies = await client.requests([("subscribe", [:]), ("conversation-snapshot", ["conversation": id, "tail": 100])])
             _ = try data(try replies[0].get())
@@ -117,16 +139,6 @@ public enum ChiefOpenBench {
         let ms = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
         let count = ((page["conversation"] as? [String: Any])?["last_seq"] as? NSNumber)?.intValue ?? 0
         return (ms, count)
-    }
-
-    /// The store's tail 50 and the history sync's tail 100, sent together as the phone sends them; the
-    /// first page is the tail-50 reply.
-    private static func storeAndSyncPages(_ client: DaemonClient, _ id: String) async throws -> [String: Any] {
-        async let store = client.request("conversation-snapshot", params: ["conversation": id, "tail": 50])
-        async let sync = client.request("conversation-snapshot", params: ["conversation": id, "tail": 100])
-        let page = try data(try await store)
-        _ = try? await sync
-        return page
     }
 
     private static func data(_ line: Data) throws -> [String: Any] {
