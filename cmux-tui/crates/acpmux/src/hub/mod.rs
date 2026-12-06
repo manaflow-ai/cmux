@@ -2713,6 +2713,7 @@ impl Hub {
             harness_sandbox_calls: StdMutex::new(Default::default()),
             stalled_counted: StdMutex::new(None),
             stalled_gen: AtomicU64::new(0),
+            person_stop: AtomicBool::new(false),
             sign_in_refused_turn: StdMutex::new(None),
             queued_prompt: StdMutex::new(Default::default()),
             last_model_at: AtomicU64::new(0),

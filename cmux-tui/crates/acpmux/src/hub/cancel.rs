@@ -153,7 +153,10 @@ impl Hub {
         if turn.is_some() || session.queued() > 0 {
             self.hold_agent_messages(session, turn.as_deref().unwrap_or_default());
         }
-        self.cancel(session).await
+        session.person_stop.store(true, Ordering::SeqCst);
+        let stopped = self.cancel(session).await;
+        session.person_stop.store(false, Ordering::SeqCst);
+        stopped
     }
 
     /// Holds the other agents' messages queued now, and those that come until the hold ends: the
@@ -653,10 +656,13 @@ impl Hub {
         } else {
             // Preserve the compaction snapshot even if the old boundary clears while
             // waiting. Ordinary Stop writes share the handoff's absolute deadline.
-            let cancel = child.notify(
-                method::SESSION_CANCEL,
-                json!({"sessionId": sid, "_meta": {"acpmux": {"compactionCancelled": compacting}}}),
-            );
+            // The person's Stop goes unmarked; every other is acpmux's own (`auto_cancel`).
+            let mut marks = json!({"compactionCancelled": compacting});
+            if !session.person_stop.load(Ordering::SeqCst) {
+                marks.set("stopBy", json!(AUTO_STOP));
+            }
+            let params = json!({"sessionId": sid, "_meta": {"acpmux": marks}});
+            let cancel = child.notify(method::SESSION_CANCEL, params);
             match write_deadline {
                 Some(deadline) => match tokio::time::timeout_at(deadline, cancel).await {
                     Ok(result) => result.map_err(|e| RpcError::internal(e.to_string())),
@@ -682,3 +688,18 @@ impl Hub {
         sent
     }
 }
+
+/// `session/cancel` of a stop acpmux made itself, not the person's Stop: `_meta.acpmux.stopBy`
+/// says why. Claude Code answers a tool call a stop cuts off as the person's rejection ("The user
+/// doesn't want to proceed with this tool use ... wait for the user"), and lanes parked for hours
+/// on it (steer-cancel-not-rejection, 2026-12-01: fs-agent-lane-61 after a stalled-turn cancel).
+/// The agent then tells the model who stopped it (`claude_stdio` `stop_note`), and a line it
+/// reads after this stop runs instead of being stopped too. Unmarked means the person's: an agent
+/// of an older build reads it as before.
+pub(super) fn auto_cancel(sid: &str, why: &str) -> Value {
+    json!({"sessionId": sid, "_meta": {"acpmux": {"stopBy": why}}})
+}
+
+/// What `cancel` (`cancel_matching`) says of a stop that is not the person's (`auto_cancel`).
+pub(super) const AUTO_STOP: &str =
+    "acpmux stopped the turn itself (a retry, a message sent now, a route or mode change)";

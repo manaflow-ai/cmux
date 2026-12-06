@@ -272,7 +272,7 @@ impl Hub {
                 return;
             }
             if let (Some(c), Some(sid)) = (child, s.read_meta(|m| m.agent_session_id.clone())) {
-                let _ = c.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
+                let _ = c.notify(method::SESSION_CANCEL, super::cancel::auto_cancel(&sid, "acpmux ended the turn at the remote approval floor")).await;
             }
             drop(input_handoff);
         });

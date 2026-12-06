@@ -134,7 +134,7 @@ impl Hub {
             if let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) {
                 let _ = tokio::time::timeout(
                     std::time::Duration::from_millis(500),
-                    child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})),
+                    child.notify(method::SESSION_CANCEL, super::super::cancel::auto_cancel(&sid, "the chat was closed")),
                 )
                 .await;
             }
