@@ -15,8 +15,9 @@ const reg: PushRegistration = {
   topic: "dev.cmux.mobile",
   kinds: ["question", "permission", "completed", "failed", "chief", "terminal"],
   mutedMacs: [],
-  previews: true
-} as PushRegistration
+  previews: true,
+  updatedAt: ""
+}
 
 describe("quiet asks", () => {
   it("reads the Mac's alert, and drops an unknown one (rings)", () => {
