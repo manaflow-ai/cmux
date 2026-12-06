@@ -667,12 +667,22 @@ public final class LinkController {
     /// What blocks the link on this network, while the quiet retries go on.
     public var networkBlock: NetworkBlock? { machine.networkBlock }
 
-    /// A short, display-safe reason for a dial or link error.
+    /// A short, display-safe reason for a dial or link error, lower case: it follows a line's own
+    /// words ("WebRTC failed: …", "Workspaces: …"). Said on its own, use ``line(_:macName:)``.
     /// The mapping lives with ``LinkError`` (`displayReason`); never a code or a type name.
     nonisolated static func reason(_ error: any Error) -> String {
         if let error = error as? LinkError { return error.displayReason }
         if error is LiveAPI.Failure { return "the cmux service refused the request" }
         return String(UserFacingError.message(error, fallback: "the connection to the Mac failed").prefix(80))
+    }
+
+    /// ``reason(_:)`` said on its own (the chat's top notice, a send that came back, a toast, an
+    /// alert): sentence case, naming the Mac when the caller knows it ("Reconnecting to Studio Mac…").
+    /// The mapping lives with ``LinkError`` (`displayLine(macName:)`).
+    nonisolated static func line(_ error: any Error, macName: String? = nil) -> String {
+        if let error = error as? LinkError { return error.displayLine(macName: macName) }
+        // The service's own sentence (LiveAPI.Failure's), an Apple error's, or the fallback line.
+        return UserFacingError.message(error, fallback: LinkError.failedLine(macName: macName))
     }
 }
 
