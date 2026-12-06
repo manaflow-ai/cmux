@@ -6,7 +6,7 @@
 //! the move one Auto `set`: the store's fenced handoff. From the person's terminal any move goes;
 //! from an agent's shell only its own chat: off the Mac while AutoCloud is on, and home to the
 //! Mac, also from the Cloud machine it runs on; any other move is asked of the person in cmux
-//! ("asked; approve in cmux (ask ID)"; `--wait` waits for their answer). An agent in a chat has the same move as its `move_chat` tool.
+//! ("asked; approve in cmux (ask ID)"; `--wait` waits for their answer, and for the move to land). An agent in a chat has the same move as its `move_chat` tool.
 
 use std::time::Duration;
 
@@ -141,7 +141,9 @@ pub(super) fn run_place(
     wait: bool,
 ) -> i32 {
     let to_cloud = goes_off_the_mac(&on);
-    let mut words = vec!["session".to_owned(), "place".to_owned(), session, "--on".to_owned(), on];
+    let session_arg = session.clone();
+    let mut words =
+        vec!["session".to_owned(), "place".to_owned(), session, "--on".to_owned(), on.clone()];
     if let Some(reason) = reason {
         words.extend(["--reason".to_owned(), reason]);
     }
@@ -194,6 +196,23 @@ pub(super) fn run_place(
             }
         };
     }
+    // `--wait` waits for the move itself, not only for a person's answer: the store's handoff
+    // answers `moving` at once, and the chat lands (or stays) a while later. Leo, on a move that
+    // returned `moving` in 1.5 s: "you can just run it on nightly and it's immediately obvious".
+    if wait {
+        if let Ok(value) = &result {
+            if value["status"] == "moving" {
+                let id = own_session(&session_arg);
+                result = wait_landed(value, &on, MOVE_DEADLINE, MOVE_POLL, || {
+                    let words = ["session", "info", id.as_str(), "--json"];
+                    let mut command = Command::new(&executable);
+                    command.arg0("cmux");
+                    let command = joined::acp_command(command, &words, socket.as_deref());
+                    joined::run_acp(command, &words, None, INFO_DEADLINE)
+                });
+            }
+        }
+    }
     match result {
         // An ask says one line a person reads: where to approve it.
         Ok(value)
@@ -204,6 +223,86 @@ pub(super) fn run_place(
         }
         Ok(value) => wire::print_local_success(&value, global.output),
         Err(error) => wire::print_local_error(&error, global.output, 1),
+    }
+}
+
+/// How often `--wait` reads the chat while its move runs, and how long one read may take.
+const MOVE_POLL: Duration = Duration::from_secs(2);
+const INFO_DEADLINE: Duration = Duration::from_secs(30);
+
+/// The chat `--wait` reads: `@` is the chat this command runs in.
+fn own_session(session: &str) -> String {
+    if session == "@" {
+        if let Ok(id) = std::env::var("ACPMUX_SESSION_ID") {
+            if !id.trim().is_empty() {
+                return id;
+            }
+        }
+    }
+    session.to_owned()
+}
+
+/// Where a chat stands in one `session info` answer: `None` while its move still runs, else
+/// whether it is where the move sent it.
+fn settled(info: &serde_json::Value, on: &str) -> Option<bool> {
+    let info = info.get("result").unwrap_or(info);
+    let auto = &info["autoSession"];
+    let moving = &auto["moving"];
+    if !(moving.is_null() || moving == false) || !info["moveProgress"].is_null() {
+        return None;
+    }
+    let here = auto["here"].as_bool().unwrap_or(true);
+    Some(match on.to_ascii_lowercase().as_str() {
+        "cloud" => !here,
+        "local" | "here" => here,
+        _ => true,
+    })
+}
+
+/// `--wait` after a `moving` answer: reads the chat every `poll` until its move is over, at most
+/// `limit`. A chat that landed answers its last state; one that stayed, or that is still on its
+/// way at the limit, is an error that says so.
+fn wait_landed(
+    first: &serde_json::Value,
+    on: &str,
+    limit: Duration,
+    poll: Duration,
+    mut info: impl FnMut() -> Result<serde_json::Value, serde_json::Value>,
+) -> Result<serde_json::Value, serde_json::Value> {
+    let start = std::time::Instant::now();
+    let mut last = first.clone();
+    loop {
+        if let Ok(now) = info() {
+            last = now;
+            match settled(&last, on) {
+                Some(true) => {
+                    let state = last.get("result").unwrap_or(&last);
+                    let mut answer = first.clone();
+                    answer["status"] = "moved".into();
+                    answer["autoSession"] = state["autoSession"].clone();
+                    answer["waitedMs"] = (start.elapsed().as_millis() as u64).into();
+                    return Ok(answer);
+                }
+                Some(false) => {
+                    return Err(serde_json::json!({
+                        "code": "chat_move.not_moved",
+                        "message": format!("The chat did not move to {on}: it is still where it was. Its log says why."),
+                        "details": {"move": first, "state": last.get("result").unwrap_or(&last)},
+                        "retryable": true,
+                    }));
+                }
+                None => {}
+            }
+        }
+        if start.elapsed() + poll > limit {
+            return Err(serde_json::json!({
+                "code": "chat_move.still_moving",
+                "message": format!("The chat is still moving to {on} after {} s.", limit.as_secs()),
+                "details": {"move": first, "state": last.get("result").unwrap_or(&last)},
+                "retryable": true,
+            }));
+        }
+        std::thread::sleep(poll);
     }
 }
 
