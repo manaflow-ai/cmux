@@ -364,7 +364,8 @@ pub(crate) fn since(top: &Path, anchor: &str) -> Result<Option<(Vec<String>, Vec
     }
     let mut lines = out.stdout.lines();
     let names = decode(lines.next().unwrap_or_default()).context("the changed files")?;
-    let patch = gunzip(&decode(lines.next().unwrap_or_default()).context("the patch")?).context("the patch")?;
+    let patch = gunzip(&decode(lines.next().unwrap_or_default()).context("the patch")?)
+        .context("the patch")?;
     let files: Vec<String> = names
         .split(|b| *b == 0)
         .filter(|name| !name.is_empty())
