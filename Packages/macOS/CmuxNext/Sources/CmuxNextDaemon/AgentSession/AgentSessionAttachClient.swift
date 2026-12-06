@@ -980,9 +980,7 @@ public actor AgentSessionAttachClient {
         return params
     }
 
-    /// One verb on the tab; the result's `data` as JSON, or the daemon's refusal. Each of `json`
-    /// (a question's answers and annotations, as JSON) goes in the request as it is.
-    /// `on`: that connection only (no reconnect), else the live one.
+    /// One verb on the tab; the result's `data` as JSON, or the daemon's refusal. Each of `json` (a question's answers and annotations, as JSON) goes in the request as it is. `on`: that connection only (no reconnect), else the live one.
     func call(_ cmd: String, _ params: [String: any Sendable], json: [String: Data?] = [:],
               timeout: Duration? = nil, on pinned: LineTransport? = nil, includeSurface: Bool = true) async throws -> Data {
         let transport: LineTransport
@@ -1002,38 +1000,14 @@ public actor AgentSessionAttachClient {
             }
         } catch DaemonError.command(_, let message, let code, let details, _) {
             throw AgentSessionAttachError(code: code ?? "agent_session.refused", message: message, details: details)
-        } catch DaemonError.timedOut(let detail) {
-            await closeIfSilent(transport)
+        } catch DaemonError.timedOut(let detail) { // a silent link's connection goes, so the next call dials again (cmux#74712)
+            if self.transport === transport, await SilentAttachLink.closed(transport, after: requestTimeout, logger: logger), self.transport === transport { self.transport = nil }
             throw DaemonError.timedOut(detail)
         }
         return Self.data(of: response.line)
     }
 
-    /// Longest ``closeIfSilent(_:)`` waits for the connection's `identify` answer.
-    static let silentProbeLimit: Duration = .seconds(5)
-
-    /// A call on this client's connection moved no byte for its timeout. The daemon answers
-    /// `identify` before its command queue, so a busy daemon still answers it: when it does not
-    /// within ``silentProbeLimit``, the link under the connection is gone while its socket stays
-    /// open (a Cloud machine that paused or dropped off its carrier, whose local socket the
-    /// carrier keeps). That connection is closed: its attachment hears `connection_lost`, so the
-    /// page reconnects through ``reconnect`` (which wakes or relinks the machine), and the next
-    /// call dials again. Kept, every later prompt went out on the dead connection and timed out
-    /// the same way, so a Cloud chat took no follow-up until the OS gave up on the socket
-    /// (cmux#74712).
-    private func closeIfSilent(_ transport: LineTransport) async {
-        guard self.transport === transport, !transport.isClosed else { return }
-        let probe = min(requestTimeout, Self.silentProbeLimit)
-        if (try? await DaemonConnection.perform(IdentifyRequest(), on: transport, timeout: probe)) != nil { return }
-        guard !transport.isClosed else { return }
-        logger.info("agent attach connection answered nothing for \(String(describing: self.requestTimeout), privacy: .public) and no identify: closing it")
-        if self.transport === transport { self.transport = nil }
-        transport.close()
-    }
-
-    private func liveTransport() async throws -> LineTransport {
-        try await liveConnection().0
-    }
+    private func liveTransport() async throws -> LineTransport { try await liveConnection().0 }
 
     /// The live connection and what its daemon serves. With ``reconnect``, a connection that fails
     /// (its endpoint, its socket or its handshake) asks it and is tried once more. The wait runs in

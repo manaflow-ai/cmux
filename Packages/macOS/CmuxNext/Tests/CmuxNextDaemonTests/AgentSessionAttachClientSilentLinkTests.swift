@@ -42,7 +42,7 @@ import Testing
             if event == "agent-session-closed" { closed.withLock { $0 += 1 } }
         }
         await #expect(throws: DaemonError.self) { _ = try await client.prompt(id: "slow", text: "hi") }
-        _ = try await client.cancel()
+        try await client.cancel()
         await client.close()
         #expect(closed.withLock { $0 } == 0)
         #expect(daemon.connections == 1)
