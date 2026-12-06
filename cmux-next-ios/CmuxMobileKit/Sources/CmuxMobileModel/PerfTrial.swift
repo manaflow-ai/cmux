@@ -9,6 +9,9 @@ public enum PerfTrial {
     /// A snapshot apply lands at the offset that keeps the row being read in place
     /// (`WorkspacesListController.aim`), instead of laying out at the old offset first.
     public static let anchoredApply = isOn("anchoredApply")
+    /// A row whose place in its Mac's order alone changed keeps its cell as it is
+    /// (`WorkspacesListItem.looksLike`), instead of being drawn again.
+    public static let rowLook = isOn("rowLook")
 
     private static func isOn(_ name: String) -> Bool {
         #if DEBUG
