@@ -16,4 +16,14 @@ extension NSView {
         }
         return false
     }
+
+    /// The first pane host at or above this view, when it says its pane is leaving (`PaneLeaving`); nil otherwise.
+    public var leavingPane: (any PaneLeaving)? {
+        var view: NSView? = self
+        while let current = view {
+            if let host = current as? any PaneLeaving { return host.isLeaving ? host : nil }
+            view = current.superview
+        }
+        return nil
+    }
 }
