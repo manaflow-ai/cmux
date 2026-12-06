@@ -6103,6 +6103,10 @@ jobs:
           LEGACY_KEY: ${{ needs.tree-preflight.outputs.legacy_key }}
         run: scripts/ci/cmux-tui-mark-daemon-tested.sh "$KEY_V2" "$LEGACY_KEY"
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        if: ${{ github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' }}
+        continue-on-error: true
+        run: bash scripts/ci/ensure-openssl-pq.sh
       # Why: docs/ci/cmux-tui-artifacts-workflow-notes/channel-pointing.md
       - name: Point the feat-cmux-next channel at this tree
         id: point
@@ -6233,6 +6237,8 @@ jobs:
             fi
           fi
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Point the channel at any tested tree it skipped
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -6284,6 +6290,8 @@ jobs:
             fi
           fi
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Point the channel at this tree once it is daemon-tested
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -6309,24 +6317,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/cmux_tui_channel_keeper.py drive --point-only --limit 300
 
-  # The Windows join line (cmux-tui/scripts/machine-join.ps1) installs acpmux
-  # from cmux-tui/channels/windows-feat-cmux-next.json: the tree key, commit and
-  # Windows acpmux sha256 of the newest feat-cmux-next dispatch with
-  # include_windows whose Windows build reached the tree (pushes never build
-  # Windows). The same forward-only compare-and-swap as point-feat-channel.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/channel-pointing.md
   point-windows-channel:
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: point the windows-feat-cmux-next channel at this tree
-    # One waiting point per channel: a newer commit's point replaces a pending one (the point is a
-    # forward-only compare-and-swap, so only the newest tree matters). With none, every commit queued
-    # its own point on the one-job label: 31 stale ones waited there on 2026-11-20.
     concurrency:
       group: cmux-tui-point-windows-${{ github.ref }}
       cancel-in-progress: false
-    # After publish-tree-tested, whatever its result: the script points only at a tree with its
-    # daemon-tests marker, and a dispatch is the only run that builds Windows to point at.
     needs: [tree-preflight, publish-tree-windows, publish-tree-tested]
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.publish-tree-windows.result == 'success' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && (vars.CMUX_TUI_NIGHTLY_RUNNER || 'cmux-gcp-nightly-x64') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
@@ -6351,6 +6350,8 @@ jobs:
             fi
           fi
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Point the Windows channel at this tree
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}

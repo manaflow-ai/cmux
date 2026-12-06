@@ -17,3 +17,8 @@ No concurrency group on per-push jobs would drop older pushes? Runs that overlap
 A dispatch on `feat-cmux-next` points too: pushes coalesce into one build an hour, so a merged acpmux fix waited up to an hour (or a failed hour, two) before Linux hosts could install it. The script records `GITHUB_SHA`, the commit this run checked out, and moves only forward past the channel's commit, only to a daemon-tested tree, so a dispatch of an older or untested commit leaves the channel as it is. A run that wrote the marker already pointed in `publish-tree-tested` (`outputs.pointed`); this job runs for a tree another run tested (`publish-tree-tested` skipped) or when that point step failed.
 
 The channel keeper step points the channel at the newest published, daemon-tested tree it skipped, whichever run published or tested it (preventing a tested tree whose run never pointed from holding the channel behind).
+
+## `point-windows-channel`
+
+The Windows join line (`cmux-tui/scripts/machine-join.ps1`) installs acpmux from `cmux-tui/channels/windows-feat-cmux-next.json` (and `.signed.json`): the tree key, commit, and Windows acpmux sha256 of the newest `feat-cmux-next` dispatch with `include_windows` whose Windows build reached the tree (pushes never build Windows). Uses the same forward-only compare-and-swap and concurrency serialization as `point-feat-channel`, running after `publish-tree-tested` whatever its result because the script checks for the daemon-tests marker directly.
+

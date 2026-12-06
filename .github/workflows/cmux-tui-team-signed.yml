@@ -578,6 +578,9 @@ jobs:
           command -v zstd >/dev/null || bash scripts/ci/apt-retry.sh -y -qq zstd >/dev/null || true
           python3 scripts/ci/cmux_tui_team_sign.py pack team-signed
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        run: bash scripts/ci/ensure-openssl-pq.sh
+
       - name: Sign the Team-signed completion envelope
         env:
           CMUX_WEB_OTA_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}

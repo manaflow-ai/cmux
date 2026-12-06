@@ -14,8 +14,11 @@ import unittest
 import yaml
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-NEEDS = re.compile(r"web-ota-pointer\.py|cmux-machine-channel\.py|cmux-config-ring\.py|cmux-patch-bundle\.py"
-                   r"|checks-web-update-pointer\.sh")
+NEEDS = re.compile(
+    r"(?<![\w-])(?:web-ota-pointer\.py|cmux-machine-channel\.py|cmux-config-ring\.py|cmux-patch-bundle\.py"
+    r"|checks-web-update-pointer\.sh|cmux-tui-point-channel\.sh|cmux_tui_channel_keeper\.py"
+    r"|release-notes-sign\.sh)"
+)
 ENSURE = "scripts/ci/ensure-openssl-pq.sh"
 
 
