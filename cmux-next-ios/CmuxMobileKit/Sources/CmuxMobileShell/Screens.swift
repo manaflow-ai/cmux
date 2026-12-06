@@ -142,6 +142,10 @@ struct WorkspacesScreen: View {
                 .toolbar {
                     SidebarToolbarItem(sidebar: shell.sidebar)
                 }
+                // The workspace page's top row has the list's toggle (`WorkspaceSplitDetail`), where
+                // it stays as the list shows and hides; the split's own toggle in the list's bar was
+                // a second one beside it.
+                .toolbar(removing: .sidebarToggle)
                 .cmuxMobileBanner(banner, retry: shell.bannerHasAction ? { shell.bannerAction() } : nil)
                 // The list is always the split's root: New Task stays with it.
                 .newTaskButton(creator: shell.creator, store: shell.store, atRoot: true,
@@ -170,6 +174,10 @@ struct WorkspacesScreen: View {
         // the fold ended on the list (about 1 fold in 10). The collapse also left the list's bar
         // buttons, empty, in the cover display's floating bar. Kept regular, it never collapses.
         .environment(\.horizontalSizeClass, .regular)
+        // A workspace that closes leaves no page, and so no toggle: the list shows.
+        .onChange(of: open == nil) { _, empty in
+            if empty, columns == .detailOnly { columns = .all }
+        }
     }
 
     /// One toast over the list, in both containers: a connection banner ("Reconnecting…", "Offline",
