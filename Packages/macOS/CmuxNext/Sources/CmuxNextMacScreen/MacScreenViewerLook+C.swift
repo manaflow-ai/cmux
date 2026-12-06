@@ -111,6 +111,11 @@ struct MacScreenFullPaneState {
         case .ended:
             return Spec(symbol: symbol, headline: String(format: L.t("macScreen.full.endedTitle", "Disconnected from %@"), name),
                         secondary: closeTab(), primary: reconnect())
+        case let .hubReadiness(readiness):
+            return Spec(symbol: symbol, headline: readiness.title, why: readiness.detail,
+                        primary: readiness.offersGrant
+                            ? primary(MacScreenHomeView.allowScreenSharingTitle, hint: .return, id: "macScreen.hub.openGrant") { $0.openGrant() }
+                            : nil)
         case .hubConnect:
             let view = MacScreenButton(L.t("macScreen.hub.view", "View Only"), id: "macScreen.hub.connectView") { [actions] in
                 actions.requestScope(.view)

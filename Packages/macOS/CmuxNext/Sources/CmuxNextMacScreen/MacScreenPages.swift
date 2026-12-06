@@ -657,6 +657,9 @@ public final class MacScreenPages {
         let viewer = MacScreenHubViewer(deviceID: deviceID) { [weak self] in self?.hub }
         viewer.makeSignaling = makeSignaling
         viewer.onStreaming = { [weak self] in self?.viewerStarted() }
+        if events.openGrant != nil {
+            viewer.openGrant = { [weak self] in self?.openGrant(for: deviceID) }
+        }
         let pane = MacScreenPane(hubDevice: viewer, name: deviceName(deviceID), platform: hub?.devices.first { $0.id == deviceID }?.platform,
                                  preferences: defaultPreferences)
         if confirmed[key] == record, let scope = tabScopes.removeValue(forKey: key) ?? pendingScopes.removeValue(forKey: deviceID) {
