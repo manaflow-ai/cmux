@@ -116,9 +116,9 @@ fn hash_of(v: &Value) -> u64 {
     h.finish()
 }
 
-/// How many values `hash_of` hashed on this thread (the tests' count of the work per change).
 #[cfg(test)]
 thread_local! {
+    /// How many values `hash_of` hashed on this thread (the tests' count of the work per change).
     static HASHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
