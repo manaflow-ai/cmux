@@ -334,15 +334,17 @@ private struct HandoffFrames {
     /// More than this share of the next screen coming between two frames read in a row is a cut. A
     /// cut: setup came at once when the email sheet went (T48), 70 to 100% of it between two frames.
     /// A crossfade or a sheet's slide over a quarter of a second or more brings at most about a third
-    /// between two frames read 33 ms apart.
+    /// between two display frames.
     static let cutShare = 0.5
     /// The meter reads on the main thread; a sheet's slide and a fade run in the render server. Across
-    /// a longer gap (the main thread held: Home's first build, 0.5 to 0.7 s on a loaded fleet host)
-    /// the motion went on unread, so a step across it is a cut only when the frame after it already
-    /// shows `arrivedShare` of the next screen: it ended with nothing left to move. T48's returning
-    /// account: 54% across a 647 ms gap, the sheet still two thirds of the way down and sliding in
-    /// that frame (the recording shows the slide over 16 frames).
-    static let judgedGapMs = 50.0
+    /// a longer gap than one display frame and a half (a frame missed; or the main thread held: Home's
+    /// first build, 0.5 to 0.7 s on a loaded fleet host) the motion went on unread, so a step across
+    /// it is a cut only when the frame after it already shows `arrivedShare` of the next screen: it
+    /// ended with nothing left to move. T48's returning account: 54% across a 647 ms gap, the sheet
+    /// still two thirds of the way down and sliding in that frame (the recording shows the slide over
+    /// 16 frames); Reduce Motion's `snap` crossfade (0.25 s): 59% across a 39 ms gap, then 76, 84, 90%.
+    /// Every cut on the base came between two frames 17 ms apart, or ended on the next screen.
+    static let judgedGapMs = 25.0
     static let arrivedShare = 0.9
     /// A main thread held over a second, or under this many frames read in the meter's 2 s run: the host
     /// starved the app (seen at a load average near 550: 3 frames in 2 s), and the frames cannot show the
