@@ -230,7 +230,10 @@ fn endpoint(ssh: Option<&str>, path: &str, sender: bool) -> Result<Child> {
     let script = if sender {
         format!("exec rsync --server --sender --protocol=29 -rlptc . {}/", quote(path))
     } else {
-        let relay = "sh -c 'cat <&0 >&4 & pump=$!; cat <&3; rc=$?; kill \"$pump\" 2>/dev/null || :; wait \"$pump\" 2>/dev/null || :; exit \"$rc\"' sh";
+        // A noninteractive shell redirects an asynchronous list's stdin to /dev/null
+        // before its redirections. Preserve the client's protocol input on another fd
+        // before starting the pump, or neither rsync endpoint receives the handshake.
+        let relay = "sh -c 'exec 5<&0; cat <&5 >&4 & pump=$!; exec 5<&-; cat <&3; rc=$?; kill \"$pump\" 2>/dev/null || :; wait \"$pump\" 2>/dev/null || :; exit \"$rc\"' sh";
         format!(
             "exec 3<&0 4>&1; exec rsync --protocol=29 -rlptc --delete --blocking-io -e {} -- relay:/ {}/ >/dev/null",
             quote(relay),
@@ -256,20 +259,32 @@ async fn copy(source: Option<&str>, target: &str, from: &str, to: &str) -> Resul
             let n = tokio::io::copy(&mut send_out, &mut recv_in).await?;
             recv_in.shutdown().await?;
             drop(recv_in);
-            Ok::<_, std::io::Error>(n)
+            Ok::<_, anyhow::Error>(n)
         };
         let to_sender = async move {
             tokio::io::copy(&mut recv_out, &mut send_in).await?;
             send_in.shutdown().await?;
             drop(send_in);
-            Ok::<_, std::io::Error>(())
+            Ok::<_, anyhow::Error>(())
         };
-        let (sent, (), left, right) =
-            tokio::try_join!(to_receiver, to_sender, sender.wait(), receiver.wait())?;
-        if !left.success() || !right.success() {
-            bail!("lane-data rsync failed (sender {left}, receiver {right})");
-        }
-        Ok(sent)
+        // A failed endpoint must end the relay immediately, rather than wait for
+        // protocol EOF from a peer which can no longer complete its handshake.
+        let left = async {
+            let status = sender.wait().await?;
+            if !status.success() {
+                bail!("lane-data rsync sender failed ({status})");
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        let right = async {
+            let status = receiver.wait().await?;
+            if !status.success() {
+                bail!("lane-data rsync receiver failed ({status})");
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        let (sent, (), (), ()) = tokio::try_join!(to_receiver, to_sender, left, right)?;
+        Ok::<_, anyhow::Error>(sent)
     };
     tokio::time::timeout(COPY_BOUND, work).await.context("lane-data copy timed out")?
 }

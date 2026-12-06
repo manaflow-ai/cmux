@@ -175,3 +175,26 @@ async fn atomic_publication_creates_roots_and_refuses_existing_or_symlinked_dest
     assert!(!outside.path().join("cache").exists());
     assert!(staged.join("0/sentinel").exists());
 }
+
+#[tokio::test]
+async fn a_failed_rsync_endpoint_ends_without_waiting_for_the_copy_bound() {
+    let source = tempfile::tempdir().unwrap();
+    let target = tempfile::tempdir().unwrap();
+    let top = std::fs::canonicalize(source.path()).unwrap();
+    let there = std::fs::canonicalize(target.path()).unwrap();
+    std::fs::write(top.join("payload"), "keep the source intact").unwrap();
+    std::fs::write(there.join("occupied"), "not a directory").unwrap();
+    for (from, to) in [(top.join("missing"), there.clone()), (top.clone(), there.join("occupied"))]
+    {
+        let error = tokio::time::timeout(
+            Duration::from_secs(10),
+            copy(None, "", from.to_str().unwrap(), to.to_str().unwrap()),
+        )
+        .await
+        .expect("a failed endpoint closes the relay promptly")
+        .expect_err("invalid sender or receiver must fail");
+        assert!(!error.to_string().contains("timed out"), "{error:#}");
+    }
+    assert_eq!(std::fs::read(top.join("payload")).unwrap(), b"keep the source intact");
+    assert_eq!(std::fs::read(there.join("occupied")).unwrap(), b"not a directory");
+}
