@@ -890,6 +890,78 @@ fn a_stream_that_reads_a_new_incognito_workspace_before_its_tree_event_leaves_it
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A new tab, or a new pane, in an incognito workspace already hidden notes no new incognito
+/// id, and a live stream reads the committed rows on its own reader while its view can still be
+/// the one it read before they existed, its tree revision not moved yet (`settle_for_test`
+/// holds the view there). The tab row names its hidden pane (a new pane row its hidden screen),
+/// so the filter learns the new object from the item, and the terminal row, which names only
+/// the new tab (with the terminal's title and folder), is left out too.
+#[test]
+fn a_new_tab_in_a_hidden_workspace_read_with_the_view_from_before_it_is_left_out() {
+    let mux = test_mux();
+    let app = app(&mux);
+    create(&mux, &app, "normal-space", false);
+    let private = create(&mux, &app, "private-space", true);
+    let made = v2(&mux, &app, "pane.create", json!({"workspace": private}), "private-pane");
+    assert_eq!(made["ok"], true, "{made}");
+    let pane = nested_in(&mux, &app, &private)["pane"].clone();
+    let phone = phone(&mux);
+    // Other tests note workspaces in this process too, which makes the filter read its view
+    // again: a round counts only when nothing was noted meanwhile.
+    for (operation, params) in [
+        ("tab.create_terminal", json!({"pane": pane})),
+        ("pane.create", json!({"workspace": private})),
+    ] {
+        let judged = (0..20).any(|round| {
+            let mut filter = crate::server::incognito_remote::StreamFilter::start(&mux, phone.0);
+            // The stream's view, read before the new objects existed.
+            assert!(filter.hides_a_workspace(&mux), "the incognito workspace is not hidden");
+            let before = objects_of(&mux, &app, &private);
+            let head = mux.resource_events_after(0).unwrap().head_revision;
+            let key = format!("{operation}-{round}");
+            let made = v2(&mux, &app, operation, params.clone(), &key);
+            assert_eq!(made["ok"], true, "{operation}: {made}");
+            // As between the commit and the tree event: the view's revision is the tree's.
+            filter.settle_for_test(&mux);
+            let page = mux.resource_events_after(head).unwrap();
+            let changes = page.batches.iter().flat_map(|batch| {
+                batch.changes.as_array().cloned().unwrap_or_default().into_iter()
+            });
+            let mut item = json!({"kind": "delta", "changes": changes.collect::<Vec<_>>()});
+            let raw = item.to_string();
+            let new: Vec<String> = objects_of(&mux, &app, &private)
+                .into_iter()
+                .filter(|id| !before.contains(id))
+                .collect();
+            assert!(new.iter().any(|id| id.starts_with("term_")), "{operation}: no new terminal");
+            for id in &new {
+                assert!(raw.contains(id.as_str()), "{operation}: the page lacks {id}: {raw}");
+            }
+            let reads = filter.reads_for_test();
+            filter.prune(&mux, &mut item);
+            if filter.reads_for_test() != reads {
+                return false;
+            }
+            let text = item.to_string();
+            for id in &new {
+                assert!(!text.contains(id.as_str()), "{operation}: the item named {id}: {text}");
+            }
+            // The terminal's own live record names only its tab, as `session.events` sends it.
+            let terminal = new.iter().find(|id| id.starts_with("term_")).unwrap();
+            let tab = new.iter().find(|id| id.starts_with("tab_")).unwrap();
+            let mut live = json!({"kind": "delta", "changes": [{
+                "kind": "upsert", "sequence": 0, "resource": "terminal", "id": terminal,
+                "value": {"tab_id": tab, "title": "private title"},
+            }]});
+            filter.prune(&mux, &mut live);
+            assert_eq!(live["changes"], json!([]), "{operation}: the live record went out: {live}");
+            filter.reads_for_test() == reads
+        });
+        assert!(judged, "{operation}: other tests kept noting workspaces");
+    }
+    mux.shutdown();
+}
+
 /// With no live workspace hidden, a moved tree (a rename, a title, a new tab) costs a remote
 /// device's stream no read of the hidden set, even once a saved group was noted incognito
 /// (kept for the life of the process): only a new note can hide something more.

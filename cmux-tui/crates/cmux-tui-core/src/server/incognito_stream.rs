@@ -14,6 +14,12 @@ use crate::Mux;
 /// while a live workspace is hidden. So a stream a remote device opened before
 /// a workspace turned incognito never carries that workspace. Ids once hidden
 /// stay hidden, as on a subscription ([`super::EventFilter`]).
+///
+/// The tree revision moves only when a create emits, after its commit, and a
+/// stream reads committed rows on its own reader. So while a workspace is
+/// hidden, each item also teaches the view the rows its hidden objects hold
+/// ([`learn`]): a new pane of a hidden screen, a new tab of a hidden pane, the
+/// terminal of that tab, even before the tree moved or after the tab closed.
 pub(in crate::server) struct StreamFilter {
     remote: bool,
     /// The noted generation and tree revision of the last read.
@@ -47,12 +53,21 @@ impl StreamFilter {
         self.reads
     }
 
+    /// Take the tree's revision now as the one this view was read at, as a stream that read
+    /// its view after the tree's last move has.
+    #[cfg(test)]
+    pub(in crate::server) fn settle_for_test(&mut self, mux: &Mux) {
+        self.revision = Some(mux.tree_revision());
+    }
+
     /// Whether the stream is a remote device's.
     pub(in crate::server) fn remote(&self) -> bool {
         self.remote
     }
 
-    fn view(&mut self, mux: &Mux) -> Option<&Hidden> {
+    /// The view to judge `item` by, read again when needed; while a workspace
+    /// is hidden, it first learns what `item` puts inside the hidden objects.
+    fn view(&mut self, mux: &Mux, item: &Value) -> Option<&Hidden> {
         if !self.remote {
             return None;
         }
@@ -81,12 +96,16 @@ impl StreamFilter {
             self.generation = Some(generation);
             self.revision = revision;
         }
-        self.hidden.as_ref()
+        let hidden = self.hidden.as_mut()?;
+        if self.live {
+            learn(hidden, item);
+        }
+        Some(&*hidden)
     }
 
     /// Leave out of `item` every row that names a hidden object.
     pub(in crate::server) fn prune(&mut self, mux: &Mux, item: &mut Value) {
-        if let Some(hidden) = self.view(mux) {
+        if let Some(hidden) = self.view(mux, item) {
             hidden.prune_reply(item);
         }
     }
@@ -95,7 +114,7 @@ impl StreamFilter {
     /// incognito terminal): the stream skips it, as it skips a record its own
     /// filter does not match.
     pub(in crate::server) fn hides(&mut self, mux: &Mux, item: &Value) -> bool {
-        self.view(mux).is_some_and(|hidden| hidden.hides_event(item))
+        self.view(mux, item).is_some_and(|hidden| hidden.hides_event(item))
             || (self.remote
                 && crate::state::store::any_ephemeral_noted()
                 && names_an_ephemeral_workspace(item))
@@ -104,7 +123,49 @@ impl StreamFilter {
     /// Whether a live workspace is kept from the connection now: a stream
     /// whose items cannot leave it out (a rendered sidebar) ends.
     pub(in crate::server) fn hides_a_workspace(&mut self, mux: &Mux) -> bool {
-        self.view(mux);
+        self.view(mux, &Value::Null);
         self.live
+    }
+}
+
+/// The kinds of row whose own id [`learn`] adds: the objects inside a
+/// workspace. A workspace is hidden by its flag, never learned.
+const LEARNED_KINDS: [&str; 5] = ["screen", "pane", "surface", "tab", "terminal"];
+
+/// Add to `hidden` the id of every row of `item`, of a [`LEARNED_KINDS`] kind,
+/// that names a hidden object (a tab row by its hidden `pane_id`), until none
+/// is new: a terminal row that names only that tab's id is then hidden too.
+fn learn(hidden: &mut Hidden, item: &Value) {
+    loop {
+        let mut found = Vec::new();
+        collect(hidden, item, &mut found);
+        if found.is_empty() {
+            return;
+        }
+        hidden.names.extend(found);
+    }
+}
+
+fn collect(hidden: &Hidden, value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::Object(object) => {
+            let learned = ["kind", "resource"]
+                .iter()
+                .filter_map(|key| object.get(*key).and_then(Value::as_str))
+                .any(|kind| LEARNED_KINDS.contains(&kind));
+            if learned {
+                let new = ["id", "short_id"]
+                    .iter()
+                    .filter_map(|key| object.get(*key).and_then(Value::as_str))
+                    .filter(|id| !hidden.names.contains(*id))
+                    .collect::<Vec<_>>();
+                if !new.is_empty() && hidden.row_named(object) {
+                    found.extend(new.into_iter().map(str::to_string));
+                }
+            }
+            object.values().for_each(|value| collect(hidden, value, found));
+        }
+        Value::Array(values) => values.iter().for_each(|value| collect(hidden, value, found)),
+        _ => {}
     }
 }
