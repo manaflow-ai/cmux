@@ -66,9 +66,7 @@ extension DebugTerminalLinks {
         if let url = params["route"]?.stringValue.flatMap(URL.init(string:)) {
             result["route"] = .string(LinkRouter.shared.target(for: url, otherTarget: params["other"]?.boolValue == true).rawValue)
         }
-        if let url = params["agentLink"]?.stringValue.flatMap(URL.init(string:)) {
-            result["agentOpened"] = .bool(AgentPaneView.debugOpenClickedLink(url, modifiers: params["keys"] == nil ? [] : keys(params["keys"])))
-        }
+        if let url = params["agentLink"]?.stringValue.flatMap(URL.init(string:)) { result["agentOpened"] = .bool(AgentPaneView.debugOpenClickedLink(url, modifiers: params["keys"] == nil ? [] : keys(params["keys"]))) }
         result["opened"] = .array(LinkRouter.shared.recorded.map(JSONValue.string))
         if params["clear"]?.boolValue == true { LinkRouter.shared.recorded.removeAll() }
         return .object(result)

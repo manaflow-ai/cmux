@@ -60,13 +60,7 @@ enum BrowserHitHandlers {
             let services = context.services
             let profile = Self.page(invocation, context).flatMap { services.cache.key(of: $0) }.flatMap { services.cache.tabModel($0) }
                 .map { services.browserProfiles.profileID(ofTab: $0) }
-            // A pane already on the right (a split an earlier Shift-click made, a browser beside a chat) takes the link as a
-            // tab, as every link does (Lawrence 2026-11-15: "i expected it to just open in the right side tho"): Shift-clicks
-            // in a row never stack columns. With nothing on the right, a new split there.
-            if case .pane(let right) = services.linkOpener.target(from: pane, kind: .browser, split: true), right != pane.layoutPaneID {
-                services.linkOpener.openWeb(url, from: pane, background: false, profile: profile, splitRight: true)
-                return .done
-            }
+            if case .pane(let right) = services.linkOpener.target(from: pane, kind: .browser, split: true), right != pane.layoutPaneID, services.linkOpener.openWeb(url, from: pane, background: false, profile: profile, splitRight: true) { return .done } // a pane already on the right (an earlier Shift-click's split) takes it as a tab: Shift-clicks never stack columns
             return try BrowserHandlers.splitBrowser(from: pane, direction: .right, url: url, profile: profile,
                                                     byPerson: invocation.origin == .user, context: context)
         })

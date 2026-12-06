@@ -111,11 +111,13 @@ public final class LinkRouter {
 
     /// Opens a clicked link where the rule sends it; `otherTarget` is Shift-Command on the click,
     /// `background` a page's Cmd-click, `source` the tab it was clicked in (nil: the focused pane).
-    /// Returns where it went, nil for an app link.
+    /// Returns where it went, nil for an app link. `split` (a Shift-click): a web link in the split on the right
+    /// (``openInSplit(_:source:)``), else as a plain click.
     @discardableResult
-    public func open(_ url: URL, otherTarget: Bool = false, explicit: Bool = false, background: Bool = false,
+    public func open(_ url: URL, otherTarget: Bool = false, explicit: Bool = false, split: Bool = false, background: Bool = false,
                      source: String? = nil) -> LinkRouting.Target? {
-        open(url, otherTarget: otherTarget, explicit: explicit, background: background, source: source, program: false)
+        if split, case let shifted = openSplitClick(url, source: source), shifted.handled { return shifted.target }
+        return open(url, otherTarget: otherTarget, explicit: explicit, background: background, source: source, program: false)
     }
 
     /// `program`: a terminal program asked for the link (``openTerminalLink``), so a background tab still shows (``openProgramLink``).
