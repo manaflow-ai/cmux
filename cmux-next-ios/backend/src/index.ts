@@ -123,6 +123,12 @@ const MACHINE_ID = /^[0-9a-f]{32}$/
 const machineOf = (d: { machineId: string | null }) => (d.machineId ? { machineId: d.machineId } : {})
 /** A Mac's `quietMs` from its hub (PROTOCOL.md "Mac freshness"): only for an online Mac; an older hub sends none. */
 const quietOf = (p: { online: boolean; quietMs?: number } | undefined) => (p?.online && p.quietMs !== undefined ? { quietMs: p.quietMs } : {})
+/**
+ * Why a Mac is offline, as it said before it let go (PROTOCOL.md "Why a Mac is offline"), from its hub: the hub lists it
+ * only for an offline Mac and an asleep one; an older hub sends none, and a Mac with none keeps its older wire shape.
+ */
+const offlineOf = (p: { offlineReason?: string; offlineAt?: string } | undefined) =>
+  p?.offlineReason ? { offlineReason: p.offlineReason, ...(p.offlineAt ? { offlineAt: p.offlineAt } : {}) } : {}
 /** Other builds' device ids one registration may name (`siblingDeviceIds`). */
 const MAX_SIBLINGS = 16
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}$/
@@ -649,6 +655,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     const [rows, presence] = await Promise.all([withStore(env, ctx, (s) => s.listOwnerDevices(space, me)), t.span("hub", userHub(env, caller).macs(who))])
     // Presence for Macs from the caller's own hub.
     const live = new Map(presence.map((m) => [m.deviceId, m.online]))
+    const why = new Map(presence.map((m) => [m.deviceId, m]))
     return json({
       devices: rows.map((d) => ({
         deviceId: d.deviceId,
@@ -661,6 +668,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
         lastSeenAt: d.lastSeenAt,
         online: d.kind === "mac" ? (live.get(d.deviceId) ?? false) : null,
         ...machineOf(d),
+        ...(d.kind === "mac" ? offlineOf(why.get(d.deviceId)) : {}),
         push: d.push
       }))
     })
@@ -921,7 +929,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       macs: rows.flatMap((d) => {
         if (!reachable.has(d.teamId)) return []
         const p = presence.get(d.deviceId)
-        return [{ deviceId: d.deviceId, name: d.name, teamId: d.teamId, online: p?.online ?? false, lastSeenAt: later(d.lastSeenAt, p?.lastSeenAt ?? null), ownerUserId: caller.userId, ...machineOf(d), ...(d.modelKind ? { kind: d.modelKind } : {}), ...quietOf(p) } ]
+        return [{ deviceId: d.deviceId, name: d.name, teamId: d.teamId, online: p?.online ?? false, lastSeenAt: later(d.lastSeenAt, p?.lastSeenAt ?? null), ownerUserId: caller.userId, ...machineOf(d), ...(d.modelKind ? { kind: d.modelKind } : {}), ...quietOf(p), ...offlineOf(p) } ]
       })
     })
   }
@@ -997,7 +1005,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       macs: rows.flatMap((d) => {
         if (d.teamId !== teamId || d.ownerUserId !== me) return []
         const p = byId.get(d.deviceId)
-        return [{ deviceId: d.deviceId, name: d.name, online: p?.online ?? false, lastSeenAt: later(d.lastSeenAt, p?.lastSeenAt ?? null), ownerUserId: caller.userId, ...machineOf(d), ...(d.modelKind ? { kind: d.modelKind } : {}), ...quietOf(p) }]
+        return [{ deviceId: d.deviceId, name: d.name, online: p?.online ?? false, lastSeenAt: later(d.lastSeenAt, p?.lastSeenAt ?? null), ownerUserId: caller.userId, ...machineOf(d), ...(d.modelKind ? { kind: d.modelKind } : {}), ...quietOf(p), ...offlineOf(p) }]
       })
     })
   }

@@ -6,7 +6,7 @@
     fixit_handoff.py land --culprit SHA --tip SHA --clear true|false [--patch FILE] ...   push it, or open its pull request
 
 Leo, 2026-11-22: "should've been caught and fixed faster. hell, maybe even should've been automatic. how are our fixit
-type things for lint errors and random bullshit?" and, at 06:01Z: "if the fix is clear i think you guys should be able
+type things for lint errors and random nonsense?" and, at 06:01Z: "if the fix is clear i think you guys should be able
 to unilaterally push commits directly." #49052 broke the webview type check on feat-cmux-next; fixit-compile saw the
 error from 02:10Z in the nightly, logged "the red is left for a fix agent", and nothing picked it up until a human
 pushed the fix at 05:06Z.
@@ -28,7 +28,7 @@ no machine fix. `signal` reads it in the job that ran the check; a separate job 
         TEAMMATE_HOLD for a teammate, for next-autoland to land pinned. A revert that conflicts opens nothing.
 
 cargo (the cmux-tui-lib check, `cargo check --locked -p cmux-tui-lib --lib --tests`). Leo, 2026-11-29: "a lot of these
-should be deterministic/should honestly block changes from going in, like this is lint level shit you would've seen
+should be deterministic/should honestly block changes from going in, like this is lint level stuff you would've seen
 block scompiles and thereforeshouldnt merge". #67401 made `error[E0365]: ChatName is private` on feat-cmux-next at
 11:48Z and no fixer existed for a Rust red; a person fixed it in #67967 3 h 2 min later. For cargo, find first tries
 the machine fixes on the tip (PATCHERS: fixit_compile's MachineApplicable plan, then clippy --fix): the first patch
@@ -69,7 +69,7 @@ CHECKS = {
     "web": ("web", "bun install --frozen-lockfile >/dev/null", "bun run typecheck"),
     # The Rust compile the base build jobs run (cmux-tui artifacts' "Build cmux-tui (Linux cross)", the machine
     # channel, the journey stub leg), as one cargo check of the crate that pulls in the workspace. Leo, 2026-11-29:
-    # "this is lint level shit you would've seen block scompiles". The setup is the probe commit's ghostty-next pin
+    # "this is lint level stuff you would've seen block scompiles". The setup is the probe commit's ghostty-next pin
     # (libghostty-vt for ghostty-vt-sys) and its locked crates; the target dir stays between probes (ignored by git
     # clean), so each probe after the first is an incremental check.
     "cargo": ("cmux-tui",
@@ -483,6 +483,7 @@ def land_patch(args: argparse.Namespace, cwd: Path, out: dict, api=pmb.gh_api, p
     body.append("Opened by .github/workflows/fixit-handoff.yml (scripts/ci/oops/fixit_handoff.py land --patch).")
     created = api(f"repos/{args.repo}/pulls", method="POST",
                   fields={"head": branch_name, "base": args.branch, "title": title, "body": "\n\n".join(body)}) or {}
+    label_nightly(args.repo, created, api=api)
     out.update(action="pr", url=created.get("html_url", ""), kind="patch")
     return out
 
@@ -513,6 +514,19 @@ def fix_forward(args: argparse.Namespace, out: dict, pr: str, who: str, subject:
     created = api(f"repos/{args.repo}/issues", method="POST", fields=fields) or {}
     out.update(action="fix-forward", url=created.get("html_url", ""), author=author)
     return out
+
+
+def label_nightly(repo: str, created: dict, api=pmb.gh_api) -> None:
+    """The opened fix or revert unblocks the NIGHTLY (a red feat-cmux-next holds it): label it pmb.NIGHTLY_LABEL, so an
+    App approves its head at compile-green (leo-workspace tools/review_approve.py). Leo, 2026-12-04: "we cant have
+    approval holds for these. we need to remove these in thsi case". A refused label is one stderr line."""
+    number = str(created.get("number") or str(created.get("html_url") or "").rstrip("/").rsplit("/", 1)[-1])
+    if not number.isdigit():
+        return
+    try:
+        api(f"repos/{repo}/issues/{number}/labels", method="POST", fields={"labels": [pmb.NIGHTLY_LABEL]})
+    except RuntimeError as err:
+        print(f"label {pmb.NIGHTLY_LABEL} on #{number}: {err}", file=sys.stderr)
 
 
 def land(args: argparse.Namespace, api=pmb.gh_api, push=direct_push, start=pmb.start_branch,
@@ -569,6 +583,8 @@ def land(args: argparse.Namespace, api=pmb.gh_api, push=direct_push, start=pmb.s
     created = api(f"repos/{args.repo}/pulls", method="POST",
                   fields={"head": branch_name, "base": args.branch, "title": title,
                           "body": revert_body(args, author, who, refusal)}) or {}
+    if not author:  # a teammate's held revert is theirs: no agent labels it (post_merge_batch TEAMMATE_HOLD)
+        label_nightly(args.repo, created, api=api)
     out.update(action="held" if author else "pr", url=created.get("html_url", ""), author=author)
     return out
 

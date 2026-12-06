@@ -1,5 +1,6 @@
 #if os(iOS)
 @testable import CmuxMobileDesign
+import CmuxMobileSupport
 import SwiftUI
 import Testing
 import UIKit
@@ -91,9 +92,24 @@ import UIKit
         views(in: root, where: { $0.accessibilityIdentifier == "list.refresh" }).first as? ListRefreshIndicator
     }
 
+    /// The wheel is all the refresh draws, as the system's: no glass, blur, fill or shadow behind
+    /// its ticks (Aziz's recording, 2026-12-03: "a weird glass circle background somewhere behind
+    /// the spinner", the first 0.25 s of every refresh).
+    private func expectNoBackdrop(_ indicator: ListRefreshIndicator, _ moment: String,
+                                  sourceLocation: SourceLocation = #_sourceLocation) {
+        #expect(indicator.subviews.isEmpty, "a view draws behind the wheel \(moment): \(indicator.subviews)",
+                sourceLocation: sourceLocation)
+        #expect(views(in: indicator, where: { $0 is UIVisualEffectView }).isEmpty, "glass or blur behind the wheel \(moment)",
+                sourceLocation: sourceLocation)
+        #expect(indicator.backgroundColor == nil || indicator.backgroundColor == .clear, "a fill behind the wheel \(moment)",
+                sourceLocation: sourceLocation)
+        #expect(indicator.layer.shadowOpacity == 0, "a shadow under the wheel \(moment)", sourceLocation: sourceLocation)
+        #expect(indicator.layer.sublayers?.count == 1, "more than the wheel's layer \(moment)", sourceLocation: sourceLocation)
+    }
+
     /// Aziz, 2026-12-03 ("there's always a weird loading spinner at the top", the rows shifting under
     /// it): a refresh held a 60 pt slot open above the rows, moving every row down and back up. Now the
-    /// rows never move: the wheel turns over them, on its glass, `overlayCenter` under the field.
+    /// rows never move: the wheel turns over them, with nothing behind it, `overlayCenter` under the field.
     @Test func voiceOverRefreshTurnsOverTheRowsWithoutMovingThem() async throws {
         let gate = Gate()
         let host = host(refresh: { await gate.run() })
@@ -106,7 +122,7 @@ import UIKit
         #expect(host.view.contentOffset.y == offset, "the refresh moved the rows")
         let spinning = try #require(wheel(in: host.view))
         #expect(!spinning.isHidden)
-        #expect(spinning.showsChip)
+        expectNoBackdrop(spinning, "while it turns")
         #expect(spinning.layer.zPosition == ListRefreshIndicator.overRows, "the wheel is under the rows")
         let fieldBottom = host.view.contentOffset.y + host.view.adjustedContentInset.top
         #expect(abs(spinning.center.y - (fieldBottom + ListPullToRefresh.overlayCenter)) < 0.5)
@@ -129,8 +145,10 @@ import UIKit
         override var isDecelerating: Bool { coasting }
     }
 
-    /// A list under no bars (top inset 0) in a window.
-    private func fingerList(refresh: @escaping () async -> Void) -> (UIWindow, FingerScrollView, ListPullToRefresh) {
+    /// A list under no bars (top inset 0) in a window. `armed`, when given, counts the arm haptic
+    /// instead of playing it.
+    private func fingerList(armed: (@MainActor () -> Void)? = nil,
+                            refresh: @escaping () async -> Void) -> (UIWindow, FingerScrollView, ListPullToRefresh) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         let root = UIViewController()
         window.rootViewController = root
@@ -139,11 +157,13 @@ import UIKit
         list.contentInsetAdjustmentBehavior = .never
         list.contentSize = CGSize(width: 402, height: 4000)
         root.view.addSubview(list)
-        return (window, list, ListPullToRefresh(scrollView: list, action: refresh))
+        let control = armed.map { ListPullToRefresh(scrollView: list, pacer: RefreshPacer(), armed: $0, action: refresh) }
+            ?? ListPullToRefresh(scrollView: list, action: refresh)
+        return (window, list, control)
     }
 
-    /// The pull is the native wheel's: in the gap above the rows, behind them, with no glass; past
-    /// 186 pt it starts turning where it is, with no jump.
+    /// The pull is the native wheel's: in the gap above the rows, behind them, with nothing behind
+    /// it; past 186 pt it starts turning where it is, with no jump and still nothing behind it.
     @Test func thePullDrawsTheWheelInTheGapThenTurnsWhereItIs() async throws {
         let gate = Gate()
         let (window, list, refresh) = fingerList(refresh: { await gate.run() })
@@ -154,20 +174,100 @@ import UIKit
         #expect(!pulled.isHidden)
         #expect(pulled.center.y == -20, "the wheel is not centred in a short gap")
         #expect(pulled.layer.zPosition == 0)
-        #expect(!pulled.showsChip)
+        expectNoBackdrop(pulled, "at the start of the pull")
         list.contentOffset.y = -(ListPullToRefresh.triggerDistance - 1)
         refresh.scrolled()
         let before = pulled.center.y
         #expect(before == list.contentOffset.y + ListPullToRefresh.overlayCenter, "a long pull's wheel is not under the field")
+        expectNoBackdrop(pulled, "at the threshold")
         #expect(gate.started == 0)
         list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 1)
         refresh.scrolled()
         await frames { gate.started == 1 }
         #expect(gate.started == 1)
         #expect(abs(pulled.center.y - before + 2) < 0.5, "the wheel jumped as the refresh started")
-        #expect(pulled.showsChip)
+        expectNoBackdrop(pulled, "as the refresh starts")
+        // The 0.25 s the glass took to come in, frame by frame: still nothing behind the wheel.
+        let started = CACurrentMediaTime()
+        while CACurrentMediaTime() - started < 0.4 {
+            await Task.yield()
+            expectNoBackdrop(pulled, "while the refresh starts")
+        }
         gate.finish()
+        await frames { pulled.isCollapsing }
+        expectNoBackdrop(pulled, "while it shrinks away")
         await frames { pulled.isHidden }
+        #expect(pulled.isHidden)
+        expectNoBackdrop(pulled, "once it is gone")
+        window.isHidden = true
+    }
+
+    /// A pull pulled back before the refresh distance (a cancelled pull): the ticks go with it,
+    /// nothing turns, nothing draws behind them, and no refresh runs.
+    @Test func aCancelledPullRefreshesNothingAndDrawsOnlyTicks() async throws {
+        let gate = Gate()
+        let (window, list, refresh) = fingerList(refresh: { await gate.run() })
+        list.fingerDown = true
+        for y in stride(from: -10, through: -(ListPullToRefresh.triggerDistance - 6), by: -16) {
+            list.contentOffset.y = y
+            refresh.scrolled()
+        }
+        let pulled = try #require(wheel(in: list))
+        #expect(pulled.shownTicks == 8)
+        expectNoBackdrop(pulled, "near the threshold")
+        list.fingerDown = false
+        list.coasting = true
+        for y in stride(from: -(ListPullToRefresh.triggerDistance - 6), through: 0, by: 20) {
+            list.contentOffset.y = y
+            refresh.scrolled()
+            expectNoBackdrop(pulled, "springing back at \(y)")
+        }
+        list.contentOffset.y = 0
+        refresh.scrolled()
+        list.coasting = false
+        await frames { false }
+        #expect(gate.started == 0, "a pull short of the refresh distance refreshed")
+        #expect(!refresh.isRefreshing)
+        #expect(pulled.isHidden)
+        window.isHidden = true
+    }
+
+    /// One pull, one refresh: a refresh that ends while the finger still holds the list past the
+    /// refresh distance starts no second refresh and shows no ticks; letting go and pulling again
+    /// refreshes again.
+    @Test func onePullStartsOneRefresh() async throws {
+        let gate = Gate()
+        let (window, list, refresh) = fingerList(refresh: { await gate.run() })
+        list.fingerDown = true
+        list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 10)
+        refresh.scrolled()
+        await frames { gate.started == 1 }
+        #expect(gate.started == 1)
+        let spinning = try #require(wheel(in: list))
+        gate.finish()
+        await frames { spinning.isHidden }
+        #expect(spinning.isHidden)
+        // Still held past the refresh distance, and moved a little.
+        for y in [-(ListPullToRefresh.triggerDistance + 12), -(ListPullToRefresh.triggerDistance + 20)] {
+            list.contentOffset.y = y
+            refresh.scrolled()
+        }
+        await frames { gate.started == 2 }
+        #expect(gate.started == 1, "the same pull refreshed again")
+        #expect(spinning.isHidden, "the wheel came back under the same pull")
+        expectNoBackdrop(spinning, "after the refresh, under the same pull")
+        // The finger lifts and the list springs back; the next pull refreshes.
+        list.fingerDown = false
+        list.contentOffset.y = 0
+        refresh.scrolled()
+        list.fingerDown = true
+        list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 10)
+        refresh.scrolled()
+        await frames { gate.started == 2 }
+        #expect(gate.started == 2, "a new pull did not refresh")
+        expectNoBackdrop(spinning, "on the second refresh")
+        gate.finish()
+        await frames { spinning.isHidden }
         window.isHidden = true
     }
 
@@ -213,6 +313,115 @@ import UIKit
         watch.invalidate()
         #expect(list.contentInset.top == 0)
         #expect(written == expected, "the control moved the list: \(written) for \(expected)")
+        window.isHidden = true
+    }
+
+    /// Aziz, 2026-12-04: "all swipe to refreshes should have some debouncing so that there's some
+    /// haptic involved". The pull arms with one light impact as it crosses the refresh distance, as
+    /// `UIRefreshControl`'s does: once per pull, however far the finger goes on, and again on the next pull.
+    @Test func thePullArmsWithOneHapticPerPull() async throws {
+        let gate = Gate()
+        var haptics = 0
+        let (window, list, refresh) = fingerList(armed: { haptics += 1 }, refresh: { await gate.run() })
+        list.fingerDown = true
+        for y in stride(from: -10, through: -(ListPullToRefresh.triggerDistance - 1), by: -12) {
+            list.contentOffset.y = y
+            refresh.scrolled()
+        }
+        #expect(haptics == 0, "the pull played its haptic before the refresh distance")
+        list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 1)
+        refresh.scrolled()
+        #expect(haptics == 1, "the pull crossed the refresh distance without its haptic")
+        // Further, back and forth past the distance: still one.
+        for y in [-(ListPullToRefresh.triggerDistance + 40), -(ListPullToRefresh.triggerDistance - 20), -(ListPullToRefresh.triggerDistance + 60)] {
+            list.contentOffset.y = y
+            refresh.scrolled()
+        }
+        #expect(haptics == 1, "one pull played the haptic \(haptics) times")
+        await frames { gate.started == 1 }
+        gate.finish()
+        let spinning = try #require(wheel(in: list))
+        await frames { spinning.isHidden }
+        // Held past the distance after the refresh ended: no second haptic (no second refresh).
+        list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 70)
+        refresh.scrolled()
+        #expect(haptics == 1)
+        // Let go, back at the top; the next pull arms again.
+        list.fingerDown = false
+        list.contentOffset.y = 0
+        refresh.scrolled()
+        list.fingerDown = true
+        list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 1)
+        refresh.scrolled()
+        #expect(haptics == 2, "the next pull played no haptic")
+        await frames { gate.started == 2 }
+        gate.finish()
+        await frames { spinning.isHidden }
+        window.isHidden = true
+    }
+
+    /// A pull let go short of the refresh distance plays nothing, as nothing refreshes.
+    @Test func aCancelledPullPlaysNoHaptic() async {
+        var haptics = 0
+        var refreshes = 0
+        let (window, list, refresh) = fingerList(armed: { haptics += 1 }, refresh: { refreshes += 1 })
+        list.fingerDown = true
+        for y in stride(from: -10, through: -(ListPullToRefresh.triggerDistance - 2), by: -8) {
+            list.contentOffset.y = y
+            refresh.scrolled()
+        }
+        list.fingerDown = false
+        for y in stride(from: -(ListPullToRefresh.triggerDistance - 2), through: 0, by: 20) {
+            list.contentOffset.y = y
+            refresh.scrolled()
+        }
+        await frames { false }
+        #expect(haptics == 0)
+        #expect(refreshes == 0)
+        window.isHidden = true
+    }
+
+    /// VoiceOver's three-finger scroll refreshes with no haptic: the system's control plays its haptic
+    /// for the finger's pull only.
+    @Test func voiceOverRefreshPlaysNoHaptic() async throws {
+        let gate = Gate()
+        var haptics = 0
+        let (window, list, refresh) = fingerList(armed: { haptics += 1 }, refresh: { await gate.run() })
+        #expect(refresh.accessibilityRefresh())
+        await frames { gate.started == 1 }
+        #expect(gate.started == 1)
+        #expect(haptics == 0, "VoiceOver's refresh played the pull's haptic")
+        gate.finish()
+        let spinning = try #require(wheel(in: list))
+        await frames { spinning.isHidden }
+        window.isHidden = true
+    }
+
+    /// A reload that answers at once still turns the wheel for the minimum before it shrinks away
+    /// (it used to end the frame it started, so nothing showed the pull did anything).
+    @Test func anInstantReloadStillTurnsTheWheelForTheMinimum() async throws {
+        var refreshes = 0
+        let (window, list, refresh) = fingerList(refresh: { refreshes += 1 })
+        list.fingerDown = true
+        list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 10)
+        let started = CACurrentMediaTime()
+        refresh.scrolled()
+        await frames { refreshes == 1 }
+        #expect(refreshes == 1)
+        let spinning = try #require(wheel(in: list))
+        // Still turning well after the reload answered.
+        let minimum = RefreshPacer.minimumVisible / .seconds(1)
+        while CACurrentMediaTime() - started < minimum - 0.1 {
+            await Task.yield()
+            #expect(refresh.isRefreshing, "the wheel stopped \(CACurrentMediaTime() - started) s in, before its minimum")
+            #expect(!spinning.isCollapsing)
+            if !refresh.isRefreshing { break }
+        }
+        await frames { !refresh.isRefreshing }
+        let ended = CACurrentMediaTime() - started
+        #expect(ended >= minimum - 0.02, "the refresh ended after \(ended) s, under its \(minimum) s minimum")
+        await frames { spinning.isHidden }
+        #expect(spinning.isHidden)
         window.isHidden = true
     }
 

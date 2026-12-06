@@ -203,9 +203,6 @@ ALLOWED: dict[str, str] = {
     "cmux-next.yml: Wait for this commit's cmux-tui tree":
         "the DEV compile's wait for its cmux-tui tree: one pin-cmux-tui.sh probe every 60 s, up to 55 min; the probe "
         "runs through a path in a variable ($probe), which the reader cannot follow",
-    "gateway-e2e.yml: Install this commit's published cmux-tui client":
-        "pin-cmux-tui.sh resolve-exact waits up to 30 min for this commit's tree; its GitHub reads retry only after a "
-        "rate-limit answer (rate_limit_wait)",
     'nightly.yml: Bundle the cmux-tui client':
         "await-tree-client.sh: files.cmux.com every 20 s for up to 45 min, and a GitHub run check (pin-cmux-tui.sh "
         "runs-state, through a path in a variable) every 300 s",
@@ -225,9 +222,10 @@ ALLOWED: dict[str, str] = {
         "a walk, not a wait: request-nightly-next.sh reads at most CMUX_NIGHTLY_NEXT_RUN_WINDOW (99) first-parent commits once each, with no sleep; a command it runs the reader cannot read counts as a possible sleep (fail closed)",
     'cmux-tui-artifacts.yml: Request nightly-next promotion on main':
         "a walk, not a wait: request-nightly-next.sh reads at most CMUX_NIGHTLY_NEXT_RUN_WINDOW (99) first-parent commits once each, with no sleep; a command it runs the reader cannot read counts as a possible sleep (fail closed)",
-    'nightly-next-tick.yml: Request nightly-next promotion on main':
-        "a walk, not a wait: at most 120 first-parent commits, request-nightly-next.sh once each, no sleep; it stops "
-        "at the first requested or already-promoted build",
+    'nightly-next-tick.yml: Ask for a nightly of the tip, unless one is running':
+        "bounded: one jobs read for each of at most 5 in-progress nightly-next runs (no sleep), at most 12 run-id lookups "
+        "5 s apart after the dispatch, then gh run watch of the promote run at a 20 s interval; "
+        "the job's 30-minute timeout ends it",
     'auto-resume-nightly-notarization.yml: Generate one from-version delta and revised appcast':
         "drop-previous-nightlies-with-other-sparkle-key.sh: one pass over the downloaded DMGs (hdiutil attach), no "
         "GitHub call and no sleep; a command in it the reader cannot read counts as both (fail closed)",

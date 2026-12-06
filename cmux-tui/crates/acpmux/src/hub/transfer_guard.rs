@@ -525,16 +525,17 @@ impl Hub {
         // so its local prompts are owner prompts (the super-highway goal: a chat moves between
         // the same person's machines and keeps working). Any other guarded move lands remote.
         if guard.owner {
+            // A hub move never lands at the boundary (`kept_vm_boundary`), whatever its bundle says.
+            meta.vm_boundary = false;
             if meta.remote_origin {
                 self.remote_startable(&meta.harness).await?;
             }
         } else {
             meta.remote_origin = true;
             // The person's own chat on their own VM (`Guard::vm_boundary`): at the boundary, as
-            // a chat started there. A machine that does not take it now keeps the sandbox.
-            if guard.vm_boundary && self.takes_vm_boundary().await {
-                meta.vm_boundary = true;
-            }
+            // a chat started there. A machine that does not take it now keeps the sandbox, and a
+            // bundle's own `vmBoundary` never counts, only this guard's.
+            meta.vm_boundary = guard.vm_boundary && self.takes_vm_boundary().await;
         }
         if let Some(sid) = meta.agent_session_id.as_deref()
             && !plain_agent_session(sid)
