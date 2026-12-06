@@ -238,9 +238,25 @@ LOGS="$(mktemp -d)"
 trap 'rm -rf "$LOGS"' EXIT
 now() { perl -MTime::HiRes=time -e 'printf "%.1f", time'; }
 BUILDERS=""
-# spawn NAME COMMAND...: starts one builder in the background.
+# At most SLOTS builders run at once: as many as the job's memory limit holds at CMUX_WEB_BUILDER_GIB each
+# (web-builder-slots.py), every one when no limit is set. All five at once inside a 4 GiB CI runner was killed with
+# exit 137: each builder fits alone, five together did not.
+SLOTS="$(python3 "$ROOT/scripts/cmux-next/web-builder-slots.py" 5 2>/dev/null || echo 5)"
+case "$SLOTS" in ''|*[!0-9]*|0) SLOTS=5 ;; esac
+echo "web bundle builders: up to $SLOTS at once"
+RUNNING=""
+# spawn NAME COMMAND...: starts one builder in the background, once fewer than SLOTS run (the oldest is waited for).
 spawn() {
   name="$1"; shift
+  while :; do
+    count=0
+    for pid in $RUNNING; do count=$((count + 1)); done
+    [ "$count" -lt "$SLOTS" ] && break
+    oldest="${RUNNING%% *}"
+    wait "$oldest" || true
+    RUNNING="${RUNNING#"$oldest"}"
+    RUNNING="${RUNNING# }"
+  done
   (
     started="$(now)"
     status=0
@@ -248,6 +264,7 @@ spawn() {
     printf '%s %s\n' "$status" "$(perl -e 'printf "%.1f", $ARGV[1] - $ARGV[0]' "$started" "$(now)")" > "$LOGS/$name.done"
   ) &
   BUILDERS="$BUILDERS $name:$!"
+  RUNNING="${RUNNING:+$RUNNING }$!"
 }
 spawn agent-pane "$ROOT/scripts/cmux-next/build-agent-pane-web.sh" --out "$(out "$PANE")"
 # The Pages build also bundles the artifact iframe runtime; a report run records that graph too.
