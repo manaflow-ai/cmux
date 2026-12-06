@@ -15,7 +15,7 @@ const retention = (over: Partial<NonNullable<InferenceTiers["retention"]>> = {})
   can_manage_team: false,
   active: false,
   quota: [],
-  retained_multiplier: 5 as number | null,
+  retained_multiplier: 7.5 as number | null,
   ...over,
 });
 const status = (tier: "zdr" | "retained", over: Partial<NonNullable<InferenceTiers["retention"]>> = {}) =>
@@ -52,7 +52,7 @@ async function load() {
     const noop = () => {};
     return (
       <section className="settings-page" style={{ padding: 16 }}>
-        <IncludedModelsView tiers={STATES[state]} onShared={noop} onTeam={noop} />
+        <IncludedModelsView tiers={STATES[state]} onZdr={noop} onTeam={noop} />
       </section>
     );
   };
@@ -70,12 +70,15 @@ export default componentEntry<Props>({
   styles: () => Promise.all([import("../page.css"), import("../tailwind.css")]),
   variants: {
     zdr: {
-      note: "Zero data retention (everyone's default): the model, the shared-data switch off with the backend's multiple.",
+      note: "Everyone's default: the model, and the Zero data retention switch on, with what turning it off gives (the backend's multiple).",
       props: { state: "zdr" },
     },
-    shared: { note: "Shared-data mode on: the switch on; turning it off revokes at once.", props: { state: "shared" } },
+    shared: {
+      note: "Zero data retention turned off: who may keep the data; turning it back on is immediate.",
+      props: { state: "shared" },
+    },
     "team-off": {
-      note: "A team member whose admin has not enabled the mode: the switch is off and says why.",
+      note: "A team member whose admin has not enabled sharing: the switch stays on and says why.",
       props: { state: "teamOff" },
     },
     "team-admin": { note: "A team admin: the team's own switch below.", props: { state: "teamAdmin" } },

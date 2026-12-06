@@ -3,9 +3,11 @@
 // model's name, its provider, the tier, "N× more" from `retained_multiplier`); nothing is drawn until it answers,
 // and nothing at all where the host has no such part or the backend offers no included model.
 //
-// The switch turns shared-data mode on only through the consent sheet (acpmux/InferenceConsentDialog.tsx, the
-// same sheet a chat shows); turning it off revokes at once. In a team whose admin has not allowed the mode, a
-// member sees why the switch is off; an admin sees the team's own switch.
+// The switch is "Zero data retention", on for everyone until they turn it off (the person: "have a setting to turn
+// off ZDR (warn user of what they are doing, and in return for [more] usage limits on particle)"). Turning it off
+// opens the consent sheet as a warning (acpmux/InferenceConsentDialog.tsx `warn`: what is shared and with whom,
+// what they get for it) and changes nothing until "Turn off and share data"; turning it back on is immediate. In a
+// team whose admin has not allowed sharing, a member's switch stays on and says why; an admin has the team's.
 import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useT } from "../../../agent-session/acpmux/i18n";
@@ -71,7 +73,7 @@ export function IncludedModelsSection() {
       tiers={tiers}
       busy={busy}
       failed={failed}
-      onShared={(on) => (on ? setAsking(true) : void change("revoke"))}
+      onZdr={(on) => (on ? void change("revoke") : setAsking(true))}
       onTeam={(on) => void change(on ? "team:on" : "team:off")}
     >
       {asking &&
@@ -80,6 +82,7 @@ export function IncludedModelsSection() {
           if (!view.show) return null;
           return (
             <InferenceConsentDialog
+              warn
               view={view}
               port={port}
               onClose={() => setAsking(false)}
@@ -95,15 +98,15 @@ export function IncludedModelsView({
   tiers,
   busy = false,
   failed = false,
-  onShared,
+  onZdr,
   onTeam,
   children,
 }: {
   tiers: InferenceTiers;
   busy?: boolean;
   failed?: boolean;
-  /** The shared-data switch: on opens the consent sheet, off revokes at once. */
-  onShared(on: boolean): void;
+  /** The "Zero data retention" switch: off opens the warning sheet, on applies at once. */
+  onZdr(on: boolean): void;
   /** A team admin's switch. */
   onTeam(on: boolean): void;
   children?: React.ReactNode;
@@ -138,34 +141,26 @@ export function IncludedModelsView({
           </div>
         ))}
         {r?.available && (
-          <div className="row" data-included-shared={r.active ? "on" : "off"}>
+          <div className="row" data-included-zdr={r.active ? "off" : "on"}>
             <div className="flex items-center justify-between gap-4">
               <div className="flex min-w-0 flex-col gap-0.5">
-                <span id={sharedId}>
-                  {t("cloudIncluded.settings.shared")}
-                  {times && (
-                    <>
-                      {" "}
-                      <span className="row-help" data-included-more="">
-                        {t("cloudIncluded.settings.sharedMore", { times })}
-                      </span>
-                    </>
-                  )}
-                </span>
-                <p className="row-help m-0" data-included-shared-note="">
+                <span id={sharedId}>{t("cloudIncluded.settings.zdr")}</span>
+                <p className="row-help m-0" data-included-zdr-note="">
                   {memberBlocked
                     ? t("cloudIncluded.settings.teamOff")
                     : r.active
-                      ? t("cloudIncluded.settings.sharedOn", { provider })
-                      : t("cloudIncluded.settings.sharedOff")}
+                      ? t("cloudIncluded.settings.zdrOff", { provider })
+                      : times
+                        ? t("cloudIncluded.settings.zdrOnMore", { times })
+                        : t("cloudIncluded.settings.zdrOn")}
                 </p>
               </div>
               <Switch
-                checked={r.active}
+                checked={!r.active}
                 disabled={busy || memberBlocked}
                 aria-labelledby={sharedId}
-                data-included-action="shared"
-                onCheckedChange={(on) => onShared(on)}
+                data-included-action="zdr"
+                onCheckedChange={(on) => onZdr(on)}
               />
             </div>
           </div>

@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "cloudIncluded.settings.sharedMore" : {
-      "comment" : "Settings > Cloud > Included models: beside the shared-data switch, how many times more included usage the mode gives ({times} is a number like 5).",
+    "inferenceConsent.turnOff" : {
+      "comment" : "The confirming button of the warning sheet for turning zero data retention off: data is shared with the provider from then on.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{times} 倍、無料"
+            "value" : "オフにしてデータを共有"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{times}× more, free"
+            "value" : "Turn off and share data"
           }
         }
       }

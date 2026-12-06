@@ -1,8 +1,8 @@
 // Settings > Cloud > Included models (components/IncludedModelsSection.tsx): drawn only from the backend's answer
 // (`cmux.settings.cloud.inference.get`), hidden where the host has none; the model under the backend's own name
-// with its tier; "N× more, free" from `retained_multiplier`; the switch turns shared-data mode on only through the
-// consent sheet and off at once; a team member whose admin has not allowed it sees why, an admin sees the team's
-// switch.
+// with its tier; a "Zero data retention" switch, on by default, that turns off only through the warning sheet (the
+// multiple is the backend's `retained_multiplier`) and back on at once; a team member whose admin has not allowed
+// sharing sees why, an admin sees the team's switch.
 import { afterAll, afterEach, expect, test } from "bun:test";
 import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import { installDom } from "./testDom";
@@ -45,7 +45,7 @@ const status = (over: Partial<NonNullable<InferenceTiers["retention"]>> = {}): I
     can_manage_team: false,
     active: false,
     quota: [],
-    retained_multiplier: 5,
+    retained_multiplier: 7.5,
     ...over,
   },
 });
@@ -58,6 +58,8 @@ const sets = (rendered: Rendered) =>
   rendered.provider.log
     .filter((call) => call.op === "cmux.settings.cloud.inference.set")
     .map((call) => (call.params as { change: string }).change);
+const zdr = (rendered: Rendered) => section(rendered)!.querySelector<HTMLElement>("[data-included-zdr]")!;
+const toggle = (rendered: Rendered) => section(rendered)!.querySelector<HTMLElement>('[data-included-action="zdr"]')!;
 const sheet = (id: string) => document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
 
 test("a host with no Included models part, or a backend that offers none, draws nothing", async () => {
@@ -66,56 +68,65 @@ test("a host with no Included models part, or a backend that offers none, draws 
   expect(section(await render({ state: "unavailable" }))).toBeNull();
 });
 
-test("the model is listed under the backend's name with its tier, and the multiple is the backend's number", async () => {
+test("the model is listed under the backend's name, and Zero data retention is on by default", async () => {
   const rendered = await render(status());
   const element = section(rendered)!;
   expect(element.querySelector("h3")?.textContent).toBe("Included models");
   expect(element.querySelector("[data-included-model]")?.textContent).toBe("Particle-1Zero data retention");
-  expect(element.querySelector("[data-included-more]")?.textContent).toBe("5× more, free");
-  expect(element.querySelector("[data-included-shared]")?.getAttribute("data-included-shared")).toBe("off");
+  expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("on");
+  expect(toggle(rendered).getAttribute("aria-checked")).toBe("true");
+  // What turning it off gives is the backend's number, whatever it is.
+  expect(element.querySelector("[data-included-zdr-note]")?.textContent).toContain("7.5× more included usage");
   expect(element.querySelector("[data-included-team]")).toBeNull();
   page!.unmount();
   // No multiple from the backend: none is said.
   const plain = await render(status({ retained_multiplier: null }));
-  expect(section(plain)!.querySelector("[data-included-more]")).toBeNull();
+  expect(section(plain)!.querySelector("[data-included-zdr-note]")?.textContent).not.toMatch(/\d/);
 });
 
-test("turning the switch on opens the consent sheet; only Agree records it, Not now changes nothing", async () => {
-  const rendered = await render(status());
-  const toggle = () => section(rendered)!.querySelector<HTMLElement>('[data-included-action="shared"]')!;
-  await click(toggle());
-  expect(sheet("inference-consent-agree")).not.toBeNull();
+test("turning it off warns first: only 'Turn off and share data' changes it, 'Keep zero data retention' does not", async () => {
+  const rendered = await render(status({ estimated_prompts: { zdr: 80, retained: 600 } }));
+  await click(toggle(rendered));
+  const confirm = sheet("inference-consent-agree")!;
+  expect(confirm.textContent).toContain("Turn off and share data");
+  expect(sheet("inference-consent-not-now")!.textContent).toContain("Keep zero data retention");
+  const words = document.querySelector('[data-testid="inference-consent-points"]')!.textContent!;
+  // With whom, what, what for: the provider and the multiple are the backend's, and the two quotas are side by side.
+  expect(document.body.textContent).toContain("Particle may retain and use your prompts and outputs.");
+  expect(words).toContain("7.5× more included usage");
+  expect(words).toContain("about 80 agent prompts a month with zero data retention, about 600 with data sharing");
   expect(sets(rendered)).toEqual([]);
   await click(sheet("inference-consent-not-now")!);
   await settle();
   expect(sets(rendered)).toEqual([]);
-  expect(section(rendered)!.querySelector("[data-included-shared]")?.getAttribute("data-included-shared")).toBe("off");
-  await click(toggle());
+  expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("on");
+  await click(toggle(rendered));
   await click(sheet("inference-consent-agree")!);
   await settle();
   expect(sets(rendered)).toEqual(["agree"]);
   expect(sheet("inference-consent-agree")).toBeNull();
-  expect(section(rendered)!.querySelector("[data-included-shared]")?.getAttribute("data-included-shared")).toBe("on");
+  expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("off");
+  expect(section(rendered)!.querySelector("[data-included-zdr-note]")?.textContent).toContain("Particle may retain");
 });
 
-test("turning it off revokes at once, with no sheet", async () => {
+test("turning it back on is immediate, with no sheet", async () => {
   const rendered = await render(status({ active: true, consented_at: 1 }));
-  await click(section(rendered)!.querySelector('[data-included-action="shared"]')!);
+  expect(toggle(rendered).getAttribute("aria-checked")).toBe("false");
+  await click(toggle(rendered));
   await settle();
   expect(sheet("inference-consent-agree")).toBeNull();
   expect(sets(rendered)).toEqual(["revoke"]);
-  expect(section(rendered)!.querySelector("[data-included-shared]")?.getAttribute("data-included-shared")).toBe("off");
+  expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("on");
 });
 
-test("a team member whose admin has not enabled it sees why and cannot switch", async () => {
+test("a team member whose admin has not enabled sharing keeps zero data retention and sees why", async () => {
   const rendered = await render(status({ team_required: true, team_enabled: false, can_manage_team: false }));
   const element = section(rendered)!;
-  expect(element.querySelector("[data-included-shared-note]")?.textContent).toBe(
-    "Your team admin has not enabled this.",
-  );
-  const toggle = element.querySelector<HTMLButtonElement>('[data-included-action="shared"]')!;
+  expect(element.querySelector("[data-included-zdr-note]")?.textContent).toBe("Your team admin has not enabled this.");
+  const control = toggle(rendered) as HTMLButtonElement;
+  expect(control.getAttribute("aria-checked")).toBe("true");
   expect(
-    toggle.disabled || toggle.getAttribute("aria-disabled") === "true" || toggle.hasAttribute("data-disabled"),
+    control.disabled || control.getAttribute("aria-disabled") === "true" || control.hasAttribute("data-disabled"),
   ).toBe(true);
   expect(element.querySelector("[data-included-team]")).toBeNull();
 });
@@ -136,8 +147,8 @@ test("a team admin has the team's switch, and it sets the team's mode", async ()
 test("a change the backend refuses says so and leaves the switch as it was", async () => {
   const rendered = await render(status({ active: true, consented_at: 1 }));
   rendered.provider.inferenceRefuses = true;
-  await click(section(rendered)!.querySelector('[data-included-action="shared"]')!);
+  await click(toggle(rendered));
   await settle();
   expect(section(rendered)!.querySelector("[data-included-failed]")).not.toBeNull();
-  expect(section(rendered)!.querySelector("[data-included-shared]")?.getAttribute("data-included-shared")).toBe("on");
+  expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("off");
 });

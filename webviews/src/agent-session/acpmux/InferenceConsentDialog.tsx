@@ -13,6 +13,7 @@ export function InferenceConsentDialog({
   port,
   onClose,
   onAgreed,
+  warn = false,
 }: {
   view: Extract<ConsentView, { show: true }>;
   port: ConsentPort;
@@ -20,6 +21,9 @@ export function InferenceConsentDialog({
   onClose(): void;
   /** The agreement is recorded; the backend's new answer. */
   onAgreed(tiers: InferenceTiers | undefined): void;
+  /** Settings' "Zero data retention" switch turned off: the same sheet as a warning, its buttons named for what
+   *  each does ("Keep zero data retention", "Turn off and share data"), with the two modes' usage side by side. */
+  warn?: boolean;
 }) {
   const t = useT();
   const notNow = useRef<HTMLButtonElement | null>(null);
@@ -47,7 +51,9 @@ export function InferenceConsentDialog({
       initialFocus={notNow}
       className="ui-glass ui-glass-floats acpmux-inference-consent"
     >
-      <DialogTitle>{t("inferenceConsent.title", { provider: view.provider })}</DialogTitle>
+      <DialogTitle>
+        {warn ? t("inferenceConsent.warnTitle") : t("inferenceConsent.title", { provider: view.provider })}
+      </DialogTitle>
       <DialogDescription>{t("inferenceConsent.lead", { provider: view.provider })}</DialogDescription>
       <ul data-testid="inference-consent-points">
         <li>{t("inferenceConsent.sent", { provider: view.provider, models: view.models.join(", ") })}</li>
@@ -56,6 +62,11 @@ export function InferenceConsentDialog({
             {view.prompts !== null
               ? t("inferenceConsent.moreWithPrompts", { times: view.multiplier, prompts: view.prompts })
               : t("inferenceConsent.more", { times: view.multiplier })}
+          </li>
+        )}
+        {warn && view.prompts !== null && view.promptsZdr !== null && (
+          <li data-testid="inference-consent-quotas">
+            {t("inferenceConsent.quotas", { zdr: view.promptsZdr, shared: view.prompts })}
           </li>
         )}
         <li>{t("inferenceConsent.zdrStays")}</li>
@@ -73,7 +84,7 @@ export function InferenceConsentDialog({
           disabled={pending}
           data-testid="inference-consent-not-now"
         >
-          {t("inferenceConsent.notNow")}
+          {t(warn ? "inferenceConsent.keepZdr" : "inferenceConsent.notNow")}
         </DialogButton>
         <DialogButton
           dialogKey={null}
@@ -82,7 +93,7 @@ export function InferenceConsentDialog({
           title={view.canAgree ? undefined : t("inferenceConsent.teamAsk")}
           data-testid="inference-consent-agree"
         >
-          {t("inferenceConsent.agree")}
+          {t(warn ? "inferenceConsent.turnOff" : "inferenceConsent.agree")}
         </DialogButton>
       </footer>
     </Dialog>

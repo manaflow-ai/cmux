@@ -59,6 +59,8 @@ export type ConsentView =
       multiplier: number | null;
       /** "About N agent prompts a month" in this mode, or null. */
       prompts: number | null;
+      /** The same for zero data retention, so a sheet can say the two side by side; null when the backend says none. */
+      promptsZdr: number | null;
       /** A shared team whose admin has not turned the mode on: only an admin's press can, and it turns it on for the team. */
       team: "none" | "ask_admin" | "admin_enables";
       /** Whether "Agree and use" can be pressed. */
@@ -78,6 +80,7 @@ export function consentView(tiers: InferenceTiers | undefined): ConsentView {
     models: r.models.map((m) => m.name),
     multiplier: typeof r.retained_multiplier === "number" && r.retained_multiplier > 1 ? r.retained_multiplier : null,
     prompts: r.estimated_prompts?.retained ?? null,
+    promptsZdr: r.estimated_prompts?.zdr ?? null,
     team,
     canAgree: team !== "ask_admin",
   };
