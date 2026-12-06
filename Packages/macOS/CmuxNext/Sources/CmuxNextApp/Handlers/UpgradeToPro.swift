@@ -1,6 +1,7 @@
 import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextAppCore
+import CmuxNextCloudUI
 import Foundation
 
 /// Upgrade to cmux Pro (`palette.pro.upgrade`): the one paid-plan path (``PaidPlanUpgrade``), a
@@ -17,12 +18,23 @@ struct UpgradeToPro {
             // task-owner: one upgrade start; ends when the page opened
             Task { await context.services.paidPlanUpgrade().start(plan: PaidPlanUpgrade.plan(invocation["plan"]?.stringValue), source: source) } // the pricing card's Subscribe names Pro or Max
         })
-        // Manage Billing: the page `cmux billing portal` opens, where its `--open auto` opens it.
-        registry.bindEffect("billing.openPortal", effect: { _ in
+        // Manage Billing: the page `cmux billing portal` opens, where its `--open auto` opens it. The billing card's
+        // Buy credits (`credits`, `pack`) asks the Cloud control plane for that pack's payment page first and opens the
+        // billing page when it sells none here; Add or Remove seats (`seats`) opens the active team's billing page.
+        registry.bindEffect("billing.openPortal", effect: { invocation in
             let services = context.services
-            guard let url = services.cloud.configuration.authWebOrigin.billingPortal(team: nil) else { return .refused(BillingStrings.badResponse) }
-            // action-wait-allow: where the page opens waits on the browser profile's Stripe Link session read.
-            return .waiting(.network) { (try? await AppControl.openBillingPage(url, .auto, services)) == nil ? ActionWorkFailure(BillingStrings.badResponse) : nil }
+            let target = BillingPortalTarget(credits: invocation["credits"]?.stringValue, pack: invocation["pack"]?.stringValue,
+                                             seats: invocation["seats"]?.stringValue)
+            let team = target.namesTeam ? services.cloud.auth.teamID : nil
+            guard let portal = services.cloud.configuration.authWebOrigin.billingPortal(team: team) else { return .refused(BillingStrings.badResponse) }
+            let inference = services.cloud.isSignedIn ? services.cloud.includedInference : nil
+            // action-wait-allow: the pack's payment page is one network call; where the page opens waits on the browser profile's Stripe Link session read.
+            return .waiting(.network) {
+                var checkout: URL?
+                if let pack = target.pack, let inference { checkout = await inference.checkoutURL(pack: pack, returnTo: portal) }
+                let url = target.page(portal: portal, checkout: checkout)
+                return (try? await AppControl.openBillingPage(url, .auto, services)) == nil ? ActionWorkFailure(BillingStrings.badResponse) : nil
+            }
         })
     }
 }

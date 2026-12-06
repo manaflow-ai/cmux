@@ -3,7 +3,7 @@ import CmuxMobileModel
 import SwiftUI
 
 extension SettingsFeatureRows {
-    /// Conductor's horizontal tabs: the top bar pages through the active tab's pane.
+    /// Conductor's horizontal tabs: the top bar pages through the workspace's tabs, pane by pane.
     static let horizontalTabs = SettingsFeatureRows(id: "horizontalTabs", placement: .general) { context in
         AnyView(HorizontalTabsToggle(settings: context.settings))
     }

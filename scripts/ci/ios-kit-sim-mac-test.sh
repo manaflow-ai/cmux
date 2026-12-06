@@ -94,4 +94,15 @@ for root in json.load(sys.stdin).get("testNodes", []):
     walk(root, [root.get("name", "")])
 print("iOS simulator test cases:", ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
 ' || echo "::warning::could not read the result bundle"
+# The tests that read the main thread's CPU time (CMUX_KIT_MEASURED_ALONE) run after the rest, alone: beside the other
+# @MainActor suites their frames measured those suites' work too (T43). Same products, no build; 240 s keeps the step
+# under its 30 min with the main run at its bound.
+measured=0
+python3 -I "$here/ios_kit_measured_alone.py" run --result "$RUNNER_TEMP/ios-sim-measured.xcresult" --timeout 240 \
+  --summary "${GITHUB_STEP_SUMMARY:-/dev/null}" "${filters[@]}" -- \
+  xcodebuild test-without-building -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+  -enableCodeCoverage NO -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO -quiet \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 300 \
+  || measured=$?
+[[ "$status" -ne 0 ]] || status=$measured
 exit "$status"

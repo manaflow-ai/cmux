@@ -3,7 +3,7 @@
 makes stale fail.
 
 Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from going in, like this is
-lint level shit you would've seen block scompiles and thereforeshouldnt merge". A stale Cargo.lock is that: every
+lint level stuff you would've seen block scompiles and thereforeshouldnt merge". A stale Cargo.lock is that: every
 `--locked` cargo step on the base stops with "cannot update the lock file", and the check that names it
 (scripts/cmux-next/cargo-locks.py check, all 30 workspaces in about 10 s, no build) ran before the merge only in
 rust-workspaces.yml, which a feat-cmux-next pull request skips (the post-merge tier), and in the local pre-push gate,

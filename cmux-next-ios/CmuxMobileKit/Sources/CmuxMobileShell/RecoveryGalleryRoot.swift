@@ -152,9 +152,12 @@ public struct RecoveryGalleryRoot: View {
         let rows = ["Fix the login redirect", "Bump the parser to 2.4", "Why is CI slow on arm64?"]
         func list(_ status: ListStatusRow.State?, dimmed: Bool = false) -> some View {
             List {
-                if let status { ListStatusRow(status) }
-                // visible-only: a fixed gallery of three rows.
-                ForEach(rows, id: \.self) { Text($0).opacity(dimmed ? 0.45 : 1) }
+                Section {
+                    // visible-only: a fixed gallery of three rows.
+                    ForEach(rows, id: \.self) { Text($0).opacity(dimmed ? 0.45 : 1) }
+                } header: {
+                    if let status { ListStatusRow(status) }
+                }
             }
             .listStyle(.insetGrouped)
             .scrollDisabled(true)

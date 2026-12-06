@@ -158,6 +158,29 @@ public final class AgentChatSurface {
         editingEarlier = EarlierPromptEdit(turnID: turn.id, throughSeq: seq, original: turn.prompt)
     }
 
+    /// The picker's other agents and what a pick of one does: before the first message it becomes
+    /// the chat's agent (the first message starts it); in a started chat it opens a new chat on it
+    /// beside this one, when the tab can (a pushed chat outside a workspace lists only its own).
+    func agentSwitch(_ store: AgentChatStore) -> ChatAgentSwitch? {
+        if store.newChatHarness != nil, !store.hasTurns {
+            return ChatAgentSwitch(agents: store.harnessChoices, opensNewChat: false) { [store] harness, model in
+                store.setHarness(harness, model: model)
+            }
+        }
+        guard let newChat = tabActions?.newChat else { return nil }
+        return ChatAgentSwitch(agents: store.harnessChoices, opensNewChat: true) { harness, model in
+            newChat(AgentChatStart(harness: harness, model: model == "default" ? nil : model))
+        }
+    }
+
+    /// Reads the Mac's agents into `store` while the chat shows (``AgentChatTabActions/agents``).
+    func readAgents(into store: AgentChatStore) async {
+        guard let agents = tabActions?.agents else { return }
+        for await list in agents() where !list.isEmpty {
+            if store.harnessChoices != list { store.harnessChoices = list }
+        }
+    }
+
     /// A cmux command typed in the composer (`/status`, `/fork`, `/continue [harness]`): run
     /// here; nil when it ran (or opened its screen), else the refusal to show (the draft stays).
     func run(_ command: CmuxSlashCommand, args: String, store: AgentChatStore) async -> String? {
@@ -335,14 +358,25 @@ public final class AgentChatSurface {
     }
 
     public func scrollToBottom(animated: Bool = true) {
-        following = true
         if let scroller {
+            // The transcript resumes the follow itself, after laying out where the reader is.
             scroller.scrollTranscript(toTop: false, animated: animated)
-        } else if animated, !UIAccessibility.isReduceMotionEnabled {
+            return
+        }
+        following = true
+        if animated, !UIAccessibility.isReduceMotionEnabled {
             withAnimation(.smooth(duration: 0.35).unlessReduceMotion) { position.scrollTo(edge: .bottom) }
         } else {
             position.scrollTo(edge: .bottom)
         }
+    }
+
+    /// A prompt was sent from the composer: a reader scrolled up is brought to it with Jump to
+    /// bottom's motion (the Mac's `scrollToBottomOnSend`, on by default); a following reader's
+    /// transcript rises to it on the follow (I57).
+    func sentPrompt() {
+        guard !following else { return }
+        scrollToBottom()
     }
 
     /// The transcript as Markdown (Share transcript).
@@ -376,10 +410,11 @@ public final class AgentChatSurface {
                 text = ""
             }
         case .chatScroll(let toTop):
-            following = !toTop
             if let scroller {
+                // The transcript sets the follow itself, after laying out where the reader is (I57).
                 scroller.scrollTranscript(toTop: toTop, animated: true)
             } else {
+                following = !toTop
                 withAnimation(.smooth(duration: 0.9).unlessReduceMotion) { position.scrollTo(edge: toTop ? .top : .bottom) }
             }
         case .chatPermission(let kind):
@@ -466,6 +501,9 @@ public struct AgentChatScreen: View {
         // (ChatTranscriptController), instead of a SwiftUI safe-area inset.
         AgentChatTranscript(store: store, surface: surface, placement: .owned)
             .background(CmuxMobileChatBackdrop())
+            // A failed send and the connection's line: the top toast, under the bar (a workspace
+            // tab's chat shows them in the workspace's toast, `WorkspaceScreen`).
+            .overlay(alignment: .top) { AgentChatPageNotice(store: store) }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
     }
@@ -539,11 +577,19 @@ public struct AgentChatScreen: View {
 /// The transcript of an agent chat (follow mode, jump detection, diff
 /// pushes, demo commands). Pushed: under the system toolbar with the bottom
 /// stack in its safe area inset. In a workspace tab: full screen under the
-/// tab toolbar, with `topInset` / `bottomInset` for the chrome.
+/// tab toolbar, with `topInset` / `bottomInset` for the chrome and
+/// `leadingInset` / `trailingInset` for the screen's side bar.
 public struct AgentChatTranscript: View {
     let store: AgentChatStore
     @Bindable var surface: AgentChatSurface
     var topInset: CGFloat?
+    /// The screen's side safe-area insets in a workspace tab (iPhone Duo's vertical bar on one
+    /// side; 0 elsewhere): the rows, the find bar and the jump button keep between them.
+    var leadingInset: CGFloat = 0
+    var trailingInset: CGFloat = 0
+    /// The bottom edge of the chrome over the transcript when `topInset` adds spacing under it:
+    /// where the scroll indicator starts (`ScrollIndicatorEdges`).
+    var chromeBottom: CGFloat?
     var placement: ChatDockPlacement
     var onUserScroll: ((CGFloat) -> Void)?
     @State private var warningTrigger = 0
@@ -558,11 +604,17 @@ public struct AgentChatTranscript: View {
     /// `topInset` for the status bar. The tab's accessory draws the bottom
     /// stack; the transcript places itself above it from the keyboard
     /// layout guide and the stack's reported size. `bottomInset` is unused
-    /// (kept for source compatibility). `onUserScroll` receives finger travel
-    /// while the user drags (positive = finger down).
+    /// (kept for source compatibility). `chromeBottom`: the tab chrome's bottom edge, where the
+    /// scroll indicator starts, when `topInset` adds spacing under it. `leadingInset` and
+    /// `trailingInset` are the screen's side safe-area insets (`TabsKitContentContext`), each its
+    /// own. `onUserScroll` receives finger travel while the user drags (positive = finger down).
     public init(store: AgentChatStore, surface: AgentChatSurface, topInset: CGFloat? = nil, bottomInset: CGFloat? = nil,
+                chromeBottom: CGFloat? = nil, leadingInset: CGFloat = 0, trailingInset: CGFloat = 0,
                 onUserScroll: ((CGFloat) -> Void)? = nil) {
         self.init(store: store, surface: surface, placement: .external, topInset: topInset, onUserScroll: onUserScroll)
+        self.chromeBottom = chromeBottom
+        self.leadingInset = leadingInset
+        self.trailingInset = trailingInset
     }
 
     init(store: AgentChatStore, surface: AgentChatSurface, placement: ChatDockPlacement, topInset: CGFloat? = nil,
@@ -583,7 +635,8 @@ public struct AgentChatTranscript: View {
         let surface = surface
         let openFile = openFile
         return ChatTranscriptRepresentable(
-            placement: placement, surface: surface, topInset: topInset, onUserScroll: onUserScroll,
+            placement: placement, surface: surface, topInset: topInset, leadingInset: leadingInset,
+            trailingInset: trailingInset, chromeBottom: chromeBottom, onUserScroll: onUserScroll,
             isEmpty: !store.hasTurns,
             store: store,
             configureRows: { context in
@@ -597,7 +650,7 @@ public struct AgentChatTranscript: View {
             dock: placement == .owned ? AnyView(AgentChatBottomStack(store: store, surface: surface, bottomPadding: 0)) : nil,
             // Both placements: the controller hosts the circle at a fixed
             // size, 4 pt above the stack's top (verify/jump-button.md).
-            jump: AnyView(AgentChatJumpButton(store: store, surface: surface))
+            jump: AnyView(AgentChatJumpButton(surface: surface))
         )
         // UIKit owns the safe areas and the keyboard (the controller docks
         // the stack to the keyboard layout guide).
@@ -607,10 +660,14 @@ public struct AgentChatTranscript: View {
             if let find = surface.find {
                 AgentChatFindBar(find: find, surface: surface, store: store)
                     .padding(.top, (topInset ?? 0) + 4)
+                    .padding(.leading, leadingInset)
+                    .padding(.trailing, trailingInset)
                     .transition(.opacity)
             } else if let navigator = surface.turnNavigator {
                 ChatTurnBar(navigator: navigator, store: store, surface: surface)
                     .padding(.top, (topInset ?? 0) + 4)
+                    .padding(.leading, leadingInset)
+                    .padding(.trailing, trailingInset)
                     .transition(.opacity)
             }
         }
@@ -643,6 +700,8 @@ public struct AgentChatTranscript: View {
         }
         // The chat's bookmarks and pins, read once it shows; a chat that closes stops reading aloud.
         .task { store.showBookmarks() }
+        // The Mac's agents for the picker of a started chat (an empty tab's picker reports them).
+        .task { await surface.readAgents(into: store) }
         // The chat left the screen (not a page pushed over it, such as Session Info): what it
         // was reading stops.
         .onDisappear { if surface.parityRoute == nil { ChatReadAloud.shared.stopIfReading(chat: store.summary.id) } }
@@ -723,32 +782,11 @@ struct AgentChatLoadingState: View {
     }
 }
 
-/// Kept rows show while the chat is away from the Mac or catches up with it; after
-/// ``QuietStatusGate/threshold`` one quiet line by the composer says so
-/// (``AgentChatStore/connectionLine``). Never a pill over the rows.
-struct AgentChatConnectionLine: View {
-    let store: AgentChatStore
-
-    var body: some View {
-        if let line = store.connectionLine {
-            HStack(spacing: 6) {
-                CmuxSpinner(.inline, role: store.summary.status == .disconnected ? .connecting : .inline)
-                Text(verbatim: line)
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20)
-            .accessibilityIdentifier("agentChat.connectionLine")
-            .allowsHitTesting(false)
-            .transition(.opacity)
-        }
-    }
-}
-
-/// The jump-to-bottom circle (SPEC 6.5).
+/// The jump-to-bottom circle (SPEC 6.5): the arrow alone, whatever the agent is doing. The
+/// transcript's own working row already shows a running turn, so a spinner badge on the circle
+/// said it twice (Aziz, 2026-12-04: "Jump to bottom buttons should never have these spinners as
+/// they're redundant").
 struct AgentChatJumpButton: View {
-    let store: AgentChatStore
     let surface: AgentChatSurface
     private let metrics = CmuxMobileTheme.standard.metrics
 
@@ -767,16 +805,6 @@ struct AgentChatJumpButton: View {
                         .glassEffect(.regular.tint(Color.cmuxMobileBackground.opacity(0.35)).interactive(), in: .circle)
                         // The 36 pt disc in a 44 pt target.
                         .frame(width: metrics.glassButton, height: metrics.glassButton)
-                        .overlay(alignment: .topTrailing) {
-                            if store.isRunning {
-                                CmuxSpinner(tint: .primary, role: .thinking)
-                                    .controlSize(.mini)
-                                    .frame(width: metrics.workingIndicatorBadge, height: metrics.workingIndicatorBadge)
-                                    .background(Color.cmuxMobileBackground, in: .circle)
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                            }
-                        }
                         .contentShape(.circle)
                 }
                 // The interactive glass disc is the press; a wash here drew a square around it.
@@ -818,23 +846,8 @@ public struct AgentChatBottomStack: View {
             // The composer is offered the stack's room less what shows over it, as a height
             // (`BottomStackColumn`); nothing the stack draws comes back into its own layout.
             BottomStackColumn(room: surface.stackRoom, spacing: 12) {
-                if let error = store.clientError {
-                    // One symbol, no Retry: the draft is back in the composer, so Send retries it.
-                    Button {
-                        withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { store.clientError = nil }
-                    } label: {
-                        Label(error, systemImage: "exclamationmark.circle")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                    }
-                    .buttonStyle(.cmuxPressFillCapsule)
-                    .glassEffect(.regular, in: .capsule)
-                    .transition(.opacity.combined(with: .offset(y: 8)))
-                    .accessibilityHint("Dismiss")
-                }
-                AgentChatConnectionLine(store: store)
+                // A failed send and the connection's line are the page's top toast
+                // (``AgentChatStore/pageNotice``), never here: the composer keeps its height.
                 if !store.queue.isEmpty {
                     QueuedPromptsView(store: store, text: $surface.text)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -870,7 +883,9 @@ public struct AgentChatBottomStack: View {
                                  cmuxCommands: CmuxSlashCommand.allCases.filter { $0 != .fork || surface.tabActions != nil },
                                  runCmuxCommand: { [surface, store] command, args in
                                      await surface.run(command, args: args, store: store)
-                                 })
+                                 },
+                                 agentSwitch: surface.agentSwitch(store),
+                                 fork: store.hasTurns ? surface.tabActions?.forkTo : nil)
                         .layoutValue(key: TakesStackRoom.self, value: true)
                         .transition(.opacity)
                 }
@@ -938,12 +953,20 @@ public struct AgentChatBottomStack: View {
                 withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { surface.showPermissionChoices() }
             }
         }
+        // A prompt sent from the composer brings a reader who scrolled up down to it (I57).
+        .environment(\.chatPromptSent, ChatPromptSentAction { [surface] in surface.sentPrompt() })
     }
 }
 
 /// Hands its animated height to `report` on every frame it is drawn (an
 /// animatable modifier's body runs once per animation frame with the
 /// interpolated value).
+///
+/// `report` runs inside SwiftUI's graph update. It may set values and mark views for layout;
+/// it must never lay a view out or commit or flush a `CATransaction`: on a display-link frame
+/// no transaction is open there, so a commit is the outermost one, lays the window out at once,
+/// and a hosting view rendered mid-update aborts (`AG::precondition_failure`,
+/// `DrawnStackHeightCommitTests`).
 nonisolated struct DrawnHeightReporter: ViewModifier, Animatable {
     var height: CGFloat
     let report: @MainActor (CGFloat) -> Void
@@ -1032,21 +1055,57 @@ final class StreamParseBox {
 struct UserBubble: View {
     let prompt: String
     let attachments: [AgentAttachment]
+    /// The transcript's key for Show more (`PromptFold`); nil never folds.
+    var foldKey: String?
+    @State private var localOpen = false
+    @Environment(\.chatDisclosures) private var disclosures
+    @Environment(\.transcriptFoldHold) private var holdFold
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
             if !attachments.isEmpty {
                 SentAttachments(attachments: attachments)
             }
-            bubbleText
-                .padding(.horizontal, 16)
-                .padding(.vertical, 11)
-                .foregroundStyle(Color.cmuxMobileChatBubbleText.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary))
-                .background(Color.cmuxMobileChatBubble, in: .rect(cornerRadius: 20, style: .continuous))
-                .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 4) {
+                bubbleText
+                    .lineLimit(folds && !open ? PromptFold.lines : nil)
+                if folds { moreButton }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .foregroundStyle(Color.cmuxMobileChatBubbleText.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary))
+            .background(Color.cmuxMobileChatBubble, in: .rect(cornerRadius: 20, style: .continuous))
+            .textSelection(.enabled)
         }
-        .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in Self.maxWidth(in: width) }
+        .horizontalContainerRelativeFrame(alignment: .trailing) { Self.maxWidth(in: $0) }
         .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var open: Bool { foldKey.flatMap { disclosures?.isOpen($0) } ?? localOpen }
+
+    /// Past twenty lines (a guess from its length at this text size; the native bubble measures).
+    private var folds: Bool {
+        guard foldKey != nil else { return false }
+        let chars = typeSize.isAccessibilitySize ? 14 : 34
+        return PromptFold.roughLines(prompt, chars: chars) > PromptFold.lines
+    }
+
+    private var moreButton: some View {
+        Button {
+            guard let key = foldKey else { return }
+            toggleDisclosure(holdFold, key: key, in: disclosures) {
+                if let disclosures { disclosures.set(key, !open) } else { localOpen.toggle() }
+            }
+        } label: {
+            Text(PromptFold.label(open: open))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("chat.prompt.more")
     }
 
     /// 80% of the column, at most 560 pt: on an unfolded foldable's wide screen 80% would
@@ -1284,7 +1343,7 @@ struct RetryModelChoice {
     static let title = "Retry with another model"
 
     var menu: some View {
-        Menu {
+        StillMenu {
             ForEach(store.retryModels) { model in
                 Button {
                     store.retry(turn, model: model.id)
@@ -1339,7 +1398,8 @@ struct AnswerActionRow: View {
             if isLast {
                 IconAction("arrow.clockwise", label: "Retry", action: retry)
             }
-            Menu {
+            // A card's picture draws its label (`StillMenu`).
+            StillMenu {
                 Section(AgentTurn.menuTimestamp(turn.endedAt ?? turn.promptAt)) {
                     Button("Copy as Markdown", systemImage: "text.document") { UIPasteboard.general.string = turn.answerMarkdown }
                     Button("Retry", systemImage: "arrow.clockwise", action: retry)

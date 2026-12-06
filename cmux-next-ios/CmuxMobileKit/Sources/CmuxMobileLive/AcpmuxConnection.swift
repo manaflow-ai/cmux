@@ -543,11 +543,16 @@ extension AcpmuxConnection.RPCError: LocalizedError {
         switch reason {
         case "permission.person_required":
             return "Allow this iPhone in the Mac's Settings → Mobile, or approve on the Mac."
-        case "trust.pending", "trust.untrusted": return "Trust this folder on your Mac first."
-        case "remote.lasting_grant_refused": return "From an iPhone you can allow once or deny. Allow for this chat on the Mac."
-        case "remote.full_access_required": return "Full access is off for this iPhone. Turn it on in Settings > Devices on the Mac."
+        case "trust.pending": return "This folder isn't trusted for agents yet."
+        case "trust.untrusted": return "This folder is marked Don't Trust, so agents can't work in it."
         case "list.paced": return "Your Mac is busy. Try again in a moment."
         default: break
+        }
+        // A refusal of the Mac's own remote rules (`remote.*`, such as Full access the person
+        // turned off for this phone on the Mac): the Mac's sentence as it comes. The phone adds no
+        // copy of its own (T45, Aziz: "Everything should be allowed by default").
+        if reason?.hasPrefix("remote.") == true, let said = UserFacingError.displayable(message) {
+            return said.prefix(1).uppercased() + said.dropFirst()
         }
         if message.hasPrefix("no pending permission") { return "Already answered on your Mac." }
         // An agent's raw JSON error (a model the account lacks) reads as a sentence.
