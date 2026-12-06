@@ -485,17 +485,13 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
                 // The history's last prompt becomes an earlier one once a new turn has finished.
                 C.steps([{ S.openWorkspace(app) }, { S.send(app, "Check the fleet runners") },
                          { C.pause(3); return nil },
-                         { // The keyboard down, and the transcript moved down a little (the two answers' rows on screen).
-                           let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-                           start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 220)))
-                           C.pause(1.2); return nil },
-                         { // The earlier turn's More: the second lowest on screen (the lowest is the new turn's).
-                           let window = app.windows.firstMatch.frame
-                           let all = app.buttons.matching(NSPredicate(format: "label == 'More'")).allElementsBoundByIndex
-                               .filter { C.onScreen($0) && $0.frame.minY > 150 && $0.frame.maxY < window.maxY - 80 }
-                               .sorted { $0.frame.minY < $1.frame.minY }
-                           guard all.count >= 2 else { return "no earlier turn's More (\(all.count) on screen)" }
-                           return C.tap(all[all.count - 2], "an earlier turn's More") }, { C.pause(1.0); return nil },
+                         { // The history's last prompt (an earlier one now): scroll up to its bubble and long-press it.
+                           let bubble = C.label(app, contains: "Audit the transport switch: check both")
+                           for _ in 0..<10 where !(bubble.exists && C.onScreen(bubble) && bubble.frame.minY > 160) {
+                               app.swipeDown(velocity: .slow); C.pause(0.6)
+                           }
+                           guard bubble.exists, C.onScreen(bubble) else { return "the earlier prompt's bubble is not on screen" }
+                           bubble.press(forDuration: 1.2); C.pause(1.0); return nil },
                          { C.tap(app.buttons["Edit and Resend"].firstMatch, "Edit and Resend") },
                          { C.wait(C.any(app, "chat.editEarlier.field"), "the edit sheet") },
                          { C.tap(C.any(app, "chat.editEarlier.send"), "Send") }])
@@ -532,7 +528,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
     @MainActor
     func test_11_retry() {
         Self.retryOnly = [
-            "agentchat-subagent-offline", "agentchat-edit-resend-sending",
+            "agentchat-edit-resend-sending",
         ]
         defer { Self.retryOnly = nil }
         test_2_newTask(); test_3_chooserVoiceDestination(); test_5_chatSend(); test_6_chatCards()
