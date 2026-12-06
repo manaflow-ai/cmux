@@ -19,7 +19,8 @@ extension View {
 
 /// The room UIKit keeps for the window's top-leading corner (`onLeadingCornerRoomChange`), and
 /// the part of SwiftUI's corner a row has to clear with it.
-public enum LeadingCornerRoom {
+public struct LeadingCornerRoom {
+    public init() {}
     /// The corner a row whose first control starts `sideInset` from the leading edge clears: all of
     /// SwiftUI's corner (`GeometryProxy.containerCornerInsets.topLeading`) when UIKit keeps content
     /// further from it than `sideInset` (`room`), else none. iPad's window controls take more than
