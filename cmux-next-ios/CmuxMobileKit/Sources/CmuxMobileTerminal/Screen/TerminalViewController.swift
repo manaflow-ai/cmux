@@ -2544,11 +2544,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     func probeGrids() {
         guard EdgeSwipeProbe.enabled else { return }
         if probeTimer == nil {
-            probeTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
-                MainActor.assumeIsolated {
-                    guard let self else { return timer.invalidate() }
-                    self.probeGrids()
-                }
+            probeTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.probeGrids() }
             }
         }
         guard view.window != nil, model.pageShown else { return }
