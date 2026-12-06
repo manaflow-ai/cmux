@@ -62,6 +62,8 @@ set -euo pipefail
 # test-src and test-dd, on the volume the host's fleet worker also uses. With less than the floor free there (`df -g` of
 # IOS_LIVE_ROOT), `slot-take` takes no new slot (exit 3, as when every slot is held, so the client goes on to the next
 # host; a holder still renews hers), `test-start` starts no run (exit 3) and the warm keeper starts no build.
+# A host whose simctl lists no available iOS simulator runtime is refused the same way by slot-take and test-start
+# (no_runtime): cmux10s-mac-mini and cmux11s-mac-mini lost theirs on 2026-12-05 and every test run there ended at once.
 # aws-m4pro-7, 2026-12-04: its 500 GiB Data volume reached 100% and its fleet worker refused steps for an hour. A host
 # whose df says nothing readable (Linux df has no -g) keeps no floor. The disk cap (disk_py, by warm_tick) keeps a cold
 # build from starting over the floor and ending under it.
@@ -191,6 +193,32 @@ below_floor() {
 # floor_refuse WHAT: say so and exit 3. On stdout, the channel the client reads a result from (the lane-gh broker relay
 # may drop stderr): the client prints the line on its stderr, once per host, in place of "every slot is held".
 floor_refuse() { echo "ios-live: $(hostname -s): Data $data_free GiB free, under the $min_free GiB floor; $1"; exit 3; }
+# no_runtime: simctl answered and lists no available iOS simulator runtime, so no slot here can boot an iPhone or run a
+# test. cmux10s-mac-mini and cmux11s-mac-mini, 2026-12-06: CoreSimulator's store had lost every runtime, and each
+# `ios-live test` there ended at once in cmux-next-ios-sim.sh ("no available iOS simulator runtime on this host", exit
+# 3, no verdict) while `lease take` kept handing their slots out first. The same test as scripts/ci/ios_sim_runtime.py
+# (platform iOS, isAvailable). A host that has one is remembered for 10 min (logs/runtime.ok), so a take on a healthy
+# host costs no simctl call; no xcrun (Linux), a simctl that does not answer in 20 s, or output that is not its JSON is
+# never "none", as a df that says nothing is never under the floor.
+no_runtime() {
+  local ok="$base_root/logs/runtime.ok" says
+  [[ -n "$(find "$ok" -mmin -10 2>/dev/null)" ]] && return 1
+  command -v xcrun >/dev/null 2>&1 || return 1
+  says="$( (pick_xcode; bounded 20 xcrun simctl list -j runtimes 2>/dev/null) | python3 -I -c 'import json, sys
+try:
+    runtimes = json.load(sys.stdin)["runtimes"]
+except Exception:
+    sys.exit(1)
+print("some" if any(r.get("isAvailable") and r.get("platform") == "iOS" for r in runtimes) else "none")' 2>/dev/null)" \
+    || return 1
+  if [[ "$says" == some ]]; then mkdir -p "${ok%/*}" && : >"$ok"; return 1; fi
+  [[ "$says" == none ]]
+}
+# runtime_refuse WHAT: no_runtime's refusal, exit 3 on stdout, as floor_refuse.
+runtime_refuse() {
+  echo "ios-live: $(hostname -s): no available iOS simulator runtime on this host (xcrun simctl list runtimes is empty: add the fleet's pinned runtime); $1"
+  exit 3
+}
 
 # A test run's end (test-start, _test-run, test-status). aws-m4pro-1, 2026-12-04: its Data volume reached 0 bytes free,
 # the run's test-src fetch failed ("Unable to create temporary file .../tmp_pack_XXXXXX: No space left on device"), the
@@ -1895,6 +1923,12 @@ min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
       (( rc == 3 )) && floor_refuse "no new slot here"
       exit "$rc"  # 0: your slot renewed; anything else is slots_py's own failure, not the floor
     fi
+    # With no iOS runtime, likewise: your own slot renews, a new holder goes on to the next host (no_runtime).
+    if no_runtime; then
+      rc=0; slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" own || rc=$?
+      (( rc == 3 )) && runtime_refuse "no new slot here"
+      exit "$rc"
+    fi
     # Over the floor with no room for a cold build (disk_py room): yours or a built slot, never one that is not up. slots_py
     # answers 4 when it passed over such a slot (or one the disk cap holds), said here as the reason (exit 3).
     mode="${3:-}"; room=99; growing=0
@@ -2026,6 +2060,7 @@ except Exception: print(0)' "$root/state.json")" ;;
     # A run grows test-src and test-dd; under the Data floor it would fill the volume (cmux10s-mac-mini, 2026-12-04: a
     # UI test's app install found no space and xcodebuild retried it for 58 min, no test run).
     ! below_floor || floor_refuse "no test run here"
+    ! no_runtime || runtime_refuse "no test run here"
     # The device (test_device unless the run names one), said before the id: the client prints it first.
     dev=""
     for a in ${args[@]+"${args[@]}"}; do case "$a" in device=*) dev="${a#device=}" ;; appstore=*) dev=appstore ;; esac; done

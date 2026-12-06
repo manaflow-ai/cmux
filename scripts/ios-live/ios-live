@@ -30,7 +30,8 @@
 # free slot and prints HOST/SLOT; every other command then drives that slot. `lease release [--erase]`
 # puts it back at origin/feat-cmux-next (erasing the device first with --erase) and frees it.
 # IOS_LIVE_AT=HOST/SLOT looks at a slot you do not hold. A host with less than IOS_LIVE_MIN_FREE_GIB (default 40) free
-# on its Data volume takes no new slot (a take goes on to the next host; yours still renews) and starts no test run.
+# on its Data volume takes no new slot (a take goes on to the next host; yours still renews) and starts no test run;
+# so does a host whose simctl lists no available iOS simulator runtime (no phone boots there).
 # With less than the floor plus a cold slot (35 GiB) free it hands out only built slots, and its supervisor holds the
 # others and trims finished runs and free slots' build products (scripts/ios-live/README.md, "Disk cap").
 # A host runs at most IOS_LIVE_BUILD_SLOTS builds at once (default a quarter of its cores): an FFI or app build, or a
@@ -358,8 +359,12 @@ now() { perl -MTime::HiRes=time -e 'printf "%.3f\n", time'; }
 since() { perl -MTime::HiRes=time -e 'printf "%.2f\n", time - $ARGV[0]' "$1"; }
 
 # floor_said OUT: host.sh's Data floor refusal in OUT ("Data N GiB free, under the M GiB floor; ..."), or its disk cap's
-# ("Data N GiB free, under the M GiB a cold slot needs (...); no new cold slot here"), else nothing.
-floor_said() { grep -m 1 -o 'Data [0-9]* GiB free, under the [0-9]* GiB .*' < <(printf '%s\n' "$1") || true; }
+# ("Data N GiB free, under the M GiB a cold slot needs (...); no new cold slot here"), or its refusal on a host with no
+# iOS simulator runtime ("no available iOS simulator runtime on this host (...); ..."), else nothing.
+floor_said() {
+  grep -m 1 -o -E 'Data [0-9]* GiB free, under the [0-9]* GiB .*|no available iOS simulator runtime on this host .*' \
+    < <(printf '%s\n' "$1") || true
+}
 
 # lease take, slot mode: your own slot first (a renewal), then the first free slot on any host.
 slot_take() {
@@ -379,7 +384,8 @@ slot_take() {
         echo "$h/$n"; return 0
       fi
       [[ "$pass" == built && "$rc" == 3 ]] && continue
-      # Exit 3 is every slot held, or the host under its Data floor (IOS_LIVE_MIN_FREE_GIB), which host.sh says on stdout.
+      # Exit 3 is every slot held, or the host under its Data floor (IOS_LIVE_MIN_FREE_GIB) or with no iOS simulator
+      # runtime, which host.sh says on stdout.
       floor="$(floor_said "$out")"
       if [[ "$rc" == 3 ]]; then echo "ios-live: $h: ${floor:-every slot is held}" >&2; else echo "ios-live: $h did not answer (rc $rc)" >&2; fi
     done
@@ -616,7 +622,8 @@ case "$cmd" in
     fi
     rc=0; out="$(host_sh ${tmp:+--patch "$tmp"} test-start "$owner" "$ref" "$@")" || rc=$?
     rm -f "${tmp:-/nonexistent}"
-    # Exit 3: the host is under its Data floor (host.sh says so on stdout); the slot cannot run a test now.
+    # Exit 3: the host is under its Data floor or has no iOS simulator runtime (host.sh says so on stdout); the slot
+    # cannot run a test now.
     floor="$(floor_said "$out")"
     if [[ "$rc" == 3 && -n "$floor" ]]; then echo "ios-live: $host: $floor" >&2; exit 3; fi
     [[ "$rc" == 0 ]] || die "test-start failed on $host/${slot:-$person}"
