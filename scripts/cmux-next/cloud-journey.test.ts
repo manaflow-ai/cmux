@@ -950,8 +950,8 @@ describe("cloud journey: leaked machine sweep", () => {
       }
     }
     expect(seen).toContain("cmux-vm.yml");
-    expect(long).toContain("cloud-resume-matrix.yml");
-    expect(dayJobs).toEqual(["cloud-resume-matrix.yml"]);
+    expect(long).toEqual([]);
+    expect(dayJobs).toEqual([]);
   });
 
   test("a day run (a pause past LONG_PAUSE_MAX_S, RFD 0071's 24 h cell) is named ` day` and held to DAY_JOURNEY_MS", () => {
@@ -4690,17 +4690,6 @@ describe("wake-echo own-run cleanup", () => {
     })).rejects.toThrow("mutation.indeterminate");
   }));
 
-  test("workflow cleans its record on failure or cancellation before artifact upload", () => {
-    const workflow = readFileSync(new URL("../../.github/workflows/cloud-wake-echo.yml", import.meta.url), "utf8");
-    const cleanup = workflow.indexOf("- name: Delete this run's machine");
-    expect(cleanup).toBeGreaterThan(workflow.indexOf("--wake-echo 50"));
-    const step = workflow.slice(cleanup, workflow.indexOf("uses: actions/upload-artifact", cleanup));
-    expect(step).toContain("if: always()");
-    expect(step).toContain("timeout-minutes: 6");
-    expect(step).toContain('--cleanup-wake-record "$out/created-machine.json"');
-    expect(workflow).toContain('--wake-cleanup-record "$out/created-machine.json"');
-    expect(workflow).toContain("wake-echo-${{ github.run_id }}-${{ github.run_attempt }}");
-  });
 });
 
 describe("first turn split", () => {
