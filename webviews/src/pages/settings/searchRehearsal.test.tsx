@@ -13,10 +13,17 @@ afterAll(() => restore());
 const { renderPage, settle, changeValue } = await import("./testing");
 const { preparedSearchOptions } = await import("./preparedSearch");
 
-/** A page that rehearses, with no rest before its idle work (testing.tsx turns rehearsals off). */
+const options = { ...preparedSearchOptions };
+
+/** A page that rehearses, with no rest before its idle work (testing.tsx turns rehearsals off), shown
+ * at once (the test page reports no first frame). */
 function rehearsing(): void {
   preparedSearchOptions.rehearse = true;
   preparedSearchOptions.restMs = 0;
+  preparedSearchOptions.whenShown = (listener) => {
+    listener();
+    return () => {};
+  };
 }
 
 let page: Rendered | null = null;
@@ -26,8 +33,7 @@ afterEach(() => {
   page = null;
   undoIdle?.();
   undoIdle = null;
-  preparedSearchOptions.restMs = 200;
-  preparedSearchOptions.rehearse = false;
+  Object.assign(preparedSearchOptions, options);
 });
 
 const rehearsal = () => page!.container.querySelector<HTMLElement>("[data-search-rehearsal]");
@@ -139,6 +145,40 @@ test("a key typed while the rehearsal shows takes it away, and it never comes ba
   await changeValue(field(), "f");
   expect(rehearsal()).toBeNull();
   await changeValue(field(), "");
+  for (let turn = 0; turn < 40; turn += 1) await settle();
+  expect(rehearsal()).toBeNull();
+});
+
+test("a page not shown yet types no rehearsal key and draws no rows until it is shown", async () => {
+  rehearsing();
+  const shown: Array<() => void> = [];
+  preparedSearchOptions.whenShown = (listener) => {
+    shown.push(listener);
+    return () => shown.splice(shown.indexOf(listener) >>> 0, 1);
+  };
+  page = await renderPage({ path: "/settings/general" });
+  expect(await until(() => shown.length > 0)).toBe(true);
+  for (let turn = 0; turn < 20; turn += 1) await settle();
+  expect(rehearsal()).toBeNull();
+  await act(async () => shown.splice(0).forEach((show) => show()));
+  expect(await until(() => rehearsal() !== null)).toBe(true);
+  expect(await until(() => rehearsal() === null)).toBe(true);
+});
+
+test("a query from the route while the rehearsal waits ends it for good", async () => {
+  rehearsing();
+  const shown: Array<() => void> = [];
+  preparedSearchOptions.whenShown = (listener) => {
+    shown.push(listener);
+    return () => shown.splice(shown.indexOf(listener) >>> 0, 1);
+  };
+  page = await renderPage({ path: "/settings/general" });
+  expect(await until(() => shown.length > 0)).toBe(true);
+  await act(async () => page!.history.push("/settings/general?q=font"));
+  expect(field().value).toBe("font");
+  await act(async () => page!.history.push("/settings/general"));
+  expect(field().value).toBe("");
+  await act(async () => shown.splice(0).forEach((show) => show()));
   for (let turn = 0; turn < 40; turn += 1) await settle();
   expect(rehearsal()).toBeNull();
 });

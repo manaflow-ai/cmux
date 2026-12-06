@@ -1,5 +1,5 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { useStableCallback } from "../../../agent-session/acpmux/stableCallback";
 import { useSettingsRouter, useSettingsState, useStore, useRowState } from "../context";
 import { installKeyboard, runPageCommand } from "../keyboard";
@@ -69,7 +69,10 @@ export function SettingsApp() {
     if (typed.current === "" && preparedSearchOptions.rehearse) setRehearsing(true);
   }, []);
   const endRehearsal = useCallback(() => setRehearsing(false), []);
-  usePreparedSearch(state, rehearse);
+  // A query from anywhere (a key, the route) ends a rehearsal: it draws only beside an empty field, and
+  // one hidden by a query would otherwise come back when the field empties.
+  if (rehearsing && query !== "") setRehearsing(false);
+  const prepared = usePreparedSearch(state, rehearse);
   const place = `${location.section}\n${location.focus ?? ""}\n${location.workspace ?? ""}`;
   const routed = useRef(place);
   useEffect(() => {
@@ -100,23 +103,28 @@ export function SettingsApp() {
   const keepSearch = useCallback(() => {
     if (typed.current !== written.current) replaceSearch({ query: typed.current });
   }, [replaceSearch]);
-  // The results draw with the key that asks for them, in one pass (searchOneCommit.test): they are
-  // sidebar rows, and their search costs a fraction of a millisecond.
-  const searching = query.trim() !== "";
+  // Once the search text is prepared, the results draw with the key that asks for them, in one pass
+  // (searchOneCommit.test): they are sidebar rows, and their search costs a fraction of a millisecond.
+  // Before, a key's results draw a pass after its letter: that search builds the text, and the field
+  // shows the letter first (searchPrepared.test). The deferred value is constant once prepared, so a
+  // key then schedules no second pass.
+  const settledQuery = useDeferredValue(prepared ? "" : query);
+  const shownQuery = prepared ? query : settledQuery;
+  const searching = shownQuery.trim() !== "" && query.trim() !== "";
 
   const sidebarModel = useMemo(
     () =>
       searching
-        ? buildSidebarSearch(query, state)
+        ? buildSidebarSearch(shownQuery, state)
         : { sections: [], items: [], defaultActiveIndex: 0, totalCount: 0 },
-    [searching, query, state],
+    [searching, shownQuery, state],
   );
 
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [trackedQuery, setTrackedQuery] = useState(query);
-  if (trackedQuery !== query) {
-    setTrackedQuery(query);
+  const [trackedQuery, setTrackedQuery] = useState(shownQuery);
+  if (trackedQuery !== shownQuery) {
+    setTrackedQuery(shownQuery);
     if (activeIndex !== null) setActiveIndex(null);
     if (selectedId !== null) setSelectedId(null);
   }
@@ -237,10 +245,11 @@ export function SettingsApp() {
   const submit = () => {
     const trimmed = query.trim();
     if (!trimmed) return;
-    const idx = activeIndex ?? sidebarModel.defaultActiveIndex;
-    const chosen = sidebarModel.items[Math.min(idx, Math.max(0, sidebarModel.items.length - 1))];
+    const liveModel = shownQuery === query ? sidebarModel : buildSidebarSearch(query, state);
+    const idx = activeIndex ?? liveModel.defaultActiveIndex;
+    const chosen = liveModel.items[Math.min(idx, Math.max(0, liveModel.items.length - 1))];
     if (chosen) {
-      activateSearchItem(chosen, Math.min(idx, sidebarModel.items.length - 1), true);
+      activateSearchItem(chosen, Math.min(idx, liveModel.items.length - 1), true);
     }
   };
 
@@ -254,12 +263,12 @@ export function SettingsApp() {
     >
       {/* The search's mark sits on the sidebar, not on the page's root: a root attribute restyles the
           whole page on the key that starts a search and on the one that ends it (searchContained.test). */}
-      <aside className="sidebar" data-searching={query !== "" ? "" : undefined}>
+      <aside className="sidebar" data-searching={query !== "" || shownQuery !== "" ? "" : undefined}>
         <SearchField query={query} onQuery={setQuery} onSubmit={submit} onStep={handleStep} onRest={keepSearch} />
         <ScrollArea fade className="sidebar-scroll" viewportClassName="sidebar-scroll-viewport">
           {searching && (
             <SidebarSearchResults
-              query={query}
+              query={shownQuery}
               model={sidebarModel}
               activeIndex={clampedActive}
               selectedId={selectedId}

@@ -3,7 +3,7 @@
 // key after a value changed formatted every row's value again: in the real app that first letter
 // took 11 to 21 ms, every other first letter at most 9. The page now prepares that text in small
 // idle slices after it loads and after each change, so the keys only score it.
-import { act } from "react";
+import { act, Profiler } from "react";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
 import type { Rendered } from "./testing";
@@ -13,7 +13,11 @@ afterAll(() => restore());
 const { renderPage, settle, changeValue, run } = await import("./testing");
 const { searchTextBuilds } = await import("./search");
 const { preparedSearchOptions } = await import("./preparedSearch");
+const restMs = preparedSearchOptions.restMs;
 preparedSearchOptions.restMs = 0;
+afterAll(() => {
+  preparedSearchOptions.restMs = restMs;
+});
 
 let page: Rendered | null = null;
 let undoIdle: (() => void) | null = null;
@@ -52,6 +56,39 @@ function installIdle(remaining: number): void {
 
 const field = () => page!.container.querySelector<HTMLInputElement>("input[data-settings-search]")!;
 const results = () => page!.container.querySelectorAll("[data-sidebar-search-results] [role='option']").length;
+
+test("a key typed before the text is ready draws its letter a pass before its results", async () => {
+  // Idle callbacks that never come: the text stays unprepared.
+  const view = window as unknown as Record<string, unknown>;
+  view.requestIdleCallback = () => 1;
+  view.cancelIdleCallback = () => {};
+  undoIdle = () => {
+    delete view.requestIdleCallback;
+    delete view.cancelIdleCallback;
+  };
+  const drawn: Array<{ value: string; results: number }> = [];
+  page = await renderPage({
+    path: "/settings/general",
+    wrap: (settings) => (
+      <Profiler
+        id="settings"
+        onRender={() =>
+          drawn.push({
+            value: document.querySelector<HTMLInputElement>("input[data-settings-search]")?.value ?? "",
+            results: document.querySelectorAll("[data-sidebar-search-results] [role='option']").length,
+          })
+        }
+      >
+        {settings}
+      </Profiler>
+    ),
+  });
+  drawn.length = 0;
+  await changeValue(field(), "f");
+  // The letter's own pass draws no results; the next one does, the search's text built in it.
+  expect(drawn[0]).toEqual({ value: "f", results: 0 });
+  expect(drawn.at(-1)!.results).toBeGreaterThan(0);
+});
 
 test("the first search key builds no search text: the page prepared it while idle", async () => {
   page = await renderPage({ path: "/settings/general" });

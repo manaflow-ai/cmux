@@ -12,8 +12,8 @@ const HOLD_FRAMES = 2;
 const ignore = () => {};
 
 /**
- * One search, rehearsed unseen (agent-session spareRehearsal.tsx does the same for the chat): the
- * sample letter is typed into a search field of the rehearsal's own, a key as a person's, through the
+ * One search, rehearsed unseen (agent-session spareRehearsal.tsx does the same for the chat): once the
+ * page is shown, the sample letter is typed into a search field of the rehearsal's own, a key as a person's, through the
  * field's key and change handlers to an update of the page; the rows it asks for are drawn offscreen,
  * inert and hidden, for two frames, then `onDone`. The session's first search key then runs code that
  * already ran (searchRehearsal.test). The field sits off the page, in an element never attached:
@@ -26,11 +26,9 @@ export function SearchRehearsal({ state, onDone }: { state: SettingsState; onDon
   // The page state of the moment it starts: a change meanwhile needs no second rehearsal.
   const [shown] = useState(state);
   const model = useMemo(() => (query ? buildSidebarSearch(query, shown) : null), [query, shown]);
-  useEffect(() => {
-    const input = offPage.querySelector("input");
-    if (input) typeKey(input, SAMPLE);
-  }, [offPage]);
-  useFrameHold(HOLD_FRAMES, onDone);
+  useKeyOnceShown(offPage, SAMPLE);
+  // Held from the key on: the page is shown, so frames come.
+  useFrameHold(HOLD_FRAMES, query !== "", onDone);
   return (
     <>
       {createPortal(<SearchField query={query} onQuery={setQuery} onSubmit={ignore} />, offPage)}
@@ -52,6 +50,18 @@ export function SearchRehearsal({ state, onDone }: { state: SettingsState; onDon
   );
 }
 
+/** Types `key` into the field in `offPage` once the page is shown (`preparedSearchOptions.whenShown`). */
+function useKeyOnceShown(offPage: HTMLElement, key: string): void {
+  useEffect(
+    () =>
+      preparedSearchOptions.whenShown(() => {
+        const input = offPage.querySelector("input");
+        if (input) typeKey(input, key);
+      }),
+    [offPage, key],
+  );
+}
+
 /** One key typed into `input` as the system types it: down, the edit, its change, up. */
 function typeKey(input: HTMLInputElement, key: string): void {
   const view = input.ownerDocument.defaultView!;
@@ -65,9 +75,10 @@ function typeKey(input: HTMLInputElement, key: string): void {
   input.dispatchEvent(new view.KeyboardEvent("keyup", pressed));
 }
 
-/** Calls `onDone` after `frames` frames, or after the options' bound when no frame comes. */
-function useFrameHold(frames: number, onDone: () => void): void {
+/** Once `active`, calls `onDone` after `frames` frames, or after the options' bound when no frame comes. */
+function useFrameHold(frames: number, active: boolean, onDone: () => void): void {
   useEffect(() => {
+    if (!active) return;
     const pending = { frame: 0 };
     const hold = (left: number) => {
       pending.frame = requestAnimationFrame(() => (left > 1 ? hold(left - 1) : onDone()));
@@ -78,5 +89,5 @@ function useFrameHold(frames: number, onDone: () => void): void {
       cancelAnimationFrame(pending.frame);
       clearTimeout(bound);
     };
-  }, [frames, onDone]);
+  }, [frames, active, onDone]);
 }

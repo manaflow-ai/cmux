@@ -1,4 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
+import { useStableCallback } from "../../agent-session/acpmux/stableCallback";
+import { whenPageShown } from "../shared/paintGate";
 import { searchTextPreparation } from "./search";
 import { rowsByKey } from "./schema";
 import type { SettingsState } from "./store";
@@ -16,25 +18,36 @@ const IDLE_TIMEOUT_MS = 2000;
  * - `holdBoundMs`: the longest the rehearsal (SearchRehearsal) stays when no frame comes (a window
  *   hidden meanwhile).
  * - `rehearse`: whether a finished preparation rehearses a search (SettingsApp).
+ * - `whenShown`: calls back once the page is shown (paintGate); the rehearsal waits for it, so its rows
+ *   are styled and laid out in frames the page draws, not in a parked page that draws none.
  * Tests set them: a rest of 0 so they wait for the work, not the wall clock (searchPrepared.test),
- * and no rehearsal in a page that is not about it (testing.tsx).
+ * no rehearsal in a page that is not about it (testing.tsx), and a page shown at once
+ * (searchRehearsal.test: the test page reports no first frame).
  */
-export const preparedSearchOptions = { restMs: 200, holdBoundMs: 250, rehearse: true };
+export const preparedSearchOptions: {
+  restMs: number;
+  holdBoundMs: number;
+  rehearse: boolean;
+  whenShown: (listener: () => void) => () => void;
+} = { restMs: 200, holdBoundMs: 250, rehearse: true, whenShown: whenPageShown };
 
 /**
  * Prepares the search text for the page's rows in idle moments, after the page loads and after each
  * change, so the search keys only score it (searchPrepared.test). Before, the session's first search
  * built every row's text on its first letter, and the first key after a change formatted every
- * value again. `onPrepared` runs after each pass that ends. The work restarts only when what the text reads changes: the rows and their revision,
- * the DEV build flag and the page's language, not the host lists or the model retries.
+ * value again. `onPrepared` runs after each pass that ends. The work restarts only when what the text
+ * reads changes: the rows and their revision, the DEV build flag and the page's language, not the host
+ * lists or the model retries. Returns whether a pass has ended: from then on a search key finds the
+ * text built (a later change leaves one row's text to build, not every row's).
  */
-export function usePreparedSearch(state: SettingsState, onPrepared?: () => void): void {
+export function usePreparedSearch(state: SettingsState, onPrepared?: () => void): boolean {
   const { loaded, rows, revision } = state;
-  // Read when a pass ends, so a new callback each render restarts nothing.
-  const prepared = useRef(onPrepared);
-  useEffect(() => {
-    prepared.current = onPrepared;
-  }, [onPrepared]);
+  const [ready, setReady] = useState(false);
+  // One identity, so a new callback each render restarts nothing.
+  const prepared = useStableCallback(() => {
+    setReady(true);
+    onPrepared?.();
+  });
   const devBuild = state.host?.dev_build === true;
   const activeLocale = locale();
   useEffect(() => {
@@ -62,7 +75,7 @@ export function usePreparedSearch(state: SettingsState, onPrepared?: () => void)
             while (more && !deadline.didTimeout && deadline.timeRemaining() > IDLE_RESERVE_MS)
               more = step(ROWS_PER_SLICE);
             if (more) schedule(0);
-            else prepared.current?.();
+            else prepared();
           },
           { timeout: IDLE_TIMEOUT_MS },
         );
@@ -70,12 +83,13 @@ export function usePreparedSearch(state: SettingsState, onPrepared?: () => void)
       } else {
         const id = view.setTimeout(() => {
           if (step(ROWS_PER_SLICE)) schedule(0);
-          else prepared.current?.();
+          else prepared();
         }, delay);
         cancel = () => view.clearTimeout(id);
       }
     };
     schedule(preparedSearchOptions.restMs);
     return () => cancel();
-  }, [loaded, rows, revision, devBuild, activeLocale]);
+  }, [loaded, rows, revision, devBuild, activeLocale, prepared]);
+  return ready;
 }

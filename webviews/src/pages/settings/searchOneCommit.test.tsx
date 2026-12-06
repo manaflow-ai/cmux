@@ -2,7 +2,8 @@
 // from when they were whole category pages of editors): each key drew the page twice, first the
 // field's query (the sidebar marked as searching, which restyles it) with no results or the old
 // ones, then the results. Since the results are sidebar rows whose search costs a fraction of a
-// millisecond, the query and its results draw in one pass.
+// millisecond, the query and its results draw in one pass, once the page has prepared the search
+// text (searchPrepared.test: before that, a key's results still come a pass after its letter).
 import { Profiler, type ReactNode } from "react";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
@@ -10,7 +11,24 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, changeValue } = await import("./testing");
+const { renderPage, changeValue, settle } = await import("./testing");
+const { searchTextBuilds } = await import("./search");
+const { preparedSearchOptions } = await import("./preparedSearch");
+const restMs = preparedSearchOptions.restMs;
+preparedSearchOptions.restMs = 0;
+afterAll(() => {
+  preparedSearchOptions.restMs = restMs;
+});
+
+/** Lets the page's idle work run to its end: until three turns in a row build no more text. */
+async function idle(): Promise<void> {
+  let quiet = 0;
+  for (let turn = 0; turn < 2000 && quiet < 3; turn += 1) {
+    const last = searchTextBuilds();
+    await settle();
+    quiet = searchTextBuilds() === last ? quiet + 1 : 0;
+  }
+}
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -40,6 +58,7 @@ const field = () => page!.container.querySelector<HTMLInputElement>("input[data-
 
 test("every commit of a search key draws the query with its own results", async () => {
   page = await renderPage({ path: "/settings/general", wrap: counted });
+  await idle();
   for (const value of ["f", "fo", "fon", "fo", "f", ""]) {
     drawn = [];
     await changeValue(field(), value);
