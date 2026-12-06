@@ -956,6 +956,8 @@ function AgentsStage({ state, send }: { state: ImmersivePayload; send: SendFn })
             bare
             type="button"
             role="switch"
+            // ui/Button's own tabIndex, said so jsx-a11y sees the switch is tabbable through the component.
+            tabIndex={0}
             aria-checked={state.launchAtLogin}
             className="imm-switch"
             data-on={state.launchAtLogin}
@@ -2100,6 +2102,8 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
                       key={d.id}
                       type="button"
                       role="radio"
+                      // ui/Button's own tabIndex, said so jsx-a11y sees the radio is focusable through the component.
+                      tabIndex={0}
                       aria-checked={state.density === d.id}
                       className="imm-seg-btn"
                       data-active={state.density === d.id}
