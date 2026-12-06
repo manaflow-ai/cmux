@@ -1,6 +1,6 @@
 internal import Darwin
 internal import CryptoKit
-internal import Foundation
+public import Foundation
 
 /// Merges cmux's native-SSH connection-sharing defaults without replacing
 /// caller-provided OpenSSH control options.
@@ -25,6 +25,12 @@ public struct SSHConnectionSharingOptions: Sendable {
     /// Directory holding cmux's control sockets, or `nil` when cmux shares
     /// no connections because no private directory is available.
     public let controlSocketDirectoryPath: String?
+    /// The release app's generated socket directory. Keep this separately from
+    /// `controlSocketDirectoryPath`: a tagged directory can be unavailable
+    /// because its path is too long, but an old release path still must not be
+    /// reused by that build.
+    private let legacyGeneratedReleaseControlSocketDirectory: String?
+    private let buildSocketNamespace: String?
     private let authenticationLockDirectory: URL
     /// Private option key carrying a resolved route's identity, or `true`
     /// when the route is sensitive but no identity could be resolved.
@@ -67,14 +73,37 @@ public struct SSHConnectionSharingOptions: Sendable {
     ]
 
     /// Creates an option merger for the current local user, creating
-    /// `~/.cmux/ssh` if needed.
-    public init() {
-        let userID = Int(getuid())
-        self.userID = userID
-        self.controlSocketDirectoryPath = SSHControlSocketDirectory.prepare(
-            home: NSHomeDirectory(),
-            userID: userID
+    /// `~/.cmux/ssh` if needed. A cmux build other than the release app gets
+    /// its own directory, so builds running side by side never share a
+    /// master.
+    ///
+    /// - Parameter build: The cmux build this process is, read from the
+    ///   caller's own bundle by default.
+    public init(
+        build: SSHControlSocketBuildIdentity = SSHControlSocketBuildIdentity(
+            bundleIdentifier: Bundle.main.bundleIdentifier,
+            executableURL: Bundle.main.executableURL
         )
+    ) {
+        self.init(home: NSHomeDirectory(), userID: Int(getuid()), build: build)
+    }
+
+    init(home: String, userID: Int, build: SSHControlSocketBuildIdentity) {
+        self.userID = userID
+        self.buildSocketNamespace = build.directoryName
+        self.controlSocketDirectoryPath = SSHControlSocketDirectory.prepare(
+            home: home,
+            userID: userID,
+            build: build
+        )
+        if build.namespace != nil, home.hasPrefix("/") {
+            let releaseDirectory = (home as NSString).appendingPathComponent(".cmux/ssh")
+            // Socket creation uses realpath, which retains macOS's /private prefix.
+            self.legacyGeneratedReleaseControlSocketDirectory =
+                SSHControlSocketDirectory.resolvedPath(releaseDirectory) ?? releaseDirectory
+        } else {
+            self.legacyGeneratedReleaseControlSocketDirectory = nil
+        }
         self.authenticationLockDirectory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
     }
 
@@ -94,6 +123,9 @@ public struct SSHConnectionSharingOptions: Sendable {
         authenticationLockDirectoryPath: String? = nil
     ) {
         self.userID = userID
+        let build = controlSocketDirectoryPath.flatMap { Self.buildSocketDirectory(at: $0) }
+        self.buildSocketNamespace = build?.name
+        self.legacyGeneratedReleaseControlSocketDirectory = build?.releaseDirectory.path
         self.controlSocketDirectoryPath = controlSocketDirectoryPath.flatMap {
             SSHControlSocketDirectory.isUsable($0) ? $0 : nil
         }
@@ -120,6 +152,48 @@ public struct SSHConnectionSharingOptions: Sendable {
     /// User-private directory used for cross-process ControlMaster locks.
     public var controlMasterLockDirectoryPath: String {
         authenticationLockDirectory.path
+    }
+
+    /// The start of every lock file name cmux takes for its ssh masters.
+    ///
+    /// Every build takes its locks in the same per-user temporary directory, while each build
+    /// other than the release app keeps its sockets in a directory of its own. Named from the
+    /// socket basename alone, one build's live workspace held the lock for another build's master
+    /// of the same host, so that build waited on it, and its recovery of an inherited reverse
+    /// forward stayed deferred. A build with its own socket directory adds its namespace;
+    /// the release app's names do not change.
+    public var lockNamePrefix: String {
+        guard controlSocketDirectoryPath != nil, let buildSocketNamespace else {
+            return "cmux-ssh-\(userID)"
+        }
+        return "cmux-ssh-\(userID)-\(buildSocketNamespace)"
+    }
+
+    /// Recognizes both the nested and compact directory layouts for tagged builds.
+    private static func buildSocketDirectory(at path: String) -> (name: String, releaseDirectory: URL)? {
+        let directory = URL(fileURLWithPath: path, isDirectory: true)
+        let parent = directory.deletingLastPathComponent()
+        let component = directory.lastPathComponent
+        let compactPrefix = SSHControlSocketDirectory.compactBuildDirectoryPrefix
+        if component.hasPrefix(compactPrefix) {
+            let name = String(component.dropFirst(compactPrefix.count))
+            guard isBuildDirectoryName(name) else { return nil }
+            let releaseDirectory = parent.appendingPathComponent(".cmux", isDirectory: true)
+                .appendingPathComponent("ssh", isDirectory: true)
+            return (name, releaseDirectory)
+        }
+        guard isBuildDirectoryName(component), parent.lastPathComponent == "ssh",
+              parent.deletingLastPathComponent().lastPathComponent == ".cmux" else { return nil }
+        return (component, parent)
+    }
+
+    /// Whether `name` has the shape of ``SSHControlSocketBuildIdentity/directoryName``: eight
+    /// lowercase hex characters.
+    private static func isBuildDirectoryName(_ name: String) -> Bool {
+        name.utf8.count == 8 && name.utf8.allSatisfy { byte in
+            (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
+                || (UInt8(ascii: "a")...UInt8(ascii: "f")).contains(byte)
+        }
     }
 
     /// Adds missing sharing defaults while preserving every supplied value.
@@ -200,8 +274,22 @@ public struct SSHConnectionSharingOptions: Sendable {
         // to one at ControlPath even with ControlMaster=no.
         let suppliedControlPath = resolver.optionValue(named: "ControlPath", in: merged)
         let migratedSharedTemporaryControlPath = suppliedControlPath.map(isSharedTemporaryControlPath) == true
-        if migratedSharedTemporaryControlPath {
-            let replacement = defaultControlPath ?? "none"
+        let releaseSocketName = suppliedControlPath.flatMap(legacyGeneratedReleaseSocketName)
+        let migratedGeneratedControlPath = migratedSharedTemporaryControlPath || releaseSocketName != nil
+        if migratedGeneratedControlPath {
+            let replacement: String
+            if let releaseSocketName {
+                // A saved digest may be the only remaining record of the resolved route.
+                // Keep it within this build's directory unless current route options override it.
+                let controlMaster = resolver.optionValue(named: "ControlMaster", in: merged)
+                if let directory = controlSocketDirectoryPath, !isDisabled(controlMaster) {
+                    replacement = "\(directory)/\(releaseSocketName)"
+                } else {
+                    replacement = "none"
+                }
+            } else {
+                replacement = defaultControlPath ?? "none"
+            }
             merged = merged.map { option in
                 guard resolver.optionKey(option) == "controlpath" else { return option }
                 return "ControlPath=\(replacement)"
@@ -213,7 +301,7 @@ public struct SSHConnectionSharingOptions: Sendable {
         // share cmux's default master with another route to the same endpoint.
         let hasCustomControlPath = resolver.hasOptionKey(merged, key: "ControlPath")
             || userConfiguredControlOptions?.contains(where: { resolver.optionKey($0) == "controlpath" }) == true
-        let hasUserManagedControlPath = hasCustomControlPath && !migratedSharedTemporaryControlPath
+        let hasUserManagedControlPath = hasCustomControlPath && !migratedGeneratedControlPath
         if routeSensitive && !hasUserManagedControlPath {
             // Persist the route decision in the options that later SSH
             // helpers carry forward. A private marker is intentionally not
@@ -222,7 +310,7 @@ public struct SSHConnectionSharingOptions: Sendable {
             // and the next merge would install the shared `%C` socket.
             let controlMaster = resolver.optionValue(named: "ControlMaster", in: merged)
             if isDisabled(controlMaster) {
-                if migratedSharedTemporaryControlPath {
+                if migratedGeneratedControlPath {
                     merged = merged.map { option in
                         resolver.optionKey(option) == "controlpath"
                             ? "ControlPath=none"
@@ -241,7 +329,7 @@ public struct SSHConnectionSharingOptions: Sendable {
                 if !resolver.hasOptionKey(merged, key: "ControlPersist") {
                     merged.append("ControlPersist=600")
                 }
-                if migratedSharedTemporaryControlPath {
+                if migratedGeneratedControlPath {
                     merged = merged.map { option in
                         resolver.optionKey(option) == "controlpath"
                             ? "ControlPath=\(routeControlPath)"
@@ -254,7 +342,7 @@ public struct SSHConnectionSharingOptions: Sendable {
                 if controlMaster == nil {
                     merged.append("ControlMaster=no")
                 }
-                if migratedSharedTemporaryControlPath {
+                if migratedGeneratedControlPath {
                     merged = merged.map { option in
                         resolver.optionKey(option) == "controlpath"
                             ? "ControlPath=none"
@@ -597,7 +685,7 @@ public struct SSHConnectionSharingOptions: Sendable {
         let unpaddedHash = String(hash, radix: 16, uppercase: false)
         let paddedHash = String(repeating: "0", count: max(0, 16 - unpaddedHash.count)) + unpaddedHash
         return authenticationLockDirectory
-            .appendingPathComponent("cmux-ssh-\(userID)-auth-\(paddedHash).lock", isDirectory: false)
+            .appendingPathComponent("\(lockNamePrefix)-auth-\(paddedHash).lock", isDirectory: false)
             .path
     }
 
@@ -614,7 +702,7 @@ public struct SSHConnectionSharingOptions: Sendable {
         }
         return authenticationLockDirectory
             .appendingPathComponent(
-                "cmux-ssh-\(userID)-resolved-auth-\(basename).lock",
+                "\(lockNamePrefix)-resolved-auth-\(basename).lock",
                 isDirectory: false
             )
             .path
@@ -629,7 +717,7 @@ public struct SSHConnectionSharingOptions: Sendable {
         }
         return authenticationLockDirectory
             .appendingPathComponent(
-                "cmux-ssh-\(userID)-owner-\(basename).lock",
+                "\(lockNamePrefix)-owner-\(basename).lock",
                 isDirectory: false
             )
             .path
@@ -699,6 +787,20 @@ public struct SSHConnectionSharingOptions: Sendable {
             of: #"\A(/private)?/tmp/cmux-ssh-[0-9]+-([0-9]+-)?(%C|[0-9a-f]{40})\z"#,
             options: .regularExpression
         ) != nil
+    }
+
+    /// Returns the saved socket name for a generated release path a tagged build must migrate.
+    /// Custom paths under the same parent remain user-managed.
+    private func legacyGeneratedReleaseSocketName(_ path: String) -> String? {
+        guard let releaseDirectory = legacyGeneratedReleaseControlSocketDirectory else { return nil }
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        for directory in [releaseDirectory, "~/.cmux/ssh"] {
+            if trimmed == directory + "/%C" { return "%C" }
+            if isResolvedControlPath(trimmed, in: directory) {
+                return String(trimmed.suffix(SSHControlSocketDirectory.socketNameLength))
+            }
+        }
+        return nil
     }
 
     private func isResolvedControlPath(_ path: String, in directory: String) -> Bool {
