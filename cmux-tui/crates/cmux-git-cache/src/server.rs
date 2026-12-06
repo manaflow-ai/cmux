@@ -410,9 +410,9 @@ async fn passthrough(
 /// `passthrough`, and with `tee` a copy of a 200 answer's bytes goes there as they stream by
 /// (the copy never slows the caller: when the mirror's writer falls 64 chunks behind, the copy
 /// stops there and the writer sees a short pack, which index-pack refuses, so nothing partial is
-/// kept; the copy also ends when the answer does or the caller hangs up). cosmic-gray, 2026-12-06,
-/// load 260: a writer that waited on the copy held the caller under 1 B/s for 60 s, and clones
-/// through the cache died `curl 28` while the same clone direct took 10 s.
+/// kept; the copy also ends when the answer does or the caller hangs up). On a heavily loaded Mac,
+/// a writer that waited on the copy held the caller under 1 B/s for 60 s, and clones through the
+/// cache died `curl 28` while the same clone direct took 10 s.
 #[allow(clippy::too_many_arguments)]
 async fn forward(
     state: &State,
