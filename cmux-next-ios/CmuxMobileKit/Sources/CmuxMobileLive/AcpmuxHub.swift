@@ -915,14 +915,15 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 return ([], stream)
             }
             let source = hub.source(sessionID: sessionID, summary: summary)
-            let upstream = source.events()
+            let opened = holdingFirst ? source.openEvents() : (held: [], later: source.events())
+            let upstream = opened.later
             let task = Task {
                 defer { withExtendedLifetime(source) {} }
                 for await event in upstream { continuation.yield(event) }
                 continuation.finish()
             }
             continuation.onTermination = { _ in task.cancel() }
-            return ([], stream)
+            return (opened.held, stream)
         }
         // A reader made after the attach caught up starts current in the same batch. A message
         // waiting for the link shows after what the Mac sent (``ShownPrompt``).
@@ -933,9 +934,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         } else if attached {
             first = .historyLoading(false)
         }
-        var held: [AgentSessionEvent] = []
+        var start: [AgentSessionEvent] = []
         if let first {
-            if holdingFirst { held = [first] } else { continuation.yield(first) }
+            if holdingFirst { start = [first] } else { continuation.yield(first) }
         }
         let id = UUID()
         continuations[id] = continuation
@@ -946,7 +947,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 self?.readerLeft()
             }
         }
-        return (held, stream)
+        return (start, stream)
     }
 
     /// A reader's stream ended (its chat closed, or ``dropKept()`` ended it): with no reader left,

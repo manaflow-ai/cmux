@@ -1617,6 +1617,9 @@ public final class AgentChatStore {
         guard !boundsOffScreen else { return }
         boundsOffScreen = true
         memoryPressure.register(self) { [weak self] in self?.relieveMemoryPressureOffScreen() }
+        // The turns the source held at open were applied in init, before this bound: they spill
+        // now, as a batch that arrived after it did.
+        spillIfOffScreen()
     }
 
     /// The on-screen window (`ChatTranscriptList.spillIfResting`), for a chat no list shows.
