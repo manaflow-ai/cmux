@@ -9,15 +9,13 @@ public enum PerfTrial {
     /// A row whose place in its Mac's order alone changed keeps its cell as it is
     /// (`WorkspacesListItem.looksLike`), instead of being drawn again.
     public static let rowLook = isOn("rowLook")
-    /// A whole inbox build copies no run of rows a row at a time (`RecentSection.runs`), and the
-    /// inbox it replaces is freed off the main thread (`WorkspaceInbox.Memo`).
+    /// A whole inbox build copies no run of rows a row at a time (`RecentSection.runs`).
     public static let inboxBuild = isOn("inboxBuild")
+    /// The inbox a whole build replaces is freed off the main thread (`WorkspaceInbox.Memo.letGo`).
+    public static let inboxFree = isOn("inboxFree")
     /// A whole inbox build hashes each row's id three times instead of nine and copies no row to
     /// read its id (`WorkspaceInbox.init`, `WorkspaceInbox.Memo.inbox`).
     public static let inboxLean = isOn("inboxLean")
-    /// The store's id map is built again from each row's id where the row is, one write a row,
-    /// instead of from a copy of every row (`AppStore.index(ofWorkspace:macID:)`).
-    public static let storeIndex = isOn("storeIndex")
 
     private static func isOn(_ name: String) -> Bool {
         #if DEBUG

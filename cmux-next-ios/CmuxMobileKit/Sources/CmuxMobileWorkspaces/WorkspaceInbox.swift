@@ -1042,7 +1042,7 @@ extension WorkspaceInbox {
                 needsYouKey &+= 1
             }
             // The inbox this one replaces, held past the memo's own hold on it (`letGo`).
-            var replaced = PerfTrial.inboxBuild ? last?.inbox : nil
+            var replaced = PerfTrial.inboxFree ? last?.inbox : nil
             last = (kept(input), inbox)
             Self.letGo(&replaced)
             return inbox
