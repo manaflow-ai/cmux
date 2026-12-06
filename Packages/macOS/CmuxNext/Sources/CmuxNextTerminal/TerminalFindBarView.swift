@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextIcons
 import CmuxNextTerminalFind
@@ -136,7 +137,7 @@ final class TerminalFindBarView: NSView {
         if flags.contains(.control) { modifiers.insert(.control) }
         if flags.contains(.option) { modifiers.insert(.option) }
         if flags.contains(.command) { modifiers.insert(.command) }
-        return TerminalFindKeyCommand(key: event.charactersIgnoringModifiers ?? "", modifiers: modifiers)
+        return TerminalFindKeyCommand(key: event.shortcutCharactersIgnoringModifiers ?? "", modifiers: modifiers)
     }
 
     private static var labels: FindPillLabels {

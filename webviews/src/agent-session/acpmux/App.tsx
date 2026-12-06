@@ -912,6 +912,7 @@ import { drawPaneComposer } from "./pane/PaneComposer";
 import { drawPaneBody } from "./pane/PaneBody";
 import { usePaneHeld } from "./pane/paneHeld";
 import { preloadNewTabWhenIdle, useNewTabChunkDrawn } from "./newtab/newTabLoader";
+import { chordKey } from "../../ui/keyStyle";
 
 /// The changes view is its own chunk (bd cx-z9kz0): it carries the diff and file-tree packages a New Tab page never shows.
 /// It loads after first paint, with the transcript's code and edit cards (conversation/CodeBlock.tsx, conversation/EditDiff.tsx), so opening it waits on nothing.
@@ -9986,7 +9987,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (!steerQueueOn) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.repeat || !(event.metaKey && event.shiftKey && event.key.toLowerCase() === "j")) return;
+      if (event.repeat || !(event.metaKey && event.shiftKey && chordKey(event) === "j")) return;
       event.preventDefault();
       setSteering((open) => !open);
     };

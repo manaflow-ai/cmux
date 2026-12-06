@@ -31,6 +31,7 @@ import {
   type WalkHistory,
 } from "./walk";
 import { keyIntent, primaryLabel, primaryLabels, skipLabel, skipLabels, windowTitle } from "./text";
+import { chordKey } from "../../ui/keyStyle";
 
 /** The Make cmux Yours walk's own screens: Back and the primary move between them before the host's. */
 interface WalkNav {
@@ -341,7 +342,7 @@ export function OnboardingPage({
         event.metaKey &&
         !event.ctrlKey &&
         !event.altKey &&
-        event.key.toLowerCase() === "z" &&
+        chordKey(event) === "z" &&
         current.step === "makeItYours" &&
         current.makeItYours?.introWalk === true &&
         !(event.target instanceof HTMLElement && event.target.closest("input[type=text], textarea, [contenteditable]"))

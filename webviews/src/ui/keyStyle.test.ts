@@ -10,6 +10,7 @@ import vectors from "../../../schemas/keymap/key-vectors.json";
 import table from "../../../schemas/keymap/key-styles.json";
 import {
   LIST_COMMANDS,
+  chordKey,
   configureKeyStyle,
   createListKeys,
   isEditableTarget,
@@ -314,5 +315,47 @@ describe("Standard", () => {
     for (const inText of [false, true]) {
       for (const press of presses) expect(keys.feed(press, inText)).toBe("pass");
     }
+  });
+});
+
+// A surface's own chord check (Cmd-Shift-J, Ctrl-B, Ctrl-N) reads chordKey: with Zhuyin, Kana, 2-Set
+// Korean, Russian or Pinyin on, WebKit reports a Ctrl chord's key (and Pinyin's punctuation) from the
+// layout's plain table, so Ctrl-B arrived as "ㄖ" and the chord never ran.
+describe("chordKey", () => {
+  const press = (key: string, code: string, mods: { metaKey?: boolean; ctrlKey?: boolean } = {}) => ({
+    key,
+    code,
+    metaKey: mods.metaKey ?? false,
+    ctrlKey: mods.ctrlKey ?? false,
+  });
+
+  test("a non-ASCII key of a chord is its US position", () => {
+    expect(chordKey(press("ㄖ", "KeyB", { ctrlKey: true }))).toBe("b");
+    expect(chordKey(press("ㄎ", "KeyD", { metaKey: true }))).toBe("d");
+    expect(chordKey(press("и", "KeyB", { ctrlKey: true }))).toBe("b");
+    expect(chordKey(press("し", "KeyD", { metaKey: true }))).toBe("d");
+    expect(chordKey(press("ㅇ", "KeyD", { ctrlKey: true }))).toBe("d");
+    expect(chordKey(press("」", "BracketRight", { metaKey: true }))).toBe("]");
+    expect(chordKey(press("ㄅ", "Digit1", { metaKey: true }))).toBe("1");
+    expect(chordKey(press("Dead", "Equal", { metaKey: true }))).toBe("=");
+  });
+
+  test("every non-ASCII layout in the vectors reads its US key on a chord", () => {
+    for (const [name, keys] of Object.entries(layouts)) {
+      for (const [code, [plain]] of Object.entries(keys)) {
+        // A dead key ("Dead") reads its US key too, like a non-ASCII one.
+        const want = plain !== "Dead" && /^[\x00-\x7f]+$/.test(plain) ? plain.toLowerCase() : undefined;
+        const got = chordKey(press(plain, code, { metaKey: true }));
+        if (want !== undefined) expect(got).toBe(want);
+        else expect(/^[\x00-\x7f]+$/.test(got), `${name} ${code}`).toBe(true);
+      }
+    }
+  });
+
+  test("an ASCII layout and typing keep the key", () => {
+    expect(chordKey(press("e", "KeyD", { metaKey: true }))).toBe("e");
+    expect(chordKey(press("ㄎ", "KeyD"))).toBe("ㄎ");
+    expect(chordKey(press("ArrowUp", "ArrowUp", { ctrlKey: true }))).toBe("arrowup");
+    expect(chordKey({ key: "ㄎ", metaKey: true, ctrlKey: false })).toBe("ㄎ");
   });
 });

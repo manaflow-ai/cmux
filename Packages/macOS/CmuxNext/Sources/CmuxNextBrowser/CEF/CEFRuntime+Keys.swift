@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 
 /// Keys Chromium is about to give a page (``cefKeyCallback``), or that a page left unhandled: the
 /// host's shortcuts first, and each key down the person's gesture on the page it is routed to.
@@ -47,7 +48,7 @@ extension CEFRuntime {
     /// Cmd-Shift-V is Paste and Match Style, plain text only.
     nonisolated static func isPaste(_ event: NSEvent) -> Bool {
         event.type == .keyDown && event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
-            && event.charactersIgnoringModifiers?.lowercased() == "v"
+            && event.shortcutCharactersIgnoringModifiers?.lowercased() == "v"
     }
 
     /// The page left a Command or Control chord unhandled: the host runs the shortcut it held

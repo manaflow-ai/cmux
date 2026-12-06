@@ -7,6 +7,7 @@
 // (react-pages.md 1.2).
 import type { GridMove } from "./gridModel";
 import { intl } from "../ui/intl";
+import { chordKey } from "../ui/keyStyle";
 
 export type PickerKeyAction =
   | { readonly kind: "move"; readonly move: GridMove }
@@ -41,11 +42,11 @@ export function pickerKeyAction(event: KeyLike): PickerKeyAction | null {
   if (event.isComposing) return null;
   if (event.metaKey) {
     const plain = !event.ctrlKey && !event.altKey && !event.shiftKey;
-    return plain && event.key.toLowerCase() === "k" ? { kind: "actions" } : null;
+    return plain && chordKey(event) === "k" ? { kind: "actions" } : null;
   }
   if (event.ctrlKey && !event.altKey) {
     if (event.key === "Tab") return { kind: "category", step: event.shiftKey ? -1 : 1 };
-    const move = CTRL_MOVES[event.key.toLowerCase()];
+    const move = CTRL_MOVES[chordKey(event)];
     return move && !event.shiftKey ? { kind: "move", move } : null;
   }
   // Alt-Down and Alt-Up jump to the next or previous section.

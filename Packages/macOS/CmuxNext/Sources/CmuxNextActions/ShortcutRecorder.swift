@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 
 /// Records a chord for one action and decides, with the registry's
 /// `assessShortcut`, whether it is saved at once, asks first (a conflict
@@ -242,8 +243,8 @@ extension ShortcutRecorder {
     /// With `qwerty` (`app.shortcutLayout` Keep QWERTY Positions), a Command or Control key is its US QWERTY key.
     public static func shortcut(for event: NSEvent, qwerty: Bool = false) -> Shortcut {
         if let key = Shortcut.qwertyKey(for: event, qwerty: qwerty) { return Shortcut(key, modifiers: event.modifierFlags) }
-        let base = event.characters(byApplyingModifiers: [])?.lowercased()
-        let key = base.flatMap { $0.isEmpty ? nil : $0 } ?? event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let base = event.shortcutUnshiftedCharacters?.lowercased()
+        let key = base.flatMap { $0.isEmpty ? nil : $0 } ?? event.shortcutCharactersIgnoringModifiers?.lowercased() ?? ""
         return Shortcut(key, modifiers: event.modifierFlags)
     }
 }

@@ -85,6 +85,7 @@ import { pickerHeightBounds, cloudPickerFloor, rememberLocalPickerHeight } from 
 import { focusRoute } from "../../ui/focusRoute";
 import { intl } from "../../ui/intl";
 import { Button } from "../../ui/Button";
+import { chordKey } from "../../ui/keyStyle";
 type ModelChoice = {
   id: string;
   name: string;
@@ -1235,7 +1236,7 @@ export function ModelPicker(props: ModelPickerProps) {
     if (parked) return;
     const key = (event: KeyboardEvent) => {
       // Cmd-Ctrl-M opens the picker (Lawrence 2026-10-08); typing then searches every harness.
-      if (event.metaKey && event.ctrlKey && !event.altKey && event.key.toLowerCase() === "m") {
+      if (event.metaKey && event.ctrlKey && !event.altKey && chordKey(event) === "m") {
         event.preventDefault();
         if (quick !== undefined) {
           // While the compact menu is visible, the full picker replaces it.
@@ -1731,10 +1732,10 @@ export function ModelPicker(props: ModelPickerProps) {
       fieldStyleKeys(event);
       if (event.defaultPrevented) return;
     }
-    const shortcut = event.ctrlKey && ["n", "p", "j", "k"].includes(event.key.toLowerCase());
+    const shortcut = event.ctrlKey && ["n", "p", "j", "k"].includes(chordKey(event));
     if (shortcut) {
       event.preventDefault();
-      move(["n", "j"].includes(event.key.toLowerCase()) ? 1 : -1);
+      move(["n", "j"].includes(chordKey(event)) ? 1 : -1);
     } else if (event.key === "ArrowDown") {
       event.preventDefault();
       move(1);

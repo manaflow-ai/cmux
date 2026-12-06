@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { FloatingState } from "./floatingState";
 import type { ComposerAttachment } from "./attachments";
+import { chordKey } from "../../ui/keyStyle";
 
 /// What the compact bar shows of the chat: working, waiting on the user, or quiet.
 export type FloatingStatus = "streaming" | "attention" | "idle";
@@ -48,7 +49,7 @@ export function useFloatingKeys(floating: QuickFloating | undefined) {
     const onKey = (event: KeyboardEvent) => {
       const current = latest.current;
       if (!current || event.isComposing || !event.metaKey || event.altKey || event.ctrlKey) return;
-      const key = event.key.toLowerCase();
+      const key = chordKey(event);
       if (key === "j" && !event.shiftKey) current.setCollapsed(!current.state.collapsed);
       else if (key === "i" && event.shiftKey && !current.state.collapsed) current.includeContext();
       else return;

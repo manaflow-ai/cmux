@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextDesign
 import ObjectiveC
 
@@ -133,7 +134,7 @@ public final class ChiefLauncherPanel: NSPanel, NSWindowDelegate, WindowMovesByB
     /// Cmd-W dismisses the window; every other key goes on as usual (Cmd-I reaches the menu and hides it).
     override public func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
-        if event.type == .keyDown, flags == .command, event.charactersIgnoringModifiers?.lowercased() == "w" {
+        if event.type == .keyDown, flags == .command, event.shortcutCharactersIgnoringModifiers?.lowercased() == "w" {
             requestDismiss()
             return true
         }

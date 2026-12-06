@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import Carbon.HIToolbox
 import GhosttyNextKit
 
@@ -50,7 +51,7 @@ public nonisolated struct GhosttyHostKeybind: Sendable, Equatable {
 
     public func matches(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown else { return false }
-        return matches(keyCode: event.keyCode, unshifted: event.characters(byApplyingModifiers: []), modifiers: event.modifierFlags)
+        return matches(keyCode: event.keyCode, unshifted: event.shortcutUnshiftedCharacters, modifiers: event.modifierFlags)
     }
 
     /// Ghostty action strings the app routes, with their host actions.

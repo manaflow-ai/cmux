@@ -163,6 +163,21 @@ export function strokeMatches(layout: ShortcutLayout, binding: string, event: Ke
   return followLayoutMatches(stroke, event, mods);
 }
 
+/// The key a Cmd or Ctrl chord names, lowercase, for a surface that checks one chord itself: the
+/// character the layout types, or the key's US position when that is a non-ASCII character or a dead
+/// key (followLayout's rule above, key-vectors.json). With Zhuyin, Kana, 2-Set Korean or Russian on, a
+/// Ctrl chord's `key` is the layout's own letter (Ctrl-B is "ㄖ" or "и"), and Pinyin's Cmd-Shift-] is
+/// "」"; this is "b" and "]". A key with no modifier, or a named key, is `event.key` lowercased.
+/// `code` is optional for the narrow key types surfaces pass; a DOM event always has it.
+export function chordKey(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey"> & { code?: string }): string {
+  const key = event.key ?? "";
+  if ((event.metaKey || event.ctrlKey) && (key === "" || key === "Dead" || !/^[\x00-\x7f]*$/.test(key))) {
+    const us = QWERTY_BY_CODE.get(event.code ?? "");
+    if (us !== undefined) return us;
+  }
+  return key.toLowerCase();
+}
+
 /// The keymap's event for a DOM key press. With Shift held the DOM's `key` is the shifted
 /// character and the unshifted one is unknown: a letter's is its lowercase, a US shifted
 /// punctuation mark's is its US key's (US_UNSHIFTED), anything else stands for itself.

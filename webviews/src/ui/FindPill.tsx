@@ -5,6 +5,7 @@
 // Shift-Cmd-G to the previous one, Escape closes; an IME composition keeps its own keys.
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode, Ref } from "react";
 import "./findPill.css";
+import { chordKey } from "./keyStyle";
 
 /** The icons a pill draws, from the host's icon set (the native pill's four). */
 export type FindPillIconRole = "search" | "previous" | "next" | "close";
@@ -90,7 +91,7 @@ export function FindPill(props: FindPillProps) {
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     // Candidate acceptance/cancellation belongs to the IME. WebKit can report only 229 on commit.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    const commandG = props.commandGSteps !== false && event.metaKey && event.key.toLowerCase() === "g";
+    const commandG = props.commandGSteps !== false && event.metaKey && chordKey(event) === "g";
     const step = event.key === "Enter" || commandG;
     if (step) {
       event.preventDefault();

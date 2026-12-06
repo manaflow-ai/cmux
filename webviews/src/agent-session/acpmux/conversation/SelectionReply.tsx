@@ -32,6 +32,7 @@ import {
   type SelectionReplyPlace,
   type SelectionReplyTarget,
 } from "./selectionReplyModel";
+import { chordKey } from "../../../ui/keyStyle";
 
 /// A Reply button for a message's action row (`row` look only), its glyph the row's 16 px
 /// (MessageActions.tsx ROW_ICON).
@@ -94,7 +95,8 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
     // A selection's end shows the chip: the pointer let go, or a Shift-arrow key came up.
     const ended = () => setTarget(selectionReplyTarget(doc));
     const keyUp = (event: KeyboardEvent) => {
-      if (event.shiftKey || event.key === "Shift" || ((event.metaKey || event.ctrlKey) && event.key === "a")) ended();
+      if (event.shiftKey || event.key === "Shift" || ((event.metaKey || event.ctrlKey) && chordKey(event) === "a"))
+        ended();
     };
     // While shown, a collapsed or changed selection hides it now; it never shows mid-drag.
     const changed = () => {

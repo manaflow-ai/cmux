@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import GhosttyNextKit
 
 /// A terminal's key equivalents, which reach it before the main menu
@@ -129,7 +130,7 @@ public struct TerminalKeyEquivalent {
     /// key (Cmd-C goes through `TerminalSurfaceView.copy`, Cmd-K through `terminal.clear`).
     static func programChord(_ event: NSEvent) -> String? {
         let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
-        switch (event.charactersIgnoringModifiers?.lowercased(), modifiers) {
+        switch (event.shortcutCharactersIgnoringModifiers?.lowercased(), modifiers) {
         case ("z", [.command]): return "super+z"
         case ("z", [.command, .shift]): return "super+shift+z"
         case ("a", [.command]): return "super+a"
