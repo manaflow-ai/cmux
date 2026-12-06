@@ -312,9 +312,16 @@ extension RemoteTmuxController {
             // One deadline for the whole set, paused while a mirror's transport is logging in by
             // itself. Dropping that mirror here would kill the process its login is waiting on.
             let connections = pending.map(\.connection)
+            let limit = Duration.milliseconds(Int(timeoutSeconds * 1_000))
             group.addTask {
-                await Self.waitOutFirstAttachDeadline(
-                    .milliseconds(Int(timeoutSeconds * 1_000)), connections: { connections }, clock: clock)
+                await Self.waitOutFirstAttachDeadline(limit, connections: { connections }, clock: clock)
+                return (UUID(), false)
+            }
+            // The deadline above restarts after every login, and a connection that keeps
+            // reconnecting can prompt again on each attempt. The barrier still decides by the
+            // same ceiling an attach answers by, however many logins it sat through.
+            group.addTask {
+                try? await clock.sleep(for: Self.controlAttachCeiling(deadline: limit))
                 return (UUID(), false)
             }
             var results: [UUID: Bool] = [:]
@@ -375,8 +382,12 @@ extension RemoteTmuxController {
         connections: @MainActor () -> [RemoteTmuxControlConnection],
         clock: any Clock<Duration>
     ) async {
+        // A connection can join after the wait starts (an attach acquires its connection once the
+        // preflight is done), so a login counts only if it ended after the wait first saw that
+        // connection. One that ended earlier was no part of this attach.
+        var holdsEndedWhenSeen: [ObjectIdentifier: Int] = [:]
         while !Task.isCancelled {
-            let holdsEndedBefore = connections().reduce(0) { $0 + $1.transportLoginHoldsEnded }
+            let holdsEndedBefore = holdsEnded(since: &holdsEndedWhenSeen, on: connections())
             do {
                 try await clock.sleep(for: limit)
             } catch {
@@ -387,10 +398,24 @@ extension RemoteTmuxController {
                 await held.waitUntilTransportLoginSettles()
                 continue
             }
-            guard connections().reduce(0, { $0 + $1.transportLoginHoldsEnded }) > holdsEndedBefore else { return }
+            guard holdsEnded(since: &holdsEndedWhenSeen, on: connections()) > holdsEndedBefore else { return }
             for connection in connections() {
                 connection.record("first-attach-deadline-restarted-after-login")
             }
+        }
+    }
+
+    /// Login holds that ended on `connections` since each was first seen, recording a connection's
+    /// count the first time it appears.
+    private static func holdsEnded(
+        since seen: inout [ObjectIdentifier: Int],
+        on connections: [RemoteTmuxControlConnection]
+    ) -> Int {
+        connections.reduce(0) { total, connection in
+            let id = ObjectIdentifier(connection)
+            let first = seen[id] ?? connection.transportLoginHoldsEnded
+            seen[id] = first
+            return total + connection.transportLoginHoldsEnded - first
         }
     }
 

@@ -359,7 +359,7 @@ final class RemoteTmuxControlConnection {
     /// hold a process nobody can answer any more. It also caps how late the next attempt starts
     /// when another program signs in to the host first and a fresh connection would get in at once.
     private let transportLoginWindow: Duration
-    static let defaultTransportLoginWindow: Duration = .seconds(120)
+    nonisolated static let defaultTransportLoginWindow: Duration = .seconds(120)
     /// The clock ``transportLoginWindow`` is measured on, fixed at init. Tests pass a manual one to
     /// move time by hand.
     private let transportLoginClock: any Clock<Duration>
@@ -368,6 +368,13 @@ final class RemoteTmuxControlConnection {
     private var transportLoginWindowTask: Task<Void, Never>?
     /// Callers waiting for the current hold to end; see ``waitUntilTransportLoginSettles()``.
     private var transportLoginSettleWaiters: [UUID: () -> Void] = [:]
+
+    /// Set by `remote.tmux.attach` when it launched this connection rather than reusing one. Such a
+    /// connection has no owner until an attach on it completes or a mirror picks it up.
+    var launchedByControlAttach = false
+    /// Set when a `remote.tmux.attach` on this connection completed. Its caller now owns it, before
+    /// any mirror registers it, so a cancelled attach waiting on it must leave it running.
+    var handedOffByControlAttach = false
 
     /// Whether the current spawn printed a login prompt and is being kept while its transport's own
     /// login runs. A first-attach deadline does not count this time: see

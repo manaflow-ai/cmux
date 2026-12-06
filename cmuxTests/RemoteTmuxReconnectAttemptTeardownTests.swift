@@ -353,8 +353,8 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
 
         /// Moves the clock past the barrier and returns once the barrier is waiting on the login.
         func passTheBarrier() async throws {
-            // The login window and the barrier.
-            try #require(await waitForSleepers(clock, count: 2), "the barrier or the login window never started")
+            // The login window, the barrier and the barrier's ceiling.
+            try #require(await waitForSleepers(clock, count: 3), "the barrier or the login window never started")
             clock.advance(by: barrier)
             // The barrier records this as it starts waiting on the hold, in the same main-actor turn
             // that registers the wait, and `remote.tmux.state` reports it. Seeing it means a tap from
@@ -373,39 +373,50 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("remote-tmux-barrier-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let client = try Fixture.securityKeyClient(in: root, connectingLaunches: [])
+        // The caller's deferred teardown only exists once this returns, so until then each
+        // resource is undone here if a later step throws.
+        var undo: [() -> Void] = [{ try? FileManager.default.removeItem(at: root) }]
+        do {
+            let client = try Fixture.securityKeyClient(in: root, connectingLaunches: [])
 
-        let appDelegate = try #require(AppDelegate.shared)
-        let windowId = appDelegate.createMainWindow(shouldActivate: false)
-        let manager = try #require(appDelegate.tabManagerFor(windowId: windowId))
-        let controller = RemoteTmuxController()
-        let host = RemoteTmuxHost(destination: "barrier-\(UUID().uuidString)@example.test")
-        let clock = SidebarTestManualClock()
-        let connection = RemoteTmuxControlConnection(
-            host: host, sessionName: "work",
-            transportProfile: Fixture.SelfAuthenticatingProfile(executable: client.path),
-            transportLoginClock: clock)
-        try connection.start()
-        let mirror = try #require(controller.createMirrorWorkspace(
-            host: host, sessionName: "work", sessionId: nil, connection: connection,
-            into: manager, select: false))
-        let workspaceId = try #require(mirror.mirroredWorkspaceId)
-        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
-            connection.isHoldingForTransportLogin
-        }, "the client's prompt never reached the connection")
+            let appDelegate = try #require(AppDelegate.shared)
+            let windowId = appDelegate.createMainWindow(shouldActivate: false)
+            undo.append { AppDelegate.shared?.discardMainWindowWithoutClosedHistory(windowId: windowId) }
+            let manager = try #require(appDelegate.tabManagerFor(windowId: windowId))
+            let controller = RemoteTmuxController()
+            let host = RemoteTmuxHost(destination: "barrier-\(UUID().uuidString)@example.test")
+            let clock = SidebarTestManualClock()
+            let connection = RemoteTmuxControlConnection(
+                host: host, sessionName: "work",
+                transportProfile: Fixture.SelfAuthenticatingProfile(executable: client.path),
+                transportLoginClock: clock)
+            try connection.start()
+            undo.append { connection.stop() }
+            let mirror = try #require(controller.createMirrorWorkspace(
+                host: host, sessionName: "work", sessionId: nil, connection: connection,
+                into: manager, select: false))
+            undo.append { controller.detach(host: host, sessionName: "work") }
+            let workspaceId = try #require(mirror.mirroredWorkspaceId)
+            try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+                connection.isHoldingForTransportLogin
+            }, "the client's prompt never reached the connection")
 
-        let outcome = ReadinessOutcome()
-        let readiness = Task {
-            let result = await controller.mirrorsWithPublishedTopology(
-                host: host, workspaceIds: [workspaceId], in: manager,
-                timeoutSeconds: Self.barrier.asSeconds, clock: clock)
-            outcome.value = result
-            return result
+            let outcome = ReadinessOutcome()
+            let readiness = Task {
+                let result = await controller.mirrorsWithPublishedTopology(
+                    host: host, workspaceIds: [workspaceId], in: manager,
+                    timeoutSeconds: Self.barrier.asSeconds, clock: clock)
+                outcome.value = result
+                return result
+            }
+            return PromptedMirror(
+                root: root, windowId: windowId, manager: manager, controller: controller, host: host,
+                connection: connection, workspaceId: workspaceId, clock: clock, readiness: readiness,
+                outcome: outcome)
+        } catch {
+            undo.reversed().forEach { $0() }
+            throw error
         }
-        return PromptedMirror(
-            root: root, windowId: windowId, manager: manager, controller: controller, host: host,
-            connection: connection, workspaceId: workspaceId, clock: clock, readiness: readiness,
-            outcome: outcome)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -457,9 +468,9 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
             mirror.connection.connectionState == .connected
         })
-        // The login window was cancelled by control mode, so the only sleeper left is the barrier.
+        // The login window was cancelled by control mode, so the barrier and its ceiling are left.
         try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
-            mirror.clock.sleeperCount == 1
+            mirror.clock.sleeperCount == 2
         }, "the barrier did not start over after the login finished")
         mirror.clock.advance(by: Self.barrier)
 
@@ -474,21 +485,21 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
     func aLoginThatFinishedBeforeTheBarrierStillGetsAFreshBarrier() async throws {
         let mirror = try await promptedMirror()
         defer { mirror.tearDown() }
-        // The login window and the barrier are both running.
-        try #require(await waitForSleepers(mirror.clock, count: 2), "the barrier or the login window never started")
+        // The login window, the barrier and the barrier's ceiling are all running.
+        try #require(await waitForSleepers(mirror.clock, count: 3), "the barrier or the login window never started")
 
         // The tap lands inside the first barrier.
         try Fixture.tap(1, in: mirror.root)
         try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
             mirror.connection.connectionState == .connected
         }, "the tapped login never reached control mode")
-        // Control mode cancelled the login window, so only the barrier is left.
-        try #require(await waitForSleepers(mirror.clock, count: 1), "the login window outlived control mode")
+        // Control mode cancelled the login window, so only the barrier and its ceiling are left.
+        try #require(await waitForSleepers(mirror.clock, count: 2), "the login window outlived control mode")
 
         mirror.clock.advance(by: Self.barrier)
         // Either the barrier gave up, or it started over.
         try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
-            mirror.outcome.value != nil || mirror.clock.sleeperCount == 1
+            mirror.outcome.value != nil || mirror.clock.sleeperCount == 2
         }, "the barrier neither gave up nor started over")
 
         // The topology publishes after the first deadline.
@@ -615,10 +626,8 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
                 timeoutSeconds: barrier.asSeconds, clock: barrierClock)
         }
         defer { readiness.cancel() }
-        // The barrier's deadline, and its ceiling where there is one. Without a ceiling only the
-        // deadline arms, and the steps below show the barrier waiting on logins with no end.
-        _ = await waitForSleepers(barrierClock, count: 2)
-        try #require(barrierClock.sleeperCount >= 1, "the barrier's deadline never started")
+        // The barrier's deadline and its ceiling.
+        try #require(await waitForSleepers(barrierClock, count: 2), "the barrier's deadline and ceiling never both started")
         barrierClock.advance(by: barrier)
         try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
             connection.snapshot().recentEvents.contains("first-attach-deadline-waiting-for-login")
@@ -712,6 +721,10 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         defer { task.cancel() }
         // The login window, the attach deadline and the attach ceiling.
         try #require(await waitForSleepers(clock, count: 3), "the attach deadline never started")
+        // The deadline waits for a login only on the connection the attach acquired, which it does
+        // once its preflight is done.
+        try #require(await waitForControlAttachWaiters(1, on: connection),
+                     "the attach never started waiting on the connection")
         clock.advance(by: RemoteTmuxController.controlAttachDeadline)
         try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
             outcome.result != nil
@@ -730,28 +743,18 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
 
     /// An attach that was cancelled while its ssh preflight was finishing must not go on to launch
     /// or replace a control connection: whoever cancelled it, the deadline included, has already
-    /// been told it failed. The preflight here exits, then keeps its output open until the test
-    /// lets go, so the cancellation lands after the preflight's own checks and before the launch.
-    /// The cached connection has ended, so an attach that went ahead would replace it.
+    /// been told it failed. The preflight succeeds; the cancellation lands after it returned and
+    /// before the attach's own check, through the test seam that holds the attach in exactly that
+    /// window. The cached connection has ended, so an attach that went ahead would replace it.
     @Test(.timeLimit(.minutes(1)))
     func aCancelledAttachLaunchesNothingAfterItsPreflightFinishes() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("remote-tmux-attach-cancel-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let gate = root.appendingPathComponent("gate")
-        try #require(mkfifo(gate.path, 0o600) == 0)
-        let pidFile = root.appendingPathComponent("has-session.pid")
         let ssh = try writeSSH("""
         case "$*" in
           *display-message*) printf '3.4\\n' ;;
-          *has-session*)
-            echo $$ > '\(pidFile.path)'
-            # Opened here, before the exit, so the release cannot arrive before anyone holds the
-            # fifo: a fifo drops what was written once nobody has it open.
-            exec 3<> '\(gate.path)'
-            ( head -n 1 <&3 > /dev/null ) &
-            ;;
         esac
         exit 0
         """, in: root)
@@ -774,20 +777,16 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { ended.exited })
         controller.cacheConnection(ended)
 
+        let gate = PreflightGate()
+        controller.afterControlAttachPreflightForTesting = { await gate.hold() }
         let clock = SidebarTestManualClock()
         let (task, outcome) = startAttach(controller, host: host, clock: clock)
         defer { task.cancel() }
-        // The preflight's last ssh has exited and been reaped; only its held output keeps it going.
-        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
-            guard let text = try? String(contentsOf: pidFile, encoding: .utf8),
-                  let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
-            return Darwin.kill(pid, 0) != 0 && errno == ESRCH
-        }, "the preflight never reached its last command")
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { gate.isHolding },
+                     "the preflight never finished")
 
         task.cancel()
-        let release = try FileHandle(forUpdating: gate)
-        release.write(Data("go\n".utf8))
-        try? release.close()
+        gate.release()
 
         try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { outcome.result != nil },
                      "the cancelled attach never finished")
@@ -800,6 +799,25 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
             controller.connection(host: host, sessionName: "work") === ended,
             "the cancelled attach went on to replace the cached connection with a new launch"
         )
+    }
+
+    /// Holds an attach after its preflight until the test lets it go.
+    @MainActor private final class PreflightGate {
+        private(set) var isHolding = false
+        private var waiter: CheckedContinuation<Void, Never>?
+        private var released = false
+
+        func hold() async {
+            isHolding = true
+            guard !released else { return }
+            await withCheckedContinuation { waiter = $0 }
+        }
+
+        func release() {
+            released = true
+            waiter?.resume()
+            waiter = nil
+        }
     }
 
     /// `attach` hands back a live connection it finds cached, and that connection belongs to
@@ -1015,9 +1033,9 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         defer { task.cancel() }
         try #require(await waitForControlAttachWaiters(1, on: connection),
                      "the attach never started waiting on the connection")
-        // The deadline task was started with the attach and armed its sleep before the attach's
-        // preflight finished, so it is armed by the time the attach waits on the connection.
-        try #require(attachClock.sleeperCount >= 1, "the attach deadline never started")
+        // The deadline and the ceiling were started with the attach. Both have to be armed before
+        // the clock moves, or one would measure from a later virtual time than the test assumes.
+        try #require(await waitForSleepers(attachClock, count: 2), "the attach deadline and ceiling never both started")
         attachClock.advance(by: RemoteTmuxController.controlAttachDeadline)
         try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
             connection.snapshot().recentEvents.contains("first-attach-deadline-waiting-for-login")
@@ -1069,6 +1087,15 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
             return
         }
         #expect(error is RemoteTmuxAttachDeadlineExceeded, "unexpected error: \(error)")
+    }
+
+    /// The socket stops waiting for `remote.tmux.attach` only when the attach cannot answer, so its
+    /// limit has to outlast the attach's own ceiling.
+    @Test func theAttachSocketLimitOutlastsTheAttachCeiling() {
+        #expect(
+            TerminalController.remoteTmuxAttachSocketLimitSeconds
+                > RemoteTmuxController.controlAttachCeiling.asSeconds
+        )
     }
 
     /// A caller that cancels an attach wakes the deadline's own sleeps too, and they can answer
