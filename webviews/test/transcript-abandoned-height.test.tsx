@@ -92,7 +92,7 @@ const shippedList = drawShippedList(dom.window);
 const { act, startTransition, Suspense } = await import("react");
 const { flushSync } = await import("react-dom");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   shippedList();
@@ -117,7 +117,7 @@ test("urgent append keeps committed height after suspended height correction", a
   function View({ rows, suspend = false }: { rows: AcpmuxRow[]; suspend?: boolean }) {
     return (
       <Suspense fallback="loading">
-        <VirtualTranscript sessionId="abandoned-height" rows={rows} onToggleActivity={toggle} expanded={expanded} />
+        <ChatTimeline sessionId="abandoned-height" rows={rows} onToggleActivity={toggle} expanded={expanded} />
         <Suspends on={suspend} />
       </Suspense>
     );
@@ -174,7 +174,7 @@ test("an urgent height correction keeps another row's eager transition dirty", a
   try {
     await act(async () =>
       root.render(
-        <VirtualTranscript sessionId="eager-heights" rows={rows} onToggleActivity={() => {}} expanded={new Set()} />,
+        <ChatTimeline sessionId="eager-heights" rows={rows} onToggleActivity={() => {}} expanded={new Set()} />,
       ),
     );
     const a = node("eager-a"),

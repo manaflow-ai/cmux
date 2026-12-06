@@ -126,6 +126,8 @@ import { postNative } from "./native";
 import {
   COMMANDS_KIND,
   CONFIG_KIND,
+  FIRST_PAGE_BYTES,
+  FIRST_PAGE_RECORDS,
   PRESET_APPROVAL_KINDS,
   SECRET_KINDS,
   SETTLED_ATTACH_CAPABILITY,
@@ -722,8 +724,7 @@ const NO_ROWS: ReadonlyMap<string, AcpmuxRow> = new Map();
 /// First paint: about a screenful, newest kept, so open cost is fixed at any chat size (refolding
 /// 400 records/73 KiB was most of attach_to_latest, goal chat-attach-p95). The rest comes back via
 /// `backfillOpen`; a reconnect's forward page still asks OPEN_PAGE_BYTES to get every missed record.
-export const FIRST_PAGE_BYTES = 16 * 1024;
-export const FIRST_PAGE_RECORDS = 64;
+export { FIRST_PAGE_BYTES, FIRST_PAGE_RECORDS };
 /// Whether an open's page may have been cut by first-page bounds: FIRST_PAGE_RECORDS, or a quarter
 /// of FIRST_PAGE_BYTES (the daemon stops before the crossing record). Smaller: nothing to backfill.
 export function firstPageCut(page: readonly { msg?: unknown }[]): boolean {
@@ -15041,7 +15042,16 @@ export class AcpmuxDirectClient {
       else if (previousSessionId === sessionId)
         await this.typed("_acpmux/detach", { sessionId }).catch(() => undefined);
       mine = this.copyAttaches;
-      await this.attach(sessionId, generation, keptThrough);
+      const warmForward: ForwardAttach | undefined =
+        !onStore &&
+        keptThrough > 0 &&
+        this.events.length > 0 &&
+        this.lastSeq === keptThrough &&
+        this.rowsGeneration !== undefined &&
+        !this.peerCopy
+          ? { afterSeq: keptThrough }
+          : undefined;
+      await this.attach(sessionId, generation, keptThrough, 1, undefined, warmForward);
       // A reconnect's attach took over: its outcome decides.
       if (mine !== this.copyAttaches) return sessionId;
       attachedOk = true;

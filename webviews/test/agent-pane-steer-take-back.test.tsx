@@ -55,7 +55,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { translate } = await import("../src/agent-session/acpmux/i18n");
 const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
 const { takeBackSteer } = await import("../src/agent-session/acpmux/conversation/pendingSteerModel");
@@ -101,7 +101,7 @@ async function waitingSteer({ promptId = "p-steer", refuses = 0, lost = false } 
     act(async () =>
       root.render(
         <TurnActionsContext.Provider value={actions}>
-          <VirtualTranscript rows={rows()} onToggleActivity={() => {}} expanded={new Set()} />
+          <ChatTimeline rows={rows()} onToggleActivity={() => {}} expanded={new Set()} />
         </TurnActionsContext.Provider>,
       ),
     );

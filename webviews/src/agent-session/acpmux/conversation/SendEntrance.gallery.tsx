@@ -8,7 +8,7 @@
 import { useMemo, useState, type CSSProperties } from "react";
 import { GALLERY_NOW, minutesAgo } from "../../../gallery/clock";
 import { componentEntry } from "../../../gallery/format";
-import { VirtualTranscript } from "../App";
+import { ChatTimeline } from "../timeline/ChatTimeline";
 import type { AcpmuxRow } from "../model";
 import { THINKING } from "./turns";
 
@@ -67,7 +67,7 @@ function SendEntranceGallery({ variant, sent: initiallySent }: { variant: Varian
       </header>
       <div className="message-entrance-gallery__transcript">
         <div className="acpmux-shell" style={{ ...COMPARE_SEND_CLOCK, height: "100%" }}>
-          <VirtualTranscript
+          <ChatTimeline
             rows={rows}
             sessionId={`send-entrance-${variant}`}
             onToggleActivity={() => {}}

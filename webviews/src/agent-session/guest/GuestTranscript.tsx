@@ -7,7 +7,7 @@
 import { AcpmuxDirectClient, nextFrame } from "../acpmux/direct";
 import { GuestActionsBoundary } from "../acpmux/conversation/GuestActionsBoundary";
 import type { AcpmuxSnapshot } from "../acpmux/model";
-import { VirtualTranscript } from "../acpmux/VirtualTranscript";
+import { ChatTimeline } from "../acpmux/timeline/ChatTimeline";
 import { installGuestHost } from "./guestHost";
 
 /**
@@ -46,7 +46,7 @@ export function GuestTranscript({
 }: GuestTranscriptProps) {
   return (
     <GuestActionsBoundary>
-      <VirtualTranscript
+      <ChatTimeline
         rows={snapshot.rows}
         sessionId={sessionId}
         expanded={expanded}

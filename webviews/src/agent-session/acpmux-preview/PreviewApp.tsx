@@ -251,7 +251,7 @@ function PreviewControls({ bridge, onFixture }: { bridge: MockBridge; onFixture:
         />
       </label>
       <output>{fps}</output>
-      <small>Pretext geometry is computed before paint. Rows are painted only while visible.</small>
+      <small>Virtualized with TanStack Virtual (anchorTo: end). Rows are mounted only while visible.</small>
       <span style={{ display: "none" }}>{fixture.label}</span>
     </aside>
   );

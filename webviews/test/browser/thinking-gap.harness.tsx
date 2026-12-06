@@ -1,11 +1,11 @@
 // A running turn as the agent pane shapes it (App.tsx `turnRowsShown` and `transcriptRows`): its raw
 // rows through turnViewFrom, the inbox projection, the subagent rows, the merged inbox notices and the
-// waiting messages' group over the live line, drawn by the real VirtualTranscript over a docked
+// waiting messages' group over the live line, drawn by the real ChatTimeline over a docked
 // composer. thinking-gap-browser.test.ts hands it rows (`__gap.show`) and reads, on every painted
 // frame, how far the running turn's Thinking line is from the last row over it that draws.
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
+import { ChatTimeline } from "../../src/agent-session/acpmux/timeline/ChatTimeline";
 import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
 import { toggleTurnFold, turnViewFrom } from "../../src/agent-session/acpmux/conversation/turns";
 import { projectInboxRows } from "../../src/agent-session/acpmux/conversation/laneNoticeBatches";
@@ -41,7 +41,7 @@ let width: number | undefined;
 let lastPending: AcpmuxRow | undefined;
 const view = createRoot(root);
 
-/// The rows the pane hands VirtualTranscript for `shown` (App.tsx, the parts a chat with no shell,
+/// The rows the pane hands ChatTimeline for `shown` (App.tsx, the parts a chat with no shell,
 /// no hat plan and no queue uses).
 function shape(): AcpmuxRow[] {
   const turns = turnViewFrom(shown, expanded, { working, agentFamily: "claude" });
@@ -59,7 +59,7 @@ const draw = () =>
       <div className="acpmux-main" data-dock="float">
         <div className="acpmux-stage">
           <header className="acpmux-header" />
-          <VirtualTranscript
+          <ChatTimeline
             rows={shape()}
             sessionId="thinking-gap"
             working={working}

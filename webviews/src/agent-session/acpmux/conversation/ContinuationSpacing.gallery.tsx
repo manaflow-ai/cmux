@@ -2,7 +2,7 @@
 import type { CSSProperties } from "react";
 import { componentEntry } from "../../../gallery/format";
 import { assistant, summary, user } from "../../../gallery/fixtures/acpmux";
-import { VirtualTranscript } from "../App";
+import { ChatTimeline } from "../timeline/ChatTimeline";
 import { turnView } from "./turns";
 
 const rows = turnView(
@@ -42,7 +42,7 @@ function ContinuationSpacing({ gap, tucked }: Props) {
         } as CSSProperties
       }
     >
-      <VirtualTranscript
+      <ChatTimeline
         rows={rows}
         sessionId="continuation-spacing"
         expanded={new Set()}
@@ -58,7 +58,7 @@ export default componentEntry<Props>({
   area: "Agent pane",
   height: 760,
   pane: true,
-  covers: ["agent-session/acpmux/VirtualTranscript.tsx#VirtualTranscript"],
+  covers: ["agent-session/acpmux/ChatTimeline.tsx#ChatTimeline"],
   load: async () => ContinuationSpacing,
   styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
   variants: {

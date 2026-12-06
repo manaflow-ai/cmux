@@ -11,11 +11,9 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Browser, Page } from "playwright";
 import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("session-info-section-order-browser.test.tsx", async () => {
-  const { gridLength } = await importWithDom(() => import("../src/agent-session/acpmux/transcriptGrid"));
   setDefaultTimeout(60_000);
   const { JSDOM, VirtualConsole } = await import("jsdom");
   const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -184,8 +182,9 @@ await requireBrowserLane("session-info-section-order-browser.test.tsx", async ()
             }).length,
           };
         });
+        const gridGapPx = Number.parseFloat(gridTokens.match(/--grid-gap\s*:\s*([\d.]+)px/)?.[1] ?? "8");
         expect(geometry.count).toBeGreaterThanOrEqual(5);
-        for (const gap of geometry.gaps) expect(gap).toBeCloseTo(gridLength("gap"), 1);
+        for (const gap of geometry.gaps) expect(gap).toBeCloseTo(gridGapPx, 1);
         expect(geometry.between).toBeGreaterThanOrEqual(4);
         expect(geometry.rules).toBe(geometry.between);
         expect(geometry.painted, "dividers that draw a line").toBe(geometry.between);

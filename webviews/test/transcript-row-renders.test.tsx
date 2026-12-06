@@ -71,7 +71,7 @@ dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLEle
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -92,7 +92,7 @@ const Counting = ({ row }: { row: AcpmuxRow }) => {
   return <p>{row.text}</p>;
 };
 const registry = { user: Counting, assistant: Counting, turnSummary: Counting } as unknown as Parameters<
-  typeof VirtualTranscript
+  typeof ChatTimeline
 >[0]["registry"];
 
 test("a streaming update that changes only the latest row draws no earlier row again", async () => {
@@ -108,7 +108,7 @@ test("a streaming update that changes only the latest row draws no earlier row a
   const draw = async () =>
     act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={[...history, reply]}
           working
           registry={registry}
@@ -145,7 +145,7 @@ test("a turn's footer shows on hover after the rows change under a resting point
   const draw = async (rows: AcpmuxRow[], working: boolean) =>
     act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={rows}
           working={working}
           registry={registry}

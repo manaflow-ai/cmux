@@ -9,7 +9,7 @@
 // draws first: only the chat's newest tail (the older pages read so far gone), or no rows for a frame.
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
+import { ChatTimeline } from "../../src/agent-session/acpmux/timeline/ChatTimeline";
 import { syntheticRows } from "../../src/agent-session/acpmux/synthetic";
 import { turnView } from "../../src/agent-session/acpmux/conversation/turns";
 import "../../src/pages/shared/desktop.css";
@@ -85,7 +85,7 @@ function Transcript() {
     );
   }, []);
   return (
-    <VirtualTranscript
+    <ChatTimeline
       rows={blank ? [] : turnView(all.slice(from, end), new Set())}
       sessionId="session-older"
       onToggleActivity={() => {}}

@@ -43,7 +43,6 @@ import { followActionsWidth, flashThumbOnLength } from "./composerScrollLane";
 import { followTextCenter } from "./composerTextCenter";
 import { caretInView } from "./composer/caretInView";
 import { frameCaretScroll } from "./composer/frameCaretScroll";
-import { fieldGrowth } from "./composer/fieldGrowth";
 import { commandEdit, setSlashNames, slashTokensPlugin, slashTriggerAt } from "./composer/slashTokens";
 import {
   emojiEdit,
@@ -1720,8 +1719,6 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         .use($prose(() => caretInView(FADE_BAND_PX)))
         // A typed key's caret scroll lays the field out in the key's frame, not in its task.
         .use($prose(() => frameCaretScroll()))
-        // The field's height moves to its text's on one motion; a value from outside lands at once.
-        .use($prose(() => fieldGrowth(() => applyingValue.current)))
         .use(blockKeys)
         .use(boundedCommonmark)
         .use(gfm)

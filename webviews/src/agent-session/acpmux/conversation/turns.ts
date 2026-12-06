@@ -814,6 +814,53 @@ export function turnViewFrom(
     times.push(turn);
   }
   const retryAt = retryTargetAt(rows, starts);
+  // Prepend suffix reuse: when older history pages prepend rows at index 0 while the tail matches
+  // `previous.source`, shape only the newly prepended turns and splice the already-shaped tail
+  // (keeping scroll-up shaping O(page) instead of O(total rows)).
+  let suffixStopAt = -1;
+  let suffixPrevTurn = -1;
+  if (
+    reuse === 0 &&
+    previous &&
+    previous.starts.length >= 2 &&
+    previous.pending === NO_PENDING &&
+    rows.length > previous.source.length &&
+    previous.expanded === expanded &&
+    previous.clockOffset === clockOffset &&
+    previous.agentFamily === agentFamily &&
+    previous.messageBreaks === messageBreaks &&
+    previous.working === working &&
+    previous.waitingSteers === waitingSteers &&
+    previous.trayAgents === trayAgents &&
+    sameIds(foldedBackground, previous.foldedBackground)
+  ) {
+    const delta = rows.length - previous.source.length;
+    const prevStart = previous.starts[1]!;
+    const prevEnd = previous.ends[0];
+    if (
+      prevEnd &&
+      !prevEnd.openRun &&
+      previous.rows[prevEnd.count - 1]?.workedRun === undefined &&
+      previous.source[prevStart] === rows[delta + prevStart] &&
+      previous.source[previous.source.length - 1] === rows[rows.length - 1]
+    ) {
+      let suffixMatches = true;
+      for (let i = prevStart; i < previous.source.length; i += 1) {
+        if (previous.source[i] !== rows[delta + i]) {
+          suffixMatches = false;
+          break;
+        }
+      }
+      if (suffixMatches) {
+        const targetStart = delta + prevStart;
+        const matchTurn = starts.indexOf(targetStart);
+        if (matchTurn > 0 && retryAt === previous.retryAt + (matchTurn - 1)) {
+          suffixStopAt = matchTurn;
+          suffixPrevTurn = 1;
+        }
+      }
+    }
+  }
   // Reused turns were drawn with the previous view's folds. A later row can change which background
   // turns fold (cmux#30535), so a different set redraws every turn. A Retry moving off or onto a reused
   // turn (`retryTargetAt`) redraws it and the ones after.
@@ -852,6 +899,48 @@ export function turnViewFrom(
       Math.min(...[retryAt, previous!.retryAt].filter((at) => at >= 0 && at < first)),
     );
   for (let at = first; at < starts.length; at += 1) {
+    if (
+      at === suffixStopAt &&
+      suffixPrevTurn >= 1 &&
+      previous &&
+      openRun === undefined &&
+      out.at(-1)?.workedRun === undefined
+    ) {
+      const nextDated = showsTimestamp(times[at]!, visible === undefined ? undefined : times[visible], now, fromStart);
+      if (nextDated === previous.dated[suffixPrevTurn]) {
+        const prevOutStart = previous.ends[suffixPrevTurn - 1]!.count;
+        const outShift = out.length - prevOutStart;
+        const turnShift = at - suffixPrevTurn;
+        for (let r = prevOutStart; r < previous.rows.length; r += 1) out.push(previous.rows[r]!);
+        for (let t = suffixPrevTurn; t < previous.dated.length; t += 1) {
+          dated[t + turnShift] = previous.dated[t]!;
+          const pe = previous.ends[t]!;
+          ends.push({
+            count: pe.count + outShift,
+            row: pe.row,
+            before: pe.before,
+            visible: pe.visible !== undefined ? pe.visible + turnShift : undefined,
+            ...(pe.openRun && { openRun: pe.openRun }),
+          });
+        }
+        if (firstVisible === undefined && previous.firstVisible !== undefined && previous.firstVisible >= suffixPrevTurn) {
+          firstVisible = previous.firstVisible + turnShift;
+        }
+        for (const card of previous.nextSteps) {
+          if (card.at >= prevOutStart) nextSteps.push({ ...card, at: card.at + outShift });
+        }
+        for (const f of previous.failures) {
+          if (f >= prevOutStart) failures.push(f + outShift);
+        }
+        for (const sw of previous.harnessSwitches) {
+          if (sw.at >= prevOutStart) harnessSwitches.push({ at: sw.at + outShift, from: sw.from });
+        }
+        if (previous.lastCompleted >= prevOutStart) {
+          lastCompleted = Math.max(lastCompleted, previous.lastCompleted + outShift);
+        }
+        break;
+      }
+    }
     const start = starts[at]!;
     const end = at + 1 < starts.length ? starts[at + 1]! : rows.length;
     // Only the last turn can still be running.

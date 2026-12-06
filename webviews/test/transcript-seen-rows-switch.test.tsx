@@ -49,7 +49,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -71,7 +71,7 @@ test("a chat switch reports only the new chat's rows, and a row a reply appends 
   const draw = (session: string, rows: readonly AcpmuxRow[]) =>
     act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={turnView(rows, new Set())}
           sessionId={session}
           onToggleActivity={() => {}}

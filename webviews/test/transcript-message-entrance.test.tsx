@@ -45,7 +45,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { SEND_POP_KEY, setChatDisplay } = await import("../src/agent-session/acpmux/chatDisplay");
 
 afterAll(async () => {
@@ -69,7 +69,7 @@ test("new user and assistant rows enter once, while streamed versions stay still
   const render = (rows: AcpmuxRow[]) =>
     act(async () => {
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={rows}
           registry={registry}
           sessionId="entrance-session"
@@ -144,7 +144,7 @@ test("a new notice row keeps the generic entrance and its direct .cv-tools child
   const render = (rows: AcpmuxRow[]) =>
     act(async () => {
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={rows}
           registry={registry}
           sessionId="notice-entrance-session"
@@ -190,7 +190,7 @@ for (const popOn of [true, false])
     const render = (rows: AcpmuxRow[]) =>
       act(async () => {
         root.render(
-          <VirtualTranscript
+          <ChatTimeline
             rows={rows}
             registry={registry}
             sessionId={`queued-entrance-session-${popOn}`}

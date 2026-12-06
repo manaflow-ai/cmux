@@ -88,17 +88,9 @@ export function chatFontFacesKey(raw: unknown): string {
     .join("\u0001");
 }
 
-/// The families the current map declares (lower case), and those of them whose faces have loaded.
-let declared = new Set<string>();
-const loaded = new Set<string>();
 /// The map last applied, by its rules, so the same map applies nothing again.
 let appliedCss = "";
 let generation = 0;
-/// Counts every change to what the pack's families draw as (a new map, a load). The estimator's
-/// caches (pretext's own included) are keyed by the canvas font string, and a map replaced or
-/// emptied can bring a family's string back to one measured under another face: the epoch, a family
-/// no canvas has, keeps each face's measurements apart (measurableStack).
-let epoch = 0;
 
 /// Declares `faces` in this document, replacing the pack's previous ones, and calls `ready` once
 /// they have loaded (or failed to, which leaves each stack's next face drawing). Returns whether
@@ -108,9 +100,6 @@ export function applyChatFontFaces(faces: readonly ChatFontFace[], ready: () => 
   if (css === appliedCss) return false;
   appliedCss = css;
   const run = ++generation;
-  epoch += 1;
-  declared = new Set(faces.map((face) => face.family.toLowerCase()));
-  loaded.clear();
   if (typeof document === "undefined") return true;
   const existing = document.getElementById(CHAT_FONT_FACES_STYLE_ID);
   if (!faces.length) {
@@ -129,8 +118,6 @@ export function applyChatFontFaces(faces: readonly ChatFontFace[], ready: () => 
   );
   void Promise.all(loads).then(() => {
     if (run !== generation) return;
-    for (const face of faces) loaded.add(face.family.toLowerCase());
-    epoch += 1;
     ready();
   });
   return true;
@@ -153,12 +140,3 @@ export const quoteFamilyStack = (stack: string): string =>
   names(stack)
     .map((name) => (KEYWORDS.test(name) ? name : `"${name}"`))
     .join(", ");
-
-/// `stack` as the estimator's canvas can draw it now: without the pack's families whose faces have
-/// not loaded yet, and once any map was applied, the faces' epoch (a name no canvas has) after them.
-/// Empty when none remains.
-export function measurableStack(stack: string): string {
-  const kept = names(stack).filter((name) => !declared.has(name.toLowerCase()) || loaded.has(name.toLowerCase()));
-  if (!kept.length) return "";
-  return quoteFamilyStack([...kept, ...(epoch ? [`cmux-pack-${epoch}`] : [])].join(", "));
-}

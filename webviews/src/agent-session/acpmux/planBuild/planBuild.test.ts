@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AcpmuxRow } from "../model";
-import { PLAN_BUILD_KIND, planBuildHeight, planBuildReply, planBuildRowId, STACK_WIDTH } from "./planBuild";
+import { PLAN_BUILD_KIND, planBuildReply, planBuildRowId } from "./planBuild";
 import { PlanBuildRows } from "./planBuildRows";
 
 const started = {
@@ -92,17 +92,6 @@ test("a compare reply is checked field by field", () => {
       error: undefined,
     },
   ]);
-});
-
-test("the card's height depends on width and build count, never on a diff", () => {
-  const rows = new Map<string, AcpmuxRow>();
-  new PlanBuildRows().reduce(rows, { at: 1 }, started);
-  const build = rows.get(planBuildRowId("b1"))!.planBuild!;
-  const wide = planBuildHeight(build, STACK_WIDTH + 100);
-  const narrow = planBuildHeight(build, STACK_WIDTH - 100);
-  expect(narrow).toBeGreaterThan(wide);
-  const one = planBuildHeight({ ...build, builds: build.builds.slice(0, 1) }, STACK_WIDTH - 100);
-  expect(one).toBe(wide);
 });
 
 test("a build's turn that ended before its started record still finishes it", () => {

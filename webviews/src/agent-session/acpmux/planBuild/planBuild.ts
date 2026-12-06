@@ -168,14 +168,3 @@ export const SHOWN_FILES = 6;
 
 /// Narrower than this, the columns stack (planBuild.css).
 export const STACK_WIDTH = 520;
-
-/// The card's drawn height at `width` (model.ts estimate, before it is measured): constant per
-/// build count, since every column reserves its file lines.
-export function planBuildHeight(build: PlanBuild, width: number): number {
-  // A column: its head (24), branch and stats lines (20 each), SHOWN_FILES + 1 file lines of 20,
-  // its actions (28), 12px padding top and bottom and 8px gaps between its five parts.
-  const column = 24 + 20 + 20 + (SHOWN_FILES + 1) * 20 + 28 + 24 + 4 * 8;
-  const stacked = build.builds.length > 1 && width < STACK_WIDTH;
-  // The card's heading (28) and its 1px edges, in 8px of row padding.
-  return 8 + 2 + 28 + (stacked ? column * build.builds.length + (build.builds.length - 1) : column);
-}

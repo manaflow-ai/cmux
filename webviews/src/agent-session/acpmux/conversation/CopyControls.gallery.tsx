@@ -1,7 +1,7 @@
 // l10n-allow-file: synthetic transcript for copy-control regression captures.
 import { componentEntry } from "../../../gallery/format";
 import { activity, assistant, tool } from "../../../gallery/fixtures/acpmux";
-import { VirtualTranscript } from "../App";
+import { ChatTimeline } from "../timeline/ChatTimeline";
 
 const rows = [
   assistant("The build returned this result.", 3),
@@ -21,7 +21,7 @@ const rows = [
 function CopyControls() {
   return (
     <div className="acpmux-shell">
-      <VirtualTranscript rows={rows} sessionId="copy-controls" expanded={new Set()} onToggleActivity={() => {}} />
+      <ChatTimeline rows={rows} sessionId="copy-controls" expanded={new Set()} onToggleActivity={() => {}} />
     </div>
   );
 }
@@ -32,7 +32,7 @@ export default componentEntry<Record<string, never>>({
   height: 520,
   pane: true,
   covers: [
-    "agent-session/acpmux/VirtualTranscript.tsx",
+    "agent-session/acpmux/ChatTimeline.tsx",
     "agent-session/acpmux/conversation/ToolRow.tsx",
     "agent-session/acpmux/conversation/CopyButton.tsx",
   ],

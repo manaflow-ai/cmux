@@ -18,7 +18,7 @@ import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "./model";
 import { markOneRowChange, oneRowChange, oneRowChangeFrom } from "./rowChanges";
 import { ToolActivityRow } from "./rows/ToolActivityRow";
 import type { RowProps } from "./rows/rowProps";
-import { RowContent } from "./VirtualTranscript";
+import { RowContent } from "./timeline/ChatTimeline";
 import { sendEntries, toolGroups } from "./conversation/toolGroups";
 import { latestLocalUrl } from "./conversation/previewUrl";
 
@@ -436,7 +436,7 @@ function grownWithoutThePane() {
 test("copying a running command's row reads the output it took without the pane", () => {
   const rows = grownWithoutThePane();
   try {
-    // Keyboard copy of the row or of a range (VirtualTranscript `copyRows`).
+    // Keyboard copy of the row or of a range (ChatTimeline `copyRows`).
     expect(transcriptRangeText(rowsWithLiveOutput(rows), ["activity-1"])).toBe("Run bun test\npass 1\npass 2");
     expect(transcriptRangeText(rowsWithLiveOutput(rows), ["user-1", "activity-1"])).toBe(
       "run the tests\n\nRun bun test\npass 1\npass 2",

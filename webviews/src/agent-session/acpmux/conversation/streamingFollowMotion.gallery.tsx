@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { VirtualTranscript } from "../App";
+import { ChatTimeline } from "../timeline/ChatTimeline";
 import type { AcpmuxRow } from "../model";
 import { turnView } from "./turns";
 
@@ -72,7 +72,7 @@ function StreamingFollowMotionGallery({ variant }: { variant: MotionVariant }) {
               {done ? "Stream settled" : "Ready"}
             </output>
           </header>
-          <VirtualTranscript
+          <ChatTimeline
             rows={rows}
             sessionId="stream-motion"
             onToggleActivity={() => {}}
@@ -124,7 +124,7 @@ export default componentEntry<{ variant: MotionVariant }>({
     anchorMovePx: { value: 0, reason: "Streaming content must not move the fixed stream control." },
     settleMaxMs: { value: 4_000, reason: "The deterministic stream has a fixed 1.3 second duration." },
   },
-  covers: ["agent-session/acpmux/VirtualTranscript.tsx#VirtualTranscript"],
+  covers: ["agent-session/acpmux/ChatTimeline.tsx#ChatTimeline"],
   load: async () => StreamingFollowMotionGallery,
   pane: true,
   styles: () =>

@@ -1,5 +1,5 @@
 // l10n-allow-file: test fixture recipients, not shipped UI.
-// A row's content (VirtualTranscript `RowContent`) is drawn again only when what it draws from
+// A row's content (ChatTimeline `RowContent`) is drawn again only when what it draws from
 // changes, so a frame moved by a scroll draws none of it again (Leo, 2026-11-06: "Still seeing the
 // flicker re-render"). It must still draw a change its row's version does not cover: the activity
 // line under a running turn keeps one version while the send in flight changes recipient
@@ -14,7 +14,7 @@ import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { LIVE_THINKING, THINKING } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/turns"));
-const { RowContent } = await importWithDom(() => import("../src/agent-session/acpmux/VirtualTranscript"));
+const { RowContent } = await importWithDom(() => import("../src/agent-session/acpmux/timeline/ChatTimeline"));
 const { sameRowFrame } = await importWithDom(() => import("../src/agent-session/acpmux/virtualTranscriptModel"));
 const { MessageRow } = await importWithDom(() => import("../src/agent-session/acpmux/rows/MessageRow"));
 

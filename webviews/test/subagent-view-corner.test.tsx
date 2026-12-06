@@ -46,7 +46,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
 const { SUBAGENTS } = await import("../src/agent-session/acpmux/subagents/subagentFold");
 const { childView } = await import("../src/agent-session/acpmux/subagents/subagentRows");
@@ -90,7 +90,7 @@ test("the in-place view's corner has a close that goes to the chat, and no prove
     await act(async () =>
       root.render(
         <SubagentNavContext.Provider value={(id) => opened.push(id)}>
-          <VirtualTranscript
+          <ChatTimeline
             rows={rows}
             onToggleActivity={() => {}}
             expanded={new Set()}
@@ -121,7 +121,7 @@ test("a subagent's own pane draws no close in the corner: its tab closes it", as
     await act(async () =>
       root.render(
         <SubagentNavContext.Provider value={() => {}}>
-          <VirtualTranscript
+          <ChatTimeline
             rows={rows}
             onToggleActivity={() => {}}
             expanded={new Set()}
@@ -140,7 +140,7 @@ test("a chat's own transcript draws no corner", async () => {
   const root = createRoot(document.getElementById("root")!);
   try {
     await act(async () =>
-      root.render(<VirtualTranscript rows={[group]} onToggleActivity={() => {}} expanded={new Set()} />),
+      root.render(<ChatTimeline rows={[group]} onToggleActivity={() => {}} expanded={new Set()} />),
     );
     expect(document.querySelector(".acpmux-view-corner")).toBeNull();
   } finally {

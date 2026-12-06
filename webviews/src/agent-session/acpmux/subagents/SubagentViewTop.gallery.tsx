@@ -126,7 +126,7 @@ export default componentEntry<Props>({
   ],
   keywords: ["subagent", "provenance", "subagent of", "layout", "close", "resume"],
   load: async () => {
-    const { VirtualTranscript } = await import("../App");
+    const { ChatTimeline } = await import("../timeline/ChatTimeline");
     const { SubagentViewCorner } = await import("./SubagentViewCorner");
     const { SubagentNavContext } = await import("./subagentGroupModel");
     const { TurnActionsContext } = await import("../conversation/turnActions");
@@ -169,7 +169,7 @@ export default componentEntry<Props>({
               {pane(
                 "chat",
                 <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
-                  <VirtualTranscript
+                  <ChatTimeline
                     rows={CHAT_ROWS}
                     sessionId="gallery-chat"
                     expanded={new Set()}
@@ -183,7 +183,7 @@ export default componentEntry<Props>({
                 <>
                   {look === "before" && <OldPill />}
                   <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
-                    <VirtualTranscript
+                    <ChatTimeline
                       rows={AGENT_ROWS}
                       sessionId="gallery-subagent"
                       expanded={new Set()}

@@ -58,7 +58,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
 const { SUBAGENTS } = await import("../src/agent-session/acpmux/subagents/subagentFold");
 const { SUBAGENT_DONE, SUBAGENT_STARTED } = await import("../src/agent-session/acpmux/subagents/subagentRows");
@@ -212,7 +212,7 @@ describe("the transcript keeps no running card", () => {
       createElement(
         SubagentNavContext.Provider,
         { value: (id: string | undefined) => void opened.push(String(id)) },
-        createElement(VirtualTranscript, {
+        createElement(ChatTimeline, {
           rows: [started, tool],
           onToggleActivity: () => {},
           expanded: new Set<string>(),
@@ -246,7 +246,7 @@ describe("the transcript keeps no running card", () => {
       createElement(
         SubagentNavContext.Provider,
         { value: (id: string | undefined) => void opened.push(String(id)) },
-        createElement(VirtualTranscript, { rows, onToggleActivity: () => {}, expanded: new Set<string>() }),
+        createElement(ChatTimeline, { rows, onToggleActivity: () => {}, expanded: new Set<string>() }),
       ),
     );
     try {
@@ -281,7 +281,7 @@ describe("a stopped subagent's line says why, and offers Restart", () => {
       createElement(
         TurnActionsContext.Provider,
         { value: restartSubagent ? { restartSubagent } : {} },
-        createElement(VirtualTranscript, { rows, onToggleActivity: () => {}, expanded: new Set<string>() }),
+        createElement(ChatTimeline, { rows, onToggleActivity: () => {}, expanded: new Set<string>() }),
       ),
     );
 
@@ -912,7 +912,7 @@ describe("the tray", () => {
       row("backgroundWork", "backgroundWork", 5),
     ];
     const { root, done } = await render(
-      createElement(VirtualTranscript, { rows, onToggleActivity: () => {}, expanded: new Set<string>() }),
+      createElement(ChatTimeline, { rows, onToggleActivity: () => {}, expanded: new Set<string>() }),
     );
     try {
       expect(root.querySelector(".cv-bgwork")).toBeNull();

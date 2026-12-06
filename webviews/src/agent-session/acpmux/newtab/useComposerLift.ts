@@ -93,7 +93,12 @@ function liftKeyframes(progress: readonly number[] | undefined, cssDelta: number
   return steps.map((value) => ({ transform: `translateY(${cssDelta * (1 - value)}px)` }));
 }
 
-function readActualPadLift(screen: HTMLElement, composer: HTMLElement, zoom: number, view: Window): number {
+function readActualPadLift(
+  screen: HTMLElement,
+  composer: HTMLElement,
+  zoom: number,
+  view: Window & typeof globalThis,
+): number {
   const firstChild = screen.firstElementChild instanceof view.HTMLElement ? screen.firstElementChild : null;
   if (!firstChild) return 0;
   const rawMarginTop = Number.parseFloat(view.getComputedStyle(firstChild).marginTop) || 0;
@@ -103,7 +108,7 @@ function readActualPadLift(screen: HTMLElement, composer: HTMLElement, zoom: num
   return Math.max(0, -rawMarginTop * childScale);
 }
 
-function collectVisibleSiblings(composer: HTMLElement, view: Window): HTMLElement[] {
+function collectVisibleSiblings(composer: HTMLElement, view: Window & typeof globalThis): HTMLElement[] {
   const found: HTMLElement[] = [];
   for (let sibling = composer.nextElementSibling; sibling; sibling = sibling.nextElementSibling) {
     if (!(sibling instanceof view.HTMLElement)) continue;

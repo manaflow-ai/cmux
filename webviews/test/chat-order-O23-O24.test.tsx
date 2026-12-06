@@ -1,6 +1,6 @@
 // l10n-allow-file: the transcript fixture text is test data, not shipped UI.
 // Ordering map O23 and O24 (design/chat-animation-ordering-map.md), under jsdom with the real
-// VirtualTranscript. Leo, 2026-11-21: "some animations i think are still a bit... off. like, you finish
+// ChatTimeline. Leo, 2026-11-21: "some animations i think are still a bit... off. like, you finish
 // some sort of tool call, things happen, things fold, stuff comes in at different times".
 // - O23 a compaction row arriving while the stream runs enters as any line row does (`--enter`, never
 //   the message presentation), once;
@@ -51,7 +51,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -70,7 +70,7 @@ function mount(sessionId: string) {
   const render = (rows: AcpmuxRow[]) =>
     act(async () => {
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={rows}
           registry={registry}
           sessionId={sessionId}

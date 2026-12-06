@@ -58,7 +58,7 @@ installJsdomScroller(dom.window as never, () => viewport);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { SCROLL_ANCHOR_SETTLE_MS } = await import("../src/agent-session/acpmux/virtualTranscriptModel");
 
 afterAll(async () => {
@@ -71,7 +71,7 @@ const turn = (index: number) => [
   row(`t${index}-answer`, "assistant", `Answer ${index}.\n\nWith a second paragraph so the turn has height.`),
   { ...row(`t${index}-end`, "turnSummary"), status: "completed", durationMs: 1_000 },
 ];
-// 22 turns: a cold open lays a chat this long out whole on its first frame (VirtualTranscript.tsx
+// 22 turns: a cold open lays a chat this long out whole on its first frame (ChatTimeline.tsx
 // `coldOpenRoughAbove`; a longer one opens its history at rough heights, laid out whole a frame later).
 // Each reply-only turn draws its Worked for line (turns.ts `holdsHeader`, #51896), so 30 turns crossed that
 // line, and these tests read the chat's end and place the reader on its first frame.
@@ -100,7 +100,7 @@ test("a Find jump stays on its match when the transcript measures again before t
     focusRequest: 1,
   };
   const render = (shown: AcpmuxRow[], withFind?: ChatFind) =>
-    root.render(<VirtualTranscript rows={shown} onToggleActivity={noop} expanded={new Set()} find={withFind} />);
+    root.render(<ChatTimeline rows={shown} onToggleActivity={noop} expanded={new Set()} find={withFind} />);
   try {
     await act(async () => render(rows));
     expect(scroller().scrollTop).toBe(latest());
@@ -137,7 +137,7 @@ test("Find keeps an already visible match parked when a reply streams below it",
     focusRequest: 1,
   };
   const render = (shown: AcpmuxRow[], withFind?: ChatFind) =>
-    root.render(<VirtualTranscript rows={shown} onToggleActivity={noop} expanded={new Set()} find={withFind} />);
+    root.render(<ChatTimeline rows={shown} onToggleActivity={noop} expanded={new Set()} find={withFind} />);
   try {
     await act(async () => render(rows));
     const atMatch = scroller().scrollTop;
@@ -174,7 +174,7 @@ for (const mode of ["find", "count"] as const) {
     };
     const render = (shown: AcpmuxRow[], key = 1) =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={shown}
           onToggleActivity={noop}
           expanded={new Set()}
@@ -209,7 +209,7 @@ test("held input does not apply a browser clamp twice when rows above shrink", a
   );
   const root = createRoot(dom.window.document.getElementById("root")!);
   const render = (shown: AcpmuxRow[]) =>
-    root.render(<VirtualTranscript rows={shown} onToggleActivity={noop} expanded={new Set()} />);
+    root.render(<ChatTimeline rows={shown} onToggleActivity={noop} expanded={new Set()} />);
   try {
     await act(async () => render(tall));
     const node = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
@@ -273,7 +273,7 @@ test.each(["shipped", "anchored"] as const)(FIND_WAKE, async (list) => {
   let hideOnFind = false;
   const render = (shown: AcpmuxRow[], withFind?: ChatFind) =>
     root.render(
-      <VirtualTranscript
+      <ChatTimeline
         streams={list === "anchored"}
         rows={shown}
         sessionId="find-wake"
@@ -324,7 +324,7 @@ test.each(["shipped", "anchored"] as const)(FIND_WAKE, async (list) => {
     root = createRoot(dom.window.document.getElementById("root")!);
     await act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           streams={list === "anchored"}
           rows={more}
           sessionId="find-wake"
@@ -354,7 +354,7 @@ test.each(["shipped", "anchored"] as const)(QUIET_EXPIRY, async (list) => {
   const root = createRoot(dom.window.document.getElementById("root")!);
   const render = (shown: AcpmuxRow[]) =>
     root.render(
-      <VirtualTranscript streams={list === "anchored"} rows={shown} onToggleActivity={noop} expanded={new Set()} />,
+      <ChatTimeline streams={list === "anchored"} rows={shown} onToggleActivity={noop} expanded={new Set()} />,
     );
   try {
     await act(async () => render(turnView(turns, new Set())));
@@ -403,7 +403,7 @@ test("a Find selection completes placement before a short chat first overflows",
     focusRequest: 1,
   };
   const render = (shown: AcpmuxRow[], withFind?: ChatFind) =>
-    root.render(<VirtualTranscript rows={shown} onToggleActivity={noop} expanded={new Set()} find={withFind} />);
+    root.render(<ChatTimeline rows={shown} onToggleActivity={noop} expanded={new Set()} find={withFind} />);
   try {
     await act(async () => render(rows));
     const initialTop = scroller().scrollTop;

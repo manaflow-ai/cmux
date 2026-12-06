@@ -59,7 +59,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { defaultRegistry } = await import("../src/agent-session/acpmux/rows/registry");
 const { turnViewFrom } = await import("../src/agent-session/acpmux/conversation/turns");
 const { projectInboxRows } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
@@ -141,7 +141,7 @@ for (const scenario of SCENARIOS)
           previous = view;
           shownBefore = view.rows;
           root.render(
-            <VirtualTranscript
+            <ChatTimeline
               rows={shown as AcpmuxRow[]}
               streams
               registry={defaultRegistry}

@@ -10,7 +10,7 @@ import { AcpmuxDirectClient, type EventRecord } from "./direct";
 import type { AcpmuxRow } from "./model";
 import { turnView } from "./conversation/turns";
 import { NO_FOLD_TOGGLES } from "./conversation/viewFolds";
-import { VirtualTranscript } from "./VirtualTranscript";
+import { ChatTimeline } from "./timeline/ChatTimeline";
 
 const SESSION = "rehearsal:spare";
 const START = Date.UTC(2026, 0, 1, 9, 0, 0);
@@ -179,7 +179,7 @@ export function SpareRehearsal() {
   if (!rows) return null;
   return (
     <div className="acpmux-spare-rehearsal" style={OFFSCREEN} aria-hidden inert data-rehearsal="">
-      <VirtualTranscript
+      <ChatTimeline
         rows={rows}
         sessionId={SESSION}
         expanded={NO_FOLD_TOGGLES}

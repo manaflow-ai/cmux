@@ -50,7 +50,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
 const { SUBAGENTS } = await import("../src/agent-session/acpmux/subagents/subagentFold");
 
@@ -75,7 +75,7 @@ async function label(states: string[], language = "en"): Promise<string> {
   const root = createRoot(dom.window.document.getElementById("root")!);
   try {
     await act(async () =>
-      root.render(<VirtualTranscript rows={rows} onToggleActivity={() => {}} expanded={new Set()} />),
+      root.render(<ChatTimeline rows={rows} onToggleActivity={() => {}} expanded={new Set()} />),
     );
     return dom.window.document.querySelector(".cv-subagents__text")!.textContent!;
   } finally {

@@ -1,7 +1,7 @@
 // l10n-allow-file: deterministic sample transcript for overlap regression captures.
 import { componentEntry } from "../../../gallery/format";
 import { activity, assistant, tool, user } from "../../../gallery/fixtures/acpmux";
-import { VirtualTranscript } from "../App";
+import { ChatTimeline } from "../timeline/ChatTimeline";
 
 const rows = [
   ...Array.from({ length: 35 }, (_, index) => [
@@ -43,7 +43,7 @@ const rows = [
 function ToolGroupOverlapGallery() {
   return (
     <div className="acpmux-shell">
-      <VirtualTranscript rows={rows} sessionId="mixed-tool-overlap" expanded={new Set()} onToggleActivity={() => {}} />
+      <ChatTimeline rows={rows} sessionId="mixed-tool-overlap" expanded={new Set()} onToggleActivity={() => {}} />
     </div>
   );
 }
@@ -55,7 +55,7 @@ export default componentEntry<Record<string, never>>({
   height: 680,
   pane: true,
   covers: [
-    "agent-session/acpmux/VirtualTranscript.tsx#VirtualTranscript",
+    "agent-session/acpmux/ChatTimeline.tsx#ChatTimeline",
     "agent-session/acpmux/conversation/ToolRun.tsx",
   ],
   load: async () => ToolGroupOverlapGallery,

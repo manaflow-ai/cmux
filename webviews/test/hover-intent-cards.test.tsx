@@ -56,7 +56,7 @@ dom.window.HTMLElement.prototype.scrollTo = function () {} as typeof HTMLElement
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -78,7 +78,7 @@ test("the minimap's turn preview opens at once and follows the pointer from row 
   try {
     await act(async () =>
       root.render(
-        <VirtualTranscript rows={turnView(turns, new Set())} onToggleActivity={() => {}} expanded={new Set()} />,
+        <ChatTimeline rows={turnView(turns, new Set())} onToggleActivity={() => {}} expanded={new Set()} />,
       ),
     );
     // The rail's ticks draw in a real frame after the open (railFrame); the hover delays then run on the fake clock.

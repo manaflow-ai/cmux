@@ -6,7 +6,7 @@ import { readUnread, subscribeUnread } from "./conversation/unreadState";
 import { useHeightsSettledFor } from "./conversation/unsettledHeights";
 import { PANE_PAINTED_MARK } from "./firstLoadWatch";
 import { useStopThroughReconnect } from "./stopThroughReconnect";
-import { transcriptLoading } from "./transcript/transcriptLoading";
+import { transcriptLoading } from "./timeline/transcriptLoading";
 import React, {
   useCallback,
   useEffect,
@@ -850,9 +850,7 @@ import { MEMORY_OFFER } from "./conversation/memoryInbox";
 import { ReadOnlyPromptCoachRow } from "./rows/PromptCoachRow";
 import { PROMPT_COACH } from "./conversation/promptCoach";
 import { PRESET_APPROVAL } from "./conversation/presetApproval";
-import { type ScrollAnchor, VirtualTranscript } from "./VirtualTranscript";
-import { NativeTranscript } from "./nativeTranscript/NativeTranscript";
-import { layoutAhead } from "./transcriptKeptLayouts";
+import { type ScrollAnchor, ChatTimeline } from "./timeline/ChatTimeline";
 import { NO_ROWS, rowKind } from "./virtualTranscriptModel";
 import { turnEndedBetween, cachedSnapshot } from "./snapshotCache";
 import { shownChrome } from "./shownChrome";
@@ -868,8 +866,8 @@ import {
   TranscriptRowsContext,
   useRowsValue,
 } from "./pane/rowsStore";
-export { VirtualTranscript } from "./VirtualTranscript";
-export type { ScrollAnchor } from "./VirtualTranscript";
+export { ChatTimeline } from "./timeline/ChatTimeline";
+export type { ScrollAnchor } from "./timeline/ChatTimeline";
 import "./pane/bridgeGlobals";
 import {
   keptInChat,
@@ -2696,8 +2694,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const doneLines = useRef<DoneLineCache>(new Map());
   const childDoneLines = useRef<DoneLineCache>(new Map());
   const shownSessionId = snapshot.sessionId ?? snapshot.summary?.sessionId;
-  // The native transcript's socket (nativeTranscript/, Experiments `nativeTranscript`, default off).
-  const nativeLink = useCallback(() => directClient.current?.nativeLink(), []);
   // The turn as the composer hat reads it, through the Stop hysteresis (composer/turnPresence.ts):
   // a turn ending and the next starting a few hundred ms later (queued prompt, steer, subagent
   // notice) must not redraw the running lines. Leo, 2026-11-24: "composer hat seems to be getting a lot of flickers recently. it
@@ -3134,13 +3130,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       pastTurns: leftChatTurns.current,
     });
     aheadFolds.current.set(warmed.sessionId, expanded);
-    // Rows as the transcript draws them (`turnRowsShownFrom`: no shell run or ask known yet),
-    // measured ahead in an idle slot (transcriptKeptLayouts.ts `layoutAhead`).
-    const shaped = leftChatTurns.current.get(warmed.sessionId);
-    // A running turn draws live rows (turns.ts `warmLiveTurn`), not its folded shape: measured too,
-    // after the rest, so a row of both takes its live height (settled-page bench, chat_switch stream:
-    // live rows' text was prepared in the switch).
-    if (shaped) layoutAhead(warmed.sessionId, shaped.subagents.rows, live);
     // Each pass deletes the oldest key, so the map holds at most the turns kept ahead
     while (aheadFolds.current.size > 8) aheadFolds.current.delete(aheadFolds.current.keys().next().value!);
   };
@@ -11231,7 +11220,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                               findRef={findRef}
                                                             >
                                                               {(find) => (
-                                                                <VirtualTranscript
+                                                                <ChatTimeline
                                                                   key={chatPresentation}
                                                                   topInset={soloUnder ? tabRow.height : 0}
                                                                   rows={transcriptRows}
@@ -11456,12 +11445,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                 />
                                                               )}
                                                             </ChatFindScope>
-                                                            {!childRows && (
-                                                              <NativeTranscript
-                                                                link={nativeLink}
-                                                                sessionId={shownSessionId}
-                                                              />
-                                                            )}
                                                             <AnnotationLayer sessionId={shownSessionId} />
                                                           </FailedSendsContext.Provider>
                                                         </StartedMentionsContext.Provider>

@@ -216,7 +216,7 @@ import { pullRequestUrl, reviewPrompt } from "../prReview";
 import { nativeUnsentPrompts } from "../unsentPrompts";
 import { flushHeldModePick } from "../heldModePick";
 import type { NativeRegistry, OpenDiff } from "../rows/rowProps";
-import type { ScrollAnchor } from "../VirtualTranscript";
+import type { ScrollAnchor } from "../timeline/ChatTimeline";
 import { emptySnapshot, saveSnapshot } from "../snapshotCache";
 import type { ShownChrome } from "../shownChrome";
 import { applyPaneTheme, applyPaneThemeCSS } from "../paneTheme";

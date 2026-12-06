@@ -51,7 +51,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 const { assistant, summary, user } = await import("../src/gallery/fixtures/acpmux");
 const { TRANSCRIPT_ROW } = await import("../src/agent-session/acpmux/transcriptSelectors");
@@ -78,7 +78,7 @@ async function mount(turns: number) {
   const root = createRoot(host);
   try {
     await act(async () =>
-      root.render(<VirtualTranscript rows={rows} onToggleActivity={() => {}} expanded={new Set()} />),
+      root.render(<ChatTimeline rows={rows} onToggleActivity={() => {}} expanded={new Set()} />),
     );
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
     return {

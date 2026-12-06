@@ -9,7 +9,7 @@ import { act } from "react";
 import { importWithDom } from "./support/importWithDom";
 
 const { UiProvider } = await importWithDom(() => import("../src/ui/UiProvider"));
-const { VirtualTranscript } = await importWithDom(() => import("../src/agent-session/acpmux/App"));
+const { ChatTimeline } = await importWithDom(() => import("../src/agent-session/acpmux/timeline/ChatTimeline"));
 const { setChipHost } = await importWithDom(() => import("../src/agent-session/acpmux/chips/host"));
 const { resetLinkStore } = await importWithDom(() => import("../src/agent-session/acpmux/chips/linkStore"));
 const { resetPullRequestStore } = await importWithDom(
@@ -83,7 +83,7 @@ async function render(
   const element = dom.host();
   await dom.render(
     <UiProvider container={element}>
-      <VirtualTranscript
+      <ChatTimeline
         rows={rows}
         sourceRows={source}
         onToggleActivity={() => {}}

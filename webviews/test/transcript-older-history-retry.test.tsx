@@ -76,7 +76,7 @@ dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLEle
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -112,7 +112,7 @@ async function atTop(onLoadOlder: () => () => Promise<void>, chat = { id: "s-ret
   const draw = (frame: number) =>
     act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={turnView(streamed(frame), new Set(), { working: true, now: at })}
           onToggleActivity={() => {}}
           expanded={new Set()}

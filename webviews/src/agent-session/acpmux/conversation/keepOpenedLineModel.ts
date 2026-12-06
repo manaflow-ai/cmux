@@ -4,7 +4,7 @@
 // they were reading would move down by a line under them (Leo, 2026-11-08: "if i have a tool call
 // expanded, the auto folding situation shouldn't collapse it when a new tool call comes in and the
 // folds reformat").
-import { ANCHORED_COLLAPSE_EVENT } from "./foldAnchor";
+import { ANCHORED_COLLAPSE_EVENT } from "./useAnchoredCollapse";
 import { scrollListBy } from "./motionOwner";
 
 /// An opened line: a call's own (`data-tool-id`), a group's (`data-tool-group`) or a run's

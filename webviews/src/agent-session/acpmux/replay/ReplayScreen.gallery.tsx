@@ -22,14 +22,14 @@ export default componentEntry<Props>({
   pane: true,
   // The pane draws the replayed rows with its own transcript.
   load: () =>
-    Promise.all([import("./ReplayScreen"), import("../App"), import("../conversation/turns")]).then(
-      ([{ ReplayScreen }, { VirtualTranscript }, { turnView }]) =>
+    Promise.all([import("./ReplayScreen"), import("../timeline/ChatTimeline"), import("../conversation/turns")]).then(
+      ([{ ReplayScreen }, { ChatTimeline }, { turnView }]) =>
         function GalleryReplay(props: Props) {
           return (
             <ReplayScreen
               {...props}
               transcript={(replayed) => (
-                <VirtualTranscript
+                <ChatTimeline
                   rows={turnView(replayed.rows, new Set(), { working: replayed.isWorking })}
                   sessionId="replay"
                   expanded={new Set()}

@@ -90,7 +90,7 @@ dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLEle
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await settleReact();
@@ -132,7 +132,7 @@ async function open(list: (typeof LISTS)[number], turns: number, sessionId: stri
   };
   await act(async () =>
     root.render(
-      <VirtualTranscript
+      <ChatTimeline
         rows={turnView(history, new Set(), { working: false, now: at })}
         onToggleActivity={() => {}}
         expanded={new Set()}

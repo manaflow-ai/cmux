@@ -2,7 +2,7 @@
 // A turn that ends folds its steps into one row, and the commit that folds builds no row above the
 // view that the last commit did not have (Leo, 2026-11-29: "especially the typing-related
 // speed ones"). The stack under a followed view shrinks by the folded steps, so the history kept
-// above it (VirtualTranscript HISTORY_VIEWPORTS) reached that much further up: at 6,000 rows the
+// above it (ChatTimeline HISTORY_VIEWPORTS) reached that much further up: at 6,000 rows the
 // turn-end commit mounted 69 rows above the view (1,766 elements), none of them in sight, and it was
 // the stream's longest task (bench/composer-typing.bench.ts --modes stream --frames --tail-ms).
 // Those rows now mount a frame later (conversation/enteringAbove.ts); they are there to scroll up into.
@@ -55,7 +55,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { defaultRegistry } = await import("../src/agent-session/acpmux/rows/registry");
 
 afterAll(async () => {
@@ -90,7 +90,7 @@ test("a turn's fold builds no row above the view that the commit before it had n
   const render = (rows: AcpmuxRow[], working: boolean) =>
     act(async () => {
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={rows}
           streams={working}
           registry={defaultRegistry}

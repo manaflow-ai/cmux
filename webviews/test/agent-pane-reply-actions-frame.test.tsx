@@ -93,7 +93,7 @@ dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLEle
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -142,7 +142,7 @@ test("several assistant messages and tool calls render exactly one footer at the
     const rows = turnView(source, expanded, { now: 10_000 });
     try {
       await act(async () =>
-        root.render(<VirtualTranscript rows={rows} onToggleActivity={() => {}} expanded={expanded} />),
+        root.render(<ChatTimeline rows={rows} onToggleActivity={() => {}} expanded={expanded} />),
       );
       const document = dom.window.document;
       expect(document.querySelector('[data-row-id="a2"]')).not.toBeNull();
@@ -190,7 +190,7 @@ test("a personal steer keeps reply A and final reply B expanded while the work a
     );
     try {
       await act(async () =>
-        root.render(<VirtualTranscript rows={rows} onToggleActivity={() => {}} expanded={expanded} />),
+        root.render(<ChatTimeline rows={rows} onToggleActivity={() => {}} expanded={expanded} />),
       );
       const document = dom.window.document;
       expect(Boolean(document.querySelector('[data-row-id="a1"]'))).toBe(steered);

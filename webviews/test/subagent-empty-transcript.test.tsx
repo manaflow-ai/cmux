@@ -46,7 +46,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
 const { SUBAGENTS } = await import("../src/agent-session/acpmux/subagents/subagentFold");
 const { childView } = await import("../src/agent-session/acpmux/subagents/subagentRows");
@@ -73,7 +73,7 @@ test("an empty known child's transcript explains itself, with no line naming its
     await act(async () =>
       root.render(
         <SubagentNavContext.Provider value={() => {}}>
-          <VirtualTranscript rows={rows} onToggleActivity={() => {}} expanded={new Set()} />
+          <ChatTimeline rows={rows} onToggleActivity={() => {}} expanded={new Set()} />
         </SubagentNavContext.Provider>,
       ),
     );

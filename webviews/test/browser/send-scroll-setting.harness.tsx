@@ -1,8 +1,8 @@
-// The real VirtualTranscript with a controllable send preference. The browser test drives this
+// The real ChatTimeline with a controllable send preference. The browser test drives this
 // page like App.tsx: a send changes the follow decision, then a prompt and streamed reply arrive.
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
+import { ChatTimeline } from "../../src/agent-session/acpmux/timeline/ChatTimeline";
 import { shouldScrollToBottomAfterSend } from "../../src/agent-session/acpmux/sendScrollSetting";
 import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
 import { turnView } from "../../src/agent-session/acpmux/conversation/turns";
@@ -43,7 +43,7 @@ let dock: HTMLElement | null = null;
 
 const draw = () =>
   view.render(
-    <VirtualTranscript
+    <ChatTimeline
       rows={turnView(shown, expanded)}
       sessionId="send-scroll-setting"
       onToggleActivity={(id) => {

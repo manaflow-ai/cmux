@@ -20,7 +20,15 @@ import {
 } from "../model";
 import { PERMISSION_RECORD } from "../permissions/record";
 import { QUESTION_RECORD } from "../question/record";
-import { indexOfRow } from "../transcript/rowIndex";
+
+const indexOfRow = (rows: readonly { id: string }[], id: string, hint?: { current: number }) => {
+  if (hint && hint.current >= 0 && hint.current < rows.length && rows[hint.current]!.id === id) {
+    return hint.current;
+  }
+  const found = rows.findIndex((row) => row.id === id);
+  if (hint) hint.current = found;
+  return found;
+};
 
 /// How many rows under the line are read at most: a run of status lines longer than this is rare
 /// enough to count as news, and keeps the scan bounded however long the chat grows.

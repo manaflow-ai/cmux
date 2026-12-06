@@ -56,7 +56,7 @@ installJsdomScroller(dom.window as never, () => VIEWPORT);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { acpmuxPerf } = await import("../src/agent-session/acpmux/perf");
 
 afterAll(async () => {
@@ -83,7 +83,7 @@ test("the transcript's render count counts each commit once", async () => {
   const root = createRoot(dom.window.document.getElementById("root")!);
   const base = turnView(turns, new Set());
   const draw = (rows: readonly AcpmuxRow[]) =>
-    act(async () => root.render(<VirtualTranscript rows={rows} onToggleActivity={() => {}} expanded={new Set()} />));
+    act(async () => root.render(<ChatTimeline rows={rows} onToggleActivity={() => {}} expanded={new Set()} />));
   try {
     await draw(base);
     await settleReact();

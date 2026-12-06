@@ -14,7 +14,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { VirtualTranscript } from "../App";
+import { ChatTimeline } from "../timeline/ChatTimeline";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { turnView } from "./turns";
 import { turnFoldSteered } from "./turnFoldSteered.experiment";
@@ -184,7 +184,7 @@ function SteeredTurnLayouts({ steers, phase, silent }: Props) {
               </output>
             </header>
           )}
-          <VirtualTranscript
+          <ChatTimeline
             rows={rows}
             sessionId={`steered-turn-${steers}-${phase}${silent ? "-silent" : ""}`}
             onToggleActivity={(id) =>

@@ -80,7 +80,7 @@ void mock.module(MODEL, () => ({
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -95,7 +95,7 @@ const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRo
   ...extra,
 });
 const Plain = ({ row }: { row: AcpmuxRow }) => <p>{row.text}</p>;
-const registry = { user: Plain, assistant: Plain } as unknown as Parameters<typeof VirtualTranscript>[0]["registry"];
+const registry = { user: Plain, assistant: Plain } as unknown as Parameters<typeof ChatTimeline>[0]["registry"];
 
 const TOKENS = 10;
 
@@ -114,7 +114,7 @@ async function streamAt(height: number): Promise<{ mounted: number; perToken: nu
   const draw = async () =>
     act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={[...history, reply]}
           working
           registry={registry}

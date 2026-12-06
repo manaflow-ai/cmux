@@ -102,7 +102,7 @@ win.document.elementFromPoint = (x: number, y: number) => {
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 const { keepTabOnScreen, tabStops } = await import("../src/ui/tabReach");
 
@@ -139,7 +139,7 @@ async function renderPane() {
         <button id="header" type="button">
           Header
         </button>
-        <VirtualTranscript rows={rows} onToggleActivity={() => {}} expanded={expanded} />
+        <ChatTimeline rows={rows} onToggleActivity={() => {}} expanded={expanded} />
         <textarea id="composer" aria-label="Message" />
       </>,
     ),

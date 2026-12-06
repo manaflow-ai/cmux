@@ -141,7 +141,7 @@ const rows: AcpmuxRow[] = [
 ];
 
 test("a pending command asks in one row: its verb and command once, then Allow, Always, Deny", async () => {
-  const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+  const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
   const { PermissionPanel } = await import("../src/agent-session/acpmux/permissions/Panel");
   const { groupAskedCalls, withoutAskedCalls } = await import("../src/agent-session/acpmux/permissions/askRows");
   const state = permissions("pending");
@@ -151,7 +151,7 @@ test("a pending command asks in one row: its verb and command once, then Allow, 
   await act(async () =>
     root.render(
       <>
-        <VirtualTranscript
+        <ChatTimeline
           rows={withoutAskedCalls(rows, asked)}
           sessionId="session-1"
           onToggleActivity={() => {}}

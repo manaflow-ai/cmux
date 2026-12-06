@@ -63,6 +63,58 @@ export function pageIsSealed(ask: SealedPageAsk, result: unknown): boolean {
   return ask.beforeSeq <= reply.lastSeq + 1;
 }
 
+function estimateJsonBytes(value: unknown): number {
+  if (value === null || value === undefined) return 4;
+  switch (typeof value) {
+    case "string":
+      return value.length + 2;
+    case "number": {
+      if (!Number.isFinite(value)) return 4;
+      const abs = Math.abs(value);
+      const sign = value < 0 ? 1 : 0;
+      if (Number.isInteger(value)) {
+        if (abs < 10) return sign + 1;
+        if (abs < 100) return sign + 2;
+        if (abs < 1000) return sign + 3;
+        if (abs < 10000) return sign + 4;
+      }
+      return String(value).length;
+    }
+    case "boolean":
+      return value ? 4 : 5;
+    case "object": {
+      if (Array.isArray(value)) {
+        let total = 2;
+        for (let i = 0; i < value.length; i += 1) {
+          total += estimateJsonBytes(value[i]) + (i > 0 ? 1 : 0);
+        }
+        return total;
+      }
+      let total = 2;
+      let first = true;
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (v === undefined) continue;
+        total += (first ? 0 : 1) + k.length + 3 + estimateJsonBytes(v);
+        first = false;
+      }
+      return total;
+    }
+    default:
+      return 0;
+  }
+}
+
+function cloneJsonValue<T>(value: T): T {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => cloneJsonValue(item)) as unknown as T;
+  }
+  const src = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(src)) out[key] = cloneJsonValue(src[key]);
+  return out as T;
+}
+
 export class SealedPages {
   private kept = new Map<string, Kept>();
   private journals = new Map<string, ChatJournal>();
@@ -86,7 +138,7 @@ export class SealedPages {
     const hit = this.kept.get(key);
     if (hit) {
       this.touch(key, hit);
-      return structuredClone(hit.result);
+      return cloneJsonValue(hit.result);
     }
     return this.slice(ask);
   }
@@ -107,7 +159,7 @@ export class SealedPages {
         hasMore = true;
       }
       this.touch(key, kept);
-      return structuredClone({ ...(reply as object), events, hasMore });
+      return cloneJsonValue({ ...(reply as object), events, hasMore });
     }
     return undefined;
   }
@@ -125,12 +177,7 @@ export class SealedPages {
     if (!pageIsSealed(ask, result)) return;
     const key = sealedPageKey(ask);
     if (this.kept.has(key)) return;
-    let bytes: number;
-    try {
-      bytes = JSON.stringify(result).length;
-    } catch {
-      return;
-    }
+    const bytes = estimateJsonBytes(result);
     if (bytes > this.maxPageBytes) return;
     const seqs = (result as { events: { seq?: unknown }[] }).events
       .map((event) => event?.seq)
@@ -138,7 +185,7 @@ export class SealedPages {
     if (seqs.length === 0) return;
     this.kept.set(key, {
       chat: ask.sessionId,
-      result: structuredClone(result),
+      result: cloneJsonValue(result),
       bytes,
       shape: askShape(ask),
       lo: Math.min(...seqs),

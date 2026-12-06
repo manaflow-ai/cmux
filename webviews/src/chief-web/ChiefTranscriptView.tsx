@@ -3,7 +3,7 @@
 // heaviest part of the page. The header, the composer and the sign-in states draw without it, as
 // the guest page's do (agent-session/guest/GuestTranscript.tsx).
 import { createContext, useContext, useSyncExternalStore, type ComponentProps } from "react";
-import { VirtualTranscript } from "../agent-session/acpmux/VirtualTranscript";
+import { ChatTimeline } from "../agent-session/acpmux/timeline/ChatTimeline";
 import { readOnlyRegistry } from "../agent-session/acpmux/rows/registry";
 import { GuestActionsBoundary } from "../agent-session/acpmux/conversation/GuestActionsBoundary";
 import { toggleTurnFold } from "../agent-session/acpmux/conversation/turns";
@@ -28,7 +28,7 @@ export function ChiefTranscriptView({
   return (
     <GuestActionsBoundary>
       <LiveTranscriptContext.Provider value={transcript}>
-        <VirtualTranscript
+        <ChatTimeline
           rows={rows}
           sessionId={sessionId}
           expanded={expanded}

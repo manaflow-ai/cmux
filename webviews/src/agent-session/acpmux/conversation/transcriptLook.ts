@@ -8,7 +8,6 @@
 // leaves out, and every token of the cmux look, draws the stylesheet's value, so cmux is the chat as
 // it drew before looks.
 import data from "../../../../../schemas/transcript-look/transcript-look.json";
-import { gridLength } from "../transcriptGrid";
 
 export const TRANSCRIPT_LOOK_KEY = "agentPane.display.transcriptLook";
 export const TRANSCRIPT_TOKENS_KEY = "agentPane.display.transcriptTokens";
@@ -173,7 +172,7 @@ export function gapScaleOf(look: ResolvedTranscriptLook): number {
 const percent = (fraction: number) => `${Math.round(fraction * 1000) / 10}%`;
 /// A px length as grid units (`--grid-base`, 4 at Interface Size 1): the bubble's CSS multiplies
 /// them by the grid base and its own scale, as its default 2.5, 4 and 3 are.
-const units = (px: number) => `${Math.round((px / gridLength("base")) * 1000) / 1000}`;
+const units = (px: number) => `${Math.round((px / 4) * 1000) / 1000}`;
 
 /// The CSS variables for `look`; null leaves the stylesheet's default (every one, for cmux).
 export function transcriptLookVariables(look: ResolvedTranscriptLook): Record<string, string | null> {

@@ -96,8 +96,8 @@ await requireBrowserLane(FILE, async () => {
         });
         try {
           // The clipboard keeps what a copy wrote, to read which message went.
-          const page = await pane.open({ width: 1100, height: 900 }, (page) =>
-            page.addInitScript(() => {
+          const page = await pane.open({ width: 1100, height: 900 }, async (page) => {
+            await page.addInitScript(() => {
               const clipboard = {
                 async write(items: ClipboardItem[]) {
                   const text = await (await items[0]!.getType("text/plain")).text();
@@ -109,8 +109,8 @@ await requireBrowserLane(FILE, async () => {
               };
               (window as unknown as { __copied: string[] }).__copied = [];
               Object.defineProperty(navigator, "clipboard", { value: clipboard, configurable: true });
-            }),
-          );
+            });
+          });
           const users = page.locator(".cv-user");
           const total = await users.count();
           // The seeded first turn's prompt, then the run.

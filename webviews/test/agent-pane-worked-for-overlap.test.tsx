@@ -61,7 +61,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { turnView, WORKED } = await import("../src/agent-session/acpmux/conversation/turns");
 const { BACKGROUND_TURN, backgroundTurnRowId } =
   await import("../src/agent-session/acpmux/conversation/backgroundTurns");
@@ -187,7 +187,7 @@ test("no Worked for row is drawn over a reply when a subagent ends after a backg
     for (const source of [before, after]) {
       const rows = turnView(source, expanded, { now: 10_000, agentFamily: "claude" });
       await act(async () =>
-        root.render(<VirtualTranscript rows={rows} onToggleActivity={() => {}} expanded={expanded} />),
+        root.render(<ChatTimeline rows={rows} onToggleActivity={() => {}} expanded={expanded} />),
       );
       const document = dom.window.document;
       const drawn = placed(document);

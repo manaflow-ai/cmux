@@ -97,7 +97,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "offsetHeight", {
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 afterAll(async () => {
@@ -130,7 +130,7 @@ test("streamed tokens read no row height in their commit, and place the reply as
   const root = createRoot(dom.window.document.getElementById("root")!);
   const render = (tokens: number) =>
     root.render(
-      <VirtualTranscript
+      <ChatTimeline
         rows={turnView(transcript(tokens), new Set())}
         onToggleActivity={() => {}}
         expanded={new Set()}

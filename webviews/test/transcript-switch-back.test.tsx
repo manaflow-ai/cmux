@@ -50,7 +50,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { Markdown } = await import("../src/agent-session/acpmux/conversation/Markdown");
 const { RevealedMarkdown } = await import("../src/agent-session/acpmux/conversation/RevealedMarkdown");
 const { revealFrames } = await import("../src/agent-session/acpmux/conversation/revealedMarkdownModel");
@@ -72,7 +72,7 @@ function transcript() {
   const root = createRoot(dom.window.document.getElementById("root")!);
   const render = (rows: AcpmuxRow[]) =>
     root.render(
-      <VirtualTranscript rows={turnView(rows, new Set())} onToggleActivity={() => {}} expanded={new Set()} />,
+      <ChatTimeline rows={turnView(rows, new Set())} onToggleActivity={() => {}} expanded={new Set()} />,
     );
   return { root, render };
 }

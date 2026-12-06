@@ -324,23 +324,6 @@ test("Find reads a placed pick as its chip draws it: the report, not its name an
   expect(text).not.toContain("```");
 });
 
-test("a sent pick is estimated as its chip, not its report's lines", async () => {
-  const { layoutConversation, SENT_UI_PICK_CHIP } = await import("../src/agent-session/acpmux/model");
-  const { designSelectionChips } = await import("../src/agent-session/acpmux/designSelection");
-  const { inlineToken, promptText } = await import("../src/agent-session/acpmux/attachments");
-  const { inlinePrompt } = await import("../src/agent-session/acpmux/inlinePrompt");
-  const [pick] = designSelectionChips(SELECTION);
-  const height = (row: object) =>
-    layoutConversation([{ id: "u", version: 1, at: 0, kind: "user", ...row }] as never, 720).heights[0]!;
-  const plain = height({ text: "Why is this cut off?" });
-  const chip = SENT_UI_PICK_CHIP.height + 2 * SENT_UI_PICK_CHIP.marginY;
-  // Sent with the strip (the report a fenced block of the text) and placed in the text: one line and
-  // the chip, never the report's seven lines in a code block.
-  expect(height({ text: promptText("Why is this cut off?", [pick!]) })).toBeCloseTo(plain + chip, 0);
-  const placed = inlinePrompt(`Why is this cut off?\n${inlineToken(pick!.id)}`, [pick!])!;
-  expect(height({ text: "Why is this cut off?", inlineParts: placed.parts })).toBeCloseTo(plain + chip, 0);
-});
-
 // Review of cmux#38447 at 9cd0e214: "Searching `UI: span` therefore produces an invisible result;
 // searching `span` counts an extra occurrence, shifting highlights and repeating the final match."
 test("Find reads a legacy prompt's pick as its chip draws it: the report, not its name and fence", async () => {

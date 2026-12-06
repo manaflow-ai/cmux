@@ -9,7 +9,7 @@
 import { useMemo, useState } from "react";
 import { GALLERY_NOW, minutesAgo } from "../../../gallery/clock";
 import { componentEntry } from "../../../gallery/format";
-import { VirtualTranscript } from "../App";
+import { ChatTimeline } from "../timeline/ChatTimeline";
 import type { AcpmuxRow, PromptImage } from "../model";
 import { THINKING } from "./turns";
 
@@ -75,7 +75,7 @@ function SendPopGallery({ variant, attachment }: { variant: Variant; attachment?
       </header>
       <div className="message-entrance-gallery__transcript">
         <div className="acpmux-shell" style={{ height: "100%" }}>
-          <VirtualTranscript
+          <ChatTimeline
             rows={rows}
             sessionId={`send-pop-${variant}${attachment ? "-attachment" : ""}`}
             onToggleActivity={() => {}}

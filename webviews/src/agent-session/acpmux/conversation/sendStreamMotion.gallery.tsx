@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { VirtualTranscript } from "../App";
+import { ChatTimeline } from "../timeline/ChatTimeline";
 import type { AcpmuxRow } from "../model";
 import { followMotion } from "./followMotion.experiment";
 import { CARD_DRAFT, playScriptedTurn, scriptedHistory, type ScriptedTurn, type ScriptedView } from "./scriptedTurn";
@@ -51,7 +51,7 @@ export function SendStreamMotionGallery({ turn, family }: { turn: ScriptedTurn; 
               {state === "settled" ? "Turn settled" : state === "playing" ? "Playing" : "Ready"}
             </output>
           </header>
-          <VirtualTranscript
+          <ChatTimeline
             rows={turnView(view.rows, expanded, { working: view.working, agentFamily: family })}
             sessionId={`send-stream-motion-${turn}`}
             working={view.working}
@@ -94,7 +94,7 @@ export default componentEntry<{ turn: ScriptedTurn }>({
     settleMaxMs: { value: 10_000, reason: "A scripted turn streams for up to four seconds, then settles." },
   },
   covers: [
-    "agent-session/acpmux/VirtualTranscript.tsx#VirtualTranscript",
+    "agent-session/acpmux/ChatTimeline.tsx#ChatTimeline",
     "agent-session/acpmux/conversation/followChase.ts#createFollowChase",
   ],
   load: async () => SendStreamMotionGallery,

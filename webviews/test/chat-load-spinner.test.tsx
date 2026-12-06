@@ -47,7 +47,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
 const { PANE_MARK_DELAY_MS } = await import("../src/agent-session/acpmux/paneLoadingTiming");
 
@@ -67,7 +67,7 @@ test("a chat still reading its rows shows a spinner, and the spinner goes once t
   const draw = (rows: AcpmuxRow[], loading: boolean) =>
     act(async () =>
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={rows}
           sessionId="chat"
           loading={loading}
@@ -90,7 +90,7 @@ test("a read chat with no rows (a new chat) shows no spinner", async () => {
   const root = createRoot(document.getElementById("root")!);
   await act(async () =>
     root.render(
-      <VirtualTranscript rows={[]} sessionId="new" loading={false} onToggleActivity={() => {}} expanded={new Set()} />,
+      <ChatTimeline rows={[]} sessionId="new" loading={false} onToggleActivity={() => {}} expanded={new Set()} />,
     ),
   );
   expect(marks()).toEqual([]);
@@ -101,7 +101,7 @@ test("a read chat with no rows (a new chat) shows no spinner", async () => {
 // instead just simply like not flicker the spinner like that. Just show what should be there."
 const spinnersDrawn = () => document.querySelectorAll(".acpmux-transcript-loading .cv-spinner").length;
 const transcript = (rows: AcpmuxRow[], loading: boolean, sessionId: string) => (
-  <VirtualTranscript
+  <ChatTimeline
     rows={rows}
     sessionId={sessionId}
     loading={loading}

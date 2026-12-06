@@ -1,5 +1,5 @@
 // l10n-allow-file: the transcript fixture text is test data, not shipped UI.
-// A transcript's layout pass keeps nothing of the pass before it once the next one is placed (VirtualTranscript.tsx
+// A transcript's layout pass keeps nothing of the pass before it once the next one is placed (ChatTimeline.tsx
 // `measured`). A closure in that pass that named the last pass (`last`) put it in the pass's scope, which the placed
 // layout's index closures keep: each layout kept the one before it and its rows, so a chat open for a long stream
 // kept every snapshot it was ever shown (the transcript-replay bench's god log: 117 MB of JS heap after GC against
@@ -69,7 +69,7 @@ dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLEle
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await settleReact();
@@ -94,7 +94,7 @@ test("a streamed chat's layout passes keep no earlier snapshot of its rows", asy
   const render = (rows: AcpmuxRow[]) =>
     act(async () => {
       root.render(
-        <VirtualTranscript rows={rows} sessionId="session-1" onToggleActivity={() => {}} expanded={new Set()} />,
+        <ChatTimeline rows={rows} sessionId="session-1" onToggleActivity={() => {}} expanded={new Set()} />,
       );
       await nextFrame();
       await nextFrame();

@@ -52,7 +52,7 @@ Object.defineProperty(dom.window.navigator, "clipboard", {
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -74,7 +74,7 @@ async function copyRange(source: AcpmuxRow[], from: string, to: string) {
   copied.length = 0;
   try {
     await act(async () =>
-      root.render(<VirtualTranscript rows={rows} onToggleActivity={() => {}} expanded={new Set()} />),
+      root.render(<ChatTimeline rows={rows} onToggleActivity={() => {}} expanded={new Set()} />),
     );
     const article = dom.window.document.querySelector<HTMLElement>(`[data-row-id="${from}"]`)!;
     const first = article.querySelector<HTMLButtonElement>(".acpmux-row__copy") ?? article;

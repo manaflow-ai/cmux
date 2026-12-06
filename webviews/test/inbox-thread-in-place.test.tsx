@@ -11,7 +11,6 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { InboxMessage, InboxNotice } from "../src/agent-session/acpmux/conversation/inboxNotice";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -28,7 +27,7 @@ const { configureInboxThreadLook } = await importWithDom(
 const { configureReceivedLook } = await importWithDom(
   () => import("../src/agent-session/acpmux/conversation/receivedLook"),
 );
-const { newestWholeKey, readForIds, setThreadRead, THREAD_PAGE } = await importWithDom(
+const { THREAD_PAGE } = await importWithDom(
   () => import("../src/agent-session/acpmux/conversation/inboxThreadRead"),
 );
 const { clockTime } = await importWithDom(() => import("../src/agent-session/acpmux/clock"));
@@ -173,8 +172,7 @@ test('"+N more" opens every message in place, oldest first, each with sender and
   expect(container.querySelector(".cv-inbox__newest")?.textContent).toContain("Merged as #2231.");
 });
 
-test("shut, a short one-line newest message reads on the line, with no card, and measures as one line", async () => {
-  const { layoutConversation } = await import("../src/agent-session/acpmux/model");
+test("shut, a short one-line newest message reads on the line, with no card", async () => {
   const notice = (newest: string): InboxNotice => ({
     threads: [
       {
@@ -199,26 +197,6 @@ test("shut, a short one-line newest message reads on the line, with no card, and
     <InboxNoticeCard rowId="row-two" notice={notice("Ready for review.\n\nSHIP at abc.")} onOpen={() => undefined} />,
   );
   expect(longer.querySelector(".cv-inbox__newest")?.textContent).toContain("SHIP at abc.");
-  // The estimator measures the short one as a one-line row and the other with its card.
-  const row = (id: string, newest: string): AcpmuxRow =>
-    ({
-      id,
-      version: 1,
-      at: 1,
-      kind: "user",
-      text: newest,
-      untyped: true,
-      incoming: { kind: "inbox", notice: notice(newest) },
-    }) as AcpmuxRow;
-  const height = (r: AcpmuxRow) => layoutConversation([r], 720, new Map()).heights[0]!;
-  // A long newest acpmux sent whole is measured whole (cut to eight lines), never as its preview.
-  const long = Array.from({ length: 12 }, (_, index) => `Line ${index + 1} of the landing report.`).join("\n");
-  expect(height(row("est-long-newest", long))).toBeGreaterThan(
-    height(row("est-two-lines", "Line 1.\n\nLine 2.")) + 3 * 18,
-  );
-  expect(height(row("est-one", "Ready for review."))).toBeLessThan(
-    height(row("est-two", "Ready for review.\n\nSHIP at abc.")),
-  );
 });
 
 test("a click on the line opens the whole thread too", async () => {
@@ -322,46 +300,6 @@ test("the drill look opens the thread as rows, a row drills into its message, an
   expect(container.querySelector(".cv-inbox__newest")?.textContent).toContain("Merged as #2231.");
 });
 
-test("the row estimator cuts a shut line's long newest message to eight lines, whole once shown", async () => {
-  const { layoutConversation } = await import("../src/agent-session/acpmux/model");
-  const long = Array.from({ length: 40 }, (_, index) => `Line ${index + 1} of the landing report.`).join("\n");
-  const row = (id: string, text: string): AcpmuxRow => ({
-    id,
-    version: 1,
-    at: 1,
-    kind: "user",
-    text,
-    untyped: true,
-    inboxDelivery: true,
-    inboxThread: {
-      threadId: "pr:77",
-      sender: "lane-a",
-      preview: text.split("\n")[0]!,
-      count: 1,
-      promptIds: [`${id}-p`],
-    },
-    incoming: { kind: "message", message: { name: "lane-a", text: text.split("\n")[0]!, raw: text.split("\n")[0]! } },
-  });
-  const height = (r: AcpmuxRow) => layoutConversation([r], 720, new Map()).heights[0]!;
-  const short = row("est-short", "Line 1 of the landing report.");
-  const longRow = row("est-long", long);
-  // Before the line reads its message it measures the preview; after, the newest message it read.
-  const before = height(longRow);
-  expect(before).toBe(height(short));
-  const key = inboxThreadKey(longRow.id, "pr:77");
-  setThreadRead(undefined, key, readForIds(["est-long-p"]), [{ promptId: "est-long-p", from: "lane-a", text: long }]);
-  const cut = height(longRow);
-  // Eight more lines' worth at most and the Show more row, never the forty.
-  expect(cut).toBeGreaterThan(before + 6 * 18);
-  expect(cut).toBeLessThan(before + 8 * 24 + 24 + 1);
-  setMessageOpened(undefined, newestWholeKey(key), true);
-  try {
-    expect(height(longRow)).toBeGreaterThan(cut + 20 * 18);
-  } finally {
-    setMessageOpened(undefined, newestWholeKey(key), false);
-  }
-});
-
 test("in the card look a direct message shows its words under its line, shut, no first line on it", async () => {
   configureReceivedLook("card");
   const { IncomingMessageLine } = await import("../src/agent-session/acpmux/conversation/IncomingMessageCard");
@@ -378,36 +316,6 @@ test("in the card look a direct message shows its words under its line, shut, no
   expect(card?.querySelectorAll("li").length).toBe(2);
   expect(container.querySelector(".cv-agentmsg__preview")?.textContent).toBe("");
   expect(container.querySelector(".cv-agentmsg[data-open]")).toBeNull();
-});
-
-test("in the card look the row estimator gives a shut direct message its words, cut to eight lines", async () => {
-  const { layoutConversation } = await import("../src/agent-session/acpmux/model");
-  const row = (id: string, text: string): AcpmuxRow => ({
-    id,
-    version: 1,
-    at: 1,
-    kind: "user",
-    text,
-    untyped: true,
-    incoming: { kind: "message", message: { name: "lane-a", text, raw: text } },
-  });
-  const height = (r: AcpmuxRow) => layoutConversation([r], 720, new Map()).heights[0]!;
-  // The shipped `line` look: shut, its line alone, however long.
-  const lineOnly = height(row("direct-line", Array.from({ length: 10 }, (_, i) => `Line ${i + 1}.`).join("\n")));
-  expect(lineOnly).toBe(height(row("direct-line-one", "Line 1.")));
-  configureReceivedLook("card");
-  const one = height(row("direct-one", "Line 1."));
-  const ten = height(row("direct-ten", Array.from({ length: 10 }, (_, i) => `Line ${i + 1}.`).join("\n")));
-  const forty = row("direct-forty", Array.from({ length: 40 }, (_, i) => `Line ${i + 1}.`).join("\n"));
-  // Shut, more lines draw taller up to the cut, and forty lines no taller than ten: both are cut.
-  expect(ten).toBeGreaterThan(one + 6 * 18);
-  expect(height(forty)).toBe(ten);
-  setMessageOpened(undefined, forty.id, true);
-  try {
-    expect(height(forty)).toBeGreaterThan(ten + 20 * 18);
-  } finally {
-    setMessageOpened(undefined, forty.id, false);
-  }
 });
 
 test("a notice that held the newest message whole draws it at once and reads the thread only when opened", async () => {

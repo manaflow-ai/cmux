@@ -54,7 +54,7 @@ performance.now = () => realNow() + clockSkew;
 const { act } = await import("react");
 
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { releaseReaderScroll } = await import("../src/agent-session/acpmux/summary/heldWhileScrolling");
 
 afterAll(async () => {
@@ -87,7 +87,7 @@ function mount(sessionId: string) {
   const render = (rows: AcpmuxRow[], loading: boolean) =>
     act(async () => {
       root.render(
-        <VirtualTranscript
+        <ChatTimeline
           rows={rows}
           registry={registry}
           sessionId={sessionId}

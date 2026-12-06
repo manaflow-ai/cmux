@@ -13,7 +13,7 @@
 // A font pack (a community typography theme) can name any family instead (`font.uiFamily`,
 // chatDisplay.ts): it wins over the choice and draws as a bundled face does, at its designed spacing,
 // its faces declared by chatFontFaces.ts.
-import { measurableStack, quoteFamilyStack } from "./chatFontFaces";
+import { quoteFamilyStack } from "./chatFontFaces";
 
 export type ChatUiFont =
   | "inter-tuned"
@@ -187,13 +187,6 @@ const TRACKING: Partial<Record<ChatUiFont, Record<(typeof STEPS)[number], string
 };
 const trackingTable = (font: ChatUiFont) => TRACKING[font] ?? null;
 
-/// The letter-spacing `font` gives a type-scale step, in em: what chatUiFontVariables sets on
-/// `--text-STEP--letter-spacing`, 0 for a step it has none for and for the faces with none.
-export function chatUiTracking(font: ChatUiFont, step: string): number {
-  const table = trackingTable(font);
-  return table && step in table ? Number.parseFloat(table[step as (typeof STEPS)[number]]) : 0;
-}
-
 /// The page's variables for `font`; a null value removes the variable (the stylesheet's own: the
 /// system font with no letter-spacing). `--cv-tracking` is the reply text's spacing (conversation.css).
 /// A pack's `family` (a safe family or stack, chatDisplay.ts) wins over `font`: its stack, then the
@@ -218,20 +211,6 @@ export function chatUiFontVariables(font: ChatUiFont, family: string | null = nu
 
 /// The bundled faces this document has finished loading (loadChatUiFont).
 const loadedFaces = new Set<BundledChatFont>();
-
-/// What the row estimator's canvas measures the chat's text as when it follows the interface font
-/// (a canvas can't read CSS variables). A bundled face counts only once it has loaded: until then
-/// the page draws the stack's next face, so the estimate measures that, and the stack changing at
-/// the load is what makes the estimator's caches, keyed by it, measure the text again.
-export function chatUiMeasureStack(font: ChatUiFont, family: string | null = null): string {
-  if (family) {
-    // A pack's family counts once its face has loaded (chatFontFaces.ts measurableStack).
-    const stack = measurableStack(family);
-    return stack ? `${stack}, ${SYSTEM}` : SYSTEM;
-  }
-  if (isBundled(font) && !loadedFaces.has(font)) return STACKS[font].replace(`"${BUNDLED_FAMILY[font]}", `, "");
-  return STACKS[font];
-}
 
 /// Declares `font`'s bundled face in this document, once, the first time it is chosen: a chat
 /// that keeps the default never loads one. `loaded` runs once the face is ready to measure.

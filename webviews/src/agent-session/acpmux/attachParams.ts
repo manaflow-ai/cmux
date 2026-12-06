@@ -9,6 +9,9 @@ export const BOOKMARKS_KIND = "bookmarks";
 /// The most bytes the attach that opens a chat reads (its `maxBytes`): a page of a remote session
 /// with large tool output stays small.
 export const OPEN_PAGE_BYTES = 128 * 1024;
+/// Initial screenful attach bounds used by both earlyOpen.ts (0-RTT) and direct.ts `sendAttach`.
+export const FIRST_PAGE_BYTES = 16 * 1024;
+export const FIRST_PAGE_RECORDS = 64;
 /// The slash commands are not transcript, so the pane asks for their updates by kind.
 export const COMMANDS_KIND = "available_commands_update";
 /// How much of the context window the session has used; not transcript, so attach asks for it by kind.

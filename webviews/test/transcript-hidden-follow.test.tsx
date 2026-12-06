@@ -53,7 +53,7 @@ installJsdomScroller(dom.window as never, () => viewport);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
+const { ChatTimeline } = await import("../src/agent-session/acpmux/timeline/ChatTimeline");
 const { SCROLL_ANCHOR_SETTLE_MS } = await import("../src/agent-session/acpmux/virtualTranscriptModel");
 
 afterAll(async () => {
@@ -77,7 +77,7 @@ test("a chat at the latest message still follows it after a stretch hidden", asy
   const latest = () => scrollerEnd(dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!);
   const render = (shown: AcpmuxRow[]) =>
     root.render(
-      <VirtualTranscript
+      <ChatTimeline
         rows={shown}
         onAnchor={(a) => anchors.push(a)}
         onToggleActivity={() => {}}

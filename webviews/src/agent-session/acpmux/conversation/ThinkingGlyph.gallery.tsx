@@ -1,13 +1,13 @@
 // l10n-allow-file: gallery fixtures for a look's thinking glyph.
 // A look's thinking glyph (thinkingLook.ts `glyph`, a cmux.particles/1 document) on the real live status
-// line (Thinking.tsx) and the real Jump to latest button (VirtualTranscript.tsx JumpToLatest, with
+// line (Thinking.tsx) and the real Jump to latest button (ChatTimeline.tsx JumpToLatest, with
 // jumpButton "glyph" at glyphSize 2.4), as the host's display push sets them. Leo, 2026-11-19: "the dots
 // and the way it moves changes a lot". Three sample looks of our own (thinkingGlyphSamples.ts) with
 // different dot behavior, each while the agent thinks and while it runs a command; `none` is cmux
 // without a look, unchanged.
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { JumpToLatest } from "../VirtualTranscript";
+import { JumpToLatest } from "../timeline/ChatTimeline";
 import { setChatDisplay } from "../chatDisplay";
 import { Thinking } from "./Thinking";
 import { THINKING_GLYPH_KEY, THINKING_GLYPH_SIZE_KEY, THINKING_JUMP_BUTTON_KEY } from "./thinkingLook";
