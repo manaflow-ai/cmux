@@ -17,9 +17,12 @@ import type { PrivacyPolicySection } from "./content";
 //   CMUX_TELEMETRY_ENABLE=0 turns it off).
 // - iPhone and iPad: Packages/iOS/CmuxMobileAnalytics, CmuxMobileCrashReporting,
 //   and web/app/api/analytics/events (the proxy does not forward the IP).
-// Measured 2026-12-05: PostHog project "Discard client IP data" is off, so
-// PostHog stores the sender's IP with each event; Sentry "Prevent storing of
-// IP addresses" is off and Sentry derives country and city on every event.
+// Measured: PostHog project "Discard client IP data" was turned on at
+// 2026-12-06T09:10Z (read back: anonymize_ips true); events ingested after it
+// carry no $ip and still carry $geoip_country_code and city. Before that the
+// IP was stored with each event. Sentry "Prevent storing of IP addresses" is
+// off and Sentry derives country and city on every event. Daily totals:
+// web/services/analytics/dailyRollup.ts (analytics_daily_rollups).
 // Retention measured 2026-12-06 (section 7): PostHog billing /api/billing/
 // gives product analytics retention of 7 years on our plan and the project
 // sets no shorter window; Sentry /customers/manaflow/ gives errors 90 days,
@@ -38,7 +41,7 @@ export const analyticsPrivacySection: PrivacyPolicySection = {
       heading: "1. IP addresses",
       bullets: [
         "Every request that your browser or a cmux app sends to the Site or to our servers includes your IP address. Our hosting, network, and security providers use it to deliver the response, to limit abuse, and in request logs.",
-        "PostHog, our product analytics provider, receives the IP address of the browser or Mac that sends an analytics event and stores it with the event. PostHog uses it to estimate your country, region, and city. We do not use IP addresses to find your exact location or to learn who you are.",
+        "PostHog, our product analytics provider, receives the IP address of the browser or Mac that sends an analytics event, uses it to estimate your country, region, and city, and then discards it: since December 6, 2026, PostHog does not store the IP address with the event. Events from before that date still have the IP address stored with them. We do not use IP addresses to find your exact location or to learn who you are.",
         "Sentry, our error monitoring provider, receives the IP address of the device that sends a crash or error report, uses it to estimate your country and city, and can keep it with the report. Our apps do not add your IP address or other personal details to reports themselves.",
         "The iPhone and iPad app sends analytics events through our own server, which does not pass your IP address on. PostHog sees our server's address instead.",
       ],
@@ -91,7 +94,8 @@ export const analyticsPrivacySection: PrivacyPolicySection = {
     {
       heading: "7. How long we keep it",
       paragraphs: [
-        "Analytics events, with the IP address and approximate location stored with them: we have set no time limit of our own. PostHog keeps them for up to 7 years, the retention period of our plan with them, unless we delete them earlier or you ask us to.",
+        "Analytics events, with the approximate location stored with them (and the IP address, for events from before December 6, 2026): we have set no time limit of our own. PostHog keeps them for up to 7 years, the retention period of our plan with them, unless we delete them earlier or you ask us to.",
+        "Daily usage totals: every day we copy counts from PostHog into our own database: how many events and how many distinct users, by event, app version, operating system, and country. These totals contain no identifier, IP address, or other information about a person, so they are not personal data, and we keep them with no set time limit.",
         "Crash and error reports, and masked session replays from the iPhone and iPad app: up to 90 days at Sentry. Performance traces there: 30 days, and a sampled set for up to 13 months.",
         "Request logs: our hosting, network, and security providers keep their own request logs for their standard period. Copies that we send to our log provider are kept for 30 days to 1 year, depending on the log, and some logs have no set time limit there and are kept until we delete them (see \"Retention and deletion\" in the cmux Cloud section).",
       ],
