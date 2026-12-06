@@ -2651,6 +2651,65 @@
         }
       }
     },
+    "mobile.agentChat.start.notTrustedWorkspaceFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يُرسل: مجلد مساحة العمل هذه غير موثوق."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht gesendet: Der Ordner dieses Workspace ist nicht vertrauenswürdig."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not sent: this workspace’s folder isn’t trusted."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No enviado: la carpeta de este espacio de trabajo no es de confianza."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non envoyé : le dossier de cet espace de travail n’est pas approuvé."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未送信：このワークスペースのフォルダは信頼されていません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보내지 않음: 이 워크스페이스의 폴더는 신뢰되지 않습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未发送：此工作区的文件夹不受信任。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未傳送：此工作區的資料夾未受信任。"
+          }
+        }
+      }
+    },
     "mobile.agentChat.start.markedUntrusted %@": {
       "extractionState": "manual",
       "localizations": {
@@ -2706,6 +2765,65 @@
           "stringUnit": {
             "state": "translated",
             "value": "未傳送：你已選擇不信任 %@。請在 Mac 上變更，才能在此開始聊天。"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.start.markedUntrustedWorkspaceFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يُرسل: اخترت عدم الوثوق بمجلد مساحة العمل هذه. غيّر ذلك على الـ Mac لبدء محادثة فيه."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht gesendet: Du hast entschieden, dem Ordner dieses Workspace nicht zu vertrauen. Ändere das auf dem Mac, um dort einen Chat zu starten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not sent: you chose not to trust this workspace’s folder. Change that on the Mac to start a chat there."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No enviado: elegiste no confiar en la carpeta de este espacio de trabajo. Cámbialo en el Mac para iniciar un chat allí."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non envoyé : vous avez choisi de ne pas faire confiance au dossier de cet espace de travail. Modifiez ce choix sur le Mac pour y démarrer une discussion."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未送信：このワークスペースのフォルダを信頼しないことを選択しています。ここでチャットを始めるには Mac で変更してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보내지 않음: 이 워크스페이스의 폴더를 신뢰하지 않도록 선택했습니다. 여기서 채팅을 시작하려면 Mac에서 변경하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未发送：你已选择不信任此工作区的文件夹。请在 Mac 上更改，才能在此开始聊天。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未傳送：你已選擇不信任此工作區的資料夾。請在 Mac 上變更，才能在此開始聊天。"
           }
         }
       }
