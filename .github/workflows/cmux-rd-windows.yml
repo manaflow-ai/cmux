@@ -11,7 +11,8 @@ on:
   # pull requests. (cmux-rd-windows-host-build.yml folded in here, CI v2 row 3.)
   workflow_call:
   push:
-    # lane/rd-windows-host* builds the Windows exe (`build`) on every push, as cmux-rd-windows-host-build.yml did.
+    # lane/rd-windows-host* builds the Windows exe (`build`) on a push that touches the paths below (the folded
+    # cmux-rd-windows-host-build.yml ran on every push of those lanes; a push outside them now starts nothing).
     branches: [feat-cmux-next, "lane/rd-windows-host*"]
     paths:
       - "cmux-tui/crates/cmux-rd-host/**"
