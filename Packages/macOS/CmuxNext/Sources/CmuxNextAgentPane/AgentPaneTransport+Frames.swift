@@ -373,7 +373,7 @@ extension AgentPaneTransport {
                 startGesture = true
                 // The one gesture grants every typed folder the frame names, not only the first:
                 // a new chat's Add folder… can name several (cmux#34407).
-                guard let checked = await Self.grantTypedFolders(result, grant: { self.grant($0) }, recheck: {
+                guard let checked = await Self.grantTypedFolders(result, grant: { self.grant($0); self.keepFolderGesture(for: facts, connection: id) }, recheck: {
                     let next = await self.checkPathsInScope(box)
                     return id == self.current && self.socket === socket ? next : nil
                 }) else { return .stop(.staleConnection) }
@@ -387,7 +387,7 @@ extension AgentPaneTransport {
                         return Self.refuse(.refuse(.pathOutsideRoots, method: facts.method, requestID: facts.pageID), socket: socket)
                     }
                     startGesture = true
-                    addedRoots += gestureRootsUsed.filter { !addedRoots.contains($0) }
+                    grantScanned(gestureRootsUsed, keepingGestureFor: facts, connection: id)
                 }
             case .failure(let refusal):
                 // A folder that is gone: its path, which the page names ("The folder X no longer exists").
