@@ -107,6 +107,7 @@ cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 cmux.xcodeproj/xcshareddata/xcschemes/cmux.xcscheme
 docs/ci-runners.md
 docs/ci/app-ffi-release.md
+docs/ci/nightly-workflow-notes/2026-12-05-tick-promotes-building-tree.md
 docs/cmux-next/hot-reload.md
 docs/cmux-next/live-code.md
 first-party-apps/cloud/server/Cargo.lock
