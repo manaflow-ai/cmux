@@ -574,6 +574,15 @@ export function browserStallDiagnosticsCommand(): string {
   ].join("\n");
 }
 
+/** Reads Chrome's install tree and the fonts to /dev/null (bounded), so a cold clone pages them in before the first browser call. */
+export function browserWarmCommand(): string {
+  return [
+    `chrome=$(tr '\\0' '\\n' < /proc/$(pgrep -f 'cmux-tui server [s]tart' | head -1)/environ 2>/dev/null | sed -n 's/^CMUX_BROWSER_HOST_CHROMIUM=//p')`,
+    `[ -n "$chrome" ] && timeout 120 find "$(dirname "$chrome")" /usr/share/fonts -type f -exec cat {} + >/dev/null 2>&1`,
+    "true",
+  ].join("\n");
+}
+
 /** Each recorded server started as acpmux would start it, from a daemon terminal; tools listed and called. */
 async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: string, servers: RecordedServer[]): Promise<void> {
   const calls: Record<string, { before?: string; calls: unknown[] }> = {
@@ -601,9 +610,9 @@ async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: 
     },
     // The browser host's first call after launch sets the browser up (Browser.setPermission, a 10 s bound in the
     // host); on a clone of a just-baked snapshot it timed out in about half the rolls (cmux run 45119294989) and
-    // answered in 631 ms on the next (45124861415). A timed-out attempt is repeated for up to 60 s, and the
+    // answered in 631 ms on the next (45124861415). A timed-out attempt is repeated for up to 150 s, and the
     // check names the attempts, so a slow first start shows its numbers and a host that never answers still fails.
-    cmux: { calls: [{ name: "browser_repl_eval", arguments: { session: "probe", code: `await page.goto(${JSON.stringify(`http://127.0.0.1:${PAGE_PORT}/`)}); console.log(await page.title()); screenshot()` }, copy_png_to: `${WORK_DIR}/browser.png`, until: PAGE_TITLE, until_s: 60 }] },
+    cmux: { calls: [{ name: "browser_repl_eval", arguments: { session: "probe", code: `await page.goto(${JSON.stringify(`http://127.0.0.1:${PAGE_PORT}/`)}); console.log(await page.title()); screenshot()` }, copy_png_to: `${WORK_DIR}/browser.png`, until: PAGE_TITLE, until_s: 150 }] },
   };
   const lines: string[] = [];
   for (const server of servers.filter((s) => s.name in calls)) {
@@ -612,6 +621,11 @@ async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: 
     lines.push(`timeout 280 python3 ${PROBE_DIR}/mcp-client.py ${PROBE_DIR}/mcp-${server.name}.spec.json`);
   }
   await run(vm, `chown -R ${DEVBOX_WORK_USER}:${DEVBOX_WORK_USER} ${PROBE_DIR}`);
+  // A clone's disk pages in on first read: in the 2026-12-02 roll's smoke clone Chrome sat in state D (ext4 read,
+  // wchan folio_wait_bit_common) for the whole 60 s and the host never answered, while the same Chrome answered in
+  // 598 ms on the bake VM. Read Chrome's tree and the fonts once before the first call, bounded, so the page-in is
+  // not charged to the browser's first start.
+  await run(vm, browserWarmCommand(), 150_000).catch(() => undefined);
   result.timings.mcpMs = await inTerminal(vm, "mcp", terminalScript("mcp", lines.join("\n")), 600);
   // Only the Computer Use server acpmux attached is judged; with none, CU_SERVER's checks fail.
   const cu = attachedComputerUse(servers) ?? { name: CU_SERVER, ok: false, legacy: false };
@@ -644,6 +658,17 @@ async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: 
   }
   const mcpBrowser = await readGuest(vm, `${PROBE_DIR}/mcp-cmux.json`).catch(() => "");
   check("browser-page-title", mcpBrowser.includes(PAGE_TITLE), `the browser host ${mcpBrowser.includes(PAGE_TITLE) ? "returned" : "did not return"} "${PAGE_TITLE}"`);
+  // A red browser call keeps what the VM knew, since the VM is deleted: the browser processes with their
+  // state and kernel wait channel, and the journal's browser lines (the host's stderr reaches the daemon's).
+  if (!mcpBrowser.includes(PAGE_TITLE)) {
+    const facts = await run(vm, [
+      "ps -eo pid,ppid,user,stat,wchan:32,etimes,args --sort=start_time | grep -E '[c]hrome|[c]mux-browser-host|[c]mux-tui server' | cut -c1-400",
+      "echo '== journal'",
+      "journalctl -m --no-pager -o short-monotonic --since -10min | grep -iE 'browser|chrom|cdp|setPermission' | tail -200 | cut -c1-400",
+      "echo '== load'; cat /proc/loadavg; nproc; free -m",
+    ].join("; "), 60_000).catch((error) => ({ stdout: `unreadable: ${String(error).slice(0, 200)}` }));
+    writeFileSync(path.join(outDir, "browser-failure.txt"), facts.stdout);
+  }
   if (!mcpBrowser.includes(PAGE_TITLE)) {
     const stall = await run(vm, browserStallDiagnosticsCommand(), 180_000).catch((error) => ({ stdout: `unreadable: ${String(error).slice(0, 200)}`, stderr: "" }));
     writeFileSync(path.join(outDir, "browser-stall.txt"), `${stall.stdout}\n${stall.stderr}`);

@@ -47,8 +47,10 @@ import Testing
 
     /// Prod to prod is unchanged: the App Store or TestFlight phone (or an older one that names no
     /// bundle) pairs silently with a NIGHTLY or release Mac whose person turned the setting on.
+    /// cmux β (`com.cmux.app.beta`, the public TestFlight beta) is one of them: no Mac release lists it,
+    /// since only a `dev.cmux.mobile.` phone is held by the quiet ask.
     @Test func aProdPhoneOnAProdMacStillPairsSilently() {
-        for bundleID: String? in [Self.prodPhone, "dev.cmux.app.beta", "dev.cmux.app.internal", "", nil] {
+        for bundleID: String? in [Self.prodPhone, "com.cmux.app.beta", "dev.cmux.app.beta", "dev.cmux.app.internal", "", nil] {
             #expect(Self.approves(Self.request(bundleID: bundleID)), "\(bundleID ?? "nil")")
             #expect(!IPhoneDevAutoApprove.asksQuietly(Self.request(bundleID: bundleID), macDevTag: nil), "\(bundleID ?? "nil")")
         }
@@ -59,9 +61,7 @@ import Testing
     /// from the prompt. On a tagged dev Mac (another space) the setting leaves them to the quiet ask.
     @Test func aBuildSpacelessPhoneStillPairsOnANightlyOrReleaseMac() {
         for bundleID in ["dev.cmux.mobile.prod", "dev.cmux.mobile.demo", "dev.cmux.mobile.dev", "DEV.CMUX.MOBILE.PROD"] {
-            // Their Mac prompts for them since 11-28 (Leo: "can't connect to [his NIGHTLY] on my connected iphone").
-            #expect(!IPhoneDevAutoApprove.asksQuietly(Self.request(bundleID: bundleID), macDevTag: nil), "\(bundleID)")
-            #expect(IPhoneDevAutoApprove.asksQuietly(Self.request(bundleID: bundleID), macDevTag: "pair-fast-v1"), "\(bundleID)")
+            #expect(IPhoneDevAutoApprove.asksQuietly(Self.request(bundleID: bundleID), macDevTag: nil), "\(bundleID)")
             #expect(Self.approves(Self.request(bundleID: bundleID)), "\(bundleID)")
             #expect(!Self.approves(Self.request(bundleID: bundleID), macDevTag: "pair-fast-v1"), "\(bundleID)")
         }

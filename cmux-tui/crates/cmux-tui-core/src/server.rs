@@ -44,8 +44,6 @@ use ghostty_vt::{KeyAction, Mods, sys};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 #[cfg(test)]
-use sha2::Digest;
-#[cfg(test)]
 use tungstenite::WebSocket;
 use zeroize::Zeroize;
 
@@ -123,7 +121,7 @@ mod window_title;
 use window_title::sanitize_window_title;
 pub use window_title::window_title_osc;
 #[path = "server/loopback_forward.rs"]
-mod loopback_forward;
+pub mod loopback_forward;
 pub use loopback_forward::{
     AuditReporter as LoopbackAuditReporter, LOOPBACK_FORWARD_CAPABILITY, LoopbackForwardPolicy,
 };
@@ -141,7 +139,7 @@ mod agent_cli_job;
 #[cfg(unix)]
 mod agent_inventory;
 #[cfg(unix)]
-pub(crate) mod agent_session_attach;
+pub mod agent_session_attach;
 #[cfg(unix)]
 mod machine_chats;
 #[cfg(unix)]
@@ -184,7 +182,7 @@ use command_args::{
     parse_direction, parse_split_dir, parse_zoom_mode, present_nullable, workspace_mutation,
 };
 mod origin_gate;
-mod orphan_shutdown;
+pub mod orphan_shutdown;
 mod owner_keepers;
 mod page_router;
 pub use orphan_shutdown::stop_orphaned_owner;
@@ -228,7 +226,7 @@ mod carrier_role;
 mod conversation_tabs_wire;
 mod conversations;
 mod detached_terminals;
-mod feed_client_ops;
+pub mod feed_client_ops;
 mod feed_local;
 mod feed_places;
 #[cfg(unix)]
@@ -247,7 +245,7 @@ mod personal;
 mod phone_carrier;
 #[cfg(unix)]
 mod remote_entry;
-mod remote_relay;
+pub mod remote_relay;
 mod remote_terminal_tabs_wire;
 #[cfg(test)]
 use remote_relay::handle_connection_message;
@@ -280,7 +278,7 @@ mod command_history;
 mod floating_panes;
 mod page_credential;
 mod page_files;
-mod page_listener;
+pub mod page_listener;
 pub use page_files::page_bundle_dir;
 pub use page_listener::{PageListenerOpener, WS_LISTEN_CAPABILITY, WS_LISTEN_ORIGINS_CAPABILITY};
 mod responses;
@@ -374,7 +372,7 @@ mod url_open;
 use capabilities::advertised_capabilities;
 use capabilities::identify_capabilities;
 use cmd_panes::LayoutSizeWire;
-/// Maximum JSON payload accepted on the Unix JSON-lines control socket.
+/// Max JSON payload on the Unix JSON-lines control socket.
 const MAX_JSON_LINE_BYTES: usize = crate::REMOTE_CLIENT_MESSAGE_MAX_BYTES;
 const WORKSPACE_REGISTRY_CAPABILITY: &str = "workspace-registry-v1";
 pub const GUARDED_BROWSER_POINTER_CAPABILITY: &str = "browser-pointer-frame-guard-v1";
@@ -1455,6 +1453,11 @@ enum Command {
         #[serde(default, deserialize_with = "present_nullable")]
         command: Option<Option<String>>,
     },
+    /// OSC 7577 records (docs/program-resume.md) of one terminal or all; never a token.
+    ProgramResumeRecords {
+        #[serde(default)]
+        terminal_id: Option<String>,
+    },
     /// The newest command the shell of one live terminal finished (OSC 133),
     /// named by exactly one of a PTY `surface` or a stable `terminal_id`;
     /// null while recording is off, for an incognito terminal, and before a
@@ -1796,6 +1799,8 @@ enum Command {
         ratio: f32,
         #[serde(default)]
         transaction: Option<u64>,
+        #[serde(default)]
+        expected_layout_revision: Option<u64>,
     },
     /// `split-divider-visibility-v1`: hide (`visible` false) or show the
     /// divider of split `split`. The screen's layout lists hidden dividers
@@ -1811,6 +1816,8 @@ enum Command {
         width: f32,
         #[serde(default)]
         transaction: Option<u64>,
+        #[serde(default)]
+        expected_layout_revision: Option<u64>,
     },
     /// `layout-sizes-batch-v1`: the divider values one resize gesture ends with (a key trade's two widths, a drag
     /// release's widths and ratios) as one change of the resize transaction `transaction`: one commit and one undo
@@ -1818,6 +1825,8 @@ enum Command {
     SetLayoutSizes {
         values: Vec<LayoutSizeWire>,
         transaction: u64,
+        #[serde(default)]
+        expected_layout_revision: Option<u64>,
     },
     /// `dock-columns-v1`: pin or unpin the viewport column containing
     /// `pane`. `edge`, `mode` and `role` (`dock-column-role-v1`) stay strings
@@ -1958,6 +1967,8 @@ enum Command {
         #[serde(default)]
         ratio: Option<f32>,
         #[serde(default)]
+        sizing: Option<crate::SplitSizingPolicy>,
+        #[serde(default)]
         transaction: Option<String>,
     },
     MoveTabGroupToColumn {
@@ -1990,6 +2001,8 @@ enum Command {
         group: String,
         #[serde(default)]
         end_terminals: bool,
+        #[serde(default)]
+        close_sizing: Option<crate::CloseSizingPolicy>,
     },
     ListSavedTabGroups,
     SaveTabGroup {
@@ -2047,6 +2060,8 @@ enum Command {
         edge: String,
         #[serde(default)]
         ratio: Option<f32>,
+        #[serde(default)]
+        sizing: Option<crate::SplitSizingPolicy>,
         #[serde(default)]
         respawn: Option<SplitRespawnRequest>,
         /// `tab-split-keep-focus-v1`: the focused pane stays focused.
@@ -2428,6 +2443,8 @@ enum Command {
     /// Close one tab.
     CloseSurface {
         surface: SurfaceId,
+        #[serde(default)]
+        close_sizing: Option<crate::CloseSizingPolicy>,
     },
     /// Close several tab placements in one durable commit. With
     /// `end_terminals`, also end every terminal whose views all close and that is not kept.
@@ -2437,9 +2454,10 @@ enum Command {
         end_terminals: bool,
         #[serde(default)]
         transaction: Option<String>,
-        /// `close-reason-v1`: `session_end` keeps the close out of closed history.
         #[serde(default)]
         reason: Option<crate::mux::CloseReason>,
+        #[serde(default)]
+        close_sizing: Option<crate::CloseSizingPolicy>,
         #[serde(flatten)]
         mutation: MutationRequest,
     },
@@ -2448,6 +2466,8 @@ enum Command {
         pane: PaneId,
         #[serde(default)]
         end_terminals: bool,
+        #[serde(default)]
+        close_sizing: Option<crate::CloseSizingPolicy>,
     },
     CloseScreen {
         screen: ScreenId,
@@ -2704,7 +2724,7 @@ impl Command {
             | Self::TerminalPorts { surface }
             | Self::MoveTab { surface, .. }
             | Self::MoveTabToWorkspace { surface, .. }
-            | Self::CloseSurface { surface }
+            | Self::CloseSurface { surface, .. }
             | Self::RenameSurface { surface, .. }
             | Self::ResizeSurface { surface, .. }
             | Self::ResizeAttachedView { surface, .. }
@@ -2725,33 +2745,6 @@ impl Command {
             | Self::GetHostSizePolicy { surface } => *surface,
             _ => None,
         }
-    }
-
-    fn is_clear_history(&self) -> bool {
-        matches!(self, Self::ClearHistory { .. })
-    }
-
-    fn can_overtake_clear_barrier(&self) -> bool {
-        matches!(
-            self,
-            Self::ClearHistory { .. }
-                | Self::Send(_)
-                | Self::SendKey { .. }
-                | Self::BrowserFramePresented { .. }
-                | Self::BrowserMouse { .. }
-                | Self::BrowserMouseGuarded { .. }
-                | Self::BrowserWheel { .. }
-                | Self::BrowserWheelGuarded { .. }
-                | Self::BrowserKey { .. }
-                | Self::BrowserKeyPress { .. }
-                | Self::BrowserInsertText { .. }
-                | Self::BrowserNavigate { .. }
-                | Self::BrowserBack { .. }
-                | Self::BrowserForward { .. }
-                | Self::BrowserReload { .. }
-                | Self::BrowserActivate { .. }
-                | Self::ScrollSurface { .. }
-        )
     }
 }
 
@@ -3141,7 +3134,7 @@ use resource_clients::{
     resource_session_id, resource_session_snapshot, resource_terminal_surface,
     resource_terminal_viewer_release, resource_terminal_viewer_resize,
 };
-mod resource_attach;
+pub(crate) mod resource_attach;
 #[cfg(test)]
 use resource_attach::browser_resource_frame;
 use resource_attach::{
@@ -3270,6 +3263,7 @@ fn handle_command(
 }
 
 mod command_dispatch;
+mod command_dispatch_layout;
 use command_dispatch::handle_command_with_cancellation;
 
 /// Remove the socket file (call on clean shutdown).
@@ -3288,6 +3282,10 @@ mod agent_session_attach_tests;
 #[cfg(all(test, unix))]
 #[path = "server/agent_session_start_phone_tests.rs"]
 mod agent_session_start_phone_tests;
+
+#[cfg(all(test, unix))]
+#[path = "server/agent_session_start_app_tab_tests.rs"]
+mod agent_session_start_app_tab_tests;
 
 #[cfg(all(test, unix))]
 #[path = "server/agent_session_credentials_tests.rs"]

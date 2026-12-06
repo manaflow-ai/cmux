@@ -22,6 +22,7 @@ declare namespace Cmux {
   type AutomationSettings = { agent_run_default_seconds: number | null }
   type AutomationTeleportBegun = { automation: Cmux.Automation; epoch: number; last_slot: number | null }
   type AvatarRef = { sha256: string; media_type: "image/gif" | "image/jpeg" | "image/png" | "image/webp"; bytes: number }
+  type BoardMember = { user: Cmux.UserId; name?: string }
   type Body = unknown
   type BrowserAttachFrame = { kind: "frame"; mime_type: "image/png" | "image/jpeg"; data_base64: string; width_px: number; height_px: number; pointer_frame_seq: string | null }
   type BrowserAttachItem = unknown
@@ -546,9 +547,9 @@ declare namespace Cmux {
   type TerminalExitUnknown = { kind: "unknown"; reason: string }
   type TerminalHistoryResult = { start: string; next?: string | null; rows: Array<Cmux.RenderRow> }
   type TerminalLifecycle = "launching" | "running" | "exited"
-  type TerminalOutputReadResult = { text: string; start_offset: string; next_offset: string; complete: boolean; snapshot?: boolean; recovery?: string }
+  type TerminalOutputReadResult = { text: string; start_offset: string; next_offset: string; complete: boolean; end_offset?: string; gap?: boolean; snapshot?: boolean; recovery?: string }
   type TerminalScreenResult = { text: string; revision?: string | null; osc_progress?: string | null; cols: number; rows: number; cursor_row: number; cursor_col: number; cursor_visible: boolean; extra?: Record<string, Cmux.JsonValue> }
-  type TerminalSnapshot = { id: string /* terminal_… */; tab_id: string /* tab_… */ | null; tab_ids: Array<string /* tab_… */>; title: string; cwd?: string; cols: number; rows: number; running: boolean; lifecycle: Cmux.TerminalLifecycle; stream_revision?: string; exit?: Cmux.TerminalExit; extra?: Record<string, Cmux.JsonValue> }
+  type TerminalSnapshot = { id: string /* terminal_… */; tab_id: string /* tab_… */ | null; tab_ids: Array<string /* tab_… */>; title: string; cwd?: string; cols: number; rows: number; running: boolean; lifecycle: Cmux.TerminalLifecycle; stream_revision?: string; output_end_offset?: string; exit?: Cmux.TerminalExit; extra?: Record<string, Cmux.JsonValue> }
   type TerminalStateResult = { state_base64: string; cols: number; rows: number }
   type TerminalWaitExitExited = { state: "exited"; terminal_id: string /* terminal_… */; lifecycle: "exited"; outcome: Cmux.TerminalExitOutcome; exited_at: string; revision: string }
   type TerminalWaitExitPending = { state: "pending"; terminal_id: string /* terminal_… */; lifecycle: "launching" | "running"; revision: string }
@@ -608,6 +609,12 @@ declare namespace Cmux {
 interface CmuxAbortSignal { readonly aborted: boolean; readonly reason: unknown; onabort: ((ev: { type: "abort" }) => void) | null; addEventListener(type: "abort", fn: () => void): void; removeEventListener(type: "abort", fn: () => void): void; throwIfAborted(): void }
 interface CmuxCallOptions { idempotencyKey?: string; expectedRevision?: string; gesture?: string; /** Rejects the call with `aborted` when the signal fires. */ signal?: CmuxAbortSignal }
 type CmuxOp<P, R> = ((params?: P, options?: CmuxCallOptions) => Promise<R>) & { readonly opName: string }
+/** How a stream ended (`StreamEnd`): `canceled` after `close()`; `error` carries the error. */
+interface CmuxStreamEnd { reason: "completed" | "canceled" | "closed" | "gap" | "error" | (string & {}); error?: { code: string; message: string; details?: unknown; retryable?: boolean } }
+/** An open stream: the open's answer, its end (settles once), and close (also when the mount or effect that opened it ends). */
+interface CmuxStream<T = { stream_id: string }> { readonly value: T; readonly ended: Promise<CmuxStreamEnd>; close(): void }
+/** A stream op (`stream_open`): resolves once open, then `onItem` gets each item in order, at the pace the app handles them (a render stream skips to its newest frame). */
+type CmuxStreamOp<P, I> = ((params: P, onItem: (item: I) => void, options?: CmuxCallOptions) => Promise<CmuxStream>) & { readonly opName: string }
 type CmuxSignal<T> = () => T
 interface CmuxLive<T> { (): T | undefined; error(): CmuxError | null; loading(): boolean; refresh(): void }
 declare class CmuxError extends Error { readonly code: string; readonly details?: unknown; readonly retryable: boolean }
@@ -639,6 +646,8 @@ type CmuxCalendarAccess = "granted" | "denied" | "restricted" | "notDetermined" 
 interface CmuxCalendarEvent { id: string; title: string; start: number; end: number; allDay: boolean; calendar: string; location?: string; url?: string; color?: string }
 /** `system_calendar.events`' answer: the access status, and the events (empty unless `access` is `granted`). */
 interface CmuxCalendarEvents { access: CmuxCalendarAccess; events: CmuxCalendarEvent[] }
+/** An `effect.*` answer: whether it played, and why not (`reduce_motion`: Reduce Motion, calm mode or the animation settings off; `rate_limited`; `not_visible`: no window shows the terminal; `inactive`: cmux is not the active app). */
+interface CmuxEffectShown { shown: boolean; reason?: "reduce_motion" | "rate_limited" | "not_visible" | "inactive" }
 
 interface CmuxGlobal {
   agent: {
@@ -898,6 +907,8 @@ interface CmuxGlobal {
       write: CmuxOp<{ machine: string; path: string; dataBase64: string; mode?: number; baseRevision?: string | null }, { ok: true; path: string; size: number }>
     }
     machine: {
+      /** `cloud.machine.board` (read, scope `cloud:read`): The team board in one read: `machines`, `usage` and `audit` are exactly what GET /v1/machines, GET /v1/machines/usage (the last 30 days) and GET /v1/machines/audit (the newest 50 rows) answer the caller (TeamMachine[], MachineUsage, MachineAuditRow[]); `members` is the first 200 of the team's members by user id with their display names (team.members.list), or null when the caller may not read them; `self` is the caller's user id. The same access as those reads: a member of the team, or its billing role. */
+      board: CmuxOp<Record<string, never>, { machines: Array<string>; usage: string; audit: Array<string>; members: Array<Cmux.BoardMember> | null; self: Cmux.UserId }>
       /** `cloud.machine.connect` (mutation, scope `cloud:write`, owner `app:cmux/cloud`): Open the one private link (carrier) to a machine and return it. A second call while the link is up returns the same carrier and starts no new link. A paused machine is started first. Not a focus change. When the link goes down nothing reconnects by itself and nothing queues: call connect again, also with the same key: connect is never replayed from the ledger. */
       connect: CmuxOp<{ machine: string }, { machine: string; carrier: string; generation: number; state: "up"; socket: string; vm_kind: "owner" | "team" | "unknown" }>
       /** `cloud.machine.connect_info` (read, scope `cloud:read`): How `cmux link` reaches a machine (contract 1.7). Give exactly one of machine and host. Peer data comes in every bound state; a paused machine is state paused, not an error. cloud.machine.not_bound while it provisions. A read never mints a credential: the dial token comes from cloud.machine.link_token. vm_kind is the caller's kind on this machine (owner for its creator on any team, never an agent token; every other member is team). */
@@ -1862,7 +1873,7 @@ interface CmuxGlobal {
   }
   terminal: {
     /** `terminal.attach` (stream_open, scope `terminal:execute`) */
-    attach: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string; stream_id: string /* stream_… */; cols?: number; rows?: number; read_only?: boolean }, Cmux.ViewAttachmentStreamOpened>
+    attach: CmuxStreamOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string; stream_id?: string /* stream_… */; cols?: number; rows?: number; read_only?: boolean }, Cmux.TerminalAttachSnapshot | Cmux.TerminalAttachPatch | Cmux.TerminalAttachScroll>
     /** `terminal.copy` (read, scope `terminal:read`) */
     copy: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string; mode?: "screen" | "selection" | "scrollback"; unwrap?: boolean }, Cmux.TerminalCopyResult>
     /** `terminal.get` (read, scope `terminal:read`) */
@@ -1886,7 +1897,7 @@ interface CmuxGlobal {
     /** `terminal.move` (mutation, scope `terminal:write`) */
     move: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string; destination_workspace: unknown; destination_screen: unknown; destination_pane: unknown; index: number; expected_revision?: string }, Cmux.MutationResult<Cmux.TerminalSnapshot>>
     /** `terminal.output_read` (read, scope `terminal:read`) */
-    output_read: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string; after?: string; max_bytes?: number; recovery?: string }, Cmux.TerminalOutputReadResult>
+    output_read: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string; after?: string | "end"; max_bytes?: number; recovery?: string }, Cmux.TerminalOutputReadResult>
     process: {
       /** `terminal.process.get` (read, scope `terminal:read`) */
       get: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; terminal: string }, Cmux.ProcessInfoResult>
@@ -2017,6 +2028,8 @@ interface CmuxGlobal {
     set: CmuxOp<{ machine?: string; session?: string; workspace: string; key: string; text: string; icon?: string; color?: string; state?: Cmux.WorkspaceStatusState; progress?: number; style?: Cmux.WorkspaceStatusStyle; ttl_ms?: number; owner?: Cmux.WorkspaceStatusOwner; target_terminal?: string /* terminal_… */; exit_code?: number; duration_ms?: number; expected_revision?: string }, Cmux.MutationResult<Cmux.WorkspaceStatusSnapshot>>
   }
   call<T = unknown>(name: string, params?: unknown, options?: CmuxCallOptions): Promise<T>
+  /** Opens a stream op by name: `cmux.stream("terminal.attach", {terminal}, onItem)` is `cmux.terminal.attach({terminal}, onItem)`. */
+  stream<I = unknown>(name: string, params: unknown, onItem: (item: I) => void, options?: CmuxCallOptions): Promise<CmuxStream>
   live<T = unknown>(op: string | { opName: string }, params?: unknown, options?: { events?: string[]; select?: (v: unknown) => T }): CmuxLive<T>
   /** A live, cached read of a signal source (schema/v2/signals.json): one upstream read per (name, params) however many sections watch it, pushed re-reads, polling only at the source's floor, stale-while-revalidate. See CmuxSignalMap for the sources. */
   watch: CmuxWatchFn
@@ -2061,6 +2074,13 @@ interface CmuxGlobal {
     events: CmuxOp<{ days?: number; limit?: number }, CmuxCalendarEvents>
     /** `system_calendar.request_access` (mutation, scope `system_calendar:read`, needs a gesture): shows the system calendar prompt when the person has not answered it yet, and answers the access status. */
     request_access: CmuxOp<{}, { access: CmuxCalendarAccess }>
+  }
+  /** Short visual effects the cmux app plays for the extension on the render server: nothing per frame is the extension's, nothing stays running once one ends, none under Reduce Motion. */
+  effect: {
+    /** `effect.sparks` (mutation, scope `effect:write`): a burst of sparks at the cursor of `terminal` (a `term_…` id, as `terminal.input` names it; without it, the focused terminal of the front window), `intensity` 0-1 (default 0.5), `color` `#RRGGBB`. At most 30 a second per app. */
+    sparks: CmuxOp<{ terminal?: string; intensity?: number; color?: string }, CmuxEffectShown>
+    /** `effect.shake` (mutation, scope `effect:write`): nudges the front window's content (sidebar and title bar too) a few points and back in about a quarter second, only while cmux is the active app; `intensity` 0-1 (default 0.5). One at a time, at most 4 a second for every app together. */
+    shake: CmuxOp<{ intensity?: number }, CmuxEffectShown>
   }
   palette: CmuxPalette
   act: typeof act
@@ -2180,7 +2200,7 @@ interface CmuxView {
   /** In a ZStack: the node's center at `{x, y}` points, or with `unit: "fraction"` 0...1 of the stack (SwiftUI's `.position`); a placed child does not size the stack. */
   position(v: Bindable<{ x?: number; y?: number; unit?: "points" | "fraction" }>): this
   cursor(v: "pointer" | "default"): this; help(v: Bindable<string>): this
-  fixed(): this; destructive(): this; disabled(v?: Bindable<boolean>): this; onTap(fn: () => unknown): this; contextMenu(items: CmuxView[] | (() => CmuxView[])): this
+  fixed(): this; destructive(): this; disabled(v?: Bindable<boolean>): this; onTap(fn: () => unknown): this; opens(target: { chat: string } | { closed: string }): this; contextMenu(items: CmuxView[] | (() => CmuxView[])): this
   /** Animate this node's own prop changes from the value on screen: `smooth` (the default), `snappy` and `none` (the motion scale's steps) its opacity, colors, rotation and strikethrough; a motion token, spring or timed curve every animatable prop (opacity, rotation, scale, offset, blur, trim, frame size, colors, glow, ProgressView value). */
   animation(v?: Bindable<CmuxMotion | null>): this
   /** Scale about the node's center (1 = identity). */

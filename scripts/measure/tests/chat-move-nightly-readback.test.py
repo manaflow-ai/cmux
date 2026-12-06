@@ -25,12 +25,12 @@ cmv = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cmv)
 
 
-def make_app(root: Path, lsenv: dict) -> Path:
+def make_app(root: Path, lsenv: dict, bundle: str = "com.cmuxterm.app.nightly.side.chatmove") -> Path:
     app = root / "cmux chatmove.app"
     (app / "Contents" / "Resources" / "bin").mkdir(parents=True)
     (app / "Contents" / "Resources" / "bin" / "cmux").write_text("#!/bin/sh\n")
     with open(app / "Contents" / "Info.plist", "wb") as handle:
-        plistlib.dump({"CFBundleIdentifier": "com.cmuxterm.app.nightly.side.chatmove", "LSEnvironment": lsenv}, handle)
+        plistlib.dump({"CFBundleIdentifier": bundle, "LSEnvironment": lsenv}, handle)
     return app
 
 
@@ -41,6 +41,18 @@ class CliEnv(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_the_persons_own_app_is_never_driven(self):
+        # 2026-12-05: a run against /Applications/cmux NIGHTLY.app put its chats, machines and Bring Back toasts in
+        # Leo's own app. Only a side copy (side-instance.sh's <original>.side-NAME-<hash>) is driven.
+        for bundle in ("com.cmuxterm.app.nightly", "com.cmuxterm.app", ""):
+            with self.subTest(bundle=bundle), tempfile.TemporaryDirectory() as tmp:
+                app = make_app(Path(tmp), {}, bundle)
+                with self.assertRaisesRegex(cmv.Rig, "not a side copy"):
+                    cmv.cli_of(app)
+        with tempfile.TemporaryDirectory() as tmp:
+            app = make_app(Path(tmp), {}, "com.cmuxterm.app.nightly.side-movelat-3f9a1c")
+            self.assertTrue(cmv.cli_of(app)[0].endswith("/cmux"))
 
     def test_runner_acpmux_names_never_reach_the_cli(self):
         app = make_app(self.root, {"CMUX_NEXT_SOCKET_PATH": "/side/control.sock", "ACPMUX_HOME": "/plist/home"})
@@ -154,12 +166,75 @@ class StartChat(unittest.TestCase):
         self.assertEqual(sid, "01a225f2-f95f-7605-9cf9-45762bbfaf8d")
         self.assertEqual(len(calls), 1)
 
+    def test_the_start_names_no_mode(self):
+        # Run 47037385976: `--mode bypassPermissions` is the person's alone, refused on every try.
+        _, calls = self.start([CHAT_NEW])
+        self.assertNotIn("--mode", calls[0])
+
+    def test_a_person_only_refusal_is_not_tried_again(self):
+        refused = {"code": "chat.create_failed", "retryable": False, "message": (
+            "cannot start the chat: mode bypassPermissions does not ask before it acts, so only the person starts "
+            "a session in it: start it in cmux NEXT on cmux27")}
+        none, calls = self.start([refused])
+        self.assertIsInstance(none, cmv.NoChat)
+        self.assertIn("the person's alone", str(none))
+        self.assertEqual(len(calls), 1)
+
     def test_a_started_chat_with_no_id_is_not_started_again(self):
         bare = {"action": "chat.new", "result": {"opened": True}}
         none, calls = self.start([bare])
         self.assertIsInstance(none, cmv.NoChat)
         self.assertIn("no chat id", str(none))
         self.assertEqual(len(calls), 1)
+
+
+class StartPlace(unittest.TestCase):
+    """Run 46523868758: with cloud.autoCloud on the new chat starts on AutoCloud; the start read moved it to local."""
+
+    def run_main(self, reads):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        app = make_app(root, {"CMUX_NEXT_SOCKET_PATH": "/side/control.sock"})
+        out = root / "out"
+        out.mkdir()
+        store = root / "token-store.json"
+        store.write_text(json.dumps({"accessToken": "a"}))
+        (out / "token-store-path").write_text(str(store))
+        answers = iter(reads)
+        moves = []
+
+        def fake_move(cli, env, sid, frm, to, out, n, agent=False):
+            moves.append((frm, to))
+            return {"ok": False, "why": "stop here"}
+
+        argv = ["x", "--app", str(app), "--folder", str(root), "--out", str(out)]
+        with mock.patch.object(cmv, "call", lambda *a, **k: (0, {}, "cmux 1.0")), \
+                mock.patch.object(cmv, "start_chat", lambda *a: "s1"), \
+                mock.patch.object(cmv, "read_place", lambda *a: next(answers)), \
+                mock.patch.object(cmv, "move", fake_move), mock.patch.object(cmv, "DIRECTIONS", [("local", "cloud")]), \
+                mock.patch.object(cmv.time, "sleep"), mock.patch("sys.argv", argv), mock.patch("builtins.print"):
+            code = cmv.main()
+        return code, json.loads((out / "result.json").read_text()), moves
+
+    def test_a_chat_started_on_autocloud_is_moved_local_then_the_journey_runs(self):
+        local = {"status": "already", "from": "local", "to": "local"}
+        code, receipt, moves = self.run_main([
+            ("moved", {"status": "moved", "from": "auto", "to": "local"}), ("moving", {}), ("already", local)])
+        self.assertEqual(receipt["start_place"], "auto")
+        self.assertEqual(receipt["start_read_tries"], 3)
+        self.assertEqual(moves, [("local", "cloud")])
+        self.assertEqual(code, 1)  # the faked move stops it
+
+    def test_a_chat_that_starts_local_reads_already(self):
+        _, receipt, moves = self.run_main([("already", {"status": "already", "from": "local", "to": "local"})])
+        self.assertEqual(receipt["start_place"], "local")
+        self.assertEqual(moves, [("local", "cloud")])
+
+    def test_a_refused_start_read_still_fails(self):
+        code, receipt, moves = self.run_main([("exit 1: refused", {})])
+        self.assertEqual(code, 1)
+        self.assertEqual(moves, [])
 
 
 class PauseResume(unittest.TestCase):

@@ -1308,7 +1308,7 @@ async fn places(hub: &Hub) -> (Option<PathBuf>, PathBuf, ProfileSources) {
     (dir, home, config.profile_sources.clone())
 }
 
-pub(super) async fn handle(
+pub(crate) async fn handle(
     hub: &Arc<Hub>,
     origin: Origin,
     m: &str,
@@ -1659,6 +1659,9 @@ pub(super) async fn handle(
         method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD => {
             let secret = need("secret")?;
             let label = text("label").map(str::to_owned);
+            // The token itself is refused as `add` refuses it (route.secret_inline), before it is
+            // read: since cmux#57418 the read below came first and said secret_unresolved.
+            routes::reference_check(&secret).map_err(|e| route_error(&e))?;
             // Asked of Anthropic before it is saved, so Settings never says Connected for Cloud on a
             // token every Cloud chat then fails on (cmux#57418). Anthropic not answering saves anyway.
             let reference = secret.clone();

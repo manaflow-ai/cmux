@@ -213,3 +213,19 @@ fn a_call_past_its_declared_bound_stalls_the_turn_from_that_bound() {
     assert_eq!(stalled_since(1_000, 0, false, 700_000, after, Some(610_000)), Some(1_000));
     assert_eq!(stalled_since(1_000, 0, true, 700_000, None, Some(610_000)), Some(610_000));
 }
+
+#[test]
+fn a_model_retry_names_the_activity() {
+    let retry = |r: Value| json!({"sessionUpdate": "session_info_update", "_meta": {"acpmux": {"modelRetry": r}}});
+    let u =
+        retry(json!({"attempt": 3, "maxRetries": 10, "errorStatus": 429, "error": "rate_limit"}));
+    assert_eq!(activity_of(&u), Some("Model retrying: 429 rate_limit (attempt 3 of 10)".into()));
+    let u = retry(json!({"attempt": 1, "errorStatus": null, "error": null}));
+    assert_eq!(activity_of(&u), Some("Model retrying: refused (attempt 1)".into()));
+    // Other info updates (a title, a goal) say nothing.
+    assert_eq!(activity_of(&json!({"sessionUpdate": "session_info_update", "title": "t"})), None);
+    let mut doing = TurnActivity::default();
+    doing.note(&u, 0);
+    assert_eq!(doing.activity.as_deref(), Some("Model retrying: refused (attempt 1)"));
+    assert!(!doing.tool_in_flight());
+}

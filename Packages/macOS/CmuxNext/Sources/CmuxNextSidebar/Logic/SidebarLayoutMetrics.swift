@@ -4,7 +4,7 @@ public import Foundation
 
 /// Row metrics. Values come from CmuxNextDesign `Metrics` tokens; see
 /// `standard`. Kept as a plain value so layout stays pure.
-public nonisolated struct SidebarLayoutMetrics: Hashable, Sendable {
+public nonisolated struct SidebarLayoutMetrics: Hashable, Sendable, Encodable {
     public var topPadding: CGFloat
     public var bottomPadding: CGFloat
     public var sectionHeaderHeight: CGFloat
@@ -144,8 +144,8 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     public var showsTimestamps = false
     /// `sidebar.showColors`: off, a row draws no workspace color (`WorkspaceIcon.uncolored`).
     public var showsColors = true
-    /// `workspaceColors.indicatorStyle`: a colored row's dot, leading rail or full-row fill (#25653).
-    public var colorIndicator: WorkspaceColorIndicatorStyle = .leftRail
+    /// `workspaceColors.indicatorStyle`: a colored row's glass tint, dot, leading rail or full-row fill (#25653).
+    public var colorIndicator: WorkspaceColorIndicatorStyle = .glass
     /// The start of today: the last-activity element shows a time for today,
     /// else a date. A day, not the current time, so options stay equal.
     /// With `relativeTimes`, the current minute instead.
@@ -177,7 +177,8 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     /// The session tree's chat history (`SidebarChatHistoryState`): Pinned above the workspaces,
     /// Earlier under them. Nil (the tree off, or a filter) draws neither.
     public var chatHistory: SidebarChatHistoryState?
-    /// The Done fold: workspaces marked Done fold into a "Done (N)" row at the end of their list.
+    /// The Done fold: workspaces marked Done fold into a "Done (N)" row at the end of their list. Off in the app
+    /// (`SidebarModel.foldsDone`): a Done workspace keeps its place.
     public var foldsDone = false
     /// Settled chats (`sidebar.settleFinished`, `SidebarSettlePlanner`): these rows fold into a "Settled (N)" row at the
     /// end of their list, before the Done row. Empty (the setting off, the default) draws every row in place.
@@ -235,7 +236,7 @@ nonisolated extension SidebarLayoutOptions {
         if !showsColors {
             content.icon = content.icon?.uncolored
         } else if colorIndicator != .dot, let color = ws.color ?? ws.icon?.color {
-            // The rail or the fill says the color, so a bare swatch would say it twice; a symbol or emoji stays.
+            // The glass, the rail or the fill says the color, so a bare swatch would say it twice; a symbol or emoji stays.
             (content.rowColor, content.colorStyle) = (color, colorIndicator)
             if case .swatch? = content.icon { content.icon = nil }
         }

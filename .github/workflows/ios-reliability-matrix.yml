@@ -170,7 +170,7 @@ jobs:
   # Every other event (push, nightly, dispatch) runs everything.
   scope:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 3
     outputs:
       protocol: ${{ steps.scope.outputs.protocol }}
@@ -205,7 +205,7 @@ jobs:
     needs: [scope]
     if: ${{ !cancelled() && needs.scope.outputs.protocol != 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') }}
     name: protocol cells (Linux)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -248,6 +248,15 @@ jobs:
         working-directory: cmux-next-ios/rust
         run: |
           set -o pipefail
+          mkdir -p "$RUNNER_TEMP/matrix"
+          # Held while the tree has no such test: #73277 put the phone and its Mac host back to the 11-22 code, from
+          # before the bench (#51471, 11-23). It gates again by itself once a replay brings the test back.
+          if [ ! -f crates/cmux-mobile-host/tests/scroll_to_display.rs ]; then
+            echo "SCROLL-GATE held: crates/cmux-mobile-host/tests/scroll_to_display.rs is not in this tree (removed by #73277); gates again when it is back" \
+              | tee "$RUNNER_TEMP/matrix/scroll.log"
+            echo "::notice::scroll-to-display gate held: its test is not in this tree (removed by #73277)"
+            exit 0
+          fi
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --release --locked -p cmux-mobile-host --test scroll_to_display -- --ignored --nocapture --test-threads=1 \
             2>&1 | tee "$RUNNER_TEMP/matrix/scroll.log"
@@ -393,9 +402,14 @@ jobs:
             echo "::warning::no simulator from the matrix cells step; the tick cells read not run"
             exit 0
           fi
-          # The same derived data: the build above is reused, only the tests run.
-          xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$UDID,arch=arm64" \
-            -enableCodeCoverage NO -derivedDataPath "$RUNNER_TEMP/dd-ios-sim" CODE_SIGNING_ALLOWED=NO \
+          # The same derived data as the cells step (it read $RUNNER_TEMP/dd-ios-sim, not the slot, and so rebuilt on
+          # a slotted runner): its products are reused with test-without-building, only the tests run (ask-8897af0345).
+          derived="${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP/dd-ios-sim}"
+          action="test"
+          if compgen -G "$derived/Build/Products/*.xctestrun" >/dev/null; then action=test-without-building; fi
+          echo "tick cells: xcodebuild $action"
+          xcodebuild "$action" -scheme CmuxMobileKit-Package -destination "id=$UDID,arch=arm64" \
+            -enableCodeCoverage NO -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO \
             -only-testing:CmuxMobileLiveTests/TickHarnessCellsTests \
             2>&1 | tee "$RUNNER_TEMP/matrix/tick.log" || true
 
@@ -418,7 +432,7 @@ jobs:
     name: matrix report
     needs: [protocol, ios]
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && (!cancelled()) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2

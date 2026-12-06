@@ -366,6 +366,36 @@ async fn session_hook_callbacks_use_the_control_stream() {
     }
 }
 
+/// TaskStop on a daemon task (`bg-…`, a task acpmux runs) reaches the session-tool hook, which
+/// turns it away with the call that does stop it, `acpmux bg stop`: Claude Code's TaskStop knows
+/// only its own tasks, and a Chief subagent (the lead of its chat, no `agent_id`) with no
+/// `bg_stop` tool left its CI waiters running (2026-12-03). Claude Code's own task ids run as
+/// asked.
+#[tokio::test]
+async fn task_stop_on_a_daemon_task_names_the_call_that_stops_it() {
+    let home = tempfile::tempdir().unwrap();
+    let t = Translator::new("acp-1".into(), "default", "sonnet", "default");
+    t.plugin_hook_home.set(home.path().into()).unwrap();
+    #[cfg(unix)]
+    let pre_tool = hook_callback::SYNC_CALLBACK;
+    #[cfg(not(unix))]
+    let pre_tool = hook_callback::TOOL_CALLBACK;
+    let mut call = callback("stop-task", pre_tool, "PreToolUse");
+    call["request"]["input"]["cwd"] = json!(home.path());
+    call["request"]["input"]["tool_name"] = json!("TaskStop");
+    call["request"]["input"]["tool_input"] = json!({"task_id": "bg-c7f82946738c"});
+    t.inbound(&call).await;
+    let reply = answer_to(&t, "stop-task").await;
+    let out = &reply["response"]["response"]["hookSpecificOutput"];
+    assert_eq!(out["permissionDecision"], "deny", "{reply}");
+    let why = out["permissionDecisionReason"].as_str().unwrap_or_default();
+    assert!(why.contains("`acpmux bg stop bg-c7f82946738c`"), "{why}");
+    // Claude Code's own background shell: TaskStop stops it as asked.
+    call["request"]["input"]["tool_input"] = json!({"task_id": "b7x2k1q"});
+    t.inbound(&call).await;
+    assert_eq!(answer_to(&t, "stop-task").await["response"]["response"], json!({}));
+}
+
 /// Harness magic `continue` on: a goal chat's later stop goes to the check again while its folder
 /// changes, and ends the turn once a stop finds nothing changed; the turn's counts ride on the
 /// prompt result's `_meta.harnessMagic.continue`.

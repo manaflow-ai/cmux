@@ -139,7 +139,8 @@ impl Hub {
                  fewer are"
             );
         }
-        let notices = self.without_link_only_deaths(notices).await;
+        let mut notices = self.without_link_only_deaths(notices).await;
+        self.overloaded_not_dead(&mut notices);
         for n in notices.iter().filter(|n| n.deaths >= MAX_DEATHS) {
             tracing::warn!(lane = %n.key, host = %n.host, parent = %n.parent, deaths = n.deaths,
                 window_min = WINDOW_MS / 60_000, max = MAX_DEATHS, handed_over = intensity_on(),
@@ -153,7 +154,7 @@ impl Hub {
             match self.lane_death_to_parent(parent, &n, now_ms).await {
                 Ok(()) => {
                     tracing::info!(lane = %n.key, host = %n.host, parent = %n.parent,
-                        why = n.dead.why, "lane death told to its starter");
+                        why = n.why(), "lane death told to its starter");
                     watch.told(&n);
                 }
                 Err(e) => {
@@ -211,6 +212,28 @@ impl Hub {
             .collect()
     }
 
+    /// Each notice whose machine does not answer, told overloaded instead when that machine's last
+    /// health reading, through its direct link or the mesh hub, was at or past its cores
+    /// (`lane_death_watch::overloaded_why`).
+    fn overloaded_not_dead(&self, notices: &mut [Notice]) {
+        for n in notices.iter_mut().filter(|n| n.dead.host_down) {
+            let direct = self.peer_by_name(&n.host).map(|p| p.summary()).and_then(|r| {
+                let at = r.get("healthAt").and_then(Value::as_u64)?;
+                let health = r.get("health").filter(|h| !h.is_null())?;
+                Some((at, health.clone()))
+            });
+            let hub = self.mesh_book_last_health(&n.host);
+            // The newer of the two readings.
+            let last = match (direct, hub) {
+                (Some(a), Some(b)) => Some(if b.0 > a.0 { b } else { a }),
+                (a, b) => a.or(b),
+            };
+            n.overloaded = last.and_then(|(at, health)| {
+                crate::lane_death_watch::overloaded_why(&health, Some(at))
+            });
+        }
+    }
+
     /// Whether machine `host`, whose rows here read `unreachable`, answers on a route other than
     /// this daemon's direct link: the link was closed for disuse (`idle_parked`), or the mesh hub
     /// heard its heartbeat within `peer_link::BEAT_FRESH_MS` (`mesh_book_beat`, ssh peers too).
@@ -231,7 +254,7 @@ impl Hub {
     ) -> Result<(), RpcError> {
         let provenance = json!({
             "kind": KIND, "from": n.key, "fromName": n.name, "to": p.id, "host": n.host,
-            "why": n.dead.why, "since": n.dead.since_ms, "route": n.route,
+            "why": n.why(), "since": n.dead.since_ms, "route": n.route,
         });
         let blocks = vec![json!({"type": "text", "text": n.text(now_ms)})];
         let (tx, rx) = oneshot::channel();
