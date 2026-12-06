@@ -114,7 +114,7 @@ final class WorkspacesListControl {
     /// Where the list's visible area ends (above the tab bar), in the list's space.
     var visibleBottom: CGFloat { controller?.visibleBottom ?? .infinity }
 
-    /// Reveal Workspace in List: the item scrolls to the middle.
+    /// Reveal Workspace in List: the item scrolls to the middle and flashes once.
     func reveal(_ itemID: String) {
         controller?.reveal(itemID)
     }
@@ -1504,27 +1504,35 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         return collectionView.bounds.height - collectionView.adjustedContentInset.bottom
     }
 
-    /// The item in the middle of the list, VoiceOver moved onto it. No fill is painted on the
-    /// row: a row drawn as pressed when nobody touched it is the after-effect highlight
-    /// `RowPressStyle` removed (Aziz, 2026-12-05).
+    /// The item in the middle of the list, then a press fill that fades on its cell.
     func reveal(_ itemID: String) {
         guard let collectionView, let indexPath = dataSource?.indexPath(for: itemID) else { return }
-        let announce = { [weak collectionView] in
+        let flash = { [weak collectionView] in
             guard let cell = collectionView?.cellForItem(at: indexPath) else { return }
+            let fill = UIView(frame: cell.bounds)
+            fill.backgroundColor = theme.colors.fillPressed.uiColor
+            fill.isUserInteractionEnabled = false
+            fill.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            fill.accessibilityIdentifier = "workspaces.revealed"
+            cell.addSubview(fill)
+            // A fade, not motion: kept under Reduce Motion too. The fill holds a moment first.
+            UIView.animate(withDuration: 1.2, delay: 0.4, options: [.curveEaseOut], animations: { fill.alpha = 0 }) { _ in
+                fill.removeFromSuperview()
+            }
             UIAccessibility.post(notification: .layoutChanged, argument: cell)
         }
         // Reduce Motion: the list jumps there.
         guard !UIAccessibility.isReduceMotionEnabled else {
             collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
             collectionView.layoutIfNeeded()
-            return announce()
+            return flash()
         }
         let animator = theme.motion.smooth.animator()
         animator.addAnimations {
             collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
             collectionView.layoutIfNeeded()
         }
-        animator.addCompletion { _ in announce() }
+        animator.addCompletion { _ in flash() }
         animator.startAnimation()
     }
 
