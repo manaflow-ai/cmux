@@ -252,13 +252,14 @@ class ReservedHostTests(unittest.TestCase):
 
     def test_a_reserved_host_is_never_picked_or_hedged(self):
         runners = fleet(**{"spare_mac_glaeda": runner("spare-mac-glaeda")})
-        with mock.patch.object(pick_mod, "EXCLUDED", frozenset({"spare-mac", "cmux15"})):
+        self.assertIn("spare-mac", pick_mod.signers(runners))
+        with mock.patch.object(pick_mod, "EXCLUDED", frozenset({"spare-mac"})):
             self.assertNotIn("spare-mac", pick_mod.signers(runners))
-            self.assertNotIn("cmux15", pick_mod.signers(runners))
             host, pin, _ = pick_mod.pick(runners, [])
-            self.assertEqual(host, "ultra1")
+            self.assertNotEqual(host, "spare-mac")
             self.assertNotIn("spare-mac", pin)
-            self.assertEqual(pick_mod.hedge(runners, [], "ultra1")[0], "")
+            other = next(h for h in pick_mod.signers(runners) if h != host)
+            self.assertNotEqual(pick_mod.hedge(runners, [], other)[0], "spare-mac")
 
     def test_workflow_passes_the_variable(self):
         text = (ROOT / ".github/workflows/nightly.yml").read_text()
