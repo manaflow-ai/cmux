@@ -41,7 +41,12 @@ const PANE = `
     <span data-expect="default" data-name="file on another machine" class="cv-chip is-path is-elsewhere"><span class="cv-chip__label">notes.md</span></span>
     <a data-expect="pointer" data-name="app link" class="cv-link is-app" href="cmux://open">open</a>
     <button data-expect="pointer" data-name="needs-you link" type="button" class="cv-link is-needs-you"><svg class="acpmux-needs-you-mark"></svg>Needs you</button>
-    <button data-expect="default" data-name="started chat chip" type="button" class="acpmux-started-chip">a chat</button>
+    <button data-expect="pointer" data-name="started chat chip" type="button" class="acpmux-started-chip">a chat</button>
+    <a data-expect="pointer" data-name="cmux chat link" class="cv-cmux-link acpmux-started-chip" href="cmux://chat/1">A chat</a>
+    <span data-expect="default" data-name="tool badge" class="cv-cmux-link acpmux-started-chip cv-tool-badge">Browser</span>
+    <a data-expect="pointer" data-name="commit link" class="cv-sha" href="https://github.com/o/r/commit/abc1234">abc1234</a>
+    <a data-expect="pointer" data-name="link with a time" class="cv-link" href="https://example.com"><span data-expect="pointer" data-name="time in a link" class="cv-time-hover">15:04 UTC</span></a>
+    <span data-expect="help" data-name="time in text" class="cv-time-hover">15:04 UTC</span>
     <sup class="cv-fnref"><button data-expect="default" data-name="footnote mark" type="button">1</button></sup>
   </div>
   <!-- An image thumbnail's button shows zoom-in, and so does the image in it. -->
