@@ -50,6 +50,9 @@ BRANCH_PREFIX = "next-batch/"
 WORKFLOW = "cmux-next-batch.yml"
 HEAVY_WORKFLOW = "cmux-next.yml"
 TUI_WORKFLOW = "cmux-tui-artifacts.yml"
+# Re-pins the app FFI after a merge; its push trigger never fires for a job-token
+# merge, so after_landing dispatches it (a no-op when nothing newer is published).
+REPIN_WORKFLOW = "app-ffi-repin.yml"
 # A group's extra lanes (docs/ci/cmux-next-batch.md#groups), dispatched on its branch.
 WEB_WORKFLOW = "cmux-next-web.yml"
 # The base's own web verdict: since 2026-11-21 feat-cmux-next's ci-web.yml runs in the post-merge batch tier (suite
@@ -2177,12 +2180,13 @@ class Controller:
     def risk_evidence(self, pr: PullRequest) -> str:
         """Why the head's `risk evidence` doesn't let it land ("" unless its newest finished run is red).
 
-        The newest run that was not skipped decides, as in scripts/gh-merge-green. A newer event (a description
-        edit, a sign-off label, ready for review) cancels the grade in flight on the same head (risk-tier.yml's
-        cancel-in-progress), so an older cancelled run is superseded, never red: reading every run held such a
-        head forever. The same-named `person-pass` job is skipped on every agent pull request; skipped runs only
-        decide when nothing else ran. A queued or running one is not waited for: since cmux#69412 its findings
-        are warnings and the job passes (Leo, 2026-11-30: "dude stop having the risk evidence gate")."""
+        The newest run that was not skipped decides, as in the per-PR lander's own risk evidence gate
+        (`scripts/gh-merge-*`). A newer event (a description edit, a sign-off label, ready for review) cancels the
+        grade in flight on the same head (risk-tier.yml's cancel-in-progress), so an older cancelled run is
+        superseded, never red: reading every run held such a head forever. The same-named `person-pass` job is
+        skipped on every agent pull request; skipped runs only decide when nothing else ran. A queued or running
+        one is not waited for: since cmux#69412 its findings are warnings and the job passes (Leo, 2026-11-30:
+        "dude stop having the risk evidence gate")."""
         try:
             runs = self.gh.api(f"repos/{self.args.repo}/commits/{pr.sha}/check-runs?check_name=risk%20evidence&per_page=100") or {}
         except RuntimeError as error:
@@ -2254,7 +2258,7 @@ class Controller:
                 break
             except RuntimeError as error:
                 log(f"could not queue the next batch on {ref}: {error}")
-        for workflow in (HEAVY_WORKFLOW, TUI_WORKFLOW):
+        for workflow in (HEAVY_WORKFLOW, TUI_WORKFLOW, REPIN_WORKFLOW):
             try:
                 self.gh.dispatch(workflow, BASE)
             except RuntimeError as error:

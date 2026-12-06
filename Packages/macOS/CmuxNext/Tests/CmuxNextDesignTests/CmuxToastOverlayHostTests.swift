@@ -10,7 +10,7 @@ import Testing
 /// says, on the toast role's glass, bottom-center, the newest lowest, clear of the views toasts
 /// avoid (the agent chat's composer, #37545), with their Undo, Details and close buttons.
 @MainActor
-@Suite(.serialized, .closesItsWindows)
+@Suite(.serialized, .closesItsWindows, .inTreePagesOff)
 struct CmuxToastOverlayHostTests {
     private static func window(height: CGFloat = 400) -> NSWindow {
         NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: height), styleMask: [.borderless],

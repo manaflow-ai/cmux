@@ -40,7 +40,8 @@ extension ActionRegistry {
                                        header: (title: String, subtitle: String?, image: NSImage?)? = nil,
                                        workspace: String? = nil, style: BrowserProfileMenuStyle = .card,
                                        account: (name: String, image: NSImage?)? = nil,
-                                       images: [String: NSImage] = [:]) -> NSMenu {
+                                       images: [String: NSImage] = [:],
+                                       profileSwitchAction: ActionID = "browserProfile.moveTab") -> NSMenu {
         let target = ActionTargetRef(kind: .tab, id: tabKey)
         let menu = NSMenu()
         if let header {
@@ -75,7 +76,7 @@ extension ActionRegistry {
                 menu.addItem(item)
                 continue
             }
-            guard let item = makeContextMenuItem(for: "browserProfile.moveTab", in: .browserPage, target: target,
+            guard let item = makeContextMenuItem(for: profileSwitchAction, in: .browserPage, target: target,
                                                  arguments: ["browserProfile": .string(profile.id)], title: profile.title) else { continue }
             if let image = images[profile.id] { item.image = image }
             menu.addItem(item)

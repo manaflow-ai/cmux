@@ -1,14 +1,14 @@
-import { MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
-import { CLOUD_PLANS, cloudSizeWords, isCloudSize, type CloudPlanId, type CloudPlanView } from "../cloudPlans";
+import { MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../../../ui/Menu";
+import { CLOUD_PLANS, isCloudSize, type CloudPlanId, type CloudPlanView } from "../cloudPlans";
+import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
-import { cloudSizeRows, cloudSizeShort } from "./cloudOptionsModel";
+import { cloudPlanBadgeName, cloudSizeCompact, cloudSizeRows } from "./cloudOptionsModel";
 import type { CloudOptionsSectionProps } from "./types";
 
 const DEFAULT = "";
 
-/// The machine a Cloud start takes: Default (Settings > Cloud > Default Machine Size, the host applies it) or a
-/// ladder size. Sizes past the plan's largest (`cloudMachine.list` `plan.max_size`) are disabled and say which plan
-/// includes them; the section ends with that plan's Upgrade, which opens its checkout (`cloud.plan.subscribe`).
+/// The machine size submenu: Default at the top, a divider, then compact one-line CPU / memory rows.
+/// Sizes past the plan's largest carry a compact `[lock Tier]` pill and open that tier's upgrade checkout on click.
 export function MachineSizeSection({
   value,
   onChange,
@@ -18,11 +18,11 @@ export function MachineSizeSection({
 }: CloudOptionsSectionProps & { plan: CloudPlanView; onUpgrade(plan: CloudPlanId): void }) {
   const t = useT();
   const rows = cloudSizeRows(plan);
+  const allLocked = rows.every((row) => row.locked);
   const picked =
     isCloudSize(value.size) && rows.some((row) => row.size === value.size && !row.locked) ? value.size : DEFAULT;
-  const upgrade = rows.find((row) => row.locked && row.upgradePlan)?.upgradePlan;
   return (
-    <MenuGroup label={t("cloudOptions.size")}>
+    <>
       <MenuRadioGroup
         value={picked}
         onValueChange={(size) => {
@@ -31,33 +31,50 @@ export function MachineSizeSection({
           else if (rows.some((row) => row.size === size && !row.locked)) onChange({ size });
         }}
       >
-        <MenuRadioItem value={DEFAULT} disabled={disabled}>
-          <span className="acpmux-menu-text">
+        <MenuRadioItem value={DEFAULT} disabled={disabled || allLocked}>
+          <span className="acpmux-cloud-size-row">
             <span className="acpmux-menu-label">{t("cloudOptions.sizeDefault")}</span>
-            <span className="acpmux-menu-description">{t("cloudOptions.sizeDefaultDetail")}</span>
           </span>
         </MenuRadioItem>
-        {rows.map((row) => (
-          <MenuRadioItem
-            key={row.size}
-            value={row.size}
-            disabled={disabled || row.locked}
-            {...(row.locked && row.upgradePlan
-              ? { reason: t("cloudStart.sizeLocked.upgrade", { plan: CLOUD_PLANS[row.upgradePlan].name }) }
-              : {})}
-          >
-            <span className="acpmux-menu-text" data-cloud-size={row.size} data-locked={row.locked || undefined}>
-              <span className="acpmux-menu-label">{cloudSizeShort(row.size)}</span>
-              <span className="acpmux-menu-description">{cloudSizeWords(row.size, t)}</span>
-            </span>
-          </MenuRadioItem>
-        ))}
+        <MenuSeparator />
+        {/* visible-only-ok: fixed 5-item cloud size ladder (sm..2xl) */}
+        {rows.map((row) =>
+          row.locked ? (
+            <MenuItem
+              key={row.size}
+              disabled={disabled || !row.upgradePlan}
+              data-value={`cloudOptions.size.${row.size}`}
+              {...(row.upgradePlan
+                ? {
+                    onSelect: () => onUpgrade(row.upgradePlan!),
+                    title: t("cloudStart.sizeLocked.upgrade", { plan: CLOUD_PLANS[row.upgradePlan].name }),
+                  }
+                : {})}
+            >
+              <span className="acpmux-cloud-size-row" data-cloud-size={row.size} data-locked="">
+                <span className="acpmux-menu-label">{cloudSizeCompact(row.size)}</span>
+                {row.upgradePlan ? (
+                  <span className="acpmux-cloud-size-badge" data-plan-lock={row.upgradePlan}>
+                    <LockIcon />
+                    <span>{cloudPlanBadgeName(row.upgradePlan)}</span>
+                  </span>
+                ) : (
+                  // Fallback when no self-serve plan includes this size: a bare lock, nothing to buy.
+                  <span className="acpmux-cloud-size-badge" data-plan-lock="">
+                    <LockIcon />
+                  </span>
+                )}
+              </span>
+            </MenuItem>
+          ) : (
+            <MenuRadioItem key={row.size} value={row.size} disabled={disabled}>
+              <span className="acpmux-cloud-size-row" data-cloud-size={row.size}>
+                <span className="acpmux-menu-label">{cloudSizeCompact(row.size)}</span>
+              </span>
+            </MenuRadioItem>
+          ),
+        )}
       </MenuRadioGroup>
-      {upgrade && !disabled ? (
-        <MenuItem data-value="cloudOptions.upgrade" onSelect={() => onUpgrade(upgrade)}>
-          {t("cloudStart.sizeLocked.upgrade", { plan: CLOUD_PLANS[upgrade].name })}
-        </MenuItem>
-      ) : null}
-    </MenuGroup>
+    </>
   );
 }

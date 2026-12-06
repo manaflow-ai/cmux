@@ -131,9 +131,12 @@ export const CELLS: Cell[] = [
   {
     id: "claude-memory-codeword",
     agent: "claude",
-    signIn: "the machine's own (team gateway): the codeword comes only from the carried CLAUDE.md",
-    proof: "live",
-    args: ["--agent", "claude", "--start-via", "app", "--cmux", "$CMUX_BIN", "--memory-codeword"],
+    // On the model stub (#70171 took the matrix's real logins away): its codeword turn answers from the request's own
+    // instructions, so only a CLAUDE.md that reached the agent can name the codeword. Run 46505215251 failed asking a
+    // real model with "No cmux inference gateway is online for this team".
+    signIn: "a made-up login copied as the app copies it, the model stub: the codeword comes only from the carried CLAUDE.md",
+    proof: "stubbed",
+    args: ["--agent", "claude", "--model", "stub", "--start-via", "app", "--cmux", "$CMUX_BIN", "--memory-codeword"],
     needs: { env: "CMUX_BIN", why: "a cmux CLI for the push and the carrier dial the app's start goes over" },
     must: [PUSH_STEP, REPLY_STEP],
   },
@@ -304,8 +307,16 @@ export function main(argv: string[]): number {
     console.error(`unknown cells: ${unknown.join(", ")} (--list names them)`);
     return 2;
   }
+  // No LLM is called in CI/CD (Lawrence, 2026-12-03): a `live` cell asks a real model, so CI never runs one.
+  const inCi = process.env.GITHUB_ACTIONS === "true";
+  const live = inCi ? (want ?? []).filter((id) => CELLS.some((c) => c.id === id && c.proof === "live")) : [];
+  if (live.length) {
+    console.error(`live cells ask a real model and never run in CI: ${live.join(", ")}`);
+    return 2;
+  }
   // The bench is never part of a default run: it is long and makes many machines; name it in --cells.
-  const cells = want ? CELLS.filter((c) => want.includes(c.id)) : CELLS.filter((c) => c.proof !== "bench");
+  const cells = want ? CELLS.filter((c) => want.includes(c.id))
+    : CELLS.filter((c) => c.proof !== "bench" && !(inCi && c.proof === "live"));
   // The default is a folder mkdtemp makes, never a guessable /tmp name another account could make first.
   const given = argValue("--out", argv);
   const out = given ? path.resolve(given) : mkdtempSync(path.join(os.tmpdir(), "cloud-chat-matrix-"));

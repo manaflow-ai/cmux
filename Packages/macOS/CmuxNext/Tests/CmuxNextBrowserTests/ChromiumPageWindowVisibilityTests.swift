@@ -12,7 +12,7 @@ import Testing
 ///
 /// The stand-in page window answers what AppKit answered for the occluded child (`own*`) and carries the fork's
 /// embedded flag; the stand-in parent is the cmux window, visible on the active Space unless a test says otherwise.
-@MainActor @Suite struct ChromiumPageWindowVisibilityTests {
+@MainActor @Suite(.inTreePagesOff) struct ChromiumPageWindowVisibilityTests {
     class StandInPageWindow: NSWindow {
         var embedded = true
         var ownOcclusion: NSWindow.OcclusionState = []
@@ -73,6 +73,7 @@ import Testing
         // The cmux window really leaves the screen (minimized, another Space): the page goes too.
         parent.state = []
         parent.activeSpace = false
+        ChromiumPageWindowVisibility.invalidateCachedState(for: parent)
         #expect(!page.occlusionState.contains(.visible))
         #expect(!page.isOnActiveSpace)
     }
@@ -101,6 +102,7 @@ import Testing
         let parent = Self.parent(of: page)
         #expect(page.isOnActiveSpace)
         parent.activeSpace = false
+        ChromiumPageWindowVisibility.invalidateCachedState(for: parent)
         #expect(!page.isOnActiveSpace)
     }
 

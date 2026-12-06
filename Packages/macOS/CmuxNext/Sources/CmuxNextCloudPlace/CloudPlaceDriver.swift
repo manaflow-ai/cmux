@@ -104,6 +104,9 @@ public final class CloudPlaceDriver {
 
     public init(place: CloudPlaceFlows, host: any CloudPlaceHost) { self.place = place; self.host = host }
 
+    /// Why `chatPlace.set` to Auto starts nothing while AutoCloud is gated off (`labs.autoCloud`).
+    public nonisolated static let autoCloudUnavailable = "AutoCloud is not available yet."
+
     private func chat(_ id: String) -> CloudPlaceChat? { host?.placeChats().first { $0.id == id } }
 
     /// The chats an action's `sessions` names (comma-joined, as the pane forwards them); none when it names none.
@@ -125,6 +128,8 @@ public final class CloudPlaceDriver {
     @discardableResult
     public func setMode(_ mode: String, tab: String?, session: String? = nil, claims: CloudPlaceClaims = .init()) -> CloudPlaceRefusal? {
         guard ["local", "cloud", "auto"].contains(mode), let chat = chat(tab: tab, session: session) else { return nil }
+        // AutoCloud is gated behind labs.autoCloud until launch (``CloudPlaceFlows/autoAllowed``).
+        if mode == "auto" && !place.autoAllowed() { return .refused(CloudPlaceDriver.autoCloudUnavailable) }
         // A chat mid-move keeps its mode and its move (Cancel stops that): any mode picked now would either start a move beside
         // it or be recorded while the running move lands the chat elsewhere (Local picked while it moves to Cloud).
         if busy(chat) { return .moving }
@@ -314,6 +319,8 @@ public final class CloudPlaceDriver {
     /// Reads the daemon's verdict, then asks Rust what to do with each Auto chat and runs the moves it names.
     public func evaluate() {
         guard signals != nil, let host else { return }
+        // AutoCloud is gated behind labs.autoCloud until launch: with it off, no Auto pass runs and no Auto move starts.
+        guard place.autoAllowed() else { tick.cancel(); return }
         // A chat kept on Auto whose tab is not listed yet (a relaunch, before its daemon answers) is read at the next tick.
         guard host.placeChats().contains(where: { place.mode(of: $0.session) == "auto" }) || place.modes.values.contains("auto") else { tick.cancel(); return }
         tick.schedule(after: .seconds(Self.interval)) { @MainActor [weak self] in self?.evaluate() }

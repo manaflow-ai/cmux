@@ -26,6 +26,7 @@ import {
 import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { CommandRow } from "./CommandRow";
 import { ToolRow } from "./ToolRow";
+import { tagWord } from "./tagWord";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -146,8 +147,9 @@ for (const [name, Row] of [
 
   test(`${name}: a failed call has an accessible mark and a stopped call names its state inline`, async () => {
     const failed = await render(<Row item={call({ state: "failed", endedAt: STARTED + 1_000 })} />);
-    // Clipped away on screen (conversation.css `.cv-tool .cv-command__failed`), read aloud.
-    expect(failed.querySelector(".cv-command__failed")!.textContent).toBe(translate("tools.failed"));
+    // Clipped away on screen (conversation.css `.cv-tool .cv-command__failed`), read aloud. It draws
+    // as a status tag, first letter up (tagWord.ts).
+    expect(failed.querySelector(".cv-command__failed")!.textContent).toBe(tagWord(translate("tools.failed")));
     await act(async () => root!.unmount());
     root = undefined;
     const stopped = await render(

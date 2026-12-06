@@ -4,6 +4,133 @@
 #[allow(unused_imports)]
 use super::*;
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FeedListParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<FeedListParamsState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#type: Option<FeedListParamsType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<FeedKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_response: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poster_kind: Option<FeedPosterKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<FeedListParamsOrder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_by: Option<FeedListParamsGroupBy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<FeedItemId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FeedListResultGroupsItem {
+    pub key: String,
+    pub label: String,
+    pub items: Vec<FeedItemId>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FeedListResult {
+    pub items: Vec<FeedItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub groups: Option<Vec<FeedListResultGroupsItem>>,
+    pub next: Option<FeedItemId>,
+    pub revision: String,
+}
+
+wire_errors! {
+    /// The error codes feed.list declares.
+    FeedListError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+    }
+}
+
+wire_op! {
+    /// Post a notice or a request to the user's feed. A request waits for one answer from the user (use feed.watch or --wait).
+    FeedPostOp {
+        name: "feed.post",
+        class: Mutation,
+        idempotency: Required,
+        owner: "cloud:FeedDO",
+        risk: "mutate-own",
+        principals: [Session, Install],
+        params: FeedPostParams,
+        result: FeedPostResult,
+        error: FeedPostError,
+    }
+}
+
+wire_enum! {
+    FeedPostParamsType {
+        Notice = "notice",
+        Request = "request",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FeedPostParamsPoster {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<FeedPosterKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FeedPostParams {
+    pub r#type: FeedPostParamsType,
+    pub kind: FeedKind,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub prompt: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub answer_schema: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<FeedPriority>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dedupe_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<FeedContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<FeedAttachment>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actions: Option<Vec<FeedAction>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<FeedOpen>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poster: Option<FeedPostParamsPoster>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FeedPostResult {
+    pub item: FeedItem,
+    pub deduped: bool,
+}
+
 wire_errors! {
     /// The error codes feed.post declares.
     FeedPostError {
@@ -775,126 +902,4 @@ wire_op! {
         result: HomeConversationCommit,
         error: GrantRevokeError,
     }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct GrantRevokeParams {
-    pub conversation: ConversationId,
-    pub grant_id: String,
-}
-
-wire_errors! {
-    /// The error codes grant.revoke declares.
-    GrantRevokeError {
-        Archived = "archived",
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        Forbidden = "forbidden",
-        IdempotencyConflict = "idempotency.conflict",
-        KindForbids = "kind_forbids",
-        NotParticipant = "not_participant",
-        OwnerUnreachable = "owner.unreachable",
-        UnknownConversation = "unknown_conversation",
-        UnknownInvite = "unknown_invite",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
-wire_op! {
-    /// Put a workspace in a cloud group and record where it runs (placement: local, mini or cloud_vm). A workspace is in at most one cloud group; adding it again updates its placement and title. The group's owner only.
-    GroupAddWorkspaceOp {
-        name: "group.add_workspace",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:TeamDO",
-        risk: "mutate-own",
-        principals: [Session, Install],
-        params: GroupAddWorkspaceParams,
-        result: CloudGroupItem,
-        error: GroupAddWorkspaceError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct GroupAddWorkspaceParams {
-    pub group: GroupId,
-    pub workspace: GroupWorkspaceId,
-    pub placement: GroupPlacement,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-}
-
-wire_errors! {
-    /// The error codes group.add_workspace declares.
-    GroupAddWorkspaceError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        Conflict = "conflict",
-        IdempotencyConflict = "idempotency.conflict",
-        RevisionConflict = "revision.conflict",
-        SelectorNotFound = "selector.not_found",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
-wire_op! {
-    /// Archive a cloud group (its owner only). The id stays; links to it still open, read-only.
-    GroupArchiveOp {
-        name: "group.archive",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:TeamDO",
-        risk: "mutate-own",
-        principals: [Session, Install],
-        params: GroupArchiveParams,
-        result: CloudGroup,
-        error: GroupArchiveError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct GroupArchiveParams {
-    pub group: GroupId,
-}
-
-wire_errors! {
-    /// The error codes group.archive declares.
-    GroupArchiveError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        IdempotencyConflict = "idempotency.conflict",
-        RevisionConflict = "revision.conflict",
-        SelectorNotFound = "selector.not_found",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
-wire_op! {
-    /// Make a cloud group: a sidebar group whose record lives in cmux Cloud, so its link (cmux://group/<id>) opens on every Mac, iPhone and Chief, also while your Mac sleeps. The server picks the id; read it back with group.get or group.list before you link it.
-    GroupCreateOp {
-        name: "group.create",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:TeamDO",
-        risk: "mutate-own",
-        principals: [Session, Install],
-        params: GroupCreateParams,
-        result: CloudGroup,
-        error: GroupCreateError,
-    }
-}
-
-wire_enum! {
-    GroupCreateParamsDefaultPlacement {
-        Local = "local",
-        Mini = "mini",
-        CloudVm = "cloud_vm",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct GroupCreateParams {
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_placement: Option<GroupCreateParamsDefaultPlacement>,
 }

@@ -3,7 +3,7 @@ public import CmuxNextPages
 public import Foundation
 
 /// The page's floating glass that the App draws under it (`pane.glass {surfaces}`; webviews
-/// ui/glass/hostGlass.ts). Leo, 2026-11-06: "why the fuck is this not glass? Like the way the native
+/// ui/glass/hostGlass.ts). Leo, 2026-11-06: "why is this not glass? Like the way the native
 /// menus are. We can just do that, right? Like we're literally in Swift". A see-through Chromium page
 /// cannot blur the window glass behind it, so a floating web glass read as a flat box; the page now
 /// sends the boxes of the surfaces it marks, and the pane puts its own popover glass there, under the

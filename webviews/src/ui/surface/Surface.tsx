@@ -4,7 +4,7 @@
 // block in ui/glass/glass.css). A surface never styles its own shell: a different look is a different
 // role value, which a theme (a look) can override in one place.
 //
-// Material comes from the role (Leo 2026-11-22: "our shitty multi layer glass + web view. we need to
+// Material comes from the role (Leo 2026-11-22: "our poor multi layer glass + web view. we need to
 // properly do that once and for all"). A floating role composes the existing glass (`.ui-glass`, and
 // `data-host-glass` where the App draws it under the page); a content role composes
 // `.ui-glass.ui-glass-content`: near-solid tint, hairline ring, no backdrop-filter, no shadow. A
