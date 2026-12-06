@@ -232,8 +232,8 @@ settings:
       CMUX_MOBILE_DISPLAY_NAME: cmux β
       # cmux β's own version, independent of cmux INTERNAL's base MARKETING_VERSION and the App
       # Store's. Each RC dispatch names its version (never below the highest one cmux β holds);
-      # this is the version a build that names none gets.
-      MARKETING_VERSION: 1.1.0
+      # this is the version a build that names none gets. 1.0.0: the first public beta (Aziz, 2026-12-06).
+      MARKETING_VERSION: 1.0.0
       CMUX_MOBILE_API_BASE: $(CMUX_MOBILE_PROD_API_BASE)
       CMUX_MOBILE_CLOUD_API_BASE: $(CMUX_MOBILE_PROD_CLOUD_API_BASE)
       CMUX_MOBILE_APP_PROFILE: cmux Beta CI

@@ -9,8 +9,9 @@ run-name: ${{ github.event_name == 'push' && 'cmux β RC workflow registered' ||
 # A person cuts each RC. Only workflow_dispatch runs a job: no schedule, no pull_request, no workflow_run, no
 # workflow_call, and the push trigger below only registers the file (every job skips on push). The `guard` job runs
 # first and every other job needs it: the people who start the run must be an admin or a maintainer of the
-# repository, never a bot, and the commit must be on feat-cmux-next (scripts/ci/ios_beta_testflight.py guard).
-# Admins and maintainers are also the people who may change the admin-only rc/ branch this runs on.
+# repository, never a bot, and the commit must be on feat-cmux-next, or on an rc/ branch, which only admins can
+# push (scripts/ci/ios_beta_testflight.py guard). "Re-run failed jobs" keeps a passed guard and starts the failed
+# job as whoever clicked, so every job that holds a secret checks that person again as its first step.
 #
 # Like cmux's TestFlight builder (ios-cmux-testflight.yml), job for job: it runs on the admin-only branch
 # rc/cnx-ios-builder (the `release` environment admits rc/**), the archive holds no secret and builds the RC's own
@@ -34,8 +35,13 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: The feat-cmux-next commit (40 hex) or a tag to build
+        description: The commit (40 hex) or tag to build
         required: true
+        type: string
+      branch:
+        description: The branch that has the commit, feat-cmux-next or an admin-only rc/ branch
+        required: false
+        default: feat-cmux-next
         type: string
       version:
         description: The RC's marketing version (X.Y.Z), never below the highest one cmux β holds
@@ -93,9 +99,12 @@ jobs:
           ACTOR: ${{ github.actor }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
           REF: ${{ inputs.sha }}
+          BRANCH: ${{ inputs.branch }}
           VERSION: ${{ inputs.version }}
           RC: ${{ inputs.rc }}
-        run: python3 -I scripts/ci/ios_beta_testflight.py guard --ref "$REF" --version "$VERSION" --rc "$RC"
+        run: |
+          python3 -I scripts/ci/ios_beta_testflight.py guard --ref "$REF" --branch "$BRANCH" --version "$VERSION" \
+            --rc "$RC"
 
   # The archive's runner: an Xcode 27 fleet Mac while one is idle, else the signer's Mac
   # (scripts/ci/ios_internal_runner.py, cmux INTERNAL's picker). No dedicated mini: their admission hook takes only
@@ -151,6 +160,14 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
+
+      # A re-run of this job alone skips the guard: check who started this attempt before any secret is read.
+      - name: The people who started this attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: python3 -I scripts/ci/ios_beta_testflight.py people
 
       - name: Stamp
         id: stamp
@@ -366,6 +383,7 @@ jobs:
       BASE: ${{ inputs.base || needs.stamp.outputs.previous_ref }}
       VERSION: ${{ needs.stamp.outputs.marketing }}
       RC: ${{ inputs.rc }}
+      BRANCH: ${{ inputs.branch }}
       WHAT_TO_TEST: ${{ inputs.what_to_test }}
     steps:
       - name: Checkout the builder branch (trusted script)
@@ -389,7 +407,7 @@ jobs:
             text=(--text-file "$RUNNER_TEMP/text.txt")
             git fetch --no-recurse-submodules -q --no-tags --depth=1 --filter=blob:none origin "$SHA"
           else
-            scripts/ci/fetch_branch_history.sh feat-cmux-next
+            scripts/ci/fetch_branch_history.sh "$BRANCH"
             git fetch --no-recurse-submodules -q --no-tags --filter=blob:none origin "$SHA"
           fi
           python3 -I scripts/ci/ios_beta_testflight.py notes --sha "$SHA" --version "$VERSION" --rc "$RC" \
@@ -421,7 +439,7 @@ jobs:
   # The signer starts with the run and waits for the archive (as cmux's builder). Signing happens only here, on
   # the ephemeral signer with the release environment, with this branch's scripts.
   upload:
-    name: Sign, validate, upload to cmux β, hand to the team
+    name: Sign, validate, upload to cmux β
     needs: [guard, stamp]
     if: ${{ !cancelled() && needs.guard.result == 'success' && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }} # ephemeral signer (Blacksmith is trusted like hosted); the signing key stays off owned machines
@@ -436,7 +454,6 @@ jobs:
       ASC_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
       ASC_APP_ID: ${{ vars.IOS_BETA_APP_ID || '6843544087' }}
-      TEAM_GROUP: ${{ vars.IOS_BETA_TEAM_GROUP || 'cmux team' }}
       # cmux β's profiles for CI's certificate (asc_ensure_signing.py keeps them).
       CMUX_MOBILE_PROFILE_NAME: cmux Beta CI
       CMUX_MOBILE_CONTENT_EXTENSION_PROFILE_NAME: cmux Beta CI Notification Content
@@ -455,6 +472,14 @@ jobs:
             /cmux-next-ios/
             !/cmux-next-ios/verify/
           sparse-checkout-cone-mode: false
+
+      # A re-run of this job alone skips the guard: check who started this attempt before any secret is read.
+      - name: The people who started this attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: python3 -I scripts/ci/ios_beta_testflight.py people
 
       - name: Fetch the built commit
         run: |
@@ -596,14 +621,15 @@ jobs:
           security delete-keychain cmux-mobile-beta-tf.keychain >/dev/null 2>&1 || true
           rm -rf "$RUNNER_TEMP/archive" "$RUNNER_TEMP/handoff" "$RUNNER_TEMP/ipa" "$RUNNER_TEMP/asc/profiles"
 
-      # Export compliance, What to Test (en-US) and the team's internal group, each read back. Never an external
-      # group, Beta App Review or an App Store version: the public gets this build through ios-beta-promote.yml.
-      - name: Export compliance, What to Test and the team's group
-        env:
-          BUILD_NUMBER: ${{ steps.upload.outputs.build_number }}
-        run: |
-          python3 -I scripts/ci/ios_beta_testflight.py distribute --app-id "$ASC_APP_ID" --build-number "$BUILD_NUMBER" \
-            --notes "$RUNNER_TEMP/what-to-test.txt" --team-group "$TEAM_GROUP"
+      # The note the build was uploaded with, for `distribute` (its own job, so a failed hand-off re-runs alone and
+      # never uploads the build number twice).
+      - name: Hand the note to the team hand-off
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cmux-beta-what-to-test-${{ github.run_id }}
+          path: ${{ runner.temp }}/what-to-test.txt
+          retention-days: 2  # retention-class: rerun
+          if-no-files-found: error
 
       - name: Keep the manifest and logs
         if: always()
@@ -619,3 +645,55 @@ jobs:
       - name: Delete the key and the build
         if: always()
         run: rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/cmux-mobile-builds"
+
+  # Export compliance, What to Test (en-US) and the team's internal group, each read back, then an invitation for
+  # each of the group's testers App Store Connect has not invited yet. Never an external group, Beta App Review or
+  # an App Store version: the public gets this build through ios-beta-promote.yml. Its own job: when it fails,
+  # "Re-run failed jobs" runs it again on the uploaded build.
+  distribute:
+    name: Hand to the team (cmux team)
+    needs: [guard, stamp, upload]
+    if: ${{ !cancelled() && needs.guard.result == 'success' && needs.upload.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the builder branch (trusted script)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      # A re-run of this job alone skips the guard: check who started this attempt before any secret is read.
+      - name: The people who started this attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: python3 -I scripts/ci/ios_beta_testflight.py people
+
+      - name: Download the note the build was uploaded with
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-beta-what-to-test-${{ github.run_id }}
+          path: ${{ runner.temp }}/notes
+
+      - name: Export compliance, What to Test, the team's group and its invitations
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+          APP_ID: ${{ vars.IOS_BETA_APP_ID || '6843544087' }}
+          TEAM_GROUP: ${{ vars.IOS_BETA_TEAM_GROUP || 'cmux team' }}
+          BUILD_NUMBER: ${{ needs.stamp.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          key_dir="$RUNNER_TEMP/asc"; mkdir -p "$key_dir"; chmod 700 "$key_dir"
+          trap 'rm -rf "$key_dir"' EXIT
+          printf '%s' "$ASC_API_KEY_P8_BASE64" | base64 --decode > "$key_dir/AuthKey.p8"
+          chmod 600 "$key_dir/AuthKey.p8"
+          ASC_PRIVATE_KEY_PATH="$key_dir/AuthKey.p8" python3 -I scripts/ci/ios_beta_testflight.py distribute \
+            --app-id "$APP_ID" --build-number "$BUILD_NUMBER" --notes "$RUNNER_TEMP/notes/what-to-test.txt" \
+            --team-group "$TEAM_GROUP"

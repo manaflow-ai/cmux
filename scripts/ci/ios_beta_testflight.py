@@ -15,12 +15,17 @@ be doing RCs for it"):
 
 How to cut and promote one: cmux-next-ios/verify/public-beta.md.
 
-    ios_beta_testflight.py guard --ref REF --version X.Y.Z --rc N
+    ios_beta_testflight.py guard --ref REF --version X.Y.Z --rc N [--branch B]
         (GH_TOKEN; ACTOR, TRIGGERING_ACTOR) The people who start the run may cut an RC: an admin or a maintainer
         of the repository, never a bot. The inputs are well formed, and REF (a 40-hex commit or a tag) names a
-        commit on feat-cmux-next. Writes sha= (the commit) to $GITHUB_OUTPUT.
+        commit on B: feat-cmux-next (the default), or an rc/ branch, which only admins can push (an RC of a commit
+        feat-cmux-next does not have yet, or a fix on top of an RC). Writes sha= (the commit) to $GITHUB_OUTPUT.
     ios_beta_testflight.py guard-promote --build-number N
         (GH_TOKEN; ACTOR, TRIGGERING_ACTOR) The same people rule for a promotion, and N is a build number.
+    ios_beta_testflight.py people
+        (GH_TOKEN; ACTOR, TRIGGERING_ACTOR) The people rule alone: the first step of every job that holds a secret.
+        "Re-run failed jobs" keeps a passed guard's result and starts the failed job again as whoever clicked, so
+        each such job checks that person itself.
     ios_beta_testflight.py stamp --version X.Y.Z --rc N
         (App Store Connect key, read only) The version is not below the highest one cmux β holds (TestFlight lists
         the highest version first: a lower one would sit under it). Within one version, each RC is above every RC
@@ -38,7 +43,8 @@ How to cut and promote one: cmux-next-ios/verify/public-beta.md.
         what reaches them). Nothing else: never an external group or Beta App Review.
     ios_beta_testflight.py promote --build-number N [--text-file F] --team-group NAME --public-group NAME
         (App Store Connect key) Refuses, changing nothing, unless build N is processed (VALID) and already in the
-        team's group with the team able to install it. Then: the build in the external public-link group, its
+        team's group with the team able to install it, and the app's Beta App Review setup (test information and
+        review contact) is filled in. Then: the build in the external public-link group, its
         What to Test replaced by F's text when given (the first line naming the RC and commit kept), and the build
         submitted for Beta App Review; Apple releases it to the group's public link once approved. Never archives,
         signs or uploads.
@@ -90,6 +96,8 @@ ROLES = frozenset({"admin", "maintain"})
 VERSION = re.compile(r"^(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 TAG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
+# The branches an RC may come from: feat-cmux-next, or an admin-only rc/ branch (ruleset "rc branches: admin only").
+RC_BRANCH = re.compile(r"^rc/[A-Za-z0-9][A-Za-z0-9._-]{0,60}(/[A-Za-z0-9][A-Za-z0-9._-]{0,60})?$")
 # <yyyymmddHHMMSS>.<rc>: 14 digits, a dot, at most 3 (App Store Connect takes 18 characters).
 LANE_BUILD = re.compile(r"^(\d{14})\.([1-9]\d{0,2})$")
 # Any build number App Store Connect takes (a promotion may name a build this lane did not stamp).
@@ -202,9 +210,15 @@ def resolve_ref(ref: str, api=gh_api) -> str:
     return commit["sha"]
 
 
-def on_branch(sha: str, api=gh_api) -> bool:
-    """Whether feat-cmux-next contains SHA (the branch is SHA or ahead of it)."""
-    compare = api(f"repos/{REPO}/compare/{sha}...{BRANCH}?per_page=1")
+def check_branch(branch: str) -> list[str]:
+    if branch == BRANCH or (RC_BRANCH.match(branch or "") and ".." not in branch):
+        return []
+    return [f"branch {branch!r} is neither {BRANCH} nor an rc/ branch"]
+
+
+def on_branch(sha: str, branch: str = BRANCH, api=gh_api) -> bool:
+    """Whether BRANCH contains SHA (the branch is SHA or ahead of it)."""
+    compare = api(f"repos/{REPO}/compare/{sha}...{branch}?per_page=1")
     return bool(compare) and compare.get("status") in ("ahead", "identical") and compare.get("behind_by") == 0
 
 
@@ -222,8 +236,8 @@ def _refuse(problems: list[str], what: str) -> int:
     return 1
 
 
-def cmd_guard(ref: str, version: str, rc: str, actors: list[str], api=gh_api) -> int:
-    problems = check_people(actors, _role_of(api)) + check_inputs(version, rc)
+def cmd_guard(ref: str, version: str, rc: str, actors: list[str], api=gh_api, branch: str = BRANCH) -> int:
+    problems = check_people(actors, _role_of(api)) + check_inputs(version, rc) + check_branch(branch)
     sha = ""
     if not problems:
         try:
@@ -231,13 +245,21 @@ def cmd_guard(ref: str, version: str, rc: str, actors: list[str], api=gh_api) ->
         except ValueError as error:
             problems.append(str(error))
         else:
-            if not on_branch(sha, api):
-                problems.append(f"{sha} is not on {BRANCH}; an RC builds a commit the branch has")
+            if not on_branch(sha, branch, api):
+                problems.append(f"{sha} is not on {branch}; an RC builds a commit the branch has")
     if problems:
         return _refuse(problems, "Nothing was built or uploaded.")
     _output(sha=sha)
-    _summary(f"{APP_NAME} {version} RC {rc} of {BRANCH} {sha} for the team, started by "
+    _summary(f"{APP_NAME} {version} RC {rc} of {branch} {sha} for the team, started by "
              f"{', '.join(dict.fromkeys(a for a in actors if a))}")
+    return 0
+
+
+def cmd_people(actors: list[str], api=gh_api) -> int:
+    problems = check_people(actors, _role_of(api))
+    if problems:
+        return _refuse(problems, "This job read no secret.")
+    print(f"started by {', '.join(dict.fromkeys(a for a in actors if a))}: may cut and promote {APP_NAME} RCs")
     return 0
 
 
@@ -539,6 +561,32 @@ def promoted_note(current: str, text: str) -> str:
     return note
 
 
+def review_setup_problems(asc, app_id: str) -> list[str]:
+    """What Beta App Review needs on the app that is missing: en-US test information (description, feedback
+    email) and the review contact, plus the demo account's name when one is required. Reads presence only: the
+    demo account's password is never requested."""
+    problems = []
+    locs = asc.get(f"/v1/apps/{app_id}/betaAppLocalizations", **{
+        "limit": "50", "fields[betaAppLocalizations]": "locale,description,feedbackEmail"})["data"]
+    en = next((l["attributes"] for l in locs if l["attributes"].get("locale") == "en-US"), None)
+    if en is None:
+        problems.append(f"{APP_NAME} has no en-US TestFlight test information (Beta App Description, feedback email)")
+    else:
+        problems += [f"{APP_NAME}'s en-US TestFlight test information has no {label}"
+                     for key, label in (("description", "Beta App Description"), ("feedbackEmail", "feedback email"))
+                     if not (en.get(key) or "").strip()]
+    detail = asc.get(f"/v1/apps/{app_id}/betaAppReviewDetail", **{
+        "fields[betaAppReviewDetails]": "contactFirstName,contactLastName,contactPhone,contactEmail,"
+                                        "demoAccountRequired,demoAccountName"})["data"]["attributes"]
+    missing = [key for key in ("contactFirstName", "contactLastName", "contactPhone", "contactEmail")
+               if not (detail.get(key) or "").strip()]
+    if detail.get("demoAccountRequired") and not (detail.get("demoAccountName") or "").strip():
+        missing.append("demoAccountName")
+    if missing:
+        problems.append(f"{APP_NAME}'s Beta App Review information is missing {', '.join(missing)}")
+    return problems
+
+
 def promote_problems(build: dict | None, number: str, detail: dict, team_has_it: bool, note: str,
                      team_group: str) -> list[str]:
     """Why build NUMBER cannot go public yet (empty when it can). Read before anything changes."""
@@ -560,7 +608,8 @@ def promote_problems(build: dict | None, number: str, detail: dict, team_has_it:
     return problems
 
 
-def cmd_promote(app_id: str, number: str, text: str | None, team_group: str, public_group: str, asc=None) -> int:
+def cmd_promote(app_id: str, number: str, text: str | None, team_group: str, public_group: str, asc=None,
+                wait_seconds: int = 90, sleep=time.sleep) -> int:
     number = (number or "").strip()
     if not BUILD_NUMBER.match(number):
         fail(f"build number {number!r} is not a build number")
@@ -579,21 +628,32 @@ def cmd_promote(app_id: str, number: str, text: str | None, team_group: str, pub
             "limit": "50", "fields[betaBuildLocalizations]": "locale,whatsNew"})["data"]
         current = next((l["attributes"].get("whatsNew") or "" for l in found if l["attributes"].get("locale") == "en-US"), "")
     note = promoted_note(current, text) if text and text.strip() else current
-    problems = promote_problems(build, number, detail, team_has_it, note, team_group)
+    problems = promote_problems(build, number, detail, team_has_it, note, team_group) + review_setup_problems(asc, app_id)
     if problems:
         return _refuse(problems, "Nothing was changed.")
     build_id = build["id"]
     public_how = add_to_group(asc, public, build_id, number)
     if note.strip() != current.strip():
         ensure_whats_new(asc, build_id, note)
-    state = detail.get("externalBuildState")
+
+    def external_state() -> str | None:
+        return asc.get(f"/v1/builds/{build_id}/buildBetaDetail")["data"]["attributes"].get("externalBuildState")
+
+    # Read again now that the build is in an external group: that is what moves it to READY_FOR_BETA_SUBMISSION.
+    state = external_state()
     if state not in REVIEWED:
-        asc.call("POST", "/v1/betaAppReviewSubmissions", {"data": {
-            "type": "betaAppReviewSubmissions",
-            "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}}})
-        state = asc.get(f"/v1/builds/{build_id}/buildBetaDetail")["data"]["attributes"].get("externalBuildState")
+        try:
+            asc.call("POST", "/v1/betaAppReviewSubmissions", {"data": {
+                "type": "betaAppReviewSubmissions",
+                "relationships": {"build": {"data": {"type": "builds", "id": build_id}}}}})
+        except RuntimeError as error:  # a submission already there (409) reads as its state below
+            print(f"::warning::the Beta App Review submission answered: {error}; reading the build's state")
+        deadline = time.monotonic() + wait_seconds
+        while (state := external_state()) not in REVIEWED and time.monotonic() < deadline:
+            sleep(10)
     if state not in REVIEWED:
-        fail(f"build {number}: external state {state!r} after the Beta App Review submission")
+        fail(f"build {number}: external state {state!r} after the Beta App Review submission; it is in "
+             f"{public_group!r}, so dispatch the promotion again once App Store Connect shows why")
     link = public["attributes"].get("publicLink") or "no public link"
     _output(build_id=build_id, external_state=state or "")
     _summary(f"build {number} ({build_id}), in {team_group!r}: public group {public_group!r} ({public_how}); What to "
@@ -609,8 +669,10 @@ def main(argv: list[str]) -> int:
     g.add_argument("--ref", required=True)
     g.add_argument("--version", required=True)
     g.add_argument("--rc", required=True)
+    g.add_argument("--branch", default=BRANCH)
     gp = sub.add_parser("guard-promote")
     gp.add_argument("--build-number", required=True)
+    sub.add_parser("people")
     s = sub.add_parser("stamp")
     s.add_argument("--version", required=True)
     s.add_argument("--rc", required=True)
@@ -638,9 +700,11 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     actors = [os.environ.get("ACTOR", ""), os.environ.get("TRIGGERING_ACTOR", "")]
     if args.cmd == "guard":
-        return cmd_guard(args.ref, args.version, args.rc, actors)
+        return cmd_guard(args.ref, args.version, args.rc, actors, branch=args.branch)
     if args.cmd == "guard-promote":
         return cmd_guard_promote(args.build_number, actors)
+    if args.cmd == "people":
+        return cmd_people(actors)
     if args.cmd == "stamp":
         return cmd_stamp(args.version, args.rc, args.app_id)
     if args.cmd == "notes":

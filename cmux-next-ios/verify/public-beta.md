@@ -16,32 +16,36 @@ reaches the public only when a person promotes that same build after the team ha
 ## Who can cut or promote an RC
 
 An admin or a maintainer of `manaflow-ai/cmux`: the people who may also change the admin-only `rc/` branches the
-workflows run on. Each workflow's first job, `guard`, checks the role of the person who started the run (and of the
-person who re-ran it) and refuses bots. Both workflows run only when dispatched: no push, pull request, schedule or
-other workflow starts them.
+workflows run on. Each workflow's first job, `guard`, checks the role of the person who started the run and refuses
+bots. "Re-run failed jobs" keeps a passed guard, so every job that holds a secret checks the person who started that
+attempt again before it reads one. Both workflows run only when dispatched: no push, pull request, schedule or other
+workflow starts them.
 
 ## 1. Cut an RC for the team
 
 ```sh
 gh workflow run ios-beta-testflight.yml --ref rc/cnx-ios-builder \
-  -f sha=<feat-cmux-next commit, 40 hex, or a tag> -f version=1.1.0 -f rc=1
+  -f sha=<feat-cmux-next commit, 40 hex, or a tag> -f version=1.0.0 -f rc=1
 ```
 
 Optional inputs:
 
+- `branch`: the branch that has the commit. The default is `feat-cmux-next`; an `rc/` branch (only admins can push
+  one) builds a commit feat-cmux-next does not have yet, such as a fix on top of an RC.
 - `what_to_test`: the note testers see. Empty lists the changes since the last cmux β build (the Changelog lines of
   the pull requests merged since then). The note's first line always names the RC and its commit,
-  e.g. `cmux β 1.1.0 RC 1, feat-cmux-next 0123456789ab.`
+  e.g. `cmux β 1.0.0 RC 1, feat-cmux-next 0123456789ab.`
 - `base`: for the default note, the commit to list changes from instead of the last cmux β build's.
 
 The run:
 
-1. checks who started it, the inputs, and that the commit is on `feat-cmux-next`;
+1. checks who started it, the inputs, and that the commit is on `feat-cmux-next` (or the `rc/` branch given);
 2. picks the version and build number (below);
 3. archives the commit's own code with no secret, then signs it with the builder branch's scripts, validates it
    with Apple and uploads it;
-4. waits for processing, answers export compliance (the app uses no non-exempt encryption), sets What to Test
-   (en-US) and checks that the build is in "cmux team";
+4. waits for processing; then its own job (`distribute`, which a failure lets you re-run alone without uploading
+   again) answers export compliance (the app uses no non-exempt encryption), sets What to Test (en-US) and checks
+   that the build is in "cmux team";
 5. invites every "cmux team" tester App Store Connect has not invited yet. Apple refuses an invitation until the
    app has a build testers can install, so the first RC is what invites the team.
 
@@ -73,7 +77,10 @@ Before it changes anything, the run refuses unless the build:
 - exists on cmux β and is processed (VALID);
 - is in "cmux team";
 - has a What to Test note;
-- has not been rejected or expired.
+- has not been rejected or expired;
+
+and unless the app's Beta App Review setup is filled in: the en-US test information (Beta App Description, feedback
+email) and the review contact (and the demo account's name when one is required).
 
 If those hold, it adds the build to "Public Beta", sets the new What to Test if one was given, and submits the build
 for Beta App Review. Apple releases it to the public link once the review approves it. A
