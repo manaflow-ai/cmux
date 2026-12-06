@@ -358,9 +358,9 @@ def sc_laps(s): laps(s, LAPS)
 
 
 def sc_agent_tree(s):
-    # Leo, on the refusal chat_move.not_own_chat: "this feels too restrictive". The chat's own agent runs
-    # `cmux chat move` from its own shell, as an agent session: its own chat is its to move, another chat it did
-    # not make is refused, and the refusal names the person's command, never a bare "Refused by the cmux host".
+    # Leo, on the refusal chat_move.not_own_chat: "this feels too restrictive", and he OK'd cmux#75424, which deletes
+    # it. The chat's own agent runs `cmux chat move` from its own shell, as an agent session: its own chat and another
+    # chat it did not make both move, and nothing answers chat_move.not_own_chat or "Refused by the cmux host".
     other = Scenario(s.cli, s.harness, f"{s.name}-other", s.folder, s.out, s.machine)
     if not other.start():
         s.step("start a chat the agent did not make", False, why=other.row.get("why", ""))
@@ -378,10 +378,12 @@ def sc_agent_tree(s):
         (s.out / "agent-moves.txt").write_text(f"own:\n{own}\nother:\n{oth}\n")
         s.step("the agent may move its own chat", bool(own) and "not_own_chat" not in own and "already" in own,
                why=own[-300:] or "the agent wrote no answer")
-        s.step("another chat's move is refused and names `cmux chat move`",
-               "not_own_chat" in oth and "cmux chat move" in oth, why=oth[-300:] or "the agent wrote no answer")
+        s.step("the agent may move another chat", bool(oth) and "not_own_chat" not in oth and '"moves"' in oth,
+               why=oth[-300:] or "the agent wrote no answer")
         s.step("no refusal says \"Refused by the cmux host\"", "Refused by the cmux host" not in own + oth,
                why="" if "Refused by the cmux host" not in own + oth else (own + oth)[-300:])
+        if '"moves"' in oth:  # the other chat went to the cloud: back here before its cleanup
+            other.move("here", label="the other chat comes back")
     finally:
         other.cleanup()
 
