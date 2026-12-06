@@ -875,6 +875,9 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         } catch is AgentPaneDeadlineExceeded {
             logger.error("acpmux launcher timed out log=\(environment.logPath, privacy: .public)")
             throw AgentPaneHostError.timedOut
+        } catch let error as AgentPaneHostError {
+            // The launch gate held it inside its backoff (`AcpmuxLocalDaemons.launch`): quiet, asked again.
+            throw error
         } catch {
             logger.error("acpmux launcher failed error=\(String(describing: error), privacy: .public) log=\(environment.logPath, privacy: .public)")
             throw failure(environment, .other, detail: String(describing: error))
