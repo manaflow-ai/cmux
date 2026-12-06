@@ -259,7 +259,9 @@ async fn turning_the_phone_off_or_removing_it_on_its_mac_takes_it_back_on_the_pe
     let mut mac = Client::new(&a, Origin::Local, ConnAuth::LocalSocket);
     let mut on_b = Client::new(&b, Origin::Local, ConnAuth::LocalSocket);
     for step in ["turn-off", "remove", "replace"] {
-        let (device, token) = a.pairing.issue_phone("phone-iphone").unwrap();
+        // A phone of its own each time: a new credential keeps the setting of the one it replaces.
+        let name = format!("phone-{step}");
+        let (device, token) = a.pairing.issue_phone(&name).unwrap();
         let mut phone = Client::device(&a, &token);
         let p = json!({"sessionId": "b/coord", "prompt": [{"type": "text", "text": "long-step"}]});
         let turn = phone.send("session/prompt", p).await;
@@ -279,9 +281,10 @@ async fn turning_the_phone_off_or_removing_it_on_its_mac_takes_it_back_on_the_pe
                 let r = mac.call("_acpmux/pair_revoke", json!({"id": device.id})).await;
                 assert!(r.get("error").is_none(), "{r}");
             }
-            _ => drop(a.pairing.issue_phone("phone-iphone").unwrap()),
+            _ => drop(a.pairing.issue_phone(&name).unwrap()),
         }
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        // Well inside the stand-in's 20 s step, which also ends as cancelled when nothing stops it.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         while !on_b.call("_acpmux/info", json!({"sessionId": id})).await["result"]["turn"].is_null()
         {
             assert!(tokio::time::Instant::now() < deadline, "{step}: the phone's turn runs on B");
