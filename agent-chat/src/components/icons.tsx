@@ -49,7 +49,7 @@ export function ProviderIcon({ provider }: { provider: Provider }) {
   const box = spec.tile?.viewBox ?? spec.viewBox;
   return (
     <svg className="provider-icon" data-agent={agentBrand(provider.id)} viewBox={box.join(" ")} fill={tone(spec.tone, dark)} aria-hidden="true">
-      {spec.tile && <rect x={box[0]} y={box[1]} width={box[2]} height={box[3]} rx={spec.tile.radius} fill={tone(spec.tile.tone, dark)} />}
+      {spec.tile && <rect x={spec.tile.rect[0]} y={spec.tile.rect[1]} width={spec.tile.rect[2]} height={spec.tile.rect[3]} rx={spec.tile.radius} fill={tone(spec.tile.tone, dark)} />}
       {spec.paths.map((path, index) =>
         path.strokeWidth ? (
           <path key={index} d={path.d} fill="none" stroke={path.tone ? tone(path.tone, dark) : tone(spec.tone, dark)} strokeWidth={path.strokeWidth} />

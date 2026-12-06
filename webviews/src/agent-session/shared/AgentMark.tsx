@@ -276,6 +276,7 @@ function BrandMark({ agent, size = 16, label, onDark, reserve, fallback, tint }:
           overlays: undefined,
           glows: undefined,
           small: undefined,
+          crop: undefined,
         }
       : full;
   const a11y = label ? { role: "img", "aria-label": label } : { "aria-hidden": true as const };
@@ -323,15 +324,27 @@ function BrandMark({ agent, size = 16, label, onDark, reserve, fallback, tint }:
     >
       {tile && (
         <rect
-          x={tile.viewBox[0]}
-          y={tile.viewBox[1]}
-          width={tile.viewBox[2]}
-          height={tile.viewBox[3]}
+          x={tile.rect[0]}
+          y={tile.rect[1]}
+          width={tile.rect[2]}
+          height={tile.rect[3]}
           rx={tile.radius}
           fill={tone(tile.tone, dark)}
         />
       )}
-      {spec.paths.map((path, index) => drawPath(path, index))}
+      {spec.crop ? (
+        // Art past the owner's crop (Hermes Agent's portrait) stays hidden in the padded slot.
+        <>
+          <defs>
+            <clipPath id={`${gradientId}-crop`}>
+              <rect x={spec.crop[0]} y={spec.crop[1]} width={spec.crop[2]} height={spec.crop[3]} />
+            </clipPath>
+          </defs>
+          <g clipPath={`url(#${gradientId}-crop)`}>{spec.paths.map((path, index) => drawPath(path, index))}</g>
+        </>
+      ) : (
+        spec.paths.map((path, index) => drawPath(path, index))
+      )}
       {brand && spec.glows && (
         // The owner's blurred color shapes (Antigravity's full-color arch), clipped to the mark as the
         // owner's file masks them.

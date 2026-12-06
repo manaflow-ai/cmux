@@ -51,6 +51,26 @@ class AgentMarkChecks(unittest.TestCase):
             with self.assertRaisesRegex(gen.SourceError, "live area|of its slot"):
                 gen.check_fit(tight, f"agent {bid}")
 
+    def test_a_tile_is_padded_like_a_solid_mark(self):
+        # The child gallery (2026-12-06): Kiro, Rovo Dev and Groq filled the slot edge to edge in the brand style,
+        # because the brand style draws the tile's own box. The tile is the mark's ink there, so it is padded too.
+        tiled = [b for b in self.brands if b.get("tile")]
+        self.assertGreaterEqual(len(tiled), 3)
+        cap = gen.OPTICS["cap"]
+        for b in tiled:
+            x, y, w, h = b["tile"]["rect"]
+            vx, vy, side, _ = b["tile"]["viewBox"]
+            self.assertLessEqual(max(w, h), side * cap + 1e-6, b["id"])
+            self.assertGreaterEqual(x, vx, b["id"])
+            self.assertLessEqual(x + w, vx + side, b["id"])
+            self.assertGreaterEqual(y, vy, b["id"])
+            self.assertLessEqual(y + h, vy + side, b["id"])
+
+    def test_art_past_the_owners_crop_is_clipped(self):
+        # Hermes Agent's portrait runs past its owner's frame; the padded slot would show it, so it carries a crop.
+        self.assertEqual(self.by_id["hermes"]["crop"], self.by_id["hermes"]["sourceViewBox"])
+        self.assertNotIn("crop", self.by_id["claude"])
+
     def test_dense_and_thin_marks_weigh_the_same(self):
         # A dense square (Aider) is drawn smaller than a thin ring (Browser Use) until they weigh the same.
         def span(bid):

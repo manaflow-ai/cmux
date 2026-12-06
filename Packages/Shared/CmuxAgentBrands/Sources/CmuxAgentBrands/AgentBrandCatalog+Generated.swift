@@ -67,6 +67,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -80,6 +81,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -93,6 +95,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -107,6 +110,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -122,6 +126,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -137,6 +142,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -152,6 +158,7 @@ extension AgentBrandCatalog {
                 AgentBrandPathSpec(d: "M37.2 0L33 7.8L28.9 13.4L20.7 22.4L6.9 35.6L3.1 40.6L0.9 44.9L0 47.8L0 51.2L3.4 53L4.8 55.5L5.6 59.4L5.6 63.4L4.7 67.1L1.6 70.5L4.5 74.4L5.6 78.6L6.8 76.7L6.8 73L7.5 71.3L10.9 67.2L11.2 66L13.2 64.5L13.8 63.2L13.7 61.5L15.7 60L16.4 58.7L16.2 56L17.5 55.4L19.5 52.8L19.8 50.5L18.8 49.1L20.7 46.7L26.2 44.1L30.9 40.7L33.5 38.1L35.9 34.3L36.9 31.6L37 29L29 34.1L33.2 29.9L37.3 23.6L38.5 20L38.8 14.9L37.8 15.4L31.4 22.7L27.5 26L33.4 18.6L36.9 11.2L37.9 6.4L37.9 1.5L37.4 0ZM29.1 34.2L28.8 34.3Z", evenOdd: true),
             ]),
             tile: nil,
+            crop: AgentBrandRect(x: 441, y: 2477, width: 4640, height: 4640),
             glows: [],
             overlays: []
         ),
@@ -169,6 +176,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: [
                 AgentBrandGradient(x1: 15, y1: 10, x2: 105, y2: 110, stops: [AgentBrandGradientStop(offset: 0, color: 0xFF4D4D, opacity: 1), AgentBrandGradientStop(offset: 1, color: 0x991B1B, opacity: 1)]),
@@ -184,6 +192,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -197,6 +206,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: [
                 AgentBrandGradient(x1: 7, y1: 15.5, x2: 11, y2: 12, stops: [AgentBrandGradientStop(offset: 0, color: 0x08B962, opacity: 1), AgentBrandGradientStop(offset: 1, color: 0x08B962, opacity: 0)]),
@@ -214,6 +224,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [
                 AgentBrandGlow(d: "M55.48 41.43C31.84 38.75 14.52 20.28 16.8 0.19C19.08 -19.91 40.1 -34.03 63.74 -31.34C87.39 -28.66 104.71 -10.19 102.43 9.9C100.15 30 79.13 44.12 55.48 41.43Z", color: 0xFFE432, blur: 6.25, region: CGRect(x: 4.1, y: -44.18, width: 111.04, height: 98.44)),
                 AgentBrandGlow(d: "M165.89 101.11C139.82 107.17 113.89 91.4 107.97 65.89C102.04 40.39 118.37 14.8 144.44 8.75C170.5 2.69 196.44 18.46 202.36 43.97C208.28 69.47 191.96 95.06 165.89 101.11Z", color: 0xFC413D, blur: 30.23, region: CGRect(x: 46.3, y: -53, width: 217.73, height: 215.86)),
@@ -239,6 +250,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -252,6 +264,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -265,6 +278,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -278,6 +292,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -292,6 +307,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -305,7 +321,8 @@ extension AgentBrandCatalog {
                 AgentBrandPathSpec(d: "M636 549C603 549 598 510 598 487C598 465.67 601.67 449.33 609 438C615.67 428.67 624.67 424 636 424C648 424 657.33 429 664 439C672 449.67 676.33 465.67 677 487C675.67 527 662 547.67 636 549M771 549C738 549 733 510 733 487C733 465.67 736.67 449.33 744 438C751.33 428.67 760.33 424 771 424C783 424 792.67 429 800 439C808 449.67 812 465.67 812 487C811.33 527 797.67 547.67 771 549", tone: AgentBrandTone(dark: 0x000000, light: 0x000000), monoOpacity: 0),
             ],
             small: nil,
-            tile: AgentBrandTile(viewBox: AgentBrandRect(x: 0, y: 0, width: 1200, height: 1200), radius: 260, tone: AgentBrandTone(dark: 0x9046FF, light: 0x9046FF)),
+            tile: AgentBrandTile(viewBox: AgentBrandRect(x: -400, y: -400, width: 2000, height: 2000), rect: AgentBrandRect(x: 0, y: 0, width: 1200, height: 1200), radius: 260, tone: AgentBrandTone(dark: 0x9046FF, light: 0x9046FF)),
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -319,6 +336,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -333,6 +351,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -346,6 +365,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -359,6 +379,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -372,6 +393,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -385,7 +407,8 @@ extension AgentBrandCatalog {
                 AgentBrandPathSpec(d: "M9.99 5.45L6.22 7.62C5.699 7.926 5.379 8.486 5.38 9.09L5.38 14.87C5.38 15.47 5.7 16.04 6.22 16.34L11.22 19.23C11.737 19.525 12.37 19.529 12.89 19.24L12.92 19.22C13.293 19 13.55 18.683 13.69 18.27C13.743 18.11 13.77 17.94 13.77 17.76L13.77 15.52L10.97 13.9C10.277 13.51 9.849 12.775 9.85 11.98L9.85 6.2C9.848 5.943 9.896 5.689 9.99 5.45"),
             ],
             small: nil,
-            tile: AgentBrandTile(viewBox: AgentBrandRect(x: 0, y: 0, width: 24, height: 24), radius: 6, tone: AgentBrandTone(dark: 0x94C748, light: 0x94C748)),
+            tile: AgentBrandTile(viewBox: AgentBrandRect(x: -8, y: -8, width: 40, height: 40), rect: AgentBrandRect(x: 0, y: 0, width: 24, height: 24), radius: 6, tone: AgentBrandTone(dark: 0x94C748, light: 0x94C748)),
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -399,6 +422,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -413,6 +437,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -426,6 +451,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -439,6 +465,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -452,6 +479,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -465,6 +493,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -478,6 +507,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -491,6 +521,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -504,6 +535,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -517,6 +549,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -529,7 +562,8 @@ extension AgentBrandCatalog {
                 AgentBrandPathSpec(d: "M18.45 4.4L8.98 18.16L16.32 18.82L14.62 28.4L24.1 14.66L16.76 13.99Z"),
             ],
             small: nil,
-            tile: AgentBrandTile(viewBox: AgentBrandRect(x: 0.54, y: 0.39, width: 32, height: 32), radius: 7, tone: AgentBrandTone(dark: 0xF43E01, light: 0xF43E01)),
+            tile: AgentBrandTile(viewBox: AgentBrandRect(x: -10.127, y: -10.277, width: 53.333, height: 53.333), rect: AgentBrandRect(x: 0.54, y: 0.39, width: 32, height: 32), radius: 7, tone: AgentBrandTone(dark: 0xF43E01, light: 0xF43E01)),
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -545,6 +579,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -558,6 +593,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -572,6 +608,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -585,6 +622,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -598,6 +636,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -611,6 +650,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -624,6 +664,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -637,6 +678,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -650,6 +692,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -663,6 +706,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -678,6 +722,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: []
         ),
@@ -691,6 +736,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: [
                 AgentBrandGradient(x1: 0, y1: 0, x2: 10.34, y2: 13.38, stops: [AgentBrandGradientStop(offset: 0, color: 0x62D8FB, opacity: 1), AgentBrandGradientStop(offset: 0.45, color: 0x2691FC, opacity: 1), AgentBrandGradientStop(offset: 1, color: 0x3060F6, opacity: 1)]),
@@ -708,6 +754,7 @@ extension AgentBrandCatalog {
             ],
             small: nil,
             tile: nil,
+            crop: nil,
             glows: [],
             overlays: [
                 AgentBrandGradient(x1: 5, y1: 3, x2: 19, y2: 21, stops: [AgentBrandGradientStop(offset: 0, color: 0x62D8FB, opacity: 1), AgentBrandGradientStop(offset: 0.45, color: 0x2691FC, opacity: 1), AgentBrandGradientStop(offset: 1, color: 0x3060F6, opacity: 1)]),

@@ -41,7 +41,16 @@ export type AgentBrandSpec = {
   tone: BrandTone;
   paths: readonly BrandPath[];
   /** Brand style only: a rounded tile behind the mark, in its own view box. */
-  tile?: { viewBox: readonly [number, number, number, number]; radius: number; tone: BrandTone };
+  tile?: {
+    /** The slot the tiled mark draws in, the tile padded like every mark. */
+    viewBox: readonly [number, number, number, number];
+    /** The tile's rounded rectangle. */
+    rect: readonly [number, number, number, number];
+    radius: number;
+    tone: BrandTone;
+  };
+  /** The owner's crop: art past it is not drawn (Hermes Agent's portrait). */
+  crop?: readonly [number, number, number, number];
   /** Simpler art drawn at AGENT_BRAND_SMALL_POINT_SIZE px or smaller. */
   small?: { viewBox: readonly [number, number, number, number]; paths: readonly BrandPath[] };
   /** Brand style only: gradients laid over the paths without their own tone. */
@@ -114,6 +123,7 @@ export const AGENT_BRANDS = {
     small: { viewBox: [-25.388, -4.95, 89.013, 89.013], paths: [
       { d: "M37.2 0 33 7.8l-4.1 5.6-8.2 9L6.9 35.6l-3.8 5-2.2 4.3-.9 2.9v3.4L3.4 53l1.4 2.5.8 3.9v4l-.9 3.7-3.1 3.4 2.9 3.9 1.1 4.2 1.2-1.9V73l.7-1.7 3.4-4.1.3-1.2 2-1.5.6-1.3-.1-1.7 2-1.5.7-1.3-.2-2.7 1.3-.6 2-2.6.3-2.3-1-1.4 1.9-2.4 5.5-2.6 4.7-3.4 2.6-2.6 2.4-3.8 1-2.7.1-2.6-8 5.1 4.2-4.2 4.1-6.3 1.2-3.6.3-5.1-1 .5-6.4 7.3-3.9 3.3 5.9-7.4 3.5-7.4 1-4.8V1.5L37.4 0Zm-8.1 34.2-.3.1Z", evenOdd: true },
     ] },
+    crop: [441, 2477, 4640, 4640],
   },
   "openclaw": {
     name: "OpenClaw",
@@ -222,7 +232,7 @@ export const AGENT_BRANDS = {
       { d: "M399 819c-83 182 92 228 222 121 38 120 180 30 231-62a643 643 0 0 0 56-456c-80-293-480-293-549 2-16 52-17 110-26 171a330 330 0 0 1-50 146c-23 43-13 126 105 83zm237-270c-33 0-38-39-38-62q0-32 11-49 10-14 27-14 18 0 28 15 12 16 13 48-2 60-41 62m135 0c-33 0-38-39-38-62q0-32 11-49 11-14 27-14 18 0 29 15 12 16 12 48-1 60-41 62", evenOdd: true },
       { d: "M636 549c-33 0-38-39-38-62q0-32 11-49 10-14 27-14 18 0 28 15 12 16 13 48-2 60-41 62m135 0c-33 0-38-39-38-62q0-32 11-49 11-14 27-14 18 0 29 15 12 16 12 48-1 60-41 62", tone: "#000000", monoOpacity: 0 },
     ],
-    tile: { viewBox: [0, 0, 1200, 1200], radius: 260, tone: "#9046FF" },
+    tile: { viewBox: [-400, -400, 2000, 2000], rect: [0, 0, 1200, 1200], radius: 260, tone: "#9046FF" },
   },
   "factory": {
     name: "Factory",
@@ -273,7 +283,7 @@ export const AGENT_BRANDS = {
       { d: "M11.26 4.71a1.7 1.7 0 0 1 1.67.02l5 2.89c.53.3.85.86.85 1.46v5.78a1.7 1.7 0 0 1-.85 1.47l-3.76 2.17.02-.07q.1-.32.11-.68v-5.78c0-.79-.42-1.52-1.11-1.92l-2.8-1.62V6.2q0-.27.07-.52.2-.61.77-.95z" },
       { d: "M9.99 5.45 6.22 7.62a1.7 1.7 0 0 0-.84 1.47v5.78c0 .6.32 1.17.84 1.47l5 2.89a1.7 1.7 0 0 0 1.67.01l.03-.02q.56-.33.77-.95.08-.24.08-.51v-2.24l-2.8-1.62a2.2 2.2 0 0 1-1.12-1.92V6.2a2 2 0 0 1 .14-.75" },
     ],
-    tile: { viewBox: [0, 0, 24, 24], radius: 6, tone: "#94C748" },
+    tile: { viewBox: [-8, -8, 40, 40], rect: [0, 0, 24, 24], radius: 6, tone: "#94C748" },
   },
   "goose": {
     name: "goose",
@@ -363,7 +373,7 @@ export const AGENT_BRANDS = {
     paths: [
       { d: "M18.45 4.4 8.98 18.16l7.34.66-1.7 9.58 9.48-13.74-7.34-.67z" },
     ],
-    tile: { viewBox: [0.54, 0.39, 32, 32], radius: 7, tone: "#F43E01" },
+    tile: { viewBox: [-10.127, -10.277, 53.333, 53.333], rect: [0.54, 0.39, 32, 32], radius: 7, tone: "#F43E01" },
   },
   "together": {
     name: "Together AI",

@@ -87,11 +87,15 @@ public struct AgentBrandRenderer {
         context.saveGState()
         defer { context.restoreGState() }
         context.concatenate(transform)
-        // Art may run past its view box (Hermes Agent's portrait is cropped by its owner's framing).
+        // Art may run past its view box, or past its owner's crop (Hermes Agent's portrait).
         let box = tile?.viewBox ?? spec.viewBox
-        context.clip(to: CGRect(x: box.x, y: box.y, width: box.width, height: box.height))
+        var clip = CGRect(x: box.x, y: box.y, width: box.width, height: box.height)
+        if let crop = spec.crop {
+            clip = clip.intersection(CGRect(x: crop.x, y: crop.y, width: crop.width, height: crop.height))
+        }
+        context.clip(to: clip)
         if let tile {
-            let tileRect = CGRect(x: tile.viewBox.x, y: tile.viewBox.y, width: tile.viewBox.width, height: tile.viewBox.height)
+            let tileRect = CGRect(x: tile.rect.x, y: tile.rect.y, width: tile.rect.width, height: tile.rect.height)
             context.addPath(CGPath(roundedRect: tileRect, cornerWidth: tile.radius, cornerHeight: tile.radius, transform: nil))
             context.setFillColor(color(tile.tone.rgb(dark: dark)))
             context.fillPath()

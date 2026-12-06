@@ -79,6 +79,8 @@ optics = load_optics()
 # The ink mask's grid: 128 cells across the mark's square keeps a 16 pt mark's padding within 1/8 pt.
 OPTICS_GRID = 128
 # How far a mark's perceived size may sit from the target (a share of the slot): the grid's rounding, no more.
+# Art past the owner's crop by more than this share of the crop's side gets a `crop` clip: a pixel at 32 pt.
+CROP_SLACK = 1 / 32
 OPTICS_TOLERANCE = 0.02
 OPTICS = json.loads((Path(__file__).resolve().parents[2] / "design/agent-icons/manifest.json").read_text())["optics"]
 
@@ -249,6 +251,19 @@ def load():
             # draws it into its full icon square and every mark reads the same size.
             spec["sourceViewBox"] = view_box
             spec["viewBox"] = optical_box(spec["paths"], view_box, manifest["optics"], f"brand {bid}")
+            # Art the owner's crop cuts (Hermes Agent's portrait runs past its frame): the padded slot would show it,
+            # so the renderers clip to the crop. Past by more than a pixel at 32 pt only.
+            x0, y0, x1, y1 = art_bounds(spec["paths"])
+            slack = max(view_box[2], view_box[3]) * CROP_SLACK
+            if (x0 < view_box[0] - slack or y0 < view_box[1] - slack or x1 > view_box[0] + view_box[2] + slack
+                    or y1 > view_box[1] + view_box[3] + slack):
+                spec["crop"] = view_box
+            if "tile" in spec:
+                # The tile is the mark's ink in the brand style: pad it by the same rule, so a tile mark weighs what
+                # a solid mark (OpenCode) weighs, and draw the rounded rect at its own `rect`.
+                rect = spec["tile"]["viewBox"]
+                spec["tile"]["rect"] = rect
+                spec["tile"]["viewBox"] = optical_box([{"d": tile_path(rect)}], rect, manifest["optics"], f"brand {bid} tile")
             if "small" in spec:
                 spec["small"]["viewBox"] = optical_box(spec["small"]["paths"], spec["small"]["viewBox"], manifest["optics"],
                                                        f"brand {bid} small")
@@ -354,6 +369,12 @@ def optical_box(paths, view_box, rule, where):
     cy = min(max(cy, y1 - room), y0 + room) if bh <= 2 * room else (y0 + y1) / 2
     decimals = decimals_for(view_box) + 1
     return [round(cx - box / 2, decimals), round(cy - box / 2, decimals), round(box, decimals), round(box, decimals)]
+
+
+def tile_path(rect):
+    """A tile's rectangle as path data (its corner radius is left out: the ink it removes is under 5%)."""
+    x, y, w, h = rect
+    return f"M{x} {y}L{x + w} {y}L{x + w} {y + h}L{x} {y + h}Z"
 
 
 def optical_fill(brands):
@@ -522,7 +543,8 @@ def swift(brands, agents, lookup, cases):
         else:
             lines.append("            small: nil,")
         tile = b.get("tile")
-        lines.append("            tile: " + (f"AgentBrandTile(viewBox: {swift_rect(tile['viewBox'])}, radius: {swift_num(tile['radius'])}, tone: {swift_tone(tile['tone'])})" if tile else "nil") + ",")
+        lines.append("            tile: " + (f"AgentBrandTile(viewBox: {swift_rect(tile['viewBox'])}, rect: {swift_rect(tile['rect'])}, radius: {swift_num(tile['radius'])}, tone: {swift_tone(tile['tone'])})" if tile else "nil") + ",")
+        lines.append("            crop: " + (swift_rect(b["crop"]) if b.get("crop") else "nil") + ",")
         glows = b.get("glows", [])
         if glows:
             lines.append("            glows: [")
@@ -591,7 +613,16 @@ def ts(brands, agents, lookup, cases):
            "  /** [minX, minY, width, height] */", "  viewBox: readonly [number, number, number, number];",
            "  tone: BrandTone;", "  paths: readonly BrandPath[];",
            "  /** Brand style only: a rounded tile behind the mark, in its own view box. */",
-           "  tile?: { viewBox: readonly [number, number, number, number]; radius: number; tone: BrandTone };",
+           "  tile?: {",
+           "    /** The slot the tiled mark draws in, the tile padded like every mark. */",
+           "    viewBox: readonly [number, number, number, number];",
+           "    /** The tile's rounded rectangle. */",
+           "    rect: readonly [number, number, number, number];",
+           "    radius: number;",
+           "    tone: BrandTone;",
+           "  };",
+           "  /** The owner's crop: art past it is not drawn (Hermes Agent's portrait). */",
+           "  crop?: readonly [number, number, number, number];",
            "  /** Simpler art drawn at AGENT_BRAND_SMALL_POINT_SIZE px or smaller. */",
            "  small?: { viewBox: readonly [number, number, number, number]; paths: readonly BrandPath[] };",
            "  /** Brand style only: gradients laid over the paths without their own tone. */",
@@ -628,7 +659,10 @@ def ts(brands, agents, lookup, cases):
             out.append("    ] },")
         if b.get("tile"):
             t = b["tile"]
-            out.append(f"    tile: {{ viewBox: [{', '.join(fmt(v) for v in t['viewBox'])}], radius: {fmt(t['radius'])}, tone: {tone_ts(t['tone'])} }},")
+            out.append(f"    tile: {{ viewBox: [{', '.join(fmt(v) for v in t['viewBox'])}], rect: [{', '.join(fmt(v) for v in t['rect'])}], "
+                       f"radius: {fmt(t['radius'])}, tone: {tone_ts(t['tone'])} }},")
+        if b.get("crop"):
+            out.append(f"    crop: [{', '.join(fmt(v) for v in b['crop'])}],")
         if b.get("glows"):
             out.append("    glows: [")
             for g in b["glows"]:

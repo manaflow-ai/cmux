@@ -57,11 +57,15 @@ public struct AgentBrandPathSpec: Hashable, Sendable {
 
 /// The brand style's rounded tile behind a mark (Kiro, Rovo Dev), in its own view box.
 public struct AgentBrandTile: Hashable, Sendable {
+    /// The slot a tiled mark draws in, in the brand style: the tile padded like every mark.
     public let viewBox: AgentBrandRect
+    /// The tile's rounded rectangle.
+    public let rect: AgentBrandRect
     public let radius: Double
     public let tone: AgentBrandTone
-    public init(viewBox: AgentBrandRect, radius: Double, tone: AgentBrandTone) {
+    public init(viewBox: AgentBrandRect, rect: AgentBrandRect, radius: Double, tone: AgentBrandTone) {
         self.viewBox = viewBox
+        self.rect = rect
         self.radius = radius
         self.tone = tone
     }
@@ -134,6 +138,9 @@ public struct AgentBrandSpec: Hashable, Sendable {
     /// Simpler art for small sizes; nil when the mark itself reads at 16 pt.
     public let small: AgentBrandArt?
     public let tile: AgentBrandTile?
+    /// The owner's crop: art past it is not drawn (Hermes Agent's portrait runs past its frame); nil when the art
+    /// stays inside its view box.
+    public let crop: AgentBrandRect?
     /// The owner's blurred color shapes, painted over the mark in the brand style.
     public let glows: [AgentBrandGlow]
     public let overlays: [AgentBrandGradient]
@@ -143,7 +150,7 @@ public struct AgentBrandSpec: Hashable, Sendable {
     public func variant(forPointSize pointSize: Double) -> AgentBrandSpec {
         guard let small, pointSize <= AgentBrandCatalog.smallPointSize else { return self }
         return AgentBrandSpec(name: name, isWordmark: isWordmark, viewBox: small.viewBox, tone: tone,
-                              paths: small.paths, small: nil, tile: tile, glows: [], overlays: [])
+                              paths: small.paths, small: nil, tile: tile, crop: nil, glows: [], overlays: [])
     }
 }
 
