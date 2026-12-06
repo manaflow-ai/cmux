@@ -79,7 +79,8 @@ class BackendKeyIsClosed(unittest.TestCase):  # the real tree, not a fixture
 
     def test_the_reused_jobs_opt_in_and_a_retry_saves_nothing(self):
         text = (ROOT / ".github/workflows/backend.yml").read_text(encoding="utf-8")
-        self.assertEqual(text.count('reuse-on-push: "true"'), 3)  # api-workerd shards, test, and the scope naming the run
+        self.assertEqual(text.count('reuse-on-push: "true"'), 2)  # api-workerd shards and test
+        self.assertEqual(text.count("tree_result.py said --dir \".tree-result-$n\""), 1)  # the scope's all-twelve check
         self.assertIn("steps.first-try.outputs.clean == 'true'", text)
         self.assertEqual(text.count("--vitest-root backend/apps/api --vitest-shard"), 3)  # key, check, scope
         self.assertIn("API_WORKERD_RETRIED_FILE", (ROOT / "scripts/ci/api-workerd-shard.sh").read_text(encoding="utf-8"))

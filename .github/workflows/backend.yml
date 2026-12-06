@@ -220,10 +220,6 @@ jobs:
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && github.event.action != 'closed' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
-    # actions: read for tree_result.py seen's read of the cache list.
-    permissions:
-      contents: read
-      actions: read
     outputs:
       key: ${{ steps.key.outputs.key }}
       hit: ${{ steps.reuse.outputs.hit == 'true' || steps.seen.outputs.all == 'true' }}
@@ -255,39 +251,154 @@ jobs:
           else
             echo "hit=false" >> "$GITHUB_OUTPUT"
           fi
-      # When every shard's input tree already has a green record (.github/actions/tree-result) under a ref this run
-      # may restore from, no shard starts: a hit shard still waits for a runner only to say so, and on a full Linux
-      # pool that wait held the staging deploy (Leo, 2026-12-06: "we should be able to reuse from that step"). The
-      # refs read are the ones GitHub's cache would restore from: this run's own ref, the base branch and the
-      # default branch, so a push never reads a pull request's record. Any miss, no key or a read error: every shard
-      # starts and decides for itself.
-      - name: Look up a green record of every shard's input tree
-        id: seen
+      # When every shard's input tree already has a green record (.github/actions/tree-result), no shard starts: a hit
+      # shard still waits for a runner only to say so, and on a full Linux pool that wait held the staging deploy
+      # (Leo, 2026-12-06: "we should be able to reuse from that step"). The twelve records are restored through the
+      # same cache, with the same ref scoping, as each shard's own restore (a push reads only its branch's and the
+      # default branch's records, never a pull request's), and each passes the same `said` check. The path is the
+      # shards' own `.tree-result` (a cache entry restores only to the path it was saved with), moved aside after
+      # each restore. Any miss, no key or an error: every shard starts and decides for itself.
+      - name: Every shard's input tree
+        id: keys
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
         continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASE_REF: ${{ github.base_ref || github.ref_name }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          python3 scripts/ci/reuse_inputs_closed.py --workflow .github/workflows/backend.yml --also-file scripts/ci/backend-reuse-inputs.txt || { echo "all=false" >> "$GITHUB_OUTPUT"; exit 0; }
-          pairs=()
+          python3 scripts/ci/reuse_inputs_closed.py --workflow .github/workflows/backend.yml --also-file scripts/ci/backend-reuse-inputs.txt || exit 0
           for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            pairs+=("api-workerd-$n=$(python3 scripts/ci/paths_tree_key.py --workflow .github/workflows/backend.yml --job "api-workerd-$n-of-12" --also-file scripts/ci/backend-reuse-inputs.txt --vitest-root backend/apps/api --vitest-shard "$n/12")")
+            echo "k$n=$(python3 scripts/ci/paths_tree_key.py --workflow .github/workflows/backend.yml --job "api-workerd-$n-of-12" --also-file scripts/ci/backend-reuse-inputs.txt --vitest-root backend/apps/api --vitest-shard "$n/12")" >> "$GITHUB_OUTPUT"
           done
-          echo "first=${pairs[0]#*=}" >> "$GITHUB_OUTPUT"
-          python3 scripts/ci/tree_result.py seen --prefix tree-result-api-workerd- --ref "$GITHUB_REF" \
-            --ref "refs/heads/$BASE_REF" --ref "refs/heads/$DEFAULT_BRANCH" "${pairs[@]}" >> "$GITHUB_OUTPUT" || true
-      # Which run earned it, on the run's page: shard 1's record (a run that saves one usually saves all twelve).
-      - name: Say which run's green the shards reuse
-        if: ${{ steps.seen.outputs.all == 'true' }}
-        uses: ./.github/actions/tree-result
+      - name: Shard 1's green record
+        if: ${{ steps.keys.outputs.k1 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          mode: restore
-          job: api-workerd-1
-          key: ${{ steps.seen.outputs.first }}
-          reuse-on-push: "true"
-
+          path: .tree-result
+          key: tree-result-api-workerd-1-${{ steps.keys.outputs.k1 }}
+      - if: ${{ steps.keys.outputs.k1 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-1; fi
+      - name: Shard 2's green record
+        if: ${{ steps.keys.outputs.k2 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-2-${{ steps.keys.outputs.k2 }}
+      - if: ${{ steps.keys.outputs.k2 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-2; fi
+      - name: Shard 3's green record
+        if: ${{ steps.keys.outputs.k3 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-3-${{ steps.keys.outputs.k3 }}
+      - if: ${{ steps.keys.outputs.k3 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-3; fi
+      - name: Shard 4's green record
+        if: ${{ steps.keys.outputs.k4 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-4-${{ steps.keys.outputs.k4 }}
+      - if: ${{ steps.keys.outputs.k4 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-4; fi
+      - name: Shard 5's green record
+        if: ${{ steps.keys.outputs.k5 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-5-${{ steps.keys.outputs.k5 }}
+      - if: ${{ steps.keys.outputs.k5 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-5; fi
+      - name: Shard 6's green record
+        if: ${{ steps.keys.outputs.k6 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-6-${{ steps.keys.outputs.k6 }}
+      - if: ${{ steps.keys.outputs.k6 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-6; fi
+      - name: Shard 7's green record
+        if: ${{ steps.keys.outputs.k7 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-7-${{ steps.keys.outputs.k7 }}
+      - if: ${{ steps.keys.outputs.k7 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-7; fi
+      - name: Shard 8's green record
+        if: ${{ steps.keys.outputs.k8 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-8-${{ steps.keys.outputs.k8 }}
+      - if: ${{ steps.keys.outputs.k8 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-8; fi
+      - name: Shard 9's green record
+        if: ${{ steps.keys.outputs.k9 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-9-${{ steps.keys.outputs.k9 }}
+      - if: ${{ steps.keys.outputs.k9 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-9; fi
+      - name: Shard 10's green record
+        if: ${{ steps.keys.outputs.k10 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-10-${{ steps.keys.outputs.k10 }}
+      - if: ${{ steps.keys.outputs.k10 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-10; fi
+      - name: Shard 11's green record
+        if: ${{ steps.keys.outputs.k11 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-11-${{ steps.keys.outputs.k11 }}
+      - if: ${{ steps.keys.outputs.k11 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-11; fi
+      - name: Shard 12's green record
+        if: ${{ steps.keys.outputs.k12 != '' }}
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .tree-result
+          key: tree-result-api-workerd-12-${{ steps.keys.outputs.k12 }}
+      - if: ${{ steps.keys.outputs.k12 != '' }}
+        run: if [ -d .tree-result ]; then mv .tree-result .tree-result-12; fi
+      - name: Do all twelve shards reuse a green result
+        id: seen
+        if: ${{ steps.keys.outputs.k12 != '' }}
+        env:
+          K1: ${{ steps.keys.outputs.k1 }}
+          K2: ${{ steps.keys.outputs.k2 }}
+          K3: ${{ steps.keys.outputs.k3 }}
+          K4: ${{ steps.keys.outputs.k4 }}
+          K5: ${{ steps.keys.outputs.k5 }}
+          K6: ${{ steps.keys.outputs.k6 }}
+          K7: ${{ steps.keys.outputs.k7 }}
+          K8: ${{ steps.keys.outputs.k8 }}
+          K9: ${{ steps.keys.outputs.k9 }}
+          K10: ${{ steps.keys.outputs.k10 }}
+          K11: ${{ steps.keys.outputs.k11 }}
+          K12: ${{ steps.keys.outputs.k12 }}
+        run: |
+          all=true
+          for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            key_var="K$n"
+            python3 scripts/ci/tree_result.py said --dir ".tree-result-$n" --job "api-workerd-$n" --key "${!key_var}" || all=false
+          done
+          echo "all=$all" >> "$GITHUB_OUTPUT"
+          [ "$all" = true ] && echo "Every api-workerd shard's input tree already passed: no shard starts." || true
 
   api-workerd:
     needs: [workerd-changes, api-workerd-scope]
