@@ -59,7 +59,7 @@ final class WindowManager {
     /// While ``fileOpenedMachine(of:into:)`` re-runs reconcile: a window that pass opens files nothing again.
     var fillingOpenedMachine = false
     /// Restored windows but the front one, not shown yet (`present`); `keepsOrder` while one shows alone.
-    private var restacking: Set<String> = [], keepsOrder = false
+    private var restacking: Set<String> = [], keepsOrder = false; private(set) var docking: Set<String> = [] // `docking`: those saved in the Dock, which `present` puts back there
     /// Frames for windows that open once their claimed workspace arrives.
     var pendingFrames: [String: CGRect] = [:]
     /// Sidebar slots for new workspaces, applied once the daemon reports them (`applyPendingPlacements`).
@@ -293,7 +293,7 @@ final class WindowManager {
         restacking = Set(registry.value.openRecency.dropFirst())
         // Only the front window is made now: the others follow its frame (cmux-window-rules `restore`); queued before the membership pass, whose sync would make each at once in front (the back ones reversed).
         deferredWindows.queue(WindowRules().restoredLater(registry.value.recency.map { .init(id: $0, open: registry.value.window($0)?.isOpen == true, made: controller(for: $0) != nil) }, adopted: adopted?.state.id))
-        reconcileMembership(); restacking.formIntersection(registry.value.openRecency) // a window the pass closed never restacks when it opens again
+        reconcileMembership(); restacking.formIntersection(registry.value.openRecency); docking = restacking.filter { id in controller(for: id) == nil && document.windows.contains { $0.id == id && $0.isMiniaturized } } // a window the pass closed never restacks or docks when it opens again; one already shown (the launch window) is never docked
         // No saved window open (the last one closed, then quit, or the open ones' workspaces ended meanwhile): a relaunch restores
         // only what was open at quit (#31514). Closed windows keep their workspaces; the launch window opens `firstWorkspace`, else what the launch rule says.
         let opensFresh = restoreClosed.windows.isEmpty && !registry.value.windows.isEmpty && !registry.value.windows.contains(where: \.isOpen)
@@ -480,16 +480,16 @@ final class WindowManager {
     func present(_ controller: WindowController) {
         controller.sidebar.sectionsPass?.completeFirstFrame(); DebugTimings.markLaunch("window.present.sections_done") // the first frame reads each band item's value (SidebarFirstFrame)
         // Tests: never on the user's display. Otherwise one rule: under no-activate behind the others (in front on a test screen), never key.
-        let behind = behindWindows.remove(controller.state.id) != nil
-        services.background.windowWillAppear(activates: !behind && ordersWindowsIn); DebugTimings.markLaunch("window.present.background_done") // leave background mode first (cx-ghagp)
+        let behind = behindWindows.remove(controller.state.id) != nil, docked = docking.remove(controller.state.id) != nil
+        services.background.windowWillAppear(activates: !behind && !docked && ordersWindowsIn); DebugTimings.markLaunch("window.present.background_done") // leave background mode first (cx-ghagp)
         let restacks = restacking.remove(controller.state.id) != nil
-        if ordersWindowsIn, let window = controller.window,
+        // Saved in the Dock: straight back there, never key, its order kept (one AppKit keeps out of the Dock while off screen goes in at the back first).
+        if docked, ordersWindowsIn, let window = controller.window { window.miniaturize(nil); if !window.isMiniaturized { window.orderBack(nil); window.miniaturize(nil) } } else if ordersWindowsIn, let window = controller.window,
            !(restacks && WindowActivation.restack(window, in: registry.value.recency.map { self.controller(for: $0)?.window })) {
             // A restored window shown alone comes forward without key; the order keeps its saved place.
             let kept = keepsOrder; DebugTimings.markLaunch("window.present.show_start")
             keepsOrder = restacks
-            WindowActivation.show(window, restacks ? .bringForward : behind ? .presentBehind : .present); DebugTimings.markLaunch("window.ordered_front")
-            keepsOrder = kept
+            WindowActivation.show(window, restacks ? .bringForward : behind ? .presentBehind : .present); DebugTimings.markLaunch("window.ordered_front"); keepsOrder = kept
         }
         onPresent?(controller)
         enterRestoredFullScreens()
@@ -514,7 +514,7 @@ final class WindowManager {
         if lastActive === controller { lastActive = nil } // S22: a closed window is never active, even if retained.
         awaitingContent[id] = nil
         contentWaiters[id] = nil
-        restacking.remove(id)
+        restacking.remove(id); docking.remove(id)
         controller.teardown()
         if programmaticCloses.remove(id) != nil || isTerminating { return }
         if id == launchWindowID {

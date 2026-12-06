@@ -48,6 +48,8 @@ public struct WindowRecord: Codable, Sendable, Hashable, Identifiable {
     /// every connected screen.
     public var display: String?
     public var isFullScreen: Bool
+    /// The window was in the Dock (minimized): a relaunch puts it back there, never on screen.
+    public var isMiniaturized: Bool
     public var sidebarWidth: Double?
     /// The sidebar is hidden (zero width). Records from older builds store
     /// `sidebar_collapsed` (icons-only or hidden), which decodes as hidden:
@@ -104,6 +106,7 @@ public struct WindowRecord: Codable, Sendable, Hashable, Identifiable {
         self.frame = frame
         self.display = display
         self.isFullScreen = isFullScreen
+        self.isMiniaturized = false
         self.sidebarWidth = sidebarWidth
         self.sidebarHidden = sidebarHidden
         self.selectedTabs = selectedTabs
@@ -124,6 +127,7 @@ public struct WindowRecord: Codable, Sendable, Hashable, Identifiable {
         case workspaceKeys = "workspace_keys"
         case screenID = "screen_id"
         case isFullScreen = "full_screen"
+        case isMiniaturized = "miniaturized"
         case sidebarWidth = "sidebar_width"
         case sidebarHidden = "sidebar_hidden"
         case selectedTabs = "selected_tabs"
@@ -153,6 +157,7 @@ public struct WindowRecord: Codable, Sendable, Hashable, Identifiable {
         screenID = try c.decodeIfPresent(ResourceID.self, forKey: .screenID)
         frame = try c.decodeIfPresent(WindowFrame.self, forKey: .frame)
         isFullScreen = try c.decodeIfPresent(Bool.self, forKey: .isFullScreen) ?? false
+        isMiniaturized = try c.decodeIfPresent(Bool.self, forKey: .isMiniaturized) ?? false
         sidebarWidth = try c.decodeIfPresent(Double.self, forKey: .sidebarWidth)
         if let hidden = try c.decodeIfPresent(Bool.self, forKey: .sidebarHidden) {
             sidebarHidden = hidden
