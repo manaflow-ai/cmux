@@ -96,6 +96,11 @@ public struct WorkspacesList: View {
     @State private var macText = MacFilterMemo()
     /// The collection's sections and items, modeled once per change of what they show.
     @State private var listMemo = BuiltOncePerInput<ListModelInput, WorkspacesListModel>()
+    /// The pages of workspaces the list shows (`WorkspacesListPages`): the first, then the ones
+    /// around what is on screen as the list is scrolled (the list asks, `showListPages`).
+    @State private var listPages = 0..<1
+    /// Developer switch `workspaces.paging`: `off` shows every workspace at once.
+    @AppStorage("devswitch.workspaces.paging") private var pagingSwitch = ""
     @State private var closingFrame: CGRect = .zero
     /// The reveal request this list already answered (one back from the workspace's page).
     @State private var revealedRequest: Int?
@@ -448,6 +453,44 @@ public struct WorkspacesList: View {
         terminal?.letGoAttachAhead()
     }
 
+    /// The list asks for other pages (`WorkspacesListController.askForPages`): the next one near
+    /// its end, the one before near its start, and without the ones far from the screen.
+    func showListPages(_ pages: Range<Int>) {
+        guard !pages.isEmpty, pages.lowerBound >= 0 else { return }
+        if listPages != pages {
+            listPages = pages
+            prepareRowContents(around: pages)
+        }
+    }
+
+    /// Has the tabs, panes and screens of the workspaces in `pages` and one page past either end
+    /// read back into memory, off the main thread, where they wait on disk (`WorkspacePayloads`):
+    /// a row the scroll reaches opens from memory. A row's own drawing never reads them.
+    private func prepareRowContents(around pages: Range<Int>) {
+        let size = WorkspacesListPages.size
+        let lower = max(0, pages.lowerBound - 1) * size, upper = (pages.upperBound + 1) * size
+        var rows: [Workspace] = []
+        var place = 0
+        for run in listRuns(inbox) {
+            let end = place + run.count
+            if end > lower, place < upper { rows += run[max(lower - place, 0)..<min(upper - place, run.count)] }
+            place = end
+            if place >= upper { break }
+        }
+        WorkspacePayloads.shared.prepare(rows)
+    }
+
+    /// The list's workspaces in the order it shows them (`buildListModel`), for
+    /// `WorkspacesListPages.page(of:in:)`.
+    private func listRuns(_ inbox: WorkspaceInbox) -> [[Workspace]] {
+        var runs = [inbox.needsYou, inbox.pinned]
+        runs += WorkspaceListGrouping.arrange(inbox.recentSections, by: grouping).map(\.workspaces)
+        for fold in inbox.folds where fold.isForcedOpen || unfolded.contains(fold.mac.id) {
+            runs.append(fold.workspaces)
+        }
+        return runs
+    }
+
     /// The placeholder rows show while the team loads (`firstLoad`) and then while the Macs'
     /// lists load (`showsPlaceholderRows`). Both phases draw this one view in one place, so the
     /// hand-off between them keeps it: two copies were two views, and the second started
@@ -600,6 +643,8 @@ public struct WorkspacesList: View {
         /// This phone's folds (`AppStore.groupFoldsRevision`): an empty group's header has no row
         /// to carry its fold, so a tap on it changes only this.
         var groupFolds: Int
+        /// The pages of workspaces the list shows (`WorkspacesListPages`; nil: all of them).
+        var pages: Range<Int>?
     }
 
     /// Sections and items for the collection, built once per change of their input.
@@ -627,7 +672,8 @@ public struct WorkspacesList: View {
                                    grouping: grouping, unfolded: unfolded, searching: !query.isEmpty, scopeMacID: scope.macID,
                                    typeSize: typeSize, canReconnect: reconnect != nil, sameNames: sameNames,
                                    groupsRevision: creator.groupsRevision, macGroups: macGroups,
-                                   groupFolds: store.groupFoldsRevision)
+                                   groupFolds: store.groupFoldsRevision,
+                                   pages: pagingSwitch == "off" || WorkspacesListPages.benchShowsAll ? nil : listPages)
         let patch = inboxMemo.lastPatch
         let version = inboxMemo.builds
         return listMemo.value(input, patch: { last, model in
@@ -711,18 +757,36 @@ public struct WorkspacesList: View {
             model.sections.append(ListSectionIDs(id: section, items: entries.map(\.0)))
             for (id, item) in entries where model.items[id] == nil { model.items[id] = item }
         }
+        // The window of pages shown: workspaces before it are passed over, and the first one after
+        // it ends the list there.
+        let size = WorkspacesListPages.size
+        var pages = WorkspacesListPages(window: input.pages.map { ($0.lowerBound * size)..<($0.upperBound * size) })
         func rows(_ list: [Workspace]) -> [(String, WorkspacesListItem)] {
-            list.map { ws in
-                let mac = rights[ws.macID] ?? .none
-                return (WorkspacesListModel.rowID(ws.id), .row(rowModel(ws, inbox, names, rights: mac, pending: pending, tracks: tracks)))
+            let first = pages.position
+            let shown = pages.take(list)
+            var entries: [(String, WorkspacesListItem)] = []
+            entries.reserveCapacity(shown.count)
+            for index in shown.indices {
+                let ws = list[index]
+                let id = WorkspacesListModel.rowID(ws.id)
+                pages.mark(id, at: first + index)
+                entries.append((id, .row(rowModel(ws, inbox, names, rights: rights[ws.macID] ?? .none, pending: pending, tracks: tracks))))
             }
+            return entries
         }
-        if inbox.asleepNote == .overRows { add("asleep", [("asleep", .asleep(allOfflineNote(inbox, overRows: true)))]) }
-        if !inbox.needsYou.isEmpty { add("needs", [("title.needs", .title("Needs You"))] + rows(inbox.needsYou)) }
-        if !inbox.pinned.isEmpty { add("pinned", [("title.pinned", .title("Pinned"))] + rows(inbox.pinned)) }
+        // A run's title or header draws on the page its first row is on (`WorkspacesListPages.header`).
+        if inbox.asleepNote == .overRows, pages.skip == 0 { add("asleep", [("asleep", .asleep(allOfflineNote(inbox, overRows: true)))]) }
+        if !inbox.needsYou.isEmpty {
+            let titled = pages.header(inbox.needsYou.count)
+            add("needs", (titled ? [("title.needs", .title("Needs You"))] : []) + rows(inbox.needsYou))
+        }
+        if !inbox.pinned.isEmpty {
+            let titled = pages.header(inbox.pinned.count)
+            add("pinned", (titled ? [("title.pinned", .title("Pinned"))] : []) + rows(inbox.pinned))
+        }
         if !inbox.recent.isEmpty {
             var entries: [(String, WorkspacesListItem)] = []
-            if !inbox.needsYou.isEmpty || !inbox.pinned.isEmpty || !inbox.folds.isEmpty {
+            if pages.header(inbox.recent.count), !inbox.needsYou.isEmpty || !inbox.pinned.isEmpty || !inbox.folds.isEmpty {
                 // The Mac's sidebar order when the phone knows it, else newest first.
                 entries.append(("title.recent", .title(inbox.isMacOrder ? "Workspaces" : "Recent")))
             }
@@ -749,15 +813,22 @@ public struct WorkspacesList: View {
                 }
             }
             for section in sections {
+                guard !pages.cut else { break }
                 if let bucket = section.folder {
-                    entries.append(("folder.\(section.macID).\(bucket)", .folder(WorkspaceFolderHeaderModel(folder: bucket, count: section.workspaces.count))))
+                    if pages.header(section.workspaces.count) {
+                        entries.append(("folder.\(section.macID).\(bucket)", .folder(WorkspaceFolderHeaderModel(folder: bucket, count: section.workspaces.count))))
+                    }
                     entries += rows(section.workspaces)
                 } else if let group = section.group {
-                    // A header with no rows (`empty.<id>`) can be edited where the Mac's groups can.
-                    let canEdit = section.workspaces.first.map { !pending.contains($0.id) && rights[$0.macID]?.group == true }
-                        ?? (rights[section.macID]?.group == true)
-                    entries.append(("group.\(section.id)", .group(WorkspaceGroupHeaderModel(group: group, macID: section.macID,
-                                                                                              count: section.workspaces.count, canEdit: canEdit))))
+                    // A collapsed group's workspaces count toward the page, though none draws.
+                    let titled = group.isCollapsed ? pages.collapsed(section.workspaces.count) : pages.header(section.workspaces.count)
+                    if titled {
+                        // A header with no rows (`empty.<id>`) can be edited where the Mac's groups can.
+                        let canEdit = section.workspaces.first.map { !pending.contains($0.id) && rights[$0.macID]?.group == true }
+                            ?? (rights[section.macID]?.group == true)
+                        entries.append(("group.\(section.id)", .group(WorkspaceGroupHeaderModel(group: group, macID: section.macID,
+                                                                                                  count: section.workspaces.count, canEdit: canEdit))))
+                    }
                     if !group.isCollapsed { entries += rows(section.workspaces) }
                 } else {
                     entries += rows(section.workspaces)
@@ -766,10 +837,13 @@ public struct WorkspacesList: View {
             add("recent", entries)
         }
         for fold in inbox.folds {
+            guard !pages.cut else { break }
             let isOpen = fold.isForcedOpen || input.unfolded.contains(fold.mac.id)
+            // A closed fold's line costs nothing; an open one starts where there is room for a row.
+            let lined = pages.header(isOpen ? fold.workspaces.count : 0)
             var entries: [(String, WorkspacesListItem)] = []
             // Filtered to this Mac: its rows alone; the navigation subtitle already says when it was last seen.
-            if input.scopeMacID != fold.mac.id {
+            if lined, input.scopeMacID != fold.mac.id {
                 entries.append(("fold.\(fold.mac.id)", .fold(WorkspaceFoldLineModel(
                     fold: fold, isOpen: isOpen, showsLine: true, typeSize: input.typeSize, canReconnect: input.canReconnect,
                     sameNames: input.sameNames))))
@@ -779,7 +853,10 @@ public struct WorkspacesList: View {
         }
         // Loading with Mac lines shown: the placeholder rows go below them, never over
         // them (full verify D7, D11: an overlay drew over the lines and took their Connect taps).
-        if inbox.isLoading, !inbox.folds.isEmpty { add("loading", [("loading", .loading)]) }
+        if inbox.isLoading, !inbox.folds.isEmpty, !pages.cut { add("loading", [("loading", .loading)]) }
+        model.pageWindow = input.pages
+        model.hasMore = pages.cut
+        model.pageBreaks = pages.breaks
         return model
     }
 
@@ -793,7 +870,9 @@ public struct WorkspacesList: View {
             menu: { _, item in host.menu(item) },
             swipe: { _, item in host.swipeActions(item) },
             refresh: refresh,
-            scrollBegan: { host.listScrollBegan() }
+            scrollBegan: { host.listScrollBegan() },
+            page: { pages in host.showListPages(pages) },
+            motion: store.listMotion
         )
     }
 
@@ -931,6 +1010,11 @@ public struct WorkspacesList: View {
         Task { @MainActor in
             // The list applies a filter or fold change on the next turn; the row exists then.
             await Task.yield()
+            // A row outside the pages shown: its page and the ones beside it show first, then one more turn.
+            if let page = WorkspacesListPages.page(of: ws.id, in: listRuns(inbox)), !listPages.contains(page) {
+                listPages = max(0, page - 1)..<(page + 2)
+                await Task.yield()
+            }
             listControl.reveal(WorkspacesListModel.rowID(ws.id))
         }
     }
@@ -938,7 +1022,10 @@ public struct WorkspacesList: View {
     /// Asks before closing, in a popover pointing at the row (Mail).
     func confirmClose(_ ws: Workspace) {
         let present = {
-            closingFrame = rowFrames.frame(of: ws.id) ?? .zero
+            // Where the row is, from its cell (`WorkspacesListControl.rowFrame`). Each row used to
+            // carry a UIKit probe view for this: one more platform view to make, place and trait
+            // for every row a fast scroll brings on screen.
+            closingFrame = rowFrames.anchor.flatMap { listControl.rowFrame(WorkspacesListModel.rowID(ws.id), in: $0) } ?? .zero
             closing = ws
         }
         // At accessibility sizes the popover is about as tall as the screen
@@ -1437,8 +1524,6 @@ struct WorkspaceListRow: View, Equatable {
                 ConnectTimeline.shared.mark(model.isStale ? "workspace_row_cached" : "workspace_row_live")
             }
         }
-        // Where the row is, so the close popover can point at it.
-        .background { FrameProbe(id: ws.id) { host.rowFrames.rows[ws.id] = WeakProbe(view: $0) } }
         .accessibilityActions {
             if model.canManage {
                 if model.canArrange {
@@ -1584,11 +1669,12 @@ struct WorkspacesFilterMenu: View, Equatable {
     }
 }
 
-/// Where rows are, read when Close is tapped: each row and the anchor
-/// overlay carry a UIKit probe view, and the row's probe is converted into
+/// Where a Mac's fold line is, read when it unfolds: the line and the anchor
+/// overlay carry a UIKit probe view, and the line's probe is converted into
 /// the overlay's space at that moment. (SwiftUI geometry callbacks inside
 /// list cells did not follow scrolling, so a stored frame went stale.) A
-/// plain reference: registering never re-renders the list.
+/// plain reference: registering never re-renders the list. A workspace row's
+/// place comes from its cell instead (`WorkspacesListControl.rowFrame`).
 final class RowFrames {
     var rows: [String: WeakProbe] = [:]
     weak var anchor: FrameProbe.Probe?
