@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Summarize Chief conversation bench runs (cmux-next-ios/verify/chief-bench.md).
+
+    chief-bench.py [--check] [--json OUT] [--markdown OUT] LABEL=PATH [LABEL=PATH ...]
+
+PATH is a file or a folder holding what `ChiefBenchUITests` left: a console log with
+`CMUX_CHIEF_BENCH_JSON {...}` lines, or exported `chief-bench-<scenario>` attachments. Give the
+same LABEL more than once (or a folder of several runs) to pool runs: timings are medians across
+runs, shifts and counts the worst seen. With two labels the table shows both, first to second
+(before, after). `--check` holds the last label to the targets below and exits 1 on a miss.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import sys
+from pathlib import Path
+
+MARK = "CMUX_CHIEF_BENCH_JSON "
+
+# Phases where nothing may move at all, and phases where a reader in history may not be moved.
+STILL = {"open-cold", "open-again", "open-kept", "deep-rest", "after-rest"}
+READER = {"burst-reading", "stream-reading", "stream-flinging"}
+
+# Targets. Shifts in points; times in ms; `late` in ms per second (Apple calls under 5 ms/s good).
+SHIFT_BAR = 0.5
+LATE_BAR = 5.0
+OPEN_BAR_MS = 400.0
+
+# Worst-of-runs metrics; the rest are medians.
+WORST = {
+    "stillShiftMax", "stillShiftSum", "stillShiftFrames", "rigidShiftMax", "rigidShiftFrames", "readerShiftMax",
+    "readerShifts", "followJumps", "followJumpMax", "flightJumpMax", "flightJumpFrames", "messagesMax", "rowsMax",
+    "layoutsMax", "keptMax", "memoryPeakMB", "edgeFrames", "updateMaxMs", "cpuMaxMs", "maxMs",
+}
+
+
+def results_in(path: Path) -> list[dict]:
+    """Every scenario result under `path`."""
+    found: list[dict] = []
+    files = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file())
+    for file in files:
+        if file.suffix in {".png", ".jpg", ".mp4", ".mov", ".zip", ".xcresult"} or file.stat().st_size > 200_000_000:
+            continue
+        try:
+            text = file.read_text(errors="replace")
+        except OSError:
+            continue
+        if MARK in text:
+            for line in text.splitlines():
+                at = line.find(MARK)
+                if at < 0:
+                    continue
+                try:
+                    found.append(json.loads(line[at + len(MARK):]))
+                except json.JSONDecodeError:
+                    continue
+        elif "chief-bench-" in file.name and "trace" not in file.name:
+            try:
+                value = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(value, dict) and "phases" in value:
+                found.append(value)
+    # A log and its exported attachment carry the same run: keep one of each.
+    unique: dict[str, dict] = {}
+    for result in found:
+        unique.setdefault(json.dumps(result, sort_keys=True), result)
+    return list(unique.values())
+
+
+def pool(results: list[dict]) -> dict:
+    """{(scenario, phase): {metric: value}} and the runs behind each."""
+    samples: dict[tuple[str, str], dict[str, list[float]]] = {}
+    limits: dict[str, int] = {}
+    order: list[tuple[str, str]] = []
+    for result in results:
+        limits.update(result.get("limits", {}))
+        for phase in result.get("phases", []):
+            key = (result.get("scenario", "?"), phase["name"])
+            if key not in samples:
+                samples[key] = {}
+                order.append(key)
+            for name, value in phase.items():
+                if isinstance(value, bool) or name in {"name"}:
+                    continue
+                if name == "pageLandMs":
+                    if value:
+                        samples[key].setdefault("pageLandP50Ms", []).append(statistics.median(value))
+                        samples[key].setdefault("pageLandMaxMs", []).append(max(value))
+                        samples[key].setdefault("pages", []).append(len(value))
+                elif isinstance(value, (int, float)):
+                    samples[key].setdefault(name, []).append(float(value))
+    pooled: dict[tuple[str, str], dict[str, float]] = {}
+    for key in order:
+        pooled[key] = {"runs": float(max(len(v) for v in samples[key].values()))}
+        for name, values in samples[key].items():
+            worst = name in WORST or name == "pageLandMaxMs"
+            pooled[key][name] = max(values) if worst else statistics.median(values)
+    return {"phases": pooled, "limits": limits, "order": order}
+
+
+def check(pooled: dict) -> list[str]:
+    """What misses its target."""
+    misses: list[str] = []
+    limits = pooled["limits"]
+    cap = limits.get("windowCap", limits.get("windowTrimThreshold", 1500)) + limits.get("windowSlack", 200)
+    for (scenario, phase), m in pooled["phases"].items():
+        where = f"{scenario}/{phase}"
+        if phase in STILL or phase in READER:
+            for metric in ("stillShiftMax", "readerShiftMax", "rigidShiftMax"):
+                if m.get(metric, 0) > SHIFT_BAR:
+                    misses.append(f"{where}: {metric} {m[metric]:.2f} pt (target {SHIFT_BAR})")
+        if m.get("followJumps", 0) > 0:
+            misses.append(f"{where}: {int(m['followJumps'])} updates moved a following reader without animation (worst {m.get('followJumpMax', 0):.1f} pt)")
+        if m.get("messagesMax", 0) > cap:
+            misses.append(f"{where}: window held {int(m['messagesMax'])} messages (cap {cap})")
+        if m.get("keptMax", 0) > cap:
+            misses.append(f"{where}: kept-history cache held {int(m['keptMax'])} messages in memory (cap {cap})")
+        if m.get("cpuLate60MsPerSecond", 0) > LATE_BAR:
+            misses.append(f"{where}: main thread late {m['cpuLate60MsPerSecond']:.1f} ms/s at 60 Hz (target {LATE_BAR})")
+        if "openMs" in m and m["openMs"] > OPEN_BAR_MS:
+            misses.append(f"{where}: open took {m['openMs']:.0f} ms (target {OPEN_BAR_MS:.0f})")
+    return misses
+
+
+COLUMNS = [
+    ("openMs", "open ms", 0),
+    ("hitchMsPerSecond", "hitch ms/s", 1),
+    ("cpuLate60MsPerSecond", "main late ms/s @60", 1),
+    ("cpuLate120MsPerSecond", "@120", 1),
+    ("cpuP95Ms", "main p95 ms", 1),
+    ("cpuMaxMs", "main max ms", 1),
+    ("updateMaxMs", "update max ms", 1),
+    ("stillShiftMax", "still shift pt", 2),
+    ("readerShiftMax", "reader shift pt", 2),
+    ("rigidShiftMax", "rigid pt", 2),
+    ("flightJumpMax", "flight jump pt", 2),
+    ("followJumps", "follow jumps", 0),
+    ("edgeFrames", "edge frames", 0),
+    ("messagesMax", "window max", 0),
+    ("keptMax", "kept max", 0),
+    ("memoryPeakMB", "peak MB", 0),
+    ("memoryEndMB", "end MB", 0),
+]
+
+
+def markdown(labels: list[str], pooled: dict[str, dict]) -> str:
+    lines = []
+    head = ["scenario / phase", "runs"] + [title for _, title, _ in COLUMNS]
+    lines.append("| " + " | ".join(head) + " |")
+    lines.append("|" + "---|" * len(head))
+    order: list[tuple[str, str]] = []
+    for label in labels:
+        for key in pooled[label]["order"]:
+            if key not in order:
+                order.append(key)
+    for key in order:
+        cells = [f"{key[0]} / {key[1]}"]
+        cells.append(" → ".join(str(int(pooled[label]["phases"].get(key, {}).get("runs", 0))) for label in labels))
+        for metric, _, places in COLUMNS:
+            parts = []
+            for label in labels:
+                value = pooled[label]["phases"].get(key, {}).get(metric)
+                parts.append("–" if value is None else f"{value:.{places}f}")
+            cells.append(" → ".join(parts) if len(set(parts)) > 1 or len(parts) == 1 else parts[0])
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("inputs", nargs="+", metavar="LABEL=PATH")
+    parser.add_argument("--check", action="store_true", help="hold the last label to the targets")
+    parser.add_argument("--json", help="write the pooled numbers here")
+    parser.add_argument("--markdown", help="write the table here")
+    args = parser.parse_args()
+
+    labels: list[str] = []
+    runs: dict[str, list[dict]] = {}
+    for item in args.inputs:
+        label, _, path = item.partition("=")
+        if not path:
+            parser.error(f"{item}: expected LABEL=PATH")
+        if label not in runs:
+            labels.append(label)
+            runs[label] = []
+        runs[label].extend(results_in(Path(path)))
+    pooled = {label: pool(runs[label]) for label in labels}
+    for label in labels:
+        if not pooled[label]["phases"]:
+            print(f"chief-bench: no results under label {label}", file=sys.stderr)
+            return 2
+    table = markdown(labels, pooled)
+    print(" → ".join(labels))
+    print(table)
+    if args.markdown:
+        Path(args.markdown).write_text(table)
+    if args.json:
+        out = {
+            label: {
+                "limits": pooled[label]["limits"],
+                "phases": [{"scenario": s, "phase": p, **pooled[label]["phases"][(s, p)]} for s, p in pooled[label]["order"]],
+                "misses": check(pooled[label]),
+            }
+            for label in labels
+        }
+        Path(args.json).write_text(json.dumps(out, indent=1, sort_keys=True) + "\n")
+    status = 0
+    for label in labels:
+        misses = check(pooled[label])
+        print(f"{label}: {len(misses)} target(s) missed")
+        for miss in misses:
+            print(f"  {miss}")
+        if args.check and label == labels[-1] and misses:
+            status = 1
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -124,6 +124,14 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
 
     // MARK: Reads
 
+    #if DEBUG
+    /// Messages the cache holds in memory across every key (snapshots and the last-written
+    /// copies): the conversation bench checks it stays bounded.
+    @MainActor public var heldMessageCount: Int {
+        memory.values.reduce(0) { $0 + $1.messages.count } + written.values.reduce(0) { $0 + $1.count }
+    }
+    #endif
+
     /// The snapshot for `key` read or written this run, without touching the disk.
     @MainActor public func cached(_ key: String) -> ConversationTranscriptSnapshot? { memory[key] }
 

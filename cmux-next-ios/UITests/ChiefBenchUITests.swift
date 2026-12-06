@@ -1,0 +1,419 @@
+import XCTest
+
+/// The Chief conversation bench (`cmux-next-ios/verify/chief-bench.md`): the shipped conversation
+/// screen, store and SQLite history over a bench Chief (`ChiefBenchBackend`) that holds a history
+/// of any length and streams and bursts as fast as asked. Each test is one scenario; inside the
+/// app `ChiefBenchRunner` runs the commands sent here and `ChiefBenchRecorder` measures each phase
+/// (frames and main-thread time per frame, how far rows moved, memory and what the window holds).
+///
+/// Every scenario prints `CMUX_CHIEF_BENCH_JSON {...}` and attaches the same JSON
+/// (`chief-bench-<scenario>`); `scripts/chief-bench.py` turns runs into the before/after table.
+/// A scenario fails on what does not depend on the host: a row that moved under a still reader
+/// by more than 0.5 pt, and a window or kept-history count past its cap. Frame times on a shared
+/// simulator host are reported, never asserted.
+///
+/// No element query runs inside a measured phase (a query snapshots the app on its main thread):
+/// touches go to coordinates, and typing is the runner's.
+final class ChiefBenchUITests: XCTestCase {
+    /// The history every scenario opens on (`TEST_RUNNER_CMUX_CHIEF_BENCH_HISTORY` overrides).
+    private var history: Int { Int(ProcessInfo.processInfo.environment["CMUX_CHIEF_BENCH_HISTORY"] ?? "") ?? 20_000 }
+    /// The largest distance a row may move under a reader who is not scrolling (pt).
+    private let shiftBar = 0.5
+
+    private var app = XCUIApplication()
+    private var channel = ""
+    private var nextID = 0
+
+    override func setUp() {
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    override func tearDown() {
+        app.terminate()
+        removeChannel()
+    }
+
+    // MARK: Scenarios
+
+    /// Open: a first open on a long history, the same conversation opened again, and a relaunch
+    /// that shows the kept rows while the server's page is 1.5 s away.
+    @MainActor
+    func testOpen() throws {
+        try launch(fresh: true)
+        send("begin", ["name": "open-cold", "still": true, "trace": true])
+        send("open")
+        pause(3)
+        send("end")
+        shot("open-cold")
+        send("close")
+        pause(1.2)
+        send("begin", ["name": "open-again", "still": true])
+        send("open")
+        pause(2.5)
+        send("end")
+        let first = try finish("open")
+
+        // The app leaves the foreground (the transcript is kept), then a cold launch.
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackground, timeout: 10)
+        pause(1.5)
+        app.terminate()
+        removeChannel()
+        try launch(fresh: false, pageDelayMs: 1500)
+        send("begin", ["name": "open-kept", "still": true, "trace": true])
+        send("open")
+        pause(4)
+        send("end")
+        shot("open-kept")
+        let kept = try finish("open-kept")
+        judge(first, still: ["open-cold", "open-again"])
+        judge(kept, still: ["open-kept"])
+    }
+
+    /// History: flings toward older messages and back, then a reader who goes 10,000 messages
+    /// up, rests there, and returns to the newest message.
+    @MainActor
+    func testHistory() throws {
+        try launch(fresh: true)
+        send("open")
+        pause(2.5)
+        send("begin", ["name": "fling-older", "trace": true])
+        for _ in 0..<12 {
+            fling(towardOlder: true)
+            pause(0.25)
+        }
+        pause(2)
+        send("end")
+        send("begin", ["name": "fling-newer"])
+        for _ in 0..<14 {
+            fling(towardOlder: false)
+            pause(0.25)
+        }
+        pause(2)
+        send("end")
+        shot("history-back-at-bottom")
+        send("begin", ["name": "deep-older"])
+        send("deep", ["pages": 200], timeout: 300)
+        send("end")
+        send("begin", ["name": "deep-rest", "still": true])
+        pause(3)
+        send("end")
+        shot("history-deep")
+        send("begin", ["name": "deep-fling"])
+        for _ in 0..<6 {
+            fling(towardOlder: false)
+            pause(0.25)
+        }
+        for _ in 0..<6 {
+            fling(towardOlder: true)
+            pause(0.25)
+        }
+        pause(2)
+        send("end")
+        send("begin", ["name": "return-newest"])
+        send("bottom")
+        pause(3)
+        send("end")
+        shot("history-returned")
+        judge(try finish("history"), still: ["deep-rest"])
+    }
+
+    /// Streaming for a reader at the bottom: one fast reply, twelve at once, then bursts of
+    /// fifty messages ten times a second.
+    @MainActor
+    func testStreaming() throws {
+        try launch(fresh: true)
+        send("open")
+        pause(2.5)
+        send("begin", ["name": "stream-one", "trace": true])
+        send("stream", ["runs": 1, "words": 400, "wps": 200, "wait": true], timeout: 60)
+        pause(1.2)
+        send("end")
+        shot("stream-one-landed")
+        send("begin", ["name": "stream-bulk", "trace": true])
+        send("stream", ["runs": 12, "words": 300, "wps": 600, "wait": true], timeout: 60)
+        pause(1.2)
+        send("end")
+        shot("stream-bulk-landed")
+        send("begin", ["name": "burst-follow"])
+        send("burst", ["count": 50, "times": 20, "gapMs": 100, "wait": true], timeout: 60)
+        pause(1.5)
+        send("end")
+        shot("burst-landed")
+        send("begin", ["name": "after-rest", "still": true])
+        pause(2)
+        send("end")
+        judge(try finish("streaming"), still: ["after-rest"])
+    }
+
+    /// A reader in history while Chief streams and bursts: nothing on screen may move while they
+    /// hold still, and their flings stay smooth while it all arrives.
+    @MainActor
+    func testReading() throws {
+        try launch(fresh: true)
+        send("open")
+        pause(2.5)
+        for _ in 0..<3 {
+            fling(towardOlder: true)
+            pause(0.3)
+        }
+        pause(2)
+        send("begin", ["name": "burst-reading", "trace": true])
+        send("burst", ["count": 50, "times": 20, "gapMs": 100, "wait": true], timeout: 60)
+        pause(1)
+        send("end")
+        send("begin", ["name": "stream-reading", "trace": true])
+        send("stream", ["runs": 12, "words": 300, "wps": 600, "wait": true], timeout: 60)
+        pause(1)
+        send("end")
+        shot("reading-while-streaming")
+        send("begin", ["name": "stream-flinging"])
+        send("stream", ["runs": 8, "words": 1500, "wps": 300])
+        send("burst", ["count": 20, "times": 20, "gapMs": 200])
+        for _ in 0..<5 {
+            fling(towardOlder: true)
+            pause(0.3)
+        }
+        for _ in 0..<5 {
+            fling(towardOlder: false)
+            pause(0.3)
+        }
+        send("end", timeout: 60)
+        judge(try finish("reading"), still: [], reader: ["burst-reading", "stream-reading", "stream-flinging"])
+    }
+
+    /// The keyboard: up, the composer growing to four lines, replies streaming above it, down.
+    @MainActor
+    func testKeyboard() throws {
+        try launch(fresh: true)
+        send("open")
+        pause(2.5)
+        let field = app.textViews["conversation.composer.text"]
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "Chief's composer\n\(app.debugDescription)")
+        let frame = field.frame
+        let point = CGVector(dx: frame.midX, dy: frame.minY + min(14, frame.height / 3))
+        // Unmeasured: a fresh simulator covers its first keyboard with a tip, and the first
+        // keyboard of a launch loads its process.
+        tap(point)
+        let tip = app.buttons["Continue"].firstMatch
+        if tip.waitForExistence(timeout: 3) { tip.tap() }
+        pause(0.8)
+        send("endEditing")
+        pause(1.5)
+
+        send("begin", ["name": "keyboard-open", "trace": true])
+        tap(point)
+        pause(1.5)
+        send("end")
+        send("begin", ["name": "composer-grow", "trace": true])
+        send("type", ["text": "Run the link tests again on the mini\nthen merge the base in\nand tell me which one fails\nbefore you push anything", "keyMs": 25], timeout: 30)
+        pause(0.8)
+        send("end")
+        send("begin", ["name": "keyboard-stream", "trace": true])
+        send("stream", ["runs": 4, "words": 300, "wps": 300, "wait": true], timeout: 60)
+        send("burst", ["count": 5, "times": 10, "gapMs": 120, "wait": true], timeout: 60)
+        pause(1.2)
+        send("end")
+        shot("keyboard-up")
+        send("begin", ["name": "keyboard-close", "trace": true])
+        send("clear")
+        send("endEditing")
+        pause(1.5)
+        send("end")
+        shot("keyboard-down")
+        judge(try finish("keyboard"), still: [])
+    }
+
+    /// Every state, light and dark, for the report: empty, short, a long history, a streaming
+    /// reply, many at once, and the keyboard up.
+    @MainActor
+    func testStates() throws {
+        for appearance in ["light", "dark"] {
+            for (name, count) in [("empty", 0), ("short", 6)] {
+                try launch(fresh: true, history: count, appearance: appearance)
+                send("open")
+                pause(2.5)
+                shot("state-\(name)-\(appearance)")
+                app.terminate()
+                removeChannel()
+            }
+            try launch(fresh: true, appearance: appearance)
+            send("open")
+            pause(2.5)
+            shot("state-long-\(appearance)")
+            send("stream", ["runs": 1, "words": 260, "wps": 45])
+            pause(2.5)
+            shot("state-streaming-\(appearance)")
+            send("drain", timeout: 60)
+            pause(1)
+            shot("state-streamed-\(appearance)")
+            send("stream", ["runs": 12, "words": 400, "wps": 90])
+            pause(2.5)
+            shot("state-bulk-\(appearance)")
+            send("drain", timeout: 60)
+            let field = app.textViews["conversation.composer.text"]
+            if field.waitForExistence(timeout: 10) {
+                field.tap()
+                let tip = app.buttons["Continue"].firstMatch
+                if tip.waitForExistence(timeout: 2) { tip.tap() }
+                pause(1)
+                send("stream", ["runs": 1, "words": 260, "wps": 45])
+                pause(2.5)
+                shot("state-keyboard-\(appearance)")
+                send("drain", timeout: 60)
+            }
+            for _ in 0..<3 {
+                send("endEditing")
+                fling(towardOlder: true)
+                pause(0.3)
+            }
+            pause(1.5)
+            shot("state-history-\(appearance)")
+            app.terminate()
+            removeChannel()
+        }
+    }
+
+    // MARK: Judging
+
+    /// Holds a scenario to what no host changes: `still` phases may not move a row at all,
+    /// `reader` phases may not move one under a reader who is not scrolling, and the window and
+    /// the kept-history copies stay within their caps in every phase.
+    private func judge(_ result: [String: Any], still: [String], reader: [String] = []) {
+        let limits = result["limits"] as? [String: Int] ?? [:]
+        let cap = limits["windowCap"] ?? limits["windowTrimThreshold"] ?? 1500
+        // A page may land before the trim that follows it.
+        let slack = limits["windowSlack"] ?? 200
+        for phase in result["phases"] as? [[String: Any]] ?? [] {
+            let name = phase["name"] as? String ?? ""
+            func number(_ key: String) -> Double { (phase[key] as? NSNumber)?.doubleValue ?? 0 }
+            if still.contains(name) || reader.contains(name) {
+                XCTAssertLessThanOrEqual(number("stillShiftMax"), shiftBar, "\(name): a row moved \(number("stillShiftMax")) pt in one frame under a still reader")
+                XCTAssertLessThanOrEqual(number("readerShiftMax"), shiftBar, "\(name): an update moved a row \(number("readerShiftMax")) pt for a reader not at the bottom")
+                XCTAssertLessThanOrEqual(number("rigidShiftMax"), shiftBar, "\(name): rows moved \(number("rigidShiftMax")) pt against each other")
+            }
+            XCTAssertLessThanOrEqual(number("messagesMax"), Double(cap + slack), "\(name): the window held \(Int(number("messagesMax"))) messages (cap \(cap))")
+            XCTAssertLessThanOrEqual(number("keptMax"), Double(cap + slack), "\(name): the kept-history cache held \(Int(number("keptMax"))) messages in memory")
+        }
+    }
+
+    // MARK: The channel to the app's runner
+
+    @MainActor
+    private func launch(fresh: Bool, history count: Int? = nil, pageDelayMs: Int = 0, appearance: String = "light") throws {
+        channel = "/tmp/cmux-chief-bench-\(UUID().uuidString)"
+        nextID = 0
+        FileManager.default.createFile(atPath: channel + ".cmd", contents: Data())
+        app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_CHIEF_BENCH"] = "history=\(count ?? history),seed=7,pageDelayMs=\(pageDelayMs),fresh=\(fresh ? 1 : 0)"
+        app.launchEnvironment["CMUX_MOBILE_CHIEF_BENCH_CHANNEL"] = channel
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.setupComplete", "YES",
+                                "-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", appearance,
+                                "-cmux-mobile-demo", "chief-bench"]
+        app.launch()
+        app.passFirstRunSetup(appearTimeout: 6)
+        let deadline = Date().addingTimeInterval(120)
+        while state() == nil, Date() < deadline { pause(0.1) }
+        XCTAssertNotNil(state(), "the bench runner started (DEBUG build, -cmux-mobile-demo chief-bench)\n\(app.debugDescription)")
+    }
+
+    /// Sends one command and waits until the runner has done it.
+    private func send(_ op: String, _ fields: [String: Any] = [:], timeout: TimeInterval = 30) {
+        nextID += 1
+        var command = fields
+        command["op"] = op
+        command["id"] = nextID
+        guard let data = try? JSONSerialization.data(withJSONObject: command, options: [.sortedKeys]),
+              let handle = FileHandle(forWritingAtPath: channel + ".cmd") else {
+            return XCTFail("the bench command file \(channel).cmd")
+        }
+        _ = try? handle.seekToEnd()
+        try? handle.write(contentsOf: data + Data([0x0A]))
+        try? handle.close()
+        post()
+        let deadline = Date().addingTimeInterval(timeout)
+        var posted = Date()
+        while Date() < deadline {
+            if let ack = state()?["ack"] as? Int, ack >= nextID { return }
+            pause(0.03)
+            // A notification lost while the app was busy: ask again.
+            if Date().timeIntervalSince(posted) > 0.5 {
+                post()
+                posted = Date()
+            }
+        }
+        XCTFail("the runner did not finish `\(op)` in \(Int(timeout)) s (state \(state() ?? [:]))")
+    }
+
+    private func post() {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFNotificationName("dev.cmux.mobile.chief-bench.command" as CFString), nil, nil, true)
+    }
+
+    private func state() -> [String: Any]? {
+        guard let data = FileManager.default.contents(atPath: channel + ".state") else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    /// Ends the scenario: the runner writes its phases, which are printed and attached.
+    private func finish(_ scenario: String) throws -> [String: Any] {
+        send("finish", timeout: 60)
+        let data = try XCTUnwrap(FileManager.default.contents(atPath: channel + ".json"), "the bench result \(channel).json")
+        var result = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        result["scenario"] = scenario
+        let line = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
+        print("CMUX_CHIEF_BENCH_JSON \(String(decoding: line, as: UTF8.self))")
+        let attachment = XCTAttachment(data: line, uniformTypeIdentifier: "public.json")
+        attachment.name = "chief-bench-\(scenario)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        // Each traced phase's frames (one JSON line a frame), for a closer look at a number.
+        let folder = (channel as NSString).deletingLastPathComponent
+        let prefix = (channel as NSString).lastPathComponent + "."
+        for file in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where file.hasPrefix(prefix) && file.hasSuffix(".trace.jsonl") {
+            guard let trace = FileManager.default.contents(atPath: folder + "/" + file) else { continue }
+            let attachment = XCTAttachment(data: trace, uniformTypeIdentifier: "public.plain-text")
+            attachment.name = "chief-bench-trace-\(scenario)-\(file.dropFirst(prefix.count).dropLast(".trace.jsonl".count))"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        return result
+    }
+
+    private func removeChannel() {
+        guard !channel.isEmpty else { return }
+        let folder = (channel as NSString).deletingLastPathComponent
+        let prefix = (channel as NSString).lastPathComponent + "."
+        for file in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where file.hasPrefix(prefix) {
+            try? FileManager.default.removeItem(atPath: folder + "/" + file)
+        }
+        channel = ""
+    }
+
+    // MARK: Touches and captures
+
+    private func pause(_ seconds: TimeInterval) {
+        _ = XCTWaiter().wait(for: [XCTestExpectation(description: "bench pause")], timeout: seconds)
+    }
+
+    /// A fast fling in the transcript: toward older messages the finger moves down.
+    private func fling(towardOlder: Bool) {
+        let (from, to): (CGFloat, CGFloat) = towardOlder ? (0.3, 0.72) : (0.72, 0.3)
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to))
+        start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
+    private func tap(_ point: CGVector) {
+        app.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
+    }
+
+    private func shot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

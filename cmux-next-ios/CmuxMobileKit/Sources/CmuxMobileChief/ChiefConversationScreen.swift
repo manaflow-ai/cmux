@@ -535,6 +535,15 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         liveBubbleBottom = bottom
     }
 
+    #if DEBUG
+    /// The streaming reply bubble as drawn, in this view (nil while none shows): the bench
+    /// watches it against the transcript's rows.
+    var benchLiveFrame: CGRect? {
+        guard session.shownLive != nil, liveBubble.parent === self else { return nil }
+        return liveBubbleContainer.layer.presentation()?.frame ?? liveBubbleContainer.frame
+    }
+    #endif
+
     private var headerAvatar: String?
     /// The chat whose colours the conversation draws (``applyChatColors()``).
     var appliedChatColorsKey: String?

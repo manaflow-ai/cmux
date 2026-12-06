@@ -204,6 +204,8 @@ public final class ConversationViewController: UIViewController {
     var scrollProbe: ConversationScrollProbe?
     /// DEBUG lab: transcript dynamics or a held 120 Hz, for device A/B runs.
     var transcriptDynamics: ConversationTranscriptDynamicsDriver?
+    /// DEBUG bench: told of every transcript update (`benchOnUpdate`, +Bench).
+    var benchUpdateObserver: ((ConversationBenchUpdate) -> Void)?
     #endif
     /// Draws the frame UIKit skips when a fling starts.
     private(set) lazy var decelerationFill = ConversationDecelerationFillDriver(collectionView: collectionView)
@@ -1383,6 +1385,9 @@ public final class ConversationViewController: UIViewController {
     private func apply(_ newRows: [ConversationRow], change: ConversationStoreChange, splice: ConversationPrependRows? = nil, tail: ConversationTailRows? = nil, generation: Int? = nil) {
         let probeStart = probeClock()
         defer { probeSection(.apply, since: probeStart) }
+        #if DEBUG
+        let benchStart = benchUpdateObserver == nil ? 0 : CACurrentMediaTime()
+        #endif
         let oldIDs = rowIDs
         prefetchedRange = 0..<0
 
@@ -1442,6 +1447,14 @@ public final class ConversationViewController: UIViewController {
         }
         let wasAtBottom = isPinnedToBottom || isNearBottom()
         let anchor = captureAnchor()
+        #if DEBUG
+        let benchBefore = benchUpdateObserver == nil ? nil : benchBubbleTops()
+        defer {
+            if let benchBefore {
+                benchReport(change, before: benchBefore, followsBottom: wasAtBottom || sentByMeChange(change), start: benchStart)
+            }
+        }
+        #endif
         if sentByMeChange(change) { isPinnedToBottom = true }
         // Scroll-to-bottom applies only to a new row I just sent from here.
         let sentByMe = sentByMeChange(change)

@@ -37,9 +37,23 @@ public final class ChiefSession {
         if let raw = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHIEF_SIM"], let url = URL(string: raw) {
             return ConversationSimBackend(endpoint: url)
         }
+        // The conversation bench's Chief (`CMUX_MOBILE_CHIEF_BENCH`, verify/chief-bench.md).
+        if let bench = ChiefBenchConfig.fromEnvironment {
+            if bench.fresh { removeKeptHistoryForBench() }
+            return ChiefBenchBackend(config: bench)
+        }
         #endif
         return fallbackBackend(mockContentEnabled: DeveloperOptions.mockContentEnabled)
     }
+
+    #if DEBUG
+    /// A bench run that asks for a first open starts with no kept history on disk. Runs before
+    /// ``transcripts`` opens its database (the first read does, on its queue).
+    private static func removeKeptHistoryForBench() {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        try? FileManager.default.removeItem(at: base.appending(path: "cmux-mobile-chief-history", directoryHint: .isDirectory))
+    }
+    #endif
 
     /// The backend with no Mac link: the mock only with mock content on (DEBUG).
     public static func fallbackBackend(mockContentEnabled: Bool) -> any ConversationBackend {
@@ -177,6 +191,7 @@ public final class ChiefSession {
         if let chiefTarget { return chiefTarget }
         #if DEBUG
         if backend is ChiefMockBackend { return "mock" }
+        if backend is ChiefBenchBackend { return "bench" }
         #endif
         return nil
     }
