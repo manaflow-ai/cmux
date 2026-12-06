@@ -116,7 +116,7 @@
 75366  # window-rules close_key, Rust step A (SMALL: merges on green; #75361 needs it)
 75361  # close-key rule, app step B: Cmd-W / Shift-Cmd-W close a window left with only its Chief
 75354  # one glass tint painter for workspace rows, tabs and screens (no pixel change)
-75311  # Antigravity chats draw the Antigravity logo; every harness mark checked
+75311  # Antigravity logo and tool icons (a1492, BIG; head bb01fddd for the next round)
 75413  # plugins: one tool definition for the Mac and Cloud (design + text-stats prototype)
 75457  # Markdown tabs named by their H1, file name, or README.md — folder (a1500)
 75451  # New bar above the first unseen reply; unread bar styles in the palette (a1497)
