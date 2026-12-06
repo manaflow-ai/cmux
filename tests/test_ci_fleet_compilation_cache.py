@@ -337,6 +337,20 @@ class FleetCacheTests(unittest.TestCase):
         self.assertIn("cmux_next_runtime_cas_failed \"$compile_log\"", admission)
         self.assertIn("export CMUX_CI_FLEET_CACHE_OFF=1", admission)
 
+    def test_every_fleet_cache_caller_maps_its_derived_data(self):
+        """Each caller hands the fleet script its own -derivedDataPath, so paths under DerivedData (generated
+        sources, module maps) map to /^dd and a moved or slotted DerivedData still hits."""
+        callers = {
+            "scripts/ci/compile-app-host-test-product.sh": 'CMUX_FLEET_CAS_DERIVED_DATA="$derived_data" bash',
+            "scripts/ci/cmux-next-ios-sim.sh": 'CMUX_FLEET_CAS_DERIVED_DATA="$dd_root/dd-device" bash',
+            "cmux-next-ios/scripts/testflight-build.sh": 'CMUX_FLEET_CAS_DERIVED_DATA="$work/dd" bash',
+        }
+        for path, call in callers.items():
+            text = (ROOT / path).read_text()
+            self.assertIn(call, text, path)
+            derived = call.split('"')[1]
+            self.assertIn(f'-derivedDataPath "{derived}"', text, path)
+
     def test_admission_retries_when_the_fleet_socket_dies_during_the_compile(self):
         """Review F1 on #39233: admission reads the first compile's cache before it runs, so a fleet socket that
         is gone by the time the compile fails still gets its local-cache retry."""
