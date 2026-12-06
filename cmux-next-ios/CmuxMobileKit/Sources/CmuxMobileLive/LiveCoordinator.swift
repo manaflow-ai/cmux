@@ -217,6 +217,10 @@ public final class LiveCoordinator {
     /// The phone's keys; nil (tests, mock) skips pairing.
     @ObservationIgnored let pairing: LinkPairing?
     @ObservationIgnored let clock: any Clock<Duration>
+    /// The most Workspaces' pull to refresh waits for one Mac's list (``refreshWorkspaces()``): the
+    /// pull's wheel shows for at most 2 s after the finger lifts (`ListPullToRefresh.longestHoldAfterLift`),
+    /// so a longer wait shows nothing more. The list carries on after it and shows when it answers.
+    @ObservationIgnored var workspacesPullWait: Duration = .seconds(2)
     /// `clock`'s now, for the instants kept beside its sleeps (link idle times, link down since).
     @ObservationIgnored let instants: ClockInstants
     @ObservationIgnored private var presence: PresenceListener?

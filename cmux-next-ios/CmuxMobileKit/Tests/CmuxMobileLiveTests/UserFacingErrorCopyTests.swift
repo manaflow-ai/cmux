@@ -37,6 +37,29 @@ import Testing
         #expect(LinkController.reason(Opaque()) == "the connection to the Mac failed")
     }
 
+    /// Aziz, 2026-12-05: "reconnecting to mac should start with capital R". A link failure the chat
+    /// says on its own (its top notice, a send that came back) is the sentence-case line naming the
+    /// chat's Mac; inside another sentence it stays the lower-case fragment.
+    @MainActor @Test func linkFailuresSaidOnTheirOwnStartWithACapital() {
+        let timeout = LinkError(code: "timeout", message: "no reply to _acpmux/attach")
+        #expect(AcpmuxSessionSource.message(timeout, macName: "Studio Mac") == "Reconnecting to Studio Mac…")
+        #expect(AcpmuxSessionSource.message(timeout) == "Reconnecting to your Mac…")
+        #expect(AcpmuxSessionSource.reason(timeout) == "reconnecting to the Mac")
+        let offline = LinkError(code: "offline", message: "Not connected to the Mac")
+        #expect(AcpmuxSessionSource.message(offline, macName: "Studio Mac") == "Studio Mac is offline")
+        #expect(AcpmuxSessionSource.reason(offline) == "the Mac is offline")
+        #expect(LinkController.line(LinkError(code: "eof", message: "")) == "Couldn't connect to your Mac")
+        #expect(LinkController.line(LiveAPI.Failure(status: 401, code: "unauthorized", message: ""))
+            == "Your session expired. Sign in again.")
+        struct Opaque: Error {}
+        #expect(LinkController.line(Opaque(), macName: "Studio Mac") == "Couldn't connect to Studio Mac")
+        // A refusal's own words are the same in both forms.
+        typealias RPC = AcpmuxConnection.RPCError
+        #expect(AcpmuxSessionSource.reason(RPC(code: -32000, message: "model unavailable", reason: nil)) == "model unavailable")
+        #expect(AcpmuxSessionSource.message(RPC(code: -32000, message: "model unavailable", reason: nil), macName: "Studio Mac")
+            == "model unavailable")
+    }
+
     @Test func pairingRefusalsNeverShowARawMessage() {
         #expect(LinkPairing.refusalText(LinkError(code: "pairing", message: "bad_key")) == "the connection to the Mac failed")
         #expect(LinkPairing.refusalText(LinkError(code: "busy", message: "")) == "the Mac is already pairing this iPhone")

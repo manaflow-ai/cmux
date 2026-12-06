@@ -379,7 +379,9 @@ export function ComposerPickers({
   const included = v2 && onCloud && !isCloudV2Chat(summary) ? includedAll : NO_INCLUDED;
   const pickerEntries = v2
     ? onCloud && !isCloudV2Chat(summary)
-      ? withIncludedEntries(cloudPickerEntries(v2Entries), included, (tier) => t(includedNoteKey(tier)))
+      ? withIncludedEntries(cloudPickerEntries(v2Entries), included, (tier, more) =>
+          more ? t("cloudIncluded.noteSharedMore", { times: more }) : t(includedNoteKey(tier)),
+        )
       : v2Entries
     : legacyCloud
       ? cloudPickerEntries(allEntries)
