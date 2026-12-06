@@ -237,12 +237,10 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         return result.filter { !Self.variationsSeedFetch.contains(Self.normalizedSwitchName($0)) }
     }
 
-    /// The switches that turn on Chrome's Variations seed fetch or disable seed-signature checking in
-    /// an unbranded build like ours (`IsFetchingEnabled`, components/variations/service/variations_service.cc).
-    /// No launch passes them, a development build's extra switches included: the fetch's plain-HTTP fallback
-    /// is CVE-2026-134401 (fixed in Chrome 158.0.8127.88), and cmux has no use for Google's field trials.
-    /// Matched after stripping leading dashes and lowercasing ASCII (matching Chromium's `CommandLine` and
-    /// `CEFShim/src/command_line_switches.h`).
+    /// The switches that turn on Chrome's Variations seed fetch in an unbranded build like ours (`IsFetchingEnabled`,
+    /// components/variations/service/variations_service.cc) or skip its seed-signature check. No launch passes them,
+    /// a development build's extra switches included, in any case or dash form (as CEFShim's command_line_switches.h
+    /// matches): the fetch's plain-HTTP fallback is CVE-2026-134401 (fixed in Chrome 158.0.8127.88).
     static let variationsSeedFetch: Set<String> = [
         "variations-server-url",
         "variations-insecure-server-url",
