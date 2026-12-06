@@ -12,7 +12,7 @@
 use cmux_chief::rules::{PAGE, message_text};
 
 use crate::wake::chief_wakes;
-use cmux_conversation::{Change, Message, Op, Part};
+use cmux_conversation::{Change, Message, Op};
 
 use super::{Brain, Source};
 use crate::daemon::{DaemonEvent, OpError};
@@ -370,9 +370,8 @@ impl Brain {
             return;
         };
         let text = message_text(&message);
-        let has_images = message.parts.iter().any(|part| {
-            matches!(part, Part::Attachment { mime_type, .. } if mime_type.starts_with("image/"))
-        });
+        // Images, and videos by their poster frame.
+        let has_images = message.parts.iter().any(super::images::is_image_part);
         let has_files = message.parts.iter().any(super::files::is_file_part);
         let summary_cmd = summary.clone();
         if self.try_command(&summary_cmd, &message, &text, None) {
