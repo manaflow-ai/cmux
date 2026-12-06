@@ -265,6 +265,247 @@ async function run(name: string, engine: BrowserType) {
         content:
           "*,*::before,*::after{box-shadow:none!important;filter:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;mix-blend-mode:normal!important;text-shadow:none!important;mask:none!important;-webkit-mask:none!important}",
       });
+    // CSS_STRIP=universal: delete each style rule whose rightmost compound has no class, id, tag or attribute
+    // (Chromium tries those rules on every element it styles); CSS_STRIP=TEXT deletes the rules whose selector
+    // holds TEXT. A diagnosis run: the page may look wrong, its style cost per element is what it reads.
+    if (process.env.CSS_STRIP || process.env.CSS_PROPS) {
+      const stripped = await page.evaluate(
+        ({ how, props }) => {
+          const universal = (selector: string) => {
+            let depth = 0;
+            let start = 0;
+            for (let index = selector.length - 1; index >= 0; index -= 1) {
+              const char = selector[index]!;
+              if (char === ")" || char === "]") depth += 1;
+              else if (char === "(" || char === "[") depth -= 1;
+              else if (depth === 0 && (char === " " || char === ">" || char === "+" || char === "~")) {
+                start = index + 1;
+                break;
+              }
+            }
+            const compound = selector.slice(start).replace(/::[\w-]+(\([^)]*\))?/g, "");
+            let flat = "";
+            depth = 0;
+            for (const char of compound) {
+              if (char === "(") depth += 1;
+              else if (char === ")") depth -= 1;
+              else if (depth === 0) flat += char;
+            }
+            return !/^[a-zA-Z]|[.#[]/.test(flat);
+          };
+          const split = (text: string) => {
+            const out: string[] = [];
+            let depth = 0;
+            let from = 0;
+            for (let index = 0; index < text.length; index += 1) {
+              const char = text[index]!;
+              if (char === "(" || char === "[") depth += 1;
+              else if (char === ")" || char === "]") depth -= 1;
+              else if (char === "," && depth === 0) {
+                out.push(text.slice(from, index).trim());
+                from = index + 1;
+              }
+            }
+            out.push(text.slice(from).trim());
+            return out;
+          };
+          let deleted = 0;
+          let kept = 0;
+          let removed = 0;
+          const walk = (list: CSSRuleList) => {
+            for (let index = list.length - 1; index >= 0; index -= 1) {
+              const rule = list[index]!;
+              if (rule instanceof CSSStyleRule) {
+                const hit =
+                  how === "all"
+                    ? true
+                    : how === "universal"
+                      ? split(rule.selectorText).some(universal)
+                      : how
+                        ? rule.selectorText.includes(how)
+                        : false;
+                if (hit) {
+                  (rule.parentRule as CSSGroupingRule | null)?.deleteRule?.(index) ??
+                    rule.parentStyleSheet!.deleteRule(index);
+                  deleted += 1;
+                } else {
+                  kept += 1;
+                  if (props) {
+                    const root = /^(:root|html)\b/.test(rule.selectorText.trim());
+                    if (props === "all" || (props === "root") === root)
+                      for (const property of [...rule.style])
+                        if (property.startsWith("--")) {
+                          rule.style.removeProperty(property);
+                          removed += 1;
+                        }
+                  }
+                  if (rule.cssRules?.length) walk(rule.cssRules);
+                }
+              } else if ("cssRules" in rule) walk((rule as CSSGroupingRule).cssRules);
+            }
+          };
+          for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) {
+            try {
+              walk(sheet.cssRules);
+            } catch {}
+          }
+          return { deleted, kept, removed };
+        },
+        { how: process.env.CSS_STRIP ?? "", props: process.env.CSS_PROPS ?? "" },
+      );
+      console.log(
+        `transcript-scroll-up ${name} cssStrip ${process.env.CSS_STRIP ?? ""} props ${process.env.CSS_PROPS ?? ""}: deleted ${stripped.deleted} kept ${stripped.kept} custom properties removed ${stripped.removed}`,
+      );
+    }
+    // STYLE_PROBE=1: what styling the drawn rows' elements costs, then the same with each stylesheet turned off in
+    // turn (the sheet whose removal drops it most holds the cost), then with every sheet off; the run ends there.
+    if (process.env.STYLE_PROBE === "1") {
+      if (process.env.STYLE_SHEET)
+        await page.evaluate(
+          ({ sheet, dump, drop }) => {
+            (window as unknown as { __styleSheet?: string }).__styleSheet = sheet;
+            (window as unknown as { __styleDump?: string }).__styleDump = dump;
+            (window as unknown as { __styleDrop?: string }).__styleDrop = drop;
+          },
+          { sheet: process.env.STYLE_SHEET, dump: process.env.STYLE_DUMP ?? "", drop: process.env.STYLE_DROP ?? "" },
+        );
+      const probe = await page.evaluate(() => {
+        const thread = document.querySelector<HTMLElement>(".acpmux-thread")!;
+        const rows = [...thread.querySelectorAll<HTMLElement>(":scope > .acpmux-row")];
+        const time = () => {
+          const runs: number[] = [];
+          const laid: number[] = [];
+          let elements = 0;
+          for (let run = 0; run < 9; run += 1) {
+            const clones = rows.map((row) => row.cloneNode(true) as HTMLElement);
+            void getComputedStyle(thread).color;
+            const started = performance.now();
+            for (const clone of clones) thread.append(clone);
+            void getComputedStyle(clones.at(-1)!.querySelector("*") ?? clones.at(-1)!).color;
+            for (const clone of clones) void getComputedStyle(clone).color;
+            const styled = performance.now();
+            void clones.at(-1)!.getBoundingClientRect().height;
+            laid.push(performance.now() - styled);
+            runs.push(styled - started);
+            elements = clones.reduce((sum, clone) => sum + 1 + clone.querySelectorAll("*").length, 0);
+            for (const clone of clones) clone.remove();
+          }
+          runs.sort((a, b) => a - b);
+          const ms = runs[4]!;
+          laid.sort((a, b) => a - b);
+          return {
+            ms: Math.round(ms * 100) / 100,
+            elements,
+            usPerElement: Math.round((ms * 1000 * 10) / elements) / 10,
+            layoutMs: Math.round(laid[4]! * 100) / 100,
+          };
+        };
+        const sheets = [...document.styleSheets];
+        const label = (sheet: CSSStyleSheet, index: number) => {
+          let rules = 0;
+          try {
+            rules = sheet.cssRules.length;
+          } catch {}
+          return `${index} ${(sheet.href ?? (sheet.ownerNode as HTMLElement | null)?.dataset?.viteDevId ?? "inline").split("/").pop()} ${rules} rules`;
+        };
+        // STYLE_SHEET=TEXT: bisect that sheet's rules, 16 chunks a level, into the chunk whose removal drops the
+        // cost most (each try runs the sheet's other rules as a constructed sheet in its place).
+        const wanted = (window as unknown as { __styleSheet?: string }).__styleSheet;
+        if (wanted) {
+          const target = sheets.find((sheet) => (sheet.href ?? "").includes(wanted))!;
+          const texts = [...target.cssRules].map((rule) => rule.cssText);
+          const dump = (window as unknown as { __styleDump?: string }).__styleDump;
+          if (dump) {
+            const [a, b] = dump.split("-").map(Number);
+            return { levels: [], rules: texts.slice(a, b).map((text, index) => `#${a! + index} ${text}`) };
+          }
+          const adopted = [...document.adoptedStyleSheets];
+          const without = (from: number, to: number) => {
+            const copy = new CSSStyleSheet();
+            copy.replaceSync(texts.filter((_, index) => index < from || index >= to).join("\n"));
+            target.disabled = true;
+            document.adoptedStyleSheets = [...adopted, copy];
+            const read = time();
+            document.adoptedStyleSheets = adopted;
+            target.disabled = false;
+            return read.usPerElement;
+          };
+          const drops = (window as unknown as { __styleDrop?: string }).__styleDrop;
+          if (drops) {
+            // STYLE_DROP=a-b,c-d+e-f: each group's rules dropped together, against the whole sheet, five rounds apiece.
+            const without2 = (ranges: [number, number][]) => {
+              const copy = new CSSStyleSheet();
+              copy.replaceSync(
+                texts.filter((_, index) => !ranges.some(([a, b]) => index >= a && index < b)).join("\n"),
+              );
+              target.disabled = true;
+              document.adoptedStyleSheets = [...adopted, copy];
+              const read = time();
+              document.adoptedStyleSheets = adopted;
+              target.disabled = false;
+              return read.usPerElement;
+            };
+            const median = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
+            const lines = drops.split(",").map((group) => {
+              const ranges = group.split("+").map((range) => {
+                const [a, b] = range.split("-").map(Number);
+                return [a!, b ?? a! + 1] as [number, number];
+              });
+              const control: number[] = [];
+              const dropped: number[] = [];
+              for (let round = 0; round < 5; round += 1) {
+                control.push(without2([]));
+                dropped.push(without2(ranges));
+              }
+              return `${group}: control ${median(control)} dropped ${median(dropped)}`;
+            });
+            return { levels: lines, rules: [] };
+          }
+          const levels: string[] = [`control ${without(0, 0)} none ${without(0, texts.length)}`];
+          let from = 0;
+          let to = texts.length;
+          while (to - from > 12) {
+            const size = Math.ceil((to - from) / 16);
+            const tries: [number, number, number][] = [];
+            for (let at = from; at < to; at += size)
+              tries.push([at, Math.min(to, at + size), without(at, Math.min(to, at + size))]);
+            tries.sort((a, b) => a[2] - b[2]);
+            levels.push(
+              tries
+                .slice(0, 5)
+                .map(([a, b, us]) => `${a}-${b}:${us}`)
+                .join(" "),
+            );
+            [from, to] = tries[0]!;
+          }
+          return { levels, rules: texts.slice(from, to).map((text) => text.slice(0, 300)) };
+        }
+        const all = time();
+        const each = sheets.map((sheet, index) => {
+          sheet.disabled = true;
+          const off = time();
+          sheet.disabled = false;
+          return { sheet: label(sheet, index), ...off };
+        });
+        for (const sheet of sheets) sheet.disabled = true;
+        const none = time();
+        for (const sheet of sheets) sheet.disabled = false;
+        return { all, none, each: each.sort((a, b) => a.usPerElement - b.usPerElement).slice(0, 12) };
+      });
+      if ("levels" in probe) {
+        for (const level of probe.levels) console.log(`transcript-scroll-up ${name} styleProbe level ${level}`);
+        for (const rule of probe.rules) console.log(`transcript-scroll-up ${name} styleProbe rule ${rule}`);
+      } else {
+        console.log(
+          `transcript-scroll-up ${name} styleProbe all ${JSON.stringify(probe.all)} none ${JSON.stringify(probe.none)}`,
+        );
+        for (const each of probe.each)
+          console.log(`transcript-scroll-up ${name} styleProbe off ${JSON.stringify(each)}`);
+      }
+      await pane.close();
+      await browser.close();
+      process.exit(0);
+    }
     const view = (await page.locator(".acpmux-scroll").boundingBox())!;
     await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
     // The engine's own frame interval with nothing moving: headless engines on a CI host do not all
@@ -828,17 +1069,38 @@ async function run(name: string, engine: BrowserType) {
       // Each forced style or layout pass by the script that forced it (the trace's stack on a pass that a read
       // forced; a frame's own pass has none): the top frame and its caller.
       const forcers = new Map<string, number>();
+      // What each forcer's passes cost: elements restyled (style) and ms, so a pass count names its weight.
+      const forcerCost = new Map<string, { elements: number; ms: number }>();
+      let unforced = { passes: 0, elements: 0, ms: 0 };
       for (const event of events) {
         if ((event.name !== "UpdateLayoutTree" && event.name !== "Layout") || event.ph !== "X") continue;
         const stack = event.args?.beginData?.stackTrace;
-        if (!stack?.length) continue;
+        const elements = event.args?.elementCount ?? event.args?.data?.elementCount ?? 0;
+        if (!stack?.length) {
+          if (event.name === "UpdateLayoutTree")
+            unforced = {
+              passes: unforced.passes + 1,
+              elements: unforced.elements + elements,
+              ms: unforced.ms + (event.dur ?? 0) / 1000,
+            };
+          continue;
+        }
         const at = (frame?: { functionName?: string; url?: string; lineNumber?: number }) =>
           frame ? `${frame.functionName || "(anon)"}@${(frame.url ?? "").split("/").pop()}:${frame.lineNumber}` : "";
         const key = `${event.name} ${at(stack[0])} <- ${at(stack[1])} <- ${at(stack[2])}`;
         forcers.set(key, (forcers.get(key) ?? 0) + 1);
+        const cost = forcerCost.get(key) ?? { elements: 0, ms: 0 };
+        forcerCost.set(key, { elements: cost.elements + elements, ms: cost.ms + (event.dur ?? 0) / 1000 });
       }
-      for (const [key, count] of [...forcers].sort((a, b) => b[1] - a[1]).slice(0, 20))
-        console.log(`transcript-scroll-up ${name} forced ${count} ${key}`);
+      for (const [key, count] of [...forcers].sort((a, b) => b[1] - a[1]).slice(0, 20)) {
+        const cost = forcerCost.get(key)!;
+        console.log(
+          `transcript-scroll-up ${name} forced ${count} ${key} (${cost.elements} elements, ${Math.round(cost.ms)} ms)`,
+        );
+      }
+      console.log(
+        `transcript-scroll-up ${name} unforced style ${unforced.passes} (${unforced.elements} elements, ${Math.round(unforced.ms)} ms)`,
+      );
       const selectors = new Map<string, { us: number; attempts: number; matches: number; rejects: number }>();
       for (const event of events as { args?: { selector_stats?: { selector_timings?: SelectorTiming[] } } }[]) {
         for (const timing of event.args?.selector_stats?.selector_timings ?? []) {
