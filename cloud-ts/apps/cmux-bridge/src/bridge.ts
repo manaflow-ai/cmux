@@ -20,7 +20,12 @@ import type {
   ToolContent,
 } from "@cloud-ts/protocol";
 import { SIZES } from "@cloud-ts/protocol";
-import { MODEL_LOGIN_EVENT } from "@cloud-ts/protocol/ext/model-route";
+import {
+  type AccountTokenUpdate,
+  MODEL_ROUTE_ACCOUNT_TOKEN,
+  MODEL_ROUTE_NS,
+  MODEL_LOGIN_EVENT,
+} from "@cloud-ts/protocol/ext/model-route";
 import type { Refusal } from "@cloud-ts/protocol/ext/plan";
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import { SharedBrowser } from "./browser-shared.ts";
@@ -241,6 +246,8 @@ export class Bridge {
   private readonly browser: BrowserProxy | SharedBrowser;
   private browserPort: number | undefined;
   private readonly browserAsked = new Set<string>();
+  /** The cmux account's latest token (sendAccountToken). */
+  private accountToken: string | undefined;
   /** The person's own model login, sent with a start and kept fresh (model-login.ts). */
   private readonly logins: ModelLogins;
   /** Where a start's time goes, said on stderr with CMUX_CLOUD_V2_TIMING=1 (timing.ts). */
@@ -253,7 +260,7 @@ export class Bridge {
     this.t = timing(o.env ?? process.env);
     const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
     this.account = opts;
-    this.auth = accountAuth(opts, o.tokenCommand, { log: o.log });
+    this.auth = accountAuth(opts, o.tokenCommand, { log: o.log, onToken: (token) => this.sendAccountToken(token) });
     this.client = new CloudClient(opts);
     const own = new BrowserProxy(streamDial(opts), (line) => this.log(line));
     this.browser = o.sharedBrowser ? new SharedBrowser({ ...o.sharedBrowser, fallback: own, log: (line) => this.log(line) }) : own;
@@ -315,6 +322,19 @@ export class Bridge {
 
   private log(line: string) {
     this.o.log?.(line);
+  }
+
+  /**
+   * Hands the cmux account's fresh token to the control plane's model route (`account.token`), so a Claude chat with no
+   * login of its own runs on the models the person's cmux plan includes. Only a token the bridge minted as the account
+   * (never a fixed API token); sent on each mint and before each thread start, never awaited: a control plane without
+   * the route answers nothing, and the token's next mint sends it again.
+   */
+  private sendAccountToken(token: string | undefined) {
+    if (!token || !this.auth?.byCommand) return;
+    this.accountToken = token;
+    if (!this.live) this.live = this.client.live((m) => this.onControl(m));
+    void this.live.ext(MODEL_ROUTE_NS, MODEL_ROUTE_ACCOUNT_TOKEN, { token } satisfies AccountTokenUpdate).catch(() => {});
   }
 
   // ---------- ACP: requests from cmux ----------
@@ -968,6 +988,8 @@ export class Bridge {
           ...extra,
           ...(forked ? { context: forked } : {}),
         };
+        // The account's token reaches the model route before the thread's first model call.
+        this.sendAccountToken(this.accountToken);
         const credentials = await login;
         if (stopped()) {
           s.stage = undefined;

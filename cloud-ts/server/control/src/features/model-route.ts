@@ -2,26 +2,38 @@ import { createHash, randomBytes } from "node:crypto";
 import type { AgentKind, Ext, MachineInfo, Principal, ThreadInfo } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import type {
+  AccountTokenResult,
+  AccountTokenUpdate,
   CreateThreadModelFields,
   CredentialsUpdate,
   CredentialsUpdateResult,
+  IncludedModels,
   MachineEnvUpdate,
   ModelCredentials,
   ModelFamily,
-  ModelLoginNeeded,
   ModelUsageGroup,
   ModelUsageGroupBy,
   ModelUsageResponse,
   ModelUsageRow,
   ModelUsageTotals,
+  ModelLoginNeeded,
 } from "@cloud-ts/protocol/ext/model-route";
-import { MODEL_LOGIN_EVENT, MODEL_LOGIN_NEEDED_CODE, MODEL_ROUTE_NS, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
+import {
+  MODEL_ROUTE_ACCOUNT_TOKEN,
+  MODEL_ROUTE_NS,
+  MODEL_ROUTE_THREAD_HEADER,
+  MODEL_LOGIN_EVENT,
+  MODEL_LOGIN_NEEDED_CODE,
+} from "@cloud-ts/protocol/ext/model-route";
 import { visibleTo } from "../control.ts";
 import type { SqlValue } from "../sql.ts";
 import { UsageMeter, type Usage } from "./model-route/meter.ts";
 import {
   type Credential,
   downstreamHeaders,
+  includedBody,
+  includedUpstream,
+  jwtExpiry,
   ownCredentials,
   platformCredentials,
   routeError,
@@ -33,9 +45,15 @@ import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, RouteHandler, Routes } from "./types.ts";
 
 // The model route. A harness on a machine calls the model API at this control plane with a
-// per-machine route token; the control plane swaps in the real credential (the platform's key,
-// or the person's own login passed at thread start) and streams the answer straight back.
-// No provider key or login is ever on the machine.
+// per-machine route token; the control plane swaps in the real credential (the person's own login
+// passed at thread start, else the models their cmux plan includes, else the platform's key) and
+// streams the answer straight back. No provider key or login is ever on the machine.
+//
+// Included models (Austin, 2026-12-05: inference is on by default for cmux NEXT Plus, Pro and Max):
+// a Claude chat with no login of its own goes to the cmux platform's model router with the
+// person's cmux account token (sent by the cmux bridge, `account.token`, memory only). The router
+// admits the team by its plan, counts the plan's credits and answers 402 once they are used; this
+// route only names the model the router's way (`includedModel`) and records the call `included`.
 //
 // Env (control plane):
 //   CLOUD_TS_MODEL_ROUTE          auto (default): route a family when the platform has a credential for it; on: always; off
@@ -45,6 +63,8 @@ import type { Feature, FeatureCtx, RouteHandler, Routes } from "./types.ts";
 //                                 to be sent again when it is not held (default 20 s; 0: no wait)
 //   CLOUD_TS_ANTHROPIC_API_KEY | CLOUD_TS_ANTHROPIC_AUTH_TOKEN, CLOUD_TS_OPENAI_API_KEY    platform credentials
 //   CLOUD_TS_ANTHROPIC_UPSTREAM, CLOUD_TS_OPENAI_UPSTREAM, CLOUD_TS_CHATGPT_UPSTREAM       upstream bases (tests, gateways)
+//   CLOUD_TS_INCLUDED_UPSTREAM    the cmux platform's model router, https://<platform>/v1/inference (unset or off: none)
+//   CLOUD_TS_INCLUDED_MODEL, CLOUD_TS_INCLUDED_OPUS_MODEL, CLOUD_TS_INCLUDED_FAST_MODEL     router ids for Claude's slots
 
 const PREFIX = "/v1/model";
 const FAMILIES: ModelFamily[] = ["anthropic", "openai"];
@@ -67,11 +87,13 @@ const hashOf = (token: string) => createHash("sha256").update(token).digest("hex
 
 type TokenRow = { machine_id: string; expires_at: number };
 type OwnCreds = { creds: Partial<Record<ModelFamily, Credential>>; expiresAt: number | null; usedAt: number };
+type AccountToken = { token: string; expiresAt: number };
+type Source = "platform" | "own" | "included";
 type UsageRecord = {
   machine: MachineInfo;
   thread: ThreadInfo | null;
   api: Api;
-  credential: "platform" | "own";
+  credential: Source;
   status: number;
   outcome: ModelUsageRow["outcome"];
   usage: Usage | null;
@@ -102,14 +124,34 @@ export function modelRoute(): ModelRouteFeature {
   const pinned = new Set<string>(); // `${threadId}:${family}` that must use an own credential (mirrors the table)
   const active = new Map<string, string>(); // machineId -> thread that prompted last
   const renewedAt = new Map<string, number>(); // machineId -> last lease renewal
+  const accounts = new Map<string, AccountToken>(); // person (userId, "" for the local admin) -> cmux account token, memory only
   const resumeTokens = new Map<string, string>(); // machineId -> the token a resumed session is given (memory only)
   const loginWaiters = new Map<string, Set<() => void>>(); // threadId -> model calls waiting for its login
   const askedAt = new Map<string, number>(); // threadId -> when its login was last asked for on the thread
   const failedAt = new Map<string, number>(); // threadId -> when a turn of it was last ended for want of a login
 
   const mode = () => ctx.env.CLOUD_TS_MODEL_ROUTE ?? "auto";
-  /** Families whose route env every machine gets at boot. */
-  const routed = (): ModelFamily[] => (mode() === "off" ? [] : mode() === "on" ? FAMILIES : FAMILIES.filter((f) => platform[f]));
+  const included = () => includedUpstream(ctx.env);
+  /** Families whose route env every machine gets at boot: with included models, Claude always has a way. */
+  const routed = (): ModelFamily[] =>
+    mode() === "off" ? [] : mode() === "on" ? FAMILIES : FAMILIES.filter((f) => platform[f] || (f === "anthropic" && included()));
+  const personOf = (userId: string | null | undefined) => userId ?? "";
+  /** The person's cmux account token while it is good, else undefined. */
+  const accountToken = (userId: string | null | undefined) => {
+    const t = accounts.get(personOf(userId));
+    if (t && t.expiresAt > Date.now()) return t.token;
+    if (t) accounts.delete(personOf(userId));
+    return undefined;
+  };
+  /** Keep a person's cmux account token (only a JWT that has not expired; its signature is the router's to check). */
+  const setAccountToken = (userId: string | null | undefined, token: unknown): AccountTokenResult => {
+    if (typeof token !== "string" || !token) return { error: "token must be a non-empty string" };
+    const expiresAt = jwtExpiry(token);
+    if (expiresAt === null) return { error: "token is not a cmux account token" };
+    if (expiresAt <= Date.now()) return { error: "token has expired" };
+    accounts.set(personOf(userId), { token, expiresAt });
+    return { ok: true, expiresAt };
+  };
   const baseUrl = () => {
     const e = ctx.env;
     if (e.CLOUD_TS_MODEL_ROUTE_URL) return e.CLOUD_TS_MODEL_ROUTE_URL.replace(/\/+$/, "");
@@ -223,7 +265,7 @@ export function modelRoute(): ModelRouteFeature {
   const resolve = (
     family: ModelFamily,
     thread: ThreadInfo | null,
-  ): { cred: Credential; source: "platform" | "own" } | { error: string; need?: ModelLoginNeeded["reason"] } => {
+  ): { cred: Credential; source: Source } | { error: string; need?: ModelLoginNeeded["reason"] } => {
     if (thread && pinned.has(`${thread.id}:${family}`)) {
       const o = own.get(thread.id);
       const cred = o?.creds[family];
@@ -231,6 +273,12 @@ export function modelRoute(): ModelRouteFeature {
       if (o.expiresAt !== null && o.expiresAt < Date.now()) return { error: "Your model login for this chat has expired. Send a fresh one to continue.", need: "expired" };
       o.usedAt = Date.now();
       return { cred, source: "own" };
+    }
+    // No login of its own: the models the person's cmux plan includes, when this control plane reaches them.
+    if (family === "anthropic" && included()) {
+      const token = accountToken(thread?.createdBy);
+      if (token) return { cred: { family, kind: "included", secret: token }, source: "included" };
+      if (!platform[family]) return { error: "This chat runs on the models your cmux plan includes. Open cmux and sign in to continue." };
     }
     const cred = platform[family];
     return cred ? { cred, source: "platform" } : { error: "No model credential is set up for this chat." };
@@ -378,8 +426,10 @@ export function modelRoute(): ModelRouteFeature {
 
       // The request body is read whole and sent with its length (some upstreams refuse a chunked
       // request). Nothing can answer before the last request byte anyway; the response is what streams.
-      const body = req.method === "GET" ? undefined : await req.arrayBuffer().catch(() => null);
-      if (body === null) return routeError(family, 400, "invalid_request_error", "The request body could not be read.");
+      const read = req.method === "GET" ? undefined : await req.arrayBuffer().catch(() => null);
+      if (read === null) return routeError(family, 400, "invalid_request_error", "The request body could not be read.");
+      // The router names models `vendor/model`: a Claude harness's model is named its way.
+      const body = r.source === "included" ? includedBody(ctx.env, read) : read;
       const abort = new AbortController();
       const onAbort = () => abort.abort();
       req.signal.addEventListener("abort", onAbort);
@@ -544,6 +594,7 @@ export function modelRoute(): ModelRouteFeature {
       sweeper?.();
       sweeper = null;
       own.clear();
+      accounts.clear();
     },
 
     machineEnv(machine) {
@@ -588,6 +639,12 @@ export function modelRoute(): ModelRouteFeature {
     },
 
     onClientExt(client, msg: Ext) {
+      if (msg.ns === MODEL_ROUTE_NS && msg.type === MODEL_ROUTE_ACCOUNT_TOKEN) {
+        // The person's own token, kept as theirs: it only ever signs their own threads' calls.
+        const body = setAccountToken(client.principal?.userId, (msg.body as AccountTokenUpdate | undefined)?.token);
+        if (msg.id) client.send({ op: "ext", ns: MODEL_ROUTE_NS, type: `${MODEL_ROUTE_ACCOUNT_TOKEN}.result`, id: msg.id, body });
+        return;
+      }
       if (msg.ns !== MODEL_ROUTE_NS || msg.type !== "credentials.update") return;
       const b = (msg.body ?? {}) as CredentialsUpdate;
       let body: CredentialsUpdateResult;
@@ -607,7 +664,25 @@ export function modelRoute(): ModelRouteFeature {
             mode: mode(),
             ttlMs,
             families: Object.fromEntries(FAMILIES.map((f) => [f, { routed: routed().includes(f), platform: !!platform[f] }])),
+            included: !!included(),
           }),
+        "GET /v1/model-route/included": async (_req, rc) => {
+          const base = included();
+          const unavailable = (reason: "not_configured" | "signed_out" | "upstream"): IncludedModels => ({ state: "unavailable", reason });
+          if (!base) return json(unavailable("not_configured"));
+          const token = accountToken(rc.principal?.userId);
+          if (!token) return json(unavailable("signed_out"));
+          try {
+            const res = await fetch(`${base}/included`, {
+              headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+              signal: AbortSignal.timeout(10_000),
+            });
+            if (!res.ok) return json(unavailable("upstream"));
+            return json((await res.json()) as IncludedModels);
+          } catch {
+            return json(unavailable("upstream"));
+          }
+        },
         "GET /v1/model-route/usage": (_req, rc) => json(usageQuery(rc.url, rc.principal)),
         "POST /v1/model-route/machines/:id/rotate": async (req, rc) => {
           const m = ctx.control.getMachine(req.params.id!);

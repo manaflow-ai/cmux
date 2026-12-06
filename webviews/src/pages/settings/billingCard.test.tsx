@@ -102,6 +102,23 @@ test("NEXT Max over a limit: shows spend past plan, Limit reached, and partial-r
   page.unmount();
 });
 
+test("a plan with AI models included shows their month's use of its amount, last", async () => {
+  const page = await renderCard(<BillingCard />, {
+    setup: (provider) => void (provider.billing = structuredClone(mockBilling.includedModels)),
+  });
+  const element = card(page.container)!;
+  const meters = [...element.querySelectorAll<HTMLElement>("[data-billing-meter]")].map(
+    (row) => row.dataset.billingMeter,
+  );
+  expect(meters.at(-1)).toBe("ai_models");
+  const models = element.querySelector<HTMLElement>('[data-billing-meter="ai_models"]')!;
+  expect(models.textContent).toContain("AI models included");
+  expect(models.dataset.billingState).toBe("near");
+  expect(models.querySelector("[data-billing-figure]")!.textContent).toBe("1,200 credits of 1,500 credits");
+  expect(models.querySelector("[data-billing-note]")!.textContent).toBe("300 credits left");
+  page.unmount();
+});
+
 test("a failed billing action shows an inline error", async () => {
   const page = await renderCard(<BillingCard />, {
     mock: { failing: { "cmux.app.action.run": "cmux.page.unavailable" } },

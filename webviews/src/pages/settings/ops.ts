@@ -770,10 +770,12 @@ export interface AllotmentDecision {
 }
 
 /** One meter of `cmux billing usage --json` (cmux-tui cli/billing_usage.rs): used of the plan's
- * limit, with what is left and the bar's fraction already worked out there. */
+ * limit, with what is left and the bar's fraction already worked out there. `ai_models`: this
+ * month's use of the AI models the plan includes, in plan credits (USD from a router before
+ * credits), from the model router's `/v1/inference/included`. */
 export interface BillingMeter {
-  id: "machine_hours" | "machines_running" | "memory" | "saved_machines" | "spend_past_plan";
-  unit: "hours" | "machines" | "gib" | "usd";
+  id: "machine_hours" | "machines_running" | "memory" | "saved_machines" | "spend_past_plan" | "ai_models";
+  unit: "hours" | "machines" | "gib" | "usd" | "credits";
   used: number;
   /** null: no limit on this plan, or none reported. */
   limit: number | null;
@@ -795,7 +797,7 @@ export interface BillingSummary {
   meters: BillingMeter[];
   payment: { attached: boolean; brand: string | null; last4: string | null } | null;
   test_mode: boolean;
-  /** Reads that failed: "usage", "machines". */
+  /** Reads that failed: "usage", "machines", "models". */
   missing: string[];
 }
 
