@@ -360,6 +360,7 @@ public nonisolated struct AgentPaneTunables {
             updatePeersAutomatically.descriptor,
             nativeSessionInfo.descriptor,
             sidebarPreviewVariant.descriptor,
+            AgentPaneUnreadBar.tunable.descriptor,
             suggestedTasks.descriptor,
             systemDictation.descriptor,
             terminalButtonAdds.descriptor,

@@ -24,9 +24,12 @@
 //   its right-click (the `agentPane.display.unreadBanner` setting); the line's right-click brings
 //   it back. A quiet mark has none.
 //
+// Which bar draws, what it says, how it goes and whether a return in place draws it is the
+// `unread-bar` arm (unreadBar.ts; Lawrence, 2026-12-05: "we should have concept of 'new' bar for our
+// chief; make prototypes and show me"). The shipped arm, `current`, draws as described above.
+//
 // Every shape, colour and motion is a token (unread.css; check-design-tokens.ts TOKEN_ONLY_FILES).
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { experimentArm } from "../../../experiments/experiment";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { setUnreadBannerMode, useUnreadBannerMode } from "../chatDisplay";
 import { useT } from "../i18n";
@@ -34,6 +37,16 @@ import type { AcpmuxSince } from "../model";
 import { RecapNote } from "./RecapNote";
 import { ArrowDown, ChevronLeft, ChevronRight } from "./icons";
 import { pageAttention } from "../attention";
+import {
+  type BarLook,
+  barShows,
+  clockLabel,
+  effectiveBanner,
+  readsAtOnce,
+  realTime,
+  type UnreadBarConfig,
+  useUnreadBar,
+} from "./unreadBar";
 import {
   bannerShown,
   dissipateUnread,
@@ -44,19 +57,17 @@ import {
   sinceDone,
   subscribeUnread,
   type UnreadView,
-  unreadShows,
   type UnreadBannerMode,
 } from "./unreadState";
-import { sinceLook } from "./sinceLook.experiment";
 import "./unread.css";
-import { intl } from "../../../ui/intl";
 import { newMessagesLabel, shownCount } from "./newMessagesLabel";
 
 const useUnreadView = () => useSyncExternalStore(subscribeUnread, readUnread, readUnread);
 
 /// Follows the drawn line's place in the transcript's scroller with one IntersectionObserver, which
 /// goes with the row (a ref callback's cleanup): nothing runs per scroll frame.
-/// `inPlace`: the line marks a return to a chat left on screen (unreadState.ts `noteUnreadSide`).
+/// `inPlace`: the line is read at once when it is on screen at its first answer (a return to a chat
+/// left on screen on an arm that draws none there; unreadState.ts `noteUnreadSide`).
 /// The node is the zero-height row; the observer reads its drawn mark, which lies over the gap.
 function useSinceObserver(mark: string, inPlace: boolean) {
   return useCallback(
@@ -128,8 +139,9 @@ function useDissipate(mark: string, onScreen: boolean, dwellMs: number): void {
   }, [here, mark, dwellMs]);
 }
 
-/// How the line is drawn (sinceLook.experiment.ts); the gallery compares them.
-export type SinceLook = "line" | "worked" | "pill";
+/// How the line is drawn (unreadBar.ts; the shipped arm's from sinceLook.experiment.ts); the gallery
+/// compares them.
+export type SinceLook = BarLook;
 
 /// The line's count for `mark`: the gallery's, else the transcript's (unreadState.ts `count`).
 /// Undefined (the label reads "New") before the rows are counted or past the count's reach.
@@ -173,6 +185,8 @@ export function SinceDivider({
   read,
   dwellMs = SINCE_DWELL_MS,
   count: forcedCount,
+  firstNewAt: forcedFirstNewAt,
+  bar: forcedBar,
 }: {
   since: AcpmuxSince;
   /// The recap's ×. Without it (a read-only transcript) the recap draws no ×.
@@ -185,35 +199,60 @@ export function SinceDivider({
   dwellMs?: number;
   /// The gallery's count of new messages; the transcript's comes from its rows (unreadState.ts).
   count?: number;
+  /// The gallery's time of the first new message; the transcript's is the row after the line's.
+  firstNewAt?: number;
+  /// The gallery's unread-bar rules; the transcript reads the arm in use (unreadBar.ts).
+  bar?: UnreadBarConfig;
 }) {
   const t = useT();
   const unread = useUnreadView();
-  const mode = useUnreadBannerMode();
+  const setting = useUnreadBannerMode();
+  const usedBar = useUnreadBar();
+  const bar = forcedBar ?? usedBar;
+  const mode = effectiveBanner(bar, setting);
   const mine = unread?.mark === since.key ? unread : undefined;
-  // Drawn once its observer answered (a line on screen at a return in place is read by then, so it
-  // never flashes), while something new is under it and it is not read.
-  const shows = read !== undefined ? !read : mine?.placed === true && unreadShows(since.key, unread);
-  useDissipate(since.key, read === undefined && shows && mine?.side === "in", dwellMs);
+  // Drawn once its observer answered (a line on screen at a return in place, on an arm that reads it
+  // at once, is read by then, so it never flashes), while something new is under it and it is not read.
+  const shows = read !== undefined ? !read : mine?.placed === true && barShows(bar, since.key, unread);
+  useDissipate(since.key, read === undefined && bar.fade === "dwell" && shows && mine?.side === "in", dwellMs);
   const label = t("since.label");
-  const drawn = look ?? experimentArm(sinceLook);
+  // The gallery's look wins; the shipped arm's is its own experiment's (unreadBar.ts).
+  const drawn = look ?? bar.look;
   const count = countOf(since.key, unread, forcedCount);
-  // The words on a look with a rule; the pill keeps its one word.
-  const words = count !== undefined && drawn !== "pill" ? newMessagesLabel(t, count) : undefined;
+  const firstNewAt = forcedFirstNewAt ?? (mine?.firstAt !== undefined ? mine.firstAt : undefined);
+  const words = sinceWords(t, bar, drawn, count, firstNewAt);
+  const time = bar.words === "new-time" && firstNewAt !== undefined ? clockLabel(firstNewAt) : undefined;
   return (
     <div
       className="cv-since"
       data-look={drawn}
       data-shown={shows ? "" : undefined}
       data-recap={since.recap ? "" : undefined}
-      ref={useSinceObserver(since.key, since.inPlace === true)}
+      ref={useSinceObserver(since.key, readsAtOnce(bar, since.inPlace === true))}
     >
       <ContextMenu items={unreadMenu(t, since.key, mode)} className="cv-since__menu">
         <p
           className="cv-since__line"
-          aria-label={words ?? `${label}, ${t("since.turns", { n: since.turns })}`}
+          // The count for VoiceOver whatever the bar draws (the quiet bar says only "New").
+          aria-label={
+            words ??
+            (count !== undefined && count > 0
+              ? `${label}, ${newMessagesLabel(t, count)}`
+              : `${label}, ${t("since.turns", { n: since.turns })}`)
+          }
           aria-hidden={shows ? undefined : true}
         >
           {drawn !== "pill" && <span className="cv-since__rule" aria-hidden="true" />}
+          {drawn === "labeled" && (
+            // "NEW · 8:02 PM" in the middle of two gray rules (unread.css).
+            <>
+              <span className="cv-since__label" aria-hidden="true">
+                <span className="cv-since__label-new">{t("since.new")}</span>
+                {time !== undefined && <span className="cv-since__label-time">{time}</span>}
+              </span>
+              <span className="cv-since__rule cv-since__rule--end" aria-hidden="true" />
+            </>
+          )}
           {drawn === "line" && words !== undefined && (
             <>
               <span className="cv-since__words" aria-hidden="true">
@@ -222,7 +261,7 @@ export function SinceDivider({
               <span className="cv-since__rule cv-since__rule--end" aria-hidden="true" />
             </>
           )}
-          {drawn !== "line" && (
+          {drawn !== "line" && drawn !== "labeled" && (
             // Both forms stack in one cell at the line's end (unread.css): the words where the row
             // has room, "New" where it is tight, so a resize cross-fades between them in place and
             // never wraps the tag to a second row or moves the rule.
@@ -238,13 +277,24 @@ export function SinceDivider({
   );
 }
 
-let clock: Intl.DateTimeFormat | undefined;
-/// 3:42 PM, in the person's locale.
-const clockLabel = (at: number) =>
-  (clock ??= intl.DateTimeFormat(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  })).format(new Date(at));
+/// The bar's words for `drawn`: the count ("157 new messages") on a look with a rule, "New" on the
+/// quiet look, the count and since when on the count arm. The pill keeps its one word; the labeled
+/// look draws "New" and the time itself.
+function sinceWords(
+  t: ReturnType<typeof useT>,
+  bar: UnreadBarConfig,
+  drawn: SinceLook,
+  count: number | undefined,
+  firstNewAt: number | undefined,
+): string | undefined {
+  if (drawn === "pill" || drawn === "labeled") return undefined;
+  if (bar.words === "new") return drawn === "quiet" ? undefined : t("since.new");
+  if (count === undefined) return undefined;
+  const messages = newMessagesLabel(t, count);
+  if (bar.words === "count-since" && firstNewAt !== undefined)
+    return `${messages} ${t("since.bannerSince", { time: clockLabel(firstNewAt) })}`;
+  return messages;
+}
 
 /// The moving view: in the transcript's top-start zone (VirtualTranscript.tsx places it from
 /// overlayLayout.ts) while the "New" line is out of view and not yet reached. Mounted with the mark
@@ -276,7 +326,8 @@ export function UnreadBanner({
   const t = useT();
   const unread = useUnreadView();
   const setting = useUnreadBannerMode();
-  const mode = forcedMode ?? setting;
+  const bar = useUnreadBar();
+  const mode = forcedMode ?? effectiveBanner(bar, setting);
   if (mode === "off") return null;
   const mine = unread?.mark === mark ? unread : undefined;
   const shown = forceShown ?? bannerShown(mark, unread, mode);

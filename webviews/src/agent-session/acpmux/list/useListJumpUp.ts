@@ -18,6 +18,7 @@ import {
   subscribeUnread,
   unreadPending,
 } from "../conversation/unreadState";
+import { firstNewsAt } from "../conversation/unreadBar";
 import { IdleTracker, type PromptScan, jumpUpShown, jumpUpTarget, lastOwnPrompt } from "../jumpUp";
 import { jumpUpButton } from "../jumpUp.experiment";
 import { type AcpmuxRow, type PlacedLayout, SINCE_DIVIDER } from "../model";
@@ -59,11 +60,13 @@ export function useListSince(view: {
     () => (hasNews ? sinceCount(rows, sinceIndex, undefined, spans) : undefined),
     [rows, sinceIndex, hasNews, spans],
   );
+  // When the first message under the line came, for a bar that says since when (unreadBar.ts).
+  const firstAt = hasNews ? firstNewsAt(rows, sinceIndex) : undefined;
   useLayoutEffect(() => {
     if (sinceKey === undefined || sinceRow === undefined) return;
     noteUnreadNews(sinceKey, hasNews);
-    noteUnreadCount(sinceKey, messages);
-  }, [sinceKey, sinceRow, hasNews, messages]);
+    noteUnreadCount(sinceKey, messages, firstAt);
+  }, [sinceKey, sinceRow, hasNews, messages, firstAt]);
   // The reader's move back to following (a scroll, End, Jump to latest, a send) leaves the banner
   // nothing to offer, and a line seen on the way is read. A chat that opens follows from the start:
   // that is no move of the reader's, so its banner still shows.
