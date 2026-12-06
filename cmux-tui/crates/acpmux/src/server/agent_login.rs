@@ -94,8 +94,8 @@ pub(super) fn allowed(origin: Origin, auth: ConnAuth, params: &Value) -> bool {
     let control = super::remote_guard::control_of(origin, auth, params);
     match origin {
         Origin::Local => auth == ConnAuth::LocalSocket && control == Control::Local,
-        // The app's pane, or a paired phone (`pairing.rs` `origin_of`: the person's own device,
-        // pairing its only gate), which signs in as the Mac's own pane does.
+        // The app's pane, or a paired phone with Full access on (`pairing.rs` `origin_of`: the
+        // person's own device), which signs in as the Mac's own pane does.
         Origin::LocalApp => {
             matches!(auth, ConnAuth::LocalApp | ConnAuth::Device) && control == Control::Local
         }
@@ -628,8 +628,8 @@ mod tests {
             let forwarded = json!({"_meta": {"acpmux": {"via": via}}});
             assert!(!allowed(Origin::Peer, ConnAuth::PeerToken, &forwarded), "via {via}");
         }
-        // The owner's phone (its prompt through the Cloud carrier, or its own paired credential)
-        // signs in as the Mac's pane does: pairing is its only gate.
+        // The owner's phone (its prompt through the Cloud carrier, or its own paired credential
+        // with Full access on) signs in as the Mac's pane does.
         let phone = json!({"_meta": {"acpmux": {"via": "cloud-mobile"}}});
         assert!(allowed(Origin::Local, ConnAuth::LocalSocket, &phone));
         assert!(allowed(Origin::LocalApp, ConnAuth::Device, &plain));

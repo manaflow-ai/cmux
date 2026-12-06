@@ -527,7 +527,6 @@ async fn a_paired_phone_is_refused_full_access_without_its_setting_and_allowed_w
     let (id, token) = issue_phone(&mut person, "phone-a").await;
     let (other_id, other_token) = issue_phone(&mut person, "phone-b").await;
     let mut phone = Client::device(&hub, &token, false);
-    let mut other = Client::device(&hub, &other_token, false);
     // A phone the person paired is on by default.
     let init = phone.call("initialize", json!({"protocolVersion": 1})).await;
     assert_eq!(init["result"]["_meta"]["acpmux"]["fullAccess"], true, "on by default: {init}");
@@ -535,6 +534,11 @@ async fn a_paired_phone_is_refused_full_access_without_its_setting_and_allowed_w
     for phone_id in [&id, &other_id] {
         assert!(set_full_access(&mut person, phone_id, false).await.get("error").is_none());
     }
+    // The change ended the open connection (`server/pairing.rs` `gate`); the phone connects again.
+    let init = phone.call("initialize", json!({"protocolVersion": 1})).await;
+    assert_eq!(init["error"]["data"]["reason"], "device.full_access_changed", "{init}");
+    let mut phone = Client::device(&hub, &token, false);
+    let mut other = Client::device(&hub, &other_token, false);
     let init = phone.call("initialize", json!({"protocolVersion": 1})).await;
     let meta = &init["result"]["_meta"]["acpmux"];
     assert_eq!(meta["origin"], "remote", "served as the Web, not as a peer: {init}");
@@ -561,6 +565,7 @@ async fn a_paired_phone_is_refused_full_access_without_its_setting_and_allowed_w
         assert_eq!(r["error"]["data"]["reason"], "remote.full_access_required", "{who}: {r}");
     }
     assert!(set_full_access(&mut person, &id, true).await.get("error").is_none());
+    let mut phone = Client::device(&hub, &token, false);
     let init = phone.call("initialize", json!({"protocolVersion": 1})).await;
     assert_eq!(init["result"]["_meta"]["acpmux"]["fullAccess"], true, "{init}");
     let r = phone.call("session/set_mode", marked(full_access(&s))).await;
@@ -594,9 +599,9 @@ async fn canonical_fork_boundaries_keep_the_phones_full_access_requirement() {
     let hub = hub(&d);
     let mut person = Client::person(&hub).await;
     let (device, token) = issue_phone(&mut person, "fork-phone").await;
-    let mut phone = Client::device(&hub, &token, false);
     assert!(set_full_access(&mut person, &device, false).await.get("error").is_none());
     assert!(!hub.pairing.full_access(&device));
+    let mut phone = Client::device(&hub, &token, false);
     let mut local = Client::new(&hub, Origin::Local, ConnAuth::LocalSocket);
     let source = compared_bridge_chat(&mut local, &mut person, &d, "bridge").await;
     assert_ne!(mode_now(&hub, &source), "ask");
