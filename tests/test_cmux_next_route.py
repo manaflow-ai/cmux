@@ -150,6 +150,8 @@ NATIVE_SCRIPT_SEEDS = (
     "scripts/sign-cmux-bundle.sh", "scripts/sign-cmux-bundle-helpers.sh",
 )
 _PATH_TOKEN = re.compile(r"[A-Za-z0-9_.@-]*(?:/[A-Za-z0-9_.@-]+)+|[A-Za-z0-9_-]+\.[A-Za-z]{2,6}\b|\b[A-Z][A-Z_]+[A-Z]\b")
+_PY_SIBLING_DIR = re.compile(r"""Path\(__file__\)(?:\.resolve\(\))?\.parent\s*/\s*["']([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)["']""")
+_PY_GLOB = re.compile(r"""\.glob\(\s*["']([^"']*[*?][^"']*)["']\s*\)""")
 # Comments, docstrings and messages name files they do not read.
 _NOT_A_READ = re.compile(r"^\s*(#|//|\"\"\")|\b(echo|printf|print|warn|die|fail|log)\b[ (]")
 
@@ -225,6 +227,24 @@ def native_script_reads() -> dict[str, set[str]]:
                 runnable = path.endswith((".sh", ".py")) or (path.startswith("scripts/") and "." not in path.rsplit("/", 1)[-1])
                 if runnable and (project or _runs(line, token, script)):
                     pending.append(path)
+        if script.endswith(".py"):
+            code = "\n".join(lines)
+            sibling_dirs = [m.group(1) for m in _PY_SIBLING_DIR.finditer(code)]
+            globs = [m.group(1) for m in _PY_GLOB.finditer(code)]
+            for rel_dir in sibling_dirs:
+                directory = (ROOT / script).parent / rel_dir
+                if not directory.is_dir():
+                    continue
+                for pattern in globs:
+                    for match in sorted(directory.glob(pattern)):
+                        if not match.is_file():
+                            continue
+                        try:
+                            rel = match.resolve().relative_to(ROOT).as_posix()
+                        except ValueError:
+                            continue
+                        if rel != script:
+                            reads.setdefault(rel, set()).add(script)
     return reads
 
 
@@ -1153,6 +1173,11 @@ class BundleInputs(unittest.TestCase):
     OWN_DOCUMENT = re.compile(r'loadHTMLString|registerBundledRoot|allowFixtureRoot|AgentPageTestRoot'
                               r'|source:\s*\.bundled\(|index\.html|\.html"|AgentPaneSource\.devURLVariable')
     OPT_IN = re.compile(r"\.enabled\(if:\s*ProcessInfo\.processInfo\.environment\[")
+    # Swift's own document-start flag (PageWebView.parkedScript): reading only `globalThis.__cmuxPageParked === true`
+    # checks whether WebKit injected the native parked script, never any built-bundle JavaScript (#74061).
+    OTHER_PAGE_JS = re.compile(r"\b(?:evaluateJavaScript|WKUserScript)\b")
+    ASYNC_JS_CALL = re.compile(r"\bcallAsyncJavaScript\(")
+    NATIVE_PARKED_CHECK = re.compile(r'\bcallAsyncJavaScript\(\s*"return globalThis\.__cmuxPageParked === true;"')
 
     def test_the_bundle_targets_are_the_ones_the_bundle_build_writes_into(self):
         """BUNDLE_TARGETS is every CmuxNext target build-web-bundles.sh writes a bundle into, each taking it as
@@ -1186,7 +1211,10 @@ class BundleInputs(unittest.TestCase):
                 if not self.TALKS_TO_PAGE.search(code):
                     continue
                 talking += 1
-                if not (self.OWN_DOCUMENT.search(code) or self.OPT_IN.search(code)):
+                async_calls = self.ASYNC_JS_CALL.findall(code)
+                native_parked_only = (bool(async_calls) and not self.OTHER_PAGE_JS.search(code)
+                                      and len(self.NATIVE_PARKED_CHECK.findall(code)) == len(async_calls))
+                if not (self.OWN_DOCUMENT.search(code) or self.OPT_IN.search(code) or native_parked_only):
                     offenders.append(str(source.relative_to(ROOT)))
         self.assertGreater(talking, 5, "the scan found no suite that runs page JavaScript")
         self.assertEqual(offenders, [])
@@ -2342,7 +2370,7 @@ class HotAwareWorkflows(unittest.TestCase):
             guards["jobs"]["tooling-tests"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
             "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
-            "github.repository && 'ubuntu-24.04' || 'cmux-linux' }}",
+            "github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}",
         )
 
     # fleet-test-compile.yml: the plan step.
