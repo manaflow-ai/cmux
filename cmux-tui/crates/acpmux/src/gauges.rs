@@ -512,6 +512,8 @@ impl HookAnswers {
 pub fn hook_providers() -> &'static HookAnswers {
     static PROVIDERS: OnceLock<HookAnswers> = OnceLock::new();
     PROVIDERS.get_or_init(HookAnswers::default)
+}
+
 /// `gauges.hookOwned`: the Claude Code launches that left hook entries a provider owns out of
 /// their user settings (`hook_owned_settings.rs`), and how many entries.
 pub fn hook_owned() -> &'static HookOwned {
@@ -538,8 +540,6 @@ impl HookOwned {
             "entries": self.entries.load(Ordering::Relaxed),
         })
     }
-}
-
 }
 
 /// `gauges.attach`: a client opening a chat (`_acpmux/attach`, `session/load`, this daemon's or

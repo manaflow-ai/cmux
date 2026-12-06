@@ -112,7 +112,10 @@ fn a_launch_loads_user_settings_without_owned_hooks() {
     assert_eq!(s["model"], "user-model");
     assert_eq!(s["permissions"]["defaultMode"], "acceptEdits");
     assert_eq!(s["statusLine"]["command"], "echo sl");
-    assert_eq!(s["hooks"]["PreToolUse"][0]["hooks"], json!([{"type": "command", "command": "my-own-check"}]));
+    assert_eq!(
+        s["hooks"]["PreToolUse"][0]["hooks"],
+        json!([{"type": "command", "command": "my-own-check"}])
+    );
     assert!(s["hooks"].get("Stop").is_none());
 }
 
@@ -127,7 +130,10 @@ fn the_launch_own_settings_stay_over_the_user_settings() {
     let s = settings_of(&argv);
     assert_eq!(s["model"], "launch-model");
     assert_eq!(s["env"], json!({"A": "user", "B": "launch"}));
-    assert_eq!(s["hooks"]["Stop"], json!([{"hooks": [{"type": "command", "command": "launch-stop"}]}]));
+    assert_eq!(
+        s["hooks"]["Stop"],
+        json!([{"hooks": [{"type": "command", "command": "launch-stop"}]}])
+    );
     assert_eq!(s["permissions"]["allow"], json!(["Bash(true)"]));
 }
 
