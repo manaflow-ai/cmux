@@ -65,7 +65,7 @@ import Testing
         #expect(stack.edgeInsets.left == 10 && stack.edgeInsets.right == 10)
         #expect(stack.spacing == 5)
         #expect(TerminalSizedForChip.height == (TypeScale.captionLineHeight + 10).rounded(.up))
-        let label = try #require(all(chip).compactMap { $0 as? NSTextField }.first)
+        let label = try #require(all(chip).compactMap { $0 as? ChromeLabel }.first)
         #expect(label.font?.pointSize == TypeScale.caption)
         let glyph = try #require(all(chip).compactMap { $0 as? NSImageView }.first)
         #expect(glyph.symbolConfiguration != nil, "the glyph draws at the pill's symbol size and weight")
@@ -100,7 +100,7 @@ import Testing
         let (window, chip) = Self.mountedChip()
         defer { window.close() }
         func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
-        let labels = all(chip).compactMap { $0 as? NSTextField }.map(\.stringValue)
+        let labels = all(chip).compactMap { $0 as? ChromeLabel }.map(\.stringValue)
         #expect(labels == ["54×44"])
         #expect(all(chip).contains { ($0 as? NSImageView)?.image != nil }, "the device's glyph")
         #expect(chip.accessibilityLabel() == "Sized for Maya's iPhone · 54×44")
