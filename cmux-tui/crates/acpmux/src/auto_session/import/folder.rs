@@ -186,7 +186,7 @@ fn from_mirror(dir: &Path, remote: &str, branch: &str) -> Result<String, String>
         return Err(String::new());
     }
     let (commit, tracked) = mirror::attach(dir, remote, mirror::Want::Branch(branch))?;
-    git(dir, &["checkout", "-q", "-b", branch, &commit])?;
+    git(dir, &["-c", "checkout.workers=0", "checkout", "-q", "-b", branch, &commit])?;
     if tracked.is_some() {
         git(dir, &["branch", "-q", &format!("--set-upstream-to=origin/{branch}"), branch])?;
     }
@@ -355,7 +355,7 @@ impl Git<'_> {
 
     /// The commits checked out and the patch applied, at the repository's top.
     fn check_out(&self, root: &Path, head: &str, patch: &Path) -> Result<(), String> {
-        let mut checkout = vec!["checkout", "-q"];
+        let mut checkout = vec!["-c", "checkout.workers=0", "checkout", "-q"];
         if root.join(".git").exists() && git(root, &["rev-parse", "-q", "--verify", "HEAD"]).is_ok()
         {
             checkout.push("-f");
