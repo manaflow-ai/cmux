@@ -33,23 +33,19 @@ struct HomeMessagingTogglesTests {
     private static func row(_ id: String, kind: ConversationSummary.Kind, title: String) -> InboxRow {
         let me = Participant(id: ParticipantID("user_me"), kind: .human, displayName: "Me")
         let peer: Participant = switch kind {
-        case .chief: Participant(id: ParticipantID("agent_\(id)"), kind: .agent, displayName: title)
+        case .chief: Participant(id: ParticipantID("agent_\(id)"), kind: .agent, displayName: title, agentClass: .chief)
         case .direct: Participant(id: ParticipantID("user_\(id)"), kind: .human, displayName: title)
         case .group: Participant(id: ParticipantID("user_\(id)"), kind: .human, displayName: title)
         }
         let participants = kind == .group
             ? [me, peer, Participant(id: ParticipantID("user_\(id)_2"), kind: .human, displayName: "Other")]
             : [me, peer]
-        let summary = ConversationSummary(
-            id: ConversationID(id),
-            kind: kind,
-            title: title,
-            participants: participants,
-            lastSeq: 1,
-            unreadCount: 0,
-            updatedAt: Date()
-        )
-        return InboxRow(summary: summary, preview: "hi", timestamp: Date(), unread: 0, mentions: 0)
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        let summary = ConversationSummary(id: ConversationID(id), title: title, participants: participants,
+                                          lastSeq: 1, createdAt: at, updatedAt: at)
+        var mirror = HomeMirror()
+        _ = mirror.apply(inbox: InboxSnapshot(me: me, conversations: [summary], rev: 1))
+        return mirror.inboxRows(log: IntentLog())[0]
     }
 
     @Test func allThreeTogglesAreRegisteredInDebugSettingsAndDefaultOff() throws {
