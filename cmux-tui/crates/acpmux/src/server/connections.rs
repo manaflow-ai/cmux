@@ -1598,8 +1598,8 @@ pub(crate) async fn handle(
                 }
             };
             if m == method::MUX_CONNECTIONS_CHATGPT_DEVICE_BEGIN {
-                let begun =
-                    hub.chatgpt.begin_device(places, reauth, finished).await.map_err(failure)?;
+                let begun = hub.chatgpt.begin_device_while_on(places, reauth, finished);
+                let begun = begun.await.map_err(failure)?;
                 Ok(json!({
                     "attempt": begun.attempt, "user_code": begun.user_code,
                     "verification_url": begun.verification_url,

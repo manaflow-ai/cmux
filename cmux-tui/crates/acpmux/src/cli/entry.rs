@@ -189,6 +189,10 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if args.first().is_some_and(|a| a == crate::hub_carrier_pipe_host::PIPE_HOST_ARG) {
         return crate::hub_carrier_pipe_host::main(args.get(1..).unwrap_or_default());
     }
+    // agent_login's Codex sign-in (`chatgpt/codex_login.rs`): its own small runtime, no daemon.
+    if args.first().is_some_and(|a| a == crate::chatgpt::codex_login::ARG) {
+        return crate::chatgpt::codex_login::main();
+    }
     // A Codex start's PreToolUse hook in a filling checkout (`codex_repo_gate.rs`): no runtime.
     if args.first().is_some_and(|a| a == crate::codex_repo_gate::HOOK_ARG) {
         return crate::codex_repo_gate::main();

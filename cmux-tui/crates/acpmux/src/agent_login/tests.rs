@@ -1,5 +1,16 @@
 use super::parse::{allowed_url, auto_url, device_code, offer, strip_terminal};
 use super::*;
+use crate::chatgpt::codex_login;
+
+#[path = "codex_browser_tests.rs"]
+mod codex_browser;
+
+/// Stand-in CLIs, Codex's as its device-code login (off by default: `codex_login::DEVICE_AUTH_ENV`).
+pub(super) fn device_cli() -> Cli {
+    let mut cli = Cli::default();
+    cli.env.insert(codex_login::DEVICE_AUTH_ENV.into(), "1".into());
+    cli
+}
 
 /// `claude auth login` with plain pipes (Claude Code 2.1.305, Linux).
 const CLAUDE_PLAIN: &str = "Opening browser to sign in…\nIf the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&state=abc123\nPaste code here if prompted > ";
@@ -93,7 +104,7 @@ fn only_allowed_https_hosts() {
     assert_eq!(offer(Agent::Claude, "visit: https://evil.example/login\n"), None);
 }
 
-fn dir(tag: &str) -> PathBuf {
+pub(super) fn dir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!(
         "agent-login-{tag}-{}-{}",
         std::process::id(),
@@ -159,7 +170,7 @@ async fn shared_machine_refuses_start_and_key() {
     std::fs::write(root.join("etc/cmux/vm-kind"), "team\n").unwrap();
     let m = Machine { root: root.clone(), home: root.join("home") };
     // Refused before anything runs: the program does not exist.
-    let cli = Cli { program: root.join("no-such-cli").display().to_string(), ..Cli::default() };
+    let cli = Cli { program: root.join("no-such-cli").display().to_string(), ..device_cli() };
     let e = start(&m, &cli, Agent::Claude, None).await.unwrap_err();
     assert_eq!(e.reason, reason::SHARED_MACHINE);
     let e = save_api_key(&m, &cli, Agent::Claude, "sk-ant-test-1234").await.unwrap_err();
@@ -171,7 +182,7 @@ async fn shared_machine_refuses_start_and_key() {
 async fn a_missing_cli_is_cli_missing() {
     let root = dir("missing");
     let m = Machine { root: root.clone(), home: root.join("home") };
-    let mut cli = Cli { program: root.join("no-such-cli").display().to_string(), ..Cli::default() };
+    let mut cli = Cli { program: root.join("no-such-cli").display().to_string(), ..device_cli() };
     cli.env.insert("CODEX_HOME".into(), root.join("codex").display().to_string());
     let e = start(&m, &cli, Agent::Codex, None).await.unwrap_err();
     assert_eq!(e.reason, reason::CLI_MISSING, "{e:?}");
@@ -365,7 +376,7 @@ fn codes_and_keys_are_one_line() {
 
 #[test]
 fn model_plane_env_never_reaches_the_cli() {
-    let mut cli = Cli { program: "/bin/true".into(), ..Cli::default() };
+    let mut cli = Cli { program: "/bin/true".into(), ..device_cli() };
     cli.env.insert("ANTHROPIC_BASE_URL".into(), "https://router.example".into());
     cli.env.insert("CLAUDE_CONFIG_DIR".into(), "/tmp/claude-home".into());
     let cmd = cli.command(&["auth", "login"], Path::new("/tmp"));
@@ -387,7 +398,7 @@ fn model_plane_env_never_reaches_the_cli() {
 
 #[test]
 fn login_command_pins_the_resolved_account_homes() {
-    let mut cli = Cli { program: "/bin/true".into(), ..Cli::default() };
+    let mut cli = Cli { program: "/bin/true".into(), ..device_cli() };
     cli.env.insert("HOME".into(), "/tmp/login-user".into());
     cli.env.insert("CODEX_HOME".into(), "/tmp/login-codex".into());
     cli.env.insert("CLAUDE_CONFIG_DIR".into(), "/tmp/login-claude".into());
@@ -700,7 +711,7 @@ fn gemini_and_grok_signed_in() {
 async fn unsupported_ways_and_team_machines_for_gemini_and_grok() {
     let root = dir("gg-unsupported");
     let m = Machine { root: root.clone(), home: root.join("home") };
-    let mut cli = Cli { program: root.join("no-such-cli").display().to_string(), ..Cli::default() };
+    let mut cli = Cli { program: root.join("no-such-cli").display().to_string(), ..device_cli() };
     cli.env.insert("HOME".into(), root.join("home").display().to_string());
     let e = start(&m, &cli, Agent::Gemini, None).await.unwrap_err();
     assert_eq!(e.reason, reason::CLI_MISSING);
@@ -787,7 +798,7 @@ fn cursor_signed_in_reads_its_auth_json() {
 async fn cursor_takes_no_key_here() {
     let root = dir("cursor-key");
     let m = Machine { root: root.clone(), home: root.join("home") };
-    let cli = Cli { program: root.join("no-such-cli").display().to_string(), ..Cli::default() };
+    let cli = Cli { program: root.join("no-such-cli").display().to_string(), ..device_cli() };
     let e = save_api_key(&m, &cli, Agent::Cursor, "key_0123456789").await.unwrap_err();
     assert_eq!(e.reason, reason::UNSUPPORTED_AGENT, "{e:?}");
     assert!(e.message.contains("CURSOR_API_KEY"), "{e:?}");
@@ -824,7 +835,7 @@ async fn cursor_sign_in_end_to_end_against_a_stub_cli() {
         ),
     );
     let m = Machine { root: root.clone(), home: home.clone() };
-    let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+    let mut cli = Cli { program: program.display().to_string(), ..device_cli() };
     cli.env.insert("HOME".into(), home.display().to_string());
     cli.env.insert("XDG_CONFIG_HOME".into(), String::new());
     cli.env.insert("CURSOR_API_KEY".into(), "team-key-must-not-reach-the-login".into());
@@ -917,7 +928,7 @@ async fn opencode_signs_in_with_a_key_only() {
     let root = dir("opencode-key");
     let home = root.join("home");
     let m = Machine { root: root.clone(), home: home.clone() };
-    let mut cli = Cli { program: root.join("no-such-cli").display().to_string(), ..Cli::default() };
+    let mut cli = Cli { program: root.join("no-such-cli").display().to_string(), ..device_cli() };
     cli.env.insert("HOME".into(), home.display().to_string());
     cli.env.insert("XDG_DATA_HOME".into(), String::new());
     let e = start(&m, &cli, Agent::OpenCode, None).await.unwrap_err();
@@ -1040,7 +1051,7 @@ fn github_status_json() {
 
 /// A stand-in CLI at `root/<name>`: `body` after `#!/bin/sh`.
 #[cfg(unix)]
-fn stub(root: &Path, name: &str, body: &str) -> PathBuf {
+pub(super) fn stub(root: &Path, name: &str, body: &str) -> PathBuf {
     let program = root.join(name);
     // Never through a write descriptor of this process: a sibling test's fork would hold it until
     // its exec, and running the stub then fails with ETXTBSY (`test_exec`).
@@ -1051,7 +1062,7 @@ fn stub(root: &Path, name: &str, body: &str) -> PathBuf {
 /// A stand-in `codex login --device-auth` that signs in where `CODEX_HOME` says once `approve`
 /// exists.
 #[cfg(unix)]
-fn codex_stub(root: &Path, approve: &Path) -> PathBuf {
+pub(super) fn codex_stub(root: &Path, approve: &Path) -> PathBuf {
     stub(
         root,
         "codex",
@@ -1077,7 +1088,7 @@ async fn a_second_home_sign_in_leaves_the_default_store_alone() {
     let approve = root.join("approve");
     let m = Machine { root: root.clone(), home: home.clone() };
     let mut cli =
-        Cli { program: codex_stub(&root, &approve).display().to_string(), ..Cli::default() };
+        Cli { program: codex_stub(&root, &approve).display().to_string(), ..device_cli() };
     cli.env.insert("HOME".into(), home.display().to_string());
     cli.env.insert("CODEX_HOME".into(), home.join(".codex").display().to_string());
     let started = start_in(&m, &cli, Agent::Codex, Some(&account), None).await.expect("started");
@@ -1103,7 +1114,7 @@ async fn two_homes_of_one_agent_sign_in_side_by_side() {
     let approve = root.join("approve");
     let m = Machine { root: root.clone(), home: root.clone() };
     let mut cli =
-        Cli { program: codex_stub(&root, &approve).display().to_string(), ..Cli::default() };
+        Cli { program: codex_stub(&root, &approve).display().to_string(), ..device_cli() };
     cli.env.insert("HOME".into(), root.display().to_string());
     let first = start_in(&m, &cli, Agent::Codex, Some(&a), None).await.expect("first");
     let second = start_in(&m, &cli, Agent::Codex, Some(&b), None).await.expect("second");
@@ -1137,7 +1148,7 @@ async fn github_sign_in_end_to_end_against_a_stub_gh() {
         ),
     );
     let m = Machine { root: root.clone(), home: root.clone() };
-    let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+    let mut cli = Cli { program: program.display().to_string(), ..device_cli() };
     cli.env.insert("HOME".into(), root.display().to_string());
     cli.env.insert("XDG_CONFIG_HOME".into(), String::new());
     // Unset, whatever this test process has (a fleet worker sets its own).
@@ -1179,7 +1190,7 @@ async fn github_setup_git_runs_gh_for_github_com_only() {
             seen = seen.display()
         ),
     );
-    let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+    let mut cli = Cli { program: program.display().to_string(), ..device_cli() };
     cli.env.insert("HOME".into(), root.display().to_string());
     cli.env.insert("GH_TOKEN".into(), "daemon-token-must-not-reach-gh".into());
     github::setup_git(&cli).await.expect("set up");
@@ -1209,7 +1220,7 @@ async fn a_sign_out_in_a_home_logs_out_there_only() {
     std::fs::write(account.join("auth.json"), "{}").unwrap();
     let program =
         stub(&root, "codex", "[ \"$1\" = logout ] || exit 9\nrm -f \"$CODEX_HOME/auth.json\"\n");
-    let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+    let mut cli = Cli { program: program.display().to_string(), ..device_cli() };
     cli.env.insert("HOME".into(), home.display().to_string());
     cli.env.insert("CODEX_HOME".into(), own.display().to_string());
     sign_out_in(&cli, Agent::Codex, Some(&account)).await.expect("signed out");
@@ -1363,7 +1374,7 @@ async fn codex_device_auth_off_at_start_says_how_to_turn_it_on() {
         "Error logging in with device code: device code login is not enabled for this Codex server. Use the browser login or verify the server URL.",
         1,
     );
-    let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+    let mut cli = Cli { program: program.display().to_string(), ..device_cli() };
     cli.env.insert("HOME".into(), root.display().to_string());
     let e = start_in(&m, &cli, Agent::Codex, None, None).await.unwrap_err();
     assert_eq!(e.reason, reason::DEVICE_AUTH_OFF);
@@ -1391,7 +1402,7 @@ async fn codex_device_flow_endings_are_named() {
         let go = root.join("go");
         let m = Machine { root: root.clone(), home: root.clone() };
         let program = codex_ending(&root, shown, Some(&go), end, 1);
-        let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+        let mut cli = Cli { program: program.display().to_string(), ..device_cli() };
         cli.env.insert("HOME".into(), root.display().to_string());
         let started = start_in(&m, &cli, Agent::Codex, None, None).await.expect("started");
         assert_eq!(started.user_code.as_deref(), Some("ABCD-EFGH"));

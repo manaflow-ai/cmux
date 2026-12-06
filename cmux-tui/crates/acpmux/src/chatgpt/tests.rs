@@ -17,18 +17,18 @@ use super::oauth::{challenge, form_encode};
 use super::{Endpoints, Places, Service, Status, jwt, store};
 use crate::routes::{self, RouteKind};
 
-const ACCOUNT: &str = "acct-1234";
+pub(super) const ACCOUNT: &str = "acct-1234";
 
-struct Fake {
-    nonce: String,
+pub(super) struct Fake {
+    pub(super) nonce: String,
     /// Whether the ID token echoes the nonce (Codex's issuer may not).
     echo_nonce: bool,
     /// The ChatGPT account the ID token names (None: an API-only account).
-    account: Option<&'static str>,
+    pub(super) account: Option<&'static str>,
     refresh_calls: usize,
     /// A refresh's failure: its status and body.
     refresh_error: Option<(u16, Value)>,
-    token_forms: Vec<HashMap<String, String>>,
+    pub(super) token_forms: Vec<HashMap<String, String>>,
     revoke_forms: Vec<HashMap<String, String>>,
     /// The content type of each token request, in order.
     token_types: Vec<String>,
@@ -86,9 +86,9 @@ impl Default for Fake {
     }
 }
 
-struct Server {
-    base: String,
-    state: Arc<Mutex<Fake>>,
+pub(super) struct Server {
+    pub(super) base: String,
+    pub(super) state: Arc<Mutex<Fake>>,
 }
 
 #[derive(Clone)]
@@ -279,14 +279,14 @@ async fn server() -> Server {
     Server { base, state }
 }
 
-struct Setup {
-    _root: tempfile::TempDir,
-    places: Places,
+pub(super) struct Setup {
+    pub(super) _root: tempfile::TempDir,
+    pub(super) places: Places,
     service: Arc<Service>,
-    fake: Server,
+    pub(super) fake: Server,
 }
 
-async fn setup() -> Setup {
+pub(super) async fn setup() -> Setup {
     // The test's own callback requests (`reqwest::get`) need the process's TLS provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let root = tempfile::tempdir().expect("tempdir");
@@ -299,7 +299,7 @@ async fn setup() -> Setup {
     Setup { _root: root, places, service, fake }
 }
 
-fn query(url: &str) -> HashMap<String, String> {
+pub(super) fn query(url: &str) -> HashMap<String, String> {
     reqwest::Url::parse(url).expect("url").query_pairs().into_owned().collect()
 }
 

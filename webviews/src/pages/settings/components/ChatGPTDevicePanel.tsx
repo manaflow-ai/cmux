@@ -16,29 +16,37 @@ const providerNames: Record<ModelDeviceProvider, string> = {
   openrouter: "OpenRouter",
 };
 
+/** Sign in with ChatGPT in the browser (acpmux `chatgpt.begin`: Codex's own OAuth, PKCE and a loopback
+ * callback that shows cmux's page). `target`: the ChatGPT connection a Reconnect signs in again. */
 export function ChatGPTBrowserForm({
   models,
   busy,
   failure,
   run,
   onClose,
+  target,
 }: {
   models: ModelsState;
   busy: boolean;
   failure: string | null;
   run: Run;
   onClose(): void;
+  target?: string;
 }) {
   const { attempt, error } = models.chatgpt;
   const [started, setStarted] = useState(!!attempt);
-  const [existing] = useState(
-    () => new Set(models.personal.connections.filter(({ kind }) => kind === "chatgpt-plan").map(({ id }) => id)),
-  );
+  // An attempt this form saw run: its end with no error and a signed-in row is the sign-in done,
+  // also when it signed an account in again whose row was already there (one row per account).
+  const [sawAttempt, setSawAttempt] = useState(!!attempt);
+  if (attempt && started && !sawAttempt) setSawAttempt(true);
   const connected =
     started &&
+    sawAttempt &&
     !attempt &&
     !error &&
-    models.personal.connections.some((row) => row.kind === "chatgpt-plan" && row.signedIn && !existing.has(row.id));
+    models.personal.connections.some(
+      (row) => row.kind === "chatgpt-plan" && row.signedIn && (!target || row.id === target),
+    );
   const close = useEffectEvent(onClose);
   useEffect(() => {
     if (connected) close();
@@ -52,7 +60,11 @@ export function ChatGPTBrowserForm({
           type="button"
           className="button"
           data-models-action="cancelChatGPT"
-          onClick={() => void run({ action: "cancelChatGPT" })}
+          onClick={() => {
+            setStarted(false);
+            setSawAttempt(false);
+            void run({ action: "cancelChatGPT" });
+          }}
         >
           {t("settingsWindow.cancel")}
         </Button>
@@ -69,7 +81,8 @@ export function ChatGPTBrowserForm({
         disabled={busy}
         onClick={() => {
           setStarted(true);
-          void run({ action: "connectChatGPT" });
+          setSawAttempt(false);
+          void run({ action: "connectChatGPT", ...(target && { id: target }) });
         }}
       >
         {t(error || failure ? "settingsWindow.models.tryAgain" : "settingsWindow.cloud.chatgpt.signIn")}

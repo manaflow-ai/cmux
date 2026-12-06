@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test, beforeEach } from "bun:test";
 import { act } from "react";
 import modelsGallery from "./models.gallery";
 import type { ModelsState } from "./ops";
@@ -13,6 +13,16 @@ const { createRoot } = await import("react-dom/client");
 const { CloudSetupCard } = await import("../../agent-session/acpmux/conversation/CloudSetupCard");
 const { waitForCloudSetUp } = await import("../../agent-session/acpmux/cloudSetup");
 const { mockModels, runMockModels } = await import("./mockModels");
+const { chatgptSignIn } = await import("./providerCatalog");
+
+// ChatGPT's device code form (off for now, `chatgptSignIn.device`) stays covered here;
+// chatgptBrowserSignIn.test.tsx covers the browser sign-in, the default.
+beforeEach(() => {
+  chatgptSignIn.device = true;
+});
+afterEach(() => {
+  chatgptSignIn.device = false;
+});
 
 let page: Rendered | null = null;
 afterEach(() => {

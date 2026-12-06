@@ -122,12 +122,8 @@ extension SettingsModels {
         do {
             let environment = try await requireDaemonEnvironment()
             chatgptDeviceEnvironment = environment
-            if chatgptDevice != .cancelling, provider == .chatgpt, servesCloud == true, let id,
-               let plan = connections.first(where: { $0["id"]?.stringValue == id && $0["kind"]?.stringValue == provider.connectionKind }),
-               plan["enabled"] == .bool(false), plan["signedIn"] == .bool(false) {
-                var enable: [String: any Sendable] = ["id": id, "enabled": true]
-                if let instance = plan["credentialInstance"]?.stringValue { enable["instance"] = instance }
-                _ = try await daemon(environment, .accountSet, enable)
+            if chatgptDevice != .cancelling, provider == .chatgpt, servesCloud == true, let id {
+                try await enableSignedOutPlan(id, kind: provider.connectionKind, environment)
             }
             if chatgptDevice == .cancelling {
                 chatgptDevice = .idle
@@ -226,5 +222,17 @@ extension SettingsModels {
         case "unreachable": "network"
         default: "failed"
         }
+    }
+}
+
+extension SettingsModels {
+    /// Cloud Models signing a disabled, signed-out plan `id` in again (the device code or the browser
+    /// sign-in) turns it on first.
+    func enableSignedOutPlan(_ id: String, kind: String, _ environment: AcpmuxEnvironment) async throws {
+        guard let plan = connections.first(where: { $0["id"]?.stringValue == id && $0["kind"]?.stringValue == kind }),
+              plan["enabled"] == .bool(false), plan["signedIn"] == .bool(false) else { return }
+        var enable: [String: any Sendable] = ["id": id, "enabled": true]
+        if let instance = plan["credentialInstance"]?.stringValue { enable["instance"] = instance }
+        _ = try await daemon(environment, .accountSet, enable)
     }
 }

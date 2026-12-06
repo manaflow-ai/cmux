@@ -279,11 +279,18 @@ pub fn offer(agent: Agent, output: &str) -> Option<Offer> {
     }
 }
 
+/// A sign-in that prints its link and takes no code (Codex's browser sign-in,
+/// `chatgpt::codex_login`): the first allowed link on `agent`'s hosts.
+pub fn link_offer(agent: Agent, output: &str) -> Option<Offer> {
+    let (plain, links) = strip_terminal(output);
+    first_url_on(hosts(agent), &plain, &links).map(|url| Offer { url, user_code: None })
+}
+
 /// The page a CLI asks `$BROWSER` to open (`agent_login`'s shim saved it, one argument per
 /// line): its automatic sign-in link, whose approve sends the code straight back to the CLI's own
 /// listener on this machine. Only an allowed link whose `redirect_uri` is
-/// `http://localhost:<port>/callback` (Claude) or `http://localhost:<port>/oauth2callback` (Google)
-/// counts; the link and that port.
+/// `http://localhost:<port>/callback` (Claude), `http://localhost:<port>/oauth2callback` (Google)
+/// or `http://localhost:<port>/auth/callback` (Codex's ChatGPT sign-in) counts; the link and that port.
 pub fn auto_url(saved: &str) -> Option<(String, u16)> {
     saved.lines().map(str::trim).find_map(|line| {
         let url = allowed_url(line).or_else(|| allowed_url_on(GOOGLE_HOSTS, line))?;
@@ -292,8 +299,8 @@ pub fn auto_url(saved: &str) -> Option<(String, u16)> {
     })
 }
 
-/// The port of `url`'s one `redirect_uri` when it is `http://localhost:<port>/callback`
-/// or `http://localhost:<port>/oauth2callback`.
+/// The port of `url`'s one `redirect_uri` when it is `http://localhost:<port>/callback`,
+/// `http://localhost:<port>/oauth2callback` or `http://localhost:<port>/auth/callback`.
 fn callback_port(url: &str) -> Option<u16> {
     let query = url.split_once('?')?.1.split('#').next().unwrap_or_default();
     let mut found = query.split('&').filter_map(|pair| pair.strip_prefix("redirect_uri="));
@@ -303,7 +310,10 @@ fn callback_port(url: &str) -> Option<u16> {
     }
     let redirect = percent_decode(raw)?;
     let rest = redirect.strip_prefix("http://localhost:")?;
-    let digits = rest.strip_suffix("/callback").or_else(|| rest.strip_suffix("/oauth2callback"))?;
+    let digits = rest
+        .strip_suffix("/auth/callback")
+        .or_else(|| rest.strip_suffix("/callback"))
+        .or_else(|| rest.strip_suffix("/oauth2callback"))?;
     let port: u16 = digits.parse().ok().filter(|p| *p > 0)?;
     // No leading zeros, no sign: the port as it is written.
     (port.to_string() == digits).then_some(port)
