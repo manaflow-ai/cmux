@@ -218,9 +218,59 @@ jobs:
           path: ${{ runner.temp }}/degenerate-lab-started
           key: ${{ steps.day.outputs.key }}-started
 
-  run:
+  # The daemon and chat cells' acpmux release test build, once per run (one commit): every such cell compiled it
+  # itself, about 19 of a smoke cell's ~33 min (cmux#70366's measurement: 1,133 s with the R2 dependency seed), twice
+  # a pull request run and 12 times a night. The cells run these binaries (`lab.py --prebuilt`); a cell that cannot
+  # (no artifact, another checkout path or commit) builds as before. Same VM type and build stamps as the cells.
+  # Leo, 2026-11-28: "de facto, im asking for 99% fewer minutes of ci time, period."
+  # (scripts/cmux-next/degenerate-lab/test_lab.py, Prebuilt)
+  build:
     needs: plan
-    if: ${{ !cancelled() && !failure() && needs.plan.result == 'success' && (needs.plan.outputs.run == 'true') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && (contains(needs.plan.outputs.matrix, '"part":"daemon"') || contains(needs.plan.outputs.matrix, '"part":"chat"')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-perf-jit-x64' }} # owned-pool-unfit: the acpmux lib test rustc outgrows a pool slot; the cells run what this builds at the same path
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    env:
+      ACPMUX_BUILD_OVERRIDE: degenerate-lab
+      CMUX_TUI_BUILD_COMMIT: degenerate-lab
+      CMUX_TUI_BUILD_TIME: "0"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Set up pinned Rust
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Restore the lab's cargo build from R2
+        continue-on-error: true
+        timeout-minutes: 6
+        uses: ./.github/actions/cargo-build-r2
+        with:
+          mode: restore
+          name: degenerate-lab-release
+
+      # A failed build fails no cell here: each then builds its own and reports that build's failure as before.
+      - name: Build the daemon and chat test binaries
+        continue-on-error: true
+        timeout-minutes: 60
+        run: |
+          python3 -I scripts/cmux-next/degenerate-lab/lab.py build --out "$RUNNER_TEMP/degenerate-lab-build" \
+            --target-dir "$GITHUB_WORKSPACE/cmux-tui/target" --export "$RUNNER_TEMP/degenerate-lab-bins"
+
+      - name: Keep the binaries for the cells
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: degenerate-lab-bins
+          path: ${{ runner.temp }}/degenerate-lab-bins
+          retention-days: 1  # retention-class: rerun
+          if-no-files-found: ignore
+
+  run:
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.run == 'true') }}
     name: ${{ matrix.name }}
     # The daemon and chat parts compile the acpmux lib test in release, one rustc that peaks at 18.3 GB RSS even at
     # CARGO_BUILD_JOBS=1 (cmux-tui-spec.yml's measurement), over a cmux-linux slot's 14 GiB memory.max: nightly-next
@@ -247,9 +297,23 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      # The `build` job's binaries for this commit; a miss is a build here, as before.
+      - name: Fetch this commit's lab build
+        if: matrix.part == 'daemon' || matrix.part == 'chat'
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: degenerate-lab-bins
+          path: ${{ runner.temp }}/degenerate-lab-bins
+
+      - name: Check this commit's lab build
+        id: prebuilt
+        if: matrix.part == 'daemon' || matrix.part == 'chat'
+        run: echo "ok=$(python3 -I scripts/cmux-next/degenerate-lab/lab.py prebuilt-ok --prebuilt "$RUNNER_TEMP/degenerate-lab-bins")" >> "$GITHUB_OUTPUT"
+
       # A one-job JIT VM need not carry the pinned toolchain the pool image does.
       - name: Set up pinned Rust
-        if: matrix.part == 'daemon' || matrix.part == 'chat'
+        if: (matrix.part == 'daemon' || matrix.part == 'chat') && steps.prebuilt.outputs.ok != 'true'
         uses: ./.github/actions/setup-cmux-tui-rust
 
       # About 29 of a daemon or chat cell's ~33 min was a cold release build of acpmux's dependencies at two cargo jobs
@@ -257,7 +321,7 @@ jobs:
       # dependencies at the feat-cmux-next tip; a miss restores the newest entry, and a failed restore is a cold build.
       - name: Restore the lab's cargo build from R2
         id: cargo-cache
-        if: matrix.part == 'daemon' || matrix.part == 'chat'
+        if: (matrix.part == 'daemon' || matrix.part == 'chat') && steps.prebuilt.outputs.ok != 'true'
         continue-on-error: true
         timeout-minutes: 6
         uses: ./.github/actions/cargo-build-r2
@@ -312,7 +376,8 @@ jobs:
           out="$RUNNER_TEMP/degenerate-lab"
           status=0
           python3 -I scripts/cmux-next/degenerate-lab/lab.py "$PART" --preset "$PRESET" --scale "$SCALE" --load "$LOAD" \
-            --profile --out "$out" --fixtures "$RUNNER_TEMP/degenerate-lab-fixtures" --target-dir "$GITHUB_WORKSPACE/cmux-tui/target" || status=$?
+            --profile --out "$out" --fixtures "$RUNNER_TEMP/degenerate-lab-fixtures" --target-dir "$GITHUB_WORKSPACE/cmux-tui/target" \
+            --prebuilt "$RUNNER_TEMP/degenerate-lab-bins" || status=$?
           cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
           # Fixtures are regenerated from their seed; the results are what is kept.
           rm -rf "$RUNNER_TEMP/degenerate-lab-fixtures"

@@ -326,5 +326,61 @@ class PrivateTmp(unittest.TestCase):
             got.rmdir()
 
 
+class Prebuilt(unittest.TestCase):
+    """The build runs once per commit (the workflow's `build` job); each cell runs its binaries, or builds as before."""
+
+    def args(self, **kw):
+        base = {"heap": False, "target_dir": None, "prebuilt_bins": None}
+        base.update(kw)
+        return type("Args", (), base)()
+
+    def export(self, d: Path, **manifest) -> Path:
+        rels = {"daemon": ["cmux-tui/target/release/deps/god_daemon-0", "cmux-tui/target/release/acpmux"],
+                "chat": ["cmux-tui/target/release/deps/acpmux-0"]}
+        for rel in {r for v in rels.values() for r in v}:
+            f = d / "files" / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("bin")
+        m = {"root": str(lab.ROOT.resolve()), "commit": lab.head_commit(), "parts": rels}
+        m.update(manifest)
+        (d / lab.PREBUILT_MANIFEST).write_text(json.dumps(m))
+        return d
+
+    def test_this_commits_build_at_this_path_is_used(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(lab.prebuilt_refused(self.args(), self.export(Path(d))))
+
+    def test_another_path_commit_heap_or_missing_file_builds_here(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIn("built at", lab.prebuilt_refused(self.args(), self.export(Path(d), root="/elsewhere")))
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIn("built from", lab.prebuilt_refused(self.args(), self.export(Path(d), commit="0" * 40)))
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIn("dhat", lab.prebuilt_refused(self.args(heap=True), self.export(Path(d))))
+        with tempfile.TemporaryDirectory() as d:
+            e = self.export(Path(d))
+            (e / "files/cmux-tui/target/release/acpmux").unlink()
+            self.assertIn("missing", lab.prebuilt_refused(self.args(), e))
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIn("no build manifest", lab.prebuilt_refused(self.args(), Path(d)))
+
+    def test_a_cell_runs_the_binary_as_cargo_test_would(self):
+        bins = {"daemon": "/x/god_daemon-0", "chat": "/x/acpmux-0"}
+        a = self.args(prebuilt_bins=bins)
+        self.assertEqual(lab.daemon_command(a), ["/x/god_daemon-0", "--ignored", "--nocapture", "--test-threads=1"])
+        cmd, cwd = lab.test_command(a, "chat", ["--ignored", "--nocapture"])
+        self.assertEqual((cmd, cwd), (["/x/acpmux-0", "stress::god_chat", "--ignored", "--nocapture"], lab.CRATE))
+        self.assertIsNone(lab.prebuild(a, "daemon", Path("/nonexistent")))
+        cmd, cwd = lab.test_command(self.args(), "chat", ["--ignored"])
+        self.assertEqual((cmd[0], cmd[-2:], cwd), ("cargo", ["--", "--ignored"], lab.TUI))
+
+    def test_the_workflow_builds_once_and_every_cargo_cell_offers_the_build(self):
+        wf = (lab.ROOT / ".github/workflows/cmux-next-degenerate-lab.yml").read_text()
+        self.assertIn("lab.py build", wf)
+        self.assertIn("--export", wf)
+        self.assertIn("--prebuilt", wf)
+        self.assertIn("prebuilt-ok", wf)
+
+
 if __name__ == "__main__":
     unittest.main()
