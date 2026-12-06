@@ -520,7 +520,7 @@ async fn dial_attached(
 }
 
 async fn carrier_probe(
-    carrier: HubCarrier,
+    carrier: Arc<HubCarrier>,
     daemon_key: String,
     session: String,
     stop: Arc<AtomicBool>,
