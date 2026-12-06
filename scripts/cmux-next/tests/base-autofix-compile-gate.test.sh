@@ -79,11 +79,11 @@ grep -q '(3 attempts); no verdict' < <(printf '%s\n' "$out") || fail "missing th
 # GitHub's case from 2026-12-05: a new ref that brings a commit the remote lacks is refused, whatever its name
 # (runs 47537462867, 47563267226, 47577107850). The gate makes the ref at the candidate's parent (already on the
 # remote) and then moves it to the candidate, so no push both makes a ref and adds a commit. COMPILE_GATE_PUSH_TOKEN
-# carries those pushes (the hook records the credentials header it was handed).
+# carries those pushes (a git wrapper records the credentials header each push is handed).
 git init -q --bare "$tmp/remote2.git"
+git push -q "$tmp/remote2.git" "$sha:refs/heads/base"  # the base tip, on the remote before the model hook
 cat > "$tmp/remote2.git/hooks/pre-receive" <<'HOOK'
 #!/usr/bin/env bash
-printf '%s\n' "${GIT_CONFIG_VALUE_0:-none}" >> "$SEEN_AUTH"
 while read -r old new ref; do
   if [[ "$old" =~ ^0+$ && ! "$new" =~ ^0+$ ]] && ! git merge-base --is-ancestor "$new" refs/heads/base 2>/dev/null; then
     echo "Unable to determine if workflow can be created or updated due to timeout ($ref)" >&2
@@ -94,12 +94,19 @@ HOOK
 chmod +x "$tmp/remote2.git/hooks/pre-receive"
 export SEEN_AUTH="$tmp/seen-auth"
 : > "$SEEN_AUTH"
-git push -q "$tmp/remote2.git" "$sha:refs/heads/base"
 git commit -q --allow-empty -m repair
 sha2="$(git rev-parse HEAD)"
 : > "$SEEN_AUTH"
 staged2() { git -C "$tmp/remote2.git" for-each-ref --format='%(refname)' | grep autofix-compile || true; }
-out="$(COMPILE_GATE_PUSH_TOKEN=bot "$script" "$tmp/remote2.git" "$sha2" 2>&1)" || fail "staging through the parent should give a verdict: $out"
+mkdir -p "$tmp/gitwrap"
+real_git="$(command -v git)"
+cat > "$tmp/gitwrap/git" <<WRAP
+#!/usr/bin/env bash
+[[ "\$1" == push ]] && printf '%s\n' "\${GIT_CONFIG_VALUE_0:-none}" >> "$SEEN_AUTH"
+exec "$real_git" "\$@"
+WRAP
+chmod +x "$tmp/gitwrap/git"
+out="$(PATH="$tmp/gitwrap:$PATH" COMPILE_GATE_PUSH_TOKEN=bot "$script" "$tmp/remote2.git" "$sha2" 2>&1)" || fail "staging through the parent should give a verdict: $out"
 grep -q "staged ${sha2:0:12} at refs/autofix-compile/${sha2:0:12}" < <(printf '%s\n' "$out") || fail "not staged at the non-branch ref: $out"
 grep -q refused < <(printf '%s\n' "$out") && fail "the two-step staging should land the first time: $out"
 [[ -z "$(staged2)" ]] || fail "the staging ref was left behind: $(staged2)"
