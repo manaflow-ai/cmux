@@ -42,6 +42,28 @@ struct StandInWait {
 }
 
 extension DaemonStore {
+    /// ``daemonTarget(_:)`` for a create that sends only after other awaits (cmux#74465): a Cloud terminal made on its
+    /// machine first, then shown as a tab of `handle`'s pane; a tab moved once its keep or its own create answered. What
+    /// made stand-in `handle` is read now, in the turn the person pressed, while the stand-in's create is in the log: once
+    /// that create left the log, a stand-in read later traces to no daemon pane (``PendingPaneNotCreated``).
+    public func daemonTargetReadNow(_ handle: PaneID) -> @MainActor () async throws -> PaneID {
+        guard ProvisionalPane.isStandIn(handle) else { return { handle } }
+        let origin = standInTargets[handle] ?? ProvisionalSplit.standInOrigin(of: handle, in: self)
+        return { [weak self] in
+            guard let self else { throw PendingPaneNotCreated() }
+            return try await daemonTarget(handle, origin: origin)
+        }
+    }
+
+    /// The daemon's pane for stand-in `handle` made by `origin` (``daemonTarget(_:)``).
+    func daemonTarget(_ handle: PaneID, origin: StandInOrigin?) async throws -> PaneID {
+        switch StandInWait.state(of: handle, origin: origin, in: self) {
+        case .adopted(let pane): return pane
+        case .notCreated: throw PendingPaneNotCreated()
+        case .opening: return try await waitForDaemonPane(of: handle, origin: origin)
+        }
+    }
+
     /// Waits until the daemon's pane takes stand-in `handle` over (``StandInWait``), off the caller's turn. A cancelled
     /// caller is resumed with the rest, when the stand-in's own create ends (that bounds the wait), and then stops.
     func waitForDaemonPane(of handle: PaneID, origin: StandInOrigin?) async throws -> PaneID {

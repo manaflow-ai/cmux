@@ -382,7 +382,7 @@ extension AgentTabStore {
             guard home.supports(tabsCapability) else { throw DaemonError.missingCapabilities([tabsCapability]) }
             let name = services.machines.machineName(vm) ?? vm
             let ref = RemoteTerminalRef(sessionID: sessionID, terminalID: TerminalID(rawValue: request.providerTerminalID), sessionName: name)
-            _ = try await homeConnection.newRemoteTerminalTab(ref, in: pane.handle, title: RemoteStrings.terminalOn(name))
+            _ = try await homeConnection.newRemoteTerminalTab(ref, in: try await home.store.daemonTarget(pane.handle), title: RemoteStrings.terminalOn(name))
         }
         // A tab's git reads (Changes, file search) go to the machine whose acpmux runs its session
         // (AgentPaneHostKind): a Cloud or SSH machine's session reads its folder there (cx-d0tq).

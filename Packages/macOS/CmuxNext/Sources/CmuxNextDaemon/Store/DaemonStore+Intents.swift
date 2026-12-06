@@ -187,12 +187,7 @@ extension DaemonStore {
     /// refused here ("still opening; try again"), and no terminal opened.
     public func daemonTarget(_ handle: PaneID) async throws -> PaneID {
         guard handle.rawValue >= ProvisionalPane.firstHandle else { return handle }
-        let origin = standInTargets[handle] ?? ProvisionalSplit.standInOrigin(of: handle, in: self)
-        switch StandInWait.state(of: handle, origin: origin, in: self) {
-        case .adopted(let pane): return pane
-        case .notCreated: throw PendingPaneNotCreated()
-        case .opening: return try await waitForDaemonPane(of: handle, origin: origin)
-        }
+        return try await daemonTarget(handle, origin: standInTargets[handle] ?? ProvisionalSplit.standInOrigin(of: handle, in: self))
     }
 
     func confirmedPane(_ snapshot: PaneSnapshot) -> PaneModel {
