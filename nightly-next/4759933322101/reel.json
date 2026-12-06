@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "build": "4759933322101",
+  "notes": "notes/4759933322101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 75212,
+      "title": "ci: the iOS first-user journey and pagedlist stress ask for a per-run grant",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75182,
+      "title": "fix(iOS top bar): New Tab is its \"+\" alone until its title fits, never \"+ Ne\" under Tabs",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75182/swipe-sbs.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 72084,
+      "title": "app FFI re-pin: move the head only for failures in checks the pin can reach",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75235,
+      "title": "nightly: a one-job nightly skips the source pack and chief key no job of its reads",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72554,
+      "title": "docs(ios): use the shipped Swift hot-swap and warm proof loop",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75260,
+      "title": "tests: update cmux-next checks workflow tests to what the workflow does now",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74319,
+      "title": "Refresh the pending desktop devbox source digest",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75169,
+      "title": "ci(billing): drop CI_BLACKSMITH_MACOS routing from billing.yml (CI v2 R5)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
