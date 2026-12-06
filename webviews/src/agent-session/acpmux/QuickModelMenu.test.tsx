@@ -1205,7 +1205,7 @@ test("familyTabs: the Gemini tab sits directly under Codex, above GitHub Copilot
   expect(familyTabs(rail).map((tab) => [tab.key, tab.mark ?? null])).toEqual([
     ["claude", null],
     ["openai", null],
-    ["gemini", "gemini"],
+    ["gemini", "antigravity"],
     ["copilot", null],
     ["opencode", null],
     ["pi", null],
