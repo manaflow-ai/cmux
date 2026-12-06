@@ -93,7 +93,7 @@ final class PullToRefreshSlotUITests: XCTestCase {
             // The asleep Mac's read is still out: the toast a retry with no pull shows.
             let toast = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Reconnecting")).firstMatch
             XCTAssertTrue(toast.waitForExistence(timeout: 3), "\(name): no Reconnecting toast after the wheel\n\(app.debugDescription)")
-            XCTAssertTrue(app.buttons["home.row.stress-0"].exists, "\(name): the asleep Mac's kept rows went")
+            XCTAssertTrue(row.exists, "\(name): the asleep Mac's kept rows went\n\(app.debugDescription)")
             attach(app, "\(name)-4-after-the-wheel")
         }
     }
@@ -115,13 +115,12 @@ final class PullToRefreshSlotUITests: XCTestCase {
         let name = "workspaces\(variant(demo))\(largeType ? "-largetype" : "")\(fetch == 0 ? "-instant" : "")\(fetch > 60 ? "-noanswer" : "")-\(mode)"
         pull(app, row: row, name: name, fetch: fetch, start: CGVector(dx: 0.5, dy: 0.3))
         if demo == Self.asleep {
-            // The awake Mac's rows, and the asleep Mac's kept rows under its line saying so.
+            // The awake Mac's rows, and the asleep Mac's line with its three kept rows folded under it.
             XCTAssertTrue(row.exists, "\(name): Mac Studio's rows went\n\(app.debugDescription)")
-            let asleep = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Asleep")).firstMatch
-            XCTAssertTrue(asleep.waitForExistence(timeout: 3), "\(name): nothing says the MacBook Pro is asleep\n\(app.debugDescription)")
-            let kept = app.buttons["workspace.row.ws-zed"].firstMatch
-            if !kept.exists { app.swipeUp() }
-            XCTAssertTrue(kept.waitForExistence(timeout: 3), "\(name): the asleep Mac's kept rows went\n\(app.debugDescription)")
+            let asleep = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@", "MacBook Pro · Asleep · Last seen 2m ago, 3")).firstMatch
+            XCTAssertTrue(asleep.waitForExistence(timeout: 3),
+                          "\(name): no line says the MacBook Pro is asleep with its three rows kept\n\(app.debugDescription)")
             attach(app, "\(name)-4-after-the-wheel")
         }
     }
