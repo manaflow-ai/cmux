@@ -299,6 +299,30 @@ import Testing
         #expect(HomeDevBuildLink.outcome(status: 0, error: URLError(.timedOut)) == .failed)
     }
 
+    /// The agent chat's card (webviews `conversation/DevBuildCard.tsx`) says what Home's card says: the same status
+    /// line, the same button word, the progress, and the dot.
+    @Test func theChatCardSaysWhatTheHomeCardSays() {
+        #expect(HomeDevBuildFeed.face(tag: Self.tag, state: nil) == nil)
+        var downloading = HomeActionCardState(phase: .downloading)
+        downloading.percent = 37
+        downloading.receivedBytes = 37_000_000
+        downloading.totalBytes = 100_000_000
+        let busy = HomeDevBuildFeed.face(tag: Self.tag, state: downloading)
+        #expect(busy?.button == "37%")
+        #expect(busy?.progress == 0.37)
+        #expect(busy?.busy == true)
+        #expect(busy?.status.hasPrefix(CmuxStrings.actionCardDownloading) == true)
+        #expect(busy?.dot == nil)
+        let absent = HomeDevBuildFeed.face(tag: Self.tag, state: HomeActionCardState(phase: .absent))
+        #expect(absent == HomeDevBuildFeed.Face(status: Self.tag + " \u{00B7} " + CmuxStrings.actionCardAbsent,
+                                               button: CmuxStrings.actionCardOpen, progress: nil, busy: false, dot: nil))
+        let ready = HomeDevBuildFeed.face(tag: Self.tag, state: HomeActionCardState(phase: .ready))
+        #expect(ready?.button == CmuxStrings.actionCardShow && ready?.dot == .ready && ready?.busy == false)
+        let failed = HomeDevBuildFeed.face(tag: Self.tag, state: HomeActionCardState(phase: .failed, detail: "Not in the build cache"))
+        #expect(failed == HomeDevBuildFeed.Face(status: "Not in the build cache", button: CmuxStrings.actionCardOpen,
+                                               progress: nil, busy: false, dot: .failed))
+    }
+
     @Test func anEventSaysWhatTheCardShows() throws {
         let state = try #require(HomeDevBuildClient.state(fromEvent:
             #"{"percent":42,"receivedBytes":420,"state":"downloading","tag":"t","totalBytes":1000}"#))
