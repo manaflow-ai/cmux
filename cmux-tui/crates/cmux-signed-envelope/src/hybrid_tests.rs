@@ -40,12 +40,7 @@ impl Signer {
     }
 
     fn partner(&self, required: bool) -> Partner {
-        Partner {
-            classical_id: self.classical_id(),
-            id: key_id(&self.pq_raw()),
-            key: self.pq_raw(),
-            required,
-        }
+        Partner::new(self.classical_id(), self.pq_raw(), required)
     }
 
     fn pq_sig(&self, payload: &[u8]) -> Vec<u8> {
