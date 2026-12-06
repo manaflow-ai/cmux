@@ -16,7 +16,8 @@ import XCTest
 /// whose Connect your Mac waits, then shows the Mac ready (`-cmux-mobile-setup-approval demo`),
 /// Continue, notifications' Not now, then the shell with a busy Mac: 500 stress workspaces in eight
 /// groups (`CMUX_MOBILE_STRESS_MOCK`, the path a busy Mac's changes take) or the list rig's fake Mac
-/// on the live path. On the shell it goes Workspaces → Settings → Home → Workspaces three times.
+/// on the live path. On the shell it goes Workspaces → Settings → Chief → Workspaces three times
+/// (Home until the first tab became Chief, 2026-12-06).
 ///
 /// The app's main-queue ping log (`CMUX_MOBILE_PING_LOG`, every turn the main thread held 100 ms or
 /// more), its stall watchdog (`CMUX_MOBILE_STALL_LOG`, the main thread's stack each 2 s it does not
@@ -122,7 +123,7 @@ final class OnboardingShellHangUITests: XCTestCase {
         let tabBar = app.tabBars.firstMatch
         XCTAssertTrue(tabBar.waitForExistence(timeout: 20), "setup ends on the shell\n\(app.debugDescription)")
         // The stress rows are seeded when the shell opens.
-        let workspaces = tabBar.buttons["Workspaces"], settings = tabBar.buttons["Settings"], home = tabBar.buttons["Home"]
+        let workspaces = tabBar.buttons["Workspaces"], settings = tabBar.buttons["Settings"], chief = tabBar.buttons["Chief"]
         var switches: [(String, Double)] = []
         var bounces: [String] = []
         var hungAt: String?
@@ -156,7 +157,8 @@ final class OnboardingShellHangUITests: XCTestCase {
         }
         let list = app.collectionViews["workspaces.list"]
         let settingsBar = app.navigationBars["Settings"]
-        let homeBar = app.navigationBars["Home"]
+        // The Chief tab is its main Chief's conversation: its message box shows it.
+        let chiefComposer = app.textViews["conversation.composer.text"].firstMatch
         go(workspaces, "workspaces", shows: list)
         if load == .stressFleet {
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", ".* #[0-9]{3}$")).firstMatch
@@ -183,8 +185,8 @@ final class OnboardingShellHangUITests: XCTestCase {
                 developerWrites = defaultsChanges().map { $0 - (atDeveloper ?? 0) }
                 shot(app, "\(name)-settings-developer")
             }
-            go(home, "home-\(round)", shows: homeBar)
-            if round == 1, hungAt == nil { shot(app, "\(name)-home") }
+            go(chief, "chief-\(round)", shows: chiefComposer)
+            if round == 1, hungAt == nil { shot(app, "\(name)-chief") }
             go(workspaces, "workspaces-\(round)", shows: list)
         }
         if hungAt == nil { shot(app, "\(name)-workspaces-after") }
