@@ -13,6 +13,17 @@ extension CloudStartCore {
         return call("cloud_create_definitive_refusal", Request(code: failure.code), as: Reply.self)?.definitive ?? false
     }
 
+    /// Whether a refused create leaves its key unusable, so the next try (a Retry, a resend) takes a new one: a
+    /// definitive refusal (``isDefinitiveRefusal(_:)``), an `idempotency.conflict` (the key is bound to other params),
+    /// or a create Cloud could not confirm (its machine, if any, is being deleted). Anything else keeps the key: a lost
+    /// answer may have made a machine. An FFI that does not answer falls back to ``isDefinitiveRefusal(_:)``.
+    public func renewsKey(_ failure: CloudAppOpFailure) -> Bool {
+        struct Request: Encodable { var code: String, message: String }
+        struct Reply: Decodable { var renews: Bool }
+        return call("cloud_create_renews_key", Request(code: failure.code, message: failure.message), as: Reply.self)?.renews
+            ?? isDefinitiveRefusal(failure)
+    }
+
     /// Whether a create refused on try `attempt` (from 1) is asked again with a new key: the machine it made or
     /// claimed was gone before it answered (`cloud.machine.not_found {machine}`, whose contract is "retry with a
     /// new key"), within its bound. An FFI that does not answer asks no more.
