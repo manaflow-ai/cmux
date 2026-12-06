@@ -5286,6 +5286,16 @@ function TranscriptView({
             // The fold plays on: nothing noted, and a chase still landing lands on its own.
             chaseAnchor.current = undefined;
           } else if (riding || resizing || caughtUp) {
+            (globalThis as unknown as { __followTrace?: unknown[] }).__followTrace?.push({
+              t: Math.round(now),
+              branch: "ride",
+              riding,
+              resizing,
+              caughtUp,
+              jumping,
+              bottomStacking,
+              turnEnding,
+            });
             stopFollowMotion();
             // The turn's end rides on its fold (turnEndFold.ts) or rests where nothing moved: the reply's last lines
             // still revealing are the turn's, and chase (send-stream-motion), never moving rows at once. Its height
@@ -5390,6 +5400,28 @@ function TranscriptView({
             tailAnchor = chaseAnchor.current?.id;
             // A send's own rows rise on the send motion, one clock with the bubble's entrance; later rows use the arrival step.
             const sentClock = sentRows && (sends !== seenSends.current || now < sendClockUntil.current);
+            // PROBE-TRACE (diagnostic, not for merge)
+            (globalThis as unknown as { __followTrace?: unknown[] }).__followTrace?.push({
+              t: Math.round(now),
+              live,
+              working,
+              stepped,
+              grewOnly,
+              room,
+              held,
+              dockMoved,
+              recapCame,
+              rising,
+              slim: slimFollow,
+              arm: followArm,
+              promptCame,
+              sentRows,
+              anchor: chaseAnchor.current?.id ?? null,
+              rows: rows.length,
+              old: oldRows.length,
+              tail: rows.at(-1)?.kind ?? null,
+              below: rows.at(-1)?.below ?? null,
+            });
             chaseFollow(node, layout, rows, below, atOnce, held, arrived, sentClock && !steered);
             // In a send's window the steady arm's live line moves with the rows it chases: its own glide under a newly arrived reply segment drew it above that row for two frames
             // (turn-transition-jumps.test.ts, steer-tools).
