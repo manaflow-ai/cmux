@@ -100,9 +100,7 @@ final class FilePageService: InternalPageProvider {
     /// A Markdown file of this Mac is named for its title, any other file for its name; never the page's kind.
     func title(for key: String) -> String { tabs[key]?.file.map { titles.name(of: $0.path, heading: kind == .markdown && tabs[key]?.files.isLocal != false) } ?? title }
     func title(forRoute route: String, local: Bool) -> String? { route.hasPrefix("/") ? titles.name(of: route, heading: kind == .markdown && local) : nil }
-    fileprivate func read(_ text: String, of url: URL, in key: String) {
-        if kind == .markdown, tabs[key]?.files.isLocal ?? true { titles.read(text, of: url.path) }
-    }
+    fileprivate func read(_ text: String, of url: URL, in key: String) { if kind == .markdown, tabs[key]?.files.isLocal ?? true { titles.read(text, of: url.path) } }
 
     /// The file the tab opened on (page-tab-route-v1); a later open inside the page keeps the first.
     func route(for key: String) -> String? { tabs[key]?.file?.path }

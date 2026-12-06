@@ -114,12 +114,12 @@ public nonisolated enum DocumentTitleRule {
     /// The first ``headLimit`` bytes of the file at `path`, nil when it cannot be read.
     public static func head(of path: String) -> String? {
         let url = URL(fileURLWithPath: path)
-        let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
+        let values = try? url.blockingResourceValues(forKeys: [.isRegularFileKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
         // Never a pipe, a device or a cloud file that is not on disk (a read would block or download it).
         guard values?.isRegularFile == true, values?.isUbiquitousItem != true || values?.ubiquitousItemDownloadingStatus == .current,
               let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: headLimit) else { return nil }
+        guard let data = try? handle.blockingRead(upToCount: headLimit) else { return nil }
         return String(decoding: data, as: UTF8.self)
     }
 
