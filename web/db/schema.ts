@@ -3140,3 +3140,26 @@ export const cliFeedbackReports = pgTable("cli_feedback_reports", {
 }, (table) => [
   index("cli_feedback_reports_created_at_idx").on(table.createdAt),
 ]);
+
+// Anonymous daily usage counts copied from PostHog by
+// /api/cron/analytics-daily-rollup. No identifier or IP address: each row is a
+// day, a few dimensions, an event count and a distinct-person count. `event`
+// is empty on audience rows; `os` and `country` are empty on event rows.
+export const analyticsDailyRollups = pgTable("analytics_daily_rollups", {
+  day: date("day", { mode: "string" }).notNull(),
+  event: text("event").notNull(),
+  lib: text("lib").notNull(),
+  appVersion: text("app_version").notNull(),
+  os: text("os").notNull(),
+  country: text("country").notNull(),
+  events: bigint("events", { mode: "number" }).notNull(),
+  users: bigint("users", { mode: "number" }).notNull(),
+}, (table) => [
+  index("analytics_daily_rollups_day_idx").on(table.day),
+]);
+
+export const analyticsRollupDays = pgTable("analytics_rollup_days", {
+  day: date("day", { mode: "string" }).primaryKey(),
+  rows: integer("rows").notNull(),
+  rolledAt: timestamp("rolled_at", { withTimezone: true }).notNull().defaultNow(),
+});
