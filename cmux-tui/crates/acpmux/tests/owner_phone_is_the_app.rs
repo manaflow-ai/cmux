@@ -261,6 +261,32 @@ async fn the_owners_phone_sets_a_codex_chats_mode_option() {
     let _ = std::fs::remove_dir_all(&f.d);
 }
 
+/// The phone as #75573 serves it, the app's pane (`Origin::LocalApp`) on its own credential, is
+/// the owner's phone as the app (`owner_phone_app::is`) and names itself to the guard
+/// (`remote_guard::sending_device`): it switches a chat into a mode that does not ask, sends
+/// what its mobile host marks as needing Full access, and names an export's folder.
+#[tokio::test]
+async fn the_phone_served_as_the_apps_pane_is_the_owners_phone_as_the_app() {
+    let mut f = fixture("served-as-app").await;
+    let init = f.phone.call("initialize", json!({"protocolVersion": 1})).await;
+    assert_eq!(init["result"]["_meta"]["acpmux"]["origin"], "local", "{init}");
+    let s = f.phone.started(&f.d, "claude").await;
+    for mode in MODES {
+        let r =
+            f.phone.call(method::SESSION_SET_MODE, json!({"sessionId": s, "modeId": mode})).await;
+        assert!(r.get("error").is_none(), "{mode}: {r}");
+    }
+    let mut marked = prompt(&s, "hi");
+    marked["_meta"] = json!({"acpmux": {"requireFullAccess": true}});
+    let r = f.phone.call(method::SESSION_PROMPT, marked).await;
+    assert_eq!(r["result"]["stopReason"], "end_turn", "a marked prompt: {r}");
+    let export = json!({"sessionId": s, "dest": f.d.join("out")});
+    let r = f.phone.call(method::MUX_EXPORT, export).await;
+    assert!(!message(&r).contains("an export dest is accepted only"), "{r}");
+    f.hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&f.d);
+}
+
 #[tokio::test]
 async fn the_owners_phone_starts_a_chat_as_the_mac_app_does() {
     let mut f = fixture("starts").await;

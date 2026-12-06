@@ -174,14 +174,11 @@ pub(super) fn owner_control(origin: super::Origin, auth: super::ConnAuth, params
     cancel_owner::owner(origin, auth, params)
 }
 
-/// The paired machine whose Full-access setting covers this request
-/// (`crate::pairing` module docs), or None: the connection presented that
-/// machine's own `client` or `phone` credential (`ConnAuth::Device`; never the shared
-/// dashboard token, a peer token, LocalApp or a read-only machine), the
-/// request is held to the Web's rules (it forwards for that machine's Web
-/// client, `via: web`), and the setting is on now, read from the pairing
-/// store for this request. Which machine it is comes from the handshake
-/// (`Conn::device`), never from the request.
+/// The paired machine whose Full-access setting covers this request (`crate::pairing` module
+/// docs), or None: the machine [`sending_device`] names (its own `client` or `phone` credential,
+/// `ConnAuth::Device`; never the dashboard token, a peer token, the app's own pane or a read-only
+/// machine), with the setting on now, read from the pairing store for this request. Which machine
+/// it is comes from the handshake (`Conn::device`), never from the request.
 pub(super) fn full_access_device(
     hub: &crate::hub::Hub,
     conn: &super::Conn,
@@ -191,11 +188,11 @@ pub(super) fn full_access_device(
 }
 
 /// The paired machine that sent this request, or None: the connection presented that machine's
-/// own `client` or `phone` credential (`ConnAuth::Device`, as `full_access_device`) and the
-/// request is held to the Web's rules. What a prompt carries to its dispatch
-/// (`PromptOptions::full_access_device`), where each rule reads the store again: its Full-access
-/// setting (`Hub::full_access_hold`) and whether it is the owner's own phone (D13,
-/// `Hub::local_claude_refusal`). It grants nothing by itself.
+/// own `client` or `phone` credential (`ConnAuth::Device`) and the request is held to the Web's
+/// rules, or it is a phone served as the app's pane (`pairing.rs` `origin_of`). What a prompt
+/// carries to its dispatch (`PromptOptions::full_access_device`), where each rule reads the store
+/// again: its Full-access setting (`Hub::full_access_hold`) and whether it is the owner's own
+/// phone (D13, `Hub::local_claude_refusal`). It grants nothing by itself.
 ///
 /// The owner's own peer daemon (`ConnAuth::peer_daemon`), forwarding for a Web client of its own,
 /// says when that client is the owner's own phone paired with it (`_meta.acpmux.ownerPhone`,
@@ -208,11 +205,12 @@ pub(super) fn full_access_device(
 /// counts only on a Cloud mobile prompt, without Full access ([`local_cloud_phone`]); from any
 /// other connection (a Web client, a paired machine) it is ignored.
 pub(super) fn sending_device(conn: &super::Conn, params: &Value) -> Option<String> {
-    if control_of(conn.origin, conn.auth, params) != crate::hub::Control::Web {
-        return None;
-    }
-    if conn.auth == super::ConnAuth::Device {
+    let web = control_of(conn.origin, conn.auth, params) == crate::hub::Control::Web;
+    if conn.auth == super::ConnAuth::Device && (web || conn.origin == super::Origin::LocalApp) {
         return conn.device.clone();
+    }
+    if !web {
+        return None;
     }
     // The owner's own phone through this machine's cmux-tui (Cloud mobile or the Mac relay):
     // only the unix socket, which controls every chat here already (`pairing::CLOUD_MOBILE_OWNER`).
