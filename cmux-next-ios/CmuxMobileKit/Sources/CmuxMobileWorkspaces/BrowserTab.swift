@@ -648,6 +648,10 @@ struct BrowserCard: View {
                     .foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Centred where the page is: a card on iPhone Duo's inner display shows the
+                    // band between the side insets (TabsKit's `wholePageCards`).
+                    .padding(.leading, insets.leading)
+                    .padding(.trailing, insets.trailing)
             }
         }
     }

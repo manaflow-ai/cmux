@@ -128,6 +128,9 @@ struct ScreenSharingTabCard: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.top, insets.top)
+        // Centred between the page's sides (a card on iPhone Duo's inner display shows that band).
+        .padding(.leading, insets.leading)
+        .padding(.trailing, insets.trailing)
         .background(theme.colors.bg.color)
     }
 }

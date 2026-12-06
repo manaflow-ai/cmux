@@ -308,6 +308,10 @@ public struct StreamedBrowserCard: View {
             if fit, let image = model.snapshot?.image {
                 Color.black
                 Image(decorative: image, scale: 1).resizable().interpolation(.medium).scaledToFit()
+                    // Centred between the page's sides: a card on iPhone Duo's inner display shows
+                    // the band between them (TabsKit's `wholePageCards`).
+                    .padding(.leading, insets?.leading ?? 0)
+                    .padding(.trailing, insets?.trailing ?? 0)
             } else if let image = model.snapshot?.image, let insets {
                 // The page's layer: the picture fitted in the area between the insets, on black.
                 Color.black
@@ -328,6 +332,8 @@ public struct StreamedBrowserCard: View {
                     .font(.system(size: 72, weight: .light))
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.leading, insets?.leading ?? 0)
+                    .padding(.trailing, insets?.trailing ?? 0)
             }
         }
     }

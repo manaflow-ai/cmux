@@ -460,7 +460,9 @@ struct TabOverview<Source: TabsDataSource>: View {
                 passThrough: selecting ? nil : closeHitRect(card: r.size),
                 menu: { selecting ? [] : menuSections(tab) },
                 preview: { scale in
-                    AnyView(CardMenuPreview(scale: scale, card: r.size, radius: layout.cardRadius) {
+                    AnyView(CardMenuPreview(scale: scale, card: r.size, radius: layout.cardRadius,
+                                            page: layout.wholePageCards ? layout.size : nil,
+                                            shownMinX: layout.shownMinX, shownWidth: layout.shownWidth) {
                         source.card(for: tab)
                             .offset(y: -source.cardContentOffset(for: tab.id, visibleHeight: layout.cardPageHeight))
                     }
@@ -753,10 +755,17 @@ struct CardMenuPreview<Content: View>: View {
     var scale: CGFloat
     var card: CGSize
     var radius: CGFloat
+    /// A card of the page's band (`OverviewLayout.wholePageCards`): the content is laid out at the
+    /// page's size and cropped to the band, as the grid's card is, so the lifted card shows what the
+    /// card showed. nil: laid out at the card's own size (Safari's iPhone card).
+    var page: CGSize? = nil
+    var shownMinX: CGFloat = 0
+    var shownWidth: CGFloat? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
-        ScaledContent(pageSize: CGSize(width: card.width * scale, height: card.height * scale)) { content }
+        ScaledContent(pageSize: page ?? CGSize(width: card.width * scale, height: card.height * scale),
+                      shownMinX: page == nil ? 0 : shownMinX, shownWidth: page == nil ? nil : shownWidth) { content }
             .frame(width: card.width * scale, height: card.height * scale, alignment: .top)
             .clipShape(.rect(cornerRadius: radius * scale, style: .continuous))
     }
