@@ -970,6 +970,33 @@ impl Hub {
                 Path::new(&meta.cwd),
             );
         }
+        // Hook entries of Claude Code's user settings a registered hook provider owns
+        // (hook_owned_settings.rs): the chat loads the user settings without them, so a settings
+        // file that drifted back to them runs nothing beside the provider. Last of the
+        // `--settings` writers, so it merges under their one value. A remote chain refuses a
+        // profile `--settings`; a launcher of its own may pass a `--settings` over this one.
+        if profile.kind == crate::config::HarnessKind::ClaudeStdio
+            && !meta.remote_origin
+            && crate::claude_cloud_auth::launches_claude_itself(&p.argv)
+        {
+            let owns = crate::hook_providers::owned_patterns(&crate::hook_providers::load(
+                &crate::config::home(),
+            ));
+            if !owns.is_empty()
+                && let Some(dir) = crate::hook_owned_settings::config_dir(&p.env)
+            {
+                let left_out = crate::hook_owned_settings::apply(
+                    &mut p.argv,
+                    Path::new(&meta.cwd),
+                    &dir,
+                    &owns,
+                );
+                if left_out > 0 {
+                    crate::gauges::hook_providers().left_out(left_out);
+                    tracing::info!(session = %meta.id, left_out, "hook providers: owned entries left out of the user settings");
+                }
+            }
+        }
         // The MCP servers this chat turned off (`tools.rs`): Claude Code never calls their tools.
         if profile.kind == crate::config::HarnessKind::ClaudeStdio {
             p.argv.extend(super::tools::disallowed_args(&meta.tools));

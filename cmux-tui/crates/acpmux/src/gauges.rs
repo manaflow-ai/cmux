@@ -508,7 +508,8 @@ impl HookAnswers {
 /// `gauges.hookProviders`: the callbacks the daemon relays to the person's registered hook
 /// providers (`hook_providers.rs`): each answer's wall time, and `failures`, the calls whose
 /// provider could not be reached, answered late or answered with an error (each then answered
-/// as the provider's `on_error` says).
+/// as the provider's `on_error` says); `ownedLaunches` and `ownedEntries`, the Claude Code launches
+/// that left hook entries a provider owns out of their user settings, and how many entries.
 pub fn hook_providers() -> &'static HookProviders {
     static PROVIDERS: OnceLock<HookProviders> = OnceLock::new();
     PROVIDERS.get_or_init(HookProviders::default)
@@ -518,6 +519,8 @@ pub fn hook_providers() -> &'static HookProviders {
 pub struct HookProviders {
     latency: Latencies,
     failures: AtomicU64,
+    owned_launches: AtomicU64,
+    owned_entries: AtomicU64,
 }
 
 impl HookProviders {
@@ -533,10 +536,23 @@ impl HookProviders {
         self.failures.load(Ordering::Relaxed)
     }
 
+    /// A Claude Code launch that left `entries` owned hook entries out of its user settings
+    /// (`hook_owned_settings.rs`).
+    pub fn left_out(&self, entries: usize) {
+        self.owned_launches.fetch_add(1, Ordering::Relaxed);
+        self.owned_entries.fetch_add(entries as u64, Ordering::Relaxed);
+    }
+
     fn status(&self) -> Value {
         let mut status = self.latency.status();
         if let Some(fields) = status.as_object_mut() {
             fields.insert("failures".into(), json!(self.failures()));
+            fields.insert(
+                "ownedLaunches".into(),
+                json!(self.owned_launches.load(Ordering::Relaxed)),
+            );
+            fields
+                .insert("ownedEntries".into(), json!(self.owned_entries.load(Ordering::Relaxed)));
         }
         status
     }

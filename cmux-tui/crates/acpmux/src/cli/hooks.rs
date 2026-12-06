@@ -12,7 +12,7 @@ use crate::hook_providers::{self, OnError, Provider};
 pub const USAGE: &str = "\
 usage: acpmux hooks provider add NAME --url URL --events EVENT[,EVENT...] [--matcher REGEX]
                                  [--timeout SECONDS] [--on-error allow|deny]
-                                 [--header NAME=VALUE]... [--env VAR]...
+                                 [--header NAME=VALUE]... [--env VAR]... [--owns PATTERN]...
        acpmux hooks provider ls [--json]
        acpmux hooks provider rm NAME
        acpmux hooks provider check [NAME]
@@ -21,6 +21,9 @@ A provider answers Claude Code hook events for every chat this daemon starts, on
 control stream: its input JSON is POSTed to URL and a 2xx JSON answer is the hook's output, as for
 a \"type\": \"http\" hook. ${VAR} in a header takes the chat's env value of a VAR named with --env.
 --on-error deny blocks the call when the provider cannot answer; allow (the default) lets it go on.
+--owns names hook entries of your Claude user settings the provider replaces (a URL prefix such as
+http://127.0.0.1:PORT/ for http entries, else a glob over a command, * any run of characters):
+Claude chats the daemon starts load the user settings without them.
 A change reaches chats started after it.";
 
 /// Runs `acpmux hooks ...` with `args` after `hooks`; the process exit code.
@@ -45,7 +48,7 @@ pub async fn run(args: &[String]) -> i32 {
         ["provider", "ls"] | ["provider", "list"] => {
             for p in hook_providers::load(&home) {
                 println!(
-                    "{}\t{}\t{}\ton-error={}\ttimeout={}s",
+                    "{}\t{}\t{}\ton-error={}\ttimeout={}s{}",
                     p.name,
                     p.url,
                     p.events.join(","),
@@ -54,6 +57,11 @@ pub async fn run(args: &[String]) -> i32 {
                         OnError::Deny => "deny",
                     },
                     p.timeout_s,
+                    if p.owns.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\towns={}", p.owns.join(","))
+                    },
                 );
             }
             0
@@ -100,6 +108,7 @@ fn parse_add(name: &str, rest: &[&str]) -> Result<Provider, String> {
         on_error: OnError::Allow,
         headers: BTreeMap::new(),
         env: Vec::new(),
+        owns: Vec::new(),
     };
     let mut it = rest.iter();
     while let Some(flag) = it.next() {
@@ -137,6 +146,7 @@ fn parse_add(name: &str, rest: &[&str]) -> Result<Provider, String> {
                 p.headers.insert(k.trim().to_owned(), val.to_owned());
             }
             "--env" => p.env.push(value()?),
+            "--owns" => p.owns.push(value()?),
             other => return Err(format!("unknown flag {other}\n{USAGE}")),
         }
     }
