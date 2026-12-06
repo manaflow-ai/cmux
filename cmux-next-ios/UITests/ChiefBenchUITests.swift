@@ -20,7 +20,8 @@ final class ChiefBenchUITests: XCTestCase {
     /// The largest distance a row may move under a reader who is not scrolling (pt).
     private let shiftBar = 0.5
 
-    private var app = XCUIApplication()
+    /// The app under test; `launch` makes it (an `XCUIApplication` is the main actor's).
+    private var app: XCUIApplication!
     private var channel = ""
     private var nextID = 0
 
@@ -30,7 +31,6 @@ final class ChiefBenchUITests: XCTestCase {
     }
 
     override func tearDown() {
-        app.terminate()
         removeChannel()
     }
 
@@ -40,6 +40,7 @@ final class ChiefBenchUITests: XCTestCase {
     /// that shows the kept rows while the server's page is 1.5 s away.
     @MainActor
     func testOpen() throws {
+        defer { app?.terminate() }
         try launch(fresh: true)
         send("begin", ["name": "open-cold", "still": true, "trace": true])
         send("open")
@@ -72,9 +73,10 @@ final class ChiefBenchUITests: XCTestCase {
     }
 
     /// History: flings toward older messages and back, then a reader who goes 10,000 messages
-    /// up, rests there, and returns to the newest message.
+    /// up, rests there, comes 3,000 back down, and returns to the newest message.
     @MainActor
     func testHistory() throws {
+        defer { app?.terminate() }
         try launch(fresh: true)
         send("open")
         pause(2.5)
@@ -111,6 +113,18 @@ final class ChiefBenchUITests: XCTestCase {
         }
         pause(2)
         send("end")
+        // Back down through what left memory: pages read from the phone's history.
+        send("begin", ["name": "deep-newer"])
+        send("deep", ["pages": 60, "newer": true], timeout: 300)
+        send("end")
+        send("begin", ["name": "newer-fling", "trace": true])
+        for _ in 0..<8 {
+            fling(towardOlder: false)
+            pause(0.25)
+        }
+        pause(2)
+        send("end")
+        shot("history-coming-down")
         send("begin", ["name": "return-newest"])
         send("bottom")
         pause(3)
@@ -123,6 +137,7 @@ final class ChiefBenchUITests: XCTestCase {
     /// fifty messages ten times a second.
     @MainActor
     func testStreaming() throws {
+        defer { app?.terminate() }
         try launch(fresh: true)
         send("open")
         pause(2.5)
@@ -151,6 +166,7 @@ final class ChiefBenchUITests: XCTestCase {
     /// hold still, and their flings stay smooth while it all arrives.
     @MainActor
     func testReading() throws {
+        defer { app?.terminate() }
         try launch(fresh: true)
         send("open")
         pause(2.5)
@@ -186,6 +202,7 @@ final class ChiefBenchUITests: XCTestCase {
     /// The keyboard: up, the composer growing to four lines, replies streaming above it, down.
     @MainActor
     func testKeyboard() throws {
+        defer { app?.terminate() }
         try launch(fresh: true)
         send("open")
         pause(2.5)
@@ -229,6 +246,7 @@ final class ChiefBenchUITests: XCTestCase {
     /// reply, many at once, and the keyboard up.
     @MainActor
     func testStates() throws {
+        defer { app?.terminate() }
         for appearance in ["light", "dark"] {
             for (name, count) in [("empty", 0), ("short", 6)] {
                 try launch(fresh: true, history: count, appearance: appearance)
@@ -320,6 +338,7 @@ final class ChiefBenchUITests: XCTestCase {
     }
 
     /// Sends one command and waits until the runner has done it.
+    @MainActor
     private func send(_ op: String, _ fields: [String: Any] = [:], timeout: TimeInterval = 30) {
         nextID += 1
         var command = fields
@@ -358,6 +377,7 @@ final class ChiefBenchUITests: XCTestCase {
     }
 
     /// Ends the scenario: the runner writes its phases, which are printed and attached.
+    @MainActor
     private func finish(_ scenario: String) throws -> [String: Any] {
         send("finish", timeout: 60)
         let data = try XCTUnwrap(FileManager.default.contents(atPath: channel + ".json"), "the bench result \(channel).json")
@@ -399,6 +419,7 @@ final class ChiefBenchUITests: XCTestCase {
     }
 
     /// A fast fling in the transcript: toward older messages the finger moves down.
+    @MainActor
     private func fling(towardOlder: Bool) {
         let (from, to): (CGFloat, CGFloat) = towardOlder ? (0.3, 0.72) : (0.72, 0.3)
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
@@ -406,10 +427,12 @@ final class ChiefBenchUITests: XCTestCase {
         start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
     }
 
+    @MainActor
     private func tap(_ point: CGVector) {
         app.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
     }
 
+    @MainActor
     private func shot(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name

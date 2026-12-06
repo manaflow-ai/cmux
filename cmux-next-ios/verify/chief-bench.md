@@ -48,7 +48,7 @@ To drive it by hand, launch a DEBUG build with `CMUX_MOBILE_CHIEF_BENCH=history=
 | Test | Phases |
 |---|---|
 | `testOpen` | `open-cold` (first open, 20,000 messages), `open-again` (popped and pushed), `open-kept` (relaunch: kept rows show, the server's page lands 1.5 s later) |
-| `testHistory` | `fling-older`, `fling-newer` (real flings), `deep-older` (200 pages up, 10,000 messages), `deep-rest`, `deep-fling`, `return-newest` |
+| `testHistory` | `fling-older`, `fling-newer` (real flings), `deep-older` (200 pages up, 10,000 messages), `deep-rest`, `deep-fling`, `deep-newer` (60 pages back down, read from the phone's history), `newer-fling`, `return-newest` |
 | `testStreaming` | `stream-one` (400 words at 200 words/s), `stream-bulk` (12 replies at once at 600 words/s), `burst-follow` (20 bursts of 50 messages, 10 a second), `after-rest` |
 | `testReading` | The reader is in history: `burst-reading`, `stream-reading` (holding still), `stream-flinging` (flinging while 8 replies stream and messages burst) |
 | `testKeyboard` | `keyboard-open`, `composer-grow` (four lines typed), `keyboard-stream`, `keyboard-close` |
