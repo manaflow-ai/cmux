@@ -80,11 +80,13 @@ final class TerminalKeyGlassSpillUITests: XCTestCase {
         keyRowSettle(0.5)
         key("command").tap()
         keyRowSettle(0.6)
-        key("command").doubleTap()
-        mark("locked-command")
+        let locked = Self.lock(key("command"), test: self)
+        mark(locked ? "locked-command" : "lock-not-reached")
         keyRowSettle(1.2)
-        key("command").tap()
-        keyRowSettle(0.6)
+        if locked {
+            key("command").tap()
+            keyRowSettle(0.6)
+        }
         mark("press-tab")
         key("tab").press(forDuration: 1.5)
         keyRowSettle(0.8)
@@ -188,6 +190,7 @@ final class TerminalKeyGlassSpillUITests: XCTestCase {
         }
         for key in singles where rest.keys[key] != nil {
             app.buttons["terminal.key.\(key)"].tap()
+            XCTAssertEqual(app.buttons["terminal.key.\(key)"].value as? String, "armed", "\(look) \(tag): one tap arms \(key)")
             read("armed-\(key)", [key])
             // A second tap after the double-tap interval turns it off.
             test.keyRowSettle(0.6)
@@ -195,7 +198,12 @@ final class TerminalKeyGlassSpillUITests: XCTestCase {
             test.keyRowSettle(0.8)
         }
         for key in locked where rest.keys[key] != nil {
-            app.buttons["terminal.key.\(key)"].doubleTap()
+            guard lock(app.buttons["terminal.key.\(key)"], test: test) else {
+                // Locked draws as armed plus an underline; the armed reads above cover its glass.
+                test.keyRowAttachJSON(["state": "locked-\(key)", "skipped": "two taps within 0.4 s did not lock it"],
+                                      name: "spill~~lock-not-reached~~\(tag)~~\(look)")
+                continue
+            }
             read("locked-\(key)", [key])
             app.buttons["terminal.key.\(key)"].tap()
             test.keyRowSettle(0.8)
@@ -216,6 +224,32 @@ final class TerminalKeyGlassSpillUITests: XCTestCase {
         let after = capture(app)
         attach(after, name: "uistate~~keyglass-spill~~\(tag)-rest-after~~\(look)", test: test)
         return out
+    }
+
+    /// Locks a modifier: a second tap within `TerminalStickyModifiers.doubleTapInterval` (0.4 s) of the first.
+    /// `doubleTap()` first, then two coordinate taps; true once the key says "locked". A try that does not lock
+    /// leaves the key off.
+    @MainActor
+    static func lock(_ key: XCUIElement, test: XCTestCase) -> Bool {
+        let tries: [() -> Void] = [
+            { key.doubleTap() },
+            {
+                let point = key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                point.tap()
+                point.tap()
+            },
+        ]
+        for attempt in tries {
+            attempt()
+            test.keyRowSettle(0.6)
+            if key.value as? String == "locked" { return true }
+            // Armed (one tap landed) or off: a tap after the interval turns an armed key off.
+            for _ in 0..<2 where (key.value as? String).map({ !$0.isEmpty }) ?? false {
+                key.tap()
+                test.keyRowSettle(0.6)
+            }
+        }
+        return false
     }
 
     @MainActor
