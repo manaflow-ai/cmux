@@ -110,6 +110,8 @@
   font-weight: var(--weight-regular);
   letter-spacing: var(--text-control--letter-spacing);
   white-space: nowrap;
+  /* The count changes while it shows: tabular figures, so its digits never shift. */
+  font-variant-numeric: tabular-nums;
 }
 .acpmux-jump-latest[data-look="stacked"] {
   border-radius: var(--ds-radius-popup);

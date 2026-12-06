@@ -274,6 +274,13 @@
 .cv-since[data-look="labeled"] .cv-since__rule {
   border-top-color: var(--unread-separator);
 }
+/* The rules and the label are drawing, not controls: a right click anywhere on the line still reaches
+   its menu (the line's own ContextMenu), and text selection never starts on a hairline. */
+.cv-since__rule,
+.cv-since__label {
+  pointer-events: none;
+  user-select: none;
+}
 .cv-since__label {
   flex: none;
   display: inline-flex;
@@ -284,6 +291,8 @@
   color: var(--unread-accent-text);
   font-weight: var(--weight-emphasis);
   text-transform: uppercase;
+  /* Small capitals read tight at the caption size: open them a little. */
+  letter-spacing: 0.04em;
 }
 .cv-since__label-time {
   color: var(--cv-activity-text);
