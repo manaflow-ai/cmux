@@ -95296,6 +95296,7 @@
     },
     {
       "accepts" : [
+        "glass",
         "dot",
         "leftRail",
         "fill"
@@ -95303,6 +95304,13 @@
       "agent_refusal" : null,
       "agent_settable" : true,
       "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.workspaceColorGlass",
+            "text" : "Glass Tint"
+          },
+          "value" : "glass"
+        },
         {
           "title" : {
             "key" : "settings.choice.workspaceColorDot",
@@ -95328,7 +95336,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : "leftRail",
+      "default" : "glass",
       "default_label" : null,
       "group" : {
         "key" : "settings.group.sidebar",
@@ -95350,6 +95358,7 @@
         "row",
         "background",
         "rail",
+        "glass",
         "bar",
         "dot",
         "highlight",

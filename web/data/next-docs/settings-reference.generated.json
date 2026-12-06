@@ -6563,9 +6563,10 @@
           "title": "Workspace Color Style",
           "help": "How a workspace's color shows in the sidebar.",
           "kind": "choice",
-          "default": "leftRail",
+          "default": "glass",
           "group": "Sidebar",
           "values": [
+            "glass",
             "dot",
             "leftRail",
             "fill"
