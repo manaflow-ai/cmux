@@ -64,9 +64,10 @@ public final class ChiefSession {
     }
 
     public private(set) var store: ConversationStore
-    /// The newest message and the unread count, as the conversations list shows them. They follow
-    /// the store at once while this Chief's conversation is off screen, and a moment later while
-    /// it is on screen (``publishListSoon()``).
+    /// The newest message and the unread count, as the views around the conversation show them
+    /// (the Chief tab's root and its New Message list, another Chief's row). They follow the
+    /// store at once while this Chief's conversation is off screen, and a moment later while it
+    /// is on screen (``publishListSoon()``).
     public private(set) var lastMessage: ConversationMessage?
     public private(set) var unreadCount = 0
     public private(set) var isTyping = false
@@ -398,6 +399,14 @@ public final class ChiefSession {
         carriedComposer = carried.text == nil ? nil : carried
     }
 
+    /// Chief's message box with `text` and the keyboard up: in the Chief screen on screen now
+    /// (``unsentTextSink``), else in the next one as it shows (``carryComposerText(_:focused:)``).
+    /// Message Chief and Send Message… open the Chief tab's root, which may already be up.
+    public func openComposer(with text: String) {
+        if let sink = unsentTextSink, sink.takeComposer(text) { return }
+        carryComposerText(text, focused: true)
+    }
+
     /// The carried composer, once.
     public func takeCarriedComposer() -> CarriedComposer? {
         defer { carriedComposer = nil }
@@ -668,13 +677,14 @@ public final class ChiefSession {
 
     /// Brings ``lastMessage`` and ``unreadCount`` up to the store.
     ///
-    /// Everything that reads them is the conversations list (its row's preview, time and unread
-    /// mark, the rows' order, the Needs You filter). With this Chief's conversation open the list
-    /// is under it, and SwiftUI still draws the list again for every change: each arriving
-    /// message cost a list update, its toolbar included, in the very frame that showed the message
-    /// (the Chief bench's main-thread samples: about half the busy time while a burst arrived).
-    /// So with the conversation on screen the list is told a moment later, and at most four
-    /// times a second; with it off screen, at once.
+    /// What reads them is drawn around the conversation, not in it: the screen that hosts it (the
+    /// Chief tab's root, whose New Message list orders the Chiefs by their newest message; before
+    /// that, the conversations list under the open conversation) and a row for this Chief
+    /// elsewhere. SwiftUI draws those again for every change, so each arriving message cost such
+    /// an update, its toolbar included, in the very frame that showed the message (the Chief
+    /// bench's main-thread samples: about half the busy time while a burst arrived). So with the
+    /// conversation on screen they are told a moment later, and at most four times a second;
+    /// with it off screen, at once.
     private func publishListSoon() {
         guard lastMessage != newestMessage || unreadCount != store.unreadCount || seenMessageID != seenNow else { return }
         guard isVisible else { return publishList() }
@@ -1022,4 +1032,8 @@ public final class ChiefSession {
 public protocol ChiefUnsentTextSink: AnyObject {
     /// Puts `text` in the field after what is typed there.
     func showUnsent(_ text: String)
+    /// Puts `text` in the field (an empty field takes it, a typed one keeps what is there and adds
+    /// it) and gives the field the keyboard; false when the screen cannot take it now (covered,
+    /// replaced), so the next screen carries it.
+    func takeComposer(_ text: String) -> Bool
 }

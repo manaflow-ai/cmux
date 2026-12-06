@@ -17,7 +17,7 @@ import XCTest
 final class ChiefBenchUITests: ChiefBenchCase {
     // MARK: Scenarios
 
-    /// Open: a first open on a long history, the same conversation opened again, and a relaunch
+    /// Open: a first open on a long history, the tab left and shown again, and a relaunch
     /// that shows the kept rows while the server's page is 1.5 s away.
     @MainActor
     func testOpen() throws {
@@ -321,24 +321,29 @@ final class ChiefConversationBoundUITests: ChiefBenchCase {
         XCTAssertEqual(jumped["atNewest"] as? Bool, true, "the jump shows the newest messages (state \(jumped))")
         XCTAssertEqual(jumped["newest"] as? Int, jumped["head"] as? Int, "the jump ends on the conversation's newest message (state \(jumped))")
         XCTAssertEqual(jumped["pinned"] as? Bool, true, "the jump leaves the reader following the newest message (state \(jumped))")
-        // Left from far up and opened again: the conversation opens on its newest message (the
-        // store outlives the screen, and its window was still far up in history).
+        // Left for another tab from far up, and back. Chief's conversation is its tab's root, so
+        // the tab keeps the screen: the reader comes back to where they were, the window still
+        // far up in history, and the jump still ends on the newest message. (A screen built
+        // anew over a store that outlived the last one opens on the newest message:
+        // `ConversationWindowBoundTests`.)
         send("deep", ["pages": 44], timeout: 120)
         let away = try XCTUnwrap(state(), "the runner's state")
         XCTAssertEqual(away["atNewest"] as? Bool, false, "44 pages up again, the newest side left memory (state \(away))")
         send("close")
         pause(1.2)
         send("open")
-        // The runner writes its state when a command ends, and `open` ends before the screen
-        // it asks for exists: the state after it described the screen that had just closed
-        // while that one was still in memory, and nothing once it was gone. A wait that ends
-        // with the new screen up writes the state the checks below read.
+        // The runner writes its state when a command ends, and `open` ends before the tab has
+        // changed: a wait that ends with the screen up writes the state the checks below read.
         send("wait", ["ms": 2500])
         shot("bound-reopened")
         let reopened = try XCTUnwrap(state(), "the runner's state")
-        XCTAssertEqual(reopened["atNewest"] as? Bool, true, "opened again, the window holds the newest messages (state \(reopened))")
-        XCTAssertEqual(reopened["newest"] as? Int, reopened["head"] as? Int, "opened again, the newest row is the conversation's newest message (state \(reopened))")
-        XCTAssertEqual(reopened["pinned"] as? Bool, true, "opened again, the reader follows the newest message (state \(reopened))")
+        XCTAssertEqual(reopened["atNewest"] as? Bool, false, "back on the tab, the window is where the reader left it (state \(reopened))")
+        send("bottom")
+        send("wait", ["ms": 2000])
+        let ended = try XCTUnwrap(state(), "the runner's state")
+        XCTAssertEqual(ended["atNewest"] as? Bool, true, "from there the jump shows the newest messages (state \(ended))")
+        XCTAssertEqual(ended["newest"] as? Int, ended["head"] as? Int, "from there the jump ends on the conversation's newest message (state \(ended))")
+        XCTAssertEqual(ended["pinned"] as? Bool, true, "from there the jump leaves the reader following the newest message (state \(ended))")
         judge(try finish("bound"), still: [], reader: ["bound-reading"])
     }
 }
@@ -413,6 +418,9 @@ class ChiefBenchCase: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_CHIEF_BENCH_CHANNEL"] = channel
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.setupComplete", "YES",
                                 "-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", appearance,
+                                // Chief's conversation is the Chief tab's root: the app starts on
+                                // Workspaces, so the screen is first built when the runner opens it.
+                                "-cmux-mobile-tab", "workspaces",
                                 "-cmux-mobile-demo", "chief-bench"]
         app.launch()
         app.passFirstRunSetup(appearTimeout: 6)

@@ -43,11 +43,17 @@ To drive it by hand, launch a DEBUG build with `CMUX_MOBILE_CHIEF_BENCH=history=
 `/tmp/NAME.cmd` (`{"id":1,"op":"open"}`) and post the Darwin notification
 `dev.cmux.mobile.chief-bench.command`.
 
+Chief's conversation is the Chief tab's root. The bench waits on Workspaces (the UI test launches with
+`-cmux-mobile-tab workspaces`, so the app has not built the conversation yet), `open` shows the Chief
+tab and `close` goes back to Workspaces. Before the tab became the conversation, `open` pushed it over
+the Home list and `close` popped it: the open phases of runs from before that change measured a push,
+and `open-again` a screen built anew.
+
 ## Scenarios
 
 | Test | Phases |
 |---|---|
-| `testOpen` | `open-cold` (first open, 20,000 messages), `open-again` (popped and pushed), `open-kept` (relaunch: kept rows show, the server's page lands 1.5 s later) |
+| `testOpen` | `open-cold` (first open, 20,000 messages), `open-again` (the tab left and shown again: the tab keeps the screen), `open-kept` (relaunch: kept rows show, the server's page lands 1.5 s later) |
 | `testHistory` | `fling-older`, `fling-newer` (real flings), `deep-older` (200 pages up, 10,000 messages), `deep-rest`, `deep-fling`, `deep-newer` (60 pages back down, read from the phone's history), `newer-fling`, `return-newest` |
 | `testStreaming` | `stream-one` (400 words at 200 words/s), `stream-bulk` (12 replies at once at 600 words/s), `burst-follow` (20 bursts of 50 messages, 10 a second), `after-rest` |
 | `testReading` | The reader is in history: `burst-reading`, `stream-reading` (holding still), `stream-flinging` (flinging while 8 replies stream and messages burst) |
@@ -56,7 +62,8 @@ To drive it by hand, launch a DEBUG build with `CMUX_MOBILE_CHIEF_BENCH=history=
 
 `ChiefConversationBoundUITests` is the short form that runs as the flow `chief-conversation-window-bounded`
 (FlowSuite): 44 pages up a 6,000 message conversation until the newest side leaves memory, bursts and
-streams under the still reader, back down through the phone's history, and the jump to the newest message.
+streams under the still reader, back down through the phone's history, the jump to the newest message, and
+the tab left from far up and shown again (the reader is where they were).
 
 ## What is measured
 

@@ -305,7 +305,10 @@ final class ChiefBenchRecorder {
         observe(controller)
         let frame = controller.benchFrame()
         if open.frameIndex % 15 == 0 { sample(frame, controller, into: &open.phase) }
-        if !open.openSeen, frame.hasPositioned, !frame.rows.isEmpty, let requested = openRequestedAt, requested >= open.started {
+        // On screen: the tab keeps the conversation it showed before, laid out, while another
+        // tab is up, and that one is not open yet.
+        if !open.openSeen, controller.viewIfLoaded?.window != nil, frame.hasPositioned, !frame.rows.isEmpty,
+           let requested = openRequestedAt, requested >= open.started {
             open.openSeen = true
             open.phase.openMs = Self.round((tick.timestamp - requested) * 1000)
         }

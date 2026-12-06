@@ -32,7 +32,8 @@ public final class ChiefBenchRunner {
     private var backend: ChiefBenchBackend? { ChiefSession.shared.backend as? ChiefBenchBackend }
     private var controller: ConversationViewController? { ChiefDemoHook.shared.controller }
 
-    /// Starts listening (once). `open` pushes the Chief conversation, `close` pops it.
+    /// Starts listening (once). `open` shows the Chief conversation (its tab), `close` leaves it
+    /// for another tab.
     public func start(open: @escaping @MainActor () -> Void, close: @escaping @MainActor () -> Void) {
         guard channel == nil, let path = ProcessInfo.processInfo.environment[Self.channelKey], !path.isEmpty else { return }
         channel = path
