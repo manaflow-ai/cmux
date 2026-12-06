@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
@@ -129,6 +130,20 @@ class IosLivePairs(unittest.TestCase):
         dirs = [d for d in os.environ["PATH"].split(os.pathsep) if d and not (Path(d) / "reach").exists()]
         home.mkdir(parents=True, exist_ok=True)
         return dict(PATH=os.pathsep.join(dirs), HOME=str(home))
+
+    def test_no_reach_keeps_every_other_tool_in_reachs_folder(self) -> None:
+        # A reach that shares a folder with git or python3 (~/.local/bin, /opt/homebrew/bin) took them off PATH too,
+        # and ios-live then failed on the missing tool, not on the missing reach.
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        for name in ("reach", "only-here"):
+            (tools / name).write_text("#!/bin/sh\n")
+            (tools / name).chmod(0o755)
+        with unittest.mock.patch.dict(os.environ, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}"):
+            path = self.without_reach(self.tmp / "tools-home")["PATH"]
+        self.assertIsNone(shutil.which("reach", path=path))
+        self.assertIsNotNone(shutil.which("only-here", path=path))
+        self.assertIsNotNone(shutil.which("git", path=path))
 
     def test_with_no_reach_a_host_call_says_reach_is_missing(self) -> None:
         # Before: every pair said {"up": false, "error": "no answer"} and exited 0: "reach: command not found" went
