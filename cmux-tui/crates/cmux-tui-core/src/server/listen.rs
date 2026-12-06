@@ -489,14 +489,8 @@ impl BoundSocket {
         &self.file.path
     }
 
-    /// The listener, the socket path (whose cleanup the caller takes) and
-    /// the session.
-    pub(super) fn into_parts(self) -> (PathBuf, transport::Listener, String) {
-        let (path, listener, session, _) = self.into_parts_taken_over();
-        (path, listener, session)
-    }
-
-    /// [`Self::into_parts`] with the takeover side stream, if any.
+    /// The listener, the socket path (whose cleanup the caller takes), the
+    /// session, and the takeover side stream, if any.
     pub(super) fn into_parts_taken_over(
         self,
     ) -> (PathBuf, transport::Listener, String, Option<TakenOver>) {

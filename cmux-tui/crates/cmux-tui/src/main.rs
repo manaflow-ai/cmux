@@ -2821,7 +2821,7 @@ fn run_server(
     // Taken over: the former owner still holds the session lease until it
     // has saved and released the session; it says so on the side socket.
     if !restoring_server.wait_for_previous_owner(TAKE_OVER_RELEASE_WITHIN) {
-        tracing::warn!("takeover: the former owner did not release the session in time");
+        eprintln!("cmux-tui: takeover: the former owner did not release the session in time");
     }
     local_owner::debug_slow_restore();
     let mux =
