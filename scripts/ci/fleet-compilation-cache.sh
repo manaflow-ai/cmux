@@ -20,8 +20,8 @@ fleet_cache_setting=(
 # checkout or DerivedData path (another runner slot, a moved worker) missed:
 # - The checkout root: a package built as a dependency reads the checkout
 #   outside its own directory (the root package's .swiftpm/xcode working
-#   directory, sibling path packages, package checkouts under the repo). On
-#   cmux36 (Xcode 27.2) CmuxHomeCore from a moved checkout replayed 158 jobs and
+#   directory, sibling path packages, package checkouts under the repo). With
+#   Xcode 27.2, CmuxHomeCore from a moved checkout replayed 158 jobs and
 #   recompiled 27; with the root mapped it replayed 88 of 88 (6.7 s against a
 #   32.0 s fill).
 # - The DerivedData root: the explicit module builds and the module cache live
