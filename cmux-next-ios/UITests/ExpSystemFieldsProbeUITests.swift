@@ -1,0 +1,140 @@
+import UIKit
+import XCTest
+
+/// EXPERIMENT ONLY (not for the PR): Messages', Safari's, the chat's and Chief's glass fields at
+/// one, three and many lines, dark and light, for the rim comparison. Full screens plus the
+/// fields' frames (in points) as attachments; the lumas are read offline.
+final class ExpSystemFieldsProbeUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = true }
+
+    private var frames: [String] = []
+
+    override func tearDown() {
+        let note = XCTAttachment(string: frames.joined(separator: "\n"))
+        note.name = "frames-\(name)"
+        note.lifetime = .keepAlways
+        add(note)
+        XCUIDevice.shared.appearance = .dark
+    }
+
+    private func body(_ lines: Int) -> String {
+        (1...lines).map { "Line \($0) of a draft" }.joined(separator: "\n")
+    }
+
+    @MainActor
+    func testMessages() throws {
+        let sms = XCUIApplication(bundleIdentifier: "com.apple.MobileSMS")
+        for (look, appearance) in [("dark", XCUIDevice.Appearance.dark), ("light", .light)] {
+            XCUIDevice.shared.appearance = appearance
+            for lines in [1, 3, 20] {
+                sms.terminate()
+                let text = body(lines).addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+                XCUIDevice.shared.system.open(URL(string: "sms:5555550100&body=\(text)")!)
+                Thread.sleep(forTimeInterval: 4)
+                snap(sms, "messages-\(look)-\(lines)")
+                if lines == 20 {
+                    let field = sms.textViews.firstMatch
+                    if field.exists { field.swipeDown(velocity: .slow); Thread.sleep(forTimeInterval: 2); snap(sms, "messages-\(look)-20-scrolled") }
+                    if sms.keyboards.firstMatch.exists == false, field.exists { field.tap(); Thread.sleep(forTimeInterval: 2); snap(sms, "messages-\(look)-20-kbdup") }
+                }
+            }
+        }
+        let tree = XCTAttachment(string: sms.debugDescription)
+        tree.name = "messages-tree"
+        tree.lifetime = .keepAlways
+        add(tree)
+    }
+
+    @MainActor
+    func testSafari() throws {
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        for (look, appearance) in [("dark", XCUIDevice.Appearance.dark), ("light", .light)] {
+            XCUIDevice.shared.appearance = appearance
+            safari.terminate()
+            safari.launch()
+            Thread.sleep(forTimeInterval: 4)
+            snap(safari, "safari-\(look)-rest")
+            let address = safari.textFields.firstMatch
+            if address.exists { address.tap(); Thread.sleep(forTimeInterval: 2); snap(safari, "safari-\(look)-kbdup") }
+        }
+        let tree = XCTAttachment(string: safari.debugDescription)
+        tree.name = "safari-tree"
+        tree.lifetime = .keepAlways
+        add(tree)
+    }
+
+    @MainActor
+    func testChatComposer() throws {
+        for (look, appearance) in [("dark", XCUIDevice.Appearance.dark), ("light", .light)] {
+            XCUIDevice.shared.appearance = appearance
+            let app = XCUIApplication()
+            app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+            app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "kbd-chat"]
+            app.launch()
+            let field = app.textViews["chat.composer.field"]
+            if !field.waitForExistence(timeout: 30) { app.buttons["agentChat.composer.collapsed"].firstMatch.tap() }
+            XCTAssertTrue(field.waitForExistence(timeout: 10))
+            if !app.keyboards.firstMatch.exists { field.tap() }
+            _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
+            field.typeText("one")
+            Thread.sleep(forTimeInterval: 1.5)
+            snap(app, "chat-\(look)-1", field: field)
+            field.typeText("\ntwo\nthree")
+            Thread.sleep(forTimeInterval: 1.5)
+            snap(app, "chat-\(look)-3", field: field)
+            field.typeText((4...12).map { "\nline \($0)" }.joined())
+            Thread.sleep(forTimeInterval: 1.5)
+            snap(app, "chat-\(look)-max", field: field)
+            field.swipeDown(velocity: .slow)
+            Thread.sleep(forTimeInterval: 2)
+            snap(app, "chat-\(look)-max-scrolled", field: field)
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    func testChiefComposer() throws {
+        for (look, appearance) in [("dark", XCUIDevice.Appearance.dark), ("light", .light)] {
+            XCUIDevice.shared.appearance = appearance
+            let app = XCUIApplication()
+            app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+            app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open"]
+            app.launch()
+            let field = app.textViews["conversation.composer.text"]
+            XCTAssertTrue(field.waitForExistence(timeout: 30))
+            Thread.sleep(forTimeInterval: 3)
+            field.tap()
+            _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
+            field.typeText("one")
+            Thread.sleep(forTimeInterval: 1.5)
+            snap(app, "chief-\(look)-1", field: field)
+            field.typeText("\ntwo\nthree")
+            Thread.sleep(forTimeInterval: 1.5)
+            snap(app, "chief-\(look)-3", field: field)
+            field.typeText((4...14).map { "\nline \($0)" }.joined())
+            Thread.sleep(forTimeInterval: 1.5)
+            snap(app, "chief-\(look)-max", field: field)
+            field.swipeDown(velocity: .slow)
+            Thread.sleep(forTimeInterval: 2)
+            snap(app, "chief-\(look)-max-scrolled", field: field)
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    private func snap(_ app: XCUIApplication, _ name: String, field: XCUIElement? = nil) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+        var line = "\(name) window=\(app.windows.firstMatch.frame)"
+        if let field, field.exists { line += " field=\(field.frame)" }
+        for (index, view) in app.textViews.allElementsBoundByIndex.prefix(4).enumerated() where view.exists {
+            line += " tv\(index)[\(view.identifier)]=\(view.frame)"
+        }
+        for (index, view) in app.textFields.allElementsBoundByIndex.prefix(2).enumerated() where view.exists {
+            line += " tf\(index)[\(view.identifier)]=\(view.frame)"
+        }
+        frames.append(line)
+    }
+}

@@ -34,12 +34,20 @@ struct TerminalComposer: View {
                 // Find is on: its bar takes the composer's place until it is closed.
                 TerminalFindRow(model: model)
             } else {
+                if ExpGlass.variant == 1 || ExpGlass.variant == 3 {
+                    HStack(alignment: .bottom, spacing: 8) {
+                        if model.attachmentsAvailable { attachMenu }
+                        if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable { voiceButton(source) }
+                        fieldContainer
+                    }
+                } else {
                 GlassEffectContainer(spacing: 0) {
                     HStack(alignment: .bottom, spacing: 8) {
                         if model.attachmentsAvailable { attachMenu }
                         if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable { voiceButton(source) }
                         fieldContainer
                     }
+                }
                 }
             }
         }
@@ -164,7 +172,7 @@ struct TerminalComposer: View {
         // rounded shape clips the cut lines at the corners too.
         .frame(minHeight: TerminalDockMetrics.control, alignment: .top)
         .clipShape(.rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
-        .glassSurface(in: .rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
+        .modifier(ExpGlass.Field())
     }
 
     private var sendButton: some View {
@@ -344,6 +352,38 @@ extension View {
     func glassSurface(in shape: some Shape) -> some View {
         glassEffect(.regular.interactive(), in: shape)
     }
+}
+
+/// EXPERIMENT ONLY (not for the PR): `-cmuxExpGlass N` picks the field's glass.
+enum ExpGlass {
+    static let variant = UserDefaults.standard.integer(forKey: "cmuxExpGlass")
+
+    struct Field: ViewModifier {
+        func body(content: Content) -> some View {
+            let shape = RoundedRectangle(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous)
+            switch ExpGlass.variant {
+            case 2, 3: content.glassEffect(.regular, in: shape)
+            case 4: content.background { ExpUIKitGlass(cornerRadius: TerminalDockMetrics.fieldCornerRadius, interactive: true) }
+            case 5: content.background { ExpUIKitGlass(cornerRadius: TerminalDockMetrics.fieldCornerRadius, interactive: false) }
+            case 6: content.glassEffect(.clear.interactive(), in: shape)
+            default: content.glassSurface(in: shape)
+            }
+        }
+    }
+}
+
+struct ExpUIKitGlass: UIViewRepresentable {
+    let cornerRadius: CGFloat
+    let interactive: Bool
+    func makeUIView(context: Context) -> UIVisualEffectView {
+        let effect = UIGlassEffect(style: .regular)
+        effect.isInteractive = interactive
+        let view = UIVisualEffectView(effect: effect)
+        view.layer.cornerRadius = cornerRadius
+        view.layer.cornerCurve = .continuous
+        return view
+    }
+    func updateUIView(_ view: UIVisualEffectView, context: Context) {}
 }
 
 /// A picked movie, copied out of the Photos sandbox.
