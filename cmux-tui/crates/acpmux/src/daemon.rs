@@ -308,6 +308,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         Ok(config)
     };
     let config = load_config()?;
+    // `idlePolicy` in config.json is this host's idle policy, over `ACPMUX_IDLE_POLICY`: a
+    // daemon an app starts gets no env of the user's, and one key reverts it.
+    let idle_policy_setting = config.idle_policy.clone();
     // The v2 surfaces are read at start only: a restart request execs in place only with
     // `start` as this start read it.
     #[cfg(unix)]
@@ -1010,10 +1013,10 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         hub.set_idle_child((secs > 0).then(|| std::time::Duration::from_secs(secs)));
     }
     // `ACPMUX_IDLE_POLICY=adaptive-v1`: each chat's idle period from its own rhythm
-    // (`hub/residency.rs`); unset or anything else, the one static period.
-    hub.set_idle_policy(crate::hub::IdlePolicyKind::parse(
-        std::env::var("ACPMUX_IDLE_POLICY").ok().as_deref(),
-    ));
+    // (`hub/residency.rs`); `per-turn`: none, a harness ends with its turn; unset or anything
+    // else, the one static period. config.json's `idlePolicy` wins when set.
+    let idle_policy = idle_policy_setting.or_else(|| std::env::var("ACPMUX_IDLE_POLICY").ok());
+    hub.set_idle_policy(crate::hub::IdlePolicyKind::parse(idle_policy.as_deref()));
     // `ACPMUX_PROBE_HARNESSES=a,b`: the model probes start only these
     // harnesses (the Chief lists the ones it uses); unset, every harness.
     hub.set_probe_only(Hub::probe_only_from_env(

@@ -31,6 +31,9 @@ fn only_adaptive_names_parse_to_the_adaptive_policy() {
     assert_eq!(IdlePolicyKind::parse(Some(" adaptive-v1\n")), IdlePolicyKind::AdaptiveV1);
     assert_eq!(IdlePolicyKind::parse(Some("adaptive")), IdlePolicyKind::AdaptiveV1);
     assert_eq!(IdlePolicyKind::AdaptiveV1.name(), "adaptive-v1");
+    assert_eq!(IdlePolicyKind::parse(Some(" per-turn\n")), IdlePolicyKind::PerTurn);
+    assert_eq!(IdlePolicyKind::parse(Some("per_turn")), IdlePolicyKind::Static);
+    assert_eq!(IdlePolicyKind::PerTurn.name(), "per-turn");
 }
 
 #[test]
