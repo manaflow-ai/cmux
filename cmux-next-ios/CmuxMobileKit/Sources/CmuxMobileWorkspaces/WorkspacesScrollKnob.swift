@@ -147,8 +147,9 @@ final class WorkspacesScrollKnob: NSObject {
         // Over the cells, whatever order the list adds them in.
         view.layer.zPosition = 1000
         bar.isUserInteractionEnabled = false
-        // The system indicator's own tones, read off a recording of it (light and dark).
-        bar.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.31) : UIColor(white: 0, alpha: 0.36) }
+        // The system indicator's own tones, read off screenshots of it over the list's rows: 128 of
+        // 255 on the dark rows' black, 166 on the light rows' white.
+        bar.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.5) : UIColor(white: 0, alpha: 0.36) }
         view.addSubview(bar)
         list.addSubview(view)
         let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
