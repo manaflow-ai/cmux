@@ -889,12 +889,12 @@ function Columns({
       ...(named ? { named } : {}),
     };
   };
-  const shown = focus ? shownFor(focus) : undefined;
-  const picked = shown?.picked;
-  const named = shown?.named;
-  const level = shown?.effort;
-  const levelChosen = !!shown?.chosen;
-  const fastOn = !!shown?.fast;
+  const setting = focus ? shownFor(focus) : undefined;
+  const picked = setting?.picked;
+  const named = setting?.named;
+  const level = setting?.effort;
+  const levelChosen = !!setting?.chosen;
+  const fastOn = !!setting?.fast;
   const canLandEffort = focusRuns ? !!effort : menu.inlineEffort === true;
   const offers = focus?.offers && focus.offers.length > 1 ? focus.offers : [];
   const runningOffer = picked
@@ -1034,8 +1034,8 @@ function Columns({
     const rowHeld = held?.key === keyOf(row) ? held : undefined;
     const now = runs(target)
       ? {
-          effort: rowHeld?.effort ?? (pendingHere ? pending!.model.effort : undefined) ?? effort?.current,
-          fast: rowHeld?.fast ?? ((pendingHere && !!pending!.model.fast) || !!fast?.checked),
+          effort: rowHeld?.effort ?? (pendingHere ? pending?.model.effort : undefined) ?? effort?.current,
+          fast: rowHeld?.fast ?? ((pendingHere && !!pending?.model.fast) || !!fast?.checked),
         }
       : { effort: next.picked?.effort, fast: !!next.picked?.fast };
     const same = (lands === undefined || lands === now.effort) && next.fast === now.fast;
@@ -1070,23 +1070,23 @@ function Columns({
     land(model, shownFor(model));
   };
   const pickLevel = (value: string) => {
-    if (!focus || !shown || focusOff || !canLandEffort) return;
+    if (!focus || !setting || focusOff || !canLandEffort) return;
     setChosenLevel(value);
     setHandPicked({ query: typedKey(query), key: focusKey });
-    land(focus, { ...shown, effort: value, chosen: true }, true);
+    land(focus, { ...setting, effort: value, chosen: true }, true);
   };
   /// Fast is a switch, also when it lands another model with Fast.
   const toggleFast = () => {
-    if (!focus || !shown || focusOff) return;
+    if (!focus || !setting || focusOff) return;
     setHandPicked({ query: typedKey(query), key: focusKey });
     // Off on a merely shown model: nothing lands; its pick lands without Fast.
     if (fastOn && !picked && !focusRuns) return setFastOffFor(focusKey);
-    land(focus, { ...shown, fast: !fastOn }, true);
+    land(focus, { ...setting, fast: !fastOn }, true);
   };
   /// A provider of the shown model keeps the level and Fast shown.
   const pickOffer = (offer: QuickModel) => {
-    if (!focus || !shown || focusOff) return;
-    land(focus, { ...shown, model: offer });
+    if (!focus || !setting || focusOff) return;
+    land(focus, { ...setting, model: offer });
   };
   const runTune = (index: number) => {
     const row = tuneRows[index];
@@ -1184,7 +1184,7 @@ function Columns({
       // Return commits: it lands the highlighted row and closes the menu.
       if (col === 2 && tuneKeys) runTune(tuneHl);
       // The highlighted row lands as the settings column shows it (`land`).
-      else if (col === 1 && focus && shown && focus !== sessionRow) land(focus, shown);
+      else if (col === 1 && focus && setting && focus !== sessionRow) land(focus, setting);
       close();
       return;
     }
