@@ -116,6 +116,7 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertIn("statuses: write", workflow)
 
     def test_marked_commits_get_a_golden_compile_in_their_own_queue(self):
+        # The promote needs marker, published tree and golden compile on one commit; pushes alone never align them.
         workflow = (ROOT / ".github/workflows/nightly-golden-compile.yml").read_text()
         self.assertIn("'-marked'", workflow)
         artifacts = (ROOT / ".github/workflows/cmux-tui-artifacts.yml").read_text()
