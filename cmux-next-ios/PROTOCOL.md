@@ -3338,7 +3338,15 @@ in-process frontend or a local Unix connection that:
 - is not marked `remote`. cmux-mobile-host rewrites every phone's
   `set-client-info` to carry `remote: true` and the link's own device id as `device_id`, so a phone can
   neither pose as this Mac nor as another phone in the order. The mark is
-  sticky and never published in `size-state`.
+  sticky and never published in `size-state`. cmux-mobile-host also marks
+  each phone and machine daemon connection itself when it opens: its own
+  `set-client-info` (id `cmux-mobile-host-remote-mark`, `remote: true`, the
+  link's `device_id`), answered before any of the phone's lines is written.
+  The daemon judges a line against incognito workspaces when it reads it but
+  runs `set-client-info` later, on the connection's queue, so a phone that
+  sent no `set-client-info`, or whose next line was read first, was not
+  marked yet. A daemon that refuses the mark, or does not answer it in 10 s,
+  closes the channel `unavailable`. The answer goes to hostd, never the phone.
 
 A phone relays no other device, so a relay sub-view it opens
 (`resize-attached-view {view, identity}`) names no user and no device:
