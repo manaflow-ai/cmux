@@ -445,7 +445,10 @@ public final class AgentChatStore {
         self.linkGrace = linkGrace
         quietStatus.update(down: source.summary.status == .disconnected || source.loadsHistory)
         linkGrace.update(down: source.summary.status == .disconnected)
-        let stream = source.events()
+        let (held, stream) = source.openEvents()
+        // What the source holds now (a reopened chat's kept turns) is applied here, so the
+        // chat's first frame draws it: read from the stream, it came a main-queue turn later.
+        for event in held { receive(event) }
         task = Task { [weak self] in
             for await event in stream {
                 guard let self else { return }
@@ -1599,6 +1602,9 @@ public final class AgentChatStore {
         guard !boundsOffScreen else { return }
         boundsOffScreen = true
         memoryPressure.register(self) { [weak self] in self?.relieveMemoryPressureOffScreen() }
+        // The turns the source held at open were applied in init, before this bound: they spill
+        // now, as a batch that arrived after it did.
+        spillIfOffScreen()
     }
 
     /// The on-screen window (`ChatTranscriptList.spillIfResting`), for a chat no list shows.
