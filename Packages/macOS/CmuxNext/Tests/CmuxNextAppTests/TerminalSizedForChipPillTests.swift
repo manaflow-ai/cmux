@@ -106,14 +106,21 @@ import Testing
         #expect(chip.accessibilityLabel() == "Sized for Maya's iPhone · 54×44")
     }
 
+    /// A chip size and the corner it takes.
+    struct Corner: Sendable {
+        let width: CGFloat
+        let height: CGFloat
+        let radius: CGFloat
+    }
+
     /// The rule in numbers: half the shorter side, never below 0.
     @Test(arguments: [
-        (size: CGSize(width: 70, height: 24), radius: CGFloat(12)),
-        (size: CGSize(width: 90, height: 26), radius: 13),
-        (size: CGSize(width: 10, height: 24), radius: 5),
-        (size: CGSize.zero, radius: 0),
+        Corner(width: 70, height: 24, radius: 12),
+        Corner(width: 90, height: 26, radius: 13),
+        Corner(width: 10, height: 24, radius: 5),
+        Corner(width: 0, height: 0, radius: 0),
     ])
-    func theCornerIsHalfTheHeight(_ c: (size: CGSize, radius: CGFloat)) {
-        #expect(TerminalSizedForChip.cornerRadius(for: c.size) == c.radius)
+    func theCornerIsHalfTheHeight(_ corner: Corner) {
+        #expect(TerminalSizedForChip.cornerRadius(for: CGSize(width: corner.width, height: corner.height)) == corner.radius)
     }
 }
