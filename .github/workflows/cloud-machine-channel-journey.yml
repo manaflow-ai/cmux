@@ -36,6 +36,8 @@ on:
         required: false
       CMUX_WEB_OTA_SIGNING_KEY:
         required: false
+      CMUX_WEB_OTA_PQ_SIGNING_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -82,6 +84,10 @@ jobs:
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
             Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources
             tests/fixtures/model-stub
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        continue-on-error: true
+        run: bash scripts/ci/ensure-openssl-pq.sh
       # The build the baseline measures: the commit the channel names now. Unread, the key is empty and the journey
       # runs as before, with nothing cached.
       - name: The channel's build, the baseline's key
@@ -180,6 +186,9 @@ jobs:
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
             Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources
             tests/fixtures/model-stub
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: The commit the channel names
         id: channel
         run: |
@@ -237,6 +246,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 402
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Record the proven build, or roll the channel back to it
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -244,6 +256,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           VERDICT: ${{ needs.machine-channel-journey.outputs.verdict }}
         run: |
           set -euo pipefail

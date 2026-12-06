@@ -947,6 +947,10 @@ jobs:
           path: /home/runner/machine-channel-warm
           commit: on-change
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        if: matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Build cmux-tui (Linux cross)
         id: linux-cross
         if: matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux

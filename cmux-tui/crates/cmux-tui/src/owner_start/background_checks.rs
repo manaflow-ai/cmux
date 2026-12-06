@@ -27,14 +27,24 @@ fn flags() -> String {
         .unwrap_or_else(|| feature_flags::FLAGS_URL.to_string());
     #[cfg(not(debug_assertions))]
     let url = feature_flags::FLAGS_URL.to_string();
+    let key = feature_flags::public_key();
+    let envelope_url = feature_flags::envelope_url(&url);
+    match get_optional(&envelope_url) {
+        Ok(Some(envelope)) => {
+            return match feature_flags::store_envelope(&root, &envelope, &key) {
+                Ok(()) => "updated (envelope)".into(),
+                Err(why) => format!("rejected ({why})"),
+            };
+        }
+        Err(error) => return format!("kept cache ({error})"),
+        Ok(None) => {}
+    }
     let fetched = get(&url).and_then(|data| get(&format!("{url}.sig")).map(|sig| (data, sig)));
     match fetched {
-        Ok((data, signature)) => {
-            match feature_flags::store(&root, &data, &signature, &feature_flags::public_key()) {
-                Ok(()) => "updated".into(),
-                Err(why) => format!("rejected ({why})"),
-            }
-        }
+        Ok((data, signature)) => match feature_flags::store(&root, &data, &signature, &key) {
+            Ok(()) => "updated".into(),
+            Err(why) => format!("rejected ({why})"),
+        },
         Err(error) => format!("kept cache ({error})"),
     }
 }
@@ -82,9 +92,13 @@ fn update_check() -> String {
     }
 }
 
-/// One small GET with a 10 second timeout.
+/// Maximum bytes accepted for a single background-check HTTP response (flags or registry JSON).
+const MAX_HTTP_BODY_BYTES: usize = 256 * 1024;
+
+/// One small GET with a 10 second timeout and bounded body size; returns `Ok(None)` on 404/410
+/// and `Err` on transport/5xx errors so callers never treat an outage as absence.
 #[cfg(unix)]
-fn get(url: &str) -> Result<Vec<u8>, String> {
+fn get_optional(url: &str) -> Result<Option<Vec<u8>>, String> {
     // reqwest's rustls-no-provider build needs the workspace's ring provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -93,16 +107,42 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
         .map_err(|error| format!("runtime: {error}"))?;
     let client = cmux_egress::client_builder("cmux_tui::owner_start::background_checks")
         .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("cmux-tui/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|error| format!("http client: {error}"))?;
     runtime.block_on(async {
-        let response = client.get(url).send().await.map_err(|error| error.to_string())?;
-        if !response.status().is_success() {
-            return Err(format!("HTTP {}", response.status()));
+        let mut response = client.get(url).send().await.map_err(|error| error.to_string())?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::GONE {
+            return Ok(None);
         }
-        response.bytes().await.map(|bytes| bytes.to_vec()).map_err(|error| error.to_string())
+        if !status.is_success() {
+            return Err(format!("HTTP {status}"));
+        }
+        if response.content_length().is_some_and(|len| len > MAX_HTTP_BODY_BYTES as u64) {
+            return Err(format!("response larger than {MAX_HTTP_BODY_BYTES} bytes"));
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+            if body.len().saturating_add(chunk.len()) > MAX_HTTP_BODY_BYTES {
+                return Err(format!("response larger than {MAX_HTTP_BODY_BYTES} bytes"));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(Some(body))
     })
+}
+
+/// One small GET with a 10 second timeout and bounded body size.
+#[cfg(unix)]
+fn get(url: &str) -> Result<Vec<u8>, String> {
+    get_optional(url)?.ok_or_else(|| "HTTP 404 Not Found".into())
+}
+
+#[cfg(not(unix))]
+fn get_optional(_url: &str) -> Result<Option<Vec<u8>>, String> {
+    Err("unsupported platform".into())
 }
 
 #[cfg(not(unix))]
