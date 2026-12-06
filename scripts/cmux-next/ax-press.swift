@@ -33,7 +33,7 @@ func attr(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
 }
 func str(_ element: AXUIElement, _ name: String) -> String { (attr(element, name) as? String) ?? "" }
 func text(_ e: AXUIElement) -> String {
-    [str(e, "AXTitle"), str(e, "AXDescription"), str(e, "AXValue"), str(e, "AXPlaceholderValue"), str(e, "AXDOMIdentifier")]
+    [str(e, "AXTitle"), str(e, "AXDescription"), str(e, "AXValue"), str(e, "AXPlaceholderValue"), str(e, "AXDOMIdentifier"), str(e, "AXIdentifier")]
         .filter { !$0.isEmpty }.joined(separator: " | ")
 }
 func actions(_ e: AXUIElement) -> [String] {

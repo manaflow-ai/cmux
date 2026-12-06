@@ -471,10 +471,12 @@ try:
     # 1272 with the real Bitwarden extension (`--bitwarden`): whether it took the page's WebAuthn get (its page script
     # wraps navigator.credentials only for a signed-in account), and how many popouts one press on Verify opened.
     def bitwarden_sign_in(extension):
-        """Signs Bitwarden in to the test server (`--bitwarden-server`, an account from `--bitwarden-account`) through its
-        toolbar popup, as a person does: the region picker's Self-hosted, the server URL, the email, then the master
-        password. Automation may not script an extension's own pages (AgentURLPolicy), so the form is filled through the
-        accessibility API (`--ax`, scripts/cmux-next/ax-press.swift: AXValue and AXPress). Returns each stage's outcome."""
+        """Signs Bitwarden in to the test server (`--bitwarden-server`, an account from `--bitwarden-account`) as a person
+        does: its login page, the region picker's Self-hosted, the server URL, the email, then the master password.
+        Automation may not script an extension's own pages (AgentURLPolicy), so the page opens in a new tab typed into the
+        address bar (the toolbar popup's content has no accessibility tree in in-tree mode) and the form is filled
+        through the accessibility API (`--ax`, scripts/cmux-next/ax-press.swift: AXValue and AXPress). Returns each
+        stage's outcome."""
         with open(opts.bitwarden_account) as f:
             account = json.load(f)
         seen = {}
@@ -491,8 +493,11 @@ try:
                 subprocess.run([opts.ax, str(app.pid), "dump"], stdout=f, stderr=subprocess.STDOUT, timeout=120)
 
         seen["trusted"] = subprocess.run([opts.ax, str(app.pid), "trusted"], capture_output=True, text=True).stdout.strip()
-        seen["popup"] = rpc("debug.extensions.click", {"extension": extension})
-        seen["popup_open"] = bool(wait(lambda: (rpc("debug.extensions.popup") or {}).get("open_popup"), 10))
+        seen["new_tab"] = rpc("debug.key", {"key": "t", "modifiers": ["command"]})
+        seen["location"] = rpc("action.run", {"action": "focusLocation"})
+        for c in f"chrome-extension://{extension}/popup/index.html#/login":
+            rpc("debug.key", {"key": c})
+        seen["go"] = rpc("debug.key", {"key": "return"})
         seen["login_shown"] = bool(wait(lambda: ax("has", "Email"), 30))
         dump("1-login")
         # The region picker ("bitwarden.com"), then Self-hosted, then the server URL.
@@ -514,8 +519,6 @@ try:
         # Signed in: the master password field is gone (the vault, or a page after it, shows).
         seen["signed_in"] = bool(wait(lambda: not ax("has", "Master password") and not ax("has", "Log in with master password"), 60))
         dump("5-after")
-        rpc("debug.extensions.popup", {"hide": True})
-        wait(lambda: not (rpc("debug.extensions.popup") or {}).get("open_popup"), 5)
         return seen
 
     def page(script):
@@ -570,6 +573,7 @@ try:
         if signed is not None:
             step("Bitwarden sign-in", **signed)
             # The page was open before the sign-in: Bitwarden's sign-in puts its passkey scripts in every open tab.
+            step("test page in front after the sign-in", shown=show_test_page())
             open_before = bitwarden_verify("page open before the sign-in")
             # A page loaded after the sign-in gets the scripts Bitwarden registered, as a site a person opens does.
             show_test_page()
