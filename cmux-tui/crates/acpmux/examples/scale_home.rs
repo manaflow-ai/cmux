@@ -103,14 +103,14 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let usage = "usage: scale_home HOME CHATS [TURNS] [CATALOGS]";
     let home = std::path::PathBuf::from(args.first().expect(usage));
-    if let [_, mode, tail @ ..] = args.as_slice() {
-        if mode == "--chat-rows" {
-            if let Err(error) = long_chat_args(&home, tail) {
-                eprintln!("scale_home {}: {error}", home.display());
-                std::process::exit(1);
-            }
-            return;
+    if let [_, mode, tail @ ..] = args.as_slice()
+        && mode == "--chat-rows"
+    {
+        if let Err(error) = long_chat_args(&home, tail) {
+            eprintln!("scale_home {}: {error}", home.display());
+            std::process::exit(1);
         }
+        return;
     }
     let number = |index: usize, default: usize| {
         args.get(index)
