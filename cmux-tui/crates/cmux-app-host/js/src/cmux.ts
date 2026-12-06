@@ -8,6 +8,8 @@ import { batch, onAfterFlush, onCleanup, signal, type Read, type Write } from ".
 export interface Native {
   call(name: string, paramsJSON: string, optionsJSON: string, cbId: number): void
   subscribe(stream: string, filterJSON: string): number
+  /** Opens a stream op as a sub: `cbId` resolves with the open's answer, items and the end arrive at `__cmuxAppEvent` (ABI.md, Streams). */
+  openStream?(name: string, paramsJSON: string, optionsJSON: string, cbId: number): number
   unsubscribe(subId: number): void
   scene(mountId: string, opsJSON: string): void
   timer(ms: number, repeat: boolean): number
@@ -224,6 +226,86 @@ export function deliverEvent(subId: number, json: string): void {
   fn(json ? JSON.parse(json) : null)
 }
 
+/** How a stream ended: a `StreamEnd` (`reason` completed, canceled, closed, gap or error, with `error` when it is error). */
+export interface StreamEnd {
+  reason: string
+  error?: { code: string; message: string; details?: unknown; retryable?: boolean }
+}
+
+/** An open stream (`cmux.terminal.attach(params, onItem)`): the open's answer, its end, and close. */
+export interface CmuxStream<T = unknown> {
+  readonly value: T
+  /** Settles once with the end: the daemon's, or `{reason: "canceled"}` after close(). */
+  readonly ended: Promise<StreamEnd>
+  close(): void
+}
+
+/**
+ * Opens stream op `name` (`stream_open`, such as `terminal.attach`): resolves once it is open, then
+ * `onItem` gets each item in order. Items come at the pace the app handles them: a render stream
+ * that runs ahead skips to its newest frame. A mount's or effect's stream closes with it.
+ */
+export function streamWith<I = unknown, T = unknown>(name: string, params: unknown, onItem: (item: I) => void, options: CallOptions | undefined, invocationGesture: string | undefined): Promise<CmuxStream<T>> {
+  if (state.knownOps && !state.knownOps.has(name)) {
+    return Promise.reject(new CmuxError("operation.unsupported", `${name} is not an operation of this cmux version`, { op: name }))
+  }
+  if (state.allowedOps && !state.allowedOps.has(name)) {
+    return Promise.reject(new CmuxError("scope.missing", `this app cannot call ${name}`, { op: name }))
+  }
+  const host = native()
+  if (!host.openStream) return Promise.reject(new CmuxError("operation.unsupported", "this cmux cannot open streams for apps", { op: name }))
+  const { signal, ...rest } = (options ?? {}) as CallOptions & Record<string, unknown>
+  const gesture = invocationGesture ?? (typeof rest.gesture === "string" ? rest.gesture : undefined) ?? state.gesture ?? undefined
+  delete rest.gesture
+  if (gesture) rest.gesture = gesture
+  if (signal?.aborted) return Promise.reject(aborted())
+  let settle: (end: StreamEnd) => void = () => {}
+  const ended = new Promise<StreamEnd>((resolve) => (settle = resolve))
+  let open = true
+  const finish = (end: StreamEnd) => {
+    if (!open) return
+    open = false
+    state.subscriptions.delete(subId)
+    signal?.removeEventListener("abort", onAbort)
+    settle(end)
+  }
+  const cbId = state.nextCallback++
+  const subId = host.openStream(name, JSON.stringify(params ?? {}), JSON.stringify(rest), cbId)
+  state.subscriptions.set(subId, (body) => {
+    const b = (body ?? {}) as { item?: I; end?: StreamEnd }
+    if ("item" in b) onItem(b.item as I)
+    else if (b.end) finish(b.end)
+  })
+  // Closing frees the stream here and in cmux; it also answers an open still in flight.
+  const close = () => {
+    if (!open) return
+    finish({ reason: "canceled" })
+    state.native?.unsubscribe(subId)
+  }
+  let rejectOpen: (e: unknown) => void = () => {}
+  // The signal closes the stream; an open still in flight rejects with `aborted`.
+  function onAbort() {
+    close()
+    if (state.pending.delete(cbId)) rejectOpen(aborted())
+  }
+  onCleanup(close)
+  return new Promise<CmuxStream<T>>((resolve, reject) => {
+    rejectOpen = reject
+    state.pending.set(cbId, {
+      resolve: (r: CallResult) => resolve({ value: r.value as T, ended, close }),
+      reject: (e: unknown) => {
+        // Closed before the answer: the stream simply ended, canceled.
+        if (!open) return resolve({ value: undefined as T, ended, close })
+        const error = e instanceof CmuxError ? { code: e.code, message: e.message } : { code: "operation.failed", message: String(e) }
+        finish({ reason: "error", error })
+        state.native?.unsubscribe(subId)
+        reject(e)
+      }
+    })
+    signal?.addEventListener("abort", onAbort)
+  })
+}
+
 type OpRef = string | { opName: string }
 export type Live<T> = Read<T | undefined> & { error: Read<CmuxError | null>; loading: Read<boolean>; refresh: () => void }
 
@@ -409,7 +491,9 @@ export function createCmux(gesture: () => string | undefined): Record<string, un
   }
 
   const opFunction = (name: string) => {
-    const fn = (params?: unknown, options?: CallOptions) => c(name, params, options)
+    // A stream op takes an item callback second: `cmux.terminal.attach(params, onItem, options)`.
+    const fn = (params?: unknown, second?: unknown, third?: CallOptions) =>
+      typeof second === "function" ? streamWith(name, params ?? {}, second as (item: unknown) => void, third, gesture()) : c(name, params, second as CallOptions)
     return Object.assign(fn, { opName: name, raw: (params?: unknown, options?: CallOptions) => g(name, params, options) })
   }
 
@@ -435,6 +519,7 @@ export function createCmux(gesture: () => string | undefined): Record<string, un
   const builtins: Record<string, unknown> = {
     call: c,
     callRaw: g,
+    stream: <I = unknown, T = unknown>(name: string, params: unknown, onItem: (item: I) => void, options?: CallOptions) => streamWith<I, T>(name, params ?? {}, onItem, options, gesture()),
     live,
     log: (...parts: unknown[]) => log("info", ...parts),
     CmuxError,

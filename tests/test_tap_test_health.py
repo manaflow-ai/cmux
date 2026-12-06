@@ -244,6 +244,29 @@ class QuarantineEvidence(unittest.TestCase):
             with self.subTest(snapshot=snapshot):
                 self.assertTrue(reds.classify(HEAD, SUMMARY, JOB, flake_state=snapshot, workflow=WORKFLOW).own)
 
+    def test_rerun_flake_quarantine_waives_a_young_test_with_its_signature_only(self):
+        # hq#48506: a test that failed, then passed on a rerun of the same commit, on 2+ commits in 7 days is
+        # quarantined by the producer before it has TAP_MIN_OBSERVATIONS base samples.
+        snapshot = state()
+        row = snapshot["tests"][0]
+        row.update(observations=1, passes=1, failures=0, flips=0, flip_rate=0, rerun_flips=2)
+        result = reds.classify(HEAD, SUMMARY, JOB, flake_state=snapshot, workflow=WORKFLOW)
+        self.assertFalse(result.own, result.reasons)
+        self.assertIn("rerun flake on 2 commits", result.shared[0])
+        self.assertIn(ISSUE, result.shared[0])
+        self.assertTrue(reds.classify(HEAD.replace("ready == true", "saved == true"), SUMMARY, JOB,
+                                      flake_state=snapshot, workflow=WORKFLOW).own)
+        for change in [{"rerun_flips": 1}, {"rerun_flips": True}, {"rerun_flips": "2"},
+                       {"rerun_flips": reds.TAP_MAX_RERUN_FLIPS + 1}, {"passes": 3}, {"quarantine": None},
+                       {"failure_signatures": []},
+                       {"last_observed_at": (NOW - timedelta(days=3)).isoformat()},
+                       {"quarantine": {"issue": ISSUE, "until": (NOW - timedelta(seconds=1)).isoformat(),
+                                       "signatures": row["quarantine"]["signatures"]}}]:
+            changed = copy.deepcopy(snapshot)
+            changed["tests"][0].update(change)
+            with self.subTest(change=change):
+                self.assertTrue(reds.classify(HEAD, SUMMARY, JOB, flake_state=changed, workflow=WORKFLOW).own)
+
     def test_crash_cut_short_or_missing_diagnostic_never_gets_quarantine(self):
         for head in [HEAD + "\nerror: exited with unexpected signal code 6",
                      HEAD + "\n##[error]The operation was canceled", "test crate::red ... FAILED"]:

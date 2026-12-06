@@ -1174,6 +1174,13 @@ UNRESOLVED_MATRICES: dict[tuple[str, str], str] = {
     ("cmux-next-fast-tier-seed.yml", "seed"):
         "due's step runs scripts/cmux-next/fast-tier-seed-due.py, which keeps the pools of the job env's literal "
         "SEED_POOLS list whose seed is old; the cmux-next checks workflow test (its SEED_DUE_SCRIPT case) checks it",
+    ("nightly.yml", "macos-matrix-vm"):
+        "runner-preflight's vm_routes (scripts/ci/nightly_runner_preflight.py) routes each major to a label of "
+        ".github/macos-vm-pool.json's ring or a census cmux-macos-vm-N label, online only; its failover is the "
+        "retry leg; tests/test_nightly_runner_preflight.py checks the routes",
+    ("nightly.yml", "macos-matrix-vm-fallback"):
+        "macos_matrix_gate.py retry-route moves a major whose primary leg had no room or no runner to the route's "
+        "fallback label (another online pool label); tests/test_ci_macos_matrix_gate.py checks it",
 }
 
 

@@ -89,7 +89,7 @@ fi
 newest_repair=0
 while IFS=$'\x1f' read -r id _ _ title _; do
   [[ "$id" =~ ^[0-9]+$ && "$title" == "chore(next): base autofix at "* ]] && (( id > newest_repair )) && newest_repair=$id
-done <<<"$rows"
+done < <(printf '%s\n' "$rows")
 
 # Fields split on the unit separator: a tab is whitespace to read, so an empty conclusion would vanish.
 while IFS=$'\x1f' read -r id status conclusion title took; do
@@ -112,6 +112,6 @@ while IFS=$'\x1f' read -r id status conclusion title took; do
   [[ "$conclusion" == failure ]] && (( newest_repair < id )) && continue
   say false "run $id ended $conclusion within the last ${window} min"
   exit 0
-done <<<"$rows"
+done < <(printf '%s\n' "$rows")
 
 say true "no run repaired within the last ${window} min"
