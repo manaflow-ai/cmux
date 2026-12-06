@@ -97,4 +97,41 @@ import Testing
         morph?.run(in: browser)
         #expect(browser.showsNavigation, "then it moves to its own layout")
     }
+
+    /// A browser tab's chrome, made the default way, shows Back and Forward on screen before the field, in both
+    /// address bar layouts, and each one is enabled exactly when the tab's history can go that way
+    /// (https://github.com/manaflow-ai/cmux/issues/75210: the buttons went missing behind a switch that was off by default).
+    @Test(arguments: [OmnibarPlacement.separate, .compact])
+    func aBrowserTabsBackAndForwardShowAndFollowItsHistory(layout: OmnibarPlacement) async {
+        DesignSettings.shared.browserAddressBarLayout = layout
+        defer { DesignSettings.shared.browserAddressBarLayout = .separate }
+        let tab = ToolbarButtonsStateTests.chromiumTab([])
+        let chrome = BrowserChromeView(tab: tab)
+        let window = ToolbarButtonsStateTests.window(chrome)
+        defer { window.close() }
+        // The pane offers its tab row, as a pane does: in compact the field moves into it.
+        _ = chrome.hosted.rowField.takeTabRowField(BrowserTabRowFieldTests.offer(), from: BrowserTabRowFieldTests.pane)
+        defer { _ = chrome.hosted.rowField.takeTabRowField(nil, from: BrowserTabRowFieldTests.pane) }
+        chrome.layoutSubtreeIfNeeded()
+        #expect(chrome.hosted.rowField.inRow == (layout == .compact), "\(layout): the field is in the tab row only in compact")
+
+        #expect(chrome.showsNavigation && !chrome.navigationGroup.isHidden, "a browser tab's row shows navigation by default")
+        for button in [chrome.backButton, chrome.forwardButton] {
+            #expect(!button.isHiddenOrHasHiddenAncestor && button.window === window && button.frame.width > 0)
+            #expect(chrome.navigationGroup.convert(button.frame, to: chrome).maxX <= chrome.addressBar.frame.minX,
+                    "\(layout): the button sits before the address field")
+        }
+        func buttons() async -> (back: Bool, forward: Bool) {
+            await BrowserChromeSharedEdgeTests.settle()
+            return (chrome.backButton.isEnabled, chrome.forwardButton.isEnabled)
+        }
+
+        #expect(await buttons() == (false, false), "the first page: no history either way")
+        tab.load(URL(string: "https://example.org")!)
+        #expect(await buttons() == (true, false), "a second page: Back only")
+        tab.goBack()
+        #expect(await buttons() == (false, true), "back on the first page: Forward only")
+        tab.goForward()
+        #expect(await buttons() == (true, false), "forward again: Back only")
+    }
 }
