@@ -199,13 +199,12 @@ async function notifySlack(
   }
 }
 
-/** What PostHog receives about a support request: no name, email, or message. */
+/**
+ * What PostHog receives about a support request: only that one was sent and
+ * from which form. The topic is free text, so it stays out too.
+ */
 function supportAnalyticsProperties(ticket: SupportRequest) {
-  return {
-    source: ticket.source,
-    topic: ticket.topic,
-    $process_person_profile: false,
-  };
+  return { source: ticket.source, $process_person_profile: false };
 }
 
 async function capturePostHog(

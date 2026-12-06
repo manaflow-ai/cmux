@@ -47,12 +47,24 @@ mock.module("node:dns", () => ({
 
 // The signup list lives in our own database, not in the analytics tool.
 const storedSignups: Array<{ email: string; platforms: string[]; location: string }> = [];
+let storeSucceeds = true;
 mock.module("../services/waitlist/store", () => ({
   storeWaitlistSignup: async (row: { email: string; platforms: string[]; location: string }) => {
+    if (!storeSucceeds) return null;
     storedSignups.push(row);
     return "stored-id";
   },
 }));
+const priorWebhook = process.env.SLACK_WAITLIST_WEBHOOK_URL;
+process.env.SLACK_WAITLIST_WEBHOOK_URL = "https://slack.test/waitlist";
+let slackStatus = 200;
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async () => new Response("ok", { status: slackStatus })) as unknown as typeof fetch;
+afterAll(() => {
+  globalThis.fetch = realFetch;
+  if (priorWebhook === undefined) delete process.env.SLACK_WAITLIST_WEBHOOK_URL;
+  else process.env.SLACK_WAITLIST_WEBHOOK_URL = priorWebhook;
+});
 
 const { POST } = await import("../app/api/waitlist/route");
 
@@ -106,6 +118,29 @@ describe("waitlist route", () => {
     expect(storedSignups).toEqual([
       { email: "a@good.test", platforms: ["linux"], location: "hero" },
     ]);
+  });
+
+  test("a Slack failure after the signup is kept still answers success", async () => {
+    storedSignups.length = 0;
+    slackStatus = 500;
+    try {
+      const res = await POST(post({ email: "a@good.test", platforms: ["linux"], notify: true }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, valid: true, stored: true, slack: "failed" });
+    } finally {
+      slackStatus = 200;
+    }
+  });
+
+  test("a signup that could not be kept says so", async () => {
+    storeSucceeds = false;
+    try {
+      const res = await POST(post({ email: "a@good.test", platforms: ["linux"], notify: true }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ valid: true, stored: false });
+    } finally {
+      storeSucceeds = true;
+    }
   });
 
   test("the validate phase stores nothing", async () => {

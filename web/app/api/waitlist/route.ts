@@ -145,12 +145,13 @@ export async function POST(request: Request) {
           }),
         });
         if (!res.ok) {
+          // The signup is kept; a Slack failure must not ask the visitor to retry.
           recordSpanError(span, new Error(`slack webhook ${res.status}`));
-          return jsonError("Failed to notify Slack", 502);
+          return ok({ valid: true, stored, slack: "failed" });
         }
       } catch (error) {
         recordSpanError(span, error);
-        return jsonError("Failed to notify Slack", 502);
+        return ok({ valid: true, stored, slack: "failed" });
       }
 
       return ok({ valid: true, stored, slack: "sent" });

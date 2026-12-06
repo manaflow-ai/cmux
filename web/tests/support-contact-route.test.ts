@@ -126,7 +126,7 @@ describe("support contact route", () => {
     expect(posthogBody).toMatchObject({
       event: "cmux_support_request_submitted",
       properties: {
-        topic: "Bug report",
+        source: "support_page",
         $process_person_profile: false,
       },
     });
@@ -137,6 +137,7 @@ describe("support contact route", () => {
     expect(posthogBody.properties).not.toHaveProperty("$set");
     expect(posthogBody.properties).not.toHaveProperty("message");
     expect(posthogBody.properties).not.toHaveProperty("name");
+    expect(posthogBody.properties).not.toHaveProperty("topic");
   });
 
   test("does not ask the user to retry after a post-email Slack failure", async () => {

@@ -3151,4 +3151,5 @@ export const waitlistSignups = pgTable("waitlist_signups", {
   location: text("location").notNull(),
 }, (table) => [
   index("waitlist_signups_created_at_idx").on(table.createdAt),
+  uniqueIndex("waitlist_signups_email_idx").on(table.email),
 ]);

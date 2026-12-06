@@ -205,17 +205,13 @@ async function notifySlack(
   }
 }
 
-/** What PostHog receives about an enterprise lead: company facts, no person. */
+/**
+ * What PostHog receives about an enterprise lead: only that one was sent and
+ * from which form. Every other field is free text at this route (the form's
+ * lists are translated), so none of them goes to the analytics tool.
+ */
 function enterpriseAnalyticsProperties(lead: EnterpriseLead) {
-  return {
-    source: lead.source,
-    emailDomain: emailDomain(lead.businessEmail),
-    companySize: lead.companySize,
-    jobFunction: lead.jobFunction,
-    deploymentNeeds: lead.deploymentNeeds,
-    country: lead.country,
-    $process_person_profile: false,
-  };
+  return { source: lead.source, $process_person_profile: false };
 }
 
 async function capturePostHog(

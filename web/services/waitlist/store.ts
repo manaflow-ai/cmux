@@ -1,7 +1,10 @@
 // Stores each waitlist signup in cmux's own database (`waitlist_signups`), so
 // the list of people to tell does not live in the analytics tool. A storage
-// failure never throws: the route still notifies Slack, which names the email.
+// failure never throws. One row per email (lowercased): signing up again adds
+// the new platforms, so a retry after a slow write never makes a second row.
 // Errors are logged by name and SQLSTATE only, never with the email.
+
+import { sql } from "drizzle-orm";
 
 import { cloudDb } from "../../db/client";
 import { waitlistSignups } from "../../db/schema";
@@ -27,7 +30,13 @@ export async function storeWaitlistSignup(row: WaitlistSignupRow): Promise<strin
     try {
       const [stored] = await cloudDb()
         .insert(waitlistSignups)
-        .values(row)
+        .values({ ...row, email: row.email.trim().toLowerCase() })
+        .onConflictDoUpdate({
+          target: waitlistSignups.email,
+          set: {
+            platforms: sql`array(select distinct unnest(${waitlistSignups.platforms} || excluded.platforms) order by 1)`,
+          },
+        })
         .returning({ id: waitlistSignups.id });
       return stored?.id ?? null;
     } catch (error) {

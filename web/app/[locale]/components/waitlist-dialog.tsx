@@ -39,13 +39,18 @@ function countWaitlistSignup(
 ): void {
   // The constants, not `posthog.config`: this works whether or not PostHog
   // runs in this browser, and `/e/` is the capture path posthog-js uses.
+  // Best effort only: nothing here may throw into the submit handler.
+  let body: string;
+  try {
+    body = JSON.stringify(waitlistSignupEvent(platforms, location, POSTHOG_PROJECT_KEY));
+  } catch {
+    return;
+  }
   fetch(`${POSTHOG_API_HOST.replace(/\/+$/, "")}/e/`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     keepalive: true,
-    body: JSON.stringify(
-      waitlistSignupEvent(platforms, location, POSTHOG_PROJECT_KEY),
-    ),
+    body,
   }).catch(() => {});
 }
 
@@ -86,7 +91,7 @@ async function verifyWaitlistEmail(
 
 /**
  * Records the signup through `/api/waitlist`, which keeps it in our own
- * database and pings Slack. Returns whether the server kept it.
+ * database and pings Slack. Success means our database has the signup.
  */
 async function saveWaitlistSignup(
   email: string,
@@ -102,9 +107,8 @@ async function saveWaitlistSignup(
     });
     const data = (await res.json().catch(() => null)) as {
       stored?: boolean;
-      slack?: string;
     } | null;
-    return res.ok && (data?.stored === true || data?.slack === "sent");
+    return res.ok && data?.stored === true;
   } catch {
     return false;
   }
@@ -217,8 +221,8 @@ function WaitlistBody({
       saveWaitlistSignup(trimmed, platforms, location),
       minSpinner,
     ]);
-    if (ok) countWaitlistSignup(platforms, location);
     setStatus(ok ? "done" : "sendError");
+    if (ok) countWaitlistSignup(platforms, location);
   };
 
   const submitting = status === "submitting";
