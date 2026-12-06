@@ -173,6 +173,10 @@ final class ClosedUnderYouUITests: XCTestCase {
             XCTAssertTrue(text(app, "“server” was closed on Mac Studio").exists, "\(mode): what closed, and where, at AX5")
             let copy = app.buttons["closed.notice.copy"]
             XCTAssertTrue(copy.exists && copy.isHittable, "\(mode): Copy Text stays reachable at AX5")
+            // The still shows where it settled: the closed chip gone and the toast's glass drawn
+            // (the recording has the motion).
+            XCTAssertTrue(waitFor(5) { !self.chipExists(app, "t-strip-solo") }, "\(mode): the closed tab left the strip")
+            Thread.sleep(forTimeInterval: 1)
             attach(app, "ax5-\(mode)-notice")
             attachText("ax5-\(mode)-accessibility-tree", app.debugDescription)
             app.terminate()
@@ -243,6 +247,8 @@ final class ClosedUnderYouUITests: XCTestCase {
                         Thread.sleep(forTimeInterval: 1)
                     }
                 }
+                // Settled: the landing's and the toast's motion are over (the recording has them).
+                Thread.sleep(forTimeInterval: 1)
                 attach(app, "tour-\(name)")
                 app.terminate()
             }
