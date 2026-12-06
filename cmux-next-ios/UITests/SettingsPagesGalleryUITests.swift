@@ -39,6 +39,55 @@ final class SettingsPagesGalleryUITests: XCTestCase {
         app.terminate()
     }
 
+    /// The v1-hidden pages (UnfinishedFeature), switched on: Chief Calls, Long-Press Menus, Screen
+    /// Sharing, and the root with Match Mac theme. Cloud Machines and Automations are not here:
+    /// `CloudGate.enabled` is false in every build, so no person reaches them.
+    @MainActor func testHiddenPagesDark() { hidden("dark") }
+    @MainActor func testHiddenPagesLight() { hidden("light") }
+
+    static let hiddenSwitches = ["chiefCalls", "voice", "longPressMenus", "screenSharing", "matchMacTheme"]
+        .flatMap { ["-devswitch.features.\($0)", "on"] }
+
+    @MainActor private func hidden(_ appearance: String) {
+        var app = launch(appearance, page: nil, extra: Self.hiddenSwitches)
+        if app.navigationBars["Settings"].waitForExistence(timeout: 30) {
+            scrollThrough(app, "rootHidden-\(appearance)")
+        } else { XCTFail("\(appearance): root with hidden rows") }
+        app.terminate()
+        for (route, title) in [("chiefCalls", "Chief Calls"), ("longPressMenus", "Long-Press Menus"), ("screenSharing", "Screen Sharing")] {
+            app = launch(appearance, page: route, extra: Self.hiddenSwitches)
+            // Screen Sharing has no page without its service (mock data may give none): record what shows.
+            if app.navigationBars[title].waitForExistence(timeout: 20) {
+                pause(1)
+                scrollThrough(app, "\(route)-\(appearance)")
+            } else {
+                shot(app, "\(route)-\(appearance)-missing")
+            }
+            app.terminate()
+        }
+        // Developer > Switches > Spinner Lab.
+        app = launch(appearance, page: "devSwitches")
+        let lab = app.buttons["settings.devswitch.spinnerLab"]
+        for _ in 0..<6 where !lab.isHittable { app.swipeUp() }
+        if lab.waitForExistence(timeout: 20) {
+            lab.tap()
+            pause(1.5)
+            scrollThrough(app, "spinnerLab-\(appearance)")
+        } else { XCTFail("\(appearance): Spinner Lab") }
+        app.terminate()
+    }
+
+    /// Every page, the switch-hidden ones too, at the largest accessibility text size (AX5).
+    @MainActor func testAllPagesAX5() {
+        let routes = Self.pages.map(\.route) + ["chiefCalls", "longPressMenus"]
+        for route in routes {
+            let app = launch("dark", page: route, extra: Self.ax5 + Self.hiddenSwitches)
+            pause(3)
+            scrollThrough(app, "\(route)AX5all-dark")
+            app.terminate()
+        }
+    }
+
     static let ax5 = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
 
     @MainActor private func root(_ appearance: String) {
