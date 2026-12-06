@@ -1,7 +1,7 @@
 # What backend.yml's reused jobs (api-workerd shards, test) read beyond its pull_request.paths. Hashed into their
 # input-tree key by scripts/ci/paths_tree_key.py --also-file; scripts/ci/reuse_inputs_closed.py fails the key (the
 # jobs run, nothing is reused) when a keyed file reads a path this list and pull_request.paths leave out.
-# Toolchain: setup-node reads the pin (Bun's is in backend.yml itself).
+# Toolchain: setup-node reads the Node pin (the Bun pin is in backend.yml itself).
 .node-version
 # A workspace of backend/package.json.
 workers/cmux-vm/sdk
