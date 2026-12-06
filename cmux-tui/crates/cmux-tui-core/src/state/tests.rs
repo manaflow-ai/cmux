@@ -328,8 +328,7 @@ fn workspace_pin_is_read_back_by_workspace_list_and_its_filter() {
         "workspace.update",
         json!({"workspace": workspace, "pinned": false}),
         Some("pin-workspace"),
-    )
-    .unwrap_err();
+    );
     assert_eq!(error_code(conflict), "idempotency.conflict");
 }
 
