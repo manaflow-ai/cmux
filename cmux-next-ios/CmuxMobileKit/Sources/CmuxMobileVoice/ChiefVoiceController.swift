@@ -68,6 +68,8 @@ public final class ChiefVoiceController {
             .first?.appendingPathComponent("ChiefVoiceNotes", isDirectory: true)
             ?? FileManager.default.temporaryDirectory.appendingPathComponent("ChiefVoiceNotes", isDirectory: true)
         #if DEBUG
+        // In-action states report (`voicenote.outbox=clear`): start with no notes left by an earlier launch.
+        if MockFaults.mode("voicenote.outbox") == "clear" { try? FileManager.default.removeItem(at: directory) }
         let recorder = AudioSessionRecorder(session: .sharedInstance())
         // The in-action states report's faults (`voicenote.*`); each passes through when unset.
         return ChiefVoiceController(

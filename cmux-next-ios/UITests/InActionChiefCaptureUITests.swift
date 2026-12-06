@@ -50,8 +50,30 @@ final class InActionChiefCaptureUITests: InActionCaptureCase {
         if allow.waitForExistence(timeout: 4) { allow.tap() }
     }
 
+    /// Dismisses iOS's notifications ask when it covers the screen (the first signed-in launch asks).
+    @MainActor static func dismissNotificationsAsk(timeout: Double = 3) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let deny = springboard.alerts.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Don")).firstMatch
+        if deny.waitForExistence(timeout: timeout) { deny.tap() }
+    }
+
+    /// Scrolls the Feed until `row` and its `button` are on screen, then taps the button.
     @MainActor static func feedRowButton(_ app: XCUIApplication, _ row: String, _ button: String) -> String? {
-        C.tap(app.tables["feed.list"].cells["feed.row.\(row)"].buttons[button].firstMatch, "\(button) on \(row)", timeout: 20)
+        let list = app.tables["feed.list"]
+        if let miss = C.wait(list, "Feed list") { return miss }
+        let target = list.cells["feed.row.\(row)"].buttons[button].firstMatch
+        for _ in 0..<8 {
+            if target.exists, target.isHittable { break }
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
+            C.pause(0.4)
+        }
+        return C.tap(target, "\(button) on \(row)", timeout: 5)
+    }
+
+    /// A menu row by its label (UIKit menus do not carry SwiftUI identifiers).
+    @MainActor static func menuRow(_ app: XCUIApplication, _ label: String) -> String? {
+        C.tap(app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch, label, timeout: 8)
     }
 
     @MainActor static func reply(_ app: XCUIApplication, on row: String) -> String? {
@@ -116,10 +138,13 @@ final class InActionChiefCaptureUITests: InActionCaptureCase {
                   faults: "chief.mac=on",
                   reach: { Self.send($0, "Is the nightly green?") }, expect: "Waiting for", timeout: 15),
             Scene(id: "chief-typing", args: Self.home + ["-cmux-mobile-chief-live"],
-                  reach: { Self.openChief($0) }, expectID: "chief.live.status", hold: 1.0),
+                  reach: { Self.openChief($0) }, expect: "Checking the sample project", hold: 1.0),
             Scene(id: "chief-live-detail-running", args: Self.home + ["-cmux-mobile-chief-live"], faults: "chief.live=running",
-                  reach: { app in C.steps([{ Self.openChief(app) }, { C.tap(C.any(app, "chief.live.status"), "live status") }]) },
-                  expectID: "chief.live.details", hold: 1.0),
+                  reach: { app in
+                      C.steps([{ Self.openChief(app) },
+                               { C.tap(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Checking the sample project")).firstMatch,
+                                       "live status line") }])
+                  }, expect: "swift test --package-path sample", hold: 1.0),
         ])
     }
 
@@ -191,10 +216,14 @@ final class InActionChiefCaptureUITests: InActionCaptureCase {
 
     @MainActor func testVoiceNote() {
         let args = ["-cmux-mobile-run-intent", "voice-note", "-devswitch.features.voice", "on"]
-        let base = "chief.account=on,voicenote.mic=grant,voicenote.record=fake"
-        let end: @MainActor (XCUIApplication) -> String? = { C.tap(C.any($0, "chief-call-end"), "End", timeout: 25) }
+        let base = "chief.account=on,voicenote.outbox=clear,voicenote.mic=grant,voicenote.record=fake"
+        let end: @MainActor (XCUIApplication) -> String? = { app in
+            Self.dismissNotificationsAsk()
+            return C.tap(C.any(app, "chief-call-end"), "End", timeout: 25)
+        }
+        let settle: @MainActor (XCUIApplication) -> String? = { _ in Self.dismissNotificationsAsk(timeout: 6); return nil }
         run([
-            Scene(id: "voice-note-states", args: args, faults: "chief.account=on,voicenote.mic=hang",
+            Scene(id: "voice-note-states", args: args, faults: "chief.account=on,voicenote.outbox=clear,voicenote.mic=hang", reach: settle,
                   expect: "Waiting for microphone access", timeout: 25),
             Scene(id: "voice-note-states+saving", args: args, faults: base + ",voicenote.stop=hang", reach: end, expect: "Saving"),
             Scene(id: "voice-note-states+transcribing", args: args, faults: base + ",voicenote.transcribe=hang", reach: end,
@@ -203,9 +232,9 @@ final class InActionChiefCaptureUITests: InActionCaptureCase {
                   reach: end, expect: "Sending to Chief"),
             Scene(id: "voice-note-states+saved", args: args, faults: base + ",voicenote.transcribe=text,voicenote.deliver=fail",
                   reach: end, expect: "It sends when your Chief"),
-            Scene(id: "voice-note-failed", args: args, faults: "chief.account=on,voicenote.mic=grant,voicenote.record=fail",
-                  expect: "Recording couldn", timeout: 25),
-            Scene(id: "voice-note-failed+microphone", args: args, faults: "chief.account=on,voicenote.mic=deny",
+            Scene(id: "voice-note-failed", args: args, faults: "chief.account=on,voicenote.outbox=clear,voicenote.mic=grant,voicenote.record=fail",
+                  reach: settle, expect: "Recording couldn", timeout: 25),
+            Scene(id: "voice-note-failed+microphone", args: args, faults: "chief.account=on,voicenote.outbox=clear,voicenote.mic=deny", reach: settle,
                   expect: "use the microphone", timeout: 25),
         ])
     }
@@ -235,19 +264,19 @@ final class InActionChiefCaptureUITests: InActionCaptureCase {
             Scene(id: "feed-row-error", args: Self.feed, faults: "feed.respond=fail",
                   reach: { Self.feedRowButton($0, "f-permission", "Allow once") }, expect: "Nothing was sent"),
             Scene(id: "feed-reply-sending", args: Self.feed + ["-cmux-mobile-feed-marks"], faults: "feed.terminalReply=hang",
-                  reach: { Self.reply($0, on: "f-marks-terminal") }, expectID: "feed.reply.sending", hold: 0.6),
+                  reach: { Self.reply($0, on: "f-marks-terminal") }, expect: "Typing into the terminal", hold: 0.6),
             Scene(id: "feed-reply-failed", args: Self.feed + ["-cmux-mobile-feed-marks"],
-                  reach: { Self.reply($0, on: "f-marks-other") }, expectID: "feed.reply.failure", hold: 0.6),
+                  reach: { Self.reply($0, on: "f-marks-other") }, expect: "Open this chat in cmux on the Mac", hold: 0.6),
             Scene(id: "feed-clear-failed", args: Self.feed, faults: "feed.clearAll=fail",
                   reach: { app in
                       C.steps([{ C.tap(app.buttons["Filter"].firstMatch, "Filter menu") },
-                               { C.tap(C.any(app, "feed.clearAllNotifications"), "Clear All Notifications") }])
-                  }, expect: "Couldn't clear notifications"),
+                               { Self.menuRow(app, "Clear All Notifications") }])
+                  }, expect: "clear notifications"),
             Scene(id: "feed-mark-read-failed", args: Self.feed, faults: "feed.markAllRead=fail",
                   reach: { app in
                       C.steps([{ C.tap(app.buttons["Filter"].firstMatch, "Filter menu") },
-                               { C.tap(C.any(app, "feed.markAllRead"), "Mark All as Read") }])
-                  }, expect: "Couldn't mark notifications"),
+                               { Self.menuRow(app, "Mark All Notifications as Read") }])
+                  }, expect: "mark notifications"),
         ])
     }
 
