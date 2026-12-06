@@ -385,7 +385,7 @@ jobs:
         if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
         working-directory: ${{ env.WEB_SOURCE_ROOT }}/webviews
         run: |
-          bun install --frozen-lockfile >/dev/null
+          bash "$GITHUB_WORKSPACE/scripts/ci/bun-install.sh" --frozen-lockfile >/dev/null
           node scripts/check-duplicate-bindings.mjs
 
       # Without a consumer (inputs.publish false), a live base whose sources differ is the one build: it is the

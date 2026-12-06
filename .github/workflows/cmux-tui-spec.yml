@@ -1949,7 +1949,7 @@ jobs:
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: webviews
         run: |
-          bun install --frozen-lockfile
+          bash "$GITHUB_WORKSPACE/scripts/ci/bun-install.sh" --frozen-lockfile
           ./node_modules/.bin/playwright install --with-deps chromium
 
       - name: The wasm client against the daemon in Chromium
