@@ -1,0 +1,13 @@
+{
+  "expected": "abort",
+  "low_speed_abort": true,
+  "module_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "outcome": "git_exit",
+  "requests": 1,
+  "returncode": 128,
+  "seconds": 60.319,
+  "source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "valid": true,
+  "wall_seconds": 75,
+  "fixture_note": "Source identities redacted; duration and outcome retained from a real loopback HTTP stall probe."
+}
