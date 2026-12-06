@@ -1,5 +1,6 @@
 public import Foundation
 public import Observation
+import CmuxNextWakeups
 import os
 
 /// One ask acpmux recorded for the person at this Mac (`machine_read_grant.rs`): another of their
@@ -158,12 +159,11 @@ public final class ReadGrantAskModel {
     /// a person never has to press the same button twice because one write was dropped.
     static func sendAnswer(_ id: String, _ allow: Bool,
                            _ send: @MainActor (String, Bool) async -> Bool) async -> Bool {
-        var delay = 0.25
+        var backoff = Backoff(initial: .milliseconds(250), maximum: .seconds(2), jitter: 0.5)
         for attempt in 1...answerAttempts {
             if await send(id, allow) { return true }
-            guard attempt < answerAttempts, !Task.isCancelled else { break }
-            try? await Task.sleep(nanoseconds: UInt64(delay * Double.random(in: 0.5...1.5) * 1_000_000_000))
-            delay *= 2
+            guard attempt < answerAttempts else { break }
+            do { try await backoff.wait(owner: "read-grant-ask.answer") } catch { break }
         }
         return false
     }
