@@ -4,8 +4,8 @@ import { effectiveNumber } from "../inheritance";
 import { text } from "../strings";
 import { NumberField } from "./NumberField";
 import type { EditorProps } from "./types";
-import { rangeFill } from "../format";
 import { rangeDrag } from "../../../ui/rangeRelease";
+import { GlisseSlider } from "../glisseControls";
 
 /**
  * Slider + field. While the slider moves the page sends `preview` (never written); releasing
@@ -56,20 +56,20 @@ export function NumberEditor({ row, value, disabled, labelId }: EditorProps) {
   const inherited = drag === null && stored === null && known;
   return (
     <span className="number-editor" data-inherited={inherited ? "" : undefined}>
-      <input
+      {/* Glisse's Liquid Glass slider (glisseControls.tsx): the range input is its own, under a glass
+          thumb that lifts into a lens while held. */}
+      <GlisseSlider
         ref={slider}
-        type="range"
-        className="slider"
+        className="slider glisse-slider"
         min={range.min}
         max={range.max}
         step={range.step}
         value={current}
-        style={rangeFill(current, range.min, range.max)}
         // A range with no travel (Opacity over a picture whose legibility floor reaches its cap).
         disabled={disabled || range.min >= range.max}
         aria-labelledby={labelId}
-        onChange={(event) => {
-          const next = Math.min(Math.max(Number(event.currentTarget.value), range.min), range.max);
+        onValueChange={(raw) => {
+          const next = Math.min(Math.max(raw, range.min), range.max);
           pending.current = next;
           setDrag(next);
           store.preview(row.key, next);

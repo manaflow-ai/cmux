@@ -654,6 +654,7 @@ function AutomationForm({
       <label className="row-help autocloud-check">
         <input
           type="checkbox"
+          className="lg-checkbox"
           checked={spec.action.postBack !== "none"}
           aria-label={t("settingsWindow.autocloud.form.postBack")}
           data-autocloud-postback=""
@@ -664,6 +665,7 @@ function AutomationForm({
       <label className="row-help autocloud-check">
         <input
           type="checkbox"
+          className="lg-checkbox"
           checked={spec.action.openPr === true}
           aria-label={t("settingsWindow.autocloud.form.openPr")}
           data-autocloud-openpr=""
