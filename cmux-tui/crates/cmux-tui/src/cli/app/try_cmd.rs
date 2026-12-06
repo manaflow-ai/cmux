@@ -1178,8 +1178,8 @@ fn run_try(
             // The nightly-live channel into a Team-signed app (its own bin/cmux runs this, from the
             // daemon updater) takes the tree's Team-signed set and checks each file's Team ID.
             let team = live_only && cmux_link::app_caller::signed_app_build();
-            let result =
-                if team { team_files(files, &live, &base) } else { Ok(files) }.and_then(|files| {
+            let result = if team { team_files(files, &live, &base, store) } else { Ok(files) }
+                .and_then(|files| {
                     try_live_checked(
                         &app,
                         &files,
@@ -1197,18 +1197,14 @@ fn run_try(
 }
 
 /// `files` from the tree's Team-signed set the live file names (`tree_key`), else why not.
-fn team_files(files: Vec<Wanted>, live: &Live, base: &str) -> Result<Vec<Wanted>, String> {
-    let Live::Found(payload) = live else {
-        return Err("the live file is missing".to_owned());
-    };
-    let key = live::tree_key(payload.tree_key.as_deref()).ok_or(
-        "this Team-signed app takes only a Team-signed build, and the live file names no tree",
-    )?;
-    let body = live::get_small(&live::team_signed_url(base, key), live::LIVE_MAX_BYTES)?
-        .ok_or_else(|| format!("tree {key} has no Team-signed set yet"))?;
-    let completion: Value = serde_json::from_slice(&body)
-        .map_err(|error| format!("the Team-signed set of tree {key}: {error}"))?;
-    live::team_signed(files, key, &completion, base)
+fn team_files(
+    files: Vec<Wanted>,
+    live: &Live,
+    base: &str,
+    store: &Store,
+) -> Result<Vec<Wanted>, String> {
+    let Live::Found(payload) = live else { return Err("the live file is missing".to_owned()) };
+    live::team_files_from_live(files, payload, base, store)
 }
 
 /// Refuses a file not signed with this build's Team ID.

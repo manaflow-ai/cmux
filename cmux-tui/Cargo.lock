@@ -16,6 +16,7 @@ dependencies = [
  "anyhow",
  "arc-swap",
  "async-trait",
+ "aws-lc-rs",
  "axum",
  "backtrace",
  "base64",
@@ -3304,6 +3305,7 @@ dependencies = [
 name = "cmux-server"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "base64",
  "cmux-build-space",
  "cmux-cloud-environment",
@@ -3311,6 +3313,7 @@ dependencies = [
  "cmux-json",
  "cmux-link",
  "cmux-server-core",
+ "cmux-signed-envelope",
  "cmux-tui-util",
  "flate2",
  "futures-util",
@@ -4065,6 +4068,7 @@ dependencies = [
  "acpmux-tui",
  "anyhow",
  "async-trait",
+ "aws-lc-rs",
  "axum",
  "backtrace",
  "base64",
@@ -4145,6 +4149,7 @@ dependencies = [
  "cmux-server-core",
  "cmux-sign-clone-sweep",
  "cmux-signed-bundle",
+ "cmux-signed-envelope",
  "cmux-stack-auth",
  "cmux-sync",
  "cmux-tag-cache",

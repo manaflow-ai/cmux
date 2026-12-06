@@ -483,8 +483,14 @@ fn check(
         Look::Take { commit, committed_at } => (commit, committed_at),
     };
     team_set_ready(cmux_link::app_caller::signed_app_build(), payload.tree_key.as_deref(), |key| {
-        let url = live::team_signed_url(&live::files_base(), key);
-        live::get_small(&url, live::LIVE_MAX_BYTES).map(|body| body.is_some())
+        live::fetch_team_signed_completion(
+            &live::files_base(),
+            key,
+            &store.root,
+            &cmux_host::updater::channel::trusted_keys(),
+            &[],
+        )
+        .map(|completion| completion.is_some())
     })
     .map_err(|why| format!("{} {why}", short(&commit)))?;
     let now_ms = super::now().saturating_mul(1000);
