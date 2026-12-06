@@ -430,14 +430,12 @@ public final class LiveCoordinator {
             }
         }
         AgentSessionDirectory.shared.newChatPicker = { [weak self] macID, harness in
-            guard let self, !macID.isEmpty else { return nil }
-            let owner = self.sessions[macID]
+            guard self != nil, !macID.isEmpty else { return nil }
             let read: NewChatPicker.Read = { [weak self] in
                 guard let self else { return LiveCoordinator.noChoices() }
                 return self.newChatChoices(macID: macID, harness: { harness })
             }
-            let fullAccess: @MainActor () -> Bool = { [weak owner] in owner?.acpmux.fullAccess ?? false }
-            return NewChatPicker(read: read, fullAccess: fullAccess)
+            return NewChatPicker(read: read)
         }
         serveMacStarts()
         AgentSessionDirectory.shared.makeSource = { [weak self] summary in
@@ -519,7 +517,6 @@ public final class LiveCoordinator {
                 return self.newChatChoices(macID: macID, harness: tabHarness)
             }
         }
-        let fullAccess: @MainActor () -> Bool = { [weak owner] in owner?.acpmux.fullAccess ?? false }
         let hooks = StartOnSendAgentSource.Hooks(
             startWith: startWith,
             sessionSource: { [weak self, weak owner] session in
@@ -537,7 +534,15 @@ public final class LiveCoordinator {
                 return ready && owner.creation.canManage(on: owner.macID)
             },
             choices: choices,
-            fullAccess: fullAccess)
+            trust: { [weak owner] cwd in
+                guard let owner else { throw LinkError(code: "offline", message: "Not connected to the Mac") }
+                try await owner.acpmux.trustFolder(cwd)
+            },
+            markedUntrusted: { [weak owner] cwd in
+                // A read that fails asks the question, as before; the Mac records the answer.
+                guard let owner else { return false }
+                return (try? await owner.acpmux.isMarkedUntrusted(cwd)) == true
+            })
         // Read at Send from the Mac's daemon (`identify`), never the host's `version` list, which
         // names no daemon feature: that read made every current Mac say "Update cmux" (2026-12-04).
         let source = StartOnSendAgentSource(summary: summary, macName: macName, supported: { [weak owner] in

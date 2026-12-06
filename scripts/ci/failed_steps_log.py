@@ -85,6 +85,8 @@ def _lead(texts: list[str], lines: list[str], header: int, floor: int, window=No
 # base log went unplaced and every PR's red of that job was refused with "does not map one to one onto its steps".
 # The runner's own fixed text, never a test, an error or a header: _aligned_starts does not time a section by it.
 # Only these exact lines; any other line out of its step's times still places nothing.
+HOOK_STEPS = ("Set up runner", "Complete runner")
+HOOK_HEADER = re.compile(r"^##\[group\]Run '/[^'\n]+'$")
 RUNNER_HOOK_NOTICE = re.compile(r"^A job (?:started|completed) hook has been configured by the self-hosted runner "
                                 r"administrator$")
 
@@ -235,7 +237,16 @@ def _one_to_one_starts(steps: list[dict], lines: list[str], texts: list[str], wi
     starts = [n for n, text in enumerate(texts) if STEP_START.match(text)]
     if not starts or len(starts) != len(steps) - 2:  # no printing step (2 steps, 0 headers) proves nothing: not []
         return None
-    opened, closed = sorted(start for start, _ in windows[1:-1]), sorted(end for _, end in windows[1:-1])
+    # The runner's job hooks ("Set up runner", "Complete runner") open with `Run '/path/hook.sh'` and share a second
+    # with the step next to them (cmux-infra#417, #537, #566, 2026-12-06: fork-guard.sh at 11:55:13.38 in "Set up
+    # runner"'s and the checkout's seconds, job-completed.sh at 11:58:12.21 in the post step's and "Complete runner"'s):
+    # their windows never count toward another step's "exactly one window holds this stamp", and a hook is placed by
+    # its own window and its fixed header shape alone. Any other step still needs its stamp in exactly one window.
+    def is_hook(k: int) -> bool:
+        return (str(steps[k].get("name") or "") in HOOK_STEPS
+                and bool(HOOK_HEADER.match(texts[starts[k - 1]])))
+    counted = [k for k in range(1, len(steps) - 1) if not is_hook(k)]
+    opened, closed = sorted(windows[k][0] for k in counted), sorted(windows[k][1] for k in counted)
     for k, n in enumerate(starts, 1):
         name = str(steps[k].get("name") or "")  # step-name: validate
         header = texts[n].removeprefix("##[group]")
@@ -250,7 +261,7 @@ def _one_to_one_starts(steps: list[dict], lines: list[str], texts: list[str], wi
         if at is None or not windows[k][0] <= at < windows[k][1]:
             return None
         # The windows holding AT: those opened at or before it less those closed at or before it.
-        if bisect.bisect_right(opened, at) - bisect.bisect_right(closed, at) != 1:
+        if not is_hook(k) and bisect.bisect_right(opened, at) - bisect.bisect_right(closed, at) != 1:
             return None
     return starts
 
@@ -283,6 +294,10 @@ def _aligned_starts(steps: list[dict], lines: list[str], texts: list[str], windo
     expected = []
     for step in printing:
         want = headers.get(step.get("number"))
+        if want is None and str(step.get("name") or "") in HOOK_STEPS:
+            # The runner's job hooks are no workflow step, so the workflow gives them no header: theirs is always
+            # `Run '/path/hook.sh'`. Not cross-checked against the jobs API.
+            want = ("Run '/", False, False)
         if not (isinstance(want, tuple) and len(want) == 3 and isinstance(want[0], str) and want[0]):
             return None
         expected.append(want)

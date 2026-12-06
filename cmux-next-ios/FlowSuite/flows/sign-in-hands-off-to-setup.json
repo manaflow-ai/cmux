@@ -19,7 +19,7 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAuth/CmuxMobileAuthModel.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ScreenHandoff.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellView.swift",
-    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ConversationsHome.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefHome.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/HomeNewMessage.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Ghostty/TerminalEngineWarmup.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/StressCodexMac.swift",
