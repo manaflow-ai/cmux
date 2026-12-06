@@ -165,6 +165,42 @@ async fn with_every_owner_down_nothing_is_sent_and_the_call_says_why() {
     assert!(owners.records().iter().all(|r| r.healthy == Some(false)));
 }
 
+/// 2026-12-06 16:27-16:41Z: while the owners' daemon restarted, every open was refused
+/// and the forward closed the client's socket unanswered. lane-gh, still writing a long
+/// upload_pack request, got "[Errno 32] Broken pipe", read it as a dropped answer and asked by
+/// rid six times. Now a call no owner took is answered busy, and its request is read to the end.
+#[tokio::test]
+async fn a_call_no_owner_took_reads_busy_instead_of_a_broken_pipe() {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = daemon(dir.path(), vec![("cp-1", Broker::Refused)]);
+    let gone = dir.path().join("no-daemon.sock");
+    for daemon_at in [sock, gone] {
+        let owners = Owners::new(&names(&["cp-1", "cp-2"]), None);
+        let (a, b) = UnixStream::pair().unwrap();
+        // Longer than the early bytes: the rest is still being written when the owners refuse.
+        let args = json!({"request": "A".repeat(4 * EARLY_BYTES)});
+        let request = format!("{}\n", json!({"op": "call", "tool": "upload_pack", "args": args}));
+        let client = async move {
+            let (read, mut write) = b.into_split();
+            // A first piece within the early-bytes wait, the rest after it, as a slow writer.
+            let (head, rest) = request.as_bytes().split_at(1024);
+            write.write_all(head).await.unwrap();
+            tokio::time::sleep(FIRST_BYTES_WAIT * 2).await;
+            write.write_all(rest).await.expect("the whole request is written");
+            let mut line = String::new();
+            BufReader::new(read).read_line(&mut line).await.unwrap();
+            line
+        };
+        let (carried, line) = tokio::join!(carry_any(a, &owners, &daemon_at), client);
+        assert!(carried.unwrap_err().to_string().contains("no owner's broker reachable"));
+        let answer: Value = serde_json::from_str(line.trim_end()).expect("one answer line");
+        assert_eq!(answer["ok"], false);
+        let error = answer["error"].as_str().unwrap();
+        assert!(error.starts_with("busy:") && error.contains("nothing was started"), "{error}");
+        assert_eq!(answer["retry_after"], 2);
+    }
+}
+
 // RFD 0060 Weft move 3: a session is pointed at the daemon-held forward only while an owner's
 // broker answered its last check, so a forward with no broker behind it never takes a session off
 // the ssh socket.
