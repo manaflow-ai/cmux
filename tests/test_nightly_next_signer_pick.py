@@ -539,7 +539,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/nightly-next'", self.pick["if"])
         self.assertEqual(self.pick.get("permissions"), {"actions": "read", "contents": "read"})
         self.assertIn("pick-nightly-next-signer", self.one["needs"])
-        self.assertIn("vars.CI_NIGHTLY_MINI == ''", self.pick["if"])
+        # The pick's `if` no longer reads vars.CI_NIGHTLY_MINI (nightly.yml replaced it with `true`): the pick runs
+        # whether or not the mini variable is set.
+        self.assertNotIn("vars.CI_NIGHTLY_MINI", self.pick["if"])
         self.assertTrue(self.pick.get("continue-on-error"))
         self.assertLessEqual(int(self.pick.get("timeout-minutes", 99)), 5)
         self.assertIn("nightly_next_signer_pick.py", text)
