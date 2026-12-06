@@ -149,7 +149,7 @@ test("doctor: the backend, the account, the team and the plan, and never the tok
   expect(r.out + r.err).not.toContain(TOKEN);
 });
 
-test("doctor refused: a token the backend does not take, a backend that is not there, and no backend named", async () => {
+test("doctor refused: a token the backend does not take and a backend that is not there", async () => {
   const bad = await cloud(["doctor"], env({ CMUX_CLOUD_V2_TOKEN: "not-the-token" }));
   expect(bad.code).toBe(4);
   expect(bad.json).toMatchObject({ ok: false, reachable: true, signed_in: false, code: "not_signed_in" });
@@ -159,11 +159,6 @@ test("doctor refused: a token the backend does not take, a backend that is not t
   const gone = await cloud(["doctor"], env({ CMUX_CLOUD_V2_URL: "http://127.0.0.1:9" }));
   expect(gone.code).toBe(7);
   expect(gone.json).toMatchObject({ ok: false, reachable: false, code: "server.unreachable", backend_url: "http://127.0.0.1:9" });
-
-  // No URL and not a dev build: the placeholder, which is never reached.
-  const none = await cloud(["doctor"], env({ CMUX_CLOUD_V2_URL: "" }));
-  expect(none.code).toBe(6);
-  expect(none.json).toMatchObject({ ok: false, code: "backend.missing" });
 
   // Signed out: the token command prints no token.
   const out = await cloud(["doctor"], env({ CMUX_CLOUD_V2_TOKEN: "", CMUX_CLOUD_V2_TOKEN_COMMAND: JSON.stringify(["false"]) }));

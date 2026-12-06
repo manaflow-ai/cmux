@@ -52,6 +52,9 @@ pub mod sealed_notify;
 pub mod services;
 pub mod site_data;
 pub mod size_release;
+pub mod standby;
+pub mod standby_helper;
+pub mod standby_setup;
 pub mod surface;
 pub mod traffic;
 

@@ -234,6 +234,28 @@ extension AppStore {
                 WorkspaceLayout.Pane(id: 1, tabIDs: generated.map(\.id), activeTabID: generated[0].id, isFocused: true),
             ], root: .pane(1))])
         }
+        // CMUX_MOBILE_MOCK_STRIP_TITLES=KIND:TITLE|KIND:TITLE...: one pane of exactly those tabs instead
+        // (KIND terminal, agent or browser; "_" stands for a space), the titles agents set themselves
+        // ("bakery-site", "Claude Code"), for the top bar's captures (NewTabTitleFitUITests). The current
+        // tab is the last unless CMUX_MOBILE_MOCK_STRIP_ACTIVE=N (from 0) names another.
+        let environment = ProcessInfo.processInfo.environment
+        if let spec = environment["CMUX_MOBILE_MOCK_STRIP_TITLES"], !spec.isEmpty {
+            let tabs = spec.split(separator: "|").enumerated().map { i, entry in
+                let parts = entry.split(separator: ":", maxSplits: 1).map(String.init)
+                let kind = WorkspaceTab.Kind(rawValue: parts.first ?? "") ?? .terminal
+                let title = (parts.count > 1 ? parts[1] : parts[0]).replacingOccurrences(of: "_", with: " ")
+                return WorkspaceTab(id: "t-strip-n\(i)", kind: kind, title: title, subtitle: folder,
+                                    harness: kind == .agent ? "codex" : nil,
+                                    url: kind == .browser ? URL(string: "http://localhost:5173") : nil)
+            }
+            let active = environment["CMUX_MOBILE_MOCK_STRIP_ACTIVE"].flatMap(Int.init).map { min(max(0, $0), tabs.count - 1) }
+                ?? tabs.count - 1
+            workspace.tabs = tabs
+            workspace.activeTabID = tabs[active].id
+            workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
+                WorkspaceLayout.Pane(id: 1, tabIDs: tabs.map(\.id), activeTabID: tabs[active].id, isFocused: true),
+            ], root: .pane(1))])
+        }
         return workspace
     }
 
