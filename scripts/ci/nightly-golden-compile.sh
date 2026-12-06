@@ -28,10 +28,13 @@ source scripts/cmux-next/lib/swift-size-opt.sh
 size_opt_args=()
 while IFS= read -r setting; do size_opt_args+=("$setting"); done < <(swift_size_opt_xcodebuild_args)
 # The managed fleet compilation cache, as the nightly's first build uses it; a host without it builds uncached.
-cache_settings=()
-while IFS= read -r setting; do cache_settings+=("$setting"); done < <(bash scripts/ci/fleet-compilation-cache.sh 2>/dev/null || true)
 derived="${CMUX_GOLDEN_DERIVED_DATA:-$HOME/Library/Caches/cmux-golden-compile/derived-data}"
 mkdir -p "$derived"
+# fleet-compilation-cache.sh maps this DerivedData to /^dd in the cache keys, so it must be exported before the
+# script runs: a DerivedData outside the checkout otherwise keeps its absolute path in every key and never hits.
+export CMUX_FLEET_CAS_DERIVED_DATA="$derived"
+cache_settings=()
+while IFS= read -r setting; do cache_settings+=("$setting"); done < <(bash scripts/ci/fleet-compilation-cache.sh 2>/dev/null || true)
 # Compile only: the Rust helper phases and the zig build are the nightly's own steps (deferred, as there). No web
 # bundles are built here, so the "Verify web bundles" phase is told so (CMUX_WEB_BUNDLES_OPTIONAL=1, the project's
 # knob for compile-only builds); without it run 47474858747 compiled for 51 min, then failed on that phase alone.
