@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SharedBrowser, alive, answers, readShared, serveShared, sharedMachine, sharedProxyFile, sharedUsername } from "../apps/cmux-bridge/src/browser-shared.ts";
+import { SharedBrowser, alive, daemonOf, answers, readShared, serveShared, sharedMachine, sharedProxyFile, sharedUsername } from "../apps/cmux-bridge/src/browser-shared.ts";
 import { BrowserProxy, type Tunnel } from "../apps/cmux-bridge/src/browser.ts";
 import { selfCommand, sharedBrowserFromEnv } from "../apps/cmux-bridge/src/config.ts";
 
@@ -211,3 +211,31 @@ test("started for real: a process of its own, not left under the one that starte
   for (let i = 0; i < 50 && alive(at.pid); i++) await new Promise((r) => setTimeout(r, 100));
   expect(alive(at.pid)).toBe(false);
 }, 60_000);
+
+test("the proxy follows the daemon, not the agent host a chat's bridge runs under", () => {
+  // What `ps` shows for a bridge of the app: bridge -> `cmux acp __agent-host` (ends with the idle chat) -> daemon.
+  const table: Record<number, { ppid: number; command: string }> = {
+    300: { ppid: 200, command: "/Applications/cmux.app/Contents/Resources/bin/cmux acp __agent-host" },
+    200: { ppid: 100, command: "/Applications/cmux.app/Contents/Resources/bin/acpmux daemon run --ready-fd 3" },
+    100: { ppid: 1, command: "/Applications/cmux.app/Contents/MacOS/cmux" },
+  };
+  const lookup = (pid: number) => table[pid];
+  expect(daemonOf(300, lookup)).toBe(200);
+  // Started by something else (a shell, a test): its parent, as before.
+  expect(daemonOf(200, lookup)).toBe(200);
+  // An agent host whose parent is gone already (adopted by launchd), and a parent `ps` cannot show: the parent.
+  expect(daemonOf(301, (pid) => (pid === 301 ? { ppid: 1, command: "cmux acp __agent-host" } : undefined))).toBe(301);
+  expect(daemonOf(999, () => undefined)).toBe(999);
+  // For real: this test's parent is no agent host.
+  expect(daemonOf(process.ppid)).toBe(process.ppid);
+});
+
+test("a bridge that names no owner writes the daemon it found, so the proxy outlives the chat's agent host", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cv2-shared-"));
+  const file = join(dir, "browser-proxy-o.json");
+  const browser = new SharedBrowser({ file, start: () => {}, fallback: new BrowserProxy(echoDial([])), waitMs: 50 });
+  await browser.route("m_1");
+  expect(readFileSync(`${file}.owner`, "utf8")).toBe(String(daemonOf(process.ppid)));
+  browser.close();
+  rmSync(dir, { recursive: true, force: true });
+});

@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -20,6 +20,12 @@ import { BrowserProxy, type BrowserRoute, type Dial } from "./browser.ts";
 // nothing running under it; hub/idle_census.rs), and it ends by itself: when another proxy has the
 // state file, when the file is gone, or when the daemon that owned its bridges is gone and no tab
 // has used it for half an hour (two minutes when none ever did).
+//
+// "The daemon" is not the bridge's parent. The daemon starts a bridge under an agent host
+// (`cmux acp __agent-host`), one per harness, which ends with its idle chat like the bridge does.
+// A proxy that followed that process ended two minutes after the chat went quiet, and the browser
+// tab opened beside the chat said "cmux is not connected to Cloud" from then on. `daemonOf` looks
+// past agent hosts.
 
 /** What the state file holds. `port` 0: its proxy is still starting. */
 export type SharedProxyState = { pid: number; port: number; secret: string };
@@ -82,6 +88,33 @@ export function answers(port: number, ms = 1000): Promise<boolean> {
   });
 }
 
+/** A process's parent and command line, or nothing when it is gone or `ps` is not there. */
+export type ProcessLookup = (pid: number) => { ppid: number; command: string } | undefined;
+
+const psLookup: ProcessLookup = (pid) => {
+  try {
+    const out = spawnSync("/bin/ps", ["-o", "ppid=,args=", "-p", String(pid)], { encoding: "utf8", timeout: 2000 }).stdout ?? "";
+    const m = /^\s*(\d+)\s+(.*)$/.exec(out.split("\n")[0] ?? "");
+    return m ? { ppid: Number(m[1]), command: m[2]! } : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The process whose life the shared proxy follows, for a bridge whose parent is `ppid`: the daemon. An agent
+ * host between the two (`… __agent-host`) is looked past; anything else, or a lookup that fails, is `ppid`.
+ */
+export function daemonOf(ppid: number, lookup: ProcessLookup = psLookup): number {
+  let pid = ppid;
+  for (let i = 0; i < 4; i++) {
+    const at = lookup(pid);
+    if (!at || !/(^|\s)__agent-host(\s|$)/.test(at.command) || at.ppid <= 1) break;
+    pid = at.ppid;
+  }
+  return pid;
+}
+
 const serving = async (state: SharedProxyState | undefined): Promise<boolean> => Boolean(state && state.port && alive(state.pid) && (await answers(state.port)));
 
 const ownerFile = (file: string) => `${file}.owner`;
@@ -117,7 +150,7 @@ export class SharedBrowser {
       start: (file: string) => void;
       fallback: BrowserProxy;
       log?: (line: string) => void;
-      /** The process whose life the proxy follows: the daemon that started this bridge. */
+      /** The process whose life the proxy follows: the daemon that started this bridge (`daemonOf` its parent). */
       owner?: number;
       waitMs?: number;
     },
@@ -146,7 +179,7 @@ export class SharedBrowser {
     const { file } = this.d;
     try {
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-      writeFileSync(ownerFile(file), String(this.d.owner ?? process.ppid), { mode: 0o600 });
+      writeFileSync(ownerFile(file), String(this.d.owner ?? daemonOf(process.ppid)), { mode: 0o600 });
       let state = readShared(file);
       if (await serving(state)) return state;
       this.d.start(file);
