@@ -16,6 +16,30 @@ Additions go into both lists together with a section here. Chief's
 conversation commands are not on this list: they have their own service and
 policy (see `chief` below).
 
+## A paired phone has the Mac app's own powers (2026-12-05)
+
+Aziz, with Lawrence and Leo, 2026-12-05: a paired iPhone must not be restricted beyond the
+Mac's initial pairing approval. Pairing (the `auth` service below: the person allows the
+phone on the Mac, or the Mac's own dev auto-approve for its own tag) is the phone's only gate.
+This supersedes every "a phone may not" rule further down that the Mac app's own pane may do;
+where a section below says otherwise, this section wins.
+
+- **acpmux:** a phone's own credential (`Role::Phone`) is served as the Mac app's own pane
+  (`Origin::LocalApp` with `ConnAuth::Device`, `server/pairing.rs` `origin_of`), not as a Web
+  client. So no Web folder roots (any folder of the Mac, home included), no forced asking modes
+  or asking policy (auto and bypass modes, as on the Mac), lasting grants ("Always allow",
+  "switch to auto mode"), `acp.trust.set`, opencode and the codex-acp adapter, and every chat
+  setting the Mac's pane can set. The phone's prompt through the local relay
+  (`via: cloud-mobile`) is held to the same rules as the Mac's own.
+- **The phone app** offers what the Mac offers (#75554, "an approved phone hides, filters and
+  refuses nothing on its own").
+- **What stays the Mac app's own limit:** what the app's pane itself cannot send (MCP servers,
+  spawn env and routes in `session/new`, token rotation, peer add and remove, the GitHub broker)
+  stays unix-socket only, for the phone as for the app. The person's per-chat phone visibility
+  (Settings > Mobile, `SessionExposure`) is their own choice and stays.
+- **Taking it back:** removing the phone on the Mac (Settings > Mobile > Remove) revokes its
+  credential, as before.
+
 ## Who the peer is
 
 - **Admission.** A link starts only from a dial whose `fromUserId` is the Mac's
@@ -528,8 +552,10 @@ recent folders and a typed path (Open Folder…), and `file` read only inside
 those. Code: `folders.rs` (hostd), `MacFolderAccess.swift` and
 `MacFolderBrowsing.swift` (phone), PROTOCOL.md `folders`.
 
-- **The person's consent on the phone, per Mac.** The first time a flow needs
-  a Mac's folders (New Workspace > Browse Folders…), the phone asks with a
+- **No second question (2026-12-05).** Browse Folders… opens at once on a paired phone; the
+  first-use alert below is gone (pairing is the only gate, see the top of this file). The
+  per-Mac Don't Allow in Settings > Folders on Macs still closes it. Before 2026-12-05: the
+  first time a flow needed a Mac's folders, the phone asked with a
   system alert, "Allow “cmux” to see folders on “<Mac>”?", Allow or Don't
   Allow. The answer is kept per Mac by its device id and shown and changed in
   Settings > Folders on Macs (Ask, Allow, Don't Allow). Allow All Macs there (and
@@ -1116,9 +1142,10 @@ same set of folders as `file`'s tab-folder rule (`feat-cnx-ios-fileroots`).
   turn off or the account signs out, reconnecting once to deliver it
   (`MobileHostApproverSync.rootsClearPending`); the list is memory only and goes with
   acpmux.
-- **What stays refused:** the phone still sends no `cwd` to the daemon, no
+- **What stayed refused until 2026-12-05** (lifted by "A paired phone has the Mac app's own
+  powers" at the top): the phone sent no `cwd` to the daemon, no
   command, argv, env, mode or permission policy other than `ask`; opencode and the
-  codex-acp adapter stay refused families (`web_modes.rs`; Codex on the app-server
+  codex-acp adapter were refused families (`web_modes.rs`; Codex on the app-server
   bridge starts in its asking mode, round 2); MCP servers stay empty. On a Mac
   older than the app tab start, the phone's own guard says why before it asks: a
   workspace whose folder is the home folder (or above) gets "Agent chats start in
@@ -1648,6 +1675,9 @@ CmuxMobileWorkspaces `duplicateWorkspace`.
 
 ### `acpmux`: opencode stays refused (round 3 re-check)
 
+Superseded 2026-12-05 for a paired phone: it is served as the Mac's own pane, which starts
+opencode (see the top of this file). The analysis below still holds for a Web client.
+
 opencode v1.19.0 cannot be forced to ask from outside. Its own config sources (global, org,
 managed, MDM, agent files) merge after anything a launcher sets, or are appended after it,
 and rules match last-wins. Custom tools, plugins, MCP tools and command templates run
@@ -1824,6 +1854,39 @@ token to that origin, so the origin is allowlisted in each app, not only in the 
 - **Visible:** Settings > Developer > Cloud backend (phone), Settings > Accounts (Mac), the DEBUG
   readiness receipt's `cloud_backend` and the Mac's `auth.status`; the hand-off checks both apps
   report the asked-for origin.
+
+## The performance dashboard (DEBUG and Demo builds, `aziz/ios-ws-list-perf`)
+
+Settings > Developer > Performance can serve a live dashboard of the app's own measurements to a
+browser on the person's Mac (`PerfServer`, port 17355 to 17359). It is the app's one listener that is not
+bound to loopback, so its bounds are written here.
+
+- **Who can reach it.** It is compiled only into DEBUG and Demo builds, and listens only while the
+  person has turned the Performance Monitor on (off by default, `devswitch.perf.monitor`) and the app
+  is in front. A peer whose address is not private (loopback, link-local, RFC 1918, 100.64.0.0/10,
+  fc00::/7, fe80::/10) is closed before a byte is read, and it never listens on the cellular
+  interface. It advertises nothing (no Bonjour): the person reads the address off the Settings page.
+  A first bind never asks for address reuse, so no other app can share the port; a rebind of the
+  port it listened on in the last minute (the app came back from the background) asks for reuse,
+  as the loopback listeners above do, so the dashboard keeps its address.
+- **Which requests it takes.** The `Host` must name the phone by an address, `localhost`, a
+  one-word name, a `.local` name or a tailnet's `.ts.net` name: a DNS-rebinding page names its own
+  site and is refused, so a page of another site can neither read the numbers nor start the bench.
+- **What it answers.** GET: the monitor's numbers (CPU, memory, frames, stalls, the Workspaces
+  list's counts and layout shifts), the phone's model, iOS version and the build's bundle id and
+  version, the stress bench's runs, and, for a main thread held 12 ms or more, the names of the
+  functions it was running (the app's and the system's code symbols, or a system library's name
+  and a place in it, never an argument or a value), with those holds added up by the app's
+  innermost function on the stack. No workspace, title, chat, path, account or token: an event's detail names a row only
+  when it is one of the bench's own fake rows.
+- **What it does.** POST starts or stops the Workspaces stress bench, which lists a fake Mac's rows
+  in the app and sends nothing to a real Mac. A POST needs the `X-Cmux-Perf` header: a page of
+  another site cannot send it without a CORS preflight, and the server answers no preflight. A POST
+  that carries an `Origin` other than the server's own is refused too.
+- **Limits.** A request is at most 16 KiB and one connection answers one request, with no body
+  read. There is no authentication beyond the above: anyone on the same private network can read
+  the numbers and start the bench while the monitor is on. That is the reason it is off by default
+  and absent from Release, TestFlight and App Store builds.
 
 ## Notification replies: the mailbox, sealed pushes and terminal input (`feat-cmux-next-ios-push-fallback`)
 
