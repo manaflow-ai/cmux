@@ -650,7 +650,8 @@ def main():
                # by name, and this one sorts first, so the Devices captures show its row on top
                # (step 423a0bae's showed only other Macs) and name no host.
                CMUX_NEXT_MOBILE_DEVICE_NAME=RIG_MAC_NAME,
-               CMUX_NEXT_SOCKET_MODE="automation")
+               CMUX_NEXT_SOCKET_MODE="automation",
+               CMUX_NEXT_ACPMUX_ROOT=app_acpmux_root())
     # The theme-file leg's folder: `themes/` beside the rig's cmux-next.json (ThemeFileSetting).
     themes_dir = os.path.join(rig, "themes")
 
@@ -3069,6 +3070,22 @@ def scanner(udid, shot):
             return f"camera off, {shot('phone-scanner-camera-off')}"
         nodes.extend(node.get("children") or [])
     return "no \"Scan QR on your Mac\" row (settings.scanMacCode) on this build"
+
+
+def app_acpmux_root(environ=None):
+    """The `~/.acpmux` the rig's Mac app uses (CMUX_NEXT_ACPMUX_ROOT, read by a Debug app): this run's HOME's.
+
+    The app reads `~/.acpmux` from the account's home (FileManager.homeDirectoryForCurrentUser), and the
+    daemon it starts reads it from HOME, which is the run's own. Left to that, a run had two acpmux daemons
+    for one build: the app's (with hostd and the phone on it) under the account's home, and the daemon's
+    under the run's, where every agent chat the Mac starts is made. hostd's side query for such a chat asked
+    the app's daemon, which has no such chat, and refused each phone request naming it ("Session exposure
+    could not be resolved"): the phone never attached and its first prompt was never sent (#74771's runs 9
+    to 16, 2026-12-06). One root makes them one daemon, as on a person's Mac, where HOME is the account's.
+    """
+    environ = os.environ if environ is None else environ
+    home = environ.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+    return os.path.join(home, ".acpmux")
 
 
 def collect(support, out, note):
