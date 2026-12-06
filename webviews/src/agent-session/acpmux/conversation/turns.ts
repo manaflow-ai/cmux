@@ -1736,13 +1736,16 @@ export function sameShape(a: unknown, b: unknown, depth: number): boolean {
 /// place falls (before the work, inside it, at its end, between their steers and replies): a line
 /// before or after it, whichever is fewer rows away (earlier on a tie). Leo, 2026-11-29: "ok i just saw "8 new messages" settle in between two of my
 /// steered messages instead of going on the closest worked for. new or old, doesn't matter".
-/// With no "Worked for" the divider stays put.
+/// With no "Worked for" the divider stays put. It never rides up over a reply in sight: the person read
+/// it, so a line there drew a turn they had read as new, one turn early on every return after a whole
+/// turn was read (4f74ed0459f0 dropped this stop of 4bbb9ed9d074's along with the steers').
 function sinceAboveWorked(body: AcpmuxRow[]): AcpmuxRow[] {
   const at = body.findIndex((row) => row.kind === SINCE_DIVIDER);
   if (at < 0) return body;
   let before = at - 1;
-  // ends: `before` falls by one each pass, stopping at a Worked line or below 0.
-  while (before >= 0 && body[before]!.kind !== WORKED) before -= 1;
+  // ends: `before` falls by one each pass, stopping at a Worked line, a reply in sight (-1) or below 0.
+  while (before >= 0 && body[before]!.kind !== WORKED)
+    before = isReply(body[before]!) && !body[before]!.foldedReply ? -1 : before - 1;
   let after = at + 1;
   // ends: `after` rises by one each pass, stopping at a Worked line or the body's end.
   while (after < body.length && body[after]!.kind !== WORKED) after += 1;
