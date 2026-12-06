@@ -3,14 +3,14 @@
 
 Leo, 2026-11-29: "minimal wall time + minimal resource usage + maximum signal for ci". With `ready-to-land` on a PR
 into feat-cmux-next, every later push (update-branch, a base merge, a mid-lane fix) ran linux, web-browser,
-ios-runner, ios and mac again. CI_PR_LINUX_AT_LAND=1 already made linux run only on the `labeled` event that adds the
+ios and mac again. CI_PR_LINUX_AT_LAND=1 already made linux run only on the `labeled` event that adds the
 label; CI_PR_FULL_AT_LAND=1 does it for the whole heavy set. Unset, nothing changes. Land-judge pulses ready-to-land at
 the head it lands (leo-workspace tools/land_judge/gh_label.py pulse_label_command), so the land head still runs every
 heavy job; forks and other bases keep running on every push.
 
-The `ios` job (the iPhone app build and its kit tests) and `ios-runner` (the job that picks its Mac) are not among them
-any more: since #72470 (2026-12-02) no pull request builds the iPhone app, at any event, label or base, so none picks a
-Mac for it either; a push of feat-cmux-next and a dispatch still do both.
+The `ios` job (the iPhone app build and its kit tests) is not among them any more: since #72470 (2026-12-02) no pull
+request builds the iPhone app, at any event, label or base; a push of feat-cmux-next and a dispatch still do. Its Mac
+is granted by the CI controller (CI v2), so no picker job runs beside it.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github/workflows/pr-pipeline.yml"
 HEAVY = ("linux", "web-browser", "mac")
 # Jobs that never run on a pull request (#72470: a pull request does not build the iPhone app, nor pick its Mac).
-NEVER_ON_A_PULL_REQUEST = ("ios-runner", "ios")
+NEVER_ON_A_PULL_REQUEST = ("ios",)
 REPO = "manaflow-ai/cmux"
 
 

@@ -3680,15 +3680,6 @@ class IOSRouting(unittest.TestCase):
         self.assertTrue(live(1, 1, "iphone").persistent)
         self.assertFalse(live(0, 0, "iphone").persistent)
 
-    def test_matrix_nightly_dispatch_may_take_the_owned_pool(self):
-        # The nightly arrives as a workflow_dispatch from main's copy (cmux#40397): GitHub fires
-        # `schedule` only from the default branch, so this file's own cron never runs.
-        steps = yaml.safe_load((WORKFLOWS / "ios-reliability-matrix.yml").read_text())["jobs"]["runner"]["steps"]
-        mint = next(step for step in steps if step.get("id") == "route-token")
-        pick = next(step for step in steps if step.get("id") == "pool")
-        for event in ("workflow_dispatch", "push"):
-            self.assertIn(f"github.event_name == '{event}'", mint["if"], event)
-            self.assertIn(f"github.event_name == '{event}'", pick["env"]["PR_XCODE_APP"], event)
 
     def test_live_placements_reads_markers_again_after_a_picker_finishes(self):
         title = "iOS tests · main · simulator · full suite · both · iOS default · on auto"
