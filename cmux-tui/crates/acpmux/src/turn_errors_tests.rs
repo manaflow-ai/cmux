@@ -361,3 +361,23 @@ fn failure_cause_names_the_moved_chats_first_replies() {
     assert_eq!(failure_cause("You've hit your limit · resets 3pm"), "rate_limit");
     assert_eq!(failure_cause("something else"), "unknown");
 }
+
+/// A moved Cloud chat's first failures get the code their card reads (ask-0d22d5d8ea); a code the
+/// agent gave stays.
+#[test]
+fn moved_chat_failures_are_typed_for_their_card() {
+    let canary = "remote chain refused: the sandbox canary shows no sandbox";
+    let gateway = "API Error: 400 No cmux inference gateway is online for this team";
+    assert_eq!(untyped_failure_code(canary), Some("spawn.failed"));
+    assert_eq!(untyped_failure_code(gateway), Some("gateway.offline"));
+    assert_eq!(untyped_failure_code("inference.gateway_offline"), Some("gateway.offline"));
+    assert_eq!(untyped_failure_code("API Error: 529 overloaded_error"), None);
+    let mut record = serde_json::Map::new();
+    record.insert("errorCode".into(), serde_json::Value::Null);
+    type_failure(&mut record, gateway);
+    assert_eq!(record["errorCode"], "gateway.offline");
+    let mut record = serde_json::Map::new();
+    record.insert("errorCode".into(), serde_json::json!("model_not_found"));
+    type_failure(&mut record, gateway);
+    assert_eq!(record["errorCode"], "model_not_found");
+}
