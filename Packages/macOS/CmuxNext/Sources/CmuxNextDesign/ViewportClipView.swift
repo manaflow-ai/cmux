@@ -1,11 +1,11 @@
 public import AppKit
 
 /// A clip view that says each time what it shows moves or resizes: a wheel, a scroller drag, `scroll(to:)`,
-/// `scrollToVisible`, `reflectScrolledClipView`, a resize. A list that draws only the rows in view (the visible-rows
+/// `scrollToVisible`, `reflectScrolledClipView`, a resize, a new bounds size (a magnification). A list that draws only the rows in view (the visible-rows
 /// contract) mounts its rows from ``viewportDidChange()``.
 ///
 /// A move is heard in `scroll(to:)` as well as `setBoundsOrigin(_:)`: AppKit's own scrolls move the bounds without
-/// calling `setBoundsOrigin(_:)`. Measured on macOS 27.0.1 (cmux-lawrence-2, 2026-12-05): `scroll(to:)` to 500,
+/// calling `setBoundsOrigin(_:)`. Measured on macOS 27.0.1 (2026-12-05): `scroll(to:)` to 500,
 /// `scrollToVisible` and `NSView.scroll(_:)` each moved the clip through `scroll(to:)`, and none called
 /// `setBoundsOrigin(_:)`. The lists that listened there alone kept the rows of where they had been: the notifications
 /// panel, the popups, the sidebar's bands, the Mac screen's rows and the chat's session info.
@@ -31,9 +31,17 @@ open class ViewportClipView: NSClipView {
         if !scrolling { viewportDidChange() }
     }
 
+    /// A layout pass sets the same size again: only a new size is told, so a list does not refill on every pass.
     override open func setFrameSize(_ newSize: NSSize) {
+        let old = frame.size
         super.setFrameSize(newSize)
-        viewportDidChange()
+        if frame.size != old { viewportDidChange() }
+    }
+
+    override open func setBoundsSize(_ newSize: NSSize) {
+        let old = bounds.size
+        super.setBoundsSize(newSize)
+        if bounds.size != old { viewportDidChange() }
     }
 
     /// What the clip shows moved or resized. An override calls super.

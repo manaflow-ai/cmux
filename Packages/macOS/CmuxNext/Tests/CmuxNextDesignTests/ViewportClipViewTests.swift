@@ -33,6 +33,10 @@ struct ViewportClipViewTests {
         expectHeard("setBoundsOrigin") { $0.minY == 100 }
         clip.setFrameSize(NSSize(width: 200, height: 500))
         expectHeard("a resize") { $0.height == 500 }
+        clip.setFrameSize(NSSize(width: 200, height: 500))
+        #expect(heard.isEmpty, "the same size again: heard \(heard)")
+        clip.setBoundsSize(NSSize(width: 100, height: 250))
+        expectHeard("a magnification") { $0.height == 250 }
     }
 
     /// A popup's list hears each scroll through ``PopupClipView``, the highlight's `scrollToVisible` included.

@@ -116,6 +116,7 @@ import Testing
         var refusals: [String] = []
         let shownRefusal = services.registry.refusalObserver
         services.registry.refusalObserver = { reason, quiet in refusals.append(reason); shownRefusal?(reason, quiet) }
+        defer { services.registry.refusalObserver = shownRefusal } // a thrown wait leaves no test observer behind
         #expect(services.registry.perform(run.id, invocation: ActionInvocation(target: run.target, arguments: run.arguments)))
         try await PasswordManagerRouteTests.until({ tab.commands.contains(.evaluate(BrowserMediaCommand.pictureInPictureScript)) },
                                                   within: .seconds(5)) {

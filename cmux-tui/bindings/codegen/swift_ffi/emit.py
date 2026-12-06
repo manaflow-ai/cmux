@@ -557,10 +557,12 @@ class MethodEmitter:
         if "field" in spec:
             # An internally tagged reply reads its tag itself: wrapping it in `{field: T}` hands T the bare tag and
             # every call answers nil (pipPage, #67922: each media card Picture in Picture run read "No video").
-            tagged = [key for key, swift in self.types.swift_of.items()
-                      if reply.rstrip("?") in (swift, swift.rsplit(".", 1)[-1])
-                      and self.types.items[key].attrs.serde.get("tag") == spec["field"]]
-            if tagged:
+            # The reply's one bound type: its full Swift name, else the only type with that short name (two short
+            # names alike in different namespaces name neither).
+            reply_type = reply.rstrip("?")
+            bound = [key for key, swift in self.types.swift_of.items() if swift == reply_type] or \
+                [key for key, swift in self.types.swift_of.items() if swift.rsplit(".", 1)[-1] == reply_type]
+            if len(bound) == 1 and self.types.items[bound[0]].attrs.serde.get("tag") == spec["field"]:
                 raise BindingError(f"{context}: {reply} reads its tag `{spec['field']}` itself; drop `field`")
             body.append(f"        struct Reply: Decodable {{ var {ident(spec['field'])}: {reply} }}")
             tail = f"?.{ident(spec['field'])}"

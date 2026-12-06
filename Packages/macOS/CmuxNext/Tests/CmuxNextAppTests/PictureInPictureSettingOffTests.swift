@@ -109,6 +109,7 @@ struct PictureInPictureSettingOffTests {
         var refusals: [String] = []
         let shownRefusal = services.registry.refusalObserver
         services.registry.refusalObserver = { reason, quiet in refusals.append(reason); shownRefusal?(reason, quiet) }
+        defer { services.registry.refusalObserver = shownRefusal } // a thrown wait leaves no test observer behind
         #expect(services.registry.perform(id, invocation: cardRun))
         try await Task.sleep(for: .milliseconds(200))
         let cardsTab = services.cache.pageRequests.sidebarNowPlaying.shownTab
