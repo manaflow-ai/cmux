@@ -37,4 +37,63 @@ import Testing
         #expect(channel.tails == [ChiefFirstPageTests.macPage])
         backend.close()
     }
+
+    /// The sync takes the opening page once: its next newest read (a reconnect's sync) asks the Mac.
+    @Test func theSyncTakesTheOpeningPageOnce() async throws {
+        let daemon = FakeDaemon()
+        for n in 1...3 { daemon.queueChiefMessage("message \(n)", deliverOn: "never") }
+        let channel = WriteRecordingChannel(daemon: daemon)
+        let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief")
+        var events = backend.events().makeAsyncIterator()
+        try await Self.connected(&events)
+        let first = try await backend.syncHistoryPage(beforeSeq: nil, limit: ChiefFirstPageTests.macPage)
+        #expect(first.messages.map(\.text) == ["message 1", "message 2", "message 3"])
+        #expect(first.hasMore == false)
+        #expect(channel.tails == [ChiefFirstPageTests.macPage])
+        let second = try await backend.syncHistoryPage(beforeSeq: nil, limit: ChiefFirstPageTests.macPage)
+        #expect(second.messages.count == 3)
+        #expect(channel.tails == [ChiefFirstPageTests.macPage, ChiefFirstPageTests.macPage])
+        backend.close()
+    }
+
+    /// A change that landed after the opening write makes its page old: the sync reads a fresh one.
+    @Test func aChangeAfterTheOpeningSendsTheSyncToAFreshRead() async throws {
+        let daemon = FakeDaemon()
+        let channel = WriteRecordingChannel(daemon: daemon)
+        let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief")
+        var events = backend.events().makeAsyncIterator()
+        try await Self.connected(&events)
+        daemon.queueChiefMessage("Done.", deliverOn: "conversation-typing")
+        await backend.setTyping(true)
+        arriving: while let event = await events.next() {
+            if case .message(let message, _) = event, message.text == "Done." { break arriving }
+        }
+        let page = try await backend.syncHistoryPage(beforeSeq: nil, limit: ChiefFirstPageTests.macPage)
+        #expect(page.messages.map(\.text) == ["Done."])
+        #expect(channel.tails == [ChiefFirstPageTests.macPage, ChiefFirstPageTests.macPage])
+        backend.close()
+    }
+
+    /// With no session (a backend whose events nobody reads), the sync waits for nothing and reads.
+    @Test func withNoSessionTheSyncReadsAtOnce() async throws {
+        let daemon = FakeDaemon()
+        daemon.queueChiefMessage("hello", deliverOn: "never")
+        let channel = WriteRecordingChannel(daemon: daemon)
+        let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief")
+        let page = try await backend.syncHistoryPage(beforeSeq: nil, limit: ChiefFirstPageTests.macPage)
+        #expect(page.messages.map(\.text) == ["hello"])
+        #expect(channel.writes == [["conversation-snapshot"]])
+        backend.close()
+    }
+
+    static func connected(_ events: inout AsyncStream<ConversationBackendEvent>.AsyncIterator) async throws {
+        while let event = await events.next() {
+            switch event {
+            case .connected: return
+            case .disconnected(let reason): throw ConversationBackendError(code: -1, message: reason)
+            default: continue
+            }
+        }
+        throw ConversationBackendError(code: -1, message: "no session")
+    }
 }

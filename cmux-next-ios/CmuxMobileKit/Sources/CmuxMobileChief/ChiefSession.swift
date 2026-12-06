@@ -243,15 +243,19 @@ public final class ChiefSession {
     /// history of their own, and a Mac-away replica holds only the newest messages.
     public func syncHistory() {
         guard let historySync, let transcripts, let key = chiefTarget else { return }
-        let backend = backend
-        let pageSize: Int
         switch backend {
-        case is ChiefCloudBackend: pageSize = 200
-        case is ChiefDaemonBackend: pageSize = ConversationStore.macPageSize
-        default: return
-        }
-        historySync.sync(key, cache: transcripts, pageSize: pageSize) { before, limit in
-            try await backend.history(beforeSeq: before, limit: limit)
+        case let cloud as ChiefCloudBackend:
+            historySync.sync(key, cache: transcripts, pageSize: 200) { before, limit in
+                try await cloud.history(beforeSeq: before, limit: limit)
+            }
+        case let mac as ChiefDaemonBackend:
+            // Its first newest page is the one the session's opening write read: the 100 newest messages
+            // cross the link once per open, not twice.
+            historySync.sync(key, cache: transcripts, pageSize: ConversationStore.macPageSize) { before, limit in
+                try await mac.syncHistoryPage(beforeSeq: before, limit: limit)
+            }
+        default:
+            return
         }
     }
 

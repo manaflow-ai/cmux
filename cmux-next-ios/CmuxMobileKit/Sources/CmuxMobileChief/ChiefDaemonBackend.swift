@@ -77,6 +77,9 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpen
 
     public func events() -> AsyncStream<ConversationBackendEvent> {
         let (stream, continuation) = AsyncStream<ConversationBackendEvent>.makeStream(bufferingPolicy: .unbounded)
+        // Before the session's task runs: a history sync started right after this waits for the
+        // opening write instead of reading the newest page beside it.
+        core.openingRead.begin()
         Task { await core.run(continuation) }
         return stream
     }
@@ -87,6 +90,12 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpen
 
     public func takeOpeningPage(limit: Int) async -> ConversationHistoryPage? {
         await core.takeOpeningPage(limit: limit)
+    }
+
+    /// The history sync's read (``ChiefSession/syncHistory()``): ``history(beforeSeq:limit:)``, except
+    /// that its first newest page is the one the opening write read, unchanged since.
+    public func syncHistoryPage(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage {
+        try await core.syncHistoryPage(beforeSeq: beforeSeq, limit: limit)
     }
 
     public func send(_ draft: ConversationOutgoingDraft) async throws -> ConversationMessage {
@@ -169,6 +178,12 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpen
         static let openingPageSize = 100
         /// That page's messages and the `rev` it was read at, until the store's first load takes it.
         private var openingPage: (rev: UInt64, messages: [[String: Any]])?
+        /// The same page for the history sync's first newest read (``syncHistoryPage(beforeSeq:limit:)``),
+        /// until it takes it: the sync starts with the session, and read the same 100 messages again.
+        private var openingPageForSync: (rev: UInt64, messages: [[String: Any]])?
+        /// The opening write while it is on the way (from ``ChiefDaemonBackend/events()`` until
+        /// `connect` keeps its page, or the session fails).
+        nonisolated let openingRead = ChiefOpeningRead()
 
         init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences) {
             self.client = client
@@ -381,12 +396,34 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpen
         }
 
         /// The newest `limit` messages of the page read as the session started, once, and only while no
-        /// change came after it: then the conversation is exactly that page's state. Every other newest
-        /// read is `history`'s fresh one.
+        /// change came after it: then the conversation is exactly that page's state. The history sync's
+        /// first newest read takes it too (``syncHistoryPage(beforeSeq:limit:)``); every other newest read
+        /// is `history`'s fresh one.
         func takeOpeningPage(limit: Int) async -> ConversationHistoryPage? {
-            guard let opening = openingPage else { return nil }
+            let opening = openingPage
             openingPage = nil
-            guard opening.rev == rev, limit >= 1, limit <= Self.openingPageSize else { return nil }
+            return await newest(limit, of: opening)
+        }
+
+        /// The history sync's read. Its first newest read waits for the opening write and takes its page,
+        /// once and only while no change came after it, like the store's first load: the sync starts with
+        /// the session, and read the same newest page beside the opening write on the same link. Every
+        /// other read is `history`'s. A page that misses a change whose event is on the way is the
+        /// conversation as it was when read, as a fresh read at that moment was: the sync keeps it up to
+        /// its newest seq, and its next run (the next reconnect or foreground) reads what came after.
+        func syncHistoryPage(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage {
+            if beforeSeq == nil {
+                await openingRead.wait()
+                let opening = openingPageForSync
+                openingPageForSync = nil
+                if let page = await newest(limit, of: opening) { return page }
+            }
+            return try await history(beforeSeq: beforeSeq, limit: limit)
+        }
+
+        /// The newest `limit` messages of `opening` as a page, while no change came after it; else nil.
+        private func newest(_ limit: Int, of opening: (rev: UInt64, messages: [[String: Any]])?) async -> ConversationHistoryPage? {
+            guard let opening, opening.rev == rev, limit >= 1, limit <= Self.openingPageSize else { return nil }
             let messages = Array(opening.messages.suffix(limit))
             // A page the Mac cut short (fewer than `limit` while older messages exist) is not the newest `limit`.
             guard messages.count == limit || ((messages.first?["seq"] as? NSNumber)?.intValue ?? 1) <= 1 else { return nil }
@@ -431,6 +468,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpen
         func run(_ continuation: AsyncStream<ConversationBackendEvent>.Continuation) async {
             self.continuation = continuation
             do {
+                // The opening page is kept (or the session failed): a sync waiting for it reads on.
+                defer { openingRead.end() }
                 let id = try await resolve()
                 try await connect(id: id, lagged: false, state: await subscribeAndReadNewest(id))
             } catch {
@@ -473,6 +512,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpen
             absorb(summary)
             // Before `.connected`: the store's first load asks for it as soon as it hears that.
             openingPage = state.map { (rev: rev, messages: $0["messages"] as? [[String: Any]] ?? []) }
+            openingPageForSync = openingPage
             continuation?.yield(.connected(info: info, meID: identity.meID, lagged: lagged))
             // With receipts off the Mac's cursor lags what this phone read.
             let server = wire.readCursor(summary, of: identity.meID)
@@ -619,4 +659,36 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpen
 public protocol ChiefAnswerSigning: Sendable {
     /// `{approver, nonce, expiresAt, signature}` for this exact answer.
     func approval(conversation: String, messageID: String, partIndex: Int, answer: JSONValue) async throws -> JSONValue
+}
+
+/// The opening write (`subscribe` and the newest page) while it is on the way: a reader that must not
+/// read the same page beside it waits here until the write's page is kept or the session failed.
+/// Begun synchronously by ``ChiefDaemonBackend/events()``, before the session's task runs.
+final class ChiefOpeningRead: @unchecked Sendable {
+    private let lock = NSLock()
+    private var reading = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func begin() { lock.withLock { reading = true } }
+
+    func end() {
+        let woken = lock.withLock {
+            reading = false
+            defer { waiters = [] }
+            return waiters
+        }
+        for waiter in woken { waiter.resume() }
+    }
+
+    /// Returns once no opening write is on the way.
+    func wait() async {
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let now = lock.withLock {
+                guard reading else { return true }
+                waiters.append(waiter)
+                return false
+            }
+            if now { waiter.resume() }
+        }
+    }
 }
