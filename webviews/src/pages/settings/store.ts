@@ -3,6 +3,7 @@
 // (native host today, a Rust config service later). Other host ops go through the page client.
 // This class drives the fetches and owns only UI state: the owner link and per-row refusals,
 // which components read via useSettingsState (context.ts).
+import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import { MutationObserver, type QueryClient } from "@tanstack/react-query";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import { userMessage } from "../shared/userMessage";
@@ -64,6 +65,7 @@ import {
   type AllotmentSet,
   type AllotmentView,
   type BillingSummary,
+  type CloudInferenceChange,
   type AccountsState,
   type AgentsRun,
   type AgentsState,
@@ -1277,6 +1279,16 @@ export class SettingsStore {
    * has no Billing part, the switch is off or the read failed. */
   async billingSummary(): Promise<Reply<BillingSummary>> {
     return this.request("cmux.settings.billing.summary", {});
+  }
+
+  /** Settings > Models > Included models: the backend's inference status; the refusal where the host has none. */
+  async cloudInference(): Promise<Reply<InferenceTiers>> {
+    return this.request("cmux.settings.cloud.inference.get", {});
+  }
+
+  /** The person's click there: agree, revoke, or the team admin's switch; the status after it. */
+  async cloudInferenceSet(change: CloudInferenceChange): Promise<Reply<InferenceTiers>> {
+    return this.request("cmux.settings.cloud.inference.set", { change });
   }
 
   /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits; null when unavailable. */
