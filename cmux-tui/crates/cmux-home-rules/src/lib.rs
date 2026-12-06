@@ -24,8 +24,11 @@
 //!   pin migration, Chief moves).
 //! - [`welcome`]: first run (the welcome script and its timing, intros, switch keys, mascot picks, pet
 //!   notices, Chief views' feeds, usage and memory tools, chat colors).
+//! - [`chat`]: a conversation view's rules both phones and the Mac run (thought headlines, which Chiefs
+//!   answer a message).
 //! - [`mapping`]: owner, cloud and live wire rows mapped to Home rows (the projection the Mac and iOS share).
 
+pub mod chat;
 pub mod chief_brain;
 pub mod chief_home;
 pub mod chief_settings;
