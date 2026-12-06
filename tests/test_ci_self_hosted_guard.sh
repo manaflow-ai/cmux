@@ -87,19 +87,23 @@ check_cla_guard_runner() {
   # A Blacksmith VM reports runner.environment 'self-hosted', so the selector
   # needs the guard step that also admits Blacksmith scale-set VM names.
   # A gate JIT VM reports 'self-hosted' too; gate_jit_guard also admits its names.
+  # GCP CI is at zero (2026-12-04): the gate label's jobs run on owned one-job
+  # runners, named <box>-oc-<n> (containers) or <box>-el-<n> (elastic runners),
+  # each gone after its job, so the guard admits those infixes too.
   local hosted_guard ephemeral_guard gate_jit_guard
   hosted_guard="        if: runner.environment != 'github-hosted'"
   ephemeral_guard="        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-')) || contains(runner.name, 'glaeda')"
-  gate_jit_guard="        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-')) || contains(runner.name, 'glaeda')"
+  gate_jit_guard="        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-') && !contains(runner.name, '-oc-') && !contains(runner.name, '-el-')) || contains(runner.name, 'glaeda')"
 
   # Blacksmith names a VM '<label>-<id>' (blacksmith-4vcpu-ubuntu-2404-56ere4cqq7ryjqvc;
   # before October 2026 '<label>-Runner-<hex>'). Read the prefixes and the
   # owned-host marker back out of the guard and check that it admits those
   # names and refuses owned glaeda hosts.
-  local prefixes marker case_line expected name admitted prefix
+  local prefixes infixes marker case_line expected name admitted prefix infix
   prefixes="$(grep -oE "startsWith\(runner\.name, '[^']+'\)" <<<"$gate_jit_guard" | sed -E "s/.*'([^']+)'.*/\1/")"
-  marker="$(sed -nE "s/.*contains\(runner\.name, '([^']+)'\).*/\1/p" <<<"$gate_jit_guard")"
-  if [[ -z "$prefixes" || -z "$marker" ]]; then
+  infixes="$(grep -oE "!contains\(runner\.name, '[^']+'\)" <<<"$gate_jit_guard" | sed -E "s/.*'([^']+)'.*/\1/")"
+  marker="$(grep -oE "\|\| contains\(runner\.name, '[^']+'\)" <<<"$gate_jit_guard" | sed -E "s/.*'([^']+)'.*/\1/")"
+  if [[ -z "$prefixes" || -z "$infixes" || -z "$marker" ]]; then
     echo "FAIL: CLA runner guard must name Blacksmith prefixes and an owned-host marker"
     exit 1
   fi
@@ -113,7 +117,12 @@ check_cla_guard_runner() {
     'refuse blacksmith-4vcpu-ubuntu-2404' \
     'admit cmux-gha-runner-gt-7f3c2a91' \
     'refuse cmux-gha-runner-gt-glaeda-1' \
-    'refuse cmux-gha-runner-7f3c2a91'; do
+    'refuse cmux-gha-runner-7f3c2a91' \
+    'admit box-1-oc-7f3c2a91' \
+    'admit box-3-el-w8' \
+    'refuse box-3' \
+    'refuse box-3-pool-2' \
+    'refuse box-1-glaeda-oc-1'; do
     expected="${case_line%% *}"
     name="${case_line#* }"
     admitted=refuse
@@ -122,6 +131,11 @@ check_cla_guard_runner() {
         admitted=admit
       fi
     done <<<"$prefixes"
+    while IFS= read -r infix; do
+      if [[ "$name" == *"$infix"* ]]; then
+        admitted=admit
+      fi
+    done <<<"$infixes"
     if [[ "$name" == *"$marker"* ]]; then
       admitted=refuse
     fi
@@ -139,7 +153,7 @@ check_cla_guard_runner() {
     exit 1
   fi
   if [[ "$runs_on" == "$gate_jit" ]] && ! grep -Fqx "$gate_jit_guard" "$CLA_GUARD_FILE"; then
-    echo "FAIL: cla-policy-guard.yml must refuse a runner that is neither GitHub-hosted, Blacksmith nor a gate JIT VM"
+    echo "FAIL: cla-policy-guard.yml must refuse a runner that is neither GitHub-hosted, Blacksmith, a gate JIT VM nor an owned one-job runner"
     exit 1
   fi
 

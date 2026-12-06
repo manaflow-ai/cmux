@@ -154,7 +154,11 @@ class RequiredGateLabelTest(unittest.TestCase):
         self.assertIn("CLA_GATE_RUNNER_EXPRESSIONS = [CLA_GATE_RUNNER_EXPRESSION, CLA_GATE_ONLY_RUNNER_EXPRESSION].freeze",
                       validator)
         self.assertIn("CLA_RUNNERS = ([CLA_RUNNER] + CLA_BLACKSMITH_RUNNERS + [CLA_TRUSTED_RUNNER_EXPRESSION] + "
-                      "CLA_GATE_RUNNER_EXPRESSIONS).freeze", validator)
+                      "CLA_GATE_RUNNER_EXPRESSIONS +\n  [CLA_OWNED_GATE_RUNNER_EXPRESSION]).freeze", validator)
+        # GCP CI is at zero (2026-12-04): the CLA jobs move to the owned one-job runners, whose names carry -oc-
+        # (containers) or -el- (elastic runners); the validator admits that selector and guard before they move.
+        self.assertIn('CLA_OWNED_GATE_LABEL = "cmux-owned-ci-x64".freeze', validator)
+        self.assertIn('CLA_OWNED_ONE_JOB_RUNNER_INFIXES = ["-oc-", "-el-"].freeze', validator)
         self.assertIn('CLA_GATE_RUNNER_PREFIX = "cmux-gha-runner-gt-".freeze', validator)
 
     def test_only_gate_jobs_ask_for_the_gate_label(self) -> None:

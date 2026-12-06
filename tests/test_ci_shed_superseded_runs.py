@@ -57,5 +57,21 @@ class BaseAutofixCarrierTests(unittest.TestCase):
         self.assertEqual(self.why(self.carrier(head_branch="feature", status="queued")), "superseded")
 
 
+class BaseStartedTests(unittest.TestCase):
+    """A base push run with a finished or claimed job is never shed (run 47600199172, sweep 47604199117)."""
+
+    def test_a_finished_job_marks_the_run_started(self) -> None:
+        jobs = [{"status": "completed", "conclusion": "success"}, {"status": "queued"}]
+        self.assertTrue(shed.unstarted(jobs))  # the older check alone would shed it
+        self.assertTrue(shed.base_started(jobs))
+
+    def test_a_claimed_job_marks_the_run_started(self) -> None:
+        self.assertTrue(shed.base_started([{"status": "queued", "runner_id": 7}]))
+
+    def test_all_queued_and_unclaimed_is_not_started(self) -> None:
+        self.assertFalse(shed.base_started([{"status": "queued"}, {"status": "queued", "steps": []}]))
+        self.assertFalse(shed.base_started(None))
+
+
 if __name__ == "__main__":
     unittest.main()
