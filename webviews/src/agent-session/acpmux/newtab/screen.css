@@ -284,6 +284,13 @@
 .nt-screen[data-template="composer"] > :first-child {
   margin-top: calc(-1 * min(var(--nt-composer-lift, 0px), max(0px, calc(50vh - 134px))));
 }
+/* When `.nt-composer` itself is `:first-child` (no `props.above`), it carries `--cmux-composer-zoom`,
+   so convert the screen-pixel lift into its zoomed CSS pixels once to avoid double-scaling. */
+.nt-screen[data-template="composer"] > .nt-composer:first-child {
+  margin-top: calc(
+    -1 * min(var(--nt-composer-lift, 0px), max(0px, calc(50vh - 134px))) / var(--cmux-composer-zoom, 1)
+  );
+}
 .nt-screen[data-template="composer"] .nt-box {
   border-radius: 24px;
 }

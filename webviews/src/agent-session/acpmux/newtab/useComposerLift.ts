@@ -93,10 +93,46 @@ function liftKeyframes(progress: readonly number[] | undefined, cssDelta: number
   return steps.map((value) => ({ transform: `translateY(${cssDelta * (1 - value)}px)` }));
 }
 
+function readActualPadLift(screen: HTMLElement, composer: HTMLElement, zoom: number, view: Window): number {
+  const firstChild = screen.firstElementChild instanceof view.HTMLElement ? screen.firstElementChild : null;
+  if (!firstChild) return 0;
+  const rawMarginTop = Number.parseFloat(view.getComputedStyle(firstChild).marginTop) || 0;
+  // When `.nt-composer` itself is `:first-child` (template="composer" without `props.above`), its
+  // computed `margin-top` is in zoomed CSS pixels, so convert back to screen pixels.
+  const childScale = firstChild === composer ? zoom : 1;
+  return Math.max(0, -rawMarginTop * childScale);
+}
+
+function collectVisibleSiblings(composer: HTMLElement, view: Window): HTMLElement[] {
+  const found: HTMLElement[] = [];
+  for (let sibling = composer.nextElementSibling; sibling; sibling = sibling.nextElementSibling) {
+    if (!(sibling instanceof view.HTMLElement)) continue;
+    // Wrappers like `.nt-player-host` use `display: contents` and have a 0 px box; collect their
+    // visible children so they glide with the composer too.
+    if (view.getComputedStyle(sibling).display === "contents") {
+      for (const child of sibling.children) {
+        if (child instanceof view.HTMLElement && child.getBoundingClientRect().height > 0) {
+          found.push(child);
+        }
+      }
+    } else if (sibling.getBoundingClientRect().height > 0) {
+      found.push(sibling);
+    }
+  }
+  return found;
+}
+
+type PendingFieldGrowth = {
+  field: HTMLElement;
+  to: number;
+  animation: Animation;
+};
+
 type ActiveLift = {
   /** The composer's own FLIP animation (or the field's growth animation when composer top didn't move). */
   clock: Animation;
   composerAnimation?: Animation;
+  fieldAnimation?: Animation;
   animations: Animation[];
   popoverAnimation?: Animation;
   /** The prompt field whose height is animating, and its end height in screen px (when riding fieldGrowth). */
@@ -134,6 +170,7 @@ export function useComposerLift(
 ): ComposerLiftController {
   const popoverRef = useRef<HTMLElement | null>(null);
   const activeRef = useRef<ActiveLift | null>(null);
+  const pendingGrowthRef = useRef<PendingFieldGrowth | null>(null);
   const stateRef = useRef({
     initialized: false,
     padLift: 0,
@@ -192,6 +229,7 @@ export function useComposerLift(
 
   useLayoutEffect(() => {
     if (!screen || !composer || !enabled) {
+      pendingGrowthRef.current = null;
       cancelActive();
       if (screen) {
         screen.style.removeProperty("--nt-composer-lift");
@@ -211,6 +249,11 @@ export function useComposerLift(
     const view = screen.ownerDocument.defaultView;
     if (!view) return;
 
+    let disposed = false;
+    let growthSeq = 0;
+    let growthQueued = false;
+    let skippedResize = false;
+
     const readGeometry = (remainingFieldGrowth = 0) => {
       const screenHeight = screen.clientHeight;
       const screenRect = screen.getBoundingClientRect();
@@ -225,12 +268,10 @@ export function useComposerLift(
           ? prevVisualTop - (screenRect.top - screen.scrollTop + active.layoutOffsetInScreen)
           : 0;
 
+      const zoom = readZoom(composer);
       const screenStyle = view.getComputedStyle(screen);
       const restPadTop = Number.parseFloat(screenStyle.paddingTop) || 0;
-      const firstChild = screen.firstElementChild instanceof view.HTMLElement ? screen.firstElementChild : null;
-      const actualPadLift = firstChild
-        ? Math.max(0, -(Number.parseFloat(view.getComputedStyle(firstChild).marginTop) || 0))
-        : 0;
+      const actualPadLift = readActualPadLift(screen, composer, zoom, view);
 
       const room = screen.querySelector<HTMLElement>(":scope > .nt-composer-room");
       let restRoomHeight = 0;
@@ -246,7 +287,6 @@ export function useComposerLift(
 
       const currentLayoutTopInScreen = prevVisualTop - liveOffset - screenRect.top + screen.scrollTop;
       const restComposerTop = currentLayoutTopInScreen + actualPadLift + actualRoomLift;
-      const zoom = readZoom(composer);
       const targetComposerHeight = Math.max(0, composerRect.height + remainingFieldGrowth);
 
       return {
@@ -304,11 +344,7 @@ export function useComposerLift(
           const aboveDelta = options.prevAboveTop - options.aboveRoom.getBoundingClientRect().top;
           if (Math.abs(aboveDelta) >= LIFT_EPSILON_PX) targets.push(options.aboveRoom);
         }
-        for (let sibling = composer.nextElementSibling; sibling; sibling = sibling.nextElementSibling) {
-          if (sibling instanceof view.HTMLElement && sibling.getBoundingClientRect().height > 0) {
-            targets.push(sibling);
-          }
-        }
+        targets.push(...collectVisibleSiblings(composer, view));
       }
 
       const endDeclaration = declareMove(
@@ -349,6 +385,7 @@ export function useComposerLift(
       const entry: ActiveLift = {
         clock,
         ...(composerAnimation ? { composerAnimation } : {}),
+        ...(options.fieldAnimation ? { fieldAnimation: options.fieldAnimation } : {}),
         animations,
         ...(options.field ? { field: options.field, fieldTo: options.fieldTo } : {}),
         deltaBottomScreenPx: deltaBottom,
@@ -368,24 +405,49 @@ export function useComposerLift(
         if (activeRef.current !== entry) return;
         activeRef.current = null;
         entry.endDeclaration();
+        if (!disposed && skippedResize) {
+          skippedResize = false;
+          applyFromLayout(true);
+        }
       };
       clock.addEventListener("finish", cleanup, { once: true });
       clock.addEventListener("cancel", cleanup, { once: true });
+
+      // If `fieldGrowth` cancels mid-motion (outside clear, motion-gate off), cancel our lift
+      // immediately and reconcile with the field's landed height so lift never sticks.
+      if (options.fieldAnimation && options.fieldAnimation !== clock) {
+        const onFieldCancel = () => {
+          if (activeRef.current !== entry || disposed) return;
+          cancelActive();
+          skippedResize = false;
+          applyFromLayout(true);
+        };
+        options.fieldAnimation.addEventListener("cancel", onFieldCancel, { once: true });
+      }
     };
 
     /** Handles `FIELD_GROWTH_EVENT` so the upward lift rides the field's exact spring and clock. */
-    let growthSeq = 0;
     const onFieldGrowth = (event: Event) => {
+      if (disposed) return;
       const { detail, target } = event as FieldGrowthEvent;
       if (!(target instanceof view.HTMLElement)) return;
       // Outside value changes (e.g. send clear) land immediately unless claimed; resize observer handles them.
       if (detail.outside) return;
 
+      // Publish pending growth synchronously so Floating UI's ResizeObserver (running before the
+      // microtask below) still receives the destination rect and never flips or misplaces the popover.
+      const pending: PendingFieldGrowth = { field: target, to: detail.to, animation: detail.animation };
+      pendingGrowthRef.current = pending;
+      growthQueued = true;
       const seq = ++growthSeq;
+
       // Run after the field's ResizeObserver/edit task finishes (before paint in the same frame),
       // matching listDockMotion.ts so layout writes never retrigger ResizeObserver in the same round.
       queueMicrotask(() => {
-        if (seq !== growthSeq || !target.isConnected || !composer.isConnected) return;
+        if (seq === growthSeq) growthQueued = false;
+        if (pendingGrowthRef.current === pending) pendingGrowthRef.current = null;
+        if (disposed || seq !== growthSeq || !target.isConnected || !composer.isConnected) return;
+
         const currentFieldHeight = target.getBoundingClientRect().height;
         const remainingFieldGrowth = detail.to - currentFieldHeight;
         const g = readGeometry(remainingFieldGrowth);
@@ -441,6 +503,7 @@ export function useComposerLift(
 
     /** Applies lift from ResizeObserver or anchor sync (mount, window resize, reduced motion, non-field edits). */
     const applyFromLayout = (fromSync = false) => {
+      if (disposed) return;
       const screenHeight = screen.clientHeight;
       const composerRect = composer.getBoundingClientRect();
       const composerHeight = composerRect.height;
@@ -449,19 +512,24 @@ export function useComposerLift(
       const prev = stateRef.current;
       const resized = prev.initialized && Math.abs(screenHeight - prev.lastScreenHeight) >= 0.5;
       const active = activeRef.current;
-      const fieldMoving = active?.field !== undefined && active.clock.playState === "running";
+      const fieldMoving = active?.fieldAnimation !== undefined && active.fieldAnimation.playState === "running";
 
       // While `fieldGrowth` is animating the field height (and the viewport didn't resize), the final
-      // lift is already applied and riding its spring — never fight it from ResizeObserver.
-      if (!resized && fieldMoving) return;
+      // lift is already applied and riding its spring — note any resize so cleanup reconciles if a
+      // non-field height change (attachment strip, banner) landed mid-motion.
+      if (!resized && fieldMoving) {
+        if (!fromSync) skippedResize = true;
+        return;
+      }
 
-      // When a field edit's growth hasn't dispatched FIELD_GROWTH_EVENT yet in this round, yield to
+      // When a field edit's growth hasn't finished dispatching/running its microtask yet, yield to
       // it (and fall back in a microtask before paint if reduced motion / instant skips the event).
-      if (!resized && growthPendingIn(composer)) {
+      if (!resized && (growthQueued || growthPendingIn(composer))) {
         if (!fromSync) {
           queueMicrotask(() => {
+            if (disposed || growthQueued || growthPendingIn(composer)) return;
             const live = activeRef.current;
-            if (!growthPendingIn(composer) && !(live?.field && live.clock.playState === "running")) {
+            if (!(live?.fieldAnimation && live.fieldAnimation.playState === "running")) {
               applyFromLayout(true);
             }
           });
@@ -477,8 +545,9 @@ export function useComposerLift(
       // window resize ResizeObserver work near zero).
       if (prev.padLift === 0 && prev.roomLift === 0 && !active) {
         const screenRect = screen.getBoundingClientRect();
+        const zoom = readZoom(composer);
         const restBottomSpace = screenHeight - (composerRect.bottom - screenRect.top + screen.scrollTop);
-        if (restBottomSpace > Math.max(150, screenHeight * 0.25)) {
+        if (restBottomSpace > Math.max(150 * zoom, screenHeight * 0.25)) {
           prev.lastScreenHeight = screenHeight;
           prev.lastComposerHeight = composerHeight;
           prev.initialized = true;
@@ -532,8 +601,16 @@ export function useComposerLift(
         motionMode(screen.ownerDocument) !== "full" ||
         typeof composer.animate !== "function"
       ) {
+        const instantTargets: HTMLElement[] = [composer];
+        if (
+          aboveRoom &&
+          prevAboveTop !== undefined &&
+          Math.abs(prevAboveTop - aboveRoom.getBoundingClientRect().top) >= LIFT_EPSILON_PX
+        ) {
+          instantTargets.push(aboveRoom);
+        }
         declareMove(
-          { event: "composer-growth", scope: "targets", targets: [composer], by: "newtab-composer-lift" },
+          { event: "composer-growth", scope: "targets", targets: instantTargets, by: "newtab-composer-lift" },
           { ms: 50 },
         );
         return;
@@ -572,6 +649,9 @@ export function useComposerLift(
     observer?.observe(composer, { box: "border-box" });
 
     return () => {
+      disposed = true;
+      growthQueued = false;
+      pendingGrowthRef.current = null;
       composer.removeEventListener(FIELD_GROWTH_EVENT, onFieldGrowth);
       observer?.disconnect();
       cancelActive();
@@ -584,27 +664,26 @@ export function useComposerLift(
   }, []);
 
   const liveOffsetY = useCallback(() => {
-    if (!screen || !composer) return 0;
+    if (!enabled || !screen || !composer) return 0;
     const active = activeRef.current;
     if (active?.composerAnimation && active.composerAnimation.playState === "running") {
       const screenRect = screen.getBoundingClientRect();
       const composerTop = composer.getBoundingClientRect().top;
       return composerTop - (screenRect.top - screen.scrollTop + active.layoutOffsetInScreen);
     }
-    // While `fieldGrowth` is pending before its ResizeObserver fires, `.nt-field` is briefly laid
-    // out at its full natural height before `--nt-composer-lift` updates. Report the pending lift
-    // delta so Floating UI anchors at the lifted destination and never flips above on frame 0.
-    if (growthPendingIn(composer)) {
+    // While `fieldGrowth` is pending (before its ResizeObserver fires or before `onFieldGrowth`'s
+    // microtask runs), report the destination lift delta so Floating UI anchors at the lifted
+    // destination and never flips above or shifts onto the composer on frame 0.
+    const pending = pendingGrowthRef.current;
+    if (pending || growthPendingIn(composer)) {
       const view = screen.ownerDocument.defaultView;
       if (!view) return 0;
       const screenHeight = screen.clientHeight;
       const screenRect = screen.getBoundingClientRect();
       const composerRect = composer.getBoundingClientRect();
+      const zoom = readZoom(composer);
       const restPadTop = Number.parseFloat(view.getComputedStyle(screen).paddingTop) || 0;
-      const firstChild = screen.firstElementChild instanceof view.HTMLElement ? screen.firstElementChild : null;
-      const actualPadLift = firstChild
-        ? Math.max(0, -(Number.parseFloat(view.getComputedStyle(firstChild).marginTop) || 0))
-        : 0;
+      const actualPadLift = readActualPadLift(screen, composer, zoom, view);
       const room = screen.querySelector<HTMLElement>(":scope > .nt-composer-room");
       let restRoomHeight = 0;
       let actualRoomLift = 0;
@@ -615,6 +694,8 @@ export function useComposerLift(
           Number.isFinite(rawRestRoom) && rawRestRoom > 0 ? rawRestRoom : currentRoomHeight + stateRef.current.roomLift;
         actualRoomLift = Math.max(0, restRoomHeight - currentRoomHeight);
       }
+      const remainingField =
+        pending && pending.field.isConnected ? pending.to - pending.field.getBoundingClientRect().height : 0;
       const restComposerTop = composerRect.top - screenRect.top + screen.scrollTop + actualPadLift + actualRoomLift;
       const next = computeComposerLift({
         screenHeight,
@@ -622,20 +703,25 @@ export function useComposerLift(
         minPadTop: COMPOSER_LIFT_MIN_PAD_TOP_PX,
         restRoomHeight,
         restComposerTop,
-        composerHeight: composerRect.height,
-        zoom: readZoom(composer),
+        composerHeight: Math.max(0, composerRect.height + remainingField),
+        zoom,
       });
       return next.totalLift - (actualPadLift + actualRoomLift);
     }
     return 0;
-  }, [screen, composer]);
+  }, [enabled, screen, composer]);
 
   const remainingGrowthY = useCallback(() => {
+    if (!enabled) return 0;
+    const pending = pendingGrowthRef.current;
+    if (pending && pending.field.isConnected && pending.animation.playState === "running") {
+      return pending.to - pending.field.getBoundingClientRect().height;
+    }
     const active = activeRef.current;
     if (!active?.field || active.fieldTo === undefined || active.clock.playState !== "running") return 0;
     if (!active.field.isConnected) return 0;
     return active.fieldTo - active.field.getBoundingClientRect().height;
-  }, []);
+  }, [enabled]);
 
   const attachPopover = useCallback(
     (popover: HTMLElement | null) => {
