@@ -54,7 +54,7 @@ final class SignInHandoffUITests: XCTestCase {
 
     @MainActor private func emailRoute(_ look: String, setupDone: Bool, largeType: Bool = false) {
         let name = "email\(setupDone ? "-returning" : "")\(largeType ? "-ax" : "")-\(look)"
-        let app = launch(look, signedIn: false, setupDone: setupDone, largeType: largeType, extra: ["-cmux-mobile-email", "aziz@cmux.dev"])
+        let app = launch(look, signedIn: false, setupDone: setupDone, largeType: largeType, extra: ["-cmux-mobile-email", "someone@example.com"])
         defer { app.terminate() }
         let checkEmail = app.staticTexts["Check your email"]
         XCTAssertTrue(checkEmail.waitForExistence(timeout: 40), "\(name): the code step\n\(app.debugDescription)")
