@@ -4874,7 +4874,7 @@ import {
 } from "./conversation/turns";
 import type { Walkthrough } from "./conversation/walkthroughModel";
 import type { AcpmuxSessionEntry } from "./sessionList";
-import { agentName } from "./agents";
+import { agentName, chatAgentName } from "./agents";
 import { type Translate, translate, currentLanguage } from "./i18n";
 import { recapHeight } from "./conversation/recapPoints";
 import { lastBlockBoundary } from "./conversation/incrementalMarkdown";
@@ -4919,7 +4919,10 @@ export function paneHeader(
 ): { title: string; status: string; detail?: string } {
   const harness = snapshot.summary?.harness;
   const title = harness
-    ? agentName(harness, snapshot.catalog?.find((entry) => entry.id === harness)?.name)
+    ? chatAgentName(
+        { harness, model: snapshot.summary?.model },
+        snapshot.catalog?.find((entry) => entry.id === harness)?.name,
+      )
     : t("header.agentChat");
   // Initial connecting, retrying and normal turn events are quiet.
   const connection = snapshot.connection;

@@ -6,8 +6,8 @@
 # skipped its prefetch and "Bundle the cmux-tui client" waited for the tree and downloaded the client after the
 # compile: 45-139 s there against 15-33 s with the prefetch. This starts the same wait (await-tree-client.sh) and
 # the same install into CMUX_TUI_CLIENT_COMMIT's cache in the background, beside the compile.
-# app-bundle-cmux-tui-client.sh joins it and still resolves the commit and installs itself; the install reuses a
-# cached slice only when its sha256 matches the attested manifest, so a prefetch of another commit only downloads.
+# A successful exact-key install leaves an atomic receipt for app-bundle-cmux-tui-client.sh. The bundle
+# still verifies the commit manifest, capabilities, companions and every binary digest; it can skip rediscovery.
 #   start   start the background wait and install
 #   run     (the background command) wait for the tree's client, then install it on a scratch bundle
 #   fallback  (the background command) the newest published tree within 24 h, the two looks resolve-tree-pending.sh
@@ -49,12 +49,16 @@ case "${1:-}" in
   run)
     read -r -a candidates < <(printf '%s\n' "$TREE_CANDIDATES")
     commit="$(scripts/cmux-next/await-tree-client.sh "$CMUX_TUI_CLIENT_KEY" "${candidates[@]}")"
-    exec ./scripts/install-cmux-tui-client.sh "$scratch" \
+    ./scripts/install-cmux-tui-client.sh "$scratch" \
       --arch "$client_arch" \
       --manifest-url "https://files.cmux.com/cmux-tui/${commit}/manifest.json" \
       --expected-commit "$commit" \
       --require-capability wireguard-hub \
       --require-acpmux
+    # Only publish the receipt after the installer verified the manifest and bytes. The start action
+    # clears this directory, and the key binds the receipt to the exact requested tree.
+    printf '%s %s\n' "$CMUX_TUI_CLIENT_KEY" "$commit" >"${scratch%/*}/exact.out.part"
+    mv "${scratch%/*}/exact.out.part" "${scratch%/*}/exact.out"
     ;;
   *) echo "usage: $0 start | run | fallback" >&2; exit 2 ;;
 esac

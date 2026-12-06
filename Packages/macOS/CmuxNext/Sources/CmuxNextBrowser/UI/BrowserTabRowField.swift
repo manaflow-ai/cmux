@@ -53,12 +53,11 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
         return constraint
     }
 
-    /// The row is a pane's own field for tabs with none: no toolbar buttons, and Reload dimmed as Back and Forward (a
-    /// terminal has no page to load again). A New Tab page's row keeps the buttons, as a browser tab's: the tabs end
-    /// at one place on both, with no empty room after them (Lucas 2026-12-04).
+    /// The row is a pane's own field for tabs with none: no toolbar buttons. A New Tab page's row keeps the toolbar
+    /// buttons, as a browser tab's: the tabs end at one place on both, with no empty room after them (Lucas
+    /// 2026-12-04).
     func showFieldOnly() {
         fieldOnly = true
-        chrome?.reloadButton.isEnabled = false
         for view in [chrome?.extensionSlot as NSView?, chrome?.toolbarButtons] { view?.isHidden = true }
     }
 
@@ -81,11 +80,11 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
     /// The field's width in the tab row. Helium's is about 350 pt (Lucas 2026-12-04: "i think we can get away with
     /// 300px width").
     static let width: CGFloat = 300
-    /// Back, Forward and Reload before the field, with the gap after them; 0 while they are off
-    /// (``OmnibarNavigationButtons``). Three buttons or none on every tab, by the pane's numbers alone: the field
-    /// starts at one place on every kind of tab.
+    /// The room of Back, Forward and Reload before the field, with the gap after them. Every tab's row keeps it, by
+    /// the pane's numbers alone: a row without the buttons (a New Tab page's, a terminal's) starts its field there,
+    /// so the field ends at one place on every kind of tab and a tab switch moves no tab.
     private var groupShare: CGFloat {
-        OmnibarNavigationButtons.shows ? 3 * (OmnibarStyle.buttonSize(scale: scale) + buttonSpacing) - buttonSpacing + OmnibarStyle.barMargin(scale: scale) : 0
+        3 * (OmnibarStyle.buttonSize(scale: scale) + buttonSpacing) - buttonSpacing + OmnibarStyle.barMargin(scale: scale)
     }
     /// The toolbar buttons at the row's end with the gaps around them; 0 before the first layout and with none.
     private var buttonsShare: CGFloat {
@@ -132,9 +131,8 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
         var inRow: Bool
         var height, tabTop, tabHeight, leading, trailingInset: CGFloat?
         var dims: Bool
-        var navigation: Bool
     }
-    private var applied = Applied(inRow: false, dims: false, navigation: OmnibarNavigationButtons.shows)
+    private var applied = Applied(inRow: false, dims: false)
 
     /// Puts the row in the tab row or back under it, as the placement and the pane's offer say now.
     private func apply() {
@@ -152,11 +150,15 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
         }
         let row = inRow ? offer : nil
         let now = Applied(inRow: inRow, height: row?.height, tabTop: row?.tabTop, tabHeight: row?.tabHeight, leading: row?.leading,
-                          trailingInset: row?.trailingInset, dims: row?.dims ?? false, navigation: OmnibarNavigationButtons.shows)
+                          trailingInset: row?.trailingInset, dims: row?.dims ?? false)
         guard now != applied else { return }
         applied = now
         placeNavigation()
-        chrome.hosted.navigation.isHidden = !navigationShows
+        // A fade that hides the group ends it itself (``changeNavigation(animated:_:)``). The pane's offer can come
+        // right after a morph started the fade: hiding the group here cut it.
+        let group = chrome.hosted.navigation
+        let fades = group.layer?.animationKeys()?.contains { $0.hasPrefix("navigation.slide.") } ?? false
+        if navigationShows || !fades { group.isHidden = !navigationShows }
         applyFill()
         chrome.density.reapply()
         chrome.needsLayout = true
@@ -187,20 +189,11 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
 
     // MARK: Back, Forward and Reload
 
-    /// In the tab row Back, Forward and Reload sit before the field, outside its fill (Lucas 2026-12-04: "its so
-    /// crowded there now, and then we lose space for text"), also while the field has the keyboard, while Debug
-    /// Settings shows them (``OmnibarNavigationButtons``, off by default). A New Tab page shows them as a new browser
-    /// tab does, a terminal or a chat shows them dimmed, so the field and the tabs start at one place on every kind
-    /// of tab and a tab switch moves nothing.
-    private var navigationShows: Bool { OmnibarNavigationButtons.shows && (inRow || chrome?.showsNavigation ?? false) }
-
-    /// Debug Settings turned the buttons on or off (the chrome reads this in its density scope): the row takes its
-    /// new layout, and its pane lays the tabs out again.
-    func followNavigationSetting() {
-        guard OmnibarNavigationButtons.shows != applied.navigation else { return }
-        apply()
-        onTabRowFieldChange?()
-    }
+    /// Back, Forward and Reload show on a browser tab, before the field and outside its fill, also in the tab row
+    /// (Lucas 2026-12-04: "its so crowded there now, and then we lose space for text") and while the field has the
+    /// keyboard. A row with no page behind it shows none (a New Tab page's, a terminal's; Lucas 2026-12-05: "add the
+    /// arrows and reload back on real pages, just not on the new tab page"): its field starts where the buttons would.
+    private var navigationShows: Bool { chrome?.showsNavigation ?? false }
 
     /// The field starts after the group where it shows, at the row's inset without it.
     private func placeNavigation() {
