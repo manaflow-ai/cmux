@@ -729,13 +729,15 @@ export function cloudV2StartPush(
 }
 
 /// Whether a `cloudMachine.list` answered from the bridge may say the person is signed in. The bridge signs in as
-/// the cmux account, so the app's own word stands: an app that says signed out is signed out whatever the bridge
-/// listed, and a list the bridge could not read (`error`: no account, a refused team) says nothing of sign-in.
-/// Only then does a bridge that answered count, for an app reply that names no state (an older app).
+/// the cmux account, so the app's own word stands either way: an app that says signed out is signed out whatever the
+/// bridge listed, and an app that says signed in stays signed in when the bridge could not read its list (`error`: a
+/// refused team, Cloud v2 down), which only empties the list (cmux#75337: the picker read Sign in for Cloud to a
+/// signed-in person). Only for an app reply that names no state (an older app) does the bridge decide: a list it read
+/// says signed in, one it could not read does not.
 export function cloudV2ListSignedIn(own: unknown, listError?: string): boolean {
   const said = (own as { signedIn?: unknown } | null | undefined)?.signedIn;
-  if (said === false || listError) return false;
-  return true;
+  if (typeof said === "boolean") return said;
+  return !listError;
 }
 
 /// The names a v2 chat's page lists for the App (`pane.commandAvailability`) while its Terminal and Browser are its
