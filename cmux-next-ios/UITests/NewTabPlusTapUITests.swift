@@ -16,6 +16,13 @@ import XCTest
 /// - `midScroll`: a flick on the page, then the + while the page still scrolls;
 /// - `midSettle`: a short drag on the strip let go, then the + while the row springs back;
 /// - `afterGrid`: Done on the tab grid, then the + while the page zooms back in.
+///
+/// And on the paged strip's mock workspace (`CMUX_MOBILE_MOCK_STRIP=1`), light and dark, 20 taps at
+/// one more moment:
+/// - `afterSwipe`: a fling on the page to the tab beside it (`ContentPaging`, cmux#75194), then the
+///   + while the page and the row still settle on that tab, and after they rest. The swipe must
+///   still land: once the menu closes, the strip rests on the tab the swipe went to.
+///
 /// Each moment runs at four delays after the touch before it; `afterClose`'s last, 1.5 s, is long
 /// after everything settled, so it also shows the second touch of a record is delivered. A tap
 /// passes when the menu (`tabs.newTabMenu`) is up within 3 s. Each miss attaches the screen
@@ -55,6 +62,8 @@ final class NewTabPlusTapUITests: XCTestCase {
 
     @MainActor func testWebPageScrolled() { webPage("light") }
     @MainActor func testWebPageScrolledDark() { webPage("dark") }
+    @MainActor func testAfterPageSwipe() { afterPageSwipe("light") }
+    @MainActor func testAfterPageSwipeDark() { afterPageSwipe("dark") }
 
     @MainActor
     private func webPage(_ appearance: String) {
@@ -75,10 +84,34 @@ final class NewTabPlusTapUITests: XCTestCase {
         taps(app, kind: appearance == "dark" ? "web-page-dark" : "web-page")
     }
 
+    /// The strip mock's first pane: agent chats, so a fling anywhere on the page turns it.
+    static let swipeTabs = ["t-strip-wellbeing", "t-strip-ho", "t-strip-greeting"]
+
+    @MainActor
+    private func afterPageSwipe(_ appearance: String) {
+        XCUIDevice.shared.appearance = appearance == "dark" ? .dark : .light
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
+        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-cmux-mobile-term-no-intro",
+                                "-cmuxMobile.settings.appearance", appearance] + Self.stripOn
+        app.launch()
+        app.passFirstRunSetup()
+        let row = app.buttons["workspace.row.ws-strip"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "the strip workspace's row\n\(app.debugDescription)")
+        row.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["workspace.ws-strip"].waitForExistence(timeout: 15),
+                      "the strip workspace\n\(app.debugDescription)")
+        taps(app, kind: appearance == "dark" ? "swipe-dark" : "swipe", moments: [.afterSwipe])
+    }
+
     // MARK: The taps
 
     enum Moment: String, CaseIterable {
-        case rest, afterClose, midScroll, midSettle, afterGrid
+        case rest, afterClose, midScroll, midSettle, afterGrid, afterSwipe
+
+        /// The moments of every tab kind's run (`afterSwipe` has its own, on the strip mock).
+        static let common: [Moment] = [.rest, .afterClose, .midScroll, .midSettle, .afterGrid]
 
         /// Seconds from the end of the touch before it to the tap on the +.
         var delays: [Double] {
@@ -88,12 +121,14 @@ final class NewTabPlusTapUITests: XCTestCase {
             case .midScroll: [0.05, 0.15, 0.3, 0.5]
             case .midSettle: [0.08, 0.15, 0.3, 0.5]
             case .afterGrid: [0.15, 0.3, 0.5, 0.8]
+            // From the fling's lift: the page turn's spring runs about 0.5 s.
+            case .afterSwipe: [0.05, 0.15, 0.3, 0.6]
             }
         }
     }
 
     @MainActor
-    private func taps(_ app: XCUIApplication, kind: String) {
+    private func taps(_ app: XCUIApplication, kind: String, moments: [Moment] = Moment.common) {
         let strip = app.descendants(matching: .any)["tabs.strip"]
         guard strip.waitForExistence(timeout: 30) else {
             return XCTFail("\(kind): the paged strip\n\(app.debugDescription)")
@@ -109,9 +144,12 @@ final class NewTabPlusTapUITests: XCTestCase {
         var rows: [String] = []
         var misses: [String] = []
         var shown = Set<Moment>()
+        // `afterSwipe`: where the page is, among `swipeTabs`, and the way the next fling goes.
+        var swipeAt = 0
+        var swipeNext = 1
         for n in 0..<Self.tapCount {
-            let moment = Moment.allCases[n % Moment.allCases.count]
-            let delay = moment.delays[(n / Moment.allCases.count) % moment.delays.count]
+            let moment = moments[n % moments.count]
+            let delay = moment.delays[(n / moments.count) % moment.delays.count]
             guard prepare(app, strip, moment, plus: plus) else {
                 let row = "\(n) \(moment.rawValue) +\(delay)s: SETUP (\(value(strip)))"
                 rows.append(row)
@@ -120,18 +158,49 @@ final class NewTabPlusTapUITests: XCTestCase {
                 continue
             }
             let before = value(strip)
-            let touches = makeStrokes(moment, delay: delay, plus: plus, screen: screen, strip: stripFrame, app: app, n: n)
+            var landing: String?
+            if moment == .afterSwipe {
+                if !(0..<Self.swipeTabs.count).contains(swipeAt + swipeNext) { swipeNext = -swipeNext }
+                landing = Self.swipeTabs[swipeAt + swipeNext]
+            }
+            let touches = makeStrokes(moment, delay: delay, plus: plus, screen: screen, strip: stripFrame, app: app, n: n,
+                                      next: swipeNext > 0)
             let gap = Touches.playInTurn(touches)
             let sent = gap != nil
             let menu = newTabMenu(app)
             let opened = sent && menu.waitForExistence(timeout: 3)
             let after = value(strip)
+            // The swipe landed: once the menu closes, the strip rests on the tab it went to.
+            var landed = ""
+            if let landing {
+                if opened {
+                    pause(0.4)
+                    shotOnce(app, kind, moment, &shown)
+                } else {
+                    shot(app, "plus-\(kind)-\(n)-\(moment.rawValue)-miss")
+                }
+                settle(app, strip)
+                let id = activeID(app)
+                let ok = id == landing
+                // The tab the swipe went to, once the menu closed: the first two of the run.
+                if ok, n < 2 { shot(app, "plus-\(kind)-\(n)-landed-\(landing)") }
+                landed = " | swipe to \(landing): \(ok ? "landed" : "NOT LANDED, on \(id ?? "-")")"
+                if ok {
+                    swipeAt += swipeNext
+                } else {
+                    misses.append("\(n) swipe to \(landing) did not land (on \(id ?? "-"))")
+                    shot(app, "plus-\(kind)-\(n)-\(moment.rawValue)-not-landed")
+                    swipeAt = id.flatMap { Self.swipeTabs.firstIndex(of: $0) } ?? swipeAt
+                }
+            }
             let row = "\(n) \(moment.rawValue) +\(delay)s: \(opened ? "menu" : sent ? "MISS" : "NOT SENT") "
                 + "(the + went down \(gap.map { String(format: "%.2f", $0) } ?? "-") s after the touch before it lifted) "
-                + "| before [\(before)] | after [\(after)]"
+                + "| before [\(before)] | after [\(after)]\(landed)"
             rows.append(row)
             note(kind, n, row)
-            if opened {
+            if landing != nil {
+                if !opened { misses.append(row) }
+            } else if opened {
                 if !shown.contains(moment) {
                     shown.insert(moment)
                     pause(0.4)
@@ -146,8 +215,31 @@ final class NewTabPlusTapUITests: XCTestCase {
         summary.name = "plus-\(kind)-taps"
         summary.lifetime = .keepAlways
         add(summary)
-        XCTAssertTrue(misses.isEmpty, "\(kind): \(misses.count) of \(Self.tapCount) taps on the + opened no menu:\n"
-                      + misses.joined(separator: "\n"))
+        XCTAssertTrue(misses.isEmpty, "\(kind): \(misses.count) of \(Self.tapCount) taps on the + opened no menu "
+                      + "(or a swipe before one did not land):\n" + misses.joined(separator: "\n"))
+    }
+
+    /// The menu's screen, once per moment.
+    @MainActor
+    private func shotOnce(_ app: XCUIApplication, _ kind: String, _ moment: Moment, _ shown: inout Set<Moment>) {
+        guard !shown.contains(moment) else { return }
+        shown.insert(moment)
+        shot(app, "plus-\(kind)-\(moment.rawValue)-menu")
+    }
+
+    /// The strip's selected chip, from one snapshot of the strip (ContentPagingUITests).
+    @MainActor
+    private func activeID(_ app: XCUIApplication) -> String? {
+        guard let root = try? app.descendants(matching: .any)["tabs.strip"].snapshot() else { return nil }
+        var found: String?
+        func walk(_ node: XCUIElementSnapshot) {
+            if found == nil, node.identifier.hasPrefix("tabs.strip.chip."), node.isSelected {
+                found = node.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
+            }
+            node.children.forEach(walk)
+        }
+        walk(root)
+        return found
     }
 
     /// Each moment's starting state: the menu open for `afterClose`, the grid up for `afterGrid`,
@@ -170,7 +262,7 @@ final class NewTabPlusTapUITests: XCTestCase {
             guard done.waitForExistence(timeout: 8) else { return false }
             pause(1.0)
             return done.isHittable
-        case .rest, .midScroll, .midSettle:
+        case .rest, .midScroll, .midSettle, .afterSwipe:
             settle(app, strip)
             return !menu.exists
         }
@@ -179,7 +271,7 @@ final class NewTabPlusTapUITests: XCTestCase {
     /// The touches of one moment, the tap on the + last.
     @MainActor
     private func makeStrokes(_ moment: Moment, delay: Double, plus: CGPoint, screen: CGRect, strip: CGRect,
-                         app: XCUIApplication, n: Int) -> [Touches.Stroke] {
+                             app: XCUIApplication, n: Int, next: Bool = true) -> [Touches.Stroke] {
         switch moment {
         case .rest:
             return [Touches.tap(plus, at: 0)]
@@ -212,6 +304,18 @@ final class NewTabPlusTapUITests: XCTestCase {
             let done = app.buttons["tabs.overview.done"].frame
             let at = CGPoint(x: done.maxX - 24, y: done.midY)
             return [Touches.tap(at, at: 0), Touches.tap(plus, at: Touches.tapLength + delay)]
+        case .afterSwipe:
+            // A fling across the page's middle, past half its width (ContentPagingUITests' `fling`),
+            // toward the next tab (leftward) or back.
+            let y = screen.minY + screen.height * 0.42
+            let (from, to) = next ? (0.82, 0.28) : (0.18, 0.72)
+            let steps = 6
+            let length = 0.12
+            let fling = Touches.Stroke(points: (0...steps).map { i in
+                let f = Double(i) / Double(steps)
+                return (CGPoint(x: screen.minX + screen.width * (from + (to - from) * f), y: y), length * f)
+            })
+            return [fling, Touches.tap(plus, at: length + delay)]
         }
     }
 
