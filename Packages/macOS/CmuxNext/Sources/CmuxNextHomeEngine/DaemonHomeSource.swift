@@ -20,6 +20,8 @@ public nonisolated final class DaemonHomeSource: HomeSource {
         var inboxReadAgain = false
     }
     private let state = Mutex(State())
+    /// The heads' Home rows, mapped once per changed head (RFD 0226 slice 8).
+    private let summaries = HomeSummaryCache()
     /// Per subscriber. A subscriber that falls this far behind loses the
     /// oldest events; the store sees the revision gap and refetches.
     private static let eventBuffer = 1024
@@ -114,7 +116,7 @@ public nonisolated final class DaemonHomeSource: HomeSource {
         case .message(let message), .messageUpdated(let message):
             publish(.message(HomeCoreMapping.message(message), rev: event.rev))
         case .conversation(let head):
-            publish(.conversationChanged(HomeCoreMapping.summary(head), stream: .conversation(ConversationID(head.id)),
+            publish(.conversationChanged(summaries.row(head), stream: .conversation(ConversationID(head.id)),
                                          rev: event.rev))
             if summary == nil { rereadInbox() }
             return
@@ -122,7 +124,7 @@ public nonisolated final class DaemonHomeSource: HomeSource {
             break
         }
         if let summary {
-            publish(.conversationChanged(HomeCoreMapping.summary(summary), stream: .conversation(ConversationID(summary.id)),
+            publish(.conversationChanged(summaries.row(summary), stream: .conversation(ConversationID(summary.id)),
                                          rev: event.rev))
         } else {
             rereadInbox()
@@ -185,7 +187,7 @@ public nonisolated final class DaemonHomeSource: HomeSource {
     public func inbox() async throws -> InboxSnapshot {
         let list = try await Self.mapped { try await ConversationClient(self.requireConnection()).list() }
         let rev = list.map(\.rev).max() ?? 0
-        return InboxSnapshot(me: me, conversations: list.map(HomeCoreMapping.summary), rev: rev)
+        return InboxSnapshot(me: me, conversations: summaries.rows(list), rev: rev)
     }
 
     public func snapshot(of conversation: ConversationID, tail: Int) async throws -> ConversationPage {
