@@ -64,9 +64,15 @@ import Testing
         return rows
     }
 
-    func settle(_ seconds: Double = 10, _ until: () async -> Bool) async {
-        let end = Date().addingTimeInterval(seconds)
-        while !(await until()), Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+    /// Waits for `until` while the Mac plays its turns. The bound counts only time the test process
+    /// was awake (``AwakeDeadline``) and only ends a wait that would hang; the checks after it
+    /// decide. It was 10 s of wall clock, which a busy runner spent before the Mac's ask arrived
+    /// (T38: `store.pendingPermission` nil on a loaded fleet Mac).
+    func settle(_ seconds: Double = 60, _ until: () async -> Bool) async {
+        var deadline = AwakeDeadline(.milliseconds(Int(seconds * 1000)))
+        while !(await until()), deadline.hasTimeLeft() {
+            try? await Task.sleep(for: .milliseconds(10)) // test: the poll interval of a watchdog wait, not a timing
+        }
     }
 
     /// A chat waiting on an approval in the list opens on it: two earlier Codex turns, the ask, and

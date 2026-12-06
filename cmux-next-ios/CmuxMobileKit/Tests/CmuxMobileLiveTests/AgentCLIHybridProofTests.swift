@@ -417,13 +417,6 @@ import Testing
         #expect(frame([.set(row: 0, column: 0, cells: [.init(text: "界", style: plain), .init(text: "", style: plain)])]).invalidReason == nil)
     }
 
-    @MainActor private func waitUntil(attempts: Int = 500, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
-    }
-
     @MainActor private func defaults(hybrid: Bool) throws -> UserDefaults {
         let defaults = try #require(UserDefaults(suiteName: "AgentCLIHybridProofTests-\(UUID().uuidString)"))
         defaults.set(hybrid, forKey: DaemonTerminalSession.agentCLIHybridDefaultsKey)
@@ -445,7 +438,7 @@ import Testing
         let daemon = FakeTerminalDaemon()
         daemon.hybridEvents = [v1Event(frame: 1, base: nil), v1Event(frame: 2, base: 9, data: Data([0, 0, 0, 0]))]
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         session.agentCLIHybridDefaults = try defaults(hybrid: true)
@@ -474,10 +467,8 @@ import Testing
             daemon.hybridEvents = [v1Event(frame: 1, base: nil)]
             let link = MockMacLink { service, line in daemon.respond(service, line) }
             let channels = ChannelLog()
-            let session = DaemonTerminalSession(surface: 7) {
-                let channel = try await link.openChannel(service: "daemon", args: [:])
-                channels.append(channel)
-                return DaemonClient(channel: channel)
+            let session = DaemonTerminalSession.patient(surface: 7) {
+                DaemonClient(channel: try await channels.open(on: link))
             }
             session.agentCLIHybridDefaults = try defaults(hybrid: true)
             var events: [TerminalSessionEvent] = []
@@ -496,8 +487,8 @@ import Testing
                 daemon.advertisesHybrid = false
                 daemon.hybridEvents = []
             }
-            await channels.last?.close(code: "link_closed", reason: "link dropped")
-            try await waitUntil { !session.isAttached }
+            try await linkDrops(channels, under: session, reason: "link dropped")
+            channels.restoreLink()
             session.reconnect()
             try await waitUntil { attaches(daemon).count == 2 && session.isAttached }
             let second = attaches(daemon)[1]
@@ -519,17 +510,15 @@ import Testing
         }
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+        let session = DaemonTerminalSession.patient(surface: 7) {
+            DaemonClient(channel: try await channels.open(on: link))
         }
         session.agentCLIHybridDefaults = try defaults(hybrid: hybridSetting)
         var events: [TerminalSessionEvent] = []
         session.start { events.append($0) }
         try await waitUntil { events.contains(.alternateScreen(true)) }
-        await channels.last?.close(code: "link_closed", reason: "link dropped")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "link dropped")
+        channels.restoreLink()
         session.reconnect()
         func output() -> String {
             events.compactMap { event -> String? in

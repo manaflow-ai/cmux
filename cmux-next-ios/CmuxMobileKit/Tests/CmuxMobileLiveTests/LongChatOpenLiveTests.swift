@@ -135,7 +135,7 @@ import Testing
         _ = hub
         await Self.waitUntil { store.turns.last?.id == "t999" }
         // Let any further page reads of the open land before counting them.
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(200)) // test: a window for an older page read, which must not come; load only shortens it
 
         #expect(store.turns.last?.id == "t999")
         #expect(store.hasEarlierHistory)
@@ -325,7 +325,7 @@ import Testing
         #expect(!store.hasEarlierHistory)
         let reads = requests.count("_acpmux/events")
         store.loadEarlier()
-        try await Task.sleep(for: .milliseconds(100))
+        try await Task.sleep(for: .milliseconds(100)) // test: a window for a read past the start, which must not come; load only shortens it
         #expect(requests.count("_acpmux/events") == reads, "read again past the start")
     }
 

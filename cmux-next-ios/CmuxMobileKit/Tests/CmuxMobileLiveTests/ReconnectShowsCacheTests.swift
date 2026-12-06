@@ -91,7 +91,7 @@ import UIKit
         daemon.afterAttach = nil
         daemon.failNextAttaches = 1
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let inner = DaemonTerminalSession(surface: 7) {
+        let inner = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         inner.macName = "Mac Studio"
@@ -202,7 +202,7 @@ import UIKit
         let daemon = FakeTerminalDaemon()
         daemon.failNextAttaches = 1
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let inner = DaemonTerminalSession(surface: 7) {
+        let inner = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         inner.macName = "Mac Studio"
@@ -248,10 +248,6 @@ import UIKit
 /// attach or reattach; the state carries it.
 @MainActor
 @Suite struct NoTransportTextTests {
-    private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<400 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(condition())
-    }
 
     private static func output(_ events: [TerminalSessionEvent]) -> String {
         events.compactMap { event -> String? in
@@ -265,10 +261,8 @@ import UIKit
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let session = DaemonTerminalSession(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+        let session = DaemonTerminalSession.patient(surface: 7) {
+            DaemonClient(channel: try await channels.open(on: link))
         }
         defer { session.stop() }
         session.reattachBackoff = []
@@ -279,10 +273,10 @@ import UIKit
         var before = 0
         if wasAttached {
             try await waitUntil { session.isAttached }
-            await channels.last?.close(code: "eof", reason: "daemon channel closed")
-            try await waitUntil { !session.isAttached }
+            try await linkDrops(channels, under: session, reason: "daemon channel closed")
             before = events.count
             daemon.failNextAttaches = 1
+            channels.restoreLink()
             session.reconnect()
         }
         try await waitUntil { if case .failed = session.connectionState { true } else { false } }
@@ -299,7 +293,7 @@ import UIKit
         let daemon = FakeTerminalDaemon()
         daemon.failNextAttaches = 2
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         defer { session.stop() }
