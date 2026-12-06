@@ -138,6 +138,40 @@ pub(super) async fn unix_only_arguments(m: &str, params: &Value) -> Result<(), R
     Ok(())
 }
 
+/// A prompt or wait forwarded to a peer, which waits on the peer's turn (`peer::waits_on_turn`):
+/// dropped once its client leaves, as nobody reads its answer. One the owner's phone as the app
+/// sent is also cancelled on the peer (`$/cancel_request`) once the phone's Full access goes off
+/// or its credential ends (removed, or replaced by a new one): the peer stops exactly that
+/// prompt, out of its queue or its own turn, never another's (`server/prompt_cancel.rs`). The
+/// peer is told nothing of the phone (T45).
+pub(in crate::server) async fn wait_on_turn(
+    hub: &Hub,
+    conn: &Conn,
+    request: impl std::future::Future<Output = Result<Value, RpcError>>,
+) -> Result<Value, RpcError> {
+    use futures::FutureExt;
+    let phone = conn.device.clone().filter(|_| conn.owner_phone_as_app(hub));
+    let ended = phone.as_ref().map(|d| hub.pairing.ended(d, true));
+    let stop = async move {
+        match ended {
+            Some(ended) => ended.await,
+            None => std::future::pending().await,
+        }
+    };
+    let request = crate::request_cancel::until_stopped(stop, request);
+    tokio::pin!(request);
+    tokio::select! {
+        out = &mut request => out.unwrap_or_else(|| Err(crate::request_cancel::cancelled_error())),
+        () = conn.closed() => {
+            // Closed as the phone's access ended (`server/mod.rs`): the cancel goes out first.
+            if phone.is_some_and(|d| hub.pairing.ended(&d, true).now_or_never().is_some()) {
+                let _ = request.await;
+            }
+            Err(RpcError::internal("the client closed the connection"))
+        }
+    }
+}
+
 /// Each request by which the owner's own phone controls a chat D13 refuses every other remote
 /// client (`Hub::local_claude_refusal`), logged once with the phone's device id, the method and
 /// the chat, here where every remote request passes once (the hub checks it again at dispatch).
