@@ -115,7 +115,8 @@ extension WorkspaceRowView {
             let fill = isDropTarget || isSelected ? Palette.selectionFill : isSecondarySelected || isOnScreen ? Palette.secondarySelectionFill
                 : (renaming || (isHovered && !isPlaceholderRow && DesignSettings.shared.showsHoverFills)) ? Palette.hoverFill : nil
             let painted = colorFill() ?? fill // `workspaceColors.indicatorStyle` (#25653): fill or rail
-            paintFill(painted)
+            let notch = notchedFill
+            paintFill(painted, shape: notch?.shape, edge: notch?.edge)
             // The one border: the focus ring of the group this row stands for, as its header draws it.
             layer?.borderColor = Palette.focusRing.cgColor
             layer?.borderWidth = isKeyboardFocused ? Metrics.dividerThickness * 1.5 : 0
@@ -214,12 +215,13 @@ extension WorkspaceRowView {
         let hoverCloses = isClosable
         let showClose = revealsHoverControls && !isShowingPlaceholder && hoverCloses && !renaming
         let showMore = !isPlaceholderRow && onMore != nil && revealsHoverControls && !renaming
+        let showMenu = showMore && !showClose
         // An end action owns the column. Tree controls and chips remain visible and clickable
         // to its left, even when an idle row has no status mark reserving that slot. A row with none
         // of them keeps its rest layout: the title keeps its full width on hover and the controls
         // draw over its faded end (Lawrence 2026-10-11, "Overlay with fade"), so nothing moves.
         let restTrailing = trailing
-        if SidebarTunables.rowCloseSpot.value.atEnd, showClose || showMore {
+        if SidebarTunables.rowCloseSpot.value.atEnd, showClose || showMenu {
             trailing = min(trailing, SidebarStyle.trailingColumnStart(rowWidth: b.width) - Metrics.space1)
         }
         let reserved = trailing
@@ -236,10 +238,9 @@ extension WorkspaceRowView {
         // A pinned workspace's row keeps its x on hover, as every row does, so its ⋮ and Unpin stay where an unpinned
         // row's ⋮ and Pin are (Leo 2026-11-23, ask c-b5d3e0efb6: "you cant close a pinned tab? no good reason for
         // these limitations"). Only a row that cannot close puts its ⋮ in the x's place.
-        setHoverShown(closeSlot, showClose, fades: controlFades)
-        setHoverPainted(badge, !(showClose || (showMore && !hoverCloses) || !badge.state.isUnread), fades: fades)
+        setHoverPainted(badge, !(showClose || showMenu || !badge.state.isUnread), fades: fades)
         // The keycap of one of the first rows takes the unread mark's slot when there is no mark.
-        setHoverPainted(keycap, keycap.number != nil && !badge.state.isUnread && !(showClose || (showMore && !hoverCloses)), fades: fades)
+        setHoverPainted(keycap, keycap.number != nil && !badge.state.isUnread && !(showClose || showMenu), fades: fades)
         var badgeEdge: CGFloat?
         if !badge.state.isUnread, keycap.number != nil {
             _ = layoutKeycap(trailing: trailing, cy: cy, control: control)
@@ -258,22 +259,20 @@ extension WorkspaceRowView {
             badge.frame = frame
             badgeEdge = columns.trailingEdge(before: badge.frame)
         }
-        var closeFrame = columns.trailingFrame(before: trailing, centerY: cy, size: CGSize(width: control, height: control))
         if let badgeEdge { trailing = badgeEdge }
         trailing = layoutTime(trailing: trailing, cy: cy, height: sh)
-        // The menu button, on hover only, left of the x (or in its place on a
-        // row that cannot close). Hidden (not only clear) when it does not
-        // show; VoiceOver uses the row's custom action.
-        setHoverShown(moreSlot, showMore, fades: controlFades)
-        var moreFrame = closeFrame.offsetBy(dx: hoverCloses && !isShowingPlaceholder ? -SidebarStyle.trailingSlotPitch : 0, dy: 0)
-        let markGivesWay = placeCloseSpot(columnMark: columnMark?.view, rowWidth: b.width, cy: cy, control: control,
-                                          showClose: showClose, showMore: showMore, close: &closeFrame, more: &moreFrame)
-        (closeSlot.frame, moreSlot.frame) = (closeFrame, moreFrame)
+        // The hover action occupies the top-right dog-ear. A closable row uses its close button there, while a
+        // row that cannot close uses the menu button. Both slots keep the same frame so the menu anchor and pin
+        // geometry stay stable as the row changes state.
+        layoutDogEar(full: full, showClose: showClose, showMenu: showMenu, fades: fades)
+        let closeFrame = closeSlot.frame
+        let moreFrame = moreSlot.frame
+        let markGivesWay = columnMark?.view != nil && (showClose || showMenu)
         // The pill gives way to the hover controls as the column's mark does; they keep their slots.
-        if let pillView = agentPillView { fadeOpacity(pillView, to: showsPill && (showClose || showMore) ? 0 : 1, fades: fades) }
-        let pinStart = layoutPin(rowWidth: b.width, showMore: showMore, moreFrame: moreFrame, control: control, fades: controlFades)
-        let overlayStart = [showClose ? closeFrame.minX : nil, showMore ? moreFrame.minX : nil, pinStart].compactMap { $0 }.min()
-        let shownControls = [showClose ? closeFrame : nil, showMore ? moreFrame : nil, pinStart.map { _ in pinSlot.frame }].compactMap { $0 }
+        if let pillView = agentPillView { fadeOpacity(pillView, to: showsPill && (showClose || showMenu) ? 0 : 1, fades: fades) }
+        let pinStart = layoutPin(rowWidth: b.width, showMore: showMenu, moreFrame: moreFrame, control: control, fades: controlFades)
+        let overlayStart = [showClose ? closeFrame.minX : nil, showMenu ? moreFrame.minX : nil, pinStart].compactMap { $0 }.min()
+        let shownControls = [showClose ? closeFrame : nil, showMenu ? moreFrame : nil, pinStart.map { _ in pinSlot.frame }].compactMap { $0 }
         let ind = SidebarStyle.indicatorSize
         if !statusLeads, markReplacesStatus, columnMark?.view !== agentMark {
             agentMark.frame = columns.trailingFrame(before: trailing, centerY: cy, size: CGSize(width: SidebarStyle.statusGlyphSize, height: SidebarStyle.statusGlyphSize))
