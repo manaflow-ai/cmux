@@ -88,17 +88,23 @@ extension CloudHandlers {
         let askedAt = Date().timeIntervalSince1970
         // task-owner: the action run; it ends when the create settles or the wait ends.
         let task: ActionResultWork = Task { @MainActor in
-            // concurrency-allow: the observation task is cancelled by the bounded race below
-            let settled = await withTaskGroup(of: CreatedMachine?.self) { group -> CreatedMachine? in
-                group.addTask { await settledCreation(creation, in: creations) }
-                group.addTask {
-                    // wakeup-allow: one-shot answer deadline; this task is cancelled when the create settles first
-                    try? await Task.sleep(for: wait)
-                    return nil
-                }
-                defer { group.cancelAll() }
-                return await group.next() ?? nil
+            // A task group would wait for the observation child to end before it returned, so a create that
+            // outlasts `wait` answered nothing until `action.run`'s 40 s deadline. Both sides yield into one
+            // stream and the first value wins (see `Task.firstAnswer`); the observation is cancelled after.
+            let (answers, continuation) = AsyncStream<CreatedMachine?>.makeStream(bufferingPolicy: .bufferingOldest(1))
+            // task-owner: the observation; cancelled below once an answer is in.
+            let observation = Task { @MainActor in continuation.yield(await settledCreation(creation, in: creations)) }
+            // task-owner: the answer deadline; cancelled below once an answer is in.
+            let deadline = Task<Void, Never> {
+                // wakeup-allow: one-shot answer deadline; cancelled when the create settles first
+                try? await Task<Never, Never>.sleep(for: wait)
+                continuation.yield(nil)
             }
+            var settled: CreatedMachine?
+            for await answer in answers { settled = answer; break }
+            observation.cancel()
+            deadline.cancel()
+            continuation.finish()
             // A refusal a paid plan lifts answers `cloud.plan.required` and names the plan, so a CLI or
             // agent caller can start that plan's checkout; a declined or dismissed create is refused.
             var facts: [String: Any] = ["creationId": creation.id.uuidString.lowercased(), "workspaceId": creation.workspaceID as Any,
