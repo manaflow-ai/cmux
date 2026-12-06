@@ -494,7 +494,6 @@ fn single_chief_policy_disables_create_and_strips_chiefs_tool_by_default() {
     assert_eq!(adopted["error"]["details"]["reason"], "multiple_chiefs_disabled", "{adopted}");
 
     let listed = ok(&send(&mux, &owner, &v2("chief.profile.list", &params(json!({})), None, None)));
-    assert_eq!(listed["can_create"], false, "{listed}");
     let chiefs = listed["chiefs"].as_array().unwrap();
     assert_eq!(chiefs.len(), 1, "{listed}");
     assert_eq!(chiefs[0]["id"], "agent_mux", "{listed}");

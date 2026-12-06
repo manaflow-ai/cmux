@@ -155,7 +155,7 @@ pub(crate) fn list_response(records: &[ChiefRecord], deleted: Vec<String>) -> Va
         .filter(|r| visible_in_list(r, multiple))
         .map(|r| wire(r, multiple))
         .collect();
-    json!({"chiefs": chiefs, "deleted": deleted, "can_create": multiple})
+    json!({"chiefs": chiefs, "deleted": deleted})
 }
 
 /// Wire payload for `chief.profile.get` under the active policy.

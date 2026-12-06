@@ -585,7 +585,6 @@ fn single_chief_policy_blocks_chief_and_owner_create_until_debug_tunable_enables
     // Flip Debug Setting back off: existing extra Chief is hidden from list and new creates fail again.
     fs::write(&tunables, r#"{"values":{"home.multipleChiefs":false},"version":1}"#).unwrap();
     let listed = ok(&v2(&mut home, "chief.profile.list", json!({}), None));
-    assert_eq!(listed["can_create"], false, "{listed}");
     assert_eq!(listed["chiefs"].as_array().unwrap().len(), 1, "{listed}");
     let blocked_again = v2(
         &mut default_chief,
