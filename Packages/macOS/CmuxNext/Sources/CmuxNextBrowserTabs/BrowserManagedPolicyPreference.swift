@@ -7,7 +7,8 @@ public import CmuxNextSettings
 /// managed `URLBlocklist` / `URLAllowlist` (Chrome's domain under cmux's
 /// browser domain, read by the settings controller) on every load.
 @MainActor
-public enum BrowserManagedPolicyPreference {
+public struct BrowserManagedPolicyPreference {
+    public init() {}
     static func follow(_ settings: SettingsController, webKit: WebKitEngine, cef: CEFEngine, loops: BrowserPreferenceLoops) {
         cef.chromePolicyID = {
             ChromePolicyDocument.nativePolicyDomain(cmuxBrowser: CFChromePolicyReader(domain: ChromePolicyDocument.cmuxDomain).read())

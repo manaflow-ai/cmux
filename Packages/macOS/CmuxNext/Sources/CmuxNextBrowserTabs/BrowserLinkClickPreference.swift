@@ -23,7 +23,8 @@ extension BrowserLinkClickMapping {
 /// Chrome policies, and browser security preferences (`browser.safeBrowsing`,
 /// `browser.httpsFirst`).
 @MainActor
-public enum BrowserLinkClickPreference {
+public struct BrowserLinkClickPreference {
+    public init() {}
     /// Retains the app-lifetime preference observers; returns the owner token
     /// if a caller/test wants to scope their lifetime.
     @discardableResult
