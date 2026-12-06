@@ -126,15 +126,16 @@ public struct SetupFlow: View {
             // the stack, pushed pages did not leave room for it and the footer
             // sat over the bottom of Continue (terminal review round 4).
             .safeAreaInset(edge: .bottom, spacing: 0) { accountFooter(on: steps.first?.rawValue ?? "root") }
+            // Setup's first page has nothing to type in: a keyboard over it is sign-in's, going down
+            // with the email sheet. Laid out under it, the page holds still as the sheet slides away;
+            // laid out above it, the page grew as the keyboard went (T48, `SignInHandoffUITests`).
+            // Here, in the stack's root page: the stack's own pages each avoid the keyboard.
+            .ignoresSafeArea(steps.first == .intro ? .keyboard : [], edges: .bottom)
             .navigationDestination(for: Step.self) { step in
                 page(step).safeAreaInset(edge: .bottom, spacing: 0) { accountFooter(on: step.rawValue) }
             }
         }
         .tint(theme.colors.label.color)
-        // Setup's first page has nothing to type in: a keyboard over it is sign-in's, going down with
-        // the email sheet. Laid out under it, the page holds still as the sheet slides away; laid
-        // out above it, the page grew as the keyboard went (T48, `SignInHandoffUITests`).
-        .ignoresSafeArea(path.isEmpty && steps.first == .intro ? .keyboard : [], edges: .bottom)
         .onChange(of: steps, initial: true) { _, steps in plan = steps }
         #if DEBUG
         .onChange(of: DemoDirector.shared.serial) {
