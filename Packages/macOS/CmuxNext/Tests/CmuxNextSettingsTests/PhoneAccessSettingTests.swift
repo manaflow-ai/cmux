@@ -44,7 +44,8 @@ struct PhoneAccessSettingTests {
         // Beside the iPhone host's own switch, on Settings > Mobile (2026-11-11).
         let mobile = try #require(SettingsPageLayout().categories().first { $0.spec.id == "mobile" })
         let rows = mobile.groups.flatMap(\.rows).filter { $0.hasPrefix("phone.") }
-        #expect(rows == ["phone.keepAwake", "phone.cloudReplica", "phone.cloudDesktop"])
+        // Stay Awake While a Phone Is Connected sits under Keep Awake (#75015).
+        #expect(rows == ["phone.keepAwake", "phone.keepAwakeWhileConnected", "phone.cloudReplica", "phone.cloudDesktop"])
         // Opt-in until #13742 decides the default.
         #expect(SettingsSchema.descriptor(for: ["phone", "cloudReplica"])?.defaultValue == .bool(false))
         #expect(SettingsSchema.descriptor(for: ["phone", "cloudDesktop"])?.defaultValue == .bool(false))
