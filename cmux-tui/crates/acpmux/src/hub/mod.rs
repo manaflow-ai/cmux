@@ -2153,7 +2153,7 @@ impl Hub {
         if let Ok(c) = hub.config.try_read() {
             hub.refresh_web_modes(&c);
         }
-        hub.recover_staged_replacements();
+        hub.recover_transfers_in();
         hub.watch_rehydrates();
         if loading {
             hub.logs_ready.send_replace(false);
