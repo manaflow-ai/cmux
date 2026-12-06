@@ -51,6 +51,8 @@ pub struct ProviderDriver {
     pub(crate) request_filters: Mutex<HashMap<u64, crate::provider_source::SessionFilter>>,
     /// Downloads the app reported (`download.path` of provider sessions).
     pub(crate) downloads: Arc<crate::provider_downloads::ProviderDownloads>,
+    /// The app's open tab prompts (`dialog.respond` on a `prompt:` id).
+    pub(crate) prompts: Arc<crate::provider_prompts::ProviderPrompts>,
     /// Tabs agent sessions kept (`tab.keep`): deliverables later sessions list.
     pub(crate) kept_tabs: Mutex<std::collections::BTreeSet<String>>,
     /// Tabs any agent session called on since the link came up. Each such call made the app mark
@@ -114,6 +116,8 @@ impl ProviderDriver {
         let cef_tabs: CefTabs = Arc::new(Mutex::new(HashMap::new()));
         let downloads: Arc<crate::provider_downloads::ProviderDownloads> = Arc::default();
         let thread_downloads = downloads.clone();
+        let prompts: Arc<crate::provider_prompts::ProviderPrompts> = Arc::default();
+        let thread_prompts = prompts.clone();
         let writer: SharedWriter = Arc::new(Mutex::new(Box::new(writer)));
         let leases: Leases = Arc::default();
         let (thread_writer, thread_leases) = (writer.clone(), leases.clone());
@@ -127,6 +131,21 @@ impl ProviderDriver {
                     Ok(Some(Frame::Event { name, payload })) => {
                         if name == "download.finished" {
                             thread_downloads.record(&payload);
+                        }
+                        // A tab's prompt reaches the agents as a dialog
+                        // (crate::provider_prompts); a malformed one, none.
+                        let (name, payload) = if name.starts_with("prompt.") {
+                            match thread_prompts.translate(&name, &payload) {
+                                Some(event) => event,
+                                None => continue,
+                            }
+                        } else {
+                            (name, payload)
+                        };
+                        if name == "tab.gone"
+                            && let Some(target_id) = payload.get("targetId").and_then(Value::as_str)
+                        {
+                            thread_prompts.forget_tab(target_id);
                         }
                         thread_tabs
                             .lock()
@@ -261,6 +280,7 @@ impl ProviderDriver {
             attach_lock: Mutex::new(()),
             request_filters: Mutex::new(HashMap::new()),
             downloads,
+            prompts,
             kept_tabs: Mutex::default(),
             agent_tabs,
             leases,
