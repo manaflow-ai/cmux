@@ -9,7 +9,10 @@ from #58074 (2026-11-26) on, every post-merge tick logged "hourly full tier kick
 
 Such a workflow gets a push trigger on feat-cmux-next limited to its own path (the push that adds it registers
 it). REGISTERED: dispatch-only workflows GitHub already listed on 2026-11-26 (GET /actions/workflows), frozen.
-UNREGISTERED: dispatch-only workflows it did not list then; each dispatch 404s until it gains that push. Both
+UNREGISTERED: dispatch-only workflows it did not list then; each dispatch 404s until it gains that push.
+accounts-nightly-probe.yml (listed since 2026-11-27; dispatch-only after #75646 dropped its schedule) and
+signer-key-handoff.yml (a one-shot dispatched on nightly-next, whose triggers stay as its author set them) joined
+2026-12-06 as GitHub listed them that day. Both
 lists only shrink: an entry whose file is gone, or an UNREGISTERED one that gained a push, fails until removed.
 """
 
@@ -25,7 +28,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 DISPATCH_ONLY = {"workflow_dispatch", "workflow_call"}
 
 REGISTERED = frozenset({
-    "acpmux-sim-sweep.yml", "auto-journey.yml", "billing-nightly.yml",
+    "accounts-nightly-probe.yml", "acpmux-sim-sweep.yml", "auto-journey.yml", "billing-nightly.yml",
     "build-ghosttykit.yml", "cloud-capture-provision.yml", "cloud-chat-proof.yml",
     "chat-size-ladder.yml", "cloud-rd-link-readback.yml", "cloud-vm-dogfood.yml", "cloud-vm-image-bake.yml",
     "cloud-vm-image-promote.yml", "cloud-vm-migrate.yml", "cmux-actions.yml",
@@ -50,7 +53,7 @@ UNREGISTERED = frozenset({
     "cmux-next-pr-pipeline-ios-batch.yml", "cmux-next-pr-pipeline-linux-batch.yml",
     "cmux-next-pr-pipeline-mac-batch.yml", "cmux-next-tooling-tests-batch.yml",
     "cmux-web-layer-fork.yml", "internal-token-staging.yml",
-    "ios-asc-subscription-records.yml", "ios-testflight.yml",
+    "ios-asc-subscription-records.yml", "ios-testflight.yml", "signer-key-handoff.yml",
 })
 
 
