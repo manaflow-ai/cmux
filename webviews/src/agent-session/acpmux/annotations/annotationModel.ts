@@ -43,12 +43,16 @@ export type ResponseAnnotation = {
   image?: AnnotationImage;
 };
 
-/** The list's heading over an annotation's words (catalog keys): a browser pick is a page element, not
- *  selected words. */
-export function annotationHeading(
-  annotation: Pick<ResponseAnnotation, "where">,
-): "annotation.pageElement" | "annotation.selectedText" {
-  return annotation.where?.kind === "browser" ? "annotation.pageElement" : "annotation.selectedText";
+/** The short mono tag a list row shows for where an annotation is: a browser pick's selector, a file's
+ *  or a diff's name and lines (`notes.md:4-6`). Null for a reply's annotation: its quote says it all. */
+export function annotationTag(annotation: Pick<ResponseAnnotation, "where">): string | null {
+  const where = annotation.where;
+  if (!where) return null;
+  if (where.kind === "browser") return where.selector || null;
+  const name = where.path.split("/").filter(Boolean).pop() ?? where.path;
+  const { startLine, endLine } = where;
+  if (startLine === undefined) return name;
+  return endLine !== undefined && endLine !== startLine ? `${name}:${startLine}-${endLine}` : `${name}:${startLine}`;
 }
 
 export type AnnotationImage = { mimeType: "image/png" | "image/jpeg"; data: string };
