@@ -10,6 +10,19 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
     /// Billing is off in v1 (BillingGate): its real developer switch turns it on, over the DEBUG in-memory App Store.
     static let billingArgs = ["-devswitch.billing.enabled", "on"]
 
+    /// Every scene but the lock's pins Require Face ID off for its launch (the argument domain, never stored): a
+    /// lock left on by an earlier run on the same simulator would cover every screen.
+    @MainActor
+    override func run(_ scenes: [Scene]) {
+        super.run(scenes.map { scene in
+            var scene = scene
+            if !scene.args.contains("-cmuxMobile.settings.requireFaceID") {
+                scene.args += ["-cmuxMobile.settings.requireFaceID", "NO"]
+            }
+            return scene
+        })
+    }
+
     // MARK: Reach helpers
 
     /// Scrolls the screen until `element` is on screen and hittable.
@@ -85,10 +98,13 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
     /// Pulls a list down and holds it while its refresh runs.
     @MainActor
     static func pull(_ app: XCUIApplication) -> String? {
-        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-        from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)),
-                   withVelocity: .slow, thenHoldForDuration: 0.3)
-        return nil
+        for _ in 0..<2 {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22))
+            from.press(forDuration: 0.2, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)),
+                       withVelocity: .slow, thenHoldForDuration: 1.0)
+            if app.activityIndicators.firstMatch.waitForExistence(timeout: 1.5) { return nil }
+        }
+        return "no refresh spinner after the pull"
     }
 
     // MARK: Welcome and email sign-in
@@ -278,43 +294,12 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
                   }, hold: 0.5),
             Scene(id: "settings-copy-logs", faults: "settings.copylogs=slow=10",
                   reach: { app in Self.settingsRow(app, id: "settings.copyLogs") }, hold: 1),
-            Scene(id: "app-locked", faults: "applock.auth=fail",
+            Scene(id: "app-locked", args: ["-cmuxMobile.settings.requireFaceID", "YES"], faults: "applock.auth=fail",
                   reach: { app in
-                      C.steps([
-                          { C.tabBar(app, "Settings") },
-                          {
-                              let toggle = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Require Face ID")).firstMatch
-                              _ = toggle.waitForExistence(timeout: 6)
-                              if let miss = Self.reveal(app, toggle, "Require Face ID switch") { return miss }
-                              toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
-                              return nil
-                          },
-                          {
-                              // The lock holds from the next time cmux leaves the screen.
-                              XCUIDevice.shared.press(.home)
-                              _ = app.wait(for: .runningBackground, timeout: 8)
-                              Self.pause(1)
-                              app.activate()
-                              _ = app.wait(for: .runningForeground, timeout: 10)
-                              return nil
-                          },
-                      ])
-                  }, expect: "cmux is locked", hold: 1,
-                  after: { _ in
-                      // Turn Require Face ID off again for the scenes after this one: with no fault the simulator
-                      // (no passcode) cannot hold the lock, so a plain launch opens unlocked.
-                      let app = XCUIApplication()
-                      app.terminate()
-                      app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-                      app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"]
-                      app.launch()
-                      _ = C.tabBar(app, "Settings")
-                      let toggle = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Require Face ID")).firstMatch
-                      _ = toggle.waitForExistence(timeout: 6)
-                      if Self.reveal(app, toggle, "Require Face ID switch") == nil, (toggle.value as? String) == "1" {
-                          toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
-                      }
-                  }),
+                      // Require Face ID is on (for this launch only, so nothing is left on): cmux opens locked, and
+                      // the owner check answers no, so the lock stays.
+                      C.wait(C.any(app, "cmuxMobile.appLock"), "the lock screen")
+                  }, expect: "cmux is locked", hold: 1),
         ])
     }
 
@@ -474,7 +459,7 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
     @MainActor
     static func longLook(_ app: XCUIApplication) -> String? {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let allow = springboard.alerts.buttons["Allow"].firstMatch
+        let allow = springboard.alerts.buttons.matching(NSPredicate(format: "label == 'Allow'")).firstMatch
         if allow.waitForExistence(timeout: 10) { allow.tap() }
         pause(3)
         XCUIDevice.shared.press(.home)
@@ -489,8 +474,20 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
             if stack.exists { stack.tap(); pause(2) }
             platter = platter.waitForExistence(timeout: 4) ? platter : springboard.buttons.matching(identifier: "ListCell").matching(match).firstMatch
         }
-        guard platter.waitForExistence(timeout: 4) else { return "no permission notification in Notification Center" }
-        platter.press(forDuration: 1.2)
+        if platter.waitForExistence(timeout: 4) {
+            platter.press(forDuration: 1.2)
+        } else {
+            // Not listed: cmux in front posts it again and shows it as a banner, which is pulled down to its long look.
+            XCUIDevice.shared.press(.home)
+            pause(1)
+            app.terminate()
+            app.launch()
+            let banner = springboard.descendants(matching: .any).matching(identifier: "NotificationShortLookView").matching(match).firstMatch
+            guard banner.waitForExistence(timeout: 20) else { return "no permission notification (Notification Center or banner)" }
+            banner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.2, thenDragTo: banner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 6.0)),
+                       withVelocity: .slow, thenHoldForDuration: 0.5)
+        }
         let card = springboard.descendants(matching: .any).matching(identifier: "cmux.push.approval").firstMatch
         return card.waitForExistence(timeout: 10) ? nil : "the long look shows no approval card"
     }
