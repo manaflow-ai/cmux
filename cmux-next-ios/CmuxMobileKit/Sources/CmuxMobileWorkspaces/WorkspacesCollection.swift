@@ -608,6 +608,15 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             pendingMoves = []
         }
         pending = model
+        if shownSections.isEmpty, !model.sections.isEmpty {
+            // The list's first items, over a list that draws nothing: the page's placeholder rows or
+            // its empty state (SwiftUI, over this list) go in the update that brought them, so these
+            // apply in it too, and that one frame has both or neither, never the band empty between
+            // (T42: the Mac line and the list's placeholder rows came a run-loop turn later, faded in
+            // from transparent, and six frames showed nothing). `applyOrder` shows them unanimated.
+            applyPending()
+            return
+        }
         guard !applyScheduled else { return }
         applyScheduled = true
         // Every write of this run-loop turn (a burst from the Mac) becomes one apply.
@@ -648,6 +657,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             animated = false
             unanimatedWhileScrollingCount += 1
         }
+        // The first list shows at once (`applyOrder`).
+        if shownSections.isEmpty { animated = false }
         if animated { animatedApplyCount += 1 }
         #if DEBUG
         ListApplyProbe.shared.applied("workspaces")
@@ -717,10 +728,12 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private func applyOrder(_ sections: [ListSectionIDs], plan: ListApplyPlan, moved: Set<String>?, animated: Bool,
                             resting: Bool = false, live: Bool = false) {
         guard let dataSource else { return }
-        // Live: the first list shows at once; every later structure change animates and keeps the
-        // rows on screen in place in the same pass.
+        // The first list shows at once: it takes over from what the page drew over an empty list
+        // (its placeholder rows, its empty state), which goes in the same frame. Faded in, its rows
+        // were near-transparent for their first frames, and the band read empty (T42). Live: every
+        // later structure change animates and keeps the rows on screen in place in the same pass.
         let firstList = dataSource.snapshot().numberOfSections == 0
-        let animated = animated && !(live && firstList)
+        let animated = animated && !firstList
         if live, animated, let collectionView {
             // A live apply reads the row being read, and where each row on screen sits, from the
             // layout: a pass still pending (the finger moved the list, a row on screen was sized)

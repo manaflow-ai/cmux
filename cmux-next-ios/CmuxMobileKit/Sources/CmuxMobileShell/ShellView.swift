@@ -222,6 +222,8 @@ struct ShellView: View {
             #if DEBUG
             if CommandLine.arguments.contains("-cmux-mobile-team-transparent") { DemoDriver(shell: shell).seedTransparentTeams() }
             KeyboardPinTrace.startIfRequested()
+            // Before the demo: WorkspacesLaunchStatesUITests reads every frame of its first load.
+            LaunchBandMeter.startIfRequested()
             MainStallWatchdog.startPingLogIfRequested()
             NewTabLiveProbe.attach(shell)
             PhoneNavRig.attach(shell)
@@ -233,6 +235,8 @@ struct ShellView: View {
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }
             await ListStressRig.runIfConfigured(shell: shell)
             MockGroupsLiveTicker.runIfConfigured(store: shell.store)
+            // `-cmux-mobile-mock-mac-standby starts|refuses|never`: Start cmux on an offline Mac (StartMacFromPhoneUITests).
+            MockMacStandby.runIfConfigured(store: shell.store)
             // The stress fleet's chats come over acpmux's protocol from an in-app Mac (StressCodexMac).
             StressCodexLink.install()
             // `CMUX_MOBILE_STRESS_MOCK=N`: N workspaces of Codex chats, kept busy (Settings > Developer > Stress).
