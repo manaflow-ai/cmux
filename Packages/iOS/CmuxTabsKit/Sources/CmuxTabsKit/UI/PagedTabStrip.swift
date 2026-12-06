@@ -108,21 +108,49 @@ struct PagedTabStrip: View {
     /// True while the drag gesture is live; SwiftUI resets it when the system cancels the drag (a
     /// navigation swipe that takes the touch), which never calls `onEnded`.
     @GestureState private var dragLive = false
-    /// When the last drag ended: a chip's tap that lands with a drag's release is the drag's.
+    /// When the last drag, hold or pull lifted, on the touches' own clock (`DragGesture.Value.time`):
+    /// a chip's tap whose touch went down before it is that drag's touch; one that went down after
+    /// it is a new touch, taken however soon after the lift.
+    ///
+    /// A gesture's `time` is the touch's own timestamp, seconds since the device started, as a
+    /// `Date` (it reads as early 2001), never comparable with `Date()`. Touch times are compared only
+    /// with touch times, and `Date()` only with `Date()` (`dragEndedAt`, `lastChipTap`).
     @State private var dragEnded = Date.distantPast
-    /// When the touch `chipTap` is following went down (nil: none).
+    /// When the last drag, hold or pull lifted, by `Date()`: for a chip button's own action
+    /// (VoiceOver's activate), which has no touch time.
+    @State private var dragEndedAt = Date.distantPast
+    /// When the touch `chipTap` is following went down, on the touches' clock (nil: none).
     @State private var tapStart: Date?
-    /// The chip that touch went down on, as the row stood then, and whether it was the current
-    /// tab's. With the quick slide off the chip's own button takes the same touch and pages the
-    /// row before it ends; the chip under the finger at the end was then the next one over, and a
-    /// tap on the neighbor paged two tabs (ChipTabMenuUITests, iPhone 17 Pro, 2026-12-04).
-    @State private var tapDown: (index: Int, wasActive: Bool)?
-    /// When the strip's tap last saw a touch: a chip button's action for that same touch is the
-    /// strip's to handle, however late it comes on a busy main thread (VoiceOver's activate, which
-    /// no touch precedes, still goes through the button).
+    /// The chip that touch went down on, as the row stood then, whether it was the current tab's,
+    /// and whether a chip's button had already acted on it. With the quick slide off the chip's own
+    /// button takes the same touch and pages the row before it ends; the chip under the finger at
+    /// the end was then the next one over, and a tap on the neighbor paged two tabs
+    /// (ChipTabMenuUITests, iPhone 17 Pro, 2026-12-04).
+    @State private var tapDown: (index: Int, wasActive: Bool, buttonTook: Bool)?
+    /// When the strip's tap last saw a touch, by `Date()`: a chip button's action for that same
+    /// touch is the strip's to handle, however late it comes on a busy main thread (VoiceOver's
+    /// activate, which no touch precedes, still goes through the button).
     @State private var stripTouchAt = Date.distantPast
-    /// When a chip last took a tap (`tapChip`).
+    /// When a chip last took a tap, by `Date()`: a chip button's action within `tapDebounce` of it
+    /// is the same touch.
     @State private var lastChipTap = Date.distantPast
+    /// When a chip's button last acted on its own, by `Date()`. A busy main thread can run the
+    /// button's action before the strip's tap sees the touch go down: a touch the strip first sees
+    /// within `buttonHolds` of it is the one the button took.
+    @State private var buttonActedAt = Date.distantPast
+    static let buttonHolds: TimeInterval = 0.5
+    /// Bumped by a tap on the New Tab chip while its menu is still on: the menu, if it is on its
+    /// way out, opens again once it is gone (`NewTabChipMenu`).
+    @State private var newTabMenuAgain = 0
+    /// For UI tests (the strip's value): how many touches the strip's tap saw go down, what the
+    /// last one did, and how many it lost to a cancel (the system or another gesture took the
+    /// touch, and `onEnded` never ran). A tap on a chip that does nothing says here whether the
+    /// strip saw it at all, and which guard dropped it.
+    @State private var touches = 0
+    @State private var touchNote = ""
+    @State private var tapCancels = 0
+    /// True while `chipTap` follows a touch; SwiftUI resets it when that touch is cancelled.
+    @GestureState private var tapLive = false
     static let tapDebounce: TimeInterval = 0.3
     /// How long after the strip's tap saw a touch a chip button's action is that touch's.
     static let stripTouchHolds: TimeInterval = 1.5
@@ -328,6 +356,18 @@ struct PagedTabStrip: View {
         }
         .onChange(of: p) { _, _ in if dragBase == nil { rest() } }
         .onChange(of: restToken) { _, _ in slide { rest() } }
+        .onChange(of: tapLive) { _, live in
+            // A touch `chipTap` followed went away with no `onEnded` (cancelled: the system or
+            // another gesture took it). Forget it: its `tapStart` left set made the next touch
+            // that touch, held for seconds, and that tap did nothing.
+            guard !live else { return }
+            DispatchQueue.main.async {
+                guard !tapLive, tapStart != nil else { return }
+                tapCancels += 1
+                tapStart = nil
+                tapDown = nil
+            }
+        }
         .onChange(of: dragLive) { _, live in
             // A cancelled drag leaves `dragBase` set: the row would stop following the active tab.
             // Spring back to the active chip (and the page with it), as a short release would.
@@ -350,19 +390,21 @@ struct PagedTabStrip: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tabs.strip")
-        // The last drag or tap, and where the row rests: `centered` when its offset puts the active
-        // chip in the middle of the screen (UI tests read it; chip frames can trail the row on iOS 27.2),
-        // and the active tab's pane.
         .accessibilityValue(stripAccessibilityValue(p, rowX: rowX))
     }
 
-    /// The strip's accessibility value: the last drag or tap, whether the row is `centered` on the
-    /// active chip, which tab of how many, the active tab's pane, and a quick slide's state. Built in
-    /// steps here, not as one interpolated expression in `body`: that one timed out Xcode 26.6's type
-    /// checker ("unable to type-check this expression in reasonable time") and broke the iPhone build.
+    /// The strip's accessibility value, for UI tests: the last drag or tap, whether the row is
+    /// `centered` on the active chip (chip frames can trail the row on iOS 27.2), which tab of how
+    /// many, the active tab's pane, what the strip's tap did with the last touch, the New Tab menu,
+    /// and a quick slide's state. Built in steps here, not as one interpolated expression in `body`:
+    /// that one timed out Xcode 26.6's type checker ("unable to type-check this expression in
+    /// reasonable time") and broke the iPhone build.
     private func stripAccessibilityValue(_ p: StripPaging, rowX: CGFloat) -> String {
         let rest: String = abs(rowX - p.offset(activeIndex)) < 0.5 ? "centered" : "off"
         var value: String = "\(trace); \(rest) \(activeIndex) of \(shown.count); in \(activePane)"
+        value += "; touch \(touches) \(touchNote); tap cancels \(tapCancels)"
+        let menu: String = newTabMenu == nil ? "off" : (menuArrived ? "on" : "waiting")
+        value += "; new tab menu \(menu)"
         if let quick {
             value += "; quick \(quick.mode.rawValue): \(quick.state.trace)"
         }
@@ -443,13 +485,19 @@ struct PagedTabStrip: View {
     /// is a tap. The chips' buttons keep VoiceOver's activate.
     private var chipTap: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .updating($tapLive) { _, live, _ in live = true }
             .onChanged { v in
                 guard tapStart == nil else { return }
                 tapStart = v.time
+                touches += 1
+                touchNote = "down"
+                let buttonTook = Date().timeIntervalSince(buttonActedAt) < Self.buttonHolds
                 stripTouchAt = Date()
+                // While the row follows a page swipe's settle (`follow`) no chip is the current tab's
+                // yet: a tap on the tab the swipe left goes back to it, not to its menu.
                 tapDown = stripIndex(at: v.startLocation.x)
                     .flatMap { shown.indices.contains($0) ? $0 : nil }
-                    .map { ($0, shown[$0].id == activeID) }
+                    .map { ($0, shown[$0].id == activeID && follow == nil, buttonTook) }
             }
             .onEnded { v in
                 let began = tapStart ?? v.time
@@ -458,24 +506,38 @@ struct PagedTabStrip: View {
                 tapStart = nil
                 tapDown = nil
                 stripTouchAt = Date()
-                guard hypot(v.translation.width, v.translation.height) < Self.tapSlop else { return }
+                guard hypot(v.translation.width, v.translation.height) < Self.tapSlop else {
+                    touchNote = "moved"
+                    return
+                }
                 // A chip's button took this very touch before this gesture saw it begin (a busy main
                 // thread can hand the touch to the button first) and paged the row: the chip under the
                 // finger now is the next one over, and a tap on the neighbor paged two tabs (r12,
-                // iPhone 16e and 17 Pro, 2026-12-04: "tap 2 from 0" for a tap on chip 1).
-                // Only a tap just taken can be this touch's. The touch's time is the event's clock and
-                // `lastChipTap` the wall's: were the two to stand apart, every tap after the first
-                // would be dropped here (Aziz's phone, 2026-12-04: the drawer opened once, then no
-                // tap on the chip did anything until the screen was left; cause not confirmed).
-                guard lastChipTap < began || Date().timeIntervalSince(lastChipTap) > Self.stripTouchHolds else { return }
+                // iPhone 16e and 17 Pro, 2026-12-04: "tap 2 from 0" for a tap on chip 1). This was
+                // `lastChipTap < began` (cmux#74680): `Date()` against the touch's own clock, which
+                // reads as 2001, so after the strip's first tap it dropped every tap after it, on any
+                // chip, the "+" too, until the strip was built again (the tab grid, leaving the
+                // workspace). cmux#74924 then let by a tap 1.5 s after the last one, and still
+                // dropped the rest.
+                // Aziz, 2026-12-04: "the + button at the top is sometimes unresponsive and does
+                // nothing. sometimes it works and scrolls there then shows me the options while
+                // other times it doesn't react to me".
+                guard down?.buttonTook != true else {
+                    touchNote = "a chip button took it"
+                    return
+                }
                 guard held < (holdOpens ? Self.holdOpensAfter : Self.tapLongest) else {
                     trace = "tap ignored: held \(String(format: "%.2f", held)) s"
+                    touchNote = "held \(String(format: "%.2f", held)) s"
                     return
                 }
                 // `paging` lays out `shown`, the chips on screen (they trail `entries` while a
                 // change animates in).
-                guard let down, shown.indices.contains(down.index) else { return }
-                tapChip(shown[down.index], index: down.index, wasActive: down.wasActive)
+                guard let down, shown.indices.contains(down.index) else {
+                    touchNote = "on no chip"
+                    return
+                }
+                touchNote = tapChip(shown[down.index], index: down.index, wasActive: down.wasActive, touchDown: began)
             }
     }
 
@@ -501,12 +563,6 @@ struct PagedTabStrip: View {
     /// The longest touch that is still a tap when no hold opens anything.
     static let tapLongest: TimeInterval = 0.6
 
-    /// A chip's tap: the current tab's chip opens the tab's menu (the New Tab chip, its own menu);
-    /// another chip pages to its tab, and a second tap then opens that tab's menu. A chip's button
-    /// and the strip's `chipTap` can both see one touch: the second within `tapDebounce` is the same.
-    /// `wasActive`: whether the chip was the current tab's when the touch went down (the strip's
-    /// tap); a touch that began on a neighbor pages to it, never opens the menu of the tab it
-    /// paged to.
     /// The glass capsule under the chip in the middle, in the screen's coordinates.
     private var activeCapsule: CGRect {
         let p = paging
@@ -514,18 +570,47 @@ struct PagedTabStrip: View {
         return CGRect(x: frame.minX + p.anchor - width / 2, y: frame.midY - height / 2, width: width, height: height)
     }
 
-    private func tapChip(_ entry: StripEntry, index: Int, wasActive: Bool? = nil) {
-        // The chip's button (`wasActive` nil) for a touch the strip's tap is handling.
-        if wasActive == nil, Date().timeIntervalSince(stripTouchAt) < Self.stripTouchHolds { return }
-        guard dragBase == nil, Date().timeIntervalSince(dragEnded) > 0.25,
-              Date().timeIntervalSince(lastChipTap) > Self.tapDebounce else { return }
-        lastChipTap = Date()
-        if wasActive ?? (entry.id == activeID) {
-            if entry.isNewTab { go(to: index) } else { trace = "menu drawer"; onActiveTap(activeCapsule) }
+    /// A chip's tap: the current tab's chip opens the tab's menu (the New Tab chip, its own menu);
+    /// another chip pages to its tab, and a second tap then opens that tab's menu.
+    ///
+    /// From the strip's tap (`chipTap`): `wasActive`, whether the chip was the current tab's when
+    /// the touch went down (a touch that began on a neighbor pages to it, never opens the menu of
+    /// the tab it paged to), and `touchDown`, when it went down on the touches' clock. A touch that
+    /// went down after the last drag lifted is a new tap and is taken, however soon after the lift:
+    /// the row may still spring back from that drag, and the tap goes to its chip. Before, a tap
+    /// within 0.25 s of a drag's lift was dropped, a new touch or not.
+    ///
+    /// From a chip's button (both nil): VoiceOver's activate, or a touch the strip's tap has not
+    /// seen. A touch the strip's tap saw is the strip's; one within 0.25 s of a drag's lift is the
+    /// drag's; one within `tapDebounce` of the last chip tap is that tap.
+    ///
+    /// Returns what it did (the strip's `touchNote`, for UI tests).
+    @discardableResult
+    private func tapChip(_ entry: StripEntry, index: Int, wasActive: Bool? = nil, touchDown: Date? = nil) -> String {
+        guard dragBase == nil else { return "ignored: a drag is live" }
+        if let touchDown {
+            guard touchDown > dragEnded else { return "ignored: the touch of a drag" }
         } else {
-            trace = "tap \(index) from \(activeIndex)"
-            go(to: index)
+            guard Date().timeIntervalSince(stripTouchAt) >= Self.stripTouchHolds else { return "the strip's touch" }
+            guard Date().timeIntervalSince(dragEndedAt) > 0.25 else { return "ignored: within 0.25 s of a drag" }
+            guard Date().timeIntervalSince(lastChipTap) > Self.tapDebounce else { return "ignored: within the debounce" }
+            buttonActedAt = Date()
         }
+        lastChipTap = Date()
+        let menuOn = newTabMenu == nil ? "" : " (its menu on)"
+        if wasActive ?? (entry.id == activeID) {
+            if entry.isNewTab {
+                if newTabMenu != nil { newTabMenuAgain += 1 }
+                go(to: index)
+                return "New Tab again\(menuOn)"
+            }
+            trace = "menu drawer"
+            onActiveTap(activeCapsule)
+            return "menu"
+        }
+        trace = "tap \(index) from \(activeIndex)"
+        go(to: index)
+        return "to \(entry.isNewTab ? "New Tab" : "\(index)")\(menuOn)"
     }
 
     private var drag: some Gesture {
@@ -560,7 +645,8 @@ struct PagedTabStrip: View {
                 let p = paging
                 let base = dragBase ?? x
                 dragBase = nil
-                dragEnded = Date()
+                dragEnded = v.time
+                dragEndedAt = Date()
                 let start = Int(p.position(offset: base).rounded())
                 let page: Int
                 if quickMode == .fling, let q = quick {
@@ -618,7 +704,8 @@ struct PagedTabStrip: View {
                 } else {
                     q.state.hover ?? activeIndex
                 }
-                dragEnded = Date()
+                if case .second(true, let drag?) = value { dragEnded = drag.time }
+                dragEndedAt = Date()
                 let frames = q.state.frames.stop()
                 q.state.trace = "\(q.mode.rawValue) -> \(index) of \(shown.count) ticks \(q.state.ticks) detents \(q.state.detents) | \(frames)"
                     + (q.state.previews.map { " | \($0.summary) scroll \(Int(q.state.dockScroll))" } ?? "")
@@ -683,7 +770,8 @@ struct PagedTabStrip: View {
     /// The pull lifted: on a tile it jumps there; a short pull leaves the drawer open for taps;
     /// a long one that lifts on no tile closes it.
     private func pullEnded(_ v: DragGesture.Value, _ q: QuickSlideContext) {
-        dragEnded = Date()
+        dragEnded = v.time
+        dragEndedAt = Date()
         if let index = q.geometry.dropGrid.index(at: v.location) {
             q.state.trace = "drop -> \(index) of \(shown.count) ticks \(q.state.ticks)"
             q.state.end()
@@ -698,9 +786,11 @@ struct PagedTabStrip: View {
         }
     }
 
-    /// Springs the row to `index` and tells the parent, which springs the page with it.
+    /// Springs the row to `index` and tells the parent, which springs the page with it. While the
+    /// row follows a page swipe's settle (`follow`) the page carries it: the parent lands that
+    /// swipe first when the tap is the New Tab chip's, and the row then glides on to the chip.
     private func go(to index: Int) {
-        slide { x = paging.offset(index) }
+        if follow == nil { slide { x = paging.offset(index) } }
         // The parent's index of that chip (the same one, unless the Mac's list just changed).
         let id = shown.indices.contains(index) ? shown[index].viewID : nil
         onRelease(entries.firstIndex { $0.viewID == id } ?? index)
@@ -782,6 +872,15 @@ struct PagedTabStrip: View {
             .contentShape(.capsule)
         }
         .buttonStyle(GlassContentButtonStyle())
+        // Every touch is the strip's tap's (`chipTap`), which picks the chip under the finger as the
+        // row stood at touch-down (`stripIndex`); the button keeps VoiceOver's activate. With the
+        // quick slide off (Release's default) no hold takes the touch, and the buttons acted on it
+        // before the strip's tap saw it go down: the topmost button under the finger won, so a tap
+        // on the chip showing beside the held New Tab chip opened New Tab ("tap 9 from 0",
+        // PagedTabStripUITests.testChipTapQuickSlideOff and ChipTabMenuUITests'
+        // testChipMenuQuickSlideOff, failing on feat-cmux-next since cmux#74680), and on a busy
+        // simulator a button's page and the strip's tap could both act on one touch.
+        .allowsHitTesting(false)
         // No glass of its own: the strip's one highlight sits under the chip in the middle. A chip's
         // title brightens as it nears the middle and dims as it leaves, active or not. The New Tab
         // chip always shows at the trailing edge, held there until the row brings it in (Aziz,
@@ -797,7 +896,7 @@ struct PagedTabStrip: View {
         .accessibilityValue(Text(position(of: index)))
         .accessibilityAddTraits(isActive ? .isSelected : [])
         .modifier(NewTabChipMenu(isNewTab: entry.isNewTab, options: entry.isNewTab && isActive ? newTabMenu : nil,
-                                 onPick: onNewTabPick, onDismiss: onNewTabMenuDismiss))
+                                 again: newTabMenuAgain, onPick: onNewTabPick, onDismiss: onNewTabMenuDismiss))
     }
 
     private func label(_ entry: StripEntry) -> String {
@@ -865,6 +964,13 @@ enum ChipMetrics {
 /// The New Tab chip's menu: a popover anchored to the chip, one row per new-tab kind (the rows
 /// the New Tab page offered before it). Picking a row closes it and makes that tab; a tap outside closes it.
 ///
+/// While the popover shows it takes every tap outside it, so a tap reaches the chip with its menu
+/// still on only while the popover leaves: UIKit takes it off the screen at once but reports the
+/// dismissal (the binding's `false`) when its animation ends, 0.3 to 0.6 s later on an iPhone 17 Pro
+/// simulator, and until then the strip stays parked on the chip with its menu on. Such a tap
+/// (`again`, bumped by the strip) opens the menu again once the dismissal ends, instead of doing
+/// nothing (NewTabPlusTapUITests' `afterClose` taps).
+///
 /// Rows follow the system menu: the body text style at the person's text size, a title that wraps
 /// instead of being cut ("New Agent Chat With…" lost "With…" to an ellipsis; Aziz, 2026-12-03), an
 /// icon column that scales with the text, and a wider menu at the accessibility sizes. Too many rows
@@ -874,8 +980,16 @@ struct NewTabChipMenu: ViewModifier {
 
     var isNewTab: Bool
     var options: [TabsKitNewTabOption]?
+    /// Bumped by a tap on the chip while `options` is non-nil.
+    var again = 0
     var onPick: (TabsKitNewTabOption) -> Void
     var onDismiss: () -> Void
+    /// The menu has been on screen since `options` came: a tap then finds it leaving, not coming.
+    @State private var shown = false
+    /// A tap on the chip came while the menu was leaving: it opens again when the dismissal ends.
+    @State private var reopen = false
+    /// Off for the one update between a dismissal and the menu opening again.
+    @State private var between = false
     /// The row rests on the chip (`PagedTabStrip.menuArrived`): it is not gliding to it.
     @Environment(\.tabsKitNewTabMenuArrived) private var arrived
 
@@ -886,13 +1000,28 @@ struct NewTabChipMenu: ViewModifier {
 
     func body(content: Content) -> some View {
         if isNewTab {
-            content.popover(isPresented: Binding(get: { options != nil && arrived }, set: { if !$0 { onDismiss() } }),
+            content.popover(isPresented: Binding(get: { options != nil && arrived && !between }, set: { if !$0 { dismissed() } }),
                             attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                 menu.presentationCompactAdaptation(.popover)
+                    .onAppear { shown = true }
+            }
+            .onChange(of: again) { _, _ in if shown, options != nil { reopen = true } }
+            .onChange(of: options == nil) { _, closed in
+                if closed { shown = false; reopen = false }
             }
         } else {
             content
         }
+    }
+
+    /// UIKit took the popover down. A tap on the chip while it left opens it again (the strip is
+    /// still parked on the chip, its menu on); otherwise the parent closes the menu.
+    private func dismissed() {
+        shown = false
+        guard reopen, options != nil else { return onDismiss() }
+        reopen = false
+        between = true
+        DispatchQueue.main.async { between = false }
     }
 
     /// The menu's width: the system menu's at the standard sizes, wider at the accessibility sizes
