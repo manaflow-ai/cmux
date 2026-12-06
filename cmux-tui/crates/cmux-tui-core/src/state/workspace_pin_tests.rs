@@ -113,6 +113,9 @@ fn workspace_pin_is_read_back_by_workspace_list_and_its_filter() {
         json!({"workspace": workspace, "group": group_id, "index": 0}),
         "pin-place",
     );
+    let grouped = row(&mux, &workspace);
+    assert_eq!(grouped["group_id"], group_id);
+    assert_eq!(grouped["group_name"], "Work");
 
     let pinned = mutate(
         &mux,
@@ -125,8 +128,8 @@ fn workspace_pin_is_read_back_by_workspace_list_and_its_filter() {
     let listed = read(&mux, "workspace.list", json!({}));
     let row = listed.as_array().unwrap().iter().find(|value| value["id"] == workspace).unwrap();
     assert_eq!(row["pinned"], true, "workspace list must expose the pin: {row}");
-    assert_eq!(row["group_id"], group_id);
-    assert_eq!(row["group_name"], "Work");
+    assert_eq!(row["group_id"], Value::Null);
+    assert_eq!(row["group_name"], Value::Null);
     assert!(row.get("sidebar_position").is_some());
     assert!(row.get("group_id").is_some());
     assert!(row.get("group_name").is_some());
