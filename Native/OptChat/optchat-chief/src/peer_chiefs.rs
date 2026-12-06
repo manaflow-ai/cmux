@@ -204,7 +204,7 @@ impl HttpHub {
         body: Option<&Value>,
         timeout: Duration,
     ) -> Result<Value, String> {
-        let agent = ureq::AgentBuilder::new().timeout(timeout).build();
+        let agent = optchat_host::tls::agent_builder().timeout(timeout).build();
         let url = format!("{}{path}", self.url);
         let req = agent
             .request(method, &url)

@@ -27,4 +27,27 @@ async fn a_first_wss_connect_without_a_connector_fails_cleanly_and_offers_ml_kem
     let provider =
         rustls::crypto::CryptoProvider::get_default().expect("the connect installed one");
     assert_eq!(provider.kx_groups[0].name(), rustls::NamedGroup::X25519MLKEM768);
+
+    // Prove real TLS 1.3 connections through both `cmux_egress::client` (reqwest) and
+    // `cmux_egress::ws::connect_async` (tokio-tungstenite) negotiate `X25519MLKEM768`.
+    cmux_egress::capture::install().expect("capture TLS server");
+    let before = cmux_egress::capture::negotiated_groups().len();
+    let client = cmux_egress::client("cmux_egress::tests").expect("reqwest client");
+    let resp = client.get("https://cloud-api.cmux.dev/v1/pq-check").send().await.expect("HTTPS");
+    assert_eq!(resp.status(), 200);
+    // Capture answers 200 to the WS upgrade after completing the real TLS handshake.
+    let _ = ws::connect_async("wss://cloud-api.cmux.dev/v1/pq-ws", "cmux_egress::tests").await;
+    let groups = cmux_egress::capture::negotiated_groups();
+    assert!(
+        groups.len() >= before + 2,
+        "expected at least 2 real TLS handshakes (HTTPS + WSS), got {:?}",
+        &groups[before..]
+    );
+    for group in &groups[before..] {
+        assert_eq!(
+            *group,
+            Some(rustls::NamedGroup::X25519MLKEM768),
+            "every cmux-egress HTTPS and WSS connection must negotiate X25519MLKEM768"
+        );
+    }
 }

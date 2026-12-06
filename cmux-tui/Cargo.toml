@@ -742,7 +742,9 @@ notify = "8"
 # platform-verifier: iroh-relay verifies relay TLS against the OS trust store
 # (Apple Security.framework, Windows, Linux native roots), not its compiled-in
 # webpki list, which still trusted the leaked emSign (eMudhra) roots (#25452).
-iroh = { version = "1.0.3", default-features = false, features = ["fast-apple-datapath", "portmapper", "tls-ring", "platform-verifier"] }
+# tls-aws-lc-rs: iroh's QUIC (noq), iroh-relay client, and iroh-dns DoH negotiate
+# X25519MLKEM768 (tls-ring prefers ring even when aws-lc-rs is in the tree).
+iroh = { version = "1.0.3", default-features = false, features = ["fast-apple-datapath", "portmapper", "tls-aws-lc-rs", "platform-verifier"] }
 subtle = "2.6.1"
 parking_lot = "0.12"
 # One-load published snapshots (cmux-tui-core `published.rs`, R-DAEMON-STATE); already in the tree through iroh-dns.
