@@ -9,7 +9,7 @@ final class LoadingFailureStatesPass2CaptureUITests: UIStateCaptureCase {
             Scene(group: "p2", id: "banner-offline-phone", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-banner-demo", "offline"], env: [:], settle: 0, frames: [("banner-offline-phone@t0", 0.3), ("banner-offline-phone@t1", 1.5), ("banner-offline-phone@t9", 9.0)]),
             Scene(group: "p2", id: "toast-updating-workspaces", args: ["-cmux-mobile-demo", "updating-workspaces"], env: [:], settle: 0, frames: [("toast-updating-workspaces@t0", 0.3), ("toast-updating-workspaces@t1", 1.5), ("toast-updating-workspaces@t9", 9.0)]),
             Scene(group: "p2", id: "workspaces-first-launch-mac-starting", args: ["-cmux-mobile-demo", "retry-mac-starting"], env: [:], settle: 0, frames: [("workspaces-first-launch-mac-starting@t0", 0.3), ("workspaces-first-launch-mac-starting@t1", 1.5), ("workspaces-first-launch-mac-starting@t9", 9.0)]),
-            Scene(group: "p2", id: "workspaces-pull-to-refresh", args: ["-cmux-mobile-tab", "workspaces"], env: ["CMUX_MOBILE_LIST_REFRESH_SECONDS": "60"], settle: 0, frames: [("workspaces-pull-to-refresh@t0", 0.3), ("workspaces-pull-to-refresh@t1", 1.5), ("workspaces-pull-to-refresh@t9", 9.0)]) { app in
+            Scene(group: "p2", id: "workspaces-pull-to-refresh", args: ["-cmux-mobile-tab", "workspaces"], env: ["CMUX_MOBILE_LIST_REFRESH_SECONDS": "60"], settle: 0, reach: { app in
 if let miss = C.wait(app.buttons["workspace.row.ws-cmux"], "workspace rows", timeout: 30) { return miss }
         let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         short.press(forDuration: 0.1, thenDragTo: short.withOffset(CGVector(dx: 0, dy: 110)), withVelocity: .slow, thenHoldForDuration: 0.4)
@@ -17,25 +17,25 @@ if let miss = C.wait(app.buttons["workspace.row.ws-cmux"], "workspace rows", tim
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995)), withVelocity: .slow, thenHoldForDuration: 0.3)
         return nil
-            },
-            Scene(group: "p2", id: "workspaces-no-macs-connect", args: ["-cmux-mobile-demo", "connect-mac"], env: [:], settle: 0, frames: [("workspaces-no-macs-connect@t0", 0.3), ("workspaces-no-macs-connect@t1", 1.5), ("workspaces-no-macs-connect@t9", 9.0)]) { app in
+            }, frames: [("workspaces-pull-to-refresh@t0", 0.3), ("workspaces-pull-to-refresh@t1", 1.5), ("workspaces-pull-to-refresh@t9", 9.0)]),
+            Scene(group: "p2", id: "workspaces-no-macs-connect", args: ["-cmux-mobile-demo", "connect-mac"], env: [:], settle: 0, reach: { app in
 C.wait(C.any(app, "workspaces.connect-mac"), "Connect your Mac empty state", timeout: 8)
-            },
-            Scene(group: "p2", id: "workspaces-start-cmux-failed", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-mock-macs-offline", "YES", "-cmux-mobile-mock-no-workspaces", "YES", "-cmux-mobile-mock-mac-standby", "refuses"], env: [:], settle: 0, frames: [("workspaces-start-cmux-failed@t0", 0.3), ("workspaces-start-cmux-failed@t1", 1.5), ("workspaces-start-cmux-failed@t9", 9.0)]) { app in
+            }, frames: [("workspaces-no-macs-connect@t0", 0.3), ("workspaces-no-macs-connect@t1", 1.5), ("workspaces-no-macs-connect@t9", 9.0)]),
+            Scene(group: "p2", id: "workspaces-start-cmux-failed", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-mock-macs-offline", "YES", "-cmux-mobile-mock-no-workspaces", "YES", "-cmux-mobile-mock-mac-standby", "refuses"], env: [:], settle: 0, reach: { app in
 if let miss = C.tap(app.buttons["Start cmux"].firstMatch, "Start cmux", timeout: 30) { return miss }
         return C.wait(C.label(app, contains: "cmux didn't start on"), "cmux didn't start", timeout: 10)
-            },
-            Scene(group: "p2", id: "workspace-create-failure-toast", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-lose-next-create"], env: [:], settle: 0, frames: [("workspace-create-failure-toast@t0", 0.3), ("workspace-create-failure-toast@t1", 1.5), ("workspace-create-failure-toast@t9", 9.0)]) { app in
+            }, frames: [("workspaces-start-cmux-failed@t0", 0.3), ("workspaces-start-cmux-failed@t1", 1.5), ("workspaces-start-cmux-failed@t9", 9.0)]),
+            Scene(group: "p2", id: "workspace-create-failure-toast", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-lose-next-create"], env: [:], settle: 0, reach: { app in
 if let miss = C.wait(app.buttons["workspace.row.ws-cmux"], "workspace list", timeout: 30) { return miss }
         if let miss = C.tap(C.any(app, "workspaces.new"), "New Workspace button") { return miss }
         return C.wait(C.any(app, "toast.detail"), "failure toast", timeout: 25)
-            },
-            Scene(group: "p2", id: "workspace-tab-opening-toast", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-mock-create-delay", "120"], env: [:], settle: 0, frames: [("workspace-tab-opening-toast@t0", 0.3), ("workspace-tab-opening-toast@t1", 1.5), ("workspace-tab-opening-toast@t9", 9.0)]) { app in C.steps([
+            }, frames: [("workspace-create-failure-toast@t0", 0.3), ("workspace-create-failure-toast@t1", 1.5), ("workspace-create-failure-toast@t9", 9.0)]),
+            Scene(group: "p2", id: "workspace-tab-opening-toast", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-mock-create-delay", "120"], env: [:], settle: 0, reach: { app in C.steps([
                 { C.tap(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") }
-            ]) },
+            ]) }, frames: [("workspace-tab-opening-toast@t0", 0.3), ("workspace-tab-opening-toast@t1", 1.5), ("workspace-tab-opening-toast@t9", 9.0)]),
             Scene(group: "p2", id: "workspace-page-notice-terminal", args: ["-cmux-mobile-demo", "page-notice-terminal"], env: [:], settle: 0, frames: [("workspace-page-notice-terminal@t0", 0.3), ("workspace-page-notice-terminal@t1", 1.5), ("workspace-page-notice-terminal@t9", 9.0)]),
             Scene(group: "p2", id: "terminal-placeholder-unavailable", args: ["-cmux-mobile-demo", "ws-terminal-states"], env: ["CMUX_MOBILE_DEMO_TERMINAL_STATE": "failed"], settle: 0, frames: [("terminal-placeholder-unavailable@t0", 0.3), ("terminal-placeholder-unavailable@t1", 1.5), ("terminal-placeholder-unavailable@t9", 9.0)]),
-            Scene(group: "p2", id: "folders-error", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-reset-folder-access", "-cmux-mobile-folders-off"], env: [:], settle: 0, frames: [("folders-error@t0", 0.3), ("folders-error@t1", 1.5), ("folders-error@t9", 9.0)]) { app in
+            Scene(group: "p2", id: "folders-error", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-reset-folder-access", "-cmux-mobile-folders-off"], env: [:], settle: 0, reach: { app in
 if let miss = C.wait(app.buttons["workspace.row.ws-cmux"], "workspace list", timeout: 30) { return miss }
         if let miss = C.longPress(C.any(app, "workspaces.new"), "New Workspace button") { return miss }
         let browse = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ OR label == %@", "workspaces.browseFolders", "Browse Folders…")).firstMatch
@@ -43,43 +43,43 @@ if let miss = C.wait(app.buttons["workspace.row.ws-cmux"], "workspace list", tim
         let allow = app.alerts.firstMatch.buttons["Allow"].firstMatch
         if allow.waitForExistence(timeout: 10) { allow.tap() }
         return C.wait(C.any(app, "folders.error.off"), "folder browsing off error", timeout: 15)
-            },
+            }, frames: [("folders-error@t0", 0.3), ("folders-error@t1", 1.5), ("folders-error@t9", 9.0)]),
             Scene(group: "p2", id: "agent-chats-updating", args: ["-cmux-mobile-paged-screen", "agentchats:refreshing"], env: [:], settle: 0, frames: [("agent-chats-updating@t0", 0.3), ("agent-chats-updating@t1", 1.5), ("agent-chats-updating@t9", 9.0)]),
         ])
     }
     @MainActor func test_p2_01() {
         capture([
-            Scene(group: "p2", id: "agent-chats-stale", args: ["-cmux-mobile-paged-screen", "agentchats:offline"], env: [:], settle: 0, frames: [("agent-chats-stale@t0", 0.3), ("agent-chats-stale@t1", 1.5), ("agent-chats-stale@t9", 9.0)]) { app in
+            Scene(group: "p2", id: "agent-chats-stale", args: ["-cmux-mobile-paged-screen", "agentchats:offline"], env: [:], settle: 0, reach: { app in
 C.wait(C.any(app, "agentChats.stale"), "Showing chats from earlier", timeout: 20)
-            },
-            Scene(group: "p2", id: "agent-chats-show-older-loading", args: ["-cmux-mobile-paged-lab", "agentchats:stall"], env: [:], settle: 0, frames: [("agent-chats-show-older-loading@t0", 0.3), ("agent-chats-show-older-loading@t1", 1.5), ("agent-chats-show-older-loading@t9", 9.0)]) { app in
+            }, frames: [("agent-chats-stale@t0", 0.3), ("agent-chats-stale@t1", 1.5), ("agent-chats-stale@t9", 9.0)]),
+            Scene(group: "p2", id: "agent-chats-show-older-loading", args: ["-cmux-mobile-paged-lab", "agentchats:stall"], env: [:], settle: 0, reach: { app in
 let more = C.any(app, "agentChats.more")
         for _ in 0..<6 where !(more.exists && more.isHittable) { _ = C.scrollDown(app, times: 1) }
         return C.tap(more, "Show Older Chats", timeout: 5)
-            },
-            Scene(group: "p2", id: "agent-chats-pull", args: ["-cmux-mobile-paged-screen", "agentchats:emptythenone"], env: [:], settle: 0, frames: [("agent-chats-pull@t0", 0.3), ("agent-chats-pull@t1", 1.5), ("agent-chats-pull@t9", 9.0)]) { app in
+            }, frames: [("agent-chats-show-older-loading@t0", 0.3), ("agent-chats-show-older-loading@t1", 1.5), ("agent-chats-show-older-loading@t9", 9.0)]),
+            Scene(group: "p2", id: "agent-chats-pull", args: ["-cmux-mobile-paged-screen", "agentchats:emptythenone"], env: [:], settle: 0, reach: { app in
 let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         short.press(forDuration: 0.1, thenDragTo: short.withOffset(CGVector(dx: 0, dy: 110)), withVelocity: .slow, thenHoldForDuration: 0.4)
         C.pause(1)
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995)), withVelocity: .slow, thenHoldForDuration: 0.3)
         return nil
-            },
-            Scene(group: "p2", id: "task-agents-none", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-fresh-task-setup", "-cmux-mobile-task-catalog", "empty"], env: [:], settle: 0, frames: [("task-agents-none@t0", 0.3), ("task-agents-none@t1", 1.5), ("task-agents-none@t9", 9.0)]) { app in
+            }, frames: [("agent-chats-pull@t0", 0.3), ("agent-chats-pull@t1", 1.5), ("agent-chats-pull@t9", 9.0)]),
+            Scene(group: "p2", id: "task-agents-none", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-fresh-task-setup", "-cmux-mobile-task-catalog", "empty"], env: [:], settle: 0, reach: { app in
 if let miss = C.tap(C.any(app, "workspaces.newTask"), "New Task button") { return miss }
         guard C.any(app, "taskComposer.prompt").waitForExistence(timeout: 10) else { return "composer did not open" }
         let tip = app.buttons["Continue"].firstMatch
         if tip.waitForExistence(timeout: 1.5), tip.isHittable { tip.tap() }
         return C.wait(C.label(app, contains: "No agents"), "No agents pill", timeout: 10)
-            },
-            Scene(group: "p2", id: "task-blocker", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-fresh-task-setup", "-cmux-mobile-no-agents"], env: [:], settle: 0, frames: [("task-blocker@t0", 0.3), ("task-blocker@t1", 1.5), ("task-blocker@t9", 9.0)]) { app in
+            }, frames: [("task-agents-none@t0", 0.3), ("task-agents-none@t1", 1.5), ("task-agents-none@t9", 9.0)]),
+            Scene(group: "p2", id: "task-blocker", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-fresh-task-setup", "-cmux-mobile-no-agents"], env: [:], settle: 0, reach: { app in
 if let miss = C.tap(C.any(app, "workspaces.newTask"), "New Task button") { return miss }
         guard C.any(app, "taskComposer.prompt").waitForExistence(timeout: 10) else { return "composer did not open" }
         let tip = app.buttons["Continue"].firstMatch
         if tip.waitForExistence(timeout: 1.5), tip.isHittable { tip.tap() }
         return C.wait(C.any(app, "taskComposer.blocker"), "task blocker banner", timeout: 10)
-            },
-            Scene(group: "p2", id: "task-refusal", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-fresh-task-setup", "-cmux-mobile-refuse-next-create"], env: [:], settle: 0, frames: [("task-refusal@t0", 0.3), ("task-refusal@t1", 1.5), ("task-refusal@t9", 9.0)]) { app in
+            }, frames: [("task-blocker@t0", 0.3), ("task-blocker@t1", 1.5), ("task-blocker@t9", 9.0)]),
+            Scene(group: "p2", id: "task-refusal", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-fresh-task-setup", "-cmux-mobile-refuse-next-create"], env: [:], settle: 0, reach: { app in
 if let miss = C.tap(C.any(app, "workspaces.newTask"), "New Task button") { return miss }
         guard C.any(app, "taskComposer.prompt").waitForExistence(timeout: 10) else { return "composer did not open" }
         let tip = app.buttons["Continue"].firstMatch
@@ -95,14 +95,14 @@ if let miss = C.tap(C.any(app, "workspaces.newTask"), "New Task button") { retur
         C.pause(1)
         if let miss = C.tap(C.any(app, "workspaces.newTask"), "New Task button again") { return miss }
         return C.wait(C.any(app, "taskComposer.refusal"), "Couldn't start this task banner", timeout: 10)
-            },
-            Scene(group: "p2", id: "agent-chooser-failed", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-task-catalog", "failed"], env: [:], settle: 0, frames: [("agent-chooser-failed@t0", 0.3), ("agent-chooser-failed@t1", 1.5), ("agent-chooser-failed@t9", 9.0)]) { app in
+            }, frames: [("task-refusal@t0", 0.3), ("task-refusal@t1", 1.5), ("task-refusal@t9", 9.0)]),
+            Scene(group: "p2", id: "agent-chooser-failed", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-task-catalog", "failed"], env: [:], settle: 0, reach: { app in
 C.steps([{ C.tap(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") }, { C.pause(1.5); return C.tap(app.buttons["Tabs"].firstMatch, "Tabs button") },
                  { C.tap(app.buttons["New"].firstMatch, "New") },
                  { C.tap(C.label(app, contains: "New Agent Chat With"), "New Agent Chat With…") },
                  { C.wait(C.label(app, contains: "Couldn't load the agents"), "chooser failure", timeout: 10) }])
-            },
-            Scene(group: "p2", id: "email-code-verifying", args: ["-cmux-mobile-email", "someone@example.com", "-cmux-mobile-no-restore"], env: ["CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_CLEAR_AUTH": "1", "CMUX_MOBILE_MOCK_AUTH_DELAY": "120"], signedIn: false, settle: 0, frames: [("email-code-verifying@t0", 0.3), ("email-code-verifying@t1", 1.5), ("email-code-verifying@t9", 9.0)]) { app in
+            }, frames: [("agent-chooser-failed@t0", 0.3), ("agent-chooser-failed@t1", 1.5), ("agent-chooser-failed@t9", 9.0)]),
+            Scene(group: "p2", id: "email-code-verifying", args: ["-cmux-mobile-email", "someone@example.com", "-cmux-mobile-no-restore"], env: ["CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_CLEAR_AUTH": "1", "CMUX_MOBILE_MOCK_AUTH_DELAY": "120"], signedIn: false, settle: 0, reach: { app in
 let code = app.textFields["Code"].firstMatch
         guard code.waitForExistence(timeout: 20) else { return "no code field" }
         let tip = app.buttons["Continue"].firstMatch
@@ -110,39 +110,39 @@ let code = app.textFields["Code"].firstMatch
         code.tap()
         app.typeText("424242")
         return nil
-            },
-            Scene(group: "p2", id: "setup-teams-loading", args: ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO"], env: ["CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_MOCK_TEAMS_DELAY": "120"], signedIn: false, settle: 0, frames: [("setup-teams-loading@t0", 0.3), ("setup-teams-loading@t1", 1.5), ("setup-teams-loading@t9", 9.0)]) { app in
+            }, frames: [("email-code-verifying@t0", 0.3), ("email-code-verifying@t1", 1.5), ("email-code-verifying@t9", 9.0)]),
+            Scene(group: "p2", id: "setup-teams-loading", args: ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO"], env: ["CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_MOCK_TEAMS_DELAY": "120"], signedIn: false, settle: 0, reach: { app in
 C.steps([{ C.tap(app.buttons["setup.intro.skip"], "intro Skip") },
                  { C.wait(C.any(app, "setup.teams.loading"), "teams loading", timeout: 15) }])
-            },
+            }, frames: [("setup-teams-loading@t0", 0.3), ("setup-teams-loading@t1", 1.5), ("setup-teams-loading@t9", 9.0)]),
             Scene(group: "p2", id: "setup-connect-mac-waiting", args: ["-cmux-mobile-setup-pair"], env: ["CMUX_MOBILE_MOCK_AUTH": "1"], signedIn: false, settle: 0, frames: [("setup-connect-mac-waiting@t0", 0.3), ("setup-connect-mac-waiting@t1", 1.5), ("setup-connect-mac-waiting@t9", 9.0)]),
-            Scene(group: "p2", id: "plans-unavailable", args: ["-cmuxMobile.setupComplete", "NO", "-cmux-mobile-setup-step", "plan", "-devswitch.billing.enabled", "on"], env: ["CMUX_MOBILE_BILLING_DEMO": "unavailable"], settle: 0, frames: [("plans-unavailable@t0", 0.3), ("plans-unavailable@t1", 1.5), ("plans-unavailable@t9", 9.0)]) { app in
+            Scene(group: "p2", id: "plans-unavailable", args: ["-cmuxMobile.setupComplete", "NO", "-cmux-mobile-setup-step", "plan", "-devswitch.billing.enabled", "on"], env: ["CMUX_MOBILE_BILLING_DEMO": "unavailable"], settle: 0, reach: { app in
 C.wait(C.any(app, "setup.plans"), "setup plans page", timeout: 15)
-            },
+            }, frames: [("plans-unavailable@t0", 0.3), ("plans-unavailable@t1", 1.5), ("plans-unavailable@t9", 9.0)]),
             Scene(group: "p2", id: "settings-signin-methods-loading", args: ["-cmux-mobile-settings-page", "account"], env: [:], settle: 0, frames: [("settings-signin-methods-loading@t0", 0.3), ("settings-signin-methods-loading@t1", 1.5), ("settings-signin-methods-loading@t9", 9.0)]),
         ])
     }
     @MainActor func test_p2_02() {
         capture([
             Scene(group: "p2", id: "settings-members-loading", args: ["-cmux-mobile-settings-page", "team"], env: [:], settle: 0, frames: [("settings-members-loading@t0", 0.3), ("settings-members-loading@t1", 1.5), ("settings-members-loading@t9", 9.0)]),
-            Scene(group: "p2", id: "settings-members-pull", args: ["-cmux-mobile-settings-page", "team"], env: [:], settle: 0, frames: [("settings-members-pull@t0", 0.3), ("settings-members-pull@t1", 1.5), ("settings-members-pull@t9", 9.0)]) { app in
+            Scene(group: "p2", id: "settings-members-pull", args: ["-cmux-mobile-settings-page", "team"], env: [:], settle: 0, reach: { app in
 let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         short.press(forDuration: 0.1, thenDragTo: short.withOffset(CGVector(dx: 0, dy: 110)), withVelocity: .slow, thenHoldForDuration: 0.4)
         C.pause(1)
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995)), withVelocity: .slow, thenHoldForDuration: 0.3)
         return nil
-            },
+            }, frames: [("settings-members-pull@t0", 0.3), ("settings-members-pull@t1", 1.5), ("settings-members-pull@t9", 9.0)]),
             Scene(group: "p2", id: "settings-tailscale-not-connected", args: ["-cmux-mobile-demo", "tailscale-fallback"], env: ["CMUX_MOBILE_DEV_TAILSCALE": "off"], settle: 0, frames: [("settings-tailscale-not-connected@t0", 0.3), ("settings-tailscale-not-connected@t1", 1.5), ("settings-tailscale-not-connected@t9", 9.0)]),
             Scene(group: "p2", id: "devices-loading", args: ["-cmux-mobile-settings-page", "devices"], env: [:], settle: 0, frames: [("devices-loading@t0", 0.3), ("devices-loading@t1", 1.5), ("devices-loading@t9", 9.0)]),
-            Scene(group: "p2", id: "devices-pull", args: ["-cmux-mobile-settings-page", "devices"], env: [:], settle: 0, frames: [("devices-pull@t0", 0.3), ("devices-pull@t1", 1.5), ("devices-pull@t9", 9.0)]) { app in
+            Scene(group: "p2", id: "devices-pull", args: ["-cmux-mobile-settings-page", "devices"], env: [:], settle: 0, reach: { app in
 let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         short.press(forDuration: 0.1, thenDragTo: short.withOffset(CGVector(dx: 0, dy: 110)), withVelocity: .slow, thenHoldForDuration: 0.4)
         C.pause(1)
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995)), withVelocity: .slow, thenHoldForDuration: 0.3)
         return nil
-            },
+            }, frames: [("devices-pull@t0", 0.3), ("devices-pull@t1", 1.5), ("devices-pull@t9", 9.0)]),
             Scene(group: "p2", id: "sizing-macs-loading", args: ["-cmux-mobile-settings-page", "terminalSizing"], env: [:], settle: 0, frames: [("sizing-macs-loading@t0", 0.3), ("sizing-macs-loading@t1", 1.5), ("sizing-macs-loading@t9", 9.0)]),
             Scene(group: "p2", id: "chief-calls-key-checking", args: ["-cmux-mobile-settings-page", "chiefCalls", "-devswitch.features.chiefCalls", "on"], env: [:], settle: 0, frames: [("chief-calls-key-checking@t0", 0.3), ("chief-calls-key-checking@t1", 1.5), ("chief-calls-key-checking@t9", 9.0)]),
             Scene(group: "p2", id: "agentchat-loading-history", args: ["-cmux-mobile-demo", "slow-history-chat"], env: [:], settle: 0, frames: [("agentchat-loading-history@t0", 0.3), ("agentchat-loading-history@t1", 1.5), ("agentchat-loading-history@t9", 9.0)]),
@@ -155,76 +155,76 @@ let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
     @MainActor func test_p2_03() {
         capture([
             Scene(group: "p2", id: "agentchat-subagent-states", args: ["-cmux-mobile-agent-chat-gallery", "subagents-done", "-cmux-mobile-gallery-appearance", "light"], env: [:], settle: 0, frames: [("agentchat-subagent-states@t0", 0.3), ("agentchat-subagent-states@t1", 1.5), ("agentchat-subagent-states@t9", 9.0)]),
-            Scene(group: "p2", id: "agentchat-subagents-empty", args: ["-cmux-mobile-demo", "disclosure-chat"], env: [:], settle: 0, frames: [("agentchat-subagents-empty@t0", 0.3), ("agentchat-subagents-empty@t1", 1.5), ("agentchat-subagents-empty@t9", 9.0)]) { app in
+            Scene(group: "p2", id: "agentchat-subagents-empty", args: ["-cmux-mobile-demo", "disclosure-chat"], env: [:], settle: 0, reach: { app in
 app.navigationBars.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         C.pause(0.8)
         if let miss = C.tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Subagents")).firstMatch, "Subagents item") { return miss }
         return C.wait(C.label(app, contains: "No subagents"), "No subagents", timeout: 8)
-            },
+            }, frames: [("agentchat-subagents-empty@t0", 0.3), ("agentchat-subagents-empty@t1", 1.5), ("agentchat-subagents-empty@t9", 9.0)]),
             Scene(group: "p2", id: "agentchat-checkpoints-loading", args: ["-CmuxMobileDemo", "acp-parity", "-CmuxMobileDemoPhases", "checkpoints"], env: ["CMUX_MOBILE_MOCK_AGENT_WAIT_SECONDS": "30"], settle: 0, frames: [("agentchat-checkpoints-loading@t0", 0.3), ("agentchat-checkpoints-loading@t1", 1.5), ("agentchat-checkpoints-loading@t9", 9.0)]),
-            Scene(group: "p2", id: "agentchat-info-env-loading", args: ["-cmux-mobile-demo", "disclosure-chat"], env: [:], settle: 0, frames: [("agentchat-info-env-loading@t0", 0.3), ("agentchat-info-env-loading@t1", 1.5), ("agentchat-info-env-loading@t9", 9.0)]) { app in
+            Scene(group: "p2", id: "agentchat-info-env-loading", args: ["-cmux-mobile-demo", "disclosure-chat"], env: [:], settle: 0, reach: { app in
 app.navigationBars.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         C.pause(0.8)
         if let miss = C.tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Session Info")).firstMatch, "Session Info item") { return miss }
         return nil
-            },
-            Scene(group: "p2", id: "agentchat-copy-working", args: ["-cmux-mobile-demo", "disclosure-chat"], env: [:], settle: 0, frames: [("agentchat-copy-working@t0", 0.3), ("agentchat-copy-working@t1", 1.5), ("agentchat-copy-working@t9", 9.0)]) { app in
+            }, frames: [("agentchat-info-env-loading@t0", 0.3), ("agentchat-info-env-loading@t1", 1.5), ("agentchat-info-env-loading@t9", 9.0)]),
+            Scene(group: "p2", id: "agentchat-copy-working", args: ["-cmux-mobile-demo", "disclosure-chat"], env: [:], settle: 0, reach: { app in
 app.navigationBars.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         C.pause(0.8)
         if let miss = C.tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Copy")).firstMatch, "Copy item") { return miss }
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat.copy.")).firstMatch
         return C.tap(row, "first Copy row", timeout: 8)
-            },
+            }, frames: [("agentchat-copy-working@t0", 0.3), ("agentchat-copy-working@t1", 1.5), ("agentchat-copy-working@t9", 9.0)]),
             Scene(group: "p2", id: "home-toast-updating", args: ["-cmux-mobile-demo", "updating-home"], env: [:], settle: 0, frames: [("home-toast-updating@t0", 0.3), ("home-toast-updating@t1", 1.5), ("home-toast-updating@t9", 9.0)]),
             Scene(group: "p2", id: "home-pull-to-refresh", args: ["-cmux-mobile-demo", "home-pull-refresh"], env: ["CMUX_MOBILE_LIST_REFRESH_SECONDS": "60"], settle: 0, frames: [("home-pull-to-refresh@t0", 0.3), ("home-pull-to-refresh@t1", 1.5), ("home-pull-to-refresh@t9", 9.0)]),
             Scene(group: "p2", id: "chief-initial-loading", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-slow-history"], env: [:], settle: 0, frames: [("chief-initial-loading@t0", 0.3), ("chief-initial-loading@t1", 1.5), ("chief-initial-loading@t9", 9.0)]),
-            Scene(group: "p2", id: "chief-stale", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-stale-demo"], env: [:], settle: 0, frames: [("chief-stale@t0", 0.3), ("chief-stale@t1", 1.5), ("chief-stale@t9", 9.0)]) { app in
+            Scene(group: "p2", id: "chief-stale", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-stale-demo"], env: [:], settle: 0, reach: { app in
 C.wait(C.label(app, contains: "Not connected"), "Not connected notice", timeout: 15)
-            },
+            }, frames: [("chief-stale@t0", 0.3), ("chief-stale@t1", 1.5), ("chief-stale@t9", 9.0)]),
             Scene(group: "p2", id: "chief-outbox-waiting", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-link-drop", "lost", "-cmux-mobile-chief-link-back", "8"], env: [:], settle: 0, frames: [("chief-outbox-waiting@t0", 0.3), ("chief-outbox-waiting@t1", 1.5), ("chief-outbox-waiting@t9", 9.0)]),
-            Scene(group: "p2", id: "feed-pull-to-refresh", args: ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on"], env: [:], settle: 0, frames: [("feed-pull-to-refresh@t0", 0.3), ("feed-pull-to-refresh@t1", 1.5), ("feed-pull-to-refresh@t9", 9.0)]) { app in
+            Scene(group: "p2", id: "feed-pull-to-refresh", args: ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on"], env: [:], settle: 0, reach: { app in
 let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         short.press(forDuration: 0.1, thenDragTo: short.withOffset(CGVector(dx: 0, dy: 110)), withVelocity: .slow, thenHoldForDuration: 0.4)
         C.pause(1)
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995)), withVelocity: .slow, thenHoldForDuration: 0.3)
         return nil
-            },
-            Scene(group: "p2", id: "voice-mode-connecting", args: ["-cmux-mobile-demo", "voice-chat", "-devswitch.features.voice", "on"], env: ["CMUX_MOBILE_VOICE_MODE_DEMO": "1", "CMUX_MOBILE_VOICE_MODE_DEMO_PROMPT": "what changed today"], settle: 0, frames: [("voice-mode-connecting@t0", 0.3), ("voice-mode-connecting@t1", 1.5), ("voice-mode-connecting@t9", 9.0)]) { app in
+            }, frames: [("feed-pull-to-refresh@t0", 0.3), ("feed-pull-to-refresh@t1", 1.5), ("feed-pull-to-refresh@t9", 9.0)]),
+            Scene(group: "p2", id: "voice-mode-connecting", args: ["-cmux-mobile-demo", "voice-chat", "-devswitch.features.voice", "on"], env: ["CMUX_MOBILE_VOICE_MODE_DEMO": "1", "CMUX_MOBILE_VOICE_MODE_DEMO_PROMPT": "what changed today"], settle: 0, reach: { app in
 C.tap(app.buttons["agentChat.composer.voice"], "voice button", timeout: 20)
-            },
+            }, frames: [("voice-mode-connecting@t0", 0.3), ("voice-mode-connecting@t1", 1.5), ("voice-mode-connecting@t9", 9.0)]),
         ])
     }
     @MainActor func test_p2_04() {
         capture([
-            Scene(group: "p2", id: "call-connecting", args: ["-cmux-mobile-demo", "call-scope", "-devswitch.features.chiefCalls", "on"], env: ["CMUX_MOBILE_CALL_DEMO": "hold"], settle: 0, frames: [("call-connecting@t0", 0.3), ("call-connecting@t1", 1.5), ("call-connecting@t9", 9.0)]) { app in
+            Scene(group: "p2", id: "call-connecting", args: ["-cmux-mobile-demo", "call-scope", "-devswitch.features.chiefCalls", "on"], env: ["CMUX_MOBILE_CALL_DEMO": "hold"], settle: 0, reach: { app in
 if let miss = C.tap(app.buttons["chief.settings.call"].firstMatch, "Call Chief") { return miss }
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"].firstMatch
         if allow.waitForExistence(timeout: 4) { allow.tap() }
         return nil
-            },
-            Scene(group: "p2", id: "call-failed", args: ["-cmux-mobile-demo", "call-scope", "-devswitch.features.chiefCalls", "on"], env: [:], settle: 0, frames: [("call-failed@t0", 0.3), ("call-failed@t1", 1.5), ("call-failed@t9", 9.0)]) { app in
+            }, frames: [("call-connecting@t0", 0.3), ("call-connecting@t1", 1.5), ("call-connecting@t9", 9.0)]),
+            Scene(group: "p2", id: "call-failed", args: ["-cmux-mobile-demo", "call-scope", "-devswitch.features.chiefCalls", "on"], env: [:], settle: 0, reach: { app in
 if let miss = C.tap(app.buttons["chief.settings.call"].firstMatch, "Call Chief") { return miss }
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"].firstMatch
         if allow.waitForExistence(timeout: 4) { allow.tap() }
         return C.wait(C.label(app, contains: "Call failed"), "Call failed", timeout: 10)
-            },
-            Scene(group: "p2", id: "retry-button", args: ["-cmux-mobile-recovery-gallery", "home"], env: [:], settle: 0, frames: [("retry-button@t0", 0.3), ("retry-button@t1", 1.5), ("retry-button@t9", 9.0)]) { app in
+            }, frames: [("call-failed@t0", 0.3), ("call-failed@t1", 1.5), ("call-failed@t9", 9.0)]),
+            Scene(group: "p2", id: "retry-button", args: ["-cmux-mobile-recovery-gallery", "home"], env: [:], settle: 0, reach: { app in
 let slow = app.buttons.matching(NSPredicate(format: "label == %@", "Retry")).element(boundBy: 1)
         return C.tap(slow, "second (slow) Retry")
-            },
-            Scene(group: "p2", id: "paged-list-edge-end", args: ["-cmux-mobile-paged-lab", "down:end", "-cmux-mobile-paged-lab-clean"], env: [:], settle: 0, frames: [("paged-list-edge-end@t0", 0.3), ("paged-list-edge-end@t1", 1.5), ("paged-list-edge-end@t9", 9.0)]) { app in
+            }, frames: [("retry-button@t0", 0.3), ("retry-button@t1", 1.5), ("retry-button@t9", 9.0)]),
+            Scene(group: "p2", id: "paged-list-edge-end", args: ["-cmux-mobile-paged-lab", "down:end", "-cmux-mobile-paged-lab-clean"], env: [:], settle: 0, reach: { app in
 C.scrollDown(app, times: 12)
-            },
+            }, frames: [("paged-list-edge-end@t0", 0.3), ("paged-list-edge-end@t1", 1.5), ("paged-list-edge-end@t9", 9.0)]),
             Scene(group: "p2", id: "team-row-no-macs", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-sidebar-open"], env: [:], settle: 0, frames: [("team-row-no-macs@t0", 0.3), ("team-row-no-macs@t1", 1.5), ("team-row-no-macs@t9", 9.0)]),
             Scene(group: "p2", id: "terminal-skeleton", args: ["-cmux-mobile-demo", "ws-terminal-states"], env: ["CMUX_MOBILE_DEMO_TERMINAL_STATE": "skeleton"], settle: 0, frames: [("terminal-skeleton@t0", 0.3), ("terminal-skeleton@t1", 1.5), ("terminal-skeleton@t9", 9.0)]),
             Scene(group: "p2", id: "terminal-reconnecting-line", args: ["-cmux-mobile-demo", "ws-terminal-reattach"], env: [:], settle: 0, frames: [("terminal-reconnecting-line@t0", 0.3), ("terminal-reconnecting-line@t1", 1.5), ("terminal-reconnecting-line@t9", 9.0)]),
             Scene(group: "p2", id: "terminal-offline-line", args: ["-cmux-mobile-demo", "page-notice-terminal-offline"], env: [:], settle: 0, frames: [("terminal-offline-line@t0", 0.3), ("terminal-offline-line@t1", 1.5), ("terminal-offline-line@t9", 9.0)]),
-            Scene(group: "p2", id: "browser-loading-session", args: ["-cmux-mobile-tab", "workspaces"], env: [:], settle: 0, frames: [("browser-loading-session@t0", 0.3), ("browser-loading-session@t1", 1.5), ("browser-loading-session@t9", 9.0)]) { app in C.steps([
+            Scene(group: "p2", id: "browser-loading-session", args: ["-cmux-mobile-tab", "workspaces"], env: [:], settle: 0, reach: { app in C.steps([
                 { C.tap(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") },
                 { C.pause(1.5); return C.tap(app.buttons["Tabs"].firstMatch, "Tabs") },
                 { C.tap(C.label(app, contains: "docs"), "docs card") }
-            ]) },
+            ]) }, frames: [("browser-loading-session@t0", 0.3), ("browser-loading-session@t1", 1.5), ("browser-loading-session@t9", 9.0)]),
             Scene(group: "p2", id: "ss-session-connecting", args: ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore"], env: [:], settle: 0, frames: [("ss-session-connecting@t0", 0.3), ("ss-session-connecting@t1", 1.5), ("ss-session-connecting@t9", 9.0)]),
             Scene(group: "p2", id: "artifact-loading", args: ["-cmux-mobile-demo", "large-preview"], env: [:], settle: 0, frames: [("artifact-loading@t0", 0.3), ("artifact-loading@t1", 1.5), ("artifact-loading@t9", 9.0)]),
         ])
