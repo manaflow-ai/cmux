@@ -442,6 +442,7 @@ mod start_watch;
 mod startup;
 #[cfg(test)]
 mod startup_wait_tests;
+mod status_line;
 mod steer_end;
 #[cfg(test)]
 mod steer_on_start_tests;
@@ -543,7 +544,6 @@ mod unattended_ask;
 pub(crate) mod unattended_presets;
 mod unread_steer;
 #[cfg(test)]
-#[path = "update_cost_bench.rs"]
 mod update_cost_bench;
 mod update_repeats;
 mod usage_answer;
