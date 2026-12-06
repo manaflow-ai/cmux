@@ -42,7 +42,8 @@ jobs:
   key:
     name: CmuxMobileLinkFFI.xcframework key
     if: ${{ github.repository == 'manaflow-ai/cmux' }}
-    runs-on: cmux-linux
+    # No secret, no write permission, no environment: it reads the overflow switch like the other plain jobs.
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     outputs:
       inputs: ${{ steps.key.outputs.inputs }}
