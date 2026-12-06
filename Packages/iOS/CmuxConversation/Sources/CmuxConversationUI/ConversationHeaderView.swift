@@ -137,6 +137,15 @@ final class ConversationHeaderView: UIView {
         // The buttons sit on the navigation bar's layout margin (16 or 20 pt).
         preservesSuperviewLayoutMargins = true
         addSubview(trailingGlass)
+        if #available(iOS 26.0, *) {
+            // The page menu grows out of the button and its glass and closes back into them, and that
+            // morph shapes its glass by their corner configuration, not by `layer.cornerRadius` or a
+            // menu preview: without one the menu closed into a 44 pt square that held until the morph
+            // ended (Aziz, 2026-12-04, Chief's "…": "theres a brief moment where top right more button
+            // becomes a square as it morphs back from becoming a menu").
+            trailingGlass.cornerConfiguration = .capsule()
+            trailingButton.cornerConfiguration = .capsule()
+        }
         trailingGlass.contentView.addSubview(trailingButton)
         trailingButton.tintColor = .label
         trailingButton.addAction(UIAction { [weak self] _ in self?.onTrailing?() }, for: .touchUpInside)
@@ -241,10 +250,25 @@ final class ConversationHeaderView: UIView {
         setNeedsLayout()
     }
 
+    /// Back's and the trailing button's margins: the navigation bar's layout margin, and past the
+    /// window controls' corner on iPad (an iPhone app in a window: close, minimize and arrange sit
+    /// in the top-leading corner over the header), as a navigation bar's items move.
+    private var sideMargins: (left: CGFloat, right: CGFloat) {
+        var left = ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.left)
+        var right = ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.right)
+        if #available(iOS 26.0, *) {
+            let adapted = edgeInsets(for: .margins(cornerAdaptation: .horizontal))
+            left = max(left, adapted.left)
+            right = max(right, adapted.right)
+        }
+        return (left, right)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let top = safeAreaInsets.top
-        let margin = ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.left)
+        let margins = sideMargins
+        let margin = margins.left
         let hasUnread = !unreadPill.isHidden
         unreadLabel.sizeToFit()
         let unreadWidth = hasUnread ? unreadLabel.bounds.width : nil
@@ -258,7 +282,7 @@ final class ConversationHeaderView: UIView {
             unreadLabel.frame = unreadPill.bounds
         }
 
-        trailingGlass.frame = CGRect(x: bounds.width - ConversationHeaderGeometry.sideMargin(layoutMargin: layoutMargins.right) - 44, y: top, width: 44, height: 44)
+        trailingGlass.frame = CGRect(x: bounds.width - margins.right - 44, y: top, width: 44, height: 44)
         trailingButton.frame = trailingGlass.bounds
 
         if isCompact {

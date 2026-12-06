@@ -165,8 +165,8 @@ fn the_rotation_visits_every_work_once_per_cycle() {
     assert_eq!(daily::daily(start + 3_600.0, &utc), works.first().copied());
 }
 
-/// DailyBackgroundTests.swift:148: listed by hand, no repeats, and every id a work. (The Swift
-/// test also says the set is `allCases`; the hand list leaves the East Asian works out.)
+/// DailyBackgroundTests.swift:148: listed by hand, no repeats, every id a work, and every work
+/// listed (the East Asian works of #49137 and #47322 were left out until 2026-12-03).
 #[test]
 fn the_daily_set_is_listed_by_hand() {
     let ids: BTreeSet<&str> = daily::ROTATION.iter().copied().collect();
@@ -175,6 +175,7 @@ fn the_daily_set_is_listed_by_hand() {
     let order: Vec<&str> =
         art::works().iter().map(|w| w.id.as_str()).filter(|id| ids.contains(id)).collect();
     assert_eq!(order, daily::ROTATION, "the daily set keeps catalog order");
+    assert_eq!(ids.len(), art::works().len(), "the daily set is the whole catalog");
 }
 
 /// DailyBackgroundTests.swift:55, :83: the day turns at local midnight, not at the era's local

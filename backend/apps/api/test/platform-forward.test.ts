@@ -88,6 +88,12 @@ const requests: ReadonlyArray<readonly [string, () => Request]> = [
   ["vault device add", () => post("/v1/cloud/vault/devices", '{"vault":"personal"}')],
   ["vault item put", () => new Request(`${ORIGIN}/v1/cloud/vault/items/it_1`, { method: "PUT", body: '{"vault":"personal"}' })],
   ["vault machine read", () => new Request(`${ORIGIN}/v1/cloud/vault/machine`)],
+  // Cloud's control plane (cmux-platform, mounted at /v1/cloud/v2): an empty 404 here before it was listed.
+  ["cloud v2 capabilities", () => new Request(`${ORIGIN}/v1/cloud/v2/v1/capabilities`)],
+  ["cloud v2 thread create", () => post("/v1/cloud/v2/v1/threads", '{"prompt":"hi"}')],
+  ["cloud v2 live socket", () => new Request(`${ORIGIN}/v1/cloud/v2/v1/live?token=t`, { headers: { upgrade: "websocket" } })],
+  ["cloud v2 machine socket", () => new Request(`${ORIGIN}/v1/cloud/v2/v1/machine/team_x?machine=m_1&token=t`, { headers: { upgrade: "websocket" } })],
+  ["cloud v2 model route", () => post("/v1/cloud/v2/v1/model/anthropic/v1/messages", "{}")],
   ["Native network target", () => new Request(`${ORIGIN}/v1/host/network/target`)],
   ["login copy switch", () => new Request(`${ORIGIN}/v1/cloud/harness-login-copy`)],
   // The platform's client config: the app's origins and the backend's capabilities (machine_create.bootstrap).
