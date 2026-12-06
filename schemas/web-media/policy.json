@@ -1,0 +1,37 @@
+{
+  "description": "The one rule for web video and audio a chat names, written down once: which links are media (kind), which load with no click (clickFree) and where such a load may go (hops), and how much a load may fetch. Swift CmuxEgress WebMedia (Packages/Shared/CmuxEgress/Sources/CmuxEgress/WebMedia.swift, WebMediaPolicyTests), which the agent pane's host (AgentPaneSafeFetch) and the Chief pane (MessagesLabHome HomeWebVideos) both use, and the agent pane's page (webviews mediaKind.ts and replyMediaModel.ts, web-media-policy.test.ts) all read this file; change them together.",
+  "videoExtensions": ["mp4", "m4v", "mov", "webm"],
+  "audioExtensions": ["mp3", "m4a", "aac", "wav", "flac"],
+  "clickFreeSources": ["https://raw.githubusercontent.com/", "https://github.com/user-attachments/assets/"],
+  "rawHops": ["raw.githubusercontent.com"],
+  "attachmentHops": [
+    "github-production-user-asset-6210df.s3.amazonaws.com",
+    "github.com",
+    "objects.githubusercontent.com",
+    "private-user-images.githubusercontent.com"
+  ],
+  "autoMaximumBytes": 33554432,
+  "autoTimeoutSeconds": 30,
+  "maximumBytes": 209715200,
+  "timeoutSeconds": 120,
+  "cases": [
+    { "src": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74162/before-after.mp4", "kind": "video", "clickFree": true },
+    { "src": "https://raw.githubusercontent.com/o/r/main/clip.MOV", "kind": "video", "clickFree": true },
+    { "src": "https://raw.githubusercontent.com/o/r/main/voice.m4a", "kind": "audio", "clickFree": true },
+    { "src": "https://github.com/user-attachments/assets/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0", "kind": "video", "clickFree": true },
+    { "src": "https://github.com/user-attachments/assets/abc_defgh", "kind": null, "clickFree": false },
+    { "src": "https://github.com/user-attachments/assets/short", "kind": null, "clickFree": false },
+    { "src": "https://github.com/user-attachments/assets/0b1c2d3e-4f50?download=1", "kind": null, "clickFree": false },
+    { "src": "https://github.com/o/r/releases/download/v1/demo.mp4", "kind": "video", "clickFree": false },
+    { "src": "https://media.example.com/recordings/login-flow.mp4", "kind": "video", "clickFree": false },
+    { "src": "https://media.example.com/a/clip.webm?t=3", "kind": "video", "clickFree": false },
+    { "src": "https://cdn.example.org/talk.mp3", "kind": "audio", "clickFree": false },
+    { "src": "https://raw.githubusercontent.com.evil.example/x/clip.mp4", "kind": "video", "clickFree": false },
+    { "src": "https://user:pass@raw.githubusercontent.com/o/r/main/clip.mp4", "kind": null, "clickFree": false },
+    { "src": "http://raw.githubusercontent.com/o/r/main/clip.mp4", "kind": null, "clickFree": false },
+    { "src": "https://example.com/page.html", "kind": null, "clickFree": false },
+    { "src": "https://raw.githubusercontent.com/o/r/main/page.html", "kind": null, "clickFree": false },
+    { "src": "https://example.com/photo.png", "kind": null, "clickFree": false },
+    { "src": "file:///Users/me/clip.mp4", "kind": null, "clickFree": false }
+  ]
+}
