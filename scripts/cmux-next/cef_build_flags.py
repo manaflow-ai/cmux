@@ -21,7 +21,7 @@ enable_bound_session_credentials = true, safe_browsing_mode = 1 (desktop
 FULL_SAFE_BROWSING), a consistent top-level security_flags object (with
 hardware_sandboxing), and a valid ISO-8601 UTC ct_log_list_timestamp.
 """
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import os
 import sys
@@ -59,7 +59,7 @@ def _is_valid_utc_timestamp(value):
         parsed = datetime.fromisoformat(text)
     except ValueError:
         return False
-    return parsed.tzinfo is not None
+    return parsed.tzinfo is not None and parsed.utcoffset() == timedelta(0)
 
 
 def check_gn_args(path, args):
@@ -110,7 +110,7 @@ def check_security_flags(path, data):
     if not isinstance(hw, dict):
         return f"{path} security_flags.hardware_sandboxing is missing or not an object"
     for key, val in hw.items():
-        if key in args and args[key] != val:
+        if key in args and (type(args[key]) is not type(val) or args[key] != val):
             return f"{path} security_flags.hardware_sandboxing.{key} disagrees with gn_args"
 
     if not _is_valid_utc_timestamp(data.get("ct_log_list_timestamp")):
