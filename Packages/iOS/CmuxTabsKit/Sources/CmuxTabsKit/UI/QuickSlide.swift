@@ -8,23 +8,8 @@ let quickSlideSpace = TabsScreenSpace.name
 /// What a quick slide is doing right now, shared by the strip (whose gestures start the scrub,
 /// the drop and the fling) and the layer over the page (which draws them).
 @MainActor @Observable final class QuickSlideState {
-    enum Phase: Equatable {
-        case idle
-        /// The finger is on the edge rail.
-        case railing
-        /// The strip was held and turned into a scrubber.
-        case scrubbing
-        /// The strip was pulled down: the drawer follows the finger.
-        case dropping
-        /// The drawer stays open for taps (a short pull lifted on no tile).
-        case dropOpen
-        /// The strip is being dragged or thrown in `fling` mode.
-        case flinging
-        /// The strip was held and opened into the fisheye dock (`dock`).
-        case docking
-        /// The dock let go on an entry: its preview grows into the page (`landingTarget`).
-        case landing
-    }
+    /// Its phases, and which view ends each (`QuickSlidePhase.endedBy`).
+    typealias Phase = QuickSlidePhase
 
     var phase: Phase = .idle
     /// The entry under the finger (an index into the strip's entries).
