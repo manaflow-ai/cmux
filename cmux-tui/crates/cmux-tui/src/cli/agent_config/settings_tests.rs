@@ -15,6 +15,7 @@ fn parses_each_verb() {
             value: None,
             value_stdin: false,
             scope: None,
+            expect: None,
             cwd: Some("/p".into()),
             rule: None,
             remove: false,
@@ -68,4 +69,24 @@ fn parses_env_verbs() {
     assert!(parse(&words("settings env set --agent claude --key X --value 1")).is_err());
     assert!(parse(&words("settings set --agent claude --name X --value 1")).is_err());
     assert!(parse(&words("settings env get --agent claude")).is_err());
+}
+
+#[test]
+fn parses_the_precondition() {
+    let set =
+        parse(&words("settings set --agent claude --key model --value a --if-value opus")).unwrap();
+    assert_eq!(set.expect, Some(Some("opus".to_owned())));
+    let unset = parse(&words("settings unset --agent codex --key model --if-unset")).unwrap();
+    assert_eq!(unset.expect, Some(None));
+    assert_eq!(
+        parse(&words("settings set --agent claude --key m --value a")).unwrap().expect,
+        None
+    );
+    for bad in [
+        "settings set --agent claude --key m --value a --if-value x --if-unset",
+        "settings set --agent claude --key m --value a --if-unset=x",
+        "settings get --agent claude --if-unset",
+    ] {
+        assert!(parse(&words(bad)).is_err(), "{bad}");
+    }
 }
