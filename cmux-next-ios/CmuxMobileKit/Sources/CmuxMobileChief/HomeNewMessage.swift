@@ -106,9 +106,7 @@ public final class HomeNewMessage {
 
     private static var prewarmed = false
 
-        // A sheet from below: New Message opens from the Chief tab's "…" menu (or a Forward), not a
-        // compose button it could grow out of as Messages' does.
-        presenter.present(compose.makeSheet(), animated: true)    // MARK: The team
+    // MARK: The team
 
     /// The active team's members (`team.members.list`), read once per sheet;
     /// the list shows them under "Team" when they arrive.
