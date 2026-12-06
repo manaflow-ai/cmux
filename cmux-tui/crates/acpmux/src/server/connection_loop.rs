@@ -313,7 +313,7 @@ pub(super) async fn serve_connection_from(
                 // The host's sender token (`sender_token.rs`) leaves the request here, before
                 // anything reads, stores, logs or forwards it; only a send's checks see it.
                 let sender_token = params.as_mut().and_then(crate::sender_token::take);
-                conn_capture::note_request(&conn, &m, params.as_ref());
+                conn_capture::note_request(&conn, &id, &m, params.as_mut());
                 conn.bind_person(&hub, &m, &mut params);
                 if m == method::INITIALIZE {
                     requests::note_initialize(&conn, params.as_ref().unwrap_or(&Value::Null));

@@ -56,13 +56,16 @@ fn stateless(method: &str) -> bool {
 }
 
 /// The connection read a request of `method`.
-pub(super) fn note_request(conn: &Conn, method: &str, params: Option<&Value>) {
+pub(super) fn note_request(conn: &Conn, id: &Id, method: &str, params: Option<&mut Value>) {
     if let Transport::LocalStream { movable: Some(movable), .. } = &conn.transport {
         if !stateless(method) {
-            movable.taint();
+            // A prompt runs on in the next daemon, which answers it (`prompt_carry.rs`).
+            if !super::prompt_carry::note(movable, id, method, params) {
+                movable.taint();
+            }
         } else if method == method::INITIALIZE {
             // Without the host's sender token (`sender_token.rs`), as the connection keeps it.
-            movable.note_hello(params.cloned().unwrap_or(Value::Null));
+            movable.note_hello(params.map(|p| p.clone()).unwrap_or(Value::Null));
         }
     }
 }
@@ -124,7 +127,13 @@ fn frame(conn: &Conn, movable: &Movable) -> Option<Value> {
             "quiet": sub.quiet_hidden, "omitTb": sub.omit_time_breakdown,
         }));
     }
-    Some(json!({"v": 1, "hello": hello, "chats": chats}))
+    drop(subs);
+    let prompts = super::prompt_carry::frame(conn, movable);
+    if prompts.is_empty() {
+        return Some(json!({"v": 1, "hello": hello, "chats": chats}));
+    }
+    // Only a daemon that asked for them reads a frame with prompts (`PARAM_PROMPTS`).
+    Some(json!({"v": 2, "hello": hello, "chats": chats, "prompts": prompts}))
 }
 
 /// The connection's reader parked: capture it for the next daemon. True: the connection is
@@ -139,7 +148,7 @@ pub(super) async fn capture(
         return false;
     }
     let until = tokio::time::Instant::now() + IDLE_WITHIN;
-    while !(inbound.is_empty() && conn.in_flight.is_idle()) {
+    while !(inbound.is_empty() && super::prompt_carry::settled(conn, movable)) {
         if tokio::time::Instant::now() >= until {
             movable.refuse();
             return false;
@@ -178,7 +187,7 @@ pub(super) struct Replay {
 const INIT_ID: &str = "cst1:init";
 
 pub(super) fn replay(state: &Value) -> Option<Replay> {
-    if state.get("v")?.as_u64()? != 1 {
+    if !matches!(state.get("v")?.as_u64()?, 1 | 2) {
         return None;
     }
     let mut lines = vec![
@@ -210,6 +219,8 @@ pub(super) fn replay(state: &Value) -> Option<Replay> {
         );
         expect.push(id);
     }
+    // Not expected: their answers are the client's own.
+    lines.extend(super::prompt_carry::replay(state)?);
     Some(Replay { lines, expect })
 }
 

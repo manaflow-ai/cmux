@@ -81,6 +81,8 @@ pub(crate) struct Movable {
     hello: Mutex<Option<serde_json::Value>>,
     /// The state frame captured for the next daemon.
     captured: Mutex<Option<serde_json::Value>>,
+    /// The prompts it read, which a frame carries while they run (`prompt_carry.rs`).
+    pub(crate) prompts: super::prompt_carry::Held,
     /// The reader parked an initialized connection: the connection loop captures it.
     capture: tokio::sync::Notify,
     /// The capture was refused: the reader reads on.
@@ -120,6 +122,7 @@ pub(crate) fn watch(stream: &crate::local_stream::Stream) -> Option<Watched> {
         tainted: AtomicBool::new(false),
         hello: Mutex::new(None),
         captured: Mutex::new(None),
+        prompts: Default::default(),
         capture: tokio::sync::Notify::new(),
         resume: tokio::sync::Notify::new(),
     });

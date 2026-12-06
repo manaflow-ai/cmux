@@ -42,6 +42,8 @@ pub(crate) const PARAM_CONNS: &str = "handConnections";
 /// connection that said `initialize` (`server/conn_capture.rs`). A start from before this never
 /// sends it, and the old daemon then ends such a connection as before.
 pub(crate) const PARAM_INIT: &str = "handInitialized";
+/// The take-over param that says the new daemon answers prompts still running (`prompt_carry.rs`).
+pub(crate) const PARAM_PROMPTS: &str = "handPrompts";
 /// A moved connection's payload.
 const CONN: &[u8; 4] = b"conn";
 /// A moved initialized connection's payload: its descriptor, then a state frame (a 4-byte
@@ -51,6 +53,7 @@ const CONN_STATE: &[u8; 4] = b"cst1";
 const STATE_MAX: usize = 256 << 10;
 /// The successor takes initialized connections too.
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
+static PROMPTS: AtomicBool = AtomicBool::new(false);
 /// How long the new daemon waits for the old one's connections after it serves.
 // timeout: an old daemon that never closes its side; the connections it kept end with it.
 const CONNS_WITHIN: Duration = Duration::from_secs(10);
@@ -246,12 +249,18 @@ pub(crate) fn asked_conns(params: &serde_json::Value) -> bool {
     let on = |key| params.get(key).and_then(serde_json::Value::as_bool) == Some(true);
     let conns = on(PARAM_CONNS);
     INITIALIZED.store(conns && on(PARAM_INIT), Ordering::SeqCst);
+    PROMPTS.store(conns && on(PARAM_INIT) && on(PARAM_PROMPTS), Ordering::SeqCst);
     conns
 }
 
 /// Whether the daemon that takes over takes the state of initialized connections.
 pub(crate) fn takes_initialized() -> bool {
     takes_connections() && INITIALIZED.load(Ordering::SeqCst)
+}
+
+/// Whether the daemon that takes over answers prompts its connections still run (`PARAM_PROMPTS`).
+pub(crate) fn takes_prompts() -> bool {
+    takes_initialized() && PROMPTS.load(Ordering::SeqCst)
 }
 
 /// Whether the daemon that takes over asked for this one's plain connections too.
