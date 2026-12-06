@@ -306,6 +306,33 @@ export async function fetchTreeMarker(sha, { fetchImpl = globalThis.fetch, now =
 export const TREE_AT_INSTALL_LINE = 'NIGHTLY_NEXT_TREE_AT_INSTALL: v1';
 export const NIGHTLY_WORKFLOW_PATH = '.github/workflows/nightly.yml';
 
+// G7: the golden Release compile (nightly-golden-compile.yml on feat-cmux-next, scripts/ci/nightly_golden.py)
+// sets this status on each commit it compiled and moves refs/golden/compile forward on success.
+// The tick (request-nightly-next.sh golden_compiled) already took only a golden commit, but a dispatch
+// to this guard did not check: on 2026-12-06 a manual promote of 51c9810f38 (run 47629864068),
+// a commit with no golden status, shipped the Release compile break of 569eca77 (#74919).
+export const GOLDEN_STATUS = 'nightly-golden/compile';
+export const GOLDEN_REF = 'golden/compile';
+
+// { ref(): the refs/golden/compile commit or null when the ref does not exist (no golden gate yet),
+//   state(sha): the latest GOLDEN_STATUS state of sha or null }. Both throw on a failed read.
+export function goldenReader(github, owner, repo) {
+  return {
+    ref: async () => {
+      try {
+        return (await github.rest.git.getRef({ owner, repo, ref: GOLDEN_REF })).data.object.sha;
+      } catch (error) {
+        if (error.status === 404) return null;
+        throw error;
+      }
+    },
+    state: async (sha) => {
+      const { data } = await github.rest.repos.listCommitStatusesForRef({ owner, repo, ref: sha, per_page: 100 });
+      return (data || []).find((status) => status.context === GOLDEN_STATUS)?.state || null;
+    },
+  };
+}
+
 // Reads <sha>'s nightly.yml: its text, or throws.
 export function workflowReader(github, owner, repo) {
   return async (sha) => {
@@ -736,7 +763,7 @@ export async function decide({
   github, owner, repo, sha, surfaceText, core, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   debounce = false, minIntervalHours = 0, admissionAttempts = 6, admissionDelayMs = 5000, now = () => Date.now(),
   verifyTrain = null, requireReleaseCompile = false, requireApproval = false, readTreeMarker = fetchTreeMarker,
-  readWorkflow = null,
+  readWorkflow = null, readGolden = null,
 }) {
   if (!/^[0-9a-f]{40}$/.test(sha)) return refuse(`promote_nightly_next_sha must be 40 lowercase hex characters, got ${sha}`);
 
@@ -793,6 +820,37 @@ export async function decide({
       sha = fallback;
       if (!(await admitted(github, owner, repo, sha, { attempts: 1, delayMs: 0, sleep, core }))) {
         return refuse(`${sha} lost its successful "${GATE_JOB}" result while promotion was being decided`);
+      }
+    }
+
+    // G7: a green golden Release compile of this exact commit, or else refs/golden/compile when it is an
+    // ancestor of the request (the newest commit known to compile). In force once refs/golden/compile exists.
+    const golden = readGolden || goldenReader(github, owner, repo);
+    let goldenHead;
+    try {
+      goldenHead = await golden.ref();
+    } catch (error) {
+      return refuse(`refs/${GOLDEN_REF} cannot be read (${error.status || error.message}); nothing promoted`);
+    }
+    if (goldenHead && goldenHead !== sha) {
+      let state;
+      try {
+        state = await golden.state(sha);
+      } catch (error) {
+        return refuse(`the ${GOLDEN_STATUS} status of ${sha} cannot be read (${error.status || error.message}); nothing promoted`);
+      }
+      if (state !== 'success') {
+        let relation;
+        try {
+          relation = (await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${goldenHead}...${sha}` })).data.status;
+        } catch (error) {
+          return refuse(`${sha} has no green ${GOLDEN_STATUS} and refs/${GOLDEN_REF} (${goldenHead}) cannot be compared with it (${error.status || error.message})`);
+        }
+        if (relation !== 'ahead') {
+          return refuse(`${sha} has no green ${GOLDEN_STATUS} (${state || 'none'}) and refs/${GOLDEN_REF} (${goldenHead}) is not its ancestor (compare status ${relation}); nothing promoted`);
+        }
+        core?.notice?.(`${sha} has no green ${GOLDEN_STATUS} (${state || 'none'}); promoting refs/${GOLDEN_REF} ${goldenHead}, the newest commit known to compile.`);
+        sha = goldenHead;
       }
     }
   }
