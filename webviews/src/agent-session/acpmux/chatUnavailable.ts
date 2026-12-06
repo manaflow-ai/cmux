@@ -101,7 +101,7 @@ export function offlineWhy(detail: PeerLinkDetail | undefined): OfflineWhy | und
 }
 
 /// How long a machine still in its first attempts counts as loading; after that it is offline. While
-/// it loads the pane shows nothing (Leo, 2026-10-29: "STOP SHOWING FUCKING BULLSHIT ON LOAD").
+/// it loads the pane shows nothing (Leo, 2026-10-29: "Stop showing nonsense on load").
 export const CONNECTING_GRACE_MS = 30_000;
 
 /// Each peer's status from `_acpmux/status`; fields that are not the right JSON type are left out.

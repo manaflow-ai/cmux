@@ -1,6 +1,6 @@
 // A person without Claude Code or Codex installed who starts a chat gets one plain sentence and
 // Install, never a dead end (Leo, 2026-11-11: "didn't have Claude or Codex installed, ran into
-// bullshit, and then there was no recovery mechanism"). acpmux's spawn error names only the io
+// nonsense, and then there was no recovery mechanism"). acpmux's spawn error names only the io
 // error, the same for a missing CLI and a gone folder (cmux-tui acpmux recovery.rs `spawn_failed`);
 // its typed `recovery` says which, and the start-failed card reads it.
 import { expect, test } from "bun:test";
