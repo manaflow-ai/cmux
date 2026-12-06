@@ -55,7 +55,7 @@ private final class BeatLink: MacLink, @unchecked Sendable {
             probeTimes.append(clock.now)
             return self.silent
         }
-        if silent { try await Task.sleep(for: .seconds(60)) }
+        if silent { try await Task.sleep(for: .seconds(60)) } // test: a silent peer that never answers within the test
         lock.withLock { lastPong = clock.now }
         return 1
     }

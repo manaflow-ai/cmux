@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 mod app_asset_paths;
 
 /// What every production pane holds; a build missing one embeds nothing broken.
-const REQUIRED: [&str; 8] = [
+const REQUIRED: [&str; 9] = [
     "index.html",
     "pane.js",
     "pane.css",
@@ -18,6 +18,7 @@ const REQUIRED: [&str; 8] = [
     "highlight-worker.js",
     "image-worker.js",
     "chat-snapshot.js",
+    "nt-boot.js",
     "locales/loader.js",
 ];
 
