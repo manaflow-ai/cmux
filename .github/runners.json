@@ -305,10 +305,12 @@
       "placement_followup": "Kept in the maintainers' notes."
     },
     "cloud-chat-proof.yml#proof-staging": {
-      "class": "apple-app-build"
+      "class": "apple-app-build",
+      "picker_followup": "CI v2 R2 (#75095): mac-gui on attempt 1 while CI_PR_POOL_OWNED is 1; its picker, which no runs-on reached, is deleted."
     },
     "cloud-chat-proof.yml#proof-prod": {
-      "class": "apple-app-build"
+      "class": "apple-app-build",
+      "picker_followup": "CI v2 R2 (#75095): mac-gui on attempt 1 while CI_PR_POOL_OWNED is 1; its picker, which no runs-on reached, is deleted."
     },
     "cloud-rd-link-readback.yml#readback": {
       "class": "macos-runtime-tests",
@@ -445,8 +447,14 @@
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "first-user-journey-ios.yml#journey": "apple-ios",
-    "ios-internal-nightly.yml#archive": "apple-ios",
+    "first-user-journey-ios.yml#journey": {
+      "class": "apple-ios",
+      "picker_followup": "CI v2 R2 (RFD 0106): a per-run grant label the controller places; the pool picker is deleted (#75212)."
+    },
+    "ios-internal-nightly.yml#archive": {
+      "class": "apple-ios",
+      "picker_followup": "CI v2 R2 (#75165): asks for cmux-mac with its Xcode label and the fleet scheduler places the archive; pick-archive-runner is deleted."
+    },
     "ios-review-gate.yml#reviewer-path": "apple-ios",
     "ios-internal-nightly.yml#upload": {
       "class": "apple-ios",
@@ -464,7 +472,10 @@
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "iroh-release-gate.yml#tailscale-version-skew": "macos-runtime-tests",
+    "iroh-release-gate.yml#tailscale-version-skew": {
+      "class": "macos-runtime-tests",
+      "picker_followup": "CI v2 R2 (#75163): asks for cmux-mac and the controller's GrantMac picks the Mac; the e2e_runner_pool.py picker is deleted."
+    },
     "machine-vault-e2e.yml#e2e": {
       "class": "macos-runtime-tests",
       "picker_followup": "Kept in the maintainers' notes."
@@ -734,6 +745,10 @@
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
     },
+    "cloud-move-matrix.yml#matrix-fleet": {
+      "class": "apple-gui",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "cloud-mvp-nightly-readback.yml#readback-fleet": {
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
@@ -860,15 +875,14 @@
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "ci-v2-scheduler-smoke.yml#linux": {
-      "class": "web-and-tooling",
-      "linux_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next-cef-shim-compile.yml#shim-compile-fleet": {
       "class": "apple-app-build",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "cmux-next-ios-pagedlist-stress.yml#stress": "apple-ios",
+    "cmux-next-ios-pagedlist-stress.yml#stress": {
+      "class": "apple-ios",
+      "picker_followup": "CI v2 R2 (RFD 0106): a per-run grant label the controller places; the pool picker is deleted (#75212)."
+    },
     "cmux-next-pane-transport-bench.yml#bench-fleet": {
       "class": "macos-runtime-tests",
       "picker_followup": "Kept in the maintainers' notes."

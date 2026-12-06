@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ToControl } from "@cloud-ts/protocol";
 import { terminalArgv } from "../apps/cmux-bridge/src/config.ts";
-import { TERM_GIVE_UP_MS, TERM_REJOIN_MS, TERM_REJOIN_QUIET_MS, TERM_WIPE, type TermIo, runTerm, termStatus } from "../apps/cmux-bridge/src/term.ts";
+import { TERM_FRESH_MS, TERM_GIVE_UP_MS, TERM_REJOIN_MS, TERM_REJOIN_QUIET_MS, TERM_WIPE, type TermIo, runTerm, termStatus } from "../apps/cmux-bridge/src/term.ts";
 
 const b64 = (s: string) => Buffer.from(s).toString("base64");
 
@@ -17,10 +17,12 @@ function harness(o: { tty?: boolean; state?: "paused" | "ready"; wipe?: boolean;
   return { run, sent, errs, exits, screen: () => screen, resizeTo: (cols: number, rows: number) => (size = { cols, rows }) };
 }
 
-test("the status line: nothing at first, then connecting, then waking with the seconds; a sleeping machine says so at once", () => {
+test("the status line: nothing while it only connects, then waking with the seconds; a sleeping machine says so at once", () => {
   expect(termStatus("ready", 0)).toBeUndefined();
   expect(termStatus(undefined, 1400)).toBeUndefined();
-  expect(termStatus("ready", 2000)).toBe("Connecting to the Cloud machine…");
+  // Never "Connecting…": an awake machine answers before anything needs saying.
+  expect(termStatus("ready", 3900)).toBeUndefined();
+  expect(termStatus("ready", 4000)).toBe("Waking the Cloud machine…");
   // The machine list may call a paused machine ready: a long wait is a wake.
   expect(termStatus("ready", 9000)).toBe("Waking the Cloud machine… 9 s");
   expect(termStatus("paused", 0)).toBe("Waking the Cloud machine…");
@@ -45,7 +47,7 @@ test("a waking machine: the status shows, typed keys wait, and the shell gets th
     { op: "term.input", termId: "t_1", data: b64("ls\n") },
   ]);
   // The status line is erased, not left above the prompt.
-  expect(h.screen().endsWith("\r\x1b[2K$ ")).toBe(true);
+  expect(h.screen().endsWith("\x1b[H\x1b[2J$ ")).toBe(true);
   h.run.tick(20_000);
   expect(h.screen().endsWith("$ ")).toBe(true);
   h.resizeTo(90, 30);
@@ -209,10 +211,38 @@ test("--run: the command is typed once the shell answers, after the keys that wa
 });
 
 test("a status line drawn before the terminal started is erased by the shell's first bytes", () => {
-  const h = harness({ shown: "Connecting to the Cloud machine…" });
+  const h = harness({ shown: "Waking the Cloud machine…" });
   h.run.socket("open");
   h.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
-  expect(h.screen()).toBe("\r\x1b[2K$ ");
+  // The whole screen, not one row: a pane that got narrower wrapped the line onto two.
+  expect(h.screen()).toBe("\x1b[H\x1b[2J$ ");
+});
+
+test("a fresh shell resized before anyone typed (its tab moved into a split) is asked to redraw once; never after a key, later, or with --run", () => {
+  const redraw = (h: ReturnType<typeof harness>) => h.sent.filter((m) => m.op === "term.input" && Buffer.from((m as { data: string }).data, "base64").toString() === "\x0c").length;
+  const fresh = harness();
+  fresh.run.socket("open");
+  fresh.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
+  fresh.resizeTo(40, 24);
+  fresh.run.resize();
+  expect(redraw(fresh)).toBe(1);
+  // After a key the screen is the person's.
+  fresh.run.input(Buffer.from("l"));
+  fresh.run.resize();
+  expect(redraw(fresh)).toBe(1);
+  // Later: a program may be in front.
+  const late = harness();
+  late.run.socket("open");
+  late.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
+  late.run.tick(TERM_FRESH_MS + 1);
+  late.run.resize();
+  expect(redraw(late)).toBe(0);
+  // `--run`: the command's output is on the screen.
+  const ran = harness({ run: "pwd" });
+  ran.run.socket("open");
+  ran.run.message({ op: "term.data", termId: "t_1", data: b64("$ ") });
+  ran.run.resize();
+  expect(redraw(ran)).toBe(0);
 });
 
 test("the terminal as argv: env sets the settings unquoted, no --clear, and a command of the person's own has none", () => {

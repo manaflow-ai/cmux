@@ -290,6 +290,8 @@ export function ComposerPickers({
   // The agent a Cloud v2 chat runs: its model's, else the one this chat last showed. Its picker is that agent's
   // (cloudV2.ts `cloudV2PickerEntries`): its name, mark and models, none of the bridge's or another agent's.
   const v2Session = snapshot.summary?.sessionId || undefined;
+  // The chat's own model id, so a model listed twice keeps the row that is the chat's (cloudV2PickerCatalog).
+  const v2Model = isCloudV2Chat(snapshot.summary) ? snapshot.summary?.model : undefined;
   const v2Agent = isCloudV2Chat(snapshot.summary)
     ? (cloudV2Agent(snapshot.summary?.model) ?? cloudV2Agent(loadChatChips(v2Session)?.model))
     : undefined;
@@ -308,8 +310,9 @@ export function ComposerPickers({
           return offer ? includedRowName(offer) : modelIdName(bare, t);
         },
         v2Agent,
+        v2Model,
       ),
-    [pickerCatalogIn, t, v2Agent, includedAll],
+    [pickerCatalogIn, t, v2Agent, v2Model, includedAll],
   );
   const lastFastValue = useRef<{ scope: string; value: string } | undefined>(undefined);
   // Context usage rides on the model chip's tooltip unless hidden (composerSettings.ts).
@@ -379,7 +382,9 @@ export function ComposerPickers({
   const included = v2 && onCloud && !isCloudV2Chat(summary) ? includedAll : NO_INCLUDED;
   const pickerEntries = v2
     ? onCloud && !isCloudV2Chat(summary)
-      ? withIncludedEntries(cloudPickerEntries(v2Entries), included, (tier) => t(includedNoteKey(tier)))
+      ? withIncludedEntries(cloudPickerEntries(v2Entries), included, (tier, more) =>
+          more ? t("cloudIncluded.noteSharedMore", { times: more }) : t(includedNoteKey(tier)),
+        )
       : v2Entries
     : legacyCloud
       ? cloudPickerEntries(allEntries)
