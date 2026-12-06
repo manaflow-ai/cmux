@@ -80,10 +80,9 @@ fn report(
     let (state, grant_detail) = match grants {
         Ok(grants) => {
             let mut titles = Vec::new();
-            for (key, title) in [
-                ("screen_recording", "Screen Recording"),
-                ("accessibility", "Accessibility"),
-            ] {
+            for (key, title) in
+                [("screen_recording", "Screen Recording"), ("accessibility", "Accessibility")]
+            {
                 if grants.get(key).and_then(Value::as_bool) != Some(true) {
                     missing.push(key);
                     titles.push(title);
@@ -93,7 +92,10 @@ fn report(
             if missing.is_empty() {
                 ("granted", format!("{holder} has Screen Recording and Accessibility"))
             } else {
-                ("needs_grant", format!("Allow {holder} in Privacy & Security > {}", titles.join(" and ")))
+                (
+                    "needs_grant",
+                    format!("Allow {holder} in Privacy & Security > {}", titles.join(" and ")),
+                )
             }
         }
         Err(reason) => ("not_installed", reason.to_owned()),
@@ -135,6 +137,9 @@ mod tests {
         assert_eq!(failed["state"], "not_installed");
         assert_eq!(failed["missing"], json!([]));
         assert_eq!(failed["session"], "other_user");
-        assert_eq!(failed["detail"], "Helper did not answer. Another user is logged in at the screen.");
+        assert_eq!(
+            failed["detail"],
+            "Helper did not answer. Another user is logged in at the screen."
+        );
     }
 }

@@ -222,12 +222,18 @@ fn same_screen_share(previous: &Value, status: &Value) -> bool {
     };
     // The daemon's readback keeps the new check time. Avoid broadcasting devices.changed
     // to every viewer when a fresh probe found the same grants and console session.
-    previous.iter().filter(|(key, _)| *key != "checkedAtMs")
+    previous
+        .iter()
+        .filter(|(key, _)| *key != "checkedAtMs")
         .eq(status.iter().filter(|(key, _)| *key != "checkedAtMs"))
 }
 
 /// Holds one User DO socket until it closes; handles its pushes.
-fn hold_socket(shared: &Arc<Shared>, stop: &CancellationToken, sent_status: &mut Option<Value>) -> Res<()> {
+fn hold_socket(
+    shared: &Arc<Shared>,
+    stop: &CancellationToken,
+    sent_status: &mut Option<Value>,
+) -> Res<()> {
     let hub = shared.hub();
     let mut ws = hub.user_socket()?;
     shared.update_link(|link| {

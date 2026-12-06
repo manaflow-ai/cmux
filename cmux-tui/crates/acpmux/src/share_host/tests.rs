@@ -718,7 +718,12 @@ fn answer_one(
         sent.push(String::from_utf8(body).unwrap());
         if first {
             let text = r#"{"error":{"code":"unavailable","message":"try again"}}"#;
-            write!(out, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: {}\r\n\r\n{text}", text.len()).unwrap();
+            write!(
+                out,
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Length: {}\r\n\r\n{text}",
+                text.len()
+            )
+            .unwrap();
         } else {
             reply(&mut out, json!({}));
         }
@@ -764,7 +769,8 @@ fn screen_share_readiness_retries_failed_put_and_sends_changed_grants() {
         Device::generate("Mac").unwrap(),
         None,
         Renewal::Machine { credential: "test".into() },
-    ).unwrap();
+    )
+    .unwrap();
     let shared = Shared::new(home.path().to_path_buf(), hub);
     let mut sent = None;
     link::send_screen_share(&shared, &mut sent);
