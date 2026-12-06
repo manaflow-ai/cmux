@@ -6,10 +6,14 @@ import type { MachineSize } from "../index.ts";
 // missing number means "not offered", never "no limit".
 //
 // Units. Model usage is counted in USD at the provider's list price (PRICES). Machine time is counted in
-// machine minutes weighted by size (SIZE_WEIGHT): one minute of `sm` is 1, of `2xl` 16. One credit is one US cent of
-// either kind's price, so a pack is the same thing whichever kind it tops up.
+// vCPU-minutes, the unit the real plans already use: a minute of a machine counts its vCPUs. One credit is one US
+// cent of either kind's price, so a pack is the same thing whichever kind it tops up.
+//
+// Machines are NOT cut by this proposal (2026-12-05: "no cut"): machines at once and machine time are the real NEXT
+// plans' numbers as the billing map read them (8 / 32 / 64 at once; 90,000 / 225,000 / 900,000 vCPU-minutes a
+// month). Only model usage and credits are new.
 
-export const PRICING_VERSION = "2026-12-05.1";
+export const PRICING_VERSION = "2026-12-05.2";
 
 /** The plans people buy. Others (free, legacy) include no Cloud machines and no model usage. */
 export type PricedPlanId = "next_plus" | "next_pro" | "next_max";
@@ -46,7 +50,7 @@ export type PlanPricing = {
     max_active: number;
     max_saved: number;
     sizes: MachineSize[];
-    /** Weighted machine minutes a UTC month (SIZE_WEIGHT). Past them: machine-minute credits, else the machines pause. */
+    /** vCPU-minutes a UTC month. Past them: machine-minute credits, else a start is refused. */
     minutes_included: number;
   };
   inference: {
@@ -72,7 +76,7 @@ export const PLAN_PRICING: Readonly<Record<PricedPlanId, PlanPricing>> = {
     label: "Plus",
     price_usd: 20,
     upgrade_to: "next_pro",
-    machines: { max_active: 1, max_saved: 20, sizes: ["sm", "md"], minutes_included: 6_000 },
+    machines: { max_active: 8, max_saved: 20, sizes: ["sm", "md"], minutes_included: 90_000 },
     inference: {
       zdr: { five_hour_usd: 1, week_usd: 3, monthly_usd: 8 },
       retained: times({ five_hour_usd: 1, week_usd: 3, monthly_usd: 8 }, RETAINED_MULTIPLIER),
@@ -84,7 +88,7 @@ export const PLAN_PRICING: Readonly<Record<PricedPlanId, PlanPricing>> = {
     label: "Pro",
     price_usd: 50,
     upgrade_to: "next_max",
-    machines: { max_active: 5, max_saved: 20, sizes: ["sm", "md", "lg"], minutes_included: 24_000 },
+    machines: { max_active: 32, max_saved: 20, sizes: ["sm", "md", "lg"], minutes_included: 225_000 },
     inference: {
       zdr: { five_hour_usd: 2.5, week_usd: 7.5, monthly_usd: 20 },
       retained: times({ five_hour_usd: 2.5, week_usd: 7.5, monthly_usd: 20 }, RETAINED_MULTIPLIER),
@@ -96,7 +100,7 @@ export const PLAN_PRICING: Readonly<Record<PricedPlanId, PlanPricing>> = {
     label: "Max",
     price_usd: 200,
     upgrade_to: null,
-    machines: { max_active: 5, max_saved: 50, sizes: ["sm", "md", "lg", "xl", "2xl"], minutes_included: 90_000 },
+    machines: { max_active: 64, max_saved: 50, sizes: ["sm", "md", "lg", "xl", "2xl"], minutes_included: 900_000 },
     inference: {
       zdr: { five_hour_usd: 10, week_usd: 30, monthly_usd: 80 },
       retained: times({ five_hour_usd: 10, week_usd: 30, monthly_usd: 80 }, RETAINED_MULTIPLIER),
@@ -105,8 +109,25 @@ export const PLAN_PRICING: Readonly<Record<PricedPlanId, PlanPricing>> = {
   },
 };
 
-/** One machine minute of each size in weighted minutes (vCPU over `sm`'s). */
-export const SIZE_WEIGHT: Readonly<Record<MachineSize, number>> = { sm: 1, md: 2, lg: 4, xl: 8, "2xl": 16 };
+/**
+ * Model usage for every other plan id, so no plan is a missing row (a missing row would read as "not available" by
+ * accident, or worse as "no limit"). The same per-person windows; `null` is an explicit "includes none". A classic
+ * plan takes its NEXT equivalent's quota by price; Team ($60 a seat) sits between Pro and Max by price; a free
+ * account and a pass include none until someone decides a taste amount. The platform enforces only the three NEXT
+ * plans today (its plan table knows no other id): these rows are the proposal for the rest.
+ */
+const zdrAt = (monthly: number): InferenceQuotaUsd => ({ five_hour_usd: monthly / 8, week_usd: (monthly * 3) / 8, monthly_usd: monthly });
+export const OTHER_PLAN_INFERENCE: Readonly<Record<string, { zdr: InferenceQuotaUsd; retained: InferenceQuotaUsd } | null>> = {
+  team: { zdr: zdrAt(24), retained: times(zdrAt(24), RETAINED_MULTIPLIER) },
+  go: { zdr: zdrAt(6), retained: times(zdrAt(6), RETAINED_MULTIPLIER) },
+  plus: { zdr: zdrAt(6), retained: times(zdrAt(6), RETAINED_MULTIPLIER) },
+  pro: { zdr: zdrAt(20), retained: times(zdrAt(20), RETAINED_MULTIPLIER) },
+  founders: { zdr: zdrAt(20), retained: times(zdrAt(20), RETAINED_MULTIPLIER) },
+  max: { zdr: zdrAt(80), retained: times(zdrAt(80), RETAINED_MULTIPLIER) },
+  free: null,
+  intro: null,
+  pass: null,
+};
 
 /**
  * Model list prices, USD per million tokens (docs.particle.ai/usage-billing, read 2026-12-05: peak default tier;
@@ -125,14 +146,16 @@ export const CREDIT_KINDS: readonly CreditKind[] = ["inference", "machine_minute
 
 /**
  * What one credit (one US cent paid) buys. Model usage: list price plus 20% (the card fee is about 3.5% of a $10
- * pack; the rest is margin). Machine time: $0.002 a weighted minute ($0.12 an `sm` hour), a placeholder until the
- * machine provider's real cost per size is read.
+ * pack; the rest is margin). Machine time: see `machine_minutes` below.
  */
 export const CREDIT_VALUE = {
   /** USD of list-price model usage one credit buys. */
   inference_list_usd: 0.01 / 1.2,
-  /** Weighted machine minutes one credit buys. */
-  machine_minutes: 5,
+  /**
+   * vCPU-minutes one credit buys. A PLACEHOLDER ($0.001 a vCPU-minute, $0.06 a vCPU-hour): the real number is the
+   * existing metered compute overage product's rate, which the billing work reads.
+   */
+  machine_minutes: 10,
 } as const;
 
 /** The packs sold, each for either kind. Credits bought are used after the plan's own amount, and end 12 months on. */

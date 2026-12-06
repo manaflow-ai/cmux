@@ -1,6 +1,6 @@
 import { type MachineInfo, type MachineSize, type Principal, SIZES } from "@cloud-ts/protocol";
 import type { AdmitRequest, PlanLimits, PlanResponse, SetPlanRequest } from "@cloud-ts/protocol/ext/plan";
-import { PLAN_PRICING, SIZE_WEIGHT, type LimitDetails, type PricedPlanId } from "@cloud-ts/protocol/ext/pricing";
+import { PLAN_PRICING, type LimitDetails, type PricedPlanId } from "@cloud-ts/protocol/ext/pricing";
 import { Refused, refusalFields } from "../refusal.ts";
 import type { Feature, FeatureCtx, MachineAdmission, RouteHandler, Routes } from "./types.ts";
 
@@ -203,7 +203,7 @@ export function createPlans(o: PlansOpts = {}): Plans {
   const usage = (teamId: string) => {
     const mine = ctx.control.listMachines(null).filter((m) => m.teamId === teamId && !m.pooled);
     const row = ctx.sql.get<{ ms: number; weighted_ms: number | null; extra_minutes: number | null }>("SELECT ms, weighted_ms, extra_minutes FROM plans_hours WHERE team_id = ? AND period = ?", teamId, periodOf(now()));
-    // Under the proposal an hour is 60 weighted minutes (an `sm` hour), and bought minutes are taken off what is used.
+    // Under the proposal an hour is 60 vCPU-minutes, and bought minutes are taken off what is used.
     const hoursUsed = proposed() ? Math.max(0, (row?.weighted_ms ?? 0) / 3_600_000 - (row?.extra_minutes ?? 0) / 60) : (row?.ms ?? 0) / 3_600_000;
     return { active: mine.filter(isRunning).length, saved: mine.length, hoursUsed, periodEnd: periodEnd(now()) };
   };
@@ -335,13 +335,13 @@ export function createPlans(o: PlansOpts = {}): Plans {
     const elapsed = lastMeter ? Math.min(at - lastMeter, 10 * 60_000) : 0; // a long gap (a sleep) is not billed as running
     lastMeter = at;
     if (elapsed <= 0) return;
-    // Wall time, and the same weighted by size (pricing.ts SIZE_WEIGHT: a minute of `2xl` is 16 of `sm`).
+    // Wall time, and the same in vCPU time (a minute of a machine counts its vCPUs: the real plans' unit).
     const teams = new Map<string, { ms: number; weighted: number }>();
     for (const m of ctx.control.listMachines(null))
       if (m.teamId && !m.pooled && m.teamId !== SPARE_TEAM && isRunning(m)) {
         const t = teams.get(m.teamId) ?? { ms: 0, weighted: 0 };
         t.ms += elapsed;
-        t.weighted += elapsed * (SIZE_WEIGHT[m.size] ?? 1);
+        t.weighted += elapsed * (SIZES[m.size]?.vcpu ?? 1);
         teams.set(m.teamId, t);
       }
     const period = periodOf(at);

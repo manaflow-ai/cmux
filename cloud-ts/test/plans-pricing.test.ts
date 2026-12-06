@@ -2,7 +2,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import type { PlanResponse } from "@cloud-ts/protocol/ext/plan";
 import { RETAINED_MULTIPLIER } from "@cloud-ts/protocol/ext/pricing";
-import { CREDIT_PACKS, CREDIT_VALUE, PLAN_PRICING, PRICED_PLANS, PRICES, SIZE_WEIGHT } from "@cloud-ts/protocol/ext/pricing";
+import { CREDIT_PACKS, CREDIT_VALUE, OTHER_PLAN_INFERENCE, PLAN_PRICING, PRICED_PLANS, PRICES } from "@cloud-ts/protocol/ext/pricing";
+import { SIZES } from "@cloud-ts/protocol";
 import { plansFor } from "../server/control/src/features/plans.ts";
 import type { FeatureCtx } from "../server/control/src/features/types.ts";
 import { start } from "../server/control/src/main.ts";
@@ -87,32 +88,43 @@ test("the table: every plan has a positive, finite number for every quota, and e
   expect(CREDIT_PACKS.every((p) => p.credits === p.price_usd * 100)).toBe(true);
   expect(CREDIT_VALUE.inference_list_usd * 1.2).toBeCloseTo(0.01, 10);
   expect(PRICES.every((p) => p.input > 0 && p.output > 0 && p.cached_input > 0)).toBe(true);
-  expect(Object.values(SIZE_WEIGHT)).toEqual([1, 2, 4, 8, 16]);
+  // Machines are the real plans' numbers: nothing is cut to pay for model usage.
+  expect(PRICED_PLANS.map((id) => [PLAN_PRICING[id].machines.max_active, PLAN_PRICING[id].machines.minutes_included])).toEqual([
+    [8, 90_000],
+    [32, 225_000],
+    [64, 900_000],
+  ]);
+  // Every other plan id has a row of its own: a finite quota, or an explicit none.
+  for (const id of ["team", "go", "plus", "pro", "founders", "max", "free", "intro", "pass"]) expect(Object.hasOwn(OTHER_PLAN_INFERENCE, id)).toBe(true);
+  for (const row of Object.values(OTHER_PLAN_INFERENCE)) if (row) expect(numbers(row).every((n) => Number.isFinite(n) && n > 0)).toBe(true);
+  expect(OTHER_PLAN_INFERENCE.team!.zdr.monthly_usd).toBeGreaterThan(PLAN_PRICING.next_pro.inference.zdr.monthly_usd);
+  expect(OTHER_PLAN_INFERENCE.team!.zdr.monthly_usd).toBeLessThan(PLAN_PRICING.next_max.inference.zdr.monthly_usd);
 });
 
 test("machine time is a number: used up, a start is refused with what lifts it, and bought minutes extend the month", async () => {
   const plans = plansFor({ control: app.control } as FeatureCtx);
   let plan = (await api("GET", "/v1/plan")).j as unknown as PlanResponse;
-  expect(plan.limits).toMatchObject({ maxActive: 1, sizes: ["sm", "md"], hoursIncluded: 100 });
+  expect(plan.limits).toMatchObject({ maxActive: 8, sizes: ["sm", "md"], hoursIncluded: 1500 });
+  const vcpu = SIZES.md.vcpu;
   const made = await api("POST", "/v1/machines", { size: "md" });
   expect(made.status).toBe(200);
   const id = made.j.machine.id as string;
-  // An `md` minute is two weighted minutes: 10 minutes of it are 20 of the plan's 6,000.
+  // A minute of a machine counts its vCPUs: 10 minutes of an `md` are 10 x its vCPUs of the plan's 90,000.
   const t0 = Date.now() + 1_000;
   plans.meter(t0);
   plans.meter(t0 + 10 * 60_000);
   plan = (await api("GET", "/v1/plan")).j as unknown as PlanResponse;
-  expect(Math.round(plan.usage.hoursUsed * 60)).toBeGreaterThanOrEqual(20);
-  expect(Math.round(plan.usage.hoursUsed * 60)).toBeLessThan(23);
-  for (let i = 2; i <= 301; i++) plans.meter(t0 + i * 10 * 60_000);
+  expect(Math.round(plan.usage.hoursUsed * 60)).toBeGreaterThanOrEqual(10 * vcpu);
+  expect(Math.round(plan.usage.hoursUsed * 60)).toBeLessThan(11.5 * vcpu);
+  for (let i = 2; i <= Math.ceil(9_000 / vcpu) + 1; i++) plans.meter(t0 + i * 10 * 60_000);
   expect((await api("POST", `/v1/machines/${id}/delete`)).status).toBe(200);
   const refused = await api("POST", "/v1/plan/admit", { size: "sm" });
   expect(refused.status).toBe(402);
   expect(refused.j.code).toBe("cloud_hours_exhausted");
-  expect(refused.j.details.limit).toMatchObject({ kind: "machine_minutes", plan: "next_plus", unit: "minutes", limit: 6000, upgrade_to: "next_pro", credits: { kind: "machine_minutes", can_buy: true } });
-  expect(refused.j.details.limit.used).toBeGreaterThanOrEqual(6000);
+  expect(refused.j.details.limit).toMatchObject({ kind: "machine_minutes", plan: "next_plus", unit: "minutes", limit: 90_000, upgrade_to: "next_pro", credits: { kind: "machine_minutes", can_buy: true } });
+  expect(refused.j.details.limit.used).toBeGreaterThanOrEqual(90_000);
   expect(refused.j.details.limit.resets_at).toBeGreaterThan(Date.now());
-  // 100 credits are 500 weighted minutes.
+  // 100 credits are 1,000 vCPU-minutes.
   plans.addMinutes(plan.teamId!, 100 * CREDIT_VALUE.machine_minutes);
   expect((await api("POST", "/v1/plan/admit", { size: "sm" })).status).toBe(200);
   // The other limits say what lifts them too.
