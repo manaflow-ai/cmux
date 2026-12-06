@@ -3,7 +3,7 @@
 
 A watchdog finds a call with no bound only after it has hung, and the restart it does fixes nothing: the next pass
 makes the same call. This finds the call at review. Every subprocess, network, lock and wait call has a bound written
-at the call (RFD 0124 R2: every call has a deadline and an answer).
+at the call: every call has a deadline and an answer.
 
 What counts as unbounded, per language:
 

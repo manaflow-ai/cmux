@@ -65,7 +65,7 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
      (PKG, "webviews/", "cmux-next-ios/", S + "check-ui-text-budget")),
     ("No new SwiftUI (macOS UI is AppKit)",
      ["python3", "-I", S + "check-no-swiftui.py", "{root}"], ("Packages/", S + "check-no-swiftui")),
-    ("No new unbounded calls in acpmux (RFD 0124 R2)",
+    ("No new unbounded calls in acpmux",
      ["python3", "-I", S + "check-unbounded-calls.py", "--root", "{root}", "--ratchet",
       "{root}/" + S + "unbounded-calls-ratchet.json", "{root}/cmux-tui/crates/acpmux/src"],
      ("cmux-tui/crates/acpmux/src/", S + "check-unbounded-calls", S + "unbounded-calls-ratchet")),
