@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "build": "4770648080101",
+  "notes": "notes/4770648080101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 75694,
+      "title": "Open the New Tab page in the extension read-back",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75981,
+      "title": "ci: fold ios verify resume and requeue into cmux-next-ios-verify-auto.yml (CI v2 row 3)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75773,
+      "title": "web-bundle-key: read sparse-skipped sources through one git cat-file --batch",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75644,
+      "title": "rust-live: never swap an ad-hoc build into a Team-signed app",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75114,
+      "title": "test(nightly-next tick): a red or unfinished golden compile passes to the newest older green commit",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76000,
+      "title": "ios chat: the chat on screen's dock still is never redrawn; status-bar jump to top and the Stop button settle",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75667,
+      "title": "fix(markdown): align outline rail flush-left with h1",
+      "author": "Lucas Ribeiro",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75667/hv-c188c899cf7c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 75782,
+      "title": "acpmux: a recovered elicitation's answer wait is the hub scope's task (spawn-owner base red from #75641)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75751,
+      "title": "cloud-move-matrix: the harness doctor reads no stdin",
+      "author": "quota-goblin-9002[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75781,
+      "title": "ci: land-gates suite green on base: route capture.rs and stress_mock, dedupe agent-turn-cloud.yml, declare protected-folders.json read, name nightly_status.py",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75979,
+      "title": "acpmux: removing a paired phone closes its open connection again (T45)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    }
+  ]
+}
