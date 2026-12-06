@@ -463,6 +463,7 @@ public final class AgentChatStore {
     isolated deinit {
         task?.cancel()
         chunkFlush?.cancel()
+        runningHold?.cancel()
         spill?.discard()
         newerSpill?.discard()
         for window in subagentSpills.values { window.rows.discard() }
@@ -478,6 +479,57 @@ public final class AgentChatStore {
     public private(set) var hasTurns = false
     /// The newest turn is running.
     public private(set) var isRunning = false
+    /// ``isRunning``, held through the gap between turns that run back to back: what the composer's
+    /// Stop follows. Prompts sent one after another (a queue draining, a script, an agent messaging
+    /// the chat) each run as a turn of their own, with the chat idle for a few milliseconds between
+    /// them: a chat filled with 2,000 short turns changed ``isRunning`` 26 times a second for 150 s
+    /// and ran 16% of that time, so Stop came and went with every turn and was mostly gone while rows
+    /// kept arriving (Aziz, 2026-12-05: "the stop button in the composer bar blinks a lot").
+    /// A turn that ends stays "running" here for ``runningHoldTime`` when the queue has a prompt to
+    /// run next, or when it began that soon after the turn before it ended; a turn on its own ends
+    /// at once.
+    public private(set) var isRunningSteady = false
+    /// How long a turn's end waits for the next turn of a back-to-back run.
+    public static let runningHoldTime: Duration = .milliseconds(750)
+    @ObservationIgnored private var wasRunning = false
+    @ObservationIgnored private var lastTurnEnd: ContinuousClock.Instant?
+    /// The running turn began within ``runningHoldTime`` of the end of the one before it.
+    @ObservationIgnored private var runsBackToBack = false
+    @ObservationIgnored private var runningHold: Task<Void, Never>?
+
+    /// `CMUX_MOBILE_CHAT_RUNNING_HOLD=0` (DEBUG): no hold, for the scroll bench's count of the send
+    /// button's changes without it.
+    private static let holdsRunning: Bool = {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_RUNNING_HOLD"] != "0"
+        #else
+        return true
+        #endif
+    }()
+
+    private func steadyRunning(_ running: Bool) {
+        defer { wasRunning = running }
+        if running {
+            runningHold?.cancel()
+            runningHold = nil
+            if !wasRunning { runsBackToBack = lastTurnEnd.map { $0.duration(to: .now) < Self.runningHoldTime } ?? false }
+            assign(\.isRunningSteady, true)
+            return
+        }
+        guard wasRunning else { return }
+        lastTurnEnd = .now
+        guard isRunningSteady, Self.holdsRunning, runsBackToBack || (!queue.isEmpty && !queuePaused) else {
+            assign(\.isRunningSteady, false)
+            return
+        }
+        runningHold = Task { [weak self] in
+            try? await Task.sleep(for: Self.runningHoldTime)
+            guard !Task.isCancelled, let self else { return }
+            self.runningHold = nil
+            if !self.isRunning { self.isRunningSteady = false }
+        }
+    }
+
     /// The first turn's prompt (the title of an untitled chat).
     public private(set) var firstPrompt: String?
     /// An edit by the agent in any turn ("Agent Edits").
@@ -498,6 +550,7 @@ public final class AgentChatStore {
         let last = turns.last
         assign(\.hasTurns, !turns.isEmpty)
         assign(\.isRunning, last?.status == .running)
+        steadyRunning(isRunning)
         assign(\.firstPrompt, spilledFirstPrompt ?? turns.first?.prompt)
         assign(\.pendingPermission, last.flatMap(Self.openPermission))
         assign(\.pendingQuestion, last.flatMap(Self.openQuestion))
