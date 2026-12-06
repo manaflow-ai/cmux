@@ -4,13 +4,11 @@
 from __future__ import annotations
 
 import datetime as dt
-import http.client
 import json
 import os
 import pathlib
 import re
 import sys
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -395,12 +393,6 @@ def replace_generated(body: str, generated: str) -> str:
 # installation", a missing permission). A refusal without it is a 403 nobody can act on (run 43989604298).
 REFUSED = {401, 403, 429}
 
-# A GitHub 5xx, a dropped connection or a read timeout is GitHub's blip, not the radar's: one of them
-# failed scheduled run 47649160620 (2026-12-06 12:25Z) and left main red for six hours, while the same
-# code passed on the next run. Each request is asked again after these pauses before the run fails.
-TRANSIENT_STATUS = {500, 502, 503, 504}
-RETRY_DELAYS = (2.0, 5.0)
-
 
 def github_message(error: urllib.error.HTTPError) -> str:
     try:
@@ -459,37 +451,18 @@ class GitHub:
         if payload is not None:
             data = json.dumps(payload).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        for delay in (*RETRY_DELAYS, None):
-            request = urllib.request.Request(API + path, data=data, headers=headers, method=method)
-            try:
-                with urllib.request.urlopen(request, timeout=30) as response:
-                    if response.status == 204:
-                        return {}
-                    return json.load(response)
-            except urllib.error.HTTPError as error:
-                if error.code in TRANSIENT_STATUS and delay is not None:
-                    self._pause(method, path, f"HTTP {error.code}: {github_message(error)}", delay)
-                    continue
-                if method != "GET":
-                    raise self._failure(error) from error
-                raise
-            # OSError: URLError, a reset or refused connection, an SSL error and socket.timeout,
-            # which is not TimeoutError before Python 3.10.
-            except (OSError, http.client.HTTPException) as error:
-                reason = getattr(error, "reason", None) or error
-                if delay is not None:
-                    self._pause(method, path, str(reason), delay)
-                    continue
-                raise RuntimeError(f"GitHub API request failed: {reason}") from error
-        raise AssertionError("unreachable: the last attempt returns or raises")
-
-    @staticmethod
-    def _pause(method: str, path: str, reason: str, delay: float) -> None:
-        print(
-            f"triage-radar: {method} {path} failed ({reason}); asking again in {delay:g}s",
-            file=sys.stderr,
-        )
-        time.sleep(delay)
+        request = urllib.request.Request(API + path, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                if response.status == 204:
+                    return {}
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            if method != "GET":
+                raise self._failure(error) from error
+            raise
+        except urllib.error.URLError as error:
+            raise RuntimeError(f"GitHub API request failed: {error.reason}") from error
 
     @staticmethod
     def _failure(error: urllib.error.HTTPError) -> RuntimeError:
