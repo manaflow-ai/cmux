@@ -65,6 +65,8 @@ final class AppServices {
     let activeLook = ActiveLookScope()
     /// The batch closes of selected sidebar rows under way, read by every batch close and Close Workspace.
     let selectionCloses = WorkspaceSelectionCloseFlow.Running()
+    /// The agents environment resolved off the main thread (``QuitAgents/known(_:)``): no header or frame checks a signature.
+    let agentsEnvironment = QuitAgents.Memo()
     /// The incognito workspaces' chat purges under way (``IncognitoChats``); the quit drains them.
     let incognitoChats = IncognitoChats()
     /// The recovery-draft backstop of unsaved documents (R96).
