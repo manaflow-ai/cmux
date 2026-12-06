@@ -110,3 +110,22 @@ fn own_host_session_ends_on_a_parent_cycle() {
     let procs = procs(&[(10, 11, "a"), (11, 10, "b")]);
     assert_eq!(own_host_session(10, &[host("x", 99, None)], &procs), None);
 }
+
+/// A take over reads who else runs the conversation before it ends the terminal's agent: the
+/// agent itself, its wrapper and its child are that agent, and a use that names no process may be.
+#[test]
+fn a_live_use_by_the_named_process_or_its_tree_is_not_another_one() {
+    let procs = [
+        Proc { pid: 10, ppid: 1, command: "-zsh".into() },
+        Proc { pid: 11, ppid: 10, command: "node /opt/tools/claude --resume abc".into() },
+        Proc { pid: 12, ppid: 11, command: "claude-native".into() },
+        Proc { pid: 20, ppid: 1, command: "claude --resume abc".into() },
+    ];
+    for holder in [11, 12] {
+        assert!(!LiveUse::Registered { pid: holder }.is_other_than(11, &procs), "holder {holder}");
+        assert!(!LiveUse::Registered { pid: 11 }.is_other_than(holder, &procs), "named {holder}");
+    }
+    assert!(LiveUse::Registered { pid: 20 }.is_other_than(11, &procs));
+    assert!(LiveUse::Process { pid: 20, command: "claude".into() }.is_other_than(12, &procs));
+    assert!(!LiveUse::WriterLock.is_other_than(11, &procs));
+}

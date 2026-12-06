@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import CmuxConversationCore
 import CmuxConversationGeometry
+import CmuxMobileSupport
 import UIKit
 import UniformTypeIdentifiers
 
@@ -218,6 +219,23 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         set { plusGlass.isHidden = newValue }
     }
 
+    /// `scrollView`'s bottom scroll edge container, behind the plus and field glass over the same
+    /// rect (`addBottomEdge(for:)`).
+    private(set) var edgeShelf: UIView?
+
+    /// Makes the composer `scrollView`'s bottom scroll edge element, so its soft edge follows the
+    /// composer like a system toolbar's, through a shelf behind the glass (`BottomEdgeShelf`). Never
+    /// the composer or a view holding it: glass in a scroll edge container takes the edge's own glass
+    /// style, which on iOS 26 drew a draft taller than about 70 pt lighter with a bright rim.
+    @available(iOS 26.0, *)
+    func addBottomEdge(for scrollView: UIScrollView) {
+        edgeShelf?.removeFromSuperview()
+        let shelf = BottomEdgeShelf(scrollView: scrollView)
+        insertSubview(shelf, at: 0)
+        edgeShelf = shelf
+        setNeedsLayout()
+    }
+
     var hasContent: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
     }
@@ -325,8 +343,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         let effectPress = UILongPressGestureRecognizer(target: self, action: #selector(sendLongPressed(_:)))
         effectPress.minimumPressDuration = 0.4
         sendButton.addGestureRecognizer(effectPress)
-        sendButton.alpha = 0
-        sendButton.transform = CGAffineTransform(scaleX: 0.4, y: 0.4)
+        ComposerSendMotion.current.apply(showing: false, send: sendButton, replaced: nil, animated: false)
         // Over the field rather than in the glass's content view, where the
         // capsule read 13,158,255 (iOS 26) and 19,164,255 (27) in dark mode
         // against Messages' 0,145,255.
@@ -461,6 +478,12 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
             updateHeight()
         }
         layoutAudioStage(resting: row, sideInset: sideInset)
+        // The edge follows the glass: the plus and the field, the recording field's taller capsule too.
+        // The plus from its center and bounds (the audio stage scales it; a frame under a transform is
+        // undefined).
+        let plus = CGRect(x: plusGlass.center.x - plusGlass.bounds.width / 2, y: plusGlass.center.y - plusGlass.bounds.height / 2,
+                          width: plusGlass.bounds.width, height: plusGlass.bounds.height)
+        edgeShelf?.frame = plus.union(fieldGlass.frame)
     }
 
     /// Recording or reviewing an audio message reshapes the row the way
@@ -610,15 +633,13 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         textView.accessibilityPlaceholder = placeholder.text
     }
 
+    /// Send grows in over the microphone as the draft starts and shrinks away as it empties, the
+    /// microphone cross-fading in its place: every composer's send motion (`ComposerSendMotion`,
+    /// T18: a 0.25 s spring from 70% with no bounce; a fade alone with Reduce Motion).
     private func updateSendButton(animated: Bool) {
         let show = hasContent
-        let apply = {
-            self.sendButton.alpha = show ? 1 : 0
-            self.sendButton.transform = show ? .identity : CGAffineTransform(scaleX: 0.4, y: 0.4)
-            self.micButton.alpha = show ? 0 : 1
-        }
-        guard animated, (sendButton.alpha == 1) != show else { apply(); return }
-        UIView.animateUnlessReduceMotion(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.72, initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: apply)
+        ComposerSendMotion.current.apply(showing: show, send: sendButton, replaced: micButton,
+                                         animated: animated && (sendButton.alpha == 1) != show)
     }
 
     /// Point size of an emoji-only draft, or nil for body text. Messages
