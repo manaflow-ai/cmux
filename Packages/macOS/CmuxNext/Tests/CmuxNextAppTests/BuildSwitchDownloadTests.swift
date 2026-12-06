@@ -112,7 +112,7 @@ struct BuildSwitchDownloadTests {
         #expect(ArchiveSignature.sidecar(for: URL(string: "http://example.com/x.dmg")!) == nil)
         let body = Data(#"{"name":"cmux-nightly-next-macos-arm64-7.dmg","edSignature":"c2ln","length":12}"#.utf8)
         let read = await ArchiveSignature.published(for: dmg) { $0.lastPathComponent.hasSuffix(".dmg.signature.json") ? body : nil }
-        #expect(read == ArchiveSignature(edSignature: "c2ln", length: 12))
+        #expect(read == ArchiveSignature(edSignature: "c2ln", length: 12, name: "cmux-nightly-next-macos-arm64-7.dmg"))
         #expect(await ArchiveSignature.published(for: dmg) { _ in nil } == nil)
     }
 
