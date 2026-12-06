@@ -27,7 +27,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-many", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "swipe-between-tabs"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-many", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "swipe-between-tabs"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -142,6 +142,11 @@ struct DemoDriver {
                 }
             }
             session.status = ChiefDaemonBackend.notStarted
+            shell.tab = .chief
+        case "chief-empty":
+            // A Chief nobody has written to yet (a new account's): the conversation's start line and
+            // the message box, with no keyboard raised over the tab bar.
+            ChiefSources.shared.mac.use(ChiefMockBackend(quiet: true))
             shell.tab = .chief
         case "tailscale-fallback":
             // Tailscale only with Fall back to WireGuard: Tailscale is off, the Mac still connects.

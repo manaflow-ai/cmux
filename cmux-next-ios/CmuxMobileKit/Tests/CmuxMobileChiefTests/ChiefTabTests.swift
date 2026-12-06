@@ -1,4 +1,6 @@
 #if os(iOS)
+import CmuxConversationCore
+import CmuxConversationUI
 import CmuxMobileAgentChat
 import CmuxMobileDesign
 import Foundation
@@ -70,12 +72,35 @@ import Testing
         #expect(ChiefNotice.make(link: false, noMac: false, unavailable: nil, retrying: false, canRetry: true) == nil)
     }
 
+    // MARK: The message box over the tab bar
+
+    @Test func theRootsMessageBoxRestsAboveTheTabBar() {
+        // The floating bar's top 83 pt over the bottom, a safe area of 79: 4 pt short, plus the 4 pt gap.
+        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barTop: 761, safeBottom: 79) == 8)
+        // A safe area that already clears the bar by the gap: nothing more.
+        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barTop: 761, safeBottom: 90) == 0)
+        // The bar moved off the bottom (hidden): nothing.
+        #expect(ChiefConversationContainer.tabBarInset(viewHeight: 844, barTop: 844, safeBottom: 34) == 0)
+    }
+
     // MARK: The header
 
     @Test func theRootsLeadingCircleOpensTheTeamDrawer() {
         let teams = ChiefRootChrome.teamsButton
         #expect(teams.symbol == "line.3.horizontal")
         #expect(teams.accessibilityIdentifier == "chief.teams")
+    }
+
+    /// Before its Mac answers (offline, Chief not started, nothing kept), the root's header still
+    /// names Chief with its avatar: the store has no conversation info then.
+    @Test func theRootsHeaderNamesChiefBeforeItsMacAnswers() {
+        let session = ChiefSession(backend: ChiefOfflineBackend(reason: ChiefDaemonBackend.notStarted))
+        let root = ChiefRootChrome(openTeams: {}, menu: { [] }, notice: { nil })
+        let placeholder = ChiefConversationScreen(session: session, root: root).options.header.placeholder
+        #expect(placeholder?.title == ChiefIdentity.standard.title)
+        #expect(placeholder?.participants.contains { !$0.isMe && $0.initials == ChiefIdentity.defaultAvatar } == true)
+        // A pushed Chief keeps the store's own header.
+        #expect(ChiefConversationScreen(session: session).options.header.placeholder == nil)
     }
 }
 #endif

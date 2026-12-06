@@ -2,11 +2,10 @@ import XCTest
 
 /// The bottom tab bar stays fully visible while content scrolls: scrolling down never
 /// minimizes it to the selected tab's pill. Real swipes on the tabs' root lists and on a
-/// long pushed Settings page, against mock data. Home has no case: its mock content (one
-/// Chief row) never scrolls, so the bar could not minimize there with or without the fix;
-/// it shares the one `TabView` and its minimize behavior with the other tabs.
+/// long pushed Settings page, against mock data. Chief's root is its conversation (2026-12-06),
+/// whose transcript scrolls with a long history under the same bar.
 final class TabBarVisibilityUITests: XCTestCase {
-    private static let tabs = ["Home", "Workspaces", "Feed", "Settings"]
+    private static let tabs = ["Chief", "Workspaces", "Feed", "Settings"]
 
     override func setUp() {
         continueAfterFailure = true
@@ -19,6 +18,10 @@ final class TabBarVisibilityUITests: XCTestCase {
                        scrolls: "workspace.row.ws-cmux")
     }
     @MainActor func testFeedKeepsTabBarWhileScrolling() { checkScrolling(tab: "feed") }
+    /// The Chief tab's root conversation, with a long history to scroll through.
+    @MainActor func testChiefKeepsTabBarWhileScrolling() {
+        checkScrolling(tab: "chief", extraArguments: ["-cmux-mobile-chief-long-history"])
+    }
     @MainActor func testSettingsKeepsTabBarWhileScrolling() { checkScrolling(tab: "settings") }
 
     @MainActor func testSettingsPageKeepsTabBarWhileScrolling() {

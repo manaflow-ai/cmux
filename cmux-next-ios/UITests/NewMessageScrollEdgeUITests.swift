@@ -2,7 +2,8 @@ import XCTest
 
 /// New Message's list scrolls under the title, To: and the message bar into UIKit's own scroll
 /// edge effect (Aziz, 2026-12-04: "activate the top and bottom scroll edge effect via native apis",
-/// checked with a list of more than 20 Chiefs). The demo Home `new-message-many` has the Mac's Chief,
+/// checked with a list of more than 20 Chiefs). The demo `new-message-many` (New Message from the
+/// Chief tab's "…" menu; the Chief root's own message box stays under the sheet) has the Mac's Chief,
 /// Builder, Reviewer, a second Builder and 26 more Chiefs. Real touches, light then dark: the list at
 /// rest, mid-scroll (rows under both bars), at the end and back at rest; typed matches (no message
 /// bar: the rows run to the keyboard); the refusal line under To:; a Chief's conversation under To:.
@@ -20,13 +21,10 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
             app.launch()
             app.passFirstRunSetup(appearTimeout: 6)
 
-            let compose = app.buttons["home.compose"].firstMatch
-            XCTAssertTrue(compose.waitForExistence(timeout: 30), "\(look): compose button\n\(app.debugDescription)")
-            _ = app.buttons["home.row.conv-chief-26"].waitForExistence(timeout: 10)
-            compose.tap()
+            XCTAssertTrue(app.openNewMessageFromChief(), "\(look): New Message from the Chief tab's menu\n\(app.debugDescription)")
             let list = app.tables["conversation.compose.suggestions"]
             let to = app.textFields["conversation.compose.to"]
-            let plus = app.buttons["conversation.composer.plus"]
+            let plus = app.onTop(app.buttons.matching(identifier: "conversation.composer.plus"))
             guard list.waitForExistence(timeout: 10), to.waitForExistence(timeout: 5), plus.waitForExistence(timeout: 5) else {
                 XCTFail("\(look): New Message's list, To: and message bar\n\(app.debugDescription)")
                 app.terminate()
@@ -78,11 +76,11 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
             scrollToTop(list, header: header, restY: restY)
 
             // The refusal line: a message with nobody in To: says so under To:, and the rows start under it.
-            let field = app.textViews["conversation.composer.text"]
+            let field = app.onTop(app.textViews.matching(identifier: "conversation.composer.text"))
             if field.waitForExistence(timeout: 5) {
                 field.tap()
                 field.typeText("hi")
-                app.buttons["conversation.composer.send"].tap()
+                app.onTop(app.buttons.matching(identifier: "conversation.composer.send")).tap()
                 let notice = app.staticTexts["conversation.compose.notice"]
                 XCTAssertTrue(notice.waitForExistence(timeout: 5), "\(look): the refusal line under To:")
                 pause(1)
@@ -118,7 +116,7 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
     /// every edge hidden (the edge probe, `-cmux-scroll-edge-probe`); ``EdgeProfile`` gives how much
     /// of the rows still shows (1 = as sharp as with no edge). To: and the bar are glass capsules
     /// with their text inside the glass: UIKit shapes an edge under glass alone to end at the glass's
-    /// middle, seen from the screen's edge (Home's bar of glass buttons, T25), so the rows soften
+    /// middle, seen from the screen's edge (a list's bar of glass buttons, T25), so the rows soften
     /// from the title down to To:'s middle and from the keyboard up to the bar's middle, and show
     /// through the glass's far half. Asserted, from the probe's report: each edge container holds
     /// its element (To:, the bar) and serves an edge in the automatic style
@@ -135,10 +133,7 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
                                     "-cmux-mobile-demo", "new-message-many", "-cmux-scroll-edge-probe"]
             app.launch()
             app.passFirstRunSetup(appearTimeout: 6)
-            let compose = app.buttons["home.compose"].firstMatch
-            XCTAssertTrue(compose.waitForExistence(timeout: 30), "\(look): compose button\n\(app.debugDescription)")
-            _ = app.buttons["home.row.conv-chief-26"].waitForExistence(timeout: 10)
-            compose.tap()
+            XCTAssertTrue(app.openNewMessageFromChief(), "\(look): New Message from the Chief tab's menu\n\(app.debugDescription)")
             let list = app.tables["conversation.compose.suggestions"]
             let probe = app.descendants(matching: .any)["scroll.edge.probe"]
             guard list.waitForExistence(timeout: 10), probe.waitForExistence(timeout: 5) else {
@@ -171,7 +166,8 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
 
             let edges = reports.flatMap { EdgeProfile.servedEdges(report: $0) }
             let to = edges.first { $0.edge == "top" && $0.container.hasSuffix("ComposeRecipientField") }
-            let bar = edges.first { $0.edge == "bottom" && $0.container.hasSuffix("ComposerHostView") }
+            // The sheet's bar: the Chief root's own, under the sheet, is walked first.
+            let bar = edges.last { $0.edge == "bottom" && $0.container.hasSuffix("ComposerHostView") }
             guard let to, let bar else {
                 XCTFail("\(look): no edge container on To: (\(to == nil ? "missing" : "found")) or on the message bar (\(bar == nil ? "missing" : "found")):\n\(reports.first ?? "")")
                 app.terminate()
@@ -181,7 +177,7 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
                 XCTAssertGreaterThan(edge.elements, 0, "\(look): the \(edge.edge) edge container \(edge.container) holds no element")
                 XCTAssertEqual(edge.style, "automatic", "\(look): the list's \(edge.edge) edge style under \(edge.container)")
             }
-            // UIKit's edge views (the list's, frontmost; the sheet's Home list has its own behind it).
+            // UIKit's edge views (the list's, frontmost; the Chief conversation under the sheet has its own behind it).
             let effects = reports.flatMap(Self.edgeViews)
             XCTAssertTrue(effects.contains { $0.minY <= to.frame.minY && $0.maxY >= to.frame.maxY + 4 },
                           "\(look): no edge view runs from over To: to past its bottom (\(Int(to.frame.maxY)) pt): \(effects)")

@@ -107,6 +107,9 @@ final class ConversationHeaderView: UIView {
         backGlass.contentView.addSubview(unreadPill)
         unreadPill.addSubview(unreadLabel)
         unreadPill.isUserInteractionEnabled = false
+        // No count until `configure` gives one: a header whose conversation is not known yet
+        // (Chief before it answers) showed an empty pill beside its back glyph.
+        unreadPill.isHidden = true
         // The count is spoken as the back button's value, not as a stray "349".
         unreadPill.isAccessibilityElement = false
         unreadPill.accessibilityElementsHidden = true

@@ -32,7 +32,7 @@ final class ChatBottomPinUITests: XCTestCase {
         case bottom, mid
     }
 
-    /// The agent chat pushed from Home (`ChatTranscriptController`, owned stack).
+    /// The agent chat pushed over the Chief tab (`ChatTranscriptController`, owned stack).
     @MainActor
     func testAgentChatContentStaysOnComposer() {
         for look in Look.allCases {
@@ -57,15 +57,12 @@ final class ChatBottomPinUITests: XCTestCase {
         }
     }
 
-    /// Home's New Message with a conversation under To: (the embedded `ConversationViewController`).
+    /// The Chief tab's New Message with a conversation under To: (the embedded `ConversationViewController`).
     @MainActor
     func testNewMessageConversationContentStaysOnComposer() {
         for look in Look.allCases {
             let app = launch(look: look, demo: "new-message", extra: ["-cmux-mobile-chief-long-history"])
-            let compose = app.buttons["home.compose"]
-            XCTAssertTrue(compose.waitForExistence(timeout: 30), "compose button\n\(app.debugDescription)")
-            _ = app.buttons["home.row.conv-builder"].waitForExistence(timeout: 10)
-            compose.tap()
+            XCTAssertTrue(app.openNewMessageFromChief(), "New Message from the Chief tab's menu\n\(app.debugDescription)")
             let to = app.textFields["conversation.compose.to"]
             XCTAssertTrue(to.waitForExistence(timeout: 10), "New Message's To: field\n\(app.debugDescription)")
             to.tap()

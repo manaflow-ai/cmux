@@ -1,10 +1,10 @@
 import XCTest
 
-/// Home's compose button opens the Mac's New Message as Messages' sheet (user
-/// request 2026-11-11). Walks every state with real touches and keeps a
-/// screenshot of each (verify/new-message): the demo Home (`-cmux-mobile-demo
-/// new-message`) has the Cloud Chief Atlas, the Mac's Chief, Builder and
-/// Reviewer, and a demo team. Each test runs in light, then dark.
+/// New Message (the Chief tab's "…" menu, Home's compose button until 2026-12-06) opens the
+/// Mac's New Message as Messages' sheet (user request 2026-11-11). Walks every state with real
+/// touches and keeps a screenshot of each (verify/new-message): the demo (`-cmux-mobile-demo
+/// new-message`) has the Cloud Chief Atlas, the Mac's Chief, Builder and Reviewer, and a demo
+/// team. Each test runs in light, then dark.
 final class HomeNewMessageUITests: XCTestCase {
     /// No Cloud on the iPhone for now (CloudGate, Aziz 2026-12-03: "also remove everything cloud related
     /// on iOS. we will reimplement it at a much later time."): its teammates, typed addresses and invites are the Cloud's. Kept for when Cloud comes back;
@@ -37,12 +37,9 @@ final class HomeNewMessageUITests: XCTestCase {
 
     @MainActor
     private func openSheet(_ app: XCUIApplication, _ look: Look) -> XCUIElement {
-        let compose = app.buttons["home.compose"]
-        XCTAssertTrue(compose.waitForExistence(timeout: 30), "compose button\n\(app.debugDescription)")
-        // The demo seeds Home after launch: wait for the Mac's rows.
-        _ = app.buttons["home.row.conv-builder"].waitForExistence(timeout: 10)
+        XCTAssertTrue(app.buttons["conversation.header.trailing"].waitForExistence(timeout: 30), "the Chief tab's menu\n\(app.debugDescription)")
         attach(app, look, "00-home")
-        compose.tap()
+        XCTAssertTrue(app.openNewMessageFromChief(), "New Message from the Chief tab's menu\n\(app.debugDescription)")
         let to = app.textFields["conversation.compose.to"]
         XCTAssertTrue(to.waitForExistence(timeout: 10), "New Message's To: field\n\(app.debugDescription)")
         return to
@@ -191,7 +188,7 @@ final class HomeNewMessageUITests: XCTestCase {
 
             // A9: the X closes New Message; nothing was sent.
             app.buttons["conversation.compose.cancel"].tap()
-            XCTAssertTrue(app.buttons["home.compose"].waitForExistence(timeout: 5), "back on Home")
+            XCTAssertTrue(app.textFields["conversation.compose.to"].waitForNonExistence(timeout: 5), "back on Chief")
             attach(app, look, "09-closed")
             app.terminate()
         }
