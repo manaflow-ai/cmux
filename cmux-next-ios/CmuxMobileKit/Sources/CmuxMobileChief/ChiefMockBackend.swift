@@ -1,5 +1,6 @@
 import CmuxAgentQuestion
 import CmuxConversationCore
+import CmuxMobileTransport
 import Foundation
 import ImageIO
 
@@ -21,7 +22,8 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
     public init(identity: ChiefIdentity = .standard, now: Date = Date(),
                 sleep: @escaping Sleep = { try? await Task.sleep(for: $0) }, quiet: Bool = false) {
         let showsLiveDemo = ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-live")
-        engine = Engine(identity: identity, now: now, sleep: sleep, showsLiveDemo: showsLiveDemo, quiet: quiet)
+        engine = Engine(identity: identity, now: now, sleep: sleep, showsLiveDemo: showsLiveDemo, quiet: quiet,
+                        linkDrill: quiet ? nil : LinkDrill(arguments: ProcessInfo.processInfo.arguments))
         self.sleep = sleep
         if !showsLiveDemo, !quiet {
             questionFeed.update([ChiefMockScript.question], seq: ChiefMockScript.questionSeq)
@@ -36,6 +38,16 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
     }
 
     let sleep: Sleep
+
+    /// The engine the mock Chief reports (``ChiefSession/aiProviders``): the harness a launch names
+    /// (`-cmuxMobile.chief.mockHarness codex`), else Claude Code, Chief's default; `none`: no report,
+    /// as before the phone read a Mac's engine. ChiefAIConsentProviderUITests films the question per engine.
+    static var engineReport: ChiefEngineReport? {
+        let harness = UserDefaults.standard.string(forKey: "cmuxMobile.chief.mockHarness") ?? "claude"
+        guard harness != "none" else { return nil }
+        return ChiefEngineReport(engine: .init(harness: harness))
+    }
+
     /// The seeded transcript's last message asks to allow a command.
     public let questionFeed = ChiefQuestionFeed()
 
@@ -55,7 +67,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
     }
 
     public func send(_ draft: ConversationOutgoingDraft) async throws -> ConversationMessage {
-        await engine.send(draft)
+        try await engine.sendOverLink(draft)
     }
 
     public func react(messageID: String, reaction: ConversationReaction?) async throws -> ConversationMessage {
@@ -99,6 +111,28 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
         await engine.updateListState(change)
     }
 
+    /// The link to the Mac dropping under the first send, then coming back (cmux-next-ios T23,
+    /// Aziz on 5G: "sometimes Chief messages I send on iOS end up not delivered, then get sent a few
+    /// seconds later or get sent on second attempt"). `-cmux-mobile-chief-link-drop lost` drops the
+    /// message with the link; `landed` has the Mac take it while the answer is lost. The send fails as
+    /// the dead link's does (`reply_timeout`), every send meanwhile finds the link `closed`, and after
+    /// `-cmux-mobile-chief-link-back SECONDS` (8 by default) the link is back, `lagged`, as a new link's
+    /// hello is. ChiefSendLinkDropUITests films it.
+    struct LinkDrill: Sendable {
+        enum Drop: String, Sendable { case lost, landed }
+        var drop: Drop
+        var back: Duration
+
+        init?(arguments: [String]) {
+            guard let flag = arguments.firstIndex(of: "-cmux-mobile-chief-link-drop"), flag + 1 < arguments.count,
+                  let drop = Drop(rawValue: arguments[flag + 1]) else { return nil }
+            self.drop = drop
+            let seconds = arguments.firstIndex(of: "-cmux-mobile-chief-link-back")
+                .flatMap { $0 + 1 < arguments.count ? Double(arguments[$0 + 1]) : nil } ?? 8
+            back = .milliseconds(Int(seconds * 1000))
+        }
+    }
+
     actor Engine {
         let identity: ChiefIdentity
         let sleep: Sleep
@@ -120,10 +154,17 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
         /// No transcript and no replies (``ChiefMockBackend/init(identity:now:sleep:quiet:)``).
         let quiet: Bool
 
-        init(identity: ChiefIdentity, now: Date, sleep: @escaping Sleep, showsLiveDemo: Bool = false, quiet: Bool = false) {
+        /// Armed until the first send (``LinkDrill``).
+        private var linkDrill: LinkDrill?
+        /// The drill's link is down: sends find it closed.
+        private var linkDown = false
+
+        init(identity: ChiefIdentity, now: Date, sleep: @escaping Sleep, showsLiveDemo: Bool = false, quiet: Bool = false,
+             linkDrill: LinkDrill? = nil) {
             self.identity = identity
             self.sleep = sleep
             self.quiet = quiet
+            self.linkDrill = linkDrill
             // A completed Chief reply would suppress the live bubble when the
             // first history page lands. This scene starts with an unanswered
             // synthetic prompt so both revisions show the long live reply.
@@ -177,6 +218,14 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
 
         func send(_ draft: ConversationOutgoingDraft) -> ConversationMessage {
             if let existing = messages.first(where: { $0.clientMessageID == draft.clientMessageID }) { return existing }
+            let message = take(draft)
+            emit(message)
+            Task { await self.respond(to: message) }
+            return message
+        }
+
+        /// The message as Chief keeps it (its seq), with no event and no answer yet.
+        private func take(_ draft: ConversationOutgoingDraft) -> ConversationMessage {
             let seq = headSeq + 1
             let message = ConversationMessage(
                 id: "msg_local_\(seq)", seq: seq, clientMessageID: draft.clientMessageID, senderID: identity.meID,
@@ -185,9 +234,31 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
                 mentions: draft.mentions, textRuns: draft.textRuns, effect: draft.effect
             )
             store(message)
-            emit(message)
-            Task { await self.respond(to: message) }
             return message
+        }
+
+        /// ``send(_:)`` over the drill's link (``LinkDrill``): the first send drops it.
+        func sendOverLink(_ draft: ConversationOutgoingDraft) async throws -> ConversationMessage {
+            if linkDown { throw LinkError(code: "closed", message: "the link to the Mac closed") }
+            guard let drill = linkDrill else { return send(draft) }
+            linkDrill = nil
+            linkDown = true
+            continuation?.yield(.disconnected(reason: "The link to the Mac dropped"))
+            let landed = drill.drop == .landed && !messages.contains { $0.clientMessageID == draft.clientMessageID }
+                ? take(draft) : nil
+            Task { await self.linkBack(after: drill.back, answering: landed) }
+            // The dead link's answer never comes: its reply deadline ends the send (drill pace).
+            await sleep(.milliseconds(1500))
+            throw LinkError(code: "reply_timeout", message: "drill: the dropped link never sent its reply")
+        }
+
+        /// The drill's link is back, as a new link's hello: events were missed (`lagged`).
+        private func linkBack(after delay: Duration, answering landed: ConversationMessage?) async {
+            await sleep(delay)
+            linkDown = false
+            continuation?.yield(.connected(info: identity.info(id: conversationID), meID: identity.meID, lagged: true))
+            continuation?.yield(.readState(ConversationReadState(lastReadSeq: headSeq, unreadCount: 0, headSeq: headSeq)))
+            if let landed { await respond(to: landed) }
         }
 
         /// Read receipt, typing, then the reply (and a tapback when earned).

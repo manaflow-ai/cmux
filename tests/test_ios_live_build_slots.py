@@ -125,6 +125,10 @@ class IosLiveBuildSlots(unittest.TestCase):
         (repo / "scripts" / "live-code").mkdir(parents=True)
         (repo / "scripts" / "ci" / "cmux-next-ios-sim.sh").write_text(FAKE_SIM)
         (repo / "scripts" / "live-code" / "ios-sim.sh").write_text(FAKE_LIVE)
+        # The iPhone app's live code watcher, which has_live_code also looks for (#74190): without it phone-build
+        # refuses with "this base has no live code".
+        (repo / "cmux-next-ios" / "App").mkdir(parents=True)
+        (repo / "cmux-next-ios" / "App" / "LiveCode.swift").write_text("enum LiveCodeRedraw {}\n")
         genv = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
                     GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         mirror = self.tmp / "fleet-git" / "cmux.git"
@@ -469,6 +473,9 @@ class IosLiveDiskCap(unittest.TestCase):
         # The supervisor starts a trim under the mark at most every 10 min (logs/trim.stamp): none here, but in the trim
         # tests, so a background trim never races the others (it would take a free slot's test-dd).
         (self.root / "logs" / "trim.stamp").touch()
+        # Four slots whatever the machine running the test has: slot_cap otherwise clamps the count to one per 4 cores
+        # and 12 GiB, and a small Linux CI runner held only slot 1.
+        (self.root / "host.own.conf").write_text("slots=4\n")
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
         for name, text in (("df", FAKE_DF), ("lsof", FAKE_LSOF), ("launchctl", FAKE_LAUNCHCTL)):
@@ -694,6 +701,197 @@ class IosLiveDiskCap(unittest.TestCase):
         version = [int(x.split("=")[1]) for x in HOST_SH.read_text().splitlines() if x.startswith("supervisor_version=")]
         self.assertEqual(len(version), 1)
         self.assertGreaterEqual(version[0], 7)
+
+
+
+
+class IosLiveWarmYield(unittest.TestCase):
+    """Warm prep builds give way to real ones (build_slot_py, supervisor_version 10). cmux13s-mac-mini (1 build slot),
+    2026-12-06: the warm keeper's test tree build (_warm-one, xcodebuild pid 53034 from 14:13Z) held the only build slot
+    for about 65 min, its test-start leg at nice 0, while a pair swap and another agent's build-for-testing waited. Now a
+    warm build (IOS_LIVE_WARM=1) runs at nice 10 or more in its own process group, takes no slot while a real build
+    waits, and a real build that finds every slot held stops the warm build holding one and takes its slot."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="ios-live-warm-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        text = HOST_SH.read_text()
+        start = text.index("build_slot_py='\n") + len("build_slot_py='\n")
+        self.script = self.tmp / "build-slot.py"
+        self.script.write_text(text[start:text.index("\n'\n", start)])
+        self.locks = self.tmp / "logs"
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("IOS_LIVE_")}
+        self.env.update(IOS_LIVE_BUILD_POLL="0.1", IOS_LIVE_PREEMPT_KILL_S="5")
+        self.procs: list[subprocess.Popen] = []
+        self.addCleanup(self.stop_all)
+
+    def stop_all(self) -> None:
+        (self.tmp / "release").touch()
+        for p in self.procs:
+            if p.poll() is None:
+                p.kill()
+            p.communicate(timeout=10)
+
+    def build(self, name: str, cmd: str, warm: bool = False) -> subprocess.Popen:
+        """build_slot_py run with one build slot; CMD runs in self.tmp holding it."""
+        env = dict(self.env, IOS_LIVE_WARM="1") if warm else self.env
+        p = subprocess.Popen([sys.executable, "-I", str(self.script), "run", str(self.locks), "1",
+                              str(self.tmp / f"{name}.wait.ms"), f"{name} build", "-", "bash", "-c", cmd],
+                             cwd=self.tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.procs.append(p)
+        return p
+
+    HOLD = 'echo $$ >{n}.pid; ps -o nice= -p $$ >{n}.nice; while [ ! -e release ]; do sleep 0.05; done; echo done >{n}.out'
+
+    def test_a_real_build_stops_the_warm_build_holding_the_only_slot(self) -> None:
+        warm = self.build("warm", self.HOLD.format(n="warm"), warm=True)
+        wait_for(lambda: (self.tmp / "warm.nice").exists() and (self.tmp / "warm.nice").read_text().strip(), "the warm build")
+        self.assertGreaterEqual(int((self.tmp / "warm.nice").read_text()), 10, "the warm build is not niced")
+        pid = int((self.tmp / "warm.pid").read_text())
+        self.assertEqual(os.getpgid(pid), pid, "the warm build does not lead its own process group")
+        holder = json.loads((self.locks / "build.1.holder").read_text())
+        self.assertEqual((holder["pid"], holder["warm"]), (pid, True))
+        real = self.build("real", "echo ran >real.out")
+        _, err = real.communicate(timeout=30)
+        self.assertEqual(real.returncode, 0, err)
+        self.assertEqual((self.tmp / "real.out").read_text().strip(), "ran")
+        self.assertIn(f"ios-live: stopped the warm prep build holding build slot 1 (pid {pid}: warm build): "
+                      "a real build comes first; real build", err)
+        warm.communicate(timeout=30)
+        self.assertNotEqual(warm.returncode, 0)
+        self.assertFalse((self.tmp / "warm.out").exists(), "the warm build ran to its end")
+        self.assertEqual(int((self.tmp / "real.wait.ms").read_text().split()[0]) > 0, True)
+        self.assertFalse(list(self.locks.glob("build.want.*")), "the real build left its want file")
+
+    def test_a_real_build_holding_the_slot_is_never_stopped(self) -> None:
+        real = self.build("real", self.HOLD.format(n="real"))
+        wait_for(lambda: (self.tmp / "real.pid").exists(), "the real build")
+        self.assertLess(int(wait_for(lambda: (self.tmp / "real.nice").read_text().strip(), "nice")), 10)
+        other = self.build("other", "echo ran >other.out")
+        wait_for(lambda: list(self.tmp.glob("other.wait.ms.waiting.*")), "the second real build to wait")
+        time.sleep(1)
+        self.assertIsNone(real.poll(), "a real build stopped another real build")
+        (self.tmp / "release").touch()
+        self.assertEqual(real.wait(timeout=30), 0)
+        self.assertEqual(other.wait(timeout=30), 0)
+
+    def test_a_warm_build_lets_a_waiting_real_build_go_first(self) -> None:
+        self.locks.mkdir()
+        fd = os.open(self.locks / "build.1.lock", os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # the slot held by someone with no holder record
+        real = self.build("real", self.HOLD.format(n="real"))
+        wait_for(lambda: list(self.locks.glob("build.want.*")), "the real build to wait")
+        warm = self.build("warm", "echo ran >warm.out", warm=True)
+        wait_for(lambda: list(self.tmp.glob("warm.wait.ms.waiting.*")), "the warm build to wait")
+        os.close(fd)
+        wait_for(lambda: (self.tmp / "real.pid").exists(), "the real build to take the slot")
+        time.sleep(1)
+        self.assertFalse((self.tmp / "warm.out").exists(), "the warm build took the slot from a waiting real build")
+        (self.tmp / "release").touch()
+        self.assertEqual(real.wait(timeout=30), 0)
+        _, err = warm.communicate(timeout=30)
+        self.assertEqual(warm.returncode, 0, err)
+        self.assertIn("and a warm build lets a real one go first", err)
+        self.assertTrue((self.tmp / "warm.out").exists())
+
+    def test_the_warm_keeper_runs_both_legs_as_warm_builds_at_nice_10(self) -> None:
+        text = HOST_SH.read_text()
+        leg = text[text.index("  _warm-one)"):text.index("  _fill-one)")]
+        self.assertIn('IOS_LIVE_WARM=1 IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" IOS_LIVE_APP_CACHE=publish nice -n 10 bash "$self" up', leg)
+        self.assertIn('IOS_LIVE_WARM=1 IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" nice -n 10 bash "$self" test-start', leg)
+        run = text[text.index("  _test-run)"):text.index("  test-status)")]
+        self.assertIn('if [[ "${IOS_LIVE_WARM:-}" == 1 ]]; then', run)  # a GUI-session run starts at launchd's nice 0
+
+
+class IosLiveSimLoadGuards(unittest.TestCase):
+    """Guards added after 2026-12-05 macOS simulator host load >900 incidents."""
+
+    def test_sim_boot_and_wait_serializes_concurrent_boots(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            lock_dir = root / "boot-lock"
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            log_file = root / "boot.log"
+            xcrun = fake_bin / "xcrun"
+            xcrun.write_text(
+                "#!/usr/bin/env bash\n"
+                'if [[ "$1" == simctl ]]; then shift; fi\n'
+                'if [[ "$1" == --set ]]; then shift 2; fi\n'
+                'cmd="$1"; udid="$2"\n'
+                'if [[ "$cmd" == bootstatus ]]; then\n'
+                '  python3 -c "import time,sys; open(sys.argv[1],\'a\').write(f\'start {sys.argv[2]} {time.monotonic():.4f}\\n\'); time.sleep(0.35); open(sys.argv[1],\'a\').write(f\'end {sys.argv[2]} {time.monotonic():.4f}\\n\')" '
+                + repr(str(log_file))
+                + ' "$udid"\n'
+                "fi\n"
+            )
+            xcrun.chmod(0o755)
+            host_text = HOST_SH.read_text()
+            start_idx = host_text.index("sim_boot_and_wait() {")
+            end_idx = host_text.index("\nPYBOOT\n}", start_idx) + len("\nPYBOOT\n}")
+            fn_src = "pick_xcode() { :; }\n" + host_text[start_idx:end_idx]
+            runner = root / "run_boot.sh"
+            runner.write_text('#!/usr/bin/env bash\nset -euo pipefail\n' + fn_src + '\nsim_boot_and_wait "" "$1"\n')
+            runner.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "CMUX_IOS_SIM_BOOT_LOCK_DIR": str(lock_dir),
+                "CMUX_IOS_SIM_BOOT_SLOTS": "1",
+                "CMUX_IOS_SIM_BOOT_WAIT_S": "30",
+            }
+            p1 = subprocess.Popen(["bash", str(runner), "UDID-1"], env=env, stderr=subprocess.PIPE, text=True)
+            p2 = subprocess.Popen(["bash", str(runner), "UDID-2"], env=env, stderr=subprocess.PIPE, text=True)
+            _, err1 = p1.communicate(timeout=15)
+            _, err2 = p2.communicate(timeout=15)
+            self.assertEqual(p1.returncode, 0, err1)
+            self.assertEqual(p2.returncode, 0, err2)
+            events = [line.split() for line in log_file.read_text().splitlines() if line.strip()]
+            self.assertEqual(len(events), 4, events)
+            self.assertEqual([e[0] for e in events], ["start", "end", "start", "end"], events)
+
+    def test_pick_xcode_matches_coresim_version(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            xc26 = root / "Xcode_26.6.app/Contents/Developer/usr/bin"
+            xc27 = root / "Xcode_27.2.app/Contents/Developer/usr/bin"
+            xc26.mkdir(parents=True)
+            xc27.mkdir(parents=True)
+            (xc26 / "simctl").write_text('#!/bin/bash\nEXPECTED_VERSION="1051.55"\n')
+            (xc27 / "simctl").write_text('#!/bin/bash\nEXPECTED_VERSION="1174.21"\n')
+            plist = root / "Info.plist"
+            plist.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<plist version="1.0"><dict><key>CFBundleVersion</key><string>1174.21</string></dict></plist>\n'
+            )
+            xs = fake_bin / "xcode-select"
+            xs.write_text(f"#!/bin/bash\necho {root}/Xcode_26.6.app/Contents/Developer\n")
+            xs.chmod(0o755)
+            host_text = HOST_SH.read_text()
+            start_idx = host_text.index("pick_xcode() {")
+            end_idx = host_text.index("\n}\n", start_idx) + 3
+            fn_src = host_text[start_idx:end_idx]
+            script = (
+                "set -euo pipefail\n"
+                + fn_src
+                + "unset DEVELOPER_DIR\n"
+                + "pick_xcode\n"
+                + 'echo "$DEVELOPER_DIR"\n'
+            )
+            env = {
+                **os.environ,
+                "PATH": f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "IOS_LIVE_CORESIM_PLIST": str(plist),
+                "IOS_LIVE_XCODE_APPS": f"{root}/Xcode_*.app",
+            }
+            env.pop("DEVELOPER_DIR", None)
+            r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=True)
+            if Path("/usr/libexec/PlistBuddy").exists():
+                self.assertEqual(r.stdout.strip(), f"{root}/Xcode_27.2.app/Contents/Developer")
+            else:
+                self.assertEqual(r.stdout.strip(), f"{root}/Xcode_26.6.app/Contents/Developer")
 
 
 if __name__ == "__main__":

@@ -24,6 +24,8 @@ export type HarnessChoice = {
     fast?: boolean;
     inlineFast?: boolean;
     release?: string;
+    /** The Cloud plan's included model: its note, and its row leads (cloudV2Inference.ts). */
+    included?: string;
   }[];
   unavailable?: string;
   acpmuxHarness?: string;
@@ -108,6 +110,7 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
         pickable: true,
         ...(entry.notInstalled ? { notInstalled: true } : {}),
         ...(entry.top ? { top: entry.top } : {}),
+        ...(entry.mark ? { mark: entry.mark } : {}),
       };
       result.push(next);
       byName.set(key, { choice: next, sources });
