@@ -17,6 +17,13 @@ import XCTest
 /// one-line field's. Frames, numbers and the edge probe's report (`-cmux-scroll-edge-probe`: the
 /// bottom edge's containers and UIKit's edge views) are attachments for the PR's crops. On iOS 27 the
 /// material does not change with size, so the test passes there with or without the fix.
+///
+/// Aziz, 2026-12-06, TestFlight on iOS 26.4: "I still [see the] glass border change after 7 lines".
+/// Out of the scroll edge, iOS 26's glass still draws a shape by its own height (a 40-64 pt field
+/// 26 fill and 56-57 rim over a 27 gray, 84 pt 34 and 63-70, from about 200 pt 68 on every edge),
+/// and the first test read only 2, 3, 6, 10 and 16 lines against a rim tolerance of 17. The terminal
+/// field now draws the one-line look itself on iOS 26 (`ComposerFieldSurface`), and its test reads
+/// every line, each edge within `steadyDrift` of the one-line field.
 final class ComposerTallRimUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -28,6 +35,9 @@ final class ComposerTallRimUITests: XCTestCase {
     static let fillDrift: Double = 13
     static let rimDrift: Double = 17
     static let circleDrift: Double = 14
+    /// The terminal field's drift at any height, edge by edge (`judgeSteady`). Its glass moved the
+    /// rim by 7 to 14 over the demo's black backing (68 against 56 over a 27 gray, Aziz's).
+    static let steadyDrift: Double = 4
 
     @MainActor func testTerminalComposerDark() throws { try terminal(look: "dark", appearance: .dark) }
     @MainActor func testTerminalComposerLight() throws { try terminal(look: "light", appearance: .light) }
@@ -67,11 +77,16 @@ final class ComposerTallRimUITests: XCTestCase {
             send.tap()
             Thread.sleep(forTimeInterval: 1.5)
         }
+        // The page's top bar: a field grown under it (the largest text size reaches it at 8 lines)
+        // has its top edge under the bar's own edge, so that edge is not read.
+        let back = app.buttons["Back"].firstMatch
+        let pageTop = back.exists ? back.frame.maxY + 24 : 0
         var readings: [Reading] = []
         func read(_ state: String) {
             let glass = Self.terminalGlass(field: field.frame, send: send.frame)
-            readings.append(measure(app, surface: "terminal", look: look, state: state, glass: glass,
-                                    circle: attach.exists ? attach.frame : nil))
+            let reading = measure(app, surface: "terminal", look: look, state: state, glass: glass,
+                                  circle: attach.exists ? attach.frame : nil)
+            readings.append(glass.minY >= pageTop ? reading : reading.withoutTopRim())
         }
         read("0-empty-kbd-down")
         field.tap()
@@ -79,12 +94,12 @@ final class ComposerTallRimUITests: XCTestCase {
         field.typeText("line 1")
         Thread.sleep(forTimeInterval: 1.2)
         read("1-line")
+        // Every line: the glass changed at 3 lines (84 pt) and again from 8 (196 pt on), and the
+        // first test read only 2, 3, 6, 10 and 16 (Aziz, 2026-12-06: "after 7 lines").
         for count in 2...16 {
             field.typeText("\nline \(count)")
-            if [2, 3, 6, 10, 16].contains(count) {
-                Thread.sleep(forTimeInterval: 1.2)
-                read(count == 16 ? "16-lines-max" : "\(count)-lines")
-            }
+            Thread.sleep(forTimeInterval: 1.0)
+            read(count == 16 ? "16-lines-max" : String(format: "%02d-lines", count))
         }
         // Scrolled inside the full field.
         field.swipeDown(velocity: .slow)
@@ -96,7 +111,7 @@ final class ComposerTallRimUITests: XCTestCase {
         }
         Thread.sleep(forTimeInterval: 1.5)
         read("18-max-kbd-down")
-        judge(readings, surface: "terminal", look: look)
+        judgeSteady(readings, surface: "terminal", look: look)
         // Leave no draft for the next launch.
         send.tap()
         Thread.sleep(forTimeInterval: 1)
@@ -184,6 +199,35 @@ final class ComposerTallRimUITests: XCTestCase {
         let rims: [String: Double]
         let circleFill: Double?
         let circleRim: Double?
+
+        /// This reading without its top edge (under the page's top bar).
+        func withoutTopRim() -> Reading {
+            Reading(state: state, height: height, fill: fill, rims: rims.filter { $0.key != "top" },
+                    circleFill: circleFill, circleRim: circleRim)
+        }
+    }
+
+    /// The terminal field's every state against the one-line field, edge by edge, within
+    /// `steadyDrift`: it draws one look at every height (`ComposerFieldSurface`).
+    private func judgeSteady(_ readings: [Reading], surface: String, look: String) {
+        guard let one = readings.first(where: { $0.state == "1-line" }) else {
+            XCTFail("\(surface) \(look): no one-line reading")
+            return
+        }
+        for reading in readings where reading.state != one.state {
+            let place = "\(surface) \(look) \(reading.state) (\(Int(reading.height)) pt)"
+            XCTAssertLessThanOrEqual(abs(reading.fill - one.fill), Self.steadyDrift,
+                                     "\(place): the field's fill \(Int(reading.fill)) against \(Int(one.fill)) at one line")
+            for (edge, rim) in reading.rims {
+                let base = one.rims[edge] ?? 0
+                XCTAssertLessThanOrEqual(abs(rim - base), Self.steadyDrift,
+                                         "\(place): the \(edge) rim \(Int(rim)) against \(Int(base)) at one line")
+            }
+            if let rim = reading.circleRim, let base = one.circleRim {
+                XCTAssertLessThanOrEqual(abs(rim - base), Self.steadyDrift,
+                                         "\(place): the circle beside the field, rim \(Int(rim)) against \(Int(base)) at one line")
+            }
+        }
     }
 
     /// The tallest states against the one-line field: fill and every rim within their drift.
