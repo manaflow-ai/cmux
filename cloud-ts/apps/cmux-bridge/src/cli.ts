@@ -111,7 +111,7 @@ async function browserProxy(f: Record<string, string | true>) {
   const dial = streamDial(opts);
   const served = await serveShared(f.file, async (machineId, port) => {
     // The socket reads the token as it is: the first call of an account signed in by command mints it.
-    if (auth.byCommand && !opts.token) await opts.fetch!(new URL("/v1/health", o.baseUrl)).catch(() => undefined);
+    if (auth.byCommand && !opts.token) await opts.fetch!(`${o.baseUrl}/v1/health`).catch(() => undefined);
     return dial(machineId, port);
   });
   if (served === "served-by-another") process.exit(0);
@@ -157,7 +157,8 @@ async function term(f: Record<string, string | true>) {
       done(1);
     }
   });
-  live.send({ op: "term.open", machineId, termId, ...size() });
+  // The chat is named with it: its terminal opens where its agent works on the machine, not at home.
+  live.send({ op: "term.open", machineId, termId, ...size(), ...(threadId ? { threadId } : {}) });
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
   process.stdout.on("resize", () => live.send({ op: "term.resize", termId, ...size() }));
   process.stdin.on("data", (d: Buffer) => live.send({ op: "term.input", termId, data: d.toString("base64") }));

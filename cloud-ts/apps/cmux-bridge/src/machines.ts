@@ -21,7 +21,8 @@ export type MachineRow = {
 };
 
 /** `sizes`: the sizes the backend offers this person (`GET /v1/capabilities`), for the page's size menu. */
-export type MachineList = { machines: MachineRow[]; sizes?: { id: string; allowed: boolean }[]; error?: string };
+/** `inference`: the included models as the backend's capabilities say them, so a picker lists them with the machines. */
+export type MachineList = { machines: MachineRow[]; sizes?: { id: string; allowed: boolean }[]; inference?: unknown; error?: string };
 
 /** What this file needs of the control plane's client. */
 export type MachineClient = {
@@ -69,7 +70,8 @@ export function machineRows(machines: MachineInfo[], threads: ThreadInfo[]): Mac
       if (t.machineId !== m.id) continue;
       last ??= t.title?.trim().slice(0, 80) || undefined;
       const cwd = t.cwd;
-      if (!cwd || !cwd.startsWith("/") || folders.includes(cwd) || folders.length >= MAX_FOLDERS) continue;
+      // A chat's own fresh folder (no folder was picked) is no folder to start another chat in.
+      if (!cwd || t.cwdOwn || !cwd.startsWith("/") || folders.includes(cwd) || folders.length >= MAX_FOLDERS) continue;
       folders.push(cwd);
     }
     rows.push({
@@ -91,10 +93,10 @@ export async function machineList(client: MachineClient): Promise<MachineList> {
       client.machines(),
       client.threads().catch(() => [] as ThreadInfo[]),
       // Which sizes the plan includes, as the backend says it; a backend that does not say leaves the menu as it was.
-      client.call ? client.call<{ sizes?: { id: string; allowed: boolean }[] }>("GET", "/v1/capabilities").catch(() => undefined) : undefined,
+      client.call ? client.call<{ sizes?: { id: string; allowed: boolean }[]; inference?: unknown }>("GET", "/v1/capabilities").catch(() => undefined) : undefined,
     ]);
     const sizes = Array.isArray(caps?.sizes) ? caps.sizes.map((x) => ({ id: x.id, allowed: x.allowed === true })) : undefined;
-    return { machines: machineRows(machines, threads), ...(sizes ? { sizes } : {}) };
+    return { machines: machineRows(machines, threads), ...(sizes ? { sizes } : {}), ...(caps?.inference && typeof caps.inference === "object" ? { inference: caps.inference } : {}) };
   } catch (e) {
     return { machines: [], error: (e as Error).message };
   }
