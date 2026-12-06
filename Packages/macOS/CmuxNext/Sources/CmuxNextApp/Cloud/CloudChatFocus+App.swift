@@ -6,6 +6,7 @@ import CmuxNextBrowserTabs
 import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextFocus
 import CmuxNextMacScreen
 import CmuxNextPages
 import CmuxNextRemoteLocalhostService
@@ -65,6 +66,18 @@ extension CloudFrontedChats {
     /// for any other tab.
     static func v2Chat(owning tab: TabModel, services: AppServices) -> CloudTerminalMarks.Chat? {
         services.agentTabs.cloudTerminals.chat(surface: tab.surface, browserMachine: tab.kind == .browser ? services.remoteLocalhost.boundMachine(ofTab: tab.id) : nil)
+    }
+
+    /// Makes a Cloud v2 chat's machine terminal in the place its ask kept (``CloudToolPlaces``): the pane of the machine
+    /// tab or New Tab page it was asked from, or a split of it. False when no place was kept (the chat's own Terminal),
+    /// so the caller opens it beside the chat.
+    static func placeHeldTerminal(ofChat key: String, services: AppServices, make: @escaping LinkOpener.Make) -> Bool {
+        guard let held = services.agentTabs.cloudToolPlaces.take(chat: key, browser: false) else { return false }
+        return placeBrowser(in: held.pane, besideChat: false, split: held.place.splitsDown.map { $0 ? .down : .right }, focusing: .content, services: services) { target, placed in
+            let made = make(target, placed)
+            if made { held.landed?() }
+            return made
+        }
     }
 
     /// Whether chat tab `chat` is a Cloud v2 chat whose page can open its machine's terminal and browser now.

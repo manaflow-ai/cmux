@@ -4,7 +4,6 @@ import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextBrowserTabs
-import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextMacScreen
 import CmuxNextPalette
@@ -237,12 +236,7 @@ extension NewTabPage {
                 return false
             }
         }
-        // A Cloud v2 chat's machine terminal asked for from one of its machine tabs or a New Tab page: in that pane,
-        // or a split of it (CloudToolPlaces), not beside the chat.
-        if request.cloudTerminal != nil, let held = services.agentTabs.cloudToolPlaces.take(chat: key, browser: false),
-           CloudFrontedChats.placeBrowser(in: held.pane, besideChat: false, split: held.place.splitsDown.map { $0 ? .down : .right }, focusing: .content, services: services, make: { target, placed in
-               let made = make(target, placed); if made { held.landed?() }; return made
-           }) { return }
+        if request.cloudTerminal != nil, CloudFrontedChats.placeHeldTerminal(ofChat: key, services: services, make: make) { return } // asked for from a machine tab: in its pane
         services.linkOpener.open(from: pane, kind: request.kind.rightColumnKind, opening: .tool, make)
     }
 
