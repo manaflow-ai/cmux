@@ -491,7 +491,7 @@ impl Translator {
 /// take one value each.
 pub fn is_launch(program: &str, args: &[String]) -> bool {
     if is_launcher(program, args.first().map(String::as_str)) {
-        return runs_app_server(&args[1..]);
+        return runs_app_server(args.get(1..).unwrap_or_default());
     }
     let name = Path::new(program).file_stem().and_then(|n| n.to_str()).unwrap_or("");
     if !(name == "codex" || name.starts_with("codex-") || name.ends_with("-codex")) {
