@@ -1494,6 +1494,41 @@ class Wiring(unittest.TestCase):
                 self.assertEqual(evaluate(admission["runs-on"], context), runner)
                 self.assertEqual(evaluate(admission["env"]["CMUX_PRODUCT_RUNNER"], context), runner)
 
+    def test_scheduled_next_diagnostics_use_resource_grants(self):
+        grant = ["cmux-mac", "ARM64", "cmux-size-2c", "cmux-mem-4g", "cmux-gui-ready"]
+        for workflow, job, retry, dispatch in (
+            ("nightly-next-launch-smoke.yml", "smoke", "blacksmith-6vcpu-macos-26",
+             ["cmux-mac", "cmux-gui-ready"]),
+            ("nightly-next-canary.yml", "canary", "cmux-mac", "cmux-mac"),
+        ):
+            selector = load(workflow)["jobs"][job]["runs-on"]
+            for old_label in ("", "glaeda-nightly-std-xcode-27.2"):
+                for attempt, actor, expected in (
+                    ("1", "github-actions[bot]", grant),
+                    ("2", "github-actions[bot]", grant),
+                    ("3", "github-actions[bot]", retry),
+                    ("3", "maintainer", grant),
+                ):
+                    context = github_context("schedule", CI_NIGHTLY_NEXT_BUILD_RUNNER=old_label,
+                                             CI_PR_POOL_OWNED="1", CI_OVERFLOW_MAC="cmux-mac")
+                    context["github"].update(run_attempt=attempt, triggering_actor=actor)
+                    with self.subTest(workflow=workflow, old_label=old_label, attempt=attempt, actor=actor):
+                        self.assertEqual(evaluate(selector, context), expected)
+            context = github_context("workflow_dispatch", CI_PR_POOL_OWNED="1", CI_OVERFLOW_MAC="cmux-mac")
+            with self.subTest(workflow=workflow, event="workflow_dispatch"):
+                self.assertEqual(evaluate(selector, context), dispatch)
+            context = github_context("pull_request")
+            context["github"].update(
+                repository="manaflow-ai/cmux",
+                event={"pull_request": {"head": {"repo": {"full_name": "someone/cmux"}}}},
+            )
+            with self.subTest(workflow=workflow, event="fork pull request"):
+                self.assertEqual(evaluate(selector, context), "blacksmith-6vcpu-macos-26")
+            context = github_context("schedule", CI_NIGHTLY_NEXT_BUILD_RUNNER="glaeda-nightly-std-xcode-27.2")
+            context["github"]["repository_owner"] = "someone"
+            with self.subTest(workflow=workflow, event="fork schedule"):
+                self.assertEqual(evaluate(selector, context), "macos-26")
+
     def test_no_retry_attempt_of_any_workflow_takes_an_owned_label(self):
         # Every macOS job an owned mini may take, in every workflow: with the
         # picker's owned outputs, the side-lane variables and late placement's
