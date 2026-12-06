@@ -779,6 +779,20 @@ export const ownerUnreachable = (body: any): boolean => {
  * long names keep a leak for LONG_JOURNEY_MS before any sweep may delete it.
  */
 export const deleteRetryable = (body: any): boolean => opRetryable(body) || ownerUnreachable(body);
+/**
+ * A delete answer sent again under the same key: deleteRetryable's codes, or any 429 or 5xx the answer does not mark
+ * `retryable: false`. A cleanup that gave up on one transient 5xx of a Cloud machine delete left its machine running.
+ */
+export const deleteAnswerRetryable = (status: number, body: any): boolean => {
+  if (deleteRetryable(body)) return true;
+  const e = body?.error && typeof body.error === "object" ? body.error : body;
+  return (status === 429 || status >= 500) && e?.retryable !== false;
+};
+/** A delete of a machine that is already gone (404, or a `not_found` code): what the delete was for. */
+export const deleteAnswerGone = (status: number, body: any): boolean => {
+  const e = body?.error && typeof body.error === "object" ? body.error : body;
+  return status === 404 || /(^|\.)not_found$/.test(String(e?.code ?? ""));
+};
 /** How long the resume matrix's send arm waits for cmux's own idle pause: the aggressive policy's 60 s window after
  * the turn ends, the VM's next activity report, and the pause itself. */
 const AUTO_PAUSE_WAIT_MS = 300_000;
@@ -895,18 +909,26 @@ export class Api {
     }
   }
   /**
-   * A machine delete that must not leak: retried under the same key while the ops API answers it was cut off
-   * (mutation.indeterminate, retryable) or its owner was reset (owner.unreachable), for up to `budgetMs`. op() gives up after three tries in about six
-   * seconds, which leaked a machine on a 502 storm (cmux-vm run 42485334511).
+   * A machine delete that must not leak: retried under the same key, with a growing pause, while the answer is
+   * retryable (deleteAnswerRetryable: a cut-off provider call, an owner reset, a 429 or a 5xx) or no answer came
+   * back (a network error or timeout), for up to `budgetMs`. A machine already gone (404) counts as deleted. op() gives
+   * up after three tries in about six seconds, which leaked a machine on a 502 storm (cmux-vm run 42485334511). A
+   * delete that still fails logs the machine id and throws; each cleanup caller catches it and goes on to the next.
    */
-  async deleteMachine(machine: string, key: string, budgetMs = DELETE_BUDGET_MS): Promise<any> {
+  async deleteMachine(machine: string, key: string, budgetMs = DELETE_BUDGET_MS, wait: (ms: number) => Promise<unknown> = sleep): Promise<any> {
     const until = Date.now() + budgetMs;
     await this.fresh();
     for (let attempt = 1; ; attempt++) {
-      const r = await http("POST", `${this.origin}/v1/ops`, { op: "cloud.machine.delete", params: { machine }, idempotency_key: key }, await this.headers(), 60_000, true);
-      if (deleteRetryable(r.body) && Date.now() < until) { await sleep(Math.min(2000 * attempt, 15_000)); continue; }
-      if (r.status !== 200 || r.body.ok !== true) throw new Error(`cloud.machine.delete: HTTP ${r.status} ${short(r.body.error ?? r.body)}`);
-      return r.body.value;
+      const r = await http("POST", `${this.origin}/v1/ops`, { op: "cloud.machine.delete", params: { machine }, idempotency_key: key }, await this.headers(), 60_000, true)
+        .catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+      if (!(r instanceof Error)) {
+        if (r.status === 200 && r.body.ok === true) return r.body.value;
+        if (deleteAnswerGone(r.status, r.body)) return null;
+      }
+      const why = r instanceof Error ? `no answer: ${String(r.message).slice(0, 200)}` : `HTTP ${r.status} ${short(r.body.error ?? r.body)}`;
+      if ((r instanceof Error || deleteAnswerRetryable(r.status, r.body)) && Date.now() < until) { await wait(Math.min(2000 * attempt, 15_000)); continue; }
+      console.log(`cloud.machine.delete: machine ${machine} not deleted after ${attempt} attempt(s): ${why}`);
+      throw new Error(`cloud.machine.delete: ${why}`);
     }
   }
   async read(op: string, params: unknown, timeoutMs = 30_000): Promise<any> {
@@ -5807,6 +5829,15 @@ export const REUSE_RESET =
   `python3 - <<'PY'\nimport json, pathlib\np = pathlib.Path('/home/cmux/.claude/settings.json')\nif p.exists() and not p.is_symlink():\n    c = json.loads(p.read_text())\n    if c.get('env', {}).pop('ANTHROPIC_BASE_URL', None) is not None:\n        p.write_text(json.dumps(c)); print('dropped the stub endpoint')\nPY`;
 
 /**
+ * Whether the platform's idle rules never pause this machine on their own: its read's `idle_kept` says not_allowed
+ * (the same reason as the `cloud.idle.kept` line). The idle walk skips its pause there instead of waiting for one
+ * the policy never owes.
+ */
+export function idlePauseNotAllowed(m: any): boolean {
+  return m?.idle_kept?.why === "not_allowed";
+}
+
+/**
  * --model stub with --idle-pause: the model stub stands in for the model endpoint, which a real walk has off the
  * machine, but on the guest it is a loopback listener, and a listener is workload that holds the idle clock
  * (cmux-host cloud/workload.rs counts every LISTEN socket a non-system process owns). Run 45772305511 (RFD 0144) waited
@@ -9828,7 +9859,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }).catch(() => false);
       // The port of the model stub this walk stopped for the wait (modelStubStop), started again with the next message.
       let stubPort = 0;
-      if (teamIdle) await J.step("paused after idle", async () => {
+      // Some machines never pause on their own: the platform's idle pass keeps them (cloud.idle.kept why=not_allowed).
+      // A walk on one waited 900 s and went red on a pause the policy never owes, so it skips with the reason.
+      const idleRow = teamIdle ? await Promise.resolve().then(() => api.read("cloud.machine.get", { machine: created.id })).catch(() => null) : null;
+      const noAutoPause = idlePauseNotAllowed(idleRow);
+      if (teamIdle && noAutoPause) {
+        J.skip("paused after idle", "no automatic pause for this machine (idle_kept: not_allowed)");
+        J.skip("resume by a message", "nothing paused it");
+      }
+      if (teamIdle && !noAutoPause) await J.step("paused after idle", async () => {
         if (modelStub && provider && !only.has("chat")) {
           const s = await exec(modelStubStop());
           stubPort = Number(/@@stopped (\d+)/.exec(s.stdout)?.[1] ?? 0);
@@ -9854,7 +9893,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const stubbed = stubPort ? `; the model stub (127.0.0.1:${stubPort}) was stopped for the wait` : "";
         return { value: m, detail: (idleDefault ? `paused ${took} s after the turn ended, at the deployment's default idle pause` : `paused ${took} s after a ${idlePauseS} s idle policy was set`) + stubbed };
       });
-      if (teamIdle) await J.step("resume by a message", async () => {
+      if (teamIdle && !noAutoPause) await J.step("resume by a message", async () => {
         const t0 = Date.now();
         const pre = stubPort ? modelStubRestart(stubPort, nonce) : "";
         if (lifecycle) {

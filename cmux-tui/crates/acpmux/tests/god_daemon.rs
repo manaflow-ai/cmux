@@ -779,12 +779,14 @@ impl Daemon {
         // (run 47244232091: shutdown 1473 ms, the startup marks between "owner return" and
         // "carrier" 750 ms, all of it fsync-bound writes). The flush is not the daemon's restart,
         // so it is done first and reported as `flushMs`.
+        // Only the home's own files are flushed: sync(2) flushes every file system on the host, and
+        // on a loaded fleet Mac it took minutes (`flushMs` 533,721) for files this test never wrote.
         let flush = Instant::now();
-        #[cfg(unix)]
-        // SAFETY: sync(2) takes no arguments and touches no memory.
-        unsafe {
-            libc::sync()
-        };
+        for path in home_files(home).keys() {
+            if let Ok(file) = std::fs::File::open(path) {
+                let _ = file.sync_all();
+            }
+        }
         let flush_ms = ms(flush);
         let started = Instant::now();
         self.stop();

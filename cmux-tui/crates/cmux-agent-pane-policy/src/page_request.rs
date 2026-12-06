@@ -309,6 +309,7 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
             .filter(|t| !t.is_empty() && graphemes(t) <= 128)
             .map(|t| case("newTabInputReady", json!({"token": t}))),
         "newTab.touched" => bare("touched"),
+        "newTab.viewShown" => p.flag("shown").map(|v| case("newTabViewShown", json!({"shown": v}))),
         "newTab.context" => bare("newTabContext"),
         "newTab.cloudPick" => bare("newTabCloudPick"),
         "newTab.warm" => p
