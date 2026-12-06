@@ -55,7 +55,10 @@ import UIKit
             guard let row = list.row(id) else { return "\(id)|missing" }
             let held = withoutRunValues(String(reflecting: row.kind)) + " gap \(row.gap)"
             // T54 proof only (not for merge): what each row hashes, to name what changed.
-            print("CMUX_CHAT_HELD \(withoutRunValues(id))\t\(held + " drawn " + drawnTimes(row.kind))")
+            // (A failure message, not a print: the fleet's evidence keeps failure messages, not the test's stdout.)
+            if ["c-c4a", "a-t0"].contains(withoutRunValues(id)) {
+                Issue.record("CMUX_CHAT_HELD \(withoutRunValues(id))\t\(held + " drawn " + drawnTimes(row.kind))")
+            }
             // A thought's id is random per run: its row id says "uuid" in its place.
             return "\(withoutRunValues(id))|\(row.hostedReuseKey)|\(fnv(held + " drawn " + drawnTimes(row.kind)))"
         }.joined(separator: ";")
