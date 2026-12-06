@@ -107,14 +107,9 @@ pub(super) fn handle(
     // nothing is past it, so the log is not opened. Before, an empty delta still found its
     // segment, searched it for the cursor and read to its end.
     // A `turnOpener` ask reads its page's turn opener, which this short reply would leave out.
-    if let Some(reply) = caught_up(
-        explicit_after,
-        before,
-        last,
-        created,
-        since_seen,
-        prompt_index || turn_opener,
-    ) {
+    if let Some(reply) =
+        caught_up(explicit_after, before, last, created, since_seen, prompt_index || turn_opener)
+    {
         return Ok(reply);
     }
     // The same ask of an unchanged log is answered as it was (`hub/page_replies.rs`): an app
