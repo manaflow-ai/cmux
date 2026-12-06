@@ -37,8 +37,9 @@ struct SystemOneTimeCodeService {
     static func system() -> Self? {
         let showSelector = NSSelectorFromString("displayOTPAutoFillRelativeToRect:ofView:completionHandler:")
         let dismissSelector = NSSelectorFromString("dismissAutoFill")
-        guard let type = NSClassFromString("SPSafariPlatformSupport") as? NSObject.Type,
-              let shared = type.perform(NSSelectorFromString("sharedPlatformSupport"))?.takeUnretainedValue() as? NSObject,
+        let sharedSelector = NSSelectorFromString("sharedPlatformSupport")
+        guard let type = NSClassFromString("SPSafariPlatformSupport") as? NSObject.Type, type.responds(to: sharedSelector),
+              let shared = type.perform(sharedSelector)?.takeUnretainedValue() as? NSObject,
               let showMethod = class_getInstanceMethod(object_getClass(shared), showSelector),
               let dismissMethod = class_getInstanceMethod(object_getClass(shared), dismissSelector),
               method_getNumberOfArguments(showMethod) == 5, method_getNumberOfArguments(dismissMethod) == 2,

@@ -32,13 +32,14 @@ import WebKit
         let view: WKWebView
         let reports = Reports()
 
-        init() async throws {
+        /// - Parameter ready: The watcher's channel check (`"true"`: ready from the start, as in WebKit).
+        init(ready: String = "true") async throws {
             _ = NSApplication.shared
             let configuration = WKWebViewConfiguration()
             let world = WKContentWorld.world(name: VerificationPageScripts.world)
             let post = "window.webkit.messageHandlers.\(VerificationPageScripts.channel).postMessage(report)"
             configuration.userContentController.addUserScript(WKUserScript(
-                source: OneTimeCodeFieldScript.watcherScript(post: post), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world))
+                source: OneTimeCodeFieldScript.watcherScript(post: post, ready: ready), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world))
             configuration.userContentController.add(reports, contentWorld: world, name: VerificationPageScripts.channel)
             view = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 900), configuration: configuration)
             window.isReleasedWhenClosed = false
@@ -58,6 +59,11 @@ import WebKit
             _ = try await view.evaluateJavaScript(script)
             // A round trip after the focus events: their posts were sent before it.
             _ = try await view.callAsyncJavaScript("return true", contentWorld: WKContentWorld.world(name: VerificationPageScripts.world))
+        }
+
+        /// Runs `script` in the watcher's world and waits for its posts.
+        func inWorld(_ script: String) async throws -> Any? {
+            try await view.callAsyncJavaScript(script, contentWorld: WKContentWorld.world(name: VerificationPageScripts.world))
         }
 
         /// The reports since the last call, parsed as the handler parses them.
@@ -114,13 +120,55 @@ import WebKit
         // Moving along the row keeps the list: no new report.
         try await page.focus("box1")
         #expect(page.takeReports().isEmpty)
-        // Typing a digit ends it, as in Safari.
+        // Typing a digit ends it, as in Safari, and the page moving on to the next box does not
+        // bring it back.
         _ = try await page.view.evaluateJavaScript("const b = document.getElementById('box1'); b.value = '4'; b.dispatchEvent(new Event('input', { bubbles: true })); true")
         try await page.focus(nil)
         #expect(page.takeReports() == [.left])
+        try await page.focus("box1")
+        #expect(page.takeReports().count == 1, "leaving the row ends the typing, so the row shows again")
+        _ = try await page.view.evaluateJavaScript("const c = document.getElementById('box1'); c.value = '5'; c.dispatchEvent(new Event('input', { bubbles: true })); true")
+        try await page.focus("box2")
+        #expect(page.takeReports() == [.left], "the next box of a row being typed in shows no list")
     }
 
-    @Test(arguments: ["promo", "email", "search", "name"])
+    /// Names that join words: `otpCode`, `mfa_code`, `twoFactorCode`.
+    @Test func aCamelCaseNameIsACodeField() async throws {
+        let page = try await Page()
+        try await page.focus("camel")
+        #expect(page.takeReports().count == 1)
+    }
+
+    /// A picked code fills the focused box's own row, even with another one-character field on the
+    /// page (a middle initial), and never all of it into one box.
+    @Test func aCodeFillsTheFocusedRowOnly() async throws {
+        let page = try await Page()
+        try await page.focus("box2")
+        let filled = try await page.view.evaluateJavaScript(VerificationPageScripts.fillScript(code: "482913"), in: nil,
+                                                            contentWorld: WKContentWorld.world(name: VerificationPageScripts.world))
+        #expect(filled as? Bool == true)
+        let values = try await page.view.evaluateJavaScript(
+            "['box0','box1','box2','box3','box4','box5','initial'].map((id) => document.getElementById(id).value).join(',')") as? String
+        #expect(values == "4,8,2,9,1,3,")
+    }
+
+    /// CEF adds the channel after the page's world exists: a field focused before then reports at
+    /// the ready hook, and only once.
+    @Test func aFieldFocusedBeforeTheChannelReportsWhenItIsReady() async throws {
+        let page = try await Page(ready: "window.__testReady === true")
+        try await page.focus("annotated")
+        #expect(page.takeReports().isEmpty)
+        _ = try await page.inWorld("window.__testReady = true; window.\(OneTimeCodeFieldScript.readyHook)(); return true")
+        let reports = page.takeReports()
+        guard case .focused? = reports.first, reports.count == 1 else {
+            Issue.record("the ready hook did not report the focused field once: \(reports)")
+            return
+        }
+        _ = try await page.inWorld("window.\(OneTimeCodeFieldScript.readyHook)(); return true")
+        #expect(page.takeReports().isEmpty)
+    }
+
+    @Test(arguments: ["promo", "email", "search", "name", "initial"])
     func otherFieldsNeverReport(id: String) async throws {
         let page = try await Page()
         try await page.focus(id)
@@ -162,7 +210,7 @@ import WebKit
         window.orderFrontRegardless()
         defer { window.close() }
 
-        list.update(.focused(VerificationFieldAnchor(rect: CGRect(x: 0.25, y: 0.5, width: 0.5, height: 0.1))), in: tab)
+        list.update(.focused(VerificationFieldAnchor(rect: CGRect(x: 0.25, y: 0.5, width: 0.5, height: 0.1))), in: tab, page: page)
         let shown = try #require(fake.shown.first)
         #expect(shown.view === page)
         // Top-left viewport fractions become the view's own coordinates.
@@ -176,23 +224,33 @@ import WebKit
         #expect(filled, "the picked code was not typed into the page")
     }
 
-    @Test func leavingTheFieldHidesOnlyItsOwnList() throws {
+    /// The system has one list for the app: a page that left its field hides it only while it is
+    /// that page's. Two panes: the person moves from A's code field to B's, and A's "left" arrives
+    /// after B's list showed (another web content process).
+    @Test func aPageThatLeftNeverHidesAnotherPagesList() throws {
         let fake = FakeService()
         let list = SystemOneTimeCodeList(service: fake.service, appIsActive: { true })
         let engine = MockBrowserEngine()
-        let tab = engine.makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com/")))
-        let other = engine.makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.org/")))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        let a = engine.makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com/")))
+        let b = engine.makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.org/")))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        tab.contentView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
-        window.contentView = tab.contentView
+        let panes = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 300))
+        a.contentView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        b.contentView.frame = NSRect(x: 400, y: 0, width: 400, height: 300)
+        panes.addSubview(a.contentView)
+        panes.addSubview(b.contentView)
+        window.contentView = panes
         window.orderFrontRegardless()
         defer { window.close() }
 
-        list.update(.focused(VerificationFieldAnchor(rect: CGRect(x: 0, y: 0, width: 0.5, height: 0.1))), in: tab)
-        list.update(.left, in: other)
+        let anchor = VerificationFieldAnchor(rect: CGRect(x: 0, y: 0, width: 0.5, height: 0.1))
+        list.update(.focused(anchor), in: a, page: a.contentView)
+        list.update(.focused(anchor), in: b, page: b.contentView)
+        list.update(.left, in: a, page: a.contentView)
         #expect(fake.dismissals == 0)
-        list.update(.left, in: tab)
+        #expect(fake.shown.last?.view === b.contentView)
+        list.update(.left, in: b, page: b.contentView)
         #expect(fake.dismissals == 1)
         #expect(!list.isShown)
     }
@@ -203,7 +261,7 @@ import WebKit
         let anchor = VerificationFieldAnchor(rect: CGRect(x: 0, y: 0, width: 0.5, height: 0.1))
         let tab = MockBrowserEngine().makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com/")))
         // Not in a window.
-        SystemOneTimeCodeList(service: fake.service, appIsActive: { true }).update(.focused(anchor), in: tab)
+        SystemOneTimeCodeList(service: fake.service, appIsActive: { true }).update(.focused(anchor), in: tab, page: tab.contentView)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         tab.contentView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
@@ -211,10 +269,10 @@ import WebKit
         window.orderFrontRegardless()
         defer { window.close() }
         // Another app is active.
-        SystemOneTimeCodeList(service: fake.service, appIsActive: { false }).update(.focused(anchor), in: tab)
+        SystemOneTimeCodeList(service: fake.service, appIsActive: { false }).update(.focused(anchor), in: tab, page: tab.contentView)
         // An agent drives the tab.
         tab.markAgentDriven()
-        SystemOneTimeCodeList(service: fake.service, appIsActive: { true }).update(.focused(anchor), in: tab)
+        SystemOneTimeCodeList(service: fake.service, appIsActive: { true }).update(.focused(anchor), in: tab, page: tab.contentView)
         #expect(fake.shown.isEmpty)
     }
 

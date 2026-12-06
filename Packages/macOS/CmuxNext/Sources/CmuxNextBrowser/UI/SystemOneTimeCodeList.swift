@@ -20,6 +20,10 @@ import AppKit
 /// to show its list there (``SystemOneTimeCodeService``). The system draws and owns the list; cmux sees a code only when the person
 /// picks one, and then types it into the page's field from the isolated world
 /// (``BrowserTab/fillVerificationCode(_:)``), never submitting. Agent-driven tabs get no list.
+///
+/// The system service has one list for the whole app, so the app has one of these
+/// (``BrowserSharedStores/oneTimeCodes``, both engines' pages): it knows which page the list shows
+/// under, and a page that left its field hides the list only while the list is its own.
 @MainActor
 final class SystemOneTimeCodeList {
     private enum Source {
@@ -37,10 +41,9 @@ final class SystemOneTimeCodeList {
     /// The page view the list shows over now.
     private weak var shownOver: NSView?
     /// The last report while the service loads: applied once it is ready.
-    private var pending: (report: OneTimeCodeFieldReport, tab: () -> (any BrowserTab)?)?
+    private var pending: (report: OneTimeCodeFieldReport, page: () -> (any BrowserTab, NSView)?)?
 
-    /// A page's list, on the system service (each page's verification channel holds one:
-    /// `WebKitVerificationHandler`, `CEFVerificationBridge`).
+    /// The app's list, on the system service.
     convenience init() {
         self.init(source: .system)
     }
@@ -63,29 +66,30 @@ final class SystemOneTimeCodeList {
     /// - Parameters:
     ///   - report: The watcher's report.
     ///   - tab: The tab whose page reported.
-    func update(_ report: OneTimeCodeFieldReport, in tab: any BrowserTab) {
+    ///   - page: The view the page draws in (its viewport is the anchor's frame): the web view, not a
+    ///     container that also holds a docked inspector.
+    func update(_ report: OneTimeCodeFieldReport, in tab: any BrowserTab, page: NSView) {
         switch source {
         case .ready(let service):
             guard let service else { return }
-            apply(report, in: tab, service: service)
+            apply(report, in: tab, page: page, service: service)
         case .loading:
-            pending = (report, { [weak tab] in tab })
+            pending = (report, Self.weakly(tab, page))
         case .system:
             source = .loading
-            pending = (report, { [weak tab] in tab })
+            pending = (report, Self.weakly(tab, page))
             Task {
                 await SystemOneTimeCodeService.loadFramework()
                 let service = SystemOneTimeCodeService.system()
                 self.source = .ready(service)
-                guard let pending = self.pending, let tab = pending.tab(), let service else { return }
+                guard let pending = self.pending, let found = pending.page(), let service else { return }
                 self.pending = nil
-                self.apply(pending.report, in: tab, service: service)
+                self.apply(pending.report, in: found.0, page: found.1, service: service)
             }
         }
     }
 
-    private func apply(_ report: OneTimeCodeFieldReport, in tab: any BrowserTab, service: SystemOneTimeCodeService) {
-        let view = tab.contentView
+    private func apply(_ report: OneTimeCodeFieldReport, in tab: any BrowserTab, page view: NSView, service: SystemOneTimeCodeService) {
         switch report {
         case .left:
             guard shownOver === view else { return }
@@ -100,6 +104,14 @@ final class SystemOneTimeCodeList {
                 guard let tab else { return }
                 Task { _ = await tab.fillVerificationCode(code) }
             }
+        }
+    }
+
+    /// A report's tab and page, held weakly while the service loads.
+    private static func weakly(_ tab: any BrowserTab, _ page: NSView) -> () -> (any BrowserTab, NSView)? {
+        { [weak tab, weak page] in
+            guard let tab, let page else { return nil }
+            return (tab, page)
         }
     }
 
