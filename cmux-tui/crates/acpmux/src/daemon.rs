@@ -1664,6 +1664,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     #[cfg(unix)]
     if listener_handover::handed_to_live() {
         unix_accept.abort();
+        hub.ws_shutdown.stop_accepting();
         hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
         crate::vault::egress::stop_accepting();
         crate::mcp_gateway::stop_accepting();

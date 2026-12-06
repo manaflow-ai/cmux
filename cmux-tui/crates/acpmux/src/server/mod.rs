@@ -1733,9 +1733,25 @@ pub async fn serve_ws_gated(
                 shutdown.close_clients();
                 break;
             }
+            // The daemon's own listener (no gate), handed to the daemon replacing this one: drop
+            // this copy now, so the next connect is the next daemon's; the connections accepted
+            // before are served until the stop closes them.
+            () = shutdown.handed(), if gate.is_none() => None,
             _ = connections.join_next(), if !connections.is_empty() => continue,
-            accepted = listener.accept() => accepted,
+            accepted = listener.accept() => Some(accepted),
         };
+        let Some(accepted) = accepted else {
+            if let Some(listener) = serving.take() {
+                ws_shutdown::close_admission(listener);
+            }
+            tokio::select! {
+                biased;
+                () = shutdown.requested() => {}
+                () = shutdown.normal() => shutdown.close_clients(),
+            }
+            break;
+        };
+        let Some(listener) = serving.as_ref() else { break };
         dead = ws_listener_health::listener_receive_shut(listener);
         if dead.is_some() {
             // An accepted connection inherited the dead state: it can read nothing. Its client

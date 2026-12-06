@@ -19,6 +19,9 @@ pub struct WsShutdown {
     requested: watch::Sender<bool>,
     normal: watch::Sender<bool>,
     closing: watch::Sender<bool>,
+    /// The daemon handed its listeners to the one replacing it (`daemon/listener_handover.rs`):
+    /// the handed listener stops accepting, and its connections stay until the stop closes them.
+    handed: watch::Sender<bool>,
     listeners: watch::Sender<usize>,
 }
 
@@ -28,6 +31,7 @@ impl Default for WsShutdown {
             requested: watch::channel(false).0,
             normal: watch::channel(false).0,
             closing: watch::channel(false).0,
+            handed: watch::channel(false).0,
             listeners: watch::channel(0).0,
         }
     }
@@ -51,6 +55,7 @@ impl WsShutdown {
             requested: self.requested.clone(),
             normal: self.normal.clone(),
             closing: watch::channel(false).0,
+            handed: self.handed.clone(),
             listeners: self.listeners.clone(),
         };
         (local, Listener(self.listeners.clone()))
@@ -69,6 +74,20 @@ impl WsShutdown {
     /// Stop accepting and tell established clients to reconnect, before transport teardown.
     pub fn restart(&self) {
         self.requested.send_replace(true);
+    }
+
+    /// The daemon handed its listening sockets to the one replacing it: the handed listener stops
+    /// accepting now, so every connect from here on waits in the queue the next daemon serves,
+    /// and only the connections accepted before are closed by the stop (1012). Before this the
+    /// listener accepted until the stop's [`Self::restart`], and a client that connected in
+    /// between was closed with 1012 as soon as it was served.
+    pub(crate) fn stop_accepting(&self) {
+        self.handed.send_replace(true);
+    }
+
+    pub(super) async fn handed(&self) {
+        let mut state = self.handed.subscribe();
+        let _ = state.wait_for(|handed| *handed).await;
     }
 
     pub(crate) fn close_clients(&self) {
