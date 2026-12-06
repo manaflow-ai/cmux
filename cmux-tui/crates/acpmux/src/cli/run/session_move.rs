@@ -68,6 +68,8 @@ mod hub;
 pub(crate) use hub::move_out;
 #[path = "session_move_link.rs"]
 mod link;
+#[path = "session_move_peer.rs"]
+mod peer;
 
 #[path = "session_move_interrupts.rs"]
 mod interrupts;
@@ -433,6 +435,7 @@ pub(crate) fn names_here(host: &str, here: &str) -> bool {
 
 /// One chat's outcome, as printed and in `--json`.
 pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
+    peer::validate_env()?;
     if args.from_snapshot {
         return snapshot::run(args, json_out).await;
     }
@@ -678,6 +681,7 @@ pub(super) async fn end_stale(
     take_back: bool,
     json_out: bool,
 ) -> Result<()> {
+    peer::validate_env()?;
     if sessions.is_empty() {
         bail!("name the chats whose move to end");
     }
@@ -1247,12 +1251,9 @@ impl RemoteDaemon {
     }
 }
 
-/// The fixed script that asks a target for [`RemoteDaemon`]: its home on the first line, then
-/// `acpmux daemon status --json` on one line, then the KiB free under its home (`df -Pk`),
-/// then `acpmux harness list --json` on one line.
-const ABOUT_SCRIPT: &str = r#"PATH="$HOME/.local/bin:$PATH"; printf '%s\n' "$HOME"; acpmux daemon status --json 2>/dev/null | tr -d '\n'; printf '\n'; df -Pk "$HOME" 2>/dev/null | awk 'NR==2{print $4}'; printf '\n'; acpmux harness list --json 2>/dev/null | tr -d '\n'; printf '\n'"#;
-
-/// `ABOUT_SCRIPT`'s answer, checked: plain absolute paths only, since both reach ssh's argv.
+/// Discovery uses `peer::about_script`: defaults to acpmux on PATH, with optional
+/// explicit per-SSH-destination binary/state selection via ACPMUX_MOVE_PEERS.
+/// The discovery script's answer, checked: plain absolute paths only, since both reach ssh's argv.
 fn parse_about(stdout: &str) -> Result<RemoteDaemon> {
     let mut lines = stdout.lines();
     let home = lines.next().unwrap_or_default().trim().to_owned();
@@ -1410,7 +1411,7 @@ fn run_here(script: &str, input: &[u8]) -> Result<crate::cli::hosts::RemoteOut> 
     })
 }
 
-/// A chosen target: its peer name and ssh destination, and its answer to `ABOUT_SCRIPT` when the
+/// A chosen target: its peer name and ssh destination, and its discovery answer when the
 /// pick already asked (`auto` asks each host it tries).
 #[derive(Clone)]
 struct Target {
@@ -1428,8 +1429,11 @@ impl Target {
 
 /// Asks the ssh host `ssh` for [`RemoteDaemon`] over a fresh ssh, the way the move reaches it.
 fn about(ssh: &str) -> Result<RemoteDaemon> {
-    let out =
-        crate::cli::hosts::Remote::exec(&crate::cli::hosts::SshRemote(ssh), ABOUT_SCRIPT, None)?;
+    let out = crate::cli::hosts::Remote::exec(
+        &crate::cli::hosts::SshRemote(ssh),
+        &peer::about_script(ssh)?,
+        None,
+    )?;
     if !out.ok {
         let why = out.stderr.lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>();
         bail!("ssh to {ssh} failed: {}", why.join("; ").trim());

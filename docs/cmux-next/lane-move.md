@@ -5,6 +5,28 @@ tracked edits, deletions, staging state and safe untracked files by default.
 `--leave-dirty` explicitly leaves edits on the source. `--carry-changes`
 remains accepted. A named `--cwd` uses the existing destination folder.
 
+For an isolated daemon or a specific remote build, set `ACPMUX_MOVE_PEERS` on
+this command's driver to a JSON object keyed by the **exact SSH destination**
+from its peer configuration (for example `user@source`, not a display name):
+
+```sh
+ACPMUX_MOVE_PEERS='{"user@source":{"binary":"/tmp/source-acpmux","acpmux_home":"/tmp/source-state"},"user@destination":{"binary":"/tmp/destination-acpmux","acpmux_home":"/tmp/destination-state"}}' \
+  acpmux session move CHAT --from SOURCE --machine DEST
+```
+
+Each selector accepts `binary`, `acpmux_home`, or both. Paths must be plain
+absolute paths without `.` or `..` components. Unknown fields and invalid
+selectors fail before move discovery. A selected state directory must already
+exist with its daemon running; selection never installs a binary or creates a
+daemon. It clears an inherited remote `ACPMUX_SOCKET` so that socket cannot
+redirect discovery away from the selected state. The selected binary runs both
+`daemon status` and `harness list`; the returned socket is used by subsequent
+transfer RPCs and reconnection. This applies to SSH `--from`, named and automatic
+SSH destinations, and stale-move recovery. An unmapped destination keeps its
+normal binary/state discovery. The SSH user's login home still determines
+checkout locations and free-space checks. Local and hub-only moves retain their
+existing daemon selection.
+
 A checkout can register build/cache directories in `.cmux/lane-data.json`:
 
 ```json
