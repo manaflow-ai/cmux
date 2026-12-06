@@ -99,9 +99,26 @@ struct PinnedRowDoubleClickRenameTests {
         /// area it enters or leaves gets its event. The list's rows hover from their tracking area's `mouseMoved`, so
         /// a pointer set only where `PointerHover` reads it (`setDebugPointer`) hovered the band rows and never a list
         /// row: the list row checks below failed on every display host since they came in (#72523, #73059).
+        ///
+        /// AppKit installs a view's tracking areas (`updateTrackingAreas`) from its event loop, which a test does not
+        /// run: until then the list has no area, and the pointer's move reaches no row. Each view installs its areas
+        /// first, as the window would before its first event.
         func hover(_ point: NSPoint?) {
-            _ = SyntheticPointer(window: window).move(to: point)
+            var stack: [NSView] = window.contentView.map { [$0] } ?? []
+            while let view = stack.popLast() {
+                view.updateTrackingAreas()
+                stack.append(contentsOf: view.subviews)
+            }
+            lastMove = SyntheticPointer(window: window).move(to: point)
+            hoveredOnMove = list.hoveredKey
             settle()
+        }
+        /// What the last `hover` delivered and the row it hovered before `settle`, for a failure's message.
+        private(set) var lastMove: SyntheticPointer.Move?
+        private(set) var hoveredOnMove: SidebarRowKey?
+        var hoverReport: String {
+            let move = lastMove.map { "entered \($0.entered), inside \($0.inside), moved \($0.moved)" } ?? "no move"
+            return "\(move); hovered on the move \(String(describing: hoveredOnMove)), list areas \(list.trackingAreas.count)"
         }
 
         /// A click at `point` (window coordinates) with click count `count`, delivered as the window delivers it: the
@@ -379,7 +396,7 @@ struct PinnedRowDoubleClickRenameTests {
         #expect(single == ["select \(id.rawValue)"], "a single click on the row asked for \(single)")
 
         harness.hover(point)
-        #expect(harness.list.hoveredKey == .workspace(id), "the pointer over the list row hovers \(String(describing: harness.list.hoveredKey))")
+        #expect(harness.list.hoveredKey == .workspace(id), "the pointer over the list row hovers \(String(describing: harness.list.hoveredKey)): \(harness.hoverReport)")
         row = try #require(harness.list.rowViews[.workspace(id)] as? WorkspaceRowView)
         row.layoutSubtreeIfNeeded()
         #expect(row.closeSlot.made.map { !$0.isHidden && $0.alphaValue > 0 } == true, "the hovered list row shows no close x: \(Self.state(of: row))")
