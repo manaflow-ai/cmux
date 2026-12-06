@@ -110,10 +110,18 @@ jobs:
       # about the same commit a fresh checkout would. The tip comes from an anonymous ls-remote (refs only, no
       # pack, no API budget). No ready mirror, a repair pending, a commit it lacks, a rerun on a label without one
       # or any failure: served stays unset and the checkouts run as before.
+      # The cost here is writing files, not fetching: feat-cmux-next is 84,606 files and main 23,159. On the
+      # slow-disk runner hosts (2026-12-06, 15:37-17:32Z) a whole tree took 4-12 min at 10-350 files a second, so this
+      # step (then 2 min) and each 4-minute checkout below timed out, each try writing the tree again from
+      # nothing, and ticks 47668050318, 47671353803 and 47678594877 failed in checkout. So the tooling is the
+      # two directories a tick runs from it (scripts/ and .github/, about 1,000 files; every script below and
+      # the helpers they load sit there), sparse here where every object is local (no promisor fetch, unlike
+      # actions/checkout's sparse mode below), and the branch, which request-nightly-next.sh reads whole
+      # (webviews' bundle key and strings), gets 6 minutes.
       - name: Check out the branch and the tooling from the host's git mirror
         id: mirror
         continue-on-error: true
-        timeout-minutes: 2
+        timeout-minutes: 6
         env:
           WANT: ${{ inputs.sha }}
           TOOLS_SHA: ${{ github.sha }}
@@ -134,23 +142,29 @@ jobs:
           done
           ws="$GITHUB_WORKSPACE"
           trap 'rm -rf -- "$ws/.git" "$ws/.tick-tooling"' ERR
-          serve() {
-            git init -q "$1"
-            echo "$m/objects" > "$1/.git/objects/info/alternates"
-            git -C "$1" remote add origin "https://github.com/$GITHUB_REPOSITORY"
-            git -C "$1" -c advice.detachedHead=false checkout -q --detach "$2"
+          serve() { # <dir> <sha> [<sparse dir>...]
+            local d="$1" c="$2"
+            shift 2
+            git init -q "$d"
+            echo "$m/objects" > "$d/.git/objects/info/alternates"
+            git -C "$d" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+            if (( $# )); then git -C "$d" sparse-checkout set --cone "$@"; fi
+            git -C "$d" -c advice.detachedHead=false checkout -q --detach "$c"
           }
           find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
           serve "$ws" "$sha"
-          serve "$ws/.tick-tooling" "$TOOLS_SHA"
+          serve "$ws/.tick-tooling" "$TOOLS_SHA" scripts .github
           echo "served=true" >> "$GITHUB_OUTPUT"
           echo "served $sha and the tooling at $TOOLS_SHA from the host mirror (github.com git fetches this job: 0)"
       # A reset fetch is tried once more: tick 45696501186's successor (2026-11-25 21:37Z) died in
       # checkout on "curl 56 connection reset", and no tick promoted for another 30 minutes.
+      # The first try has 8 minutes: on a slow disk the fetch takes seconds and writing the 84,606
+      # files the rest (tick 47678594877, 2026-12-06: fetched from the host mirror in 2 s, then 54% of
+      # the files in 4 min, and the retry started over from none).
       - id: checkout
         if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        timeout-minutes: 4
+        timeout-minutes: 8
         continue-on-error: true
         with:
           persist-credentials: false
@@ -685,10 +699,13 @@ jobs:
       # as .tick-tooling, a checkout that borrows its objects and keeps an origin (nightly_next_cancelled_tip.sh
       # reads nightly-next with ls-remote). No ready mirror, a repair pending, a commit it lacks, a rerun on a
       # label without one or any failure: served stays unset and the checkouts run as before.
+      # Sparse (scripts/ and .github/, every script this job runs and the helpers they load), as in the
+      # request job: on a slow disk main's whole 23,159-file tree outran this step's bound (tick 47668929382,
+      # 2026-12-06 15:57Z, a slow-disk host), and every object is local here, so a sparse tree fetches nothing.
       - name: Check out the tooling from the host's git mirror
         id: mirror
         continue-on-error: true
-        timeout-minutes: 2
+        timeout-minutes: 4
         env:
           TOOLS_SHA: ${{ github.sha }}
         run: |
@@ -705,6 +722,7 @@ jobs:
             git init -q "$1"
             echo "$m/objects" > "$1/.git/objects/info/alternates"
             git -C "$1" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+            git -C "$1" sparse-checkout set --cone scripts .github
             git -C "$1" -c advice.detachedHead=false checkout -q --detach "$2"
           }
           rm -rf -- "$t"
