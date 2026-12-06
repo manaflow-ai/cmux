@@ -651,6 +651,14 @@ impl Daemon {
         if let Some(out) = dhat {
             command.env(acpmux::heap_profile::OUT_ENV, out);
         }
+        // EXPERIMENT: a login shell slower than login_env::TIMEOUT (a CPU-starved runner's).
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let shell = scratch.join("slow-shell.sh");
+            std::fs::write(&shell, "#!/bin/sh\nsleep 4\nexec /bin/sh \"$@\"\n").unwrap();
+            std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+            command.env("SHELL", &shell);
+        }
         // glibc malloc's arena count for the daemon (the churn lab's `ACPMUX_CHURN_ARENAS`): RSS
         // that a cap shrinks is memory the allocator kept, not memory the daemon holds.
         if let Ok(arenas) = std::env::var("ACPMUX_CHURN_ARENAS") {
@@ -1389,6 +1397,12 @@ async fn god_and_small_homes_in_one_harness() {
         let result = run(shape, dhat).await;
         println!("GOD-BASELINE {result}");
         println!("GOD-FLOOD {}", flood_line(&result));
+        // Every run, not only a breach: where restart -> chat attach went, one line to compare.
+        println!(
+            "GOD-RESTART {}",
+            json!({"shape": result["shape"], "ms": result["restartChatAttachMs"],
+                   "split": result["restartSplit"]})
+        );
         let restart_ms = result["restartChatAttachMs"].as_u64().unwrap_or(u64::MAX);
         assert!(
             restart_ms <= 2_000,
