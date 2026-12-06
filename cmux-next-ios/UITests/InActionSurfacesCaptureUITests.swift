@@ -416,8 +416,16 @@ final class InActionSurfacesCaptureUITests: InActionCaptureCase {
                       ])
                   }, hold: 0),
             Scene(id: "failure-card", args: Self.list, faults: "chat.turn=fail", reach: { app in
-                C.steps([{ Self.open(app, "ws-infra") }, { C.pause(1.5); return Self.type(app, into: "agent.composer.field", "check the runners") },
-                         { C.tap(app.buttons.matching(NSPredicate(format: "identifier CONTAINS[c] 'send'")).firstMatch, "Send") }])
+                C.steps([
+                    { Self.open(app, "ws-infra") },
+                    {
+                        C.pause(1.5)
+                        let collapsed = C.any(app, "agentChat.composer.collapsed")
+                        if collapsed.exists { collapsed.tap(); C.pause(0.5) }
+                        return Self.type(app, into: "chat.composer.field", "check the runners")
+                    },
+                    { C.tap(app.buttons["Send"].firstMatch, "Send") },
+                ])
             }, expect: "Agent stopped", timeout: 15),
         ]
         run(scenes)
