@@ -5,7 +5,7 @@
 //! `apply_intent` with one `pin` op, then the redraw: `project` with the
 //! window's view request. A full request carries every live workspace and its
 //! answer every row, so one pin moved O(N) bytes over the bridge. The app now
-//! asks for a delta (`"delta": true`, `since` the generation it holds, no
+//! asks for a delta (`since` the generation it holds, no
 //! live): the answer is the rows the pin changed.
 //!
 //! The bound: the bytes one pin moves at N = 5,000 stay within 2x of N = 50,
@@ -78,7 +78,6 @@ fn pin_cost(workspaces: usize) -> PinCost {
         ..Default::default()
     })
     .expect("request");
-    first["delta"] = json!(true);
     // The window's first draw; not part of the pin.
     let drawn = mirror.project(&serde_json::to_vec(&first).expect("first"));
     let generation = drawn["gen"].as_u64().expect("a delta reply carries its generation");
@@ -90,8 +89,8 @@ fn pin_cost(workspaces: usize) -> PinCost {
         "ops": [{"op": "pin", "items": [target]}],
     }))
     .expect("intent");
-    let request = serde_json::to_vec(&json!({"delta": true, "since": generation, "collapsed": []}))
-        .expect("request");
+    let request =
+        serde_json::to_vec(&json!({"since": generation, "collapsed": []})).expect("request");
     let started = Instant::now();
     let reply = serde_json::to_vec(&mirror.apply_intent(&intent)).expect("reply");
     let redraw = mirror.project(&request);
@@ -106,7 +105,7 @@ fn pin_cost(workspaces: usize) -> PinCost {
     let delta: Delta = serde_json::from_value(redraw["delta"].clone()).expect("delta");
     assert!(project_delta::apply(&mut shown, &delta));
     let fresh = mirror.project(&full_request);
-    let fresh: Projection = serde_json::from_value(fresh).expect("fresh");
+    let fresh: Projection = serde_json::from_value(fresh["full"].clone()).expect("fresh");
     assert_eq!(project_delta::normalized(&shown), project_delta::normalized(&fresh));
     let full_bytes = intent.len()
         + reply.len()
