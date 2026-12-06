@@ -319,6 +319,47 @@ test("the bridge hands each freshly minted account token on, and a fixed token n
   expect(fixed).toEqual([]);
 });
 
+test("a Claude session is given the route whatever its machine was booted with", async () => {
+  // A standby made before included models were turned on here has no route in its own environment: the first chat
+  // that took it ended "Authentication required". The session start hands the route over, and so does a resume.
+  const token = await jwt({ sub: "cmux-pro-4", email: "four@example.com", email_verified: true });
+  const res = await fetch(`${app.url}/v1/threads`, {
+    method: "POST",
+    headers: { ...as(token), "content-type": "application/json" },
+    body: JSON.stringify({ agent: "echo", prompt: "standby" }),
+  });
+  const { thread } = (await res.json()) as { thread: ThreadInfo };
+  const ready = await until(async () => {
+    const t = app.control.getThread(thread.id);
+    return t?.machineId && (t.marks.turn_end !== undefined || t.status === "error") ? t : null;
+  });
+  const feature = app.control.features.find((f) => f.name === "model-route")!;
+  const machine = app.control.getMachine(ready.machineId!)!;
+  const claude = { ...ready, agent: "claude" } as ThreadInfo;
+  const started = await feature.beforeSessionStart!({ thread: claude, machine, req: {} as never }, app.control.ctx);
+  const env = (started as { env?: Record<string, string> } | undefined)?.env;
+  expect(env?.ANTHROPIC_BASE_URL).toBe(`${app.url}/v1/model/anthropic`);
+  expect(env?.ANTHROPIC_AUTH_TOKEN?.startsWith("cmr_")).toBe(true);
+  expect(env?.ANTHROPIC_CUSTOM_HEADERS).toBe(`${MODEL_ROUTE_THREAD_HEADER}: ${ready.id}`);
+  // The same route for a session the machine lost, with the same token: a prompt mints nothing.
+  expect(feature.sessionEnv!(claude, app.control.ctx)).toEqual(env!);
+  // The token is good for this machine's calls.
+  const word = await jwt({ sub: "host-vouched-4" });
+  setIncludedVouch(async () => word);
+  try {
+    const out = await app.control.exec(ready.machineId!, [
+      "/bin/sh",
+      "-c",
+      `curl -sS -o /dev/null -w '%{http_code}' "${env!.ANTHROPIC_BASE_URL}/v1/messages" -H "authorization: Bearer ${env!.ANTHROPIC_AUTH_TOKEN}" -H "${env!.ANTHROPIC_CUSTOM_HEADERS}" -H "content-type: application/json" -d '{"model":"claude-opus-5-5","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}'`,
+    ]);
+    expect(out.stdout.trim()).toBe("200");
+  } finally {
+    setIncludedVouch(undefined);
+  }
+  // An agent with no model family gets nothing.
+  expect(await feature.beforeSessionStart!({ thread: ready, machine, req: {} as never }, app.control.ctx)).toBeUndefined();
+});
+
 test("included upstream, model names and bodies", () => {
   expect(includedUpstream({})).toBeNull();
   expect(includedUpstream({ CLOUD_TS_INCLUDED_UPSTREAM: "off" })).toBeNull();
