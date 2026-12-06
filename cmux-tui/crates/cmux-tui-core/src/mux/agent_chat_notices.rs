@@ -42,7 +42,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::agent_failure_code::{FailureCode, FailureFolds, Fold, failure_code};
-use super::agent_notification_delivery::{AgentEvent, Delivery};
+use super::agent_notification_delivery::{AgentEvent, Delivery, chat_works_on};
 use super::{Mux, NotificationLevel, NotificationSource};
 use crate::resource::ContentPublicId;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
@@ -1245,8 +1245,8 @@ struct Chat {
     running: bool,
     /// Why the last turn failed (a quota or capacity error), when acpmux says.
     last_error: Option<String>,
-    /// Work it started runs past its turn (a background subagent, a working sub-session;
-    /// acpmux's `subagentsWorkingSince`): the task is not done yet.
+    /// Work goes on past its turn (`chat_works_on`: a background subagent, sub-session or command,
+    /// or a queued prompt that starts next): the task is not done yet.
     works_below: bool,
     /// The ended turn already notified (or passed over), so it notifies once.
     notified_turn: Option<String>,
@@ -1329,7 +1329,7 @@ impl Chat {
             last_turn,
             running: summary["status"].as_str() == Some("running"),
             last_error,
-            works_below: summary["subagentsWorkingSince"].is_u64(),
+            works_below: chat_works_on(summary),
             notified_turn: None,
             held_turn: None,
             notified_lost: false,

@@ -88,3 +88,16 @@ impl AgentNotificationLevels {
 #[cfg(test)]
 #[path = "agent_notification_delivery_tests.rs"]
 mod tests;
+
+/// Whether an acpmux chat summary says work goes on past the turn that ended, so its
+/// "finished" (sound, ring, dot) waits: a background subagent or working sub-session
+/// (`subagentsWorkingSince`), a background command (`commandsRunning`, a Claude background
+/// shell), or a queued prompt that starts next (`queued`). A queue a failed turn paused
+/// (`queuePaused`) or a daemon start holds for the person (`personHold`) does not go on by
+/// itself. Austin, 2026-12-04: the finish comes once everything the chat runs is done.
+pub(super) fn chat_works_on(summary: &Value) -> bool {
+    let count = |key: &str| summary[key].as_u64().is_some_and(|n| n > 0);
+    summary["subagentsWorkingSince"].is_u64()
+        || count("commandsRunning")
+        || (count("queued") && summary["queuePaused"] != true && summary["personHold"].is_null())
+}
