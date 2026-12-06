@@ -129,6 +129,8 @@ struct CmuxMobileApp: App {
                 CodeBoxesLabRoot()
             } else if ShellScreenSharingDemo.isRequested {
                 ShellScreenSharingDemo()
+            } else if TerminalProjectionDemoRoot.isRequested {
+                TerminalProjectionDemoRoot()
             } else if ShellScreenSharingLink.isRequested {
                 ShellScreenSharingLink()
             } else if TerminalFloodBenchRoot.isRequested {
