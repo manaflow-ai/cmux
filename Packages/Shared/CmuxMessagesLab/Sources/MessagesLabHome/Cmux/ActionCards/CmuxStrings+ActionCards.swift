@@ -33,7 +33,7 @@ extension CmuxStrings {
         String(localized: "home.actionCard.preparing", defaultValue: "Preparing", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
     static var actionCardFleet: String {
-        String(localized: "home.actionCard.fleet", defaultValue: "Building on the fleet", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
+        String(localized: "home.actionCard.fleet", defaultValue: "Building", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
     static var actionCardOpening: String {
         String(localized: "home.actionCard.opening", defaultValue: "Opening", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
@@ -45,7 +45,7 @@ extension CmuxStrings {
         String(localized: "home.actionCard.failed", defaultValue: "Failed", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
     static var actionCardNoOpener: String {
-        String(localized: "home.actionCard.noOpener", defaultValue: "cmux hq is not running", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
+        String(localized: "home.actionCard.noOpener", defaultValue: "The build opener is not running", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
     static var actionCardUnavailable: String {
         String(localized: "home.actionCard.unavailable", defaultValue: "Not in the build cache", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)

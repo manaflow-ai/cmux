@@ -35,16 +35,16 @@ widget's progress block. Until then the dev build card stays the only card made 
 
 ## Live state, no polling
 
-The cmux hq tag opener (cmuxterm-hq `tools/cmux-hq`) has two routes for the card:
+The dev build opener on the Mac (the program that answers the link, port 17320) has two routes for the card:
 
 - `GET /_cmux-hq/builds/<tag>/events`: Server-Sent Events. The state now, then one event per change of state or
-  whole percent, pushed by the opener's restore store.
-- `POST /_cmux-hq/builds/<tag>/open` with `X-Cmux-Hq-Control: open-build`: opens the installed build (a running
-  one comes to the front), or downloads it and opens it when ready.
+  whole percent, and one after each click.
+- `POST /_cmux-hq/builds/<tag>/open`: opens the installed build (a running one comes to the front), or gets it
+  and opens it when ready.
 
-Both refuse requests from outside web pages. Home keeps one stream for each of the newest 8 cards, plus each card
-clicked while its download runs; a stream that ends is opened again by the next refresh or click. An older opener
-without these routes answers 404, and the click then hands the link to the system as before.
+Home keeps one stream for each of the newest 8 cards, plus each card clicked while its download runs. A stream
+that ends connects again after a pause of 1 s, doubling to 30 s, while its card is watched. An opener without
+these routes refuses them (400, 404 or 405); the click then hands the link to the system as before.
 
 ## Looks (gallery: Debug > Action Card Gallery)
 
@@ -56,4 +56,4 @@ without these routes answers 404, and the click then hands the link to the syste
 Glass in the transcript is drawn into the row bitmap (Home hosts no live views): a translucent fill over what is
 behind the transcript, a top sheen, a lit rim brightest along the top, a soft shadow, small-radius rectangles
 (never capsules), and status colour only on a dot. Draw cost per card, measured by
-`HomeActionCardTests.drawingACardCostsUnderAMillisecond` (1000 draws, every state and look, light and dark).
+`HomeActionCardTests.drawingACardCost` (1000 draws, every state and look, light and dark; logged, not a gate).

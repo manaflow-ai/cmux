@@ -35,7 +35,7 @@ struct HomeActionCardState: Codable, Hashable, Sendable {
         /// On this Mac, not opened from this card yet.
         case installed
         case checking, downloading, preparing
-        /// The fleet still builds it (or is publishing it).
+        /// It is still being built (or published).
         case fleet
         /// A click went out; the app opens next.
         case opening
