@@ -26,7 +26,7 @@ fn checked_in_profile_parses_and_lists_skipped_rules() {
             "(deny file-link)",
             "(deny file-mount)",
             "(deny user-preference-write)",
-            "(deny mach-lookup)",
+            "(deny mach-lookup (with no-report))",
             "(allow mach-lookup\n  (global-name \"com.apple.cfprefsd.agent\")\n  (global-name \"com.apple.system.logger\")\n  (global-name \"com.apple.system.notification_center\")\n  (global-name \"com.apple.logd\"))",
             "(deny job-creation)",
             "(deny lsopen)",
