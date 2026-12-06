@@ -169,7 +169,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("ref: ${{ github.sha }}", body)
         self.assertIn("path: .fast-checks-cargo-tools", body)
         self.assertIn("persist-credentials: false", body)
-        self.assertIn("sparse-checkout: scripts/ci/cargo_package_workspace_check.py", body)
+        # The sparse list also carries the cargo memory clamp the Run step puts first on PATH.
+        self.assertIn("sparse-checkout: |\n            scripts/ci/cargo_package_workspace_check.py\n", body)
+        self.assertIn("            scripts/ci/cargo-mem-clamp.sh\n", body)
 
     def test_the_run_step_refuses_before_the_command_and_writes_a_receipt(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
