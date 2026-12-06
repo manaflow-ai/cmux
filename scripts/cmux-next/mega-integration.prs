@@ -98,6 +98,7 @@
 75005  # New Tab ranking
 75065  # New Tab shows with its tab, keys after Cmd-T kept (draft)
 75059  # Chief voice: route first, short replies, status by theme
+75438  # Chief replies like a person: one-line texts, 30-word cap, number-soup check (stacked on #75059, a1498)
 74801  # extensions effect.sparks (draft)
 
 # --- CLI, vault, iOS Chief
