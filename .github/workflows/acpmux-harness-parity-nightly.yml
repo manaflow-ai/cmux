@@ -94,6 +94,7 @@ jobs:
           # drain at half of it, outside the caps bulk measurements fill (hq docs/handbook/
           # urgent-measurement-waits-behind-kept-drains.md); same fix as chat-move-nightly-readback.yml.
           "$client" run --class exclusive --measurement \
+            --no-supersede \
             --urgent --reason "acpmux harness parity: the daily base gate (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)" \
             --deadline 150m \
             --script scripts/measure/acpmux-overhead.sh --ref "$REF_SHA" --repo manaflow-ai/cmux \
