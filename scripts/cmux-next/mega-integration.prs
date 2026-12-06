@@ -75,8 +75,8 @@
 75045  # Chief: no Chief's workspaces group
 
 # --- settings
-74176  # toggle motion
-74441  # Glisse controls
+# 74176  # broken out to integ/mega-2026-12-05-settings (Lawrence 2026-12-05: separate settings controls follow-up PR): toggle motion
+# 74441  # broken out to integ/mega-2026-12-05-settings (Lawrence 2026-12-05: separate settings controls follow-up PR): Glisse controls
 74622  # settings search cheap rows
 74181  # crash reports for team NIGHTLY (draft)
 74230  # memory pressure toast
