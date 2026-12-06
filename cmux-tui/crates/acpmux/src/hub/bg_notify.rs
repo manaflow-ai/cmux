@@ -339,27 +339,7 @@ comes to you."
         let id = prompt_id.clone();
         // A prompt that wakes an idle chat for an ended subagent's task resumes the chat's
         // session id: one start at a time, and not while a subagent still runs (`resume_gate.rs`).
-        let gate = match orphan && session.turn().is_none() {
-            true => {
-                let watched = session.clone();
-                Some(
-                    super::resume_gate::ResumeGate::take(
-                        &session.id,
-                        move || {
-                            watched
-                                .subagents
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .running_count()
-                                > 0
-                        },
-                        super::resume_gate::ORPHAN_WAIT,
-                    )
-                    .await,
-                )
-            }
-            false => None,
-        };
+        let gate = super::resume_gate::ResumeGate::for_end(session, orphan).await;
         let opts = PromptOptions {
             prompt_id: Some(prompt_id),
             // A send the chat took before a restart is answered from its log, never run again.

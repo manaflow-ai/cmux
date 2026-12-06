@@ -21,7 +21,7 @@ use std::time::Duration;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 /// The longest an orphan end waits for the chat's subagents before it goes anyway.
-pub(super) const ORPHAN_WAIT: Duration = Duration::from_secs(45);
+const ORPHAN_WAIT: Duration = Duration::from_secs(45);
 /// How often the wait looks at the chat again.
 const TICK: Duration = Duration::from_millis(250);
 
@@ -31,11 +31,26 @@ static GATES: OnceLock<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>> = OnceLock::
 pub(super) struct ResumeGate(OwnedMutexGuard<()>);
 
 impl ResumeGate {
+    /// The gate for a prompt that wakes idle chat `session` for an ended subagent's task
+    /// (`orphan`), held while one of the chat's subagents runs; none for any other prompt.
+    pub(super) async fn for_end(session: &Arc<super::Session>, orphan: bool) -> Option<Self> {
+        if !orphan || session.turn().is_some() {
+            return None;
+        }
+        let watched = session.clone();
+        let busy =
+            move || watched.subagents.lock().unwrap_or_else(|e| e.into_inner()).running_count() > 0;
+        Some(Self::take(&session.id, busy, ORPHAN_WAIT).await)
+    }
+
     /// Waits for `id`'s gate, then (while `busy()` holds, at most `limit`) for the chat to be
     /// free of what would collide with the resume. `busy` is read again every [`TICK`].
     pub(super) async fn take(id: &str, busy: impl Fn() -> bool, limit: Duration) -> Self {
         let gate = {
-            let mut gates = GATES.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap();
+            let mut gates = GATES
+                .get_or_init(|| Mutex::new(HashMap::new()))
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             // A gate nobody holds or waits on is dropped here, so the map never grows past
             // the chats resuming now.
             gates.retain(|key, g| key == id || Arc::strong_count(g) > 1);
