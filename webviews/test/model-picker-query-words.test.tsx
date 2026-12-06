@@ -110,7 +110,8 @@ type Landed =
   | { kind: "land"; model: string }
   | { kind: "harness"; harness: string }
   | { kind: "setup"; harness: string; model: string }
-  | { kind: "effort"; effort: string };
+  | { kind: "effort"; effort: string }
+  | { kind: "fast"; on: boolean };
 
 type ChatState = {
   harness: string;
@@ -118,14 +119,20 @@ type ChatState = {
   /** The session's level list and level (the composer's Reasoning). */
   effort?: { levels: string[]; current: string };
   /** A started chat whose next message forks to another harness's held pick (forkHold.ts). */
-  fork?: { targets: string[]; held: { harness: string; model: string; effort?: string; name: string } };
+  fork?: { targets: string[]; held: { harness: string; model: string; effort?: string; fast?: boolean; name: string } };
+  /** The session's Fast switch (the running model's). */
+  fast?: boolean;
+  /** Harness entries in place of the realistic catalog's. */
+  entries?: unknown[];
 };
 
 /** Renders the composer's model chip on a Claude Code chat running Opus 5.5 (or `chat`) and opens its menu. */
 async function openPicker(catalog?: ModelCatalog, chat?: ChatState) {
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
   const { createRoot } = await import("react-dom/client");
-  const { picker, entries } = await pickerEntries(catalog);
+  const built = await pickerEntries(catalog);
+  const picker = built.picker;
+  const entries = (chat?.entries ?? built.entries) as typeof built.entries;
   const landed: Landed[] = [];
   root = createRoot(host);
   await act(async () =>
@@ -151,8 +158,8 @@ async function openPicker(catalog?: ModelCatalog, chat?: ChatState) {
         onHarness={(harness) => landed.push({ kind: "harness", harness })}
         onEffort={() => {}}
         onSetUpPick={(pick) => landed.push({ kind: "setup", harness: pick.harness, model: pick.model })}
-        quick={
-          chat?.effort
+        quick={{
+          ...(chat?.effort
             ? {
                 effort: {
                   levels: chat.effort.levels.map((id) => ({ id, name: id })),
@@ -160,8 +167,11 @@ async function openPicker(catalog?: ModelCatalog, chat?: ChatState) {
                   onPick: (value: string) => landed.push({ kind: "effort", effort: value }),
                 },
               }
-            : {}
-        }
+            : {}),
+          ...(chat?.fast !== undefined
+            ? { fast: { checked: chat.fast, onChange: (on: boolean) => landed.push({ kind: "fast", on }) } }
+            : {}),
+        }}
       />,
     ),
   );
@@ -341,57 +351,275 @@ describe("model menu search over a realistic catalog", () => {
   }
 });
 
-/** The Reasoning column's checked level (`.acpmux-cols-tune` radios), with every level and its state for failure messages. */
-function checkedLevel() {
+const LEVEL_NAMES = /^(none|minimal|low|medium|high|extra high|xhigh|max|ultra|ultracode)$/i;
+const radioLabel = (radio: HTMLElement) => (radio.getAttribute("aria-label") ?? radio.textContent ?? "").trim();
+
+/** The settings column: the checked level, the checked provider, Fast, and every row's state for failure messages. */
+function column() {
   const radios = [...doc().querySelectorAll<HTMLElement>(".acpmux-cols-tune [role=radio]")];
-  const label = (radio: HTMLElement) => (radio.getAttribute("aria-label") ?? radio.textContent ?? "").trim();
+  const fastSwitch = doc().querySelector<HTMLElement>(".acpmux-cols-tune [role=switch]");
+  const checked = (radio: HTMLElement) => radio.getAttribute("aria-checked") === "true";
   return {
-    checked: radios.filter((radio) => radio.getAttribute("aria-checked") === "true").map(label),
-    all: radios.map((radio) => `${label(radio)}=${radio.getAttribute("aria-checked")}`),
+    level: radios.filter((radio) => LEVEL_NAMES.test(radioLabel(radio)) && checked(radio)).map(radioLabel),
+    provider: radios.filter((radio) => !LEVEL_NAMES.test(radioLabel(radio)) && checked(radio)).map(radioLabel),
+    fast: fastSwitch ? fastSwitch.getAttribute("aria-checked") === "true" : undefined,
+    all: [
+      ...radios.map((radio) => `${radioLabel(radio)}=${radio.getAttribute("aria-checked")}`),
+      ...(fastSwitch ? [`Fast=${fastSwitch.getAttribute("aria-checked")}`] : []),
+    ],
   };
 }
 
-// Reported 2026-12-06 on a dev build: with "neon xhigh" typed, the first row was right, but the Reasoning
-// column kept Medium checked and Return left the chat at Medium. The chat already ran (or held) Gemini 4
-// Neon at Medium, so the held or running level hid the level the query named.
-describe("a typed level over a model the chat already runs or holds", () => {
-  const NEON_LEVELS = ["low", "medium", "high", "xhigh"];
-  const states: [string, ChatState][] = [
-    [
-      "a chat that runs Antigravity's Gemini 4 Neon at Medium",
-      { harness: "antigravity", model: "gemini-4-neon", effort: { levels: NEON_LEVELS, current: "medium" } },
-    ],
-    [
-      "a Claude Code chat whose next message forks to Antigravity's Gemini 4 Neon at Medium",
+/** Clicks the settings column's row named `name` (a level, a provider) or its Fast switch. */
+async function clickSetting(name: string | "fast") {
+  const target =
+    name === "fast"
+      ? doc().querySelector<HTMLElement>(".acpmux-cols-tune [role=switch]")
+      : [...doc().querySelectorAll<HTMLElement>(".acpmux-cols-tune [role=radio]")].find(
+          (radio) => radioLabel(radio).toLowerCase() === name.toLowerCase(),
+        );
+  expect(target, `${name} in ${column().all.join(", ")}`).toBeDefined();
+  await act(async () => target!.click());
+  await settle();
+}
+
+const LEVEL = { medium: /^medium$/i, high: /^high$/i, xhigh: /^(extra high|xhigh)$/i } as const;
+const FORK_TARGETS = ["antigravity", "codex", "codex-acp", "codex-app-server", "opencode", "pi", "github-copilot"];
+const CLAUDE_CHAT = {
+  harness: "claude",
+  model: "claude-opus-5-5",
+  effort: { levels: ["low", "medium", "high", "xhigh", "max"], current: "high" },
+};
+/** A Claude Code chat whose next message forks to the held pick (forkHold.ts). */
+const forkHolding = (held: NonNullable<ChatState["fork"]>["held"]): ChatState => ({
+  ...CLAUDE_CHAT,
+  fork: { targets: FORK_TARGETS, held },
+});
+const NEON_HELD = { harness: "antigravity", model: "gemini-4-neon", name: "Antigravity" };
+const SOL_HELD = { harness: "codex", model: "gpt-6.2-sol", name: "Codex" };
+
+/** The last pick that landed a model (a combo), with what the column showed, for failure messages. */
+function lastCombo(landed: Landed[]) {
+  return [...landed].reverse().find((pick) => pick.kind === "combo") as Extract<Landed, { kind: "combo" }> | undefined;
+}
+
+/** An OpenCode chat on GLM 5.3 whose menu has DeepSeek V4 Pro from two providers, each with levels. */
+const deepseekChat = (): ChatState => {
+  const levels = ["low", "medium", "high"];
+  return {
+    harness: "opencode",
+    model: "zai/glm-5.3",
+    entries: [
       {
-        harness: "claude",
-        model: "claude-opus-5-5",
-        effort: { levels: ["low", "medium", "high", "xhigh", "max"], current: "high" },
-        fork: {
-          targets: ["antigravity", "codex", "opencode", "pi", "github-copilot"],
-          held: { harness: "antigravity", model: "gemini-4-neon", effort: "medium", name: "Antigravity" },
-        },
+        id: "opencode",
+        name: "OpenCode",
+        models: [
+          { id: "zai/glm-5.3", name: "GLM 5.3", efforts: levels },
+          { id: "opencode/deepseek-v4-pro", name: "DeepSeek V4 Pro", efforts: levels },
+          { id: "openrouter/deepseek/deepseek-v4-pro", name: "DeepSeek V4 Pro", efforts: levels },
+        ],
       },
     ],
+  };
+};
+const SOL_RUNNING = (fastOn: boolean): ChatState => ({
+  harness: "codex",
+  model: "gpt-6.2-sol",
+  effort: { levels: ["low", "medium", "high", "xhigh"], current: "medium" },
+  fast: fastOn,
+});
+
+// Reported 2026-12-06 on a dev build: with "neon xhigh" typed, the first row was right, but the Reasoning
+// column kept Medium checked and Return left the chat at Medium: the chat held a fork pick of Gemini 4 Neon at
+// Medium, and the held level hid the level the query named. Each case asserts the settings column and what lands.
+describe("a typed level or Fast over a model the chat runs or holds", () => {
+  type Want = { level?: RegExp; fast?: boolean; harness: RegExp; model: RegExp; effort?: string; landsFast?: boolean };
+  const cases: { label: string; chat: ChatState; query: string; want: Want }[] = [
+    {
+      label: "a fork pick held at Medium, then a typed level",
+      chat: forkHolding({ ...NEON_HELD, effort: "medium" }),
+      query: "neon xhigh",
+      want: { level: LEVEL.xhigh, harness: /^antigravity$/, model: /^gemini-4-neon$/, effort: "xhigh" },
+    },
+    {
+      label: "a fork pick held with no level, then a typed level",
+      chat: forkHolding(NEON_HELD),
+      query: "neon xhigh",
+      want: { level: LEVEL.xhigh, harness: /^antigravity$/, model: /^gemini-4-neon$/, effort: "xhigh" },
+    },
+    {
+      label: "a fork pick held at Medium without Fast, then a typed Fast",
+      chat: forkHolding({ ...SOL_HELD, effort: "medium" }),
+      query: "gpt 6.2 sol fast",
+      want: { level: LEVEL.medium, fast: true, harness: /^codex/, model: /^gpt-6\.2-sol$/, effort: "medium", landsFast: true },
+    },
+    {
+      label: "a fork pick held at Medium with Fast, then a typed level (Fast stays)",
+      chat: forkHolding({ ...SOL_HELD, effort: "medium", fast: true }),
+      query: "gpt 6.2 sol high",
+      want: { level: LEVEL.high, fast: true, harness: /^codex/, model: /^gpt-6\.2-sol$/, effort: "high", landsFast: true },
+    },
   ];
-  for (const [label, chat] of states)
-    test(`"neon xhigh" on ${label}: the Reasoning column checks Extra High and Return lands it`, async () => {
+  for (const { label, chat, query, want } of cases)
+    test(`${label}: "${query}" shows and Return lands it`, async () => {
       const landed = await openPicker(undefined, chat);
-      await type("neon xhigh");
+      await type(query);
       const first = highlighted();
-      const levels = checkedLevel();
-      const context = `highlighted ${JSON.stringify(first)}; levels ${levels.all.join(", ")}`;
-      expect(first?.family, context).toBe("antigravity");
-      expect(first?.id, context).toBe("gemini-4-neon");
-      expect(levels.checked, context).toEqual([expect.stringMatching(/^(extra high|xhigh)$/i)]);
+      const shown = column();
+      const context = `highlighted ${JSON.stringify(first)}; column ${shown.all.join(", ")}`;
+      expect(first?.family, context).toMatch(want.harness);
+      expect(first?.id, context).toMatch(want.model);
+      if (want.level) expect(shown.level, context).toEqual([expect.stringMatching(want.level)]);
+      if (want.fast !== undefined) expect(shown.fast, context).toBe(want.fast);
       await pressReturn();
-      const last = landed.at(-1);
+      const combo = lastCombo(landed);
       const summary = `${context}; Return landed ${JSON.stringify(landed)}`;
-      // The composer's level becomes Extra High: as one combo pick, or the running session's level.
-      const effort = last?.kind === "combo" || last?.kind === "effort" ? last.effort : undefined;
-      expect(effort, summary).toBe("xhigh");
-      if (last?.kind === "combo") expect(last, summary).toMatchObject({ harness: "antigravity", model: "gemini-4-neon" });
+      expect(combo?.harness, summary).toMatch(want.harness);
+      expect(combo?.model, summary).toMatch(want.model);
+      expect(combo?.effort, summary).toBe(want.effort);
+      expect(combo?.fast === true, summary).toBe(want.landsFast === true);
     });
+
+  // Passes on the code before the fix too: with no pick held, the running row never hid the typed level.
+  // Kept as the guard for the running path; the Fast switch case below is the running case that failed.
+  test('a chat that runs Gemini 4 Neon at Medium: "neon xhigh" shows and Return lands Extra High', async () => {
+    const landed = await openPicker(undefined, {
+      harness: "antigravity",
+      model: "gemini-4-neon",
+      effort: { levels: ["low", "medium", "high", "xhigh"], current: "medium" },
+    });
+    await type("neon xhigh");
+    const shown = column();
+    expect(shown.level, shown.all.join(", ")).toEqual([expect.stringMatching(LEVEL.xhigh)]);
+    await pressReturn();
+    const last = landed.at(-1);
+    const effort = last?.kind === "combo" || last?.kind === "effort" ? last.effort : undefined;
+    expect(effort, JSON.stringify(landed)).toBe("xhigh");
+  });
+
+  test('a level picked by hand under the query beats the typed one, also after a space is typed', async () => {
+    const landed = await openPicker(undefined, forkHolding({ ...NEON_HELD, effort: "medium" }));
+    await type("neon xhigh");
+    await clickSetting("medium");
+    expect(lastCombo(landed), JSON.stringify(landed)).toMatchObject({ harness: "antigravity", effort: "medium" });
+    await type("neon xhigh ");
+    const shown = column();
+    expect(shown.level, shown.all.join(", ")).toEqual([expect.stringMatching(LEVEL.medium)]);
+    const before = landed.length;
+    await pressReturn();
+    // Return lands nothing new: Medium already landed.
+    expect(landed.slice(before).filter((pick) => pick.kind === "combo"), JSON.stringify(landed)).toEqual([]);
+  });
+
+  // Guards (pass on 0f3d7d6ba45a too, fail on e4ff738c006e): the Fast switch and a provider pick already
+  // used the typed level there.
+  test("the Fast switch keeps the typed level on a held pick", async () => {
+    const landed = await openPicker(undefined, forkHolding({ ...SOL_HELD, effort: "medium" }));
+    await type("gpt 6.2 sol high");
+    await clickSetting("fast");
+    const shown = column();
+    const context = `column ${shown.all.join(", ")}; landed ${JSON.stringify(landed)}`;
+    expect(shown.level, context).toEqual([expect.stringMatching(LEVEL.high)]);
+    expect(shown.fast, context).toBe(true);
+    expect(lastCombo(landed), context).toMatchObject({ model: "gpt-6.2-sol", effort: "high", fast: true });
+  });
+
+  test("the Fast switch keeps the typed level on the running model", async () => {
+    const landed = await openPicker(undefined, {
+      harness: "codex",
+      model: "gpt-6.2-sol",
+      effort: { levels: ["low", "medium", "high", "xhigh"], current: "medium" },
+      fast: false,
+    });
+    await type("gpt 6.2 sol high");
+    expect(column().level, column().all.join(", ")).toEqual([expect.stringMatching(LEVEL.high)]);
+    await clickSetting("fast");
+    const shown = column();
+    const context = `column ${shown.all.join(", ")}; landed ${JSON.stringify(landed)}`;
+    expect(shown.level, context).toEqual([expect.stringMatching(LEVEL.high)]);
+    expect(shown.fast, context).toBe(true);
+    // The session's level and Fast change: High and Fast on.
+    expect(landed, context).toContainEqual({ kind: "effort", effort: "high" });
+    expect(landed, context).toContainEqual({ kind: "fast", on: true });
+  });
+
+  test("a provider picked in the column keeps the typed level", async () => {
+    const landed = await openPicker(undefined, deepseekChat());
+    await type("deepseek v4 pro high");
+    expect(column().level, column().all.join(", ")).toEqual([expect.stringMatching(LEVEL.high)]);
+    await clickSetting("OpenRouter");
+    const shown = column();
+    const context = `column ${shown.all.join(", ")}; landed ${JSON.stringify(landed)}`;
+    expect(shown.level, context).toEqual([expect.stringMatching(LEVEL.high)]);
+    expect(shown.provider, context).toEqual(["OpenRouter"]);
+    expect(lastCombo(landed), context).toMatchObject({
+      harness: "opencode",
+      model: "openrouter/deepseek/deepseek-v4-pro",
+      effort: "high",
+    });
+  });
+
+  test("Return after a provider pick and a new typed level lands that provider at the new level", async () => {
+    const landed = await openPicker(undefined, deepseekChat());
+    await type("deepseek v4 pro high");
+    await clickSetting("OpenRouter");
+    await type("deepseek v4 pro medium");
+    const shown = column();
+    const context = `column ${shown.all.join(", ")}; landed ${JSON.stringify(landed)}`;
+    expect(shown.level, context).toEqual([expect.stringMatching(LEVEL.medium)]);
+    expect(shown.provider, context).toEqual(["OpenRouter"]);
+    const before = landed.length;
+    await pressReturn();
+    expect(landed.slice(before), context).toEqual([
+      expect.objectContaining({ kind: "combo", model: "openrouter/deepseek/deepseek-v4-pro", effort: "medium" }),
+    ]);
+  });
+
+  test("a level picked by hand on the running model stays after a space, and Return lands nothing more", async () => {
+    const landed = await openPicker(undefined, SOL_RUNNING(false));
+    await type("gpt 6.2 sol high");
+    await clickSetting("low");
+    expect(landed, JSON.stringify(landed)).toContainEqual({ kind: "effort", effort: "low" });
+    await type("gpt 6.2 sol high ");
+    const shown = column();
+    const context = `column ${shown.all.join(", ")}; landed ${JSON.stringify(landed)}`;
+    expect(shown.level, context).toEqual([expect.stringMatching(/^low$/i)]);
+    const before = landed.length;
+    await pressReturn();
+    expect(landed.slice(before), context).toEqual([]);
+  });
+
+  test("a level picked by hand on the running model keeps the typed Fast", async () => {
+    const landed = await openPicker(undefined, SOL_RUNNING(false));
+    await type("gpt 6.2 sol high fast");
+    expect(column().fast, column().all.join(", ")).toBe(true);
+    await clickSetting("low");
+    const shown = column();
+    const context = `column ${shown.all.join(", ")}; landed ${JSON.stringify(landed)}`;
+    expect(shown.level, context).toEqual([expect.stringMatching(/^low$/i)]);
+    expect(shown.fast, context).toBe(true);
+    expect(landed, context).toContainEqual({ kind: "effort", effort: "low" });
+    expect(landed, context).toContainEqual({ kind: "fast", on: true });
+  });
+
+  // Return right after a click in the settings column only closes the menu; a click on the row lands it.
+  test("the Fast switch turns a typed Fast off on a shown model, and its row lands without Fast", async () => {
+    const landed = await openPicker(undefined, CLAUDE_CHAT);
+    await type("gpt 6.2 sol fast");
+    expect(column().fast, column().all.join(", ")).toBe(true);
+    await clickSetting("fast");
+    const shown = column();
+    const context = `column ${shown.all.join(", ")}; landed ${JSON.stringify(landed)}`;
+    expect(shown.fast, context).toBe(false);
+    expect(landed, context).toEqual([]);
+    const row = doc().querySelector<HTMLElement>(".acpmux-cols [data-flip][data-hl]");
+    expect(row?.getAttribute("data-flip")?.endsWith("\u0000gpt-6.2-sol"), context).toBe(true);
+    await act(async () => row!.click());
+    await settle();
+    const combo = lastCombo(landed);
+    expect(combo?.model, context).toBe("gpt-6.2-sol");
+    expect(combo?.fast === true, `${context}; the row landed ${JSON.stringify(landed)}`).toBe(false);
+  });
 });
 
 // The words that are not model names (level and mode spellings, a model's other names) come with the

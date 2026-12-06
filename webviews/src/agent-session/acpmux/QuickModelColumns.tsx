@@ -224,6 +224,14 @@ function rowPackedToEnd(chip: HTMLElement): boolean {
 /// The rows the menu's default height has room for (fitMenuHeight): six levels and Fast.
 const DEFAULT_TUNE_SHAPE: TuneShape = { rows: 6, captions: 0, fast: true };
 
+/// A query as the hand-pick check compares it: spaces and case do not make another query.
+const typedKey = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+/// A row without the level and Fast a search put on it.
+function withoutChoice(model: QuickModel): QuickModel {
+  const { effort: _effort, fast: _fast, ...base } = model;
+  return base;
+}
+
 function Columns({
   open,
   onOpenChange,
@@ -753,7 +761,8 @@ function Columns({
     runningIndex < 0 && families.current && (current || effort || fast) && (!shown || shown.id === families.current)
       ? { id: current ?? "", name: current ? modelIdName(current, t) : "", family: families.current }
       : undefined;
-  // A search leads with its first match, which Enter lands.
+  // A search leads with its first match (typing puts the highlight on it), which Enter lands. With no
+  // search, the held row, then the running row.
   const hl =
     modelHl >= 0 && modelHl < rows.length
       ? modelHl
@@ -803,8 +812,8 @@ function Columns({
   };
   /// Fast as another model lands it: its own (a search's "fast"), else the chat's where that model runs Fast (#48444).
   const carriedFast = (model: QuickModel) =>
-    !!model.fast ||
-    (fastOffFor !== `${model.family}\u0000${model.id}` && !!(held?.fast ?? fast?.checked) && !!model.canFast);
+    fastOffFor !== `${model.family}\u0000${model.id}` &&
+    (!!model.fast || (!!(held?.fast ?? fast?.checked) && !!model.canFast));
   // Lowest first: Low up to Max, then Ultracode (Lucas 2026-11-12).
   const ladder = focus ? levelsOf(focus) : [];
   // The key includes the names' font, so density, Text Size or font changes re-measure on next open; a loading web font re-measures once loaded.
@@ -845,7 +854,8 @@ function Columns({
       ? pending.model
       : !pending && focus && heldFor && isHeld(focus)
         ? {
-            ...focus,
+            // The search row carries the typed level and Fast (`named`); the held pick has only its own.
+            ...withoutChoice(focus),
             ...(heldFor.effort ? { effort: heldFor.effort } : {}),
             ...(heldFor.fast ? { fast: true } : {}),
           }
@@ -855,7 +865,8 @@ function Columns({
   // It wins over a pick held from before this query (a chat that runs or holds Gemini 4 Neon at Medium,
   // then "neon xhigh": user report 2026-12-06, Medium stayed checked and Return left it), not over a level
   // or Fast picked by hand under this same query.
-  const named = query && focus && handPickedUnder !== query && (focus.effort || focus.fast) ? focus : undefined;
+  const named =
+    query && focus && handPickedUnder !== typedKey(query) && (focus.effort || focus.fast) ? focus : undefined;
   const level =
     named?.effort ??
     picked?.effort ??
@@ -875,8 +886,8 @@ function Columns({
       ? !!picked.fast
       : (mine?.fast ?? (focus ? (focusRuns ? !!fast?.checked : carriedFast(focus)) : false));
   /// Whether the level or Fast a query named differs from what the held or picked row already has.
-  const namedDiffers = (query: QuickModel, held: QuickModel) =>
-    (!!query.effort && query.effort !== held.effort) || (!!query.fast && !held.fast);
+  const namedDiffers = (typed: QuickModel, pick: QuickModel) =>
+    (!!typed.effort && typed.effort !== pick.effort) || (!!typed.fast && !pick.fast);
   // A model the harness cannot start takes no level, provider or Fast.
   const focusOff = !!focus?.disabled;
   /// The row with the check: the pick made here, else another harness's held model, else the running one.
@@ -1019,10 +1030,13 @@ function Columns({
   const pickLevel = (value: string) => {
     if (!focus || focusOff || !canLandEffort) return;
     setChosenLevel(value);
-    setHandPickedUnder(query);
+    setHandPickedUnder(typedKey(query));
     if (focusRuns && effort && !picked) {
-      setHeld({ ...mine, key: focusKey, effort: value });
+      // A Fast the query named stays, as the column shows it: it lands with the level.
+      const typedFast = !!named?.fast && !!fast && !fast.checked;
+      setHeld({ ...mine, key: focusKey, effort: value, ...(typedFast ? { fast: true } : {}) });
       effort.onPick(value);
+      if (typedFast) fast!.onChange(true);
       return;
     }
     hold(picked ?? focus, { effort: value, fast: fastOn });
@@ -1030,11 +1044,17 @@ function Columns({
   /// Fast is a switch, also when it lands another model with Fast.
   const toggleFast = () => {
     if (!focus || focusOff) return;
-    setHandPickedUnder(query);
+    setHandPickedUnder(typedKey(query));
     const on = !fastOn;
     // A pick lands Fast only on (a combo never turns it off); off on a running model goes through the session, even right after a pick here.
     if (focusRuns && fast) {
-      setHeld({ ...mine, key: focusKey, fast: on });
+      // A level the query named stays: it lands with the switch, as the column shows it.
+      const typedLevel =
+        named?.effort && effort && named.effort !== effort.current && picked?.effort !== named.effort
+          ? named.effort
+          : undefined;
+      setHeld({ ...mine, key: focusKey, fast: on, ...(typedLevel ? { effort: typedLevel } : {}) });
+      if (typedLevel) effort!.onPick(typedLevel);
       fast.onChange(on);
       if (picked && pending) {
         const { fast: _fast, ...rest } = picked;
@@ -1150,8 +1170,18 @@ function Columns({
       }
       // Return commits: it lands the highlighted row and closes the menu.
       if (col === 2 && tuneKeys) runTune(tuneHl);
-      // A row already picked or held lands again when the query names a level or Fast it does not have.
-      else if (col === 1 && focus && (!picked || (named && namedDiffers(named, picked)))) pickModel(hl);
+      else if (col === 1 && focus && !picked) {
+        // A level or Fast set by hand under this query: the running row has it already (the session
+        // landed it); another row lands as the column shows it.
+        if (query && handPickedUnder === typedKey(query)) {
+          if (!focusRuns)
+            hold(withoutChoice(focus), { ...(canLandEffort && level ? { effort: level } : {}), fast: fastOn });
+        } else pickModel(hl);
+      }
+      // A row already picked or held lands again when the query names a level or Fast it does not have,
+      // with the level, provider and Fast the column shows (a level only when one is chosen, not carried).
+      else if (col === 1 && picked && named && namedDiffers(named, picked))
+        hold(picked, { ...(canLandEffort && levelChosen && level ? { effort: level } : {}), fast: fastOn });
       close();
       return;
     }
