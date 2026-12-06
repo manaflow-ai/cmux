@@ -434,10 +434,20 @@ export class Control {
     if (admitted) await admitted;
     if (m.state !== "paused") return;
     this.setMachine(m, { state: "resuming" });
+    const before = this.links.get(m.id);
     await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
     // A memory-resumed agent may keep its socket; one that closed it before the pause, or that
     // booted from disk, says hello again (and that hello sets the state). A resume is done when
     // the machine can be used, so wait for the link, but not forever on a machine that never dials.
+    // The link from before the pause is the machine's only if something still answers on it: a wake that starts
+    // the agent again (a provider that installs it anew) leaves the old socket open here for a moment, and a
+    // prompt sent on it reached nobody, with the chat left waiting for an answer that never came.
+    const held = this.links.get(m.id);
+    if (held && held === before && !(await this.pinged(m.id, held)) && this.links.get(m.id) === held) {
+      this.links.delete(m.id);
+      this.unlinkedSince.set(m.id, Date.now());
+      held.close?.();
+    }
     if (!this.links.has(m.id)) await Promise.race([this.waitLink(m.id), new Promise((r) => setTimeout(r, 60_000))]);
     if (this.links.has(m.id) && (m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: "ready" });
   }
@@ -520,6 +530,37 @@ export class Control {
       this.probing.set(machineId, p);
     }
     return p;
+  }
+
+  /** Whether the machine answers on `l` now: one question, and `linkProbeMs` for its answer. */
+  private pinged(machineId: string, l: Link): Promise<boolean> {
+    const asked = Date.now();
+    return new Promise<boolean>((res) => {
+      const end = (answered: boolean) => {
+        clearTimeout(timer);
+        clearInterval(replaced);
+        if (!answered) {
+          const left = (this.pongWaiters.get(machineId) ?? []).filter((w) => w !== done);
+          if (left.length) this.pongWaiters.set(machineId, left);
+          else this.pongWaiters.delete(machineId);
+        }
+        res(answered);
+      };
+      const done = () => end(true);
+      const timer = setTimeout(() => end(false), this.o.linkProbeMs ?? 2_500);
+      // The machine dialed in anew (or its socket closed) meanwhile: this link is not the one, and nothing is waited for.
+      const replaced = setInterval(() => {
+        if (this.links.get(machineId) !== l) end(false);
+      }, 25);
+      const arr = this.pongWaiters.get(machineId) ?? [];
+      arr.push(done);
+      this.pongWaiters.set(machineId, arr);
+      try {
+        l.send({ op: "ping", at: asked });
+      } catch {
+        end(false);
+      }
+    });
   }
 
   private async probe(machineId: string, l: Link): Promise<Link> {

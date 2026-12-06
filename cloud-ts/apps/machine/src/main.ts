@@ -445,7 +445,10 @@ function sessionFor(sessionId: string, hint?: SessionResume): Promise<AgentSessi
   // The environment comes from the control plane's hint only (it is never in the index on disk).
   const { env, ...kept } = resume;
   const opts: StartOpts = { sessionId, model: resume.model, effort: resume.effort, mode: resume.mode, config: resume.config, cwd: resume.cwd, env: hint?.env ?? env, resume: kept };
-  return openSession(sessionId, `resume ${JSON.stringify(kept)}`, () => ({ host, opts }));
+  return openSession(sessionId, `resume ${JSON.stringify(kept)}`, async () => {
+    for (const e of MACHINE_EXTS) await e.ready?.();
+    return { host, opts };
+  });
 }
 
 async function handle(m: ToMachine) {
@@ -471,6 +474,7 @@ async function handle(m: ToMachine) {
       const starting = openSession(m.sessionId, key, async () => {
         let opts: StartOpts = { sessionId: m.sessionId, model: m.model, effort: m.effort, mode: m.mode, cwd: m.cwd, env: m.env, config: m.config, resume: m.resume };
         // Machine extensions may change the start (a moved chat loads its session instead of creating one).
+        for (const e of MACHINE_EXTS) await e.ready?.();
         for (const e of MACHINE_EXTS) opts = { ...opts, ...((await e.beforeSessionStart?.(opts, api)) ?? {}) };
         return { host, opts };
       });
