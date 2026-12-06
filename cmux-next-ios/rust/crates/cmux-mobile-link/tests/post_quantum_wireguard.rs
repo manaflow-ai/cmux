@@ -25,7 +25,9 @@ fn spawn_echo_mac(mac: SignalingClient, mac_options: DialOptions) -> tokio::task
     tokio::spawn(async move {
         while let Some(session) = mac.next_session().await {
             let first = session.first;
-            let events = SessionEvents {
+            // rustfmt would move the struct-literal-ok comment off the literal's opening line.
+            #[rustfmt::skip]
+            let events = SessionEvents { // struct-literal-ok: the answer's receivers, as hybrid.rs builds them
                 backend: mac.events(),
                 session_id: first.session_id.clone(),
                 session: session.events,
