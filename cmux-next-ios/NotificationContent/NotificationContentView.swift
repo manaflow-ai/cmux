@@ -96,6 +96,23 @@ final class NotificationContentModel {
         }.value
     }
 
+    #if DEBUG
+    /// In-action states report (DEBUG, simulator rig): `push.open=slow=N` in the App Group's faults holds the app's
+    /// opening N seconds after the hand-over, as a locked phone waiting for Face ID does, so the card's "Opening
+    /// cmux to send…" or its failure stays on screen. Nothing waits without the fault.
+    func openDelay() async {
+        let faultsFile = faultsFile
+        let seconds = await Task.detached { () -> Double? in
+            guard let raw = faultsFile.flatMap({ try? String(contentsOf: $0, encoding: .utf8) }) else { return nil }
+            for pair in raw.split(separator: ",") where pair.hasPrefix("push.open=slow=") {
+                return Double(pair.dropFirst("push.open=slow=".count))
+            }
+            return nil
+        }.value
+        if let seconds { try? await Task.sleep(for: .seconds(seconds)) }
+    }
+    #endif
+
     /// "+": a reply that takes attachments, in a build that can hand files to the app (the
     /// App Group's outbox; the keychain carries no files).
     var showsAttach: Bool {

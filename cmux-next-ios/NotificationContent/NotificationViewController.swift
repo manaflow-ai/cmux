@@ -104,6 +104,9 @@ final class NotificationViewController: UIViewController, @MainActor UNNotificat
             } catch {
                 model.failure = String(localized: "Couldn't hand this to cmux. Open the app to answer.")
             }
+            #if DEBUG
+            await model.openDelay()
+            #endif
             self?.extensionContext?.performNotificationDefaultAction()
         }
     }

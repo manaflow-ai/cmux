@@ -602,7 +602,7 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         run([
             // The card's own Deny: the extension hands the reply to cmux and says so while cmux opens.
-            Scene(id: "notif-content-sending", env: push, faults: "push.account=mock",
+            Scene(id: "notif-content-sending", env: push, faults: "push.account=mock,push.open=slow=4",
                   reach: { [unowned self] app in
                       if let miss = Self.longLook(app) { self.keepTree("content-sending-miss"); return miss }
                       self.keepTree("content-sending-longlook")
@@ -613,7 +613,7 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
                   }, hold: 0),
             // The hand-over to cmux fails (`push.handover=fail`, left in the App Group for the extension): the
             // card says so in its own words, then opens cmux.
-            Scene(id: "notif-content-failure", env: push, faults: "push.account=mock,push.handover=fail",
+            Scene(id: "notif-content-failure", env: push, faults: "push.account=mock,push.handover=fail,push.open=slow=4",
                   reach: { [unowned self] app in
                       if let miss = Self.longLook(app) { self.keepTree("content-failure-miss"); return miss }
                       let deny = Self.cardDeny(springboard)
