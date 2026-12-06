@@ -11,6 +11,7 @@ import { RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { resolve } from "node:path";
 import { tierRefusal } from "../server/control/src/features/model-route/tiers.ts";
 import { jwtExpiry } from "../server/control/src/features/model-route/upstream.ts";
+import { FEATURES } from "../server/control/src/features/index.ts";
 import { start } from "../server/control/src/main.ts";
 
 // The data tiers of included models on Cloud v2, against a fake cmux model router that keeps what the real one keeps
@@ -36,7 +37,7 @@ async function jwt(sub: string) {
 const RESET = Date.UTC(2027, 0, 1);
 const credits = { inference: 0, machine_minutes: 0, grants: new Set<string>() };
 const balances = () => (["inference", "machine_minutes"] as const).map((kind) => ({ kind, balance: credits[kind], granted: 0, spent: 0, expires_at: null }));
-const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr" | "down", puts: [] as unknown[], calls: [] as string[] };
+const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr" | "down", puts: [] as unknown[], calls: [] as string[], spends: [] as { credits: number; apply?: boolean }[], pool: true };
 const retention = (): InferenceRetention => ({
   available: true,
   providers: ["Particle"],
@@ -102,10 +103,13 @@ const router = Bun.serve({
       return Response.json({ granted, balance: balances().find((x) => x.kind === b.kind) });
     }
     if (url.pathname === "/v1/inference/credits/spend") {
-      const b = (await req.json()) as { credits: number };
+      const b = (await req.json()) as { credits: number; apply?: boolean };
+      state.spends.push(b);
+      // A platform with no pool of machine minutes takes nothing when asked to add them itself.
+      if (b.apply && !state.pool) return refuse(403, "credits.machine_time_not_metered", "machine time is not metered here; nothing was taken");
       const spent = Math.min(b.credits, credits.machine_minutes);
       credits.machine_minutes -= spent;
-      return Response.json({ spent, minutes: spent * 5, balance: balances()[1] });
+      return Response.json({ spent, minutes: spent * 30, balance: balances()[1], ...(b.apply ? { applied: true } : {}) });
     }
     if (url.pathname === "/v1/inference/v1/messages") {
       const body = (await req.json()) as { model: string };
@@ -279,6 +283,13 @@ test("a chat with no login: agreement first, then Particle; a quota or the cap e
   expect(tierRefusal(503, JSON.stringify({ error: { code: "provider.unavailable" } }))).toBeNull();
   state.refuse = "";
   expect((await fromMachine(ready)).stdout.trim().endsWith("200")).toBe(true);
+  // Machine-minute credits where the control plane meters machine time itself: the minutes are its own to add, so
+  // the router is not asked to.
+  credits.machine_minutes = 25;
+  const redeemed = await fetch(`${app.url}/v1/model-route/credits/redeem`, { method: "POST", headers: { ...as(token), "content-type": "application/json" }, body: JSON.stringify({ credits: 10 }) });
+  expect(await redeemed.json()).toMatchObject({ spent: 10, minutes: 300 });
+  expect(state.spends.at(-1)).not.toHaveProperty("apply");
+  credits.machine_minutes = 0;
   // A cap past the plan's maximum is the router's 400, passed on.
   expect((await put({ overage_cap_usd: 1_000 })).status).toBe(400);
   // Another person reads nothing of this one: no token of theirs was handed on.
@@ -386,5 +397,28 @@ test("the page's way: the bridge reads the tiers and records the person's agreem
     expect(state.puts).toHaveLength(2);
   } finally {
     proc.kill();
+  }
+});
+
+test("machine-minute credits with no meter of its own (the hosted Cloud): the platform adds the minutes to the team's pool", async () => {
+  // The hosted Worker runs without the `plans` feature: the platform's pool of machine minutes is the meter.
+  const hosted = await start({ port: 0, dataDir: `${dir}/hosted`, pool: { sm: 1 }, warmAgents: "", idlePauseMs: 0, development: false, apiToken: "operator-token", env, features: FEATURES.filter((f) => f.name !== "plans") });
+  try {
+    const token = await jwt("tiers-hosted");
+    const redeem = async () => {
+      const res = await fetch(`${hosted.url}/v1/model-route/credits/redeem`, { method: "POST", headers: { ...as(token), [MODEL_ROUTE_ACCOUNT_HEADER]: token, "content-type": "application/json" }, body: JSON.stringify({ credits: 10 }) });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+    credits.machine_minutes = 25;
+    expect(await redeem()).toMatchObject({ status: 200, body: { spent: 10, minutes: 300, applied: true } });
+    expect(state.spends.at(-1)).toMatchObject({ credits: 10, apply: true });
+    // A platform with no pool takes nothing, and the person is told machine time is not metered here.
+    state.pool = false;
+    expect(await redeem()).toEqual({ status: 409, body: { error: "machine time is not metered here" } });
+    expect(credits.machine_minutes).toBe(15);
+  } finally {
+    state.pool = true;
+    credits.machine_minutes = 0;
+    hosted.stop();
   }
 });

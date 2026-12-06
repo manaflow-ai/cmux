@@ -152,10 +152,11 @@ export const CREDIT_VALUE = {
   /** USD of list-price model usage one credit buys. */
   inference_list_usd: 0.01 / 1.2,
   /**
-   * vCPU-minutes one credit buys. A PLACEHOLDER ($0.001 a vCPU-minute, $0.06 a vCPU-hour): the real number is the
-   * existing metered compute overage product's rate, which the billing work reads.
+   * vCPU-minutes one credit buys: the decided price of machine time past a plan's pool, the compute overage rate of
+   * $0.02 a vCPU-hour ($0.08 an hour of the standard 4 vCPU machine; cmux-platform billing/Margin.ts
+   * NEXT_OVERAGE_VCPU_HOUR_USD, which Credits.ts MACHINE_MINUTES_PER_CREDIT derives the same 30 from).
    */
-  machine_minutes: 10,
+  machine_minutes: 30,
 } as const;
 
 /** The packs sold, each for either kind. Credits bought are used after the plan's own amount, and end 12 months on. */

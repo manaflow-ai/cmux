@@ -124,7 +124,7 @@ test("machine time is a number: used up, a start is refused with what lifts it, 
   expect(refused.j.details.limit).toMatchObject({ kind: "machine_minutes", plan: "next_plus", unit: "minutes", limit: 90_000, upgrade_to: "next_pro", credits: { kind: "machine_minutes", can_buy: true } });
   expect(refused.j.details.limit.used).toBeGreaterThanOrEqual(90_000);
   expect(refused.j.details.limit.resets_at).toBeGreaterThan(Date.now());
-  // 100 credits are 1,000 vCPU-minutes.
+  // 100 credits ($1) are 3,000 vCPU-minutes at the compute overage rate, $0.02 a vCPU-hour.
   plans.addMinutes(plan.teamId!, 100 * CREDIT_VALUE.machine_minutes);
   expect((await api("POST", "/v1/plan/admit", { size: "sm" })).status).toBe(200);
   // The other limits say what lifts them too.

@@ -956,12 +956,16 @@ export function modelRoute(): ModelRouteFeature {
           if (!b || typeof b.credits !== "number" || !Number.isInteger(b.credits) || b.credits <= 0) return json({ error: "name credits, a whole number above 0" }, 400);
           const plans = ctx.control.features.some((f) => f.name === "plans") ? plansFor(ctx) : null;
           const teamId = rc.principal?.teamId;
-          if (!plans || !teamId) return json({ error: "machine time is not metered here" }, 409);
-          const r = await router(req, rc.principal?.userId, "/credits/spend", { credits: b.credits, key: crypto.randomUUID() }, "POST");
+          if (!teamId) return json({ error: "machine time is not metered here" }, 409);
+          // With no meter of its own (the hosted Cloud: the platform's pool of machine minutes is the meter), the
+          // platform is asked to add the minutes to the team's pool itself (`apply`); where it holds none either, it
+          // takes nothing and says so.
+          const r = await router(req, rc.principal?.userId, "/credits/spend", { credits: b.credits, key: crypto.randomUUID(), ...(plans ? {} : { apply: true }) }, "POST");
           if ("reason" in r) return json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409);
+          if (!plans && r.status === 403 && (r.body as { error?: { code?: unknown } }).error?.code === "credits.machine_time_not_metered") return json({ error: "machine time is not metered here" }, 409);
           if (r.status !== 200) return json(r.body, r.status);
-          const done = r.body as { spent: number; minutes: number; balance: CreditBalance };
-          plans.addMinutes(teamId, done.minutes);
+          const done = r.body as { spent: number; minutes: number; balance: CreditBalance; applied?: boolean };
+          plans?.addMinutes(teamId, done.minutes);
           return json(done);
         },
         // Everything the account's billing area shows, in one answer (pricing.ts AccountUsage).
