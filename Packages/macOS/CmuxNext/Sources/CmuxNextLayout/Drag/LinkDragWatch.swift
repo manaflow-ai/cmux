@@ -75,6 +75,8 @@ public final class LinkDragWatch {
     private let board: NSPasteboard
     private let buttons: @MainActor () -> Int
     private let flags: @MainActor () -> NSEvent.ModifierFlags
+    /// The drag pasteboard's change count (`board.changeCount`; injectable for tests).
+    private let count: @MainActor () -> Int
     /// The drag pasteboard's change count at the last press, and that press's time (one read per press).
     private var countAtPress: Int
     private var pressTime: TimeInterval = -1
@@ -91,11 +93,13 @@ public final class LinkDragWatch {
     /// `board`, `buttons` and `flags` are injectable for tests (the drag pasteboard, ``dragButtons()``, and the
     /// modifier keys: the mouse's state and the event being handled, which posted input sets).
     public init(board: NSPasteboard = NSPasteboard(name: .drag), buttons: @escaping @MainActor () -> Int = { LinkDragWatch.dragButtons() },
-                flags: @escaping @MainActor () -> NSEvent.ModifierFlags = { LinkDragWatch.modifierFlags() }) {
+                flags: @escaping @MainActor () -> NSEvent.ModifierFlags = { LinkDragWatch.modifierFlags() },
+                count: (@MainActor () -> Int)? = nil) {
         self.board = board
         self.buttons = buttons
         self.flags = flags
-        countAtPress = board.changeCount
+        self.count = count ?? { board.changeCount }
+        countAtPress = self.count()
     }
 
     /// A drag's button is down: the event being handled is a drag (a drag session's destination calls run with one,
@@ -126,7 +130,7 @@ public final class LinkDragWatch {
             guard event.timestamp != pressTime else { return }
             pressTime = event.timestamp
         }
-        countAtPress = board.changeCount
+        countAtPress = count()
     }
 
     /// Shift is held now.
@@ -137,20 +141,20 @@ public final class LinkDragWatch {
     public func liveLink() -> URL? {
         guard buttons() != 0 else {
             noButton += 1
-            let changed = board.changeCount != countAtPress
+            let changed = count() != countAtPress
             idleEvents["\(NSApp?.currentEvent.map { String($0.type.rawValue) } ?? "none")\(changed ? "+changed" : "")", default: 0] += 1
             return nil
         }
-        let count = board.changeCount
-        guard count != countAtPress else {
+        let now = count()
+        guard now != countAtPress else {
             noDrag += 1
             return nil
         }
-        if let cached, cached.count == count { return cached.payload.link }
+        if let cached, cached.count == now { return cached.payload.link }
         reads += 1
         lastTypes = (board.types ?? []).map(\.rawValue)
         let payload = LinkDragPayload(board: board)
-        cached = (count, payload)
+        cached = (now, payload)
         return payload.link
     }
 }

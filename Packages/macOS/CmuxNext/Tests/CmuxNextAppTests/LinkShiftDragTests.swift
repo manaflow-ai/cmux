@@ -10,7 +10,7 @@ import Testing
 /// stand-ins that take URL and text drags as a Chromium page and a terminal do. The real drag sessions run in
 /// `scripts/cmux-next/link-shift-drag-live.py`.
 @MainActor
-@Suite(.closesItsWindows)
+@Suite(.closesItsWindows, .serialized)
 struct LinkShiftDragTests {
     /// A pane's content that takes link and text drops, as a page or a terminal does.
     final class Page: NSView {
@@ -75,6 +75,8 @@ struct LinkShiftDragTests {
         let board = NSPasteboard(name: NSPasteboard.Name("cmux.link-shift-drag-test.\(UUID().uuidString)"))
         var buttons = 1
         var flags: NSEvent.ModifierFlags = []
+        /// The stand-in drag pasteboard's change count (``drag(_:)``).
+        var changes = 0
         var asked: [(URL, DropTarget, Bool)] = []
 
         init() {
@@ -82,7 +84,8 @@ struct LinkShiftDragTests {
             window.contentView = root
             window.orderFrontRegardless()
             root.layoutSubtreeIfNeeded()
-            root.linkWatch = LinkDragWatch(board: board, buttons: { [unowned self] in buttons }, flags: { [unowned self] in flags })
+            root.linkWatch = LinkDragWatch(board: board, buttons: { [unowned self] in buttons }, flags: { [unowned self] in flags },
+                                           count: { [unowned self] in changes })
             root.linkDropHandler = { [unowned self] url, target, perform in
                 asked.append((url, target, perform))
                 return true
@@ -94,10 +97,19 @@ struct LinkShiftDragTests {
             window.closeAfterTest()
         }
 
-        /// A new drag that carries `items` (a new drag pasteboard, as a page's drag start writes).
+        /// A new drag that carries `items`: a new drag pasteboard, as a page's drag start writes. A named
+        /// pasteboard's change count reached the test process late or not at all (2026-12-05 runs: "no_drag": 1 for
+        /// 2 s), so the watch reads the stand-in's own count.
         func drag(_ write: (NSPasteboard) -> Void) {
             board.clearContents()
             write(board)
+            changes += 1
+            // Its types too reached this process late: the first read after the write listed none (2026-12-05 run,
+            // "last_types": []). A real drag's source writes long before the first hit test; this one waits, bounded.
+            let deadline = Date().addingTimeInterval(2)
+            while (board.types ?? []).isEmpty, Date() < deadline {
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
         }
 
         func dragLink(_ raw: String = "https://example.com/a") {
@@ -110,9 +122,11 @@ struct LinkShiftDragTests {
             return root.convert(CGPoint(x: frame.minX + frame.width * x, y: frame.minY + frame.height * y), to: nil)
         }
 
+        /// In the pane's right split zone, 30 pt in: the outermost points of the window answer no target until a drag
+        /// has one (the drop rules' hysteresis); a real drag reaches the edge from inside.
         func rightEdge(_ pane: PaneID) throws -> NSPoint {
             let frame = try #require(root.frame(of: pane))
-            return root.convert(CGPoint(x: frame.maxX - 6, y: frame.midY), to: nil)
+            return root.convert(CGPoint(x: frame.maxX - 30, y: frame.midY), to: nil)
         }
 
         /// The view AppKit would pick under `windowPoint` (the window's hit test).
@@ -145,7 +159,7 @@ struct LinkShiftDragTests {
         defer { f.close() }
         f.dragLink()
         _ = try f.hit(f.point("p2", x: 0.5))
-        #expect(f.root.linkHint.isShowing)
+        #expect(f.root.linkHint.isShowing, "\(f.root.linkDragReport())")
         #expect(f.root.linkHint.text == "Hold Shift to open as split")
         f.flags = .shift
         _ = try f.hit(f.point("p2", x: 0.5))
@@ -184,8 +198,8 @@ struct LinkShiftDragTests {
         defer { f.close() }
         f.dragLink()
         f.flags = .shift
-        #expect(try f.hit(f.rightEdge("p2")) === f.root.linkShift.catcher)
-        #expect(try f.hit(f.point("p1", x: 0.01)) === f.root.linkShift.catcher)
+        #expect(try f.hit(f.rightEdge("p2")) === f.root.linkShift.catcher, "\(f.root.linkDragReport())")
+        #expect(try f.hit(f.point("p1", x: 0.04)) === f.root.linkShift.catcher)
         #expect(try f.hit(f.point("p2", x: 0.5)) === f.provider.pages["p2"])
         #expect(f.root.linkShiftCaptures == 2)
     }
@@ -200,9 +214,11 @@ struct LinkShiftDragTests {
         let at = f.root.convert(CGPoint(x: p2.maxX - 40, y: p2.midY), to: nil)
         #expect(f.hit(at) === f.root.linkShift.catcher)
         let drag = Drag(f.board, at: at)
-        #expect(f.root.draggingEntered(drag) == .copy)
+        let answer1 = f.root.draggingEntered(drag)
+        #expect(answer1 == .copy)
         #expect(f.root.dropHighlightShowing)
-        #expect(f.root.performDragOperation(drag))
+        let answer2 = f.root.performDragOperation(drag)
+        #expect(answer2)
         let opened = try #require(f.asked.last)
         #expect(opened.0.absoluteString == "https://example.com/pr/1")
         #expect(opened.1 == .pane("p2", .right))
@@ -216,10 +232,13 @@ struct LinkShiftDragTests {
         f.drag { $0.setString("https://example.com/later", forType: .string) }
         let at = try f.rightEdge("p2")
         let drag = Drag(f.board, at: at)
-        #expect(f.root.draggingEntered(drag) == [])
+        let answer3 = f.root.draggingEntered(drag)
+        #expect(answer3 == [])
         f.flags = .shift
-        #expect(f.root.draggingUpdated(drag) == .copy)
-        #expect(f.root.performDragOperation(drag))
+        let answer4 = f.root.draggingUpdated(drag)
+        #expect(answer4 == .copy)
+        let answer5 = f.root.performDragOperation(drag)
+        #expect(answer5)
         #expect(f.asked.last?.0.absoluteString == "https://example.com/later")
     }
 
@@ -254,16 +273,19 @@ struct LinkShiftDragTests {
         f.flags = .shift
         let at = try f.rightEdge("p2")
         let drag = Drag(f.board, at: at)
-        #expect(f.root.draggingEntered(drag) == .copy)
+        let answer6 = f.root.draggingEntered(drag)
+        #expect(answer6 == .copy)
         f.flags = []
-        #expect(f.root.draggingUpdated(drag) == [])
+        let answer7 = f.root.draggingUpdated(drag)
+        #expect(answer7 == [])
         #expect(!f.root.dropHighlightShowing)
         #expect(f.hit(at) === f.provider.pages["p2"])
         #expect(!f.asked.contains { $0.2 })
         // Pressed again: the targets come back.
         f.flags = .shift
         #expect(f.hit(at) === f.root.linkShift.catcher)
-        #expect(f.root.draggingUpdated(drag) == .copy)
+        let answer8 = f.root.draggingUpdated(drag)
+        #expect(answer8 == .copy)
     }
 
     /// AppKit gives the drag to the catcher wherever it lies (it routes by registration, not by hit test: the
@@ -275,10 +297,14 @@ struct LinkShiftDragTests {
         let catcher = f.root.linkShift.catcher
         let page = try #require(f.provider.pages["p2"])
         let drag = Drag(f.board, at: try f.rightEdge("p2"))
-        #expect(catcher.draggingEntered(drag) == .copy)
-        #expect(catcher.draggingUpdated(drag) == .copy)
-        #expect(catcher.prepareForDragOperation(drag))
-        #expect(catcher.performDragOperation(drag))
+        let answer9 = catcher.draggingEntered(drag)
+        #expect(answer9 == .copy)
+        let answer10 = catcher.draggingUpdated(drag)
+        #expect(answer10 == .copy)
+        let answer11 = catcher.prepareForDragOperation(drag)
+        #expect(answer11)
+        let answer12 = catcher.performDragOperation(drag)
+        #expect(answer12)
         catcher.concludeDragOperation(drag)
         #expect(page.calls == ["entered", "updated", "prepare", "perform", "conclude"])
         #expect(!f.asked.contains { $0.2 })
@@ -295,7 +321,8 @@ struct LinkShiftDragTests {
         let drag = Drag(f.board, at: try f.rightEdge("p2"))
         _ = catcher.draggingEntered(drag)
         f.flags = .shift
-        #expect(catcher.draggingUpdated(drag) == .copy)
+        let answer13 = catcher.draggingUpdated(drag)
+        #expect(answer13 == .copy)
         #expect(page.calls == ["entered", "exited"])
         #expect(f.root.dropHighlightShowing)
         f.flags = []
@@ -307,7 +334,8 @@ struct LinkShiftDragTests {
         drag.draggingLocation = try f.point("p2", x: 0.5)
         _ = catcher.draggingUpdated(drag)
         #expect(page.calls.last == "updated")
-        #expect(catcher.performDragOperation(drag))
+        let answer14 = catcher.performDragOperation(drag)
+        #expect(answer14)
         #expect(page.calls.last == "perform")
     }
 
@@ -344,8 +372,10 @@ struct LinkShiftDragTests {
         // The layout takes the selection's drop (it registers plain text) and opens the address at that edge.
         #expect(f.root.linkShift.catcher.registeredDraggedTypes.contains(.string))
         let drag = Drag(f.board, at: edge)
-        #expect(f.root.draggingEntered(drag) == .copy)
-        #expect(f.root.performDragOperation(drag))
+        let answer15 = f.root.draggingEntered(drag)
+        #expect(answer15 == .copy)
+        let answer16 = f.root.performDragOperation(drag)
+        #expect(answer16)
         #expect(f.asked.last?.0.absoluteString == "https://example.com/selected-url")
         #expect(f.asked.last?.1 == .pane("p2", .right))
     }
