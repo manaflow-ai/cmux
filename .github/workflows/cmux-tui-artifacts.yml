@@ -6409,6 +6409,14 @@ jobs:
   # builds and publishes the tree while the commit's own feat-cmux-next push run coalesced into
   # it. Marked only by the next feat-cmux-next push, run 45987983838 (946de8ba, 2026-11-27)
   # waited 17.9 min in "Wait for the build commit's tree-commit marker" after its tree published.
+  # A coalesced feat-cmux-next push (coalesce run == 'false': a build is in flight) marks too
+  # (MARK_ON_COALESCED_PUSH). It builds nothing, but a commit that shares a tree an earlier run already
+  # published is ready now; before, it waited for the in-flight build to end (66-72+ min) to be marked,
+  # and nightly-prereq-lag (merge to a commit with a green golden compile and a tree marker) sat at p50
+  # 174.7 min against a 60 min bound on 2026-12-06, with none of the last 11 feat-cmux-next commits marked.
+  # The script verifies each tree itself and writes once, so it never marks an unpublished tree. The
+  # sweeps below still run only after a run's own preflight, so a coalesced push re-runs nothing.
+  # Leo, 2026-12-05: a cold or slowing nightly path is broken; it must get faster and faster (paraphrased).
   mark-tree-commits:
     # R2 credentials. Only a base branch's publish (which moves the channels) records a
     # deployment; a lane branch's commit-addressed upload logs none on its PR.
@@ -6416,8 +6424,8 @@ jobs:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: mark the commits whose tree is ready
-    needs: [tree-preflight, publish-tree]
-    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && needs.tree-preflight.result == 'success' && (needs.publish-tree.result == 'success' || needs.publish-tree.result == 'skipped') }}
+    needs: [coalesce, tree-preflight, publish-tree]
+    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && (needs.tree-preflight.result == 'success' && (needs.publish-tree.result == 'success' || needs.publish-tree.result == 'skipped') || needs.coalesce.outputs.run == 'false') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && (vars.CMUX_TUI_NIGHTLY_RUNNER || 'cmux-gcp-nightly-x64') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
@@ -6537,7 +6545,7 @@ jobs:
   sweep-commit-manifests:
     name: re-run the runs of commits whose manifest is missing
     needs: [tree-preflight, mark-tree-commits]
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.mark-tree-commits.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.mark-tree-commits.result == 'success' && needs.tree-preflight.result == 'success' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && (vars.CMUX_TUI_NIGHTLY_RUNNER || 'cmux-gcp-nightly-x64') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     # Secrets only: no deployment on the PR. The spare token (below) is the cmux-bot App's.
@@ -6604,7 +6612,7 @@ jobs:
   sweep-pending-tree-notify:
     name: start the cmux-next tree jobs a refused tree notify left
     needs: [tree-preflight, mark-tree-commits]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && needs.mark-tree-commits.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && needs.mark-tree-commits.result == 'success' && needs.tree-preflight.result == 'success' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && (vars.CMUX_TUI_NIGHTLY_RUNNER || 'cmux-gcp-nightly-x64') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     env:

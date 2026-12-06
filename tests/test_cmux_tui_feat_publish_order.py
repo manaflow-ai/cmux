@@ -124,6 +124,7 @@ def context(ref, event="push", daemon_tests="true", daemon_result="success"):
         "needs.build-darwin-fallback.result": "skipped",
         "needs.darwin-fallback-plan.outputs.recovered": "",
         "needs.publish.result": "success",
+        "needs.coalesce.outputs.run": "true",
     }
     if daemon_result is not None:
         values[f"needs.{DAEMON}.result"] = daemon_result
@@ -541,6 +542,21 @@ def main():
             failed.update({f"needs.{name}.result": "failure" for name in tree_publishers})
             _check(not runs(all_jobs, "mark-tree-commits", failed),
                    f"a {branch} {event} whose publish failed marks nothing")
+    # MARK_ON_COALESCED_PUSH: a coalesced feat-cmux-next push (a build in flight: tree-preflight and
+    # every build and publish job skipped) still marks the commits whose tree is already published,
+    # and its sweeps re-run nothing. A main or lane push never marks.
+    coalesced = context("refs/heads/feat-cmux-next", daemon_result=None)
+    coalesced.update({"needs.coalesce.outputs.run": "false", "needs.tree-preflight.result": "skipped"})
+    coalesced.update({f"needs.{name}.result": "skipped" for name in tree_publishers})
+    _check("coalesce" in needs(mark), "mark-tree-commits reads the coalesce verdict")
+    _check(runs(all_jobs, "mark-tree-commits", coalesced),
+           "a coalesced feat-cmux-next push marks the commits whose tree is already published")
+    coalesced["needs.mark-tree-commits.result"] = "success"
+    for sweep in ("sweep-commit-manifests", "sweep-pending-tree-notify"):
+        _check(not runs(all_jobs, sweep, coalesced), f"a coalesced push runs no {sweep}")
+    for ref in ("refs/heads/main", "refs/heads/lane/x"):
+        lane = dict(coalesced, **{"github.ref": ref})
+        _check(not runs(all_jobs, "mark-tree-commits", lane), f"a coalesced {ref} push marks nothing")
     for ref in ("refs/heads/main", "refs/heads/lane/x"):
         values = context(ref, event="push", daemon_result=None)
         values.update({f"needs.{name}.result": "success" for name in tree_publishers})
