@@ -249,7 +249,7 @@ build() {
   local -a fleet_cache_setting=()
   while IFS= read -r setting; do
     fleet_cache_setting+=("$setting")
-  done < <(bash "$SCRIPT_DIR/fleet-compilation-cache.sh")
+  done < <(CMUX_FLEET_CAS_DERIVED_DATA="$derived_data" bash "$SCRIPT_DIR/fleet-compilation-cache.sh")
   # xcodebuild runs under the resolve's fixed environment (see resolve()), but
   # the app's script phases still need the caller's: PATH for cargo, rustup,
   # go and zig (the diff sidecar, wireguard-go, bundled

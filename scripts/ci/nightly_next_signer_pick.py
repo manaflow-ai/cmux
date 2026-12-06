@@ -16,7 +16,7 @@ script, and nightly-next-one takes:
 The pick, in order:
 1. A free signer: a host in HOSTS with an online, idle signer runner, no busy signer runner and no open loop run's
    nightly-next-one queued, pending or running for it. A wholly idle one first (no other runner of that Mac busy:
-   the build takes the whole Mac and waits for every job on it; WHOLLY_IDLE_FIRST), then cmux15 first (signer #1).
+   the build takes the whole Mac and waits for every job on it; WHOLLY_IDLE_FIRST), then HOSTS order (SIGNER_ORDER).
    A host whose newest finished nightly-next-one failed goes after every healthy host, here and in step 2
    (failed_last; read from the newest RECENT_DONE finished loop runs, advisory: a failed read keeps the pick).
 2. Else the host whose holder ends soonest: a host busy only with a signer tail job (keep-published-dsyms,
@@ -79,6 +79,21 @@ from signing_runner import SIGNER_LABEL, member  # noqa: E402
 # against HOST_NAME before it names a group.
 HOSTS = ("cmux15", "ultra1")
 HOST_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+# SIGNER_ORDER (2026-12-05): the repository variable NIGHTLY_NEXT_SIGNER_ORDER (comma-separated hosts) sets the
+# preference order among free signers, so the Mac whose Release build is fastest goes first; the per-host build times
+# that set it are measured outside this repository. Its hosts go first, then the rest of HOSTS; unset or malformed
+# (a name HOST_NAME refuses), HOSTS as written.
+DEFAULT_HOSTS = HOSTS
+
+
+def host_order(raw: str | None) -> tuple[str, ...]:
+    names = [name.strip() for name in (raw or "").split(",") if name.strip()]
+    if not names or not all(HOST_NAME.fullmatch(name) for name in names):
+        return DEFAULT_HOSTS
+    return tuple(dict.fromkeys([*names, *DEFAULT_HOSTS]))
+
+
+HOSTS = host_order(os.environ.get("NIGHTLY_NEXT_SIGNER_ORDER"))
 FALLBACK_HOST = "cmux15"
 FALLBACK_PIN = json.dumps([SIGNER_LABEL], separators=(",", ":"))
 ONE_JOB = "nightly-next-one"
