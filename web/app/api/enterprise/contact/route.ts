@@ -205,6 +205,19 @@ async function notifySlack(
   }
 }
 
+/** What PostHog receives about an enterprise lead: company facts, no person. */
+function enterpriseAnalyticsProperties(lead: EnterpriseLead) {
+  return {
+    source: lead.source,
+    emailDomain: emailDomain(lead.businessEmail),
+    companySize: lead.companySize,
+    jobFunction: lead.jobFunction,
+    deploymentNeeds: lead.deploymentNeeds,
+    country: lead.country,
+    $process_person_profile: false,
+  };
+}
+
 async function capturePostHog(
   lead: EnterpriseLead,
 ): Promise<{ ok: true } | { ok: false; error: Error }> {
@@ -215,19 +228,10 @@ async function capturePostHog(
       body: JSON.stringify({
         api_key: POSTHOG_PROJECT_KEY,
         event: "cmux_enterprise_contact_submitted",
-        distinct_id: lead.businessEmail,
-        properties: {
-          ...lead,
-          emailDomain: emailDomain(lead.businessEmail),
-          $set: {
-            email: lead.businessEmail,
-            company: lead.companyName,
-            name: `${lead.firstName} ${lead.lastName}`,
-          },
-          $set_once: {
-            enterprise_contacted_at: new Date().toISOString(),
-          },
-        },
+        // A fresh id and no person profile: the lead itself goes by email, so
+        // PostHog gets no name, email, phone number, title, or comments.
+        distinct_id: crypto.randomUUID(),
+        properties: enterpriseAnalyticsProperties(lead),
         timestamp: new Date().toISOString(),
       }),
     });

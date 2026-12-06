@@ -199,6 +199,15 @@ async function notifySlack(
   }
 }
 
+/** What PostHog receives about a support request: no name, email, or message. */
+function supportAnalyticsProperties(ticket: SupportRequest) {
+  return {
+    source: ticket.source,
+    topic: ticket.topic,
+    $process_person_profile: false,
+  };
+}
+
 async function capturePostHog(
   ticket: SupportRequest,
 ): Promise<{ ok: true } | { ok: false; error: Error }> {
@@ -209,18 +218,10 @@ async function capturePostHog(
       body: JSON.stringify({
         api_key: POSTHOG_PROJECT_KEY,
         event: "cmux_support_request_submitted",
-        distinct_id: ticket.email,
-        properties: {
-          ...ticket,
-          emailDomain: emailDomain(ticket.email),
-          $set: {
-            email: ticket.email,
-            ...(ticket.name ? { name: ticket.name } : {}),
-          },
-          $set_once: {
-            support_contacted_at: new Date().toISOString(),
-          },
-        },
+        // A fresh id and no person profile: the request itself goes by email,
+        // so PostHog gets only that one was sent, never who sent it or what it says.
+        distinct_id: crypto.randomUUID(),
+        properties: supportAnalyticsProperties(ticket),
         timestamp: new Date().toISOString(),
       }),
     });
