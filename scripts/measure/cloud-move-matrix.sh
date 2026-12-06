@@ -128,6 +128,20 @@ launch_env=()
 # cmux's model router, its apiKeyHelper the copy's own `cmux auth token`, so the copy's cmux sign-in (the dogfood
 # account, whose team has Claude attached) signs each call. The claude rows run on it; when the add is refused, they
 # run on plain claude and the refusal is in the report.
+# A codex profile naming the installed program: the managed install wrote codex-runtime/current/codex under the
+# copy's acpmux home and reported installed:true, yet the copy's daemon never offered a codex family (run 47602200406:
+# every codex row 'unknown harness "codex"; families: chief, claude, unii; profiles: chief, claude, cmm-claude, unii').
+# The copy does read its harness profiles (cmm-claude was offered), so the profile points --harness codex at the program.
+if [[ ",$harness," == *",codex,"* && -s "$out/harness-install-codex.log" ]]; then
+  codex_bin="$(tail -n 1 "$out/harness-install-codex.log" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")' 2>/dev/null || true)"
+  if [[ -x "$codex_bin" ]]; then
+    if "$cli" acp harness add codex --example codex --command "$codex_bin" --force >"$out/codex-profile.log" 2>&1; then
+      echo "CMM codex profile: $codex_bin"
+    else
+      echo "CMM codex profile refused: $(tail -n 1 "$out/codex-profile.log")"
+    fi
+  fi
+fi
 claude_profile=()
 # cmux models is a cmux platform's /v1/inference (acpmux byo_endpoint::is_cmux_models_url); the add moves it to the
 # platform that issued the copy's token. Any other URL is a plain endpoint with no key (run 47583277018: "no key",
