@@ -31,50 +31,34 @@ nonisolated enum CEFWindowRefusal: Equatable, Sendable {
 }
 
 nonisolated enum CEFWindowPolicy {
+    /// The one decision for every window Chromium wants to open, from Rust (cmux-browser-rules `links.rs`, op
+    /// `browser_rules_window_decide`: popups keep `.popup`, a page's link request goes through the link mapping,
+    /// the window is the source's, else the last shown, else a visible one of the same store). Refused when the
+    /// library gives no answer.
     static func decide(_ request: CEFWindowRequest, candidates: [CEFWindowCandidate],
                        links: CEFLinkContext = CEFLinkContext()) -> CEFWindowDecision {
-        if request.kind == .offTheRecord || request.disposition == .offTheRecord {
-            return .openOffTheRecord(url: request.url)
+        var context: [String: Any] = ["mapping": links.mapping.wire, "now": links.now]
+        if request.sourceBrowser != 0, let click = links.clicks[request.sourceBrowser] {
+            context["click"] = ["gesture": click.gesture.rawValue, "timestamp": click.timestamp]
         }
-        let disposition: BrowserNewTabDisposition
-        switch placement(for: request, links: links) {
-        case .tab(let tab): disposition = tab
-        case .opener: return .loadInSource(url: request.url)
-        case .download: return .downloadInSource(url: request.url)
-        case .chromium: disposition = .foregroundTab
+        let reply = BrowserLinkRulesFFI.rules("window_decide", [
+            "request": ["kind": request.kind.rawValue, "disposition": request.disposition.rawValue,
+                        "sourceBrowser": request.sourceBrowser, "url": request.url, "userGesture": request.userGesture,
+                        "profilePath": request.profilePath, "persistentProfile": request.persistentProfile] as [String: Any],
+            "candidates": candidates.map { ["anchor": $0.anchor, "profilePath": $0.profilePath, "holdsSource": $0.holdsSource,
+                                            "lastShown": $0.lastShown, "visible": $0.visible] as [String: Any] },
+            "links": context,
+        ]) as? [String: Any]
+        guard let (key, value) = reply?.first, let fields = value as? [String: Any] else { return .refuse(.noWindow) }
+        let url = fields["url"] as? String ?? ""
+        let disposition = (fields["disposition"] as? String).flatMap(BrowserNewTabDisposition.init(rawValue:)) ?? .foregroundTab
+        switch key {
+        case "insert": return .insert(anchor: Int32(fields["anchor"] as? Int ?? 0), disposition: disposition)
+        case "openInNewTab": return .openInNewTab(url: url, disposition: disposition)
+        case "loadInSource": return .loadInSource(url: url)
+        case "downloadInSource": return .downloadInSource(url: url)
+        case "openOffTheRecord": return .openOffTheRecord(url: url)
+        default: return .refuse(.noWindow)
         }
-        let sameProfile = candidates.filter { $0.profilePath == request.profilePath }
-        let chosen = sameProfile.first(where: \.holdsSource)
-            ?? sameProfile.first(where: \.lastShown)
-            ?? sameProfile.first(where: \.visible)
-            ?? sameProfile.first
-        guard let chosen else {
-            guard request.persistentProfile else { return .refuse(.noWindow) }
-            return .openInNewTab(url: request.url, disposition: disposition)
-        }
-        return .insert(anchor: chosen.anchor, disposition: disposition)
-    }
-
-    /// Popups (window features, popup windows) keep `.popup`, so a host that
-    /// shows them in a small floating pane can. A page's link request (a
-    /// tab, or a window with a source tab, such as Shift-click) goes
-    /// through the link mapping (`CEFLinkClicks`); everything else (Chromium's
-    /// own UI, `chrome.windows.create` from an extension background) is a
-    /// selected tab. `.opener` and `.download` need the source tab.
-    static func placement(for request: CEFWindowRequest, links: CEFLinkContext) -> CEFLinkPlacement {
-        let placement: CEFLinkPlacement
-        switch request.kind {
-        case .popup: return .tab(.popup)
-        case .offTheRecord: return .tab(.foregroundTab)
-        case .window, .app:
-            guard request.sourceBrowser != 0, request.disposition.isLinkClick else { return .tab(.foregroundTab) }
-            placement = links.placement(for: request.disposition, source: request.sourceBrowser, userGesture: request.userGesture)
-        case .tab:
-            placement = links.placement(for: request.disposition, source: request.sourceBrowser, userGesture: request.userGesture)
-        }
-        if placement == .opener || placement == .download, request.sourceBrowser == 0 || request.url.isEmpty {
-            return .tab(.foregroundTab)
-        }
-        return placement
     }
 }
