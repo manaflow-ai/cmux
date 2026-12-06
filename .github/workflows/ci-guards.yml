@@ -298,6 +298,14 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_checks_receipt.py
 
+      - name: Validate fast checks lower an exported CARGO_BUILD_JOBS to the slot's memory
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fast_checks_cargo_mem_clamp.py
+
+      - name: Validate fast checks free the cargo target dir's disk before a build
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fast_checks_cargo_disk_room.py
+
       - name: Validate fast checks install every locked Bun workspace
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_checks_bun_workspaces.py
