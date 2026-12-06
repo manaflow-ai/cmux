@@ -39,7 +39,10 @@ INPUT = re.compile(r"^inputs\.[A-Za-z0-9_-]+$")
 # The persistent Linux pool's label (cmux-linux): a runner group, not one size, so naming it
 # literally is reading the pool. Only this exact label; any other literal still fails.
 # cmux-lane-host-linux is the owned lane-host pool, also a runner group (#70563 moved ci-guards' light jobs to it).
-POOL_LABELS = frozenset({"'cmux-linux'", "'cmux-lane-host-linux'"})
+# cmux-lane-host-rollup is its one-idle-slot reserve for needs-only rollup jobs (ci-status, macos-status; cmux-infra
+# lane_host_runners.py ROLLUP_LABEL). Leo, 2026-12-05: "never accept these waits at face value": ci-status waited an hour
+# behind the heavy jobs on the pool they share.
+POOL_LABELS = frozenset({"'cmux-linux'", "'cmux-lane-host-linux'", "'cmux-lane-host-rollup'"})
 POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*\)\.([A-Za-z0-9_]+)")
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
@@ -414,6 +417,18 @@ class WorkflowTests(unittest.TestCase):
     def test_every_pinned_entry_says_why(self) -> None:
         for path, (why, names) in PINNED.items():
             self.assertTrue(why.strip() and names, path)
+
+
+class RollupJobsRideTheRollupLabel(unittest.TestCase):
+    """A needs-only rollup never queues behind heavy jobs: ci-status and macos-status end on cmux-lane-host-rollup."""
+
+    def test_ci_status_and_macos_status(self):
+        root = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+        for fname, job in (("ci.yml", "ci-status"), ("ci-macos.yml", "macos-status")):
+            text = (root / fname).read_text()
+            body = text[text.index(f"\n  {job}:\n"):]
+            line = next(l for l in body.splitlines() if l.strip().startswith("runs-on:"))
+            self.assertTrue(line.rstrip().endswith("|| \x27cmux-lane-host-rollup\x27 }}"), (fname, job, line))
 
 
 if __name__ == "__main__":
