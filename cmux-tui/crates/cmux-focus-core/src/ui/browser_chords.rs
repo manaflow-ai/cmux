@@ -163,16 +163,6 @@ pub fn is_browser_only_chord(key: &TypedKey, chords: &BrowserOnlyChords) -> bool
     [&chords.back, &chords.forward].into_iter().flatten().any(|chord| typed.contains(chord))
 }
 
-/// The page-history action of a browser-only chord, for a page with its own
-/// history (history.md 4.2b).
-pub fn page_history_action(key: &TypedKey, chords: &BrowserOnlyChords) -> Option<&'static str> {
-    let typed = key.shortcuts();
-    [(&chords.back, "focusHistoryBack"), (&chords.forward, "focusHistoryForward")]
-        .into_iter()
-        .find(|(chord, _)| chord.as_ref().is_some_and(|chord| typed.contains(chord)))
-        .map(|(_, action)| action)
-}
-
 #[cfg(test)]
 #[path = "browser_chords_tests.rs"]
 mod tests;

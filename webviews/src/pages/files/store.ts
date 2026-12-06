@@ -1,48 +1,83 @@
-// The Files page's state owner: the root folder, each listed folder's children, which folders are
-// expanded and which row is selected. Folders list on first expand and again on refresh. React reads
-// it through `useSyncExternalStore`.
+// The Files page's state owner: right-sidebar hierarchical tree, navigation history (Back/Forward),
+// recents, active file document (Monaco, Markdown, or Image), file creation, and hash-checked save.
 import type { PageClient } from "../shared/pageClient";
 import { OWNER_SENTENCE, userMessage } from "../shared/userMessage";
+import {
+  CLIPBOARD_WRITE,
+  FilesOps,
+  type FileEntry,
+  type FileReadResult,
+  type FileSaveResult,
+  type GitBadge,
+  type Listing,
+  type MarkdownViewMode,
+  type RootInfo,
+} from "./types";
 
-/** The file tree's owner words these refusals for the person (FileTreeStrings), and the host
- *  words a clipboard write it refuses (RefusalStrings). */
 const SENTENCES = {
   "cmux.files.no_folder": OWNER_SENTENCE,
   "cmux.files.open_failed": OWNER_SENTENCE,
   "cmux.files.unavailable": OWNER_SENTENCE,
   "cmux.app.user_only": OWNER_SENTENCE,
 } as const;
-import { CLIPBOARD_WRITE, FilesOps, type FileEntry, type Listing, type RootInfo } from "./types";
 
 export interface FolderState {
   entries?: FileEntry[];
   truncated?: boolean;
   loading: boolean;
-  /** Why the folder did not list, in plain words. */
   failed?: string;
 }
 
-/** One visible row: an entry at `depth` (0 for the root's children). */
 export interface Row {
   path: string;
   name: string;
   kind: FileEntry["kind"];
   depth: number;
   expanded: boolean;
+  git?: GitBadge;
+}
+
+export interface ActiveFileState {
+  path: string;
+  name: string;
+  text: string;
+  savedText: string;
+  hash: string;
+  /** Incremented only on disk loads (`readFile`), never on `saveActive`, so saves keep editor state. */
+  loadSeq: number;
+  size: number;
+  binary: boolean;
+  readOnly: boolean;
+  readOnlyReason?: string;
+  dataUrl?: string;
+  loading: boolean;
+  saving: boolean;
+  dirty: boolean;
+  error?: string;
+}
+
+export interface SearchHit {
+  path: string;
+  name: string;
+  folder: string;
+  kind: FileEntry["kind"];
+  git?: GitBadge;
 }
 
 export interface FilesSnapshot {
   root?: RootInfo;
-  /** Why the page has no folder (no tab folder, not a repository, an old session host). */
   failed?: string;
-  /** The page has no host to ask; the page says so in its own words. */
   unavailable?: boolean;
-  /** Why the last file did not open; the next selection clears it. */
   notice?: string;
   rows: Row[];
   folders: ReadonlyMap<string, FolderState>;
   expanded: ReadonlySet<string>;
   selected?: string;
+  activeFile: ActiveFileState | null;
+  mdMode: MarkdownViewMode;
+  recents: readonly string[];
+  canGoBack: boolean;
+  canGoForward: boolean;
 }
 
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
@@ -50,26 +85,62 @@ const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
 
 export const joinPath = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 export const parentPath = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+const MAX_RECENTS = 8;
+const MAX_DRAFTS = 20;
+const MAX_HISTORY = 50;
+
+function readStoredRecents(folder: string): string[] {
+  try {
+    const raw = localStorage.getItem(`cmux.files.recents:${folder}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string").slice(0, MAX_RECENTS) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredRecents(folder: string, items: readonly string[]): void {
+  try {
+    localStorage.setItem(`cmux.files.recents:${folder}`, JSON.stringify(items.slice(0, MAX_RECENTS)));
+  } catch {
+    // Storage unavailable in isolated origin; keep recents in memory.
+  }
+}
 
 export class FilesStore {
   private root?: RootInfo;
   private failed?: string;
   private unavailable = false;
   private notice?: string;
-  /** The latest `list` request per folder: an older reply that lands after a newer one is dropped.
-   * Ids count up across the page, so a folder listed again after it was forgotten never reuses one. */
   private requests = new Map<string, number>();
   private lastRequest = 0;
+  private readSeq = 0;
   private folders = new Map<string, FolderState>();
   private expanded = new Set<string>();
   private selected?: string;
-  /** Changes whenever navigation changes the context for an in-flight open. */
+  private activeFile: ActiveFileState | null = null;
+  private mdMode: MarkdownViewMode = "preview";
+  private recents: string[] = [];
+  private history: (string | null)[] = [null];
+  private historyIndex = 0;
+  private drafts = new Map<string, { text: string; baseHash: string }>();
+  private prefetchedSearch = false;
   private selectionEpoch = 0;
-  /** Every open gets a unique token, including retries of the same path. */
   private openAttempt = 0;
-  /** The latest copy: an older one's late failure is not the notice for what is on screen now. */
   private copyAttempt = 0;
-  private snapshot: FilesSnapshot = { rows: [], folders: this.folders, expanded: new Set() };
+  private snapshot: FilesSnapshot = {
+    rows: [],
+    folders: this.folders,
+    expanded: new Set(),
+    activeFile: null,
+    mdMode: "preview",
+    recents: [],
+    canGoBack: false,
+    canGoForward: false,
+  };
   private listeners = new Set<() => void>();
 
   constructor(
@@ -94,16 +165,47 @@ export class FilesStore {
     } catch (error) {
       return this.fail(userMessage(error, SENTENCES));
     }
+    this.recents = readStoredRecents(this.root.folder);
     this.emit();
     await this.list("");
-    const first = this.rows()[0];
-    if (first && this.selected === undefined) this.select(first.path);
   }
 
-  /** Lists `path` again, and every expanded folder under it. */
   async refresh(): Promise<void> {
-    const folders = ["", ...[...this.expanded].sort()];
-    await Promise.all(folders.map((folder) => this.list(folder)));
+    const unique = new Set<string>(["", ...this.expanded]);
+    await Promise.all([...unique].sort().map((folder) => this.list(folder)));
+  }
+
+  /** Lazily loads top-level folders once when the user searches so nested files show up in quick search. */
+  prefetchForSearch(): void {
+    if (this.prefetchedSearch) return;
+    this.prefetchedSearch = true;
+    const topDirs = (this.folders.get("")?.entries ?? []).filter((e) => e.kind === "directory").slice(0, 18);
+    for (const dir of topDirs) {
+      if (!this.folders.get(dir.name)?.entries) void this.list(dir.name);
+    }
+  }
+
+  searchEntries(query: string): SearchHit[] {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const hits: SearchHit[] = [];
+    for (const [folder, state] of this.folders.entries()) {
+      for (const entry of state.entries ?? []) {
+        const path = joinPath(folder, entry.name);
+        const hay = path.toLowerCase();
+        if (hay.includes(q)) {
+          hits.push({ path, name: entry.name, folder, kind: entry.kind, ...(entry.git ? { git: entry.git } : {}) });
+        }
+      }
+    }
+    hits.sort((a, b) => {
+      const aStarts = a.name.toLowerCase().startsWith(q) ? 0 : 1;
+      const bStarts = b.name.toLowerCase().startsWith(q) ? 0 : 1;
+      if (aStarts !== bStarts) return aStarts - bStarts;
+      if (a.kind !== b.kind) return a.kind === "file" ? -1 : 1;
+      return a.path.localeCompare(b.path);
+    });
+    return hits.slice(0, 40);
   }
 
   select(path: string | undefined): void {
@@ -112,25 +214,148 @@ export class FilesStore {
     this.emit();
   }
 
+  openFile(path: string, { pushHistory = true }: { pushHistory?: boolean } = {}): void {
+    const clean = path.replace(/^\/+/, "");
+    if (!clean) return;
+    if (this.activeFile?.path === clean && !this.activeFile.error) {
+      this.setSelection(clean);
+      this.emit();
+      return;
+    }
+    this.stashActiveDraft();
+    this.setSelection(clean);
+    this.expandAncestors(clean);
+    if (pushHistory && this.history[this.historyIndex] !== clean) {
+      this.history = [...this.history.slice(0, this.historyIndex + 1), clean].slice(-MAX_HISTORY);
+      this.historyIndex = this.history.length - 1;
+    }
+    this.recordRecent(clean);
+    this.emit();
+    void this.readFile(clean, baseName(clean));
+  }
+
+  goHome({ pushHistory = true }: { pushHistory?: boolean } = {}): void {
+    this.stashActiveDraft();
+    this.readSeq++;
+    this.activeFile = null;
+    if (pushHistory && this.history[this.historyIndex] !== null) {
+      this.history = [...this.history.slice(0, this.historyIndex + 1), null].slice(-MAX_HISTORY);
+      this.historyIndex = this.history.length - 1;
+    }
+    this.emit();
+  }
+
+  goBack(): void {
+    if (this.historyIndex <= 0) return;
+    this.historyIndex--;
+    const target = this.history[this.historyIndex] ?? null;
+    if (target === null) this.goHome({ pushHistory: false });
+    else this.openFile(target, { pushHistory: false });
+  }
+
+  goForward(): void {
+    if (this.historyIndex >= this.history.length - 1) return;
+    this.historyIndex++;
+    const target = this.history[this.historyIndex] ?? null;
+    if (target === null) this.goHome({ pushHistory: false });
+    else this.openFile(target, { pushHistory: false });
+  }
+
+  async createFile(folder: string, rawName: string): Promise<boolean> {
+    const name = rawName.trim().replace(/^\/+|\/+$/g, "");
+    if (!name || name.includes("/") || name.includes("..") || !this.client) return false;
+    const targetPath = joinPath(folder, name);
+    this.notice = undefined;
+    try {
+      await this.client.call<FileSaveResult>(FilesOps.save, {
+        path: targetPath,
+        text: "",
+      });
+      if (folder) this.expanded.add(folder);
+      await this.list(folder);
+      this.openFile(targetPath);
+      return true;
+    } catch (error) {
+      this.notice = userMessage(error, SENTENCES);
+      this.emit();
+      return false;
+    }
+  }
+
+  setMarkdownMode(mdMode: MarkdownViewMode): void {
+    if (this.mdMode === mdMode) return;
+    this.mdMode = mdMode;
+    this.emit();
+  }
+
+  setDraft(text: string): void {
+    if (!this.activeFile || this.activeFile.readOnly) return;
+    const dirty = text !== this.activeFile.savedText;
+    if (this.activeFile.text === text && this.activeFile.dirty === dirty) return;
+    this.activeFile = { ...this.activeFile, text, dirty, error: undefined };
+    this.emit();
+  }
+
+  async saveActive(): Promise<void> {
+    const file = this.activeFile;
+    if (!file || !this.client || file.readOnly || file.saving || !file.dirty) return;
+    const targetPath = file.path;
+    const textToSave = file.text;
+    const baseHash = file.hash;
+    const seq = this.readSeq;
+    this.activeFile = { ...file, saving: true, error: undefined };
+    this.emit();
+    try {
+      const saved = await this.client.call<FileSaveResult>(FilesOps.save, {
+        path: targetPath,
+        text: textToSave,
+        baseHash,
+      });
+      if (this.readSeq !== seq || this.activeFile?.path !== targetPath) return;
+      const stillDirty = this.activeFile.text !== textToSave;
+      if (!stillDirty) this.drafts.delete(targetPath);
+      this.notice = undefined;
+      this.activeFile = {
+        ...this.activeFile,
+        hash: saved.hash,
+        savedText: textToSave,
+        saving: false,
+        dirty: stillDirty,
+        error: undefined,
+      };
+      this.emit();
+    } catch (error) {
+      if (this.readSeq !== seq || this.activeFile?.path !== targetPath) return;
+      this.notice = userMessage(error, SENTENCES);
+      this.activeFile = {
+        ...this.activeFile,
+        saving: false,
+      };
+      this.emit();
+    }
+  }
+
   toggle(path: string): void {
     if (this.expanded.has(path)) this.collapse(path);
     else this.expand(path);
   }
 
   expand(path: string): void {
-    if (this.expanded.has(path)) return;
-    this.expanded.add(path);
-    this.emit();
+    if (!path) return;
+    if (!this.expanded.has(path)) {
+      this.expanded.add(path);
+      this.emit();
+    }
     if (!this.folders.get(path)?.entries) void this.list(path);
   }
 
   collapse(path: string): void {
     if (!this.expanded.delete(path)) return;
-    // The selection never hides inside a collapsed folder.
     if (this.selected?.startsWith(`${path}/`)) this.setSelection(path);
     this.emit();
   }
 
+  /** Opens a file in its own dedicated cmux editor/markdown tab. */
   async open(path: string): Promise<void> {
     const epoch = this.selectionEpoch;
     const attempt = ++this.openAttempt;
@@ -153,12 +378,9 @@ export class FilesStore {
       if (!this.writeClipboard) throw new Error("no page clipboard");
       await this.writeClipboard(text);
     } catch {
-      // The page's clipboard refused (or is not there): the host writes it. When it cannot either,
-      // the person is told, not left to paste what was never copied.
       try {
         await this.client?.call(CLIPBOARD_WRITE, { text });
       } catch (error) {
-        // A newer copy, another selection or an open began meanwhile: this failure is stale.
         if (attempt !== this.copyAttempt || epoch !== this.selectionEpoch || opened !== this.openAttempt) return;
         this.notice = userMessage(error, SENTENCES);
         this.emit();
@@ -170,6 +392,110 @@ export class FilesStore {
     return this.root ? (path ? `${this.root.folder}/${path}` : this.root.folder) : undefined;
   }
 
+  showNotice(message: string): void {
+    this.notice = message;
+    this.emit();
+  }
+
+  clearNotice(): void {
+    if (!this.notice) return;
+    this.notice = undefined;
+    this.emit();
+  }
+
+  private expandAncestors(filePath: string): void {
+    const parts = filePath.split("/").filter(Boolean);
+    let cur = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      cur = cur ? `${cur}/${parts[i]}` : parts[i]!;
+      this.expanded.add(cur);
+      if (!this.folders.get(cur)?.entries) void this.list(cur);
+    }
+  }
+
+  private recordRecent(path: string): void {
+    this.recents = [path, ...this.recents.filter((item) => item !== path)].slice(0, MAX_RECENTS);
+    if (this.root) writeStoredRecents(this.root.folder, this.recents);
+  }
+
+  private stashActiveDraft(): void {
+    const file = this.activeFile;
+    if (!file || file.loading || file.readOnly) return;
+    if (!file.dirty) {
+      this.drafts.delete(file.path);
+      return;
+    }
+    this.drafts.delete(file.path);
+    this.drafts.set(file.path, { text: file.text, baseHash: file.hash });
+    while (this.drafts.size > MAX_DRAFTS) {
+      const oldest = this.drafts.keys().next().value;
+      if (oldest === undefined) break;
+      this.drafts.delete(oldest);
+    }
+  }
+
+  private async readFile(path: string, name: string): Promise<void> {
+    if (!this.client) return;
+    const seq = ++this.readSeq;
+    this.activeFile = {
+      path,
+      name,
+      text: "",
+      savedText: "",
+      hash: "",
+      loadSeq: seq,
+      size: 0,
+      binary: false,
+      readOnly: true,
+      loading: true,
+      saving: false,
+      dirty: false,
+    };
+    this.emit();
+    try {
+      const result = await this.client.call<FileReadResult>(FilesOps.read, { path });
+      if (this.readSeq !== seq) return;
+      const resolvedPath = result.path || path;
+      const stashed = !result.binary && !result.readOnly ? this.drafts.get(resolvedPath) : undefined;
+      const restored = stashed && stashed.baseHash === result.hash ? stashed.text : undefined;
+      this.activeFile = {
+        path: resolvedPath,
+        name: result.name || name,
+        text: restored ?? result.text,
+        savedText: result.text,
+        hash: result.hash,
+        loadSeq: seq,
+        size: result.size,
+        binary: result.binary,
+        readOnly: result.readOnly,
+        ...(result.readOnlyReason ? { readOnlyReason: result.readOnlyReason } : {}),
+        ...(result.dataUrl ? { dataUrl: result.dataUrl } : {}),
+        loading: false,
+        saving: false,
+        dirty: restored !== undefined && restored !== result.text,
+      };
+      this.emit();
+    } catch (error) {
+      if (this.readSeq !== seq) return;
+      this.activeFile = {
+        path,
+        name,
+        text: "",
+        savedText: "",
+        hash: "",
+        loadSeq: seq,
+        size: 0,
+        binary: false,
+        readOnly: true,
+        loading: false,
+        saving: false,
+        dirty: false,
+        error: userMessage(error, SENTENCES),
+      };
+      this.emit();
+    }
+  }
+
   private async list(path: string): Promise<void> {
     if (!this.client) return;
     const request = ++this.lastRequest;
@@ -178,7 +504,6 @@ export class FilesStore {
     try {
       const listing = await this.client.call<Listing>(FilesOps.list, { path });
       if (this.requests.get(path) !== request) return;
-      // A truncated listing is only a partial view; entries omitted from it may still exist.
       if (!listing.truncated) this.forgetGone(path, listing.entries);
       this.setFolder(path, { entries: listing.entries, truncated: listing.truncated, loading: false });
     } catch (error) {
@@ -188,7 +513,6 @@ export class FilesStore {
     }
   }
 
-  /** Drops what `folder` no longer holds as a folder: its expansion, listing and anything under it. */
   private forgetGone(folder: string, entries: FileEntry[]): void {
     const present = new Set(entries.map((entry) => joinPath(folder, entry.name)));
     const kept = new Set(
@@ -196,7 +520,6 @@ export class FilesStore {
     );
     const known = new Set([...this.expanded, ...this.folders.keys()]);
     const gone = [...known].filter((path) => path !== folder && parentPath(path) === folder && !kept.has(path));
-    // A selected file has no folder state, so a deleted one is reconciled here as well.
     const selectedGone =
       this.selected !== undefined && parentPath(this.selected) === folder && !present.has(this.selected);
     if (gone.length === 0 && !selectedGone) return;
@@ -229,14 +552,20 @@ export class FilesStore {
     this.emit();
   }
 
-  /** The visible rows, depth first, in the session host's order (folders first, then by name). */
   private rows(): Row[] {
     const rows: Row[] = [];
     const walk = (folder: string, depth: number) => {
       for (const entry of this.folders.get(folder)?.entries ?? []) {
         const path = joinPath(folder, entry.name);
         const expanded = entry.kind === "directory" && this.expanded.has(path);
-        rows.push({ path, name: entry.name, kind: entry.kind, depth, expanded });
+        rows.push({
+          path,
+          name: entry.name,
+          kind: entry.kind,
+          depth,
+          expanded,
+          ...(entry.git ? { git: entry.git } : {}),
+        });
         if (expanded) walk(path, depth + 1);
       }
     };
@@ -245,8 +574,6 @@ export class FilesStore {
   }
 
   private emit(): void {
-    // A selection or a notice keeps the rows and the open folders as they were: only a listing or an
-    // expansion walks every row again, so a key press costs the same at any folder size.
     const previous = this.snapshot;
     const same = previous.folders === this.folders && sameSet(previous.expanded, this.expanded);
     this.snapshot = {
@@ -258,6 +585,11 @@ export class FilesStore {
       folders: this.folders,
       expanded: same ? previous.expanded : new Set(this.expanded),
       selected: this.selected,
+      activeFile: this.activeFile,
+      mdMode: this.mdMode,
+      recents: this.recents,
+      canGoBack: this.historyIndex > 0,
+      canGoForward: this.historyIndex < this.history.length - 1,
     };
     for (const listener of this.listeners) listener();
   }

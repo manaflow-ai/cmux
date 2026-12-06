@@ -83,7 +83,6 @@
     "agent-session/acpmux/turnChanges/turnShotFixtures.ts": 1,
     "agent-session/shared/AgentMark.tsx": 1,
     "apps/scene/SceneRenderer.tsx": 1,
-    "browser-chrome/cookie-import/CookieImportCard.gallery.tsx": 1,
     "file-icons.tsx": 1,
     "file-tree-stats.ts": 2,
     "gallery/fixtures/ChromeHeaderMenus.tsx": 1,

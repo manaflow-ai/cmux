@@ -514,9 +514,13 @@ fn a_join_the_daemon_never_answers_is_redialed_in_seconds_and_backs_off() {
 fn a_handshake_the_daemon_never_answers_is_redialed_in_seconds_and_backs_off() {
     use super::client::{HANDSHAKE_REDIAL, handshake_stalled, handshake_wait};
     assert_eq!(handshake_wait(0), HANDSHAKE_REDIAL);
-    assert!(HANDSHAKE_REDIAL <= Duration::from_secs(5), "{HANDSHAKE_REDIAL:?}");
+    // The start's budget (cmux#73990): a stalled first dial costs a Cloud start at most 2 s.
+    assert!(HANDSHAKE_REDIAL <= Duration::from_secs(2), "{HANDSHAKE_REDIAL:?}");
+    // The next attempt still waits past a slow daemon's p99 (2.75 s), so it is reached.
+    assert!(handshake_wait(1) >= Duration::from_millis(2_750), "{:?}", handshake_wait(1));
     assert_eq!(handshake_wait(1), HANDSHAKE_REDIAL * 2);
-    assert_eq!(handshake_wait(2), Duration::from_secs(15));
+    assert_eq!(handshake_wait(2), HANDSHAKE_REDIAL * 4);
+    assert_eq!(handshake_wait(3), Duration::from_secs(15));
     assert_eq!(handshake_wait(40), Duration::from_secs(15));
     assert!(!handshake_stalled(&Failure::retry(Step::Handshake, "the handshake timed out")));
 }
