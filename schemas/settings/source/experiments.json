@@ -987,7 +987,7 @@
             "text": "Hide Resuming… and connection waits that end within 10 seconds."
           },
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "keywords": [
             "labs",
             "experiments",
