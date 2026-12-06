@@ -167,10 +167,10 @@ _BATCH = {}
 
 def index_blob(root, rel):
     """REL's blob in ROOT's index, through one `git cat-file --batch` per ROOT, or None. One process for every read:
-    a `git cat-file blob :PATH` each opened the repository again (its ~1,000 promisor packs listed per process), and
-    hot-verify's plan read webviews/ that way, file by file, for 40+ min on cmux9s-mac-mini (2026-12-06, look
-    c0dea465, cmux#42456) once its batch prefetch had timed out. A dead or confused reader falls back to the old
-    one-shot read for that file."""
+    a `git cat-file blob :PATH` each opened the repository again (its ~1,000 promisor packs listed per process), and a
+    sparse blob-less checkout read webviews/ that way, file by file, for 40+ min (2026-12-06). 300 files: 11.3 s one
+    process each, 0.1 s through one --batch. A dead or confused reader falls back to the old one-shot read for that
+    file."""
     proc = _BATCH.get(root)
     if proc is None or proc.poll() is not None:
         try:
@@ -193,8 +193,10 @@ def index_blob(root, rel):
         except (OSError, ValueError):
             pass
         _BATCH[root] = None  # out of step: never read another answer from it
-        with __import__("contextlib").suppress(OSError):
+        try:
             proc.kill()
+        except OSError:
+            pass
     blob = subprocess.run(["git", "-C", root, "cat-file", "blob", f":{rel}"], capture_output=True)
     return blob.stdout if blob.returncode == 0 else None
 
