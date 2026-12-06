@@ -19,6 +19,16 @@ public nonisolated struct ActionID: RawRepresentable, Hashable, Sendable, Expres
     }
 
     public var description: String { rawValue }
+
+    /// Whether running this action opens a new tab/window that accepts rapid Cmd-T type-ahead transfer.
+    public var opensNewTab: Bool {
+        Self.newTabActions.contains(self)
+    }
+
+    private static let newTabActions: Set<ActionID> = [
+        "newTab", "newTabPage", "newTab.default",
+        "newTab.toRight", "newTab.afterCurrent", "newTab.atStart", "newTab.atEnd", "newWindow",
+    ]
 }
 
 /// A key equivalent plus modifiers. `key` uses NSMenuItem key-equivalent

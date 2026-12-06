@@ -5,13 +5,8 @@
 
 use super::*;
 
-/// The most user messages read back before the page: steers into the turn are user messages too,
-/// and the opener is the newest that is not one. The pane's own read asks the same. The read stops
-/// at the opener, so an attach reads one turn back, not this many.
-const PROMPTS_READ: usize = 16;
-
 /// The opener as an `_acpmux/event` value, `None` when the page needs none (it starts a turn, or
-/// holds the log from its start) or the read back finds none.
+/// holds the log from its start) or the log has no earlier turn opener.
 pub(super) fn turn_opener(
     hub: &Hub,
     session_id: &str,
@@ -24,10 +19,9 @@ pub(super) fn turn_opener(
     if first.seq <= 1 || starts_turn(first) {
         return None;
     }
-    // The newest prompt that opens a turn, read back no further than it: a page of all 16 read
-    // 16 turns on every attach (`Hub::newest_prompt_where`).
-    let opener =
-        hub.newest_prompt_where(session_id, first.seq, PROMPTS_READ, &starts_turn).ok()??;
+    // Direct lookup via the per-segment turn-to-byte-offset index (`Hub::turn_opener_before`):
+    // seeks straight to the opening prompt directly and handles turns with any number of steers.
+    let opener = hub.turn_opener_before(session_id, first.seq).ok()??;
     Some(into_event_value(session_id, opener))
 }
 

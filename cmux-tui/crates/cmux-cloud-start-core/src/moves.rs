@@ -6,6 +6,7 @@
 
 pub mod asks;
 pub mod autosize;
+pub mod bridge;
 pub mod chat_moves;
 pub mod cli;
 pub mod folder;
@@ -22,5 +23,6 @@ pub mod seed;
 pub mod session_transfer;
 pub mod settle;
 pub mod sync_back;
+pub mod target_ask;
 pub mod targets;
 pub mod wait;

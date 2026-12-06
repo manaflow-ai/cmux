@@ -153,8 +153,9 @@ extension HomeChiefProfileView {
     @objc private func gateAction() {
         switch shownGate {
         case .paywall: onUpgrade()
-        case .planUnreadable: onRetryPlan()
         case .notSetUp, .noComputer: provision()
+        // No button: the plan is read again on its own (``followPlanRead(_:)``); a stray press moves nothing.
+        case .planUnreadable: break
         default: onMoveToCloud()
         }
     }

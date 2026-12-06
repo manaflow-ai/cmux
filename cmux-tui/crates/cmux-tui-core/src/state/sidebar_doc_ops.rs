@@ -55,14 +55,25 @@ pub(crate) fn ops_of(operation: &str, fields: &Map<String, Value>) -> anyhow::Re
         let ops: Vec<Op> = serde_json::from_value(ops)
             .map_err(|error| anyhow::anyhow!("bad request: ops: {error}"))?;
         anyhow::ensure!(ops.len() <= MAX_OPS, "bad request: too_many");
-        return Ok(ops);
+        return client_ops(ops);
     }
     let tag = operation.strip_prefix("sidebar.").context("not a sidebar operation")?;
     let mut object = fields.clone();
     object.insert("op".into(), Value::String(tag.into()));
     let op: Op = serde_json::from_value(Value::Object(object))
         .map_err(|error| anyhow::anyhow!("bad request: {error}"))?;
-    Ok(vec![op])
+    client_ops(vec![op])
+}
+
+/// A client's ops, without `machine.forget`: only the daemon's
+/// `forget-session` forgets a machine (it never names this Mac), so no
+/// client can drop a live machine's section and placements.
+fn client_ops(ops: Vec<Op>) -> anyhow::Result<Vec<Op>> {
+    anyhow::ensure!(
+        !ops.iter().any(|op| matches!(op, Op::MachineForget { .. })),
+        "bad request: machine.forget is forget-session's"
+    );
+    Ok(ops)
 }
 
 /// When `ops` hold a `reset` or an `unpin`, append a `close` of this machine's placed
@@ -247,6 +258,39 @@ fn op_kind(op: &Op) -> String {
 }
 
 impl Mux {
+    /// Take a forgotten machine's rows out of the sidebar document
+    /// ([`Op::MachineForget`]): its machine section with everything in it,
+    /// and every placement of its workspaces in Pinned and custom sections.
+    /// `forget-session` runs it, so a machine that is gone for good (a
+    /// deleted Cloud machine, a forgotten SSH computer or server) leaves no
+    /// section behind (issue 74711: 55 sections of deleted Cloud machines).
+    /// This machine's own session is never forgotten here. `None` when the
+    /// store has no document.
+    pub(crate) fn state_sidebar_forget_machine(
+        &self,
+        session: &str,
+    ) -> anyhow::Result<Option<StateCommit>> {
+        if !self.read_registry_state(store::is_migrated)? {
+            return Ok(None);
+        }
+        let operation = "sidebar.machine.forget";
+        let fingerprint = json!({"operation": operation, "session_id": session});
+        let session = session.to_string();
+        self.commit_sidebar_ops(
+            &WorkspaceMutation::daemon_local(operation),
+            operation,
+            &fingerprint,
+            move |transaction, _| {
+                let local = crate::state::values::local_registry_id(transaction)?;
+                if session == local {
+                    return Ok(Vec::new());
+                }
+                Ok(vec![Op::MachineForget { session_id: session }])
+            },
+        )
+        .map(Some)
+    }
+
     /// Commit `ops` of `operation` under `mutation`'s idempotency key.
     pub(crate) fn state_sidebar_apply(
         &self,

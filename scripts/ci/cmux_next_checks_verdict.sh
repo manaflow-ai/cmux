@@ -12,12 +12,12 @@ while IFS='|' read -r outcome name; do
   [[ -n "$outcome$name" ]] || continue
   [[ "$outcome" == success ]] && continue
   if [[ "$outcome" == failure && "${CMUX_NEXT_STYLE_GUARDS:-}" == warn ]] \
-    && grep -qxF -- "$name" <<<"${STYLE_CHECKS:-}"; then
+    && grep -qxF -- "$name" < <(printf '%s\n' "${STYLE_CHECKS:-}"); then
     warned+=("$name")
     continue
   fi
   failed+=("$name (${outcome:-not run})")
-done <<<"$OUTCOMES"
+done < <(printf '%s\n' "$OUTCOMES")
 # Why: docs/ci/cmux-next-workflow-notes.md#note-397
 if [[ "$EVENT_NAME" == push && "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ && ${#failed[@]} -gt 0 ]]; then
   current="$RUNNER_TEMP/cmux-next-red-checks.txt"
