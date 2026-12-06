@@ -155,7 +155,17 @@ jobs:
                   with urllib.request.urlopen(req, timeout=60) as r:
                       lines = [json.loads(x) for x in r.read().decode().splitlines() if x.strip()]
                   agg = defaultdict(lambda: [0.0, 0.0, ""])
+                  # Per project too: which deployment the requests and CPU belong to (FOCUS ResourceName,
+                  # else its Tags' project), so a spike names its source, not only its service.
+                  by_project = defaultdict(lambda: [0.0, 0.0, ""])
                   for c in lines:
+                      tags = c.get("Tags") or {}
+                      project = (c.get("ResourceName") or tags.get("ProjectName") or tags.get("projectName")
+                                 or c.get("ResourceId") or "-")
+                      p = by_project[(c.get("ServiceName") or c.get("ChargeDescription") or "?", str(project))]
+                      p[0] += float(c.get("ConsumedQuantity") or 0)
+                      p[1] += float(c.get("BilledCost") or 0)
+                      p[2] = c.get("ConsumedUnit") or p[2]
                       k = c.get("ServiceName") or c.get("ChargeDescription") or "?"
                       agg[k][0] += float(c.get("ConsumedQuantity") or 0)
                       agg[k][1] += float(c.get("BilledCost") or 0)
@@ -163,6 +173,9 @@ jobs:
                   for k, (q, cost, unit) in sorted(agg.items(), key=lambda x: -x[1][1]):
                       if q or cost:
                           rows.append(("Vercel", k, f"{q:,.2f} {unit}", f"billed ${cost:,.2f}"))
+                  for (k, project), (q, cost, unit) in sorted(by_project.items(), key=lambda x: -x[1][1])[:25]:
+                      if cost:
+                          rows.append(("Vercel by project", f"{k} / {project}", f"{q:,.2f} {unit}", f"billed ${cost:,.2f}"))
                   if not agg:
                       rows.append(("Vercel", "charges", "0", "no charge lines in the window"))
               except Exception as e:
