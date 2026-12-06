@@ -1258,9 +1258,11 @@ class PathRoutingStructure(unittest.TestCase):
     def test_push_head_preflight_skips_superseded_macos_jobs(self):
         jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
         preflight = jobs["push-head-preflight"]
-        self.assertIn("github.sha", preflight["steps"][0]["env"]["SHA"])
-        self.assertIn("git", preflight["steps"][0]["run"])
-        self.assertIn("ls-remote", preflight["steps"][0]["run"])
+        # tip-swift-admission runs first since cmux#73232; the head check is the step with id `head`.
+        head = next(step for step in preflight["steps"] if step.get("id") == "head")
+        self.assertIn("github.sha", head["env"]["SHA"])
+        self.assertIn("git", head["run"])
+        self.assertIn("ls-remote", head["run"])
         self.assertIn("current", preflight["outputs"])
         for job_id in ("macos-placement", "swift-test", "daemon-test", "generated-files", "release-compile", "cmux-scheme-compile"):
             job = jobs[job_id]
@@ -1674,6 +1676,8 @@ printf '%064d  cmux-tui-aarch64-apple-darwin\\n' 3
                    "MISSING": missing, "MALFORMED": str(malformed).lower(),
                    # needs.postmerge-batch.outputs.run (#67588): "true" unless a taken batch window covers the push.
                    "POSTMERGE_BATCH_RUN": "true",
+                   # steps.tip-swift-admission.outputs.covered (#73232): empty unless the tip admission covered Swift.
+                   "SWIFT_TIP_COVERED": "",
                    "HEAD_REPOSITORY": "outside/fork" if fork else "manaflow-ai/cmux",
                    "REPOSITORY": "manaflow-ai/cmux", "SERVER_URL": "https://github.com",
                    "GH_TOKEN": "fixture", "RUN_ID": "123", "API_URL": "https://api.github.com"}
@@ -1826,9 +1830,10 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
         # checks, path_route, the nightly-next requests and the web bundles take the one Linux label (cmux-linux)
         # now and never land on a mini. daemon-test-fleet, dev-release-fleet and swift-test-fleet name the frozen
         # gateway label since cmux#68646 (no variable picks it), and release-compile-fleet since cmux#70823, so no
-        # mini's reused workspace reaches them either.
+        # mini's reused workspace reaches them either, nor fast-tier-fleet-mac since its picker went
+        # (2026-12-05-fast-tier-grant-label.md).
         self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "dev-landing-compile",
-                                           "fast-tier", "fast-tier-fleet-mac", "generated-files",
+                                           "fast-tier", "generated-files",
                                            "release-compile", "swift-canary", "swift-test"])
 
 
@@ -3132,8 +3137,9 @@ FAST_LANE_CLAUSE = (
 )
 # While fast-tier-fleet (Linux, note-560) or its Mac fallback ran, the fast tier only reports its verdict from Linux (GatewayRunsOnlyTheFleetClient);
 # a step still queued (verdict `queued`) hands it back, and it runs on Blacksmith macOS.
-# The hand-back reads the Blacksmith switch as every owned fallback does: only `on` leaves the side lane label
-# here. Under `pr-rescue` a re-run reaches Blacksmith macOS only through the placement's dead-aware retry label
+# The hand-back takes the side lane label, else the Blacksmith pool, as every owned fallback does (cmux#75070
+# folded vars.CI_BLACKSMITH_MACOS and vars.CI_SIDE_LANE_LABELS, set nowhere, out of the expression).
+# Under `pr-rescue` a re-run reaches Blacksmith macOS only through the placement's dead-aware retry label
 # (cmux#44966: the plain fallback queued re-runs on a Blacksmith label with no runner online).
 FAST_TIER_REPORT_CLAUSE = (
     "(contains(fromJSON('[\"success\",\"failure\",\"cancelled\"]'), needs.fast-tier-fleet-mac.result) "
@@ -3143,9 +3149,7 @@ FAST_TIER_REPORT_CLAUSE = (
     "&& 'cmux-linux' || "
     "(needs.fast-tier-fleet-mac.outputs.verdict || needs.fast-tier-fleet.outputs.verdict) == 'queued' && vars.CI_PR_POOL_OWNED == '1' && format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt) || "
     "(needs.fast-tier-fleet-mac.outputs.verdict || needs.fast-tier-fleet.outputs.verdict) == 'queued' && "
-    "(vars.CI_BLACKSMITH_MACOS != 'on' && "
-    "(vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || "
-    "fromJSON(vars.RUNNER_POOLS).macos_26) || "
+    "(vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26) || "
 )
 
 
@@ -3160,8 +3164,8 @@ class FastTierRunner(unittest.TestCase):
         self.assertLess(runs_on.index(FAST_TIER_FORK_CLAUSE), runs_on.index("outputs.fast_runner"))
         self.assertTrue(runs_on.index(FAST_TIER_FORK_CLAUSE) + len(FAST_TIER_FORK_CLAUSE) == runs_on.index(FAST_LANE_CLAUSE))
         self.assertIn(FAST_LANE_CLAUSE + FAST_TIER_REPORT_CLAUSE, runs_on)
-        # The owned side lane route; the Blacksmith off switch (note-350) reads the variable earlier as well.
-        side = runs_on.index("vars.CI_PR_POOL_OWNED == '1' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER)")
+        # The owned side lane route; the cascade's side-or-Blacksmith reads read the variable earlier as well.
+        side = runs_on.index("vars.CI_PR_POOL_OWNED == '1' && vars.CI_SIDE_LANE_RUNNER")
         self.assertLess(runs_on.index("outputs.retry_runner"), side)
         self.assertLess(runs_on.index("outputs.deferred_runner"), side)
         self.assertIn("outputs.owned_jobs", runs_on)
@@ -3179,12 +3183,8 @@ class ReservedLaneLabels(unittest.TestCase):
 
     # Variables naming one reserved owned lane, and the runs-on still reading one directly, with why.
     RESERVED = ("CI_FAST_LANE_RUNNER", "CI_SESSION_LANE_RUNNER")
-    DIRECT = {
-        ("generated-files", "CI_SESSION_LANE_RUNNER"): (
-            "unset since it was added; setting it needs the same idle gate the fast tier has "
-            "(side_lane_placement.fast_route()) first"
-        ),
-    }
+    # Empty since cmux#75070 folded generated-files' read of vars.CI_SESSION_LANE_RUNNER (set nowhere) out.
+    DIRECT: dict = {}
 
     def test_no_runs_on_reads_a_reserved_lane_variable(self):
         jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
@@ -3216,8 +3216,10 @@ class ReservedLaneLabels(unittest.TestCase):
 
         fast = "glaeda-fast-light-xcode-26.6"
         self.assertEqual(evaluate(runs_on, context(fast)), fast)
-        # An available cascade slot wins; exhaustion preserves the base side queue.
-        self.assertEqual(evaluate(runs_on, context(blacksmith_6_jobs=" fast-tier ")), "blacksmith-6vcpu-macos-26")
+        # An available cascade slot takes the side lane label first (cmux#75070: the Blacksmith switch was never
+        # `on`); with no side label it is the Blacksmith pool.
+        self.assertEqual(evaluate(runs_on, context(blacksmith_6_jobs=" fast-tier ")), "glaeda-side-std-xcode-26.6")
+        self.assertEqual(evaluate(runs_on, context(side="", blacksmith_6_jobs=" fast-tier ")), "blacksmith-6vcpu-macos-26")
         # An old placement's hosted reading is never read (Leo, 2026-10-27: no GitHub-hosted Mac).
         self.assertEqual(evaluate(runs_on, context(hosted_jobs=" fast-tier ", hosted_runner="macos-26")),
                          "glaeda-side-std-xcode-26.6")
@@ -3230,26 +3232,26 @@ class ReservedLaneLabels(unittest.TestCase):
         self.assertEqual(evaluate(runs_on, context(fast, attempt=2, actor="github-actions[bot]",
                                                    retry_runner="blacksmith-6vcpu-macos-26")),
                          "blacksmith-6vcpu-macos-26")
-        # A person's re-run cannot reuse the owned label; it falls to Blacksmith. macos-placement never runs on
+        # A person's re-run cannot reuse the owned label; it falls to the side lane route. macos-placement never runs on
         # it (its `if`), so its reading is attempt 1's, carried, or none.
         for placed in ("1", ""):
             self.assertEqual(evaluate(runs_on, context(fast, attempt=2, placed_attempt=placed)),
-                             "blacksmith-6vcpu-macos-26")
-        # A person's later re-run carries attempt 1's reading: Blacksmith, as above.
+                             "glaeda-side-std-xcode-26.6")
+        # A person's later re-run carries attempt 1's reading: the side lane route, as above.
         self.assertEqual(evaluate(runs_on, context(fast, attempt=4, actor="someone", placed_attempt="1")),
-                         "blacksmith-6vcpu-macos-26")
+                         "glaeda-side-std-xcode-26.6")
         for actor in ("github-actions[bot]", "cmux-bot[bot]"):
             with self.subTest(actor=actor):
                 # The bot's later attempts are placed afresh (macos-placement runs on every bot attempt), so the
-                # attempt's own reading decides: its Blacksmith slot, else the side route it placed the job on.
+                # attempt's own reading decides: its cascade slot (side label first), else the side route it placed the job on.
                 self.assertEqual(evaluate(runs_on, context(fast, attempt=4, actor=actor,
                                                            blacksmith_6_jobs=" fast-tier ")),
-                                 "blacksmith-6vcpu-macos-26")
+                                 "glaeda-side-std-xcode-26.6")
                 self.assertEqual(evaluate(runs_on, context(fast, attempt=5, actor=actor)),
                                  "glaeda-side-std-xcode-26.6")
                 # A carried reading (placement did not run in this attempt) never takes the owned label.
                 self.assertEqual(evaluate(runs_on, context(fast, attempt=4, actor=actor, placed_attempt="1")),
-                                 "blacksmith-6vcpu-macos-26")
+                                 "glaeda-side-std-xcode-26.6")
 
 
 class GeneratedFilesRunner(unittest.TestCase):
@@ -3259,11 +3261,13 @@ class GeneratedFilesRunner(unittest.TestCase):
             "github.repository_owner": "manaflow-ai", "github.repository": "manaflow-ai/cmux",
             "github.event_name": "push", "github.run_attempt": 1,
             "needs.macos-placement.outputs.placed_attempt": "1", "vars.CI_PR_POOL_OWNED": "1",
-            "vars.CI_SESSION_LANE_RUNNER": "glaeda-session-light-xcode-26.6",
-            "needs.macos-placement.outputs.session_lane_runner": "glaeda-session-light-xcode-26.6",
+            # The session label comes only from the placement's reading (cmux#75070 folded the unset
+            # vars.CI_SESSION_LANE_RUNNER out); with none, the push takes the GUI lane.
             "needs.macos-placement.outputs.gui_runner": "glaeda-gui-std-xcode-26.6",
             "vars.CI_SIDE_LANE_RUNNER": "glaeda-side-std-xcode-26.6",
         }
+        self.assertEqual(evaluate(one_runs_on(job), context), "glaeda-gui-std-xcode-26.6")
+        context["needs.macos-placement.outputs.session_runner"] = "glaeda-session-light-xcode-26.6"
         self.assertEqual(evaluate(one_runs_on(job), context), "glaeda-session-light-xcode-26.6")
         context["needs.macos-placement.outputs.free_session_runner"] = "glaeda-session-std-xcode-26.6"
         self.assertEqual(evaluate(one_runs_on(job), context), "glaeda-session-std-xcode-26.6")
@@ -3363,7 +3367,8 @@ class ReleaseCompileOnCmuxNextSwiftPullRequests(unittest.TestCase):
         context["needs.push-head-preflight.outputs.current"] = "false"
         context["github.run_id"] = "7"
         self.assertFalse(self.runs(context))
-        self.assertEqual(evaluate(one_runs_on(self.job()), context), "blacksmith-6vcpu-macos-26")
+        # The side lane label, else the Blacksmith pool (cmux#75070: the Blacksmith switch was never `on`).
+        self.assertEqual(evaluate(one_runs_on(self.job()), context), "shared-side-route")
         group = self.job()["concurrency"]
         self.assertEqual(evaluate(group["group"], context), "cmux-next-release-compile-7")
         self.assertIs(group["cancel-in-progress"], False)
@@ -3685,7 +3690,11 @@ printf 200
     def test_base_pushes_still_run_it_on_the_blacksmith_fallback(self):
         context = self.context([], event="push")
         self.assertTrue(self.runs(context))
-        self.assertEqual(evaluate(one_runs_on(self.job()), context), "blacksmith-6vcpu-macos-26")
+        # The side lane label first, then the Blacksmith pool (cmux#75070 folded vars.CI_BLACKSMITH_MACOS out).
+        self.assertEqual(evaluate(one_runs_on(self.job()), context), "shared-side-route")
+        self.assertEqual(evaluate(one_runs_on(self.job()), {**context, "vars.CI_SIDE_LANE_RUNNER": "",
+                                                            "vars.MACOS_RUNNER_26": ""}),
+                         "blacksmith-6vcpu-macos-26")
 
     def test_a_fast_gate_that_died_before_a_verdict_falls_back_to_the_mac_compile(self):
         # A runner hook refusing the fast gate (disk floor, 2026-10-24) fails it with no
@@ -3698,10 +3707,10 @@ printf 200
                 context["needs.release-compile-fast.result"] = result
                 context["needs.release-compile-fast.outputs.verdict"] = verdict
                 self.assertEqual(self.runs(context), runs)
-        # The refused side pool is not asked again: the fallback takes the last-resort
-        # Blacksmith route even with a placement mini, and an "unavailable" verdict keeps the mini.
+        # A fast gate that died takes the side lane label, else the Blacksmith pool, ahead of the placement mini
+        # (cmux#75070: the Blacksmith switch was never `on`); an "unavailable" verdict keeps the mini.
         context["needs.macos-placement.outputs.runner"] = "glaeda-side-std-xcode-26.6"
-        for result, verdict, label in (("failure", "", "blacksmith-6vcpu-macos-26"),
+        for result, verdict, label in (("failure", "", "shared-side-route"),
                                        ("success", "", "glaeda-side-std-xcode-26.6"),
                                        ("success", "unavailable", "glaeda-side-std-xcode-26.6")):
             with self.subTest(result=result, verdict=verdict, route=label):
@@ -4643,7 +4652,7 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                     and re.search(r"needs\.[\w-]+-fleet\.outputs\.verdict == 'unavailable'", str(job.get("if", ""))))}
 
     def client_step(self) -> dict:
-        """fast-tier-fleet-mac's client step (id client), after the Linux waiter's checkout and fleet-client steps."""
+        """fast-tier-fleet-mac's client step (id client), after its fleet-client setup (as every mac-gateway job)."""
         return next(s for s in self.jobs()["fast-tier-fleet-mac"]["steps"] if s.get("id") == "client")
 
     def fleet_client_tiers(self) -> list[str]:
