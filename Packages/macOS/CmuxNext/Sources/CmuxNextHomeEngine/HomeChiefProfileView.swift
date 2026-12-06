@@ -2,8 +2,8 @@ public import AppKit
 import CmuxNextDesign
 import CmuxNextHome
 
-/// The Chief's profile (Lawrence's reference, 2026-11-04, after Grok's bot panel): the avatar and name
-/// centered, the tabs Details · Settings · Computer, then the tab.
+/// The Chief's profile, drawn as Messages draws a contact's (cmux issue 74459): the large avatar and the name
+/// centered, the tabs Details · Settings · Computer as the contact card's action tiles, then the tab's grouped rows.
 ///
 /// Two places show it. The Chief's settings popover (``HomeChiefSettingsPopover``), which the Messages
 /// page's name pill opens, carries the Chief's whole settings card (``settings``): Details and Settings
@@ -53,14 +53,14 @@ public final class HomeChiefProfileView: NSView {
     static let expandedNoteWidth: CGFloat = 640
     /// The expanded page's height that is not the screen: the header (avatar, name, tabs), the
     /// control bar and the gaps, so the 16:10 screen fits the pane below it.
-    static let expandedChrome: CGFloat = avatarTop + avatarSize + nameGap + 2 * tabsGap + 140
-    static let avatarSize: CGFloat = 60
+    static let expandedChrome: CGFloat = avatarTop + avatarSize + nameGap + 2 * tabsGap + 166
+    static let avatarSize: CGFloat = 72
     static let avatarTop: CGFloat = 64
     /// The expanded page's ✕: its side, its inset from the page's right edge and its center under the top.
     static let closeSide: CGFloat = 32
     static let closeInset: CGFloat = 12
     static let closeCenterY: CGFloat = 26
-    static let nameGap: CGFloat = 12
+    static let nameGap: CGFloat = 10
     static let tabsGap: CGFloat = 20
 
     public let computer = HomeChiefComputerSection()
@@ -113,6 +113,11 @@ public final class HomeChiefProfileView: NSView {
     /// The Set Up Computer ask in flight, or the reason the last one failed.
     var provisionAsk: ProvisionAsk = .idle
     enum ProvisionAsk: String, Codable, Equatable { case idle, asking, failed, localLimit, unavailable }
+    /// The Computer tab says Coming Soon and nothing else (cmux issue 74459: Chief computers are off for now): no screen,
+    /// no gate, no control bar, and the computer is never read. The app's wiring turns it on (``ChiefComputerWiring``).
+    public var computerComingSoon = false {
+        didSet { if computerComingSoon != oldValue { refresh() } }
+    }
     /// All Chief Settings…, in the expanded page's Details.
     public var onSettings: () -> Void = {}
     /// Expand, on the screen: opens the expanded page (the popover only).
@@ -145,7 +150,7 @@ public final class HomeChiefProfileView: NSView {
     private(set) lazy var closeButton = HomeChiefCardCloseButton(label: HomeEngineStrings.closeCard, target: self, action: #selector(closeTab),
                                                                      size: Self.closeSide)
     /// What the tab shows now.
-    private(set) var shownGate: Gate?
+    var shownGate: Gate?
     /// The person's inputs, sent one after another.
     let inputs = HomeChiefComputerInputQueue()
     /// The popover or page is on screen: the computer and the card's sections read.
@@ -276,7 +281,7 @@ public final class HomeChiefProfileView: NSView {
         guard open != isOpen else { return }
         isOpen = open
         if open {
-            computer.open()
+            if !computerComingSoon { computer.open() }
             settings?.vault.open()
             settings?.connections.open()
             settings?.refresh()
@@ -297,7 +302,11 @@ public final class HomeChiefProfileView: NSView {
         details.isHidden = settings != nil || tab != .details
         computerPane.isHidden = tab != .computer
         settings?.showSection(tab)
-        computer.watchesScreen = tab == .computer
+        computer.watchesScreen = tab == .computer && !computerComingSoon
+        if computerComingSoon {
+            showComingSoon()
+            return followShape(tab, gate: nil)
+        }
         // The app's plan read, or the Cloud service's own answer for this Chief (it holds before the app's read answers).
         let gate = Self.gate(paid: paid() || computer.entitled, cloudChief: cloudChief(), hasComputer: computer.shown != nil,
                              machine: settings?.attachedMachine.map { !machineGone($0) } ?? false, setsUp: setsUpLocally,
@@ -308,7 +317,12 @@ public final class HomeChiefProfileView: NSView {
         followPlanRead(gate)
         controlBar.redraw()
         followControl()
-        let shape = "\(tab.rawValue) \(String(describing: gate)) \(controlBar.isHidden)"
+        followShape(tab, gate: gate)
+    }
+
+    /// The popover follows a change of what the profile shows that sizes it (``onResize``).
+    private func followShape(_ tab: HomeChiefProfileTab, gate: Gate?) {
+        let shape = "\(tab.rawValue) \(String(describing: gate)) \(controlBar.isHidden) \(computerComingSoon)"
         if shape != shownShape {
             shownShape = shape
             onResize()

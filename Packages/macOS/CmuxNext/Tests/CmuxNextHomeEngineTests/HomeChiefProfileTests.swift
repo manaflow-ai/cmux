@@ -29,7 +29,7 @@ import Testing
             ("avatar", card.avatarButton, .details), ("name", card.nameField, .details), ("where it runs", card.place, .details),
             ("Switch to", card.hostSwitch, .details), ("Primary Chief", card.primaryBox, .details),
             ("Connections", card.connections, .details), ("Vault", card.vault, .details), ("Diagnostics", card.diagnosticsToggle, .details),
-            ("diagnostics", card.diagnostics, .details), ("Edit Chief", Self.link("cmux.home.chief.editChief", in: card), .details),
+            ("diagnostics", card.diagnostics, .details),
             ("Harness", card.harness, .settings), ("harness hint", card.harnessHint, .settings), ("Model", card.model, .settings),
             ("Effort", card.effort, .settings), ("Speed", card.speed, .settings), ("Reactions", card.reactionRows, .settings),
             ("Appearance", card.appearanceRows, .settings), ("All Chief Settings", Self.link("cmux.home.chief.allSettings", in: card), .settings),
@@ -97,9 +97,10 @@ import Testing
         #expect(!panel.planRetry.isFailing, "a plan that reads ends the reads")
     }
 
-    /// Every Settings row puts its control in one column, whatever the control: the pickers, Can Wake the
-    /// Chief, and an Appearance row (the panel at its width, laid out).
-    @Test func settingsRowsShareOneControlColumn() throws {
+    /// Every row reads as Messages' and iOS Settings' rows (cmux issue 74459): its title at the leading edge on one line,
+    /// its value at the trailing edge. A picker is plain (no bezel) and runs to the group's trailing edge, as a switch
+    /// (Show Chief Pet) does; no boxed control column.
+    @Test func settingsRowsPutTheirValueAtTheTrailingEdge() throws {
         let card = Self.card()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: HomeChiefSettingsView.width, height: 1200), styleMask: [.borderless],
                               backing: .buffered, defer: false)
@@ -108,18 +109,54 @@ import Testing
         window.contentView = card
         card.showSection(.settings)
         card.layoutSubtreeIfNeeded()
-        let pet = try #require(card.appearanceRows.arrangedSubviews.first.flatMap { ($0 as? NSStackView)?.arrangedSubviews.dropFirst().first })
-        let controls: [(String, NSView)] = [("Model", card.model), ("Effort", card.effort), ("Can Wake", card.reactionRows.canWake),
-                                            ("Show Chief Pet", pet)]
-        let column = card.model.convert(card.model.alignmentRect(forFrame: card.model.bounds), to: card).minX
-        #expect(column > HomeChiefSettingsView.inset + 40, "the label column is left of the controls")
-        for (name, control) in controls {
-            let x = control.convert(control.alignmentRect(forFrame: control.bounds), to: card).minX
-            #expect(abs(x - column) < 1, "\(name)'s control starts at \(x), not the column's \(column)")
+        let petRow = try #require(card.appearanceRows.arrangedSubviews.first as? NSStackView)
+        let pet = try #require(petRow.arrangedSubviews.last as? NSSwitch)
+        let title = try #require(petRow.arrangedSubviews.first as? ThemedLabel)
+        let edge = HomeChiefSettingsView.width - HomeChiefSettingsView.inset - HomeChiefFormGroup.padding
+        for (name, picker) in [("Model", card.model), ("Effort", card.effort), ("Can Wake", card.reactionRows.canWake)] {
+            #expect(picker.isPlain, "\(name) is a plain value, not a boxed picker")
+            let maxX = picker.convert(picker.bounds, to: card).maxX
+            #expect(abs(maxX - edge) < 1, "\(name) ends at \(maxX), not the group's trailing edge \(edge)")
         }
-        let wake = card.reactionRows.canWake.convert(card.reactionRows.canWake.bounds, to: card).maxX
-        let model = card.model.convert(card.model.bounds, to: card).maxX
-        #expect(abs(wake - model) < 1, "Can Wake's picker is as wide as Model's")
+        let switchEdge = pet.convert(pet.alignmentRect(forFrame: pet.bounds), to: card).maxX
+        #expect(abs(switchEdge - edge) < 2, "the switch ends at the group's trailing edge (\(switchEdge), \(edge))")
+        #expect(title.frame.height < 2 * NSLayoutManager().defaultLineHeight(for: Typography.body), "Show Chief Pet is one line")
+    }
+
+    /// cmux issue 74459: Chief computers are off, so the Computer tab says Coming Soon and nothing else: no
+    /// upsell, no Set Up Computer, no screen, no control bar, and the computer is never read.
+    @Test func theComputerTabSaysComingSoon() {
+        let panel = HomeChiefProfileView(settings: Self.card())
+        panel.paid = { false }
+        panel.computerComingSoon = true
+        panel.select(.computer)
+        #expect(panel.shownGate == nil)
+        #expect(!panel.gateBox.isHidden)
+        #expect(panel.gateLabel.stringValue == HomeEngineStrings.computerComingSoon)
+        #expect(panel.gateButton.isHidden && panel.gateMoveButton.isHidden)
+        #expect(panel.gateButton.keyEquivalent.isEmpty, "Return never opens the plans page")
+        #expect(panel.controlBar.isHidden)
+        #expect(panel.computer.isHidden)
+        #expect(!panel.computer.watchesScreen)
+        #expect(!panel.planRetry.isFailing)
+        // The page beside Home says the same.
+        let page = HomeChiefProfileView()
+        page.computerComingSoon = true
+        #expect(page.gateLabel.stringValue == HomeEngineStrings.computerComingSoon)
+        #expect(page.gateButton.isHidden)
+    }
+
+    /// The tabs are the contact card's action tiles: one size, side by side, centered under the name.
+    @Test func theTabsAreEqualTilesUnderTheName() throws {
+        let panel = HomeChiefProfileView(settings: Self.card())
+        panel.frame = NSRect(x: 0, y: 0, width: HomeChiefSettingsView.width, height: 800)
+        panel.layoutSubtreeIfNeeded()
+        let tiles = try HomeChiefProfileTab.allCases.map { try #require(panel.tabs.button($0)) }
+        #expect(tiles.allSatisfy { $0.frame.size == tiles[0].frame.size }, "every tile is one size")
+        #expect(tiles[0].frame.height > 40, "a glyph over a name, not a text pill")
+        let tabs = panel.tabs.convert(panel.tabs.bounds, to: panel)
+        #expect(abs(tabs.midX - panel.bounds.midX) < 1)
+        #expect(tiles.map { $0.accessibilityLabel() ?? "" } == HomeChiefProfileTab.allCases.map(\.title))
     }
 
     /// The control bar spans its width: the status at the leading edge, the button at the trailing edge.

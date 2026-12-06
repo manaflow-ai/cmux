@@ -25,6 +25,15 @@ public final class ThemedPopUpButton: NSPopUpButton {
         didSet { applyTheme() }
     }
 
+    /// Plain: no bezel, the chosen title at the trailing edge in the secondary ink with the chevron after it, as an
+    /// iOS or Messages settings row shows its value (the Chief's profile, cmux issue 74459). Off: the themed bezel.
+    public var isPlain = false {
+        didSet {
+            (cell as? ThemedPopUpButtonCell)?.isPlain = isPlain
+            applyTheme()
+        }
+    }
+
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyTheme()
@@ -36,14 +45,15 @@ public final class ThemedPopUpButton: NSPopUpButton {
     }
 
     private func applyTheme() {
-        let (bezel, look) = performWithTheme { () -> (NSColor, CmuxDialogButtonLook) in
+        let (bezel, look, plainInk) = performWithTheme { () -> (NSColor, CmuxDialogButtonLook, NSColor) in
             let tokens = ThemeContext.active ?? ThemeScope.app.tokens
-            return (Palette.selectionFill, CmuxDialogButtonLook(role: .normal, tokens: tokens, isEnabled: isEnabled, card: buttonGround(tokens)))
+            return (Palette.selectionFill, CmuxDialogButtonLook(role: .normal, tokens: tokens, isEnabled: isEnabled, card: buttonGround(tokens)),
+                    isEnabled ? Palette.textSecondary : Palette.textTertiary)
         }
         bezelColor = bezel
         let cell = cell as? ThemedPopUpButtonCell
         cell?.fill = look.fill.nsColor
-        cell?.ink = look.title.nsColor
+        cell?.ink = isPlain ? plainInk : look.title.nsColor
         needsDisplay = true
     }
 }

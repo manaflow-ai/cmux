@@ -4,6 +4,15 @@
 public nonisolated enum HomeChiefProfileTab: String, CaseIterable, Sendable {
     case details, settings, computer
 
+    /// The tile's glyph (``HomeChiefSettingsTabs``).
+    var symbol: String {
+        switch self {
+        case .details: "person.crop.circle"
+        case .settings: "gearshape"
+        case .computer: "desktopcomputer"
+        }
+    }
+
     @MainActor var title: String {
         switch self {
         case .details: HomeEngineStrings.tabDetails
