@@ -189,7 +189,7 @@ public struct TerminalTabCard: View {
                 case .screenText:
                     TerminalCardScreenText(text: model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width,
                                            pageFont: prefersFrame, pageHeight: prefersFrame ? geo.size.height - insets.bottom : nil,
-                                           cardAspect: cardAspect)
+                                           cardAspect: cardAspect, leading: insets.leading, trailing: insets.trailing)
                 case .snapshot, .savedFrame:
                     if let image = model.snapshot {
                     let scale = geo.size.width / max(1, image.size.width)
@@ -251,6 +251,10 @@ struct TerminalCardScreenText: View {
     var pageHeight: CGFloat? = nil
     /// The grid card's height over its width (`TerminalCardCrop.aspect`).
     var cardAspect: CGFloat = TerminalCardCrop.cardAspect
+    /// The page's side insets (iPhone Duo: the floating Workspaces list, the side strip): the rows
+    /// start and fit where the page's terminal does, which is what a card of the page's band shows.
+    var leading: CGFloat = 0
+    var trailing: CGFloat = 0
 
     /// The font size the rows are drawn at: the page's (`pageFont`), else one that fits
     /// `columns` across `width` (a Menlo cell is about 0.6 em wide), between 5 and 13.
@@ -261,7 +265,7 @@ struct TerminalCardScreenText: View {
 
     var body: some View {
         let all = TerminalCardScreenLines.shown(text, capacity: .max)
-        let size = Self.fontSize(width: width, columns: all.map(\.count).max() ?? 40, pageFont: pageFont)
+        let size = Self.fontSize(width: width - leading - trailing, columns: all.map(\.count).max() ?? 40, pageFont: pageFont)
         // Only the card's visible part counts: the last rows that fit, the prompt at the bottom (qa11).
         let lineHeight = UIFont.monospacedSystemFont(ofSize: size, weight: .regular).lineHeight
         let shown = TerminalCardScreenLines.shown(text, capacity: TerminalCardScreenLines.capacity(
@@ -275,7 +279,8 @@ struct TerminalCardScreenText: View {
         }
         .font(.system(size: size, design: .monospaced))
         .foregroundStyle(Color.white.opacity(0.88))
-        .padding(.horizontal, 6)
+        .padding(.leading, 6 + leading)
+        .padding(.trailing, 6 + trailing)
         .padding(.top, topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .clipped()

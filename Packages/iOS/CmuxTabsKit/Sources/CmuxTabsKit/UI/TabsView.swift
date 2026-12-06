@@ -414,7 +414,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         // Every card under the screen (the grid's, the zoom's, the swipe's) shows this much of its page.
-        .environment(\.tabsKitCardAspect, overviewLayout.cardAspect)
+        .environment(\.tabsKitCardAspect, overviewLayout.cardPageAspect)
         // A sideways swipe on the page moves to the tab beside it (`ContentPaging`).
         .background { ContentPagingInstaller(handlers: contentPagingHandlers) }
         .coordinateSpace(.named(TabsScreenSpace.name))
@@ -682,7 +682,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                     gridOrigin: .zero, screenRadius: theme.metrics.screenRadius, cardRadius: overviewLayout.cardRadius,
                                     settledPageRadius: chrome.swiping && !showsStrip ? theme.metrics.screenRadius : 0, variant: zoomState.motion)
         let asCard = phase == .overview && staticCardID != nil && staticCardID == activeID
-        let scale = size.width > 0 ? max(0.01, g.rect.width / size.width) : 1
+        // The page's span this rect shows (`OverviewLayout.pageSpan`): the whole page full screen,
+        // the card's band on the card.
+        let span = overviewLayout.pageSpan(forWidth: g.rect.width)
+        let scale = span.width > 0 ? max(0.01, g.rect.width / span.width) : 1
         // The card's content anchor, moving with the zoom's scale.
         let anchor = overviewLayout.cardAnchorFraction(g.rect.width)
         let contentOffset = anchor > 0 ? anchor * (activeID.map { source.cardContentOffset(for: $0, visibleHeight: overviewLayout.cardPageHeight) } ?? 0) : 0
@@ -724,6 +727,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         }
         .frame(width: size.width, height: size.height)
         .scaleEffect(scale, anchor: .topLeading)
+        .offset(x: -span.minX * scale)
         .frame(width: max(1, g.rect.width), height: max(1, g.rect.height), alignment: .topLeading)
         // Live pages beside the active one draw outside its rect (`livePageTabs`).
         .clipShape(PageClip(radius: g.radius, spread: livePageTabs.count > 1 ? size.width * CGFloat(max(1, stripEntries.count)) : 0))
@@ -748,9 +752,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     if !UIAccessibility.isReduceMotionEnabled { cardSwipes.holdCountForTapClose(max(1, tabs.count)) }
                     Task { _ = await closeFromGrid(id) }
                 } label: {
-                    CardCloseGlyph().padding(4).contentShape(.rect)
+                    CardCloseGlyph().padding(OverviewLayout.closeInset).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                // Where the grid card's is, concentric with the zooming corner on the way.
+                .padding([.top, .trailing], overviewLayout.closeInset(radius: g.radius, close: theme.metrics.cardClose)
+                         - OverviewLayout.closeInset)
                 .opacity(settled ? 0 : close)
                 .allowsHitTesting(phase == .overview && close > 0.5)
                 .accessibilityHidden(phase != .overview)
