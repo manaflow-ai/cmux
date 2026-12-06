@@ -123,6 +123,8 @@ struct CmuxMobileApp: App {
                 PagedListLabRoot()
             } else if SpinnerLabRoot.isRequested {
                 SpinnerLabRoot()
+            } else if CodeBoxesLabRoot.isRequested {
+                CodeBoxesLabRoot()
             } else if ShellScreenSharingDemo.isRequested {
                 ShellScreenSharingDemo()
             } else if ShellScreenSharingLink.isRequested {
