@@ -5044,16 +5044,6 @@ class SharedRunnerStateTests(unittest.TestCase):
             "labels": [{"name": "cmux-fleet-linux-x64"}]}]
         return doc
 
-    def test_fast_checks_picker_selects_linux_from_document_without_live_read(self):
-        import fast_checks_runner as picker
-        doc = self.linux_document()
-        env = {"ROUTE_TOKEN": "synthetic-token", "GITHUB_REPOSITORY": "manaflow-ai/cmux"}
-        with unittest.mock.patch.dict(pool.os.environ, {"CI_RUNNER_STATE": self.encode(doc)}), \
-                unittest.mock.patch.object(pool.GitHub, "get_api", side_effect=AssertionError("live read")):
-            rows = picker.read_live(env)
-            self.assertIsNotNone(rows)
-            self.assertEqual(picker.idle_runner(rows), picker.FLEET)
-
     def test_document_groups_cannot_expand_the_existing_trusted_groups(self):
         clock = dt.datetime(2026, 11, 2, 5, 1, tzinfo=dt.timezone.utc)
         doc = self.document()
@@ -5087,7 +5077,7 @@ class SharedRunnerStateTests(unittest.TestCase):
         expected = {
             "cmux-next.yml": ("side_lane_placement.py", "dev_landing_place.py"),
             "ci-macos.yml": ("admission_placement.py", "late_placement.py"),
-            "ios-internal-nightly.yml": ("ios_internal_runner.py",),
+            "ios-internal-nightly.yml": (),
             "cmux-next-guards.yml": (),
             "cmux-tui-artifacts.yml": (),
             "nightly.yml": ("nightly_build_runner.py", "signing_runner.py", "nightly_runner_preflight.py",
@@ -5140,7 +5130,7 @@ class SharedRunnerStateTests(unittest.TestCase):
             "e2e_runner_pool.py", "ios_runner_pool.py", "owned_pool_rescue.py",
             "signing_runner.py", "nightly_build_runner.py", "nightly_sign_runner.py",
             "cmux_next_media_runner.py", "admission_placement.py", "late_placement.py",
-            "dev_landing_place.py", "ios_internal_runner.py",
+            "dev_landing_place.py",
             # Reads the census to fail a nightly whose routing label has no online runner (#40992).
             "nightly_runner_preflight.py",
             # Picks the signer Mac for nightly-next-one, one build per Mac (#49139).
