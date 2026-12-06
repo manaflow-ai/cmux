@@ -432,3 +432,27 @@ test("a clone failure names the GitHub repository, never the machine's loopback 
     }),
   ).toMatchObject({ message: "clone of github.com/acme/app failed" });
 });
+
+test("on: a start with no model login is never refused here; the included model goes to the bridge as picked", async () => {
+  // Zero setup (included inference): whether a model login is needed is the backend's answer (it runs the plan's
+  // included model when there is none). The page has no Set up Cloud pre-empt of its own: the start goes to the
+  // bridge whatever this Mac has connected, so a person with no login gets no card from the page.
+  const v2 = port();
+  const answer = await cloudV2Start(v2.value)({
+    task: "fix it",
+    home: true,
+    harness: "claude",
+    model: "particle-ai/particle-1",
+  });
+  expect(answer).toEqual({ ok: true });
+  expect(v2.opened[0]?.[2].model).toBe("claude/particle-ai/particle-1");
+  expect(v2.sent).toEqual([{ text: "fix it", chips: 0 }]);
+  // The first Cloud's client-side gate (cloudServed.ts readyGatedCloudCall: refuse at once when no connection
+  // serves the family) is in front of no start, and the Cloud picker gates no v2 entry on what this Mac serves.
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  expect(readFileSync(join(import.meta.dir, "App.tsx"), "utf8")).not.toMatch(/readyGatedCloudCall\(/);
+  expect(readFileSync(join(import.meta.dir, "ComposerPickers.tsx"), "utf8")).toMatch(
+    /const legacyCloud = onCloud && !cloudServed && !v2;/,
+  );
+});
