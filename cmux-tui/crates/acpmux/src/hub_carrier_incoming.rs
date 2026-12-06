@@ -153,7 +153,14 @@ impl Incoming {
         // The acpmux listener is reached at once, as before services were named: a circuit with
         // no hello may send nothing for a while, and its listener counts it from the start. A
         // session circuit never uses it, so one that fails to connect refuses only the others.
-        let listener = tokio::net::TcpStream::connect(self.websocket).await.ok();
+        let listener = tokio::net::TcpStream::connect(self.websocket).await;
+        eprintln!(
+            "P5DIAG join pid={} handover={} ws_connect={:?}",
+            std::process::id(),
+            self.carrier.handover.on(),
+            listener.as_ref().map(|_| ()).map_err(|e| e.to_string())
+        );
+        let listener = listener.ok();
         if let Some(listener) = &listener {
             let _ = listener.set_nodelay(true);
         }
@@ -326,6 +333,12 @@ impl Incoming {
             return;
         }
         self.carrier.stats.accepted.fetch_add(1, Ordering::Relaxed);
+        let p5 = std::time::Instant::now();
         pump(Box::new(link), local, &self.carrier.stats).await;
+        eprintln!(
+            "P5DIAG pump end pid={} after_ms={}",
+            std::process::id(),
+            p5.elapsed().as_millis()
+        );
     }
 }

@@ -4236,7 +4236,7 @@ async fn dispatch_method(
             };
             #[cfg(not(unix))]
             let handed: Vec<&'static str> = Vec::new();
-            super::machine_enroll::begin_carrier_handover_if(&hub, !handed.is_empty());
+            super::machine_enroll::begin_carrier_handover_if(hub, !handed.is_empty());
             crate::daemon::supervision::stopping(crate::daemon::supervision::shutdown_cause(
                 &shutdown_reason(&params),
                 restart,
