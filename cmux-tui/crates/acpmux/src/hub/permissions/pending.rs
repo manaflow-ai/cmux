@@ -22,7 +22,7 @@ impl Hub {
         let replies = {
             let mut state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
             // Turn attestations take turn before meta; do not invert that order here.
-            if Self::web_turn(session) {
+            if self.held_web_turn(session) {
                 return;
             }
             // Use the same locks as a new permission request and policy edits. Keep the mode

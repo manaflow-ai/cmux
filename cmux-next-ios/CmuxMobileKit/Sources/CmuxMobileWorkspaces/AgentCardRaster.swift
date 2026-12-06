@@ -300,6 +300,11 @@ struct AgentTabCard: View {
     let page: CGSize
     let topInset: CGFloat
     let bottomInset: CGFloat
+    /// The page's side insets (iPhone Duo: the floating Workspaces list, the side strip): the chat
+    /// is laid out between them, where the page's transcript is, which is what a card of the
+    /// page's band shows. 0 on iPhone.
+    var leading: CGFloat = 0
+    var trailing: CGFloat = 0
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
     @Environment(\.dynamicTypeSize) private var textSize
@@ -317,15 +322,27 @@ struct AgentTabCard: View {
         var drawn: Bool
     }
 
-    /// TabsKit's card aspect (`OverviewLayout.cardAspect`): the page height a card shows per page width.
-    static let cardAspect: CGFloat = 249.3 / 177.0
+    /// TabsKit's card aspect (`tabsKitCardAspect`): the page height a card shows per page width.
+    @Environment(\.tabsKitCardAspect) private var cardAspect
 
     var body: some View {
+        if leading == 0, trailing == 0 {
+            chat
+        } else {
+            chat.padding(.leading, leading).padding(.trailing, trailing).background(Color.cmuxMobileBackground)
+        }
+    }
+
+    /// The chat's own size: the page between its side insets.
+    private var chatSize: CGSize { CGSize(width: max(1, page.width - leading - trailing), height: page.height) }
+
+    @ViewBuilder private var chat: some View {
         if still {
             AgentChatPreview(store: feed.store, topInset: topInset, bottomInset: bottomInset)
         } else {
-            onScreen(AgentCardRasterKey.current(feed, colorScheme: colorScheme, page: page,
-                                                visibleHeight: min(page.height, page.width * Self.cardAspect),
+            // The page's height the card shows reads over the page's whole width (`tabsKitCardAspect`).
+            onScreen(AgentCardRasterKey.current(feed, colorScheme: colorScheme, page: chatSize,
+                                                visibleHeight: min(page.height, page.width * cardAspect),
                                                 topInset: topInset, bottomInset: bottomInset, scale: displayScale * cardScale,
                                                 layoutScale: displayScale, textSize: textSize))
         }
@@ -338,7 +355,7 @@ struct AgentTabCard: View {
             if let raster = feed.raster, key.mayShow(raster.key) {
                 Image(uiImage: raster.image)
                     .resizable()
-                    .frame(width: page.width, height: key.visibleHeight)
+                    .frame(width: chatSize.width, height: key.visibleHeight)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .background(Color.cmuxMobileBackground)
             } else {

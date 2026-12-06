@@ -35,6 +35,8 @@ public struct RootView: View {
     @State private var sidebar = SidebarModel()
     /// The app's keyboard notifications, for every keyboard-pinned composer.
     @State private var keyboard = MobileKeyboardFrameTracker()
+    /// The window's layout class: a fold or unfold changes it, and the orientations follow.
+    @Environment(\.cmuxMobileLayoutClass) private var layoutClass
     @State private var launchFinished = false
     @State private var previewSweepStarted = false
     /// Live data from sign-in on (setup included); nil in mock mode.
@@ -171,15 +173,9 @@ public struct RootView: View {
         }
         .animation(theme.motion.gentle.animation.unlessReduceMotion, value: destination)
         .environment(\.mobileKeyboardFrameTracker, keyboard)
-        // A fold or unfold resizes the window with no rotation: the app's orientations follow it.
-        .onGeometryChange(for: Bool.self) { proxy in
-            let insets = proxy.safeAreaInsets
-            return ScreenSharingOrientation.isUnfolded(windowSize: CGSize(
-                width: proxy.size.width + insets.leading + insets.trailing,
-                height: proxy.size.height + insets.top + insets.bottom))
-        } action: { _ in
-            ScreenSharingOrientation.shared.foldChanged()
-        }
+        // A fold or unfold changes the window's size classes with no rotation: the app's
+        // orientations follow its layout class.
+        .onChange(of: layoutClass) { _, _ in ScreenSharingOrientation.shared.layoutChanged() }
         .environment(offeredBilling)
         // Plans follow the account: a purchase StoreKit still holds is delivered
         // for whoever signs in; sign-out forgets the old account's plan.
