@@ -3405,6 +3405,10 @@ jobs:
           path: assets/chatmux-relay
           merge-multiple: true
 
+      # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
+      - name: Restore the Linux gnu-named copies
+        run: scripts/ci/restore-linux-gnu-copies.sh assets/cmux-tui assets/cmux-relay
+
       # Another run or attempt of the same commit may have published its Linux
       # cmux-tui and cmux-tui-hook to cmux-tui/<sha>/ first (every publisher
       # builds them fat; cmux-machine-channel.yml's copy goes to
@@ -5486,6 +5490,10 @@ jobs:
         with:
           name: cmux-tui-aarch64-unknown-linux-musl
           path: assets/tree
+
+      # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
+      - name: Restore the Linux gnu-named copies for the tree
+        run: scripts/ci/restore-linux-gnu-copies.sh assets/tree
 
       # For its optional companions (acpmux and login prereader), which the tree carries: with this run's bytes at
       # hand, the helper step below need not read it back from R2. Optional:

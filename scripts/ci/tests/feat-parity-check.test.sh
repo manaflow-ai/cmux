@@ -310,24 +310,30 @@ keep = os.environ.get("CMUX_CLIPPY_SEED_MARKER_KEEP") == "1"
 scope_present = int(scope is not None and scope.is_file())
 if "--panic-ratchet" in sys.argv and scope is not None and not keep:
     scope.unlink(missing_ok=True)
+jobs = os.environ.get("CARGO_BUILD_JOBS", "unset")
 open("$TMP/calls", "a").write(
     "clippy-changed incremental=" + os.environ.get("CARGO_INCREMENTAL", "unset")
-    + " jobs=" + os.environ.get("CARGO_BUILD_JOBS", "unset")
+    + " jobs=" + jobs
     + " wrapper=" + os.environ.get("RUSTC_WRAPPER", "unset")
     + f" seed={seed_present} scope={scope_present} "
     + " ".join(a for a in sys.argv[1:] if a.startswith("--")) + "\\n"
 )
-if os.environ.get("CLIPPY_KILLED_FIRST") == "1" and "--panic-ratchet" not in sys.argv and os.environ.get("CARGO_BUILD_JOBS") != "1":
-    print("::error title=cmux-tui clippy::the compiler was killed (SIGKILL) on acpmux (lib test)")
+kill = os.environ.get("CLIPPY_KILL", "")
+if "--panic-ratchet" not in sys.argv and (kill == "always" or (kill == "parallel" and jobs != "1")):
+    print("::error title=cmux-tui clippy::the compiler was killed (SIGKILL) on acpmux (lib test): the runner ran out of memory")
     sys.exit(137)
-if os.environ.get("RATCHET_KILLED_FIRST") == "1" and "--panic-ratchet" in sys.argv and os.environ.get("CARGO_BUILD_JOBS") != "1":
+if os.environ.get("CLIPPY_FAKE_KILL_TEXT") == "1" and "--panic-ratchet" not in sys.argv:
+    print("warning: docs mention the compiler was killed in an example")
+    sys.exit(1)
+if os.environ.get("RATCHET_KILLED_FIRST") == "1" and "--panic-ratchet" in sys.argv and jobs != "1":
     print("::error title=cmux-tui panic ratchet::the compiler was killed (SIGKILL) on acpmux (lib)")
     sys.exit(137)
-if os.environ.get("CLIPPY_KILLED_ALWAYS") == "1" and "--panic-ratchet" not in sys.argv:
-    print("::error title=cmux-tui clippy::the compiler was killed (SIGKILL) on acpmux (lib test)")
+if os.environ.get("RATCHET_KILLED_ALWAYS") == "1" and "--panic-ratchet" in sys.argv:
+    print("::error title=cmux-tui panic ratchet::the compiler was killed (SIGKILL) on acpmux (lib)")
     sys.exit(137)
 sys.exit(int(os.environ.get("CLIPPY_RED", "0")) if "--panic-ratchet" not in sys.argv else 0)
 PY
+for f in cargo-mem-env.sh cargo-mem-jobs.sh cargo-giant-lock.sh; do cp "$ROOT/scripts/ci/$f" "$C/scripts/ci/"; done
 printf 'import sys\nsys.exit(0)\n' >"$C/.github/scripts/test_cmux_tui_clippy_changed.py"
 : >"$C/.github/scripts/cmux-tui-fmt-changed.py"
 printf 'import sys\nsys.exit(1)\n' >"$C/scripts/ci/cargo_test_verdict.py"
@@ -375,9 +381,10 @@ echo "MemTotal:       $((256 * 1048576)) kB" >"$TMP/meminfo"
 : >"$TMP/calls"
 out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k \
   CARGO_GROUPS_CGROUP_ROOT="$TMP/cg" CARGO_GROUPS_PROC_CGROUP="$TMP/proc-cgroup" CARGO_GROUPS_MEMINFO="$TMP/meminfo" \
-  CLIPPY_KILLED_FIRST=1 /bin/bash "$SCRIPT" clippy-changed "$cbase") 2>&1) || fail "clippy-changed SIGKILL retry failed: $out"
+  CLIPPY_KILL=parallel /bin/bash "$SCRIPT" clippy-changed "$cbase") 2>&1) || fail "clippy-changed SIGKILL retry failed: $out"
 grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset seed=1 scope=1 --repo --base$' "$TMP/calls" || fail "first clippy-changed pass did not cap jobs at 2 (10 GiB/job) or keep seed: $(calls)"
 grep -q '^clippy-changed incremental=0 jobs=1 wrapper=unset seed=1 scope=1 --repo --base$' "$TMP/calls" || fail "killed clippy-changed pass did not retry at -j1 with seed: $(calls)"
+grep -q 'running the rest at -j1' < <(printf '%s\n' "$out") || fail "the rerun notice is missing: $out"
 grep -q '^clippy-changed incremental=0 jobs=1 wrapper=unset seed=0 scope=1 --repo --base --panic-ratchet --compare-base$' "$TMP/calls" || fail "panic ratchet did not stay at -j1 after kill recovery with seed marker cleaned: $(calls)"
 [[ ! -e "$C/.build/cmux-tui-clippy-target/.cmux-clippy-workspace-scope" ]] || fail "panic ratchet left .cmux-clippy-workspace-scope behind"
 # A panic ratchet killed at -j2 retries at -j1 while keeping .cmux-clippy-workspace-scope, then removes it.
@@ -388,12 +395,21 @@ out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" 
 grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset seed=0 scope=1 --repo --base --panic-ratchet --compare-base$' "$TMP/calls" || fail "panic ratchet first pass did not run at -j2 with scope: $(calls)"
 grep -q '^clippy-changed incremental=0 jobs=1 wrapper=unset seed=0 scope=1 --repo --base --panic-ratchet --compare-base$' "$TMP/calls" || fail "killed panic ratchet did not retry at -j1 with scope preserved: $(calls)"
 [[ ! -e "$C/.build/cmux-tui-clippy-target/.cmux-clippy-workspace-scope" ]] || fail "panic ratchet retry left .cmux-clippy-workspace-scope behind"
-# Still killed at -j1: preserve exit 137 (runner fault, retried) instead of exit 1 (cached verdict).
+# Killed at -j1 too: no verdict (exit 3, a fault the controller retries), never the change's red (exit 1).
 : >"$TMP/calls"
-status=0; out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k \
-  CARGO_GROUPS_CGROUP_ROOT="$TMP/cg" CARGO_GROUPS_PROC_CGROUP="$TMP/proc-cgroup" CARGO_GROUPS_MEMINFO="$TMP/meminfo" \
-  CLIPPY_KILLED_ALWAYS=1 /bin/bash "$SCRIPT" clippy-changed "$cbase") 2>&1) || status=$?
-[[ "$status" == 137 ]] || fail "clippy-changed still killed at -j1 must exit 137, got $status: $out"
+status=0; out=$(crun CARGO_BUILD_JOBS=4 CLIPPY_KILL=always) || status=$?
+[[ "$status" == 3 ]] || fail "a kill at -j1 too must exit 3 (no verdict), got $status: $out"
+! grep -q -- '--panic-ratchet' "$TMP/calls" || fail "the ratchet ran after a killed clippy step: $(calls)"
+: >"$TMP/calls"
+status=0; out=$(crun CARGO_BUILD_JOBS=1 CLIPPY_KILL=always) || status=$?
+[[ "$status" == 3 && "$(grep -c '^clippy-changed' "$TMP/calls")" == 1 ]] || fail "a kill at -j1 must exit 3 with no rerun, got $status: $(calls) $out"
+: >"$TMP/calls"
+status=0; out=$(crun CARGO_BUILD_JOBS=1 RATCHET_KILLED_ALWAYS=1) || status=$?
+[[ "$status" == 3 ]] || fail "a ratchet kill at -j1 must exit 3 (no verdict), got $status: $out"
+# Ordinary red output mentioning "the compiler was killed" without the anchored error title stays exit 1 with no retry.
+: >"$TMP/calls"
+status=0; out=$(crun CARGO_BUILD_JOBS=4 CLIPPY_FAKE_KILL_TEXT=1) || status=$?
+[[ "$status" == 1 && "$(grep -c '^clippy-changed' "$TMP/calls")" == 1 ]] || fail "unanchored kill text must not retry or exit 3, got $status: $(calls) $out"
 # compile-rust also caps its first pass at 10 GiB/job on a memory-capped slot.
 : >"$TMP/calls"
 out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k \
