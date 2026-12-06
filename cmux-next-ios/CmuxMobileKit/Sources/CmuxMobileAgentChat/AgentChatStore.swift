@@ -223,11 +223,10 @@ public final class AgentChatStore {
     public private(set) var configOptions: [ACPConfigOption] = []
     public private(set) var models: [ACPModelInfo] = []
     public private(set) var currentModelID: String?
+    /// Every mode the agent offers, as the Mac's menu lists them: the phone hides none (T45, Aziz:
+    ///  "Everything should be allowed by default"). The Mac decides each switch, and a
+    /// refusal it sends shows as it comes.
     public private(set) var modes: [ACPMode] = []
-    /// Every mode the agent offers; ``modes`` is what a phone may pick (``ACPMode/phoneChoices(_:current:fullAccess:)``).
-    private var offeredModes: [ACPMode] = []
-    /// This phone's Full-access setting covers it (``AgentSessionEvent/fullAccess(_:)``).
-    private var fullAccess = false
     public private(set) var currentModeID: String?
     public private(set) var usage: (used: Int, size: Int)?
     /// The chat opened on its newest history only: older records stay on the Mac, so the
@@ -327,14 +326,6 @@ public final class AgentChatStore {
     public private(set) var subagents: [AgentSubagent] = []
     /// The newest refused intent, said in the chat's top toast (``pageNotice``) until the next send.
     public var clientError: String?
-    /// What the chat says when the Mac refused a send for this phone's Full-access setting
-    /// (acpmux `remote.full_access_required`): the mobile host asks for it only for what makes a
-    /// chat act without asking first (a message to a chat in such a mode, or a switch to one).
-    /// It goes once a later connection says Full access covers this phone (`.fullAccess(true)`).
-    public static let fullAccessOffNotice = "Full access is off for this iPhone, so from it a chat runs only in a mode that asks before changes. Turn it on in Settings > Devices on the Mac."
-    /// ``fullAccessOffNotice`` for a message to a chat whose mode does not ask (the Mac's
-    /// fleet lanes run in Bypass permissions): what to change to send it.
-    public static let fullAccessOffPromptNotice = "Not sent: this chat runs in a mode that doesn't ask before changes, and Full access is off for this iPhone. Turn it on in Settings > Devices on the Mac, or switch the chat to a mode that asks."
     /// What a message says when it comes back to the composer because the link to `macName` was
     /// down for more than `seconds` (`AcpmuxSessionSource`'s held prompts): what happened and what
     /// to do, never that the Mac "didn't answer" (`NoRawTimeoutCopyTests`).
@@ -621,7 +612,7 @@ public final class AgentChatStore {
         guard !text.isEmpty || !attachments.isEmpty else { return }
         clientError = nil
         if denyingPermission, let permission = pendingPermission {
-            let options = permission.request.phoneOptions
+            let options = permission.request.options
             let deny = options.first { $0.kind == .rejectOnce } ?? options.first { !$0.isAllow }
             respond(to: permission.request, option: deny)
         }
@@ -1249,8 +1240,7 @@ public final class AgentChatStore {
             self.models = models
             currentModelID = current
         case .modesAvailable(let modes, let current):
-            offeredModes = modes
-            self.modes = ACPMode.phoneChoices(modes, current: current, fullAccess: fullAccess)
+            self.modes = modes
             currentModeID = current
         case .newChatPicker(let harness, let loading):
             if newChatHarness != harness { newChatHarness = harness }
@@ -1273,11 +1263,6 @@ public final class AgentChatStore {
             openGap(before: beforeTurnID)
         case .gapPage(let events, let done):
             fillGap(events, done: done)
-        case .fullAccess(let on):
-            fullAccess = on
-            // The refusal said Full access was off; a connection that says it is on ends it.
-            if on, clientError == Self.fullAccessOffNotice || clientError == Self.fullAccessOffPromptNotice { clientError = nil }
-            modes = ACPMode.phoneChoices(offeredModes, current: currentModeID, fullAccess: on)
         case .status(let status):
             summary.status = status
             if status != .disconnected, wantsBookmarks { loadBookmarks() }
@@ -2030,7 +2015,6 @@ public final class AgentChatStore {
             availableCommands = commands
         case .currentMode(let mode):
             currentModeID = mode
-            modes = ACPMode.phoneChoices(offeredModes, current: mode, fullAccess: fullAccess)
         case .configOptions(let options):
             configOptions = options
         case .usage(let used, let size):

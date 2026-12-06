@@ -4,8 +4,9 @@ import Foundation
 import Testing
 @testable import CmuxMobileLive
 
-/// The Feed card of a terminal agent's approval (a Claude Code permission prompt): Allow once /
-/// Deny inline, answered by one key typed on that terminal only while it shows this approval.
+/// The Feed card of a terminal agent's approval (a Claude Code permission prompt): Allow once,
+/// Always allow and Deny inline, answered by one key typed on that terminal only while it shows
+/// this approval.
 @MainActor
 @Suite struct TerminalApprovalFeedTests {
     nonisolated static let approval = #"{"harness":"claude","tool":"Bash","command":"mkdir -p out && touch out/a.txt","description":"Create the out folder"}"#
@@ -57,7 +58,7 @@ import Testing
             return
         }
         #expect(request.toolCall.command == "mkdir -p out && touch out/a.txt")
-        #expect(request.phoneOptions.map(\.name) == ["Allow once", "Deny"])
+        #expect(request.options.map(\.name) == ["Allow once", "Always allow", "Deny"])
         #expect(item?.markdown == "**Wants to use Bash**\n\nCreate the out folder")
         #expect(item?.opensTerminal == true)
         #expect(item?.needsYou == true)
@@ -100,6 +101,27 @@ import Testing
         daemon.rows = [Self.row(approval: nil)]
         await #expect(throws: TerminalFeed.QuestionRefused.self) {
             try await feed.respond(item, request: request, option: TerminalApproval.allowOnce)
+        }
+        #expect(daemon.typed.isEmpty)
+    }
+
+    /// T45 (Aziz: "Everything should be allowed by default."): Always allow types the dialog's own
+    /// `2` ("Yes, and don't ask again"), as a person at the Mac would; a dialog whose second row
+    /// is not a lasting Yes gets nothing typed, and the card says why.
+    @Test func alwaysAllowTypesTwoOnlyWhereTheDialogOffersIt() async throws {
+        let (store, feed, daemon) = Self.make(rows: [Self.row()])
+        feed.treeChanged(TerminalFeedTests.tree(), macID: "mac", connection: TerminalFeedTests.connection)
+        await TerminalFeedTests.settle { store.items.count == 1 }
+        guard let item = store.item(id: "term-mac-ntf_7"), case .permission(let request) = item.kind else {
+            Issue.record("no permission card")
+            return
+        }
+        try await feed.respond(item, request: request, option: TerminalApproval.allowAlways)
+        #expect(daemon.typed.map(\.1) == ["2"])
+        daemon.typed = []
+        daemon.screen = Self.screen.replacingOccurrences(of: "2. Yes, and don't ask again for mkdir and touch commands in /tmp/x", with: "2. No")
+        await #expect(throws: TerminalFeed.QuestionRefused.self) {
+            try await feed.respond(item, request: request, option: TerminalApproval.allowAlways)
         }
         #expect(daemon.typed.isEmpty)
     }

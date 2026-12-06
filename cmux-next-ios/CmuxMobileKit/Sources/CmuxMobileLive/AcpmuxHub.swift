@@ -148,12 +148,6 @@ public final class AcpmuxHub {
     @ObservationIgnored public var approver: Approver?
     /// The daemon run that approvals bind (`initialize` `_meta.acpmux.personInstance`).
     @ObservationIgnored private var personInstance: String?
-    /// This phone's Full-access setting (Settings > Devices on the Mac) covers this connection
-    /// (`initialize` `_meta.acpmux.fullAccess`; false when the Mac's acpmux does not say). The
-    /// mode menus then offer the harness's Full access mode too; acpmux still decides each
-    /// switch. acpmux sends no notice when the setting changes: a refusal turns it off here,
-    /// and the next connection reads it again.
-    public private(set) var fullAccess = false
     /// The protocol surfaces the Mac's acpmux serves (`initialize` `_meta.acpmux.capabilities`,
     /// acpmux `capabilities.rs`); empty until this connection initializes.
     @ObservationIgnored private(set) var capabilities: Set<String> = []
@@ -240,7 +234,6 @@ public final class AcpmuxHub {
         connection = nil
         isReady = false
         lastError = nil
-        fullAccess = false
         for source in liveSources { source.linkDown() }
         guard let channel else { return }
         let connection = AcpmuxConnection(channel: channel, held: gate != nil)
@@ -257,7 +250,6 @@ public final class AcpmuxHub {
             guard !Task.isCancelled, let self, self.connection === connection else { return }
             self.connection = nil
             self.isReady = false
-            self.fullAccess = false
             self.lastError = self.lastError ?? "acpmux channel closed"
             ConnectivityTelemetry.shared.record(.hub, "channel_closed", outcome: .failure,
                                                 fields: ["last_error": .text(self.lastError ?? "")])
@@ -286,7 +278,6 @@ public final class AcpmuxHub {
             await connection.admit()
             let initialized = try await Self.reply(connection, initializeID, "initialize", timeout: requestTimeout)
             personInstance = initialized["_meta"]?["acpmux"]?["personInstance"]?.stringValue
-            fullAccess = initialized["_meta"]?["acpmux"]?["fullAccess"] == .bool(true)
             capabilities = Set((initialized["_meta"]?["acpmux"]?["capabilities"]?.arrayValue ?? []).compactMap(\.stringValue))
             let page = try await Self.reply(connection, pageID, "_acpmux/watch", timeout: requestTimeout)
             let first = (rows: try AcpmuxConnection.pageRows(page), cursor: try AcpmuxConnection.nextCursor(page))
@@ -301,7 +292,9 @@ public final class AcpmuxHub {
             log.info("acpmux ready, \(next.count, privacy: .public) sessions")
             ConnectivityTelemetry.shared.record(.hub, "ready", outcome: .success, fields: [
                 "sessions": .number(Double(next.count)),
-                "full_access": .flag(fullAccess),
+                // The Mac's own Full-access setting for this phone, for diagnosis only: the phone
+                // filters nothing by it (T45); the Mac decides each request.
+                "full_access": .flag(initialized["_meta"]?["acpmux"]?["fullAccess"] == .bool(true)),
                 "capabilities": .number(Double(capabilities.count)),
             ], detail: capabilities.sorted().joined(separator: ","))
             for source in liveSources { source.linkUp() }
@@ -325,7 +318,6 @@ public final class AcpmuxHub {
             readingRest = false
             restOfList?.cancel()
             isReady = false
-            fullAccess = false
             lastError = LinkController.reason(error)
             for source in liveSources { source.linkDown() }
             await connection.close()
@@ -604,6 +596,13 @@ public final class AcpmuxHub {
         text.count <= max ? text : String(text.prefix(max - 1)) + "…"
     }
 
+    /// Records the person's Trust Folder for `cwd` (acpmux `acp.trust.set`, level `trusted`), the
+    /// answer to the trust question the Mac's pane asks before an agent starts in a folder nobody
+    /// answered for. The phone answers it itself (T45); a refusal the Mac sends is thrown as it comes.
+    public func trustFolder(_ cwd: String) async throws {
+        _ = try await request("acp.trust.set", .object(["cwd": .string(cwd), "level": .string("trusted")]))
+    }
+
     /// Declines a question (its reject option). A phone may always decline,
     /// while an answer needs the Mac's person proof.
     public func decline(_ question: AgentQuestion) async throws {
@@ -612,14 +611,6 @@ public final class AcpmuxHub {
         }
         let params = try AcpmuxRecords.convert(reply.params, to: JSONValue.self)
         _ = try await request("_acpmux/permission_respond", params)
-    }
-
-    /// acpmux refused a request for this phone's Full-access setting (`remote.full_access_required`:
-    /// turned off on the Mac since this connection's `initialize`): every chat's menu hides the
-    /// Full access mode again.
-    func fullAccessRefused() {
-        fullAccess = false
-        for source in liveSources { source.fullAccessChanged(false) }
     }
 
     private func handle(_ notification: AcpmuxConnection.Notification) {
@@ -1033,7 +1024,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     _ = try await hub.request("_acpmux/queue_edit", .object(["sessionId": session, "op": .string("resume")]))
                 }
             } catch {
-                if AcpmuxSessionSource.isFullAccessRefusal(error) { hub.fullAccessRefused() }
                 self.emitLocal(.clientError(AcpmuxSessionSource.message(error)))
             }
         }
@@ -1128,10 +1118,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             hold(again)
             return
         }
-        let fullAccess = Self.isFullAccessRefusal(error)
-        if fullAccess { hub?.fullAccessRefused() }
-        giveBack(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID,
-                 reason: fullAccess ? AgentChatStore.fullAccessOffPromptNotice : Self.message(error))
+        giveBack(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID, reason: Self.message(error))
     }
 
     /// Keeps a prompt for the next link, in the order it was sent; it comes back to the
@@ -1312,15 +1299,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             self?.flushHeldPrompts()
         }
     }
-
-    /// acpmux's refusal of what the Mac's mobile host sent marked `requireFullAccess` for this
-    /// phone (`server/remote_guard.rs`): its Full-access setting does not cover it.
-    nonisolated static func isFullAccessRefusal(_ error: any Error) -> Bool {
-        (error as? AcpmuxConnection.RPCError)?.reason == "remote.full_access_required"
-    }
-
-    /// This phone's Full-access setting, for the chat's mode menus.
-    func fullAccessChanged(_ on: Bool) { emit(.fullAccess(on)) }
 
     /// ACP prompt content: the text, then per attachment
     /// - an image: an `image` block (base64 data and its MIME type);
@@ -1823,8 +1801,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         if let failure = error as? PhoneKeys.Failure { return "Not approved: \(failure.message)" }
         if let error = error as? AcpmuxConnection.RPCError {
-            // The chat clears this notice by its exact text when full access turns on.
-            if error.reason == "remote.full_access_required" { return AgentChatStore.fullAccessOffNotice }
             // An agent's own refusal ("model unavailable") says what is wrong in the chat;
             // a dump (a type name, JSON) or an empty message falls through to the type's copy.
             let raw = error.message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1859,8 +1835,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         shownLinkChanged()
         // A chat with history catches up again when the link comes back (a new chat stays new).
         if lastSeq > 0 { emit(.historyLoading(true)) }
-        // Only a connection's own `initialize` says Full access covers it (`attach` sends it again).
-        fullAccessChanged(false)
     }
 
     /// The Mac dropped notifications to this connection (`_acpmux/lagged`): attach again
@@ -2381,8 +2355,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// An attach reply's session state, in the catch-up at its own seq (`stateSeq`): what
     /// the catch-up applies after it is the records in `page` and `held` newer than `lastSeq`.
     private func applyState(_ result: JSONValue, page: [JSONValue]) {
-        // This connection's Full-access setting, before the modes it widens.
-        emit(.fullAccess(hub?.fullAccess ?? false))
         // The session's models, modes and options as acpmux kept them then (D4: a running
         // chat had no model menu, as they only came with later updates). After the records
         // before it: a pick (set_model, set_mode, set_config_option) writes no record, so an

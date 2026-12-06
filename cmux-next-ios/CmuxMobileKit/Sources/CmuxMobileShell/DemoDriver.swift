@@ -1544,13 +1544,15 @@ final class DemoStartScript {
         AgentHarnessChoice(id: "claude", name: "Claude Code", family: "claude", isDefault: true,
                            models: [AgentModelChoice(id: "opus-9", name: "Opus 9", efforts: ["low", "medium", "high"], defaultEffort: "high"),
                                     AgentModelChoice(id: "sonnet-9", name: "Sonnet 9", efforts: ["low", "medium", "high"], defaultEffort: "medium")],
-                           defaultModel: "opus-9", askingModes: ["default", "plan"], startEffort: "high",
-                           reportedModes: [AgentSettingChoice(id: "default", name: "Manual"), AgentSettingChoice(id: "plan", name: "Plan")]),
+                           defaultModel: "opus-9", startEffort: "high",
+                           reportedModes: [AgentSettingChoice(id: "default", name: "Manual"), AgentSettingChoice(id: "plan", name: "Plan"),
+                                           AgentSettingChoice(id: "bypassPermissions", name: "Bypass permissions")]),
         AgentHarnessChoice(id: "codex", name: "Codex", family: "codex",
                            models: [AgentModelChoice(id: "luna-2", name: "Luna 2", efforts: ["low", "medium", "high"], defaultEffort: "medium"),
                                     AgentModelChoice(id: "sol-2", name: "Sol 2", efforts: ["low", "medium", "high"], defaultEffort: "high")],
-                           defaultModel: "sol-2", askingModes: ["ask"], startEffort: "medium",
-                           reportedModes: [AgentSettingChoice(id: "ask", name: "Ask")]),
+                           defaultModel: "sol-2", startEffort: "medium",
+                           reportedModes: [AgentSettingChoice(id: "ask", name: "Ask"),
+                                           AgentSettingChoice(id: "agent-full-access", name: "Agent (full access)")]),
     ])
 
     init(_ script: String, catalog shown: AgentCatalog? = nil) {

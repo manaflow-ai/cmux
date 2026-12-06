@@ -5,7 +5,7 @@ import Foundation
 /// proceed?") in a Mac terminal tab, not an acpmux chat. The daemon carries what the prompt
 /// asks on the notification's ledger row (`approval`, memory only: cmux-tui
 /// `agent_hook_live_approval`), while the agent is blocked on it, so the Feed shows it as a
-/// permission card and answers it with Allow once / Deny (`TerminalApprovalKeys`).
+/// permission card and answers it with Allow once, Always allow or Deny (`TerminalApprovalKeys`).
 public struct TerminalApproval: Hashable, Sendable {
     /// The tool that asks ("Bash", "Write", "WebFetch").
     public var tool: String
@@ -34,10 +34,12 @@ public struct TerminalApproval: Hashable, Sendable {
         self.init(tool: tool, command: text("command"), target: text("target"), description: text("description"))
     }
 
-    /// Allow once types `1`, Deny presses Escape (Claude Code: "No, and tell Claude what to do
-    /// differently (esc)"). A lasting grant ("Yes, and don't ask again") is not offered from a
-    /// phone, as for agent chats (`ACPPermissionRequest.phoneOptions`).
+    /// Allow once types `1`, Always allow `2` (Claude Code: "Yes, and don't ask again for …"),
+    /// Deny presses Escape (Claude Code: "No, and tell Claude what to do differently (esc)").
+    /// The lasting grant is offered as on the Mac (T45, Aziz: "Everything should be
+    /// allowed by default"); it is typed only while the dialog shows that row.
     public static let allowOnce = ACPPermissionOption(id: "terminal-allow-once", name: "Allow once", kind: .allowOnce)
+    public static let allowAlways = ACPPermissionOption(id: "terminal-allow-always", name: "Always allow", kind: .allowAlways)
     public static let deny = ACPPermissionOption(id: "terminal-deny", name: "Deny", kind: .rejectOnce)
 
     /// The card's request: its command shows in the command card, as an agent chat's does.
@@ -50,7 +52,7 @@ public struct TerminalApproval: Hashable, Sendable {
             id: "s\(surface)-\(ledgerID)", title: tool, kind: command != nil ? .execute : .other,
             status: .pending, rawInput: .object(input)
         )
-        return ACPPermissionRequest(id: ledgerID, toolCall: toolCall, options: [Self.allowOnce, Self.deny])
+        return ACPPermissionRequest(id: ledgerID, toolCall: toolCall, options: [Self.allowOnce, Self.allowAlways, Self.deny])
     }
 
     /// The card's words above its command: what the agent wants to do.
@@ -83,9 +85,24 @@ public struct TerminalApproval: Hashable, Sendable {
 public enum TerminalApprovalKeys {
     static let escape = "\u{1b}"
 
-    /// The keys for `option`: `1` for Allow once, Escape for Deny.
+    /// The keys for `option`: `1` for Allow once, `2` for Always allow, Escape for Deny.
     public static func keys(_ option: ACPPermissionOption) -> [Data] {
-        [Data((option.kind == .allowOnce ? "1" : escape).utf8)]
+        switch option.kind {
+        case .allowOnce: [Data("1".utf8)]
+        case .allowAlways: [Data("2".utf8)]
+        case .rejectOnce, .rejectAlways: [Data(escape.utf8)]
+        }
+    }
+
+    /// Whether the dialog on `screen` (one ``screenShows(_:approval:)`` passed) has the row
+    /// `option` chooses: Always allow only when its second row is a lasting Yes ("2. Yes, and
+    /// don't ask again …"); a dialog without one (its second row is No) never gets a `2`.
+    public static func screenOffers(_ screen: String, option: ACPPermissionOption) -> Bool {
+        guard option.kind == .allowAlways else { return true }
+        let lines = screen.components(separatedBy: "\n")
+        guard let ask = lines.lastIndex(where: { $0.contains("Do you want to") }) else { return false }
+        let below = lines[(ask + 1)...].map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return below.count > 1 && below[1].contains("2. Yes, and")
     }
 
     /// The longest part of a command matched on its dialog (characters, whitespace dropped).

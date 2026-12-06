@@ -53,7 +53,7 @@ public final class TerminalFeed {
         public var texts: Texts?
         /// The approval a terminal agent still waits on (a Claude Code permission prompt; the
         /// daemon's `approval`, memory only, while the agent is blocked on it): the card answers
-        /// it with Allow once / Deny, typed on its approval screen (`TerminalApprovalKeys`).
+        /// it with Allow once, Always allow or Deny, typed on its approval screen (`TerminalApprovalKeys`).
         public var approval: TerminalApproval?
 
         public init?(json: [String: Any]) {
@@ -849,8 +849,8 @@ extension TerminalFeed {
         try await typeOnQuestionScreen(item, question: question, answer: answer, keys: keys)
     }
 
-    /// Answers a terminal agent's approval (Allow once or Deny) by typing it on its approval
-    /// screen (`TerminalApprovalKeys`), only while that terminal shows this approval.
+    /// Answers a terminal agent's approval (Allow once, Always allow or Deny) by typing it on its
+    /// approval screen (`TerminalApprovalKeys`), only while that terminal shows this approval.
     public func respond(_ item: FeedItem, request permission: ACPPermissionRequest, option: ACPPermissionOption) async throws {
         guard let request, let type, let connection else { throw QuestionRefused(message: FeedStore.notConnectedMessage) }
         // The Mac's ledger now, read for this answer alone (never this phone's last read, nor a
@@ -874,6 +874,9 @@ extension TerminalFeed {
         guard TerminalApprovalKeys.screenShows(screen, approval: approval) else {
             log.info("terminal approval \(item.id, privacy: .public): the terminal no longer shows it; nothing typed")
             throw QuestionRefused(message: String(localized: "The terminal isn't showing this approval anymore. Nothing was typed."))
+        }
+        guard TerminalApprovalKeys.screenOffers(screen, option: option) else {
+            throw QuestionRefused(message: String(localized: "The terminal doesn't offer that answer for this approval. Nothing was typed."))
         }
         for key in TerminalApprovalKeys.keys(option) { try await type(surface, key, connection) }
     }
