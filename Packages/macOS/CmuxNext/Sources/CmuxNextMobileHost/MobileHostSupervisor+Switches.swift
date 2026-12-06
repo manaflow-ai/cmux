@@ -9,7 +9,7 @@ extension MobileHostSupervisor {
     nonisolated func followSwitches(of settings: @escaping @MainActor @Sendable () -> SettingsController?) -> Task<Void, Never> {
         Task {
             async let folders: Void = self.followFolderAccess(of: settings)
-            for await enabled in ObservationStream({ settings()?.snapshot.mobile.siteDataHandoff ?? false }) {
+            for await enabled in ObservationStream({ settings()?.snapshot.mobile.siteDataHandoff ?? MobileSettings.siteDataHandoffDefault }) {
                 await self.setSiteDataHandoff(enabled: enabled)
             }
             await folders
