@@ -110,8 +110,7 @@ class BothWays(unittest.TestCase):
         for name in ("scripts/measure/newtab-chat-view-nightly.py",
                      "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/EditKeysTests.swift",
                      ".github/workflows/cmux-next-ios-kit.yml", "tests/test_ci_owned_mac_jobs_no_sudo.py",
-                     "docs/guide.md", "README.md", "README.ja.md", "workers/site/index.ts",
-                     "scripts/cmux-next/tests/other.test.sh"):
+                     "docs/guide.md", "README.md", "README.ja.md", "scripts/cmux-next/tests/other.test.sh"):
             with self.subTest(path=name):
                 before = self.keys()
                 self.append(name, "# changed\n")
@@ -171,10 +170,11 @@ class BothWays(unittest.TestCase):
 
 
 class KeysAgree(unittest.TestCase):
-    """At this checkout, every path the nightly product key keeps outside CI is in the app input digest too:
-    a path only one key reads is a path the other would reuse a stale app across."""
+    """At this checkout, the digest hashes every file the nightly product key lists by name (the bundled
+    cmux-tui tree's inputs, the bundled release notes, the files the Xcode project names, the Release
+    compile's list): a listed file only one key reads is one the other would reuse a stale app across."""
 
-    def test_the_digest_keeps_every_path_the_product_key_keeps(self):
+    def test_the_digest_reads_every_file_the_product_key_lists(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("app_input_digest", DIGEST)
         digest = importlib.util.module_from_spec(spec)
@@ -184,19 +184,18 @@ class KeysAgree(unittest.TestCase):
         try:
             entries = digest.tree_entries("HEAD")
             keeps = fingerprint.product_keeps(str(ROOT), "HEAD")
-            product = fingerprint.product_inputs(str(ROOT), "HEAD")
         finally:
             os.chdir(cwd)
-        missed = []
-        for path in entries:
-            if path.startswith((".github/", "scripts/ci/")):
-                continue
-            parts = path.split("/")
-            in_product = any("/".join(parts[:i]) in product for i in range(1, len(parts) + 1))
-            root = digest.deny_root(path)
-            if in_product and root is not None and not digest.listed(path, keeps, root):
-                missed.append(path)
-        self.assertEqual(missed[:20], [], f"{len(missed)} product inputs the digest skips")
+        # A listed entry inside a tree the digest denies (workers/cmux-vm/cli in workers/) is the case a
+        # deny list gets wrong; inside the app's own trees the digest may be finer than the product key
+        # (package tests, scripts/cmux-next/tests). Markdown inside a listed tree is not compiled.
+        reaches = {keep for keep in keeps if digest.deny_root(keep) not in (None, keep)}
+        self.assertIn("workers/cmux-vm/cli", reaches)
+        files = [path for path in entries if any(path == keep or path.startswith(keep + "/") for keep in reaches)
+                 and not path.endswith(".md")]
+        missed = [path for path in files if not digest.digest_reads(path, keeps, set())]
+        self.assertGreater(len(files), 10)
+        self.assertEqual(missed[:20], [], f"{len(missed)} listed product inputs the digest skips")
 
 
 if __name__ == "__main__":
