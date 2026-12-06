@@ -190,7 +190,7 @@ test("a picked machine rides the next Cloud v2 start as the bridge's option, wit
     "m_1:/home/ubuntu/paint",
   );
   const opened: { harness: string; folder: string | null; options: Record<string, string> }[] = [];
-  const start = cloudV2Start(() => undefined, {
+  const start = cloudV2Start({
     on: () => true,
     family: () => "claude",
     open: async (harness, folder, picks) => {
