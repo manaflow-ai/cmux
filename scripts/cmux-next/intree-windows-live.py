@@ -518,30 +518,50 @@ try:
             seen["responder_ax"] = focus().get("first_responder")
         dump("0-typed")
         seen["go"] = (rpc("debug.key", {"key": "return"}) or {}).get("trace")
+        def frame(anchor, label):
+            out = subprocess.run([opts.ax, str(app.pid), "frame", anchor, label], capture_output=True, text=True, timeout=60)
+            try:
+                return {**json.loads(out.stdout), "window": MAIN["id"]}
+            except ValueError:
+                return None
+
+        def tap(anchor, label, name):
+            # A real click where the element is: the page in the window's tree does not act on AXPress.
+            p = frame(anchor, label)
+            seen[name] = p and {"at": [round(p["x"]), round(p["y"])], "role": p.get("role"), "reply": bool(press(p))}
+            return bool(p)
+
+        def enter(anchor, label, value, name):
+            # Click the field, then type into it as a person does (a value set through AX fires no input event).
+            if tap(anchor, f"field:{label}", name):
+                for c in value:
+                    rpc("debug.key", {"key": c})
+
         # A fresh install starts on its intro carousel (#/intro-carousel): its Log in button opens the login form.
         seen["intro"] = bool(wait(lambda: ax("has", "Create account") or ax("has", "Email"), 30))
         if not ax("has", "Email"):
-            ax("click", "Create account", "Log in", name="intro_log_in")
+            tap("Create account", "Log in", "intro_log_in")
         seen["login_shown"] = bool(wait(lambda: ax("has", "Email"), 30))
         dump("1-login")
         # The region picker ("bitwarden.com"), then Self-hosted, then the server URL.
-        ax("click", "", "bitwarden.com", name="region")
+        tap("", "bitwarden.com", "region")
         wait(lambda: ax("has", "Self-hosted"), 10)
-        ax("click", "", "Self-hosted", name="self_hosted")
+        tap("", "Self-hosted", "self_hosted")
         wait(lambda: ax("has", "Server URL"), 10)
         dump("2-server")
-        ax("set", "", "Server URL", value=opts.bitwarden_server, name="server_url")
-        ax("click", "Server URL", "Save", name="save")
-        wait(lambda: ax("has", "Email"), 15)
+        enter("", "Server URL", opts.bitwarden_server, "server_url")
+        tap("Server URL", "Save", "save")
+        wait(lambda: not ax("has", "Server URL") and ax("has", "Email"), 15)
         dump("3-email")
-        ax("set", "", "Email", value=account["email"], name="email")
-        ax("click", "", "Continue", name="continue")
+        enter("", "Email", account["email"], "email")
+        tap("Email", "Continue", "continue")
         seen["password_shown"] = bool(wait(lambda: ax("has", "Master password"), 30))
         dump("4-password")
-        ax("set", "", "Master password", value=account["password"], name="password")
-        ax("click", "Master password", "Log in with master password", name="submit")
+        enter("", "Master password", account["password"], "password")
+        tap("Master password", "Log in with master password", "submit")
         # Signed in: the master password field is gone (the vault, or a page after it, shows).
-        seen["signed_in"] = seen["login_shown"] and seen["password_shown"] and bool(wait(lambda: not ax("has", "Master password") and not ax("has", "Log in with master password"), 60))
+        seen["signed_in"] = seen["login_shown"] and seen["password_shown"] and bool(
+            wait(lambda: not ax("has", "Master password") and not ax("has", "Log in with master password"), 60))
         dump("5-after")
         return seen
 

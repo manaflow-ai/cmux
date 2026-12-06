@@ -6,6 +6,9 @@
 //   ax-press PID has TEXT                     exit 0 when some element's text contains TEXT
 //   ax-press PID click ANCHOR LABEL           as press, for any element that takes AXPress (a menu item, link, radio or
 //                                             pop-up button too: a web page's controls)
+//   ax-press PID frame ANCHOR [field:]LABEL   prints {"x":..,"y":..} the center, in its window's top-left points, of the
+//                                             first element after ANCHOR whose text contains LABEL (for a real click:
+//                                             a Chromium page in the window's tree does not act on AXPress)
 //   ax-press PID set ANCHOR LABEL             focuses the first text field after ANCHOR whose text or placeholder contains
 //                                             LABEL and sets its value to $AX_VALUE (read from the environment, so a test
 //                                             account's password is never in the process list)
@@ -104,6 +107,25 @@ case "set" where args.count >= 5:
     let result = AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, value as CFString)
     print("set \(str(target, "AXRole")) \(str(target, "AXDOMIdentifier")) result=\(result.rawValue)")
     exit(result == .success ? 0 : 1)
+case "frame" where args.count >= 5:
+    // "field:LABEL" takes only a text field.
+    let onlyFields = args[4].hasPrefix("field:"), label = onlyFields ? String(args[4].dropFirst(6)) : args[4]
+    let (hit, anchored) = first(after: args[3]) { e, t in
+        t.contains(label) && (onlyFields ? fields.contains(str(e, "AXRole")) : !["AXStaticText", "AXGroup"].contains(str(e, "AXRole")))
+    }
+    func point(_ e: AXUIElement, _ name: String) -> CGPoint? {
+        guard let v = attr(e, name), CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
+        var p = CGPoint.zero; return AXValueGetValue(v as! AXValue, .cgPoint, &p) ? p : nil
+    }
+    func size(_ e: AXUIElement) -> CGSize? {
+        guard let v = attr(e, "AXSize"), CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
+        var s = CGSize.zero; return AXValueGetValue(v as! AXValue, .cgSize, &s) ? s : nil
+    }
+    guard let target = hit, let at = point(target, "AXPosition"), let sz = size(target),
+          let win = attr(target, "AXWindow"), CFGetTypeID(win) == AXUIElementGetTypeID(),
+          let origin = point(win as! AXUIElement, "AXPosition")
+    else { print("notfound anchored=\(anchored) visited=\(visited)"); exit(1) }
+    print("{\"x\": \(at.x - origin.x + sz.width / 2), \"y\": \(at.y - origin.y + sz.height / 2), \"role\": \"\(str(target, "AXRole"))\"}")
 case "has" where args.count >= 4:
     let needle = args[3]
     let found = walk(app, 0) { e, _ in text(e).contains(needle) }
