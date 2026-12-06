@@ -2036,6 +2036,23 @@ export CMUX_CI_TYPECHECK_SEPARATE=1
 bun run vercel-build
 '''
 
+# Two tracked paths that differ only in case are one folder on macOS's case-insensitive disk: Linux checks pass and
+# the Mac nightly's typecheck fails (2026-11-30, webviews acpmux/autosize beside acpmux/autoSize; Leo, 2026-11-04:
+# "within 30 minutes should be too with the fleet"). A pull request runs it on every change; it reads git ls-files.
+[step.path-case-collisions]
+job = "linux"
+timeout = 120
+pr_scope = false
+title = "No paths that differ only in case"
+about = "no two tracked files or folders differ only in letter case (they merge on macOS's case-insensitive disk)"
+inputs = ["**"]
+run = '''
+status=0
+python3 tests/test_check_path_case_collisions.py || status=1
+python3 scripts/ci/check_path_case_collisions.py || status=1
+exit "$status"
+'''
+
 # cmux-next-guards.yml's security-holes job, which every feat-cmux-next pull request ran: 3,725 jobs and 8,327
 # runner-minutes a day, a median 85 s for about 30 s of work. It judged every change whatever it touched (gitleaks
 # reads any file a change adds), so its `inputs` are `**` and every change routes it, but a docs-only change
