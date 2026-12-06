@@ -11,6 +11,12 @@ final class ExpComposerRimProbeUITests: XCTestCase {
     @MainActor func testV2() throws { try run(2, looks: [("dark", .dark)]) }
     @MainActor func testV4() throws { try run(4, looks: [("dark", .dark)]) }
     @MainActor func testV6() throws { try run(6, looks: [("dark", .dark)]) }
+    @MainActor func testV7() throws { try run(7, looks: [("dark", .dark)]) }
+    @MainActor func testV8() throws { try run(8, looks: [("dark", .dark)]) }
+    @MainActor func testV9() throws { try run(9, looks: [("dark", .dark)]) }
+    @MainActor func testV11() throws { try run(11, looks: [("dark", .dark)]) }
+    @MainActor func testV12() throws { try run(12, looks: [("dark", .dark)]) }
+    @MainActor func testV13() throws { try run(13, looks: [("dark", .dark)]) }
 
     private var lines: [String] = []
 

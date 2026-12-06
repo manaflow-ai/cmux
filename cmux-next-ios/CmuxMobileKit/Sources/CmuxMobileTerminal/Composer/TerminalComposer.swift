@@ -34,7 +34,7 @@ struct TerminalComposer: View {
                 // Find is on: its bar takes the composer's place until it is closed.
                 TerminalFindRow(model: model)
             } else {
-                if ExpGlass.variant == 1 || ExpGlass.variant == 3 {
+                if [1, 3, 8, 13].contains(ExpGlass.variant) {
                     HStack(alignment: .bottom, spacing: 8) {
                         if model.attachmentsAvailable { attachMenu }
                         if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable { voiceButton(source) }
@@ -43,7 +43,7 @@ struct TerminalComposer: View {
                 } else {
                 GlassEffectContainer(spacing: 0) {
                     HStack(alignment: .bottom, spacing: 8) {
-                        if model.attachmentsAvailable { attachMenu }
+                        if model.attachmentsAvailable, ExpGlass.variant != 12 { attachMenu }
                         if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable { voiceButton(source) }
                         fieldContainer
                     }
@@ -170,8 +170,7 @@ struct TerminalComposer: View {
         // field's top edge to its bottom edge (`textVerticalInset` keeps the
         // text off them), so a scrolled draft is cut exactly at the edge. The
         // rounded shape clips the cut lines at the corners too.
-        .frame(minHeight: TerminalDockMetrics.control, alignment: .top)
-        .clipShape(.rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
+        .frame(minHeight: ExpGlass.variant == 11 ? 120 : TerminalDockMetrics.control, alignment: .top)
         .modifier(ExpGlass.Field())
     }
 
@@ -362,11 +361,15 @@ enum ExpGlass {
         func body(content: Content) -> some View {
             let shape = RoundedRectangle(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous)
             switch ExpGlass.variant {
-            case 2, 3: content.glassEffect(.regular, in: shape)
-            case 4: content.background { ExpUIKitGlass(cornerRadius: TerminalDockMetrics.fieldCornerRadius, interactive: true) }
-            case 5: content.background { ExpUIKitGlass(cornerRadius: TerminalDockMetrics.fieldCornerRadius, interactive: false) }
-            case 6: content.glassEffect(.clear.interactive(), in: shape)
-            default: content.glassSurface(in: shape)
+            case 2, 3: content.clipShape(shape).glassEffect(.regular, in: shape)
+            case 4: content.clipShape(shape).background { ExpUIKitGlass(cornerRadius: TerminalDockMetrics.fieldCornerRadius, interactive: true) }
+            case 5: content.clipShape(shape).background { ExpUIKitGlass(cornerRadius: TerminalDockMetrics.fieldCornerRadius, interactive: false) }
+            case 6: content.clipShape(shape).glassEffect(.clear.interactive(), in: shape)
+            case 7: content.glassEffect(.regular.interactive(), in: shape)
+            case 8: content.glassEffect(.regular, in: shape)
+            case 9: content.clipShape(shape).background { Color.clear.glassEffect(.regular.interactive(), in: shape) }
+            case 13: content.padding(.vertical, 8).glassEffect(.regular, in: shape)
+            default: content.clipShape(shape).glassSurface(in: shape)
             }
         }
     }
