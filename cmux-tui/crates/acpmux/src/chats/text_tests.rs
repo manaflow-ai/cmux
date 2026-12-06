@@ -877,3 +877,52 @@ fn before_the_first_pass_or_past_the_bound_a_change_asks_for_a_whole_pass() {
     assert!(!text.follow_changes(&[grown], &[], &big), "past the bound: a whole pass");
     let _ = std::fs::remove_file(&text.path);
 }
+
+/// What the text thread costs per index change at Lawrence's scale (29,321 chats, a tenth of
+/// them unreadable): a whole pass against a batch of one changed chat (manual:
+/// `cargo test -p acpmux --lib text_pass_cost_bench -- --ignored --nocapture`).
+#[test]
+#[ignore = "bench"]
+fn text_pass_cost_bench() {
+    let text = index();
+    let dir = std::env::temp_dir().join(format!("acpmux-pass-bench-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut chats: Vec<IndexedChat> = (0..29_321)
+        .map(|i| {
+            let mut chat = read_chat(&format!("c{i}"), 2_000_000 - i);
+            chat.entry.source_path = dir.join(format!("c{i}.json"));
+            chat.roots = vec!["gemini:/root".to_owned()];
+            chat.entry.cwd = Some(format!("/Users/someone/project-{}", i % 400));
+            chat
+        })
+        .collect();
+    for chat in &chats {
+        std::fs::write(&chat.entry.source_path, b"{").expect("write");
+    }
+    let read = |entry: &ChatEntry| {
+        (!entry.session_id.ends_with('7'))
+            .then(|| vec![turn(&format!("prompt {}", entry.session_id), "answer")])
+    };
+    text.follow(&chats, &read);
+    let rounds = 20;
+    let started = Instant::now();
+    for round in 0..rounds {
+        chats[0].entry.updated_ms = 3_000_000 + round;
+        // What the whole pass also paid before it: every chat cloned out of the index.
+        let listed: Vec<IndexedChat> = chats.clone();
+        text.follow(&listed, &read);
+    }
+    let whole = started.elapsed() / rounds as u32;
+    let started = Instant::now();
+    for round in 0..rounds {
+        chats[0].entry.updated_ms = 4_000_000 + round;
+        assert!(text.follow_changes(std::slice::from_ref(&chats[0]), &[], &read));
+    }
+    let batch = started.elapsed() / rounds as u32;
+    println!(
+        "text pass per change over {} chats: whole {whole:?}, batch of one {batch:?}",
+        chats.len()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&text.path);
+}
