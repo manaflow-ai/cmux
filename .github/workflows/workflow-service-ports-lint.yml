@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   service-ports:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
