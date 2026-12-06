@@ -243,3 +243,55 @@ final class HomeRetryClock: Clock, @unchecked Sendable { // crash-allow: lock-gu
         lock.withLock { if current < deadline { current = deadline } }
     }
 }
+
+/// A pull to refresh while Home's own retry still dials the Mac (Aziz, 2026-12-05: Mail's refresh
+/// holds while it connects): the pull starts no second retry, and returns only when the running
+/// one ends, so its wheel turns until the Mac answers.
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct HomeRetryRunTests {
+    @Test func aRetryAskedForWhileOneRunsWaitsForItAndStartsNothing() async {
+        let run = HomeRetryRun()
+        var release: CheckedContinuation<Void, Never>?
+        var finished: [String] = []
+        let first = Task { @MainActor in
+            await run.run { await withCheckedContinuation { release = $0 } }
+            finished.append("first")
+        }
+        while release == nil { await Task.yield() }
+        #expect(run.isRunning)
+        let pull = Task { @MainActor in
+            await run.waitForRunning()
+            finished.append("pull")
+        }
+        for _ in 0 ..< 20 { await Task.yield() }
+        #expect(finished.isEmpty, "the pull returned while the retry still ran")
+        release?.resume()
+        await first.value
+        await pull.value
+        #expect(finished.contains("pull"))
+        #expect(run.started == 1)
+        #expect(!run.isRunning)
+    }
+
+    @Test func cancellingTheRetryCancelsItsWork() async {
+        let run = HomeRetryRun()
+        var sawCancel = false
+        let retry = Task { @MainActor in
+            await run.run {
+                while !Task.isCancelled { await Task.yield() }
+                sawCancel = true
+            }
+        }
+        while !run.isRunning { await Task.yield() }
+        retry.cancel()
+        await retry.value
+        #expect(sawCancel)
+        #expect(!run.isRunning)
+    }
+
+    @Test func withNothingRunningWaitingReturnsAtOnce() async {
+        let run = HomeRetryRun()
+        await run.waitForRunning()
+        #expect(run.started == 0)
+    }
+}
