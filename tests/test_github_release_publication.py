@@ -322,7 +322,7 @@ class PublicationTests(unittest.TestCase):
     def test_nightly_finalization_targets_the_channel_release(self):
         text = (ROOT / ".github/workflows/nightly.yml").read_text()
         metadata = text.index("- name: Publish verified nightly release metadata")
-        self.assertIn("RELEASE_TAG: ${{ (needs.decide-main.outputs.release_tag || needs.decide.outputs.release_tag) }}", text[metadata:])
+        self.assertIn("RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}", text[metadata:])
         self.assertIn("RELEASE_ID: ${{ steps.publish_assets.outputs.release_id }}", text[metadata:])
         self.assertNotIn("softprops/action-gh-release", text[metadata:])
 
