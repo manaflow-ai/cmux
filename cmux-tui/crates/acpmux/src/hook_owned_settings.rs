@@ -237,9 +237,8 @@ pub fn config_dir(env: &std::collections::BTreeMap<String, String>) -> Option<st
     let set = |v: Option<String>| v.filter(|v| !v.is_empty());
     set(env.get("CLAUDE_CONFIG_DIR").cloned())
         .or_else(|| {
-            set(crate::login_env::var("CLAUDE_CONFIG_DIR")).filter(|v| {
-                crate::login_env::allowed("CLAUDE_CONFIG_DIR", v, Some("claude"))
-            })
+            set(crate::login_env::var("CLAUDE_CONFIG_DIR"))
+                .filter(|v| crate::login_env::allowed("CLAUDE_CONFIG_DIR", v, Some("claude")))
         })
         .or_else(|| set(std::env::var("CLAUDE_CONFIG_DIR").ok()))
         .map(std::path::PathBuf::from)
