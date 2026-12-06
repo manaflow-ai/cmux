@@ -117,8 +117,11 @@ final class CodePasteUITests: XCTestCase {
         let button = pasteButton(app)
         XCTAssertTrue(button.waitForExistence(timeout: 10), "the empty boxes show a Paste button\n\(app.debugDescription)")
         if !button.isHittable {
-            // A held drag, no fling: a tap while the step still scrolls only stops the scroll.
-            RowFrames.drag(app, by: -app.frame.height * 0.3)
+            // A held drag in the margin above the keyboard, no fling: a tap while the step still
+            // scrolls only stops the scroll, and a drag on the keyboard does not scroll it.
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)),
+                        withVelocity: .slow, thenHoldForDuration: 0.3)
             _ = RowFrames.settled(app) { $0.identifier == "codeBoxes.paste" ? $0.identifier : nil }
         }
         assertDrawn(button, app)
