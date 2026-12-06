@@ -8,10 +8,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { CompactionNote } from "./CompactionNote";
 import { Spinner } from "./icons";
 
-test("a running compaction draws the transcript spinner", () => {
+// Leo 2026-11-29 (#66638): an out-of-turn compaction has "the same appearance as the usual non-icon
+// glimmer": the live line's shimmer, no spinner icon (test/compaction-note-live-look.test.tsx).
+test("a running compaction draws the live line's shimmer, not a spinner", () => {
   const html = renderToStaticMarkup(<CompactionNote compaction={{ state: "running" }} />);
-  expect(html).toContain('class="cv-spinner"');
-  expect(html).toContain("data-working");
+  expect(html).toContain("cv-shimmer__row");
+  expect(html).not.toContain("cv-spinner");
 });
 
 test("a spinner keeps its own class next to the caller's", () => {
