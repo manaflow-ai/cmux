@@ -37,7 +37,13 @@
 //!   `auto` (the store takes `move` and `keep` from the chat's holder).
 //! - A connection on the agent's side that names no chat (an agent's shell running `cmux chat
 //!   move`): asked of the person, as above.
-//! - Anyone else's agent, for another chat: refused.
+//! - An agent, for a chat in its own tree, as for its own chat (Leo, on the refusal "an agent may
+//!   move only its own chat": "this feels too restrictive"): a chat it created (`acpmux new` from
+//!   its shell, its `start_session`), its sub-sessions and forks, and theirs in turn
+//!   ([`in_tree_of`]; the daemon's links are each chat's lineage parent, `parentId` and
+//!   `createdBy.session`).
+//! - Anyone else's agent, for a chat outside its tree: refused, and the refusal names the
+//!   person's command for that chat.
 //!
 //! The agent's half has a kill switch: `CMUX_AGENT_CHAT_MOVE=off` (or `0`, `false`) makes every
 //! agent ask go to the person. The person's moves stay.
@@ -45,6 +51,41 @@
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
+
+/// Why an agent's move of a chat outside its tree is refused ([`in_tree_of`]).
+pub const NOT_IN_TREE: &str = "an agent may move only its own chat, a chat it created, or a \
+     sub-session or fork in its tree, and this chat is none of those";
+
+/// The most chats [`in_tree_of`] reads: a link loop in a hand-edited store ends here.
+pub const TREE_READS: usize = 1024;
+
+/// Whether chat `target` is in the tree of the agent of chat `caller`: `caller` itself, or a chat
+/// `caller` made, directly or through chats it made. `makers(id)` names the chats that made chat
+/// `id`: the agent that started it (its lineage parent, `createdBy.session`) and the chat it was
+/// forked from (`parentId`). A sibling, a parent, or a chat of another tree is not the caller's.
+pub fn in_tree_of(caller: &str, target: &str, makers: impl Fn(&str) -> Vec<String>) -> bool {
+    if caller == target {
+        return true;
+    }
+    let mut seen = std::collections::HashSet::from([target.to_owned()]);
+    let mut next = vec![target.to_owned()];
+    let mut reads = 0;
+    while let Some(id) = next.pop() {
+        reads += 1;
+        if reads > TREE_READS {
+            return false;
+        }
+        for up in makers(&id) {
+            if up == caller {
+                return true;
+            }
+            if seen.insert(up.clone()) {
+                next.push(up);
+            }
+        }
+    }
+    false
+}
 
 /// The agent's half of moves is on unless this says `off`, `0` or `false`.
 pub const AGENT_KILL_SWITCH: &str = "CMUX_AGENT_CHAT_MOVE";
@@ -113,8 +154,8 @@ impl Place {
 pub enum Asker {
     /// The person.
     Person,
-    /// An agent: whether the chat is its own, the person's `cloud.autoCloud` setting, and whether
-    /// the kill switch is off (agent moves on).
+    /// An agent: whether the chat is its own or in its tree ([`in_tree_of`]), the person's
+    /// `cloud.autoCloud` setting, and whether the kill switch is off (agent moves on).
     Agent { own_chat: bool, auto_cloud: bool, enabled: bool },
     /// A connection on the agent's side that named no chat (an agent's shell running `cmux chat
     /// move`): the person decides.
@@ -151,9 +192,7 @@ pub fn consent(from: Place, to: Place, asker: Asker) -> Consent {
                 Consent::NeedsPerson("the move was asked from a shell that names no chat")
             }
         }
-        Asker::Agent { own_chat: false, .. } => {
-            Consent::Refused("an agent may move only its own chat")
-        }
+        Asker::Agent { own_chat: false, .. } => Consent::Refused(NOT_IN_TREE),
         Asker::Agent { own_chat: true, auto_cloud, enabled } => {
             if from == to {
                 Consent::Already

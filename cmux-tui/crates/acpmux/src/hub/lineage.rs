@@ -156,6 +156,28 @@ impl Hub {
         }
     }
 
+    /// The chats that made chat `id` (`chat_place::in_tree_of`): the agent session that started
+    /// it (its lineage parent, else its `createdBy.session`) and the chat it was forked from
+    /// (`parentId`). None for a chat that is not here.
+    pub fn makers_of(&self, id: &str) -> Vec<String> {
+        let Some(m) = self.session_meta_by_id(id) else { return Vec::new() };
+        let mut out: Vec<String> = Vec::new();
+        if let Some(l) = self.lineage_of(&m) {
+            out.push(l.parent);
+        }
+        if let Some(by) = &m.created_by
+            && matches!(by.kind, crate::store::CreatorKind::Agent)
+            && let Some(session) = &by.session
+        {
+            out.push(session.clone());
+        }
+        if let Some(parent) = &m.parent_id {
+            out.push(parent.clone());
+        }
+        out.dedup();
+        out
+    }
+
     /// Whether `ancestor` is a strict lineage ancestor of session `id`.
     fn lineage_descends(&self, id: &str, ancestor: &str) -> bool {
         let mut next = self.session_meta_by_id(id).and_then(|m| self.lineage_of(&m));

@@ -14,6 +14,9 @@ const HERMETIC: daemon_env::Process =
 // Who may call the Auto methods.
 #[path = "auto_session/access.rs"]
 mod access;
+// Which chats an agent may move: its own and its tree's.
+#[path = "auto_session/agent_move.rs"]
+mod agent_move;
 // A second connection to a rig's daemon.
 #[path = "auto_session/client.rs"]
 mod client;

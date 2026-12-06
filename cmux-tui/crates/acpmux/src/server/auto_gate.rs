@@ -70,8 +70,9 @@ pub(super) async fn request(
     crate::auto_session::surface::chat(hub, &s, params, ask).await
 }
 
-/// `_acpmux/chat_move`: Local, Cloud or AutoCloud for one chat, by the person or by the chat's
-/// own agent within `chat_place::consent`. A move is one Auto `set` by `mode`, the store's
+/// `_acpmux/chat_move`: Local, Cloud or AutoCloud for one chat, by the person or by an agent
+/// whose tree holds the chat (its own, one it created, its sub-sessions and forks) within
+/// `chat_place::consent`. A move is one Auto `set` by `mode`, the store's
 /// fenced handoff. A move only the person may make is asked of them in the app
 /// (`hub/move_ask.rs`), never refused bare: the answer is `asked` with the ask's id, or with
 /// `wait` the move's own answer once the person answered.
@@ -113,7 +114,10 @@ async fn chat_move(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value,
         Asker::Person
     } else {
         Asker::Agent {
-            own_chat: conn.caller() == Some(s.id.as_str()),
+            // Its own chat, one it created, or a sub-session or fork in its tree.
+            own_chat: conn.caller().is_some_and(|caller| {
+                crate::chat_place::in_tree_of(caller, s.id.as_str(), |id| hub.makers_of(id))
+            }),
             // On a Cloud machine the chat is there because the person sent it (`chat_place`).
             auto_cloud: machine || crate::placement::auto_cloud_on(),
             enabled: agent_moves_enabled(),
