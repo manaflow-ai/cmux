@@ -115,9 +115,26 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(run(tree(ui), "CmuxMobileAppUITests/LaunchTTIUITests")[0], 0)
         self.assertEqual(run(tree(ui), "CmuxMobileAppUITests/LaunchTTIUITestz")[0], 1)
 
+    def test_a_test_skipped_in_the_main_run_counts_when_its_measured_pass_ran_it(self):
+        # T43: a test gated on CMUX_KIT_MEASURED_ALONE is skipped in the main run and runs in its own pass
+        # (ios_kit_measured_alone.py); only= naming it alone ran it, and must not fail as "none ran".
+        measured = bundle("CmuxMobileLiveTests", suite("DaemonTerminalSessionTests", case("testAttach()")))
+        with tempfile.TemporaryDirectory() as tmp:
+            main, alone = Path(tmp) / "kit-tests.json", Path(tmp) / "kit-measured-tests.json"
+            main.write_text(json.dumps(tree(LIVE)))
+            alone.write_text(json.dumps(tree(measured)))
+            item = "CmuxMobileLiveTests/DaemonTerminalSessionTests"
+            both = subprocess.run([sys.executable, "-I", str(SCRIPT), str(main), "--also", str(alone), item],
+                                  capture_output=True, text=True)
+            only_main = subprocess.run([sys.executable, "-I", str(SCRIPT), str(main), item], capture_output=True, text=True)
+        self.assertEqual(both.returncode, 0, both.stdout + both.stderr)
+        self.assertEqual(only_main.returncode, 1, only_main.stdout)
+
     def test_the_sim_script_checks_kit_and_ui_filters(self):
         text = (ROOT / "scripts/ci/cmux-next-ios-sim.sh").read_text()
-        self.assertIn('ios_sim_test_filter.py "$out/kit-tests.json" "${kit_only[@]}"', text)
+        self.assertIn('kit_trees=("$out/kit-tests.json")', text)
+        self.assertIn('kit_trees+=(--also "$out/kit-measured-tests.json")', text)
+        self.assertIn('ios_sim_test_filter.py "${kit_trees[@]}" "${kit_only[@]}"', text)
         self.assertIn('ios_sim_test_filter.py "$out/ui-tests.json" "${ui_suites[@]}"', text)
 
 

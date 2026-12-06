@@ -69,7 +69,8 @@ sys.path.insert(0, os.path.join(ROOT, "scripts/cmux-next"))
 from tag_teardown import TagTeardown  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cmux_next_cloud_pair_proof import allowlist_public_cloud_artifact, read_proof, run_cloud_leg  # noqa: E402
-from cmux_next_pair_mac_order import mac_order_leg  # noqa: E402
+from cmux_next_pair_mac_order import mac_order_leg, mac_window_shot  # noqa: E402
+from cmux_next_pair_start_on_send import start_on_send_leg  # noqa: E402
 
 # Settings, whose `iphone` card (`cmux.settings.host.lists`) lists the Mac's device id, its phones and
 # their waiting requests (cmux-next-ios/scripts/review_mac.py status).
@@ -81,8 +82,10 @@ UPLOAD_BYTES = (150 << 20) + 12_345
 # Every launch into the shell says setup is done. The flag the rig writes before the first launch does not
 # last: a fresh install starts signed out, and AccountPreferences.settleSignedOut drops the live keys,
 # setupComplete with them, before the auto-login. Every later launch then sat on setup's intro page, and the
-# live-terminal, live-screens, live-attach and open-live legs never reached a terminal or a chat
-# (2026-12-04, phone-pairing.log "setup plan: [intro, ...]" on every launch of pair-e2e on ebc7aaf2).
+# live-terminal, live-screens, live-attach, open-live and size-yield legs never reached a terminal or a chat
+# (2026-12-04, phone-pairing.log "setup plan: [intro, ...]" on every launch, base ebc7aaf2 and 985dd1e1).
+# Settings > Devices is in the shell too: the pairing launches without it left every held pair's phone on the
+# intro (cmux13s-mac-mini, cmux28 pair 1, 2026-12-05), and host.sh passes it to a pair's phone as well.
 SETUP_DONE = ["-cmuxMobile.setupComplete", "YES"]
 UPLOAD_NAME = "cmux-upload-probe.bin"
 # The link holds up to 64 MiB of a channel's bytes before its sender waits (cmux-mobile-link
@@ -529,6 +532,38 @@ def hold_pair(a, app, sock, tag, mac_bundle, mac_id, phone_id, note):
             pass
 
 
+def simulator_listed(simctl, udid):
+    """False only when `simctl list devices -j` answered and the set has no device `udid`; True when it is listed
+    or the list could not be read (an unknown answer is never "gone")."""
+    listed = subprocess.run(simctl + ["list", "devices", "-j"], capture_output=True, text=True)
+    if listed.returncode != 0:
+        return True
+    try:
+        devices = json.loads(listed.stdout).get("devices") or {}
+    except ValueError:
+        return True
+    return any(isinstance(d, dict) and d.get("udid") == udid for runtime in devices.values() for d in runtime or [])
+
+
+def app_data_container(simctl, udid, bundle_id, tries=10, every=1.0, sleep=time.sleep):
+    """The app's data container right after `simctl install` returned. There, get_app_container once exited 149
+    (no such app on the device) with the install done, and the run died on a CalledProcessError before pairing
+    (cmux28, 2026-12-05, run 20261205T205828Z-60887). Up to `tries` asks, `every` s apart, asking again only on a
+    non-zero exit. A simulator gone from the set ends the run saying so at once; so does the last miss."""
+    result = None
+    for attempt in range(tries):
+        result = subprocess.run(simctl + ["get_app_container", udid, bundle_id, "data"], capture_output=True, text=True)
+        if result.returncode == 0:
+            return result.stdout.strip()
+        if not simulator_listed(simctl, udid):
+            raise SystemExit(f"the simulator {udid} is gone from the set (simctl list devices): "
+                             f"no data container for {bundle_id}")
+        if attempt + 1 < tries:
+            sleep(every)
+    raise SystemExit(f"simctl get_app_container {udid} {bundle_id} data failed {tries} times, {every:g} s apart "
+                     f"(last exit {result.returncode}: {(result.stderr or '').strip()[:200]})")
+
+
 def wait_for(fn, seconds, every=1.0):
     """Bounded wait on the app's own state (no event reaches this script for it)."""
     deadline = time.monotonic() + seconds
@@ -565,6 +600,10 @@ def main():
     # sidebar beside the phone's list, a live sidebar.move, group folds. Turned on by the commit's
     # `Pair-E2E-Mac-Order: 1` trailer (below), since the step script and the controller's words are reviewed-only.
     ap.add_argument("--mac-order", action="store_true")
+    # The start-on-send leg (cmux_next_pair_start_on_send.py): only that leg after pairing: the phone's first message
+    # in an agent tab the Mac opened and nobody sent in starts its chat, and the agent replies. On with the commit's
+    # `Pair-E2E-Start-On-Send: 1` trailer (below), as for mac-order.
+    ap.add_argument("--start-on-send", action="store_true")
     # The always-on pair (scripts/ios-live pairs): pair, write STATE (JSON: the Mac app's pid, socket, tag and
     # device id, the phone's bundle and udid), then hold both up until the Mac app exits or SIGTERM. No leg runs.
     # The Mac is not signed out at the end: its session is the pair host's own, which the phone shares.
@@ -669,9 +708,10 @@ def main():
         phone_env = dict(os.environ, SIMCTL_CHILD_CMUX_MOBILE_STACK_REFRESH_TOKEN=account["refresh_token"])
 
     def phone_launch():
-        """cmux on iPhone on Settings > Devices, signed in to the dev account (DEBUG launch environment)."""
+        """cmux on iPhone on Settings > Devices, signed in to the dev account (DEBUG launch environment). Settings is
+        in the shell: without SETUP_DONE setup's intro covers it, and a held pair's phone sat on the intro."""
         subprocess.run(simctl + ["terminate", a.udid, a.bundle_id], capture_output=True)
-        subprocess.run(simctl + ["launch", a.udid, a.bundle_id, "-cmux-mobile-settings-page", "devices"],
+        subprocess.run(simctl + ["launch", a.udid, a.bundle_id, "-cmux-mobile-settings-page", "devices"] + SETUP_DONE,
                        env=phone_env, check=True, capture_output=True)
 
     def phone_shot(name):
@@ -728,6 +768,9 @@ def main():
     # N launches of the phone straight into it, timed to its latest output on screen. 0 leaves it out.
     open_live_runs = 0 if bench_profiles else int(os.environ.get("CMUX_PAIR_E2E_OPEN_LIVE_RUNS") or 0)
     live_ok = not open_live_runs
+    size_yield = (os.environ.get("CMUX_PAIR_E2E_SIZE_YIELD") == "1"
+                  or commit_trailer("Pair-E2E-Size-Yield") == "1")
+    size_yield_ok = not size_yield
     reconnect_ok = not drops
     flaps_ok = not a.flaps
     # The commit's Pair-E2E-Screens: 1 trailer turns the leg on (cmux-next-ios-sim.sh and the controller's
@@ -735,6 +778,9 @@ def main():
     a.screens = a.screens or commit_trailer("Pair-E2E-Screens") == "1"
     # The same for the mac-order leg: `Pair-E2E-Mac-Order: 1` on the commit under test.
     a.mac_order = a.mac_order or commit_trailer("Pair-E2E-Mac-Order") == "1"
+    a.start_on_send = a.start_on_send or commit_trailer("Pair-E2E-Start-On-Send") == "1"
+    # A run of one leg after pairing: the theme, upload, attach, reconnect, flap and restart legs are the ordinary runs'.
+    one_leg = a.web_pane or a.mac_order or a.start_on_send
     if a.hold:
         # Only pairing: the hold below is the run. Every leg reads as passed and is skipped.
         a.screens, probe, attach, discovery, drops, a.flaps, open_live_runs, connect_runs = (
@@ -764,6 +810,7 @@ def main():
             os.unlink(sock)  # this run's own tag
         plist = plistlib.load(open(os.path.join(a.mac_app, "Contents/Info.plist"), "rb"))
         exe = os.path.join(a.mac_app, "Contents/MacOS", plist["CFBundleExecutable"])
+        quiet_phone(simctl, a.udid, a.bundle_id)
         if "refresh_token" in account:
             store = mac_token_store(a.mac_app, mac_bundle, exe, env, account["project"],
                                     pwd.getpwuid(os.getuid()).pw_dir)
@@ -828,8 +875,11 @@ def main():
         subprocess.run(simctl + ["terminate", a.udid, a.bundle_id], capture_output=True)
         subprocess.run(simctl + ["uninstall", a.udid, a.bundle_id], check=True, capture_output=True)
         subprocess.run(simctl + ["install", a.udid, a.ios_app], check=True, capture_output=True)
-        data = subprocess.run(simctl + ["get_app_container", a.udid, a.bundle_id, "data"],
-                              check=True, capture_output=True, text=True).stdout.strip()
+        try:
+            data = app_data_container(simctl, a.udid, a.bundle_id)
+        except SystemExit as stop:
+            note(f"- phone install: FAIL ({stop})")
+            raise
         prefs = os.path.join(data, "Library/Preferences", f"{a.bundle_id}.plist")
         os.makedirs(os.path.dirname(prefs), exist_ok=True)
         with open(prefs, "wb") as f:
@@ -863,7 +913,7 @@ def main():
                  f"{last.get('connectedPhones', 0)} connected phone(s){'' if connected else ' (none in 60 s)'}; "
                  f"phone {phone_shot('phone-paired')}; Mac {mac_shot('mac-pairing-paired')}")
             if not paired:
-                note(f"- pairing, why: {phone_dial_evidence(os.path.join(a.out, 'phone-pairing.log'), url)}")
+                note(f"- pairing, why: {phone_dial_evidence(os.path.join(a.out, 'phone-pairing.log'), mac_id)}")
             phone_launch()
             phone_log.wait(re.compile(r"live data on"), 60)
             phone_settled()  # the Devices list loads from the service after live data starts
@@ -874,6 +924,17 @@ def main():
                 # Only the web pane leg: the theme, upload, attach and restart legs are the ordinary runs'.
                 uploaded, attach_ok, restart_ok = True, True, True
                 theme_ok = web_pane_leg(simctl, a.udid, a.bundle_id, a.ios_app, phone_env, phone_log, phone_shot, note)
+            elif paired and a.start_on_send:
+                uploaded, attach_ok, restart_ok = True, True, True
+                try:
+                    theme_ok = start_on_send_leg(
+                        simctl=simctl, udid=a.udid, bundle_id=a.bundle_id, phone_env=phone_env, phone_log=phone_log,
+                        rpc=rpc, out=a.out, screens=screens, phone_shot=phone_shot, redact=redact, note=note,
+                        mac_shot=lambda path: (mac_window_shot(a.mac_app, sock, pwd.getpwuid(os.getuid()).pw_dir, path),
+                                               "screens/" + os.path.basename(path))[1])
+                except Exception as error:  # noqa: BLE001  the leg fails; the run still tears down
+                    theme_ok = False
+                    note(f"- start-on-send: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             elif paired and a.mac_order:
                 # Only the mac-order leg: the theme, upload, attach and restart legs are the ordinary runs'.
                 uploaded, attach_ok, restart_ok = True, True, True
@@ -904,7 +965,7 @@ def main():
                     note(f"- theme-file repaint: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             if paired and a.screens:
                 screens_ok = screens_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot, note)
-            if paired and probe and not connect_runs and not bench_profiles and not a.web_pane and not a.mac_order:
+            if paired and probe and not connect_runs and not bench_profiles and not one_leg:
                 # The phone lists this Mac by the rig's device name (CMUX_NEXT_MOBILE_DEVICE_NAME), not the
                 # page's MacName: the probe waits for a link to that name (since 2026-10-29 it never matched).
                 uploaded, line = upload_leg(simctl, a.udid, a.bundle_id, phone_env, upload_root, RIG_MAC_NAME,
@@ -913,25 +974,25 @@ def main():
                 note(f"- upload: {line}")
             # Connect-timeline runs measure only connection recovery. Keep the expensive 8 GiB
             # attachment leg out of those runs; ordinary pair-e2e runs still exercise it.
-            attach_ok = attach_ok if a.web_pane or a.mac_order else run_attachment_leg(
+            attach_ok = attach_ok if one_leg else run_attachment_leg(
                 paired,
                 attach,
                 connect_runs or bench_profiles,
                 lambda: attach_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot, a.work, note),
             )
-            if drops and paired and not connect_runs and not a.web_pane and not a.mac_order:
+            if drops and paired and not connect_runs and not one_leg:
                 try:
                     reconnect_ok = reconnect_after_drop(app, drops, simctl, a.udid, a.out, status, phone_log,
                                                         phone_shot, note)
                 except Exception as error:  # noqa: BLE001  the leg fails; the restart leg still runs
                     reconnect_ok = False
                     note(f"- reconnect after drop: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
-            if a.flaps and paired and not connect_runs and not a.web_pane and not a.mac_order:
+            if a.flaps and paired and not connect_runs and not one_leg:
                 def phone_link_launch(path):
                     """The phone again, its link library logging handshakes to PATH (CMUX_MOBILE_LOG, stderr)."""
                     subprocess.run(simctl + ["terminate", a.udid, a.bundle_id], capture_output=True)
                     subprocess.run(simctl + ["launch", f"--stderr={path}", a.udid, a.bundle_id,
-                                             "-cmux-mobile-settings-page", "devices"],
+                                             "-cmux-mobile-settings-page", "devices"] + SETUP_DONE,
                                    env=dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_LOG=FLAP_LINK_LOG),
                                    check=True, capture_output=True)
                 try:
@@ -940,6 +1001,13 @@ def main():
                 except Exception as error:  # noqa: BLE001  the leg fails; the restart leg still runs
                     flaps_ok = False
                     note(f"- flaps: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
+            if size_yield and paired:
+                try:
+                    size_yield_ok = size_yield_leg(simctl, a.udid, a.bundle_id, phone_env, rpc, a.out,
+                                                   phone_shot, note)
+                except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
+                    size_yield_ok = False
+                    note(f"- size-yield: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             if open_live_runs and paired:
                 try:
                     live_ok = open_live_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, rpc, a.out,
@@ -947,7 +1015,7 @@ def main():
                 except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
                     live_ok = False
                     note(f"- open-live: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
-            if discovery and paired and not connect_runs and not a.web_pane and not a.mac_order:  # last: it quits and restarts the Mac
+            if discovery and paired and not connect_runs and not one_leg:  # last: it quits and restarts the Mac
                 app, restart_ok = discovery_restart(app, exe, env, a.out, support, status, phone_log, streams,
                                                     phone_shot, note)
         if not a.hold:
@@ -999,10 +1067,12 @@ def main():
     if discovery:
         note(f"- discovery: Allow request {'PASS' if ask_ok else 'FAIL'}, restart with a split identity "
              f"{'PASS' if restart_ok else 'FAIL'}")
+    if size_yield:
+        note(f"- size-yield: {'PASS' if size_yield_ok else 'FAIL'}")
     if open_live_runs:
         # open-live judges pairing and its own leg; the other legs are reported, not required.
         return 0 if paired and live_ok else 1
-    return 0 if paired and uploaded and attach_ok and theme_ok and cloud_ok and ask_ok and restart_ok and reconnect_ok and screens_ok and flaps_ok and bench_ok else 1
+    return 0 if paired and uploaded and attach_ok and theme_ok and cloud_ok and ask_ok and restart_ok and reconnect_ok and screens_ok and flaps_ok and size_yield_ok and bench_ok else 1
 
 
 # The connect-timeline leg (RFD 0049's connect rows): the paired phone's own ConnectTimeline marks
@@ -1540,21 +1610,36 @@ TAB_ID = re.compile(r"^tab_[0-9a-f]{32}$")
 OPEN_LIVE_CHAT = re.compile(r"open-live chat (\S+) running (true|false)")
 
 
-def phone_dial_evidence(path, url):
-    """Why a phone that took the code never asked the Mac: the phone dials a code's Mac only once its
-    team's Macs list it (LiveCoordinator+PairInvite.swift, steerToInvite), so its `macs_loaded`
-    count and team lines say whether the Mac was ever in reach."""
+def quiet_phone(simctl, udid, bundle_id, run=subprocess.run):
+    """Stop the phone's app before the Mac app starts. A pair's hold (--hold) starts again with the phone
+    still running from the hold before (this run's teardown never stops it, and the not-paired branch below
+    launches it and leaves it up; the ios-live supervisor relaunches a pair's phone only while pair.json is
+    there, and the hold moves that aside first), and that phone reconnects to the new Mac app, whose machine id is the same, while this run waits for the
+    Mac's device id: it pairs before this run launches it and before `asked_from`, so the PAIRED line is
+    never seen, the run says NOT paired and launchd starts the hold again, over and over (cmux13s-mac-mini
+    pair 1, base 43b33970, 2026-12-05; terminating the phone by hand between holds let it pair). A run with
+    no phone app running loses nothing: the phone is terminated, reinstalled and launched below anyway."""
+    run(simctl + ["terminate", udid, bundle_id], capture_output=True)
+
+
+def phone_dial_evidence(path, mac_id):
+    """Why a phone told to focus MAC_ID (CMUX_MOBILE_FOCUS_MAC) never asked it: the phone dials a Mac
+    only once its team's Macs list it (LiveCoordinator+PairInvite.swift, steerToInvite), so its
+    `macs_loaded` count and team lines say whether the Mac was ever in reach. The not-paired branch
+    passed `url`, a name from the pairing-code flow this run no longer has, so a run that did not pair
+    died here with NameError instead of saying why (cmux13s-mac-mini/1 hold, 2026-12-05)."""
     try:
-        text = open(path, errors="replace").read()
+        with open(path, errors="replace") as f:
+            text = f.read()
     except OSError:
         return "no phone log"
     loaded = re.findall(r"timing \w+ macs_loaded \+\d+ms \(\d+ms\) (\d+)", text)
     teams = len(re.findall(r"team \S+ registered, (\d+) Macs", text))
     other = "pairing code for a space this account is not in" in text
-    mac = re.search(r"[?&]mac=([0-9a-f-]+)", url or "")
+    mac = str(mac_id or "")[:8] or "?"
     return (f"phone macs_loaded counts {loaded or 'none logged'}; {teams} team registration line(s); "
             f"{'the code names a space this account is not in; ' if other else ''}"
-            f"the code's Mac {mac.group(1)[:8] if mac else '?'}... is dialed only once that list holds it "
+            f"the Mac {mac}... is dialed only once that list holds it "
             f"(0 Macs: the phone never dials, so hostd never gets a request and no Allow can answer it)")
 
 
@@ -1694,6 +1779,135 @@ def open_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, runs,
                    "duress": "each launch opens while the linked chat streams a long Claude reply "
                              "(checked on the phone at its frame and on the Mac after it)"}, f, indent=1)
     note("- open-live: video open-live.mp4, numbers open-live.json")
+    return ok
+
+
+# The size-yield leg (I17, Aziz 2026-12-03: "The Mac still shows the phone size despite me exiting the
+# workspace on phone a long while ago"): the paired phone opens the Mac's terminal straight from a link
+# (it claims its size, so the Mac's grid narrows to the phone's), then leaves it each way a person does:
+# back out to another workspace, the app to the background, the app killed. Each must give the Mac its
+# grid back within the size lease (8 s, plus the phone's 1 s release debounce and a margin). Last, the
+# phone stays on the terminal and the Mac's person focuses it and types: the Mac takes its grid back at
+# once (SIZE_YIELD_RECLAIM), however long the phone keeps its claim fresh. The Mac's
+# grid is the app's own topology (`snapshot.get` tab `columns`/`rows`), the phone's screen a simctl
+# capture. Asked for with the commit trailer `Pair-E2E-Size-Yield: 1` (or CMUX_PAIR_E2E_SIZE_YIELD=1).
+SIZE_YIELD_BOUND = 12.0  # seconds: the 8 s lease, the 1 s debounce, and the topology's own lag
+SIZE_YIELD_RECLAIM = 3.0  # seconds: the Mac's own input takes the grid back with the phone still on it
+SIZE_YIELD_PATHS = ("back-out", "background", "kill", "mac-types")
+
+
+def _terminal_tabs(snap):
+    top = snap.get("topology") or snap
+    for ws in top.get("workspaces") or []:
+        for screen in ws.get("screens") or [{"panes": ws.get("panes") or []}]:
+            for p in screen.get("panes") or []:
+                for t in p.get("tabs") or []:
+                    if t.get("kind") == "terminal":
+                        yield ws, t
+
+
+def size_yield_leg(simctl, udid, bundle_id, phone_env, rpc, out, phone_shot, note):
+    def found():
+        snap = rpc("snapshot.get")
+        return next(((ws, t) for ws, t in _terminal_tabs(snap)
+                     if ws.get("kind") != "home" and _tab_link_id(t) and t.get("columns")), None)
+
+    hit = wait_for(found, 30, every=1)
+    if not hit:
+        note("- size-yield: no terminal tab with a link id and a grid on the Mac -> FAIL")
+        return False
+    workspace, tab = hit
+    link = _tab_link_id(tab)
+    other = next((w for w in ((rpc("snapshot.get").get("topology") or {}).get("workspaces") or [])
+                  if w.get("id") != workspace.get("id")), None)
+
+    def grid():
+        snap = rpc("snapshot.get")
+        t = next((t for _, t in _terminal_tabs(snap) if _tab_link_id(t) == link), None)
+        return (t.get("columns"), t.get("rows")) if t else (None, None)
+
+    def mac_shot(name):
+        path = os.path.join(out, "screens", f"{name}.png")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        r = rpc("debug.window_snapshot", {"path": path}, timeout=60)
+        return f"screens/{name}.png" if isinstance(r, dict) and not r.get("error") else f"no Mac snapshot ({r})"
+
+    # Read the Mac's own grid with no phone on the terminal. The legs before this one leave the phone open on
+    # it (theme-file shows the live terminal), so the grid read then is the phone's claim: run after12
+    # (2026-12-04) read 53x37 here while the phone held 53x40 ("resize 53x40" in its log), and every path
+    # then waited for a grid narrower than the phone's own 53 columns, so the leg never timed a leave.
+    held = grid()
+    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+    time.sleep(SIZE_YIELD_BOUND)  # a closed phone gives the grid back within the lease
+    mac = grid()
+    note(f"- size-yield: the Mac's terminal at {mac[0]}x{mac[1]} with no phone on it "
+         f"({held[0]}x{held[1]} with the earlier legs' phone still open)")
+    video = os.path.join(out, "size-yield.mp4")
+    rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec", "h264", "--force", video],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1)  # the recorder's first frame; it has no ready signal
+    rows, ok = [], True
+    env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link}")
+    try:
+        for path in SIZE_YIELD_PATHS:
+            subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+            back = wait_for(lambda: grid()[0] == mac[0] or None, 20, every=0.5)
+            subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True, timeout=60)
+            claimed = wait_for(lambda: (lambda g: g if g[0] and g[0] < mac[0] else None)(grid()), 60, every=0.5)
+            if not claimed:
+                note(f"- size-yield {path}: the phone never narrowed the Mac's grid in 60 s "
+                     f"(still {grid()}; Mac back before: {bool(back)}) -> FAIL")
+                ok = False
+                continue
+            shot_claimed = phone_shot(f"size-yield-{path}-1-claimed")
+            mac_claimed = mac_shot(f"size-yield-{path}-1-claimed-mac")
+            bound = SIZE_YIELD_BOUND
+            if path == "mac-types":
+                # The phone stays on the terminal, refreshing its claim; the Mac's person uses the tab.
+                time.sleep(SIZE_YIELD_BOUND)  # past the lease: the phone's claim must still hold
+                held = grid()
+                focus = rpc("action.run", {"action": "tab.focus", "origin": "script", "focus": True,
+                                           "target": f"tab:{tab.get('id')}", "args": {}}, timeout=60)
+                key = rpc("debug.key", {"key": "a"}, timeout=10)
+                how = (f"phone kept {held[0]}x{held[1]} for {SIZE_YIELD_BOUND:.0f} s; Mac focused the tab "
+                       f"({'ok' if isinstance(focus, dict) and not focus.get('error') else focus}) and typed "
+                       f"({'ok' if isinstance(key, dict) and not key.get('error') else key})")
+                bound = SIZE_YIELD_RECLAIM
+            elif path == "back-out":
+                target = f"cmux://workspace/{other.get('id')}" if other else None
+                done = subprocess.run(simctl + ["openurl", udid, target], capture_output=True, timeout=60) \
+                    if target else None
+                how = f"openurl another workspace (exit {done.returncode if done else 'none'})"
+            elif path == "background":
+                done = subprocess.run(simctl + ["launch", udid, "com.apple.Preferences"], capture_output=True,
+                                      timeout=60)
+                how = f"Settings app in front (exit {done.returncode})"
+            else:
+                done = subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+                how = f"app terminated (exit {done.returncode})"
+            left = time.monotonic()
+            restored = wait_for(lambda: grid()[0] == mac[0] or None, 30, every=0.25)
+            took = time.monotonic() - left
+            shot_after = phone_shot(f"size-yield-{path}-2-left")
+            mac_after = mac_shot(f"size-yield-{path}-2-left-mac")
+            passed = bool(restored) and took <= bound
+            ok &= passed
+            rows.append({"path": path, "how": how, "claimed": list(claimed), "mac": list(mac),
+                         "restored": bool(restored), "seconds": round(took, 2),
+                         "bound_s": bound, "shots": [shot_claimed, shot_after],
+                         "mac_shots": [mac_claimed, mac_after]})
+            note(f"- size-yield {path}: phone claimed {claimed[0]}x{claimed[1]}; {how}; the Mac's "
+                 f"{mac[0]} columns back {'in %.1f s' % took if restored else 'NOT in 30 s'} "
+                 f"(bound {bound:.0f} s) -> {'PASS' if passed else 'FAIL'}")
+    finally:
+        rec.send_signal(2)  # SIGINT ends the file cleanly
+        try:
+            rec.wait(30)
+        except subprocess.TimeoutExpired:
+            rec.kill()
+    with open(os.path.join(out, "size-yield.json"), "w") as f:
+        json.dump({"bound_s": SIZE_YIELD_BOUND, "rows": rows}, f, indent=1)
+    note("- size-yield: video size-yield.mp4, numbers size-yield.json")
     return ok
 
 
@@ -2652,6 +2866,15 @@ class RigKeychain:
         if not now or now[0] != self.path or now_default != self.path:
             raise SystemExit("security took the rig's keychain but does not list it as first and default "
                              f"(HOME {os.path.expanduser('~')}); the app would ask to create a login keychain")
+        # The app's own view (no -d: its Security session's domain). A process in the root Security session, as a
+        # Tailscale SSH login is, reads the system domain whatever the user list says: the app's every Keychain write
+        # then goes to System.keychain and gets errSecWrPerm (-61), and no paired phone is saved (cmux28, 2026-12-06).
+        code, out, _ = self._security("default-keychain")
+        seen = self._lines(out)
+        if code == 0 and seen and seen[0] != self.path:
+            raise SystemExit(f"this run's Security session reads another default keychain ({seen[0]}), not the rig's: "
+                             "it is the root session (a Tailscale SSH login?), so the Mac app could not save a paired "
+                             "phone; start the run in the user's GUI session (ios-live host.sh test_gui_job)")
         return (f"the rig's own (first of {len(search) + 1} in the search list, the default; the account's "
                 f"default was {'unset' if default is None else 'set'})")
 

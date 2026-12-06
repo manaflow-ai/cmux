@@ -194,9 +194,9 @@ struct ToolGroupView: View {
                     // The summary changes as calls arrive and finish: swap the
                     // label in place, never crossfade old and new text.
                     if calls.contains(where: \.isRunning) {
-                        WorkingLabel(wording.summary(calls), font: .subheadline).transition(.identity)
+                        WorkingLabel(MacToolRun.label(calls), font: .subheadline).transition(.identity)
                     } else {
-                        Text(wording.summary(calls)).font(.subheadline).foregroundStyle(.secondary).transition(.identity)
+                        Text(MacToolRun.label(calls)).font(.subheadline).foregroundStyle(.secondary).transition(.identity)
                     }
                     Spacer(minLength: 4)
                     if let duration = groupDuration {
@@ -232,7 +232,8 @@ struct ToolGroupView: View {
                     // Each running call is its own row: one call's expansion
                     // does not carry over to the next.
                     .id(live.id)
-                    .padding(.leading, 12)
+                    // On the summary's own leading edge: indented with no rail beside it, the
+                    // live call read as out of line with every other row.
                     .transition(.opacity)
             }
         }
@@ -387,7 +388,7 @@ struct DiffSnippet: View {
             }
             .buttonStyle(.cmuxPressFill)
             .accessibilityLabel(Text("Edited \(file.fileName), \(file.additions) additions, \(file.deletions) deletions. Open diff"))
-            ScrollView(.horizontal) {
+            HorizontalScroll(fillsWidth: wrapCode) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(preview.lines.enumerated()), id: \.offset) { _, line in
                         HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -406,7 +407,7 @@ struct DiffSnippet: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, preview.remaining > 0 ? 4 : 16)
                 // Wrapping: as wide as the card, so lines break instead of scrolling.
-                .containerRelativeFrame(wrapCode ? .horizontal : [], alignment: .leading)
+                .scrollContentFrame(fills: wrapCode, alignment: .leading)
             }
             .scrollIndicators(.hidden)
             .trailingOverflowFade()
@@ -518,6 +519,81 @@ struct EditedFilesCard: View {
             }
         }
         .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 20, style: .continuous))
+    }
+}
+
+/// A finished turn's "Worked for 5s ›" line, as the Mac's pane draws it (TurnRows.tsx `WorkedLine`):
+/// one muted line, a chevron that turns down when open, and a hairline under it that sets the work
+/// off from the reply. A turn that said nothing after it draws no hairline while closed; a line with
+/// nothing to open ("Failed after 6s") draws no chevron and opens nothing.
+struct WorkedLine: View {
+    let line: MacTurnFold.Line
+    @Environment(\.chatDisclosures) private var disclosures
+    @Environment(\.transcriptFoldHold) private var holdFold
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                guard !line.empty else { return }
+                toggleDisclosure(holdFold, key: line.id, in: disclosures) { disclosures?.set(line.id, !line.open) }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(line.label)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    if !line.empty {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(line.open ? 90 : 0))
+                    }
+                    Spacer(minLength: 0)
+                }
+                // 44 pt hit target on a 32 pt row (the extra overlaps the row gaps).
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.cmuxPressFill)
+            .disabled(line.empty)
+            .padding(.vertical, -6)
+            .accessibilityLabel(line.label)
+            .accessibilityValue(line.empty ? "" : (line.open ? "Expanded" : "Collapsed"))
+            .accessibilityIdentifier("chat.worked")
+            if !(line.empty || (line.alone && !line.open)) {
+                Rectangle()
+                    .fill(Color(uiColor: .separator))
+                    .frame(height: 1 / displayScale)
+                    .padding(.top, 4)
+            }
+        }
+    }
+}
+
+/// A note acpmux wrote into the chat (``AgentNotice``), drawn as the Mac's `CompactionNote`,
+/// `FailoverNote`, `PolicyUnenforcedNote` and `NoticeRow` draw it: one quiet tool-row line, the
+/// note's icon and its words in the secondary color, nothing to tap.
+struct NoticeLine: View {
+    let notice: AgentNotice
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(alignment: typeSize.isAccessibilitySize ? .firstTextBaseline : .center, spacing: 8) {
+            if let symbol = notice.symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 14))
+                    .foregroundStyle(notice.isFailure ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                    .frame(width: 18)
+            }
+            Text(notice.text)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 32)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("chat.notice")
     }
 }
 #endif

@@ -99,7 +99,11 @@ public struct ChatFollowChase: Sendable, Equatable {
         if abs(x) > Double(maxLag) { x = x < 0 ? -Double(maxLag) : Double(maxLag) }
         let dt = min(max(dt, 0), Self.maxFrameSeconds)
         let omega = 2 * Double.pi / response
-        let v0 = Double(velocity)
+        // A target that moved back behind the drawn offset (rows measured shorter under a jump) leaves
+        // the speed pointing away from it. Carried on, it moved the drawn offset further past the target
+        // for a few frames before the spring turned it back: the overshoot this spring exists to avoid.
+        // The move starts over from rest there instead.
+        let v0 = Double(velocity) * x > 0 ? 0 : Double(velocity)
         let b = v0 + omega * x
         let decay = exp(-omega * dt)
         var next = (x + b * dt) * decay

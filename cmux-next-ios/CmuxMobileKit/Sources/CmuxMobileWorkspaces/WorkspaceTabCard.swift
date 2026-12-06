@@ -17,10 +17,21 @@ struct WorkspaceTabCard: View {
     let source: WorkspaceTabsSource
     @Environment(\.tabsKitCardPageSize) private var kitPageSize
     @Environment(\.tabsKitFrozenPreview) private var frozenPreview
+    /// Drawn into a still (`TabsKitStill`: the dock's previews, a dragged card).
+    @Environment(\.tabsKitStill) private var still
     let tabID: String
     let insets: EdgeInsets
 
     var body: some View {
+        // The app's tint on the card itself: a card is also drawn outside the app's tabs (the dock's
+        // stills, a dragged card, its long-press preview), where a share glyph drew in the system blue.
+        // In a still, every moving view in it at rest (`cmuxMobileStill`), for every kind of tab:
+        // a running subagent's dots and the Working row's spinner drew as prohibited signs.
+        content.cmuxMobileTint().cmuxMobileStill(still)
+    }
+
+    @ViewBuilder
+    private var content: some View {
         // Its own tab's entry (one card re-runs when its tab changes), and
         // values only: no host or store is made here.
         if tabID == WorkspaceTabsSource.screenSharingTabID {
@@ -68,7 +79,8 @@ struct WorkspaceTabCard: View {
                 // A picture of the preview once drawn (`AgentCardRasterizer`), the live preview until then.
                 AgentTabCard(feed: source.cardFeed(tab, workspace), rasterizer: source.rasterizer, cardScale: source.cardScale,
                              page: CGSize(width: source.pageWidth, height: source.pageHeight), topInset: insets.top + 8,
-                             bottomInset: WorkspaceTabPage.bottomInset(surface: surface))
+                             bottomInset: WorkspaceTabPage.bottomInset(surface: surface),
+                             leading: insets.leading, trailing: insets.trailing)
             case .terminal:
                 source.terminal.card(for: tab, in: workspace)
                     // The page's own insets: a card laid out for the bottom bar (62 pt on top) put the
@@ -90,8 +102,12 @@ struct WorkspaceTabCard: View {
                 if let model = source.simulator(tab) {
                     StreamedBrowserCard(model: model, placeholder: "iphone", fit: true)
                 } else {
+                    // On its page's black, in the dark (`WorkspaceTabPage`'s "Connect to ..." page): in
+                    // light mode the dock's still drew a dark glyph on black, which read as nothing.
                     Image(systemName: "iphone").font(.system(size: 72, weight: .light)).foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.black)
+                        .environment(\.colorScheme, .dark)
                 }
             }
     }

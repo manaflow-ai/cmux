@@ -24,9 +24,6 @@ extension ScreenContentView {
         if stepRows(dt, spring: cameraSpring) { moving = true }
         if stepAreas(dt, policy: policy) { moving = true }
         if MotionTrace.isEnabled { MotionTrace.sample("layout.travel", Double(travelLeft)) }
-        let panesMoving = paneFrames.values.contains { $0.rect != $0.targetRect }
-        // The panes landed: their terminals' grids go to the PTY once, now.
-        if holdsGrids, !panesMoving { holdsGrids = false }
         if !isUserScrolling {
             if scroll.advance(dt, parameters: cameraSpring, epsilon: 0.25) {
                 moving = true
@@ -212,7 +209,7 @@ extension ScreenContentView {
             let placed = frame.rect.offsetBy(dx: (scrolls ? strip : 0) - areaOffset(of: pane) + carried.dx, dy: -rowOffset(of: pane) + carried.dy).pixelEdges(scale)
             // Before the frame moves: chrome that re-checks itself on the move reads the rest. On the pixel grid as the
             // placed frame is, so a pane at rest under a camera resting between pixels has a zero rest offset.
-            let rest = frame.targetRect.offsetBy(dx: (scrolls ? restStrip : 0) - areaOffset(of: pane), dy: -rowOffset(of: pane))
+            let rest = frame.targetRect.offsetBy(dx: (scrolls ? restStrip : 0) - restAreaOffset(of: pane), dy: -restRowOffset(of: pane))
                 .pixelEdges(scale)
             let restOffset = CGVector(dx: rest.minX - placed.minX, dy: rest.minY - placed.minY)
             // On a spring until the frame it lands at is laid out (`PaneHostView.isOnLayoutSpring`).
@@ -295,6 +292,7 @@ extension ScreenContentView {
             if let area = shownArea { pointerClip = pointerClip.map { $0.intersection(area) } ?? area }
             view.cursorClip = pointerClip
         }
+        zoomDim.motion.reconcileUnderScroll(on: self)
         zoomDim.panesPlaced(on: self) // panes and dividers are placed: a split's, a close's and a zoom's panes move; a zoom's dim comes, an unzoom's goes
         // A pan with the finger down is layout motion too (hasMotion leaves user gestures out): motion-time content
         // (divider catcher panels, page windows) waits for the landing. The landing frame's advanceFrame clears it.

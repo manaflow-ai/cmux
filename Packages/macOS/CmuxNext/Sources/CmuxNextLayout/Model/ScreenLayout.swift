@@ -1,4 +1,17 @@
 /// One scrollable column. Its width is a fraction of the viewport.
+private nonisolated func isProvisionalLayoutID(_ rawValue: String, prefix: String) -> Bool {
+    guard rawValue.hasPrefix(prefix), let handle = UInt64(rawValue.dropFirst(prefix.count)) else { return false }
+    return handle >= (UInt64(1) << 62)
+}
+
+nonisolated extension ColumnID {
+    var isProvisional: Bool { isProvisionalLayoutID(rawValue, prefix: "column:") }
+}
+
+nonisolated extension RowID {
+    var isProvisional: Bool { isProvisionalLayoutID(rawValue, prefix: "row:") }
+}
+
 public nonisolated struct LayoutColumn: Hashable, Sendable, Identifiable, Codable {
     public var id: ColumnID
     /// Fraction of the viewport width, 0.1...1.0 (daemon `set-viewport-pane-width`).
@@ -58,9 +71,13 @@ public nonisolated struct LayoutColumn: Hashable, Sendable, Identifiable, Codabl
         return column
     }
 
-    /// Same rows with the same tree shapes; heights may differ.
+    /// Same rows with the same tree shapes; heights may differ. Allows provisional synthetic row ID handoff.
     func hasSameRows(as other: LayoutColumn) -> Bool {
-        rows.count == other.rows.count && zip(rows, other.rows).allSatisfy { $0.id == $1.id && $0.root.hasSameShape(as: $1.root) }
+        rows.count == other.rows.count && zip(rows, other.rows).allSatisfy { lhs, rhs in
+            if lhs.id == rhs.id { return lhs.root.hasSameShape(as: rhs.root) }
+            guard lhs.id.isProvisional || rhs.id.isProvisional else { return false }
+            return Set(lhs.root.panes) == Set(rhs.root.panes) && lhs.root.hasSamePaneShape(as: rhs.root)
+        }
     }
 }
 
@@ -139,15 +156,41 @@ public nonisolated enum ScreenLayout: Hashable, Sendable {
     }
 
     /// Same panes, splits and columns in the same places; ratios and widths
-    /// may differ. A change that fails this (split, close, move, new column)
-    /// is structural and applies without animation.
+    /// may differ. Treats provisional synthetic `ColumnID`/`RowID` (`>= 1 << 62`) handoffs preserving exact pane sets
+    /// as the same structure so daemon echoes never cancel in-flight commit motion.
     public func hasSameStructure(as other: ScreenLayout) -> Bool {
         switch (self, other) {
         case let (.splits(x), .splits(y)):
             return x.hasSameShape(as: y)
         case let (.columns(x), .columns(y)):
-            return x.count == y.count && zip(x, y).allSatisfy {
-                $0.id == $1.id && $0.dock == $1.dock && $0.root.hasSameShape(as: $1.root) && $0.hasSameRows(as: $1)
+            return x.count == y.count && zip(x, y).allSatisfy { lhs, rhs in
+                let provisional = lhs.id.isProvisional || rhs.id.isProvisional
+                let sameID = lhs.id == rhs.id || (provisional && Set(lhs.root.panes) == Set(rhs.root.panes))
+                let sameRoot = (lhs.hasRows && rhs.hasRows) || lhs.root.hasSameShape(as: rhs.root)
+                    || (provisional && lhs.root.hasSamePaneShape(as: rhs.root))
+                return sameID && lhs.dock == rhs.dock && sameRoot && lhs.hasSameRows(as: rhs)
+            }
+        default:
+            return false
+        }
+    }
+
+    /// Same mode, docks, column/row slot pane sets, and leaf/axis shape, ignoring `ColumnID`/`RowID`/`SplitID` renames.
+    func hasSamePaneSlots(as other: ScreenLayout) -> Bool {
+        switch (self, other) {
+        case let (.splits(x), .splits(y)):
+            return x.hasSamePaneShape(as: y)
+        case let (.columns(x), .columns(y)):
+            return x.count == y.count && zip(x, y).allSatisfy { lhs, rhs in
+                guard lhs.dock == rhs.dock,
+                      Set(lhs.root.panes) == Set(rhs.root.panes),
+                      lhs.rows.count == rhs.rows.count else { return false }
+                if lhs.hasRows {
+                    return zip(lhs.rows, rhs.rows).allSatisfy {
+                        Set($0.root.panes) == Set($1.root.panes) && $0.root.hasSamePaneShape(as: $1.root)
+                    }
+                }
+                return lhs.root.hasSamePaneShape(as: rhs.root)
             }
         default:
             return false
@@ -207,15 +250,19 @@ public nonisolated struct LayoutScreen: Hashable, Sendable, Identifiable {
     public var hiddenDividers: Set<SplitID>
     /// The screen's floating panes, back to front. `layout` is the tiled layout: it has none of them.
     public var floating: [LayoutFloatingPane]
+    /// Daemon-live panes hidden behind a zoom (`zoomed == true`); nil when unzoomed or in synthetic tests.
+    /// Used to evict retired zoom-covered hosts immediately if a covered pane closes while zoomed.
+    public var coveredPanes: Set<PaneID>?
 
     public init(id: ScreenID, name: String, layout: ScreenLayout, zoomed: Bool = false, hiddenDividers: Set<SplitID> = [],
-                floating: [LayoutFloatingPane] = []) {
+                floating: [LayoutFloatingPane] = [], coveredPanes: Set<PaneID>? = nil) {
         self.id = id
         self.name = name
         self.layout = layout
         self.zoomed = zoomed
         self.hiddenDividers = hiddenDividers
         self.floating = floating
+        self.coveredPanes = coveredPanes
     }
 
     /// Every pane of the screen: the tiled panes, then the floating panes back to front.
