@@ -262,7 +262,7 @@ class ClassifyTests(unittest.TestCase):
         for path in (
             ".github/workflows/nightly-speed.yml", ".github/workflows/billing-nightly.yml",
             ".github/workflows/webviews-sampled-nightly.yml", "scripts/measure/nightly-fresh-launch.sh",
-            ".github/workflows/docs-deploy-reusable.yml", "scripts/repo-archive/publish.sh",
+            "scripts/repo-archive/publish.sh",
             NEXT + "CmuxNextUpdater/GitHubStar/GitHubStarPrompt.swift", NEXT + "CmuxNextUpdater/UpdaterStrings.swift",
             "cmux-next-ios/AppStoreReview/screenshots/en-US/iphone/06-sign-in.png",
             ".github/workflows/auth-refresh-tests.yml", ".github/workflows/vercel-auth-health.yml",

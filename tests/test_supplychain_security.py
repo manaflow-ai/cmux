@@ -52,12 +52,6 @@ def test_secret_dispatch_jobs_use_branch_restricted_environments_and_ephemeral_r
             "ghostty-release",
             "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_15 }}",
         ),
-        (
-            "ios-streamed-validate.yml",
-            "validate",
-            "ios-streamed-validation",
-            "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}",
-        ),
     )
     for name, job_name, environment, runner in cases:
         job = workflow(name)["jobs"][job_name]
@@ -223,13 +217,6 @@ def test_environment_secret_rollout_keeps_untrusted_jobs_secretless() -> None:
         assert "vars.CMUX_NEXT_PREVIEW_BROKER_ENABLED == '1'" in backend_jobs[job_name].get("if", ""), (
             f"backend {job_name} must skip before its protected environment is evaluated"
         )
-
-    docs_deploy = workflow("docs-deploy-reusable.yml")["jobs"]["deploy"]
-    assert workflow_jobs.resolve(docs_deploy).environment == {"name": "docs-${{ inputs.channel }}"}
-    docs_run = run_text(docs_deploy)
-    for secret in ("VERCEL_ORG_ID", "VERCEL_PROJECT_ID", "VERCEL_TOKEN"):
-        assert secret in yaml.dump(docs_deploy)
-    assert "secrets.vercel_" not in yaml.dump(docs_deploy)
 
     pr_autofix = workflow("cmux-next-pr-autofix.yml")["jobs"]["push"]
     assert workflow_jobs.resolve(pr_autofix).environment == {"name": "cmux-pr-autofix", "deployment": "false"}

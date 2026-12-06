@@ -280,7 +280,6 @@
     "ios-reliability-matrix.yml:ios": {"class": "ios", "warm": ["actions-cache"]},
     "ios-reliability-matrix.yml:protocol": {"class": "linux-rust", "warm": ["actions-cache"]},
     "ios-screenshots.yml:screenshots": {"class": "ios", "warm": [], "exempt": "cold: xcodebuild into a fresh DerivedData; no warm source wired yet"},
-    "ios-streamed-validate.yml:validate": {"class": "ios", "warm": [], "exempt": "cold: xcodebuild into a fresh DerivedData; a build script from a clean tree; no warm source wired yet"},
     "ios-testflight.yml:upload": {"class": "ios", "warm": ["actions-cache"]},
     "iroh-release-gate.yml:tailscale-version-skew": {"class": "mac-build", "warm": [], "exempt": "cold: swift test into a scratch path the gate script empties first; no warm source wired yet"},
     "iroh-v2.yml:backend": {"class": "linux-js", "warm": [], "exempt": "cold: bun or npm install and TypeScript checks or tests with no dependency cache; no warm source wired yet"},
