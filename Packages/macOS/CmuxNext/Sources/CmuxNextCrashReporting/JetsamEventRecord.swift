@@ -125,7 +125,8 @@ public nonisolated struct JetsamEventRecord: Sendable, Equatable {
 
 /// The Mach-O UUIDs (`LC_UUID`) of a bundle's executables: how a jetsam record, which names a process only by
 /// its 32-byte `p_name` (`cmux` for the app and for the Rust multicall alike), is matched to this build.
-public nonisolated enum MachOUUID {
+public nonisolated struct MachOUUID {
+    public nonisolated init() {}
     /// Every slice's UUID of the Mach-O file at `url` (lowercase with dashes); empty for anything else.
     public static func read(_ url: URL) -> [String] {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
