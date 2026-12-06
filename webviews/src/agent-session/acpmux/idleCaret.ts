@@ -16,7 +16,7 @@ export const caretStill = { ms: 10_000 };
 export function stillCaretWhenIdle(doc: Document): () => void {
   const html = doc.documentElement;
   const view = doc.defaultView ?? window;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: number | undefined;
   const still = () => {
     timer = undefined;
     html.classList.add(CARET_STILL_CLASS);
