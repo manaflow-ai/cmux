@@ -557,10 +557,6 @@
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "nightly.yml#republish-nightly-deltas": {
-      "class": "apple-signing-release",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "nightly.yml#promote-nightly-next-acked": {
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
