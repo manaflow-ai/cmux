@@ -1025,6 +1025,8 @@ def test_ephemeral_guard_admits_the_routed_runner() -> None:
     # The owned one-job elastic runners took cmux-gcp-pr-control-jit-x64 on 2026-12-04
     # (leo-workspace tools/owned_elastic_runners.py runner_name); a persistent owned Mac did not.
     assert not fails("self-hosted", "box-1-el-w9")
+    # The lane-gh broker's pool mints for the same label: <vm>-el-<hex8> (job 146158816590).
+    assert not fails("self-hosted", "vm-4-el-5b8f609d")
     assert fails("self-hosted", "cmux21-glaeda-el-w1")
 
 

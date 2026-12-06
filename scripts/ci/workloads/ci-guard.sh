@@ -19,6 +19,8 @@ python3 tests/test_ci_dispatch_targets_on_main.py
 python3 tests/test_ci_blacksmith_macos_switch.py
 python3 tests/test_ci_merge_queue_required_checks.py
 python3 tests/test_ci_reusable_workflow_permissions.py
+python3 scripts/lint-swift-public-api-access.py Packages
+python3 tests/test_lint_swift_public_api_access.py
 ./scripts/lint-pbxproj-test-wiring.sh
 ./scripts/lint-pbxproj-test-wiring.sh --target cmuxCLITests --tests-dir cmuxCLITests
 ./scripts/lint-pbxproj-test-wiring.sh --target cmuxCLITests --tests-dir cmuxCLITestSupport
