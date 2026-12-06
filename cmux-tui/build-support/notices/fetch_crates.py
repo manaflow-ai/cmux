@@ -12,6 +12,15 @@ after its SHA-256 equals the lock checksum. Git packages:
 DIR/git/checkouts/<repo>-<url digest>/<rev[:7]>, a checkout of the exact
 revision. Directories that already exist are kept. Run rust_notices.py with
 CARGO_HOME=DIR so that it reads these sources and nothing else.
+
+Where a crates.io crate comes from, in order: (1) the cache directory, counted
+as local_verified only when the .crate kept beside it still hashes to the lock
+checksum (a directory with no such file is not trusted: it is read again);
+(2) the optional source cache, CMUX_SOURCE_CACHE_URL/sha256/<lock checksum>
+(the checksum is the content address; the bytes are checked before use), counted
+as cas_read; (3) static.crates.io, counted as crates_io and logged per crate.
+The run ends with one line, `crate sources: cas_read=N local_verified=N
+crates_io=N`.
 """
 
 from __future__ import annotations
@@ -23,11 +32,11 @@ import http.client
 import io
 import os
 import shutil
+import threading
 from pathlib import Path
 import subprocess
 import sys
 import tarfile
-import threading
 import time
 import python_floor  # noqa: F401  first: one clear line under a python3 older than 3.11.4
 import tomllib
@@ -36,6 +45,8 @@ import urllib.request
 
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 REGISTRY_DIR = "index.crates.io-notices"
+SOURCES: dict[str, int] = {"cas_read": 0, "local_verified": 0, "local_unverified": 0, "crates_io": 0}
+SOURCES_LOCK = threading.Lock()
 ATTEMPTS = 4  # one network hiccup must not fail a nightly; waits 2, 4, 8 s
 
 
@@ -71,44 +82,86 @@ def git_dir(cache: Path, source: str) -> tuple[Path, str, str]:
     return cache / "git" / "checkouts" / f"{repo}-{digest}" / rev[:7], url, rev
 
 
-def is_complete_crate(dest: Path) -> bool:
-    """True when `dest` holds an extracted crate (not an empty or interrupted directory)."""
-    return dest.is_dir() and (dest / "Cargo.toml").is_file()
+def count(source: str) -> None:
+    with SOURCES_LOCK:
+        SOURCES[source] += 1
+
+
+def kept_crate(cache: Path, package: dict) -> Path:
+    return cache / "registry" / "cache" / REGISTRY_DIR / f"{package['name']}-{package['version']}.crate"
+
+
+def read_source_cache(package: dict) -> bytes | None:
+    """The crate's bytes from the source cache, or None on a miss, an error or bytes that do not hash to the checksum."""
+    base = os.environ.get("CMUX_SOURCE_CACHE_URL", "").rstrip("/")
+    checksum = package.get("checksum") or ""
+    if not base or len(checksum) != 64 or any(c not in "0123456789abcdef" for c in checksum):
+        return None
+    try:
+        with urllib.request.urlopen(f"{base}/sha256/{checksum}", timeout=60) as response:
+            data = response.read()
+    except (OSError, http.client.HTTPException):
+        return None
+    if hashlib.sha256(data).hexdigest() != checksum:
+        print(f"fetch_crates: {package['name']} {package['version']}: the source cache's bytes do not hash to {checksum}; ignored", file=sys.stderr)
+        return None
+    return data
+
+
+def extract_crate(cache: Path, package: dict, data: bytes) -> None:
+    name, version = package["name"], package["version"]
+    dest = crate_dir(cache, package)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    partial = dest.with_name(dest.name + ".partial")
+    # A cache kept between runs (nightly-next's trusted worker) can hold the
+    # leftover of an interrupted extract; start it over.
+    shutil.rmtree(partial, ignore_errors=True)
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        archive.extractall(partial, filter="data")
+    shutil.rmtree(dest, ignore_errors=True)
+    (partial / f"{name}-{version}").rename(dest)
+    partial.rmdir()
+    kept = kept_crate(cache, package)
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    tmp = kept.with_name(kept.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_bytes(data)
+    tmp.replace(kept)  # the verified bytes stay, so the next run can check this directory against the checksum
 
 
 def fetch_crate(cache: Path, package: dict) -> None:
     dest = crate_dir(cache, package)
-    if is_complete_crate(dest):
-        return
-    if dest.exists():
-        # A restored cache or interrupted extract can leave an empty directory without Cargo.toml.
-        shutil.rmtree(dest, ignore_errors=True)
     name, version = package["name"], package["version"]
+    checksum = package.get("checksum")
+    if dest.is_dir():
+        kept = kept_crate(cache, package)
+        if kept.is_file() and hashlib.sha256(kept.read_bytes()).hexdigest() == checksum:
+            count("local_verified")
+            return
+        data = read_source_cache(package)
+        if data is None:
+            count("local_unverified")  # a directory made before the .crate was kept, no source cache to check it against
+            return
+        extract_crate(cache, package, data)
+        count("cas_read")
+        return
+    data = read_source_cache(package)
+    if data is not None:
+        extract_crate(cache, package, data)
+        count("cas_read")
+        return
     url = f"https://static.crates.io/crates/{name}/{name}-{version}.crate"
 
     def download() -> bytes:
         with urllib.request.urlopen(url, timeout=120) as response:
             return response.read()
 
+    print(f"fetch_crates: {name} {version}: not in the source cache; fetching from crates.io", flush=True)
     data = retry(f"{name} {version}", download)
     digest = hashlib.sha256(data).hexdigest()
-    if digest != package.get("checksum"):
-        raise SystemExit(f"fetch_crates: {name} {version}: downloaded sha256 {digest} differs from Cargo.lock {package.get('checksum')}")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    partial = dest.with_name(f"{dest.name}.partial.{os.getpid()}.{threading.get_ident()}")
-    shutil.rmtree(partial, ignore_errors=True)
-    try:
-        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
-            archive.extractall(partial, filter="data")
-        extracted = partial / f"{name}-{version}"
-        try:
-            extracted.rename(dest)
-        except OSError:
-            if not is_complete_crate(dest):
-                shutil.rmtree(dest, ignore_errors=True)
-                extracted.rename(dest)
-    finally:
-        shutil.rmtree(partial, ignore_errors=True)
+    if digest != checksum:
+        raise SystemExit(f"fetch_crates: {name} {version}: downloaded sha256 {digest} differs from Cargo.lock {checksum}")
+    extract_crate(cache, package, data)
+    count("crates_io")
 
 
 def fetch_git(cache: Path, source: str) -> None:
@@ -120,27 +173,18 @@ def fetch_git(cache: Path, source: str) -> None:
         if kept == rev:
             return
         shutil.rmtree(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    partial = dest.with_name(f"{dest.name}.partial.{os.getpid()}.{threading.get_ident()}")
+    partial = dest.with_name(dest.name + ".partial")
+    # An interrupted fetch or checkout (a stale index.lock) must not fail every later run.
     shutil.rmtree(partial, ignore_errors=True)
-    try:
-        partial.mkdir(parents=True)
-        git = ["git", "-C", str(partial)]
-        subprocess.run([*git, "init", "-q"], check=True)
-        retry(f"git fetch {url} {rev}", lambda: subprocess.run([*git, "fetch", "-q", "--depth", "1", url, rev], check=True))
-        subprocess.run([*git, "checkout", "-q", "FETCH_HEAD"], check=True)
-        head = subprocess.run(["git", "-C", str(partial), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-        if head != rev:
-            raise SystemExit(f"fetch_crates: {url}: checked out {head}, Cargo.lock wants {rev}")
-        try:
-            partial.rename(dest)
-        except OSError:
-            kept = subprocess.run(["git", "-C", str(dest), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-            if kept != rev:
-                shutil.rmtree(dest, ignore_errors=True)
-                partial.rename(dest)
-    finally:
-        shutil.rmtree(partial, ignore_errors=True)
+    partial.mkdir(parents=True)
+    git = ["git", "-C", str(partial)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    retry(f"git fetch {url} {rev}", lambda: subprocess.run([*git, "fetch", "-q", "--depth", "1", url, rev], check=True))
+    subprocess.run([*git, "checkout", "-q", "FETCH_HEAD"], check=True)
+    head = subprocess.run(["git", "-C", str(partial), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    if head != rev:
+        raise SystemExit(f"fetch_crates: {url}: checked out {head}, Cargo.lock wants {rev}")
+    partial.rename(dest)
 
 
 def main(argv: list[str]) -> int:
@@ -157,13 +201,14 @@ def main(argv: list[str]) -> int:
                 crates[(package["name"], package["version"])] = package
             elif source and source.startswith("git+"):
                 git_sources.add(source)
-    count = len(crates)
+    total = len(crates)
     with ThreadPoolExecutor(max_workers=8) as pool:
         for future in [pool.submit(fetch_crate, args.cache, crates[key]) for key in sorted(crates)]:
             future.result()
     for source in sorted(git_sources):
         fetch_git(args.cache, source)
-    print(f"fetch_crates: {count} crates.io packages and {len(git_sources)} git revisions in {args.cache}")
+    print("crate sources: " + " ".join(f"{k}={v}" for k, v in SOURCES.items()))
+    print(f"fetch_crates: {total} crates.io packages and {len(git_sources)} git revisions in {args.cache}")
     return 0
 
 
