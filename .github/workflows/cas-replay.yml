@@ -305,7 +305,8 @@ jobs:
   b1:
     name: cas/1 replay, row B1 (DerivedData seed restore bytes)
     needs: cas_replay_build
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # The 16 vCPU pool (RUNNER_POOLS.linux_16), not cmux-linux: two 9.2 GiB trees outgrow an 8 GiB owned unit.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.RUNNER_POOLS).linux_16 }}
     # Two seeds of ~9.2 GiB (1.52 GB archives): about 10 min each to stream and unpack, then
     # about 8 min per tree to hash and compress (measured on a lane VM, 2026-11-26).
     timeout-minutes: 90
@@ -548,7 +549,9 @@ jobs:
     # Like U2, its input is what is published, not this repo's paths: a push replays only when the
     # feat-cmux-next channel names a build with no replay yet (a cache marker keyed by its tree key),
     # so a web merge costs one channel read.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # The 16 vCPU pool (RUNNER_POOLS.linux_16), not cmux-linux: run 47403084592 lost its runner here on an 8 GiB
+    # owned unit (16 keying jobs plus zstd -19).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.RUNNER_POOLS).linux_16 }}
     # Keying ~1500 commits (16 at a time), 12 x 75 MB downloads, 23 zstd -19 runs and one cas-replay.
     timeout-minutes: 45
     permissions:
