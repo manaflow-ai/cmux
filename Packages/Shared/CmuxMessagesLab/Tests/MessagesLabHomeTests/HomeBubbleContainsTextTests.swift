@@ -355,4 +355,150 @@ import UniformTypeIdentifiers
         Self.capture(rig, name: "reuse-\(Int(width))-\(light ? "light" : "dark")")
         #expect(Self.fillRect(cell) != nil)
     }
+
+    // MARK: Text and a picture (Lawrence 2026-12-06 01:17, CMUX-2565)
+
+    /// The 01:17 message: a screenshot from the field, then one line of text.
+    static let pictureText = "lucas PR for onboarding is merged alr so we should get rid of this version of onboarding"
+
+    /// Sends a picture and the text from the field, as the person does (paste, type, Return).
+    static func sendPictureAndText(_ rig: HomeChatRig, dir: URL, hue: CGFloat) async throws {
+        let field = try #require(rig.view.controller.demo?.compose.textView.view)
+        _ = rig.window.makeFirstResponder(field)
+        let url = dir.appendingPathComponent("shot-\(UUID().uuidString).png")
+        try ComposerInlineImageShotsTests.png(1412, 1106, hue: hue).write(to: url)
+        let prepared = try await rig.store.prepareAttachment(fileURL: url)
+        await rig.view.addDraftAttachment(prepared)
+        rig.frame()
+        field.insertText(pictureText, replacementRange: field.selectedRange())
+        rig.frame()
+        #expect(rig.view.sendDraft() == nil)
+        await rig.view.mediaSettled()
+    }
+
+    /// The picture row: its bitmap holds its whole body, and the body keeps the picture's shape (no top cut).
+    static func checkPictures(_ view: MessagesLabHomeView, width: CGFloat, into findings: inout [Finding], log: inout [String]) {
+        guard let demo = view.controller.demo else { return }
+        for case let cell as RowCell in demo.collection.visibleCells where !cell.isHidden {
+            guard let spec = cell.spec, case let .part(p) = spec.kind, p.outgoing, case let .attachment(a) = p.part else { continue }
+            let body = RowDraw.bodyRect(spec)
+            log.append("w=\(Int(width)) \(spec.key) picture body=\(body) bitmap=\(cell.bitmap.frame) cell=\(cell.frame)")
+            if !cell.bitmap.frame.insetBy(dx: -0.5, dy: -0.5).contains(body) {
+                findings.append(Finding(width: width, key: spec.key, what: "picture body \(body) outside its bitmap \(cell.bitmap.frame)"))
+            }
+            if let pw = a.width, let ph = a.height, pw > 0, body.height < 359 {
+                let want = body.width * CGFloat(ph) / CGFloat(pw)
+                if abs(want - body.height) > 2 { findings.append(Finding(width: width, key: spec.key, what: "picture body \(body) is not \(pw)x\(ph)")) }
+            }
+        }
+    }
+
+    /// The rig's view has no wake timer (`HomeChatRig.NoWake`): runs the settles the app's timer runs, past the
+    /// landing of the send morphs and their fade.
+    static func land(_ rig: HomeChatRig) {
+        guard let demo = rig.view.controller.demo else { return }
+        demo.settle(at: demo.clock() + 3)
+        rig.frame()
+        demo.settle(at: demo.clock() + 6)
+        rig.frame()
+    }
+
+    /// No send morph stays after the bubble lands, and no row's fill reaches into the next row.
+    static func checkLanded(_ rig: HomeChatRig, width: CGFloat, into findings: inout [Finding], log: inout [String]) {
+        guard let demo = rig.view.controller.demo else { return }
+        if !demo.morphs.isEmpty || !demo.fadingMorphs.isEmpty {
+            findings.append(Finding(width: width, key: "-", what: "morphs left after landing: \(demo.morphs.keys.sorted()) \(demo.fadingMorphs.keys.sorted())"))
+        }
+        let cells = demo.collection.visibleCells.compactMap { $0 as? RowCell }.filter { !$0.isHidden && $0.spec != nil }.sorted { $0.frame.minY < $1.frame.minY }
+        for (a, b) in zip(cells, cells.dropFirst()) {
+            guard let fill = fillRect(a) else { continue }
+            let inView = fill.offsetBy(dx: a.frame.minX, dy: a.frame.minY)
+            // The fill ends above the next row's body.
+            guard let bs = b.spec, case .part = bs.kind else { continue }
+            let next = b.frame.minY + RowDraw.bodyRect(bs).minY
+            if inView.maxY > next + 1, let ak = a.spec?.key, let bk = b.spec?.key {
+                findings.append(Finding(width: width, key: ak, what: "fill \(inView) runs into the next row \(bk) at \(next)"))
+            }
+        }
+    }
+
+    /// Sent from the field at each width: the text bubble holds its text, the picture its shape, no morph stays,
+    /// no fill runs into the next row.
+    @Test func pictureAndTextFromTheFieldAtEachWidth() async throws {
+        var findings: [Finding] = [], log: [String] = []
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bubble-picture-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for w in Self.widths {
+            let rig = try await HomeChatRig(history: 4, width: w)
+            await rig.send(Self.text)
+            try await Self.sendPictureAndText(rig, dir: dir, hue: 0.58)
+            _ = await rig.post([CmuxHomeCore.MessagePart.text("Starting an agent to remove the old onboarding now that it is merged.")],
+                               key: IdempotencyKey("pic_answer_\(Int(w))"))
+            await Self.settle(rig)
+            Self.land(rig)
+            await Self.settle(rig)
+            Self.check(rig, width: w, into: &findings, log: &log)
+            Self.checkPictures(rig.view, width: w, into: &findings, log: &log)
+            Self.checkLanded(rig, width: w, into: &findings, log: &log)
+            Self.capture(rig, name: "picture-\(Int(w))")
+            rig.stop()
+        }
+        print(log.joined(separator: "\n"))
+        #expect(findings.isEmpty, "\(findings.map(\.description).joined(separator: "\n"))")
+    }
+
+    /// The 01:17 case: the text row of a picture-and-text message, its cell handed back by the recycler after a
+    /// just-sent 2-line message (the crisp mask) and a long text (tiles). The reuse put the 2-line message's outline
+    /// back, wider and taller than the 1-line text, over the next row (CMUX-2565). At each width.
+    @Test func aReusedCellDrawsItsOwnPictureTextRow() async throws {
+        var findings: [Finding] = [], log: [String] = []
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bubble-picture-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let two = "\(HomeChatRig.tag) It is the driver on that host, not the computer use of cmux: it is not installed there, and it stalled after the first render. Install it, switch to it and finish."
+        let long = (1...203).map { "\(HomeChatRig.tag) line \($0) Hgjpqy" }.joined(separator: "\n")
+        for w in Self.widths {
+            let rig = try await HomeChatRig(history: 4, width: w)
+            await rig.send(two)
+            await rig.send(long)
+            try await Self.sendPictureAndText(rig, dir: dir, hue: 0.33)
+            await Self.settle(rig)
+            await HomeChatRig.until { Self.spec(rig) { $0 == Self.pictureText } != nil }
+            let earlier = try #require(Self.spec(rig) { $0 == two })
+            let tiled = try #require(Self.spec(rig) { $0 == long })
+            let mine = try #require(Self.spec(rig) { $0 == Self.pictureText })
+            let demo = try #require(rig.view.controller.demo)
+            let cell = RowCell(frame: CGRect(x: 0, y: 0, width: w, height: max(mine.height, earlier.height) + 2 * RowDraw.margin))
+            demo.collection.addSubview(cell)
+            RowCell.synchronousBitmaps = true
+            cell.crispEdge = true
+            cell.configure(earlier)
+            cell.prepareForReuse()
+            cell.crispEdge = false
+            cell.configure(tiled)
+            cell.prepareForReuse()
+            cell.configure(mine)
+            cell.prepareForReuse()
+            cell.configure(mine)
+            RowCell.synchronousBitmaps = false
+            let body = RowDraw.bodyRect(mine)
+            let fill = Self.fillRect(cell)
+            log.append("w=\(Int(w)) reuse \(mine.key) body=\(body) fill=\(fill.map { "\($0)" } ?? "nil")")
+            if let fill {
+                if abs(fill.minX - body.minX) > 1.5 || abs(fill.maxX - body.maxX) > 1.5 || abs(fill.minY - body.minY) > 1.5 || abs(fill.maxY - body.maxY) > 1.5 {
+                    findings.append(Finding(width: w, key: mine.key, what: "fill \(fill) is not the body \(body)"))
+                }
+                if let g = Self.glyphRect(cell), !fill.insetBy(dx: -0.5, dy: -0.5).contains(g) {
+                    findings.append(Finding(width: w, key: mine.key, what: "glyphs \(g) outside fill \(fill)"))
+                }
+            } else {
+                findings.append(Finding(width: w, key: mine.key, what: "no fill"))
+            }
+            cell.removeFromSuperview()
+            rig.stop()
+        }
+        print(log.joined(separator: "\n"))
+        #expect(findings.isEmpty, "\(findings.map(\.description).joined(separator: "\n"))")
+    }
 }
