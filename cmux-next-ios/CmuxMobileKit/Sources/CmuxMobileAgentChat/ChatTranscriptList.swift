@@ -2194,6 +2194,8 @@ final class ChatRowLookup {
             hasher.combine(disclosures.isOpen("thought-\(row.id)"))
         case .worked(let line):
             hasher.combine(line.open)
+        case .backgroundLine(let line):
+            hasher.combine(line.open)
         case .prompt:
             hasher.combine(disclosures.isOpen(PromptFold.key(rowID: row.id)))
         case .chiefContext:
@@ -2356,7 +2358,7 @@ extension ChatRow {
 
     static let hostedReuseKeys = ["prompt", "chiefContext", "incoming", "block", "thought", "worked", "tool", "toolGroup", "edit", "plan", "permission", "question",
                                   "subagents", "working", "editedFiles", "stopped", "failed", "actions", "nextStep", "whoElse", "other",
-                                  "subagentOf", "subagentFooter"]
+                                  "subagentOf", "subagentFooter", "backgroundLine"]
 
     /// The SwiftUI reuse pool: one per kind, so a reused cell keeps its view structure.
     var hostedReuseKey: String {
@@ -2383,6 +2385,7 @@ extension ChatRow {
         case .nextStep: "nextStep"
         case .whoElse: "whoElse"
         case .notice: "notice"
+        case .backgroundLine: "backgroundLine"
         case .subagentOf: "subagentOf"
         case .subagentFooter: "subagentFooter"
         }
@@ -2452,6 +2455,7 @@ extension ChatRow {
         case .thought, .tool, .toolGroup, .working: return 32
         // One tool-row line; a long host line wraps.
         case .notice(let notice): return max(32, lines(notice.text, chars: 7.8) * 20 + 12)
+        case .backgroundLine(let line): return max(32, lines(line.end.text, chars: 7.8) * 20 + 12)
         // The native line's own height (ChatNativeWidgets `worked`): 32, and its hairline 4 pt under it
         // when the answer follows. A third of a point off per line moved every row under it as each came
         // in (40 answer-only turns, one "Worked for" each).
