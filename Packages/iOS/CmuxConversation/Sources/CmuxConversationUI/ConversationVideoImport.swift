@@ -194,8 +194,15 @@ enum ConversationVideoImport {
     private static func estimate(_ asset: AVAsset, preset: String) async -> Int64? {
         guard let session = AVAssetExportSession(asset: asset, presetName: preset) else { return nil }
         session.outputFileType = .mp4
-        guard let bytes = try? await session.estimateOutputFileLength(), bytes > 0 else { return nil }
-        return bytes
+        let bytes: Int64
+        if #available(iOS 18.0, *) {
+            bytes = (try? await session.estimatedOutputFileLengthInBytes) ?? 0
+        } else {
+            bytes = await withCheckedContinuation { continuation in
+                session.estimateOutputFileLength { length, _ in continuation.resume(returning: length) }
+            }
+        }
+        return bytes > 0 ? bytes : nil
     }
 
     private static func export(_ asset: AVAsset, preset: String, fileType: AVFileType, metadata: [AVMetadataItem], to output: URL,
