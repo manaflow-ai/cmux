@@ -95,9 +95,9 @@ final class SidebarFooterBand {
         // The Search button sits at the row's right end and the update button left of it: the strip ends before them.
         let searchMinX = placeSearch()
         // Swift live mode's mark follows the avatar; the dots and the update button start after it.
-        // The Live toggle comes first, right after the avatar; the badge follows it.
         let liveMaxX = placeLiveToggle(before: searchMinX)
-        let leadMaxX = placeLiveBadge(before: searchMinX, after: liveMaxX) ?? liveMaxX
+        let drawerMaxX = host.drawerChrome.place(in: host, before: searchMinX, after: liveMaxX, row: bandFirstRow, side: searchSide) ?? liveMaxX
+        let leadMaxX = placeLiveBadge(before: searchMinX, after: drawerMaxX) ?? drawerMaxX
         let trailing = placeUpdateAvailable(before: searchMinX, after: leadMaxX ?? bandFirstRow?.itemsMaxX ?? 0) ?? searchMinX
         if host.spacesPosition == .top {
             if bar.superview !== host { host.addSubview(bar) }

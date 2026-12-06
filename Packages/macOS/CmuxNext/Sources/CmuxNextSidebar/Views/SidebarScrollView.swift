@@ -71,7 +71,7 @@ final class SidebarScrollView: OverlayScrollView {
         }
         if let onHorizontalScroll {
             if phase == .ended || phase == .momentum {
-                if paging, phase == .ended { onHorizontalScroll(.ended, 0, event.timestamp) }
+                if paging { onHorizontalScroll(.ended, 0, event.timestamp) }
                 paging = false
             } else if owner == .sideways, tracker.isHorizontal {
                 onHorizontalScroll(paging ? .changed : .began, event.scrollingDeltaX, event.timestamp)

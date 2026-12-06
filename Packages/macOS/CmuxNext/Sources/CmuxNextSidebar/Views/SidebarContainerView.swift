@@ -90,9 +90,8 @@ public final class SidebarContainerView: NSView {
     lazy var clipLeading: NSLayoutConstraint = clip.leadingAnchor.constraint(equalTo: leadingAnchor)
     lazy var clipTrailing: NSLayoutConstraint = clip.trailingAnchor.constraint(equalTo: trailingAnchor)
     let handle: SidebarResizeHandle
-    /// The thin rail (`sidebar.style` = rail) and its open state (`SidebarContainerView+Rail`).
     public let railView = SidebarRailView()
-    let railCards = SidebarRailHoverCards()
+    let railCards = SidebarRailHoverCards(), drawer = SidebarDrawerController()
     private var observation: Task<Void, Never>?
     /// Width the constraint is at or animating to. The animator reports
     /// intermediate constants, so compare against this instead. Internal for
@@ -207,8 +206,7 @@ public final class SidebarContainerView: NSView {
         syncHandleVisibility()
         handle.restingLineWidth = Metrics.sidebarBorderWidth
         handle.onDrag = { [weak self] phase in self?.handleDrag(phase) }
-        mountRail()
-        observe()
+        drawer.mount(in: self, clip: clip, panel: panel); mountRail(); observe()
     }
 
     @available(*, unavailable)
@@ -326,8 +324,8 @@ public final class SidebarContainerView: NSView {
     /// Shows a hidden sidebar and lays its rows out now, so a rename field
     /// can attach to a row in the same turn. The width still animates.
     private func revealForEditing() {
+        if model.drawer.isOpen { drawer.closeForEditing() }
         if model.style == .rail, !model.isHidden { revealRail() }
-        // A floating sidebar edits where it floats (the float stays open while the edit holds it).
         if model.isFloating { return panel.layoutSubtreeIfNeeded() }
         guard model.isHidden else { return }
         model.presentation = .shown
@@ -384,8 +382,7 @@ public final class SidebarContainerView: NSView {
     /// frame, and the landing runs the last one, so the settled geometry
     /// always decides which view is hovered.
     override public func layout() {
-        super.layout()
-        layoutFloatShadow()
+        super.layout(); drawer.layoutInClip(); layoutFloatShadow()
         // Every frame of the width slide moves the panel: its titlebar row keeps clear of the band's edge.
         sidebarView.keepTitlebarControlsClearOfBand(originInWindow: panelOriginInWindow)
         guard isWidthAnimating else {
@@ -411,8 +408,7 @@ public final class SidebarContainerView: NSView {
         // A restore can change the float look, and with it the reach: remount so the band follows the
         // surface edge in this turn, not the observation's next one (as `apply()` does).
         if paneReach != mountedPaneReach || resizeBand != mountedBand { mountHandle() }
-        syncHandleVisibility()
-        syncRail()
+        syncHandleVisibility(); syncRail(); drawer.snap()
         // A layout callback can start a newer width animation; that one owns the motion flag. Off screen (a window
         // being built at launch) nothing reads the frames before its first display lays it out once (startup-tti).
         let generation = animationGeneration
@@ -425,7 +421,7 @@ public final class SidebarContainerView: NSView {
     /// Reduce Motion). Idempotent: a repeat call for the same target does
     /// nothing, so the observation and a synchronous caller can both run it.
     func apply() {
-        // The float look comes with the float, and stays through its slide out (`finishCollapseIfReady`).
+        guard !drawer.isInteractive else { return }
         if model.isFloating { isFloatOverlay = true } else if !model.isHidden { isFloatOverlay = false }
         let hidden = isPanelCollapsed
         let target = floatTargetWidth
@@ -455,7 +451,7 @@ public final class SidebarContainerView: NSView {
         targetWidth = target
         targetCollapseMotion = collapseMotion
         let wasHidden = panel.isHidden
-        if !hidden { SidebarHiddenState.apply(false, to: panel) }
+        if !hidden, !model.drawer.isOpen { SidebarHiddenState.apply(false, to: panel) }
         // Start transparent only when expanding from hidden; interrupting a collapse or resizing
         // while visible keeps the panel's current alpha. Slide keeps the opaque panel behavior.
         if !hidden, !collapseMotion.fadesPanel || wasHidden { panel.alphaValue = collapseMotion.fadesPanel ? 0 : 1 }

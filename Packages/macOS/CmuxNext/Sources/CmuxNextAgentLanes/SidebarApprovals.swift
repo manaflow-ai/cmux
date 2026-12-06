@@ -30,6 +30,8 @@ public final class SidebarApprovals {
     let answerer: (any AgentApprovalAnswering)?
     /// The wait each waiting chat's prompt was (or is being) read for.
     @ObservationIgnored private var readFor: [String: Wait] = [:]
+    /// Extra sidebar surface predicate (such as the swipe-in drawer) that also needs waiting approvals.
+    @ObservationIgnored public var extraEnabled: @MainActor () -> Bool = { false }
 
     init(answerer: (any AgentApprovalAnswering)?) {
         self.answerer = answerer
@@ -65,7 +67,8 @@ public final class SidebarApprovals {
         return Task { [weak self] in
             for await waiting in ObservationStream({ () -> [String: Wait] in
                 let sections = DesignSettings.shared.sidebarSections
-                return Self.waitingChats(in: store, enabled: sections.sessionTree || sections.priorityViewEnabled)
+                let enabled = sections.sessionTree || sections.priorityViewEnabled || self?.extraEnabled() == true
+                return Self.waitingChats(in: store, enabled: enabled)
             }) {
                 self?.sync(waiting)
             }
