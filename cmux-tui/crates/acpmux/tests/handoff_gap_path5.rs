@@ -361,6 +361,14 @@ impl Drop for Daemon {
                 }
             }
         }
+        let stops = std::fs::read_dir(&self.home)
+            .map(|d| {
+                d.filter_map(|e| e.ok())
+                    .filter(|e| e.file_name().to_string_lossy().starts_with("hg5-stop-"))
+                    .count()
+            })
+            .unwrap_or(0);
+        eprintln!("HG5_MARKERS stop_files={stops}");
         let _ = std::fs::remove_dir_all(&self.home);
     }
 }

@@ -1661,6 +1661,17 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // stops accepting now, so every connect from here on waits in the queue the new daemon
     // serves; the connections it has are answered (`shutdown_drain`) and closed as a restart
     // (WebSocket 1012: redial now).
+    // HG5 diagnostic (remove before landing): which stop branch this daemon takes.
+    {
+        let line = format!(
+            "HG5_DAEMON stop pid={} handed_to_live={} restart_requested={}",
+            std::process::id(),
+            cfg!(unix) && listener_handover::handed_to_live(),
+            hub.restart_requested.load(std::sync::atomic::Ordering::SeqCst),
+        );
+        eprintln!("{line}");
+        let _ = std::fs::write(home().join(format!("hg5-stop-{}", std::process::id())), &line);
+    }
     #[cfg(unix)]
     if listener_handover::handed_to_live() {
         unix_accept.abort();
@@ -1668,7 +1679,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         crate::vault::egress::stop_accepting();
         // Make-before-break (RFD 0082 path 5): the carrier keeps the relay slot until the next
         // daemon's carrier registers it (`hub_carrier_handover.rs`), and frees its key lock now.
-        crate::server::machine_enroll::begin_carrier_handover(&hub);
+        let began = crate::server::machine_enroll::begin_carrier_handover(&hub);
+        eprintln!("HG5_DAEMON begin_carrier_handover pid={} began={began}", std::process::id());
         tracing::info!("listeners handed over: stopped accepting; the next daemon serves them");
     } else if hub.restart_requested.load(std::sync::atomic::Ordering::SeqCst)
         && !listener_keeper::hold_for_next(&home()).is_empty()
@@ -1942,6 +1954,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     }
     // The lock is free: the next daemon starts, and its carrier's registration replaces this one's.
     crate::server::machine_enroll::end_carrier_handover(&hub).await;
+    eprintln!("HG5_DAEMON end_carrier_handover done pid={}", std::process::id());
     tracing::info!("stopped");
     Ok(())
 }
