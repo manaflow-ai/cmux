@@ -1,13 +1,13 @@
 #if os(iOS)
-import CmuxMobileLinkFFI
+import CmuxMobileDesign
 import CmuxScreenKitUI
 public import UIKit
 
-/// The app is portrait on a phone's screen everywhere but a Mac's screen,
-/// which turns with the phone (or as its options menu locks it). An unfolded
-/// foldable's wide, nearly square screen ("iPhone Duo") turns everywhere, as
-/// an iPad's does: people hold it either way. The app delegate returns
-/// ``allowed(in:)`` from `application(_:supportedInterfaceOrientationsFor:)`.
+/// The app is portrait in the `phone` layout everywhere but a Mac's screen, which turns with the
+/// phone (or as its options menu locks it). In the `wide` layout (regular width and height:
+/// iPhone Duo's inner display) it turns everywhere, as an iPad's does: people hold it either
+/// way. ``CmuxMobileLayoutClass`` decides which, from size classes only. The app delegate
+/// returns ``allowed(in:)`` from `application(_:supportedInterfaceOrientationsFor:)`.
 @MainActor
 public final class ScreenSharingOrientation {
     public static let shared = ScreenSharingOrientation()
@@ -18,32 +18,25 @@ public final class ScreenSharingOrientation {
     /// The screen's own choice (`ScreenOrientation.shared`) while a Mac's screen
     /// shows, else the window's resting orientations.
     public func allowed(in window: UIWindow?) -> UIInterfaceOrientationMask {
-        isPresenting ? ScreenOrientation.shared.allowed : Self.resting(windowSize: Self.size(of: window))
+        isPresenting ? ScreenOrientation.shared.allowed : Self.resting(Self.layout(of: window))
     }
 
-    /// The window's size, or its scene's when the system asks with no window.
-    private static func size(of window: UIWindow?) -> CGSize {
-        if let window { return window.bounds.size }
+    /// The window's layout class, or its scene's when the system asks with no window.
+    private static func layout(of window: UIWindow?) -> CmuxMobileLayoutClass {
+        if let window { return CmuxMobileLayoutClass(window.traitCollection) }
         let scene = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first
-        return scene?.effectiveGeometry.coordinateSpace.bounds.size ?? .zero
+        return scene.map { CmuxMobileLayoutClass($0.traitCollection) } ?? .phone
     }
 
-    /// Portrait on a phone's screen; any orientation but upside down (as the
-    /// Info.plist lists) on an unfolded foldable's.
-    nonisolated static func resting(windowSize size: CGSize) -> UIInterfaceOrientationMask {
-        isUnfolded(windowSize: size) ? .allButUpsideDown : .portrait
+    /// Portrait in the `phone` layout; any orientation but upside down (as the Info.plist
+    /// lists) in the `wide` one.
+    nonisolated static func resting(_ layout: CmuxMobileLayoutClass) -> UIInterfaceOrientationMask {
+        layout == .wide ? .allButUpsideDown : .portrait
     }
 
-    /// Whether a window this size is an unfolded foldable's: Rust's
-    /// `window_layout` (its `UNFOLDED_SHORT_SIDE`, 600 pt), the same rule that
-    /// gives the shell two panes, so orientation and layout never disagree.
-    public nonisolated static func isUnfolded(windowSize size: CGSize) -> Bool {
-        windowLayout(width: Double(size.width), height: Double(size.height)).unfolded
-    }
-
-    /// The window crossed between a phone's size and an unfolded foldable's: a
-    /// fold turns the app back to portrait, an unfold lets it turn.
-    public func foldChanged() {
+    /// The window's layout class changed (a fold or an unfold): a fold turns the app back to
+    /// portrait, an unfold lets it turn.
+    public func layoutChanged() {
         update()
     }
 
@@ -72,7 +65,7 @@ public final class ScreenSharingOrientation {
                     controller = presented
                 }
             }
-            if !isPresenting, Self.resting(windowSize: scene.effectiveGeometry.coordinateSpace.bounds.size) == .portrait {
+            if !isPresenting, Self.resting(CmuxMobileLayoutClass(scene.traitCollection)) == .portrait {
                 scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait), errorHandler: Self.ignoreGeometryError)
             }
         }

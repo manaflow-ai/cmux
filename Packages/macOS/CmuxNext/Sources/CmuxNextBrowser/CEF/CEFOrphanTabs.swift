@@ -41,11 +41,11 @@ final class CEFOrphanTabs {
         earlyEvents[browser] = []
         if let host = runtime.hosts.values.first(where: { $0.owns(window: window) }) {
             let placement = runtime.takePlacement(window: window, fallback: disposition, created: created)
-            host.adoptChromiumTab(browser: browser, disposition: placement.disposition, bounds: placement.bounds)
+            host.adoptChromiumTab(browser: browser, disposition: placement.disposition, bounds: placement.bounds, url: created.url)
             return
         }
         if runtime.hosts.values.contains(where: \.isCreatingWindow) {
-            ledger.enqueue(Orphan(browser: browser, window: window))
+            ledger.enqueue(Orphan(browser: browser, window: window, url: created.url))
             return
         }
         if runtime.forkAPIVersion >= 8 {
@@ -53,7 +53,7 @@ final class CEFOrphanTabs {
             return
         }
         // The opener's pane (a popup, a link); else the last shown pane.
-        moveIntoShownPane(browser: browser, disposition: disposition, preferred: runtime.tabsByBrowser[created.opener]?.host)
+        moveIntoShownPane(browser: browser, disposition: disposition, preferred: runtime.tabsByBrowser[created.opener]?.host, url: created.url)
     }
 
     /// The fork inserted `browser` into `window` (fork API 8): a tab that
@@ -69,7 +69,7 @@ final class CEFOrphanTabs {
         // on the next main-actor turn.
         Task { @MainActor [weak self, weak host] in
             guard let self, let host, self.runtime.tabsByBrowser[browser] == nil, !self.ledger.isClosed(browser) else { return }
-            host.adoptChromiumTab(browser: browser, disposition: placement.disposition, bounds: placement.bounds)
+            host.adoptChromiumTab(browser: browser, disposition: placement.disposition, bounds: placement.bounds, url: created.url)
         }
     }
 
@@ -122,13 +122,15 @@ final class CEFOrphanTabs {
         for orphan in waiting {
             if host.owns(window: orphan.window) {
                 let placement = runtime.takePlacement(window: orphan.window, fallback: .foregroundTab)
-                host.adoptChromiumTab(browser: orphan.browser, disposition: placement.disposition, bounds: placement.bounds)
+                host.adoptChromiumTab(browser: orphan.browser, disposition: placement.disposition, bounds: placement.bounds, url: orphan.url)
             } else if runtime.hosts.values.contains(where: \.isCreatingWindow) {
                 ledger.enqueue(orphan)
             } else if runtime.forkAPIVersion >= 8 {
-                unplaced[orphan.browser] = CEFCreatedBy.none
+                var created = CEFCreatedBy.none
+                created.url = orphan.url
+                unplaced[orphan.browser] = created
             } else {
-                moveIntoShownPane(browser: orphan.browser, disposition: .foregroundTab)
+                moveIntoShownPane(browser: orphan.browser, disposition: .foregroundTab, url: orphan.url)
             }
         }
     }
@@ -159,13 +161,13 @@ final class CEFOrphanTabs {
     /// Runs on the next main-actor turn: this is reached from
     /// OnAfterCreated, inside Chromium's tab insertion, where moving the tab
     /// to another tab strip would re-enter it.
-    private func moveIntoShownPane(browser: Int32, disposition: BrowserNewTabDisposition, preferred: CEFPaneHost? = nil) {
+    private func moveIntoShownPane(browser: Int32, disposition: BrowserNewTabDisposition, preferred: CEFPaneHost? = nil, url: String? = nil) {
         Task { @MainActor [weak self, weak preferred] in
-            self?.moveIntoShownPaneNow(browser: browser, disposition: disposition, preferred: preferred)
+            self?.moveIntoShownPaneNow(browser: browser, disposition: disposition, preferred: preferred, url: url)
         }
     }
 
-    private func moveIntoShownPaneNow(browser: Int32, disposition: BrowserNewTabDisposition, preferred: CEFPaneHost?) {
+    private func moveIntoShownPaneNow(browser: Int32, disposition: BrowserNewTabDisposition, preferred: CEFPaneHost?, url: String?) {
         // Chromium may have closed it meanwhile (a tab an extension opened
         // and removed at once): adopting it would leave a ghost tab.
         guard runtime.tabsByBrowser[browser] == nil, !ledger.isClosed(browser) else { return }
@@ -178,6 +180,6 @@ final class CEFOrphanTabs {
             runtime.shim?.close(browser)
             return
         }
-        host.adoptChromiumTab(browser: browser, disposition: disposition)
+        host.adoptChromiumTab(browser: browser, disposition: disposition, url: url)
     }
 }

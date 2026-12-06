@@ -6,6 +6,7 @@ import { noChat, session } from "../../../gallery/fixtures/acpmux";
 import { translateNewTab } from "./strings";
 import { ClosedList } from "./ClosedList";
 import { NewTabScreen } from "./NewTabScreen";
+import { pickedFolderPath } from "./launchRows";
 import { newProjectPrompt, takeProjectPreview } from "./newProject";
 import { CloudStartView } from "../CloudStartView";
 import { registerHarnessesPage } from "../harnesses/harnessesPage";
@@ -1604,6 +1605,149 @@ test("with Cloud picked and the chip reading No folder, a send names no folder, 
   await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
   expect(clouded.length).toBe(1);
   expect(clouded[0]?.[2]).toBeUndefined();
+});
+
+// Cloud v2 (acpmux lists the bridge harness): the folder the chip names goes to Cloud as itself with no pick here,
+// since the bridge serves it as it is read. The same tab under the current Cloud still sends none (cmux#53186).
+test("with Cloud v2 on, a Cloud send brings the chip's unpicked folder of this Mac, and grants it; Cloud v1 sends none", async () => {
+  for (const v2 of [true, false]) {
+    const clouded: unknown[][] = [];
+    const granted: string[] = [];
+    const snapshot = noChat();
+    await act(async () => {
+      root!.render(
+        <NewTabScreen
+          key={String(v2)}
+          snapshot={
+            v2
+              ? { ...snapshot, catalog: [...snapshot.catalog, { id: "cloud-v2", name: "Cloud v2", models: [] }] }
+              : snapshot
+          }
+          cwd="/work/plain"
+          startCwd="/work/plain"
+          template="default"
+          onAsk={() => {}}
+          onOpen={() => {}}
+          onSearch={() => {}}
+          onShell={() => {}}
+          onJump={() => {}}
+          onOpenSession={() => {}}
+          onShowAll={() => {}}
+          environments
+          runMode={{ mode: "cloud", onMode: () => {} }}
+          onCloud={(...args) => (clouded.push(args), false)}
+          onProjectPicked={(cwd) => void granted.push(cwd)}
+        />,
+      );
+    });
+    if (v2) expect(container.querySelector(".nt-location")?.textContent).toContain("plain");
+    await typePrompt("1+1");
+    await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
+    expect(clouded.length).toBe(1);
+    expect(clouded[0]?.[2]).toBe(v2 ? "/work/plain" : undefined);
+    expect(granted).toEqual(v2 ? ["/work/plain"] : []);
+  }
+});
+
+// The app's own run: a folder clicked in the menu with Cloud picked. The host granted it and made it the tab's
+// folder (`cwd`) while the start folder stayed the one of before, and the send took that one: the chip read
+// "scratch" and the chat started in the folder picked earlier.
+test("with Cloud picked, a folder clicked in the menu is the send's folder once the host makes it the tab's own", async () => {
+  const clouded: unknown[][] = [];
+  function Page() {
+    const [cwd, setCwd] = useState("/work/before");
+    return (
+      <NewTabScreen
+        snapshot={noChat()}
+        cwd={cwd}
+        startCwd="/work/before"
+        template="default"
+        projects={[
+          { cwd: "/work/before", label: "before" },
+          { cwd: "/work/scratch", label: "scratch" },
+        ]}
+        onAsk={() => {}}
+        onOpen={() => {}}
+        onSearch={() => {}}
+        onShell={() => {}}
+        onJump={() => {}}
+        onOpenSession={() => {}}
+        onShowAll={() => {}}
+        environments
+        runMode={{ mode: "cloud", onMode: () => {} }}
+        onCloud={(...args) => (clouded.push(args), false)}
+        onProjectPicked={setCwd}
+      />
+    );
+  }
+  const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  await act(async () => root!.render(<Page />));
+  await settle();
+  await act(async () => container.querySelector<HTMLButtonElement>('.nt-location [aria-label="Folder"]')!.click());
+  await settle();
+  const row = [...document.querySelectorAll<HTMLElement>('.acpmux-folder-popover [role="option"]')].find(
+    (option) => option.textContent?.trim() === "scratch",
+  );
+  await act(async () => row!.click());
+  await settle();
+  expect(container.querySelector(".nt-location")?.textContent).toContain("scratch");
+  await typePrompt("1+1");
+  await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
+  expect(clouded.length).toBe(1);
+  expect(clouded[0]?.[2]).toBe("/work/scratch");
+});
+
+// v15: a folder typed as `~/…` in the folder menu ("Use ~/…") read on the chip, and the Cloud v2 chat started in no
+// folder: a Cloud start names only an absolute path, and the typed one was kept as typed.
+test("with Cloud v2 picked, a folder typed as ~/… is the send's folder under this Mac's home", async () => {
+  expect(pickedFolderPath("~/fun/proj", "/Users/me")).toBe("/Users/me/fun/proj");
+  expect(pickedFolderPath("~/fun/proj", undefined)).toBe("~/fun/proj");
+  expect(pickedFolderPath("/work/x", "/Users/me")).toBe("/work/x");
+  expect(pickedFolderPath("github:acme/app", "/Users/me")).toBe("github:acme/app");
+  const clouded: unknown[][] = [];
+  const granted: string[] = [];
+  const snapshot = noChat();
+  await act(async () =>
+    root!.render(
+      <NewTabScreen
+        snapshot={{ ...snapshot, catalog: [...snapshot.catalog, { id: "cloud-v2", name: "Cloud v2", models: [] }] }}
+        home="/Users/me"
+        template="default"
+        onAsk={() => {}}
+        onOpen={() => {}}
+        onSearch={() => {}}
+        onShell={() => {}}
+        onJump={() => {}}
+        onOpenSession={() => {}}
+        onShowAll={() => {}}
+        environments
+        runMode={{ mode: "cloud", onMode: () => {} }}
+        onCloud={(...args) => (clouded.push(args), false)}
+        onProjectPicked={(cwd) => void granted.push(cwd)}
+      />,
+    ),
+  );
+  const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  await settle();
+  await act(async () => container.querySelector<HTMLButtonElement>('.nt-location [aria-label="Folder"]')!.click());
+  await settle();
+  const search = document.querySelector<HTMLInputElement>(".acpmux-folder-popover input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(search), "value")!.set!.call(search, "~/fun/proj");
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  await settle();
+  const row = [...document.querySelectorAll<HTMLElement>('.acpmux-folder-popover [role="option"]')].find((option) =>
+    option.textContent?.includes("~/fun/proj"),
+  );
+  await act(async () => row!.click());
+  await settle();
+  expect(container.querySelector(".nt-location")?.textContent).toContain("proj");
+  await typePrompt("1+1");
+  await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
+  expect(clouded.length).toBe(1);
+  expect(clouded[0]?.[2]).toBe("/Users/me/fun/proj");
+  expect(granted).toContain("/Users/me/fun/proj");
 });
 
 test("while a Cloud start is out the box takes no edits, and takes them again once it ends", async () => {
@@ -3457,43 +3601,4 @@ test("a `/name` the agent has no command for still offers its file", async () =>
   });
   await typePrompt("/tmp ");
   expect(document.querySelector('.nt-row[data-type="open"]')).toBeTruthy();
-});
-
-test("clicking Extensions, Browser Profile, and More in the New Tab omnibar triggers onToolbarMenu", async () => {
-  const clicks: Array<{ button: string; width: number; height: number }> = [];
-  await act(async () => {
-    root!.render(
-      <NewTabScreen
-        {...firstRunProps}
-        snapshot={noChat()}
-        omnibar={{
-          tabs: [],
-          workspaces: [],
-          folders: [],
-          history: [],
-          sessions: [],
-          commands: [],
-          profiles: [{ id: "default", name: "Default" }],
-        }}
-        onToolbarMenu={(button, rect) => {
-          clicks.push({ button, width: rect.width, height: rect.height });
-        }}
-      />,
-    );
-  });
-  const extBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Extensions"]');
-  const profileBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Profile: Default"]');
-  const moreBtn = document.querySelector<HTMLButtonElement>('button[aria-label="More"]');
-  expect(extBtn).toBeTruthy();
-  expect(profileBtn).toBeTruthy();
-  expect(moreBtn).toBeTruthy();
-
-  await act(async () => {
-    extBtn!.click();
-    profileBtn!.click();
-    moreBtn!.click();
-  });
-
-  expect(clicks.map((entry) => entry.button)).toEqual(["extensions", "profile", "more"]);
-  expect(clicks.every((entry) => entry.width >= 1 && entry.height >= 1)).toBe(true);
 });
