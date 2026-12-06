@@ -91,14 +91,6 @@ extension PageWebView {
     static let claimOp = "cmux.page.claim"
     static let parkedScript = "globalThis.__cmuxPageParked = true;"
 
-    /// Whether the current document still holds the parked flag (``parkedScript``), nil when it cannot say. The
-    /// flag is the host's own document-start script, not the bundle's content: a test asks the host here, so no
-    /// suite runs page JavaScript on a built bundle.
-    func documentIsParked() async -> Bool? {
-        try? await webKitView.callAsyncJavaScript("return globalThis.__cmuxPageParked === true;",
-                                                  arguments: [:], in: nil, contentWorld: .page) as? Bool
-    }
-
     /// How the last claim of this host went; nil before the first claim.
     public var lastClaim: PageClaimOutcome? { claimState.outcome }
 
