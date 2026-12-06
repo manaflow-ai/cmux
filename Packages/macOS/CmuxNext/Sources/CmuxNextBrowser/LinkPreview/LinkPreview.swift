@@ -95,12 +95,18 @@ final class LinkPreview {
     }
 
     /// Where the card's top left goes in `page` (points from its top left corner): 16 points below and
-    /// right of the pointer.
+    /// right of the pointer, or above it when the page has no room below; inside the page.
     func anchor(in page: NSView) -> CGPoint {
         guard let window = page.window else { return CGPoint(x: 16, y: 16) }
         let point = page.convert(window.convertPoint(fromScreen: pointer()), from: nil)
-        let fromTop = page.isFlipped ? point.y : page.bounds.height - point.y
-        return CGPoint(x: max(0, point.x + 16), y: max(0, fromTop + 16))
+        return Self.anchor(pointer: CGPoint(x: point.x, y: page.isFlipped ? point.y : page.bounds.height - point.y), page: page.bounds.size)
+    }
+
+    /// The card's top left for a pointer at `pointer` (from the page's top left) in a page of `page` size.
+    static func anchor(pointer: CGPoint, page: CGSize, card: CGSize = LinkPreviewCardView.size) -> CGPoint {
+        let below = pointer.y + 16, above = pointer.y - 16 - card.height
+        let y = below + card.height <= page.height || above < 0 ? below : above
+        return CGPoint(x: min(max(0, pointer.x + 16), max(0, page.width - card.width)), y: min(max(0, y), max(0, page.height - card.height)))
     }
 
     #if DEBUG

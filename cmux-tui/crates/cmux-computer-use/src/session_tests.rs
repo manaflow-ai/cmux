@@ -81,6 +81,16 @@ fn one_agent_session_is_one_key_whatever_connection_asks() {
         Some("codex:t-9")
     );
     // Outside an agent there is no shared key: the caller keeps its own.
+    // Codex started from Claude Code's shell inherits Claude's id: no shared session, no grant of Claude's.
+    let nested =
+        env(vec![("CLAUDE_CODE_SESSION_ID", "abc".into()), ("CODEX_THREAD_ID", "t-9".into())]);
+    assert_eq!(agent_key(&[], nested), None);
+    let nested_chat = env(vec![
+        ("CMUX_AGENT_SESSION", "s-1".into()),
+        ("CLAUDE_CODE_SESSION_ID", "abc".into()),
+        ("CODEX_THREAD_ID", "t-9".into()),
+    ]);
+    assert_eq!(agent_key(&named, nested_chat), None);
     assert_eq!(agent_key(&named, env(vec![("HOME", "/Users/me".into())])), None);
     let key = agent_key(&[], env(vec![("CLAUDE_CODE_SESSION_ID", "x".repeat(500))])).unwrap();
     assert_eq!(key.len(), "claude:".len() + 128, "a hostile id is cut, never a huge key");

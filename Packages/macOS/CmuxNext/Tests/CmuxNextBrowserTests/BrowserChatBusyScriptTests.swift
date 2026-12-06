@@ -66,6 +66,23 @@ import WebKit
         #expect(reports.words == ["answering"], "gone for less than the settle time: no end")
     }
 
+    /// A Stop control that is no answer's (voice mode, screen sharing) never marks the tab; a Stop button
+    /// a class hides ends the answer without a node leaving the page.
+    @Test func onlyAnAnswersStopCountsAndHidingItEndsTheAnswer() async throws {
+        let (view, reports) = try await load(at: URL(string: "https://chatgpt.com/c/2")!)
+        _ = try await view.evaluateJavaScript("""
+            const s = document.createElement('button'); s.setAttribute('aria-label', 'Stop sharing'); s.textContent = 'Stop sharing';
+            document.getElementById('chat').append(s);
+            const st = document.createElement('style'); st.textContent = '.gone { display: none; }'; document.head.append(st); true
+            """)
+        try await Task.sleep(for: .milliseconds(BrowserChatBusyScript.checkMilliseconds + 400))
+        #expect(reports.words.isEmpty, "Stop sharing is no answer")
+        try await showStop(view, true)
+        try await until("answering") { reports.words == ["answering"] }
+        _ = try await view.evaluateJavaScript("document.getElementById('stop').classList.add('gone'); true")
+        try await until("ended") { reports.words.count == 2 }
+    }
+
     @Test func anyOtherSiteIsNeverMarked() async throws {
         let (view, reports) = try await load(at: URL(string: "https://example.com/")!)
         try await showStop(view, true)

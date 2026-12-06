@@ -31,7 +31,7 @@ nonisolated struct BrowserChatBusyScript {
                         "grok.com", "chat.mistral.ai", "chat.deepseek.com", "copilot.microsoft.com", "t3.chat"]
     /// The Stop control: ChatGPT's test id, else a button whose label starts with "Stop" (Claude's
     /// "Stop response", Gemini's "Stop response", Perplexity's "Stop").
-    static let stopSelector = #"button[data-testid="stop-button"], button[aria-label^="Stop" i]"#
+    static let stopSelector = #"button[data-testid="stop-button"], button[aria-label="Stop" i], button[aria-label="Stop response" i], button[aria-label="Stop generating" i], button[aria-label="Stop streaming" i], button[aria-label="Stop answering" i]"#
     static let checkMilliseconds = 250
     static let settleMilliseconds = 1_000
 
@@ -69,7 +69,7 @@ nonisolated struct BrowserChatBusyScript {
           };
           new MutationObserver(() => { if (!check) check = setTimeout(run, \(checkMilliseconds)); })
             .observe(document, { subtree: true, childList: true, attributes: true,
-                                 attributeFilter: ['aria-label', 'data-testid', 'disabled', 'hidden'] });
+                                 attributeFilter: ['aria-label', 'data-testid', 'disabled', 'hidden', 'class', 'style'] });
           document.addEventListener('visibilitychange', () => { if (!document.hidden && told === 'unseen') tell('idle'); });
         })();
         """
