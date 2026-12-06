@@ -99,3 +99,50 @@ fn every_spelling_of_auto_is_autocloud_behind_the_labs_flag() {
     }
     assert!(!USAGE.contains("auto"), "the usage offers only local and cloud");
 }
+
+fn info(moving: serde_json::Value, here: bool) -> serde_json::Value {
+    serde_json::json!({"autoSession": {"moving": moving, "here": here}, "moveProgress": null})
+}
+
+#[test]
+fn wait_reads_the_chat_until_its_move_is_over() {
+    let first = serde_json::json!({"status": "moving", "to": "cloud"});
+    let mut answers = vec![
+        info("cloud".into(), true),
+        info("cloud".into(), true),
+        info(serde_json::Value::Null, false),
+    ]
+    .into_iter();
+    let mut reads = 0;
+    let landed = wait_landed(&first, "cloud", Duration::from_secs(5), Duration::ZERO, || {
+        reads += 1;
+        Ok(answers.next().unwrap())
+    })
+    .unwrap();
+    assert_eq!(reads, 3);
+    assert_eq!(landed["status"], "moved");
+    assert_eq!(landed["autoSession"]["here"], false);
+}
+
+#[test]
+fn wait_says_when_the_chat_stayed_or_is_still_moving() {
+    let first = serde_json::json!({"status": "moving", "to": "cloud"});
+    let stayed = wait_landed(&first, "cloud", Duration::from_secs(5), Duration::ZERO, || {
+        Ok(info(serde_json::Value::Null, true))
+    })
+    .unwrap_err();
+    assert_eq!(stayed["code"], "chat_move.not_moved");
+    let still =
+        wait_landed(&first, "cloud", Duration::from_millis(30), Duration::from_millis(10), || {
+            Ok(info("cloud".into(), true))
+        })
+        .unwrap_err();
+    assert_eq!(still["code"], "chat_move.still_moving");
+    // Home to the Mac: here is where it lands.
+    let home = serde_json::json!({"status": "moving", "to": "local"});
+    let landed = wait_landed(&home, "local", Duration::from_secs(5), Duration::ZERO, || {
+        Ok(serde_json::json!({"result": info(serde_json::Value::Null, true)}))
+    })
+    .unwrap();
+    assert_eq!(landed["status"], "moved");
+}
