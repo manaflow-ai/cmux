@@ -1,9 +1,12 @@
 import CmuxNextDaemon
 import CmuxNextLayout
 
-// Each window lists only its own workspaces (Lawrence 2026-12-03: "each window should have its own space"); a view opened
-// with Open Space in New Window (spaces-overhaul-DESIGN.md rule 4, `WindowRegistryStore.views`) also lists, as guests, those another
-// window owns in its space. This is the guests' one writer: each membership transition and space change sets them again.
+// A window is a view of a space (Lawrence 2026-11-15: "if i make a new window, it makes it as a new space, so
+// technically it's accessible from my original window. then if i switch to that space from original window, and view a
+// terminal, that terminal must be shared"; plans/cmux-next/spaces-overhaul-DESIGN.md rule 6). A window on space R lists
+// every workspace of R: the ones it owns, and as guests (`WindowRegistry.Window.guests`) the ones another open window
+// owns. The guests follow from the owners, each window's space and the spaces' rules alone, so this is their one writer:
+// every membership transition and every space a window enters sets them again. Nothing else adds or drops a guest.
 extension WindowManager {
     /// Whether window `id` takes part in shared spaces: open, normal (incognito content never shows in another window,
     /// spaces-overhaul rule 2), with a state.
@@ -12,7 +15,8 @@ extension WindowManager {
     }
 
     /// The workspaces of space `profile` that window `id` lists as guests while it shows `profile`: those another open
-    /// normal window owns, in those windows' order; only a view lists them. Empty until
+    /// normal window owns, in those windows' order. The default space is a space like every other: two windows on it list
+    /// each other's workspaces, also when the person made no space (a space is the same from every window). Empty until
     /// the home session's spaces load. A Home is each window's own; a workspace no session reports yet has no space to be
     /// shared in. `cache` holds one owner window's answer per space for one pass over the windows (`shareSpaces`).
     func sharedWorkspaces(in profile: ProfileID, for id: String, registry: WindowRegistry, cache: inout [String: [String]]) -> [String] {
@@ -42,7 +46,7 @@ extension WindowManager {
         let sharing = registry.windows.filter { sharesSpaces($0.id, in: registry) }
         var cache: [String: [String]] = [:] // each owner window's list is filtered once per space, not once per viewer
         for window in registry.windows {
-            let guests = sharing.count > 1 && self.registry.views.contains(window.id) && !self.registry.gatherSources.contains(window.id) ? states[window.id].map { sharedWorkspaces(in: $0.profileID, for: window.id, registry: registry, cache: &cache) } ?? [] : []
+            let guests = sharing.count > 1 && !self.registry.gatherSources.contains(window.id) ? states[window.id].map { sharedWorkspaces(in: $0.profileID, for: window.id, registry: registry, cache: &cache) } ?? [] : []
             guard !guests.isEmpty || !window.guests.isEmpty else { continue }
             registry.setGuests(guests, of: window.id)
         }
@@ -58,7 +62,6 @@ extension WindowManager {
         if state.profileID != profile { state.enterProfile(profile) }
         transition(select: [id: shared], gesture: true) { registry in
             registry.openView(id: id, guests: shared)
-            self.registry.openedView(id)
             return WindowRegistry.Changes()
         }
         return controller(for: id)

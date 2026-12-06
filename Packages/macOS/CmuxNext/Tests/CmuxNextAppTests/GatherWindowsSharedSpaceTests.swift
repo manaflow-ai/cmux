@@ -13,22 +13,21 @@ import Testing
 struct GatherWindowsSharedSpaceTests {
     typealias Fixture = GatherWindowsTests
 
-    /// Each window has its own spaces (Lawrence 2026-12-03: "let's decouple spaces from windows"): two windows on one
-    /// space list only their own workspaces. Before, they listed each other's as guests (#44275).
-    @Test func twoWindowsOnOneSpaceListOnlyTheirOwn() throws {
+    /// Without a gather, two windows on one space still list each other's workspaces as guests (#44275).
+    @Test func twoWindowsOnOneSpaceStillShareIt() throws {
         let services = try Fixture.services()
         defer { Fixture.closeAll(services) }
         let here = try Fixture.open(["k0"], services), there = try Fixture.open(["k1"], services)
         #expect(here.state.profileID == Fixture.rooms[0] && there.state.profileID == Fixture.rooms[0])
 
         let registry = services.windows.registry.value
-        #expect(!registry.isGuest("k1", in: here.state.id), "a window lists another window's workspace")
-        #expect(!registry.isGuest("k0", in: there.state.id), "a window lists another window's workspace")
+        #expect(registry.isGuest("k1", in: here.state.id), "a window on the space did not list the other window's workspace")
+        #expect(registry.isGuest("k0", in: there.state.id), "a window on the space did not list the other window's workspace")
         #expect(registry.owner(of: "k0") == here.state.id && registry.owner(of: "k1") == there.state.id)
     }
 
-    /// The window the space was taken from keeps only its own list through later transitions, also once the person
-    /// moves it to a space: only a view (Open Space in New Window) lists another window's workspaces.
+    /// The window the space was taken from keeps only its own list through later transitions, and lists the space's
+    /// workspaces as guests again once the person moves it to a space.
     @Test func aGatherSourceViewsAgainOnlyAfterItEntersASpace() throws {
         let services = try Fixture.services()
         defer { Fixture.closeAll(services) }
@@ -41,7 +40,7 @@ struct GatherWindowsSharedSpaceTests {
 
         services.windows.switchProfile(Fixture.rooms[0], in: there.state)
         services.windows.switchProfile(Fixture.rooms[1], in: there.state)
-        #expect(!services.windows.registry.value.isGuest("k2", in: there.state.id), "the window lists another window's workspace")
+        #expect(services.windows.registry.value.isGuest("k2", in: there.state.id), "the window did not share the space it entered")
     }
 
     /// A window that only views the space (Open Space in New Window) gives up nothing, so its pending workspace does not
