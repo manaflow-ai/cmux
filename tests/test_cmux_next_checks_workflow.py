@@ -42,6 +42,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
+# The one sanctioned runs-on variable: the Linux overflow switch tail (`|| [vars.CI_OVERFLOW_LINUX_NS ||]
+# vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}`, cmux#75392, cmux#75445). It names a hosted overflow label, never a mini.
+from test_ci_linux_runs_on_no_variable import OVERFLOW_SWITCH as LINUX_OVERFLOW_SWITCH  # noqa: E402
 from runs_on_labels import unwrap_fork_pool_reads  # noqa: E402
 from cmux_next_step_text import inline_steps, step_run  # noqa: E402
 import step_process  # noqa: E402
@@ -1778,6 +1781,8 @@ def can_run_on_owned_runner(job: dict) -> bool:
         # The repair switch picks the ephemeral GCP repair JIT (cmux-gcp-repair-jit-x64) or the Linux pool, never a mini.
         runs_on = runs_on.replace("vars.CI_REPAIR_SKIP_FLEET != '1'", "")
         runs_on = re.sub(r"fromJSON\(vars\.RUNNER_POOLS\)\.[A-Za-z0-9_]+", "", runs_on)
+        # The Linux overflow switch picks a hosted overflow label (Blacksmith, Namespace) or cmux-linux, never a mini.
+        runs_on = LINUX_OVERFLOW_SWITCH.sub("|| 'cmux-linux' }}", runs_on)
         # A variable compared to a literal picks an arm, never a label; a fork run gets no variables.
         runs_on = re.sub(r"vars\.[A-Za-z0-9_]+ [!=]= '[^']*'|vars\.CI_FORK_LINUX_RUNNER", "", runs_on)
         if "vars." in runs_on or "outputs.mini_runner" in runs_on:
@@ -3301,8 +3306,14 @@ class ChecksAndRouterTakeOneLabel(unittest.TestCase):
         for name in (JOB, "path_route"):
             runs_on = one_runs_on(jobs[name])
             with self.subTest(job=name):
-                self.assertNotIn("vars.", runs_on)
+                # The overflow switch tail is the one variable allowed (cmux#75392, cmux#75445); any other is not.
+                self.assertNotIn("vars.", LINUX_OVERFLOW_SWITCH.sub("|| 'cmux-linux' }}", runs_on))
                 self.assertNotIn("needs.", runs_on)
+                # Switch on: an own run takes the overflow label; a fork never reads it.
+                switched = {"vars.CI_OVERFLOW_LINUX": "overflow-linux"}
+                self.assertEqual(evaluate(runs_on, self.context(**switched)), "overflow-linux")
+                self.assertEqual(evaluate(runs_on, self.context(**switched, **{"github.repository_owner": "someone"})),
+                                 "ubuntu-24.04")
                 for attempt in (1, 2, 3):
                     self.assertEqual(evaluate(runs_on, self.context(**{"github.run_attempt": attempt})), "cmux-linux")
                 self.assertEqual(evaluate(runs_on, self.context(**{"github.event_name": "push"})), "cmux-linux")

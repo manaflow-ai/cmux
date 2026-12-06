@@ -5158,42 +5158,10 @@ export function stubSettingsKeepDetail(stdout: string, port: string): { ok: bool
  *   sign-in never reaches chatgpt.com (whose 401s would also send Codex to refresh it at auth.openai.com).
  * An active profile's model and provider would win over these, so the root profile key goes (the [profiles.*] tables
  * stay). The image's other settings stay. TOML refuses a table defined twice, so the keys go into the [features] and
- * [analytics] tables the file already has, and a second run replaces its own provider table.
+ * [analytics] tables the file already has, and a second run replaces its own provider table. The program is
+ * tests/fixtures/model-stub/codex_stub_config.py, which the cloud move matrix runs too (scripts/measure/codex-stub-home.py).
  */
-export const CODEX_STUB_CONFIG = String.raw`import pathlib, re, sys
-port = sys.argv[1]
-p = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else '/home/cmux/.codex/config.toml')
-lines = p.read_text().splitlines() if p.exists() else []
-header = re.compile(r'\s*\[\s*([^\]]+?)\s*\]\s*(#.*)?$')
-tables = {'features': {'apps': 'false', 'plugins': 'false', 'remote_plugin': 'false'}, 'analytics': {'enabled': 'false'}}
-root = {'model': '"stub-model"', 'model_provider': '"journeystub"', 'chatgpt_base_url': '"http://127.0.0.1:' + port + '/backend-api/"'}
-def assigns(line, keys):
-    m = re.match(r'\s*([A-Za-z0-9_-]+)\s*=', line)
-    return bool(m) and m.group(1) in keys
-out, table, seen = [], None, set()
-for line in lines:
-    m = header.match(line)
-    if m:
-        table = m.group(1)
-        if table == 'model_providers.journeystub':
-            continue
-        out.append(line)
-        if table in tables and table not in seen:
-            seen.add(table)
-            out += [k + ' = ' + v for k, v in tables[table].items()]
-        continue
-    if table == 'model_providers.journeystub' or assigns(line, {**root, 'profile': ''} if table is None else tables.get(table, {})):
-        continue
-    out.append(line)
-out = [k + ' = ' + v for k, v in root.items()] + out
-for name in tables:
-    if name not in seen:
-        out += ['', '[' + name + ']'] + [k + ' = ' + v for k, v in tables[name].items()]
-out += ['', '[model_providers.journeystub]', 'name = "journey stub"', 'base_url = "http://127.0.0.1:' + port + '/v1"',
-        'wire_api = "responses"', 'requires_openai_auth = true']
-p.parent.mkdir(parents=True, exist_ok=True)
-p.write_text('\n'.join(out) + '\n')
-print('stub-ready')`;
+export const CODEX_STUB_CONFIG = readFileSync(fileURLToPath(new URL("../../tests/fixtures/model-stub/codex_stub_config.py", import.meta.url)), "utf8").trimEnd();
 
 /** The bearer a harness sends the model endpoint for a copied login: Claude's token, Codex's ChatGPT access token. */
 export function loginBearer(provider: "claude" | "codex", value: string): string {
@@ -9606,7 +9574,25 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
       await scrollProbe();
       if (autocloudTui) {
-        await J.step("autocloud TUI chat (cmux-autocloud --machine)", async () => ({ value: null, detail: autocloudTuiChat(autocloudTui, cmux, api, created.id, agent, modelStub ? null : "pong") }));
+        // A team with no model gateway has no Claude for a chat machine to reach (a chat machine holds no login, and
+        // no model is called in CI): the Cloud service answers auth.signed_out. That is a skip with its reason, not a
+        // failed journey; any other failure still fails the step.
+        const tuiName = "autocloud TUI chat (cmux-autocloud --machine)"
+        const tui: { detail: string; err?: undefined } | { err: Error; detail?: undefined } = (() => {
+          try {
+            return { detail: autocloudTuiChat(autocloudTui, cmux, api, created.id, agent, modelStub ? null : "pong") }
+          } catch (e) {
+            return { err: e as Error }
+          }
+        })()
+        if (tui.err && /auth\.signed_out/.test(tui.err.message)) {
+          J.skip(tuiName, "the team has no model gateway (auth.signed_out), so a chat machine has no Claude to reach; run it with a modelStub or after `cmux inference setup`")
+        } else {
+          await J.step(tuiName, async () => {
+            if (tui.err) throw tui.err
+            return { value: null, detail: tui.detail }
+          })
+        }
       }
     } else {
       // Without a cmux binary (the production journeys) the dial cannot run; its platform half still can: the
