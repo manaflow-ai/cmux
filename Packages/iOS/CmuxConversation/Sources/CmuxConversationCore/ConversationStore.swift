@@ -137,6 +137,15 @@ public final class ConversationStore {
     }
 
     func notify(_ change: ConversationStoreChange) {
+        if arrivalBatch != nil {
+            // Inside a batch of arrived events: the read state waits for the batch's end, and
+            // a change of any other kind follows what the batch has held so far.
+            if change == .readState {
+                arrivalBatch?.owesReadStateChange = true
+                return
+            }
+            endArrivalBatch(keepOpen: true)
+        }
         #if DEBUG
         if ConversationBenchSections.record != nil {
             ConversationBenchSections.measure("observer transcript") { primaryObserver?(change) }
@@ -390,24 +399,95 @@ public final class ConversationStore {
         guard eventTask == nil else { return }
         let stream = backend.events()
         eventTask = Task { [weak self] in
+            // Reading never waits on applying: whatever arrives while a batch is readied or
+            // applied joins the next one.
             for await event in stream {
                 guard let self else { return }
-                if case let .message(message, _) = event, let prepare = self.prepareLiveMessage?(message) {
-                    await prepare()
-                    // Stopped while the message was readied.
-                    if Task.isCancelled { return }
-                }
-                #if DEBUG
-                let benchStart = ConversationBenchSections.begin()
-                defer { ConversationBenchSections.end("store event", since: benchStart) }
-                #endif
-                self.apply(event)
+                self.arrivedEvents.append(event)
+                self.applyArrivedSoon()
             }
         }
     }
 
+    /// Events read from the backend and not applied yet, in order.
+    private var arrivedEvents: [ConversationBackendEvent] = []
+    private var arrivedTask: Task<Void, Never>?
+
+    /// Applies what has arrived, a batch at a time: every message of a batch is readied at
+    /// once off the main thread (`prepareLiveMessage`), then the batch applies in one turn
+    /// with one `.live` change for all its messages. Applying a message at a time made a
+    /// burst cost one transcript update per message, a display frame each: a thousand
+    /// messages took a quarter of a minute to show.
+    private func applyArrivedSoon() {
+        guard arrivedTask == nil else { return }
+        arrivedTask = Task { [weak self] in
+            while let self, !self.arrivedEvents.isEmpty, !Task.isCancelled {
+                let batch = self.arrivedEvents
+                self.arrivedEvents = []
+                var prepares: [@Sendable () async -> Void] = []
+                if let prepare = self.prepareLiveMessage {
+                    for case let .message(message, _) in batch {
+                        if let work = prepare(message) { prepares.append(work) }
+                    }
+                }
+                if prepares.count == 1 {
+                    await prepares[0]()
+                } else if !prepares.isEmpty {
+                    let work = prepares
+                    await withTaskGroup(of: Void.self) { group in
+                        for one in work { group.addTask { await one() } }
+                    }
+                }
+                // Stopped while the messages were readied.
+                if Task.isCancelled { break }
+                self.apply(arrived: batch)
+            }
+            self?.arrivedTask = nil
+        }
+    }
+
+    /// Applies `events` in order as one batch: other people's messages among them reach
+    /// observers as one `.live` change, and the read state is worked out once.
+    func apply(arrived events: [ConversationBackendEvent]) {
+        #if DEBUG
+        let benchStart = ConversationBenchSections.begin()
+        defer { ConversationBenchSections.end("store event", since: benchStart) }
+        #endif
+        guard events.count > 1 else {
+            events.first.map(apply)
+            return
+        }
+        arrivalBatch = ArrivalBatch()
+        for event in events { apply(event) }
+        endArrivalBatch(keepOpen: false)
+    }
+
+    /// What a batch of arrived events holds back until its end (or until a change of another
+    /// kind, which first lets these out so changes keep their order).
+    private struct ArrivalBatch {
+        var insertedRowIDs: [String] = []
+        var hasLive = false
+        var needsReadState = false
+        var owesReadStateChange = false
+    }
+
+    private var arrivalBatch: ArrivalBatch?
+
+    /// Lets out what the batch held: the `.live` change, then the read state.
+    private func endArrivalBatch(keepOpen: Bool) {
+        guard let batch = arrivalBatch else { return }
+        arrivalBatch = nil
+        if batch.hasLive { notify(.live(insertedRowIDs: batch.insertedRowIDs, sentByMe: false)) }
+        if batch.needsReadState || batch.owesReadStateChange {
+            let changed = refreshReadState()
+            if batch.owesReadStateChange, !changed { notify(.readState) }
+        }
+        if keepOpen { arrivalBatch = ArrivalBatch() }
+    }
+
     public func stop() {
         eventTask?.cancel()
+        arrivedTask?.cancel()
         scheduledRefreshTask?.cancel()
         olderTask?.cancel()
         newestTask?.cancel()
@@ -535,6 +615,15 @@ public final class ConversationStore {
         }
         // Only sends from this device count as "mine" for scrolling; the same
         // account on another device behaves like any other sender.
+        if arrivalBatch != nil {
+            // One of a batch: its change goes out with the rest (`apply(arrived:)`).
+            arrivalBatch?.hasLive = true
+            if isNew {
+                arrivalBatch?.insertedRowIDs.append(incoming.rowID)
+                arrivalBatch?.needsReadState = true
+            }
+            return
+        }
         notify(.live(insertedRowIDs: isNew ? [incoming.rowID] : [], sentByMe: false))
         if isNew { refreshReadState() }
     }
@@ -2143,7 +2232,13 @@ public final class ConversationStore {
     /// Recomputes the unread count from the window (exact when it covers the
     /// marker) or the service's count plus later arrivals; while viewing,
     /// captures the catch-up target and reads everything.
-    private func refreshReadState() {
+    @discardableResult
+    private func refreshReadState() -> Bool {
+        // Inside a batch of arrived events the count (a walk of the window) is made once, at its end.
+        if arrivalBatch != nil {
+            arrivalBatch?.needsReadState = true
+            return false
+        }
         let before = (lastReadSeq, unreadCount, catchUpMarker)
         // Counting walks the whole window; while viewing it is counted once,
         // after reading, unless the catch-up capture needs the count before.
@@ -2171,7 +2266,9 @@ public final class ConversationStore {
             }
             if !counted { unreadCount = computeUnread() }
         }
-        if before != (lastReadSeq, unreadCount, catchUpMarker) { notify(.readState) }
+        guard before != (lastReadSeq, unreadCount, catchUpMarker) else { return false }
+        notify(.readState)
+        return true
     }
 
     private func computeUnread() -> Int {

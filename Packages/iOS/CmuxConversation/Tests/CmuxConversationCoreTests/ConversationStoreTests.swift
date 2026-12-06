@@ -823,8 +823,68 @@ import Testing
         #expect(changes.count == 1)
     }
 
+    /// A burst of messages reaches observers as one `.live` change that names every new row,
+    /// with the read state worked out once. Before, each message was readied and applied by
+    /// itself: a transcript update a message, so a burst of a thousand took a quarter of a
+    /// minute to show.
+    @Test func aBurstOfMessagesIsOneChange() async throws {
+        let backend = ScriptedBackend(total: 5)
+        let store = ConversationStore(backend: backend, pageSize: 30)
+        var prepared = 0
+        store.prepareLiveMessage = { _ in
+            prepared += 1
+            return { await Task.yield() }
+        }
+        store.start()
+        backend.emit(.connected(info: backend.info, meID: "me", lagged: false))
+        try await waitUntil { store.hasLoadedNewest }
+        store.apply(.readState(ConversationReadState(lastReadSeq: 5, unreadCount: 0, headSeq: 5)))
+        store.setViewing(true)
+        var changes: [ConversationStoreChange] = []
+        store.addObserver { changes.append($0) }
+        for seq in 6...65 {
+            backend.emit(.message(backend.makeMessage(seq: seq, sender: "lc"), eventSeq: seq + 100))
+        }
+        try await waitUntil { store.messages.count == 65 }
+        #expect(prepared == 60)
+        #expect(store.messages.compactMap(\.seq) == Array(1...65))
+        let live = changes.compactMap { change -> [String]? in
+            if case let .live(insertedRowIDs, sentByMe: false) = change { return insertedRowIDs } else { return nil }
+        }
+        // The first message may apply by itself while the rest arrive; the rest are one change.
+        #expect(live.count <= 2)
+        #expect(live.flatMap { $0 } == (6...65).map { "s:m\($0)" })
+        #expect(changes.filter { $0 == .readState }.count <= live.count)
+        // Reading followed the newest message.
+        #expect(store.lastReadSeq == 65)
+        #expect(store.unreadCount == 0)
+    }
+
+    /// Inside one batch a change of another kind keeps its place: the messages before it go
+    /// out first, the ones after it follow.
+    @Test func aBatchKeepsTheOrderOfItsChanges() async throws {
+        let backend = ScriptedBackend(total: 5)
+        let store = ConversationStore(backend: backend, pageSize: 30)
+        store.apply(.connected(info: backend.info, meID: "me", lagged: false))
+        try await waitUntil { store.hasLoadedNewest }
+        var changes: [ConversationStoreChange] = []
+        store.addObserver { changes.append($0) }
+        store.apply(arrived: [
+            .message(backend.makeMessage(seq: 6, sender: "lc"), eventSeq: 10),
+            .message(backend.makeMessage(seq: 7, sender: "lc"), eventSeq: 11),
+            .typing(participantID: "aw", isTyping: true),
+            .message(backend.makeMessage(seq: 8, sender: "lc"), eventSeq: 12),
+        ])
+        #expect(changes.filter { $0 != .readState } == [
+            .live(insertedRowIDs: ["s:m6", "s:m7"], sentByMe: false),
+            .typing,
+            .live(insertedRowIDs: ["s:m8"], sentByMe: false),
+        ])
+        #expect(store.messages.compactMap(\.seq) == Array(1...8))
+    }
+
     /// A live message applies only once the work its observer readied for
-    /// it finished, one message at a time, in arrival order.
+    /// it finished, in arrival order.
     @Test func liveMessagesApplyAfterTheirPreparationInOrder() async throws {
         let backend = ScriptedBackend(total: 5)
         let store = ConversationStore(backend: backend, pageSize: 30)
