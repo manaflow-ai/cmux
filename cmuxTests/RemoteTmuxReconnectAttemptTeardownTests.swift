@@ -569,6 +569,78 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
                 > RemoteTmuxControlConnection.defaultTransportLoginWindow
         )
     }
+
+    /// The topology barrier restarts its deadline after every login, and a mirror whose connection
+    /// keeps reconnecting prompts again on each attempt. The barrier still decides by the ceiling,
+    /// so the empty workspace is cleaned up instead of waiting on logins forever.
+    @Test(.timeLimit(.minutes(2)))
+    func theTopologyBarrierDecidesByItsCeilingWhenLoginsKeepComing() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-barrier-ceiling-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // The first launch reaches control mode without publishing any window. Every reconnect
+        // attempt after it prompts and waits for a tap.
+        let client = try Fixture.securityKeyClient(in: root, connectingLaunches: [1])
+
+        let appDelegate = try #require(AppDelegate.shared)
+        let windowId = appDelegate.createMainWindow(shouldActivate: false)
+        defer { AppDelegate.shared?.discardMainWindowWithoutClosedHistory(windowId: windowId) }
+        let manager = try #require(appDelegate.tabManagerFor(windowId: windowId))
+        let controller = RemoteTmuxController()
+        let host = RemoteTmuxHost(destination: "barrier-ceiling-\(UUID().uuidString)@example.test")
+        let loginClock = SidebarTestManualClock()
+        let connection = RemoteTmuxControlConnection(
+            host: host, sessionName: "work",
+            transportProfile: Fixture.SelfAuthenticatingProfile(executable: client.path),
+            transportLoginClock: loginClock)
+        try connection.start()
+        defer { connection.stop() }
+        try #require(await connection.waitUntilConnected())
+        let mirror = try #require(controller.createMirrorWorkspace(
+            host: host, sessionName: "work", sessionId: nil, connection: connection,
+            into: manager, select: false))
+        let workspaceId = try #require(mirror.mirroredWorkspaceId)
+        connection.beginReconnecting()
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.connectionState == .reconnecting && connection.isHoldingForTransportLogin
+        }, "the first reconnect attempt's prompt never reached the connection")
+
+        let barrier = Duration.seconds(60)
+        let barrierClock = SidebarTestManualClock()
+        let outcome = ReadinessOutcomeBox()
+        let readiness = Task {
+            outcome.value = await controller.mirrorsWithPublishedTopology(
+                host: host, workspaceIds: [workspaceId], in: manager,
+                timeoutSeconds: barrier.asSeconds, clock: barrierClock)
+        }
+        defer { readiness.cancel() }
+        // The barrier's deadline, and its ceiling where there is one. Without a ceiling only the
+        // deadline arms, and the steps below show the barrier waiting on logins with no end.
+        _ = await waitForSleepers(barrierClock, count: 2)
+        try #require(barrierClock.sleeperCount >= 1, "the barrier's deadline never started")
+        barrierClock.advance(by: barrier)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.snapshot().recentEvents.contains("first-attach-deadline-waiting-for-login")
+        }, "the barrier never waited for the login")
+
+        // Nobody taps. The window closes and the next attempt starts a second hold.
+        try #require(await waitForSleepers(loginClock, count: 1), "the login window was never armed")
+        loginClock.advance(by: RemoteTmuxControlConnection.defaultTransportLoginWindow)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            Fixture.launchCount(in: root) == 3 && connection.isHoldingForTransportLogin
+        }, "the next reconnect attempt never prompted")
+        #expect(outcome.value == nil, "the barrier decided before its ceiling")
+
+        barrierClock.advance(by: RemoteTmuxController.controlAttachCeiling(deadline: barrier) - barrier)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { outcome.value != nil },
+                     "the barrier was still waiting on logins past its ceiling")
+        #expect(outcome.value?.readyWorkspaceIds.isEmpty == true, "a mirror with no windows counted as ready")
+    }
+
+    @MainActor private final class ReadinessOutcomeBox {
+        var value: RemoteTmuxController.MirrorReadiness?
+    }
 }
 
 /// `remote.tmux.attach` gives the whole attach one deadline, ssh preflight included. It must not run
@@ -997,6 +1069,181 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
             return
         }
         #expect(error is RemoteTmuxAttachDeadlineExceeded, "unexpected error: \(error)")
+    }
+
+    /// A caller that cancels an attach wakes the deadline's own sleeps too, and they can answer
+    /// before the attach has unwound. The attach was cancelled; it did not time out.
+    @Test(.timeLimit(.minutes(1)))
+    func aCancelledAttachDoesNotReportItsDeadline() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-attach-cancelled-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ssh = try writeSSH("trap '' TERM\nexec sleep 30", in: root)
+
+        let controller = RemoteTmuxController()
+        let host = RemoteTmuxHost(destination: "attach-cancelled-\(UUID().uuidString)@example.test")
+        controller.transportRegistry.transports[host.connectionHash] =
+            RemoteTmuxSSHTransport(host: host, sshExecutablePath: ssh.path)
+        let clock = SidebarTestManualClock()
+
+        let (task, outcome) = startAttach(controller, host: host, clock: clock)
+        defer { task.cancel() }
+        // The attach deadline and the attach ceiling.
+        try #require(await waitForSleepers(clock, count: 2), "the attach deadline never started")
+        task.cancel()
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { outcome.result != nil },
+                     "the cancelled attach never finished")
+        guard case let .failure(error) = outcome.result else {
+            Issue.record("a cancelled attach must not succeed")
+            return
+        }
+        #expect(!(error is RemoteTmuxAttachDeadlineExceeded), "a cancelled attach reported a timeout: \(error)")
+    }
+
+    /// The deadline waits for a login only on the connection the attach acquired. While this
+    /// attach's own preflight is stuck, another attach's login on the cached connection is no
+    /// reason to keep waiting.
+    @Test(.timeLimit(.minutes(1)))
+    func aStuckPreflightIsNotKeptWaitingByAnotherAttachsLogin() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-attach-unjoined-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ssh = try writeSSH("trap '' TERM\nexec sleep 30", in: root)
+        let client = try Fixture.securityKeyClient(in: root, connectingLaunches: [])
+
+        let controller = RemoteTmuxController()
+        let host = RemoteTmuxHost(destination: "attach-unjoined-\(UUID().uuidString)@example.test")
+        controller.transportRegistry.transports[host.connectionHash] =
+            RemoteTmuxSSHTransport(host: host, sshExecutablePath: ssh.path)
+        // Another attach's connection, waiting for its tap.
+        let other = RemoteTmuxControlConnection(
+            host: host, sessionName: "work",
+            transportProfile: Fixture.SelfAuthenticatingProfile(executable: client.path),
+            transportLoginClock: SidebarTestManualClock())
+        try other.start()
+        defer { other.stop() }
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            other.isHoldingForTransportLogin
+        }, "the other connection's prompt never arrived")
+        controller.cacheConnection(other)
+
+        let clock = SidebarTestManualClock()
+        let (task, outcome) = startAttach(controller, host: host, clock: clock)
+        defer { task.cancel() }
+        // The attach deadline and the attach ceiling.
+        try #require(await waitForSleepers(clock, count: 2), "the attach deadline never started")
+        clock.advance(by: RemoteTmuxController.controlAttachDeadline)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { outcome.result != nil },
+                     "the stuck preflight waited on a login it never joined")
+        guard case let .failure(error) = outcome.result else {
+            Issue.record("a preflight that never answered must not succeed")
+            return
+        }
+        #expect(error is RemoteTmuxAttachDeadlineExceeded, "unexpected error: \(error)")
+    }
+
+    /// A preflight ssh that has exited can leave a process holding its output open. Cancelling the
+    /// attach has to end it then too, or the attach, and the socket call waiting on it, never return.
+    @Test(.timeLimit(.minutes(1)))
+    func aCancelledAttachEndsWhileALeftoverProcessHoldsThePreflightOutput() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-attach-leftover-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pidFile = root.appendingPathComponent("ssh.pid")
+        let leftoverFile = root.appendingPathComponent("leftover.pid")
+        // Answers the version check, leaves a child holding stdout and stderr, and exits.
+        let ssh = try writeSSH("""
+        echo $$ > '\(pidFile.path)'
+        sleep 30 &
+        echo $! > '\(leftoverFile.path)'
+        printf '3.4\\n'
+        exit 0
+        """, in: root)
+        defer {
+            if let text = try? String(contentsOf: leftoverFile, encoding: .utf8),
+               let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                _ = Darwin.kill(pid, SIGKILL)
+            }
+        }
+
+        let controller = RemoteTmuxController()
+        let host = RemoteTmuxHost(destination: "attach-leftover-\(UUID().uuidString)@example.test")
+        controller.transportRegistry.transports[host.connectionHash] =
+            RemoteTmuxSSHTransport(host: host, sshExecutablePath: ssh.path)
+
+        let (task, outcome) = startAttach(controller, host: host, clock: SidebarTestManualClock())
+        defer { task.cancel() }
+        // The ssh has exited and been reaped; only the leftover child keeps its output open.
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            guard let text = try? String(contentsOf: pidFile, encoding: .utf8),
+                  let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+            return Darwin.kill(pid, 0) != 0 && errno == ESRCH
+        }, "the preflight ssh never exited")
+
+        task.cancel()
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { outcome.result != nil },
+                     "the cancelled attach waited on output a leftover process held open")
+        if case .success = outcome.result {
+            Issue.record("a cancelled attach must not succeed")
+        }
+    }
+
+    /// Two attaches share a connection the first launched. Once both are cancelled, no attach
+    /// completed on it and no mirror uses it, so nothing owns it and it has to stop.
+    @Test(.timeLimit(.minutes(1)))
+    func aConnectionLeftByTwoCancelledAttachesIsStopped() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-attach-orphan-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ssh = try writeSSH("""
+        case "$*" in
+          *display-message*) printf '3.4\\n' ;;
+        esac
+        exit 0
+        """, in: root)
+        let client = try Fixture.securityKeyClient(in: root, connectingLaunches: [])
+
+        let controller = RemoteTmuxController()
+        let host = RemoteTmuxHost(
+            destination: "attach-orphan-\(UUID().uuidString).test", transport: .et, transportPort: 2039,
+            transportBroker: RemoteTmuxTransportBroker(executable: client.path))
+        controller.transportRegistry.transports[host.connectionHash] =
+            RemoteTmuxSSHTransport(host: host, sshExecutablePath: ssh.path)
+        defer { controller.connection(host: host, sessionName: "work")?.stop() }
+
+        let (first, firstOutcome) = startAttach(controller, host: host, clock: SidebarTestManualClock())
+        defer { first.cancel() }
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            controller.connection(host: host, sessionName: "work") != nil
+        }, "the first attach never launched its connection")
+        let launched = try #require(controller.connection(host: host, sessionName: "work"))
+        defer { launched.stop() }
+        try #require(await waitForControlAttachWaiters(1, on: launched),
+                     "the first attach never started waiting on its connection")
+        let (second, secondOutcome) = startAttach(controller, host: host, clock: SidebarTestManualClock())
+        defer { second.cancel() }
+        try #require(await waitForControlAttachWaiters(2, on: launched),
+                     "the second attach never started waiting on the shared connection")
+
+        first.cancel()
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { firstOutcome.result != nil },
+                     "the first cancelled attach never finished")
+        #expect(launched.connectionState != .ended, "the first cancel stopped a connection the second still waits on")
+
+        second.cancel()
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { secondOutcome.result != nil },
+                     "the second cancelled attach never finished")
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            launched.connectionState == .ended
+        }, "a connection no attach completed on and no mirror uses kept running")
+        #expect(
+            controller.connection(host: host, sessionName: "work") == nil,
+            "the ownerless connection stayed cached"
+        )
     }
 }
 
