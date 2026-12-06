@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 
 use sha2::{Digest as _, Sha256};
@@ -110,6 +111,21 @@ impl<W: Write> Write for HashWriter<W> {
 }
 
 impl BaseStage {
+    /// Streams the staged Bring Back base files into `dir` so cached projection builds can commit
+    /// a Bring Back base without re-running Pass 1.
+    pub(super) fn persist_to(&self, dir: &Path) -> io::Result<Vec<String>> {
+        copy_stage_file(&self.files, &dir.join("base.files"))?;
+        copy_stage_file(&self.links, &dir.join("base.links"))?;
+        Ok(self.nested_git_heads.clone())
+    }
+
+    /// Reopens a persisted Bring Back base stage from `dir`.
+    pub(super) fn open_cached(dir: &Path, nested_git_heads: Vec<String>) -> io::Result<Self> {
+        let files = File::open(dir.join("base.files"))?;
+        let links = File::open(dir.join("base.links"))?;
+        Ok(Self { files, links, nested_git_heads })
+    }
+
     /// Writes the Bring Back base JSON directly to disk and registers it under `(folder, at)`
     /// unless a base is already kept for that pair.
     pub(super) fn commit(mut self, folder: &Path, at: &str) -> anyhow::Result<()> {
@@ -272,4 +288,24 @@ fn read_link_record(input: &mut impl Read) -> io::Result<Option<(String, Linked)
         None
     };
     Ok(Some((path, Linked { target, here })))
+}
+
+fn copy_stage_file(file: &File, dest: &Path) -> io::Result<()> {
+    let mut out = BufWriter::with_capacity(256 * 1024, File::create(dest)?);
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut offset = 0u64;
+    loop {
+        match file.read_at(&mut buf, offset) {
+            Ok(0) => break,
+            Ok(n) => {
+                if let Some(slice) = buf.get(..n) {
+                    out.write_all(slice)?;
+                }
+                offset = offset.saturating_add(n as u64);
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    out.flush()
 }

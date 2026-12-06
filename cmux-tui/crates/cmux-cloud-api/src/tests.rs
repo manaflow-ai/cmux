@@ -552,30 +552,8 @@ fn a_keyed_start_sends_the_key_bytes_as_the_body_only() {
     assert!(!seen[0].line.contains("person-key"));
 }
 
-#[test]
-fn a_keyed_start_with_a_short_key_or_another_machine_id_sends_nothing() {
-    let (origin, seen) = fake(|_| ok("{}"));
-    let short = request(
-        &origin,
-        Auth::Owner,
-        "owner.acpmux_keyed_start",
-        json!({ "machine": VM, "key_length": 10 }),
-    );
-    assert!(matches!(go_with(&short, b"abc".to_vec()), Err(Failure::Transport(_))));
-    for machine in ["vm_short", "../x", "vm_ABCDEFGHIJ0123456789"] {
-        let other = request(
-            &origin,
-            Auth::Owner,
-            "owner.acpmux_keyed_start",
-            json!({ "machine": machine, "key_length": 3 }),
-        );
-        assert_eq!(
-            go_with(&other, b"abc".to_vec()),
-            Err(Failure::Transport("not a Cloud machine id".into()))
-        );
-    }
-    assert!(seen.lock().unwrap().is_empty());
-}
+#[path = "keyed_start_tests.rs"]
+mod keyed_start_tests;
 
 #[test]
 fn an_owner_refusal_reads_its_code_and_message() {

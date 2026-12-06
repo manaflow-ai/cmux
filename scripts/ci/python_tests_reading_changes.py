@@ -55,6 +55,27 @@ def select(files: list[str], root: Path = ROOT) -> list[dict]:
     return [t for t in plan["python"] if t["lane"] == LANE]
 
 
+# On a feat-cmux-next push, ci/run routes by the paths changed since the last green tip, and while the base is red
+# that is days of merges: run 47606704451 (2026-12-06) selected about 800 tests, ran past the step's 900 s with 4
+# reported, and left the base with no verdict on any of them. A pull request that touches .github/workflows then
+# fails python-tests-reading-changes on tests red on the base (cmux#75381: test_ci_change_areas,
+# test_ci_api_call_log_bootstrap, test_ci_checkout_lean, test_ci_cargo_delta_matched_entry), and base_red_excuse
+# finds no base red to compare with, because the base run never reached them. Past CAP tests a push runs the tests
+# its own merge reaches instead (HEAD^1..HEAD, what that pull request's own step ran; a merge that touches one
+# workflow selects about 185), so each merge's readers get a base verdict and the merge that breaks one goes red on
+# the base, under its own commit.
+CAP = 250
+
+
+def base_push_files(event: str, files: list[str], tests: list[dict], own: list[str],
+                    cap: int = CAP) -> list[str] | None:
+    """The paths a push run should select from instead of FILES, or None to keep them: a push whose FILES select more
+    than CAP tests takes its own merge's paths OWN."""
+    if event == "pull_request" or len(tests) <= cap or not own:
+        return None
+    return own
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--paths-file", default=os.environ.get("CI_PATHS_FILE"))
@@ -66,6 +87,13 @@ def main(argv: list[str]) -> int:
         return 0
     files = changed(args.paths_file)
     tests = select(files)
+    event = os.environ.get("GITHUB_EVENT_NAME", "pull_request")
+    if event != "pull_request" and len(tests) > CAP:
+        own = base_push_files(event, files, tests, focused_tests.changed_files(ROOT, "HEAD^1", "HEAD"))
+        if own is not None:
+            print(f"{len(files)} path(s) since the last green tip select {len(tests)} {LANE} tests, past the {CAP} "
+                  f"a {event} run finishes in the step's time: selecting from this merge's own {len(own)} path(s)")
+            files, tests = own, select(own)
     for t in tests:
         print(f"{t['path']}  <- {t['why']}")
     print(f"{len(files)} changed path(s) select {len(tests)} {LANE} test(s)")

@@ -216,8 +216,8 @@ export type QuickFamily = {
   ultracode?: boolean;
   /// The model family the entry runs ("claude", "openai"): entries of one family share one tab,
   /// and each is a route of it (its transport, login or launch setup) the Account row chooses
-  /// (Leo 2026-10-31: "FUCKING HELL WHY DO YOU GUYS STILLLLLLLLLLLLLLLLLLLLLL SHOW THESE AS
-  /// SEPARATE HARNESSES" / "THE FUCKING APP SERVER THE FUCKING SR" / "WHERE IS THE FUCKING
+  /// (Leo 2026-10-31: "Hell why do you guys stillllllllllllllllllllll show these as
+  /// SEPARATE HARNESSES" / "The app server the sr" / "Where is the
   /// ACCOUNTS"). Absent: the entry is its own family.
   group?: string;
 };

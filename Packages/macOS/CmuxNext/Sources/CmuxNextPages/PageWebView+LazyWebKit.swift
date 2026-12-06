@@ -59,7 +59,7 @@ extension PageWebView {
         madeWebView.autoresizingMask = [.width, .height]
         madeWebView.allowsBackForwardNavigationGestures = false
         madeWebView.allowsLinkPreview = false
-        Self.clearBackground(of: madeWebView)
+        madeWebView.clearPageBackground()
         // Web Inspector in every build (Inspect Element, Cmd-Opt-I), but never on a page that refuses probes.
         madeWebView.isInspectable = !refusesProbes
         madeWebView.navigationDelegate = self

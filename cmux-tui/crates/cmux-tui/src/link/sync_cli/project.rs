@@ -44,10 +44,14 @@ use cmux_tui_core::projection::PROJECTION_EXTEND_CAPABILITY;
 mod base;
 #[path = "project_build.rs"]
 mod build;
+#[path = "project_cache.rs"]
+mod cache;
 #[path = "project_catalog.rs"]
 pub(super) mod catalog;
 #[path = "project_fit.rs"]
 mod fit;
+#[path = "project_fit_hint.rs"]
+mod fit_hint;
 #[path = "project_head.rs"]
 mod head;
 #[path = "project_plain.rs"]
@@ -174,7 +178,7 @@ fn code(answer: &Value) -> Option<&str> {
     answer.get("error_code").and_then(Value::as_str)
 }
 
-const USAGE: &str = "usage: cmux link project serve --socket S --at REMOTE [--name N] FOLDER | stop --at \
+const USAGE: &str = "usage: cmux link project serve --socket S --at REMOTE [--name N] FOLDER | prewarm [--max-age S] FOLDER | stop --at \
                      REMOTE | back --socket S --at REMOTE FOLDER | release --socket S --at REMOTE FOLDER [--why \
                      archived|deleted] | detach --socket S --at REMOTE [--name NAME] [--chat ID] FOLDER | pin --socket S --at REMOTE FOLDER PATH | unpin --socket S --at \
                      REMOTE FOLDER PATH | pins --socket S --at REMOTE FOLDER | sync-status --socket S [--chat ID] [--name N] [--json] | enable | disable | status | \
@@ -189,6 +193,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
     }
     let outcome = match args.first().map(String::as_str) {
         Some("serve") => serve_command(args.get(1..).unwrap_or_default()),
+        Some("prewarm") => prewarm_command(args.get(1..).unwrap_or_default()),
         Some("enable") => set_enabled(true).map(|()| json!({"ok": true, "enabled": true})),
         Some("disable") => set_enabled(false).map(|()| json!({"ok": true, "enabled": false})),
         Some("status") => Ok(json!({"ok": true, "enabled": enabled(), "moves": moves_enabled()})),
@@ -532,6 +537,27 @@ pub(super) fn machine_id(socket: &Path) -> Option<String> {
     identity.get("session_id").and_then(Value::as_str).map(str::to_owned)
 }
 
+/// `prewarm [--max-age S] FOLDER`: builds and caches `FOLDER`'s projection manifest and catalog
+/// under its per-folder single-flight lock so a subsequent Cloud start extends immediately.
+fn prewarm_command(args: &[String]) -> anyhow::Result<Value> {
+    let mut folder: Option<PathBuf> = None;
+    let mut max_age: Option<Duration> = None;
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--max-age" => {
+                let raw = words.next().context("--max-age expects seconds")?;
+                let secs: u64 = raw.parse().context("--max-age must be non-negative seconds")?;
+                max_age = Some(Duration::from_secs(secs));
+            }
+            other if other.starts_with("--") => bail!("unknown flag {other}"),
+            other => folder = Some(PathBuf::from(other)),
+        }
+    }
+    let folder = folder.context("the folder is required")?;
+    cache::prewarm(&folder, max_age)
+}
+
 /// `serve`: builds the streaming catalog and compressed snapshot, dials the machine, streams the
 /// manifest, prints the machine's ready line, and serves reads until the machine is gone.
 fn serve_command(args: &[String]) -> anyhow::Result<Value> {
@@ -586,9 +612,17 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
         return head::serve_head(&socket, &machine, &name, &at, &folder, started);
     }
 
-    let carry = projection_carry(&folder);
     let want_base = !super::base::kept(&folder, &at);
-    let built = build::build(&folder, false, &[], carry.as_ref(), want_base)?;
+    let (built, carry, cached) = cache::load_or_build(&folder, &[], want_base, None)?;
+    if cached {
+        eprintln!(
+            "cmux link project: cache hit {}",
+            json!({
+                "entries": built.entries,
+                "manifest_bytes": built.snapshot.len(),
+            })
+        );
+    }
     let listed_ms = elapsed_ms(started);
     let encoded_ms = listed_ms;
     let (stream, mut answer) =
@@ -920,10 +954,17 @@ fn dial(
 const UNANSWERED: &str = "the machine closed the link without answering (asleep or unreachable)";
 
 fn unanswered(error: std::io::Error) -> anyhow::Error {
-    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset};
+    use std::io::ErrorKind::{
+        BrokenPipe, ConnectionAborted, ConnectionReset, TimedOut, UnexpectedEof, WouldBlock,
+    };
     match error.kind() {
-        ConnectionReset | ConnectionAborted | BrokenPipe => {
+        ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof => {
             anyhow::anyhow!("{UNANSWERED}: {error}")
+        }
+        // A read past its timeout: `WouldBlock` on macOS ("Resource temporarily unavailable (os
+        // error 35)"), `TimedOut` on Linux. Named as the wait it is, never as the errno.
+        WouldBlock | TimedOut => {
+            anyhow::anyhow!("the machine did not answer within {START_WAIT:?}")
         }
         _ => error.into(),
     }

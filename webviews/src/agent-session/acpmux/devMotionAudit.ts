@@ -29,8 +29,8 @@ export function startDevMotionAudit(scheme: unknown, win: Window = window): void
 // view follows that end. The contract says so in as many words ("rows above it rise with it only
 // while the view follows the end"), and the narrowing is the point: a reader parked up in the
 // finished turns sees the growth land below the view, so on screen nothing may move, and a row that
-// moves anyway is a shift with nothing to excuse it (Leo, 2026-11-22: "IT FUCKING JUMPS ... AND I
-// SHOULDN'T HAVE TO KEEP FUCKING IDENTIFYING THIS SHIT"). Held outside React so a follow change
+// moves anyway is a shift with nothing to excuse it (Leo, 2026-11-22: "IT JUMPS ... AND I
+// shouldn't have to keep identifying this stuff"). Held outside React so a follow change
 // opens or closes the declaration without re-rendering the pane.
 let streamAppendEnd: (() => void) | undefined;
 let appendWorking = false;
