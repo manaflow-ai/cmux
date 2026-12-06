@@ -471,6 +471,10 @@ function parseAccountEnvelope(value: Record<string, unknown>): ModelPoolAccount 
   };
 }
 
+function optionalLeaseStrings(...values: readonly unknown[]): boolean {
+  return values.every((value) => value === undefined || typeof value === "string");
+}
+
 function parseCredentialLease(value: unknown): ModelPoolCredentialLease {
   if (!isRecord(value)) {
     throw new HostedModelPoolError("invalid credential lease", 502);
@@ -499,9 +503,7 @@ function parseCredentialLease(value: unknown): ModelPoolCredentialLease {
     typeof credentialGeneration !== "number" ||
     !isString(issuedAt) ||
     !isString(expiresAt) ||
-    (providerAccountId !== undefined && typeof providerAccountId !== "string") ||
-    (email !== undefined && typeof email !== "string") ||
-    (credentialExpiresAt !== undefined && typeof credentialExpiresAt !== "string")
+    !optionalLeaseStrings(providerAccountId, email, credentialExpiresAt)
   ) {
     throw new HostedModelPoolError("invalid credential lease", 502);
   }
