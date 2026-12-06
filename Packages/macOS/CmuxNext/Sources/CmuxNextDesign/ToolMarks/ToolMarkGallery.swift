@@ -70,7 +70,8 @@ nonisolated public enum ToolMarkDirection: String, CaseIterable, Sendable {
 }
 
 /// Draws the directions and lays them out as a sheet (``ToolMarkGallerySheet``).
-nonisolated public enum ToolMarkGallery {
+nonisolated public struct ToolMarkGallery {
+    public nonisolated init() {}
     /// The cursor's blue: the middle stop of its gradient (#62D8FB, #2691FC, #3060F6).
     static let blue: UInt32 = 0x2691FC
     static let lightBlue: UInt32 = 0x62B4FF
