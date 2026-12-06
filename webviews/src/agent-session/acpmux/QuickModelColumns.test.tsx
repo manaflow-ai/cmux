@@ -1773,3 +1773,61 @@ test("harness install/setup strip sits in the models column, not above the left 
   expect(wrap).not.toBeNull();
   expect(wrap?.querySelector(".acpmux-cols-setup")?.textContent).toContain("Installing Gemini CLI…");
 });
+
+// A trace of the real app (2026-12-06): a search for "o" matched 773 models, every match was drawn, and
+// each key restyled, measured and animated all of them (p95 117 ms a key). Only the rows near the view
+// draw now, and the keyboard still reaches, shows and lands a row far down the list.
+test("a search matching hundreds of models draws a view's worth of rows; the keyboard still reaches and lands a far one", async () => {
+  const many = (family: QuickFamily, name: string, count: number): QuickFamily => ({
+    ...family,
+    models: Array.from({ length: count }, (_, at) => model(family.id, `${name} ${String(at).padStart(3, "0")}`)),
+    more: [],
+  });
+  // Rows and headings 28 px tall in a models column 300 px tall; jsdom lays nothing out.
+  fakeLayout = (window) => {
+    const proto = window.HTMLElement.prototype;
+    Object.defineProperty(proto, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.matches(".acpmux-cols-row, .acpmux-cols-group") ? 28 : 0;
+      },
+    });
+    Object.defineProperty(proto, "clientHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.matches("[role=listbox]") ? 300 : 0;
+      },
+    });
+  };
+  const calls = await openMenu([many(claude, "Opus", 250), many(codex, "Sol", 220), gemini]);
+  await search("o");
+  const matches = 250 + 220 + 1;
+  const drawn = () => popup().querySelectorAll("[role=listbox] [role=option]").length;
+  const animated = () => popup().querySelectorAll("[role=listbox] :is([data-entering], [data-flipping])").length;
+  expect(drawn()).toBeGreaterThan(0);
+  expect(drawn()).toBeLessThanOrEqual(60);
+  expect(animated()).toBeLessThanOrEqual(60);
+  // Each drawn row names its place in the whole list.
+  expect(rows()[0]!.getAttribute("aria-setsize")).toBe(String(matches));
+
+  const steps = 150;
+  for (let step = 0; step < steps; step++) await press("ArrowDown");
+  const input = popup().querySelector<HTMLInputElement>(".acpmux-cols-search input")!;
+  const active = input.getAttribute("aria-activedescendant");
+  expect(active).toBe(`acpmux-cols-model-${steps}`);
+  const highlighted = document.getElementById(active!)!;
+  expect(highlighted.getAttribute("role")).toBe("option");
+  expect(highlighted.hasAttribute("data-hl")).toBe(true);
+  expect(highlighted.getAttribute("aria-posinset")).toBe(String(steps + 1));
+  // The column scrolled to it: its neighbours draw too, and still only a view's worth.
+  const listbox = popup().querySelector<HTMLElement>("[role=listbox]")!;
+  expect(listbox.scrollTop).toBeGreaterThan(0);
+  expect(listbox.querySelector(`[aria-posinset="${steps}"]`)).not.toBeNull();
+  expect(drawn()).toBeLessThanOrEqual(60);
+  expect(animated()).toBeLessThanOrEqual(60);
+
+  const name = highlighted.querySelector(".acpmux-cols-name")!.textContent;
+  await press("Enter");
+  expect(calls.picks.map((pick) => pick.name)).toEqual([name!]);
+  expect(calls.open).toBe(false);
+});
