@@ -41,6 +41,11 @@ pub(super) enum ServerAction {
         /// first stop an owner that accepts but does not answer `identify`
         /// (`local_owner::replace_if_unresponsive`), then ensure as usual.
         replace_unresponsive: bool,
+        /// Private app contract (RFD 0082 path 4, the app's version
+        /// handoff): spawn an owner that takes the session over warm from
+        /// this `PID:GENERATION` owner (`--take-over-from`), which the app
+        /// did not stop.
+        take_over_from: Option<String>,
     },
     Stop {
         force: bool,
@@ -152,6 +157,7 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
         progress,
         websocket,
         replace_unresponsive,
+        take_over_from,
     } = plan.action
     {
         // Read before anything else: stdin is the app's pipe, never argv/env.
@@ -168,7 +174,7 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
             install_key,
             (socket, socket_is_derived),
             (progress, replace_unresponsive),
-            (websocket, None),
+            (websocket, None, take_over_from),
             global.output,
         );
     }
@@ -190,7 +196,7 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
             None,
             (socket.clone(), socket_is_derived),
             (false, false),
-            (None, stopped),
+            (None, stopped, None),
             global.output,
         )
     };
@@ -963,14 +969,18 @@ fn run_ensure(
     install_key: Option<cmux_tui_core::server::FrontendKey>,
     (socket, socket_is_derived): (std::path::PathBuf, bool),
     (progress, replace_unresponsive): (bool, bool),
-    (websocket, stopped): (Option<crate::local_owner::EnsureWebSocket>, Option<Stopped>),
+    (websocket, stopped, app_take_over): (
+        Option<crate::local_owner::EnsureWebSocket>,
+        Option<Stopped>,
+        Option<String>,
+    ),
     output: OutputMode,
 ) -> i32 {
     let messages = &crate::localization::catalog().local_server;
     let socket_output = socket.to_string_lossy().into_owned();
     let (previous_pid, launch, take_over_from) = match stopped {
         Some(Stopped { pid, launch, take_over_from }) => (Some(pid), Some(launch), take_over_from),
-        None => (None, None, None),
+        None => (None, None, app_take_over),
     };
     let mut spec = crate::local_owner::OwnerSpec {
         session: expected_session.clone().unwrap_or_else(|| "main".to_string()),
