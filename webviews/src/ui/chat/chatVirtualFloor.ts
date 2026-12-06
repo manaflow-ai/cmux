@@ -2,6 +2,7 @@
 // and JSDOM fallback ResizeObserver for ChatVirtualStore.
 import type { Virtualizer } from "@tanstack/react-virtual";
 import {
+  DOM_MEASURED_NODES,
   measureChatElement,
   measureChatElementSync,
   type ChatVirtualizerOptions,
@@ -128,11 +129,24 @@ export class ChatFloorController {
     }
   }
 
-  private observeAndMeasureInitial(virtualizer: Virtualizer<HTMLDivElement, HTMLElement>, node: HTMLElement): void {
+  private observeAndMeasureInitial(
+    virtualizer: Virtualizer<HTMLDivElement, HTMLElement>,
+    node: HTMLElement,
+    index: number,
+  ): void {
     this.runInitialMeasure(() => {
       virtualizer.measureElement(node);
       this.fallbackObserver?.observe(node, { box: "border-box" });
       this.observedNodes.add(node);
+      // TanStack Virtual skips synchronous measurement inside measureElement() while isScrolling === true.
+      // Measure newly mounted rows once before paint so upward scrolling adjusts scrollTop atomically.
+      if (!DOM_MEASURED_NODES.has(node)) {
+        const measured = measureChatElementSync(node, virtualizer);
+        if (measured !== undefined) {
+          DOM_MEASURED_NODES.add(node);
+          virtualizer.resizeItem(index, measured);
+        }
+      }
     });
   }
 
@@ -159,7 +173,7 @@ export class ChatFloorController {
       index < virtualizer.options.count &&
       (keyAttr === null || String(virtualizer.options.getItemKey(index)) === keyAttr)
     ) {
-      this.observeAndMeasureInitial(virtualizer, node);
+      this.observeAndMeasureInitial(virtualizer, node, index);
     }
     if (keyAttr === null) return;
     return () => {
@@ -179,7 +193,7 @@ export class ChatFloorController {
     if (!Number.isFinite(index) || index < 0 || index >= virtualizer.options.count) return;
     if (keyAttr !== null && String(virtualizer.options.getItemKey(index)) !== keyAttr) return;
     if (!this.observedNodes.has(node)) {
-      this.observeAndMeasureInitial(virtualizer, node);
+      this.observeAndMeasureInitial(virtualizer, node, index);
       return;
     }
     const measured = measureChatElementSync(node, virtualizer);
@@ -196,7 +210,7 @@ export class ChatFloorController {
         continue;
       }
       if (!this.observedNodes.has(node) && Number(node.getAttribute("data-index")) === item.index) {
-        this.observeAndMeasureInitial(virtualizer, node);
+        this.observeAndMeasureInitial(virtualizer, node, item.index);
         continue;
       }
       const measured = measureChatElementSync(node, virtualizer);

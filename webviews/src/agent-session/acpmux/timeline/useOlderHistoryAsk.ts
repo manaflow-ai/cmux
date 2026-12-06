@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import type { ChatVirtualizerHandle } from "../../../ui/chat/useChatVirtualizer";
 import type { AcpmuxRow } from "../model";
 
-const OLDER_LOOKAHEAD_MS = 400;
+const OLDER_LOOKAHEAD_MS = 800;
 const OLDER_VELOCITY_RESET_MS = 250;
 const OLDER_RETRY_MS = 500;
 const INITIAL_PREFETCH_VIEWPORTS = 6;
