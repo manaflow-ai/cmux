@@ -45,17 +45,22 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         /// Whether this phone's Full-access setting on the Mac covers it (acpmux `initialize`), so
         /// the picker offers the harness's Full access mode as a bound chat's does.
         public var fullAccess: @MainActor () -> Bool
+        /// Trusts `cwd` for agents on the Mac (`agent-session-trust {surface, cwd, level: trusted}`),
+        /// the person's answer to "Trust <folder>?". nil: the phone can't, and the message comes back.
+        public var trust: (@MainActor (_ cwd: String) async throws -> Void)?
 
         public init(startWith: @escaping @MainActor (_ homeConfirmed: Bool, _ start: AgentChatStart) async throws -> AppTabStartResult,
                     sessionSource: @escaping @MainActor (_ session: String) -> (any AgentSessionSource)?,
                     waitForMac: @escaping @MainActor () async -> Bool,
                     choices: NewChatPicker.Read? = nil,
-                    fullAccess: @escaping @MainActor () -> Bool = { false }) {
+                    fullAccess: @escaping @MainActor () -> Bool = { false },
+                    trust: (@MainActor (_ cwd: String) async throws -> Void)? = nil) {
             self.startWith = startWith
             self.sessionSource = sessionSource
             self.waitForMac = waitForMac
             self.choices = choices
             self.fullAccess = fullAccess
+            self.trust = trust
         }
 
         /// A start that takes no picks (a source with no picker).
@@ -81,6 +86,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         case starting
         case waitingForMac
         case askingHome(cwd: String, askID: String)
+        case askingTrust(cwd: String, askID: String)
         case bound(session: String)
     }
 
@@ -144,7 +150,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         switch phase {
         case .starting: AgentStartCopy.starting(summary.agentName)
         case .waitingForMac: AgentStartCopy.waiting(macName)
-        case .idle, .askingHome, .bound: nil
+        case .idle, .askingHome, .askingTrust, .bound: nil
         }
     }
 
@@ -175,6 +181,8 @@ public final class StartOnSendAgentSource: AgentSessionSource {
             switch phase {
             case .askingHome(_, let askID) where askID == permissionID:
                 answerHome(askID: askID, start: optionID == Self.useHomeOptionID)
+            case .askingTrust(let cwd, let askID) where askID == permissionID:
+                answerTrust(cwd: cwd, askID: askID, trust: optionID == Self.trustOptionID)
             default:
                 return
             }
@@ -265,8 +273,15 @@ public final class StartOnSendAgentSource: AgentSessionSource {
                 handOver(to: session)
                 return
             case .untrusted(let cwd):
-                let folder = (cwd as NSString).lastPathComponent
-                giveBack(AgentStartCopy.notTrusted(folder.isEmpty ? cwd : folder))
+                guard hooks.trust != nil, !cwd.isEmpty else {
+                    giveBack(AgentStartCopy.notTrusted(Self.folderName(cwd)))
+                    return
+                }
+                // The Mac's own question, here: Trust starts again once the folder is trusted.
+                asks += 1
+                let askID = "folder-trust-\(asks)"
+                setPhase(.askingTrust(cwd: cwd, askID: askID))
+                emit(.permissionRequest(trustAsk(cwd: cwd, id: askID)))
                 return
             case .homeUnconfirmed(let cwd):
                 if homeConfirmed {
@@ -330,6 +345,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
     private var openAsk: ACPPermissionRequest? {
         switch phase {
         case .askingHome(let cwd, let askID): homeAsk(cwd: cwd, id: askID)
+        case .askingTrust(let cwd, let askID): trustAsk(cwd: cwd, id: askID)
         case .idle, .starting, .waitingForMac, .bound: nil
         }
     }
@@ -375,5 +391,44 @@ public final class StartOnSendAgentSource: AgentSessionSource {
             ACPPermissionOption(id: Self.useHomeOptionID, name: AgentStartCopy.useHome, kind: .allowOnce),
             ACPPermissionOption(id: Self.dontStartOptionID, name: AgentStartCopy.dontStart, kind: .rejectOnce),
         ], cwd: cwd, heading: AgentStartCopy.homeTitle)
+    }
+
+    // MARK: The folder trust ask
+
+    static let trustOptionID = "trust-folder"
+
+    static func folderName(_ cwd: String) -> String {
+        let folder = (cwd as NSString).lastPathComponent
+        return folder.isEmpty ? cwd : folder
+    }
+
+    /// "Trust <folder>?", the Mac's pane's question for a folder no agent was trusted in yet.
+    func trustAsk(cwd: String, id: String) -> ACPPermissionRequest {
+        let call = ACPToolCall(id: id, title: AgentStartCopy.trustBody, kind: .other, status: .pending,
+                               content: [.content(.text(AgentStartCopy.trustBody))], locations: [.init(path: cwd)])
+        return ACPPermissionRequest(id: id, toolCall: call, options: [
+            ACPPermissionOption(id: Self.trustOptionID, name: AgentStartCopy.trust, kind: .allowOnce),
+            ACPPermissionOption(id: Self.dontStartOptionID, name: AgentStartCopy.dontStart, kind: .rejectOnce),
+        ], cwd: cwd, heading: AgentStartCopy.trustTitle(Self.folderName(cwd)))
+    }
+
+    /// The person's answer to "Trust <folder>?": Trust trusts it on the Mac and starts again;
+    /// Don't Start, or a trust the Mac refused, gives the messages back.
+    private func answerTrust(cwd: String, askID: String, trust: Bool) {
+        emit(.permissionDecision(permissionId: askID, optionId: trust ? Self.trustOptionID : Self.dontStartOptionID))
+        guard trust, let set = hooks.trust else {
+            giveBack(AgentStartCopy.notTrusted(Self.folderName(cwd)))
+            return
+        }
+        setPhase(.starting)
+        Task { [weak self] in
+            do {
+                try await set(cwd)
+            } catch {
+                self?.giveBack(AgentStartCopy.failed(UserFacingError.message(error)))
+                return
+            }
+            self?.kick()
+        }
     }
 }

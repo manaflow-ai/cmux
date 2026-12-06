@@ -54,9 +54,10 @@ import UserNotifications
 
     /// The Feed's options decide the answers (`phoneOptions`); the card only lays them out.
     @Test func answersFollowTheFeedsOptions() throws {
-        // A lasting grant is hidden next to a single-use Allow (acpmux refuses it from a phone).
+        // A lasting grant next to a single-use Allow: the single-use one is prominent, the lasting
+        // one is offered compact under it (a paired phone answers as the Mac pane does).
         let once = try #require(ApprovalBanner(payload: Self.permission([("yes", "allow_once"), ("always", "allow_always"), ("no", "reject_once")])))
-        #expect(once.allow?.id == "yes" && once.deny?.id == "no" && once.more.isEmpty)
+        #expect(once.allow?.id == "yes" && once.deny?.id == "no" && once.more.map(\.id) == ["always"])
         // Only a lasting Allow offered: it is the prominent answer, as the Feed offers it.
         let always = try #require(ApprovalBanner(payload: Self.permission([("always", "allow_always"), ("no", "reject_once")])))
         #expect(always.allow?.id == "always" && always.deny?.id == "no")

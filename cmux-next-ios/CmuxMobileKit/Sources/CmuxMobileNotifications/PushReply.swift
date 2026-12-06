@@ -97,9 +97,8 @@ public struct PushReply: Codable, Sendable, Equatable, Identifiable {
             guard let option = payload.options.first(where: { $0.kind == .allowOnce }) else { return nil }
             action = .allow(optionID: option.id)
         case .allowAlways:
-            // Offered only when there is no single-use Allow, as the Feed (`PushPayload.phoneOptions`).
-            guard let option = payload.phoneOptions.first(where: { $0.kind == .allowAlways }),
-                  !payload.phoneOptions.contains(where: { $0.kind == .allowOnce }) else { return nil }
+            // Whenever the agent offers it, as the Feed (`PushPayload.phoneOptions`).
+            guard let option = payload.phoneOptions.first(where: { $0.kind == .allowAlways }) else { return nil }
             action = .allow(optionID: option.id)
         case .deny:
             action = .deny(optionID: payload.phoneOptions.first(where: { $0.kind == .rejectOnce })?.id ?? payload.phoneOptions.first(where: \.isReject)?.id)

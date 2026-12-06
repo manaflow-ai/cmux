@@ -553,16 +553,9 @@ public struct ACPPermissionRequest: Hashable, Sendable, Codable, Identifiable {
         }
     }
 
-    /// What a phone may answer: allow once or deny once. acpmux refuses a lasting grant
-    /// (`allow_always`, `reject_always`) from a paired device (`remote.lasting_grant_refused`),
-    /// so offering one only failed. A request with no single-use option
-    /// keeps its options, so acpmux's refusal says why.
-    public var phoneOptions: [ACPPermissionOption] {
-        // Without a single-use Allow the options stay as the agent sent them (acpmux's
-        // refusal of a lasting grant then says why), rather than a lone Deny.
-        guard options.contains(where: { $0.kind == .allowOnce }) else { return options }
-        return options.filter { $0.kind == .allowOnce || $0.kind == .rejectOnce }
-    }
+    /// What a phone may answer: every option the agent sent, lasting grants included. A paired
+    /// phone answers as the Mac's own pane does (pairing is its only gate, 2026-12-05).
+    public var phoneOptions: [ACPPermissionOption] { options }
 }
 
 public struct ACPAvailableCommand: Hashable, Sendable, Codable, Identifiable {
@@ -633,18 +626,15 @@ public struct ACPMode: Hashable, Sendable, Codable, Identifiable {
 }
 
 extension ACPMode {
-    /// Modes a phone may switch an agent to: those that ask before each change (Claude Code's
-    /// `default` and `plan`, the Codex bridge's `ask`). The Mac's cmux-mobile-host refuses any other
-    /// (`acpmux_policy.rs` `PHONE_MODES`) unless this phone's Full-access setting covers it.
+    /// Modes that ask before each change (Claude Code's `default` and `plan`, the Codex bridge's
+    /// `ask`). A paired phone may pick any mode; these are only the asking ones.
     public static let phoneModeIDs: Set<String> = ["default", "plan", "ask"]
 
-    /// `modes` a phone may pick, plus the current one (shown checked, so a chat the Mac moved
-    /// to another mode still says which). `fullAccess`: this phone's Full-access setting on the
-    /// Mac covers it (acpmux `initialize` `_meta.acpmux.fullAccess`), so the harness's Full
-    /// access mode (`bypassPermissions`, `agent-full-access`) is offered too. acpmux still
-    /// decides each switch by that setting; the menu only stops hiding the mode.
+    /// `modes` a phone may pick: every mode the agent offers, Full access included, as the Mac's
+    /// pane offers them (a paired phone is the Mac's own pane to acpmux; pairing is its only gate,
+    /// 2026-12-05). `current` and `fullAccess` are kept for callers; neither hides a mode now.
     public static func phoneChoices(_ modes: [ACPMode], current: String?, fullAccess: Bool = false) -> [ACPMode] {
-        modes.filter { phoneModeIDs.contains($0.id) || $0.id == current || (fullAccess && isFullAccess($0.id)) }
+        modes
     }
 
     /// The markers of cmux-tui/spec/full-access-modes.json, the rule acpmux (`hub/start_mode.rs`)

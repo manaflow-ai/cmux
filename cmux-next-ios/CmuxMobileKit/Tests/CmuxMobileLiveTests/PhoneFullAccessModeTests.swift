@@ -4,10 +4,8 @@ import Foundation
 import Testing
 @testable import CmuxMobileLive
 
-/// A phone whose Full-access setting is on (Settings > Devices on the Mac, acpmux `initialize`
-/// `_meta.acpmux.fullAccess`) also gets the harness's Full access mode in its mode menus;
-/// acpmux still decides every switch by that setting. Off, missing (an older Mac) or refused,
-/// the menus offer only the modes that ask, as before.
+/// A paired phone's mode menus offer every mode the agent has, as the Mac's pane does: the old
+/// per-phone Full-access setting (acpmux `initialize` `_meta.acpmux.fullAccess`) no longer hides one.
 @MainActor
 @Suite struct PhoneFullAccessModeTests {
     /// What the fake acpmux says: the setting as `initialize` reports it (nil: an acpmux that
@@ -69,57 +67,25 @@ import Testing
         return (hub, link, store)
     }
 
-    @Test func fullAccessOnOffersTheHarnessFullAccessMode() async throws {
-        let mac = Mac(fullAccess: true)
-        // The hub is held for the whole test: a chat source holds it weakly.
-        let (hub, _, store) = try await openChat(mac)
-        defer { withExtendedLifetime(hub) {} }
-        #expect(store.modes.map(\.id) == ["default", "plan", "bypassPermissions"])
-        // Picking it sends the normal mode change.
-        store.setMode("bypassPermissions")
-        for _ in 0..<500 where mac.modeSets.isEmpty { await Task.yield() }
-        for _ in 0..<50 { await Task.yield() }
-        #expect(mac.modeSets == ["bypassPermissions"])
-        #expect(store.clientError == nil)
-    }
-
-    @Test func fullAccessOffOrMissingKeepsOnlyTheModesThatAsk() async throws {
-        for setting in [false, nil] as [Bool?] {
-            let (hub, _, store) = try await openChat(Mac(fullAccess: setting))
+    /// A paired phone is offered every mode the agent has, Full access included, whatever the
+    /// Mac's old Full-access setting says (pairing is the phone's only gate, 2026-12-05).
+    @Test func everyModeIsOfferedWhateverTheSetting() async throws {
+        for setting in [true, false, nil] as [Bool?] {
+            let mac = Mac(fullAccess: setting)
+            let (hub, _, store) = try await openChat(mac)
             defer { withExtendedLifetime(hub) {} }
-            #expect(store.modes.map(\.id) == ["default", "plan"], "\(String(describing: setting))")
+            #expect(store.modes.map(\.id) == ["default", "acceptEdits", "plan", "bypassPermissions"], "\(String(describing: setting))")
+            store.setMode("bypassPermissions")
+            for _ in 0..<500 where mac.modeSets.isEmpty { await Task.yield() }
+            #expect(mac.modeSets == ["bypassPermissions"])
         }
     }
 
-    /// The link drops: no chat keeps offering Full access until a connection says so again, even
-    /// when that connection never gets as far as reattaching the chat.
-    @Test func aDroppedLinkHidesTheModeUntilTheSettingIsReadAgain() async throws {
-        let (hub, _, store) = try await openChat(Mac(fullAccess: true))
-        #expect(store.modes.map(\.id).contains("bypassPermissions"))
+    /// The link drops: the modes stay offered (no setting to read again).
+    @Test func aDroppedLinkKeepsEveryMode() async throws {
+        let (hub, _, store) = try await openChat(Mac(fullAccess: false))
         await hub.bind(nil)
-        for _ in 0..<500 where store.modes.count != 2 { await Task.yield() }
-        #expect(store.modes.map(\.id) == ["default", "plan"])
-    }
-
-    /// The setting turned off on the Mac while the app is open: the switch is refused with a
-    /// sentence that says where to turn it on, and every chat's menu hides the mode again
-    /// until a reconnect reads the setting anew.
-    @Test func aRefusalHidesTheModeUntilTheSettingIsReadAgain() async throws {
-        let mac = Mac(fullAccess: true)
-        let (hub, link, store) = try await openChat(mac)
+        for _ in 0..<50 { await Task.yield() }
         #expect(store.modes.map(\.id).contains("bypassPermissions"))
-        mac.fullAccess = false
-        store.setMode("bypassPermissions")
-        for _ in 0..<500 where store.clientError == nil { await Task.yield() }
-        #expect(mac.modeSets == ["bypassPermissions"])
-        #expect(store.clientError == AgentChatStore.fullAccessOffNotice)
-        for _ in 0..<500 where store.modes.count != 2 { await Task.yield() }
-        #expect(store.modes.map(\.id) == ["default", "plan"])
-
-        // Turned on again: the next connection's initialize offers it again.
-        mac.fullAccess = true
-        await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
-        for _ in 0..<500 where store.modes.count != 3 { await Task.yield() }
-        #expect(store.modes.map(\.id) == ["default", "plan", "bypassPermissions"])
     }
 }

@@ -9,7 +9,7 @@ extension AgentCatalog {
     ///
     /// As the Mac's New Agent Chat: terminal harnesses (they run in a terminal tab) are not chat agents;
     /// a launcher that can't run (`unavailable`) is Unavailable with its reason, a failed probe alone is
-    /// not. A phone also never starts the families acpmux refuses to a remote connection.
+    /// not. A paired phone starts every other agent the Mac can (pairing is its only gate).
     public init(harnesses reply: JSONValue, models: JSONValue? = nil) {
         guard case .object(let entries)? = reply["harnesses"] else {
             self.init(harnesses: [])
@@ -39,35 +39,17 @@ extension AgentCatalog {
             // acpmux `pickerHidden`: the cmux model router profile, Claude's automatic fallback.
             if case .bool(true)? = entry["pickerHidden"] { continue }
             let family = entry["family"]?.stringValue ?? id
-            // acpmux also refuses a profile whose command runs Codex or opencode under
-            // another family name (`web_modes.rs` `refused_families`).
-            let runsRefused = (entry["argv"]?.arrayValue ?? []).compactMap(\.stringValue).contains { arg in
-                let name = (arg as NSString).lastPathComponent.lowercased()
-                return Self.refusedFamilies.contains { name.hasPrefix($0) } || arg.contains("codex-acp")
-            }
-            // A Mac that says what a phone may start (acpmux `remote`) decides it: the Codex
-            // bridge starts in its asking mode. An older Mac keeps the family rule.
+            // A paired phone starts any agent the Mac can (pairing is its only gate): only the
+            // Mac's own reason an agent can't start (a missing launcher) holds it back, never the
+            // Web client rule (acpmux `remote.startable`, `web_modes.rs` `refused_families`).
             let remote = entry["remote"]
-            let reason: String? = if case .bool(let startable)? = remote?["startable"] {
-                startable ? Self.launcherReason(entry["unavailable"])
-                    : remote?["reason"]?.stringValue.map { "Not available from here: \($0)" } ?? Self.refusedReason
-            } else if Self.refusedFamilies.contains(family) || runsRefused {
-                Self.refusedReason
-            } else {
-                Self.launcherReason(entry["unavailable"])
-            }
+            let reason: String? = Self.launcherReason(entry["unavailable"])
             let start = entry["start"]?["model"]?.stringValue ?? entry["model"]?.stringValue
             // What its chats report (acpmux `reported`): mode names, and its options.
             let reported = entry["reported"]
             let reportedOptions = reported?["configOptions"]?.arrayValue ?? []
-            // The effort option names the levels whatever a phone may set; the other options are
-            // offered only when the Mac says a remote device may set them (`remoteSettable`, the
-            // remote guard's rule: Fast mode is not, so a pill for it would do nothing).
+            // Every option its chats report: a paired phone sets what the Mac's own pane sets.
             let options = reportedOptions.compactMap(Self.configChoice)
-            let settable = Set(reportedOptions.compactMap { option -> String? in
-                guard case .bool(true)? = option["remoteSettable"] else { return nil }
-                return option["id"]?.stringValue
-            })
             let modes = (reported?["modes"]?.arrayValue ?? []).compactMap { mode -> AgentSettingChoice? in
                 guard let id = mode["id"]?.stringValue, !id.isEmpty else { return nil }
                 return AgentSettingChoice(id: id, name: mode["name"]?.stringValue ?? AgentSettingChoice.name(for: id),
@@ -81,7 +63,7 @@ extension AgentCatalog {
                 startEffort: entry["start"]?["effort"]?.stringValue,
                 reportedModes: modes,
                 effortOption: options.first(where: \.isEffort),
-                configOptions: options.filter { settable.contains($0.id) && Self.isOwnOption($0, family: family, hasModes: !modes.isEmpty) }
+                configOptions: options.filter { Self.isOwnOption($0, family: family, hasModes: !modes.isEmpty) }
             ))
         }
         // The Mac's default first, then by name (the catalog is keyed, so unordered).

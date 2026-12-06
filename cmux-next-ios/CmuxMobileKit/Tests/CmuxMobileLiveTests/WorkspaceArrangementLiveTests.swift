@@ -116,7 +116,7 @@ import Testing
         #expect(LiveWorkspaceCreationBackend.chatFolder("/Users/me/notes", known: known) == "/Users/me/notes")
         #expect(LiveWorkspaceCreationBackend.chatFolder("~/elsewhere", known: known) == nil)
         #expect(LiveWorkspaceCreationBackend.chatFolder(nil, known: known) == nil)
-        #expect(LiveWorkspaceCreationBackend.chatFolderRefusal.contains("Open Folder…"))
+        #expect(LiveWorkspaceCreationBackend.chatFolderRefusal.contains("Browse Folders…"))
     }
 
     @Test func queueRecordsMapToTheChat() throws {

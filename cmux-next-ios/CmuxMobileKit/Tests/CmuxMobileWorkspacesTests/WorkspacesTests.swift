@@ -167,7 +167,7 @@ import SwiftUI
         #expect(source.tabs.count == count)
         let catalog = try? await source.agentCatalog()
         #expect(catalog?.defaultChoice?.id == "claude")
-        #expect(catalog?.harness("codex")?.unavailableReason == AgentCatalog.refusedReason)
+        #expect(catalog?.harness("codex")?.unavailableReason == nil)
         // Start Chat with another model: one chat, its harness and model in the request.
         let start = AgentChatStart(harness: "claude", model: "sonnet")
         #expect(WorkspaceTabsSource.kind(of: WorkspaceTabsSource.option(.agent(start))) == .agent(start))

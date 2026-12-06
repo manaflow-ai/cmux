@@ -134,9 +134,9 @@ import Testing
         #expect(store.effortOption?.currentValue == start?["effort"]?.stringValue)
         let opus = try #require(reported.first { $0["id"]?.stringValue == "claude-opus-5-5" })
         #expect(store.effortOption?.options.map(\.value) == opus["efforts"]?.arrayValue?.compactMap(\.stringValue))
-        // Modes a phone may pick, by the names the Mac reported.
-        #expect(store.modes.map(\.id) == ["default", "plan"])
-        #expect(store.modes.map(\.name) == ["Manual", "Plan"])
+        // Every mode the Mac reported, the start mode first, by its names (pairing is the only gate).
+        #expect(store.modes.map(\.id) == ["default", "plan", "auto", "acceptEdits", "bypassPermissions"])
+        #expect(store.modes.map(\.name).prefix(2) == ["Manual", "Plan"])
     }
 
     /// Every harness of the Mac's catalog: its picker shows exactly the Mac's models (its current
@@ -188,7 +188,7 @@ import Testing
         #expect(store.effortOption?.id == "reasoning_effort")
         #expect(store.effortOption?.currentValue == "xhigh")
         #expect(store.effortOption?.options.first { $0.value == "xhigh" }?.name == "Extra High")
-        #expect(store.modes.map(\.id) == ["ask"])
+        #expect(store.modes.map(\.id) == ["ask", "read-only", "agent", "agent-full-access"])
     }
 
     /// A tab that names no harness: the Mac's default agent (`defaultHarness`), as its start runs.
@@ -316,13 +316,13 @@ import Testing
         #expect(mac.starts.first?.harness == "claude")
     }
 
-    /// Full access offered as on a started chat: only when this phone's setting covers it.
-    @Test func fullAccessModeIsOfferedOnlyByThePhonesSetting() async throws {
+    /// Full access offered as on the Mac's pane, whatever the phone's old setting says.
+    @Test func fullAccessModeIsOfferedWithoutTheSetting() async throws {
         let mac = Mac(catalog: try Self.macCatalog(), harness: "claude")
-        mac.fullAccess = true
+        mac.fullAccess = false
         let (_, store) = chat(mac, harness: "claude")
         try await waitUntil { !store.modes.isEmpty }
-        #expect(store.modes.map(\.id) == ["default", "plan", "bypassPermissions"])
+        #expect(store.modes.map(\.id).contains("bypassPermissions"))
     }
 
     /// A pick while the start runs goes to the started chat after its first message.

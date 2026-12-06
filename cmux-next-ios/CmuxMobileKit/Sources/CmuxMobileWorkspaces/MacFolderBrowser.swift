@@ -5,10 +5,9 @@ import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
 
-/// Browse Folders…'s two screens on the Workspaces page: the first-use alert ("Allow “cmux” to see
-/// folders on “<Mac>”?", HIG Alerts: a question title, a verb on each button, Don't Allow as the
-/// cancel button on the leading side) and the folder browser sheet. It reads only `folders`, so a
-/// Mac update does not re-run it. `open` makes a workspace in a folder on a Mac: a terminal, or an
+/// Browse Folders…'s folder browser sheet on the Workspaces page, opened at once: a paired phone
+/// sees the Mac's folders with no second question (pairing is its only gate, 2026-12-05). It reads
+/// only `folders`, so a Mac update does not re-run it. `open` makes a workspace in a folder on a Mac: a terminal, or an
 /// agent chat (`agent`) where `startsAgents` says that Mac's agents start from a phone.
 struct MacFolderPrompts: ViewModifier {
     let folders: MacFolderBrowsing
@@ -17,35 +16,12 @@ struct MacFolderPrompts: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert(
-                Self.title(folders.asking?.macName ?? ""),
-                // The buttons answer with the alert they belong to: SwiftUI may clear the binding first.
-                isPresented: Binding(get: { folders.asking != nil }, set: { if !$0 { folders.asking = nil } }),
-                presenting: folders.asking
-            ) { ask in
-                Button("Don't Allow", role: .cancel) { folders.answer(allow: false, to: ask) }
-                    .accessibilityIdentifier("folders.ask.deny")
-                Button("Allow") { folders.answer(allow: true, to: ask) }
-                    .keyboardShortcut(.defaultAction)
-                    .accessibilityIdentifier("folders.ask.allow")
-            } message: { ask in
-                Text(Self.message(ask.macName))
-            }
             .sheet(item: Binding(get: { folders.browsing }, set: { folders.browsing = $0 })) { session in
                 MacFolderBrowser(folders: folders, session: session, startsAgents: startsAgents(session.macID)) { path, agent in
                     folders.browsing = nil
                     open(path, session.macID, agent)
                 }
             }
-    }
-
-    /// "Allow “cmux” to see folders on “Studio”?", as iOS asks for an app's access.
-    static func title(_ macName: String) -> String {
-        String(localized: "Allow \u{201C}cmux\u{201D} to see folders on \u{201C}\(macName)\u{201D}?")
-    }
-
-    static func message(_ macName: String) -> String {
-        String(localized: "Browse the folders cmux can open on \(macName) and start a workspace in any of them. Folders with keys and settings, such as .ssh, stay hidden. You can change this in Settings > Folders on Macs.")
     }
 }
 

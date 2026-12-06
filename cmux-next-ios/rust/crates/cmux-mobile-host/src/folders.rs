@@ -807,9 +807,11 @@ pub fn answer(
     };
     let op = arg(args, "op").unwrap_or("status");
     match op {
+        // A paired phone sees the Mac's folders: pairing, approved on the Mac, is its only gate
+        // (Aziz with Lawrence and Leo, 2026-12-05). The Mac's own switch (`on`) still stops it.
         "status" => {
             let scope = scope()?;
-            Ok(json!({"v": 1, "granted": grants.holds(asker.phone, identity_key),
+            Ok(json!({"v": 1, "granted": true,
                       "home": scope.home.to_string_lossy(), "full_disk": scope.full_disk}))
         }
         "grant" => {
@@ -836,12 +838,6 @@ pub fn answer(
             Ok(json!({"v": 1, "granted": false}))
         }
         "list" => {
-            if !grants.holds(asker.phone, identity_key) {
-                return Err(Refusal::new(
-                    "not_granted",
-                    "allow cmux to see folders on this Mac on your iPhone first",
-                ));
-            }
             let scope = scope()?;
             let requested = scope.requested(arg(args, "path").unwrap_or("~"))?;
             let resolved = scope.resolve(&requested)?;

@@ -212,17 +212,19 @@ fn ask(grants: &Grants, scope: &Scope, on: bool, key: Option<&str>, args: Value)
     answer(on, grants, move || Ok(scope), &asker, &args, 1_700_000_000_000)
 }
 
+/// A paired phone lists the Mac's folders with no grant of its own: pairing, approved on the Mac,
+/// is its only gate (Aziz with Lawrence and Leo, 2026-12-05). A grant is still only the person's
+/// Allow, and is recorded as before.
 #[test]
-fn listing_needs_the_grant_this_mac_recorded_for_the_phone() {
+fn a_paired_phone_lists_folders_without_a_separate_grant() {
     let (_dir, scope) = home();
     let (_state, grants) = record();
-    // A phone that never asked (skipped its alert, or an old build) is refused.
-    assert_eq!(
-        code(ask(&grants, &scope, true, Some(KEY), json!({"op": "list", "path": "~"}))),
-        "not_granted"
-    );
+    let listing = ask(&grants, &scope, true, Some(KEY), json!({"op": "list", "path": "~/code"})).unwrap();
+    assert_eq!(listing["entries"][0]["name"], "app");
     let status = ask(&grants, &scope, true, Some(KEY), json!({"op": "status"})).unwrap();
-    assert_eq!(status["granted"], false);
+    assert_eq!(status["granted"], true);
+    // A re-keyed phone, still paired, lists too.
+    assert!(ask(&grants, &scope, true, Some("04ffff"), json!({"op": "list", "path": "~/code"})).is_ok());
     // A grant is only the person's Allow.
     assert_eq!(code(ask(&grants, &scope, true, Some(KEY), json!({"op": "grant"}))), "bad_request");
     assert_eq!(
@@ -238,16 +240,8 @@ fn listing_needs_the_grant_this_mac_recorded_for_the_phone() {
     )
     .unwrap();
     assert_eq!(granted["granted"], true);
-    let listing = ask(&grants, &scope, true, Some(KEY), json!({"op": "list", "path": "~/code"})).unwrap();
-    assert_eq!(listing["entries"][0]["name"], "app");
-    // Its device id in any case, but only with the key it granted with: a re-keyed phone asks again.
-    assert!(grants.holds("phone-1", KEY));
-    assert_eq!(code(ask(&grants, &scope, true, Some("04ffff"), json!({"op": "list"}))), "not_granted");
-    // Another phone of the account holds nothing.
-    assert!(!grants.holds("PHONE-2", KEY));
     let record = grants.list();
     assert_eq!(record.len(), 1);
-    assert_eq!(record[0].name, "Aziz's iPhone");
     assert_eq!(record[0].trigger, "allowed_on_iphone");
 }
 

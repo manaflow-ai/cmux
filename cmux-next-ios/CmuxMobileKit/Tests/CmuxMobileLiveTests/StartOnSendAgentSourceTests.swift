@@ -33,10 +33,19 @@ import Testing
         var gate: CheckedContinuation<Void, Never>?
         var holdStarts = false
         let sink = SessionSink()
+        /// Whether the phone may trust a folder here (`Hooks.trust`), and the folders it trusted.
+        var canTrust = false
+        var trusted: [String] = []
 
         init(_ results: [Result<AppTabStartResult, any Error>]) { self.results = results }
 
         func hooks() -> StartOnSendAgentSource.Hooks {
+            var hooks = plainHooks()
+            if canTrust { hooks.trust = { [self] cwd in trusted.append(cwd) } }
+            return hooks
+        }
+
+        func plainHooks() -> StartOnSendAgentSource.Hooks {
             StartOnSendAgentSource.Hooks(
                 start: { [self] homeConfirmed in
                     starts += 1
@@ -135,6 +144,40 @@ import Testing
         #expect(store.pendingPermission == nil)
         #expect(mac.starts == 1)
         #expect(mac.sink.sent.isEmpty)
+    }
+
+    /// A paired phone trusts the folder itself, as the Mac's pane asks: Trust sets it on the Mac
+    /// and the chat starts with the waiting message.
+    @Test func anUntrustedFolderAsksTrustAndTrustStartsTheChat() async throws {
+        let mac = Mac([.success(.untrusted(cwd: "/Users/me/app")), .success(.bound(session: "sess-4"))])
+        mac.canTrust = true
+        let source = source(mac)
+        let (store, task) = store(source)
+        defer { task.cancel() }
+        source.send(prompt("hello", "p1"))
+        try await waitUntil { store.pendingPermission != nil }
+        let ask = try #require(store.pendingPermission?.request)
+        #expect(ask.heading == AgentStartCopy.trustTitle("app"))
+        #expect(ask.options.map(\.id) == ["trust-folder", "dont-start"])
+        store.respond(to: ask, option: ask.options.first)
+        try await waitUntil { mac.sink.promptIDs == ["p1"] }
+        #expect(mac.trusted == ["/Users/me/app"])
+        #expect(mac.starts == 2)
+    }
+
+    @Test func dontTrustGivesTheMessageBack() async throws {
+        let mac = Mac([.success(.untrusted(cwd: "/Users/me/app"))])
+        mac.canTrust = true
+        let source = source(mac)
+        let (store, task) = store(source)
+        defer { task.cancel() }
+        source.send(prompt("hello", "p1"))
+        try await waitUntil { store.pendingPermission != nil }
+        let ask = try #require(store.pendingPermission?.request)
+        store.respond(to: ask, option: ask.options.last)
+        try await waitUntil { store.returnedDraft != nil }
+        #expect(store.returnedDraft?.text == "hello")
+        #expect(mac.trusted.isEmpty)
     }
 
     @Test func theHomeFolderAsksTheMacsQuestionAndUseHomeStartsWithItConfirmed() async throws {

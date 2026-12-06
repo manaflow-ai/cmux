@@ -533,7 +533,13 @@ public final class LiveCoordinator {
                 return ready && owner.creation.canManage(on: owner.macID)
             },
             choices: choices,
-            fullAccess: fullAccess)
+            fullAccess: fullAccess,
+            trust: { [weak self, weak owner] cwd in
+                guard let owner, self?.sessions[owner.macID] === owner else {
+                    throw WorkspaceCreationError(WorkspaceCreationError.agentsAwayText, isForPerson: true)
+                }
+                try await owner.creation.trustAppTabFolder(tabID: tabID, macID: owner.macID, cwd: cwd)
+            })
         // Read at Send from the Mac's daemon (`identify`), never the host's `version` list, which
         // names no daemon feature: that read made every current Mac say "Update cmux" (2026-12-04).
         let source = StartOnSendAgentSource(summary: summary, macName: macName, supported: { [weak owner] in

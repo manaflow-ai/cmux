@@ -110,7 +110,7 @@ public struct DaemonLanePolicy: Sendable {
         "notification.clear": ["machine", "session"],
         "sidebar_layout.get": ["machine", "session"],
         "sidebar.get": ["machine", "session"],
-        "workspace.agent_start.get": ["machine", "session", "workspace"], // a read: ``agentStartRefusal(_:)``
+        "workspace.agent_start.get": ["machine", "session", "workspace", "cwd"], // a read: ``agentStartRefusal(_:)``
         "sidebar.pin": ["machine", "session", "items"],
         "sidebar.unpin": ["machine", "session", "items"],
         "sidebar_layout.update": ["machine", "session", "op"],
@@ -127,10 +127,10 @@ public struct DaemonLanePolicy: Sendable {
     static let resourceFields: Set<String> = ["protocol", "type", "id", "operation", "params", "idempotency_key"]
 
     /// Fields a phone may set on commands that start a terminal program.
-    /// Deny by default (remote-relay-authorization.md): the phone never
-    /// chooses the program (`argv`, `command`), its directory (`cwd`), its
-    /// environment (`env`, which alone can run code through `DYLD_*` or
-    /// `BASH_ENV`) or a terminal host id; a new terminal runs the user's
+    /// Deny by default (remote-relay-authorization.md). A paired phone picks the folder (`cwd`), as
+    /// the Mac's own New Workspace and New Tab do (pairing is its only gate, 2026-12-05); it never
+    /// chooses the program (`argv`, `command`), its environment (`env`, which alone can run code
+    /// through `DYLD_*` or `BASH_ENV`) or a terminal host id; a new terminal runs the user's
     /// login shell, which the phone then drives as a terminal (`send`). A
     /// field the daemon adds later is refused until it is reviewed here.
     /// `run` and `create-surface-with-receipt` are not allowed at all.
@@ -139,14 +139,14 @@ public struct DaemonLanePolicy: Sendable {
                                      "expected_terminal_revision"]
         let size: Set<String> = ["cols", "rows"]
         return [
-            "new-tab": size.union(["pane"]),
-            "new-pane": size.union(["pane"]),
-            "new-pane-right": size.union(["pane", "width"]),
-            "split": size.union(["pane", "dir"]),
-            "new-screen": size.union(["workspace"]),
-            "new-workspace": size.union(["name"]),
-            "create-workspace": mutation.union(["name", "key"]),
-            "create-terminal": mutation.union(size).union(["workspace", "key", "name"]),
+            "new-tab": size.union(["pane", "cwd"]),
+            "new-pane": size.union(["pane", "cwd"]),
+            "new-pane-right": size.union(["pane", "width", "cwd"]),
+            "split": size.union(["pane", "dir", "cwd"]),
+            "new-screen": size.union(["workspace", "cwd"]),
+            "new-workspace": size.union(["name", "cwd"]),
+            "create-workspace": mutation.union(["name", "key", "cwd"]),
+            "create-terminal": mutation.union(size).union(["workspace", "key", "name", "cwd"]),
             // The tab's recorded launch on this Mac; the phone names only the tab.
             "restart-tab": ["surface"],
             // A saved group of this daemon, reopened into one of its panes: each terminal

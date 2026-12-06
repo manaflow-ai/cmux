@@ -150,6 +150,10 @@ pub static ALLOWED_COMMANDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| 
         // own first send would (cmux-tui `agent-session-start` with `app_host`): only a tab
         // of this Mac's app, which the policy names (`app_tab_start_verdict`).
         "agent-session-start",
+        // The person's answer to a folder's trust question, as the Mac's own pane gives it
+        // (cmux-tui `agent-session-trust`): a paired phone is the person's own device, and
+        // pairing is its only gate (Aziz with Lawrence and Leo, 2026-12-05).
+        "agent-session-trust",
         // Browser tabs.
         "new-browser-tab",
         "browser-frame-presented",
@@ -191,8 +195,8 @@ const PERSONAL_WORKSPACE_FIELDS: &[&str] = &["session_id", "workspace_key", "ind
 /// - `workspace.agent_start.get`: where a new agent chat of a workspace (`ws_…`)
 ///   starts, the daemon's one answer the Mac's own New Agent Chat reads (its chosen
 ///   folder, a terminal's folder, else the workspace's private agent-home folder).
-///   A read: no idempotency key. Never a `cwd` seed: the daemon checks a seed on
-///   disk, and a phone's would tell it which folders exist on the Mac
+///   A read: no idempotency key. A `cwd` seed as the Mac's pane names one: a paired
+///   phone may see the Mac's folders already (pairing is its only gate, 2026-12-05)
 ///   ([`agent_start_refusal`]).
 /// - `sidebar.pin` / `sidebar.unpin`: Pin / Unpin Workspace on a Mac with the
 ///   document, exactly one workspace item (`itm_w_<session>_ws_…`); they only move
@@ -216,7 +220,7 @@ const ALLOWED_RESOURCE_OPERATIONS: &[(&str, &[&str])] = &[
     ("notification.clear", &["machine", "session"]),
     ("sidebar_layout.get", &["machine", "session"]),
     ("sidebar.get", &["machine", "session"]),
-    ("workspace.agent_start.get", &["machine", "session", "workspace"]),
+    ("workspace.agent_start.get", &["machine", "session", "workspace", "cwd"]),
     ("sidebar.pin", &["machine", "session", "items"]),
     ("sidebar.unpin", &["machine", "session", "items"]),
     ("sidebar_layout.update", &["machine", "session", "op"]),
@@ -231,9 +235,10 @@ const GROUP_COLORS: &[&str] = &["grey", "blue", "red", "yellow", "green", "pink"
 /// Envelope members a phone may send (never `origin` or `credential`).
 const RESOURCE_FIELDS: &[&str] = &["protocol", "type", "id", "operation", "params", "idempotency_key"];
 
-/// Fields a phone may set on commands that start a terminal program. The
-/// phone never chooses the program (`argv`, `command`), its directory
-/// (`cwd`), its environment (`env`) or a terminal host id.
+/// Fields a phone may set on commands that start a terminal program. A paired phone picks the
+/// folder (`cwd`) as the Mac's own New Workspace and New Tab do (pairing is its only gate,
+/// 2026-12-05); it never chooses the program (`argv`, `command`), its environment (`env`) or a
+/// terminal host id, which the Mac's own menus do not either.
 fn creation_fields(command: &str) -> Option<HashSet<&'static str>> {
     let mutation =
         ["origin", "mutation_id", "expected_generation", "expected_revision", "expected_terminal_revision"];
@@ -247,14 +252,16 @@ fn creation_fields(command: &str) -> Option<HashSet<&'static str>> {
         "reopen-saved-tab-group" => return Some(["saved", "pane", "transaction"].into_iter().collect()),
         "delete-saved-tab-group" => return Some(["saved"].into_iter().collect()),
         "notification-reply" => return Some(["notification", "text", "reply_id"].into_iter().collect()),
-        "new-tab" | "new-pane" => &["pane"],
-        "new-pane-right" => &["pane", "width"],
-        "split" => &["pane", "dir"],
-        "new-screen" => &["workspace"],
-        "new-workspace" => &["name"],
-        "create-workspace" => return Some(mutation.into_iter().chain(["name", "key"]).collect()),
+        "new-tab" | "new-pane" => &["pane", "cwd"],
+        "new-pane-right" => &["pane", "width", "cwd"],
+        "split" => &["pane", "dir", "cwd"],
+        "new-screen" => &["workspace", "cwd"],
+        "new-workspace" => &["name", "cwd"],
+        "create-workspace" => return Some(mutation.into_iter().chain(["name", "key", "cwd"]).collect()),
         "create-terminal" => {
-            return Some(mutation.into_iter().chain(size).chain(["workspace", "key", "name"]).collect());
+            return Some(
+                mutation.into_iter().chain(size).chain(["workspace", "key", "name", "cwd"]).collect(),
+            );
         }
         _ => return None,
     };
@@ -284,12 +291,18 @@ const AGENT_TAB_FIELDS: &[&str] =
 /// acpmux and the Mac app shows it as its own chat.
 const AGENT_SESSION_FIELDS: &[&str] = &["host", "session", "harness", "host_name"];
 
-/// Fields a phone may send on `agent-session-start`: the tab, its agent, model and folder, and
-/// the person's answer to starting in the home folder. Never `app_host` (the policy sets it),
-/// `vm_kind`, a credential, a Cloud route, hosted MCP servers or a person key. The daemon checks
-/// each value (`agent_session_start.rs` `StartParams`).
+/// Fields a phone may send on `agent-session-start`: the tab, its agent, model, mode and folder,
+/// and the person's answer to starting in the home folder, as the Mac's own first send names
+/// them. Never `app_host` (the policy sets it), `vm_kind`, a credential, a Cloud route, hosted MCP
+/// servers or a person key, which the Mac's own pane does not send either. The daemon checks each
+/// value (`agent_session_start.rs` `StartParams`).
 const APP_TAB_START_FIELDS: &[&str] =
-    &["surface", "harness", "model", "cwd", "home_confirmed", "origin", "mutation_id"];
+    &["surface", "harness", "model", "mode", "cwd", "home_confirmed", "origin", "mutation_id"];
+
+/// Fields a phone may send on `agent-session-trust`: the tab, the folder, the person's answer and
+/// that they chose the home folder (cmux-tui `agent_session_trust.rs` `TrustParams`). Never
+/// `vm_kind`: a Cloud VM's trust is not this Mac's to answer.
+const TRUST_FIELDS: &[&str] = &["surface", "cwd", "level", "home_confirmed"];
 
 /// The per-phone policy.
 #[derive(Debug, Clone)]
@@ -396,6 +409,17 @@ impl DaemonPolicy {
         if command == "agent-session-start" {
             let id = id.cloned();
             return self.app_tab_start_verdict(object, id);
+        }
+        if command == "agent-session-trust"
+            && let Some(key) = object
+                .keys()
+                .find(|key| !TRUST_FIELDS.contains(&key.as_str()) && *key != "id" && *key != "cmd")
+        {
+            return Verdict::Refuse(error_line(
+                id,
+                "forbidden",
+                &format!("agent-session-trust does not take {key} from a phone"),
+            ));
         }
         if command == "set-client-info" {
             return self.client_info_verdict(object);
@@ -682,7 +706,8 @@ fn agent_start_refusal(object: &Map<String, Value>) -> Option<String> {
     let Some(Value::Object(params)) = object.get("params") else {
         return Some("params is not an object".into());
     };
-    if let Some(key) = params.keys().find(|key| !matches!(key.as_str(), "machine" | "session" | "workspace"))
+    if let Some(key) =
+        params.keys().find(|key| !matches!(key.as_str(), "machine" | "session" | "workspace" | "cwd"))
     {
         return Some(format!("{OPERATION} does not take {key} from a phone"));
     }
@@ -697,6 +722,12 @@ fn agent_start_refusal(object: &Map<String, Value>) -> Option<String> {
     let workspace = params.get("workspace").and_then(Value::as_str).unwrap_or_default();
     if !workspace.starts_with("ws_") || !short_id(params.get("workspace"), 128) {
         return Some(format!("{OPERATION} needs a workspace of this Mac"));
+    }
+    if params.get("cwd").is_some_and(|cwd| {
+        cwd.as_str()
+            .is_none_or(|cwd| !cwd.starts_with('/') || cwd.len() > 4096 || cwd.chars().any(char::is_control))
+    }) {
+        return Some(format!("{OPERATION} takes an absolute cwd"));
     }
     None
 }
@@ -1061,6 +1092,23 @@ mod tests {
         }
     }
 
+    /// A paired phone picks a new terminal's folder and answers a folder's trust question, as the
+    /// Mac's own New Tab and trust prompt do (pairing is its only gate, 2026-12-05).
+    #[test]
+    fn a_phone_picks_folders_and_answers_trust_as_the_mac_does() {
+        for line in [
+            br#"{"id":1,"cmd":"split","pane":4,"cwd":"/"}"#.as_slice(),
+            br#"{"id":1,"cmd":"new-workspace","name":"w","cwd":"/Users/me"}"#,
+            br#"{"id":1,"cmd":"new-tab","pane":4,"cwd":"/opt/tools"}"#,
+            br#"{"id":1,"cmd":"agent-session-trust","surface":7,"cwd":"/Users/me/p","level":"trusted"}"#,
+            br#"{"id":1,"cmd":"agent-session-trust","surface":7,"cwd":"/Users/me","level":"trusted","home_confirmed":true}"#,
+        ] {
+            assert_eq!(policy().evaluate(line), Verdict::Forward, "{}", String::from_utf8_lossy(line));
+        }
+        let line = br#"{"id":1,"cmd":"agent-session-trust","surface":7,"cwd":"/x","vm_kind":"owner"}"#;
+        assert!(matches!(policy().evaluate(line), Verdict::Refuse(_)));
+    }
+
     #[test]
     fn refuses_unlisted_and_command_bearing_requests() {
         for line in [
@@ -1068,7 +1116,6 @@ mod tests {
             br#"{"id":1,"cmd":"create-surface-with-receipt"}"#,
             br#"{"id":1,"cmd":"new-tab","argv":["/bin/sh","-c","id"]}"#,
             br#"{"id":1,"cmd":"create-terminal","command":"id"}"#,
-            br#"{"id":1,"cmd":"split","cwd":"/"}"#,
             br#"{"id":1,"cmd":"new-workspace","env":{"BASH_ENV":"/tmp/x"}}"#,
             br#"{"id":1,"cmd":"register-browser-provider"}"#,
         ] {
@@ -1204,7 +1251,6 @@ mod tests {
             (br#"{"id":1,"cmd":"agent-session-start","surface":7,"app_host":"install:other"}"#, "forbidden"),
             (br#"{"id":1,"cmd":"agent-session-start","surface":7,"vm_kind":"owner"}"#, "forbidden"),
             (br#"{"id":1,"cmd":"agent-session-start","surface":7,"credentials":{"env":{}}}"#, "forbidden"),
-            (br#"{"id":1,"cmd":"agent-session-start","surface":7,"mode":"bypassPermissions"}"#, "forbidden"),
             (br#"{"id":1,"cmd":"agent-session-start","surface":7,"claude_team_route":true}"#, "forbidden"),
             (br#"{"id":1,"cmd":"agent-session-start","surface":7,"hosted_mcp_servers":["x"]}"#, "forbidden"),
             (br#"{"id":1,"cmd":"agent-session-start","surface":"7"}"#, "bad_request"),
@@ -1411,10 +1457,10 @@ mod tests {
     }
 
     /// New Agent Chat in a workspace asks the daemon where the chat starts, as the Mac does: the
-    /// workspace alone, a read with no idempotency key. Never a `cwd` seed (a probe of which
-    /// folders exist on the Mac), another workspace form, or any other field.
+    /// workspace, with a `cwd` seed as the Mac's pane names one, a read with no idempotency key.
+    /// Never another workspace form, a relative seed, or any other field.
     #[test]
-    fn a_phone_reads_where_a_workspaces_new_chat_starts_and_names_no_folder() {
+    fn a_phone_reads_where_a_workspaces_new_chat_starts() {
         let line = resource(
             "workspace.agent_start.get",
             json!({"machine": "current", "session": "current", "workspace": "ws_b2c3483ae996a3f7f8f21c42d17f407e"}),
@@ -1439,8 +1485,11 @@ mod tests {
             Some("k"),
         );
         assert_eq!(refused(&keyed)["ok"], false, "a read takes no idempotency key");
+        let seeded = resource("workspace.agent_start.get", with(json!({"cwd": "/Users/me/p"})), None);
+        assert!(matches!(policy().evaluate(&seeded), Verdict::Rewrite(_)));
         for params in [
-            with(json!({"cwd": "/Users/me/.ssh"})),
+            with(json!({"cwd": "p"})),
+            with(json!({"cwd": 7})),
             with(json!({"workspace": "current"})),
             with(json!({"workspace": "ws_a b"})),
             with(json!({"workspace": 7})),
@@ -1841,11 +1890,14 @@ mod tests {
         // the Mac's own phone lane (an allowlist of daemon commands) leaves it out.
         // `agent-session-start` starts a tab of this Mac's app named by hostd's agent tab
         // host (`app_tab_start_verdict`); the Swift lane has no such host (it refuses
-        // `new-conversation-tab` for the same reason), so it leaves it out too.
+        // `new-conversation-tab` for the same reason), so it leaves it out too, and with it
+        // `agent-session-trust`, the trust answer for such a tab's start.
         let rust_commands: HashSet<&str> = ALLOWED_COMMANDS
             .iter()
             .copied()
-            .filter(|command| !["notification-reply", "agent-session-start"].contains(command))
+            .filter(|command| {
+                !["notification-reply", "agent-session-start", "agent-session-trust"].contains(command)
+            })
             .collect();
         assert_eq!(swift_commands, rust_commands);
         let start = swift

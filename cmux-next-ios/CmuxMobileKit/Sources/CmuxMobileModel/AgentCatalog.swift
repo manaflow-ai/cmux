@@ -158,11 +158,13 @@ public struct AgentHarnessChoice: Identifiable, Hashable, Sendable, Codable {
         return models.first { $0.id == id } ?? models.first { $0.answers(to: id) }
     }
 
-    /// The modes a phone may start a chat in, the start mode first, by the names its chats use.
+    /// The modes a chat may start in from a paired phone, as on the Mac: the start mode first,
+    /// then every other mode its chats report (auto and bypass included), by the names they use.
     public var modes: [AgentSettingChoice] {
-        askingModes.map { id in
+        let asking = askingModes.map { id in
             reportedModes.first { $0.id == id } ?? AgentSettingChoice(id: id, name: AgentSettingChoice.name(for: id))
         }
+        return asking + reportedModes.filter { mode in !askingModes.contains(mode.id) }
     }
 
     /// The effort levels `model` (nil: the agent's default model) takes: the model's own list,
@@ -246,8 +248,9 @@ public struct AgentCatalog: Hashable, Sendable, Codable {
         return (harness, model)
     }
 
-    /// The remote start rule a phone mirrors from acpmux (`web_modes.rs` `REFUSED_FAMILIES`):
-    /// families with no mode that asks before each change are never started over the link.
+    /// Families acpmux refuses to a Web client (`web_modes.rs` `REFUSED_FAMILIES`). A paired phone
+    /// is no Web client (pairing is its only gate), so the phone offers them; kept for older Macs'
+    /// words only.
     public static let refusedFamilies: Set<String> = ["codex", "opencode"]
     /// The Mac's own words for them on a remote device (`composer.remoteUnavailable`).
     public static let refusedReason = "Not available from here: this agent has no mode that asks before each change"

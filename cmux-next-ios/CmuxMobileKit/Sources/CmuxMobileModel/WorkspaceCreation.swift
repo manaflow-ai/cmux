@@ -802,9 +802,9 @@ public final class WorkspaceCreator {
     /// What a plain tap on New Workspace makes on a Mac (Aziz, 2026-11-17: an agent chat,
     /// not a terminal): a chat with the Mac's default agent (`""`, else the first agent it
     /// offers) in its most recent project folder that is open on the Mac now, the same start
-    /// as New Agent Chat › that folder. A terminal at the default folder when the Mac can't
-    /// start an agent from a phone now, or has no such folder (a chat never starts in the
-    /// home folder, and the Mac refuses a folder it has no workspace in).
+    /// as New Agent Chat › that folder. With no such folder, a chat in the Mac's home on a Mac that
+    /// takes a chat in any folder; a terminal at the default folder when the Mac can't start an
+    /// agent from a phone now (or is older and refuses home).
     public func tapStart(on macID: String) -> NewWorkspaceTap {
         let options = options(on: macID)
         let terminal = NewWorkspaceTap(start: .terminal, directory: nil)
@@ -814,15 +814,15 @@ public final class WorkspaceCreator {
         let used = recents.load(macID: macID)
         let seen = seenDirectories(on: macID, limit: RecentDirectories.limit + used.count)
         let open = Set(seen)
-        guard options.directories,
-              let folder = (used + seen).first(where: { open.contains($0) && Self.isProjectFolder($0) }) else {
-            return terminal
+        guard options.directories else { return terminal }
+        guard let folder = (used + seen).first(where: { open.contains($0) && Self.isProjectFolder($0) }) else {
+            return options.agentsInAnyFolder ? NewWorkspaceTap(start: .agent(harness), directory: "~") : terminal
         }
         return NewWorkspaceTap(start: .agent(harness), directory: folder)
     }
 
-    /// Whether an agent chat may start in `path`: not the home folder or above it
-    /// (`~`, `/`, `/Users/<name>`, `/var/root`), as the Mac's own guard says.
+    /// Whether `path` is a project folder, not the home folder or above it (`~`, `/`,
+    /// `/Users/<name>`, `/var/root`): a plain tap prefers one. A chat may still start anywhere.
     nonisolated public static func isProjectFolder(_ path: String) -> Bool {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = trimmed.split(separator: "/").map(String.init)

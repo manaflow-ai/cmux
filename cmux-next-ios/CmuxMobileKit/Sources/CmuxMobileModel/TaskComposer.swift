@@ -309,7 +309,7 @@ public enum TaskStartBlocker: Hashable, Sendable {
         case .noAgentSetUp: "Set up an agent in cmux on your Mac to start tasks from your iPhone."
         case .noPrompt: "Describe the task to start it."
         case .noAgent: "Choose an agent to run the task."
-        case .noFolder: "Agents start in a project folder that's open on the Mac. Open a workspace there first (New Workspace › Open Folder…)."
+        case .noFolder: "Choose a folder on the Mac to start the task in."
         case .tooManyAgents: "Choose at most \(TaskDraft.agentLimit) agents."
         }
     }
@@ -331,15 +331,18 @@ extension WorkspaceCreator {
         return macs.first { $0.id == draft.macID } ?? macs.first { $0.id == targetMac?.id } ?? macs.first
     }
 
-    /// The folders a task may start in on `macID`: the Mac's workspace folders, never home.
+    /// The folders New Task offers on `macID`: the Mac's workspace folders, then its home (`~`). A
+    /// paired phone may start a task in any folder of the Mac (pairing is its only gate).
     public func taskFolders(on macID: String) -> [String] {
-        recentDirectories(on: macID).filter { $0 != "~" && $0 != "/" && !$0.isEmpty }
+        let recents = recentDirectories(on: macID).filter { !$0.isEmpty }
+        return recents.contains("~") ? recents : recents + ["~"]
     }
 
-    /// The folder a draft starts in on `macID`: its own when listed, else the most recent.
+    /// The folder a draft starts in on `macID`: its own (any folder, a Browse Folders pick
+    /// included), else the most recent, else the Mac's home.
     public func taskFolder(for draft: TaskDraft, on macID: String) -> String? {
-        let folders = taskFolders(on: macID)
-        return draft.directory.flatMap { folders.contains($0) ? $0 : nil } ?? folders.first
+        if let own = draft.directory?.trimmingCharacters(in: .whitespacesAndNewlines), !own.isEmpty { return own }
+        return taskFolders(on: macID).first
     }
 
     /// The Mac's agents and models for New Task.
@@ -592,8 +595,9 @@ extension WorkspaceCreator {
         if pick.effort.map({ id in !efforts.contains { $0.id == id } }) ?? true {
             pick.effort = last?.effort.flatMap { id in efforts.contains { $0.id == id } ? id : nil } ?? harness.defaultEffort(model: pick.model)
         }
-        if pick.mode.map({ !harness.askingModes.contains($0) }) ?? true {
-            pick.mode = last?.mode.flatMap { harness.askingModes.contains($0) ? $0 : nil } ?? harness.askingModes.first
+        let modes = harness.modes.map(\.id)
+        if pick.mode.map({ !modes.contains($0) }) ?? true {
+            pick.mode = last?.mode.flatMap { modes.contains($0) ? $0 : nil } ?? modes.first
         }
         var options: [String: String] = [:]
         for option in harness.configOptions {

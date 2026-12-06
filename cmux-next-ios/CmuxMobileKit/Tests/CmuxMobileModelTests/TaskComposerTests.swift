@@ -62,14 +62,17 @@ import Testing
         #expect(text.contains(".environment(\\.cmuxMobileFloatingBottomRoom, NewTaskFloatingButton.room)"))
     }
 
-    @Test func homeIsNeverATaskFolderAndANoFolderMacSaysSo() {
+    /// A paired phone starts a task in any folder of the Mac: home is offered, a Mac whose
+    /// workspaces all sit in home still takes a task there, and a folder no workspace has is kept.
+    @Test func homeAndAnyFolderAreTaskFolders() {
         let (store, creator, _) = make()
-        #expect(!creator.taskFolders(on: "mac-studio").isEmpty)
-        #expect(!creator.taskFolders(on: "mac-studio").contains("~"))
-        // A Mac whose only workspaces sit in home has no folder for a task.
+        #expect(creator.taskFolders(on: "mac-studio").contains("~"))
         store.workspaces = store.workspaces.map { var ws = $0; ws.directory = "~"; return ws }
-        #expect(creator.taskFolders(on: "mac-studio").isEmpty)
-        #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == .noFolder)
+        #expect(creator.taskFolders(on: "mac-studio") == ["~"])
+        #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == nil)
+        var anywhere = TaskDraft(prompt: "go")
+        anywhere.directory = "/opt/tools"
+        #expect(creator.taskFolder(for: anywhere, on: "mac-studio") == "/opt/tools")
     }
 
     @Test func startMakesOneOpenedWorkspaceWithTheTaskAndClearsThePrompt() async throws {

@@ -1215,9 +1215,12 @@ pub(crate) async fn connect_acpmux_as(
 /// single thing that blocks the phone from doing something on the mac").
 ///
 /// A channel that opens before the app has handed over the phone's credential waits for it, at
-/// most [`PHONE_CREDENTIAL_WAIT`] (supervised only: nothing else hands one over). Without one
-/// it runs on the dashboard token, and the moment the phone's credential arrives the channel
-/// ends, so the phone opens it again as itself (`AcpmuxHub.onDown` reopens it at once).
+/// most [`PHONE_CREDENTIAL_WAIT`] (supervised only: nothing else hands one over). A supervised
+/// hostd never serves a phone on the dashboard token: acpmux gives a paired phone the Mac app's
+/// own powers by its credential (pairing is its only gate, 2026-12-05), and the shared token would
+/// make it a generic Web client. Without its credential the channel is refused as `unavailable`
+/// (retryable: `AcpmuxHub.onDown` reopens it). Only an unsupervised hostd (no app to hand one
+/// over) runs on the dashboard token, and ends that channel once a credential arrives.
 async fn acpmux(
     config: &ServiceConfig,
     peer: &Peer,
@@ -1242,6 +1245,17 @@ async fn acpmux(
         None => None,
     };
     let as_phone = own.is_some();
+    if !as_phone && control::enabled() {
+        tracing::warn!(
+            phone = %peer.device_id,
+            refused = credential.is_some(),
+            "acpmux channel refused: this phone's own credential is not here yet"
+        );
+        return Err(Refusal::new(
+            "unavailable",
+            "this iPhone's own agent credential has not reached the Mac yet; try again",
+        ));
+    }
     if !as_phone {
         tracing::warn!(
             phone = %peer.device_id,

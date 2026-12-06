@@ -26,6 +26,14 @@ public enum AgentStartCopy {
     /// A message that came back because the person chose not to start in the home folder.
     public static var homeDeclined: String { String(localized: "mobile.agentChat.start.homeDeclined", bundle: .module) }
 
+    /// "Trust <folder>?": the phone's own Trust for a folder the Mac hasn't trusted for agents yet,
+    /// as the Mac's pane asks it (a paired phone may trust a folder; pairing is its only gate).
+    public static func trustTitle(_ folder: String) -> String {
+        String(localized: "mobile.agentChat.start.trustTitle \(folder)", bundle: .module)
+    }
+    public static var trustBody: String { String(localized: "mobile.agentChat.start.trustBody", bundle: .module) }
+    public static var trust: String { String(localized: "mobile.agentChat.start.trust", bundle: .module) }
+
     /// A folder above the home folder (`/`, `/Users`): the Mac never starts a chat there.
     public static func aboveHome(_ folder: String) -> String {
         String(localized: "mobile.agentChat.start.aboveHome \(folder)", bundle: .module)

@@ -3,9 +3,9 @@ import Foundation
 import Testing
 @testable import CmuxMobileModel
 
-/// Browse Folders…: the first-use alert, the grant the phone sends the Mac only after the person's
-/// Allow (and which trigger it carries), the listings, the standing Allow after a Mac forgot it, and
-/// the revokes when the person takes it back. The Mac side is the mock store's `MockMacFolderHost`,
+/// Browse Folders…: opens at once on a paired phone (no first-use alert; pairing is the only gate),
+/// the grant the phone sends the Mac (and which trigger it carries), the listings, the standing
+/// Allow after a Mac forgot it, and the revokes when the person turns it off in Settings. The Mac side is the mock store's `MockMacFolderHost`,
 /// which keeps grants and refuses as hostd does (`folders_tests.rs` tests hostd itself).
 @MainActor @Suite(.serialized) struct MacFolderBrowsingTests {
     let mac = "mac-a"
@@ -24,41 +24,21 @@ import Testing
         return (browsing, backend, access)
     }
 
-    @Test func theFirstBrowseAsksAndAllowOpensTheBrowser() {
-        let (browsing, backend, access) = setUp()
+    @Test func theFirstBrowseOpensTheBrowserWithNoQuestion() async throws {
+        let (browsing, backend, _) = setUp()
         defer { withExtendedLifetime(backend) {} }
         #expect(browsing.offersBrowsing(on: mac))
         browsing.browse(macID: mac, macName: "Studio")
-        #expect(browsing.asking == MacFolderBrowsing.Ask(macID: mac, macName: "Studio"))
-        #expect(browsing.browsing == nil, "nothing about the Mac's folders before the answer")
-        browsing.answer(allow: true)
         #expect(browsing.asking == nil)
         #expect(browsing.browsing == MacFolderBrowsing.Session(macID: mac, macName: "Studio"))
-        #expect(access.choice(for: mac) == .allow)
-
-        browsing.browsing = nil
-        browsing.browse(macID: mac, macName: "Studio")
-        #expect(browsing.asking == nil, "asked once per Mac")
-        #expect(browsing.browsing != nil)
-    }
-
-    /// SwiftUI may clear the alert's binding before its button runs: the button's own alert still answers.
-    @Test func anAnswerAfterTheAlertClosedStillCounts() {
-        let (browsing, backend, access) = setUp()
-        defer { withExtendedLifetime(backend) {} }
-        browsing.browse(macID: mac, macName: "Studio")
-        let shown = browsing.asking
-        browsing.asking = nil
-        browsing.answer(allow: true, to: shown)
-        #expect(access.choice(for: mac) == .allow)
-        #expect(browsing.browsing?.macID == mac)
+        let home = try await browsing.open(on: mac, macName: "Studio")
+        #expect(home.displayPath == "~")
+        #expect(backend.folderHost.grants.count == 1, "the phone grants itself on the Mac, as pairing allows")
     }
 
     @Test func dontAllowIsRememberedAndKeepsTodaysMenu() {
         let (browsing, backend, access) = setUp()
-        browsing.browse(macID: mac, macName: "Studio")
-        browsing.answer(allow: false)
-        #expect(browsing.browsing == nil)
+        access.answer(allow: false, for: mac)
         #expect(access.choice(for: mac) == .deny)
         #expect(!browsing.offersBrowsing(on: mac), "Browse Folders… leaves the menu after Don't Allow")
         browsing.browse(macID: mac, macName: "Studio")
@@ -66,8 +46,9 @@ import Testing
         #expect(backend.folderHost.grants.isEmpty, "the Mac never hears of a grant")
     }
 
-    @Test func noGrantGoesToTheMacWithoutAllow() async throws {
-        let (browsing, backend, _) = setUp()
+    @Test func noGrantGoesToTheMacAfterDontAllow() async throws {
+        let (browsing, backend, access) = setUp()
+        access.answer(allow: false, for: mac)
         await #expect(throws: MacFolderError.self) {
             _ = try await browsing.open(on: mac, macName: "Studio")
         }

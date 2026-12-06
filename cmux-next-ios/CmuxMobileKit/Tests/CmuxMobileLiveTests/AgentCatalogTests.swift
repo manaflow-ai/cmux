@@ -40,12 +40,12 @@ import Testing
         """
     }
 
-    @Test func theMacsDefaultIsSkippedWhenAPhoneCantStartIt() throws {
+    @Test func theMacsDefaultIsThePhonesDefault() throws {
         let catalog = AgentCatalog(harnesses: try json(harnesses), models: try json(models))
-        // Codex is the Mac's default, but a phone never starts it: Claude stands in.
+        // Codex is the Mac's default, and a paired phone starts it as the Mac does.
         #expect(catalog.harness("codex")?.isDefault == true)
-        #expect(catalog.harness("codex")?.unavailableReason == "Not available from here: this agent has no mode that asks before each change")
-        #expect(catalog.defaultChoice?.id == "claude")
+        #expect(catalog.harness("codex")?.unavailableReason == nil)
+        #expect(catalog.defaultChoice?.id == "codex")
         // The Mac's default first in the list, then by name.
         #expect(catalog.harnesses.first?.id == "codex")
     }
@@ -83,23 +83,21 @@ import Testing
         #expect(catalog.resolve(.macDefault)?.model == nil)
         #expect(catalog.resolve(AgentChatStart(harness: "claude", model: "opus"))?.model == nil)
         #expect(catalog.resolve(AgentChatStart(harness: "claude", model: "sonnet"))?.model == "sonnet")
-        // A harness a phone can't start resolves to nothing (the toast says why).
-        #expect(catalog.resolve(AgentChatStart(harness: "codex")) == nil)
+        // A harness whose launcher can't run resolves to nothing (the toast says why); Codex starts.
+        #expect(catalog.resolve(AgentChatStart(harness: "codex"))?.harness.id == "codex")
         #expect(catalog.resolve(AgentChatStart(harness: "gemini")) == nil)
     }
 
-    /// acpmux refuses a profile that runs Codex under another family name.
-    @Test func aRenamedCodexIsStillRefused() throws {
+    /// A paired phone starts every agent the Mac can, Codex and opencode included, whatever
+    /// family name runs them (pairing is the phone's only gate).
+    @Test func codexAndOpencodeStartFromAPairedPhone() throws {
         let reply = try json(#"{"harnesses": {"mine": {"argv": ["npx", "-y", "@agentclientprotocol/codex-acp@1.10.0"], "family": "mine"}, "claude": {"argv": ["claude"], "family": "claude"}}}"#)
-        #expect(AgentCatalog(harnesses: reply).harness("mine")?.unavailableReason == AgentCatalog.refusedReason)
+        #expect(AgentCatalog(harnesses: reply).harness("mine")?.canStart == true)
         #expect(AgentCatalog(harnesses: reply).harness("claude")?.canStart == true)
-    }
-
-    @Test func nothingStartable() throws {
         let only = try json(#"{"defaultHarness": "codex", "harnesses": {"codex": {"argv": ["codex-acp"]}, "opencode": {"argv": ["opencode", "acp"], "family": "opencode"}}}"#)
         let catalog = AgentCatalog(harnesses: only)
-        #expect(catalog.defaultChoice == nil)
-        #expect(catalog.unavailableReason == AgentCatalog.refusedReason)
+        #expect(catalog.defaultChoice?.id == "codex")
+        #expect(catalog.unavailableReason == nil)
         #expect(AgentCatalog(harnesses: try json(#"{"harnesses": {}}"#)).unavailableReason == "No agents are set up in cmux on this Mac.")
     }
 }
@@ -138,8 +136,9 @@ import Testing
         let codex = try #require(catalog.harness("codex"))
         #expect(codex.canStart)
         #expect(codex.askingModes == ["ask"])
-        #expect(catalog.harness("codex-acp")?.unavailableReason == AgentCatalog.refusedReason)
-        #expect(catalog.harness("opencode")?.unavailableReason == AgentCatalog.refusedReason)
+        // The Web client rule (`remote.startable: false`) holds no paired phone back.
+        #expect(catalog.harness("codex-acp")?.canStart == true)
+        #expect(catalog.harness("opencode")?.canStart == true)
         #expect(catalog.harness("claude")?.askingModes == ["default", "plan"])
     }
 
@@ -214,25 +213,13 @@ import Testing
         #expect(AgentHarnessChoice(id: "claude", name: "Claude", family: "claude", defaultModel: "opus").offeredDefaultModel == "opus")
     }
 
-    @Test func aPhonePicksOnlyModesThatAsk() {
+    /// A paired phone picks any mode the agent offers, as the Mac's pane does (pairing is its only gate).
+    @Test func aPhonePicksEveryMode() {
         let modes = ["default", "acceptEdits", "plan", "bypassPermissions", "ask", "agent", "agent-full-access"]
             .map { ACPMode(id: $0, name: $0) }
-        #expect(ACPMode.phoneChoices(modes, current: "default").map(\.id) == ["default", "plan", "ask"])
-        // The current mode stays listed (checked) even when it does not ask.
-        #expect(ACPMode.phoneChoices(modes, current: "agent").map(\.id) == ["default", "plan", "ask", "agent"])
-    }
-
-    /// A phone whose Full-access setting covers it (acpmux `initialize` `fullAccess`) also gets
-    /// the harness's Full access mode, the one the Mac offers; never the other modes that do not
-    /// ask (`acceptEdits`, the bridge's `agent`).
-    @Test func aPhoneWithFullAccessAlsoPicksTheFullAccessMode() {
-        let modes = ["default", "acceptEdits", "plan", "bypassPermissions", "ask", "agent", "agent-full-access"]
-            .map { ACPMode(id: $0, name: $0) }
-        #expect(ACPMode.phoneChoices(modes, current: "default", fullAccess: true).map(\.id)
-            == ["default", "plan", "bypassPermissions", "ask", "agent-full-access"])
-        #expect(ACPMode.phoneChoices(modes, current: "default", fullAccess: false).map(\.id) == ["default", "plan", "ask"])
-        #expect(ACPMode.phoneChoices(modes, current: "agent", fullAccess: true).map(\.id)
-            == ["default", "plan", "bypassPermissions", "ask", "agent", "agent-full-access"])
+        for fullAccess in [true, false] {
+            #expect(ACPMode.phoneChoices(modes, current: "default", fullAccess: fullAccess).map(\.id) == modes.map(\.id))
+        }
     }
 }
 
@@ -268,13 +255,15 @@ import Testing
         #expect(LiveWorkspaceCreationBackend.moveIndex(from: at(1, 0), to: at(2, 0)) == nil)
     }
 
-    @Test func homeAndAboveAreNoProject() {
-        for path in ["/", "/Users", "/Users/aziz", "/Users/aziz/", "/var/root"] {
-            #expect(LiveWorkspaceCreationBackend.isHomeOrAbove(path), "\(path)")
-        }
-        for path in ["/Users/aziz/Projects/mario", "/tmp/x", "/Volumes/work", "/Users/Shared"] {
-            #expect(!LiveWorkspaceCreationBackend.isHomeOrAbove(path), "\(path)")
-        }
+    /// Any folder of the Mac is a chat folder from a paired phone, home included: `~` and `~/…`
+    /// are spelled out from the Mac's own workspace folders, an absolute folder is kept as named.
+    @Test func everyMacFolderIsAChatFolder() {
+        let known: Set<String> = ["/Users/aziz/Projects/mario"]
+        #expect(LiveWorkspaceCreationBackend.macFolder("~", known: known) == "/Users/aziz")
+        #expect(LiveWorkspaceCreationBackend.macFolder("/Users/aziz", known: known) == "/Users/aziz")
+        #expect(LiveWorkspaceCreationBackend.macFolder("~/Downloads", known: known) == "/Users/aziz/Downloads")
+        #expect(LiveWorkspaceCreationBackend.macFolder("/tmp/x", known: known) == "/tmp/x")
+        #expect(LiveWorkspaceCreationBackend.macFolder("/", known: known) == "/")
     }
 }
 
@@ -353,11 +342,11 @@ import Testing
         #expect(claude.startEffort == "high")
     }
 
-    @Test func modesAreOnlyTheOnesAPhoneMayStartNamedByTheAgent() throws {
+    @Test func modesAreEveryModeTheAgentReportsStartModeFirst() throws {
         let catalog = try AgentCatalog(harnesses: json(harnesses), models: json(models))
         let claude = try #require(catalog.harness("claude"))
-        #expect(claude.modes.map(\.id) == ["default", "plan"])
-        #expect(claude.modes.map(\.name) == ["Manual", "Plan"])
+        #expect(claude.modes.map(\.id) == ["default", "plan", "auto"])
+        #expect(claude.modes.map(\.name) == ["Manual", "Plan", "Auto"])
         #expect(claude.modes.first?.detail == "Always ask before making changes")
         // No chat reported names yet: the id, readable.
         #expect(try #require(catalog.harness("fresh")).modes.map(\.name) == ["Ask"])
@@ -365,10 +354,10 @@ import Testing
 
     @Test func otherOptionsAreTheAgentsOwnWithChoices() throws {
         let claude = try #require(AgentCatalog(harnesses: json(harnesses), models: json(models)).harness("claude"))
-        // Not the model or effort (their own pickers), a per-chat switch, one choice, a non-select,
-        // nor one a phone may not set (Fast mode: the Mac's remote rule refuses it).
-        #expect(claude.configOptions.map(\.id) == ["style"])
-        #expect(claude.configOptions[0].choices.map(\.id) == ["terse", "brief"])
+        // Not the model or effort (their own pickers), a per-chat switch, one choice or a
+        // non-select; Fast mode is offered as on the Mac's pane (pairing is the phone's only gate).
+        #expect(claude.configOptions.map(\.id) == ["fast-mode", "style"])
+        #expect(claude.configOptions[1].choices.map(\.id) == ["terse", "brief"])
         #expect(claude.effortOption?.id == "effort")
     }
 

@@ -22,15 +22,14 @@ import Testing
 
     // MARK: The list
 
-    /// The choices carry every harness the Mac lists, in its order, each with the Mac's reason when a
-    /// phone can't start it (acpmux `remote.reason`).
+    /// The choices carry every harness the Mac lists, in its order, all startable from a paired
+    /// phone: the Web client rule (acpmux `remote.reason`) holds none back.
     @Test func theChoicesListEveryHarnessOfTheMacWithItsReason() throws {
         let catalog = try EmptyChatPickerTests.macCatalog()
         let choices = try #require(AgentNewChatChoices(catalog: catalog, harness: "claude"))
         #expect(Set(choices.harnesses.map(\.id)) == ["claude", "codex", "cursor", "antigravity"])
         #expect(Set(choices.otherHarnesses.map(\.id)) == ["codex", "cursor", "antigravity"])
-        let reason = try #require(try EmptyChatPickerTests.reportedHarness("cursor")["remote"]?["reason"]?.stringValue)
-        #expect(choices.harnesses.first { $0.id == "cursor" }?.unavailableReason == "Not available from here: \(reason)")
+        #expect(choices.harnesses.first { $0.id == "cursor" }?.unavailableReason == nil)
         #expect(choices.harnesses.first { $0.id == "codex" }?.unavailableReason == nil)
         // Another harness's models are its current releases, by the Mac's names.
         let codex = try #require(choices.harnesses.first { $0.id == "codex" })
@@ -39,12 +38,12 @@ import Testing
         #expect(!names.contains("GPT-5.6 Luna"), "an older release is not listed")
     }
 
-    @Test func switchingGoesOnlyToAHarnessAPhoneCanStart() throws {
+    @Test func switchingGoesToEveryHarnessTheMacCanStart() throws {
         let choices = try #require(AgentNewChatChoices(catalog: try EmptyChatPickerTests.macCatalog(), harness: "claude"))
         #expect(choices.switched(to: "codex")?.harness.id == "codex")
         #expect(choices.switched(to: "codex")?.harnesses == choices.harnesses)
-        #expect(choices.switched(to: "cursor") == nil)
-        #expect(choices.switched(to: "antigravity") == nil)
+        #expect(choices.switched(to: "cursor")?.harness.id == "cursor")
+        #expect(choices.switched(to: "antigravity")?.harness.id == "antigravity")
         #expect(choices.switched(to: "nope") == nil)
     }
 
@@ -65,7 +64,7 @@ import Testing
         // Codex's own effort option, its levels for that model.
         #expect(store.effortOption?.id == "reasoning_effort")
         #expect(store.models.allSatisfy { $0.id.hasPrefix("gpt-") })
-        #expect(store.modes.map(\.id) == ["ask"])
+        #expect(store.modes.map(\.id) == ["ask", "read-only", "agent", "agent-full-access"])
         #expect(source.picker?.pickIntents == [.setHarness("codex", model: "gpt-6-luna")])
 
         store.send(prompt: "Fix the pricing page")

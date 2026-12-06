@@ -294,13 +294,12 @@ public final class MacFolderBrowsing {
         return backend.folderSupport(on: macID) != .older
     }
 
-    /// The person chose Browse Folders… on a Mac: the alert the first time, else the browser.
+    /// The person chose Browse Folders… on a Mac: the browser at once. A paired phone sees the
+    /// Mac's folders with no second question (pairing is its only gate, 2026-12-05); only the
+    /// person's own Don't Allow for that Mac in Settings > Folders on Macs keeps it closed.
     public func browse(macID: String, macName: String) {
-        switch access.choice(for: macID) {
-        case .ask: asking = Ask(macID: macID, macName: macName)
-        case .allow: browsing = Session(macID: macID, macName: macName)
-        case .deny: break
-        }
+        guard access.choice(for: macID) != .deny else { return }
+        browsing = Session(macID: macID, macName: macName)
     }
 
     /// The person answered the alert (`ask`, else the one on screen). Allow opens the browser (which
@@ -320,7 +319,7 @@ public final class MacFolderBrowsing {
     /// The first listing of a browser session: makes sure the Mac holds this iPhone's grant
     /// (sending the person's Allow when it does not), then lists `path` (default home).
     public func open(_ path: String = "~", hidden: Bool = false, on macID: String, macName: String) async throws -> MacFolderListing {
-        guard access.choice(for: macID) == .allow else {
+        guard access.choice(for: macID) != .deny else {
             throw MacFolderError(code: "not_granted", message: String(localized: "Allow cmux to see folders on \(macName) in Settings > Folders on Macs."))
         }
         guard let backend else { throw MacFolderError(code: "offline", message: String(localized: "Not connected to \(macName).")) }
@@ -345,7 +344,7 @@ public final class MacFolderBrowsing {
         return try await worded(macName) {
             do {
                 return try await backend.listFolder(path, hidden: hidden, on: macID)
-            } catch let error as MacFolderError where error.code == "not_granted" && self.access.choice(for: macID) == .allow {
+            } catch let error as MacFolderError where error.code == "not_granted" && self.access.choice(for: macID) != .deny {
                 _ = try await backend.grantFolders(on: macID, trigger: self.trigger(for: macID))
                 return try await backend.listFolder(path, hidden: hidden, on: macID)
             }

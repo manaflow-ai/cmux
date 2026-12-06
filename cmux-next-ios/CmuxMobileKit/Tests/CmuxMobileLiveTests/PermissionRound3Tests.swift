@@ -5,22 +5,23 @@ import Foundation
 import Testing
 @testable import CmuxMobileLive
 
-/// Parity round 3: a phone offers only what acpmux accepts from it (allow once, deny), in the
+/// Parity round 3: a phone offers every option the agent sent, as the Mac pane does, in the
 /// Mac pane's words, and an ask answered on the Mac first closes instead of reopening.
 @MainActor
 @Suite struct PermissionRound3Tests {
     static let call = try! JSONDecoder().decode(ACPToolCall.self, from: Data(#"{"toolCallId":"c","title":"rm","kind":"execute"}"#.utf8))
 
-    @Test func phoneOffersOnlySingleUseOptions() {
+    @Test func phoneOffersEveryOptionTheAgentSent() {
         let options = [ACPPermissionOption(id: "allow_once", name: "Allow", kind: .allowOnce),
                        ACPPermissionOption(id: "allow_always", name: "Allow for this session", kind: .allowAlways),
                        ACPPermissionOption(id: "reject_once", name: "Reject", kind: .rejectOnce)]
         let request = ACPPermissionRequest(id: "p", toolCall: Self.call, options: options)
-        #expect(request.phoneOptions.map(\.id) == ["allow_once", "reject_once"])
-        #expect(request.phoneOptions.map(\.phoneLabel) == ["Allow once", "Deny"])
+        #expect(request.phoneOptions.map(\.id) == ["allow_once", "allow_always", "reject_once"])
+        #expect(request.phoneOptions.first?.phoneLabel == "Allow once")
+        #expect(request.phoneOptions.last?.phoneLabel == "Deny")
         // An option with its own words keeps them (AskUserQuestion's "Answer").
         #expect(ACPPermissionOption(id: "a", name: "Answer", kind: .allowOnce).phoneLabel == "Answer")
-        // Nothing single-use: keep what was offered, so acpmux's refusal says why.
+        // Only a lasting grant: offered as sent.
         let lasting = ACPPermissionRequest(id: "q", toolCall: Self.call, options: [options[1]])
         #expect(lasting.phoneOptions.map(\.id) == ["allow_always"])
         // A lasting Allow with a single-use Deny: not a lone Deny (review, round 3).

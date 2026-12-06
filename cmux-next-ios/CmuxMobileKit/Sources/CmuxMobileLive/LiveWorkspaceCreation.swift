@@ -124,11 +124,10 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
             return try await createUnboundChatWorkspace(start, cwd: cwd, request: request, placeholder: placeholder,
                                                         client: client, deadline: deadline)
         }
-        guard let cwd = Self.chatFolder(request.directory, known: folders) else {
+        // A New Task, or a Mac that starts the chat before the tab: any folder of the Mac, home
+        // included (a paired phone has the Mac app's own reach; pairing is its only gate).
+        guard let cwd = Self.macFolder(request.directory, known: folders) else {
             throw WorkspaceCreationError(Self.chatFolderRefusal, isForPerson: true)
-        }
-        guard !Self.isHomeOrAbove(cwd) else {
-            throw WorkspaceCreationError("Agent chats start in a project folder, not the home folder. Pick a project folder.", isForPerson: true)
         }
         // A Retry of a create whose answer was lost reuses the chat its first try started, so the
         // keyed tab it sends again names the same chat (the Mac replays it) and no second chat runs.
@@ -281,7 +280,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         var errorDescription: String? { message }
     }
 
-    nonisolated static let chatFolderRefusal = "Agent chats start in a folder that's open on the Mac. Open a workspace there first (New Workspace › Open Folder…), then start the chat."
+    nonisolated static let chatFolderRefusal = "Couldn't find that folder on the Mac. Pick it with Browse Folders…, then start the chat."
 
     /// The absolute folder for a chat workspace: `directory` as one of the Mac's
     /// workspace folders (`known`, absolute), matched as given or as the phone
@@ -382,7 +381,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
             if let task = request.task, task.launch == .terminal {
                 // New Task in a terminal: the agent's CLI, in the folder the `cd` line went to.
                 let folders = Set((sync.tree?.directories ?? [:]).values)
-                let cwd = Self.chatFolder(request.directory, known: folders) ?? request.directory ?? "~"
+                let cwd = Self.macFolder(request.directory, known: folders) ?? request.directory ?? "~"
                 do {
                     try await launchInTerminal(task, surface: surface, cwd: cwd, client: client)
                 } catch let uncertain as TerminalLaunchUncertain {
@@ -587,10 +586,6 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         guard let cwd = workspace.tabs.lazy.compactMap({ directories[$0.id] }).first else {
             throw WorkspaceCreationError(Self.startFolderUpdate, isForPerson: true)
         }
-        guard !Self.isHomeOrAbove(cwd) else {
-            throw WorkspaceCreationError("Open this workspace in a project folder, then try again.",
-                                         isForPerson: true)
-        }
         return try await startAgentSession(start, cwd: cwd, macID: workspace.macID)
     }
 
@@ -696,12 +691,10 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
                 "sessionId": .string(session), "configId": .string(choice.effortOption?.id ?? "effort"), "value": .string(effort),
             ])))
         }
-        // A chat started asking runs its first asking mode already. One started in the person's own
-        // start mode (an app tab) is moved to any mode its harness reports; acpmux's remote guard
-        // still refuses one this phone may not set.
-        if let mode = start.mode, startsAsking
-            ? mode != choice.askingModes.first && choice.askingModes.contains(mode)
-            : choice.askingModes.contains(mode) || choice.reportedModes.contains(where: { $0.id == mode }) {
+        // Any mode its harness offers, auto and bypass included (a paired phone sets what the Mac's
+        // pane sets). A chat started in its start mode already runs it.
+        if let mode = start.mode, choice.modes.contains(where: { $0.id == mode }),
+           !(startsAsking && mode == choice.askingModes.first) {
             requests.append(("session/set_mode", .object(["sessionId": .string(session), "modeId": .string(mode)])))
         }
         for (id, value) in start.options.sorted(by: { $0.key < $1.key }) {
@@ -740,15 +733,6 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         return "\(agent) isn't trusted in \(folder). Either: 1. On the Mac, open this workspace in cmux and choose Trust when it asks. "
             + "Or 2. Here, open this workspace's terminal, type claude, press Return, choose \u{201C}Yes, I trust this folder\u{201D}, then type /exit. "
             + "Then start the chat again."
-    }
-
-    /// `/`, `/Users`, or a home folder (`/Users/<name>`, `/var/root`): acpmux never starts a
-    /// remote chat there (`web_roots` drops the home folder and everything above it).
-    nonisolated static func isHomeOrAbove(_ path: String) -> Bool {
-        let parts = path.split(separator: "/").map(String.init)
-        if parts.isEmpty { return true }
-        if parts == ["var", "root"] || parts == ["var"] { return true }
-        return parts.first == "Users" && parts.count <= 2 && parts.last != "Shared"
     }
 
     /// `close-surface` on the Mac, then `close-terminal` for the tab's own
@@ -1582,6 +1566,22 @@ extension LiveWorkspaceCreationBackend {
         start.mode = picks.mode ?? start.mode
         start.options.merge(picks.options) { _, picked in picked }
         return start
+    }
+
+    /// Trusts `cwd` for agents on the Mac for the agent tab `tabID` (`agent-session-trust {surface,
+    /// cwd, level: trusted}`), as the Mac's pane's Trust does: a paired phone may (pairing is its
+    /// only gate). Throws the Mac's refusal in its words.
+    public func trustAppTabFolder(tabID: String, macID: String, cwd: String) async throws {
+        guard canManage(on: macID), let client = sync.daemon, let surface = sync.tree?.surfaces[tabID] else {
+            throw WorkspaceCreationError(Self.agentsAway, isForPerson: true)
+        }
+        do {
+            _ = try WorkspaceSync.check(await client.request("agent-session-trust", params: [
+                "surface": surface, "cwd": cwd, "level": "trusted",
+            ]))
+        } catch let error as DaemonReplyError {
+            throw WorkspaceCreationError(error.message, isForPerson: true)
+        }
     }
 
     nonisolated static func appTabStartParams(surface: Int, harness: String?, model: String?, cwd: String?,
