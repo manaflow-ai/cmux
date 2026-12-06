@@ -1,3 +1,5 @@
+import { nextEditionHref } from "@/app/lib/next-edition";
+
 // The sidebar of the cmux-next docs in the cmux NEXT copy of the site (/next/docs). Every page
 // in `nextDocPages` is in exactly one section; tests/next-edition-docs.test.tsx checks that.
 
@@ -17,3 +19,8 @@ export const nextDocSections: NextDocSection[] = [
   { title: "Machines", slugs: ["remote", "server", "cloud", "plans"] },
   { title: "How it works", slugs: ["architecture"] },
 ];
+
+/** The path of a cmux-next page in the cmux NEXT copy of the site: /next/docs, /next/docs/<slug>. */
+export function nextEditionDocHref(slug: string): string {
+  return nextEditionHref(slug === "getting-started" ? "/docs" : `/docs/${slug}`);
+}

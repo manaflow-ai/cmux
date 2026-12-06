@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { nextDocPages } from "../data/next-docs/pages";
-import { nextDocSections } from "../data/next-docs/sections";
-import { nextEditionDocHref } from "../app/[locale]/(landing)/docs/next/next-doc-view";
+import { nextDocSections, nextEditionDocHref } from "../data/next-docs/sections";
 
 describe("cmux NEXT docs at /next/docs", () => {
   test("every cmux-next page is in exactly one sidebar section", () => {

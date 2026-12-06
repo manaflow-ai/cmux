@@ -3,8 +3,7 @@ import { getMessages } from "next-intl/server";
 import { pruneClientMessages } from "@/i18n/client-messages";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { nextDocPage } from "@/data/next-docs/pages";
-import { nextDocSections } from "@/data/next-docs/sections";
-import { nextEditionDocHref } from "../../docs/next/next-doc-view";
+import { nextDocSections, nextEditionDocHref } from "@/data/next-docs/sections";
 import { NextDocsSidebar, type NextDocsSidebarSection } from "./next-docs-sidebar";
 
 // The cmux NEXT copy of the site stays out of search until it ships (app/lib/next-edition.ts).

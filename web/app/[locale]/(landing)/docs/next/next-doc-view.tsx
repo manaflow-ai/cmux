@@ -3,7 +3,7 @@ import { CodeBlock } from "@/app/[locale]/components/code-block";
 import { DocsHeading } from "@/app/[locale]/components/docs-heading";
 import { DocsLink } from "@/app/[locale]/components/docs-link";
 import { Link } from "@/i18n/navigation";
-import { nextEditionHref } from "@/app/lib/next-edition";
+import { nextEditionDocHref } from "@/data/next-docs/sections";
 import cliReference from "@/data/next-docs/cli-reference.generated.json";
 import paletteReference from "@/data/next-docs/palette-reference.generated.json";
 import settingsReference from "@/data/next-docs/settings-reference.generated.json";
@@ -21,11 +21,6 @@ import { baseDocsLocales } from "@/app/[locale]/components/docs-nav-items";
 import { docsChannel } from "@/app/lib/docs-channel";
 import { buildAlternates } from "@/i18n/seo";
 import { DocsSchema } from "../docs-schema";
-
-/** The path of a cmux-next page in the cmux NEXT copy of the site: /next/docs, /next/docs/<slug>. */
-export function nextEditionDocHref(slug: string): string {
-  return nextEditionHref(slug === "getting-started" ? "/docs" : `/docs/${slug}`);
-}
 
 /** Where this docs channel serves a cmux-next page: the nightly zone's public path, else /docs/next. */
 function nextDocChannelPath(slug: string): string {
