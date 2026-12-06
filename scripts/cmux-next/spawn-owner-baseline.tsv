@@ -100,7 +100,6 @@ cmux-tui/crates/acpmux/src/hub/pool/spare.rs	2
 cmux-tui/crates/acpmux/src/hub/presence.rs	1
 cmux-tui/crates/acpmux/src/hub/process_preview.rs	1
 cmux-tui/crates/acpmux/src/hub/profile_respawn.rs	1
-cmux-tui/crates/acpmux/src/hub/prompt_coach.rs	1
 cmux-tui/crates/acpmux/src/hub/question_replies.rs	1
 cmux-tui/crates/acpmux/src/hub/queue.rs	2
 cmux-tui/crates/acpmux/src/hub/races.rs	1

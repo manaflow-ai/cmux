@@ -31,6 +31,7 @@ import { setAttentionTabs } from "../needsYou/attentionTabs";
 import { openHarnessesPage } from "../harnesses/harnessesPage";
 import { type useEarlyNewTabContext, type useLostSharedPart, withHandshakeNewTab } from "../newtab/adoption";
 import { markMockPage, publishSessions } from "../newtab/chatStore";
+import { markDocumentBecameChat } from "../newtab/bootHandoff";
 import type { CloudStartPick } from "../newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
@@ -687,8 +688,9 @@ export function paneSnapshotEffect({
         if ((directClient.current?.selectedSession ?? "") !== cloudTool.sessionId) return;
         const rendered = paletteCommands.current;
         if (rendered.sessionId !== cloudTool.sessionId) return;
-        const open = rendered.commands[CLOUD_V2_TOOL_COMMANDS[cloudTool.tool]] as ((url?: string) => void) | undefined;
-        open?.(cloudTool.url);
+        // One argument: a browser's address, or the command a terminal runs first.
+        const open = rendered.commands[CLOUD_V2_TOOL_COMMANDS[cloudTool.tool]] as ((arg?: string) => void) | undefined;
+        open?.(cloudTool.tool === "terminal" ? cloudTool.run : cloudTool.url);
         return;
       }
       // Native palette rows carry the session id focused when queued. Handle them after the render
@@ -1760,10 +1762,11 @@ export function paneSnapshotEffect({
       });
       connectedAt = Date.now();
       // A mock session is not one the host can reopen.
-      const persistSession = (sessionId?: string) =>
-        sessionId && !mock
-          ? callNative("chat.persistSession", { sessionId }).catch(() => undefined)
-          : Promise.resolve();
+      const persistSession = (sessionId?: string) => {
+        if (!sessionId || mock) return Promise.resolve();
+        markDocumentBecameChat();
+        return callNative("chat.persistSession", { sessionId }).catch(() => undefined);
+      };
       // A chat this client adopts later (live-chat choice, adopt retried after Trust).
       client.onAdopted = (sessionId) => void persistSession(sessionId);
       /// Opens a chat this one made in its own tab (`chat.openTab`); false when the host opens none.
@@ -2516,9 +2519,6 @@ export function paneSnapshotEffect({
           );
         },
         "chat.recap.dismiss": async ({ rowId, key }) => client.dismissRecap(String(rowId), String(key)),
-        // The prompt coach card's × (conversation/PromptCoachCard.tsx).
-        "chat.coach.dismiss": async ({ rowId, sessionId }) =>
-          client.dismissPromptCoach(String(rowId), String(sessionId)),
         // Accept or Dismiss on a memory offer's facts (conversation/MemoryOfferCard.tsx).
         "chat.memory.resolve": async ({ offerId, accept, dismiss }) =>
           client.resolveMemory(

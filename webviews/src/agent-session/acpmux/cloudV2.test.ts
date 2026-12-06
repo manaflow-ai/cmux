@@ -207,6 +207,22 @@ describe("a v2 chat's Cloud browser", () => {
     });
   });
 
+  test("a route that carries every host says so to the app, and only a literal true does", () => {
+    const every = { ...route, egress: true as const };
+    expect(cloudV2Meta({ "cmux.cloud": { backend: "v2", browser: every } })?.browser).toEqual(every);
+    expect(cloudV2Meta({ "cmux.cloud": { backend: "v2", browser: { ...route, egress: "yes" } } })?.browser).toEqual(
+      route,
+    );
+    const open = cloudV2BrowserOpen({ harness: "cloud-v2", cloudV2: { browser: every } }, "Cloud");
+    expect(typeof open === "object" && open.machine.proxy).toEqual({
+      host: "127.0.0.1",
+      port: 41000,
+      username: "v2-ab",
+      password: "s".repeat(64),
+      egress: true,
+    });
+  });
+
   test("a v2 chat with no route yet opens nothing; any other chat keeps the app's own Browser", () => {
     expect(cloudV2BrowserOpen({ harness: "cloud-v2", cloudV2: {} }, "Cloud")).toBe("starting");
     expect(cloudV2BrowserOpen({ harness: "cloud-v2" }, "Cloud")).toBe("starting");
@@ -322,6 +338,32 @@ test("a v2 chat's machine reads as a machine record: its size by name and number
   ).toEqual({ id: "", name: "4xl", stage: "", size: { cpu: 64 } });
 });
 
+test("a command typed for a v2 chat's terminal rides to the bridge as --run, in the argv and in the typed line", () => {
+  const cloudV2 = {
+    machineId: "m_1",
+    terminal: "/bridge term --thread th_1",
+    terminalArgv: ["/bridge", "term", "--thread", "th_1"],
+  };
+  expect(cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2 }, "Cloud", " echo it's | wc ")).toEqual({
+    kind: "terminal",
+    text: "clear; exec /bridge term --thread th_1 --run 'echo it'\\''s | wc'",
+    run: true,
+    machine: { id: "m_1", name: "Cloud", argv: ["/bridge", "term", "--thread", "th_1", "--run", "echo it's | wc"] },
+  });
+  // Nothing typed: the terminal as before.
+  expect(cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2 }, "Cloud", "  ")?.machine.argv).toEqual(
+    cloudV2.terminalArgv,
+  );
+  // The App's command names it after the chat; a `|` in it is the command's own.
+  expect(cloudV2ToolCommand("cloudTool:terminal|s-1|ls -la | head")).toEqual({
+    tool: "terminal",
+    sessionId: "s-1",
+    run: "ls -la | head",
+  });
+  expect(cloudV2ToolCommand("cloudTool:terminal|s-1")).toEqual({ tool: "terminal", sessionId: "s-1" });
+  expect(cloudV2ToolCommand("cloudTool:browser|s-1|ls")).toEqual({ tool: "browser", sessionId: "s-1" });
+});
+
 test("a v2 chat's Terminal opens its machine's shell as a Cloud terminal: named, cleared, and the shell itself", () => {
   const summary = {
     harness: "cloud-v2",
@@ -343,6 +385,29 @@ test("a v2 chat's Terminal opens its machine's shell as a Cloud terminal: named,
     id: "cloud",
     name: "Cloud",
   });
+  // The bridge's argv rides with the machine: the App runs it as the tab's program and types nothing.
+  const meta = cloudV2Meta({
+    "cmux.cloud": {
+      backend: "v2",
+      machineId: "m_1",
+      terminal: "env A='b c' /bridge term --clear --thread th_1",
+      terminalArgv: ["/usr/bin/env", "A=b c", "/bridge", "term", "--thread", "th_1"],
+    },
+  });
+  expect(cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2: meta }, "machine-9")).toEqual({
+    kind: "terminal",
+    text: "clear; exec env A='b c' /bridge term --clear --thread th_1",
+    run: true,
+    machine: {
+      id: "m_1",
+      name: "machine-9",
+      argv: ["/usr/bin/env", "A=b c", "/bridge", "term", "--thread", "th_1"],
+    },
+  });
+  // An argv that is not a list of strings is dropped: the typed command still opens the terminal.
+  expect(
+    cloudV2Meta({ "cmux.cloud": { backend: "v2", terminal: "t", terminalArgv: ["/bridge", 1] } })?.terminalArgv,
+  ).toBeUndefined();
   // No shell to open yet, or not a v2 chat: nothing.
   expect(cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2: {} }, "Cloud")).toBeUndefined();
   expect(cloudV2TerminalOpen({ harness: "claude", cloudV2: { terminal: "term" } }, "Cloud")).toBeUndefined();
@@ -363,10 +428,11 @@ test("the App's native opens name the tool, the chat and a browser's web address
     sessionId: "s-1",
     url: "http://localhost:3000/a|b",
   });
-  // A terminal takes no address; a browser takes web addresses only.
+  // A terminal takes no address: what follows its chat is the command it runs. A browser takes web addresses only.
   expect(cloudV2ToolCommand("cloudTool:terminal|s-1|http://localhost:3000")).toEqual({
     tool: "terminal",
     sessionId: "s-1",
+    run: "http://localhost:3000",
   });
   expect(cloudV2ToolCommand("cloudTool:browser|s-1|file:///etc/hosts")).toEqual({ tool: "browser", sessionId: "s-1" });
   // Any other command, an unknown tool, or no chat: not this command.
@@ -408,4 +474,28 @@ test("a clone failure names the GitHub repository, never the machine's loopback 
       details: { reason: "repo_clone_failed" },
     }),
   ).toMatchObject({ message: "clone of github.com/acme/app failed" });
+});
+
+test("on: a start with no model login is never refused here; the included model goes to the bridge as picked", async () => {
+  // Zero setup (included inference): whether a model login is needed is the backend's answer (it runs the plan's
+  // included model when there is none). The page has no Set up Cloud pre-empt of its own: the start goes to the
+  // bridge whatever this Mac has connected, so a person with no login gets no card from the page.
+  const v2 = port();
+  const answer = await cloudV2Start(v2.value)({
+    task: "fix it",
+    home: true,
+    harness: "claude",
+    model: "particle-ai/particle-1",
+  });
+  expect(answer).toEqual({ ok: true });
+  expect(v2.opened[0]?.[2].model).toBe("claude/particle-ai/particle-1");
+  expect(v2.sent).toEqual([{ text: "fix it", chips: 0 }]);
+  // The first Cloud's client-side gate (cloudServed.ts readyGatedCloudCall: refuse at once when no connection
+  // serves the family) is in front of no start, and the Cloud picker gates no v2 entry on what this Mac serves.
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  expect(readFileSync(join(import.meta.dir, "App.tsx"), "utf8")).not.toMatch(/readyGatedCloudCall\(/);
+  expect(readFileSync(join(import.meta.dir, "ComposerPickers.tsx"), "utf8")).toMatch(
+    /const legacyCloud = onCloud && !cloudServed && !v2;/,
+  );
 });

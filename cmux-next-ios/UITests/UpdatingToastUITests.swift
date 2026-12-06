@@ -1,26 +1,25 @@
 import XCTest
 
-/// "Updating…" is the app's one top toast, the one "Reconnecting…" uses (Aziz, 2026-12-05, Home on
+/// "Updating…" is the app's one top toast, the one "Reconnecting…" uses (Aziz, 2026-12-05, the old Home on
 /// his TestFlight build with an "Updating…" capsule and spinner floating over the tab bar: "also the
 /// updating chip below is redundant ui. we already have a toast in the app that's also used in chief
 /// and says "Reconnecting", so we should use that same toast as well when updating is happening").
 ///
-/// On `-cmux-mobile-demo updating-home|updating-workspaces` (DemoDriver+UpdatingToast.swift): the list's
+/// On `-cmux-mobile-demo updating-workspaces` (DemoDriver+UpdatingToast.swift): the list's
 /// rows become rows kept from an earlier read at an instant this test picks (`CMUX_MOBILE_DEMO_UPDATE_AT`,
 /// the wall clock the simulator shares with the runner), and the list answers
 /// `CMUX_MOBILE_DEMO_UPDATE_SECONDS` after it. Each case looks at the screen every quarter second or so,
 /// times each look from that instant, and checks:
-/// - no "Updating…" anywhere but the top toast: not Home's chip over the tab bar (`home.note.updating`),
-///   not Workspaces' subtitle (each look reads one snapshot of the screen; a stray counts on two looks
+/// - no "Updating…" anywhere but the top toast: not a chip over the tab bar, not Workspaces' subtitle (each look reads one snapshot of the screen; a stray counts on two looks
 ///   in a row, since the toast's text can show a frame before the toast as it comes in);
 /// - the toast waits the shared 10 s bound (`QuietStatusGate.threshold`; it has nothing to tap): no look
 ///   shows it before 9 s, a look between 3 s and 9 s shows nothing, it shows by 13.5 s (the bound and a
 ///   busy host's slack), and it goes once the list answers; a list that answers in 4 s says nothing;
-/// - the toast is at the top and covers nothing: Home's list moves down by at least its height (its
-///   first pinned chat, `home.pin.stress-0`), and on Workspaces it floats above the first row's text;
+/// - the toast is at the top and covers nothing: the list moves down by at least its height
+///   (Workspaces' first row, since T40);
 /// - VoiceOver hears "Updating…" once while it stays up (`CMUX_MOBILE_ANNOUNCEMENT_PROBE`);
-/// - "Reconnecting…" and "Updating…" at once show only "Reconnecting…";
-/// - a pull to refresh shows only its wheel: the toast goes while the wheel turns (#74996).
+/// - "Reconnecting…" and "Updating…" at once show only "Reconnecting…".
+/// The Chief tab (2026-12-06) is a conversation, not a list: its cases went with Home's list.
 /// Each case attaches named frames (`updating-<page>-<step>-<look>`) and its timeline
 /// (`…-timeline`, also printed as an `UPDATING-TOAST` line).
 final class UpdatingToastUITests: XCTestCase {
@@ -36,30 +35,22 @@ final class UpdatingToastUITests: XCTestCase {
         continueAfterFailure = true
     }
 
-    @MainActor func testHomeSaysUpdatingInTheTopToastLight() { slow(.home, "light") }
-    @MainActor func testHomeSaysUpdatingInTheTopToastDark() { slow(.home, "dark") }
     @MainActor func testWorkspacesSaysUpdatingInTheTopToastLight() { slow(.workspaces, "light") }
     @MainActor func testWorkspacesSaysUpdatingInTheTopToastDark() { slow(.workspaces, "dark") }
 
-    /// A list that answers in 4 s: nothing says it updated, light and dark, on both pages.
+    /// A list that answers in 4 s: nothing says it updated, light and dark.
     @MainActor func testAQuickRefreshSaysNothing() {
-        for page in [Page.home, .workspaces] {
-            for look in ["light", "dark"] { quick(page, look) }
-        }
+        for look in ["light", "dark"] { quick(.workspaces, look) }
     }
 
     /// The shell's "Reconnecting…" over Workspaces while its rows update: one toast, Reconnecting.
     @MainActor func testReconnectingWinsOverUpdatingLight() { reconnectingWins("light") }
     @MainActor func testReconnectingWinsOverUpdatingDark() { reconnectingWins("dark") }
 
-    /// A pull to refresh on Home while "Updating…" shows: only the wheel while it turns.
-    @MainActor func testAPullShowsOnlyItsWheelLight() { pull("light") }
-    @MainActor func testAPullShowsOnlyItsWheelDark() { pull("dark") }
-
     // MARK: Cases
 
     enum Page: String {
-        case home, workspaces
+        case workspaces
 
         var demo: String { "updating-\(rawValue)" }
         var toastID: String { "\(rawValue).updating" }
@@ -165,40 +156,6 @@ final class UpdatingToastUITests: XCTestCase {
         XCTAssertNil(line.strayAt, "\(name): \"Updating…\" outside the top toast at \(f(line.strayAt)) s (\(line.strayWhere ?? "?"))")
     }
 
-    @MainActor
-    private func pull(_ look: String) {
-        let name = "updating-home-pull"
-        let (app, start) = launch(.home, look, updateSeconds: 90, refreshSeconds: 8)
-        defer { app.terminate() }
-        let toast = app.descendants(matching: .any)[Page.home.toastID]
-        guard toast.waitForExistence(timeout: max(5, start.timeIntervalSinceNow) + 20) else {
-            attach(app, "\(name)-missing-\(look)")
-            XCTFail("\(name): the top toast never said Updating…\n\(app.debugDescription)")
-            return
-        }
-        settle(0.6)
-        attach(app, "\(name)-0-showing-\(look)")
-        fullPull(app)
-        // While the wheel turns (the rig's read takes 8 s), the toast is gone: read before any frame.
-        var gone = false
-        for _ in 0..<12 where !gone {
-            gone = !toast.exists
-            if !gone { settle(0.25) }
-        }
-        let during = readout(app)
-        attach(app, "\(name)-1-pulling-\(look)")
-        XCTAssertTrue(during.contains("refreshing=true"), "\(name): the wheel stopped before the toast was read; \(during)")
-        XCTAssertTrue(gone, "\(name): Updating… stayed beside the pull's wheel; \(during)")
-        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "Reconnecting")).firstMatch.exists,
-                       "\(name): a pull to refresh showed Reconnecting…")
-        // The pull's read ends and the rows are still the kept ones: the toast says it again.
-        XCTAssertTrue(toast.waitForExistence(timeout: 20), "\(name): Updating… did not come back after the pull")
-        settle(0.6)
-        attach(app, "\(name)-2-after-\(look)")
-        note(name + "-" + look, "start=\(String(format: "%.3f", start.timeIntervalSince1970)) at=\(f(-start.timeIntervalSinceNow)) "
-             + "during=\(during) announced=\(announcements(app))")
-    }
-
     // MARK: Looks
 
     /// What the screen showed, look by look, in seconds after the update started.
@@ -227,7 +184,7 @@ final class UpdatingToastUITests: XCTestCase {
             let rows: Bool
             /// The toast's frame, nil when it is not on screen.
             let toast: CGRect?
-            /// The top of the list's first item: Home's first pinned chat, Workspaces' first row.
+            /// The top of the list's first item: Workspaces' first row.
             var firstTop: CGFloat?
         }
 
@@ -245,14 +202,14 @@ final class UpdatingToastUITests: XCTestCase {
             }
             var all: [XCUIElementSnapshot] = []
             Self.flatten(root, into: &all)
-            let rows = all.contains { page == .home ? $0.identifier == "home.row.stress-4" : $0.identifier.hasPrefix("workspace.row.") }
+            let rows = all.contains { $0.identifier.hasPrefix("workspace.row.") }
             if rows, rowsAt == nil, t >= 0 { rowsAt = t }
             let toast = all.first { $0.identifier == page.toastID }
             let shows = toast != nil
             if shows, toastAt == nil { toastAt = t }
             if !shows, toastAt != nil, toastGoneAt == nil { toastGoneAt = t }
             if !shows, quietLookAt == nil, t >= 3, t < UpdatingToastUITests.quietFor { quietLookAt = t }
-            // "Updating…" anywhere else: Home's chip, Workspaces' subtitle, a second toast. The toast's
+            // "Updating…" anywhere else: a chip, Workspaces' subtitle, a second toast. The toast's
             // own text is an element inside its frame. As the toast comes in, its text can show a frame
             // before the toast carries its identifier, so a stray counts only on two looks in a row
             // (the chip and the subtitle stayed for seconds).
@@ -277,7 +234,7 @@ final class UpdatingToastUITests: XCTestCase {
                     strayFirstSeen = nil
                 }
             }
-            let first = all.first { page == .home ? $0.identifier == "home.pin.stress-0" : $0.identifier.hasPrefix("workspace.row.") }
+            let first = all.first { $0.identifier.hasPrefix("workspace.row.") }
             return Look(t: t, rows: rows, toast: toast?.frame, firstTop: first?.frame.minY)
         }
 
@@ -303,8 +260,7 @@ final class UpdatingToastUITests: XCTestCase {
             return
         }
         let frame = toast.frame
-        let first = page == .home ? app.buttons["home.pin.stress-0"]
-            : app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace.row.")).firstMatch
+        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace.row.")).firstMatch
         let firstFrame = (try? first.snapshot())?.frame
         let screen = app.frame.height
         note("\(name)-place", "toast=\(Int(frame.minY))-\(Int(frame.maxY)) x=\(Int(frame.minX))-\(Int(frame.maxX)) "
@@ -315,20 +271,16 @@ final class UpdatingToastUITests: XCTestCase {
             XCTFail("\(name): no first item to place the toast against\n\(app.debugDescription)")
             return
         }
-        if page == .home {
-            // Home's list makes room for its toast (`cmuxMobileBanner`'s inset): its first pinned chat
-            // moved down by at least the toast's height.
-            if let topBefore {
-                XCTAssertGreaterThanOrEqual(firstFrame.minY - topBefore, frame.height - 1,
-                                            "\(name): the list moved \(Int(firstFrame.minY - topBefore)) pt for a \(Int(frame.height)) pt toast")
-            } else {
-                XCTFail("\(name): no look before the toast measured the first pinned chat")
-            }
+        // The list makes room for its toast (`cmuxMobileBanner`'s inset; Workspaces' since T40, whose
+        // floating toast covered "Needs You" at large type, SPEC 7.4): at its top, the first item moved
+        // down by at least the toast's height, and the toast covers none of it.
+        if let topBefore {
+            XCTAssertGreaterThanOrEqual(firstFrame.minY - topBefore, frame.height - 1,
+                                        "\(name): the list moved \(Int(firstFrame.minY - topBefore)) pt for a \(Int(frame.height)) pt toast")
         } else {
-            // Workspaces' toast floats over the list's top, as its Reconnecting… does (SPEC 7.4: the
-            // rows stay put when it comes and goes), over the section's title: never the row's text.
-            XCTAssertLessThan(frame.maxY, firstFrame.midY, "\(name): the toast covers the first row's text")
+            XCTFail("\(name): no look before the toast measured the first item")
         }
+        XCTAssertLessThan(frame.maxY, firstFrame.midY, "\(name): the toast covers the first item's text")
         XCTAssertTrue(toast.label.contains("Updating"), "\(name): the toast says \(toast.label)")
     }
 
@@ -336,8 +288,7 @@ final class UpdatingToastUITests: XCTestCase {
 
     /// Launches the scene with its update starting ``startLead`` from now; returns that instant.
     @MainActor
-    private func launch(_ page: Page, _ look: String, updateSeconds: Double, refreshSeconds: Double? = nil,
-                        banner: String? = nil) -> (XCUIApplication, Date) {
+    private func launch(_ page: Page, _ look: String, updateSeconds: Double, banner: String? = nil) -> (XCUIApplication, Date) {
         XCUIDevice.shared.orientation = .portrait
         let start = Date().addingTimeInterval(Self.startLead)
         let app = XCUIApplication()
@@ -345,7 +296,6 @@ final class UpdatingToastUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_ANNOUNCEMENT_PROBE"] = "1"
         app.launchEnvironment["CMUX_MOBILE_DEMO_UPDATE_AT"] = String(start.timeIntervalSince1970)
         app.launchEnvironment["CMUX_MOBILE_DEMO_UPDATE_SECONDS"] = "\(updateSeconds)"
-        if let refreshSeconds { app.launchEnvironment["CMUX_MOBILE_LIST_REFRESH_SECONDS"] = "\(refreshSeconds)" }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", look, "-cmux-mobile-demo", page.demo]
         if let banner { app.launchArguments += ["-cmux-mobile-banner-demo", banner] }
@@ -365,22 +315,6 @@ final class UpdatingToastUITests: XCTestCase {
 
     private func count(_ word: String, in text: String) -> Int {
         text.components(separatedBy: word).count - 1
-    }
-
-    /// From the top of the list to the bottom of the screen, slowly, then let go
-    /// (HomePullToRefreshUITests' full pull).
-    @MainActor
-    private func fullPull(_ app: XCUIApplication) {
-        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.33, dy: 0.25))
-        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.33, dy: 0.995))
-        top.press(forDuration: 0.1, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 0.3)
-    }
-
-    /// The pull control's own state (DEBUG, with the rig's refresh).
-    @MainActor
-    private func readout(_ app: XCUIApplication) -> String {
-        let element = app.descendants(matching: .any)["list.pullToRefresh.readout"]
-        return element.exists ? "readout: \(element.value as? String ?? "?")" : "readout: missing"
     }
 
     private func settle(_ seconds: TimeInterval) {
