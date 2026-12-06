@@ -58,6 +58,9 @@ struct PagedTabStrip: View {
     var entries: [StripEntry]
     var activeID: String?
     var restToken: Int = 0
+    /// Bumped to open the active chip's menu as a tap on it does (the page menu's ≡ made a second
+    /// way into the chip's menu, `TabsDataSource.pageMenuOpensTabDrawer`).
+    var drawerToken: Int = 0
     /// The strip's frame in the toolbar (screen points) and the screen width: the active chip is
     /// centered on the screen.
     var frame: CGRect
@@ -170,7 +173,7 @@ struct PagedTabStrip: View {
     /// A hold on the strip opens the quick slide (the scrubber, the dock).
     private var holdOpens: Bool { quickMode == .scrub || quickMode == .dock }
 
-    init(entries: [StripEntry], activeID: String?, restToken: Int = 0, frame: CGRect, screenWidth: CGFloat,
+    init(entries: [StripEntry], activeID: String?, restToken: Int = 0, drawerToken: Int = 0, frame: CGRect, screenWidth: CGFloat,
          onMove: @escaping (CGFloat) -> Void, onRelease: @escaping (Int) -> Void, onActiveTap: @escaping () -> Void,
          activeMenu: @escaping () -> [[TabsKitMenuItem]] = { [] }, newTabIsPage: Bool = false, newTabMenu: [TabsKitNewTabOption]? = nil,
          onNewTabPick: @escaping (TabsKitNewTabOption) -> Void = { _ in }, onNewTabMenuDismiss: @escaping () -> Void = {},
@@ -178,6 +181,7 @@ struct PagedTabStrip: View {
         self.entries = entries
         self.activeID = activeID
         self.restToken = restToken
+        self.drawerToken = drawerToken
         self.frame = frame
         self.screenWidth = screenWidth
         self.onMove = onMove
@@ -353,6 +357,12 @@ struct PagedTabStrip: View {
                 tapStart = nil
                 tapDown = nil
             }
+        }
+        .onChange(of: drawerToken) { _, _ in
+            // Only from a strip at rest on a tab's chip, as a tap on that chip: its menu.
+            guard dragBase == nil, activeID != Self.newTabID else { return }
+            trace = "menu from the page menu"
+            menuRequest += 1
         }
         .onChange(of: dragLive) { _, live in
             // A cancelled drag leaves `dragBase` set: the row would stop following the active tab.

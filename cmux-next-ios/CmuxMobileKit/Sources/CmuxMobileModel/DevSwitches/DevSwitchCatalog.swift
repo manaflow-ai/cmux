@@ -41,5 +41,6 @@ extension DevSwitches {
         .browserKeybar,
         .onboardingPermissions,
         .tabsContentPaging,
+        .tabsPageMenu,
     ]
 }
