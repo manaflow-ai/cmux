@@ -39,10 +39,19 @@ cat > "$APPCAST" <<'XML'
 </rss>
 XML
 
+plist_with_build() {
+  local value="$1"
+  local file="$TMP_DIR/Info-$value.plist"
+  printf '\t<key>CFBundleShortVersionString</key>\n\t<string>$(MARKETING_VERSION)</string>\n\t<key>CFBundleVersion</key>\n\t<string>%s</string>\n' "$value" > "$file"
+  printf '%s' "$file"
+}
+UNPINNED="$(plist_with_build '$(CURRENT_PROJECT_VERSION)')"
+
 run_guard() {
-  local mode="$1" project="$2" appcast="$3"
+  local mode="$1" project="$2" appcast="$3" plist="${4:-$UNPINNED}"
   CMUX_SPARKLE_MONOTONIC_MODE="$mode" \
   CMUX_SPARKLE_PROJECT_FILE="$project" \
+  CMUX_SPARKLE_INFO_PLIST="$plist" \
   CMUX_SPARKLE_APPCAST_URL="$appcast" \
   CMUX_SPARKLE_APPCAST_RETRIES=0 \
   CMUX_SPARKLE_APPCAST_RETRY_DELAY=0 \
@@ -63,7 +72,7 @@ if ! grep -q "must be strictly greater than" <<<"$output"; then
 fi
 
 # The default is enforce, so callers that pass no mode (release-pretag-guard.sh) still fail.
-if CMUX_SPARKLE_PROJECT_FILE="$STALE" CMUX_SPARKLE_APPCAST_URL="file://$APPCAST" "$GUARD" >/dev/null 2>&1; then
+if CMUX_SPARKLE_PROJECT_FILE="$STALE" CMUX_SPARKLE_INFO_PLIST="$UNPINNED" CMUX_SPARKLE_APPCAST_URL="file://$APPCAST" "$GUARD" >/dev/null 2>&1; then
   echo "FAIL: the guard must enforce by default" >&2
   exit 1
 fi
@@ -105,7 +114,7 @@ if ! grep -q "^FAIL: could not fetch the latest published Sparkle build" <<<"$ou
   echo "FAIL: enforce mode did not explain the unreachable appcast: $output" >&2
   exit 1
 fi
-if CMUX_SPARKLE_PROJECT_FILE="$FRESH" CMUX_SPARKLE_APPCAST_URL="file://$TMP_DIR/missing-appcast.xml" \
+if CMUX_SPARKLE_PROJECT_FILE="$FRESH" CMUX_SPARKLE_INFO_PLIST="$UNPINNED" CMUX_SPARKLE_APPCAST_URL="file://$TMP_DIR/missing-appcast.xml" \
    CMUX_SPARKLE_APPCAST_RETRIES=0 CMUX_SPARKLE_APPCAST_RETRY_DELAY=0 "$GUARD" >/dev/null 2>&1; then
   echo "FAIL: the default mode must fail closed on an unreachable appcast" >&2
   exit 1
@@ -116,6 +125,22 @@ if ! output="$(run_guard warn "$STALE" "file://$TMP_DIR/missing-appcast.xml" 2>&
 fi
 if ! grep -q "PASS (soft)" <<<"$output"; then
   echo "FAIL: warn mode did not soft-pass the unreachable appcast: $output" >&2
+  exit 1
+fi
+
+# A release candidate pins CFBundleVersion in Info.plist and keeps the pbxproj
+# (scripts/cmux-next/release_candidate.py): the pinned number is what ships, so a
+# tag of the RC commit passes on it, and a stale pin still fails.
+if ! output="$(run_guard enforce "$STALE" "file://$APPCAST" "$(plist_with_build 251)" 2>&1)"; then
+  echo "FAIL: enforce mode rejected a release candidate whose Info.plist pins a newer build: $output" >&2
+  exit 1
+fi
+if ! grep -q "^PASS: local CURRENT_PROJECT_VERSION=251 > published Sparkle build=250" <<<"$output"; then
+  echo "FAIL: the guard did not compare the pinned Info.plist build: $output" >&2
+  exit 1
+fi
+if run_guard enforce "$FRESH" "file://$APPCAST" "$(plist_with_build 250)" >/dev/null 2>&1; then
+  echo "FAIL: enforce mode accepted a stale pinned Info.plist build over a newer pbxproj" >&2
   exit 1
 fi
 

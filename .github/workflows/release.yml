@@ -20,6 +20,10 @@ env:
 jobs:
   generate-ios-screenshots:
     name: Generate iOS App Store screenshots
+    # Skip iOS simulator capture on cmux-next macOS RC dry runs (workflow_dispatch on rc/cmux-next-*):
+    # release_candidate.py publish ignores the screenshot job, and running a 9-language iOS capture
+    # on every RC burns shared macOS runner capacity. Tag pushes (v*) and all other runs keep it.
+    if: ${{ !(github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/rc/cmux-next-')) }}
     # Runs alongside the macOS build so every stable tag still ships screenshot
     # artifacts captured at the exact release ref. It is deliberately not a
     # dependency of build-sign-notarize: the DMG consumes nothing from it, and a
@@ -752,13 +756,17 @@ jobs:
           APP_PLIST="build-universal/Build/Products/Release/cmux.app/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Delete :SUPublicEDKey" "$APP_PLIST" >/dev/null 2>&1 || true
           /usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "$APP_PLIST" >/dev/null 2>&1 || true
+          /usr/libexec/PlistBuddy -c "Delete :CMUXCommit" "$APP_PLIST" >/dev/null 2>&1 || true
           echo "Adding SUPublicEDKey to Info.plist..."
           /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string ${SPARKLE_PUBLIC_KEY}" "$APP_PLIST"
           echo "Adding SUFeedURL to Info.plist..."
           /usr/libexec/PlistBuddy -c "Add :SUFeedURL string https://github.com/manaflow-ai/cmux/releases/latest/download/appcast.xml" "$APP_PLIST"
+          echo "Adding CMUXCommit to Info.plist..."
+          /usr/libexec/PlistBuddy -c "Add :CMUXCommit string ${GITHUB_SHA}" "$APP_PLIST"
           echo "Verifying:"
           /usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" "$APP_PLIST"
           /usr/libexec/PlistBuddy -c "Print :SUFeedURL" "$APP_PLIST"
+          /usr/libexec/PlistBuddy -c "Print :CMUXCommit" "$APP_PLIST"
 
       - name: Embed release provisioning profile
         if: steps.guard_release_assets.outputs.skip_all != 'true'
