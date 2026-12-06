@@ -11,6 +11,17 @@ design/agent-icons/svg/. Outputs:
 - cmux-tui/crates/acpmux/src/chats/brand/table.rs (the id table only: acpmux sends each chat's
   brand, so clients do no per-chat lookup)
 
+A brand whose owner fills its mark with blurred color shapes (Antigravity) also has
+design/agent-icons/glows/<brand>.svg (scripts/agent-icons/import.py writes it from the owner's
+full-color file): each shape's path, fill and Gaussian blur, laid over the mark in the brand style.
+
+The checks also hold the harness profiles to the catalog (cmux-tui/crates/acpmux/harnesses/*.toml):
+every harness is a manifest agent, and its `icon` is that agent's mark (or, for an agent with no
+mark, a built-in glyph). An agent that draws another product's mark says why (`sharedMark`); one
+with no mark says why (`note`). Every mark an agent draws fills its view box and is centered in
+it, so marks share one optical size in tabs, rows and pickers. Marks are vector paths only: they
+draw crisp at every size and scale, so no @1x/@2x/@3x rasters exist to fall out of date.
+
 Each SVG must be minimal: only <svg viewBox fill="currentColor"> and <path> children with d,
 fill-rule, opacity, or fill="none" stroke="currentColor" stroke-width. Path data is normalized
 to absolute M, L, C and Z, so both platforms draw it with a trivial parser and no SVG engine.
@@ -18,6 +29,7 @@ Run with --check to fail when an output is out of date or an SVG breaks the rule
 """
 import argparse
 import importlib.util
+import tomllib
 import json
 import math
 import re
@@ -38,6 +50,13 @@ SVG_NS = "{http://www.w3.org/2000/svg}"
 # Agent's portrait) that turns into a dark shape at that size, so it must have `small` art.
 SMALL_POINT_SIZE = 16
 TRACED_SEGMENTS = 1000
+HARNESSES = REPO / "cmux-tui/crates/acpmux/harnesses"
+# Built-in glyphs a harness profile may name instead of a mark (acpmux config::harness_icon::GLYPHS).
+GLYPHS = ("terminal", "generic")
+# A mark's art (its `small` art when it has one) must span at least this share of its view box
+# along the longer side, centered within CENTER_TOLERANCE: the crop is the glyph, not the owner's canvas.
+MIN_FILL = 0.95
+CENTER_TOLERANCE = 0.03
 HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 ID = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
@@ -118,6 +137,38 @@ def read_svg(brand_id, suffix=""):
     return text, view_box, paths
 
 
+def read_glows(brand_id, view_box):
+    """glows/<brand>.svg: <path d fill="#RRGGBB" filter="url(#id)"> over <filter><feGaussianBlur>."""
+    path = SOURCE / "glows" / f"{brand_id}.svg"
+    where = path.relative_to(REPO)
+    if not path.exists():
+        raise SourceError(f"{where} is missing (scripts/agent-icons/import.py writes it)")
+    root = ET.fromstring(path.read_text())
+    box = [float(v) for v in root.get("viewBox", "").replace(",", " ").split()]
+    if box != view_box:
+        raise SourceError(f"{where}: viewBox {box} is not the mark's {view_box}")
+    blurs = {}
+    for f in root.iter(SVG_NS + "filter"):
+        blur = f.find(SVG_NS + "feGaussianBlur")
+        if blur is None:
+            raise SourceError(f"{where}: filter {f.get('id')} has no feGaussianBlur")
+        blurs[f.get("id")] = {"blur": float(blur.get("stdDeviation")),
+                              "region": [float(f.get(k)) for k in ("x", "y", "width", "height")]}
+    glows = []
+    for child in root:
+        if child.tag == SVG_NS + "defs":
+            continue
+        ref = re.fullmatch(r"url\(#(.+)\)", child.get("filter") or "")
+        if child.tag != SVG_NS + "path" or not ref or ref.group(1) not in blurs or not HEX.match(child.get("fill", "")):
+            raise SourceError(f"{where}: each shape is <path d fill=\"#RRGGBB\" filter=\"url(#id)\">")
+        raw = child.get("d")
+        glows.append({"svgD": raw, "d": normalize(raw, decimals_for(view_box)), "color": child.get("fill").upper(),
+                      **blurs[ref.group(1)]})
+    if not glows:
+        raise SourceError(f"{where}: no shapes")
+    return glows
+
+
 def tone(value, where):
     pair = [value, value] if isinstance(value, str) else value
     if not (isinstance(pair, list) and len(pair) == 2 and all(isinstance(v, str) and HEX.match(v) for v in pair)):
@@ -140,8 +191,11 @@ def load():
                 raise SourceError(f"brand {bid}: missing {key}")
         if entry["kind"] not in ("mark", "wordmark"):
             raise SourceError(f"brand {bid}: kind is mark or wordmark")
-        if not entry.get("import", {}).get("fetch"):
-            raise SourceError(f"brand {bid}: import.fetch is required (scripts/agent-icons/import.py re-imports from it)")
+        # cmux's own marks (Computer Use, Browser Use) have no owner to re-import from: svg/<id>.svg is the source.
+        own = entry["owner"] == "cmux" and bool(entry.get("import", {}).get("own"))
+        if not own and not entry.get("import", {}).get("fetch"):
+            raise SourceError(f"brand {bid}: import.fetch is required (scripts/agent-icons/import.py re-imports from it), "
+                              "or import.own for cmux's own art")
         for key in ("url", "file", "license"):
             if not entry["source"].get(key):
                 raise SourceError(f"brand {bid}: source.{key} is required")
@@ -167,6 +221,8 @@ def load():
             spec["overlays"] = [{"x1": o["x1"], "y1": o["y1"], "x2": o["x2"], "y2": o["y2"],
                                  "stops": [[float(s[0]), tone(s[1], bid)[0], float(s[2])] for s in o["stops"]]}
                                 for o in color["overlays"]]
+        if "glows" in color:
+            spec["glows"] = read_glows(bid, view_box)
         if "small" in entry:
             small = entry["small"]
             for key in ("url", "file", "license"):
@@ -185,6 +241,10 @@ def load():
     unused = {p.name.removesuffix(".svg").removesuffix(".small") for p in (SOURCE / "svg").glob("*.svg")} - seen
     if unused:
         raise SourceError(f"svg files without a manifest brand: {sorted(unused)}")
+    glow_owners = {b["id"] for b in brands if b.get("glows")}
+    stray = {p.stem for p in (SOURCE / "glows").glob("*.svg")} - glow_owners
+    if stray:
+        raise SourceError(f"glows files without a brand whose color names them: {sorted(stray)}")
 
     lookup = {}
 
@@ -199,7 +259,9 @@ def load():
         lookup[key] = brand
 
     agents = []
+    by_id = {b["id"]: b for b in brands}
     for agent in manifest["agents"]:
+        check_agent_mark(agent, by_id)
         add(agent["id"], agent["brand"], f"agent {agent['id']}")
         for alias in agent["aliases"]:
             add(alias, agent["brand"], f"agent {agent['id']} alias")
@@ -210,7 +272,99 @@ def load():
         if bid not in lookup:
             add(bid, bid, f"brand {bid}")
     cases = [[c[0], c[1]] for c in manifest["resolutionCases"]]
+    check_harness_profiles(manifest["agents"], lookup)
     return brands, agents, dict(sorted(lookup.items())), cases, sizes
+
+
+def check_agent_mark(agent, brands):
+    """An agent draws its own product's mark; another product's, or none, only with a stated reason."""
+    aid, brand = agent["id"], agent["brand"]
+    where = f"agent {aid}"
+    if brand is None:
+        if not agent.get("note"):
+            raise SourceError(f"{where}: has no mark; add its owner's mark, or say why it has none in `note`")
+        return
+    if brand not in brands:
+        raise SourceError(f"{where}: unknown brand {brand!r}")
+    own = brand == aid or brands[brand]["name"] == agent["name"]
+    if not own and not agent.get("sharedMark"):
+        raise SourceError(f"{where}: draws {brands[brand]['name']}'s mark ({brand}), another product's; add the "
+                          f"agent's own mark from its owner's press kit, or say why it shares one in `sharedMark`")
+    if own and agent.get("sharedMark"):
+        raise SourceError(f"{where}: draws its own mark; drop `sharedMark`")
+    check_fit(brands[brand], where)
+
+
+def art_bounds(paths):
+    """The drawn extent of normalized paths (curves sampled), as (minX, minY, maxX, maxY)."""
+    xs, ys = [], []
+    for item in paths:
+        if item.get("monoOpacity") == 0:
+            continue
+        pad = item.get("strokeWidth", 0) / 2
+        cur = None
+        for seg in parse_path(item["d"]):
+            op, pts = seg[0], seg[1:]
+            if op == "C" and cur:
+                (x0, y0), (x1, y1), (x2, y2), (x3, y3) = cur, *pts
+                for i in range(33):
+                    s = i / 32
+                    u = 1 - s
+                    x = u ** 3 * x0 + 3 * u * u * s * x1 + 3 * u * s * s * x2 + s ** 3 * x3
+                    y = u ** 3 * y0 + 3 * u * u * s * y1 + 3 * u * s * s * y2 + s ** 3 * y3
+                    xs += [x - pad, x + pad]
+                    ys += [y - pad, y + pad]
+            elif pts:
+                xs += [pts[0][0] - pad, pts[0][0] + pad]
+                ys += [pts[0][1] - pad, pts[0][1] + pad]
+            if pts:
+                cur = pts[-1]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def check_fit(brand, where):
+    """The art an agent's tab draws spans its view box and sits centered in it (one optical size)."""
+    art = brand.get("small") or brand
+    box = art["viewBox"]
+    x0, y0, x1, y1 = art_bounds(art["paths"])
+    side = max(box[2], box[3])
+    fill = max(min(x1, box[0] + box[2]) - max(x0, box[0]), min(y1, box[1] + box[3]) - max(y0, box[1])) / side
+    cx = ((x0 + x1) / 2 - box[0]) / box[2]
+    cy = ((y0 + y1) / 2 - box[1]) / box[3]
+    # A wordmark (Amp) keeps its type's line box vertically: its letters sit on a baseline.
+    off_center = abs(cx - 0.5) > CENTER_TOLERANCE or (brand["kind"] != "wordmark" and abs(cy - 0.5) > CENTER_TOLERANCE)
+    if fill < MIN_FILL or off_center:
+        raise SourceError(f"{where}: mark {brand['id']} spans {fill:.0%} of its view box centered at ({cx:.2f}, {cy:.2f}); "
+                          f"crop the view box to the glyph (at least {MIN_FILL:.0%}, centered) so it matches the other marks")
+
+
+def check_harness_profiles(agents, lookup, directory=HARNESSES):
+    """Each shipped harness profile is a known agent whose `icon` is the agent's mark."""
+    if not directory.is_dir():
+        return
+    by_id = {}
+    for agent in agents:
+        for key in [agent["id"], *agent["aliases"]]:
+            by_id[key.lower()] = agent
+    for path in sorted(directory.glob("*.toml")):
+        where = path.relative_to(REPO) if path.is_relative_to(REPO) else path
+        try:
+            fields = tomllib.loads(path.read_text())
+        except tomllib.TOMLDecodeError as error:
+            raise SourceError(f"{where}: {error}")
+        hid = fields.get("id", path.stem)
+        agent = by_id.get(hid.lower())
+        if agent is None:
+            raise SourceError(f"{where}: harness {hid!r} is not a manifest agent; add it with its owner's mark")
+        icon = fields.get("icon")
+        if icon is None:
+            continue
+        brand = agent["brand"]
+        if brand is None:
+            if icon not in GLYPHS:
+                raise SourceError(f"{where}: icon {icon!r}: agent {agent['id']} has no mark, so the icon is a glyph {GLYPHS}")
+        elif lookup.get(icon.lower(), "?") != brand:
+            raise SourceError(f"{where}: icon {icon!r} is not agent {agent['id']}'s mark {brand!r}")
 
 
 # MARK: Swift
@@ -233,11 +387,18 @@ def swift_rect(v):
 
 
 def swift_member(bid):
-    return bid if bid.isidentifier() else "`" + bid + "`"
+    """lowerCamelCase for a hyphenated id (`computer-use` -> computerUse), backticked if still a keyword or digit-led."""
+    head, *rest = re.split(r"[-_]", bid)
+    name = head + "".join(part[:1].upper() + part[1:] for part in rest)
+    return name if name.isidentifier() and name not in SWIFT_KEYWORDS else "`" + name + "`"
+
+
+SWIFT_KEYWORDS = {"default", "case", "class", "enum", "extension", "func", "import", "init", "let", "protocol",
+                  "public", "return", "self", "static", "struct", "switch", "var", "where", "while", "in", "is", "as"}
 
 
 def swift(brands, agents, lookup, cases):
-    lines = [f"// {HEADER}", "// swiftlint:disable all", "", "extension AgentBrandID {"]
+    lines = [f"// {HEADER}", "// swiftlint:disable all", "", "import Foundation", "", "extension AgentBrandID {"]
     lines.append("    /// Every brand with a mark, in manifest order.")
     lines.append("    public static let allCases: [AgentBrandID] = [" + ", ".join("." + swift_member(b["id"]) for b in brands) + "]")
     for b in brands:
@@ -275,6 +436,16 @@ def swift(brands, agents, lookup, cases):
             lines.append("            small: nil,")
         tile = b.get("tile")
         lines.append("            tile: " + (f"AgentBrandTile(viewBox: {swift_rect(tile['viewBox'])}, radius: {swift_num(tile['radius'])}, tone: {swift_tone(tile['tone'])})" if tile else "nil") + ",")
+        glows = b.get("glows", [])
+        if glows:
+            lines.append("            glows: [")
+            for g in glows:
+                region = ", ".join(f"{k}: {swift_num(v)}" for k, v in zip(("x", "y", "width", "height"), g["region"]))
+                lines.append(f"                AgentBrandGlow(d: {swift_str(g['d'])}, color: 0x{g['color'][1:]}, blur: {swift_num(g['blur'])}, "
+                             f"region: CGRect({region})),")
+            lines.append("            ],")
+        else:
+            lines.append("            glows: [],")
         overlays = b.get("overlays", [])
         if overlays:
             lines.append("            overlays: [")
@@ -322,6 +493,10 @@ def ts(brands, agents, lookup, cases):
            "  strokeWidth?: number;", "};", "",
            "export type BrandGradient = {", "  x1: number;", "  y1: number;", "  x2: number;", "  y2: number;",
            "  stops: readonly (readonly [offset: number, color: string, opacity: number])[];", "};", "",
+           "export type BrandGlow = {", "  d: string;", "  color: string;",
+           "  /** Gaussian standard deviation, view-box units. */", "  blur: number;",
+           "  /** The owner's filter region [x, y, width, height], view-box units. */",
+           "  region: readonly [number, number, number, number];", "};", "",
            "export type AgentBrandSpec = {", "  name: string;", "  wordmark?: boolean;",
            "  /** [minX, minY, width, height] */", "  viewBox: readonly [number, number, number, number];",
            "  tone: BrandTone;", "  paths: readonly BrandPath[];",
@@ -329,8 +504,10 @@ def ts(brands, agents, lookup, cases):
            "  tile?: { viewBox: readonly [number, number, number, number]; radius: number; tone: BrandTone };",
            "  /** Simpler art drawn at AGENT_BRAND_SMALL_POINT_SIZE px or smaller. */",
            "  small?: { viewBox: readonly [number, number, number, number]; paths: readonly BrandPath[] };",
-           "  /** Brand style only: gradients laid over the whole mark. */",
-           "  overlays?: readonly BrandGradient[];", "};", "",
+           "  /** Brand style only: gradients laid over the paths without their own tone. */",
+           "  overlays?: readonly BrandGradient[];",
+           "  /** Brand style only: the owner's blurred color shapes, laid over the mark and clipped to it. */",
+           "  glows?: readonly BrandGlow[];", "};", "",
            "export const AGENT_BRANDS = {"]
     for b in brands:
         out.append(f"  {json.dumps(b['id'])}: {{")
@@ -362,6 +539,12 @@ def ts(brands, agents, lookup, cases):
         if b.get("tile"):
             t = b["tile"]
             out.append(f"    tile: {{ viewBox: [{', '.join(fmt(v) for v in t['viewBox'])}], radius: {fmt(t['radius'])}, tone: {tone_ts(t['tone'])} }},")
+        if b.get("glows"):
+            out.append("    glows: [")
+            for g in b["glows"]:
+                out.append(f"      {{ d: {json.dumps(g['svgD'])}, color: {json.dumps(g['color'])}, blur: {fmt(g['blur'])}, "
+                           f"region: [{', '.join(fmt(v) for v in g['region'])}] }},")
+            out.append("    ],")
         if b.get("overlays"):
             out.append("    overlays: [")
             for o in b["overlays"]:

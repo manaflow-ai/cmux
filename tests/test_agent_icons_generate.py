@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Regression tests for the agent brand checks in scripts/agent-icons/generate.py.
+
+Each case is a bug the checks exist to stop: an agent drawing another product's mark with no
+reason (Antigravity drew the Gemini spark, cmux#57130), a mark cropped loose so it draws smaller
+than the others (oh-my-pi at 83% of its view box), a harness profile whose `icon` names no mark
+(OpenClaw's `icon = "openclaw"` before its mark existed) or that the catalog does not list.
+Run: python3 tests/test_agent_icons_generate.py
+"""
+import copy
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+GENERATE = ROOT / "scripts/agent-icons/generate.py"
+spec = importlib.util.spec_from_file_location("agent_icons_generate", GENERATE)
+gen = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gen)
+
+
+class AgentMarkChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.brands, cls.agents, cls.lookup, _, _ = gen.load()
+        cls.by_id = {b["id"]: b for b in cls.brands}
+
+    def test_the_repository_passes(self):
+        self.assertIn("antigravity", self.by_id)
+        self.assertEqual(self.lookup["agy"], "antigravity")
+        self.assertEqual(self.lookup["openclaw"], "openclaw")
+
+    def test_an_agent_drawing_another_products_mark_needs_a_reason(self):
+        agent = {"id": "antigravity", "name": "Antigravity", "brand": "gemini", "aliases": ["agy"]}
+        with self.assertRaisesRegex(gen.SourceError, "another product's"):
+            gen.check_agent_mark(agent, self.by_id)
+        gen.check_agent_mark({**agent, "sharedMark": "a stated reason"}, self.by_id)
+
+    def test_an_agent_without_a_mark_says_why(self):
+        with self.assertRaisesRegex(gen.SourceError, "has no mark"):
+            gen.check_agent_mark({"id": "x", "name": "X", "brand": None, "aliases": []}, self.by_id)
+
+    def test_a_loose_crop_fails_the_optical_size(self):
+        omp = copy.deepcopy(self.by_id["omp"])
+        omp["viewBox"] = [0, 0, 120, 90]  # the owner's canvas before the crop: the glyph spans 83%
+        with self.assertRaisesRegex(gen.SourceError, "spans 83%"):
+            gen.check_fit(omp, "agent omp")
+        gen.check_fit(self.by_id["omp"], "agent omp")
+
+    def test_an_off_center_mark_fails(self):
+        agy = copy.deepcopy(self.by_id["antigravity"])
+        agy["viewBox"] = [0, 0, 180, 180]  # the press kit's padded canvas: centered, but 75% wide
+        with self.assertRaisesRegex(gen.SourceError, "view box"):
+            gen.check_fit(agy, "agent antigravity")
+
+    def harness(self, body):
+        directory = Path(tempfile.mkdtemp())
+        (directory / "h.toml").write_text(body)
+        return directory
+
+    def test_a_harness_icon_must_be_its_agents_mark(self):
+        agents = [{"id": "openclaw", "name": "OpenClaw", "brand": "openclaw", "aliases": []},
+                  {"id": "antigravity", "name": "Antigravity", "brand": "antigravity", "aliases": ["agy"]}]
+        gen.check_harness_profiles(agents, self.lookup, self.harness('id = "openclaw"\nicon = "openclaw"\n'))
+        with self.assertRaisesRegex(gen.SourceError, "is not agent antigravity's mark"):
+            gen.check_harness_profiles(agents, self.lookup, self.harness('id = "antigravity"\nicon = "gemini"\n'))
+        with self.assertRaisesRegex(gen.SourceError, "is not a manifest agent"):
+            gen.check_harness_profiles(agents, self.lookup, self.harness('id = "brand-new"\nicon = "claude"\n'))
+        # Keys of a later table are not the harness's own.
+        gen.check_harness_profiles(agents, self.lookup, self.harness('id = "openclaw"\n[sessions]\nid = "zzz"\n'))
+
+    def test_a_harness_without_a_mark_uses_a_glyph(self):
+        agents = [{"id": "unii", "name": "UniiChat", "brand": None, "aliases": [], "note": "none"}]
+        gen.check_harness_profiles(agents, self.lookup, self.harness('id = "unii"\nicon = "generic"\n'))
+        with self.assertRaisesRegex(gen.SourceError, "has no mark"):
+            gen.check_harness_profiles(agents, self.lookup, self.harness('id = "unii"\nicon = "unii.sparkle"\n'))
+
+    def test_glows_are_the_owners_full_color_shapes(self):
+        glows = self.by_id["antigravity"]["glows"]
+        self.assertEqual(len(glows), 11)  # filter0 to filter10 of the full-color file
+        self.assertEqual({g["color"] for g in glows}, {"#FFE432", "#FC413D", "#00B95C", "#3186FF", "#FBBC04", "#749BFF", "#FFEE48"})
+
+    def test_cmux_tools_draw_their_own_vector_marks(self):
+        # Computer Use and Browser Use drew 192 px raster tiles in the agent menu (Lawrence 2026-12-05: "come up
+        # with better icons for these"); they draw cmux's own marks from this catalog now.
+        for bid in ("computer-use", "browser-use"):
+            self.assertIn(bid, self.by_id)
+            self.assertTrue(self.by_id[bid]["overlays"])
+        self.assertEqual(gen.swift_member("computer-use"), "computerUse")
+        self.assertEqual(gen.swift_member("claude"), "claude")
+
+    def test_only_cmux_art_skips_the_owner_import(self):
+        import json, shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "agent-icons"
+            shutil.copytree(gen.SOURCE, source)
+            manifest = json.loads((source / "manifest.json").read_text())
+            next(b for b in manifest["brands"] if b["id"] == "computer-use")["owner"] = "Someone Else"
+            (source / "manifest.json").write_text(json.dumps(manifest))
+            saved = gen.SOURCE, gen.REPO
+            gen.SOURCE, gen.REPO = source, Path(tmp)
+            try:
+                with self.assertRaisesRegex(gen.SourceError, "import.fetch is required"):
+                    gen.load()
+            finally:
+                gen.SOURCE, gen.REPO = saved
+
+
+if __name__ == "__main__":
+    unittest.main()
