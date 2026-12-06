@@ -267,7 +267,7 @@ final class AppServices {
     private(set) lazy var frameTiming: TransitionFrameLog? = FocusLogWriter.folder(tag: environment.tag).map {
         TransitionFrameLog(directory: $0, build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "", workCounts: { CEFEngine.dragWorkCounts })
     }
-    private(set) lazy var emptyWorkspaces: EmptyWorkspaceRepair = EmptyWorkspaceRepair(daemon: daemon)  // first read in init (no IUO)
+    private(set) lazy var emptyWorkspaces: EmptyWorkspaceRepair = EmptyWorkspaceRepair(daemon: daemon, targetSize: { [weak self] in self.flatMap { servicesSinglePaneTerminalSize($0) } })  // first read in init (no IUO)
     /// The closed-tab signal and the undo toasts of user closes; set when the tab handlers bind. The daemon owns the closed history (`DaemonClosedHistory`).
     var closedTabs: ClosedTabsFeed?
     /// The app-wide "where was I" trail (plans/cmux-next/history.md 4.2).
@@ -384,7 +384,7 @@ final class AppServices {
     let paneTabBars = PaneTabBarChoices()
     /// The panes in Full Width Tab mode (`PaneFullWidthTabs`).
     let paneFullWidthTabs = PaneFullWidthTabs()
-    /// Which workspaces show vertical tabs, and whether the lists are collapsed (`WorkspaceVerticalTabs`).
+    /// Whether the vertical tab lists are collapsed (`WorkspaceVerticalTabs`).
     let workspaceVerticalTabs = WorkspaceVerticalTabs()
     /// Pane controller mounts and releases in any window (`PaneMounts`).
     let paneMounts = PaneMounts()
@@ -564,8 +564,6 @@ final class AppServices {
     let popups: BrowserPopupWindows
     /// The link-hint session (`f`, `F`) on a focused Chromium page.
     let linkHints = LinkHintController()
-    /// Toggle React Grab on a page; the library is fetched once per run (`ReactGrabScriptLoader`).
-    let reactGrab = ReactGrab(scripts: ReactGrabScriptLoader())
     /// Click by Hint over the whole window (`hints.show`, Cmd-J).
     let windowHints = WindowHintController()
     /// Browser profiles: records, the new-tab cascade, each tab's store.

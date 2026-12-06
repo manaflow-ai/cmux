@@ -48,28 +48,46 @@ impl HeadlessOptions {
     }
 }
 
-/// The switches a launch passes, or an error for a switch the host never
-/// allows (`--no-sandbox`: never default to running without the sandbox).
+/// Validates `extra_args` against the host's security switch and guarded-feature rules.
+fn validate_extra_args(extra_args: &[String]) -> io::Result<()> {
+    if let Some(switch) = extra_args.iter().find(|arg| refused_switch(arg)) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "{switch}: the browser host refuses switches that weaken Chromium's sandbox or security boundary"
+            ),
+        ));
+    }
+    if let Some(feature) = refused_disabled_feature(extra_args) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "--disable-features={feature}: the browser host refuses disabling guarded security feature {feature}"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// The switches a launch passes, or an error for a switch or disabled feature
+/// the host never allows (sandbox/isolation/TLS/Variations weakening).
 pub fn launch_args(
     options: &HeadlessOptions,
     profile_dir: &std::path::Path,
 ) -> io::Result<Vec<String>> {
-    if let Some(switch) = options.extra_args.iter().find(|arg| refused_switch(arg)) {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("{switch}: the browser host never runs Chromium without its sandbox"),
-        ));
-    }
+    validate_extra_args(&options.extra_args)?;
     let mut args: Vec<String> = default_args(profile_dir)
         .into_iter()
         .filter(|arg| options.headless || arg != "--headless")
         .filter(|arg| options.full_rate_background || !BACKGROUND_FULL_RATE.contains(&arg.as_str()))
         .collect();
-    // The page URL stays the last argument.
+    // The page URL stays the last argument, appended after merging switches so
+    // a trailing valueless switch cannot absorb it.
     let url = args.pop();
     args.extend(options.extra_args.iter().cloned());
-    args.extend(url);
-    Ok(merge_disabled_features(args))
+    let mut merged = merge_disabled_features(args);
+    merged.extend(url);
+    Ok(merged)
 }
 
 /// The switches that keep background tabs at full rate.
@@ -79,10 +97,99 @@ const BACKGROUND_FULL_RATE: &[&str] = &[
     "--disable-backgrounding-occluded-windows",
 ];
 
-/// Switches that turn the sandbox off (any case, with or without a value).
+fn normalize_switch_name(arg: &str) -> Option<String> {
+    let rest = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-'))?;
+    let name = rest.split('=').next().unwrap_or(rest);
+    (!name.is_empty()).then(|| name.to_ascii_lowercase())
+}
+
+/// Switches that turn off or weaken Chromium's sandbox, isolation, TLS checks,
+/// or Variations seed trust (any case, single or double dash, with or without value).
 fn refused_switch(arg: &str) -> bool {
-    let name = arg.split('=').next().unwrap_or(arg).to_ascii_lowercase();
-    matches!(name.as_str(), "--no-sandbox" | "--disable-setuid-sandbox")
+    let Some(name) = normalize_switch_name(arg) else {
+        return false;
+    };
+    matches!(
+        name.as_str(),
+        "no-sandbox"
+            | "disable-setuid-sandbox"
+            | "disable-gpu-sandbox"
+            | "disable-renderer-sandbox"
+            | "disable-seccomp-filter-sandbox"
+            | "disable-namespace-sandbox"
+            | "no-zygote-sandbox"
+            | "no-zygote"
+            | "single-process"
+            | "in-process-gpu"
+            | "disable-web-security"
+            | "disable-site-isolation-trials"
+            | "disable-site-isolation-for-policy"
+            | "allow-running-insecure-content"
+            | "allow-file-access-from-files"
+            | "ignore-certificate-errors"
+            | "ignore-certificate-errors-spki-list"
+            | "reduce-security-for-testing"
+            | "gpu-launcher"
+            | "renderer-cmd-prefix"
+            | "utility-cmd-prefix"
+            | "ppapi-plugin-launcher"
+            | "zygote-cmd-prefix"
+            | "browser-subprocess-path"
+            | "variations-server-url"
+            | "variations-insecure-server-url"
+            | "accept-empty-variations-seed-signature"
+    )
+}
+
+/// Security features that `extra_args` must never disable (parity with
+/// `CEFShim/src/command_line_switches.h`).
+fn is_guarded_feature(entry: &str) -> bool {
+    let base = entry.split(['<', ':']).next().unwrap_or(entry).trim().trim_start_matches('*');
+    matches!(
+        base,
+        "MacDisclaimGpuTccResponsibility"
+            | "SitePerProcess"
+            | "IsolateOrigins"
+            | "StrictOriginIsolation"
+            | "OriginKeyedProcessesByDefault"
+            | "DocumentIsolationPolicy"
+            | "NetworkServiceSandbox"
+            | "ThirdPartyStoragePartitioning"
+            | "PartitionedCookies"
+            | "HttpsUpgrades"
+            | "HttpsFirstBalancedMode"
+            | "HttpsFirstBalancedModeAutoEnable"
+            | "HttpsFirstModeV2ForEngagedSites"
+            | "BoundSessionCredentials"
+            | "StandardBoundSessionCredentials"
+            | "LocalNetworkAccessChecks"
+    )
+}
+
+/// First guarded feature disabled by `extra_args` (supporting `--disable-features=...`,
+/// `-disable-features=...`, any ASCII case, and split `["--disable-features", "..."]`).
+fn refused_disabled_feature(extra_args: &[String]) -> Option<String> {
+    for (i, arg) in extra_args.iter().enumerate() {
+        let value = if let Some((name, val)) = arg.split_once('=') {
+            if normalize_switch_name(name).as_deref() == Some("disable-features") {
+                Some(val)
+            } else {
+                None
+            }
+        } else if normalize_switch_name(arg).as_deref() == Some("disable-features") {
+            extra_args.get(i + 1).filter(|next| !next.starts_with('-')).map(String::as_str)
+        } else {
+            None
+        };
+        if let Some(list) = value {
+            for entry in list.split(',') {
+                if is_guarded_feature(entry) {
+                    return Some(entry.trim().to_owned());
+                }
+            }
+        }
+    }
+    None
 }
 
 /// A running headless Chromium and its CDP connection.
@@ -111,6 +218,7 @@ impl CdpWire for PipeWire {
 
 impl HeadlessChromium {
     pub fn launch(options: &HeadlessOptions) -> io::Result<Self> {
+        validate_extra_args(&options.extra_args)?;
         let (profile_dir, profile_ephemeral) = match &options.user_data_dir {
             Some(dir) => (dir.clone(), false),
             None => (private_temp_dir("")?, true),
@@ -298,22 +406,55 @@ fn default_args(profile_dir: &std::path::Path) -> Vec<String> {
 /// it once the stall-count run is clean with it on.
 const DISABLED_FEATURES: &str = "PaintHolding,HappyEyeballsV3";
 
-/// Folds every `--disable-features=` switch into the first one (Chromium
-/// reads only the last occurrence of a switch).
+/// Folds every `disable-features` switch (any ASCII case, single or double dash,
+/// `=value`, bare, or split two-token form before `--`) into the first canonical
+/// `--disable-features=...` switch (Chromium reads only the last occurrence).
 fn merge_disabled_features(args: Vec<String>) -> Vec<String> {
     const SWITCH: &str = "--disable-features=";
     let mut features: Vec<String> = Vec::new();
-    for value in args.iter().filter_map(|arg| arg.strip_prefix(SWITCH)) {
-        for feature in value.split(',').map(str::trim).filter(|f| !f.is_empty()) {
-            if !features.iter().any(|known| known == feature) {
-                features.push(feature.to_owned());
-            }
+    let mut kept_indices: Vec<Option<String>> = Vec::with_capacity(args.len());
+    let mut first_slot: Option<usize> = None;
+    let mut i = 0;
+    let mut after_terminator = false;
+    while i < args.len() {
+        let arg = &args[i];
+        if !after_terminator && arg == "--" {
+            after_terminator = true;
+            kept_indices.push(Some(arg.clone()));
+            i += 1;
+            continue;
         }
+        if !after_terminator && normalize_switch_name(arg).as_deref() == Some("disable-features") {
+            let value = if let Some((_, val)) = arg.split_once('=') {
+                i += 1;
+                Some(val)
+            } else if let Some(next) = args.get(i + 1).filter(|n| !n.starts_with('-')) {
+                i += 2;
+                Some(next.as_str())
+            } else {
+                i += 1;
+                None
+            };
+            if let Some(val) = value {
+                for feature in val.split(',').map(str::trim).filter(|f| !f.is_empty()) {
+                    if !features.iter().any(|known| known == feature) {
+                        features.push(feature.to_owned());
+                    }
+                }
+            }
+            if first_slot.is_none() {
+                first_slot = Some(kept_indices.len());
+                kept_indices.push(None);
+            }
+            continue;
+        }
+        kept_indices.push(Some(arg.clone()));
+        i += 1;
     }
-    let mut merged = Some(format!("{SWITCH}{}", features.join(",")));
-    args.into_iter()
-        .filter_map(|arg| if arg.starts_with(SWITCH) { merged.take() } else { Some(arg) })
-        .collect()
+    if let Some(slot) = first_slot {
+        kept_indices[slot] = Some(format!("{SWITCH}{}", features.join(",")));
+    }
+    kept_indices.into_iter().flatten().collect()
 }
 
 /// A new private temporary directory (mode 0700; fails if the name exists).

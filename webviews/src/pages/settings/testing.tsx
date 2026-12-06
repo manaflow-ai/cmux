@@ -9,7 +9,7 @@ import { CARD_IDS, loadCards } from "./components/cardModules";
 import { SettingsContext } from "./context";
 import { createMockClient, type MockOptions, type MockSettingsProvider } from "./mockProvider";
 import { preparedSearchOptions } from "./preparedSearch";
-import { SettingsStore } from "./store";
+import { SettingsStore, type ModelsRetry } from "./store";
 import { setLocale } from "./strings";
 
 // A page drawn here rehearses no search after its text is ready (SearchRehearsal): a test that is
@@ -57,6 +57,8 @@ export async function renderPage(
     drawBeforeStart?: boolean;
     /** Wraps the page (a React Profiler that counts its commits). */
     wrap?: (page: ReactNode) => ReactNode;
+    /** The store's Models re-reads (default: the app's). */
+    modelsRetry?: ModelsRetry;
   } = {},
 ): Promise<Rendered> {
   setLocale(options.locale ?? "en");
@@ -65,7 +67,7 @@ export async function renderPage(
   await loadCards(CARD_IDS);
   const mock = createMockClient(options.mock);
   options.setup?.(mock.provider);
-  const store = new SettingsStore(mock.client);
+  const store = new SettingsStore(mock.client, options.modelsRetry ? { modelsRetry: options.modelsRetry } : {});
   const started = store.start();
   if (options.drawBeforeStart) void started.catch(() => undefined);
   else await act(async () => await started);

@@ -970,7 +970,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                   askOpen: store.pendingPermission != nil || store.pendingQuestion != nil,
                                   permissionBarHidden: surface.permissionBarHidden,
                                   earlierHistory: source.pagesHistory && store.hasEarlierHistory,
-                                  startLabels: store.startLabels)
+                                  startLabels: store.startLabels,
+                                  folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
         // A subagent transcript: its parent's pill first, its state last (each its own "turn",
         // kept while its content is the same).
         if let frame = source.frame() {
@@ -1502,6 +1503,10 @@ final class ChatRowLookup {
             for call in calls { hasher.combine(disclosures.isOpen("tool-\(call.id)")) }
         case .thought:
             hasher.combine(disclosures.isOpen("thought-\(row.id)"))
+        case .worked(let line):
+            hasher.combine(line.open)
+        case .prompt:
+            hasher.combine(disclosures.isOpen(PromptFold.key(rowID: row.id)))
         case .chiefContext:
             hasher.combine(disclosures.isOpen("chiefContext-\(row.id)"))
         case .whoElse(let id, _):
@@ -1608,16 +1613,11 @@ final class ChatRowLookup {
 }
 
 extension UICollectionViewCell {
-    /// Find in Chat's mark on the row that holds the current match: a tinted rounded
-    /// background reaching 6 pt past the row's 20 pt margins.
+    /// Find in Chat's mark on the row that holds the current match, for VoiceOver only. Nothing
+    /// is painted behind the row: the find bar's count and the scroll to the row say where the
+    /// match is (Aziz, 2026-12-05: the yellow block over a whole message was unnecessary).
     func setFindMarked(_ marked: Bool) {
-        var background = UIBackgroundConfiguration.clear()
-        if marked {
-            background.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.28)
-            background.cornerRadius = 12
-            background.backgroundInsets = NSDirectionalEdgeInsets(top: -6, leading: 14, bottom: -6, trailing: 14)
-        }
-        backgroundConfiguration = background
+        backgroundConfiguration = .clear()
         // VoiceOver hears the current match as selected, as the SwiftUI rows' find marks did.
         // Native rows set their elements' traits on every configure, so this is called after it.
         for case let element as NSObject in accessibilityElements ?? [] where !element.accessibilityTraits.contains(.button) {
@@ -1650,7 +1650,7 @@ extension ChatRow {
         }
     }
 
-    static let hostedReuseKeys = ["prompt", "chiefContext", "incoming", "block", "thought", "tool", "toolGroup", "edit", "plan", "permission", "question",
+    static let hostedReuseKeys = ["prompt", "chiefContext", "incoming", "block", "thought", "worked", "tool", "toolGroup", "edit", "plan", "permission", "question",
                                   "subagents", "working", "editedFiles", "stopped", "failed", "actions", "nextStep", "whoElse", "other",
                                   "subagentOf", "subagentFooter"]
 
@@ -1664,6 +1664,7 @@ extension ChatRow {
         case .steer(let message): message.incoming == nil ? "prompt" : "incoming"
         case .block: "block"
         case .thought: "thought"
+        case .worked: "worked"
         case .tool: "tool"
         case .toolGroup: "toolGroup"
         case .edit: "edit"
@@ -1677,6 +1678,7 @@ extension ChatRow {
         case .actions: "actions"
         case .nextStep: "nextStep"
         case .whoElse: "whoElse"
+        case .notice: "notice"
         case .subagentOf: "subagentOf"
         case .subagentFooter: "subagentFooter"
         }
@@ -1719,9 +1721,11 @@ extension ChatRow {
         case .sessionStart: return 46
         case .chiefContext: return 24
         case .prompt(let text, let attachments, _, _):
-            // A reply's leading quote draws as its own block, 6 above the reply (UserBubble).
+            // A reply's leading quote draws as its own block, 6 above the reply (UserBubble). Past
+            // twenty lines it opens folded on them, with Show more (`PromptFold`).
             let drawn = NextStepAsk.replyQuote(text).map { (lines($0.quote) + lines($0.body)) * perLine + 6 } ?? lines(text) * perLine
-            return drawn + 22 + (attachments.isEmpty ? 0 : 156)
+            let folded = PromptFold.isLong(lines(text)) ? CGFloat(PromptFold.lines) * perLine + PromptFold.rowHeight : drawn
+            return folded + 22 + (attachments.isEmpty ? 0 : 156)
         case .incoming(let incoming, let attachments, _):
             return (incoming.messages.count == 1 ? 46 + lines(incoming.text) * perLine : 46 + CGFloat(incoming.messages.count) * 40)
                 + (attachments.isEmpty ? 0 : 156)
@@ -1742,6 +1746,12 @@ extension ChatRow {
             case .rule: return 9
             }
         case .thought, .tool, .toolGroup, .working: return 32
+        // One tool-row line; a long host line wraps.
+        case .notice(let notice): return max(32, lines(notice.text, chars: 7.8) * 20 + 12)
+        // The native line's own height (ChatNativeWidgets `worked`): 32, and its hairline 4 pt under it
+        // when the answer follows. A third of a point off per line moved every row under it as each came
+        // in (40 answer-only turns, one "Worked for" each).
+        case .worked(let line): return line.empty || (line.alone && !line.open) ? 32 : 36 + 1 / 3.0
         case .edit(_, let files): return files == nil ? 44 : 44 + 12 * 19 + 20
         case .permission: return 120
         case .question: return 220
