@@ -11,7 +11,7 @@ import ImageIO
 /// asked, and tapbacks on messages that thank or praise it. The real Chief
 /// is `ChiefDaemonBackend` (cmux-tui `conversation-*` over the link); both
 /// sit behind `ConversationBackend`, so the screen does not change.
-public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @unchecked Sendable {
+public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoBackend, ChiefLiveSource, @unchecked Sendable {
     public typealias Sleep = @Sendable (Duration) async -> Void
     let engine: Engine
     public let liveFeed = ChiefLiveFeed()
@@ -89,6 +89,12 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
 
     public func uploadFileAttachment(_ data: Data, info: ConversationFileInfo) async throws -> ConversationAttachment {
         await engine.upload(ConversationAttachment(id: "", kind: .file, width: 0, height: 0, url: nil, localData: data, file: info))
+    }
+
+    /// Keeps the video with its poster and length, as the Mac's owner does.
+    public func uploadVideoAttachment(_ data: Data, info: ConversationFileInfo, video: ConversationVideoInfo) async throws -> ConversationAttachment {
+        await engine.upload(ConversationAttachment(id: "", kind: .video, width: video.width, height: video.height, url: nil,
+                                                   localData: data, file: info, video: video))
     }
 
     public func close() {
@@ -200,7 +206,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
         func upload(_ attachment: ConversationAttachment) -> ConversationAttachment {
             let stored = ConversationAttachment(
                 id: "att_local_\(uploads.count + 1)", kind: attachment.kind, width: attachment.width, height: attachment.height,
-                url: nil, localData: attachment.localData, audio: attachment.audio, file: attachment.file
+                url: nil, localData: attachment.localData, audio: attachment.audio, file: attachment.file, video: attachment.video
             )
             uploads[stored.id] = stored
             return stored
@@ -270,7 +276,9 @@ public final class ChiefMockBackend: ConversationFileBackend, ChiefLiveSource, @
             }
             await sleep(.milliseconds(400))
             continuation?.yield(.typing(participantID: identity.chiefID, isTyping: true))
-            let reply = message.text.isEmpty && !message.attachments.isEmpty
+            let reply = !message.videoAttachments.isEmpty
+                ? ChiefMockScript.videoReply(message.videoAttachments, photos: message.attachments.filter { $0.kind == .image }.count)
+                : message.text.isEmpty && !message.attachments.isEmpty
                 ? ChiefMockScript.photoReply(count: message.attachments.count)
                 : ChiefMockScript.reply(to: message.text, index: replyIndex)
             replyIndex += 1
@@ -543,6 +551,22 @@ struct ChiefMockScript {
         count == 1
             ? "Got the photo. Want me to hand it to an agent, or keep it with this thread?"
             : "Got the \(count) photos. Want me to hand them to an agent, or keep them with this thread?"
+    }
+
+    /// The demo Chief's answer to videos: what it received of each (name, length, size, poster), so
+    /// a run shows the video arrived whole, as the real Chief reads one from the Mac's owner.
+    static func videoReply(_ videos: [ConversationAttachment], photos: Int) -> String {
+        let lines = videos.map { video -> String in
+            let info = video.video
+            let name = video.file?.name ?? "video"
+            let size = video.file.map { ByteCountFormatter.string(fromByteCount: $0.byteCount, countStyle: .file) } ?? ""
+            let frame = (info?.width ?? 0) > 0 ? ", \(info?.width ?? 0)×\(info?.height ?? 0)" : ""
+            let poster = info?.poster == nil ? "" : ", poster frame included"
+            return "\(name): \(info?.clock ?? "0:00")\(frame), \(size)\(poster)"
+        }
+        let head = videos.count == 1 ? "Got the video" : "Got the \(videos.count) videos"
+        let extra = photos == 0 ? "" : photos == 1 ? " and the photo" : " and the \(photos) photos"
+        return "\(head)\(extra).\n" + lines.joined(separator: "\n")
     }
 
     static func reply(to text: String, index: Int) -> String {

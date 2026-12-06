@@ -32,6 +32,14 @@ public enum ConversationAccessibilityText {
         } else if images > 1 {
             parts.append(String(format: String(localized: "conversation.ax.photos", defaultValue: "%d photos", bundle: .module), images))
         }
+        let videos = message.videoAttachments
+        if videos.count == 1 {
+            let clock = videos[0].video?.clock
+            parts.append(clock.map { String(format: String(localized: "conversation.ax.videoLength", defaultValue: "Video, %@", bundle: .module), $0) }
+                ?? String(localized: "conversation.ax.video", defaultValue: "Video", bundle: .module))
+        } else if videos.count > 1 {
+            parts.append(String(format: String(localized: "conversation.ax.videos", defaultValue: "%d videos", bundle: .module), videos.count))
+        }
         for file in message.fileAttachments.compactMap(\.file) {
             parts.append(String(format: String(localized: "conversation.ax.file", defaultValue: "Attachment, %@, %@", bundle: .module), file.name, file.formattedSize))
         }

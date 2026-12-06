@@ -455,7 +455,8 @@ final class MessageCell: UICollectionViewCell {
             imageViews.append(view)
         }
         for (index, view) in imageViews.enumerated() {
-            guard index < layout.imageFrames.count, index < model.message.imageAttachments.count else {
+            let media = model.message.mediaAttachments
+            guard index < layout.imageFrames.count, index < media.count else {
                 view.isHidden = true
                 continue
             }
@@ -472,7 +473,12 @@ final class MessageCell: UICollectionViewCell {
             mask.path = BubbleShape.path(in: maskRect, side: model.isOutgoing ? .trailing : .leading, tail: tailed).cgPath
             view.layer.mask = mask
             view.layer.cornerRadius = 0
-            let attachment = model.message.imageAttachments[index]
+            let attachment = media[index]
+            // A video: its poster under the play disc and its length (Messages).
+            if let photo = view as? ConversationPhotoView {
+                photo.setVideo(attachment.kind == .video ? attachment.video?.clock ?? "" : nil,
+                               bottomInset: tailed ? ConversationTheme.tailDrop : 0)
+            }
             let pixelWidth = view.frame.width * (window?.screen.scale ?? 3)
             if let cached = ConversationImageLoader.shared.cachedImage(for: attachment, pixelWidth: pixelWidth) {
                 view.image = cached
@@ -1040,6 +1046,10 @@ extension UIView {
 /// a tall empty gray bubble).
 final class ConversationPhotoView: UIImageView {
     private let glyph = UIImageView(image: UIImage(systemName: "photo"))
+    /// A video's play disc and length, over its poster (nil for a photo).
+    private var videoOverlay: ConversationVideoOverlay?
+    /// The tail's drop under a tailed video: its length sits above it.
+    private var overlayBottomInset: CGFloat = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1060,6 +1070,31 @@ final class ConversationPhotoView: UIImageView {
     override func layoutSubviews() {
         super.layoutSubviews()
         glyph.frame = CGRect(x: bounds.midX - 20, y: bounds.midY - 20, width: 40, height: 40)
+        videoOverlay?.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - overlayBottomInset))
+    }
+
+    /// Shows this tile as a video of length `clock` (an empty clock: length unknown); nil makes it
+    /// a photo again. (VoiceOver reads the bubble: "Video, 0:12", with a Play Video action.)
+    func setVideo(_ clock: String?, bottomInset: CGFloat) {
+        overlayBottomInset = bottomInset
+        if let clock {
+            let overlay = videoOverlay ?? ConversationVideoOverlay()
+            if videoOverlay == nil {
+                addSubview(overlay)
+                videoOverlay = overlay
+            }
+            overlay.clock = clock.isEmpty ? nil : clock
+        } else {
+            videoOverlay?.removeFromSuperview()
+            videoOverlay = nil
+        }
+        glyph.image = UIImage(systemName: clock == nil ? "photo" : "video")
+        setNeedsLayout()
+    }
+
+    /// A received video being read before it plays: a spinner in the play disc.
+    func setVideoLoading(_ loading: Bool) {
+        videoOverlay?.isLoading = loading
     }
 
     private func updateGlyph() {

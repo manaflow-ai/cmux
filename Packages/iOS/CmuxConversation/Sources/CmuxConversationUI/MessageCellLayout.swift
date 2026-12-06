@@ -502,9 +502,10 @@ extension MessageCellLayout {
 
         // Messages stacks each photo at the full image width, 4 pt apart; a
         // tall photo is capped in height and aspect-fills (it never narrows).
+        // A video stacks with them, drawn by its poster.
         var imageFrames: [CGRect] = []
         let imageSpacing = t.groupedSpacing
-        for attachment in message.attachments where attachment.kind == .image {
+        for attachment in message.mediaAttachments {
             let w = floor(width * t.maxImageWidthFraction)
             let h = min(w / CGFloat(attachment.aspectRatio), t.maxImageHeight)
             imageFrames.append(bubbleRect(bodyWidth: round(w), y: y, height: round(h)))

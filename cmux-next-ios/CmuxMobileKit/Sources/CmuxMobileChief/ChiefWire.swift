@@ -69,8 +69,10 @@ struct ChiefWire {
     }
 
     /// An `attachment` part as the model's attachment, rendered from `bytes`
-    /// (the owner serves bytes by hash, not by URL).
-    func attachment(_ part: [String: Any], bytes: Data?) -> ConversationAttachment? {
+    /// (the owner serves bytes by hash, not by URL). A video (`video/*`) is
+    /// drawn from its `poster` (the derived image's bytes, by its own hash)
+    /// with its `duration_ms`; its own bytes are read when it is played.
+    func attachment(_ part: [String: Any], bytes: Data?, poster: Data? = nil) -> ConversationAttachment? {
         guard part["type"] as? String == "attachment", let hash = part["hash"] as? String else { return nil }
         let mime = part["mime_type"] as? String ?? "application/octet-stream"
         let name = part["name"] as? String ?? "Attachment"
@@ -78,10 +80,22 @@ struct ChiefWire {
         let width = (part["width"] as? NSNumber)?.intValue ?? 0
         let height = (part["height"] as? NSNumber)?.intValue ?? 0
         let isImage = mime.hasPrefix("image/")
+        let file = isImage ? nil : ConversationFileInfo(name: name, mimeType: mime, byteCount: byteCount)
+        if mime.hasPrefix("video/") {
+            let durationMs = (part["duration_ms"] as? NSNumber)?.intValue ?? 0
+            return ConversationAttachment(
+                id: "att:\(hash)", kind: .video, width: width, height: height, url: nil, localData: bytes, file: file,
+                video: ConversationVideoInfo(durationMs: durationMs, width: width, height: height, poster: poster)
+            )
+        }
         return ConversationAttachment(
-            id: "att:\(hash)", kind: isImage ? .image : .file, width: width, height: height, url: nil, localData: bytes,
-            file: isImage ? nil : ConversationFileInfo(name: name, mimeType: mime, byteCount: byteCount)
+            id: "att:\(hash)", kind: isImage ? .image : .file, width: width, height: height, url: nil, localData: bytes, file: file
         )
+    }
+
+    /// The hash of a video part's poster (`poster.hash`), nil without one.
+    static func posterHash(_ part: [String: Any]) -> String? {
+        (part["poster"] as? [String: Any])?["hash"] as? String
     }
 
     /// `peerReadSeq`: Chief's read cursor; my messages at or below it read as Read.
@@ -122,7 +136,9 @@ struct ChiefWire {
             editedAt: date(object["edited_at"]),
             unsentAt: retracted,
             reactions: reactions,
-            attachments: retracted == nil ? parts.compactMap { attachment($0, bytes: ($0["hash"] as? String).flatMap { bytes[$0] }) } : [],
+            attachments: retracted == nil ? parts.compactMap { part in
+                attachment(part, bytes: (part["hash"] as? String).flatMap { bytes[$0] }, poster: Self.posterHash(part).flatMap { bytes[$0] })
+            } : [],
             delivery: mine ? (seq <= peerReadSeq ? .read(nil) : .delivered) : nil,
             mentions: tabled?.mentions ?? styled.mentions,
             textRuns: tabled?.runs ?? styled.runs,
