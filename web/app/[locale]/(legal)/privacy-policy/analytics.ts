@@ -12,6 +12,9 @@ import type { PrivacyPolicySection } from "./content";
 //   Sources/FeatureFlags.swift (opted-out launches use one shared id).
 // - cmux CLI: CLI/CLISocketSentryTelemetry.swift and CLITelemetryConsent.
 // - cmux NEXT (feat-cmux-next): docs/privacy.md, off until turned on.
+// - cmux browser preview: manaflow-ai/cmux-browser
+//   overlay/chrome/browser/cmux_term/cmux_telemetry.cc (on unless cmux.json or
+//   CMUX_TELEMETRY_ENABLE=0 turns it off).
 // - iPhone and iPad: Packages/iOS/CmuxMobileAnalytics, CmuxMobileCrashReporting,
 //   and web/app/api/analytics/events (the proxy does not forward the IP).
 // Measured 2026-12-05: PostHog project "Discard client IP data" is off, so
@@ -23,7 +26,7 @@ export const analyticsPrivacySectionId = "analytics";
 export const analyticsPrivacySection: PrivacyPolicySection = {
   heading: "Analytics, crash reports, and IP addresses",
   paragraphs: [
-    "This section explains the usage and diagnostic data that cmux collects, including from people who are not signed in, who receives it, and how to turn it off. It covers the Site, the cmux apps for macOS, iPhone, and iPad, and the cmux command-line tool.",
+    "This section explains the usage and diagnostic data that cmux collects, including from people who are not signed in, who receives it, and how to turn it off. It covers the Site, the cmux apps for macOS, iPhone, and iPad, the cmux command-line tool, and the cmux browser preview for macOS, Windows, and Linux.",
   ],
   subsections: [
     {
@@ -42,6 +45,7 @@ export const analyticsPrivacySection: PrivacyPolicySection = {
         "The cmux app for macOS: crash and error reports to Sentry, and usage events to PostHog (when the app is open and active, which features you use, when agent sessions start and end, and Cloud machine requests). These are on by default for everyone, signed in or not. Before sign-in, events use a random identifier for this installation; after sign-in, they are linked to your account identifier.",
         "The cmux command-line tool: crash and error reports to Sentry, under the same setting as the macOS app.",
         "cmux NEXT, our preview app: sends no analytics and no crash reports until you turn them on.",
+        "The cmux browser preview: a random identifier for this installation, the app version, the operating system, and when the app starts and is active, sent to PostHog. This is on by default.",
         "The iPhone and iPad app: as described in \"Information collected through technology\" above. Analytics and crash reports are on by default.",
         "With analytics and crash reports off, the macOS app still checks for updates and reads its feature settings from our server. These requests send the app version and, like every request, your IP address. They use one identifier shared by all such installations, not one for you.",
         "None of these send the text you type in a terminal, terminal output, file contents, prompts, or agent replies. Before a crash report leaves your device, our apps remove your user name from file paths, and remove email addresses, passwords, and access tokens.",
@@ -72,6 +76,7 @@ export const analyticsPrivacySection: PrivacyPolicySection = {
         "The macOS app: turn off Settings > App > Send anonymous telemetry, or set `app.sendAnonymousTelemetry` to `false` in your cmux settings file. This stops analytics and crash reports from the app and its command-line tool from the next launch. Administrators can set the `DisableTelemetry` managed setting.",
         "The command-line tool: it follows the macOS app's setting. Setting the `DO_NOT_TRACK` environment variable to `1` also stops its reports.",
         "cmux NEXT: Settings > Privacy and Security > Send Crash Reports and Analytics. It is off until you turn it on.",
+        "The cmux browser preview: set `app.sendAnonymousTelemetry` to `false` in your cmux settings file, or set the `CMUX_TELEMETRY_ENABLE` environment variable to `0`.",
         "The iPhone and iPad app: turn off Settings > Share Analytics and Crash Reports. This takes effect at once.",
       ],
       afterBullets: [
