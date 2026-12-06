@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { FisheyeFilters } from "../../../ui/glass/Fisheye";
 import { leaveOnScreenRef } from "../../../ui/tabReach";
@@ -12,6 +12,9 @@ import { JumpDots } from "../conversation/JumpDots";
 import { useThinkingLook } from "../conversation/thinkingLook";
 import { ThinkingGlyph } from "../conversation/ThinkingGlyph";
 import { useLiveGlyphTrigger } from "../conversation/thinkingGlyphModel";
+import { arrivalsAfter, arrivalsMark, useUnreadBar } from "../conversation/unreadBar";
+import { newMessagesLabel } from "../conversation/newMessagesLabel";
+import type { AcpmuxRow } from "../model";
 
 /// Jump to latest's diameter, CSS px (conversation.css .acpmux-jump-latest): its fisheye filter is
 /// drawn for it (ui/glass/Fisheye.tsx).
@@ -25,15 +28,25 @@ const JUMP_LATEST_SIZE = 32;
 /// the default variant stays a static arrow while the agent works (the shared transcript spinner shows the work),
 /// and a theme's variant may move while `working`. It stays mounted while
 /// hidden (inert) so it fades out as it fades in (conversation.css).
+/// Messages that arrive below while it shows make it a labeled pill, "3 new messages" and the arrow,
+/// on an unread-bar arm that counts them (conversation/unreadBar.ts `arrivals`; Lawrence, 2026-12-05:
+/// "think of how to manage scroll here as well"). The count starts at the latest row when the reader
+/// left the bottom, counts only what there is to read (sinceNews.ts `isNews`), and is read only when
+/// the rows change, never per scroll frame.
 export function JumpToLatest({
   shown,
   working,
   onJump,
   lift,
   needsYou,
+  rows,
+  sessionId,
 }: {
   shown: boolean;
   working: boolean;
+  /// The transcript's rows and chat, for the arrivals count; without them the button never counts.
+  rows?: readonly AcpmuxRow[];
+  sessionId?: string;
   /// Open asks (needsYou/JumpPill.ts): the button becomes the Needs your input pill.
   needsYou?: TranscriptNeedsYou;
   /// The bottom stack's height over the transcript's foot: the button sits above it.
@@ -43,6 +56,20 @@ export function JumpToLatest({
 }) {
   const t = useT();
   const [look] = useState(() => experimentArm(jumpPairLook));
+  // The lens look is a disc its filter is drawn for (FisheyeFilters): it keeps the arrow alone.
+  const counted = useUnreadBar().arrivals && look !== "lens" ? rows : undefined;
+  // The newest news row when the button came (the reader left the bottom), per chat (unreadBar.ts
+  // `arrivalsMark`): a chat switch with the button up marks the new chat's, and a chat with no news
+  // row yet marks again once one comes. Kept in render, idempotent.
+  const mark = useRef<{ sessionId: string | undefined; rowId: string | undefined } | undefined>(undefined);
+  if (!shown || counted === undefined) mark.current = undefined;
+  else if (mark.current === undefined || mark.current.sessionId !== sessionId || mark.current.rowId === undefined)
+    mark.current = { sessionId, rowId: arrivalsMark(counted) };
+  const markId = mark.current?.rowId;
+  const arrivals = useMemo(
+    () => (counted !== undefined && markId !== undefined ? arrivalsAfter(counted, markId) : 0),
+    [counted, markId],
+  );
   // A look's working dots (thinkingLook.ts `jumpButton: "dots"`, off by default), or its thinking glyph
   // (`jumpButton: "glyph"`, at `glyphSize` points a dot; #47525): drawn over the arrow's cell while the
   // agent works; the arrow comes back on hover and focus (JumpDots.css, ThinkingGlyph.css).
@@ -51,7 +78,9 @@ export function JumpToLatest({
   const glyph = working && thinking.jumpButton === "glyph" ? thinking.glyph : null;
   const dots = working && (thinking.jumpButton === "dots" || glyph !== null);
   if (needsYou && needsYou.count > 0) return <NeedsYouPill {...needsYou} shown={shown} lift={lift} onJump={onJump} />;
-  const label = t(working ? "transcript.jumpLatestWorking" : "transcript.jumpLatest");
+  const jumpLabel = t(working ? "transcript.jumpLatestWorking" : "transcript.jumpLatest");
+  const arrived = arrivals > 0 ? newMessagesLabel(t, arrivals) : undefined;
+  const label = arrived !== undefined ? `${arrived}, ${jumpLabel}` : jumpLabel;
   const lens = look === "lens";
   return (
     <>
@@ -62,6 +91,8 @@ export function JumpToLatest({
         className={lens ? "ui-glass ui-glass-fisheye acpmux-jump-latest" : "ui-glass acpmux-jump-latest"}
         data-look={look}
         data-shown={shown ? "" : undefined}
+        // The count, for styles (any value) and the gallery play that waits on it.
+        data-arrivals={arrived !== undefined ? String(arrivals) : undefined}
         data-working-dots={dots ? "" : undefined}
         // Its keyboard focus is its own wash over the glass (conversation.css), not the shared one,
         // whose `box-shadow: none` took the glass's rim and shadow away while it was focused.
@@ -88,7 +119,11 @@ export function JumpToLatest({
         ) : (
           dots && <JumpDots />
         )}
-        {look === "labeled" && <span className="acpmux-jump-latest__label">{t("transcript.jumpLatest")}</span>}
+        {arrived !== undefined ? (
+          <span className="acpmux-jump-latest__label">{arrived}</span>
+        ) : (
+          look === "labeled" && <span className="acpmux-jump-latest__label">{t("transcript.jumpLatest")}</span>
+        )}
       </button>
     </>
   );

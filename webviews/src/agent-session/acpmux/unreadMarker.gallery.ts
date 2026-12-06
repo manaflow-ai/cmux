@@ -13,6 +13,7 @@ import { SINCE_DIVIDER } from "./model";
 import { jumpPairLook } from "./jumpPair.experiment";
 import { jumpUpButton } from "./jumpUp.experiment";
 import { sinceLook } from "./conversation/sinceLook.experiment";
+import { unreadBarLook, type UnreadBarArm } from "./conversation/unreadBar.experiment";
 import { JUMP_LATEST_SHOWN } from "./transcriptSelectors";
 
 const MARK = "gallery-unread:41";
@@ -213,6 +214,95 @@ const imageBackground: Play = async (ctx) => {
   await settle(ctx);
 };
 
+// Lawrence, 2026-12-05: "we should have concept of 'new' bar for our chief; make prototypes and show
+// me; think of how to manage scroll here as well". One variant per unread-bar arm (Cmd-Shift-P
+// "Unread Bar: ..." in the app), on the same return: 3 new messages after the person's last prompt.
+// The count arm opens at the latest message with its banner; the others open at the bar.
+const barArm = (arm: UnreadBarArm) => ({
+  note: `${unreadBarLook.arms[arm].label}: ${unreadBarLook.arms[arm].description}`,
+  snapshot: fewNew,
+  // The count arm draws the banner whatever the setting; the play waits for it.
+  play: arm === "count" ? atLatest({ "agentPane.display.unreadBanner": "expanded" }) : landed,
+  experiments: { [unreadBarLook.id]: arm },
+});
+
+/// Messages arrive while the reader is up in history: each reply goes through the pane's real
+/// `receive`, as the app's transport sends it. The view never moves (the bar keeps its top within a
+/// pixel), and Jump to latest counts what came ("3 new messages"). The reader scrolls up first: a
+/// reader who sees the latest message follows new replies in every scroller, by design. The pause
+/// between replies paces the fixture as an agent would; nothing waits on it.
+const ARRIVALS = 3;
+const arrivals: Play = async (ctx) => {
+  await landed(ctx);
+  const view = ctx.document.defaultView!;
+  const bridge = (view as unknown as { cmuxAcpmuxBridge?: { receive(snapshot: unknown): void } }).cmuxAcpmuxBridge;
+  if (!bridge) throw new Error("the pane has no bridge");
+  const scroller = ctx.document.querySelector<HTMLElement>(".acpmux-scroll");
+  if (!scroller) throw new Error("no transcript scroller");
+  scroller.scrollTop = Math.max(0, scroller.scrollTop - 160);
+  await ctx.waitFor(() => ctx.document.querySelector(JUMP_LATEST_SHOWN));
+  const bar = () => ctx.document.querySelector(".cv-since")?.getBoundingClientRect().top;
+  const before = bar();
+  let rows = [...fewNew.rows];
+  for (let index = 1; index <= ARRIVALS; index += 1) {
+    await new Promise((done) => view.setTimeout(done, 1_200));
+    rows = [
+      ...rows,
+      activity([tool(`Run fuzz batch ${index}`, "execute", "completed")], 1),
+      assistant(`Fuzz batch ${index} passes: no new crashes, and the corpus grew by ${index * 40} inputs.`, 1),
+    ];
+    bridge.receive(structuredClone({ ...fewNew, rows }));
+    await ctx.waitFor(() => ctx.document.querySelector(`.acpmux-jump-latest[data-arrivals="${index}"]`));
+  }
+  const after = bar();
+  if (before === undefined || after === undefined || Math.abs(after - before) > 1)
+    throw new Error(`the view moved while the reader was up: the bar went from ${before} to ${after}`);
+};
+
+/// The perf check, in whatever webview shows the stage (Gallery Stage in the app: WebKit). On a long
+/// return (157 new messages) with the bar drawn: (1) idle, 3 s with nothing arriving: DOM mutations
+/// and running animations, both 0 when nothing draws while idle; (2) a scroll up of 120 frames, 24 px
+/// each: per frame, the time from the frame's start (the rAF time) to a task posted from its rAF
+/// callback, which runs after the frame's scroll handlers, style, layout and paint. The numbers go in a
+/// fixed note at the stage's top for the window snapshot, and in `data-unread-perf` on the root.
+const perf: Play = async (ctx) => {
+  // Wherever the return lands: the measurement needs a long chat with a mark, not the bar's place.
+  await settle(ctx);
+  const doc = ctx.document;
+  const view = doc.defaultView!;
+  const scroller = doc.querySelector<HTMLElement>(".acpmux-scroll");
+  if (!scroller) throw new Error("no transcript scroller");
+  const nextFrame = () => new Promise<number>((done) => view.requestAnimationFrame(done));
+  // Let the landing settle, then count what changes with nothing arriving.
+  for (let frame = 0; frame < 30; frame += 1) await nextFrame();
+  let mutations = 0;
+  const watcher = new view.MutationObserver((records) => (mutations += records.length));
+  watcher.observe(doc.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  await new Promise((done) => view.setTimeout(done, 3_000));
+  watcher.disconnect();
+  const running = doc.getAnimations().filter((animation) => animation.playState === "running").length;
+  const spans: number[] = [];
+  const channel = new view.MessageChannel();
+  for (let frame = 0; frame < 120; frame += 1) {
+    const start = await nextFrame();
+    scroller.scrollTop = Math.max(0, scroller.scrollTop - 24);
+    await new Promise<void>((done) => {
+      channel.port1.onmessage = () => done();
+      channel.port2.postMessage(0);
+    });
+    spans.push(view.performance.now() - start);
+  }
+  spans.sort((a, b) => a - b);
+  const at = (q: number) => spans[Math.min(spans.length - 1, Math.floor(q * spans.length))]!.toFixed(1);
+  const result = `idle 3 s: ${mutations} DOM changes, ${running} running animations. Scroll 120 frames: p50 ${at(0.5)} ms, p95 ${at(0.95)} ms, max ${at(1)} ms`;
+  doc.documentElement.dataset.unreadPerf = result;
+  const note = doc.createElement("div");
+  note.textContent = result;
+  note.style.cssText =
+    "position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483647;padding:4px 10px;border-radius:6px;font:12px/1.4 -apple-system,system-ui;background:#000c;color:#fff;pointer-events:none";
+  doc.body.append(note);
+};
+
 export default agentPaneEntry({
   id: "agent-pane.unread-marker",
   title: "Unread marker",
@@ -301,6 +391,29 @@ export default agentPaneEntry({
       note: "Session Info pushes at the end edge; the banner keeps to the column's start: no overlap.",
       snapshot,
       play: sessionInfo,
+    },
+    "bar-quiet": barArm("quiet"),
+    "bar-labeled": barArm("labeled"),
+    "bar-count": barArm("count"),
+    "bar-pill": barArm("pill"),
+    "bar-current": barArm("current"),
+    arrivals: {
+      note: 'Up at the bar while 3 replies arrive below: the view never moves, and Jump to latest says "3 new messages" (the quiet arm).',
+      snapshot: fewNew,
+      play: arrivals,
+      experiments: { [unreadBarLook.id]: "quiet" },
+    },
+    perf: {
+      note: "Measured in the stage's webview: DOM changes and running animations over 3 idle seconds, and per-frame time of a 120-frame scroll (p50, p95, max), on a 157-message return (the quiet arm).",
+      snapshot: manyNew,
+      play: perf,
+      experiments: { [unreadBarLook.id]: "quiet" },
+    },
+    "perf-current": {
+      note: "The same measurement with today's bar, for the before number.",
+      snapshot: manyNew,
+      play: perf,
+      experiments: { [unreadBarLook.id]: "current" },
     },
     "image-background": {
       note: "Over a background image: the glass banner and the accent line, all from the theme's tokens.",

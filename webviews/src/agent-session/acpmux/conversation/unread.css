@@ -263,6 +263,41 @@
     padding-inline-end: 0;
   }
 }
+/* unread-bar "quiet" (unreadBar.ts, the pick): the accent hairline across the gap and "New" at its
+   end in the accent, nothing else. The one word says what the line is; the count lives on Jump to
+   latest and in the line's label for VoiceOver. */
+.cv-since[data-look="quiet"] .cv-since__tag {
+  color: var(--unread-accent-text);
+}
+/* unread-bar "labeled": gray hairlines with "NEW" and the time in the middle, the common team chat
+   apps' divider. Only the word is in the accent; the rules are the transcript's separators. */
+.cv-since[data-look="labeled"] .cv-since__rule {
+  border-top-color: var(--unread-separator);
+}
+/* The rules and the label are drawing, not controls: a right click anywhere on the line still reaches
+   its menu (the line's own ContextMenu), and text selection never starts on a hairline. */
+.cv-since__rule,
+.cv-since__label {
+  pointer-events: none;
+  user-select: none;
+}
+.cv-since__label {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--ds-space-1);
+}
+.cv-since__label-new {
+  color: var(--unread-accent-text);
+  font-weight: var(--weight-emphasis);
+  text-transform: uppercase;
+  /* Small capitals read tight at the caption size: open them a little. */
+  letter-spacing: 0.04em;
+}
+.cv-since__label-time {
+  color: var(--cv-activity-text);
+  font-variant-numeric: tabular-nums;
+}
 /* C: a small New pill at the end of the gap, no rule. */
 .cv-since[data-look="pill"] .cv-since__tag {
   padding: 0 var(--ds-space-1);

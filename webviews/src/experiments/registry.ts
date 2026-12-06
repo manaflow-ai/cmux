@@ -66,6 +66,7 @@ import { turnFoldReplies } from "../agent-session/acpmux/conversation/turnFoldRe
 import { turnFoldSteered } from "../agent-session/acpmux/conversation/turnFoldSteered.experiment";
 import { waitingMessagesOrder } from "../agent-session/acpmux/conversation/waitingMessagesOrder.experiment";
 import { sinceLook } from "../agent-session/acpmux/conversation/sinceLook.experiment";
+import { unreadBarLook } from "../agent-session/acpmux/conversation/unreadBar.experiment";
 import { workedLine } from "../agent-session/acpmux/conversation/workedLine.experiment";
 import { toolRowWords } from "../agent-session/acpmux/conversation/toolRowWords.experiment";
 import { workedForMessages } from "../agent-session/acpmux/conversation/workedForMessages.experiment";
@@ -183,6 +184,7 @@ export const EXPERIMENTS: readonly Experiment[] = [
   workedLine,
   toolRowWords,
   sinceLook,
+  unreadBarLook,
   workedForMessages,
   bareWorkedTurns,
   threadMinimapLayout,

@@ -63,6 +63,7 @@
 // environment; no cmux.json key): on, a Cloud start names the environment Settings > Cloud > Default
 // Image picked (chatCloudEnvironment.ts). On by default, as the host's flag is: only the host's
 // `false` (CLOUD_ENVIRONMENTS_ENABLED=0 or false) turns it off, and every Cloud start runs on Auto.
+import { setHostUnreadBar } from "./conversation/unreadBar";
 import { useSyncExternalStore } from "react";
 
 // `symbols`: one row of harness symbols atop the model picker, names on hover (Leo 2026-10-30: "honestly we had a pretty good thing going with teh symbols of the harneses at the top :("). Others stay as choices.
@@ -203,6 +204,8 @@ export function setComposerSettings(value: unknown) {
     confirmedWrite = ++attachmentWrite;
     pendingWrite = 0;
   }
+  // The transcript's unread-bar arm rides this event (Swift AgentPaneUnreadBar, conversation/unreadBar.ts).
+  if (value && typeof value === "object" && "unreadBar" in value) setHostUnreadBar(value.unreadBar);
   publishComposerSettings(value);
 }
 

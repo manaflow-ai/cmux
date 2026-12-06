@@ -392,6 +392,9 @@ export function drawTranscriptShell({
               onJump={onJumpLatest}
               lift={dockSpace}
               needsYou={needsYou}
+              // Only while it shows: at the latest message the button draws nothing new per streamed row.
+              rows={behind ? rows : undefined}
+              sessionId={sessionId}
             />
           )}
         </RowMotionContexts>
