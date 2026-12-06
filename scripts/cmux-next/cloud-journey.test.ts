@@ -4602,6 +4602,42 @@ describe("a machine create with one overall deadline (run 45874526877: cold crea
   });
 });
 
+describe("a machine start whose resume outlives CloudCore's answer wait (autocloud-storage-sync-production, 7 of 12 runs)", () => {
+  const CUT = { ok: false, error: { code: "mutation.indeterminate", message: "the provider call was cut off; retry with the same key", retryable: true } };
+  async function api<T>(answer: unknown, run: (url: string, keys: string[]) => Promise<T>): Promise<T> {
+    const keys: string[] = [];
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+      const body: any = await req.json().catch(() => ({}));
+      keys.push(String(body?.idempotency_key));
+      return Response.json(answer);
+    } });
+    try { return await run(`http://127.0.0.1:${server.port}`, keys); } finally { server.stop(true); }
+  }
+
+  test("still indeterminate after its same-key retries: in flight, so the caller waits on the machine's status", async () => {
+    await api(CUT, async (url, keys) => {
+      expect(await new Api(url).startMachine("vm_1", "k-start")).toEqual({ indeterminate: true });
+      expect(keys.length).toBeGreaterThan(1);
+      expect(new Set(keys)).toEqual(new Set(["k-start"]));
+    });
+  }, 20_000);
+
+  test("an answered start is not indeterminate, and a final refusal still throws", async () => {
+    await api({ ok: true, value: { machine: { id: "vm_1", status: "starting" } } }, async (url) => {
+      expect(await new Api(url).startMachine("vm_1", "k")).toEqual({ indeterminate: false });
+    });
+    await api({ ok: false, error: { code: "cloud.plan.required", message: "plan", retryable: false } }, async (url) => {
+      await expect(new Api(url).startMachine("vm_1", "k")).rejects.toThrow("cloud.plan.required");
+    });
+  });
+
+  test("startInFlight reads only a start's retryable indeterminate", () => {
+    expect(journey.startInFlight(new Error(`cloud.machine.start: HTTP 200 ${JSON.stringify(CUT.error)}`))).toBe(true);
+    expect(journey.startInFlight(new Error(`cloud.machine.delete: HTTP 200 ${JSON.stringify(CUT.error)}`))).toBe(false);
+    expect(journey.startInFlight(new Error('cloud.machine.start: HTTP 200 {"code":"mutation.indeterminate","retryable":false}'))).toBe(false);
+  });
+});
+
 describe("rpcFailureReason", () => {
   test("a 503 vm_unavailable says which Durable Object failure it was, and only the three fixed words", () => {
     expect(rpcFailureReason("restarted")).toBe(" (restarted)");

@@ -762,6 +762,12 @@ const OP_ATTEMPTS = 3;
 const DELETE_BUDGET_MS = 180_000;
 /** The ops API says a provider call was cut off and the same idempotency key may be sent again. */
 export const opRetryable = (body: any): boolean => body?.ok !== true && body?.error?.code === "mutation.indeterminate" && body?.error?.retryable === true;
+/** op()'s error for a start still answering mutation.indeterminate (retryable) after its same-key retries (Api.startMachine). */
+export const startInFlight = (error: unknown): boolean => {
+  const m = String((error as Error)?.message ?? error);
+  return m.startsWith("cloud.machine.start: ") && m.includes('"mutation.indeterminate"') && m.includes('"retryable":true');
+};
+const START_IN_FLIGHT_NOTE = "start answered mutation.indeterminate after its retries; waited on the machine's status";
 /**
  * The platform says the request's owner was reset or cut off mid-call (owner.unreachable, retryable), for example
  * HTTP 503 `{"code":"owner.unreachable","message":"Error: Network connection lost.","retryable":true}` or a
@@ -892,6 +898,23 @@ export class Api {
       }
       if (r.status !== 200 || r.body.ok !== true) throw new Error(`${op}: HTTP ${r.status} ${short(r.body.error ?? r.body)}`);
       return r.body.value;
+    }
+  }
+  /**
+   * A machine start. CloudCore answers mutation.indeterminate (retryable) when the provider's resume outlives its
+   * answer wait (REQUEST_WAIT_MS, 25 s) and its alarm finishes the call, so after op()'s same-key retries the start
+   * is in flight, not refused: the caller's own wait (waitRunning, waitMachine) reads where the machine stands and
+   * keeps its bound. Probe autocloud-storage-sync-production failed its machine step on this in 7 of 12 runs
+   * (2026-12-01 20:48-23:28Z) and the next run found the VM running.
+   */
+  async startMachine(machine: string, key: string): Promise<{ indeterminate: boolean }> {
+    try {
+      await this.op("cloud.machine.start", { machine }, key);
+      return { indeterminate: false };
+    } catch (error) {
+      if (!startInFlight(error)) throw error;
+      stepNotes.getStore()?.push(START_IN_FLIGHT_NOTE);
+      return { indeterminate: true };
     }
   }
   /**
@@ -7966,7 +7989,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       ? await J.step("use machine", async () => {
           afterCreate = J.steps.length;
           const m = await api.read("cloud.machine.get", { machine: reuse });
-          if (m.status === "paused") await api.op("cloud.machine.start", { machine: reuse }, `${tag}-wake`);
+          if (m.status === "paused") await api.startMachine(reuse, `${tag}-wake`);
           return { value: m, detail: `${reuse} status ${m.status}${m.status === "paused" ? " (started)" : ""}, kept` };
         })
       : await J.step("create machine", async () => {
@@ -9874,7 +9897,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return { value: m, detail: `status ${m.status}` };
       });
       await J.step("resume", async () => {
-        await api.op("cloud.machine.start", { machine: created.id }, `${tag}-start`);
+        await api.startMachine(created.id, `${tag}-start`);
         const m = await waitMachine(api, created.id, (x) => x.status === "running", 180_000);
         return { value: m, detail: `status ${m.status}` };
       });

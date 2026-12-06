@@ -207,7 +207,12 @@ async function main(): Promise<number> {
       } else {
         machine = String(row.id ?? row.machine_id);
         how = `was ${row.status}`;
-        if (row.status === "paused" || row.status === "stopped") await api.op("cloud.machine.start", { machine }, `${tag}-start`);
+        // A resume past CloudCore's 25 s answer wait answers mutation.indeterminate while its alarm finishes it; the
+        // machine's status is the verdict, under waitRunning's bound (7 of 12 runs red here, 2026-12-01).
+        if (row.status === "paused" || row.status === "stopped") {
+          fields.start_indeterminate = (await api.startMachine(machine, `${tag}-start`)).indeterminate;
+          if (fields.start_indeterminate) how += ", start answered indeterminate";
+        }
       }
       const m = await waitRunning(api, machine, 300_000);
       fields.resume_ms = Date.now() - t0;
