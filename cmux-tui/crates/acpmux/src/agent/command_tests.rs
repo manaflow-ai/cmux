@@ -140,6 +140,13 @@ fn an_agent_never_inherits_a_tool_calls_deadline() {
     for key in CALL_BOUND_ENV {
         assert!(removed.iter().any(|k| k == key), "{key} must be removed: {removed:?}");
     }
+    for key in [
+        crate::agent_tools::AGENT_SESSION_ENV,
+        crate::agent_tools::AGENT_SESSION_ID_ENV,
+        crate::agent_tools::AGENT_HARNESS_ENV,
+    ] {
+        assert!(removed.iter().any(|k| k == key), "{key} must be removed: {removed:?}");
+    }
 }
 
 /// A Claude session is launched under its acpmux name (`--name`), so Claude
