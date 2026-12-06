@@ -77,6 +77,11 @@ env:
 jobs:
   # First, before anything builds or reads a secret: who started the run, and what it builds.
   guard:
+    # It reads an external credential: the ci-routing-agent environment bounds which branch gets it
+    # (tests/test_supplychain_security.py), as the other cmux-bot and pool-token jobs do. No deployment record.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     name: Guard (a maintainer cuts the RC, from feat-cmux-next)
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -400,6 +405,11 @@ jobs:
 
   # What to Test (no secrets): the person's text, or the changes since the last cmux β build.
   notes:
+    # It reads an external credential: the ci-routing-agent environment bounds which branch gets it
+    # (tests/test_supplychain_security.py), as the other cmux-bot and pool-token jobs do. No deployment record.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     name: What to Test (no secrets)
     needs: [guard, stamp]
     if: "!cancelled() && needs.guard.result == 'success' && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
