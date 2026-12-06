@@ -377,7 +377,7 @@ async fn resolve_linux_pin(
             // tree-mode bundle was built from: its manifest pins the same
             // build, and the download is still checked against that pin.
             let Some(cache) = cache else { return Ok(None) };
-            let keys = cmux_signed_envelope::linux_release::trusted_keys();
+            let keys = linux_release::trusted_keys();
             let own =
                 published_release(PUBLISHED_BASE_URL, identity, "linux", arch, &cache, &keys).await;
             let tree_key =
