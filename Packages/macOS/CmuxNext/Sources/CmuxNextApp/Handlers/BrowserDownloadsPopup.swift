@@ -301,7 +301,20 @@ private struct BrowserDownloadPopupRow: View {
                     if inside { model.pointerEntered() }
                 }
             ))
-            BrowserDownloadRowTrailing(download: download, hovered: hovered, draggableFile: BrowserDownloadsMenu.draggableFile(download), colors: model.colors, discardTitle: BrowserHitStrings.downloadDiscard, keepAnywayTitle: BrowserHitStrings.downloadKeepAnyway, showInFinderTitle: BrowserHitStrings.downloadShowInFinder, onReveal: model.onReveal)
+            if download.canKeepOrDiscardWarning {
+                HStack(spacing: 4) {
+                    Button(BrowserHitStrings.downloadDiscard) { download.discardWarning() }.buttonStyle(.cmuxPressFill).font(Font(Typography.caption)).foregroundStyle(model.colors.danger)
+                    Button(BrowserHitStrings.downloadKeepAnyway) { download.keepAnyway() }.buttonStyle(.cmuxPressFill).font(Font(Typography.caption)).foregroundStyle(model.colors.secondary)
+                }
+            } else {
+                ZStack {
+                    if hovered, let file = BrowserDownloadsMenu.draggableFile(download) {
+                        Button { model.onReveal(file) } label: {
+                            Image(systemName: "folder").font(Font(Typography.body)).foregroundStyle(model.colors.secondary).frame(width: 24, height: 24).contentShape(Rectangle())
+                        }.buttonStyle(.cmuxPressFill).themedHelp(BrowserHitStrings.downloadShowInFinder).accessibilityLabel(BrowserHitStrings.downloadShowInFinder)
+                    }
+                }.frame(width: 24, height: 24)
+            }
         }
         .padding(.horizontal, 8)
         .frame(maxHeight: .infinity)

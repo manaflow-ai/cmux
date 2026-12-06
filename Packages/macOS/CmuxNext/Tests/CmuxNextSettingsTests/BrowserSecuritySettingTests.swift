@@ -36,6 +36,10 @@ struct BrowserSecuritySettingTests {
         let sb = try #require(SettingsSchema.descriptor(for: ["browser", "safeBrowsing"]))
         let hf = try #require(SettingsSchema.descriptor(for: ["browser", "httpsFirst"]))
         #expect(sb.kind == .toggle)
-        #expect(hf.kind == .choice)
+        if case .choice(let choices) = hf.kind {
+            #expect(choices.map(\.value) == ["balanced", "strict", "off"])
+        } else {
+            Issue.record("expected .choice for browser.httpsFirst, got \(hf.kind)")
+        }
     }
 }
