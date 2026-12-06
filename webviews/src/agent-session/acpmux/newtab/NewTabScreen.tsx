@@ -1272,12 +1272,13 @@ export function NewTabScreen(props: Props) {
   // The pick the prompt's agent is compared with: the one in place when the page opened, never a pick made
   // here (that pick is the answer the page learns, not a hint to it).
   const routingLast = useOpeningPick(chatFolder, startAsLocal)?.harness ?? lastAgent;
+  const splitStart = startAsLocal !== undefined;
   const predicted = useMemo(
     () =>
-      startAsLocal || shell || !/\S\s+\S/.test(text)
+      splitStart || shell || !/\S\s+\S/.test(text)
         ? undefined
         : predictHarness(routing, text, routable, { ...(chatFolder ? { cwd: chatFolder } : {}), ...(routingLast ? { last: routingLast } : {}), now: clock }),
-    [startAsLocal, shell, text, routing, routable, chatFolder, routingLast, clock],
+    [splitStart, shell, text, routing, routable, chatFolder, routingLast, clock],
   );
   const modelFor = useLastModelLookup();
   const predictedPick = useMemo(
