@@ -22,6 +22,8 @@ cmux-git-cache.workspace = true
 cmux-cloud-start-core.workspace = true
 # The gate's and the updater's flocks (unlock before close).
 cmux-file-lock.workspace = true
+# Working-set prefetch on resume (`cloud/resume_prefetch.rs`).
+cmux-resume-prefetch.workspace = true
 cmux-supervise-core.workspace = true
 # The cmux vault's machine side (`cloud/vault.rs`): open what devices sealed to this machine.
 cmux-vault-e2e.workspace = true
