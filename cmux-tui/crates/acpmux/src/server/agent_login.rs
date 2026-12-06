@@ -94,7 +94,11 @@ pub(super) fn allowed(origin: Origin, auth: ConnAuth, params: &Value) -> bool {
     let control = super::remote_guard::control_of(origin, auth, params);
     match origin {
         Origin::Local => auth == ConnAuth::LocalSocket && control == Control::Local,
-        Origin::LocalApp => auth == ConnAuth::LocalApp && control == Control::Local,
+        // The app's pane, or a paired phone (`pairing.rs` `origin_of`: the person's own device,
+        // pairing its only gate), which signs in as the Mac's own pane does.
+        Origin::LocalApp => {
+            matches!(auth, ConnAuth::LocalApp | ConnAuth::Device) && control == Control::Local
+        }
         Origin::Peer => crate::hub::vm_boundary::owner(auth, control, params),
         Origin::Web => false,
     }
@@ -624,9 +628,11 @@ mod tests {
             let forwarded = json!({"_meta": {"acpmux": {"via": via}}});
             assert!(!allowed(Origin::Peer, ConnAuth::PeerToken, &forwarded), "via {via}");
         }
-        // A phone's prompt through the Cloud carrier is held to the Web's rules.
+        // The owner's phone (its prompt through the Cloud carrier, or its own paired credential)
+        // signs in as the Mac's pane does: pairing is its only gate.
         let phone = json!({"_meta": {"acpmux": {"via": "cloud-mobile"}}});
-        assert!(!allowed(Origin::Local, ConnAuth::LocalSocket, &phone));
+        assert!(allowed(Origin::Local, ConnAuth::LocalSocket, &phone));
+        assert!(allowed(Origin::LocalApp, ConnAuth::Device, &plain));
     }
 
     #[tokio::test]
