@@ -15,12 +15,22 @@ on:
       - ".github/**"
       - "scripts/ci/install-actionlint.sh"
       - "scripts/ci/workflow_start_lint.py"
+      - "scripts/ci/**"
+      - "ci/**"
+      - "**/*compose*.yml"
+      - "tests/test_ci_no_literal_passwords.py"
+      - "tests/test_ci_no_public_ports.py"
   push:
     branches: [feat-cmux-next]
     paths:
       - ".github/**"
       - "scripts/ci/install-actionlint.sh"
       - "scripts/ci/workflow_start_lint.py"
+      - "scripts/ci/**"
+      - "ci/**"
+      - "**/*compose*.yml"
+      - "tests/test_ci_no_literal_passwords.py"
+      - "tests/test_ci_no_public_ports.py"
 
 permissions:
   contents: read
@@ -79,3 +89,15 @@ jobs:
       - name: Fail on a workflow finding this change adds
         timeout-minutes: 3
         run: python3 -I scripts/ci/workflow_start_lint.py --actionlint "$RUNNER_TEMP/actionlint" --base HEAD^1
+
+      # Leo, 2026-12-06 (CI hardening): "Ok well just don't open these things to the internet + don't have dummy
+      # passwords?" No CI port on every interface, no literal password; scripts/ci/scratch-db.sh is the fix for both.
+      - name: Fail on a CI port published on every interface
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: python3 -I tests/test_ci_no_public_ports.py
+
+      - name: Fail on a literal password in CI
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: python3 -I tests/test_ci_no_literal_passwords.py
