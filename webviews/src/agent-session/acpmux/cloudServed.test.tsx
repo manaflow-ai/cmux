@@ -9,6 +9,7 @@ import {
   cloudPickerState,
   readCloudServed,
   useCloudServed,
+  useCloudAccountSetup,
   type CloudServed,
 } from "./cloudServed";
 
@@ -261,4 +262,27 @@ test("the host's Cloud accounts are read per family and found for a harness of t
   expect(cloudAccountFor(served, "claude")?.label).toBe("Work token");
   expect(cloudAccountFor(served, "codex")).toBeUndefined();
   expect(readCloudServed({ runnableFamilies: ["claude"], families: { claude: true } })?.accounts).toBeUndefined();
+});
+
+test("the v2 account context refreshes the Cloud account name and opens that family's settings", async () => {
+  const container = installDom();
+  const calls: { method: string; params?: Record<string, unknown> }[] = [];
+  let label = "Work setup token";
+  const call = async (method: string, params?: Record<string, unknown>) => {
+    calls.push({ method, params });
+    return { ...reply({ claude: true }), accounts: { claude: { id: "work-token", label, kind: "claude-token" } } };
+  };
+  let seen!: ReturnType<typeof useCloudAccountSetup>;
+  function Probe() {
+    seen = useCloudAccountSetup(call, true);
+    return null;
+  }
+  root = createRoot(container);
+  await act(async () => root!.render(<Probe />));
+  expect(cloudAccountFor(seen.served, "claude")?.label).toBe("Work setup token");
+  label = "Replacement setup token";
+  await act(async () => seen.refresh());
+  expect(cloudAccountFor(seen.served, "claude")?.label).toBe(label);
+  await act(async () => seen.openSettings("claude"));
+  expect(calls.at(-1)).toEqual({ method: "cloud.connect", params: { family: "claude" } });
 });
