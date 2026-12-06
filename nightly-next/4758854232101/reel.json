@@ -1,0 +1,159 @@
+{
+  "version": 1,
+  "build": "4758854232101",
+  "notes": "notes/4758854232101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 75191,
+      "title": "iOS: \"Updating…\" is the top toast \"Reconnecting…\" uses, after 10 s",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75233,
+      "title": "cloud move matrix: give the cmux models profile its models, reload the daemon after installs",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74268,
+      "title": "CI step table: route the stable Assets.car step, keep the tooling order, fit the mac job's timeout (ci-step-table-land base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75192,
+      "title": "iOS link: an app switch keeps the link; a restarted dial races the one in flight",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75192/after-short-return.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 75227,
+      "title": "Mac: one SessionExposureError (base red since #74898 and #75012 both added it)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75108,
+      "title": "Cloud v2: chat and terminal in the chat's folder, live linked folders, forks on the parent's machine, shortcuts",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75237,
+      "title": "Cloud v2: the bridge's name and badge never show in the composer or model menu",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75215,
+      "title": "iPhone: the permissions demo's auto-answer calls the method, not the local answer it shadows",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75186,
+      "title": "iOS Swift packages on Linux: base reds (from #73277, #73745, #74353, #74389, #73887, #73992, #74994, #74907, #74975, #74680, #74835, #74516, #74233, #73936)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75217,
+      "title": "fix(ios-live): host.sh puts the fleet's newest node on PATH, as it does bun",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75222,
+      "title": "Cloud v2: relaunch keeps the chat's machine; New Tab machine list, ~/ folders, card and clone wording",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75222/hv-d81a9359138a-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 74979,
+      "title": "schemas: publish settings key cloud.backend (daemon tests red since #74855)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75154,
+      "title": "Cloud v2 follow-ups: faster starts, no hangs, refusal cards, repository clone, git identity, worktree folders",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75199,
+      "title": "iOS: New Agent Chat in any folder the Mac can open, home included",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75021,
+      "title": "ios-live + ios-sim: serialize simulator boots, match CoreSimulator Xcode, shut down idle capped sims",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75185,
+      "title": "ci: fix two base reds every workflow PR hits (twin of main #75032, machine-vault apt through apt-retry.sh)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75126,
+      "title": "base_red_excuse: dispatch the workflow on the base tip when its base verdict predates the merge-base",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75193,
+      "title": "fix(onboarding): restore splash audio timing and live sidebar alignment",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74898,
+      "title": "iPhone: browse the Mac's folders after a per-Mac Allow; the Mac's switch and grant record enforce it (Decision for Leo)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74898/mac-folder-access-ui.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 75189,
+      "title": "cmux next: back, forward and reload on a browser tab, not on the new tab page",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75190,
+      "title": "feat(tabs): turn on vertical tabs sets it for every workspace",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75183,
+      "title": "fix(pair-e2e): a pair's hold stops the phone before the Mac app starts; no NameError when it does not pair",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75012,
+      "title": "mobile: a Mac says why it goes offline (quit, sleep, connections off, sign-out)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74792,
+      "title": "iPhone New Message: the Chief list scrolls under To: and the message bar into the native scroll edge effect",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    }
+  ]
+}
