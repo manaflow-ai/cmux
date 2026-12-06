@@ -7,7 +7,7 @@
 //
 // The words that are not model names (an effort's or a mode's other spellings, a model's other names)
 // come with the model catalog (`searchWords`, web/services/model-catalog/types.ts), so the server can
-// add one without an app or page release (Lawrence 2026-12-06: "make sure we can update the model
+// add one without an app or page release (user report 2026-12-06: "make sure we can update the model
 // catalog remotely too"). The table below is the fallback a catalog without them (an older server, the
 // bundled copy) leaves; a catalog's words add to it.
 
@@ -308,7 +308,7 @@ export function levelFit(model: QueryModel, query: ParsedQuery, offersMode: bool
 
 /// The effort a pick of `model` lands for `query`: the mode where the model's harness offers it on a
 /// model that runs its effort; the named effort as the model lists it; a model whose catalog lists
-/// efforts without the named one lands its nearest (Lawrence 2026-12-06: "opus 4.5 max" lists Opus 4.5
+/// efforts without the named one lands its nearest (default for now: "opus 4.5 max" lists Opus 4.5
 /// at High, its nearest, rather than nothing); a model that lists none lands the named one, which the
 /// chat settles once the agent reports its levels (ComposerPickers' pending combo).
 export function landedEffort(

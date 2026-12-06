@@ -1003,7 +1003,7 @@ export default componentEntry<GalleryProps>({
       props: searchLook(quick, "always"),
       play: typeSearch("opus high"),
     },
-    // A level and a mode typed with the model (Lawrence 2026-12-06: "'neon xhigh' and 'opus ultracode' fail
+    // A level and a mode typed with the model (user report 2026-12-06: "'neon xhigh' and 'opus ultracode' fail
     // to match the proper ones"): Claude Code's Opus 5.5 leads with Ultracode lit, ahead of a router's Opus
     // that lists no levels.
     "quick-search-level-mode": {

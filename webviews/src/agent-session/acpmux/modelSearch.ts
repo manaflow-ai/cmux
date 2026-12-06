@@ -53,7 +53,7 @@ let lastText: SearchIndex<SearchRow<QueryModel, unknown>> | undefined;
 /// a line's higher versions first); a match found only by letters in order or a typo comes after every
 /// match that holds the typed words.
 ///
-/// Effort, mode and fast words order the harnesses, they never empty the list (Lawrence 2026-12-06:
+/// Effort, mode and fast words order the harnesses, they never empty the list (user report 2026-12-06:
 /// "'neon xhigh' and 'opus ultracode' fail to match the proper ones"): a harness the query names
 /// ("copilot neon") leads, then a harness whose catalog lists what the query named for a match ahead of
 /// one whose catalog lists no efforts (a router that serves the model), and that ahead of one whose

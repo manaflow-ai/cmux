@@ -1,4 +1,4 @@
-// Lawrence 2026-12-06, on a dev build: "stuff like 'neon xhigh' and 'opus ultracode' fail to match the
+// User report 2026-12-06, on a dev build: "stuff like 'neon xhigh' and 'opus ultracode' fail to match the
 // proper ones. we need test cases for complex things users will search for", and "make sure we can
 // update the model catalog remotely too". The real model menu (ModelPicker's compact columns menu, in
 // JSDOM) over a realistic catalog: the cmux catalog bundled with the page joined with the harness list a
