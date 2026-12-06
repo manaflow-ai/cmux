@@ -1,0 +1,535 @@
+import UIKit
+import XCTest
+
+/// Aziz, 2026-12-06, iPhone 17 Pro Max, iOS 26.4.2, dark, larger text: "there are a few occasions in
+/// which the cursor for the text I'm writing in iMessage UI gets focused above the single line I'm
+/// looking at outside visible bounds ... theres also a few occasions where the composer is a tad bit
+/// underlapping the keyboard". His recording: a one-line draft in a field two lines tall, the caret's
+/// bottom blinking at the field's top edge after a tap at the start, and after the keyboard went
+/// down and came back the field sitting one line low, its bottom under the keyboard.
+///
+/// Each test drives Chief's composer with the real keyboard (mock sign-in, the mock Chief) and,
+/// after every step, reads the app's probe (`-cmux-mobile-kbd-pin-trace`, `caretReading` in
+/// KeyboardPinTrace): UIKit's caret against the text's visible region, the field's glass against the
+/// keyboard's top, and the field's height against its laid-out lines. A step fails when the caret is
+/// outside the visible region, the field overlaps the keyboard by more than 0.5 pt or does not sit
+/// at its docked gap above it, or the field is taller or shorter than its lines. Every reading is
+/// printed (`T58 STEP`) and attached.
+final class ChiefComposerCaretUITests: XCTestCase {
+    /// The field's bottom edge above a docked keyboard (ConversationKeyboardPinGeometry.dockedFieldGap).
+    static let dockedGap: CGFloat = 16
+    /// Aziz's draft: at xLarge text on a 440 pt iPhone it fills the line to within a few points.
+    static let azizDraft = "the states of several menus get reset"
+
+    override func setUp() {
+        continueAfterFailure = true
+    }
+
+    override func tearDown() {
+        XCUIDevice.shared.appearance = .light
+        super.tearDown()
+    }
+
+    /// His steps, in his recording's order, at his text size, with his own draft. (This simulator's
+    /// font wraps it a word earlier than his phone did, so its first line is not full here.)
+    @MainActor func testAzizSequenceDark() { azizSequence(appearance: .dark, look: "dark", brim: false) }
+
+    /// The same steps on a draft that fills the first line to its end at the keyboard's width, as his
+    /// did: the composer is 16 pt narrower without the keyboard (28 pt side insets, not 20), so there
+    /// the draft wraps to a second line, and with the keyboard back it fits on one again.
+    @MainActor func testBrimLineSequenceDark() { azizSequence(appearance: .dark, look: "dark-brim", brim: true) }
+
+    /// The full-line draft in light.
+    @MainActor func testBrimLineSequenceLight() { azizSequence(appearance: .light, look: "light-brim", brim: true) }
+
+    /// His recording's draft had an empty line under its text from the first frame (the field one
+    /// line taller than the words, the caret ending the words' line): a full line, then a newline,
+    /// the caret back before it. His steps from there, at his text size, dark.
+    @MainActor
+    func testTrailingNewlineSequenceDark() {
+        let run = Run(test: self, look: "dark-newline", appearance: .dark, size: "UICTContentSizeCategoryXL")
+        run.focus()
+        run.fillLine("the states of several menus get ", then: "reset the menus once again", "draft fills the line")
+        run.type("\n", "newline after the full line")
+        run.tapLineEnd(1, "caret back before the newline")
+        run.type("xjcjxcjx", "wrapped to two lines and the empty one")
+        run.delete(8, "deleted back to one line and the empty one")
+        run.type("\n", "return at the line end")
+        run.delete(1, "return deleted")
+        run.tapStart("tap at the start")
+        run.tapStart("tap on the caret at the start (edit menu)")
+        run.type("\n", "return at the start")
+        run.settle(1.2, "a second after the return")
+        run.type("ff", "typed after the return")
+        run.delete(3, "deleted back to the start")
+        run.tapStart("tap at the start again")
+        run.tapStart("tap on the caret again (edit menu)")
+        run.dismissKeyboard("keyboard down")
+        run.focus("keyboard up from a tap on the field")
+        run.tapStart("tap at the start after the keyboard came back")
+        run.tapStart("tap on the caret after the keyboard came back (edit menu)")
+        run.dismissKeyboard("keyboard down again")
+        run.tapStart("keyboard up from a tap at the start")
+        run.tapStart("tap on the caret (edit menu) with the keyboard back")
+        run.clear()
+        run.finish()
+    }
+
+    @MainActor
+    private func azizSequence(appearance: XCUIDevice.Appearance, look: String, brim: Bool) {
+        let run = Run(test: self, look: look, appearance: appearance, size: "UICTContentSizeCategoryXL")
+        run.focus()
+        if brim {
+            run.fillLine("the states of several menus get ", then: "reset the menus once again", "draft fills the line")
+        } else {
+            run.type(Self.azizDraft, "draft typed")
+        }
+        run.type("xjcjxcjx", "wrapped to two lines")
+        run.delete(8, "deleted back to one line")
+        run.type("\n", "return at the end")
+        run.delete(1, "return deleted")
+        run.type(" d", "space and d")
+        run.delete(1, "d deleted, trailing space")
+        run.delete(1, "trailing space deleted")
+        run.tapStart("tap at the start")
+        run.type("\n", "return at the start")
+        run.settle(1.2, "a second after the return")
+        run.type("ff", "typed after the return")
+        run.delete(3, "deleted back")
+        run.tapStart("tap at the start again")
+        run.dismissKeyboard("keyboard down")
+        run.focus("keyboard up from a tap on the field")
+        run.tapStart("tap at the start after the keyboard came back")
+        run.dismissKeyboard("keyboard down again")
+        run.tapStart("keyboard up from a tap at the start")
+        run.type("ff", "typed after the keyboard came back")
+        run.delete(2, "deleted that")
+        run.tapEnd("tap at the end")
+        run.dismissKeyboard("keyboard down a third time")
+        run.tapEnd("keyboard up from a tap at the end")
+        run.clear()
+        run.finish()
+    }
+
+    /// The other edits that change the field's lines or the keyboard: select all and delete, paste of
+    /// several lines and delete, autocorrect at a line's end, a newline and Backspace, the emoji
+    /// keyboard and back, and the field at its tallest.
+    @MainActor
+    func testEditPathsKeepCaretAndField() {
+        let run = Run(test: self, look: "dark", appearance: .dark, size: "UICTContentSizeCategoryXL")
+        run.focus()
+        run.type(Self.azizDraft + " and more words wrap here", "two lines")
+        run.selectAllAndDelete("select all, delete")
+        UIPasteboard.general.string = "first pasted line\nsecond pasted line\nthird pasted line"
+        run.paste("pasted three lines")
+        run.delete(60, "deleted the paste")
+        run.type("the states of several menus get resett ", "autocorrect at the line end")
+        run.type("\n", "newline")
+        run.delete(1, "backspace over the newline")
+        run.emojiKeyboard("emoji keyboard")
+        run.letterKeyboard("letters again")
+        run.type((1...18).map { "line \($0)" }.joined(separator: "\n"), "tallest field")
+        run.delete(30, "back from the tallest")
+        run.tapStart("tap at the start of a tall draft")
+        run.clear()
+        run.type("short", "short line")
+        run.clear()
+        run.finish()
+    }
+
+    /// Fifty rounds of random typing, wrapping, deleting, returns, taps, keyboard toggles, drafts of
+    /// one to six lines, the field at its tallest and the emoji keyboard, light and dark and three
+    /// text sizes in turn, each step checked as above (`T58_SEED`, `T58_ROUNDS` change them).
+    @MainActor
+    func testRandomTypingLoop() {
+        var rng = SeededGenerator(seed: UInt64(ProcessInfo.processInfo.environment["T58_SEED"] ?? "") ?? 58)
+        let looks: [(String, XCUIDevice.Appearance, String)] = [
+            ("dark-xl", .dark, "UICTContentSizeCategoryXL"),
+            ("light-large", .light, "UICTContentSizeCategoryL"),
+            ("dark-xxl", .dark, "UICTContentSizeCategoryXXL"),
+        ]
+        let words = ["the", "states", "of", "several", "menus", "get", "reset", "xjcjx", "keyboard", "composer",
+                     "caret", "a", "wrapping", "line", "visible", "bounds", "iMessage", "Chief"]
+        let rounds = Int(ProcessInfo.processInfo.environment["T58_ROUNDS"] ?? "") ?? 50
+        var index = 0
+        for (look, appearance, size) in looks {
+            let share = rounds / looks.count + (index < rounds % looks.count ? 1 : 0)
+            index += 1
+            let run = Run(test: self, look: look, appearance: appearance, size: size)
+            run.focus()
+            for round in 0..<share {
+                let tag = "\(look) round \(round)"
+                switch Int.random(in: 0..<13, using: &rng) {
+                case 0...3:
+                    let count = Int.random(in: 1...9, using: &rng)
+                    let text = (0..<count).map { _ in words.randomElement(using: &rng)! }.joined(separator: " ")
+                    run.type(text + (Bool.random(using: &rng) ? " " : ""), "\(tag): typed \(count) words")
+                case 4, 5:
+                    run.delete(Int.random(in: 1...24, using: &rng), "\(tag): deleted")
+                case 6:
+                    run.type("\n", "\(tag): return")
+                case 7:
+                    run.tapStart("\(tag): tap at the start")
+                case 8:
+                    run.dismissKeyboard("\(tag): keyboard down")
+                    run.focus("\(tag): keyboard up")
+                case 9:
+                    run.tapEnd("\(tag): tap at the end")
+                case 10:
+                    // One to six short lines.
+                    let count = Int.random(in: 1...6, using: &rng)
+                    run.clear()
+                    run.type((1...count).map { "line \($0) " + words.randomElement(using: &rng)! }.joined(separator: "\n"),
+                             "\(tag): \(count) lines")
+                case 11:
+                    run.emojiKeyboard("\(tag): emoji keyboard")
+                    run.letterKeyboard("\(tag): letters again")
+                default:
+                    // The field at its tallest (it scrolls inside), then back.
+                    run.type("\n" + (1...20).map { "row \($0)" }.joined(separator: "\n"), "\(tag): tallest field")
+                    run.delete(Int.random(in: 40...140, using: &rng), "\(tag): back from the tallest")
+                }
+            }
+            run.clear()
+            run.finish()
+        }
+    }
+}
+
+/// One launch of the mock Chief and the steps on its composer.
+@MainActor
+private final class Run {
+    let test: XCTestCase
+    let look: String
+    let app: XCUIApplication
+    let field: XCUIElement
+    let probe: XCUIElement
+    var steps: [String] = []
+    var failures = 0
+
+    init(test: XCTestCase, look: String, appearance: XCUIDevice.Appearance, size: String) {
+        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.appearance = appearance
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open",
+                                "-cmux-mobile-kbd-pin-trace", "-UIPreferredContentSizeCategoryName", size]
+        app.launch()
+        self.test = test
+        self.look = look
+        self.app = app
+        field = app.textViews["conversation.composer.text"]
+        probe = app.staticTexts["debug.kbd-pin"]
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "\(look): Chief's composer\n\(app.debugDescription)")
+        XCTAssertTrue(probe.waitForExistence(timeout: 10), "\(look): the keyboard pin probe")
+        Thread.sleep(forTimeInterval: 2)
+    }
+
+    var keyboard: XCUIElement { app.keyboards.firstMatch }
+
+    func focus(_ name: String = "keyboard up") {
+        if !keyboard.exists {
+            field.tap()
+            _ = keyboard.waitForExistence(timeout: 10)
+        }
+        // A draft kept from an earlier launch goes first.
+        if steps.isEmpty, let value = field.value as? String, !value.isEmpty, value != "Message" {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count + 2))
+        }
+        check(name)
+    }
+
+    func type(_ text: String, _ name: String) {
+        field.typeText(text)
+        check(name)
+    }
+
+    func delete(_ count: Int, _ name: String) {
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count))
+        check(name)
+    }
+
+    /// Types `start`, then `more` a character at a time until the first line wraps, and takes back the
+    /// character that wrapped it: a draft whose first line ends within a character of the field's
+    /// edge at the keyboard's width.
+    func fillLine(_ start: String, then more: String, _ name: String) {
+        field.typeText(start)
+        if (stable(timeout: 3).lines ?? 1) > 1 {
+            XCTFail("\(look): '\(start)' already wraps; no full line to make")
+        } else {
+            for character in more {
+                field.typeText(String(character))
+                if (stable(timeout: 2).lines ?? 1) > 1 {
+                    field.typeText(XCUIKeyboardKey.delete.rawValue)
+                    break
+                }
+            }
+            // Then narrower letters, to end the line within a few points of the field's edge.
+            for narrow in ["i", "l", "."] {
+                field.typeText(narrow)
+                if (stable(timeout: 2).lines ?? 1) > 1 { field.typeText(XCUIKeyboardKey.delete.rawValue) }
+            }
+        }
+        check(name)
+    }
+
+    /// A tap at the end of line `line` (1 is the first) of the visible text.
+    func tapLineEnd(_ line: Int, _ name: String) {
+        let reading = stable()
+        let pitch = (reading.lineHeight ?? 22) + (reading.leading ?? 0)
+        let top = reading.visible?.0 ?? field.frame.minY
+        let y = top + 10 + (CGFloat(line) - 0.5) * pitch
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: field.frame.maxX - 6, dy: y)).tap()
+        check(name, menuWait: 1.0)
+    }
+
+    func settle(_ seconds: TimeInterval, _ name: String) {
+        Thread.sleep(forTimeInterval: seconds)
+        check(name)
+    }
+
+    /// A tap at the left end of the first line, as Aziz's thumb put the caret before "the".
+    func tapStart(_ name: String) {
+        let reading = read()
+        let line = reading.lineHeight ?? 22
+        let top = reading.visible?.0 ?? field.frame.minY
+        let point = CGPoint(x: field.frame.minX + 3, y: top + 10 + line / 2)
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
+        check(name, menuWait: 1.0)
+    }
+
+    /// A tap after the last line's end.
+    func tapEnd(_ name: String) {
+        tapAtEnd()
+        check(name, menuWait: 1.0)
+    }
+
+    private func tapAtEnd() {
+        let reading = read()
+        let bottom = reading.visible?.1 ?? field.frame.maxY
+        let frame = field.frame
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.maxX - 4, dy: bottom - 14)).tap()
+    }
+
+    /// A drag down the transcript, as a person puts the keyboard away.
+    func dismissKeyboard(_ name: String) {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+        _ = keyboard.waitForNonExistence(timeout: 3)
+        check(name)
+    }
+
+    func selectAllAndDelete(_ name: String) {
+        field.press(forDuration: 1.0)
+        let all = app.menuItems["Select All"]
+        if all.waitForExistence(timeout: 3) {
+            all.tap()
+            field.typeText(XCUIKeyboardKey.delete.rawValue)
+        } else {
+            clear()
+        }
+        check(name)
+    }
+
+    func paste(_ name: String) {
+        field.tap()
+        let item = app.menuItems["Paste"]
+        if item.waitForExistence(timeout: 4) {
+            item.tap()
+        } else {
+            field.typeText(UIPasteboard.general.string ?? "")
+        }
+        check(name)
+    }
+
+    /// The emoji keyboard, and one emoji typed from it.
+    func emojiKeyboard(_ name: String) {
+        let candidates = [keyboard.buttons["Emoji"], keyboard.keys["Emoji"], app.buttons["Emoji"],
+                          keyboard.buttons["Next keyboard"], app.buttons["Next keyboard"]]
+        if let key = candidates.first(where: \.exists) {
+            key.tap()
+        } else {
+            print("T58 NOTE \(look) | no emoji key; keyboard buttons: \(keyboard.buttons.allElementsBoundByIndex.map(\.label))")
+        }
+        check(name)
+        let before = (field.value as? String)?.count ?? 0
+        let emoji = keyboard.cells.firstMatch.exists ? keyboard.cells.element(boundBy: min(3, keyboard.cells.count - 1)) : keyboard.keys.firstMatch
+        if emoji.exists { emoji.tap() }
+        // The emoji keyboard's grid is not always reachable from XCUITest; the same character typed then.
+        if (field.value as? String)?.count ?? 0 == before { field.typeText("😀") }
+        check(name + ", one emoji")
+    }
+
+    func letterKeyboard(_ name: String) {
+        let letters = NSPredicate(format: "label IN {'ABC', 'abc', 'Next keyboard', 'Next Keyboard'}")
+        let candidates = [keyboard.buttons.matching(letters).firstMatch, keyboard.keys.matching(letters).firstMatch,
+                          app.buttons.matching(letters).firstMatch]
+        if let key = candidates.first(where: \.exists) {
+            key.tap()
+        } else {
+            print("T58 NOTE \(look) | no letters key; keyboard buttons: \(keyboard.buttons.allElementsBoundByIndex.map(\.label))")
+        }
+        check(name)
+    }
+
+    /// The draft gone: the caret to its end, then Delete over all of it.
+    func clear() {
+        if !keyboard.exists { field.tap(); _ = keyboard.waitForExistence(timeout: 5) }
+        let count = (field.value as? String).map { $0 == "Message" ? 0 : $0.count } ?? 0
+        guard count > 0 else { return }
+        tapAtEnd()
+        Thread.sleep(forTimeInterval: 0.6)
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count + 2))
+    }
+
+    func finish() {
+        let attachment = XCTAttachment(string: steps.joined(separator: "\n"))
+        attachment.name = "\(look)-readings.txt"
+        attachment.lifetime = .keepAlways
+        test.add(attachment)
+        app.terminate()
+    }
+
+    // MARK: Reading and judging
+
+    func read() -> Reading { Reading(probe.value as? String ?? "") }
+
+    /// The probe once the caret, the field and the keyboard hold still for three reads in a row.
+    func stable(timeout: TimeInterval = 6) -> Reading {
+        let deadline = Date().addingTimeInterval(timeout)
+        var last = read()
+        var still = 0
+        while Date() < deadline, still < 3 {
+            Thread.sleep(forTimeInterval: 0.15)
+            let now = read()
+            still = now.geometry == last.geometry ? still + 1 : 0
+            last = now
+        }
+        return last
+    }
+
+    func check(_ name: String, menuWait: TimeInterval = 0.25) {
+        Thread.sleep(forTimeInterval: menuWait)
+        let r = stable()
+        var problems: [String] = []
+        if let visible = r.visible, r.focused {
+            for (label, caret) in [("drawn caret", r.drawnCaret), ("caret rect", r.caretRect)] {
+                guard let caret else { continue }
+                // A caret clipped by a point or more is visibly wrong; sub-point rounding (a
+                // scrolled field's 0.67 pt offset) is not.
+                if caret.top < visible.0 - 1 || caret.bottom > visible.1 + 1 {
+                    problems.append(String(format: "%@ %.2f-%.2f outside the visible text %.2f-%.2f (%.2f above, %.2f below)",
+                                           label, caret.top, caret.bottom, visible.0, visible.1,
+                                           max(0, visible.0 - caret.top), max(0, caret.bottom - visible.1)))
+                }
+            }
+            if let drawn = r.drawnCaret, let rect = r.caretRect, abs(drawn.top - rect.top) > 1.5 {
+                problems.append(String(format: "drawn caret at %.2f, %.2f pt from UIKit's caret rect at %.2f", drawn.top, drawn.top - rect.top, rect.top))
+            }
+        }
+        if let top = r.keyboardTop, r.docked, let glass = r.glass {
+            let overlap = glass.1 - top
+            if overlap > 0.5 {
+                problems.append(String(format: "field bottom %.2f under the keyboard top %.2f by %.2f pt", glass.1, top, overlap))
+            } else if abs(top - glass.1 - ChiefComposerCaretUITests.dockedGap) > 1 {
+                problems.append(String(format: "field bottom %.2f is %.2f pt above the keyboard top %.2f, not %.0f",
+                                       glass.1, top - glass.1, top, ChiefComposerCaretUITests.dockedGap))
+            }
+        }
+        if let expected = r.expectedFieldHeight, let glass = r.glass, !r.scrolls, !r.emojiOnly(field.value as? String) {
+            let height = glass.1 - glass.0
+            if abs(height - expected) > 1 {
+                problems.append(String(format: "field %.2f pt tall for %d laid-out lines (%.2f expected)", height, r.lines ?? -1, expected))
+            }
+        }
+        let verdict = problems.isEmpty ? "ok" : "FAIL " + problems.joined(separator: "; ")
+        let line = "T58 STEP \(look) | \(name) | \(verdict) | \(r.summary) at=\(String(format: "%.3f", Date().timeIntervalSince1970))"
+        print(line)
+        steps.append(line)
+        if !problems.isEmpty {
+            failures += 1
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "\(look)-\(steps.count)-\(name)"
+            shot.lifetime = .keepAlways
+            test.add(shot)
+            XCTFail("\(look) \(name): \(problems.joined(separator: "; "))\n\(r.summary)")
+        }
+    }
+}
+
+/// One frame of the probe.
+private struct Reading {
+    var values: [String: String] = [:]
+
+    init(_ line: String) {
+        for pair in line.split(separator: " ") {
+            let kv = pair.split(separator: "=", maxSplits: 1)
+            if kv.count == 2, values[String(kv[0])] == nil { values[String(kv[0])] = String(kv[1]) }
+        }
+    }
+
+    func numbers(_ key: String) -> [CGFloat]? {
+        guard let raw = values[key], raw != "-" else { return nil }
+        let parts = raw.split(separator: ",").compactMap { Double($0) }.map { CGFloat($0) }
+        return parts.isEmpty ? nil : parts
+    }
+
+    var keyboardTop: CGFloat? { numbers("kb")?.first }
+    var docked: Bool {
+        let width = values["win"]?.split(separator: "x").first.flatMap { Double($0) } ?? 0
+        return Double(numbers("kbw")?.first ?? 0) >= width - 1
+    }
+    var focused: Bool { values["fr"] == "1" }
+    /// UIKit's cursor view as drawn.
+    var drawnCaret: (top: CGFloat, bottom: CGFloat)? {
+        numbers("cr").flatMap { $0.count >= 2 ? ($0[0], $0[1]) : nil }
+    }
+    /// The caret rect UIKit gives for the selection's end.
+    var caretRect: (top: CGFloat, bottom: CGFloat)? {
+        numbers("crm").flatMap { $0.count >= 2 ? ($0[0], $0[1]) : nil }
+    }
+    var visible: (CGFloat, CGFloat)? { numbers("vis").flatMap { $0.count >= 2 ? ($0[0], $0[1]) : nil } }
+    var glass: (CGFloat, CGFloat)? { numbers("gl").flatMap { $0.count >= 2 ? ($0[0], $0[1]) : nil } }
+    var scrolls: Bool { values["tvs"] == "1" }
+    var lines: Int? { values["ln"].flatMap { Int($0) } }
+    var lineHeight: CGFloat? { numbers("lp")?.first }
+    var leading: CGFloat? { numbers("lp").flatMap { $0.count >= 2 ? $0[1] : nil } }
+    /// The field's height for its laid-out lines (ConversationComposerView: 10 pt above and below
+    /// the text; later lines step by the line height plus the font's leading).
+    var expectedFieldHeight: CGFloat? {
+        guard let lines, let lp = numbers("lp"), lp.count >= 2 else { return nil }
+        return lp[0] + 20 + CGFloat(max(1, lines) - 1) * (lp[0] + lp[1])
+    }
+
+    func emojiOnly(_ text: String?) -> Bool {
+        guard let text, !text.isEmpty, text != "Message" else { return false }
+        return text.unicodeScalars.allSatisfy { $0.properties.isEmojiPresentation || $0.properties.isEmoji && $0.value > 0x238C || $0.value == 0xFE0F || $0.value == 0x200D }
+    }
+
+    /// What must hold still before a step is judged (the cursor's blink left out).
+    var geometry: [String] {
+        let cursor = numbers("cr").map { Array($0.prefix(3)).map { String(format: "%.1f", $0) }.joined(separator: ",") } ?? "-"
+        return [cursor] + ["crm", "vis", "gl", "kb", "sel", "tl", "ln", "tvo"].map { values[$0] ?? "-" }
+    }
+
+    var summary: String {
+        ["kb", "kbw", "kbh", "fy", "fb", "fr", "cr", "crn", "crk", "crp", "crm", "vis", "gl", "cv", "cc", "ct", "tvo", "tvc", "tvh",
+         "tvs", "sel", "tl", "ln", "lp", "dg", "kg"]
+            .map { "\($0)=\(values[$0] ?? "-")" }.joined(separator: " ")
+    }
+}
+
+/// SplitMix64: the same steps for the same seed on every host.
+private struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
