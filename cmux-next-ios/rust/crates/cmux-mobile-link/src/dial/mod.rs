@@ -23,6 +23,7 @@ pub use dpi::dropped_wireguard_datagrams;
 pub mod tailnet;
 pub mod webrtc;
 pub mod wireguard;
+pub mod wireguard_pq;
 
 /// The transport switch (PROTOCOL.md "Transport switch").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

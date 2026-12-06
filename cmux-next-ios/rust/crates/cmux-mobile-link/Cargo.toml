@@ -31,6 +31,7 @@ getrandom.workspace = true
 reqwest.workspace = true
 rcgen = { version = "0.13", optional = true }
 rustls.workspace = true
+aws-lc-rs.workspace = true
 # The OS trust store for the link's own TLS (signaling, `/v1/ice`, TURN over TLS): the Apple
 # Security framework on iOS and macOS, so a root an MDM profile installed (a company network that
 # inspects TLS) is trusted like Safari trusts it (src/egress/tls.rs).

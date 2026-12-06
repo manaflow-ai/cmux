@@ -2329,6 +2329,33 @@ too (`not_paired`, `app_missing`, `launch_failed`, others) and a Mac whose helpe
 button; the latter shows Start cmux again when the helper connects again. A Mac without `standby` shows
 the offline words as before. A phone that predates this ignores the field.
 
+## Post-quantum key exchange (`wg-pq-psk-v1`; added 2026-12-06, backward compatible)
+
+WireGuard agrees its keys with X25519 alone, so a recording of a tunnel could be opened by whoever
+breaks X25519 later. Its handshake mixes in an optional 32-byte preshared key; cmux fills it from an
+ML-KEM-1024 exchange (FIPS 203, the CNSA 2.0 parameter set), so the tunnel's keys depend on both
+X25519 and ML-KEM (`cmux-mobile-link` `dial/wireguard_pq.rs`).
+
+- `wg-init` `pqKey` (optional): the phone's ML-KEM-1024 encapsulation key for this session only,
+  base64 of 1568 bytes. A fresh key pair per dial.
+- `wg-resp` `pqCiphertext` (optional): the Mac's ML-KEM-1024 ciphertext to that key, base64 of
+  1568 bytes. Sent only when `wg-init` had `pqKey`.
+- Both sides set WireGuard's preshared key to HKDF-SHA256 (salt `cmux wireguard ml-kem-1024 psk v1`)
+  of the ML-KEM shared secret, with info = the session id's length (8 bytes, big-endian), the session
+  id, the phone's WireGuard public key and the Mac's.
+- An older phone sends no `pqKey`, and an older Mac ignores it and sends no `pqCiphertext`: the
+  tunnel is classical, as before. A ciphertext that does not decapsulate to the Mac's key (changed in
+  flight) gives the two sides different preshared keys, so the WireGuard handshake fails; it never
+  falls back to a classical tunnel.
+- Both values are public. The exchange needs signaling only to deliver them unchanged, as it does
+  for the WireGuard public keys beside them. The Worker forwards them like any other payload field
+  (a text frame stays far under its 64 KiB cap).
+
+The phone's own TLS (signaling to the mobile Worker, the WebSocket relay, the API, TURN over TLS)
+uses rustls's aws-lc-rs provider, which offers X25519MLKEM768 first. The Worker negotiates it
+(measured 2026-12-06). The WebRTC media session (browser video only) stays on DTLS with classical
+ECDHE until WebRTC stacks offer a post-quantum group.
+
 ## Tailscale-only links (`tailnet`, `tailnet-v1`; added 2026-11-23, backward compatible)
 
 Settings → Transport → **Tailscale only**: the phone reaches its Macs at their
