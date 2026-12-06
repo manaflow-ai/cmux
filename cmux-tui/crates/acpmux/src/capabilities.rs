@@ -95,6 +95,10 @@ pub const TRANSFER_LIVE: &str = "transfer-live-v1";
 /// A chat move whose history follows the chat as a session pack (`hub/transfer_history.rs`).
 pub const TRANSFER_HISTORY_LATER: &str = "transfer-history-later-v1";
 
+/// A history-later move whose history stays on the source until the target first reads it
+/// (`hub/transfer_history_jit.rs`).
+pub const TRANSFER_HISTORY_JIT: &str = "transfer-history-jit-v1";
+
 /// One opt-in a client names in its `initialize` params (`_meta.acpmux.<flag>: true`,
 /// `server/requests.rs` `note_initialize`), and the notifications the daemon sends it only then.
 /// A client that did not name the flag hears the older form of the same news.
@@ -711,6 +715,10 @@ pub const CAPABILITIES: &[Capability] = &[
             "_acpmux/transfer_stage_finish",
         ],
     },
+    // Just in time (`hub/transfer_history_jit.rs`): after a history-later commit the target
+    // notes the source's socket, and its first read of the history before the tail fetches it
+    // with the same export, stage and take as above. A client asks for it only when told to.
+    Capability { id: TRANSFER_HISTORY_JIT, wire: &["_acpmux/transfer_history_jit"] },
     // The optional bundle files a move's receive (and a guarded one's writes) take here
     // ([`OPTIONAL_BUNDLE_FILES`]); a client leaves out of a move each one its target does not list.
     Capability {

@@ -571,6 +571,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped("_acpmux/transfer_history", Request),
         untyped("_acpmux/transfer_history_export", Request),
         untyped("_acpmux/transfer_history_have", Request),
+        untyped("_acpmux/transfer_history_jit", Request),
         untyped("_acpmux/transfer_prepare", Request),
         untyped("_acpmux/transfer_progress", Request),
         untyped("_acpmux/transfer_read", Request),
