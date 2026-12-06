@@ -6,9 +6,11 @@
 // A model quota reads as a share used with its reset time and "about N agent prompts a month", never as dollars.
 // Shared-data mode is headlined by the server's multiple ("5x more included usage, free"). Credits are one wallet
 // per kind, shared by whoever pays (the person, or the team): the balance, the packs for sale, and auto top-up.
+import { Fragment, useMemo } from "react";
 import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
 import { useT } from "../../../agent-session/acpmux/i18n";
+import { useCardWindow, windowGap } from "../cardWindow";
 import type { AccountUsage, AccountUsageBar } from "../ops";
 import { locale, t } from "../strings";
 
@@ -98,6 +100,63 @@ function ModelBar({ bar, prompts }: { bar: AccountUsageBar; prompts: number | nu
   );
 }
 
+type Member = NonNullable<AccountUsageBar["member"]>;
+
+/** One member row: a line of help text, and the 4 px above it on every row but the first. */
+const MEMBER_ROW_ESTIMATE = 22;
+
+/** A team admin's members, each with their own model usage this month. A team has as many members as it
+ * has seats, with no cap, so only the rows near the page's viewport mount (cardWindow.ts, as Keys and the
+ * Environment vault do); with no scroller (a gallery) every row draws. */
+function MemberRows({
+  members,
+  memberBars,
+  percentOf,
+}: {
+  members: Member[];
+  memberBars: AccountUsageBar[];
+  percentOf(bar: AccountUsageBar): string;
+}) {
+  const keys = useMemo(() => members.map((member) => member.id), [members]);
+  // The first row has no space above it: a kind of its own, so its height stands for no other row.
+  const rowWindow = useCardWindow(keys, MEMBER_ROW_ESTIMATE, (index) => (index === 0 ? "first" : ""));
+  const { items: windowRows } = rowWindow;
+  return (
+    <div
+      ref={rowWindow.list}
+      style={{ paddingBottom: rowWindow.padBottom }}
+      onFocus={rowWindow.onFocus}
+      onBlur={rowWindow.onBlur}
+    >
+      {windowRows.map(({ index, key, gap }) => {
+        const member = members[index]!;
+        return (
+          <Fragment key={key}>
+            {windowGap(gap)}
+            <div
+              ref={rowWindow.measure}
+              data-index={index}
+              className={`flex items-baseline justify-between gap-4${index > 0 ? " pt-1" : ""}`}
+              data-billing-member={member.id}
+            >
+              <span className="row-help m-0 min-w-0 truncate">{member.name}</span>
+              <span className="row-help m-0 tabular-nums">
+                {memberBars
+                  .filter((bar) => bar.member!.id === member.id && bar.window_hours === undefined)
+                  .map(
+                    (bar) =>
+                      `${t(bar.kind === "inference_zdr" ? "settingsPage.billing.inference.zdr" : "settingsPage.billing.inference.shared")} ${percentOf(bar)}`,
+                  )
+                  .join(" · ")}
+              </span>
+            </div>
+          </Fragment>
+        );
+      })}
+    </div>
+  );
+}
+
 /** The one credit balance: the backend's, or the sum of an older backend's wallets (the soonest expiry). */
 function creditBalance(usage: AccountUsage): { balance: number; canBuy: boolean; expiresAt: number | null } {
   const said = usage.credits;
@@ -170,20 +229,7 @@ export function BillingInference({ usage, busy = false, onBuyCredits, onSharedDa
       {members.length > 0 && (
         <div className="row flex flex-col gap-1" data-billing-members="">
           <span>{p("cloudIncluded.settings.billingMembers")}</span>
-          {members.map((member) => (
-            <div className="flex items-baseline justify-between gap-4" key={member.id} data-billing-member={member.id}>
-              <span className="row-help m-0 min-w-0 truncate">{member.name}</span>
-              <span className="row-help m-0 tabular-nums">
-                {memberBars
-                  .filter((bar) => bar.member!.id === member.id && bar.window_hours === undefined)
-                  .map(
-                    (bar) =>
-                      `${t(bar.kind === "inference_zdr" ? "settingsPage.billing.inference.zdr" : "settingsPage.billing.inference.shared")} ${percentOf(bar)}`,
-                  )
-                  .join(" · ")}
-              </span>
-            </div>
-          ))}
+          <MemberRows members={members} memberBars={memberBars} percentOf={percentOf} />
         </div>
       )}
       <div className="row" data-billing-inference="">
