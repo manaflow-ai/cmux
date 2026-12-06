@@ -33,7 +33,12 @@ class Test(unittest.TestCase):
         self.assertEqual(names(["cmux-tui/src/main.rs"]), ["No literal state roots (per-build isolation S7, cx-is1kf.8)"])
         swift = names(["Packages/macOS/CmuxNext/Sources/A.swift"])
         self.assertEqual(sorted(swift), sorted(n for n, _, _ in mod.GUARDS
-                                               if n not in ("XCStrings structure", "Localization parity")))
+                                               if n not in ("XCStrings structure", "Localization parity",
+                                                            "Shell guard route map (ci/shell-guard-reads.txt)",
+                                                            "Python test route map (ci/test-reads.txt)")))
+        # A script a shell guard reads, added without regenerating the map (#75913), is judged on its own pull request.
+        self.assertIn("Shell guard route map (ci/shell-guard-reads.txt)", names(["scripts/ci/ios_pair_mac_dd.py"]))
+        self.assertIn("Python test route map (ci/test-reads.txt)", names(["tests/test_x.py"]))
         self.assertIn("Reduce Motion audit", names(["webviews/src/x.tsx"]))
         self.assertNotIn("Main-thread concurrency", names(["webviews/src/x.tsx"]))
 
