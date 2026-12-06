@@ -66,11 +66,6 @@ jobs:
     name: objc selector probe and table pull request
     needs: detect
     if: ${{ needs.detect.outputs.needed == 'true' }}
-    # It mints the cmux-bot token: the ci-routing-agent environment bounds which branch gets CMUX_BOT_APP_KEY
-    # (tests/test_supplychain_security.py), as the other cmux-bot jobs do. No deployment record.
-    environment:
-      name: ci-routing-agent
-      deployment: false
     # A light Python job on the shared macOS 26 pool: glaeda packs it by cores beside other jobs.
     runs-on: ${{ fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 10
