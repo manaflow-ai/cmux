@@ -134,13 +134,31 @@ import SwiftUI
         #expect(returned == nil)
         #expect(source.pendingTabTitle == option.title)
         #expect(source.tabs.map { [$0.id, $0.title, $0.subtitle ?? ""] } == before)
-        // A second + while one is pending does nothing.
+        // A second + while one is pending opens nothing and says so (full verify D8).
         #expect(await source.createTab(option) == nil)
+        #expect(source.toastText == "Still opening New Agent Chat. Try again once it's open.")
         for _ in 0..<200 where source.pendingTabTitle != nil { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(source.pendingTabTitle == nil)
         #expect(source.openedTab == nil)
         #expect(source.tabs.map { [$0.id, $0.title, $0.subtitle ?? ""] } == before)
-        // No toast (Aziz, I37: no raw "cwd is refused…" line, no card, alert or toast).
+        // No toast (Aziz, I37: no raw "cwd is refused…" line, no card, alert or toast), and the "Still
+        // opening" one is gone with the request it was about: the tab will not open.
+        #expect(source.toastText == nil)
+    }
+
+    /// The "Still opening" toast lasts as long as what it says: once the pending tab opens, it is gone
+    /// with the request, not left over the new tab for the rest of its lifetime.
+    @Test func aPendingTabThatOpensTakesItsStillOpeningToastWithIt() async {
+        let (_, source) = make(backend: MockWorkspaceCreationBackend(latency: .milliseconds(50)))
+        // The waiting path (Horizontal Tabs or `tabs.newTabNow` off), as above.
+        source.newTabNowOn = { false }
+        let option = source.newTabOptions.first { $0.id == "terminal" }!
+        #expect(await source.createTab(option) == nil)
+        #expect(await source.createTab(option) == nil)
+        #expect(source.toastText == "Still opening New Terminal. Try again once it's open.")
+        for _ in 0..<200 where source.pendingTabTitle != nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(source.pendingTabTitle == nil)
+        #expect(source.openedTab != nil)
         #expect(source.toastText == nil)
     }
 
