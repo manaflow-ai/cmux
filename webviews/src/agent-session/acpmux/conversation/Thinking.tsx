@@ -57,7 +57,6 @@ import type { LiveLinePulse } from "./liveLinePulse";
 import { useAgentSignature } from "./agentSignatureModel";
 import { AgentSignature } from "./AgentSignature";
 import { type LiveWait, subagentsLabel, waitingLabel } from "./liveWait";
-import { LiveCount } from "../summary/LiveCount";
 import { useLiveLineTokens } from "./liveLineTokens";
 import { TurnTokens } from "./TurnTokens";
 import { workingTokens } from "./turnTokensModel";
@@ -706,9 +705,14 @@ function ThinkingLine({
           ? waitingLabel(t, liveWait)
           : (turnVerb ??
             (statusVerbConfig.mode === "custom" ? statusVerbAt(elapsedMs, { mode: "custom", verbs }) : t("thinking")));
-  // A subagent wait needs no words (Leo, 2026-11-23: ""running"
-  // doesn't need text. it can usually just be. you can put symbols for state."): the line draws the mark and count (summary/LiveCount.tsx); words stay for hover and VoiceOver.
+  // A subagent wait says what it waits on, in words that shimmer like every other status (Leo,
+  // 2026-12-04, on a bare sparkle, "2" and "5s" with no shimmer: "wtf is this? waiting on one subagent?
+  // waiting on 2 subagents? why is it displayed like this?"). The bare mark and count are gone from this
+  // line; hover names the subagents.
   const agentsMark = doing === undefined && !compacting && waitsOnAgents;
+  // Hover names who the line waits on and what its time counts (Leo, 2026-12-04, on a bare sparkle, a
+  // number and "5s": "wtf is this? waiting on one subagent? waiting on 2 subagents?").
+  const agentsTitle = liveAgentNames?.length ? liveAgentNames.join("\n") : undefined;
   const label =
     doing === undefined
       ? idleLabel
@@ -817,7 +821,7 @@ function ThinkingLine({
     .join(" · ");
   // The mark appears and disappears at once, never rolls: Leo wants the swap-in gone (2026-11-23, on "running a command").
   const roll = useRoll(
-    away || agentsMark ? undefined : decorative ? "" : sameCall ? `\u0000${call}` : label,
+    away ? undefined : decorative ? "" : sameCall ? `\u0000${call}` : label,
     label,
     lead,
     tail,
@@ -943,23 +947,20 @@ function ThinkingLine({
             data-roll={roll.turns === 0 ? undefined : roll.turns % 2 ? "odd" : "even"}
             aria-label={decorative ? t("thinking") : undefined}
             aria-live={decorative ? "off" : undefined}
+            title={agentsMark ? agentsTitle : undefined}
           >
-            {agentsMark ? (
-              <LiveCount n={liveAgents} label={label} />
-            ) : (
-              <LiveWords
-                decorative={decorative}
-                label={label}
-                lead={lead}
-                verbs={verbs}
-                elapsed={elapsed}
-                elapsedMs={elapsedMs}
-              />
-            )}
+            <LiveWords
+              decorative={decorative}
+              label={label}
+              lead={lead}
+              verbs={verbs}
+              elapsed={elapsed}
+              elapsedMs={elapsedMs}
+            />
           </output>
           {elapsed && (
             // tooltip-allow: a time; the tooltip is the one place the whole turn's time shows.
-            <span className={own ? "cv-worked__own" : "cv-worked__time"} title={turnTitle}>
+            <span className={own ? "cv-worked__own" : "cv-worked__time"} title={agentsMark ? (agentsTitle ?? turnTitle) : turnTitle}>
               {elapsed}
             </span>
           )}
