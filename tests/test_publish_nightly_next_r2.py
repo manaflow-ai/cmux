@@ -917,6 +917,7 @@ class ReadbackTests(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0)
 
         with mock.patch.object(r2.subprocess, "run", fake_run), \
+                mock.patch.object(r2, "public_length", lambda url, attempts=5: len(b"the built dmg")), \
                 mock.patch.dict(os.environ, {"CMUX_R2_VERIFICATION_RETRY_DELAY": "0"}):
             self.assertIn("SHA-256", r2.upload_one(self.path))
         self.assertEqual(calls, 2)
