@@ -853,7 +853,15 @@ fn prepare(mux: &Mux, client: u64, verb: Verb) -> Result<Prepared, Failure> {
             }
             let host = transfers.host().ok_or(Refusal::Unavailable)?;
             host_gate(mux, client, vm_word(&vm_kind))?;
-            let (guard, cwd) = guard_for(&host, &cwd)?;
+            let (mut guard, cwd) = guard_for(&host, &cwd)?;
+            // The person's own chat on their own Cloud VM lands at the VM boundary, as a chat
+            // started there does (acpmux `vm_boundary.rs`): the gate above took `owner` from the
+            // move, decided by the Mac from the Cloud API. Otherwise its agent runs in bwrap,
+            // which refuses the projected folder (`fuse.cmux`) the move mounts, and the first
+            // turn on Cloud fails "the sandbox canary shows no sandbox".
+            if host.cloud && vm_word(&vm_kind) == Some("owner") {
+                guard.insert("vmBoundary", json!(true));
+            }
             // Before acpmux makes a receive, so a refused one leaves nothing
             // there (calls racing past this overshoot by at most MAX_CALLS).
             if AgentTransfers::full(&mut lock(&transfers.receives), MAX_RECEIVES, |r| r.touched) {
@@ -1049,6 +1057,11 @@ fn named_tab(
 
 // MARK: The guard
 
+/// Whether acpmux refused the receive guard's `vmBoundary` as a key it does not know.
+pub(super) fn older_guard(message: &str) -> bool {
+    message.contains("transfer.guard: unknown key \"vmBoundary\"")
+}
+
 /// The receive guard and the canonical folder for `cwd` on `host`.
 fn guard_for(host: &AgentTransferHost, cwd: &str) -> Result<(Value, String), Failure> {
     let path = Path::new(cwd);
@@ -1209,7 +1222,17 @@ fn run(mux: &Arc<Mux>, socket: &Path, prepared: Prepared) -> Result<Value, Failu
             if let Some(stage_id) = &stage_id {
                 params.insert("stageId", json!(stage_id));
             }
-            let answer = call("_acpmux/transfer_receive", params, CALL_TIMEOUT)?;
+            let answer = match call("_acpmux/transfer_receive", params.clone(), CALL_TIMEOUT) {
+                // An acpmux older than the guard's `vmBoundary` refuses the key: the chat lands
+                // as it did before, in its sandbox.
+                Err(Failure::Acpmux(message)) if older_guard(&message) => {
+                    if let Some(guard) = params.get_mut("guard").and_then(Value::as_object_mut) {
+                        guard.remove("vmBoundary");
+                    }
+                    call("_acpmux/transfer_receive", params, CALL_TIMEOUT)?
+                }
+                answer => answer?,
+            };
             let receive_id = answer.field("receiveId").as_str().filter(|id| is_plain_id(id));
             let (Some(receive_id), true) = (receive_id, *answer.field("guarded") == json!(true))
             else {

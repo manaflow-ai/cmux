@@ -1207,7 +1207,7 @@ jobs:
         ${{ vars.X || 'ubuntu-24.04' }}
   h:
     # A placement script's label inputs become runs-on: a hosted ubuntu-24.04
-    # hid here until 2026-11-19 (Leo: "Fuck GitHub"). A fork's literal is the fork branch, not this.
+    # hid here until 2026-11-19 (Leo: "Forget GitHub"). A fork's literal is the fork branch, not this.
     env:
       SIDE_LABEL: ${{ github.event_name == 'push' && 'ubuntu-24.04' || vars.X }}
       FLEET_LINUX: ${{ github.event_name == 'push' && 'ubuntu-24.04' || vars.X }}
@@ -1435,6 +1435,27 @@ PYTHON
                "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'blacksmith-6vcpu-macos-15' || 'macos-26' }}"; do
     if ! printf '%s\n' "$probe" | sed -E "s/$fork_branch//g; s/($allowed)//g" | grep -Eq "($forbidden)"; then
       echo "FAIL: fleet-runner guard self-test let macos-26 through outside the fork branch: $probe"
+      exit 1
+    fi
+  done
+
+  # CI v2 (RFD 0106 steps 8/9): a Mac job names its own per-run grant label and the units it needs, which the
+  # controller's grant reads (hq build-fleet/internal/sched grant.go SizeOf): cmux-<run>-<attempt>-mac from
+  # github.run_id and github.run_attempt, beside cmux-size-<N>c, cmux-mem-<N>g, cmux-sim-<N> and cmux-disk-<N>g.
+  # None of them names a host, so none is a fleet label; a fleet label put beside them still is.
+  for probe in "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-sim-1\",\"cmux-size-6c\",\"cmux-mem-16g\"]', github.run_id, github.run_attempt)) }}" \
+               "runs-on: \${{ format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt) }}" \
+               '- cmux-size-12c' '- cmux-mem-32g' '- cmux-sim-2' '- cmux-disk-80g'; do
+    if printf '%s\n' "$probe" | sed -E "s/$fork_branch//g; s/($allowed)//g" | grep -Eiq "($forbidden)"; then
+      echo "FAIL: fleet-runner guard self-test refused a per-run grant label or a grant size unit: $probe"
+      exit 1
+    fi
+  done
+  for probe in "runs-on: \${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"glaeda-mini-7\"]', github.run_id, github.run_attempt)) }}" \
+               "runs-on: \${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux\"]', github.run_id, github.run_attempt)) }}" \
+               "runs-on: \${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"self-hosted\"]', github.run_id, github.run_attempt)) }}"; do
+    if ! printf '%s\n' "$probe" | sed -E "s/$fork_branch//g; s/($allowed)//g" | grep -Eq "($forbidden)"; then
+      echo "FAIL: fleet-runner guard self-test let a fleet label through beside a per-run grant label: $probe"
       exit 1
     fi
   done

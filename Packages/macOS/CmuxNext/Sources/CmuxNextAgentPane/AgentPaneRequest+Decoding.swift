@@ -212,13 +212,23 @@ extension AgentPaneRequest {
             if let kind = (params?["kind"] as? String).flatMap(AgentPaneTabKind.init(rawValue:)), kind != .agent {
                 let text = params?["text"] as? String ?? ""
                 let cwd = (params?["cwd"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(Self.maximumOpenTabText)) }
-                self = .openTab(AgentPaneOpenTab(kind: kind, text: String(text.prefix(Self.maximumOpenTabText)), cwd: kind == .terminal ? cwd : nil,
-                                                 search: kind == .browser && params?["search"] as? Bool == true,
-                                                 run: kind != .terminal || params?["run"] as? Bool != false,
-                                                 keep: params?["keep"] as? Bool == true,
-                                                 profile: kind == .browser ? AgentPaneOpenTabProfile(params: params) : nil,
-                                                 inPlace: params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
-                                                 beside: kind == .browser && params?["beside"] as? Bool == true))
+                var open = AgentPaneOpenTab(kind: kind, text: String(text.prefix(Self.maximumOpenTabText)), cwd: kind == .terminal ? cwd : nil,
+                                            search: kind == .browser && params?["search"] as? Bool == true,
+                                            run: kind != .terminal || params?["run"] as? Bool != false,
+                                            keep: params?["keep"] as? Bool == true,
+                                            profile: kind == .browser ? AgentPaneOpenTabProfile(params: params) : nil,
+                                            inPlace: params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
+                                            beside: kind == .browser && params?["beside"] as? Bool == true)
+                // A machine that does not parse is refused, never opened as a tab of this Mac's localhost.
+                if kind == .browser, params?["machine"] != nil {
+                    guard let machine = AgentPaneOpenTabMachine(params: params) else { self = .unsupported(method); return }
+                    open.machine = machine
+                }
+                if kind == .terminal {
+                    open.cloudTerminal = AgentPaneOpenTabMachine.terminalName(params: params)
+                    open.cloudProgram = AgentPaneOpenTabMachine.terminalProgram(params: params)
+                }
+                self = .openTab(open)
             } else {
                 self = .unsupported(method)
             }
@@ -246,6 +256,9 @@ extension AgentPaneRequest {
                 var pick = AgentPaneRememberedPick(agent: agent, model: model, folder: folder)
                 // A pick for a Cloud machine: Cloud's own last pick, apart from this Mac's.
                 pick.forCloud = params?["place"] as? String == "cloud"
+                // A started chat's pick (`scope: "harness"`): that harness's own last choice only, never the
+                // next New Tab's agent (cmux#74125).
+                pick.harnessOnly = !pick.forCloud && params?["scope"] as? String == "harness"
                 if pick.forCloud {
                     pick.effort = (params?["effort"] as? String).flatMap { !$0.isEmpty && $0.count <= 128 ? $0 : nil }
                 }

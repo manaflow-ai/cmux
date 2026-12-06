@@ -334,14 +334,66 @@ def bind_feed_prefixes(xml: bytes) -> bytes:
     return xml[:root.start()] + opening + xml[root.end():]
 
 
+SHA_RE = re.compile(r"[0-9a-f]{40}")
+
+
+def source_mirrors() -> list[str]:
+    """The host's verified git mirrors, the same ones the publish job reads scripts/ci from."""
+    named = os.environ.get("NIGHTLY_NEXT_SOURCE_MIRRORS")
+    if named is not None:
+        return [m for m in named.split(os.pathsep) if m]
+    fleet = os.environ.get("GLAEDA_GIT_MIRROR_DIR", "/Users/Shared/cmux-build-fleet/git")
+    return ["/var/lib/cmux-git/cmux.git", f"{fleet}/cmux.git"]
+
+
+def mirror_ready(mirror: Path) -> bool:
+    if (mirror / "cmux-ready").exists() and not Path("/var/lib/cmux-git/repair").exists():
+        return True
+    return (mirror / "glaeda-verified").is_file() and not (mirror / "glaeda-repair-pending").exists()
+
+
+def mirror_source_order(live_source: str, candidate_source: str) -> bool | None:
+    """Answer the source order from a local git mirror, with no GitHub call.
+
+    Ancestry is content-addressed, so a mirror holding both commits gives the
+    same answer as GitHub's compare (ahead or identical: True; behind or
+    diverged: False). None when no ready mirror holds both commits.
+    RFD 0265 (GitHub Zero): the feed write must not need api.github.com.
+    """
+    if not (SHA_RE.fullmatch(live_source) and SHA_RE.fullmatch(candidate_source)):
+        return None
+    for name in source_mirrors():
+        mirror = Path(name)
+        if not mirror.is_dir() or not mirror_ready(mirror):
+            continue
+        git = ["git", "--git-dir", str(mirror)]
+        try:
+            held = all(subprocess.run(git + ["cat-file", "-e", f"{sha}^{{commit}}"], check=False,
+                                      capture_output=True, timeout=30).returncode == 0
+                       for sha in (live_source, candidate_source))
+            if not held:
+                continue
+            ancestry = subprocess.run(git + ["merge-base", "--is-ancestor", live_source, candidate_source],
+                                      check=False, capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if ancestry.returncode in (0, 1):
+            print(f"source order read from the git mirror {mirror}, not GitHub")
+            return ancestry.returncode == 0
+    return None
+
+
 def source_order(live_source: str, candidate_source: str) -> bool:
     """Whether candidate_source is live_source or a descendant of it.
 
-    The feed's build number is a run id, not a source ordering. GitHub's
-    compare status is authenticated by the workflow token and is checked on
-    every CAS read, so a late run of an older source cannot win by having a
-    larger run id.
+    The feed's build number is a run id, not a source ordering. It is checked
+    on every CAS read, so a late run of an older source cannot win by having a
+    larger run id. A local git mirror answers first; GitHub's compare status,
+    authenticated by the workflow token, is the fallback.
     """
+    local = mirror_source_order(live_source.lower(), candidate_source.lower())
+    if local is not None:
+        return local
     repository = os.environ.get("GITHUB_REPOSITORY", "").strip()
     if not repository or not os.environ.get("GH_TOKEN") and not os.environ.get("GITHUB_TOKEN"):
         raise RuntimeError("cannot compare nightly-next source commits without an authenticated GitHub token")

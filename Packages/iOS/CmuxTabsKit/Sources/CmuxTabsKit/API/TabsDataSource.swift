@@ -126,6 +126,11 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// content needs (a terminal's attach) so it is ready when the tab shows.
     /// Called again for the same tab; keep it cheap and bounded. Default: nothing.
     func warmAhead(_ id: TabsKitTab.ID)
+    /// `id` stopped being the tab on screen while its page may still be drawn beside it (a live
+    /// neighbour of the paged strip): retake what its card shows, so the quick slide's frozen
+    /// preview of it (`QuickSlidePreviewStore`) is the page as it was left. Cheap; off the main
+    /// thread where it can be. Default: nothing.
+    func refreshCardStill(for id: TabsKitTab.ID)
     /// The touch that warmed a card became a scroll of the overview: let go of
     /// what ``warmAhead(_:)`` started. Default: nothing.
     func letGoWarmAhead()
@@ -153,9 +158,16 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// The toast was tapped away or timed out (5 s).
     func clearNotice()
     /// The tabs the paged strip (`TabsKitToolbarStyle.pagedTabs`) shows while `id` is active, in
-    /// order: the tabs of its pane. They may include tabs `tabs` leaves out (a grid filter hides a
-    /// kind): a pane's strip shows all of the pane. Default: all of `tabs`.
+    /// order: every pane's tabs, pane by pane, each tab's `stripGroup` naming its pane (a divider
+    /// stands between two panes). Default: all of `tabs`.
     func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab]
+    /// Whether a sideways drag that starts at `touch` may swipe the page to the tab beside it
+    /// (`devswitch.tabs.contentPaging`). The kit already leaves alone the leading edge (the back
+    /// swipe's, `TabsKitTheme.Metrics.pageSwipeEdge`), the bar, text being edited, a press held
+    /// before it moved, and a scroll view that can still scroll that way. Return false where the
+    /// page keeps its own sideways drags the kit cannot see: a web page (its carousels, maps and
+    /// sliders), a screen streamed from elsewhere, a key row. Default true.
+    func allowsContentPaging(_ touch: TabsKitPagingTouch) -> Bool
 }
 
 extension TabsDataSource where Card == TabsKitThumbnailCard {
@@ -197,6 +209,7 @@ extension TabsDataSource {
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool { true }
     public func takeAddressEditingRequest(for id: TabsKitTab.ID) -> Bool { false }
     public func warmAhead(_ id: TabsKitTab.ID) {}
+    public func refreshCardStill(for id: TabsKitTab.ID) {}
     public func letGoWarmAhead() {}
     public func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public var supportsReordering: Bool { false }
@@ -208,6 +221,31 @@ extension TabsDataSource {
     public var notice: String? { nil }
     public func clearNotice() {}
     public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] { tabs }
+    public func allowsContentPaging(_ touch: TabsKitPagingTouch) -> Bool { true }
+}
+
+/// A finger that may start a page swipe to the tab beside it (`TabsDataSource.allowsContentPaging`).
+@MainActor
+public struct TabsKitPagingTouch {
+    /// The tab on screen.
+    public var tab: TabsKitTab
+    /// Where the finger went down, in the window's coordinates.
+    public var location: CGPoint
+    /// The window the finger is in.
+    public weak var window: UIWindow?
+    /// The view under the finger.
+    public weak var view: UIView?
+    /// The finger is on the tab's row above the toolbar (`accessory(for:context:)`, a web page's
+    /// address row), not on its page.
+    public var isOnAccessory: Bool
+
+    public init(tab: TabsKitTab, location: CGPoint, window: UIWindow?, view: UIView?, isOnAccessory: Bool) {
+        self.tab = tab
+        self.location = location
+        self.window = window
+        self.view = view
+        self.isOnAccessory = isOnAccessory
+    }
 }
 
 extension EnvironmentValues {
@@ -216,6 +254,9 @@ extension EnvironmentValues {
     /// out at its own size (its long-press menu preview and its drag preview), so a card never
     /// takes its own size for the page's.
     @Entry public var tabsKitCardPageSize: CGSize? = nil
+    /// The card is drawn as the quick slide's frozen preview (`QuickSlidePreviewStore`): show the
+    /// page's own last frame where there is one, as the page looked, rather than a stand-in.
+    @Entry public var tabsKitFrozenPreview: Bool = false
 }
 
 /// Where and how a tab's live page is shown.
@@ -226,6 +267,11 @@ public struct TabsKitContentContext {
     public var safeAreaInsets: EdgeInsets
     /// The page is settled full screen and takes input (no zoom, swipe or menu).
     public var isInteractive: Bool
+    /// The active tab's page (false: a live page beside it in the paged strip, `livePageTabs`).
+    public var isActivePage: Bool = true
+    /// A quick slide is over the page (the dock, the drawer, a scrub or fling of the strip, a
+    /// landing), not only a finger on the edge rail: the person is looking at the slide.
+    public var isQuickSliding: Bool = false
     /// A pinch is driving the tab zoom: stop the content's own pinch zoom
     /// (for a web view, disable its pinch recognizer while this is true).
     public var isZoomGestureActive: Bool
@@ -234,12 +280,23 @@ public struct TabsKitContentContext {
     /// The top bar shows the paged strip of tabs (`TabsKitToolbarStyle.pagedTabs`) instead of
     /// the address capsule: a page with an address puts its own search field at the bottom.
     public var showsTabStrip: Bool = false
+    /// The page menu is open: a page's own page-menu and reload buttons dim, as the bar's do.
+    public var isPageMenuOpen: Bool = false
     let onScroll: @MainActor (CGFloat) -> Void
     var onBeginAddressEditing: @MainActor () -> Void = {}
+    var onOpenPageMenu: @MainActor (CGRect) -> Void = { _ in }
+
+    /// The tabs screen's coordinate space: measure an `openPageMenu(from:)` anchor in it.
+    public static var coordinateSpace: NamedCoordinateSpace { .named(TabsScreenSpace.name) }
 
     /// Opens the address field (the active tab's URL, its suggestions and other tabs), as a tap
     /// on the address capsule does: the strip's bottom search field calls it.
     @MainActor public func beginAddressEditing() { onBeginAddressEditing() }
+
+    /// Opens the active tab's page menu out of `anchor`, a capsule near the bottom edge measured
+    /// in `coordinateSpace`: the menu grows up from it, as the old bottom bar's grew from its
+    /// capsule. The strip's bottom address row calls it (the strip leaves the top bar no capsule).
+    @MainActor public func openPageMenu(from anchor: CGRect) { onOpenPageMenu(anchor) }
 
     init(pageSize: CGSize, safeAreaInsets: EdgeInsets, isInteractive: Bool, isZoomGestureActive: Bool, isToolbarCollapsed: Bool,
          onScroll: @escaping @MainActor (CGFloat) -> Void) {

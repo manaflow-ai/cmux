@@ -67,6 +67,7 @@ mod journal_vacuum_backlog;
 mod kitty_budget;
 mod kitty_reservation;
 mod layout_apply_focus;
+mod layout_race_fuzz;
 mod layout_sizes;
 #[cfg(unix)]
 mod layout_sizes_session_cost;
@@ -113,7 +114,7 @@ mod view_close_replay;
 mod viewport_columns;
 mod window_record_put_cost;
 #[cfg(unix)]
-mod workspace_close_cost;
+pub(crate) mod workspace_close_cost;
 #[cfg(unix)]
 mod workspace_close_time;
 mod workspace_materialize;

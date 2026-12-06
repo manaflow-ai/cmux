@@ -5,7 +5,8 @@
   "26.6",
   "26.7",
   "27.0",
-  "27.0.1"
+  "27.0.1",
+  "27.2.1"
  ],
  "keys": {
   "CALayer call:layoutSublayers/0": {
@@ -95,6 +96,9 @@
    "27.0.1": true,
    "26.5.1": true,
    "26.6": true
+  },
+  "NSApplication call:sendAction/3:to,from": {
+   "27.0.1": true
   },
   "NSApplication call:sendEvent/1": {
    "26.5.2": true,
@@ -604,6 +608,9 @@
    "27.0.1": true,
    "26.5.1": true,
    "26.6": true
+  },
+  "NSPanel call:close/0": {
+   "27.0.1": true
   },
   "NSPanel call:endSheet/1": {
    "27.0": true,
@@ -1168,6 +1175,9 @@
    "27.0": true,
    "26.6": true
   },
+  "NSTextView call:draw/1": {
+   "27.0.1": true
+  },
   "NSTextView call:keyDown/1": {
    "26.5.2": true,
    "26.7": true,
@@ -1328,7 +1338,8 @@
    "26.6": true
   },
   "NSView call:addSubview/1": {
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSView call:addSubview/3:positioned,relativeTo": {
    "26.5.2": true,
@@ -1817,10 +1828,12 @@
    "26.6": true
   },
   "NSWindow call:selectNextKeyView/1": {
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSWindow call:selectPreviousKeyView/1": {
-   "27.0.1": true
+   "27.0.1": true,
+   "27.2.1": true
   },
   "NSWindow call:sendEvent/1": {
    "26.5.2": true,

@@ -200,6 +200,10 @@ export type QuickFamily = {
   /// The Claude Connect row that leads the tab (ClaudeConnectRow.tsx), while no Claude connection
   /// serves Cloud.
   connect?: ClaudeConnectRowProps;
+  /// The level a new chat of this harness starts on (`_acpmux/harnesses` `start.effort`: the one
+  /// picked last on it, else the catalog's): a pick of its model from another harness lands it,
+  /// never the other harness's level (cmux#74125).
+  startEffort?: string;
   /// A distinctly named launch configuration; choosing it changes the harness.
   launch?: boolean;
   /// The harness's probe failed (its catalog entry is unavailable): its catalog rows are stale, so
@@ -212,8 +216,8 @@ export type QuickFamily = {
   ultracode?: boolean;
   /// The model family the entry runs ("claude", "openai"): entries of one family share one tab,
   /// and each is a route of it (its transport, login or launch setup) the Account row chooses
-  /// (Leo 2026-10-31: "FUCKING HELL WHY DO YOU GUYS STILLLLLLLLLLLLLLLLLLLLLL SHOW THESE AS
-  /// SEPARATE HARNESSES" / "THE FUCKING APP SERVER THE FUCKING SR" / "WHERE IS THE FUCKING
+  /// (Leo 2026-10-31: "Hell why do you guys stillllllllllllllllllllll show these as
+  /// SEPARATE HARNESSES" / "The app server the sr" / "Where is the
   /// ACCOUNTS"). Absent: the entry is its own family.
   group?: string;
 };
@@ -526,8 +530,15 @@ export function useAccountList(open: boolean, account: QuickMenu["account"]) {
           }
         : old,
     );
+    // The account picked last on a harness is the one its next chat starts on (cmux#74125: a New
+    // Tab, a switch back from another harness, a relaunch): acpmux's family binding, once this chat
+    // moved. Back on the default needs no binding.
+    const family = list?.family;
     accounts.set(sessionId, routeId).then(
-      () => pickFor.current === forSession && setSwitchFailed(false),
+      () => {
+        if (routeId && family) void accounts.setDefault?.(family, routeId).catch(() => undefined);
+        if (pickFor.current === forSession) setSwitchFailed(false);
+      },
       () => {
         if (pickFor.current !== forSession) return;
         setSwitchFailed(true);

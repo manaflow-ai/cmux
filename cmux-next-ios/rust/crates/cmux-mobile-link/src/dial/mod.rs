@@ -392,6 +392,8 @@ pub struct Dialed {
     pub stream: Box<dyn LinkStream>,
     pub path: watch::Receiver<LinkPath>,
     pub peer: PeerAddr,
+    /// The route's candidate types (`crate::link_report`), empty where the transport does not say.
+    pub route: crate::link_report::RouteWatch,
     /// Holds the peer connection or tunnel open.
     pub guard: Box<dyn Any + Send>,
     /// The input lane's stream, when both sides negotiated one. It may open
@@ -575,6 +577,8 @@ pub struct Connected {
     pub path: watch::Receiver<LinkPath>,
     /// The peer address of a direct path ([`peer_scope`]).
     pub peer: PeerAddr,
+    /// The route's candidate types, for the person's link report ([`crate::link_report`]).
+    pub route: crate::link_report::RouteWatch,
     pub session_id: String,
     /// Both sides agreed on a WebRTC media session beside this (WireGuard)
     /// link; the phone opens it on demand ([`crate::hybrid`]).
@@ -645,6 +649,7 @@ pub async fn connect(
         transport: kind,
         path: dialed.path,
         peer: dialed.peer,
+        route: dialed.route,
         session_id,
         webrtc_media: dialed.webrtc_media,
         tunnel_keys: dialed.tunnel_keys,
@@ -692,6 +697,7 @@ pub async fn answer(
         transport: kind,
         path: dialed.path,
         peer: dialed.peer,
+        route: dialed.route,
         session_id,
         webrtc_media: dialed.webrtc_media,
         tunnel_keys: dialed.tunnel_keys,

@@ -302,8 +302,6 @@
    "src/agent-session/acpmux/header/tabRow.ts::react-hooks-js/refs": 1,
    "src/agent-session/acpmux/header/useNativeRowTools.ts::react-doctor/no-ref-current-in-render": 1,
    "src/agent-session/acpmux/header/useNativeRowTools.ts::react-hooks-js/refs": 1,
-   "src/agent-session/acpmux/header/worktreeOps.ts::react-doctor/no-ref-current-in-render": 1,
-   "src/agent-session/acpmux/header/worktreeOps.ts::react-hooks-js/refs": 31,
    "src/agent-session/acpmux/ledger/LedgerScreen.tsx::react-doctor/no-ref-current-in-render": 1,
    "src/agent-session/acpmux/ledger/LedgerScreen.tsx::react-hooks-js/refs": 2,
    "src/agent-session/acpmux/locationPopover.ts::react-doctor/no-ref-current-in-render": 1,

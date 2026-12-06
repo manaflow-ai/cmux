@@ -38,14 +38,15 @@ enum ScreenCommands {
         let handle = workspace.handle
         let intent = content?.beginFocusIntent()
         let extended = daemon.supports(DaemonCapability.screenMetadata.rawValue)
-        let options = SpawnOptions(cwd: cwd, workspace: workspace.key)
+        let targetSize = content.flatMap { workspaceProjectedNewScreenTerminalSize($0, nextScreenCount: workspace.screens.count + 1) }
+        let options = SpawnOptions(cwd: cwd, size: targetSize, workspace: workspace.key)
         Task {
             do {
                 let surface: SurfaceID
                 if extended {
                     surface = try await connection.newScreen(in: handle, spec: spec, options: options).surface
                 } else {
-                    surface = try await connection.newScreen(in: handle).surface
+                    surface = try await connection.newScreen(in: handle, size: targetSize).surface
                 }
                 content?.expectFocus(on: surface, generation: intent)
             } catch {
@@ -74,11 +75,11 @@ enum ScreenCommands {
                                  hasTabs: { $0.panes.contains { !$0.tabs.isEmpty } })
         if !plan.bulk.isEmpty {
             let ids = plan.bulk.map(\.id)
-            daemon.send("close-screens") { try await $0.state.closeBulk(.screen, ids: ids) }
+            services.registry.track(services.machines.reopenCoordinator.runTrackedClose(on: daemon, label: "close-screens") { try await $0.state.closeBulk(.screen, ids: ids) })
         }
         for screen in plan.each {
             let handle = screen.handle
-            daemon.send("close-screen") { try await $0.closeScreen(handle) }
+            services.registry.track(services.machines.reopenCoordinator.runTrackedClose(on: daemon, label: "close-screen") { try await $0.closeScreen(handle) })
         }
     }
 

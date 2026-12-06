@@ -98,6 +98,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_fallback_predicate_agree.py"
 
 [[test]]
+path = "tests/test_nightly_ffi_promotion.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_ghostty_helper_cache.py"
 lane = "linux-guard"
 
@@ -378,6 +382,10 @@ path = "tests/test_nightly_publication_marker.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_publish_gates.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_publish_guard.py"
 lane = "linux-guard"
 
@@ -399,6 +407,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_release_product_reuse.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_report_cause.py"
 lane = "linux-guard"
 
 [[test]]
@@ -445,6 +457,10 @@ lane = "linux-guard"
 path = "tests/test_nightly_spm_artifact_preflight.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_spm_artifact_preflight.py"
+
+[[test]]
+path = "tests/test_nightly_status.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_step_coverage.py"

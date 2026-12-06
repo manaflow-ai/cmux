@@ -56,7 +56,10 @@ APP_ARTIFACT = re.compile(r"unsigned-app|prepared-app|signed-app|signed-unnotari
 
 
 def workflow() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    # inline_scripts(): decide's github-script is read back from scripts/ci/nightly-steps/decide.cjs.
+    sys.path.insert(0, str(ROOT / "tests"))
+    from nightly_workflow_text import inline_scripts
+    return yaml.safe_load(inline_scripts(WORKFLOW.read_text(encoding="utf-8")))
 
 
 def one_line(value) -> str:
@@ -98,7 +101,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         runs_on = one_line(self.job.get("runs-on"))
         # The signer label alone, a literal (no variable chooses where signing secrets go). No host pin: any Mac carrying
         # it takes the job, so the nightly never waits on one host. Leo, 2026-11-30 21:58Z: "we have so many base m4s
-        # we have so many macs just stop fuking only fucking havbing one bottleneck".
+        # we have so many macs just stop only havbing one bottleneck".
         self.assertEqual(runs_on, "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}")
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
 
@@ -148,7 +151,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
             # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33. No picked host: the run's own slot,
             # never a shared 'cmux15' one, so no run queues behind one Mac.
             "group": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
-                     "inputs.nightly_next_loop_retry != '') && (vars.NIGHTLY_NEXT_SLOTS == '2' && vars.CI_NIGHTLY_MINI == '' && format('nightly-next-one-push-{0}', "
+                     "inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && vars.CI_NIGHTLY_MINI == '' && format('nightly-next-one-push-{0}', "
                      "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
                      "needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || "
                      "format('nightly-next-one-{0}', github.run_id) }}",
@@ -504,6 +507,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(probe, restore)
         self.assertLess(names.index("Build the cmux-next source archive"), mark)
         self.assertIn("steps.zig-kept.outputs.kept != 'true'", one_line(steps[restore].get("if")))
+        # Restore only: its post-job save uploaded 169 MB in 15-74 s per run (runs 47521795528, 47542281950,
+        # 47549413613) into a 10 GB repository cache that evicted it within hours; no restore ever hit it.
+        self.assertTrue(steps[restore]["uses"].startswith("actions/cache/restore@"))
         # The source archive's own condition, after it passed (it blocks), never its soft outcome.
         archive = steps[names.index("Build the cmux-next source archive")]
         self.assertNotIn("continue-on-error", archive)

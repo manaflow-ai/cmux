@@ -27,6 +27,15 @@ struct PageMenu: View {
         return rows * m.menuRow + CGFloat(max(0, groups.count - 1)) * m.menuGroupGap + 20
     }
 
+    /// The capsule a menu opened from a page's own row (`TabsKitContentContext.openPageMenu`)
+    /// grows from: `anchor`, moved left when the menu would run past the screen's trailing edge
+    /// (a row's capsule can start further right than the bar's), keeping 8 pt from either edge.
+    static func capsule(from anchor: CGRect, screenWidth: CGFloat, menuWidth: CGFloat) -> CGRect {
+        var r = anchor
+        r.origin.x = max(8, min(anchor.minX, screenWidth - menuWidth - 8))
+        return r
+    }
+
     /// The open menu's frame: it drops down from a top bar's capsule (to `bottomLimit`) or
     /// grows up from a bottom bar's (to `topLimit`).
     private var fullFrame: CGRect {
