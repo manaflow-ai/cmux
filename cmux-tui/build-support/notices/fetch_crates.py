@@ -45,6 +45,7 @@ import urllib.request
 
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 REGISTRY_DIR = "index.crates.io-notices"
+USER_AGENT = "cmux-fetch-crates/1"
 SOURCES: dict[str, int] = {"cas_read": 0, "local_verified": 0, "local_unverified": 0, "crates_io": 0}
 SOURCES_LOCK = threading.Lock()
 ATTEMPTS = 4  # one network hiccup must not fail a nightly; waits 2, 4, 8 s
@@ -98,7 +99,9 @@ def read_source_cache(package: dict) -> bytes | None:
     if not base or len(checksum) != 64 or any(c not in "0123456789abcdef" for c in checksum):
         return None
     try:
-        with urllib.request.urlopen(f"{base}/sha256/{checksum}", timeout=60) as response:
+        # The cache's edge answers 403 to Python's default User-Agent (Python-urllib/3.x), so every read missed.
+        request = urllib.request.Request(f"{base}/sha256/{checksum}", headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(request, timeout=60) as response:
             data = response.read()
     except (OSError, http.client.HTTPException):
         return None
