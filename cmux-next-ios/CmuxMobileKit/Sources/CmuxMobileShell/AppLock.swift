@@ -194,8 +194,8 @@ struct AppLock: ViewModifier {
     }
 }
 
-/// Reports the window scene its view lands in.
-private struct SceneReader: UIViewRepresentable {
+/// Reports the window scene its view lands in (the app lock's and the folder trust question's windows).
+struct SceneReader: UIViewRepresentable {
     let found: @MainActor (UIWindowScene) -> Void
 
     func makeUIView(context: Context) -> ReaderView {

@@ -82,9 +82,9 @@ import Testing
         #expect(harness == "claude" && session == "sess-new")
     }
 
-    /// A new chat tab on a Mac that starts it before the tab opens (``WorkspaceTabsSource``'s
-    /// New Tab goes through ``WorkspaceCreator/askingTrust(_:)``): asked once, Trust Folder recorded
-    /// for the folder the Mac gave, and the tab opens.
+    /// A new chat tab on a Mac that starts it before the tab opens, through
+    /// ``WorkspaceCreator/askingTrust(parking:_:)`` (the page's own paths: ``FolderTrustTabTests``):
+    /// asked once, Trust Folder recorded for the folder the Mac gave, and the tab opens.
     @Test func aNewChatTabAsksAndOpensAfterTrustFolder() async throws {
         let seen = NoFolderAgentStartTests.Seen()
         let (backend, workspace) = try await connected(seen, reason: "trust.pending")

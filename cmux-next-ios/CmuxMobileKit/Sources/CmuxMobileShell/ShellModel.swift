@@ -159,8 +159,15 @@ final class ShellModel {
     /// The team an email invite is being written for (live mode).
     var invitingTeam: Team? { didSet { updateTerminalsCovered() } }
     /// The Mac's folder trust question for a start it refused, up as an alert
-    /// (ShellModel+FolderTrust.swift).
-    var folderTrust: PendingFolderTrust? { didSet { updateTerminalsCovered() } }
+    /// (ShellModel+FolderTrust.swift). One dropped or replaced unanswered is Not Now.
+    var folderTrust: PendingFolderTrust? {
+        didSet {
+            if let oldValue, oldValue !== folderTrust { oldValue.answer(false) }
+            updateTerminalsCovered()
+        }
+    }
+    /// Questions waiting for the one up to be answered.
+    @ObservationIgnored var folderTrustQueue: [PendingFolderTrust] = []
     var isFetchingInvite = false
     var shareURL: ShareItem? { didSet { updateTerminalsCovered() } }
     /// A machine invite's sheet is up (RootView's `.sheet(item: $machineInvite)`).
@@ -277,6 +284,9 @@ final class ShellModel {
                 + task.files.map { AgentAttachment(kind: .file, name: $0.name, data: $0.data) }
             chat.send(prompt: task.prompt, attachments: attachments)
         } }
+        // `-cmux-mobile-mock-trust-pending`: the Mac's acpmux has no folder trusted yet, so an agent
+        // chat's start asks the folder trust question (FolderTrustUITests).
+        if CommandLine.arguments.contains("-cmux-mobile-mock-trust-pending") { mock.refusesUntrustedFolders = true }
         // `-cmux-mobile-task-catalog empty|failed|slow`: New Task's agent list states, for its captures.
         if let mode = UserDefaults.standard.string(forKey: "cmux-mobile-task-catalog").flatMap(MockWorkspaceCreationBackend.CatalogMode.init) {
             mock.catalogMode = mode

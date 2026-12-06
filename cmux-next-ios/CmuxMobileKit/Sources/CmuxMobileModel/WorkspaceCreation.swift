@@ -735,6 +735,15 @@ public final class WorkspaceCreator {
     public var taskRefusal: String?
     /// Placeholders of refused tasks and where their task went (the failure toast says so).
     @ObservationIgnored var refusedTasks: [String: RefusedTaskPlace] = [:]
+    /// The folder trust questions being asked, by Mac and folder (FolderTrustAsk.swift): every
+    /// start refused for the same folder waits on the one answer.
+    @ObservationIgnored var openTrustAsks: [String: [CheckedContinuation<Bool, Never>]] = [:]
+    /// New Task drafts kept on the drafts list while their start waits on a trust answer, by
+    /// placeholder id (FolderTrustAsk.swift).
+    @ObservationIgnored var trustParked: [String: TaskDraft] = [:]
+    /// Parked drafts a refusal of one of their agents gave back meanwhile: the list or the
+    /// composer keeps them, so they stay when the last agent's wait ends.
+    @ObservationIgnored var trustKept: Set<UUID> = []
     /// Each failed creation, by placeholder id, until it is retried: what was asked, the
     /// placeholder it showed as, and what failed (``failureNotice(_:macName:)``, ``retry(_:)``).
     @ObservationIgnored var failures: [String: (request: NewWorkspaceRequest, placeholder: Workspace,
@@ -994,7 +1003,7 @@ public final class WorkspaceCreator {
                                                  isForPerson: true)
                 }
             }
-            let real = try await askingTrust { try await self.backend.create(request, placeholder: placeholder) }
+            let real = try await askingTrust(parking: placeholder.id) { try await self.backend.create(request, placeholder: placeholder) }
             store.resolvePending(placeholder.id, with: real)
             if let tab = Self.openingTab(of: real, for: request.start) {
                 if request.start == .browser, let first = Self.openingTab(of: placeholder, for: request.start), first.id != tab.id {
@@ -1024,6 +1033,9 @@ public final class WorkspaceCreator {
             } else {
                 restoreTaskDraft(after: placeholder.id, reason: refusal?.isForPerson == true ? message : "The Mac said: \(message)")
             }
+            // A task kept on the drafts list while a trust answer was awaited: given back above,
+            // it stays where that put it; else its copy goes.
+            unparkTask(placeholder.id, kept: wasRefusedTask(placeholder.id))
             onFailure?(placeholder, message)
         }
     }
@@ -1154,6 +1166,7 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     public func create(_ request: NewWorkspaceRequest, placeholder: Workspace) async throws -> Workspace {
         try await settle()
+        if case .agent(let harness) = request.start { try checkTrust(request.directory, on: request.macID, agent: harness) }
         var created = placeholder
         if let task = request.task, task.launch == .terminal {
             // What the Mac's shell would run (Mock mode records it; nothing runs).
@@ -1273,6 +1286,7 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// Mock mode only: the tab exists in the mock store alone.
     public func createTab(_ kind: NewTabKind, in workspace: Workspace) async throws -> WorkspaceTab {
         try await settle()
+        if case .agent(let start) = kind { try checkTrust(workspace.directory, on: workspace.macID, agent: start.harness) }
         if let message = failNextTab {
             failNextTab = nil
             throw WorkspaceCreationError(message, isForPerson: true)
@@ -1309,6 +1323,7 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     public func newTab(besides tab: WorkspaceTab, at position: NewTabPosition, in workspace: Workspace) async throws -> WorkspaceTab {
         try await settle()
+        if tab.kind == .agent { try checkTrust(workspace.directory, on: workspace.macID, agent: tab.harness) }
         newTabs.append((tab.id, position))
         let id = "t-\(UUID().uuidString.prefix(8).lowercased())"
         return switch tab.kind {
@@ -1479,6 +1494,30 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// (`-cmux-mobile-lose-next-create`: the link dropped; Retry then makes it;
     /// `-cmux-mobile-busy-next-create`, `-cmux-mobile-unreachable-next-create` likewise).
     public var failNextKind: WorkspaceCreationError.Kind?
+
+    /// The Mac's acpmux has no trust answer for any folder yet (`-cmux-mobile-mock-trust-pending`):
+    /// an agent chat's start is refused for its folder's trust (`trust.pending`), as a live Mac's
+    /// is, until the phone's Trust Folder records one (``FolderTrustRecording``).
+    public var refusesUntrustedFolders = false
+    /// The folders Trust Folder was recorded for, in order (tests).
+    public private(set) var trustedFolders: [String] = []
+
+    /// An agent start in `folder` on `macID`: refused for trust while ``refusesUntrustedFolders``
+    /// and nobody trusted it.
+    func checkTrust(_ folder: String?, on macID: String, agent: String?) throws {
+        let folder = folder ?? "~"
+        guard refusesUntrustedFolders, !trustedFolders.contains(folder) else { return }
+        let name = agent == "codex" ? "Codex" : "Claude"
+        let ask = FolderTrustAsk(macID: macID, folder: folder, agent: name, marked: false)
+        throw WorkspaceCreationError("\(name) isn't trusted in \(ask.folderName) yet, so it didn't start.",
+                                     isForPerson: true, retrySafe: true, trustAsk: ask)
+    }
+}
+
+extension MockWorkspaceCreationBackend: FolderTrustRecording {
+    public func trustFolder(_ folder: String, on macID: String) async throws {
+        trustedFolders.append(folder)
+    }
 }
 
 /// Toggle Terminal and Chat on mock data (`CMUX_MOBILE_MOCK_TERMINAL_AGENTS=1` lists terminals

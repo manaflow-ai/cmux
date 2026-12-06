@@ -10,7 +10,8 @@ import Testing
 /// T45 fix-forward: the Mac's folder trust question for a start it refused (New Task, New Agent
 /// Chat With…, a new chat tab) is an alert over the shell, as the Mac's pane asks it: "Trust this
 /// folder?", or the Mac's receipt for a folder the person marked Don't Trust, with Trust Folder
-/// and Not Now. The answer goes back to the start (``WorkspaceCreator/askingTrust(_:)``).
+/// and Not Now. The answer goes back to every start waiting on it; a question never shown or
+/// dropped is Not Now, so no start waits forever.
 @MainActor @Suite(.serialized) struct FolderTrustAlertTests {
     func makeShell() -> ShellModel {
         let auth = CmuxMobileAuthModel.live(environment: ["CMUX_MOBILE_MOCK_AUTH": "1"], bundleIdentifier: "dev.cmux.mobile.tests",
@@ -20,10 +21,16 @@ import Testing
                           lastOpen: LastOpenMemory(load: { nil }, save: { _ in }))
     }
 
-    func asking(_ shell: ShellModel, _ ask: FolderTrustAsk) async throws -> (Task<Bool?, Never>, PendingFolderTrust) {
-        let answer = Task { await shell.creator.askTrust?(ask) }
-        for _ in 0..<500 where shell.folderTrust == nil { await Task.yield() }
-        return (answer, try #require(shell.folderTrust))
+    /// Asks through the creator's hook, as a refused start does; the answer comes from the task.
+    func asking(_ shell: ShellModel, _ ask: FolderTrustAsk) -> Task<Bool?, Never> {
+        Task { await shell.creator.askTrust?(ask) }
+    }
+
+    func shown(_ shell: ShellModel, _ ask: FolderTrustAsk) async throws -> PendingFolderTrust {
+        for _ in 0..<1_000 where shell.folderTrust?.ask != ask { await Task.yield() }
+        let question = try #require(shell.folderTrust)
+        #expect(question.ask == ask)
+        return question
     }
 
     let marked = FolderTrustAsk(macID: "mac-studio", folder: "/Users/me/app", agent: "Claude Code", marked: true)
@@ -32,7 +39,8 @@ import Testing
     /// The shell asks every start's trust question; Trust Folder answers yes and the alert goes.
     @Test func trustFolderAnswersTheStart() async throws {
         let shell = makeShell()
-        let (answer, question) = try await asking(shell, marked)
+        let answer = asking(shell, marked)
+        let question = try await shown(shell, marked)
         #expect(question.title == AgentStartCopy.markedTitle("app"))
         #expect(question.message.contains("/Users/me/app") && question.message.contains("Aziz's Mac Studio"))
         #expect(question.message.contains(AgentStartCopy.markedBody))
@@ -45,7 +53,8 @@ import Testing
     /// A folder nobody answered for: "Trust this folder?"; Not Now answers no.
     @Test func notNowAnswersNo() async throws {
         let shell = makeShell()
-        let (answer, question) = try await asking(shell, pending)
+        let answer = asking(shell, pending)
+        let question = try await shown(shell, pending)
         #expect(question.title == AgentStartCopy.trustTitle)
         #expect(question.message.contains(AgentStartCopy.trustBody))
         shell.answerFolderTrust(question, trust: false)
@@ -53,16 +62,70 @@ import Testing
         #expect(shell.folderTrust == nil)
     }
 
-    /// One question at a time: another start's while one is up gets no at once (its refusal
-    /// shows); the first stays up, and only its first answer counts.
-    @Test func oneQuestionAtATime() async throws {
+    /// Review of #75803: two starts for the same Mac and folder (a New Task for two agents) wait on
+    /// one question, and both get its answer.
+    @Test func startsForTheSameFolderWaitOnOneQuestion() async throws {
         let shell = makeShell()
-        let (answer, question) = try await asking(shell, marked)
-        #expect(await shell.askFolderTrust(pending) == false)
+        let first = asking(shell, pending)
+        let question = try await shown(shell, pending)
+        let second = asking(shell, FolderTrustAsk(macID: pending.macID, folder: pending.folder, agent: "Claude Code", marked: false))
+        for _ in 0..<200 { await Task.yield() }
         #expect(shell.folderTrust === question)
+        #expect(shell.folderTrustQueue.isEmpty, "no second question for the same folder")
         shell.answerFolderTrust(question, trust: true)
+        #expect(await first.value == true)
+        #expect(await second.value == true)
+    }
+
+    /// Review of #75803: another folder's question waits its turn (never an instant Not Now) and
+    /// shows once the first is answered.
+    @Test func anotherFolderWaitsItsTurn() async throws {
+        let shell = makeShell()
+        let first = asking(shell, marked)
+        let question = try await shown(shell, marked)
+        let second = asking(shell, pending)
+        for _ in 0..<1_000 where shell.folderTrustQueue.isEmpty { await Task.yield() }
+        #expect(shell.folderTrust === question)
+        #expect(shell.folderTrustQueue.map(\.ask) == [pending])
+        shell.answerFolderTrust(question, trust: true)
+        #expect(await first.value == true)
+        let next = try await shown(shell, pending)
+        shell.answerFolderTrust(next, trust: false)
+        #expect(await second.value == false)
+        #expect(shell.folderTrust == nil && shell.folderTrustQueue.isEmpty)
+    }
+
+    /// Review of #75803: a question dropped or replaced without an answer is Not Now; the start
+    /// waiting on it goes on (its refusal shows) instead of waiting forever.
+    @Test func aQuestionDroppedOrReplacedIsNotNow() async throws {
+        let shell = makeShell()
+        let dropped = asking(shell, marked)
+        _ = try await shown(shell, marked)
+        shell.folderTrust = nil
+        #expect(await dropped.value == false)
+
+        let replaced = asking(shell, pending)
+        _ = try await shown(shell, pending)
+        shell.folderTrust = PendingFolderTrust(ask: marked, macName: "Mac")
+        #expect(await replaced.value == false)
+    }
+
+    /// No window to ask in (the shell's view isn't on screen): Not Now at once, never a wait.
+    @Test func withNowhereToAskTheAnswerIsNotNow() async throws {
+        let shell = makeShell()
+        let answer = asking(shell, pending)
+        _ = try await shown(shell, pending)
+        FolderTrustWindow().update(shell)
+        #expect(await answer.value == false)
+        #expect(shell.folderTrust == nil)
+    }
+
+    /// Only the first answer counts.
+    @Test func onlyTheFirstAnswerCounts() async throws {
+        let question = PendingFolderTrust(ask: pending, macName: "Mac")
+        question.answer(true)
         question.answer(false)
-        #expect(await answer.value == true)
+        #expect(await withCheckedContinuation { question.wait($0) } == true)
     }
 }
 #endif
