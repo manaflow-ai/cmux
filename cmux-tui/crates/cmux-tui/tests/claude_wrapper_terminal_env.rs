@@ -192,3 +192,20 @@ fn a_terminal_claude_compacts_where_the_persons_chats_do() {
     let own = [("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "500000")];
     assert_eq!(launched_args(root.path(), &sr2, &own), sr2);
 }
+
+/// `claude attach ID` in a cmux terminal opens Claude Code's background session: the shim adds
+/// nothing in front of a subcommand, since Claude reads `--autocompact N attach ID` as a new
+/// session with the prompt `attach ID` (https://github.com/manaflow-ai/cmux/issues/74794).
+#[test]
+fn a_terminal_claude_subcommand_reaches_claude_as_typed() {
+    for typed in [
+        &["attach", "a1b2"][..],
+        &["attach", "fix-login"],
+        &["agents"],
+        &["respawn", "--all"],
+        &["logs", "a1b2"],
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(launched_args(root.path(), typed, &[]), typed);
+    }
+}
