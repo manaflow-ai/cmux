@@ -826,6 +826,7 @@ import {
   type RunMode,
 } from "./sandboxRun";
 import { cloudChatHintDue, cloudChatHintShown, useCloudChatHint, useCloudChatHintClaim } from "./cloudChatHintModel";
+import { includedZdrHintTimes, useIncludedZdrHintClosed } from "./includedZdrHintModel";
 import { withCloudMachineSummary } from "./cloudSummary";
 import { callNative } from "./callNative";
 import { nativeUnsentPrompts } from "./unsentPrompts";
@@ -5466,6 +5467,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudIncludedOffer !== undefined &&
     cloudAgentPicked?.harness === cloudIncludedOffer.agent &&
     cloudAgentPicked.model === cloudIncludedOffer.model;
+  /// The zero data retention hint over the composer (includedZdrHintModel.ts): how many times more included usage
+  /// shared-data mode gives, for a Cloud chat on the plan's included model; undefined when the hint does not show.
+  const includedZdrHintClosed = useIncludedZdrHintClosed();
+  const includedZdrTimes = includedZdrHintTimes({
+    cloud: cloudV2Picked || isCloudV2Chat(snapshot.summary),
+    tiers: cloudIncluded,
+    model: isCloudV2Chat(snapshot.summary)
+      ? (snapshot.summary?.model ?? undefined)
+      : cloudV2Picked && cloudAgentPicked?.model
+        ? `${cloudAgentPicked.harness}/${cloudAgentPicked.model}`
+        : undefined,
+    dismissed: includedZdrHintClosed,
+  });
   useEffect(() => {
     if (!includedPicked) {
       includedPreselectedHere.current = false;
@@ -9931,7 +9945,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             cloudV2: { ...snapshot.summary.cloudV2, ...recalled },
           }
         : snapshot.summary;
-    const v2Terminal = id === HEADER_ACTIONS.terminal ? cloudV2TerminalOpen(v2Summary, cloudV2Label) : undefined;
+    // For a terminal, `url` is the command it runs first (the App's `cloudTool:terminal|<session>|<command>`).
+    const v2Terminal = id === HEADER_ACTIONS.terminal ? cloudV2TerminalOpen(v2Summary, cloudV2Label, url) : undefined;
     if (v2Terminal) {
       ignoreFailure(callNative("tab.open", v2Terminal));
       window.setTimeout(refreshTabState, 400);
@@ -9997,7 +10012,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A v2 chat's Terminal and Browser are its machine's: the App sends its own opens from this chat here
   // (cloudV2.ts CLOUD_V2_TOOL_COMMANDS), and they open as the header's buttons do.
   if (!quick && isCloudV2Chat(snapshot.summary)) {
-    commands[CLOUD_V2_TOOL_COMMANDS.terminal] = () => runSplitAction(HEADER_ACTIONS.terminal, undefined, "open");
+    // `run`: the command a New Tab page's Run in Terminal typed, for the machine's shell.
+    commands[CLOUD_V2_TOOL_COMMANDS.terminal] = (run?: string) =>
+      runSplitAction(HEADER_ACTIONS.terminal, undefined, "open", undefined, run);
     commands[CLOUD_V2_TOOL_COMMANDS.browser] = (url?: string) =>
       runSplitAction(HEADER_ACTIONS.browser, undefined, "open", undefined, url);
   }
@@ -12234,6 +12251,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     snapshot,
     dictation,
     cloudHintShown,
+    includedZdrTimes: quick ? undefined : includedZdrTimes,
     showNewTab,
     composerModeRows,
     autoArrival: autoArrivalShown,

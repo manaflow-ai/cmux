@@ -354,11 +354,18 @@ export interface StagingRun { sha: string; at: number; green: boolean }
  */
 export type RunVerdicts = Record<string, { sha: string; run: StagingRun | null }>
 
+/** A deploy-staging job cancelled before any step ran: it never had a runner, so it deployed nothing (REST and GraphQL spellings). */
+export const neverRan = (conclusion: unknown, steps: ReadonlyArray<unknown> | null | undefined): boolean => String(conclusion).toLowerCase() === "cancelled" && (steps ?? []).length === 0
+
 /** One run's verdict from its jobs (one GitHub call). */
 const runVerdict = async (run: { id: number; head_sha: string }): Promise<StagingRun | null> => {
   const jobs = (await gh(`/actions/runs/${run.id}/jobs?per_page=100`, {}, GH_RETRY_DELAYS_MS, NO_WAIT)).jobs as Array<any>
   const job = jobs.find((j) => j.name === "deploy-staging")
   if (!job || job.conclusion === "skipped") return null
+  // Cancelled before a runner took it (no step ran): the run was shed or replaced while it waited, so staging was
+  // never touched and it is no evidence, not a red deploy. On 2026-12-06 every push run from 00:33Z to 02:26Z was
+  // shed this way; each would have voided the soak of any green deploy within 60 min before it.
+  if (neverRan(job.conclusion, job.steps)) return null
   // A source-fenced stale run made no staging mutation and contributes no soak evidence.
   if ((job.steps as Array<any>).some((s) => s.name === "Newer deployment inputs already queued; skip" && s.conclusion === "success")) return null
   const smoke = (job.steps as Array<any>).find((s) => String(s.name).startsWith("Smoke the API Worker"))
@@ -533,6 +540,7 @@ export const stagingRunsGraphql = async (limit = 30): Promise<Array<StagingRun>>
       const job = suite.deploy?.nodes?.[0]
       if (!job || job.conclusion === "SKIPPED") continue
       const steps = (job.steps?.nodes ?? []) as Array<{ name: string; conclusion: string }>
+      if (neverRan(job.conclusion, steps)) continue
       if (steps.some((s) => s.name === "Newer deployment inputs already queued; skip" && s.conclusion === "SUCCESS")) continue
       const smoke = steps.find((s) => String(s.name).startsWith("Smoke the API Worker"))
       const passed = (key: "test" | "guard") => suite[key]?.nodes?.[0]?.conclusion === "SUCCESS"

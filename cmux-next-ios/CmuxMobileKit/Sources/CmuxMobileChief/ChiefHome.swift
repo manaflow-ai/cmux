@@ -155,6 +155,7 @@ public struct ChiefHome: View {
                               action: openSetUp)
         case let .unavailable(reason, retrying, canRetry):
             let session = session
+            // retry-prompt-ok: Chief opens again on its own with each new link; this one follows what the reason asks of the person on the Mac (open or update cmux there)
             return PageNotice(.page(reason, symbol: "exclamationmark.bubble", spinner: retrying, id: "chief.unavailable",
                                     action: canRetry ? (title: String(localized: "Try Again"), id: "chief.unavailable.retry") : nil),
                               action: { session.retryConnecting() })
@@ -305,7 +306,8 @@ public struct ChiefHome: View {
                                      .chief(.mac), sources.mac.lastMessage?.sentAt)))
         }
         var tabs: [HomeRecipientEntry] = []
-        for workspace in store.activeWorkspaces {
+        // Only a workspace with an agent tab has its tabs read (the rest may wait on disk).
+        for workspace in store.activeWorkspaces where workspace.tabStubs.contains(where: { $0.kind == .agent }) {
             for tab in workspace.tabs where tab.kind == .agent {
                 // The line under it says where it runs; the name is the tab's own.
                 let name = tab.title

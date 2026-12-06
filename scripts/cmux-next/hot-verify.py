@@ -1990,6 +1990,32 @@ def refresh_packages(tree: Path, before: str, head: str) -> None:
     shutil.rmtree(modules, ignore_errors=True)
 
 
+# How long `git ls-remote` may ask origin for its heads before the local refs answer instead: a loaded machine or
+# a slow link held `cmux app try` for GIT_SECONDS (600 s) on this one check.
+LS_REMOTE_SECONDS = 20
+
+
+def origin_heads(repo: Path, head: str, pr: int | None = None) -> list[str]:
+    """The commits origin's branches point at: `git ls-remote` within LS_REMOTE_SECONDS, else the local
+    `refs/remotes/origin/*`, plus a pull request's head when GitHub says it is on origin (not a fork)."""
+    try:
+        return git(repo, "ls-remote", "--heads", "origin", check=False, timeout=LS_REMOTE_SECONDS).split()
+    except subprocess.TimeoutExpired:
+        pass
+    tips = git(repo, "for-each-ref", "--format=%(objectname)", "refs/remotes/origin", check=False).split()
+    if head not in tips and pr and shutil.which("gh"):
+        try:
+            done = subprocess.run(["gh", "pr", "view", str(pr), "--repo", "manaflow-ai/cmux", "--json",
+                                   "isCrossRepository,headRefOid"], capture_output=True, text=True,
+                                  timeout=LS_REMOTE_SECONDS)
+            view = json.loads(done.stdout) if done.returncode == 0 else {}
+            if view.get("isCrossRepository") is False and view.get("headRefOid") == head:
+                tips.append(head)
+        except (subprocess.TimeoutExpired, ValueError):
+            pass
+    return tips
+
+
 def inputs_script(tree: Path) -> Path:
     """The web-bundle-key.py that names TREE's web inputs for its sparse patterns: this engine's own (the base
     branch's, which resolves an import a sparse tree leaves off the disk), else the tree's. A head branched before
@@ -2274,7 +2300,7 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         widen_sparse(tree)
     if tree is None:
         # A dev server runs the head's own code here: only a head on a branch of origin or already merged.
-        tips = git(repo, "ls-remote", "--heads", "origin", check=False).split()
+        tips = origin_heads(repo, head, planned.get("pr"))
         merged = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", head, base_tip(repo)],
                                 capture_output=True).returncode == 0
         if head not in tips and not merged:

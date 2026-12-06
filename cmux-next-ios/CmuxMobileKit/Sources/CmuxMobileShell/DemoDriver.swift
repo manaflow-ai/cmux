@@ -27,7 +27,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -314,6 +314,7 @@ struct DemoDriver {
         case "onboarding": break  // driven by CmuxMobileOnboarding's script until the shell appears
         case "live": await live()
         case "live-terminal": await liveTerminal()
+        case "review-terminal": await reviewTerminal()
         case _ where Self.shellOpenNames.contains(name): await shellOpen(name)
         case _ where Self.navRouteNames.contains(name): await navRoute(name)
         case _ where Self.edgeSwipeNames.contains(name): await edgeSwipe(name)
@@ -849,14 +850,46 @@ struct DemoDriver {
         step("plan done")
     }
 
+    /// The App Review demo's website terminal (`CMUX_MOBILE_REVIEW_DEMO=1`), sent each command of
+    /// `CMUX_MOBILE_DEMO_TERMINAL_COMMANDS` (separated by `;;`) through its composer's own send,
+    /// `CMUX_MOBILE_DEMO_TERMINAL_PAUSE` seconds apart (default 3): recordings of the demo shell's
+    /// answers on a simulator that takes no taps.
+    private func reviewTerminal() async {
+        let env = ProcessInfo.processInfo.environment
+        let commands = (env["CMUX_MOBILE_DEMO_TERMINAL_COMMANDS"] ?? "pwd")
+            .components(separatedBy: ";;")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let pace = env["CMUX_MOBILE_DEMO_TERMINAL_PAUSE"].flatMap(Double.init) ?? 3
+        let tabID = "review-t-web-zsh"
+        step("review-terminal start")
+        shell.tab = .workspaces
+        guard await until(30, { shell.store.workspace(id: "review-ws-web") != nil }),
+              let ws = shell.store.workspace(id: "review-ws-web") else { return step("review-terminal no workspace") }
+        shell.store.requestOpen(tabID: tabID, in: ws.id)
+        shell.workspacesPath = [ws]
+        await pause(1.5)
+        WorkspaceDemoDirector.shared.post(.activate(tabID))
+        guard await until(20, { shell.terminalTabs.model(forTabID: tabID) != nil }),
+              let model = shell.terminalTabs.model(forTabID: tabID) else { return step("review-terminal no model") }
+        await pause(pace)
+        for command in commands {
+            model.composerText = command
+            model.send()
+            step("review-terminal sent \(command)")
+            await pause(pace)
+        }
+        step("review-terminal done")
+    }
+
     /// Live end to end (real Mac): the paired Mac's first terminal, with its colors printed in it,
     /// so a capture shows the terminal in that Mac's terminal theme (`cmux_next_pair_e2e.py --theme`).
     private func liveTerminal() async {
         step("live-terminal start")
         shell.tab = .workspaces
         guard await until(120, { shell.live?.link.phase.isConnected == true }) else { return step("live-terminal no link") }
-        guard await until(60, { shell.store.workspaces.contains { $0.tabs.contains { $0.kind == .terminal } } }),
-              let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.kind == .terminal } }),
+        guard await until(60, { shell.store.workspaces.contains { $0.tabStubs.contains { $0.kind == .terminal } } }),
+              let ws = shell.store.workspaces.first(where: { $0.tabStubs.contains { $0.kind == .terminal } }),
               let tab = ws.tabs.first(where: { $0.kind == .terminal }) else { return step("live-terminal no terminal") }
         shell.store.requestOpen(tabID: tab.id, in: ws.id)
         shell.workspacesPath = [ws]
@@ -888,8 +921,8 @@ struct DemoDriver {
         guard await until(120, { shell.live?.link.phase.isConnected == true }), let link = shell.live?.link else {
             return step("terminal-bench no link")
         }
-        guard await until(60, { shell.store.workspaces.contains { $0.tabs.contains { $0.kind == .terminal } } }),
-              let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.kind == .terminal } }),
+        guard await until(60, { shell.store.workspaces.contains { $0.tabStubs.contains { $0.kind == .terminal } } }),
+              let ws = shell.store.workspaces.first(where: { $0.tabStubs.contains { $0.kind == .terminal } }),
               let tab = ws.tabs.first(where: { $0.kind == .terminal }) else { return step("terminal-bench no terminal") }
         let openedAt = TerminalLatencyTrace.now()
         shell.store.requestOpen(tabID: tab.id, in: ws.id)
@@ -933,7 +966,7 @@ struct DemoDriver {
         shell.sidebar.close()
         await pause(1.5)
         // Open the workspace that has an agent tab, on that tab.
-        guard let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.kind == .agent } }),
+        guard let ws = shell.store.workspaces.first(where: { $0.tabStubs.contains { $0.kind == .agent } }),
               let agent = ws.tabs.first(where: { $0.kind == .agent }) else { return }
         shell.store.requestOpen(tabID: agent.id, in: ws.id)
         step("open workspace \(ws.title) on \(agent.title)")

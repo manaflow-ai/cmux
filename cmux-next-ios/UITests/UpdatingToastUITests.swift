@@ -15,7 +15,8 @@ import XCTest
 /// - the toast waits the shared 10 s bound (`QuietStatusGate.threshold`; it has nothing to tap): no look
 ///   shows it before 9 s, a look between 3 s and 9 s shows nothing, it shows by 13.5 s (the bound and a
 ///   busy host's slack), and it goes once the list answers; a list that answers in 4 s says nothing;
-/// - the toast is at the top and covers nothing: it floats above Workspaces' first row's text;
+/// - the toast is at the top and covers nothing: the list moves down by at least its height
+///   (Workspaces' first row, since T40);
 /// - VoiceOver hears "Updating…" once while it stays up (`CMUX_MOBILE_ANNOUNCEMENT_PROBE`);
 /// - "Reconnecting…" and "Updating…" at once show only "Reconnecting…".
 /// The Chief tab (2026-12-06) is a conversation, not a list: its cases went with Home's list.
@@ -270,9 +271,16 @@ final class UpdatingToastUITests: XCTestCase {
             XCTFail("\(name): no first item to place the toast against\n\(app.debugDescription)")
             return
         }
-        // Workspaces' toast floats over the list's top, as its Reconnecting… does (SPEC 7.4: the
-        // rows stay put when it comes and goes), over the section's title: never the row's text.
-        XCTAssertLessThan(frame.maxY, firstFrame.midY, "\(name): the toast covers the first row's text")
+        // The list makes room for its toast (`cmuxMobileBanner`'s inset; Workspaces' since T40, whose
+        // floating toast covered "Needs You" at large type, SPEC 7.4): at its top, the first item moved
+        // down by at least the toast's height, and the toast covers none of it.
+        if let topBefore {
+            XCTAssertGreaterThanOrEqual(firstFrame.minY - topBefore, frame.height - 1,
+                                        "\(name): the list moved \(Int(firstFrame.minY - topBefore)) pt for a \(Int(frame.height)) pt toast")
+        } else {
+            XCTFail("\(name): no look before the toast measured the first item")
+        }
+        XCTAssertLessThan(frame.maxY, firstFrame.midY, "\(name): the toast covers the first item's text")
         XCTAssertTrue(toast.label.contains("Updating"), "\(name): the toast says \(toast.label)")
     }
 
