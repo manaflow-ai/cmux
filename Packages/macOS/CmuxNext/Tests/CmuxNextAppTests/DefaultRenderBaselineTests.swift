@@ -82,6 +82,33 @@ import Testing
         return String(describing: value).replacingOccurrences(of: "\n", with: " ")
     }
 
+    /// Equal sets with their own storage, as separate app runs build them: Swift seeds each Set's and Dictionary's
+    /// hash table per instance (and per process), so `String(describing:)` lists their elements in a different
+    /// order each time. Every one must render the same, in sorted order.
+    @Test func aSetRendersInOneOrderWhateverItsStorage() {
+        let elements: [WorkspaceRowElement] = [.icon, .progress, .working, .branch, .ports]
+        var renders = Set<String>()
+        for capacity in 0..<64 {
+            var shown = Set<WorkspaceRowElement>(minimumCapacity: capacity)
+            for element in capacity.isMultiple(of: 2) ? elements : elements.reversed() { shown.insert(element) }
+            renders.insert(Self.describe(WorkspaceRowPreferences(base: WorkspaceRowElements(shown: shown))))
+        }
+        #expect(renders.count == 1, "one Set drew \(renders.count) orders:\n\(renders.sorted().joined(separator: "\n"))")
+        let sorted = elements.map { "CmuxNextDesignTokens.WorkspaceRowElement.\($0)" }.sorted().joined(separator: ", ")
+        #expect(renders.first?.contains("shown: Set([\(sorted)])") == true, "\(renders.first ?? "")")
+    }
+
+    /// The same for a Dictionary's keys.
+    @Test func aDictionaryRendersInOneOrderWhateverItsStorage() {
+        var renders = Set<String>()
+        for capacity in 0..<64 {
+            var map = [String: Int](minimumCapacity: capacity)
+            for (offset, key) in ["delta", "alpha", "echo", "charlie", "bravo"].enumerated() { map[key] = offset }
+            renders.insert(Self.describe(map))
+        }
+        #expect(renders == ["[\"alpha\": 1, \"bravo\": 4, \"charlie\": 3, \"delta\": 0, \"echo\": 2]"], "\(renders.sorted())")
+    }
+
     static func render() -> String {
         let snapshot = CmuxConfigSnapshot.parse(.object([:]), validDensities: SettingsApplier.validDensities,
                                                 validMetrics: SettingsApplier.validMetrics)
