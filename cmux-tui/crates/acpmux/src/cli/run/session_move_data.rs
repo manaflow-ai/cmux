@@ -9,8 +9,8 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use std::path::{Component, Path};
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::process::{Child, Command};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::process::Command;
 
 const MANIFEST: &str = ".cmux/lane-data.json";
 #[cfg(not(test))]
@@ -47,62 +47,116 @@ pub(super) fn command(ssh: Option<&str>, script: &str) -> Result<Command> {
 }
 
 pub(super) async fn output(ssh: Option<&str>, script: &str) -> Result<Vec<u8>> {
-    let mut cmd = command(ssh, script)?;
-    let out = tokio::time::timeout(Duration::from_secs(60), cmd.output())
+    let mut endpoint = Endpoint::spawn(command(ssh, script)?, None)?;
+    drop(endpoint.child.stdin.take());
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let work = async {
+        let mut out = endpoint.child.stdout.take().context("lane-data command has no stdout")?;
+        let mut err = endpoint.child.stderr.take().context("lane-data command has no stderr")?;
+        let (_, _, status) = tokio::try_join!(
+            async { Ok::<_, anyhow::Error>(out.read_to_end(&mut stdout).await?) },
+            async { Ok::<_, anyhow::Error>(err.read_to_end(&mut stderr).await?) },
+            endpoint.child.wait()
+        )?;
+        if !status.success() {
+            bail!(
+                "lane-data command failed ({}): {}",
+                status,
+                String::from_utf8_lossy(&stderr).trim()
+            );
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    let result = tokio::time::timeout(Duration::from_secs(60), work)
         .await
-        .context("lane-data command timed out")??;
-    if !out.status.success() {
-        bail!(
-            "lane-data command failed ({}): {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    Ok(out.stdout)
+        .context("lane-data command timed out")
+        .and_then(|result| result);
+    endpoint.shutdown().await?;
+    result?;
+    Ok(stdout)
 }
 
-/// Relay an opaque, one-way stream with bounded memory. Both process statuses must
-/// succeed: a receiver receipt alone cannot hide a sender's final consistency failure.
+/// Relay an opaque, one-way stream with bounded protocol memory. Both process
+/// statuses must succeed: a receiver receipt cannot hide a sender's final
+/// consistency failure. Diagnostic and receipt bytes preserve their original form.
 pub(super) async fn stream_to(
     source_ssh: Option<&str>,
     target_ssh: Option<&str>,
     source_script: &str,
     target_script: &str,
 ) -> Result<Vec<u8>> {
-    let mut sender = command(source_ssh, source_script)?;
-    sender.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut receiver = command(target_ssh, target_script)?;
-    receiver.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut sender = sender.spawn().context("start Git recovery sender")?;
-    let mut receiver = receiver.spawn().context("start Git recovery receiver")?;
-    let mut input = sender.stdout.take().context("Git recovery sender has no stdout")?;
-    let mut output = receiver.stdin.take().context("Git recovery receiver has no stdin")?;
-    let relay = async move {
-        tokio::io::copy(&mut input, &mut output).await?;
-        output.shutdown().await?;
-        drop(output);
+    // Resolve both commands before starting either process.
+    let source = command(source_ssh, source_script)?;
+    let target = command(target_ssh, target_script)?;
+    let mut sender = Endpoint::spawn(source, None).context("start Git recovery sender")?;
+    drop(sender.child.stdin.take());
+    let mut receiver = match Endpoint::spawn(target, None) {
+        Ok(receiver) => receiver,
+        Err(error) => {
+            sender.shutdown().await?;
+            return Err(error).context("start Git recovery receiver");
+        }
+    };
+    let mut stdout = Vec::new();
+    let mut send_stderr = Vec::new();
+    let mut recv_stderr = Vec::new();
+    let transfer = async {
+        let mut input = sender.child.stdout.take().context("Git recovery sender has no stdout")?;
+        let mut output =
+            receiver.child.stdin.take().context("Git recovery receiver has no stdin")?;
+        let mut receipt =
+            receiver.child.stdout.take().context("Git recovery receiver has no stdout")?;
+        let mut send_err =
+            sender.child.stderr.take().context("Git recovery sender has no stderr")?;
+        let mut recv_err =
+            receiver.child.stderr.take().context("Git recovery receiver has no stderr")?;
+        let relay = async move {
+            tokio::io::copy(&mut input, &mut output).await?;
+            output.shutdown().await?;
+            drop(output);
+            Ok::<_, anyhow::Error>(())
+        };
+        let sent = async {
+            let status = sender.child.wait().await?;
+            if !status.success() {
+                bail!("Git recovery sender failed ({status})");
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        let received = async {
+            let status = receiver.child.wait().await?;
+            if !status.success() {
+                bail!("Git recovery receiver failed ({status})");
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        tokio::try_join!(
+            relay,
+            sent,
+            received,
+            async { Ok::<_, anyhow::Error>(receipt.read_to_end(&mut stdout).await?) },
+            async { Ok::<_, anyhow::Error>(send_err.read_to_end(&mut send_stderr).await?) },
+            async { Ok::<_, anyhow::Error>(recv_err.read_to_end(&mut recv_stderr).await?) }
+        )?;
         Ok::<_, anyhow::Error>(())
     };
-    let transfer = async move {
-        let (_, sent, received) = tokio::try_join!(
-            relay,
-            async { Ok::<_, anyhow::Error>(sender.wait_with_output().await?) },
-            async { Ok::<_, anyhow::Error>(receiver.wait_with_output().await?) }
-        )?;
-        if !sent.status.success() || !received.status.success() {
-            bail!(
-                "Git recovery transfer failed (sender {}, receiver {}): {} {}",
-                sent.status,
-                received.status,
-                String::from_utf8_lossy(&sent.stderr).trim(),
-                String::from_utf8_lossy(&received.stderr).trim()
-            );
-        }
-        Ok(received.stdout)
-    };
-    tokio::time::timeout(COPY_BOUND, transfer)
+    let result = tokio::time::timeout(COPY_BOUND, transfer)
         .await
-        .context("Git recovery transfer timed out; source retained")?
+        .context("Git recovery transfer timed out; source retained")
+        .and_then(|result| result);
+    // Join both cleanups: a failure on one host must not cancel cleanup on the other.
+    let (left, right) = tokio::join!(sender.shutdown(), receiver.shutdown());
+    left?;
+    right?;
+    result.with_context(|| {
+        format!(
+            "Git recovery transfer diagnostics: {} {}",
+            String::from_utf8_lossy(&send_stderr).trim(),
+            String::from_utf8_lossy(&recv_stderr).trim()
+        )
+    })?;
+    Ok(stdout)
 }
 
 fn plain_top(top: &Path) -> Result<&str> {
@@ -185,74 +239,65 @@ async fn validate(ssh: Option<&str>, top: &str, roots: &[String]) -> Result<()> 
             "set -eu; [ ! -L {p} ]; cd {p}; [ \"$(pwd -P)\" = {p} ]; find {p} \\( -type f -o -type d -o -type l \\) -print0 -o -exec printf '\\000' \\;",
             p = quote(&full)
         );
-        let mut cmd = command(ssh, &script)?;
-        cmd.stdout(Stdio::piped()).stderr(Stdio::null());
-        let mut child = cmd.spawn().context("listing registered lane data")?;
-        let stdout =
-            child.stdout.take().ok_or_else(|| anyhow!("lane-data listing has no stdout"))?;
+        let mut endpoint = Endpoint::spawn(command(ssh, &script)?, None)
+            .context("listing registered lane data")?;
+        drop(endpoint.child.stdin.take());
         let prefix = format!("{top}/");
         let work = async {
-            let mut lines = BufReader::new(stdout);
-            let mut file = Vec::new();
-            loop {
-                file.clear();
-                if lines.read_until(0, &mut file).await? == 0 {
-                    break;
+            let stdout = endpoint.child.stdout.take().context("lane-data listing has no stdout")?;
+            let mut stderr =
+                endpoint.child.stderr.take().context("lane-data listing has no stderr")?;
+            let listing = async {
+                let mut lines = BufReader::new(stdout);
+                let mut file = Vec::new();
+                loop {
+                    file.clear();
+                    if lines.read_until(0, &mut file).await? == 0 {
+                        break;
+                    }
+                    if file.pop() != Some(0) {
+                        bail!("incomplete lane-data path listing");
+                    }
+                    if file.is_empty() {
+                        bail!(
+                            "registered lane data contains an unsupported file type (only directories, regular files, and symlinks can move)"
+                        );
+                    }
+                    let relative = file
+                        .strip_prefix(prefix.as_bytes())
+                        .ok_or_else(|| anyhow!("lane-data traversal left the checkout"))?;
+                    check_path(check_in, relative)?;
                 }
-                if file.pop() != Some(0) {
-                    bail!("incomplete lane-data path listing");
-                }
-                if file.is_empty() {
+                Ok::<_, anyhow::Error>(())
+            };
+            let diagnostics = async {
+                tokio::io::copy(&mut stderr, &mut tokio::io::stderr()).await?;
+                Ok::<_, anyhow::Error>(())
+            };
+            let status = async {
+                if !endpoint.child.wait().await?.success() {
                     bail!(
-                        "registered lane data contains an unsupported file type (only directories, regular files, and symlinks can move)"
+                        "registered lane-data root is not a physical directory within the checkout"
                     );
                 }
-                let relative = file
-                    .strip_prefix(prefix.as_bytes())
-                    .ok_or_else(|| anyhow!("lane-data traversal left the checkout"))?;
-                check_path(check_in, relative)?;
-            }
-            if !child.wait().await?.success() {
-                bail!("registered lane-data root is not a physical directory within the checkout");
-            }
+                Ok::<_, anyhow::Error>(())
+            };
+            tokio::try_join!(listing, diagnostics, status)?;
             Ok::<_, anyhow::Error>(())
         };
-        tokio::time::timeout(Duration::from_secs(60), work)
+        let result = tokio::time::timeout(Duration::from_secs(60), work)
             .await
-            .context("lane-data validation timed out")??;
+            .context("lane-data validation timed out")
+            .and_then(|result| result);
+        endpoint.shutdown().await?;
+        result?;
     }
     Ok(())
 }
 
-// Keep the group leader unreaped until the borrowed wait completes. On cancellation,
-// Child::id() is still Some and pins this group ID; never signal a cached/recycled PID.
-struct Endpoint {
-    child: Child,
-    _bridge: Option<LocalBridge>,
-}
-
-impl Endpoint {
-    fn spawn(mut cmd: Command, bridge: Option<LocalBridge>) -> Result<Self> {
-        #[cfg(unix)]
-        cmd.process_group(0);
-        cmd.kill_on_drop(true);
-        // bounded: copy's deadline/cancellation drops this owner and kills the group.
-        let child = cmd.spawn().context("starting the lane-data rsync endpoint")?;
-        Ok(Self { child, _bridge: bridge })
-    }
-}
-
-impl Drop for Endpoint {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        if let Some(pid) = self.child.id().and_then(|id| i32::try_from(id).ok()) {
-            // SAFETY: this child started its own group and has not been reaped. Its
-            // ID therefore cannot identify another caller's process group.
-            unsafe { libc::kill(-pid, libc::SIGKILL) };
-        }
-        // Child's kill_on_drop is the non-Unix fallback and reaps the direct child.
-    }
-}
+#[path = "session_move_endpoint.rs"]
+mod endpoint_owner;
+use endpoint_owner::Endpoint;
 
 // Cancellation can bypass the shell's EXIT trap. Pin this local bridge with directory
 // descriptors; remove only its two FIFO entries and its now-empty original directory.
@@ -443,7 +488,13 @@ rsync --protocol=29 -rlptc --delete --blocking-io -e {relay} -- relay:/ {path}/ 
 
 async fn copy(source: Option<&str>, target: &str, from: &str, to: &str) -> Result<u64> {
     let mut sender = endpoint(source, from, true)?;
-    let mut receiver = endpoint(Some(target), to, false)?;
+    let mut receiver = match endpoint(Some(target), to, false) {
+        Ok(receiver) => receiver,
+        Err(error) => {
+            sender.shutdown().await?;
+            return Err(error);
+        }
+    };
     let mut send_out =
         sender.child.stdout.take().ok_or_else(|| anyhow!("rsync sender has no stdout"))?;
     let mut send_in =
@@ -452,6 +503,8 @@ async fn copy(source: Option<&str>, target: &str, from: &str, to: &str) -> Resul
         receiver.child.stdout.take().ok_or_else(|| anyhow!("rsync receiver has no stdout"))?;
     let mut recv_in =
         receiver.child.stdin.take().ok_or_else(|| anyhow!("rsync receiver has no stdin"))?;
+    let mut send_err = sender.child.stderr.take().context("rsync sender has no stderr")?;
+    let mut recv_err = receiver.child.stderr.take().context("rsync receiver has no stderr")?;
     let work = async {
         let to_receiver = async move {
             let n = tokio::io::copy(&mut send_out, &mut recv_in).await?;
@@ -481,10 +534,34 @@ async fn copy(source: Option<&str>, target: &str, from: &str, to: &str) -> Resul
             }
             Ok::<_, anyhow::Error>(())
         };
-        let (sent, (), (), ()) = tokio::try_join!(to_receiver, to_sender, left, right)?;
+        // Drain both diagnostic pipes concurrently with the protocol: owned
+        // endpoints retain a duplicate reader only to observe writer lifetime.
+        let send_diagnostics = async {
+            tokio::io::copy(&mut send_err, &mut tokio::io::stderr()).await?;
+            Ok::<_, anyhow::Error>(())
+        };
+        let recv_diagnostics = async {
+            tokio::io::copy(&mut recv_err, &mut tokio::io::stderr()).await?;
+            Ok::<_, anyhow::Error>(())
+        };
+        let (sent, (), (), (), (), ()) = tokio::try_join!(
+            to_receiver,
+            to_sender,
+            left,
+            right,
+            send_diagnostics,
+            recv_diagnostics
+        )?;
         Ok::<_, anyhow::Error>(sent)
     };
-    tokio::time::timeout(COPY_BOUND, work).await.context("lane-data copy timed out")?
+    let result = tokio::time::timeout(COPY_BOUND, work)
+        .await
+        .context("lane-data copy timed out")
+        .and_then(|result| result);
+    let (left, right) = tokio::join!(sender.shutdown(), receiver.shutdown());
+    left?;
+    right?;
+    result
 }
 
 // Return the physical spelling at creation: macOS /tmp and configured parent
@@ -801,9 +878,21 @@ impl Data {
         let mut endpoint = Endpoint::spawn(cmd, None)?;
         // Child::wait closes its stdin unless we retain this handle separately.
         let _control = endpoint.child.stdin.take().context("local-copy control pipe missing")?;
-        let status = tokio::time::timeout(COPY_BOUND, endpoint.child.wait())
+        let mut diagnostics = endpoint.child.stderr.take().context("local-copy stderr missing")?;
+        let work = async {
+            let drain = async {
+                tokio::io::copy(&mut diagnostics, &mut tokio::io::stderr()).await?;
+                Ok::<_, anyhow::Error>(())
+            };
+            let (status, ()) = tokio::try_join!(endpoint.child.wait(), drain)?;
+            Ok::<_, anyhow::Error>(status)
+        };
+        let status = tokio::time::timeout(COPY_BOUND, work)
             .await
-            .context("destination-local lane-data copy timed out; source retained")??;
+            .context("destination-local lane-data copy timed out; source retained")
+            .and_then(|status| status.map_err(Into::into));
+        endpoint.shutdown().await.context("destination-local copy cleanup; source retained")?;
+        let status = status?;
         if !status.success() {
             bail!("destination-local lane-data copy failed ({status}); source retained");
         }
@@ -916,6 +1005,33 @@ mod endpoint_lifecycle_tests {
         .await;
         assert!(result.is_err());
         assert_ended(stdout, &bridge).await;
+    }
+
+    #[test]
+    fn runtime_shutdown_does_not_abandon_endpoint_descendants() {
+        use std::io::Read as _;
+        use std::os::fd::OwnedFd;
+        let parent = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (endpoint, stdout, bridge) = runtime.block_on(blocked_endpoint(parent.path()));
+        let pipe: OwnedFd = stdout.into_owned_fd().unwrap();
+        drop(runtime);
+        let (done, receipt) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut file = std::fs::File::from(pipe);
+            let mut tail = Vec::new();
+            let _ = done.send(file.read_to_end(&mut tail));
+        });
+        drop(endpoint);
+        assert_eq!(
+            receipt
+                .recv_timeout(Duration::from_secs(3))
+                .expect("cleanup survives the async runtime")
+                .unwrap(),
+            0
+        );
+        reader.join().unwrap();
+        assert!(!bridge.exists(), "owned bridge is reclaimed without a runtime");
     }
 
     #[tokio::test]
