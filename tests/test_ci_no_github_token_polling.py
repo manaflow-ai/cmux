@@ -174,7 +174,7 @@ ALLOWED: dict[str, str] = {
         'bounded retry: dispatches one follow-up verification look with a finite attempt cap',
     "cmux-next-ios-kit.yml: The build fleet's simulator test build":
         'fleet polling: waits for the dispatched simulator build with a finite timeout and attempt cap',
-    'cmux-next-pr-pipeline-linux-batch.yml: Tooling tests red on the base right now?':
+    'cmux-next-post-merge.yml: Tooling tests red on the base right now?':
         'retry only: base-red inspection retries transient GitHub reads inside its finite 90 s deadline',
     "cmux-tui-artifacts.yml: Verify the publishing commit's attested manifest":
         'bounded retry: verifies the attested manifest while publication settles, with a finite attempt cap',

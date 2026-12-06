@@ -2116,8 +2116,8 @@ class SetupTest(unittest.TestCase):
     def test_the_post_merge_linux_batch_gives_its_alone_steps_a_budget(self) -> None:
         # Batch linux rows ran every alone step serially on a red job: 176 and 207+ min, the second cancelled with
         # no verdict (jobs 141198680755, 141246839536).
-        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml").read_text())
-        job = wf["jobs"]["linux"]
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-post-merge.yml").read_text())
+        job = wf["jobs"]["pr-pipeline-linux"]
         run = next(s for s in job["steps"] if str(s.get("name", "")).startswith("Run the routed"))
         self.assertEqual(job["env"]["CI_RUN_ALONE_ON_RED"], "1")
         self.assertEqual(run["env"]["CI_ALONE_TURN"], "${{ github.run_number }}")
@@ -4013,7 +4013,7 @@ class FailFastTest(unittest.TestCase):
 
     def test_the_linux_job_turns_it_on_with_an_off_switch(self) -> None:
         # Both linux jobs: the batch copy kept the old base-red off switch after the pr-pipeline one was fixed.
-        for name in ("pr-pipeline.yml", "cmux-next-pr-pipeline-linux-batch.yml"):
+        for name in ("pr-pipeline.yml", "cmux-next-post-merge.yml"):
             text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
             self.assertIn("CI_RUN_FAIL_FAST:", text, name)
             self.assertIn("vars.CI_PR_PIPELINE_LINUX_FAIL_FAST", text, name)

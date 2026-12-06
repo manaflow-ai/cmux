@@ -710,7 +710,7 @@ class RealWorkflow(unittest.TestCase):
     def test_the_placeholder_bounds_check_is_its_own_job_on_every_head(self):
         # ios-placeholder-bounds (Leo, 2026-11-24) left tooling-tests for a job of its own name, so land-judge's
         # required list can name its check run; it runs on every pull request, never routed or land-tier skipped.
-        for workflow in (".github/workflows/cmux-next-guards.yml", ".github/workflows/cmux-next-tooling-tests-batch.yml"):
+        for workflow in (".github/workflows/cmux-next-guards.yml", ".github/workflows/cmux-next-post-merge.yml"):
             decision = tooling_steps.route(ROOT, workflow, "tooling-tests",
                 ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift"], "pull_request")
             self.assertNotIn("tt-ios-placeholder-bounds", [s.key for s in decision.steps], workflow)
@@ -725,7 +725,7 @@ class RealWorkflow(unittest.TestCase):
         changed = [".github/workflows/app-ffi-release.yml", "cmux-tui/crates/cmux-app-ffi/Cargo.lock",
                    "cmux-tui/crates/cmux-app-ffi/Cargo.toml", "cmux-tui/crates/cmux-app-ffi/src/lib.rs",
                    "scripts/cmux-next/build-app-ffi.sh", "scripts/cmux-next/check_app_crate_licenses.py"]
-        for workflow in (".github/workflows/cmux-next-guards.yml", ".github/workflows/cmux-next-tooling-tests-batch.yml"):
+        for workflow in (".github/workflows/cmux-next-guards.yml", ".github/workflows/cmux-next-post-merge.yml"):
             for pr_scope in (False, True):
                 decision = tooling_steps.route(ROOT, workflow, "tooling-tests", changed, "pull_request",
                                                added_deleted=[], pr_scope=pr_scope)

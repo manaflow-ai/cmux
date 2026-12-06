@@ -329,17 +329,12 @@
         "cmux-next-batch.yml",
         "cmux-next-compile-preflight.yml",
         "cmux-next-daemon-macos-shadow.yml",
-        "cmux-next-fast-tier-batch.yml",
         "cmux-next-fast-tier-seed.yml",
         "cmux-next-head-compile.yml",
         "cmux-next-hot-verify.yml",
         "cmux-next-hourly-full-tier.yml",
         "cmux-next-post-merge.yml",
-        "cmux-next-pr-pipeline-ios-batch.yml",
-        "cmux-next-pr-pipeline-linux-batch.yml",
-        "cmux-next-pr-pipeline-mac-batch.yml",
         "cmux-next-tip-test-compile.yml",
-        "cmux-next-tooling-tests-batch.yml",
         "cmux-next.yml",
         "fast-checks.yml",
         "full-ci-idle-sweep.yml",
@@ -1112,7 +1107,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cmux-next-fast-tier-batch.yml",
       "area": "next-build-batch",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -1256,19 +1250,16 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cmux-next-pr-pipeline-ios-batch.yml",
       "area": "next-build-batch",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml",
       "area": "next-build-batch",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cmux-next-pr-pipeline-mac-batch.yml",
       "area": "next-build-batch",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -1346,7 +1337,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cmux-next-tooling-tests-batch.yml",
       "area": "next-build-batch",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"

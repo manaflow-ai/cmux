@@ -38,7 +38,7 @@ WORKFLOWS = (
     # "not uptodate; will not remove" and then "Module not found ../images/cmux-vm/pin-cmux-tui.ts" (2026-11-20).
     ROOT / ".github/workflows/cloud-vm-image-bake.yml",
     ROOT / ".github/workflows/cloud-vm-image-roll.yml",
-    ROOT / ".github/workflows/cmux-next-tooling-tests-batch.yml",
+    ROOT / ".github/workflows/cmux-next-post-merge.yml",
 )
 CHECKOUT = re.compile(r"^actions/checkout@")
 POOL = re.compile(r"RUNNER_POOLS|LINUX_RUNNER|linux_runner|mini_runner")

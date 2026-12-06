@@ -146,8 +146,6 @@
 .github/workflows/cmux-next-notices.yml
 .github/workflows/cmux-next-post-merge.yml
 .github/workflows/cmux-next-pr-autofix.yml
-.github/workflows/cmux-next-pr-pipeline-ios-batch.yml
-.github/workflows/cmux-next-pr-pipeline-linux-batch.yml
 .github/workflows/cmux-next-scale-fixture.yml
 .github/workflows/cmux-next-shell-integration.yml
 .github/workflows/cmux-next-shim-cpp.yml
@@ -155,7 +153,6 @@
 .github/workflows/cmux-next-source-archive.yml
 .github/workflows/cmux-next-tab-switch.yml
 .github/workflows/cmux-next-tip-test-compile.yml
-.github/workflows/cmux-next-tooling-tests-batch.yml
 .github/workflows/cmux-next-web-bundle-publish.yml
 .github/workflows/cmux-next-web-lint.yml
 .github/workflows/cmux-next-web-perf.yml

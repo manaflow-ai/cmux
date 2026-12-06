@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import tooling_steps  # noqa: E402
 
 GUARDS = ROOT / ".github/workflows/cmux-next-guards.yml"
-BATCH = ROOT / ".github/workflows/cmux-next-tooling-tests-batch.yml"
+BATCH = ROOT / ".github/workflows/cmux-next-post-merge.yml"
 
 
 def steps_of(path: Path) -> list[dict]:
@@ -29,7 +29,7 @@ class ToolingTestsBatch(unittest.TestCase):
         self.assertEqual(len(want), len(got))
         for w, g in zip(want, got):
             if w.get("uses", "").startswith("actions/checkout") and w.get("with", {}).get("fetch-depth") == 2:
-                w["with"]["ref"] = "${{ inputs.sha || '' }}"
+                w["with"]["ref"] = "${{ needs.plan.outputs.sha || '' }}"
             if w.get("id") in ("tt-test-registry", "setup-tooling-run"):
                 # The batch tests a merged tip: every finding warns.
                 w["run"] = w["run"].replace("${{ github.event_name == 'push' && '--warn-only' || '' }}", "--warn-only")

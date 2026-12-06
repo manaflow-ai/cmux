@@ -17,13 +17,13 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import ci_steps  # noqa: E402
 
 PIPELINE = ROOT / ".github/workflows/pr-pipeline.yml"
-BATCH = ROOT / ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml"
 POST_MERGE = ROOT / ".github/workflows/cmux-next-post-merge.yml"
+BATCH = POST_MERGE
 MANIFEST = ROOT / ".github/post-merge-batch.json"
 
 
 def job_of(path: Path) -> dict:
-    return yaml.safe_load(path.read_text())["jobs"]["linux"]
+    return yaml.safe_load(path.read_text())["jobs"]["pr-pipeline-linux" if path == BATCH else "linux"]
 
 
 def table(steps: dict) -> ci_steps.Table:
@@ -38,7 +38,7 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         self.assertEqual(len(want), len(got))
         for w, g in zip(want, got):
             if w.get("uses", "").startswith("actions/checkout"):
-                w["with"] = {"ref": "${{ inputs.sha || '' }}", **w["with"]}
+                w["with"] = {"ref": "${{ needs.plan.outputs.sha || '' }}", **w["with"]}
             if w.get("id") == "run":
                 # The router's nightly gate (pr-pipeline's inputs.only, a step list) is the pull request's alone: the
                 # batch's inputs.only names a job (a bisect probe's `linux`), so it runs every step instead.
@@ -75,10 +75,10 @@ class PrPipelineLinuxBatch(unittest.TestCase):
     def test_the_batch_is_six_legs_a_probe_runs_one_of(self) -> None:
         job = job_of(BATCH)
         self.assertEqual(job["env"]["CI_RUN_SHARD"], "${{ matrix.shard }}")
-        self.assertIn("startsWith(inputs.only, 'linux-')", job["if"])
+        self.assertIn("startsWith(needs.plan.outputs.only, 'linux-')", job["if"])
         legs = job["strategy"]["matrix"]["shard"]
         for n in range(1, 7):
-            self.assertIn(f"inputs.only == 'linux-{n}' && '[\"{n}/6\"]'", legs)
+            self.assertIn(f"needs.plan.outputs.only == 'linux-{n}' && '[\"{n}/6\"]'", legs)
         self.assertIn('\'["1/6","2/6","3/6","4/6","5/6","6/6"]\')', legs)
         suite = json.loads(MANIFEST.read_text())["suites"]["pr-pipeline-linux"]
         self.assertIn("linux", suite["leg_probes"])
@@ -126,7 +126,6 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         self.assertEqual(suite["workflow"], BATCH.name)
         self.assertEqual(suite["paths"], [])
         jobs = yaml.safe_load(POST_MERGE.read_text())["jobs"]
-        self.assertEqual(jobs["pr-pipeline-linux"]["uses"], f"./.github/workflows/{BATCH.name}")
         self.assertEqual(jobs["pr-pipeline-linux"]["permissions"], job_of(PIPELINE)["permissions"])
         self.assertIn("pr-pipeline-linux", jobs["judge"]["needs"])
 

@@ -25,7 +25,7 @@ ACTION = ROOT / ".github" / "actions" / "fleet-client" / "action.yml"
 LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}"
 
 GATEWAY_MAC = frozenset({
-    "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
+    "cmux-next-post-merge.yml#fast-tier-swift-fleet",  # private fallback only
     "cmux-next-head-compile.yml#compile-fleet",
     "cmux-next-ios-energy-nightly.yml#bench",
     "cmux-next-ios-keyboard-motion.yml#bench",
@@ -224,11 +224,11 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
 
     def test_batch_swift_reads_public_results_before_using_a_private_gateway(self) -> None:
         found = dict(jobs())
-        read = found["cmux-next-fast-tier-batch.yml#swift-results"]
+        read = found["cmux-next-post-merge.yml#fast-tier-swift-results"]
         self.assertEqual(read["runs-on"], LINUX)
         self.assertNotIn("./.github/actions/fleet-client", yaml.safe_dump(read["steps"]))
         self.assertIn("--registry scripts/cmux-next/fast-tier.json", read["steps"][-1]["run"])
-        report = found["cmux-next-fast-tier-batch.yml#swift-fleet"]
+        report = found["cmux-next-post-merge.yml#fast-tier-swift-fleet"]
         self.assertEqual(report["needs"], "swift-results")
         self.assertIn("!cancelled()", report["if"])
         self.assertIn("needs.swift-results.result != 'skipped'", report["if"])
