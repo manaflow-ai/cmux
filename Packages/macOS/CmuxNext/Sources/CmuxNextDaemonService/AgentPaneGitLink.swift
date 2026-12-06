@@ -77,6 +77,11 @@ public final class AgentPaneGitLink {
         }
     }
 
+    /// The Files page's remote directory listing; a failed session host read falls back to its local view.
+    public func fileTreeList(_ directory: URL) async -> Data? {
+        try? await read("git.files.list", params: ["path": .string(directory.path)])
+    }
+
     /// Typed command `request` on the read connection, with its own deadline: a Cloud machine's
     /// `fs.*` reads and writes for a file page (#25581), kept off the control connection as the git
     /// reads are. Throws `DaemonError.notConnected` when the link does not open (nothing was
@@ -234,6 +239,9 @@ public final class AgentPaneGitLink {
         }
     }
 }
+
+// crash-allow: AgentPaneGitLink is accessed only by app main-actor callbacks; no concurrent link access.
+extension AgentPaneGitLink: @unchecked Sendable {}
 
 extension AgentPaneGitRequest {
     /// The session host's params (cmux-tui `spec/resource-operations-v2.json`).

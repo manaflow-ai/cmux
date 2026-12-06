@@ -218,6 +218,71 @@ pub(crate) fn decorate_workspaces(
     Ok(())
 }
 
+/// Add the sidebar-facing fields used by `workspace.list` to each workspace.
+/// The personal placement rows are the compatibility projection maintained by
+/// the sidebar document sync, so this read also works with older documents.
+pub(crate) fn decorate_workspace_list_fields(
+    connection: &Connection,
+    workspaces: &mut [Value],
+) -> anyhow::Result<()> {
+    if workspaces.is_empty() {
+        return Ok(());
+    }
+    let ids =
+        workspaces.iter().filter_map(|workspace| workspace.get("id")?.as_str()).collect::<Vec<_>>();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let ids = serde_json::to_string(&ids)?;
+    let local = local_registry_id(connection)?;
+    let mut statement = connection.prepare(
+        "SELECT entry.value,
+                COALESCE(p.group_id, pw.group_id),
+                COALESCE(wg.name, pg.name),
+                pw.position
+         FROM json_each(?1) AS entry
+         CROSS JOIN resource_workspaces AS rw ON rw.public_id = entry.value
+         LEFT JOIN workspace_presentation AS p ON p.workspace_key = rw.workspace_key
+         LEFT JOIN workspace_groups AS wg ON wg.group_id = p.group_id
+         LEFT JOIN personal_workspaces AS pw
+           ON pw.workspace_key = rw.workspace_key AND pw.session_id = ?2
+         LEFT JOIN personal_groups AS pg ON pg.group_id = pw.group_id",
+    )?;
+    let rows = statement.query_map(rusqlite::params![ids, local], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            (
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+            ),
+        ))
+    })?;
+    let fields = rows.collect::<Result<HashMap<_, _>, _>>()?;
+    for workspace in workspaces {
+        let Some(id) = workspace.get("id").and_then(Value::as_str).map(str::to_owned) else {
+            continue;
+        };
+        let Some(object) = workspace.as_object_mut() else { continue };
+        let (group_id, group_name, position) =
+            fields.get(&id).cloned().unwrap_or((None, None, None));
+        object.insert(
+            "pinned".into(),
+            Value::Bool(object["extra"]["pinned"].as_bool().unwrap_or(false)),
+        );
+        object.insert("group_id".into(), group_id.map_or(Value::Null, Value::String));
+        object.insert("group_name".into(), group_name.map_or(Value::Null, Value::String));
+        object.insert(
+            "sidebar_position".into(),
+            position.map_or_else(
+                || json!(0_u32),
+                |position| json!(u32::try_from(position).unwrap_or_default()),
+            ),
+        );
+    }
+    Ok(())
+}
+
 /// Every `screen_presentation` and `screen_group_members` row, by screen id, as
 /// [`screen_extra`] reads them for one screen. `screen_id` is the primary key of both tables, so a
 /// screen has at most one row in each, and the fields are those of [`screen_extra`].

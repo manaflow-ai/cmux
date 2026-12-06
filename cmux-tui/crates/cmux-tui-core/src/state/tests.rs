@@ -272,6 +272,66 @@ fn workspace_update_carries_identity_through_snapshot_events_and_replay() {
     );
 }
 
+#[test]
+fn workspace_pin_is_read_back_by_workspace_list_and_its_filter() {
+    let mux = Mux::new_for_test("workspace-list-pin", SurfaceOptions::default());
+    let workspace = empty_workspace(&mux, "pin me");
+    let group = mutate(&mux, "workspace_group.create", json!({"name": "Work"}), "pin-group");
+    let group_id = group["id"].as_str().unwrap().to_string();
+    mutate(
+        &mux,
+        "workspace.place",
+        json!({"workspace": workspace, "group": group_id, "index": 0}),
+        "pin-place",
+    );
+
+    let pinned = mutate(
+        &mux,
+        "workspace.update",
+        json!({"workspace": workspace, "pinned": true}),
+        "pin-workspace",
+    );
+    assert_eq!(pinned["extra"]["pinned"], true);
+
+    let listed = read(&mux, "workspace.list", json!({}));
+    let row = listed.as_array().unwrap().iter().find(|value| value["id"] == workspace).unwrap();
+    assert_eq!(row["pinned"], true, "workspace list must expose the pin: {row}");
+    assert_eq!(row["group_id"], group_id);
+    assert_eq!(row["group_name"], "Work");
+    assert!(row.get("sidebar_position").is_some());
+    assert!(row.get("group_id").is_some());
+    assert!(row.get("group_name").is_some());
+
+    let filtered = read(&mux, "workspace.list", json!({"pinned": true}));
+    let filtered_ids = filtered["items"]
+        .as_array()
+        .or_else(|| filtered.as_array())
+        .unwrap()
+        .iter()
+        .filter_map(|value| value["id"].as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(filtered_ids, vec![workspace.as_str()]);
+    let unfiltered = read(&mux, "workspace.list", json!({"pinned": false}));
+    assert!(unfiltered.as_array().unwrap().iter().all(|value| value["pinned"] != true));
+
+    let replay = send(
+        &mux,
+        "workspace.update",
+        json!({"workspace": workspace, "pinned": true}),
+        Some("pin-workspace"),
+    )
+    .unwrap();
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["value"], pinned);
+    let conflict = send(
+        &mux,
+        "workspace.update",
+        json!({"workspace": workspace, "pinned": false}),
+        Some("pin-workspace"),
+    );
+    assert_eq!(error_code(conflict), "idempotency.conflict");
+}
+
 /// workspace-description-v1 and workspace-status-v1: Edit Workspace
 /// Description and the task status (Mark as Done, Set Workspace Status) write
 /// through `workspace.update`; every client reads them from the workspace's

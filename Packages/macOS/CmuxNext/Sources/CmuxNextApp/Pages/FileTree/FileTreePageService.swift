@@ -93,10 +93,7 @@ final class FileTreePageService: InternalPageProvider {
         let provider = FileTreePageProvider(
             folder: tab.folder, onMachine: onMachine, files: fileAccess,
             noFolderMessage: FileTreeStrings.noFolder, unavailableMessage: FileTreeStrings.unavailable,
-            listRemote: link.map { git in { dir in
-                do { return try await git.read("git.files.list", params: ["path": .string(dir.path)]) }
-                catch is AgentPaneGitFailure { if onMachine { throw PageError(code: "cmux.files.unavailable", message: FileTreeStrings.unavailable, retryable: true) }; return nil }
-            } },
+            listRemote: link.map { git in { dir in await git.fileTreeList(dir) } },
             reachesThroughLink: link.map { git in { path in await git.reachesThroughLink(path) } }
         ) { [weak self] file in
             guard let self else { return FileTreeStrings.unavailable }

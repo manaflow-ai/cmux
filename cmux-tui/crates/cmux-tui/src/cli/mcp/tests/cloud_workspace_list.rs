@@ -138,6 +138,7 @@ fn workspace_list_documents_the_machine_argument() {
     let tool = v2_tools::find("workspace_list").expect("workspace_list");
     let schema = tool.input_schema();
     assert_eq!(schema["properties"]["machine"]["type"], "string");
+    assert_eq!(schema["properties"]["pinned"]["type"], "boolean");
     assert!(!schema["required"].as_array().unwrap().contains(&json!("machine")));
     let description = tool.descriptor_json()["description"].as_str().unwrap().to_owned();
     assert!(description.contains("machine_id"), "{description}");

@@ -17,8 +17,11 @@ pub(super) fn list_workspaces(
     // session scope keeps every workspace (`SnapshotPathIndex::contains`).
     mux.resolve_resource_path(ResourceTarget::Session, &request.selectors)?;
     let listed = Value::Array(crate::resource_api::public_workspaces(mux)?);
-    let personal = match optional_string(&request.fields, "order")?.as_deref() {
-        Some("session") => return Ok(listed),
+    let pinned = request.fields.get("pinned").and_then(Value::as_bool);
+    let order = optional_string(&request.fields, "order")?;
+    let session_order = order.as_deref() == Some("session");
+    let personal = match order.as_deref() {
+        Some("session") => false,
         None => false,
         Some("personal") => true,
         Some(other) => {
@@ -31,30 +34,35 @@ pub(super) fn list_workspaces(
     let Value::Array(mut workspaces) = listed else { return Ok(listed) };
     // Committed rows on the read-only connection, as the list itself: no
     // wait for a writer that holds the registry lock.
-    let document_order = crate::resource_api::read_committed_registry(mux, |connection, _| {
-        crate::state::sidebar_doc_order::document_order(connection)
-    })
-    .map_err(crate::resource_api::operation_failed)?;
-    if let Some(order) = document_order {
-        crate::state::sidebar_doc_order::sort_workspaces(
-            &mut workspaces,
-            "id",
-            &order,
-            crate::user_settings::NewWorkspacePlacement::current(),
-        );
-    } else if personal {
-        let order = crate::resource_api::read_committed_registry(mux, |connection, _| {
-            crate::state::sidebar_doc_legacy::workspace_order(connection)
+    if !session_order {
+        let document_order = crate::resource_api::read_committed_registry(mux, |connection, _| {
+            crate::state::sidebar_doc_order::document_order(connection)
         })
         .map_err(crate::resource_api::operation_failed)?;
-        let rank = order
-            .iter()
-            .enumerate()
-            .map(|(rank, id)| (id.as_str(), rank))
-            .collect::<HashMap<_, _>>();
-        workspaces.sort_by_key(|workspace| {
-            workspace["id"].as_str().and_then(|id| rank.get(id).copied()).unwrap_or(usize::MAX)
-        });
+        if let Some(order) = document_order {
+            crate::state::sidebar_doc_order::sort_workspaces(
+                &mut workspaces,
+                "id",
+                &order,
+                crate::user_settings::NewWorkspacePlacement::current(),
+            );
+        } else if personal {
+            let order = crate::resource_api::read_committed_registry(mux, |connection, _| {
+                crate::state::sidebar_doc_legacy::workspace_order(connection)
+            })
+            .map_err(crate::resource_api::operation_failed)?;
+            let rank = order
+                .iter()
+                .enumerate()
+                .map(|(rank, id)| (id.as_str(), rank))
+                .collect::<HashMap<_, _>>();
+            workspaces.sort_by_key(|workspace| {
+                workspace["id"].as_str().and_then(|id| rank.get(id).copied()).unwrap_or(usize::MAX)
+            });
+        }
+    }
+    if let Some(pinned) = pinned {
+        workspaces.retain(|workspace| workspace["pinned"].as_bool().unwrap_or(false) == pinned);
     }
     Ok(Value::Array(workspaces))
 }

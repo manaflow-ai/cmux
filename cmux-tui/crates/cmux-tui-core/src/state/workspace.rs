@@ -44,7 +44,7 @@ pub(crate) enum WorkspaceStatusChange {
 }
 
 impl Mux {
-    /// `workspace.update`: set or clear the shared title, color, and icon.
+    /// `workspace.update`: set or clear the shared title, color, icon, and sidebar pin.
     pub(crate) fn state_update_workspace(
         &self,
         mutation: &WorkspaceMutation,
@@ -61,14 +61,18 @@ impl Mux {
             "icon": update.icon,
             "description": update.description,
             "task_status": update.task_status,
+            "pinned": update.pinned,
         });
-        // The raw tree (`list-workspaces`) carries the title, color and icon
+        // The raw tree (`list-workspaces`) carries the title, color, icon, and pin
         // but not the notes (description, task status): those reach every
         // client in the workspace's `extra` on the state feed. A notes-only
         // update sends no `tree-changed`, which made every delta client
         // refetch and re-apply the whole tree for one workspace's status
         // (the app's sidebar churn: ~10 Hz of `--task-status`).
-        let shown = update.title.is_some() || update.color.is_some() || update.icon.is_some();
+        let shown = update.title.is_some()
+            || update.color.is_some()
+            || update.icon.is_some()
+            || update.pinned.is_some();
         // A shown field reaches delta clients as that workspace's entity
         // (`workspace-presentation-changed`), never as a `tree-changed` that makes
         // each of them read the whole tree for one workspace (#32408).
