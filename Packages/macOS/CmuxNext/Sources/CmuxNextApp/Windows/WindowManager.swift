@@ -315,7 +315,7 @@ final class WindowManager {
         services.onboarding.chief.begin(freshInstall: isFirstRun && ChiefIntroStore(defaults: .standard).welcomePending)
         Task {
             let route = services.onboarding.firstRunRoute(isFirstRun: isFirstRun) // the card first: the migration asks on its cmux Classic row
-            await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
+            if !services.environment.immersiveOnboarding { await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace) } // a forced (dev) onboarding is up already
             await services.onboarding.showFirstRunSteps(route, isFirstRun: isFirstRun) // the launch's one onboarding, until it ends
             // A new person's first launch: a new agent chat, ready to type (cmux#48416).
             await services.onboarding.openFirstChat(isFirstRun: isFirstRun)

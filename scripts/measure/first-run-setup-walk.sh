@@ -272,7 +272,8 @@ rows() {
   (IFS=,; echo ${r[*]+"${r[*]}"})
 }
 
-# press_through LOG TEXT: Make cmux Yours, then Meet Chief, pressed as a new person does (on side only); echoes
+# press_through LOG TEXT: the immersive onboarding's Skip (an older build: Make cmux Yours), then Meet Chief, pressed as a
+# new person does (both sides: a fresh install shows the immersive onboarding with or without --onboarding); echoes
 # the labels pressed, comma-joined. Stops once "Set Up cmux" shows, or after 30 looks 2 s apart.
 press_through() {
   local pressed=() misses=0 yours=0 t
@@ -284,6 +285,9 @@ press_through() {
     if [[ "$t" == *"meet chief"* || "$t" == *"what chief can do"* || "$t" == *"make it comfortable"* ]]; then
       if p="$("$drv" "$bid" press "Start chatting" "Continue" 2>>"$1")"; then pressed+=("chief:$p"); misses=0
       elif (( ++misses >= 5 )) && p="$("$drv" "$bid" press "Skip" 2>>"$1")"; then pressed+=("chief:$p"); misses=0; fi
+    elif [[ "$t" == *"welcome to cmux"* || "$t" == *"customize cmux"* ]]; then
+      # The immersive onboarding, a fresh install's only one since the Make cmux Yours window went (#75612): Skip.
+      p="$("$drv" "$bid" press "Skip" 2>>"$1")" && pressed+=("immersive:$p")
     elif [[ "$t" == *"make cmux yours"* ]]; then
       (( ++yours <= 3 )) && shot "$out/yours-$yours.png"  # what a person sees: is Continue drawn?
       p="$("$drv" "$bid" press "Continue" "Skip" 2>>"$1")" && pressed+=("yours:$p")
@@ -308,7 +312,7 @@ for which in on off; do
   waited=0
   for _ in $(seq 1 90); do [[ -S "$sock" ]] && break; sleep 1; waited=$((waited + 1)); done
   "$drv" "$bid" trusted >>"$log" 2>&1 || { echo "FRSW side=$which no Accessibility grant for the step"; status=2; break; }
-  presses=""; [[ $which == on ]] && presses="$(press_through "$log" "$text")"
+  presses="$(press_through "$log" "$text")"  # both sides: a fresh install shows the immersive onboarding with or without --onboarding
   best="" counts=""
   for i in $(seq 1 9); do
     sleep 5

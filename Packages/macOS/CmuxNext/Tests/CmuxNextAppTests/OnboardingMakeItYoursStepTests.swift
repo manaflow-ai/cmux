@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextActions
 import CmuxNextDesign
 @testable import CmuxNextSettings
@@ -160,6 +161,25 @@ import Testing
         model.makeItYours.setWorkStyle(.gui)
         model.skipStep()
         #expect(source.current == opening)
+    }
+
+    /// Make cmux Yours replays the immersive onboarding at its personalize stage (Settings' Replay the Intro, the
+    /// palette): Skip there puts back what was set when it opened, as the old window's Skip did; finishing keeps the picks.
+    @Test func skippingTheImmersivePersonalizeStagePutsBackTheOpeningChoices() async {
+        _ = NSApplication.shared
+        for completed in [false, true] {
+            let opening = FirstRunChoices(workStyle: .terminal, density: "compact", background: nil)
+            let source = Source(opening)
+            let state = ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: source),
+                                                 host: nil, showDevBar: false)
+            state.stage = .personalize
+            state.model.makeItYours.start()
+            await Self.until { state.model.makeItYours.loaded }
+            _ = state.model.makeItYours.setDensity("spacious")
+            state.finish(completed: completed)
+            #expect(source.current.density == (completed ? "spacious" : "compact"), "completed=\(completed)")
+            state.stop()
+        }
     }
 
     /// The source over a real settings owner: each pick lands in the settings file, the next read

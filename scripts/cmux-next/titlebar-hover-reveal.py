@@ -99,7 +99,7 @@ if os.path.exists(SOCK):
 os.makedirs(o.out, exist_ok=True)
 app = subprocess.Popen([BIN], env={
     "HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
-    "PATH": "/usr/bin:/bin", "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_CONFIG_FILE": cfg,
+    "PATH": "/usr/bin:/bin", "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_SKIP_ONBOARDING": "1", "CMUX_NEXT_CONFIG_FILE": cfg,
     "CMUX_NEXT_TEST_WINDOW_FRAME": ",".join(map(str, FRAME))},
     stdout=open(os.path.join(o.out, "app.log"), "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
 session = None
@@ -111,7 +111,8 @@ try:
     time.sleep(2)
     # A scratch HOME is a first run: "Make cmux Yours" opens as its own window over the main one, and the CG window
     # list put it first, so 7b32f9af (2026-11-28) walked the onboarding window's coordinates and every step
-    # read pointer_inside=False in both arms. Close it, and find the main window by its number below.
+    # read pointer_inside=False in both arms. Close it, and find the main window by its number below. A first run's
+    # immersive onboarding (full screen, #75612) is off by CMUX_NEXT_SKIP_ONBOARDING above.
     rpc("debug.onboarding", {"action": "close"})
 
     def shown_windows():

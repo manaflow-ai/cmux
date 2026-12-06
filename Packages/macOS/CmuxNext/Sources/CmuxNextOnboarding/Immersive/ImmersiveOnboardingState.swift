@@ -924,6 +924,8 @@ public final class ImmersiveOnboardingState {
     }
 
     public func finish(completed: Bool) {
+        // Skip or Escape on the personalize stage (a first run's, or Make cmux Yours' replay) puts back what was set when it opened.
+        if !completed, stage == .personalize { model.makeItYours.revert() }
         splashPreviewTask?.cancel()
         splashPreviewTask = nil
         expansionTask?.cancel()

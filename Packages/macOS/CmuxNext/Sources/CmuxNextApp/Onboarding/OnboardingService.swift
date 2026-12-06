@@ -210,7 +210,7 @@ final class OnboardingService {
     /// After it (``AppEnvironment/launchSteps``): the launch's one onboarding until it ends, for `.windows` the first-run windows, then this Mac's first launch is finished.
     func showFirstRunSteps(_ route: FirstRunSetup.Route?, isFirstRun: Bool) async {
         guard await presenter.showLaunchSteps(services.environment.launchSteps, isFirstRun: isFirstRun, forced: services.environment.immersiveOnboarding, onboarding: { [weak self, env = services.environment] in // the curtain may have shown it
-            if self?.immersiveController?.isPresented != true { self?.showImmersiveOnboarding(showDevBar: env.immersiveOnboardingDevBar) }; await self?.immersiveEnded.wait(presented: self?.immersiveController?.isPresented == true) }), route == .windows else { return }
+            if self?.immersiveController == nil { self?.showImmersiveOnboarding(showDevBar: env.immersiveOnboardingDevBar) }; await self?.immersiveEnded.wait(presented: self?.immersiveController != nil) }), route == .windows else { return } // a fading one still counts: it ends soon
         await presenter.showFirstRunSteps(isFirstRun: isFirstRun, source: signInHarnesses) {
             UserDefaults.standard.set(true, forKey: OnboardingWindowPresenter.historyShownKey)
         }
@@ -246,7 +246,7 @@ final class OnboardingService {
 
     var replayPresenter: (@MainActor (ImmersiveStage) -> Void)? // shows a replay (Make cmux Yours) in place of the immersive onboarding: tests record its stage
     func closeImmersiveOnboarding(completed: Bool = false) { immersiveController?.dismiss(completed: completed) }
-    func immersiveOnboardingDidFinish(completed: Bool) { immersiveController = nil; immersiveHost = nil; _ = completed; immersiveEnded.finished() }
+    func immersiveOnboardingDidFinish(completed: Bool) { guard immersiveController?.isPresented != true else { return }; immersiveController = nil; immersiveHost = nil; _ = completed; immersiveEnded.finished() } // one shown since then is not over
 }
 
 extension SavingImportDestination {
