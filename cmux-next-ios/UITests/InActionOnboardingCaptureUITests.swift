@@ -102,7 +102,7 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
     /// Pulls a list down and holds it while its refresh runs.
     @MainActor
     static func pull(_ app: XCUIApplication) -> String? {
-        // One pull (a second would fold into the running refresh): the refresh fault holds it for 40 s, so its
+        // One pull (a second would fold into the running refresh): the refresh fault holds it for 10 min (XCUITest waits for the app to go idle after a gesture, and a turning wheel never does; past that wait the wheel is still up), so its
         // wheel is still turning at the frame.
         pause(0.6)
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
@@ -304,7 +304,7 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
                   reach: { app in Self.settingsRow(app, label: "Manaflow") }, expect: "Loading members", hold: 0.8),
             Scene(id: "settings-members-failed", faults: "auth.members=fail",
                   reach: { app in Self.settingsRow(app, label: "Manaflow") }, expect: "Couldn't load the team's members"),
-            Scene(id: "settings-members-pull", env: Self.ledger, faults: "auth.members=refresh=40",
+            Scene(id: "settings-members-pull", env: Self.ledger, faults: "auth.members=refresh=600",
                   reach: { app in
                       C.steps([
                           { Self.settingsRow(app, label: "Manaflow") },
@@ -376,7 +376,7 @@ final class InActionOnboardingCaptureUITests: InActionCaptureCase {
                   reach: { app in Self.settingsRow(app, id: "settings.devices") }, expect: "Couldn't load devices"),
             Scene(id: "devices-network-unavailable", faults: "devices.relay=off",
                   reach: { app in Self.settingsRow(app, id: "settings.devices") }, expect: "Connections outside this network"),
-            Scene(id: "devices-pull", env: Self.ledger, faults: "devices.load=refresh=40",
+            Scene(id: "devices-pull", env: Self.ledger, faults: "devices.load=refresh=600",
                   reach: { app in
                       C.steps([
                           { Self.settingsRow(app, id: "settings.devices") },
