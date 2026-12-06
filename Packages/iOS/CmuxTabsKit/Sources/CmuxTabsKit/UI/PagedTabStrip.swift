@@ -759,9 +759,11 @@ struct PagedTabStrip: View {
         }
     }
 
-    /// Springs the row to `index` and tells the parent, which springs the page with it.
+    /// Springs the row to `index` and tells the parent, which springs the page with it. While the
+    /// row follows a page swipe's settle (`follow`) the page carries it: the parent lands that
+    /// swipe first when the tap is the New Tab chip's, and the row then glides on to the chip.
     private func go(to index: Int) {
-        slide { x = paging.offset(index) }
+        if follow == nil { slide { x = paging.offset(index) } }
         // The parent's index of that chip (the same one, unless the Mac's list just changed).
         let id = shown.indices.contains(index) ? shown[index].viewID : nil
         onRelease(entries.firstIndex { $0.viewID == id } ?? index)
