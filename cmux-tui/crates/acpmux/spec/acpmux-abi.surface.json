@@ -25025,6 +25025,12 @@
         "required": true
       }
     },
+    "request:_acpmux/send_cancel": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/send_fanout": {
       "/*untyped*": {
         "ty": "json",
@@ -40143,6 +40149,12 @@
       "/data/readThrough": {
         "ty": "uint64",
         "required": true
+      }
+    },
+    "response:_acpmux/send_cancel": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
       }
     },
     "response:_acpmux/send_fanout": {

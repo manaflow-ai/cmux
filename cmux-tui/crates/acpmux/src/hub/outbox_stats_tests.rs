@@ -89,3 +89,13 @@ fn ls_shows_one_compact_line() {
         )
     );
 }
+
+#[test]
+fn ls_line_mentions_past_bound_when_nonzero() {
+    let mut c = Counters::starting(1);
+    c.note_queued();
+    let mut st = c.status(2, Some(3_600_000));
+    st["pastBound"] = json!(2);
+    let line = ls_line(&st).unwrap();
+    assert!(line.contains("2 past 30m bound"), "{line}");
+}

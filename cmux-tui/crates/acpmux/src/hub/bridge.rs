@@ -50,6 +50,8 @@ use super::{Hub, PromptOptions, Session};
 /// A bridged chat the account's rate limit stopped holds what is sent to it until the reset.
 #[path = "bridge_hold.rs"]
 pub(super) mod hold;
+#[path = "bridge_unreached.rs"]
+mod unreached;
 use crate::claude_peers::Unreached;
 use crate::rpc::RpcError;
 use serde_json::{Value, json};
@@ -58,6 +60,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tokio::sync::watch;
+pub(crate) use unreached::UNREACHABLE_TAG;
+use unreached::{not_running, socket_unreached, unreached_error};
 
 /// Longest a delivered prompt's call waits for the app to end its turn. It is answered then
 /// with `answered: false`; the turn still shows when it ends.
@@ -496,10 +500,14 @@ impl Hub {
                 let Some((peer, token)) = found else {
                     return Err(Some(crate::claude_peers::unreached(&agent_session_id, &live)));
                 };
+                if let Some(why) = socket_unreached(&peer) {
+                    return Err(Some(why));
+                }
                 return Ok(Target::Claude { config: homes.claude, peer, token: Some(token) });
             }
             let peer = crate::claude_peers::find(&homes.claude, &agent_session_id)
                 .filter(by_setting)
+                .filter(|p| !p.socket.as_deref().is_some_and(crate::claude_peers::socket_gone))
                 .ok_or(None)?;
             let token = None;
             Ok(Target::Claude { config: homes.claude, peer, token })
@@ -748,6 +756,17 @@ impl Hub {
             if let Some(p) = gone {
                 p.turn.send_replace(Some(Err(e.clone())));
             }
+            if let Target::Claude { ref peer, .. } = target
+                && let Some(why) = socket_unreached(peer)
+            {
+                if registered {
+                    self.note_unreached(session, Some(&why));
+                }
+                return Some(Err(unreached_error(
+                    &session.read_meta(|m| m.name.clone()),
+                    Some(&why),
+                )));
+            }
             return Some(Err(undelivered(&e)));
         }
         let details = target.details();
@@ -931,80 +950,6 @@ fn reply_name(opts: &PromptOptions) -> Option<String> {
 /// forwarding its outbox's send (`hub/prompt_line.rs` names the same prefixes).
 fn retried_client(client: &str) -> bool {
     ["acpmux-outbox#", "acpmux-peer#"].iter().any(|p| client.starts_with(p))
-}
-
-/// A registered chat's app is not running it now: tried again (`server/outbox.rs` `next`).
-fn not_running(name: &str) -> RpcError {
-    RpcError::new(
-        -32000,
-        format!(
-            "bridge.not_running: {name}'s app is not running it now; the message waits and is tried again"
-        ),
-    )
-    .with_data(json!({"reason": "bridge.not_running", "retryable": true}))
-}
-
-/// The tag that says, on a registered chat's row, why its daemon cannot reach it
-/// (`registration stale: ...`, `registration contested: ...`); `acpmux ls` shows the part before
-/// the colon in STUCK. Set and cleared by the daemon at each delivery attempt and registration.
-pub(crate) const UNREACHABLE_TAG: &str = "bridge.unreachable";
-
-/// What the row and the refusal say of `why` for the chat named `name`; None for a closed app,
-/// which needs nothing from anyone.
-fn unreached_text(name: &str, why: &Unreached) -> Option<(&'static str, String)> {
-    match why {
-        Unreached::NotRunning => None,
-        Unreached::Restarted { pid } => Some((
-            "bridge.registration_stale",
-            format!(
-                "registration stale: Claude Code restarted (now process {pid}), and the new process handed acpmux no token; run `acpmux register {name}` in that chat"
-            ),
-        )),
-        Unreached::Contested { pids } => {
-            let pids = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
-            Some((
-                "bridge.registration_contested",
-                format!(
-                    "registration contested: live processes {pids} all claim the conversation, so acpmux delivers to none; close all but one, then run `acpmux register {name}` in it"
-                ),
-            ))
-        }
-    }
-}
-
-/// A registered chat's delivery found no process to take it: retried by the outbox
-/// (`server/outbox.rs` `next`), saying why.
-fn unreached_error(name: &str, why: Option<&Unreached>) -> RpcError {
-    let Some((reason, text)) = why.and_then(|w| unreached_text(name, w)) else {
-        return not_running(name);
-    };
-    RpcError::new(
-        -32000,
-        format!("{reason}: {name} is unreachable, {text}; the message waits and is tried again"),
-    )
-    .with_data(json!({"reason": reason, "retryable": true}))
-}
-
-impl Hub {
-    /// Puts why registered chat `session` is unreachable on its row ([`UNREACHABLE_TAG`]), or
-    /// takes it off when it is reachable or merely closed. Written only on a change: the outbox
-    /// asks again on every retry.
-    fn note_unreached(&self, session: &Session, why: Option<&Unreached>) {
-        let (name, current) = session
-            .read_meta(|m| (m.name.clone(), m.tags.get(UNREACHABLE_TAG).map(|t| t.value.clone())));
-        let text = why.and_then(|w| unreached_text(&name, w)).map(|(_, text)| text);
-        if text == current {
-            return;
-        }
-        match text {
-            Some(text) => {
-                let mut set = serde_json::Map::new();
-                set.insert(UNREACHABLE_TAG.to_owned(), json!(text));
-                self.set_tags(session, Some(&set), &[], None);
-            }
-            None => self.set_tags(session, None, &[UNREACHABLE_TAG.to_owned()], None),
-        }
-    }
 }
 
 /// A paired device's prompt to a chat a cmux terminal drives (`remote.terminal_session`).

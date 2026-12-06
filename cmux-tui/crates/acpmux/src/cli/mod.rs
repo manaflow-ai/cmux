@@ -23,6 +23,7 @@ pub mod command_daemon;
 pub mod command_harness;
 pub mod command_host;
 pub mod command_new;
+pub mod command_send_cancel;
 pub mod command_session;
 pub(crate) mod consent_admin;
 pub mod consent_grant;
