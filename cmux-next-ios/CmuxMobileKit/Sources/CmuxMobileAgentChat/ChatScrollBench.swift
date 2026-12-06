@@ -199,6 +199,10 @@ final class ChatScrollBench: NSObject {
     private var passes: [String] = []
     private var stepIndex = -1
     private var stats = Stats()
+    /// `store.isRunning` as last seen, and how often it and the composer's send button changed (the Stop blink).
+    private var lastRunning: Bool?
+    private var runningChanges = 0
+    private var primaryChanges = 0
     private var stepStart: CFTimeInterval = 0
     private var stepFrames = 0
     private var pass = "idle"
@@ -291,6 +295,11 @@ final class ChatScrollBench: NSObject {
     @objc private func perfEvent(_ note: Notification) {
         guard let name = note.userInfo?["name"] as? String, let detail = note.userInfo?["detail"] as? String else { return }
         if name == "chat.seedMiss" { stats.seedMissKinds[detail, default: 0] += 1 }
+        if name == "chat.composerPrimary" {
+            primaryChanges += 1
+            emit(Self.line(["phase": "primary", "state": detail, "step": stepIndex >= 0 ? steps[stepIndex].name : "",
+                            "atMs": num((CACurrentMediaTime() - startedAt) * 1000, 0)]))
+        }
         if name == "chat.seedMissRow", seedMissRows.count < 8 {
             let parts = detail.split(separator: "|").map(String.init)
             let kind = parts.first.flatMap { port.list?.row($0) }.map { kind -> String in
@@ -415,6 +424,15 @@ final class ChatScrollBench: NSObject {
         let layoutMs = (CACurrentMediaTime() - layoutBegan) * 1000
         stats.counts["chat.benchLayoutMs", default: 0] += layoutMs
         let store = list.store
+        // The composer's Stop follows `isRunning`: each change of it, with the newest turn it was read from.
+        if lastRunning != store.isRunning {
+            lastRunning = store.isRunning
+            runningChanges += 1
+            emit(Self.line(["phase": "running", "running": store.isRunning, "step": steps[stepIndex].name, "pass": pass,
+                            "atMs": num((now - startedAt) * 1000, 0), "turns": store.turns.count,
+                            "lastTurn": store.turns.last?.id ?? "", "lastStatus": store.turns.last.map { String(describing: $0.status) } ?? "",
+                            "primaryChanges": primaryChanges]))
+        }
         let offset = scrollView.contentOffset.y
         let bandTop = port.headerBottom() - scrollView.frame.minY
         let bandBottom = port.stackTop() - scrollView.frame.minY
