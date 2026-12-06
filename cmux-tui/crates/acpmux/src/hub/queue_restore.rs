@@ -393,6 +393,7 @@ impl Hub {
                 resume: true,
                 steer: false,
                 steer_on_start: false,
+                agent_steer: e.msg.get("agentSteer") == Some(&Value::Bool(true)),
                 retries: if waits_for_resume { PERSON_RETRIES } else { 0 },
                 held: held.contains(&prompt_id),
                 awaiting_owner,

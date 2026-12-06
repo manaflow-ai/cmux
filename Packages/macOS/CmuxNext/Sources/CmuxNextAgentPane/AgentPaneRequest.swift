@@ -89,12 +89,12 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case nowPlaying(AgentPaneNowPlaying.Command)
     /// `readAloud.speak` / `readAloud.stop`: the speaker under a message (``AgentPaneReadAloud``).
     case readAloud(AgentPaneReadAloud.Command)
-    /// The new tab page got its first user input (`newTab.touched`); a
-    /// touched page is never recycled into the prewarm pool.
+    /// The new tab page got its first user input (`newTab.touched`); a touched page is never recycled into the prewarm pool.
     case touched
-    /// The page's New Tab context at once (`newTab.context`), before the
-    /// handshake that waits for acpmux: a cold New Tab page draws its frame
-    /// (layout, field, empty list) at first render (cx-0rpl.10).
+    /// `newTab.viewShown {shown}`: the page left its New Tab view with no chat yet (a start), or came back to it (the start failed).
+    case newTabViewShown(Bool)
+    /// The page's New Tab context at once (`newTab.context`), before the handshake that waits for acpmux: a cold New Tab
+    /// page draws its frame (layout, field, empty list) at first render (cx-0rpl.10).
     case newTabContext
     /// The app's Cloud pick (`newTab.cloudPick`): a chat page has no New Tab context, and its storage is not a New Tab
     /// page's, so its composer asks for Cloud's last pick here (cmux#53226).
@@ -229,6 +229,9 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `cloud.answerStart {key, id, answer}`: the button the person clicked on a question a Cloud
     /// start asks in its card (``AgentPaneCloudAsks``).
     case cloudAnswerStart(AgentPaneCloudAnswer)
+    /// `cloud.inference.consent {title, lines, agree, decline, value}`: the shared-data consent, asked in the
+    /// app's own dialog (``AgentPaneInferenceConsent``, ``AgentPaneModel/onInferenceConsent``).
+    case cloudInferenceConsent(AgentPaneInferenceConsent)
     /// `sandbox.state {wait?}`: this pane's Sandboxed send, for a page that reloaded while it ran
     /// (``AgentPaneSandboxRuns/state(wait:)``).
     case sandboxState(wait: Bool)
@@ -246,7 +249,7 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case gitHub(AgentPaneGitHubRequest)
     case cloudEnvironment(AgentPaneCloudEnvironmentRequest)
     /// The composer's Cloud options lists the snapshots a new Cloud chat may boot from (``AgentPaneCloudSnapshotRequest``).
-    case cloudSnapshotList(AgentPaneCloudSnapshotRequest)
+    case cloudSnapshotList(AgentPaneCloudSnapshotRequest), cloudSpareWarm(AgentPaneCloudSpareWarmRequest)
     /// `cloud.folderEnv.read`: the names the chat's folder `.env` files set, for the Cloud options' variables (``AgentPaneCloudFolderEnvRequest``).
     case cloudFolderEnv(AgentPaneCloudFolderEnvRequest)
     /// Fork a Cloud machine as it is now and its latest completed transcript turn into one sibling.
@@ -316,6 +319,9 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `customizations.menu {point}`: the chat's Customize button under the composer
     /// (experiments.composerCustomizer) pops the app's Customizations menu at `point`, CSS px.
     case customizationsMenu(x: Double, y: Double)
+    /// `newTab.toolbarMenu {button, x, y, width, height}`: trailing New Tab omnibar menu buttons
+    /// (Extensions, Browser Profile, More) open their native menus anchored to the clicked button's CSS rect.
+    case newTabToolbarMenu(button: AgentPaneNewTabToolbarButton, x: Double, y: Double, width: Double, height: Double)
     /// `pane.tabRowTools.openMenu {id, menuItemId?}`: opens a native page menu for palette expansion.
     case tabRowToolsOpenMenu(id: String, menuItemID: String?)
     /// `/btw <question>` asks acpmux for one bounded inline side answer.
@@ -356,14 +362,12 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case processTerminal(toolCall: String)
     /// A started chat's New Chat Here: a new chat in that folder, in a tab of its own.
     case newChatHere(String)
-    /// The page reports whether repository checkpoint actions are available so
-    /// native palette actions can stay capability-gated with the pane.
+    /// The page reports whether repository checkpoint actions are available so native palette actions can stay capability-gated with the pane.
     case checkpointAvailability(Bool)
     /// `pane.composerFilled {filled}`: the composer came to hold something, or nothing (text or
     /// chips). Toggle Terminal and Chat reads it without a page call (``AgentPaneView/toggleDraftFilled``).
     case composerFilled(Bool)
-    /// `pane.commandAvailability`: the page commands the native palette may run in this chat now
-    /// (``AgentPageCommand``); the palette greys out the others.
+    /// `pane.commandAvailability`: the page commands the native palette may run in this chat now (``AgentPageCommand``); the palette greys out the others.
     case commandAvailability([String])
     /// `pane.painted`: the document drew its first frame after the handshake
     /// (once per document). `fromKeptTail` is the page's own account of what it
@@ -377,7 +381,7 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `copy` (`pane.painted {copy: true}`, chatSnapshot/live.ts): the frame is the inert saved copy of the
     /// chat, drawn before the page's own app ran; the page's own paint reports again, without it.
     /// `newTabDrawn`: false while the lazy New Tab screen still draws null. Absent on older pages.
-    case painted(fromKeptTail: Bool, settled: Bool, copy: Bool = false, live: Bool = false, newTabDrawn: Bool? = nil)
+    case painted(fromKeptTail: Bool, settled: Bool, copy: Bool = false, live: Bool = false, newTabDrawn: Bool? = nil, boot: Bool = false)
     /// `pane.renderFailed` (webviews PaneBoundary.tsx): the page's last error boundary caught a render error, so
     /// the document now draws nothing until its own retry reloads it. The pane covers it with its last frame at once
     /// (``AgentPaneView/pageRenderFailed()``) instead of showing the empty document through that wait.
@@ -575,4 +579,11 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
         guard let id = params?["id"] as? String, !id.isEmpty, id.utf8.count <= 64 else { return nil }
         return id
     }
+}
+
+/// Trailing omnibar buttons on the New Tab page that open native App menus.
+public nonisolated enum AgentPaneNewTabToolbarButton: String, Equatable, Sendable {
+    case extensions
+    case profile
+    case more
 }
