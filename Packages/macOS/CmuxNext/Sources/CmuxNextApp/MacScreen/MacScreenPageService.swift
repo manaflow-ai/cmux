@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextCloud
 import CmuxNextCompat
@@ -64,12 +65,35 @@ final class MacScreenPageService: InternalPageProvider {
             guard let services = self?.services else { return }; let machines = services.machines
             Task { await ViewedMachineTerminal(app: (machines.cloud.map(\.machineID) + machines.ssh.map(\.machineID) + machines.servers.map(\.machineID)).map { (id: $0, name: machines.machineName($0)) }, joined: services.joinedMachines.machines, joinedByMachine: services.serverReach.signedIn.joinedByMachine, window: services.windows.active?.window, registry: services.registry) { MachineRowActions.signedInDial(services, newWorkspace: $0) }.open(name: target.name, machineID: target.machineID, command: command) } // task-owner: one open (More › Open Terminal), ends with its answer
         }
+        events.openGrant = { [weak self] daemonId, deviceId, grant in
+            Task { await self?.openGrant(daemonId: daemonId, deviceId: deviceId, grant: grant) } // task-owner: one permission-pane request
+        }
         events.storeTabID = { [weak self] key in
             guard let self, let services = self.services, let pane = services.paneController(showingTab: key),
                   let id = services.pages.stripID(showing: key, in: pane), id.rawValue != key else { return nil }
             return id.rawValue
         }
         pages.events = events
+    }
+
+    private func openGrant(daemonId: String, deviceId: String, grant: HubScreenShare.Grant) async {
+        guard let services else { return }
+let failure = MacScreenPages.openGrantFailure
+        guard let environment = QuitAgents.environment(services),
+              let line = await AcpmuxPersonLine.open(environment, deadline: .seconds(30)) else {
+            services.registry.refuse(failure)
+            return
+        }
+        defer { line.close() }
+        guard line.isPerson else {
+            services.registry.refuse(failure)
+            return
+        }
+        let result = await line.call("_acpmux/screen_share_open_grant",
+                                     ["daemonId": daemonId, "deviceId": deviceId, "grant": grant.rawValue])
+        if result?["ok"] as? Bool != true {
+            services.registry.refuse(result?["error"] as? String ?? line.lastError ?? failure)
+        }
     }
 
     /// Closes the Mac Screen tab `key` like the tab's own close. `replaced`:

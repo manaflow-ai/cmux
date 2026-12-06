@@ -45,6 +45,35 @@ import Testing
         #expect(MacScreenPages.paletteRows(devices: [mac], actionTitle: nil) { _ in }.isEmpty)
     }
 
+    @Test func provisionedRowsOnlyCarryTheirAvailableAction() throws {
+        var needsGrant = mac
+        needsGrant.macScreenShared = true
+        needsGrant.screenShare = .init(state: .needsGrant, missing: ["accessibility"], daemonId: "studio-daemon")
+        let missing = HubDevice(id: "missing", name: "Office", platform: .macos, macScreenShared: true, online: true,
+                                screenShare: .init(state: .notInstalled))
+        let unsupported = HubDevice(id: "unsupported", name: "Lab", platform: .macos, macScreenShared: true, online: true,
+                                    screenShare: .init(state: .unsupported))
+        let route = MacScreenGrantRoute(daemonID: "studio-daemon", grant: .accessibility)
+        var reported: MacScreenGrantRoute?
+        var reportedDevice: String?
+        let rows = MacScreenPages.paletteRows(devices: [needsGrant, missing, unsupported], actionTitle: "Screen Sharing",
+                                                grantRoute: { $0.id == needsGrant.id ? route : nil },
+                                                openGrant: { reportedDevice = $0; reported = $1 }) { _ in
+            Issue.record("an unavailable device should never run Connect")
+        }
+        #expect(rows.map(\.title) == ["Screen Sharing: Studio", "Screen Sharing: Office"])
+        let grant = try #require(rows.first)
+        #expect(grant.isEnabled && grant.subtitle == "Accessibility")
+        #expect(rows.last?.isEnabled == false)
+        #expect(rows.last?.subtitle == "Screen sharing unavailable")
+        guard case let .perform(run) = grant.primary.effect else {
+            Issue.record("missing permission action")
+            return
+        }
+        run()
+        #expect(reportedDevice == needsGrant.id && reported == route)
+    }
+
     @Test func signedOutListsNoDevices() {
         let file = FileManager.default.temporaryDirectory.appending(path: "screen-palette-\(UUID().uuidString)/store.json")
         let pages = MacScreenPages(store: MacScreenStore(file: file, removeLinkPairings: {}), work: BackgroundWork())

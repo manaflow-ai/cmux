@@ -23,7 +23,8 @@ struct MacScreenPickerMenu {
     func menu(target: ActionTargetRef?, machineID: String?) -> NSMenu? {
         guard Self.isThisMac(machineID), let hub = pages.hub else { return nil }
         let connected = hub.connection == .connected
-        let machines = MacScreenHomeSnapshot.listed(hub.otherDevices).map { device in
+        let devices = MacScreenHomeSnapshot.listed(hub.otherDevices)
+        let machines = devices.map { device in
             ScreenPicker.Machine(device, onlineKnown: connected,
                                  allowsRequests: MacScreenAccess(hub.scope(host: device.id, viewer: hub.identity.id)).allowsRequests)
         }
@@ -31,7 +32,10 @@ struct MacScreenPickerMenu {
         guard !rows.isEmpty else { return nil }
         let thisMac = MacScreenHostSetupGuide.ThisMac(id: hub.identity.id, name: hub.thisDevice?.name ?? hub.deviceName)
         let menu = NSMenu(title: registry.title(for: Self.action) ?? "")
-        rows.map { item(for: $0, target: target, thisMac: thisMac) }.forEach(menu.addItem)
+        let byID = Dictionary(devices.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        rows.compactMap { row in
+            byID[row.id].map { device in item(for: row, device: device, target: target, thisMac: thisMac) }
+        }.forEach(menu.addItem)
         menu.addItem(.separator())
         if let all = registry.makeArgumentMenuItem(for: Self.action, target: target, title: Self.allDevices) {
             all.image = nil
@@ -41,7 +45,8 @@ struct MacScreenPickerMenu {
         return menu
     }
 
-    private func item(for row: ScreenPicker.Row, target: ActionTargetRef?, thisMac: MacScreenHostSetupGuide.ThisMac) -> NSMenuItem {
+    private func item(for row: ScreenPicker.Row, device: HubDevice, target: ActionTargetRef?,
+                      thisMac: MacScreenHostSetupGuide.ThisMac) -> NSMenuItem {
         let image = NSImage(systemSymbolName: row.symbol, accessibilityDescription: nil)
         if row.opens, let item = registry.makeArgumentMenuItem(for: Self.action, target: target,
                                                                arguments: ["device": .string(row.id)], title: row.name) {
@@ -49,7 +54,7 @@ struct MacScreenPickerMenu {
             item.setAccessibilityIdentifier("macScreen.picker.\(row.name)")
             return item
         }
-        let reason = Self.reason(row.state)
+        let reason = Self.reason(row.state, device: device)
         let item = NSMenuItem(title: row.name, action: nil, keyEquivalent: "")
         item.image = image
         item.setAccessibilityIdentifier("macScreen.picker.\(row.name)")
@@ -58,7 +63,13 @@ struct MacScreenPickerMenu {
         } else {
             item.title = "\(row.name) — \(reason)"
         }
-        if let fix = row.fix {
+        if row.state == .needsGrant, let route = pages.grantRoute(for: device) {
+            let runner = MacScreenMenuRunner { [weak pages] in pages?.openGrant(for: device.id, route: route) }
+            item.target = runner
+            item.action = #selector(MacScreenMenuRunner.run)
+            item.representedObject = runner
+            item.toolTip = MacScreenHomeView.allowScreenSharingTitle
+        } else if let fix = row.fix {
             // Enabled: a click opens the one step its host takes, not a dead grey row.
             let guide = MacScreenHostSetupGuide(host: row.name, fix: fix, thisMac: thisMac)
             let runner = MacScreenMenuRunner { guide.present(in: NSApp.keyWindow ?? NSApp.mainWindow) }
@@ -72,12 +83,16 @@ struct MacScreenPickerMenu {
         return item
     }
 
-    static func reason(_ state: ScreenPicker.State) -> String {
+    static func reason(_ state: ScreenPicker.State, device: HubDevice? = nil) -> String {
         switch state {
         case .view: ""
         case .sharingOff: L.t("macScreen.home.sharingOff", "Sharing off")
         case .notAllowed: L.t("macScreen.home.blockedShort", "Not allowed")
-        case .offline: L.t("macScreen.picker.offline", "Offline")
+        case .needsGrant: MacScreenHomeView.grantTitle(device?.screenShare)
+        case .notInstalled: L.t("macScreen.home.helperMissing", "Screen sharing unavailable")
+        case .offline:
+            if device?.screenShare != nil { MacScreenHomeView.offlineTitle(lastSeenAt: device?.lastSeenAt) }
+            else { L.t("macScreen.picker.offline", "Offline") }
         }
     }
 

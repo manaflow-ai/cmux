@@ -1244,6 +1244,9 @@ pub mod method {
     /// `{surface, viewerId, viewerName?, hubUser?}` -> `{allowed, source, reason?}`: whether the app
     /// may skip its per-connect prompt for a device hub viewer of this account.
     pub const MUX_CONSENT_SCREEN_AUTO: &str = "_acpmux/consent_screen_auto";
+    /// `{daemonId, deviceId, grant}`: asks another machine to open its screen sharing permission pane.
+    /// The person's local connection only.
+    pub const MUX_SCREEN_SHARE_OPEN_GRANT: &str = "_acpmux/screen_share_open_grant";
     pub const MUX_MACHINE_CONSENT_GET: &str = "_acpmux/machine_consent_get";
     /// Read grants and their asks (`server/read_grant.rs`): `{}` -> `{grants, asks}`. The app's
     /// person-proven local connection only.

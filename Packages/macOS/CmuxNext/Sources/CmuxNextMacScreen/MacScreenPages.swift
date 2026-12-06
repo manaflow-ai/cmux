@@ -47,6 +47,8 @@ public struct MacScreenTabEvents {
     /// over the machine's own route, where that machine decides (Leo, 2026-11-29: "we should be able to
     /// just send commands to the remote machine by default").
     public var openTerminal: (_ target: MacScreenTerminalTarget, _ command: String?) -> Void = { _, _ in }
+    /// A person clicked Allow Screen Sharing for the daemon that reported a missing macOS grant.
+    public var openGrant: ((_ daemonId: String, _ deviceId: String, _ grant: HubScreenShare.Grant) -> Void)?
 
     public init() {}
 }
@@ -427,6 +429,22 @@ public final class MacScreenPages {
         for viewer in hubViewers { viewer.hubGone(reason: reason) }
     }
 
+    package nonisolated static var openGrantFailure: String {
+        L.t("macScreen.home.openGrantFailed", "Couldn’t open the screen sharing permissions on this device.")
+    }
+
+    func grantRoute(for device: HubDevice) -> MacScreenGrantRoute? {
+        guard events.openGrant != nil, device.online else { return nil }
+        return MacScreenGrantRoute.reported(by: device.platform, screenShare: device.screenShare)
+    }
+
+    func openGrant(for deviceID: String, route: MacScreenGrantRoute) {
+        guard let hub, let device = hub.devices.first(where: { $0.id == deviceID }),
+              grantRoute(for: device) == route, device.macScreenShared,
+              MacScreenAccess(hub.scope(host: deviceID, viewer: hub.identity.id)).allowsRequests else { return }
+        events.openGrant?(route.daemonID, deviceID, route.grant)
+    }
+
     /// The home page opens device `id` asking for `scope` (a person's click).
     func openDeviceFromHome(_ id: String, scope: SessionScope?, in key: String) {
         if let scope { want(scope, for: id, startedBy: nil) }
@@ -626,6 +644,11 @@ public final class MacScreenPages {
         actions.openDeviceInNewTab = { [weak self] id, scope in self?.openDeviceInNewTab(id, scope: scope, from: key) }
         actions.signIn = { [weak self] in self?.events.signIn() }
         actions.signInBackend = signInBackend
+        if events.openGrant != nil {
+            actions.openGrant = { [weak self] daemonID, deviceID, grant in
+                self?.openGrant(for: deviceID, route: MacScreenGrantRoute(daemonID: daemonID, grant: grant))
+            }
+        }
         actions.shareThisMac = { [weak self] in self?.shareThisMac() }
         // In the tab's theme scope: Settings > Appearance changes show at once. The page fills the tab.
         return MacScreenHomeView(host: host, actions: actions, systemShortcuts: systemShortcuts, devices: MacScreenHomeDevices(pages: self))
@@ -638,6 +661,9 @@ public final class MacScreenPages {
         let viewer = MacScreenHubViewer(deviceID: deviceID) { [weak self] in self?.hub }
         viewer.makeSignaling = makeSignaling
         viewer.onStreaming = { [weak self] in self?.viewerStarted() }
+        if events.openGrant != nil {
+            viewer.openGrant = { [weak self] route in self?.openGrant(for: deviceID, route: route) }
+        }
         let pane = MacScreenPane(hubDevice: viewer, name: deviceName(deviceID), platform: hub?.devices.first { $0.id == deviceID }?.platform,
                                  preferences: defaultPreferences)
         if confirmed[key] == record, let scope = tabScopes.removeValue(forKey: key) ?? pendingScopes.removeValue(forKey: deviceID) {

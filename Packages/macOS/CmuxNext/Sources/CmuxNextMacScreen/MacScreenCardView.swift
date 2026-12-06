@@ -233,6 +233,18 @@ final class MacScreenCardView: MacScreenThemedView {
 
     /// The card's spinner, status line, its one explanation and buttons, as Rust's `card.content` decides them.
     private func content(_ card: MacScreenCard) {
+        if case let .hubReadiness(readiness) = card {
+            title(readiness.title)
+            if let detail = readiness.detail {
+                stack.addArrangedSubview(MacScreenText(detail, font: MacScreenType.body, ink: \.secondary, wraps: true,
+                                                       alignment: .center, width: Self.textWidth))
+            }
+            if let route = readiness.grantRoute {
+                buttons([MacScreenButton(MacScreenHomeView.allowScreenSharingTitle, role: .primary, hint: .return,
+                                         id: "macScreen.hub.openGrant") { [actions] in actions.openGrant(route) }])
+            }
+            return
+        }
         let failedDetail = shown?.failedDetail ?? model.failedDetail
         let setup = shown?.setup ?? .none
         let answer = RdUI.call("card.content", [

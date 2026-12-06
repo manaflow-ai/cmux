@@ -240,6 +240,7 @@ public final class MacScreenPane {
         actions.connect = { [weak self] in self?.reconnect() }
         actions.requestScope = { [weak self] scope in self?.model.hub?.request(scope) }
         actions.cancelRequest = { [weak self] in self?.model.hub?.cancel() }
+        actions.openGrant = { [weak self] route in self?.model.hub?.openGrant?(route) }
         actions.disconnect = { [weak self] in self?.disconnectByPerson() }
         actions.closeTab = { [weak self] in self?.handlers.closeTab() }
         actions.openHome = { [weak self] in self?.handlers.openHome() }
