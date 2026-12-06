@@ -343,7 +343,8 @@ async fn session_move_to_an_added_ssh_machine_preserves_history_queue_and_draft(
     let draft = dst.call("_acpmux/draft_get", json!({"sessionId": id})).await;
     assert_eq!(draft["draft"], "unsent words");
     let info = dst.call("_acpmux/info", json!({"sessionId": id})).await;
-    assert_eq!(info["cwd"], destination.to_string_lossy().as_ref());
+    let physical_destination = destination.canonicalize().expect("moved destination exists");
+    assert_eq!(info["cwd"], physical_destination.to_string_lossy().as_ref());
     // The row the source keeps: a plain `{sessionId}` info follows the chat to its copy.
     let kept = src.call("_acpmux/info", json!({"sessionIds": [id], "row": true})).await;
     let left = &kept["rows"][0];
