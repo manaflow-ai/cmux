@@ -173,4 +173,46 @@ mod tests {
         assert_eq!(select_hooks(&user, &[]), None);
         assert_eq!(select_hooks(&user, &["absent".to_owned()]), None);
     }
+
+    /// A guard a hook daemon serves is an HTTP hook: a `url`, no `command`.
+    #[test]
+    fn an_http_hook_is_kept_by_a_word_of_its_url() {
+        let guard = json!({"type": "http", "url": "http://127.0.0.1:9/hook/guard/bash"});
+        let user = json!({"hooks": {
+            "PreToolUse": [
+                {"matcher": "Bash", "hooks": [guard.clone()]},
+                {"hooks": [{"type": "http", "url": "http://127.0.0.1:9/hook/noisy"}]}
+            ],
+            "UserPromptSubmit": [{"hooks": [
+                {"type": "http", "url": "http://127.0.0.1:9/hook/noisy"}
+            ]}]
+        }});
+        assert_eq!(
+            select_hooks(&user, &["/hook/guard/".to_owned()]),
+            Some(json!({"PreToolUse": [{"matcher": "Bash", "hooks": [guard]}]}))
+        );
+    }
+
+    /// The turn's project settings: the named HTTP guard in, hooks on.
+    #[test]
+    fn a_named_http_guard_turns_hooks_on_in_the_turn_settings() {
+        let home = std::env::temp_dir().join(format!("tue-http-guard-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let guard = json!({"type": "http", "url": "http://127.0.0.1:9/hook/guard/bash"});
+        std::fs::write(
+            home.join("settings.json"),
+            json!({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [guard.clone()]}]}})
+                .to_string(),
+        )
+        .unwrap();
+        let mut settings = json!({"disableAllHooks": true});
+        let doc = json!({"chief": {"turnHooks": ["/hook/guard/"]}});
+        apply_to_settings(&mut settings, &home, Some(&doc));
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(settings["disableAllHooks"], json!(false));
+        assert_eq!(
+            settings["hooks"],
+            json!({"PreToolUse": [{"matcher": "Bash", "hooks": [guard]}]})
+        );
+    }
 }
