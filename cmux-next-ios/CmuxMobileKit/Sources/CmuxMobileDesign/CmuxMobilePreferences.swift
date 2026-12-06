@@ -91,9 +91,7 @@ public enum CmuxMobilePreferences {
     public static let defaultKeyClicks = false
     public static let defaultPredictiveEcho = true
     public static let defaultPredictiveEchoFullScreen = false
-    /// On (Leo, 2026-11-29: "right nwo it's still the fucked up projection that's unsized"): the phone
-    /// terminal is the themed interactive surface sized to the phone; the projection is opt-in.
-    public static let defaultTerminalFitToPhone = true
+    public static let defaultTerminalFitToPhone = false
     public static let defaultTerminalJumpToBottom = true
     /// Off: a shell line is not prose. On for talking to an agent CLI in
     /// prose (Leo, 2026-11-24: "an autocorect toggle in the terminal composer").
