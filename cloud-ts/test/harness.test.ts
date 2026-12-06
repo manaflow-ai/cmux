@@ -297,6 +297,11 @@ test("an effort sent with a model that has no effort levels is not applied, and 
   expect(b.sent.map((x) => x.configId)).toEqual(["model", "effort"]);
   const c = session();
   expect(await applyWant(c.set as never, c.st as never, HARNESSES.claude, { model: "default", effort: "max" })).toEqual(["Claude Code: could not set effort max: not one of low, medium"]);
+  // The effort sent after the start, on its own (as the control plane sends it): the same.
+  const e = session();
+  expect(await applyWant(e.set as never, e.st as never, HARNESSES.claude, { model: "particle-ai/particle-1" })).toEqual([]);
+  expect(await applyWant(e.set as never, e.st as never, HARNESSES.claude, { effort: "medium" })).toEqual([]);
+  expect(e.sent).toEqual([{ configId: "model", value: "particle-ai/particle-1" }]);
   // A session that never had efforts still says so when one is asked for.
   const d = { st: { configOptions: [structuredClone(model)] as never[] }, set: a.set };
   expect(await applyWant(d.set as never, d.st as never, HARNESSES.claude, { effort: "medium" })).toEqual(["Claude Code: could not set effort medium: this harness has no effort picker"]);
