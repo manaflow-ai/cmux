@@ -740,6 +740,6 @@ mod tests;
 #[path = "watch_bench_tests.rs"]
 mod bench;
 
-#[cfg(all(test, acpmux_tests_rest, target_os = "macos"))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "watch_loop_tests.rs"]
 mod idle_loop;
