@@ -149,10 +149,11 @@ public struct CloseNotice: Equatable, Sendable, Identifiable {
         draft == nil ? nil : String(localized: "mobile.closed.copyText", defaultValue: "Copy Text", bundle: .module)
     }
 
-    /// How long it stays: a line with nothing to keep goes on its own; one that holds the
-    /// person's unsent text stays until they copy it or dismiss it (it is the only copy).
+    /// How long it stays: a line with nothing to keep goes on its own, after long enough to read
+    /// why the screen moved (6 s at least, more for a long name); one that holds the person's
+    /// unsent text stays until they copy it or dismiss it (it is the only copy).
     public var lifetime: Duration? {
-        draft == nil ? .seconds(min(12, max(4, Double(text.split(whereSeparator: \.isWhitespace).count) / 3))) : nil
+        draft == nil ? .seconds(min(12, max(6, Double(text.split(whereSeparator: \.isWhitespace).count) / 3))) : nil
     }
 
     /// The symbol beside the line.

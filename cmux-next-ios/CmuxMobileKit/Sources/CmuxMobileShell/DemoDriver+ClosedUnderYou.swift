@@ -113,13 +113,19 @@ extension DemoDriver {
             await openClosedStrip("t-strip-solo")
             if let model = await terminalModel("t-strip-solo") { model.demoFillComposer("git push --force-with-lease", attachments: false) }
             closedStep("waiting for the background")
-            // The UI test sends the app home; the link delivers the close while it is away.
+            // The UI test sends the app home; the link delivers the close while it is away. The app
+            // keeps running a moment there (as it does while its link is up), or a suspended app
+            // would never see itself go and the close would come only after it returned.
+            let running = UIApplication.shared.beginBackgroundTask(withName: "closed-background demo")
             await waitForBackground()
             if name == "closed-background" {
                 macCloses(tabs: ["t-strip-solo"], in: "ws-strip")
             } else {
                 macClosesWorkspace("ws-strip")
             }
+            closedStep("closed while in the background")
+            await pause(1.5)
+            UIApplication.shared.endBackgroundTask(running)
         case "closed-burst":
             await openClosedStrip("t-strip-solo")
             await closeAfterState()

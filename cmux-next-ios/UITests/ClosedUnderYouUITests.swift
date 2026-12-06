@@ -72,10 +72,11 @@ final class ClosedUnderYouUITests: XCTestCase {
             let page = app.descendants(matching: .any)["workspace.ws-strip"].firstMatch
             XCTAssertTrue(page.waitForExistence(timeout: 30), "\(mode): the strip workspace opened\n\(app.debugDescription)")
             attach(app, "workspace-\(mode)-1-open")
-            XCTAssertTrue(waitGone(page, 12), "\(mode): the closed workspace's page went back")
+            // The list's notice shows only once the page has gone back (`WorkspacesScreen`).
             let notice = closeNotice(app)
-            XCTAssertTrue(notice.waitForExistence(timeout: 3), "\(mode): the list says what closed\n\(app.debugDescription)")
+            XCTAssertTrue(notice.waitForExistence(timeout: 15), "\(mode): back to Workspaces, which says what closed\n\(app.debugDescription)")
             XCTAssertTrue(text(app, "“strip” was closed on Mac Studio").exists, "\(mode): in its words")
+            XCTAssertTrue(waitGone(page, 5), "\(mode): the closed workspace's page went back")
             attach(app, "workspace-\(mode)-2-back")
             XCTAssertTrue(waitGone(app.buttons["workspace.row.ws-strip"], 5), "\(mode): its row left the list")
             attach(app, "workspace-\(mode)-3-row-gone")
@@ -92,9 +93,9 @@ final class ClosedUnderYouUITests: XCTestCase {
             let page = app.descendants(matching: .any)["workspace.ws-design"].firstMatch
             XCTAssertTrue(page.waitForExistence(timeout: 30), "\(mode): the design workspace opened\n\(app.debugDescription)")
             attach(app, "last-tab-\(mode)-1-open")
-            XCTAssertTrue(waitGone(page, 12), "\(mode): back to Workspaces")
-            XCTAssertTrue(closeNotice(app).waitForExistence(timeout: 3), "\(mode): the list says what closed")
+            XCTAssertTrue(closeNotice(app).waitForExistence(timeout: 15), "\(mode): back to Workspaces, which says what closed\n\(app.debugDescription)")
             XCTAssertTrue(text(app, "“design system” was closed on Mac Studio").exists, "\(mode): the workspace, by name\n\(app.debugDescription)")
+            XCTAssertTrue(waitGone(page, 5), "\(mode): the page went back")
             XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Opening a")).firstMatch.exists,
                            "\(mode): no new tab was opened to fill it")
             attach(app, "last-tab-\(mode)-2-back")
@@ -108,8 +109,8 @@ final class ClosedUnderYouUITests: XCTestCase {
         let app = launch("closed-last-tab-empty", dark: false)
         let page = app.descendants(matching: .any)["workspace.ws-design"].firstMatch
         XCTAssertTrue(page.waitForExistence(timeout: 30), "the design workspace opened\n\(app.debugDescription)")
-        XCTAssertTrue(waitGone(page, 12), "back to Workspaces, not an empty page")
-        XCTAssertTrue(text(app, "“zsh” was closed on Mac Studio").waitForExistence(timeout: 3), "the tab, by name\n\(app.debugDescription)")
+        XCTAssertTrue(text(app, "“zsh” was closed on Mac Studio").waitForExistence(timeout: 15), "back to Workspaces, which names the tab\n\(app.debugDescription)")
+        XCTAssertTrue(waitGone(page, 5), "back to Workspaces, not an empty page")
         XCTAssertTrue(app.buttons["workspace.row.ws-design"].exists, "the kept workspace stays listed")
         attach(app, "last-tab-kept-1-back")
         app.terminate()
@@ -128,7 +129,7 @@ final class ClosedUnderYouUITests: XCTestCase {
             XCUIDevice.shared.press(.home)
             Thread.sleep(forTimeInterval: 6)
             app.activate()
-            XCTAssertTrue(closeNotice(app).waitForExistence(timeout: 5), "\(mode): the notice waits for the person\n\(app.debugDescription)")
+            XCTAssertTrue(closeNotice(app).waitForExistence(timeout: 10), "\(mode): the notice waits for the person\n\(app.debugDescription)")
             XCTAssertTrue(text(app, "“server” was closed on Mac Studio").exists, "\(mode): what closed")
             XCTAssertTrue(app.buttons["closed.notice.copy"].exists, "\(mode): with the unsent text")
             XCTAssertEqual(selectedTab(app), "t-strip-tests", "\(mode): already on the tab it landed on")
