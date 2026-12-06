@@ -2370,7 +2370,7 @@ jobs:
         id: fsr-bun-cache
         timeout-minutes: 2
         if: ${{ startsWith(runner.name, 'fsr-') }}
-        run: bash scripts/ci/fsr-bun-cache.sh check bun-webviews webviews/bun.lock
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/fsr-bun-cache.sh" check bun-webviews webviews/bun.lock
 
       # Why: note-174
       - name: Give this job its own bun
