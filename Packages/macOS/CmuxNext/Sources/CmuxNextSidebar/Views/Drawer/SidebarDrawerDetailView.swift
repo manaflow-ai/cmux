@@ -8,10 +8,6 @@ import QuartzCore
 final class SidebarDrawerDetailView: NSView, NSTextFieldDelegate {
     var onAction: ((SidebarDrawerAction) -> Void)?
     var onClose: (() -> Void)?
-    var onHorizontalScroll: ((ProfileSwipeTracker.Phase, CGFloat, TimeInterval) -> Void)? {
-        get { scrollView.onHorizontalScroll }
-        set { scrollView.onHorizontalScroll = newValue }
-    }
 
     var titlebarHeight: CGFloat = Metrics.titlebarHeight {
         didSet { if oldValue != titlebarHeight { needsLayout = true } }

@@ -10,7 +10,6 @@ import QuartzCore
 final class SidebarDrawerRailView: NSView {
     var onSelectMode: ((SidebarDrawerMode) -> Void)?
     var onClose: (() -> Void)?
-    var onHorizontalScroll: ((ProfileSwipeTracker.Phase, CGFloat, TimeInterval) -> Void)?
 
     var titlebarHeight: CGFloat = Metrics.titlebarHeight {
         didSet { if oldValue != titlebarHeight { needsLayout = true } }
@@ -28,8 +27,6 @@ final class SidebarDrawerRailView: NSView {
     private let tiles: [SidebarDrawerRailTile]
     private let backButton = SidebarIconButton(symbol: "arrow.left", pointSize: { Metrics.iconSize }, label: Strings.drawerBack)
     private let separator = CALayer()
-    private var swipeTracker = ProfileSwipeTracker()
-    private var swiping = false
 
     override init(frame: NSRect) {
         tiles = SidebarDrawerMode.allCases.map { SidebarDrawerRailTile(mode: $0) }
@@ -98,31 +95,6 @@ final class SidebarDrawerRailView: NSView {
                                   width: backSide, height: backSide)
         let lineWidth = Metrics.lineWidth(Metrics.dividerThickness)
         separator.frame = CGRect(x: side == .left ? b.width - lineWidth : 0, y: 0, width: lineWidth, height: b.height)
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        guard let onHorizontalScroll, event.hasPreciseScrollingDeltas,
-              let phase = Self.phase(of: event) else {
-            return super.scrollWheel(with: event)
-        }
-        _ = swipeTracker.feed(deltaX: Double(event.scrollingDeltaX), deltaY: Double(event.scrollingDeltaY), phase: phase)
-        if phase == .ended || phase == .momentum {
-            if swiping { onHorizontalScroll(.ended, 0, event.timestamp) }
-            swiping = false
-        } else if swipeTracker.isHorizontal {
-            onHorizontalScroll(swiping ? .changed : .began, event.scrollingDeltaX, event.timestamp)
-            swiping = true
-            return
-        }
-        super.scrollWheel(with: event)
-    }
-
-    private static func phase(of event: NSEvent) -> ProfileSwipeTracker.Phase? {
-        if !event.momentumPhase.isEmpty { return .momentum }
-        if event.phase.contains(.began) { return .began }
-        if event.phase.contains(.changed) { return .changed }
-        if event.phase.contains(.ended) || event.phase.contains(.cancelled) { return .ended }
-        return nil
     }
 }
 

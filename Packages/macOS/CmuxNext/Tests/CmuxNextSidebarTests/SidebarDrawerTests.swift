@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextDesign
 @testable import CmuxNextSidebar
 import Foundation
@@ -13,12 +14,12 @@ import Testing
         var small = SidebarDrawerPager(isOpen: false)
         small.drag(by: 80, width: 400, side: .left)
         #expect(!small.targetOpen(velocity: 0, width: 400, side: .left))
-        #expect(small.targetOpen(velocity: 600, width: 400, side: .left))
+        #expect(small.targetOpen(velocity: 320, width: 400, side: .left))
 
         var closing = SidebarDrawerPager(isOpen: true)
         closing.drag(by: -150, width: 400, side: .left)
         #expect(!closing.targetOpen(velocity: 0, width: 400, side: .left))
-        #expect(closing.targetOpen(velocity: 600, width: 400, side: .left))
+        #expect(closing.targetOpen(velocity: 320, width: 400, side: .left))
     }
 
     @Test func rightSideDirectionsMirror() {
@@ -26,7 +27,82 @@ import Testing
         pager.drag(by: -160, width: 400, side: .right)
         #expect(pager.progress == 0.4)
         #expect(pager.targetOpen(velocity: 0, width: 400, side: .right))
-        #expect(!pager.targetOpen(velocity: 600, width: 400, side: .right))
+        #expect(!pager.targetOpen(velocity: 320, width: 400, side: .right))
+    }
+
+    @Test func scrollGestureNeverFreezesWhenPointerLeavesOrViewSlidesUnderneath() {
+        var g = SidebarDrawerScrollGesture()
+        #expect(g.handle(phase: .mayBegin, deltaX: 0, deltaY: 0, insideSidebar: true, canStartDrawer: { $0 > 0 }, canCatchAnimation: false) == .passThrough)
+        #expect(g.handle(phase: .began, deltaX: 1, deltaY: 0, insideSidebar: true, canStartDrawer: { $0 > 0 }, canCatchAnimation: false) == .passThrough)
+        // Crosses horizontal threshold -> locks to drawer with accumulated delta
+        #expect(g.handle(phase: .changed, deltaX: 4, deltaY: 0, insideSidebar: true, canStartDrawer: { $0 > 0 }, canCatchAnimation: false) == .beginDrawer(deltaX: 5))
+        #expect(g.isDrivingDrawer)
+        // Even if pointer leaves sidebar or drawer slides underneath, drag continues 1:1 and reverses smoothly
+        #expect(g.handle(phase: .changed, deltaX: 40, deltaY: 0, insideSidebar: false, canStartDrawer: { _ in false }, canCatchAnimation: false) == .dragDrawer(deltaX: 40))
+        #expect(g.handle(phase: .changed, deltaX: -20, deltaY: 0, insideSidebar: false, canStartDrawer: { _ in false }, canCatchAnimation: false) == .dragDrawer(deltaX: -20))
+        // Ending releases and consumes trailing momentum so lists don't bounce
+        #expect(g.handle(phase: .ended, deltaX: 0, deltaY: 0, insideSidebar: false, canStartDrawer: { _ in false }, canCatchAnimation: false) == .endDrawer)
+        #expect(!g.isDrivingDrawer)
+        #expect(g.handle(phase: .momentumBegan, deltaX: 12, deltaY: 0, insideSidebar: true, canStartDrawer: { _ in true }, canCatchAnimation: false) == .consume)
+        #expect(g.handle(phase: .momentumEnded, deltaX: 0, deltaY: 0, insideSidebar: true, canStartDrawer: { _ in true }, canCatchAnimation: false) == .consume)
+    }
+
+    @Test func scrollGestureReleasesOnSkippedEndedAndPassesThroughVertical() {
+        var g = SidebarDrawerScrollGesture()
+        #expect(g.handle(phase: .began, deltaX: 5, deltaY: 0, insideSidebar: true, canStartDrawer: { $0 > 0 }, canCatchAnimation: false) == .beginDrawer(deltaX: 5))
+        // macOS can transition straight to momentum without an explicit .ended event
+        #expect(g.handle(phase: .momentumBegan, deltaX: 3, deltaY: 0, insideSidebar: true, canStartDrawer: { _ in true }, canCatchAnimation: false) == .endDrawer)
+        #expect(!g.isDrivingDrawer)
+        #expect(g.handle(phase: .momentumEnded, deltaX: 0, deltaY: 0, insideSidebar: true, canStartDrawer: { _ in true }, canCatchAnimation: false) == .consume)
+
+        // Vertical scroll locks passthrough even if later events drift horizontally
+        #expect(g.handle(phase: .began, deltaX: 0, deltaY: -8, insideSidebar: true, canStartDrawer: { _ in true }, canCatchAnimation: false) == .passThrough)
+        #expect(g.handle(phase: .changed, deltaX: 25, deltaY: -2, insideSidebar: true, canStartDrawer: { _ in true }, canCatchAnimation: false) == .passThrough)
+        #expect(g.handle(phase: .ended, deltaX: 0, deltaY: 0, insideSidebar: true, canStartDrawer: { _ in true }, canCatchAnimation: false) == .passThrough)
+    }
+
+    @Test @MainActor func drawerAndPanelStayFlushWithZeroOverlapMidSwipe() {
+        let model = SidebarModel()
+        model.width = 240
+        let container = SidebarContainerView(model: model)
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        host.addSubview(container)
+        NSLayoutConstraint.activate([
+            container.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            container.topAnchor.constraint(equalTo: host.topAnchor),
+            container.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
+        host.layoutSubtreeIfNeeded()
+
+        let drawerW = model.drawer.resolvedWidth(baseSidebarWidth: model.width)
+        container.drawer.beginDrag(initialDeltaX: drawerW * 0.5, drawerWidth: drawerW, time: 1.0)
+        host.layoutSubtreeIfNeeded()
+
+        #expect(!container.drawer.drawerView.isHidden)
+        #expect(!container.panel.isHidden)
+        #expect(abs(container.drawer.drawerView.frame.maxX - container.panel.frame.minX) < 1.0)
+
+        // Release past threshold settles cleanly open and hides workspace panel
+        container.drawer.releaseDrag(drawerWidth: drawerW, time: 1.02)
+        container.drawer.settleMotion?.motionSettle()
+        host.layoutSubtreeIfNeeded()
+        #expect(model.drawer.isOpen)
+        #expect(container.drawer.progress == 1)
+        #expect(container.panel.isHidden)
+        #expect(abs(container.drawer.drawerView.frame.minX) < 0.5)
+
+        // Dragging back left closes smoothly and returns panel to x = 0
+        container.drawer.beginDrag(initialDeltaX: -drawerW * 0.6, drawerWidth: drawerW, time: 2.0)
+        host.layoutSubtreeIfNeeded()
+        #expect(abs(container.drawer.drawerView.frame.maxX - container.panel.frame.minX) < 1.0)
+
+        container.drawer.releaseDrag(drawerWidth: drawerW, time: 2.02)
+        container.drawer.settleMotion?.motionSettle()
+        host.layoutSubtreeIfNeeded()
+        #expect(!model.drawer.isOpen)
+        #expect(container.drawer.progress == 0)
+        #expect(container.drawer.drawerView.isHidden)
+        #expect(abs(container.panel.frame.minX) < 0.5)
     }
 
     @Test func filtersAndSearchMatchItems() {

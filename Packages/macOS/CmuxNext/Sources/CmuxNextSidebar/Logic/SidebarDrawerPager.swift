@@ -9,11 +9,11 @@ import CmuxNextDesign
 /// On a right-hand sidebar, the directions mirror.
 nonisolated struct SidebarDrawerPager: Equatable, Sendable {
     /// Minimum flick velocity (in drawer widths per second) that decides open vs close on release.
-    static let flickVelocity: CGFloat = 1.2
+    static let flickVelocity: CGFloat = 0.65
     /// Progress threshold when dragging open without a fast flick.
-    static let openThreshold: CGFloat = 0.34
+    static let openThreshold: CGFloat = 0.28
     /// Progress threshold when dragging closed without a fast flick.
-    static let closeThreshold: CGFloat = 0.66
+    static let closeThreshold: CGFloat = 0.72
 
     let startOpen: Bool
     /// Unclamped drag position in `[0, 1]` plus overscroll outside it.

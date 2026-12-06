@@ -7,7 +7,6 @@ import QuartzCore
 final class SidebarDrawerFooterControl {
     let button = SidebarIconButton(symbol: "sidebar.squares.left", pointSize: { Metrics.iconSize }, label: Strings.drawerOpen)
     private let badgeDot = DrawerBadgeDotView()
-    var onHorizontalScroll: ((ProfileSwipeTracker.Phase, CGFloat, TimeInterval) -> Void)?
     var onToggle: (() -> Void)?
 
     func install(in host: SidebarView) {

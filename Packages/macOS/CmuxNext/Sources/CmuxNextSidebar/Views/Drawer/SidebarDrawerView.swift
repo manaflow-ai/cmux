@@ -1,5 +1,6 @@
 public import AppKit
 public import CmuxNextDesign
+import QuartzCore
 
 /// The swipe-in left sidebar drawer: a vertical mode rail on the leading edge beside the active
 /// mode's searchable detail panel.
@@ -22,12 +23,7 @@ public final class SidebarDrawerView: NSView {
         set { detailView.onAction = newValue }
     }
 
-    var onHorizontalScroll: ((ProfileSwipeTracker.Phase, CGFloat, TimeInterval) -> Void)? {
-        didSet {
-            railView.onHorizontalScroll = onHorizontalScroll
-            detailView.onHorizontalScroll = onHorizontalScroll
-        }
-    }
+    var onWindowChange: ((NSWindow?) -> Void)?
 
     public var titlebarHeight: CGFloat = Metrics.titlebarHeight {
         didSet {
@@ -47,16 +43,27 @@ public final class SidebarDrawerView: NSView {
         }
     }
 
+    /// Draws a subtle vertical hairline between the drawer and the sliding workspace panel mid-swipe.
+    var showsTransitionSeam = false {
+        didSet {
+            guard oldValue != showsTransitionSeam else { return }
+            seamLayer.isHidden = !showsTransitionSeam
+            needsLayout = true
+        }
+    }
+
     let railView = SidebarDrawerRailView()
     let detailView = SidebarDrawerDetailView()
-    private var swipeTracker = ProfileSwipeTracker()
-    private var swiping = false
+    private let seamLayer = CALayer()
 
     override public init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         addSubview(railView)
         addSubview(detailView)
+        seamLayer.isHidden = true
+        seamLayer.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+        layer?.addSublayer(seamLayer)
         setAccessibilityElement(false)
     }
 
@@ -64,6 +71,7 @@ public final class SidebarDrawerView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     nonisolated override public var isFlipped: Bool { true }
+    nonisolated override public var wantsUpdateLayer: Bool { true }
     override public var acceptsFirstResponder: Bool { true }
     override public func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -74,6 +82,23 @@ public final class SidebarDrawerView: NSView {
 
     public func focusSearch() {
         detailView.focusSearch()
+    }
+
+    override public func updateLayer() {
+        performWithTheme {
+            seamLayer.backgroundColor = Palette.separator.cgColor
+        }
+    }
+
+    override public func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override public func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsDisplay = true
+        onWindowChange?(window)
     }
 
     override public func layout() {
@@ -88,6 +113,8 @@ public final class SidebarDrawerView: NSView {
             detailView.frame = NSRect(x: 0, y: 0, width: detailW, height: b.height)
             railView.frame = NSRect(x: detailW, y: 0, width: railW, height: b.height)
         }
+        let lineW = Metrics.lineWidth(Metrics.dividerThickness)
+        seamLayer.frame = CGRect(x: side == .left ? b.width - lineW : 0, y: 0, width: lineW, height: b.height)
     }
 
     override public func cancelOperation(_ sender: Any?) {
@@ -100,31 +127,6 @@ public final class SidebarDrawerView: NSView {
             return
         }
         super.keyDown(with: event)
-    }
-
-    override public func scrollWheel(with event: NSEvent) {
-        guard let onHorizontalScroll, event.hasPreciseScrollingDeltas,
-              let phase = Self.phase(of: event) else {
-            return super.scrollWheel(with: event)
-        }
-        _ = swipeTracker.feed(deltaX: Double(event.scrollingDeltaX), deltaY: Double(event.scrollingDeltaY), phase: phase)
-        if phase == .ended || phase == .momentum {
-            if swiping { onHorizontalScroll(.ended, 0, event.timestamp) }
-            swiping = false
-        } else if swipeTracker.isHorizontal {
-            onHorizontalScroll(swiping ? .changed : .began, event.scrollingDeltaX, event.timestamp)
-            swiping = true
-            return
-        }
-        super.scrollWheel(with: event)
-    }
-
-    private static func phase(of event: NSEvent) -> ProfileSwipeTracker.Phase? {
-        if !event.momentumPhase.isEmpty { return .momentum }
-        if event.phase.contains(.began) { return .began }
-        if event.phase.contains(.changed) { return .changed }
-        if event.phase.contains(.ended) || event.phase.contains(.cancelled) { return .ended }
-        return nil
     }
 }
 

@@ -28,8 +28,6 @@ import QuartzCore
     /// (pool), so a page makes no new row views once warm (space-switch-fast: a new list per
     /// page built every row view, its buttons and their constraints, from scratch).
     private var sparePage: SpacePageView?
-    /// True while the current horizontal trackpad gesture is driving the sidebar drawer 1:1.
-    private var draggingDrawer = false
 
     /// The host as a weak reference: an animation completion runs after the host may be gone
     /// (a window closed mid-swipe), and reading the unowned `host` then traps.
@@ -56,27 +54,11 @@ import QuartzCore
 
     /// One horizontal scroll event over the list (`SidebarScrollView`).
     func scroll(_ phase: ProfileSwipeTracker.Phase, deltaX: CGFloat, time: TimeInterval) {
-        if draggingDrawer {
-            let forward: ProfileSwipeTracker.Phase = phase == .momentum ? .ended : phase
-            host.drawerChrome.onHorizontalScroll?(forward, deltaX, time)
-            if phase == .ended || phase == .momentum { draggingDrawer = false }
-            return
-        }
         switch phase {
         case .began:
-            if shouldRouteToDrawer(deltaX: deltaX) {
-                draggingDrawer = true
-                host.drawerChrome.onHorizontalScroll?(.began, deltaX, time)
-                return
-            }
             start()
             move(deltaX, time)
         case .changed:
-            if pager == nil, shouldRouteToDrawer(deltaX: deltaX) {
-                draggingDrawer = true
-                host.drawerChrome.onHorizontalScroll?(.began, deltaX, time)
-                return
-            }
             if pager == nil { start() }
             move(deltaX, time)
         case .ended:
@@ -84,21 +66,6 @@ import QuartzCore
         case .momentum:
             break
         }
-    }
-
-    /// Routes a horizontal swipe to the left sidebar drawer when space paging does not claim it:
-    /// whenever Spaces are off (the default), there is at most one space, or the user swipes past
-    /// the leading edge of the first space.
-    private func shouldRouteToDrawer(deltaX: CGFloat) -> Bool {
-        guard host.drawerChrome.onHorizontalScroll != nil, !host.model.isHidden, host.model.style != .rail else { return false }
-        let openingDelta = host.design.sidebarSide == .right ? -deltaX : deltaX
-        guard openingDelta > 0 else { return false }
-        guard pagesSpaces else { return true }
-        let list = host.model.profiles.map(\.id)
-        guard list.count > 1, let active = host.model.activeProfileID, let idx = list.firstIndex(of: active) else {
-            return true
-        }
-        return idx == 0
     }
 
     /// `sidebar.showSpaces` off (the default, https://github.com/manaflow-ai/cmux/issues/48355): no swipe or
