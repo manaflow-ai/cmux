@@ -162,7 +162,7 @@ import Testing
         let root = try #require(harness.window.contentView)
         root.wantsLayer = true
         root.appearance = harness.window.appearance
-        harness.sidebar.frame = root.bounds
+        harness.list.frame = root.bounds
         let scope = ThemeScope(level: .room)
         scope.setOverride(ThemeSpec(theme), input: input, animated: false)
         scope.root(root)
