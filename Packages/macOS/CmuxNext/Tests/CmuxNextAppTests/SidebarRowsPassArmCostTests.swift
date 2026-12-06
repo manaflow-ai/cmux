@@ -44,7 +44,7 @@ struct SidebarRowsPassArmCostTests {
     }
 
     private static func median(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
-    private static func ms(_ duration: Duration) -> Double {
+    static func ms(_ duration: Duration) -> Double {
         Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
     }
 
@@ -98,15 +98,22 @@ struct SidebarRowsPassArmCostTests {
         var cache: RemoteSectionCache { feed.remoteSections }
         let controller: WindowController
 
-        /// One rows pass over every machine's sections, tracked as `SidebarSameTurn` tracks it, then the feed's fill.
-        func pass(cached: Bool = true) -> [SidebarRowSection] {
-            withObservationTracking {
+        /// One rows pass over every machine's sections, tracked as `SidebarSameTurn` tracks it, then the feed's fill
+        /// (outside the tracking, as the app runs it).
+        func pass(cached: Bool = true) -> [SidebarRowSection] { timedPass(cached: cached).sections }
+
+        /// The pass with its two halves timed: the tracked sections walk, and the fill (a walk of every row, by design).
+        func timedPass(cached: Bool = true) -> (sections: [SidebarRowSection], sectionsMs: Double, fillMs: Double) {
+            let start = ContinuousClock.now
+            let mapped = withObservationTracking {
                 feed.beginPass(inputs: [0] as [AnyHashable])
-                let sections = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: window.profileID,
-                                                      rows: feed.rowSource, listing: feed.listingSource,
-                                                      remote: cached ? RemoteSectionCache.Use(feed: feed, context: 0) : nil)
-                return feed.fill(sections)
+                return SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: window.profileID,
+                                              rows: feed.rowSource, listing: feed.listingSource,
+                                              remote: cached ? RemoteSectionCache.Use(feed: feed, context: 0) : nil)
             } onChange: {}
+            let filled = ContinuousClock.now
+            let sections = feed.fill(mapped)
+            return (sections, SidebarRowsPassArmCostTests.ms(filled - start), SidebarRowsPassArmCostTests.ms(.now - filled))
         }
     }
 
@@ -140,12 +147,13 @@ struct SidebarRowsPassArmCostTests {
         sections.filter { if case .machine(let header) = $0.kind { header.id.rawValue == machine } else { false } }.flatMap(\.workspaces)
     }
 
-    /// The pass after a change on one machine: its ms with the cache and without (the walk of every machine), and the
+    /// The pass after a change on one machine: its tracked sections walk with the cache and without (the walk of every
+    /// machine, which armed every machine's observation), the fill after it (a walk of every row either way), and the
     /// machines the cache mapped again.
     struct Rerun: CustomStringConvertible {
-        var machines = 0, remapped = 0, cachedMs = 0.0, walkMs = 0.0
+        var machines = 0, remapped = 0, cachedMs = 0.0, walkMs = 0.0, fillMs = 0.0
         var description: String {
-            String(format: "ROWSARM rerun machines=%d remapped=%d cached_ms=%.2f walk_ms=%.2f", machines, remapped, cachedMs, walkMs)
+            String(format: "ROWSARM rerun machines=%d remapped=%d cached_ms=%.2f walk_ms=%.2f fill_ms=%.2f", machines, remapped, cachedMs, walkMs, fillMs)
         }
     }
 
@@ -153,25 +161,24 @@ struct SidebarRowsPassArmCostTests {
         let fixture = try await fixture(machines: machines)
         defer { fixture.controller.teardown(); fixture.controller.window?.close() }
         _ = fixture.pass()
-        var cached: [Double] = [], walk: [Double] = [], remapped = 0
+        var cached: [Double] = [], walk: [Double] = [], fill: [Double] = [], remapped = 0
         for run in 0..<runs {
             // One machine's workspaces change (a snapshot), then the pass runs.
             fixture.remotes[run % fixture.remotes.count].daemon.store.apply(snapshot: tree("vm-\(run % fixture.remotes.count)", workspaces: 2 + run % 2))
             let before = fixture.cache.computations
-            var start = ContinuousClock.now
-            _ = fixture.pass()
-            cached.append(ms(.now - start))
+            let timed = fixture.timedPass()
+            cached.append(timed.sectionsMs)
+            fill.append(timed.fillMs)
             remapped = max(remapped, fixture.cache.computations - before)
-            start = .now
-            _ = fixture.pass(cached: false)
-            walk.append(ms(.now - start))
+            walk.append(fixture.timedPass(cached: false).sectionsMs)
             _ = fixture.pass() // the walk's pass named every row again; the cache's next pass starts from its own
         }
-        return Rerun(machines: machines, remapped: remapped, cachedMs: median(cached), walkMs: median(walk))
+        return Rerun(machines: machines, remapped: remapped, cachedMs: median(cached), walkMs: median(walk), fillMs: median(fill))
     }
 
-    /// A change on one machine re-maps (and re-arms) that machine only: the pass after it costs about the same at
-    /// 650 machines as at 65, where the walk of every machine grew with them.
+    /// A change on one machine re-maps (and re-arms) that machine only, so the tracked pass after it costs a fraction of
+    /// the walk that mapped and armed every machine. What is left grows with the rows (the pass concatenates every
+    /// machine's kept sections; the fill walks every row), not with the observation it arms.
     @Test(.timeLimit(.minutes(6)))
     func aChangeOnOneMachineRemapsOnlyThatMachine() async throws {
         let small = try await Self.rerun(machines: 65)
@@ -179,7 +186,7 @@ struct SidebarRowsPassArmCostTests {
         print(small)
         print(large)
         #expect(small.remapped == 1 && large.remapped == 1, "machines mapped again after one machine's change: \(small) vs \(large)")
-        #expect(large.cachedMs <= max(small.cachedMs * 4, small.cachedMs + 5), "the pass grew with the machines: \(small) vs \(large)")
+        #expect(large.cachedMs <= large.walkMs * 0.6, "the cached pass at 650 machines is not well under the walk: \(large)")
     }
 
     /// A cached machine's sections follow its changes, and the other machines keep their rows.
