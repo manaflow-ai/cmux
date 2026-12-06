@@ -385,7 +385,9 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         // typed while it is detached.
         channels.takeLinkDown()
         session.send(Data("a".utf8))
-        try await waitUntil("the session's own reattach to find no link") { channels.refusedOpens > 0 && !session.isAttached }
+        try await waitUntil("the session's own reattach to find no link") {
+            channels.refusedOpens > 0 && !session.isAttached && !session.isAttaching
+        }
         session.send(Data("b".utf8))
         channels.restoreLink()
         session.reconnect()
@@ -421,7 +423,9 @@ final class FakeTerminalDaemon: @unchecked Sendable {
         session.send(Data("b".utf8))
         // "a" was written and is dropped with "b" (it may have been typed).
         try await waitUntil { events.contains(.inputNotSent(bytes: 2)) }
-        try await waitUntil("the session's own reattach to find no link") { channels.refusedOpens > 0 && !session.isAttached }
+        try await waitUntil("the session's own reattach to find no link") {
+            channels.refusedOpens > 0 && !session.isAttached && !session.isAttaching
+        }
         daemon.unansweredSends = false
         channels.restoreLink()
         session.reconnect()
@@ -1336,14 +1340,16 @@ final class ChannelLog: @unchecked Sendable {
 /// "Reattaching…", until the test brings the link back. A test that closed the channel and left
 /// the link up raced that reattach: it saw the detached session only when its poll woke before
 /// the reattach was done, which a busy runner made rare (T38: `staleInputIsNeverSentAfterAReattach`
-/// typed into a session that was attached again and ran its "stale" command).
+/// typed into a session that was attached again and ran its "stale" command). The wait ends once
+/// the session has taken the refusal (its attach is over): a `reconnect()` while that attach is on
+/// its way does nothing, and the session then waits for a link that is already back.
 @MainActor
 func linkDrops(_ channels: ChannelLog, under session: DaemonTerminalSession, reason: String,
               sourceLocation: SourceLocation = #_sourceLocation) async throws {
     let refused = channels.refusedOpens
     await channels.dropLink(reason: reason)
     try await waitUntil("the session's own reattach to find no link", sourceLocation: sourceLocation) {
-        channels.refusedOpens > refused && !session.isAttached
+        channels.refusedOpens > refused && !session.isAttached && !session.isAttaching
     }
 }
 

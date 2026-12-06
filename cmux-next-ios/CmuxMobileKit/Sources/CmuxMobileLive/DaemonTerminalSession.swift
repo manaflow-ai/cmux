@@ -315,6 +315,8 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private var ended = false
     /// Attached to the surface now.
     public var isAttached: Bool { attached }
+    /// An attach is on its way (tests): ``reconnect()`` does nothing until it ends.
+    var isAttaching: Bool { attaching }
     /// Has been attached once (a later attach is a reattach).
     private var everAttached = false
     /// The Mac's name, for the connecting placeholder.

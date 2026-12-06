@@ -287,8 +287,11 @@ import Testing
             try await Task.sleep(for: .milliseconds(5)) // test: a scroll step's spacing
         }
         let reads = requests.count("_acpmux/events")
-        #expect(reads >= 2, "an ask after the delay never read again")
         #expect(reads <= 3, "\(reads) older reads in a second after a failure")
+        // The ask during the delay reads again once it ends. Waited for, not counted in the second: a
+        // loaded runner sent it after the second was over (T38: one read in the second).
+        await Self.waitUntil { requests.count("_acpmux/events") >= 2 }
+        #expect(requests.count("_acpmux/events") >= 2, "an ask after the delay never read again")
     }
 
     /// A chat that closes while an older read is on the wire (a slow link, a quiet Mac) stops

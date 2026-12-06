@@ -99,6 +99,7 @@ import Testing
         let store = AgentChatStore(source: hub.source(sessionID: session, summary: summary))
         await settle { store.pendingPermission != nil }
         let ask = try #require(store.pendingPermission)
+        let asking = try #require(store.turns.last).id
         #expect(store.turns.count == 3, "two earlier turns and the asking one")
         #expect(store.turns.dropLast().allSatisfy { $0.status == .completed })
         #expect(store.turns.contains { turn in turn.items.contains { if case .tool = $0 { true } else { false } } })
@@ -110,9 +111,12 @@ import Testing
         let allow = try #require(firstAllow)
         let beforeAllow = await reported.count(tab.id)
         store.respond(to: ask.request, option: allow)
-        await settle { store.turns.last?.status != .running && store.turns.last?.status != nil }
-        #expect(store.pendingPermission == nil)
-        #expect(store.turns.last?.status == .completed)
+        // The allowed turn runs to its end. Read by its id, not as the last turn: the open chat starts
+        // a turn by itself 0.1 to 0.3 s after one ends (the fake's auto turns), and that one may ask
+        // again; a loaded runner read the chat after it had (T38: the next turn's ask, still running).
+        await settle { store.turns.first { $0.id == asking }.map { $0.status != .running } ?? false }
+        #expect(store.turns.first { $0.id == asking }?.status == .completed)
+        #expect(store.pendingPermission?.request.id != ask.request.id, "the answered ask still shows")
         // The allowed turn's end moves the row to idle. Not "idle is the last report": an opened chat runs
         // turns by itself 0.1 to 0.3 s later (`opened`'s auto turns), and one that asks parks at waiting, so
         // a poll that missed the idle window on a busy host never saw it again.
