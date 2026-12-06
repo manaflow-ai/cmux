@@ -109,11 +109,11 @@ extension TabHandlers {
     }
 
     /// Move Tab to New Workspace, or to a New Window that shows the new workspace. On one of several
-    /// selected tabs every selected tab goes, in strip order (`movingTabs`).
+    /// selected tabs every selected tab goes, in strip order (`actingTabModels`).
     private static func moveToNewWorkspace(_ ctx: AppActionContext, _ invocation: ActionInvocation, newWindow: Bool) {
         guard let (tab, _) = ctx.daemonTab(invocation), ctx.connection() != nil else { return }
         if let reason = TabPromotion.refusal(tab: tab, services: ctx.services) { return ctx.registry.refuse(reason) }
-        let work: ActionWork = Task { [move = newWorkspaceMove(of: tab, with: ctx.movingTabs(invocation, tab), newWindow: newWindow, services: ctx.services)] in await move() }
+        let work: ActionWork = Task { [move = newWorkspaceMove(of: tab, with: ctx.actingTabModels(invocation, tab, movable: true), newWindow: newWindow, services: ctx.services)] in await move() }
         if !newWindow { ctx.registry.track(work) }
     }
 
