@@ -368,20 +368,22 @@ async fn retell_owner_phone_changed(
 /// saying the Web client it forwards for is the owner's own phone ([`attest_owner_phone`]).
 pub(super) const OWNER_PHONE: &str = "ownerPhone";
 
-/// Says on a request forwarded to a peer ([`mark_forwarded`] first, which drops any client's
-/// own claim) that it comes from the owner's own phone, by this daemon's pairing store for this
-/// request (`Pairing::own_phone`, `Pairing::full_access`), so the peer controls a Claude chat it
-/// started for that phone as this daemon does for its own (D13, `Hub::local_claude_refusal`).
-/// Leo, 2026-11-15, typing from his iPhone to a chat another of his machines started: "im still
-/// hitting the \"Only the cmux app on this Mac can control a Claude chat started on this
-/// mac...\" when i try to type from iphone".
+/// Says on a request held to the Web's rules and forwarded to a peer ([`mark_forwarded`] first,
+/// which drops any client's own claim) that it comes from the owner's own phone, by this daemon's
+/// pairing store (`Pairing::own_phone`, `Pairing::full_access`), so the peer controls a Claude
+/// chat it started for that phone as this daemon does (D13, `Hub::local_claude_refusal`). The
+/// phone served as the app's pane goes `via: app` without it, as the app does (T45). Leo,
+/// 2026-11-15, from his iPhone: "im still hitting the \"Only the cmux app on this Mac can
+/// control a Claude chat started on this mac...\" when i try to type from iphone".
 pub(super) fn attest_owner_phone(
     hub: &crate::hub::Hub,
     conn: &super::Conn,
     params: &Value,
     forwarded: &mut Value,
 ) {
-    let Some(device) = sending_device(conn, params).filter(|d| hub.pairing.own_phone(d)) else {
+    let web = control_of(conn.origin, conn.auth, params) == crate::hub::Control::Web;
+    let Some(device) = sending_device(conn, params).filter(|d| web && hub.pairing.own_phone(d))
+    else {
         return;
     };
     // The clock before the setting: a claim read before a narrowing is older than it.
