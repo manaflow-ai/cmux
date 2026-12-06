@@ -26,12 +26,12 @@
   --lg-foreground: var(--polish-ink);
   --glisse-field-bg: var(--lg-field-glass);
   --glisse-field-bg-hover: light-dark(
-    color-mix(in oklch, var(--lg-field-glass) 90%, black),
-    color-mix(in oklch, var(--lg-field-glass) 88%, white)
+    color-mix(in oklch, var(--lg-field-glass) 96%, black),
+    color-mix(in oklch, var(--lg-field-glass) 93%, white)
   );
   --glisse-field-bg-active: light-dark(
-    color-mix(in oklch, var(--lg-field-glass) 84%, black),
-    color-mix(in oklch, var(--lg-field-glass) 82%, white)
+    color-mix(in oklch, var(--lg-field-glass) 91%, black),
+    color-mix(in oklch, var(--lg-field-glass) 86%, white)
   );
   --glisse-field-shadow:
     inset 0 4px 10px var(--lg-field-inner),
@@ -299,11 +299,15 @@
 
 :root[data-settings-look="refined"] .settings .segmented,
 :root[data-settings-look="refined"] .settings .segment,
+:root[data-settings-look="refined"] .settings .crafted-seg,
+:root[data-settings-look="refined"] .settings .crafted-seg-item,
 :root[data-settings-look="refined"] .settings .bg-seg-ctrl,
 :root[data-settings-look="refined"] .settings .bg-seg-ctrl-btn,
+:root[data-settings-look="refined"] .settings .font-sample,
+:root[data-settings-look="refined"] .settings .row-managed,
 :root[data-settings-look="refined"] .settings .sidebar-more,
 :root[data-settings-look="refined"] .settings .more-options::before {
-  border-radius: var(--ds-radius-full, 999px); /* radius-allow: Glisse full-pill Settings segments and nav */
+  border-radius: var(--ds-radius-full, 999px); /* radius-allow: Glisse full-pill Settings segments, badges and nav */
 }
 
 /* ── Pop-up menus & combobox popovers: clean layering, crisp frosted glass, full-pill rows ────── */
