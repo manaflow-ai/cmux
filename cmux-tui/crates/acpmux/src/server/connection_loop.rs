@@ -116,6 +116,7 @@ pub(super) async fn serve_connection_from(
         client_requests: Default::default(),
         in_flight: in_flight::InFlight::counted(hub.requests_in_flight.clone()),
         chat_windows: Default::default(),
+        announces: Default::default(),
         wire,
         dual_principal,
         list_stream: link_v2.is_some(),
@@ -226,6 +227,9 @@ pub(super) async fn serve_connection_from(
                 );
             }
             Message::Request { id, method: m, mut params } => {
+                // A request can ask for state again (a reopened window, a new follow): what the
+                // gate remembers no longer says what the client holds (`announce_gate.rs`).
+                conn.announces.forget();
                 if m == method::MUX_SHUTDOWN {
                     tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: read");
                 }

@@ -919,6 +919,17 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
     }
 }
 
+/// Whether two checks observed the same thing: the rows equal but for when each was taken
+/// (`checked_at`, `latest_checked_at`), which a check always moves.
+pub(crate) fn same_observations(a: &[HarnessHealth], b: &[HarnessHealth]) -> bool {
+    let untimed = |row: &HarnessHealth| HarnessHealth {
+        checked_at: 0,
+        latest_checked_at: None,
+        ..row.clone()
+    };
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| untimed(x) == untimed(y))
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "tests.rs"]
 mod tests;

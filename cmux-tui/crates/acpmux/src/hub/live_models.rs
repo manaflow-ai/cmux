@@ -300,6 +300,9 @@ impl Hub {
         }
         self.wait_startup().await;
         let cfg = Arc::new(self.config.read().await.clone());
+        // The probe batch this runs in, if any (`model_probe.rs` `ProbeBatch`): each CLI's list runs
+        // in a sub-task of its own, which joins the batch, so the batch still announces once.
+        let batch = super::model_probe::ProbeBatch::current();
         let handles: Vec<_> = cfg
             .harnesses
             .iter()
@@ -310,7 +313,7 @@ impl Hub {
             .map(|(name, cli)| {
                 let hub = self.clone();
                 let cfg = cfg.clone();
-                tokio::spawn(async move {
+                super::model_probe::ProbeBatch::spawn_in(batch.clone(), async move {
                     // Nobody waits on it: one of the daemon's background CLI slots
                     // (`background_cli`), shared with the ACP probes, the harness check and
                     // auto-update; its CLI then runs at background priority.
@@ -331,7 +334,9 @@ impl Hub {
                 })
             })
             .collect();
-        if wait {
+        // In a batch the batch ends only after these: its one announce covers them. This task is
+        // the batch's own background task, so the wait holds no caller.
+        if wait || batch.is_some() {
             for handle in handles {
                 let _ = handle.await;
             }
@@ -417,6 +422,10 @@ impl Hub {
     /// `_acpmux/harnesses_changed` with the current harness names: a model
     /// list changed, so watchers read `_acpmux/models` again.
     pub(super) async fn announce_harnesses(&self) {
+        // A probe batch announces once, when it ends (`model_probe.rs` `ProbeBatch`).
+        if super::model_probe::ProbeBatch::mark() {
+            return;
+        }
         let cfg = self.config.read().await;
         let names: Vec<&String> = cfg.harnesses.keys().collect();
         self.send_harness_change(

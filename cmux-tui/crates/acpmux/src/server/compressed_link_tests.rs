@@ -80,6 +80,7 @@ async fn paging_server(
         stopped,
         Default::default(),
         wire.clone(),
+        Default::default(),
     );
     tokio::spawn(writer);
     let page = |n: usize| {
