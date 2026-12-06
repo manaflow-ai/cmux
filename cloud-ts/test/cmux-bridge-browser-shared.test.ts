@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { connect } from "node:net";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SharedBrowser, alive, answers, readShared, serveShared, sharedMachine, sharedProxyFile, sharedUsername } from "../apps/cmux-bridge/src/browser-shared.ts";
+import { SharedBrowser, accepts, alive, daemonOf, ownerFromEnv, answers, readShared, serveShared, sharedMachine, sharedProxyFile, sharedUsername } from "../apps/cmux-bridge/src/browser-shared.ts";
 import { BrowserProxy, type Tunnel } from "../apps/cmux-bridge/src/browser.ts";
 import { selfCommand, sharedBrowserFromEnv } from "../apps/cmux-bridge/src/config.ts";
 
@@ -127,30 +127,30 @@ test("the proxy ends by itself: another has its file, the file is gone, or its d
   // Its daemon lives: it stays, however long.
   writeFileSync(`${file}.owner`, String(process.pid));
   now += 86_400_000;
-  served.check();
+  await served.check();
   expect(exits).toEqual([]);
   // The daemon is gone (no process has this id): it waits two minutes for a tab it never served, then ends.
   writeFileSync(`${file}.owner`, "2147483646");
   expect(alive(2147483646)).toBe(false);
   now += 119_000;
-  served.check();
+  await served.check();
   expect(exits).toEqual([]);
   now += 2_000;
-  served.check();
+  await served.check();
   expect(exits).toEqual([0]);
 
   // Another proxy took the file.
   const other = await serveShared(file, echoDial([]), { exit: (c) => exits.push(c + 10), pollMs: 3_600_000 });
   if (other === "served-by-another") throw new Error("not started");
   writeFileSync(file, JSON.stringify({ ...readShared(file)!, pid: 2147483646 }));
-  other.check();
+  await other.check();
   expect(exits).toEqual([0, 10]);
 
   // The state folder was removed.
   const third = await serveShared(file, echoDial([]), { exit: (c) => exits.push(c + 20), pollMs: 3_600_000 });
   if (third === "served-by-another") throw new Error("not started");
   rmSync(file);
-  third.check();
+  await third.check();
   expect(exits).toEqual([0, 10, 20]);
 });
 
@@ -211,3 +211,59 @@ test("started for real: a process of its own, not left under the one that starte
   for (let i = 0; i < 50 && alive(at.pid); i++) await new Promise((r) => setTimeout(r, 100));
   expect(alive(at.pid)).toBe(false);
 }, 60_000);
+
+test("the proxy follows the daemon, not the agent host a chat's bridge runs under", () => {
+  // What `ps` shows for a bridge of the app: bridge -> `cmux acp __agent-host` (ends with the idle chat) -> daemon.
+  const table: Record<number, { ppid: number; command: string }> = {
+    300: { ppid: 200, command: "/Applications/cmux.app/Contents/Resources/bin/cmux acp __agent-host" },
+    200: { ppid: 100, command: "/Applications/cmux.app/Contents/Resources/bin/acpmux daemon run --ready-fd 3" },
+    100: { ppid: 1, command: "/Applications/cmux.app/Contents/MacOS/cmux" },
+  };
+  const lookup = (pid: number) => table[pid];
+  expect(daemonOf(300, lookup)).toBe(200);
+  // Started by something else (a shell, a test): its parent, as before.
+  expect(daemonOf(200, lookup)).toBe(200);
+  // An agent host whose parent is gone already (adopted by launchd), and a parent `ps` cannot show: the parent.
+  expect(daemonOf(301, (pid) => (pid === 301 ? { ppid: 1, command: "cmux acp __agent-host" } : undefined))).toBe(301);
+  expect(daemonOf(999, () => undefined)).toBe(999);
+  // For real: this test's parent is no agent host.
+  expect(daemonOf(process.ppid)).toBe(process.ppid);
+});
+
+test("a bridge of the app names its daemon's socket as the owner, and the proxy lives while that accepts", async () => {
+  // The shipped app's agent host is not the daemon's child: only the socket names the daemon.
+  expect(ownerFromEnv({ ACPMUX_SOCKET: "/tmp/x/acpmux.sock" }, 300)).toEqual({ socket: "/tmp/x/acpmux.sock" });
+  expect(ownerFromEnv({}, process.ppid)).toBe(process.ppid);
+  expect(ownerFromEnv({ ACPMUX_SOCKET: "relative.sock" }, process.ppid)).toBe(process.ppid);
+  expect(sharedBrowserFromEnv({ CMUX_CLOUD_V2_URL: "https://cloud.test", CMUX_CLOUD_V2_STATE: "/state", ACPMUX_SOCKET: "/tmp/x/acpmux.sock" })?.owner).toEqual({ socket: "/tmp/x/acpmux.sock" });
+
+  const dir = mkdtempSync(join(tmpdir(), "cv2-shared-"));
+  const file = join(dir, "browser-proxy-o.json");
+  const socket = join(dir, "d.sock");
+  const daemon = createServer((c) => c.destroy());
+  await new Promise<void>((r) => daemon.listen(socket, r));
+  expect(await accepts(socket)).toBe(true);
+
+  const browser = new SharedBrowser({ file, start: () => {}, fallback: new BrowserProxy(echoDial([])), owner: { socket }, waitMs: 50 });
+  await browser.route("m_1");
+  expect(readFileSync(`${file}.owner`, "utf8")).toBe(`sock:${socket}`);
+  browser.close();
+
+  // The chat's bridge and its agent host are long gone; the daemon is up: the proxy stays however long it idles.
+  let exited: number | undefined;
+  let at = 0;
+  const served = await serveShared(file, echoDial([]), { exit: (c) => (exited = c), pollMs: 3_600_000, idleMs: 1000, now: () => at });
+  if (served === "served-by-another") throw new Error("not served");
+  at = 10_000_000;
+  await served.check();
+  expect(exited).toBeUndefined();
+  // The daemon is gone (the app quit): the proxy ends once nothing has used it for its idle time.
+  await new Promise<void>((r) => daemon.close(() => r()));
+  expect(await accepts(socket)).toBe(false);
+  await served.check();
+  expect(exited).toBeUndefined();
+  at += 1000;
+  await served.check();
+  expect(exited).toBe(0);
+  rmSync(dir, { recursive: true, force: true });
+});

@@ -67,6 +67,10 @@ extension WorkspaceTabsSource {
     /// is gone (`paletteDismissed`).
     public func pick(_ command: PaletteCommand) {
         guard command.isEnabled else { return }
+        #if DEBUG
+        // Only the prototype palette styles (Command Palette Style, DEBUG) read recents.
+        PaletteRecents.note(command.id)
+        #endif
         if command.navigates {
             pendingPaletteRun = nil
             palette = nil
@@ -204,7 +208,7 @@ extension WorkspaceTabsSource {
         guard let backend = attentionBackend else { return }
         let macs = Array(Set(store.activeWorkspaces.map(\.macID))).sorted()
         let place = kind == .unread ? backend.latestUnreadTab(on: macs) : backend.lastPromptedTab(on: macs)
-        guard let place, store.workspace(id: place.workspaceID)?.tabs.contains(where: { $0.id == place.tabID }) == true else {
+        guard let place, store.workspace(id: place.workspaceID)?.tabStubs.contains(where: { $0.id == place.tabID }) == true else {
             return show(kind == .unread ? TabAttentionPlace.noUnread : TabAttentionPlace.noPrompt)
         }
         go(toTab: place.tabID, in: place.workspaceID)
@@ -261,7 +265,7 @@ extension WorkspaceTabsSource {
     /// screen (`new-browser-tab {url, pane}`), a terminal with the command typed, or a new
     /// agent chat that sends the prompt.
     func submitText(_ meaning: NewTabText) {
-        if let pending = pendingTabTitle { return show("Still opening \(pending). Try again once it's open.") }
+        if let pending = pendingTabTitle { return show(Self.stillOpening(pending)) }
         switch meaning {
         case .none: return
         case .address(let url):
