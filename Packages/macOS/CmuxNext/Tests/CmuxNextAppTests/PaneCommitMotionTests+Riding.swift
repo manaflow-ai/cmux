@@ -64,41 +64,56 @@ extension PaneCommitMotionTests {
         #expect(!asks || !harness.root.advanceFrame(Self.dt) || !harness.root.advanceFrame(Self.dt), "frames run on after a split with the motion off")
     }
 
-    /// This pane rides: the app's own content area with the app's own terminal host as the top view that fills it.
-    /// A view of another kind that fills the area over the terminal stops the ride; a hidden one, and one that
-    /// covers a part of the area, do not.
+    /// An external unhosted child window view: opts out of commit-motion riding because the clip cannot cut its window.
+    final class OwnWindowView: NSView, PaneContentOwnWindow {
+        var drawsInOwnWindow = true
+    }
+
+    /// Riding is default-on for all in-window pane views with non-degenerate (`>= 1x1 pt`) area. Only views drawing
+    /// in an external window (`PaneContentOwnWindow.drawsInOwnWindow == true`) or degenerate `< 1 pt` areas opt out.
     @Test func aPaneWhoseAreaShowsATerminalRides() {
         let (view, area) = Self.content()
         let terminal = TerminalHostView()
         terminal.frame = area.bounds
         area.addSubview(terminal)
         #expect(view.paneRidesCommitMotion, "a terminal's host fills the pane's content area and the pane does not ride")
-        let cover = NSView(frame: area.bounds)
-        area.addSubview(cover)
-        #expect(!view.paneRidesCommitMotion, "a view of another kind fills the area over the terminal and the pane rides")
-        cover.isHidden = true
-        #expect(view.paneRidesCommitMotion, "a hidden view over the terminal stops the ride")
-        cover.isHidden = false
-        cover.frame = CGRect(x: 0, y: 0, width: area.bounds.width, height: 30)
-        #expect(view.paneRidesCommitMotion, "a bar over a part of the terminal stops the ride")
+        let inWindowCover = NSView(frame: area.bounds)
+        area.addSubview(inWindowCover)
+        #expect(view.paneRidesCommitMotion, "an in-window view filling the area should ride by default")
+        let ownWindow = OwnWindowView(frame: area.bounds)
+        area.addSubview(ownWindow)
+        #expect(!view.paneRidesCommitMotion, "a view drawing in its own window fills the area over the terminal and the pane rides")
+        #expect(view.paneCommitMotionOptOutReason?.contains("draws in own window") == true)
+        ownWindow.isHidden = true
+        #expect(view.paneRidesCommitMotion, "a hidden own-window view over the terminal stops the ride")
+        ownWindow.isHidden = false
+        ownWindow.drawsInOwnWindow = false
+        #expect(view.paneRidesCommitMotion, "an own-window view currently hosted in-window should ride")
+        ownWindow.drawsInOwnWindow = true
+        ownWindow.frame = CGRect(x: 0, y: 0, width: area.bounds.width, height: 30)
+        #expect(view.paneRidesCommitMotion, "a bar over only part of the area stops the ride")
+        inWindowCover.isHidden = true
         terminal.isHidden = true
-        #expect(!view.paneRidesCommitMotion, "the area shows no terminal, it waits for none, and the pane rides")
+        #expect(!view.paneRidesCommitMotion, "an area whose visible direct subview draws in its own window should not ride")
+        ownWindow.isHidden = true
+        #expect(view.paneRidesCommitMotion, "a non-degenerate empty in-window area should ride by default")
     }
 
-    /// A split's new terminal pane shows only its ground in the frame of its key: its area waits for the terminal.
-    /// It rides. An area that shows nothing and waits for no terminal does not.
+    /// Non-degenerate areas and plain in-window views ride by default; degenerate `< 1 pt` areas opt out with a reason.
     @Test func aPaneThatWaitsForItsTerminalRides() {
         let (view, area) = Self.content()
-        #expect(!view.paneRidesCommitMotion, "an area that shows nothing and waits for no terminal rides")
+        #expect(view.paneRidesCommitMotion, "a non-degenerate empty area should ride by default")
         area.waitingGround = CGColor(gray: 0.1, alpha: 1)
         #expect(view.paneRidesCommitMotion, "an area that waits for its terminal does not ride")
-        #expect(!NSView(frame: view.frame).paneRidesCommitMotion, "a view of no known kind rides")
+        #expect(NSView(frame: view.frame).paneRidesCommitMotion, "a non-degenerate plain in-window view should ride by default")
+        #expect(!NSView(frame: .zero).paneRidesCommitMotion, "a degenerate 0x0 view should opt out of riding")
+        #expect(NSView(frame: .zero).paneCommitMotionOptOutReason?.contains("degenerate area") == true)
+        area.frame = CGRect(x: 0, y: 0, width: 400, height: 0.5)
+        #expect(!view.paneRidesCommitMotion, "an area shorter than 1 pt should opt out of riding")
     }
 
-    /// An act whose panes do not all ride shows in one frame. The pane whose rect changes has a content area with a
-    /// view of another kind on top (a page's stand-in): it is the pane that gives its room at a split, and the pane
-    /// that takes the room at a close. No pane moves, the frame that shows the act has its layout alone (the closed
-    /// pane is hidden in it), and no frame runs on.
+    /// An act whose panes do not all ride (one draws in its own unhosted window) shows in one frame. No pane moves,
+    /// the frame that shows the act has its layout alone (the closed pane is hidden in it), and no frame runs on.
     @Test(arguments: [PaneCommitMotionTests.split, PaneCommitMotionTests.close])
     func anActWithAPaneThatDoesNotRideShowsInOneFrame(_ act: Act) throws {
         var placed = false
@@ -106,7 +121,7 @@ extension PaneCommitMotionTests {
             guard let content = harness.provider.contents[Commit.left] else { return }
             let area = PaneContentAreaView(frame: content.bounds)
             area.autoresizingMask = [.width, .height]
-            let page = NSView(frame: area.bounds)
+            let page = OwnWindowView(frame: area.bounds)
             page.autoresizingMask = [.width, .height]
             area.addSubview(page)
             content.addSubview(area)
@@ -115,7 +130,7 @@ extension PaneCommitMotionTests {
         defer { begun.harness.window.closeAfterTest() }
         try #require(placed, "SETUP: the pane has no content")
         let rides = begun.harness.provider.contents[Commit.left]?.paneRidesCommitMotion
-        try #require(rides == false, "SETUP: a pane whose area shows a view of another kind rides: \(String(describing: rides))")
+        try #require(rides == false, "SETUP: a pane whose area shows an own-window view rides: \(String(describing: rides))")
         #expect(begun.harness.root.context.movesPanesAtCommit, "SETUP: the motion is off")
         #expect(begun.new.isShown(by: Commit.shown(begun.screen)), "the first frame after the act does not show its layout alone: \(Commit.shown(begun.screen).panes)")
         #expect(!Self.inFlight(begun.screen), "a pane has a move on its layer in an act with a pane that does not ride")

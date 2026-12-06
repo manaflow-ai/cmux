@@ -50,10 +50,13 @@ pub(crate) fn open(socket: &Path, within: Duration) -> io::Result<Opened> {
     let deadline = Instant::now() + within;
     let runtime =
         tokio::runtime::Builder::new_current_thread().enable_io().enable_time().build()?;
-    let upgraded = block_on(&runtime, bounded(deadline, async {
-        let (reader, writer) = tokio::net::UnixStream::connect(socket).await?.into_split();
-        tokio_list::open(reader, writer).await
-    }))?;
+    let upgraded = block_on(
+        &runtime,
+        bounded(deadline, async {
+            let (reader, writer) = tokio::net::UnixStream::connect(socket).await?.into_split();
+            tokio_list::open(reader, writer).await
+        }),
+    )?;
     Ok(match upgraded {
         Upgraded::List(connection) => Opened::List(Source { runtime, connection, deadline }),
         // The halves are dropped here: the v1 path opens its own connection.
@@ -90,15 +93,18 @@ impl Source {
         mut each: impl FnMut(Vec<Summary>) -> ControlFlow<()>,
     ) -> io::Result<()> {
         let Self { runtime, connection, deadline } = self;
-        block_on(runtime, bounded(*deadline, async {
-            let mut reading = connection.read(Read::Walk { view, filter }).await?;
-            while let Some(page) = reading.next().await? {
-                if each(page.rows).is_break() {
-                    break;
+        block_on(
+            runtime,
+            bounded(*deadline, async {
+                let mut reading = connection.read(Read::Walk { view, filter }).await?;
+                while let Some(page) = reading.next().await? {
+                    if each(page.rows).is_break() {
+                        break;
+                    }
                 }
-            }
-            Ok(())
-        }))
+                Ok(())
+            }),
+        )
     }
 }
 
@@ -155,21 +161,26 @@ impl Family for Source {
         each: &mut dyn FnMut(FamilyPage) -> ControlFlow<()>,
     ) -> io::Result<()> {
         let Self { runtime, connection, deadline } = self;
-        block_on(runtime, bounded(*deadline, async {
-            let mut reading = connection.read(Read::Family { root: root.clone(), cold }).await?;
-            while let Some(page) = reading.next().await? {
-                let deeper = page
-                    .deeper
-                    .iter()
-                    .map(|key| RowKey::new(&*key.origin, &*key.chat_id))
-                    .collect();
-                let page = FamilyPage { rows: page.rows, cold_unread: page.cold_unread, deeper };
-                if each(page).is_break() {
-                    break;
+        block_on(
+            runtime,
+            bounded(*deadline, async {
+                let mut reading =
+                    connection.read(Read::Family { root: root.clone(), cold }).await?;
+                while let Some(page) = reading.next().await? {
+                    let deeper = page
+                        .deeper
+                        .iter()
+                        .map(|key| RowKey::new(&*key.origin, &*key.chat_id))
+                        .collect();
+                    let page =
+                        FamilyPage { rows: page.rows, cold_unread: page.cold_unread, deeper };
+                    if each(page).is_break() {
+                        break;
+                    }
                 }
-            }
-            Ok(())
-        }))
+                Ok(())
+            }),
+        )
     }
 }
 

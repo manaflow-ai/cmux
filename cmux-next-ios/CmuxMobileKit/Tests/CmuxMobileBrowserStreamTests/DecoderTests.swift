@@ -199,6 +199,62 @@ import VideoToolbox
         #expect(thawed != first)
     }
 
+    /// I30: a picture's size becomes the layer's only as it draws, and the host gets the
+    /// picture that was on the layer to hold meanwhile. The size used to change on the decode
+    /// queue before the host's main-thread turn, so a layout in between (the keyboard's rise
+    /// lays the page out every frame) shaped the layer for the Mac's shorter picture while the
+    /// taller one was still on it, and that one, fitted in, lost width for a moment (a UI test
+    /// caught 238 of 402 pt on an iPhone 17 Pro); the layer also draws a new picture a frame or
+    /// more after the layout (227 of 390 pt on an iPhone 16e), which the held picture covers.
+    @Test(.timeLimit(.minutes(1))) func aNewSizeIsTheLayersOnlyOnceItDraws() async throws {
+        let tall = try Self.encode(frames: 1, width: 320, height: 240)
+        let short = try Self.encode(frames: 1, width: 320, height: 160)
+        try #require(tall.count == 1 && short.count == 1)
+        let decoder = BrowserVideoDecoder()
+        let pending = PendingDraws()
+        decoder.setPictureResize { size, previous, draw in
+            pending.lock.withLock { pending.draws.append(.init(size: size, previous: previous?.size, draw: draw)) }
+        }
+
+        decoder.submit(frame: 0, accessUnit: tall[0], keyframe: true, receivedMicros: 0, ageMicros: nil)
+        let first = try await pending.next(1)
+        #expect(first.size == CGSize(width: 320, height: 240))
+        #expect(first.previous == nil, "no picture was on the layer before the first")
+        #expect(decoder.pictureSize == nil, "nothing is on the layer before the first picture draws")
+        first.draw()
+        #expect(decoder.pictureSize == CGSize(width: 320, height: 240))
+
+        decoder.submit(frame: 1, accessUnit: short[0], keyframe: true, receivedMicros: 0, ageMicros: nil)
+        let second = try await pending.next(2)
+        #expect(second.size == CGSize(width: 320, height: 160))
+        // The host holds the taller picture over the layer until the layer shows the shorter one.
+        #expect(second.previous == CGSize(width: 320, height: 240))
+        // A layout now, before the host's turn, still lays the layer out for the taller picture.
+        #expect(decoder.pictureSize == CGSize(width: 320, height: 240))
+        second.draw()
+        #expect(decoder.pictureSize == CGSize(width: 320, height: 160))
+    }
+
+    final class PendingDraws: @unchecked Sendable {
+        struct Pending {
+            let size: CGSize
+            /// The size of the picture handed over to hold (nil: none).
+            let previous: CGSize?
+            let draw: BrowserVideoDecoder.Draw
+        }
+        let lock = NSLock()
+        var draws: [Pending] = []
+
+        /// The `count`th picture handed to the host for a layout.
+        func next(_ count: Int) async throws -> Pending {
+            for _ in 0..<200 where lock.withLock({ draws.count }) < count {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let found: Pending? = lock.withLock { draws.count >= count ? draws[count - 1] : nil }
+            return try #require(found)
+        }
+    }
+
     /// Thawing with nothing held draws nothing new.
     @Test(.timeLimit(.minutes(1))) func thawingWithNothingHeldKeepsThePicture() async throws {
         let units = try Self.encode(frames: 1, width: 320, height: 240)

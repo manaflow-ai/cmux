@@ -36,7 +36,7 @@ extension PageWebView {
     ///   - content: The host's page content.
     ///   - host: The view that holds `content`; the pane around it clips the lifted point.
     public static func clipChromiumFrame(of content: NSView, in host: NSView) {
-        let lift: CGFloat = (content as? PageWebView)?.showsChromium == true ? chromiumFrameBand : 0
+        let lift: CGFloat = (content as? PageWebView)?.engineDecision.engine == .cef ? chromiumFrameBand : 0
         for top in host.constraints where top.firstItem === content && top.firstAttribute == .top
             && top.secondItem === host && top.secondAttribute == .top && top.constant != -lift {
             top.constant = -lift

@@ -62,7 +62,7 @@ PUSH_SLOT_JOBS = {
     # One slot per signer Mac (docs/ci/nightly-workflow-notes.md#note-33); no picked host takes the run's own
     # slot, never a shared one (#70704).
     "nightly-next-one": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
-                        "inputs.nightly_next_loop_retry != '') && (vars.NIGHTLY_NEXT_SLOTS == '2' && vars.CI_NIGHTLY_MINI == '' && format('nightly-next-one-push-{0}', "
+                        "inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && vars.CI_NIGHTLY_MINI == '' && format('nightly-next-one-push-{0}', "
                         "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
                         "needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || "
                         "format('nightly-next-one-{0}', github.run_id) }}",
@@ -97,7 +97,7 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
     top = document["concurrency"]["group"]
     # The nightly-next branch is the expression's first operand, so no other branch can win first. A
     # nightly-next push shares one group, so a waiting push run is replaced by a newer one and only the
-    # newest head builds and signs (Leo, 2026-11-05: "why do multiple merges even build the f***ing
+    # newest head builds and signs (Leo, 2026-11-05: "why do multiple merges even build the
     # nightlies anyway?"); the loop's own retry (nightly_next_loop_retry) joins it, and every other
     # nightly-next run stays run-scoped, among them the tail a loop run dispatches after its GitHub release
     # (nightly_next_post_publish), so nothing replaces that tail and it never holds the push group. Only the

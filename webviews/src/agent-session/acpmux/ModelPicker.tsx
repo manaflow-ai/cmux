@@ -81,6 +81,7 @@ import { CLAUDE_STDIO_KIND, type HarnessChoice, uniqueHarnesses, withoutVendor }
 import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import type { ClaudeConnectRowProps } from "./claudeConnect";
 import { CloudServedContext, cloudPickerState, cloudPickerFamily, cloudPickerReason } from "./cloudServed";
+import { includedFirst } from "./cloudV2Inference";
 import { pickerHeightBounds, cloudPickerFloor, rememberLocalPickerHeight } from "./modelPickerLayout";
 import { focusRoute } from "../../ui/focusRoute";
 import { intl } from "../../ui/intl";
@@ -98,6 +99,8 @@ type ModelChoice = {
   fast?: boolean;
   /** The catalog release an alias row stands for, named by the curated list. */
   release?: string;
+  /** The plan's included model on Cloud: its note ("Included with your plan · zero data retention"); it leads. */
+  included?: string;
   /** Compact menu's one row for a model several providers serve: each provider's row. */
   offers?: (ModelChoice & { provider: string })[];
   /** The provider the row lands ("OpenRouter"), for a harness routing to several. */
@@ -135,12 +138,19 @@ function quickSections(
   const { latest, older } = sectionsFor(entry, lang);
   const all = groupChoices([...latest, ...older], model).filter(usable);
   // The harness's lines in its order, each line's bigger version first (relevantModels.ts).
-  return relevantModelSections(all, entry?.top, model);
+  const sections = relevantModelSections(all, entry?.top, model);
+  const led = includedFirst(sections.shown, sections.more);
+  // The compact row has one line: the note rides as the row's tag.
+  return {
+    shown: led.shown.map((choice) => (choice.included && !choice.tag ? { ...choice, tag: choice.included } : choice)),
+    more: led.more,
+  };
 }
 
 const choiceName = (choice: { name: string }) => choice.name;
 /// Rows the picker's order never moves: the agent's Default and models the person can't pick.
-const fixedChoice = (choice: ModelChoice) => !!choice.unavailable || !!choice.defaultChoice || isDefaultChoice(choice);
+const fixedChoice = (choice: ModelChoice) =>
+  !!choice.unavailable || !!choice.defaultChoice || !!choice.included || isDefaultChoice(choice);
 
 /// A harness's models, each once: curated top models, else each family's newest (`latest`), then
 /// the rest (`older`, under More models). The agent-owned default sentinel is not selectable.
@@ -186,14 +196,16 @@ function sectionsFor(
         ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
         ...(model.fast !== undefined ? { fast: model.fast } : {}),
         ...(model.release ? { release: model.release } : {}),
+        ...(model.included ? { included: model.included } : {}),
       },
     ];
   });
   const curated = curatedSections(modelSections(choices, entry.name), entry.top);
   // Each line's bigger version first, in the place the list gave the line (modelRank.ts).
-  const { shown: latest, more: older } = newestFirstInPlaces(curated.latest, curated.older, choiceName, {
+  const placed = newestFirstInPlaces(curated.latest, curated.older, choiceName, {
     fixed: fixedChoice,
   });
+  const { shown: latest, more: older } = includedFirst(placed.shown, placed.more);
   const sections = { latest, older };
   choiceCache.set(entry, { lang, sections });
   return sections;
@@ -437,6 +449,8 @@ type ModelRowProps = {
   mark?: string;
   /** Searched effort and fast mode the pick lands with ("High · Fast"). */
   combo?: string;
+  /** The plan's included model: what it costs and its data tier, beside the name. */
+  note?: string;
   unavailable?: string;
   /** Why the row is disabled, its tooltip. */
   reason?: string;
@@ -467,6 +481,7 @@ const ModelRow = memo(function ModelRow({
   showMark,
   mark,
   combo,
+  note,
   unavailable,
   reason,
   update,
@@ -500,6 +515,11 @@ const ModelRow = memo(function ModelRow({
         <span className="acpmux-menu-label min-w-0 truncate">{name}</span>
         {used && <UsedMark look={used} />}
         <span className="flex-1" />
+        {note && (
+          <span className="min-w-0 shrink truncate text-detail text-dim" data-included-note="">
+            {note}
+          </span>
+        )}
         {combo !== undefined && <span className="acpmux-mp-combo flex-none text-detail text-dim">{combo}</span>}
         {unavailable && !update && <span className="flex-none text-detail text-dim">{unavailable}</span>}
       </PickerOption>
@@ -759,7 +779,7 @@ export function ModelPicker(props: ModelPickerProps) {
   const newTab = useContext(OnNewTab);
   /// The chat's agent CLI has an update (hq#2569 #12): a row in the menu and the picker and a line
   /// in the chip's tooltip, never a banner over the chat. Never a dot on the chip: drawn between the
-  /// model and its effort it read "Opus 5.5 • Medium" (Leo 2026-10-21: "WE FUCKING HATE THE DOT").
+  /// model and its effort it read "Opus 5.5 • Medium" (Leo 2026-10-21: "We hate the dot").
   const update = useUpdateOffer();
   /// Every agent CLI with an update (Leo 2026-11-12, ask-3fdf0982ec): drawn where `update` was.
   const updates = useHarnessUpdates();
@@ -2554,6 +2574,7 @@ export function ModelPicker(props: ModelPickerProps) {
                                   .join(" · ")
                               : undefined
                           }
+                          {...(model.included ? { note: model.included } : {})}
                           unavailable={model.unavailable ? unavailableText : undefined}
                           reason={model.unavailable}
                           update={

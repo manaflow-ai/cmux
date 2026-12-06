@@ -55,8 +55,6 @@ fn signed_out_order() {
             "showMainWindow",
             "newTab",
             "home.show",
-            "home.messageChiefPet",
-            "palette.quickAgentChat",
             "-",
             "sendFeedback",
             "help.documentation",

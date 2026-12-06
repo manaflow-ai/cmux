@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "error.terminalNotAgent" : {
+      "comment" : "Agent pane: why a chat could not take its conversation from a terminal: the program in front in that terminal is not the agent",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux could not find the agent in the terminal. Quit it there, then switch again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر على cmux العثور على الوكيل في الطرفية. أنهِه هناك ثم بدّل مرة أخرى."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux konnte den Agenten im Terminal nicht finden. Beende ihn dort und wechsle dann erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux no encontró el agente en el terminal. Ciérralo allí y vuelve a cambiar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux n’a pas trouvé l’agent dans le terminal. Quittez-le là-bas, puis basculez à nouveau."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux はターミナル内のエージェントを見つけられませんでした。ターミナルで終了してから、もう一度切り替えてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux가 터미널에서 에이전트를 찾지 못했습니다. 터미널에서 종료한 다음 다시 전환하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 在终端中找不到代理。请在那里退出它，然后再切换。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 在終端機中找不到代理。請在那裡結束它，然後再切換。"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux nije pronašao agenta u terminalu. Zatvorite ga tamo, pa prebacite ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux kunne ikke finde agenten i terminalen. Afslut den der, og skift igen."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux non ha trovato l’agente nel terminale. Chiudilo lì, poi passa di nuovo."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux រកមិនឃើញភ្នាក់ងារនៅក្នុងទែមីណាល់ទេ។ សូមបិទវានៅទីនោះ រួចប្ដូរម្ដងទៀត។"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux fant ikke agenten i terminalen. Avslutt den der, og bytt igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux nie znalazł agenta w terminalu. Zakończ go tam, a potem przełącz ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cmux não encontrou o agente no terminal. Encerre-o lá e alterne novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux не нашёл агента в терминале. Завершите его там и переключитесь снова."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux ไม่พบเอเจนต์ในเทอร์มินัล ออกจากเอเจนต์ที่นั่น แล้วสลับอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux terminaldeki ajanı bulamadı. Onu orada kapatın, sonra yeniden geçiş yapın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux не знайшов агента в терміналі. Завершіть його там, а потім перемкніться знову."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux không tìm thấy tác tử trong terminal. Hãy thoát nó ở đó rồi chuyển lại."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
