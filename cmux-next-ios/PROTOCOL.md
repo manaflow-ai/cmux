@@ -1820,7 +1820,7 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   from <Mac>?" alert, or Always Allow for that Mac in Settings > Browser >
   Sign-ins from Macs). The phone opens it only after that consent, never for
   a Mac whose choice is Never Allow, and only when `version` lists
-  `site-data-handoff-v1` (the Mac's switch is on; on by default since 2026-12-06). hostd
+  `site-data-handoff-v1` (the Mac's switch is on; off by default). hostd
   checks the tab is a browser tab `list-workspaces` lists now (as a remote
   client, so incognito workspaces are hidden) on that site, asks the app to
   read the store (`need_site_data`, below), refuses an incognito tab or the
@@ -2200,7 +2200,7 @@ The phone's link line names the path: "WireGuard direct", "WireGuard relay
 
 When cmux is not running on a Mac (the person quit it, it crashed, or the Mac restarted and nobody
 opened it), a phone the person allowed on that Mac can start it in the background. The Mac setting
-**Let Your Phone Start cmux** (`mobile.startFromPhone`, on by default since 2026-12-06) controls it; it applies only
+**Let Your Phone Start cmux** (`mobile.startFromPhone`, off by default) turns it on; it applies only
 while `mobile.allowIPhoneConnections` is on and an account is signed in. Security: SECURITY.md
 "Starting cmux from a phone".
 

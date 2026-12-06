@@ -1,4 +1,4 @@
-# Let Your Phone Start cmux (`mobile.startFromPhone`, on by default since 2026-12-06) and Stay Awake While a Phone Is Connected (`phone.keepAwakeWhileConnected`, off by default)
+# Let Your Phone Start cmux (`mobile.startFromPhone`, off by default) and Stay Awake While a Phone Is Connected (`phone.keepAwakeWhileConnected`, off by default)
 
 - Section: Mobile; Sessions
 - Mac sends: `standby: true` in every Mac listing and presence while the Mac's standby helper is connected (PROTOCOL.md "Starting cmux from a phone"); the phone sends `POST /v1/devices/:id/wake`, signed with its identity key

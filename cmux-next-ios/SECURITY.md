@@ -471,14 +471,11 @@ signed in as it is on the Mac (`site_data.rs`, PROTOCOL.md `site-data`; hq RFD
 it is gated twice: on the Mac and by the person on the phone.
 
 - **The Mac's gate.** Settings > Mobile > Share Cookies and Site Data on iPhone
-  (`mobile.siteDataHandoff`), on by default. Aziz, owner of the iPhone app, set
-  the Mac's default to on on 2026-12-06: "Everything should be allowed by
-  default", "except for the act of approving a phone to be a remote control to
-  the mac ofc". The phone's own ask below is unchanged, so no cookie leaves the
-  Mac before the person allows it on the phone. When the person turns the
-  switch off (or MDM sets it false) hostd refuses every ask (`off`) and lists
-  only `site-data-switch-v1`, so the phone never asks the person and says once,
-  in one line, that the switch is off on that Mac.
+  (`mobile.siteDataHandoff`), off by default. While it is off hostd refuses
+  every ask (`off`) and lists only `site-data-switch-v1`, so the phone never
+  asks the person and says once, in one line, that the switch is off on that
+  Mac. Whether to turn the Mac's default on is Leo's decision (the TBD list);
+  this change does not flip it.
 - **The person's consent on the phone, per Mac.** Before a page's first load
   the phone asks "Use your sign-in from <Mac>?" naming the Mac and the site:
   Allow (this page), Always Allow (every page from this Mac), Don't Allow
@@ -1887,13 +1884,12 @@ Policy: the `daemon` lane adds `notification-reply` with only `notification`,
 over-long text); hostd's mailbox applies a reply through the same policy as a
 link request.
 
-## Starting cmux from a phone (`mac-standby-v1`, 2026-12-04, on by default since 2026-12-06)
+## Starting cmux from a phone (`mac-standby-v1`, 2026-12-04, off by default)
 
 A paired phone can start cmux on a Mac where it is not running (PROTOCOL.md "Starting cmux from a
-phone"). Settings > Mobile > Let Your Phone Start cmux (`mobile.startFromPhone`) turns it on or off.
-Decided by Aziz (iOS owner), 2026-12-04; he set the default to on on 2026-12-06 ("Everything should
-be allowed by default", except approving a phone). Only a phone the person approved on the Mac can
-use it, and an explicit off in `cmux-next.json` or from MDM keeps it off.
+phone"). It is a new thing a phone can make a Mac do, so it is off until the person turns on
+Settings > Mobile > Let Your Phone Start cmux (`mobile.startFromPhone`). Decided by Aziz (iOS
+owner), 2026-12-04.
 
 | Rule 2 question | Answer |
 | --- | --- |
