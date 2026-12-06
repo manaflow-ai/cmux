@@ -186,7 +186,7 @@ mark {
    hidden takes its new look at once, as a list drawn fresh did, with no transition in the frame of the
    key that ends the search. Important: the looks' own transitions (look.css, layout.css) are more
    specific. */
-.section-list[data-shown-again] :is(.section-link, .sidebar-more-chevron, .sidebar-more-links) {
+.section-list[data-shown-again] :is(.section-link, .sidebar-more, .sidebar-more-chevron, .sidebar-more-links) {
   transition: none !important;
 }
 

@@ -96,7 +96,8 @@ export const SectionList = memo(function SectionList({
   // The frames the list shows again in, after a search: the list kept its boxes and their styles
   // while hidden (styles.css), so what changed meanwhile (the shown page's mark, More opening or
   // closing as it shows) would move in a transition in the frame of the key that ends the search.
-  // Marked, it takes its new look at once, as a list drawn fresh did (searchKeepsList.test).
+  // Marked, it takes its new look at once, as a list drawn fresh did (searchKeepsList.test). A list
+  // that mounted hidden (a route with a query) is marked too as it first shows: nothing to move then.
   const [shownAgain, setShownAgain] = useState(false);
   const [wasHidden, setWasHidden] = useState(hidden);
   if (wasHidden !== hidden) {
