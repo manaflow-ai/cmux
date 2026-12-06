@@ -7,7 +7,7 @@
 //! `session_move_steps.rs` now runs `prepare` twice. Before the freeze it makes the folder
 //! there and keeps what it was made from ([`Staged`]). Once the chat is frozen it reads the
 //! source again: when nothing the folder was made from changed, the folder stands and the freeze
-//! holds only the uncommitted changes (`--carry-changes`) and the chat's own copy. When it did
+//! holds only the uncommitted changes (carried by default) and the chat's own copy. When it did
 //! change (the agent committed or wrote a file in between), the folder made there is brought
 //! up to date in place ([`update_worktree`], [`update_bundle`], [`refresh_plain`]); a folder
 //! that cannot be is left as it is and a fresh one is made, as before this file.
