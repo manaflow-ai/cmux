@@ -98,13 +98,15 @@ impl Peer {
         out_rx: &mut mpsc::Receiver<Outbound>,
     ) -> Result<LinkEnd, String>
     where
-        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
     {
         self.serve_heard(ws, out_rx, None).await
     }
 
     /// Run one connected WebSocket until it closes. With `heard` (its transport's reads), the
     /// link is silent only while no byte arrives, so a large frame on a slow link keeps it up.
+    /// Thin generic wrapper that type-erases the split stream so the ~1,150-line async body
+    /// compiles once instead of monomorphizing per carrier stream type (~28k LLVM IR lines saved).
     pub(super) async fn serve_heard<S>(
         self: &Arc<Self>,
         ws: tokio_tungstenite::WebSocketStream<S>,
@@ -112,10 +114,38 @@ impl Peer {
         heard: Option<crate::peer_link::Heard>,
     ) -> Result<LinkEnd, String>
     where
-        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
     {
+        let (sink, source) = ws.split();
+        self.serve_heard_erased(Box::pin(sink), Box::pin(source), out_rx, heard).await
+    }
+
+    async fn serve_heard_erased(
+        self: &Arc<Self>,
+        mut sink: std::pin::Pin<
+            Box<
+                dyn futures::Sink<
+                        tokio_tungstenite::tungstenite::Message,
+                        Error = tokio_tungstenite::tungstenite::Error,
+                    > + Send
+                    + '_,
+            >,
+        >,
+        mut source: std::pin::Pin<
+            Box<
+                dyn futures::Stream<
+                        Item = Result<
+                            tokio_tungstenite::tungstenite::Message,
+                            tokio_tungstenite::tungstenite::Error,
+                        >,
+                    > + Send
+                    + '_,
+            >,
+        >,
+        out_rx: &mut mpsc::Receiver<Outbound>,
+        heard: Option<crate::peer_link::Heard>,
+    ) -> Result<LinkEnd, String> {
         use tokio_tungstenite::tungstenite::Message as Frame;
-        let (mut sink, mut source) = ws.split();
         // Open, not connected: callers' requests are refused until the handshake finished
         // (`connected`), and only the handshake's own go out on this link (`link`).
         let link = self.link_epoch();

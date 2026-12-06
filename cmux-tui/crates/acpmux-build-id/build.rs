@@ -124,40 +124,53 @@ fn main() {
         String::new()
     };
     // Reproducible builds pin the date with SOURCE_DATE_EPOCH
-    // (reproducible-builds.org/specs/source-date-epoch). A malformed value
-    // fails the build, as that spec asks, rather than silently embedding the
-    // wall-clock date into a build that was meant to be reproducible.
+    // (reproducible-builds.org/specs/source-date-epoch). CI builders can also
+    // pass ACPMUX_BUILD_DATE_EPOCH while holding SOURCE_DATE_EPOCH=0 so cc-rs
+    // native crates (ring, zstd-sys, rquickjs-sys, libsqlite3-sys) are not
+    // invalidated on every commit timestamp change. A malformed value fails
+    // the build, as that spec asks, rather than silently embedding wall-clock time.
+    println!("cargo:rerun-if-env-changed=ACPMUX_BUILD_DATE_EPOCH");
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
-    let date = match std::env::var("SOURCE_DATE_EPOCH") {
-        Ok(raw) => match source_date_epoch::parse(&raw) {
-            Ok(secs) => source_date_epoch::utc_date(secs),
+    let epoch_var = match std::env::var("ACPMUX_BUILD_DATE_EPOCH") {
+        Ok(raw) if !raw.is_empty() => Some(("ACPMUX_BUILD_DATE_EPOCH", Ok(raw))),
+        Ok(_) => None,
+        Err(std::env::VarError::NotUnicode(raw)) => Some(("ACPMUX_BUILD_DATE_EPOCH", Err(raw))),
+        Err(std::env::VarError::NotPresent) => None,
+    }
+    .or_else(|| match std::env::var("SOURCE_DATE_EPOCH") {
+        Ok(raw) => Some(("SOURCE_DATE_EPOCH", Ok(raw))),
+        Err(std::env::VarError::NotUnicode(raw)) => Some(("SOURCE_DATE_EPOCH", Err(raw))),
+        Err(std::env::VarError::NotPresent) => None,
+    });
+    let (date, env_epoch_secs) = match epoch_var {
+        Some((_, Ok(raw))) => match source_date_epoch::parse(&raw) {
+            Ok(secs) => (source_date_epoch::utc_date(secs), Some(secs)),
             Err(e) => panic!("acpmux build: {e}"),
         },
-        Err(std::env::VarError::NotUnicode(raw)) => {
-            panic!("acpmux build: SOURCE_DATE_EPOCH={raw:?} is not valid Unicode")
+        Some((name, Err(raw))) => {
+            panic!("acpmux build: {name}={raw:?} is not valid Unicode")
         }
-        Err(std::env::VarError::NotPresent) => Command::new("date")
-            .args(["-u", "+%Y-%m-%d"])
-            .output()
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-            .unwrap_or_default(),
+        None => (
+            Command::new("date")
+                .args(["-u", "+%Y-%m-%d"])
+                .output()
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+                .unwrap_or_default(),
+            None,
+        ),
     };
     println!("cargo:rustc-env=ACPMUX_BUILD={hash}{dirty_tag} {date}");
     // The commit's committer time (Unix seconds), which a host's install
     // script compares so a push never replaces a binary of a newer commit
     // with one of an older one (acpmux `cli/hosts.rs`, `DOWNGRADE_CHECK`):
-    // git's, else SOURCE_DATE_EPOCH (reproducible builds pin it to the
-    // commit), else 0 (unknown). A dirty build keeps its commit's time.
+    // git's, else ACPMUX_BUILD_DATE_EPOCH / SOURCE_DATE_EPOCH, else 0 (unknown).
+    // A dirty build keeps its commit's time.
     let commit_time = git_hash
         .as_ref()
         .and_then(|_| git(&["log", "-1", "--format=%ct", "HEAD"]))
         .and_then(|t| t.parse::<u64>().ok())
-        .or_else(|| {
-            std::env::var("SOURCE_DATE_EPOCH")
-                .ok()
-                .and_then(|raw| source_date_epoch::parse(&raw).ok())
-        })
+        .or(env_epoch_secs)
         .unwrap_or(0);
     println!("cargo:rustc-env=ACPMUX_COMMIT_TIME={commit_time}");
     // The commit: HEAD (a checkout, or a commit on a detached HEAD, rewrites

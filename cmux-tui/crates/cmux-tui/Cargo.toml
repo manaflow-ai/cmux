@@ -253,6 +253,7 @@ plist = "1.10"
 cmux-host-budget.workspace = true
 cmux-proxy.workspace = true
 cmux-remote.workspace = true
+cmux-remote-vt.workspace = true
 cmux-braid-path.workspace = true
 cmux-remote-protocol.workspace = true
 cmux-wg.workspace = true

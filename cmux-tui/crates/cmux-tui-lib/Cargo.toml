@@ -31,7 +31,7 @@ iroh-transport = ["cmux-remote/iroh-transport"]
 # The DLL is the whole daemon, so it carries the `identify` reply itself (cmux-tui-core
 # server/identify_reply.rs); the thin executable installs nothing.
 # The DLL has no cmux-tui binary to install the build identity, so it compiles it in.
-windows-thin-exe = ["cmux-tui-core/bundled-identify", "dep:cmux-build-identity"]
+windows-thin-exe = ["cmux-tui-core/bundled-identify", "dep:cmux-build-identity", "dep:acpmux-build-id"]
 # Debug only: patch the running daemon in place under `dx serve --hot-patch`
 # (cmux-tui-core/src/hotpatch.rs). No shipped build enables it.
 # It also builds cmux-terminal-client: dx 0.7.10 replays every workspace crate that
@@ -41,6 +41,7 @@ hotpatch = [
     "cmux-tui-core/bundled-identify",
     "dep:cmux-terminal-client",
     "dep:cmux-build-identity",
+    "dep:acpmux-build-id",
 ]
 # Measurement only: the daemon's heap by allocation site (dhat), written to the file
 # CMUX_TUI_DHAT_OUT names when it exits (src/heap_profile.rs). No shipped build enables it.
@@ -63,7 +64,7 @@ path = "../cmux-tui/src/main.rs"
 # library fails to patch an edit in a dependency (E0460, a stale rlib).
 [[bin]]
 name = "cmux-tui-hotpatch"
-path = "../cmux-tui/src/main.rs"
+path = "../cmux-tui/src/hotpatch_main.rs"
 required-features = ["hotpatch"]
 
 [dependencies]
@@ -188,10 +189,12 @@ ring.workspace = true
 # `cmux acp` and the `acpmux` multicall name (plans/cmux-next/cli.md), unix
 # only; on every platform, the tailnet CLI wrapper `remote_host` shares
 # (acpmux::tailnet). `-p acpmux` checks on Windows in the same CI job.
-# Without its `build-id` feature: this crate installs acpmux's build id at
-# start (acpmux-build-id docs), so a new stamp does not recompile acpmux.
+# Without its `build-id` feature: the thin `cmux-tui` binary crate installs
+# acpmux's build id at start (`src/bin/cmux-tui.rs`), so a new stamp recompiles
+# neither `acpmux` nor `cmux-tui-lib` (only `windows-thin-exe` / `hotpatch`
+# compile it in directly).
 acpmux = { path = "../acpmux", default-features = false }
-acpmux-build-id = { path = "../acpmux-build-id" }
+acpmux-build-id = { path = "../acpmux-build-id", optional = true }
 # acpmux's terminal UI, its own crate (acpmux is headless): main installs it at start, so
 # `cmux acp attach` (the app's chat-in-a-terminal-tab, `acp.rs` `chat_tab_command`) and the
 # bundle's `acpmux` symlink open it (acpmux `src/tui_entry.rs`).
@@ -274,6 +277,7 @@ cmux-build-identity = { workspace = true, optional = true }
 cmux-host-budget.workspace = true
 cmux-proxy.workspace = true
 cmux-remote.workspace = true
+cmux-remote-vt.workspace = true
 cmux-braid-path.workspace = true
 cmux-remote-protocol.workspace = true
 cmux-wg.workspace = true
@@ -315,8 +319,9 @@ windows-sys = { workspace = true, features = ["Win32_System_LibraryLoader"] }
 serde_json.workspace = true
 
 [dev-dependencies]
-# Unit tests see the real identity, as the binary installs it (src/build_identity.rs).
+# Unit tests see the real identity & acpmux build id, as the binary installs them.
 cmux-build-identity.workspace = true
+acpmux-build-id = { path = "../acpmux-build-id" }
 # The library's tests serve `identify` in process, with no cmux-tui binary to install it
 # (cmux-tui-core server/identify_reply.rs).
 cmux-tui-core = { workspace = true, features = ["bundled-identify"] }

@@ -51,7 +51,7 @@
     "test:instant": "playwright test -c playwright.instant.config.ts",
     "test:social-images": "bash scripts/test-social-image-delivery.sh",
     "test:db:behavior": "bash scripts/run-db-behavior-tests.sh",
-    "typecheck": "tsgo --noEmit",
+    "typecheck": "sh ../scripts/ci/run-ts-check.sh",
     "lint": "eslint",
     "lint:complexity": "bun scripts/check-complexity.mjs",
     "test:e2e:dashboard": "playwright test -c playwright.dashboard.config.ts",

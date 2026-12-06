@@ -142,7 +142,7 @@ export class StreamClient {
 
   sendBin(ns: string, payload: Uint8Array): boolean {
     if (!this.connected || !this.ws) return false;
-    this.ws.send(binFrame(ns, payload));
+    this.ws.send(binFrame(ns, payload) as Uint8Array<ArrayBuffer>);
     return true;
   }
 

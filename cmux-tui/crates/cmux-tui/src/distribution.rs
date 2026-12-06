@@ -1,13 +1,13 @@
 //! The version of the npm/PyPI distribution that contains this binary, and
 //! the npm version a remote may install (`None`: not published there).
-//! Release workflows stamp them independently from the Rust crate's internal
-//! version. Only this crate reads them at compile time; cmux-remote takes them
-//! as arguments (`SshBootstrapConfig::defaults`), so a new stamp does not
-//! recompile it.
+//! Release workflows stamp them in the thin `cmux-tui` binary crate and
+//! install them at process start (`build_identity::install_meta`), so a new
+//! stamp recompiles neither `cmux-remote` nor `cmux-tui-lib`.
 
-pub(crate) const DISTRIBUTION_VERSION: &str = match option_env!("CMUX_TUI_DISTRIBUTION_VERSION") {
-    Some(version) => version,
-    None => env!("CARGO_PKG_VERSION"),
-};
-pub(crate) const NPM_BOOTSTRAP_VERSION: Option<&str> =
-    option_env!("CMUX_TUI_NPM_BOOTSTRAP_VERSION");
+pub(crate) fn distribution_version() -> &'static str {
+    crate::build_identity::distribution_stamp().unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+pub(crate) fn npm_bootstrap_version() -> Option<&'static str> {
+    crate::build_identity::npm_bootstrap_version()
+}

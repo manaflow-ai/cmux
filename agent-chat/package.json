@@ -5,7 +5,7 @@
   "scripts": {
     "start": "bun server.ts",
     "build": "bun run build.ts",
-    "check": "./node_modules/.bin/tsc --noEmit && bun run test",
+    "check": "sh ../scripts/ci/run-ts-check.sh && bun run test",
     "test": "bun run-tests.ts"
   },
   "dependencies": {

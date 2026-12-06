@@ -51,6 +51,7 @@ futures-util = { version = "0.3", features = ["channel", "io", "sink"] }
 generic-array = { version = "0.14", default-features = false, features = ["more_lengths", "zeroize"] }
 getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
 getrandom-6f8ce4dd05d13bba = { package = "getrandom", version = "0.2", default-features = false, features = ["std"] }
+getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
 group = { version = "0.13", default-features = false, features = ["alloc"] }
 hashbrown-9067fe90e8c1f593 = { package = "hashbrown", version = "0.17", features = ["serde"] }
 hashbrown-986da7b5efc2b80e = { package = "hashbrown", version = "0.16" }
@@ -124,8 +125,10 @@ tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net",
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "ring", "tls12"] }
 tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
 tokio-util = { version = "0.7", features = ["codec", "io-util", "rt"] }
-toml_datetime = { version = "0.6", default-features = false, features = ["serde"] }
-toml_edit = { version = "0.22", features = ["serde"] }
+toml_datetime = { version = "1", features = ["serde"] }
+toml_edit = { version = "0.25" }
+toml_parser = { version = "1" }
+toml_writer = { version = "1" }
 tracing = { version = "0.1", features = ["log"] }
 tracing-core = { version = "0.1" }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -137,6 +140,7 @@ uuid = { version = "1", features = ["serde", "v4", "v7"] }
 wasm-encoder = { version = "0.254", features = ["wasmparser"] }
 wasmparser = { version = "0.254", default-features = false, features = ["component-model", "features", "hash-collections", "serde", "simd", "std", "validate"] }
 wasmtime-internal-core = { version = "48", default-features = false, features = ["serde", "std"] }
+winnow = { version = "1" }
 x25519-dalek = { version = "2", features = ["reusable_secrets", "static_secrets"] }
 zerocopy = { version = "0.8", default-features = false, features = ["derive", "simd"] }
 zeroize = { version = "1", features = ["derive"] }
@@ -187,6 +191,7 @@ futures-util = { version = "0.3", features = ["channel", "io", "sink"] }
 generic-array = { version = "0.14", default-features = false, features = ["more_lengths", "zeroize"] }
 getrandom-468e82937335b1c9 = { package = "getrandom", version = "0.3", default-features = false, features = ["std"] }
 getrandom-6f8ce4dd05d13bba = { package = "getrandom", version = "0.2", default-features = false, features = ["std"] }
+getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
 group = { version = "0.13", default-features = false, features = ["alloc"] }
 hashbrown-9067fe90e8c1f593 = { package = "hashbrown", version = "0.17", features = ["serde"] }
 hashbrown-986da7b5efc2b80e = { package = "hashbrown", version = "0.16" }
@@ -261,8 +266,10 @@ tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net",
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "ring", "tls12"] }
 tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
 tokio-util = { version = "0.7", features = ["codec", "io-util", "rt"] }
-toml_datetime = { version = "0.6", default-features = false, features = ["serde"] }
-toml_edit = { version = "0.22", features = ["serde"] }
+toml_datetime = { version = "1", features = ["serde"] }
+toml_edit = { version = "0.25" }
+toml_parser = { version = "1" }
+toml_writer = { version = "1" }
 tracing = { version = "0.1", features = ["log"] }
 tracing-core = { version = "0.1" }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -274,6 +281,7 @@ uuid = { version = "1", features = ["serde", "v4", "v7"] }
 wasm-encoder = { version = "0.254", features = ["wasmparser"] }
 wasmparser = { version = "0.254", default-features = false, features = ["component-model", "features", "hash-collections", "serde", "simd", "std", "validate"] }
 wasmtime-internal-core = { version = "48", default-features = false, features = ["serde", "std"] }
+winnow = { version = "1" }
 x25519-dalek = { version = "2", features = ["reusable_secrets", "static_secrets"] }
 zerocopy = { version = "0.8", default-features = false, features = ["derive", "simd"] }
 zeroize = { version = "1", features = ["derive"] }
@@ -289,7 +297,6 @@ crossbeam-utils = { version = "0.8" }
 either = { version = "1" }
 futures-channel = { version = "0.3" }
 futures-task = { version = "0.3", default-features = false, features = ["std"] }
-getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
 h2 = { version = "0.4", default-features = false, features = ["stream"] }
 hyper = { version = "1", default-features = false, features = ["http2"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "tls12"] }
@@ -316,7 +323,58 @@ crossbeam-utils = { version = "0.8" }
 either = { version = "1" }
 futures-channel = { version = "0.3" }
 futures-task = { version = "0.3", default-features = false, features = ["std"] }
-getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
+h2 = { version = "0.4", default-features = false, features = ["stream"] }
+hyper = { version = "1", default-features = false, features = ["http2"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "tls12"] }
+hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "client-proxy", "http2"] }
+ipnet = { version = "2", features = ["serde"] }
+libmimalloc-sys = { version = "0.1", default-features = false, features = ["v2"] }
+linux-raw-sys = { version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
+mimalloc = { version = "0.1", default-features = false, features = ["v2"] }
+mio = { version = "1", features = ["net", "os-ext"] }
+noq-udp = { version = "1" }
+once_cell = { version = "1", default-features = false, features = ["critical-section"] }
+reqwest = { version = "0.13", default-features = false, features = ["form"] }
+rustix = { version = "1", features = ["event", "fs", "mm", "net", "param", "pipe", "process", "stdio", "system", "termios", "time"] }
+simdutf8 = { version = "0.1", default-features = false, features = ["public_imp"] }
+syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", default-features = false, features = ["fold"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["early-data"] }
+tower = { version = "0.5", default-features = false, features = ["log", "make", "retry", "timeout"] }
+tower-http = { version = "0.6", features = ["follow-redirect", "limit", "timeout"] }
+
+[target.aarch64-unknown-linux-gnu.dependencies]
+byteorder = { version = "1" }
+crossbeam-epoch = { version = "0.9" }
+crossbeam-utils = { version = "0.8" }
+either = { version = "1" }
+futures-channel = { version = "0.3" }
+futures-task = { version = "0.3", default-features = false, features = ["std"] }
+h2 = { version = "0.4", default-features = false, features = ["stream"] }
+hyper = { version = "1", default-features = false, features = ["http2"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "tls12"] }
+hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "client-proxy", "http2"] }
+ipnet = { version = "2", features = ["serde"] }
+libmimalloc-sys = { version = "0.1", default-features = false, features = ["v2"] }
+linux-raw-sys = { version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
+mimalloc = { version = "0.1", default-features = false, features = ["v2"] }
+mio = { version = "1", features = ["net", "os-ext"] }
+noq-udp = { version = "1" }
+once_cell = { version = "1", default-features = false, features = ["critical-section"] }
+reqwest = { version = "0.13", default-features = false, features = ["form"] }
+rustix = { version = "1", features = ["event", "fs", "mm", "net", "param", "pipe", "process", "stdio", "system", "termios", "time"] }
+simdutf8 = { version = "0.1", default-features = false, features = ["public_imp"] }
+syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "fold", "full", "visit-mut"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["early-data"] }
+tower = { version = "0.5", default-features = false, features = ["log", "make", "retry", "timeout"] }
+tower-http = { version = "0.6", features = ["follow-redirect", "limit", "timeout"] }
+
+[target.aarch64-unknown-linux-gnu.build-dependencies]
+byteorder = { version = "1" }
+crossbeam-epoch = { version = "0.9" }
+crossbeam-utils = { version = "0.8" }
+either = { version = "1" }
+futures-channel = { version = "0.3" }
+futures-task = { version = "0.3", default-features = false, features = ["std"] }
 h2 = { version = "0.4", default-features = false, features = ["stream"] }
 hyper = { version = "1", default-features = false, features = ["http2"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "tls12"] }
@@ -345,7 +403,6 @@ either = { version = "1" }
 errno = { version = "0.3" }
 futures-channel = { version = "0.3" }
 futures-task = { version = "0.3", default-features = false, features = ["std"] }
-getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
 h2 = { version = "0.4", default-features = false, features = ["stream"] }
 hyper = { version = "1", default-features = false, features = ["http2"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "tls12"] }
@@ -374,7 +431,6 @@ either = { version = "1" }
 errno = { version = "0.3" }
 futures-channel = { version = "0.3" }
 futures-task = { version = "0.3", default-features = false, features = ["std"] }
-getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
 h2 = { version = "0.4", default-features = false, features = ["stream"] }
 hyper = { version = "1", default-features = false, features = ["http2"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "tls12"] }

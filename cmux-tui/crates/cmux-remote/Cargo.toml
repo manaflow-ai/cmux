@@ -51,7 +51,6 @@ flate2.workspace = true
 fs4.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
-ghostty-vt.workspace = true
 hmac.workspace = true
 # secrets-v1: RFC 9180 HPKE, DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / ChaCha20Poly1305.
 hpke = { version = "0.13", default-features = false, features = ["alloc", "x25519"] }
@@ -85,6 +84,9 @@ zstd.workspace = true
 
 [dev-dependencies]
 cmux-wire-lockstep.workspace = true
+# Headless VT snapshots for unit & integration tests (production installs via cmux-remote-vt).
+ghostty-vt.workspace = true
+cmux-remote-vt.workspace = true
 # The tests bootstrap with this build's real identity, as the binary does.
 cmux-build-identity.workspace = true
 cmux-relay = { path = "../cmux-relay" }

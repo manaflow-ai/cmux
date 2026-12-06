@@ -77,10 +77,17 @@ fn main() -> std::process::ExitCode {
         not(feature = "dhat-heap")
     ))]
     tune_allocator();
-    // The library reads the build identity at run time: cmux-build-identity's
-    // build script reruns on every source edit, so only this crate and the
-    // link rebuild, not the library (cmux-tui-lib src/build_identity.rs).
+    // The library reads the build identity & stamps at run time: cmux-build-identity
+    // and acpmux-build-id rerun on every commit/source edit, so only this thin
+    // binary crate and the link rebuild, never `cmux-tui-lib` or `cmux-browser-host`.
     cmux_tui::build_identity::install(build_identity(), cmux_build_identity::BUILD_TIME);
+    cmux_tui::build_identity::install_meta(cmux_tui::build_identity::BuildMeta {
+        build_commit: option_env!("CMUX_TUI_BUILD_COMMIT").or(option_env!("CMUX_MUX_BUILD_COMMIT")),
+        ghostty_commit: option_env!("CMUX_TUI_GHOSTTY_COMMIT"),
+        distribution_stamp: option_env!("CMUX_TUI_DISTRIBUTION_VERSION"),
+        npm_bootstrap_version: option_env!("CMUX_TUI_NPM_BOOTSTRAP_VERSION"),
+    });
+    acpmux::hub::install_build(acpmux_build_id::build());
     cmux_tui_core::server::install_identify(identify::identify);
     cmux_tui::main()
 }

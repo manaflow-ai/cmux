@@ -1165,12 +1165,8 @@ fn build_stamp() -> cmux_tui_core::server::BuildStamp {
         .and_then(|time| time.trim().parse().ok())
         .unwrap_or(build_time);
     cmux_tui_core::server::BuildStamp::new(
-        // `or` before the filter: a set but empty CMUX_TUI_BUILD_COMMIT hides
-        // CMUX_MUX_BUILD_COMMIT (no stamp), as before the stamp moved here.
-        option_env!("CMUX_TUI_BUILD_COMMIT")
-            .or(option_env!("CMUX_MUX_BUILD_COMMIT"))
-            .filter(|commit| !commit.is_empty()),
-        option_env!("CMUX_TUI_GHOSTTY_COMMIT"),
+        crate::build_identity::build_commit(),
+        crate::build_identity::ghostty_commit(),
     )
     .with_build_time(build_time)
 }
@@ -1183,7 +1179,7 @@ pub(crate) fn version_string() -> String {
     let stamp = build_stamp();
     version_report::version_text(
         version_report::release_version(
-            version_report::DISTRIBUTION_VERSION,
+            version_report::distribution_version(),
             env!("CARGO_PKG_VERSION"),
         ),
         stamp.build_commit(),
@@ -1905,10 +1901,16 @@ pub fn main() -> std::process::ExitCode {
     // Before any mode can serve `identify` or `ping`, or run acpmux.
     cmux_tui_core::server::install_build_stamp(build_stamp());
     cmux_tui_core::server::hooks::install_hooks();
-    cmux_tui_core::release::install_distribution_version(version_report::DISTRIBUTION_STAMP);
+    cmux_tui_core::release::install_distribution_version(version_report::distribution_stamp());
+    // Installed by the thin `cmux-tui` binary crate (`src/bin/cmux-tui.rs`) so
+    // `acpmux-build-id`'s build script does not recompile `cmux-tui-lib` on
+    // every commit; builds without that binary compile it in directly.
+    #[cfg(any(test, feature = "hotpatch", feature = "windows-thin-exe"))]
     acpmux::hub::install_build(acpmux_build_id::build());
     // acpmux is headless; its interactive commands open the terminal UI this binary links.
     acpmux_tui::install();
+    // Install ghostty-vt snapshot backend for cmux-remote (split out so cmux-remote/acpmux build without ghostty-vt-sys).
+    cmux_remote_vt::install();
     #[cfg(unix)]
     cmux_tui_core::git_seed::on_seeded(seed_deps_warm::warm_seeded_deps);
     // The daemon's `device-setup` (the app's set-up buttons) runs `cmux device setup|start`'s code.

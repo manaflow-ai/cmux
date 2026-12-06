@@ -16,6 +16,6 @@ serde_json.workspace = true
 [dev-dependencies]
 # The records a View Only chat of a Claude Code terminal gets, made by acpmux's own transcript
 # readers, and the real screens, parsed by the terminal the phone draws with.
-acpmux = { path = "../acpmux" }
+acpmux = { path = "../acpmux", default-features = false }
 base64.workspace = true
 ghostty-vt.workspace = true

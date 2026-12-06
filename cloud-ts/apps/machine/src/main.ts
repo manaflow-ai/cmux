@@ -175,7 +175,7 @@ const api: MachineApi = {
   send,
   sendBin: (ns, payload) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return false;
-    ws.send(binFrame(ns, payload));
+    ws.send(binFrame(ns, payload) as Uint8Array<ArrayBuffer>);
     return true;
   },
   reply: (req, body) => send({ op: "ext", ns: req.ns, type: `${req.type}.result`, id: req.id, body }),

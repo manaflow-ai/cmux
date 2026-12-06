@@ -20,7 +20,7 @@ window = ["dep:tao", "dep:wry"]
 
 [dependencies]
 cmux-process = { path = "../cmux-process" }
-getrandom = "0.3"
+getrandom = "0.4"
 tao = { version = "0.34", optional = true }
 wry = { version = "0.53", optional = true }
 

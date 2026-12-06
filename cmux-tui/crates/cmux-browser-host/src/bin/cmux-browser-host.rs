@@ -15,6 +15,9 @@
 
 #[cfg(unix)]
 fn main() {
+    cmux_browser_host::cli::install_build_sha(
+        option_env!("CMUX_BUILD_SHA").or(option_env!("CMUX_TUI_BUILD_COMMIT")),
+    );
     std::process::exit(cmux_browser_host::cli::run(std::env::args().skip(1).collect()));
 }
 

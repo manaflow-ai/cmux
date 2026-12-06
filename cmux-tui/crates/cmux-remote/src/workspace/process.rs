@@ -12,10 +12,8 @@ use cmux_pty::{Child, MasterPty, PtyCommand, PtySize};
 use cmux_remote_protocol::{
     ByteString, OperationId, ProcessDescriptor, ProcessEnvironment, ProcessEvent, ProcessId,
     ProcessIo, ProcessIoKind, ProcessLifetime, ProcessOutputStream, ProcessOutputTruncationReason,
-    ProcessReplayRange, ProcessSignal, ProcessState, ProcessTerminalColor, ProcessTerminalCursor,
-    ProcessTerminalCursorStyle, ProcessTerminalRow, ProcessTerminalSize, ProcessTerminalSnapshot,
-    ProcessTerminalStyledRun, ProcessTerminalUnderline, PtyEofPolicy, RpcError, RpcErrorDetails,
-    RpcEvent, WorkspaceId, WorkspaceResponse,
+    ProcessReplayRange, ProcessSignal, ProcessState, ProcessTerminalSize, ProcessTerminalSnapshot,
+    PtyEofPolicy, RpcError, RpcErrorDetails, RpcEvent, WorkspaceId, WorkspaceResponse,
 };
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
@@ -1905,85 +1903,6 @@ fn bounded_display_text(value: &str, max_bytes: usize) -> (String, bool) {
         output.push_str(&escaped);
     }
     (output, false)
-}
-
-fn process_terminal_snapshot(
-    process: ProcessId,
-    frame: &ghostty_vt::RenderFrame,
-    scrollback_rows: u32,
-    through_sequence: u64,
-) -> ProcessTerminalSnapshot {
-    let (cols, rows) = frame.size;
-    let rows = (0..rows)
-        .map(|row| ProcessTerminalRow {
-            row,
-            runs: frame
-                .row_runs(row)
-                .unwrap_or_default()
-                .into_iter()
-                .map(process_terminal_run)
-                .collect(),
-        })
-        .collect();
-    let (style, blink) = frame.cursor_visual;
-    let (x, y, visible) =
-        frame.cursor.map(|cursor| (cursor.x, cursor.y, true)).unwrap_or((0, 0, false));
-    ProcessTerminalSnapshot {
-        process,
-        size: ProcessTerminalSize { cols, rows: frame.size.1 },
-        rows,
-        cursor: ProcessTerminalCursor {
-            x,
-            y,
-            style: process_terminal_cursor_style(style),
-            blink,
-            visible,
-            color: frame.cursor_color.map(process_terminal_color),
-        },
-        default_fg: process_terminal_color(frame.default_colors.1),
-        default_bg: process_terminal_color(frame.default_colors.0),
-        scrollback_rows,
-        through_sequence,
-    }
-}
-
-fn process_terminal_run(run: ghostty_vt::StyledRun) -> ProcessTerminalStyledRun {
-    ProcessTerminalStyledRun {
-        text: run.text,
-        fg: run.fg.map(process_terminal_color),
-        bg: run.bg.map(process_terminal_color),
-        attrs: run.attrs,
-        underline: run.underline.map(process_terminal_underline),
-        width_hint: run.width_hint,
-    }
-}
-
-fn process_terminal_color(color: ghostty_vt::Rgb) -> ProcessTerminalColor {
-    ProcessTerminalColor { r: color.r, g: color.g, b: color.b }
-}
-
-fn process_terminal_cursor_style(style: ghostty_vt::CursorShape) -> ProcessTerminalCursorStyle {
-    match style {
-        ghostty_vt::CursorShape::Bar => ProcessTerminalCursorStyle::Bar,
-        ghostty_vt::CursorShape::Underline => ProcessTerminalCursorStyle::Underline,
-        ghostty_vt::CursorShape::Block | ghostty_vt::CursorShape::BlockHollow => {
-            ProcessTerminalCursorStyle::Block
-        }
-    }
-}
-
-fn process_terminal_underline(underline: ghostty_vt::UnderlineStyle) -> ProcessTerminalUnderline {
-    match underline {
-        ghostty_vt::UnderlineStyle::Single => ProcessTerminalUnderline::Single,
-        ghostty_vt::UnderlineStyle::Double => ProcessTerminalUnderline::Double,
-        ghostty_vt::UnderlineStyle::Curly => ProcessTerminalUnderline::Curly,
-        ghostty_vt::UnderlineStyle::Dotted => ProcessTerminalUnderline::Dotted,
-        ghostty_vt::UnderlineStyle::Dashed => ProcessTerminalUnderline::Dashed,
-    }
-}
-
-fn terminal_model_error(error: ghostty_vt::Error) -> RpcError {
-    RpcError::new("terminal-model-failed", error.to_string())
 }
 
 fn terminal_snapshot_too_large() -> RpcError {

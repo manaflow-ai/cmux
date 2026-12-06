@@ -13,6 +13,7 @@ mod path;
 mod process;
 mod query;
 mod route;
+mod terminal_backend;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -30,6 +31,9 @@ use process::{ProcessManager, ProcessSpawnOptions};
 pub use process::{ProcessSubscription, ProcessSubscriptionError};
 use query::{ContinuationDelivery, WorkspaceQueryContext, WorkspaceQueryService};
 use route::RouteManager;
+pub use terminal_backend::{
+    ProcessTerminalBackend, ProcessTerminalFactory, install_terminal_factory,
+};
 
 const MAX_PENDING_CANCELLATIONS: usize = 4_096;
 const WORKSPACE_CODEC_JOBS: usize = 2;

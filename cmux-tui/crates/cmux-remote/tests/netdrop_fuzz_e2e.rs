@@ -929,6 +929,7 @@ impl Session {
         .await
         .map_err(fail("listener"))?;
         let proxy = FaultProxy::start(server.local_addr()).await?;
+        cmux_remote_vt::install();
         let services = DaemonServices::new(WorkspaceService::new(), None);
         let side = connect_client(
             &auth,

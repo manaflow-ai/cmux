@@ -290,6 +290,7 @@ async fn run_once(scale: usize, snapshot_resume: bool) -> Run {
     approver.await.unwrap();
     let daemon_client =
         tokio::time::timeout(Duration::from_secs(5), accepted.recv()).await.unwrap().unwrap();
+    cmux_remote_vt::install();
     let services = DaemonServices::new(WorkspaceService::new(), None);
     let service_task = tokio::task::spawn_local({
         let services = services.clone();

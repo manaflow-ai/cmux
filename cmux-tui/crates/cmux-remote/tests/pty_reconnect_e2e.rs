@@ -374,6 +374,7 @@ async fn real_pty_and_fresh_services_survive_authenticated_carrier_reconnect() {
                     .await
                     .unwrap()
                     .unwrap();
+                cmux_remote_vt::install();
                 let services = DaemonServices::new(WorkspaceService::new(), None);
                 let service_task = tokio::task::spawn_local({
                     let services = services.clone();

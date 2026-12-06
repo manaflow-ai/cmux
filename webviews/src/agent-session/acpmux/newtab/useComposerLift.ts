@@ -93,8 +93,13 @@ function liftKeyframes(progress: readonly number[] | undefined, cssDelta: number
   return steps.map((value) => ({ transform: `translateY(${cssDelta * (1 - value)}px)` }));
 }
 
+function isViewHtmlElement(node: Element | null, view: Window): node is HTMLElement {
+  const ctor = (view as Window & typeof globalThis).HTMLElement;
+  return node !== null && node instanceof ctor;
+}
+
 function readActualPadLift(screen: HTMLElement, composer: HTMLElement, zoom: number, view: Window): number {
-  const firstChild = screen.firstElementChild instanceof view.HTMLElement ? screen.firstElementChild : null;
+  const firstChild = isViewHtmlElement(screen.firstElementChild, view) ? screen.firstElementChild : null;
   if (!firstChild) return 0;
   const rawMarginTop = Number.parseFloat(view.getComputedStyle(firstChild).marginTop) || 0;
   // When `.nt-composer` itself is `:first-child` (template="composer" without `props.above`), its
@@ -106,12 +111,12 @@ function readActualPadLift(screen: HTMLElement, composer: HTMLElement, zoom: num
 function collectVisibleSiblings(composer: HTMLElement, view: Window): HTMLElement[] {
   const found: HTMLElement[] = [];
   for (let sibling = composer.nextElementSibling; sibling; sibling = sibling.nextElementSibling) {
-    if (!(sibling instanceof view.HTMLElement)) continue;
+    if (!isViewHtmlElement(sibling, view)) continue;
     // Wrappers like `.nt-player-host` use `display: contents` and have a 0 px box; collect their
     // visible children so they glide with the composer too.
     if (view.getComputedStyle(sibling).display === "contents") {
       for (const child of sibling.children) {
-        if (child instanceof view.HTMLElement && child.getBoundingClientRect().height > 0) {
+        if (isViewHtmlElement(child, view) && child.getBoundingClientRect().height > 0) {
           found.push(child);
         }
       }

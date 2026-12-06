@@ -87,8 +87,7 @@ impl Drop for StallGuard<'_> {
 }
 
 struct ProcessTerminalModel {
-    terminal: ghostty_vt::Terminal,
-    render: ghostty_vt::RenderState,
+    backend: Box<dyn super::super::terminal_backend::ProcessTerminalBackend>,
     through_sequence: u64,
 }
 
@@ -143,7 +142,7 @@ impl ProcessEventLog {
         let data = ByteString::from_bytes(bytes);
         self.publish(|sequence, history| {
             if let Some(terminal) = history.terminal.as_mut() {
-                terminal.terminal.vt_write(bytes);
+                terminal.backend.vt_write(bytes);
                 terminal.through_sequence = sequence;
             }
             let event = if stderr {
@@ -178,14 +177,11 @@ impl ProcessEventLog {
     }
 
     pub(super) fn enable_terminal(&self, cols: u16, rows: u16) -> Result<(), RpcError> {
-        let terminal = ghostty_vt::Terminal::new(
+        let backend = super::super::terminal_backend::create_terminal(
             cols,
             rows,
             PROCESS_TERMINAL_SCROLLBACK_BYTES,
-            ghostty_vt::Callbacks::default(),
-        )
-        .map_err(terminal_model_error)?;
-        let render = ghostty_vt::RenderState::new().map_err(terminal_model_error)?;
+        )?;
         let mut history =
             self.inner.history.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if history.terminal.is_some() {
@@ -197,7 +193,7 @@ impl ProcessEventLog {
                 "process terminal model must be initialized before output",
             ));
         }
-        history.terminal = Some(ProcessTerminalModel { terminal, render, through_sequence: 0 });
+        history.terminal = Some(ProcessTerminalModel { backend, through_sequence: 0 });
         Ok(())
     }
 
@@ -217,7 +213,7 @@ impl ProcessEventLog {
         // snapshots all serialize on the event-history lock. Output caused by
         // SIGWINCH is therefore parsed at the new model size.
         resize_pty()?;
-        terminal.terminal.resize(cols, rows, 0, 0).map_err(terminal_model_error)
+        terminal.backend.resize(cols, rows)
     }
 
     pub(super) fn snapshot_terminal(
@@ -231,16 +227,13 @@ impl ProcessEventLog {
                 .terminal
                 .as_mut()
                 .ok_or_else(|| RpcError::new("not-a-pty", "process does not own a PTY"))?;
-            let cells = usize::from(terminal.terminal.cols())
-                .saturating_mul(usize::from(terminal.terminal.rows()));
+            let cells = usize::from(terminal.backend.cols())
+                .saturating_mul(usize::from(terminal.backend.rows()));
             if cells > MAX_PROCESS_TERMINAL_SNAPSHOT_CELLS {
                 return Err(terminal_snapshot_too_large());
             }
-            let ProcessTerminalModel { terminal, render, through_sequence } = terminal;
-            render.update(terminal).map_err(terminal_model_error)?;
-            let scrollback_rows = terminal.history_rows();
-            let frame = render.build_frame().map_err(terminal_model_error)?;
-            process_terminal_snapshot(process, &frame, scrollback_rows, *through_sequence)
+            let through_sequence = terminal.through_sequence;
+            terminal.backend.snapshot(process, through_sequence)?
         };
         let encoded_bytes = serde_json::to_vec(&snapshot)
             .map_err(|error| RpcError::new("terminal-snapshot-failed", error.to_string()))?
@@ -262,8 +255,8 @@ impl ProcessEventLog {
         });
         let range = replay_range(&history, next_sequence, history.exit.is_some());
         let pty_size = history.terminal.as_ref().map(|terminal| ProcessTerminalSize {
-            cols: terminal.terminal.cols(),
-            rows: terminal.terminal.rows(),
+            cols: terminal.backend.cols(),
+            rows: terminal.backend.rows(),
         });
         (state, range, pty_size)
     }

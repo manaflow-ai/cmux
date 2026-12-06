@@ -16,7 +16,7 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-toml = "0.8"
+toml = "1"
 
 # This reference package is intentionally independent from the cmux-tui
 # workspace. The version is the public SDK contract. The path resolves the

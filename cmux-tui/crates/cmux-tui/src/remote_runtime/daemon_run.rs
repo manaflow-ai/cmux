@@ -73,6 +73,7 @@ pub(super) async fn run_daemon(
             SessionLimits::default(),
             DaemonSessionPolicy { resume_lease: options.resume_lease },
         )?;
+        cmux_remote_vt::install();
         #[cfg(unix)]
         let workspace = crate::machine_secrets::daemon_workspace_service(
             &auth,

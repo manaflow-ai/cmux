@@ -30,7 +30,7 @@ cmux-encode = { path = "../cmux-encode" }
 # The secure link of device hub sessions (`cmux-rd serve`).
 cmux-rd-link = { path = "../cmux-rd-link", features = ["net"], optional = true }
 cmux-wg = { path = "../cmux-wg" }
-getrandom = "0.3"
+getrandom = "0.4"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 zeroize = "1"

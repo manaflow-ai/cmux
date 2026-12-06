@@ -127,6 +127,15 @@ fn parse(args: &[String]) -> Result<Options, String> {
     Ok(options)
 }
 
+static INSTALLED_BUILD_SHA: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+
+/// Installs the binary's build commit SHA at startup so `cmux-browser-host` as a
+/// library does not read `CMUX_BUILD_SHA` / `CMUX_TUI_BUILD_COMMIT` at compile
+/// time and recompile on every commit.
+pub fn install_build_sha(sha: Option<&'static str>) {
+    let _ = INSTALLED_BUILD_SHA.set(sha.filter(|s| !s.is_empty()));
+}
+
 pub fn run(args: Vec<String>) -> i32 {
     let Some((command, rest)) = args.split_first() else {
         eprintln!("usage: cmux-browser-host serve|eval|list|close|guide");
@@ -145,11 +154,7 @@ pub fn run(args: Vec<String>) -> i32 {
             println!(
                 "cmux-browser-host {} ({})",
                 env!("CARGO_PKG_VERSION"),
-                // The standalone release sets CMUX_BUILD_SHA; the cmux build that
-                // carries the host as an argv[0] entry sets CMUX_TUI_BUILD_COMMIT.
-                option_env!("CMUX_BUILD_SHA")
-                    .or(option_env!("CMUX_TUI_BUILD_COMMIT"))
-                    .unwrap_or("unknown")
+                INSTALLED_BUILD_SHA.get().copied().flatten().unwrap_or("unknown")
             );
             0
         }

@@ -995,7 +995,10 @@ await requireBrowserLane("chat-open-perf.test.ts", async () => {
             windows.map((window) => (window.pushes >= leastPerWindow ? "loaded" : window.pushes)),
           ]),
         ),
-      ).toEqual({ cold: picked.map(() => "loaded"), cached: picked.map(() => "loaded") });
+      ).toEqual({
+        cold: picked.map(() => "loaded" as const),
+        cached: picked.map(() => "loaded" as const),
+      });
       holdToTheBrief(run, DEV_RENDER_MS);
     } finally {
       busy = false;

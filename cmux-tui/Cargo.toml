@@ -144,6 +144,7 @@ members = [
     "crates/cmux-netwatch",
     "crates/cmux-nat-probe",
     "crates/cmux-remote",
+    "crates/cmux-remote-vt",
     "crates/cmux-terminal-client",
     "crates/cmux-relay",
     "crates/cmux-hop-relay",
@@ -349,6 +350,7 @@ default-members = [
     "crates/cmux-build-identity",
     "crates/cmux-netwatch",
     "crates/cmux-remote",
+    "crates/cmux-remote-vt",
     "crates/cmux-relay",
     "crates/cmux-hop-relay",
     "crates/cmux-fault",
@@ -626,6 +628,7 @@ cmux-composer-send = { path = "crates/cmux-composer-send" }
 cmux-mobile-last-place = { path = "crates/cmux-mobile-last-place" }
 cmux-duress = { path = "crates/cmux-duress" }
 cmux-remote = { path = "crates/cmux-remote", default-features = false, features = ["wireguard-transport"] }
+cmux-remote-vt = { path = "crates/cmux-remote-vt" }
 cmux-wg = { path = "crates/cmux-wg" }
 cmux-braid-carrier = { path = "crates/cmux-braid-carrier" }
 cmux-braid-path = { path = "crates/cmux-braid-path" }
@@ -654,10 +657,9 @@ axum = { version = "0.8", features = ["ws", "macros"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 indexmap = "2"
-toml = "0.8"
-# Same version toml 0.8 already pulls in; used for comment-preserving edits of
-# the user's codex config.toml when syncing hook trust state.
-toml_edit = "0.22"
+toml = "1"
+# Unified with proc-macro-crate's toml_edit 0.25 / winnow 1 / toml_datetime 1 (CMUX-2514).
+toml_edit = "0.25"
 portable-pty = "0.9"
 crossterm = "0.29"
 crossbeam-channel = "0.5"
@@ -720,7 +722,7 @@ flate2 = "1"
 zstd = { version = "0.13", default-features = false }
 bindgen = "0.72"
 smallvec = "1"
-getrandom = "0.3"
+getrandom = "0.4"
 glob = "0.3"
 bytes = "1"
 diffy = "0.4"
@@ -927,4 +929,51 @@ opt-level = 0
 # The JSON rewriter sits on every translated daemon message; tests and the
 # Rex parity bench (tests/rex_parity_bench.rs) measure it optimized.
 [profile.dev.package.cmux-api-compat]
+opt-level = 3
+
+# Dedicated CI dev-app build profile (CMUX-2512): used by Azure Cobalt 200 and
+# fast macOS/iOS dev builds so ~250 non-hot workspace crates compile at opt-level=0
+# with lto="off", debug=false, and strip=false (avoiding rust-lang/rust#157750;
+# ld64.lld strips cleanly) instead of inheriting `[profile.release]` (`opt-level="z"`,
+# `codegen-units=1`, `lto="thin"`). Hot runtime crates stay at opt-level=3 and
+# `cmux-tui-core` stays at opt-level=1 for snappy per-frame rendering; shipping/nightly
+# builds continue using `[profile.release]` unchanged.
+[profile.ci-dev]
+inherits = "dev"
+opt-level = 0
+debug = false
+strip = false
+lto = "off"
+codegen-units = 32
+
+[profile.ci-dev.build-override]
+opt-level = 0
+strip = false
+
+[profile.ci-dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.ci-dev.package.cmux-tui-core]
+opt-level = 1
+
+[profile.ci-dev.package.ghostty-vt]
+opt-level = 3
+
+[profile.ci-dev.package.ghostty-vt-sys]
+opt-level = 3
+
+[profile.ci-dev.package.tokio]
+opt-level = 3
+
+[profile.ci-dev.package.ratatui]
+opt-level = 3
+
+[profile.ci-dev.package.ratatui-core]
+opt-level = 3
+
+[profile.ci-dev.package.crossterm]
+opt-level = 3
+
+[profile.ci-dev.package.cmux-api-compat]
 opt-level = 3

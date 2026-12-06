@@ -5,13 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "vp dev",
-    "build": "vp check --no-fmt --no-lint && vp build",
-    "check": "vp fmt --check && vp lint && vp check --no-fmt --no-lint",
+    "build": "sh ../../../scripts/ci/run-ts-check.sh && vp build",
+    "check": "vp fmt --check && vp lint && sh ../../../scripts/ci/run-ts-check.sh",
     "check:fix": "vp check --fix",
     "fmt": "vp fmt",
     "test": "vp test",
     "lint": "vp lint",
-    "typecheck": "vp check --no-fmt --no-lint"
+    "typecheck": "sh ../../../scripts/ci/run-ts-check.sh"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",

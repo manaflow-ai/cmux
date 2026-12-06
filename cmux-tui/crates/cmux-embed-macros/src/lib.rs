@@ -13,9 +13,23 @@ use std::path::PathBuf;
 
 use proc_macro::{Delimiter, Group, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
 
-/// zstd's highest level short of `--ultra`: the catalogs are a few MB, so a
-/// build pays well under a second for them, and inflating does not get slower.
-const LEVEL: i32 = 19;
+/// zstd's highest level short of `--ultra` for release/shipping builds; dev
+/// builds set `CMUX_EMBED_FAST=1` (or debug proc-macro builds) to use level 1
+/// (~50x faster macro expansion, identical runtime decompression path).
+const RELEASE_LEVEL: i32 = 19;
+const FAST_LEVEL: i32 = 1;
+
+fn compression_level() -> i32 {
+    if std::env::var_os("CMUX_EMBED_FAST")
+        .is_some_and(|v| matches!(v.to_str(), Some("1" | "true" | "yes")))
+    {
+        return FAST_LEVEL;
+    }
+    if cfg!(debug_assertions) {
+        return FAST_LEVEL;
+    }
+    RELEASE_LEVEL
+}
 
 /// `packed_str!(include_str!("path"))`, or
 /// `packed_str!(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/path")))`.
@@ -31,7 +45,7 @@ fn expand(input: TokenStream) -> Result<TokenStream, String> {
     let path = embedded_path(input.clone())?;
     let text = std::fs::read_to_string(&path)
         .map_err(|error| format!("packed_str!: cannot read {}: {error}", path.display()))?;
-    let packed = zstd::bulk::compress(text.as_bytes(), LEVEL)
+    let packed = zstd::bulk::compress(text.as_bytes(), compression_level())
         .map_err(|error| format!("packed_str!: cannot compress {}: {error}", path.display()))?;
     // The runtime inflates without a fallible path of its own to report on;
     // prove here, once per build, that these bytes give the text back.

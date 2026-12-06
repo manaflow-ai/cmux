@@ -14,7 +14,7 @@
     "test": "bun test",
     "e2e": "bun e2e/smoke.ts",
     "cli": "bun apps/cli/src/main.ts",
-    "typecheck": "tsc --noEmit -p .",
+    "typecheck": "sh ../scripts/ci/run-ts-check.sh -p .",
     "bench": "bun bench/bench.ts"
   },
   "devDependencies": {

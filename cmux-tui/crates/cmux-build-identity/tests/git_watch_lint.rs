@@ -112,3 +112,74 @@ fn the_lint_flags_the_reflog_watch_it_replaced() {
     // Comments are not code.
     assert!(violations("// not \"logs/HEAD\"\ngit(&[\"--git-path\", \"HEAD\"]);").is_empty());
 }
+
+#[test]
+fn build_identity_crates_stay_leaf_only() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    // 1. Neither `cmux-remote`, `cmux-tui-core`, `acpmux`, `cmux-browser-host`, nor
+    // `cmux-tui-lib` may depend unconditionally on `cmux-build-identity` or `acpmux-build-id`
+    // (those build scripts rerun on every commit and would invalidate ~1.9M LOC of libraries).
+    for (crate_name, dep) in [
+        ("cmux-remote", "cmux-build-identity"),
+        ("cmux-remote", "acpmux-build-id"),
+        ("cmux-tui-core", "cmux-build-identity"),
+        ("cmux-tui-core", "acpmux-build-id"),
+        ("cmux-browser-host", "cmux-build-identity"),
+        ("cmux-browser-host", "acpmux-build-id"),
+        ("cmux-tui-lib", "cmux-build-identity"),
+        ("cmux-tui-lib", "acpmux-build-id"),
+        ("acpmux", "cmux-build-identity"),
+        ("acpmux", "acpmux-build-id"),
+    ] {
+        let toml_path = workspace.join("crates").join(crate_name).join("Cargo.toml");
+        let text = fs::read_to_string(&toml_path).unwrap();
+        let mut in_deps = false;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') {
+                in_deps = trimmed == "[dependencies]"
+                    || (trimmed.starts_with("[target.") && trimmed.ends_with(".dependencies]"));
+                continue;
+            }
+            if !in_deps || trimmed.starts_with('#') {
+                continue;
+            }
+            if trimmed.starts_with(dep)
+                && trimmed[dep.len()..].trim_start().starts_with(['=', '.'])
+                && !trimmed.contains("optional = true")
+            {
+                panic!(
+                    "{} has unconditional dependency on `{dep}` (`{trimmed}`); keep build-id crates optional/leaf-only (CMUX-2511)",
+                    toml_path.display()
+                );
+            }
+        }
+    }
+
+    // 2. `cmux-tui-lib` default build and `cmux-browser-host` lib must never expand commit/version
+    // env stamps outside `hotpatch`/`windows-thin-exe`/`test` fallbacks or standalone binaries.
+    let browser_cli =
+        fs::read_to_string(workspace.join("crates/cmux-browser-host/src/cli.rs")).unwrap();
+    for env_var in ["CMUX_TUI_BUILD_COMMIT", "CMUX_BUILD_SHA", "CMUX_TUI_DISTRIBUTION_VERSION"] {
+        assert!(
+            !browser_cli.contains(&format!("option_env!(\"{env_var}\")")),
+            "cmux-browser-host/src/cli.rs must not read option_env!({env_var:?}) directly (install from binary)"
+        );
+    }
+    for rel in [
+        "crates/cmux-tui/src/main.rs",
+        "crates/cmux-tui/src/distribution.rs",
+        "crates/cmux-tui/src/version_report.rs",
+        "crates/cmux-tui/src/cli/mcp/exec_listing.rs",
+    ] {
+        let src = fs::read_to_string(workspace.join(rel)).unwrap();
+        for env_var in
+            ["CMUX_TUI_BUILD_COMMIT", "CMUX_TUI_GHOSTTY_COMMIT", "CMUX_TUI_DISTRIBUTION_VERSION"]
+        {
+            assert!(
+                !src.contains(&format!("option_env!(\"{env_var}\")")),
+                "{rel} must read {env_var} via build_identity::install_meta instead of option_env!"
+            );
+        }
+    }
+}
