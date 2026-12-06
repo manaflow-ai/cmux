@@ -321,6 +321,14 @@
     "cmux-next-base-autofix.yml#action-exports": {
       "class": "apple-app-build"
     },
+    "cmux-next-base-autofix.yml#objc-probe": {
+      "class": "macos-runtime-tests",
+      "placement_followup": "#73869: probes this Mac's Objective-C runtime for the selector keys a change adds; takes the side lane by variable."
+    },
+    "cmux-next-objc-probe-heal.yml#probe": {
+      "class": "macos-runtime-tests",
+      "picker_followup": "#73797: probes this Mac's Objective-C runtime on a feat-cmux-next push that needs it; RUNNER_POOLS.macos_26."
+    },
     "cmux-next-batch.yml#build": {
       "class": "apple-app-build",
       "picker_followup": "Kept in the maintainers' notes."
@@ -441,6 +449,19 @@
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
+    "ios-cmux-testflight.yml#archive": {
+      "class": "apple-ios",
+      "picker_followup": "#74858, then #75165 (CI v2 R2): asks for cmux-mac with its Xcode label and the fleet scheduler places the archive."
+    },
+    "ios-cmux-testflight.yml#upload": {
+      "class": "apple-ios",
+      "picker_followup": "#74858: INTERNAL's twin (#74931), on the same fixed label as ios-testflight.yml#upload."
+    },
+    "ios-beta-testflight.yml#archive": "apple-ios",
+    "ios-beta-testflight.yml#upload": {
+      "class": "apple-ios",
+      "picker_followup": "#75408: the beta twin of ios-testflight.yml#upload, on the same fixed label."
+    },
     "ios-e2e.yml#mac-ios-e2e": {
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
@@ -481,10 +502,11 @@
     "nightly-next-launch-smoke.yml#smoke": "apple-gui",
     "nightly-next-train.yml#build": "apple-app-build",
     "nightly.yml#build-nightly-app": "apple-app-build",
-    "nightly.yml#macos-matrix-nightly": {
-      "class": "macos-runtime-tests",
-      "picker_followup": "None by design: the one VM host; runner-preflight skips the job when the census says it is offline, and the build is then not published."
-    },
+    "nightly.yml#macos-matrix-nightly": "macos-runtime-tests",
+    "nightly.yml#macos-matrix-due": "macos-runtime-tests",
+    "nightly.yml#macos-matrix-vm": "macos-runtime-tests",
+    "nightly.yml#macos-matrix-retry-route": "macos-runtime-tests",
+    "nightly.yml#macos-matrix-vm-fallback": "macos-runtime-tests",
     "nightly.yml#visual-gate-nightly-verdict": {
       "class": "portable-checks"
     },
@@ -542,6 +564,14 @@
     "nightly.yml#nightly-next-one": {
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
+    },
+    "nightly-golden-compile.yml#compile": {
+      "class": "apple-app-build",
+      "placement_followup": "#74202: a side-lane Mac by variable, not the nightly slot (glaeda admits only nightly jobs there); it never signs."
+    },
+    "signer-key-handoff.yml#handoff": {
+      "class": "apple-signing-release",
+      "picker_followup": "#74735: a one-shot handoff of the NIGHTLY signing keys to the signing Mac named by SIGNER_HANDOFF_RUNNER; no picker by design."
     },
     "nightly.yml#build-nightly-deltas": "apple-signing-release",
     "nightly.yml#generate-nightly-deltas": {
