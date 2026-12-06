@@ -48,9 +48,16 @@ pub(super) fn run<C: ControlPlane>(
         }
         "cloud.machine.watch" => {
             // The events are the stream (`cloud.machine.watch` lines after
-            // each op result); this read only names where it stands.
+            // each op result); this read names where it stands and what the
+            // projection holds now. It makes no call, so it answers with the
+            // app closed (`cmux machine list`): `listed` says whether a whole
+            // listing filled it, and so whether a machine missing here is gone.
             args::object(raw, &[])?;
-            Ok(json!({ "revision": ctx.projection.revision() }))
+            Ok(json!({
+                "revision": ctx.projection.revision(),
+                "listed": ctx.projection.listed(),
+                "machines": ctx.projection.machines().collect::<Vec<_>>(),
+            }))
         }
         "cloud.machine.get" => {
             let map = args::object(raw, &["machine"])?;
