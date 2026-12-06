@@ -128,6 +128,20 @@ launch_env=()
 # cmux's model router, its apiKeyHelper the copy's own `cmux auth token`, so the copy's cmux sign-in (the dogfood
 # account, whose team has Claude attached) signs each call. The claude rows run on it; when the add is refused, they
 # run on plain claude and the refusal is in the report.
+# A codex profile naming the installed program: the managed install wrote codex-runtime/current/codex under the
+# copy's acpmux home and reported installed:true, yet the copy's daemon never offered a codex family (run 47602200406:
+# every codex row 'unknown harness "codex"; families: chief, claude, unii; profiles: chief, claude, cmm-claude, unii').
+# The copy does read its harness profiles (cmm-claude was offered), so the profile points --harness codex at the program.
+if [[ ",$harness," == *",codex,"* && -s "$out/harness-install-codex.log" ]]; then
+  codex_bin="$(tail -n 1 "$out/harness-install-codex.log" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")' 2>/dev/null || true)"
+  if [[ -x "$codex_bin" ]]; then
+    if "$cli" acp harness add codex --example codex --command "$codex_bin" --force >"$out/codex-profile.log" 2>&1; then
+      echo "CMM codex profile: $codex_bin"
+    else
+      echo "CMM codex profile refused: $(tail -n 1 "$out/codex-profile.log")"
+    fi
+  fi
+fi
 claude_profile=()
 # cmux models is a cmux platform's /v1/inference (acpmux byo_endpoint::is_cmux_models_url); the add moves it to the
 # platform that issued the copy's token. Any other URL is a plain endpoint with no key (run 47583277018: "no key",
@@ -156,6 +170,26 @@ ready=0; "$side" agents-ready "$name" --timeout 120 2>&1 | tee "$out/agents-read
 # "daemonReloaded":false and every codex row then failed 'unknown harness "codex"'. Once the daemon is up it
 # reads the harness profiles again, so what was installed is offered.
 echo "CMM harness reload: $("$cli" acp harness reload --json 2>&1 | tail -n 1)"
+# One real prompt per agent before any row (`cmux harness doctor`: the handshake and a prompt, each step with its fix,
+# never an env value). Run 47618105643 spent 300 s on every row's first turn (claude: the model API's 403, codex: no
+# answer) and never said why; the doctor's own words name it, and an agent that cannot answer here is reported not
+# started instead of taking the other agent's time.
+harness_down=()
+if [[ -z "$install_fail" && "$ready" != 2 ]]; then
+  for h in ${harness//,/ }; do
+    id="$h"; [[ "$h" == claude && ${#claude_profile[@]} -gt 0 ]] && id=cmm-claude
+    doc_rc=0
+    python3 -I -c 'import subprocess,sys
+try: sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode)
+except subprocess.TimeoutExpired: print("doctor: no answer in", sys.argv[1], "s"); sys.exit(124)' \
+      240 "$cli" acp harness doctor "$id" --timeout 90 >"$out/doctor-$h.log" 2>&1 || doc_rc=$?
+    while IFS= read -r line; do echo "CMM doctor $h: $line"; done < <(grep -v '^[[:space:]]*$' "$out/doctor-$h.log" | tail -n 12)
+    if [[ "$doc_rc" != 0 ]]; then
+      why="$(grep -E '^FAIL|^doctor: no answer' "$out/doctor-$h.log" | head -n 1 | tr -s ' ' | cut -c1-300)"
+      harness_down+=(--harness-down "$h=${why:-doctor exit $doc_rc}")
+    fi
+  done
+fi
 if [[ -n "$install_fail" ]]; then
   echo "CMM FAIL rig: $install_fail" | tee "$out/run.log"
   status=3
@@ -164,7 +198,8 @@ elif [[ "$ready" == 2 ]]; then
   status=3
 else
   python3 scripts/measure/cloud-move-matrix.py --app "$app" --control-socket "$("$side" socket "$name")" \
-    --scenario "$scenarios" --harness "$harness" ${claude_profile[@]+"${claude_profile[@]}"} --work "$work/matrix" --out "$out" 2>&1 | tee "$out/run.log"
+    --scenario "$scenarios" --harness "$harness" ${claude_profile[@]+"${claude_profile[@]}"} \
+    ${harness_down[@]+"${harness_down[@]}"} --work "$work/matrix" --out "$out" 2>&1 | tee "$out/run.log"
   status=${PIPESTATUS[0]}
 fi
 if [[ "$status" != 0 ]]; then

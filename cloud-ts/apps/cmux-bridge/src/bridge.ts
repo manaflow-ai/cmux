@@ -21,15 +21,15 @@ import type {
 } from "@cloud-ts/protocol";
 import { SIZES } from "@cloud-ts/protocol";
 import {
+  MODEL_LOGIN_EVENT,
   type AccountTokenUpdate,
   MODEL_ROUTE_ACCOUNT_TOKEN,
   MODEL_ROUTE_NS,
-  MODEL_LOGIN_EVENT,
 } from "@cloud-ts/protocol/ext/model-route";
 import type { Refusal } from "@cloud-ts/protocol/ext/plan";
 import { type AccountAuth, accountAuth } from "./auth.ts";
-import { SharedBrowser } from "./browser-shared.ts";
-import { BrowserProxy, type BrowserRoute, streamDial } from "./browser.ts";
+import { SharedBrowser, type ProxyOwner } from "./browser-shared.ts";
+import { BrowserProxy, type BrowserRoute, streamDial, egressAsk, type Egress } from "./browser.ts";
 import type { LocalChats } from "./acpmux.ts";
 import { type ExtSession, Extras } from "./extras.ts";
 import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
@@ -71,9 +71,11 @@ export type BridgeOptions = {
   /** With no `token`: the command that prints the cmux account's token (auth.ts). */
   tokenCommand?: string[];
   /** The Cloud browser's proxy as a process the computer's bridges share (browser-shared.ts): its state file and how it is started. None: this bridge's own. */
-  sharedBrowser?: { file: string; start: (file: string) => void };
+  sharedBrowser?: { file: string; start: (file: string) => void; owner?: ProxyOwner };
   /** The shell command that opens a thread's machine terminal, less its `--thread ID` (config.ts `terminalCommand`). */
   terminalCommand?: string;
+  /** The same as a program and its arguments (config.ts `terminalArgv`), for a host that runs it as the tab's program. */
+  terminalArgv?: string[];
   /** Harness a new chat runs on the machine unless the chat picks another. */
   agent: AgentKind;
   size: MachineSize;
@@ -244,6 +246,9 @@ export class Bridge {
   private readonly extras: Extras;
   /** The Cloud browser's proxy on this computer (browser.ts), and its port once it listens. */
   private readonly browser: BrowserProxy | SharedBrowser;
+  /** Whether the Cloud browser's proxy carries every host of a tab to the machine (browser.ts `egressAsk`). */
+  private readonly egress: Egress;
+  private readonly egressYes = new Set<string>();
   private browserPort: number | undefined;
   private readonly browserAsked = new Set<string>();
   /** The cmux account's latest token (sendAccountToken). */
@@ -262,7 +267,9 @@ export class Bridge {
     this.account = opts;
     this.auth = accountAuth(opts, o.tokenCommand, { log: o.log, onToken: (token) => this.sendAccountToken(token) });
     this.client = new CloudClient(opts);
-    const own = new BrowserProxy(streamDial(opts), (line) => this.log(line));
+    const dial = streamDial(opts);
+    this.egress = egressAsk(() => this.client.call("GET", "/v1/capabilities"), dial);
+    const own = new BrowserProxy(dial, (line) => this.log(line), undefined, this.egress);
     this.browser = o.sharedBrowser ? new SharedBrowser({ ...o.sharedBrowser, fallback: own, log: (line) => this.log(line) }) : own;
     this.store = new SessionStore(o.statePath);
     this.harnessFile = join(dirname(o.statePath), "harnesses.json");
@@ -709,6 +716,9 @@ export class Bridge {
         // What kind of machine the chat is on: its size by name and in numbers, for the page's machine card.
         size: { id: s.size, ...SIZES[s.size] },
         terminal: s.threadId && this.o.terminalCommand ? `${this.o.terminalCommand} --thread ${s.threadId}` : null,
+        // The same terminal as argv: a host that knows it runs it as the tab's program and types nothing.
+        // The machine is named too when known: the terminal then opens without asking which machine the chat is on.
+        terminalArgv: s.threadId && this.o.terminalArgv ? [...this.o.terminalArgv, "--thread", s.threadId, ...(s.thread?.machineId ? ["--machine", s.thread.machineId] : [])] : null,
         browser: this.browserRoute(s),
         // A start Cloud refused by a rule the page has a card for (sign in, a plan, a size, a limit): its code,
         // words and details, as the control plane said them (protocol ext/plan.ts).
@@ -729,12 +739,13 @@ export class Bridge {
     const machine = s.thread?.machineId;
     if (!machine) return null;
     const known = this.browser.known(machine, this.browserPort);
-    if (known) return { ...known, machine };
+    if (known) return { ...known, machine, ...(this.egressYes.has(machine) ? { egress: true as const } : {}) };
     if (!this.browserAsked.has(machine)) {
       this.browserAsked.add(machine);
-      void this.browser.route(machine).then(
-        (route) => {
+      void Promise.all([this.browser.route(machine), this.egress(machine)]).then(
+        ([route, egress]) => {
           this.browserPort = route.port;
+          if (egress) this.egressYes.add(machine);
           this.announce(s);
         },
         (e) => this.log(`browser: no proxy: ${(e as Error).message}`),
