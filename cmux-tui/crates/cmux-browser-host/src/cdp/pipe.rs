@@ -48,8 +48,8 @@ impl HeadlessOptions {
     }
 }
 
-/// The switches a launch passes, or an error for a switch the host never
-/// allows (`--no-sandbox`: never default to running without the sandbox).
+/// The switches a launch passes, or an error for a switch or disabled feature
+/// the host never allows (sandbox/isolation/TLS/Variations weakening).
 pub fn launch_args(
     options: &HeadlessOptions,
     profile_dir: &std::path::Path,
@@ -57,7 +57,17 @@ pub fn launch_args(
     if let Some(switch) = options.extra_args.iter().find(|arg| refused_switch(arg)) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("{switch}: the browser host never runs Chromium without its sandbox"),
+            format!(
+                "{switch}: the browser host refuses switches that weaken Chromium's sandbox or security boundary"
+            ),
+        ));
+    }
+    if let Some(feature) = refused_disabled_feature(&options.extra_args) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "--disable-features={feature}: the browser host refuses disabling guarded security feature {feature}"
+            ),
         ));
     }
     let mut args: Vec<String> = default_args(profile_dir)
@@ -79,10 +89,97 @@ const BACKGROUND_FULL_RATE: &[&str] = &[
     "--disable-backgrounding-occluded-windows",
 ];
 
-/// Switches that turn the sandbox off (any case, with or without a value).
+fn normalize_switch_name(arg: &str) -> Option<String> {
+    if !arg.starts_with('-') {
+        return None;
+    }
+    Some(arg.split('=').next().unwrap_or(arg).trim_start_matches('-').to_ascii_lowercase())
+}
+
+/// Switches that turn off or weaken Chromium's sandbox, isolation, TLS checks,
+/// or Variations seed trust (any case, single or double dash, with or without value).
 fn refused_switch(arg: &str) -> bool {
-    let name = arg.split('=').next().unwrap_or(arg).to_ascii_lowercase();
-    matches!(name.as_str(), "--no-sandbox" | "--disable-setuid-sandbox")
+    let Some(name) = normalize_switch_name(arg) else {
+        return false;
+    };
+    matches!(
+        name.as_str(),
+        "no-sandbox"
+            | "disable-setuid-sandbox"
+            | "disable-gpu-sandbox"
+            | "disable-renderer-sandbox"
+            | "disable-seccomp-filter-sandbox"
+            | "disable-namespace-sandbox"
+            | "no-zygote-sandbox"
+            | "no-zygote"
+            | "single-process"
+            | "in-process-gpu"
+            | "disable-web-security"
+            | "disable-site-isolation-trials"
+            | "disable-site-isolation-for-policy"
+            | "allow-running-insecure-content"
+            | "allow-file-access-from-files"
+            | "ignore-certificate-errors"
+            | "ignore-certificate-errors-spki-list"
+            | "reduce-security-for-testing"
+            | "gpu-launcher"
+            | "renderer-cmd-prefix"
+            | "utility-cmd-prefix"
+            | "ppapi-plugin-launcher"
+            | "variations-server-url"
+            | "variations-insecure-server-url"
+    )
+}
+
+/// Security features that `extra_args` must never disable (parity with
+/// `CEFShim/src/command_line_switches.h`).
+fn is_guarded_feature(entry: &str) -> bool {
+    let base = entry.split(['<', ':']).next().unwrap_or(entry).trim().trim_start_matches('*');
+    matches!(
+        base,
+        "MacDisclaimGpuTccResponsibility"
+            | "SitePerProcess"
+            | "IsolateOrigins"
+            | "StrictOriginIsolation"
+            | "OriginKeyedProcessesByDefault"
+            | "DocumentIsolationPolicy"
+            | "NetworkServiceSandbox"
+            | "ThirdPartyStoragePartitioning"
+            | "PartitionedCookies"
+            | "HttpsUpgrades"
+            | "HttpsFirstBalancedMode"
+            | "HttpsFirstBalancedModeAutoEnable"
+            | "HttpsFirstModeV2ForEngagedSites"
+            | "BoundSessionCredentials"
+            | "StandardBoundSessionCredentials"
+            | "LocalNetworkAccessChecks"
+    )
+}
+
+/// First guarded feature disabled by `extra_args` (supporting `--disable-features=...`,
+/// `-disable-features=...`, any ASCII case, and split `["--disable-features", "..."]`).
+fn refused_disabled_feature(extra_args: &[String]) -> Option<String> {
+    for (i, arg) in extra_args.iter().enumerate() {
+        let value = if let Some((name, val)) = arg.split_once('=') {
+            if normalize_switch_name(name).as_deref() == Some("disable-features") {
+                Some(val)
+            } else {
+                None
+            }
+        } else if normalize_switch_name(arg).as_deref() == Some("disable-features") {
+            extra_args.get(i + 1).filter(|next| !next.starts_with('-')).map(String::as_str)
+        } else {
+            None
+        };
+        if let Some(list) = value {
+            for entry in list.split(',') {
+                if is_guarded_feature(entry) {
+                    return Some(entry.trim().to_owned());
+                }
+            }
+        }
+    }
+    None
 }
 
 /// A running headless Chromium and its CDP connection.
