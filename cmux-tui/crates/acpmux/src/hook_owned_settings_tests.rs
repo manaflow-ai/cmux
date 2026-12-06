@@ -200,3 +200,83 @@ fn config_dir_prefers_the_launch_env() {
     ]);
     assert_eq!(config_dir(&env), Some("/x/claude".into()));
 }
+
+/// The hooks of every event in `settings`, as `type:command-or-url` strings.
+fn hook_words(settings: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for groups in settings["hooks"].as_object().into_iter().flat_map(|e| e.values()) {
+        for group in groups.as_array().into_iter().flatten() {
+            for hook in group["hooks"].as_array().into_iter().flatten() {
+                let what = hook.get("command").or_else(|| hook.get("url")).cloned();
+                out.push(what.and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default());
+            }
+        }
+    }
+    out
+}
+
+/// A daemon home with one provider registered (as `acpmux hooks provider add --owns` writes it).
+fn registered_home() -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    let provider: crate::hook_providers::Provider = serde_json::from_value(json!({
+        "name": "guards", "url": "http://127.0.0.1:9/", "events": ["PreToolUse", "Stop"],
+        "owns": OWNS,
+    }))
+    .unwrap();
+    crate::hook_providers::save(home.path(), &provider).unwrap();
+    home
+}
+
+#[test]
+fn a_settings_file_that_drifts_back_to_commands_reaches_no_launch() {
+    let home = registered_home();
+    let owns = crate::hook_providers::owned_patterns(&crate::hook_providers::load(home.path()));
+    // The settings as they should be: the guard as an http entry the provider owns.
+    let served = json!({"model": "m", "hooks": {"PreToolUse": [
+        {"hooks": [{"type": "http", "url": "http://127.0.0.1:9/pretool"}]},
+    ]}});
+    let (_d, cfg, proj) = scratch(&served);
+    let mut first = words(&["claude", "-p"]);
+    assert_eq!(apply(&mut first, &proj, &cfg, &owns), 1);
+    assert!(hook_words(&settings_of(&first)).is_empty(), "{first:?}");
+
+    // A sync writes the file back to the command form; the next launch, same daemon, same
+    // registry, still runs none of them.
+    std::fs::write(cfg.join("settings.json"), user().to_string()).unwrap();
+    let mut second = words(&["claude", "-p"]);
+    assert_eq!(apply(&mut second, &proj, &cfg, &owns), 3);
+    assert_eq!(sources_of(&second), "project,local", "user settings are not read again");
+    let hooks = hook_words(&settings_of(&second));
+    assert_eq!(hooks, words(&["my-own-check", "echo hi"]), "owned commands are gone: {hooks:?}");
+}
+
+#[test]
+fn a_wrapper_gets_the_settings_as_a_file_in_its_env() {
+    let home = registered_home();
+    let owns = crate::hook_providers::owned_patterns(&crate::hook_providers::load(home.path()));
+    let (_d, cfg, proj) = scratch(&user());
+    let mut env = std::collections::BTreeMap::new();
+    assert_eq!(export_for_wrapper(&mut env, home.path(), &proj, &cfg, &owns), 3);
+    let path = std::path::PathBuf::from(&env[USER_SETTINGS_ENV]);
+    assert!(path.starts_with(home.path().join(DIR)), "{path:?}");
+    let s: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(hook_words(&s), words(&["my-own-check", "echo hi"]));
+    assert_eq!(s["model"], "user-model");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    // A second chat with the same settings shares the file.
+    let mut again = std::collections::BTreeMap::new();
+    export_for_wrapper(&mut again, home.path(), &proj, &cfg, &owns);
+    assert_eq!(again, env);
+
+    // Nothing owned: no file named, env as it was.
+    std::fs::write(cfg.join("settings.json"), r#"{"model":"m"}"#).unwrap();
+    let mut none = std::collections::BTreeMap::new();
+    assert_eq!(export_for_wrapper(&mut none, home.path(), &proj, &cfg, &owns), 0);
+    assert!(none.is_empty());
+}

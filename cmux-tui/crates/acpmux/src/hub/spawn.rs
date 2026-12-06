@@ -975,22 +975,22 @@ impl Hub {
         // file that drifted back to them runs nothing beside the provider. Last of the
         // `--settings` writers, so it merges under their one value. A remote chain refuses a
         // profile `--settings`; a launcher of its own may pass a `--settings` over this one.
-        if profile.kind == crate::config::HarnessKind::ClaudeStdio
-            && !meta.remote_origin
-            && crate::claude_cloud_auth::launches_claude_itself(&p.argv)
-        {
-            let owns = crate::hook_providers::owned_patterns(&crate::hook_providers::load(
-                &crate::config::home(),
-            ));
+        // A wrapper launcher gets the same settings as a file named in its env instead.
+        if profile.kind == crate::config::HarnessKind::ClaudeStdio && !meta.remote_origin {
+            let home = crate::config::home();
+            let owns =
+                crate::hook_providers::owned_patterns(&crate::hook_providers::load(&home));
             if !owns.is_empty()
                 && let Some(dir) = crate::hook_owned_settings::config_dir(&p.env)
             {
-                let left_out = crate::hook_owned_settings::apply(
-                    &mut p.argv,
-                    Path::new(&meta.cwd),
-                    &dir,
-                    &owns,
-                );
+                let cwd = Path::new(&meta.cwd);
+                let left_out = if crate::claude_cloud_auth::launches_claude_itself(&p.argv) {
+                    crate::hook_owned_settings::apply(&mut p.argv, cwd, &dir, &owns)
+                } else {
+                    crate::hook_owned_settings::export_for_wrapper(
+                        &mut p.env, &home, cwd, &dir, &owns,
+                    )
+                };
                 if left_out > 0 {
                     crate::gauges::hook_owned().left_out(left_out);
                     tracing::info!(session = %meta.id, left_out, "hook providers: owned entries left out of the user settings");

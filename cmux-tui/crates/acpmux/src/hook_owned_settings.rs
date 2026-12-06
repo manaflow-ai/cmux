@@ -23,10 +23,17 @@
 //! `"type": "command"` entry's whole `command`.
 //!
 //! A launch is left alone when no provider owns an entry of its user settings, when its
-//! `--setting-sources` already leave out `user`, when the user settings or its own `--settings`
-//! do not read as a JSON object (Claude Code would refuse the merged value the same way), and
-//! for a launcher that is not Claude Code itself (a wrapper may pass its own `--settings`, which
-//! Claude Code would take over this one: `claude_cloud_auth::launches_claude_itself`).
+//! `--setting-sources` already leave out `user`, or when the user settings or its own `--settings`
+//! do not read as a JSON object (Claude Code would refuse the merged value the same way).
+//!
+//! A launcher that is not Claude Code itself (a wrapper script: `claude_cloud_auth::
+//! launches_claude_itself`) may pass its own `--settings`, and Claude Code takes only the last
+//! `--settings` it is given (measured on 2.1.337), so one put before the wrapper's would be lost.
+//! Its argv stays as it was; instead the daemon writes the user settings without the owned
+//! entries to a file and names it in the launch's env as [`USER_SETTINGS_ENV`]
+//! ([`export_for_wrapper`]). A wrapper that sees it starts Claude Code with `--setting-sources`
+//! minus `user` and folds that file under its own `--settings`; one that does not keeps today's
+//! behaviour.
 
 use std::path::Path;
 
@@ -34,6 +41,12 @@ use serde_json::{Map, Value};
 
 /// The `--setting-sources` flag.
 pub const SOURCES_FLAG: &str = "--setting-sources";
+/// The env name of a launch's user settings without the owned hook entries, for a wrapper.
+pub const USER_SETTINGS_ENV: &str = "ACPMUX_CLAUDE_USER_SETTINGS";
+/// The folder of those files under the daemon's home.
+pub const DIR: &str = "hook-owned-settings";
+/// How long a written file stays after its last write: a wrapper reads it at its start.
+const KEEP: std::time::Duration = std::time::Duration::from_secs(2 * 24 * 3600);
 
 /// Whether `patterns` own the hook `entry` (one item of a matcher group's `hooks` list).
 pub fn owns_entry(patterns: &[String], entry: &Value) -> bool {
@@ -194,11 +207,9 @@ pub fn apply(argv: &mut Vec<String>, cwd: &Path, config_dir: &Path, patterns: &[
         }
         Some(_) => return 0,
     };
-    let Some(mut user) = read_object(&config_dir.join("settings.json")) else { return 0 };
-    let removed = without_owned(&mut user, patterns);
-    if removed == 0 {
+    let Some((user, removed)) = user_without_owned(cwd, config_dir, patterns, &kept) else {
         return 0;
-    }
+    };
     let flag = match crate::claude_cloud_auth::flag_settings(args, cwd) {
         Ok(flag) => flag.unwrap_or_default(),
         Err(error) => {
@@ -206,13 +217,6 @@ pub fn apply(argv: &mut Vec<String>, cwd: &Path, config_dir: &Path, patterns: &[
             return 0;
         }
     };
-    for (source, file) in [("project", "settings.json"), ("local", "settings.local.json")] {
-        if kept.iter().any(|s| s == source)
-            && let Some(high) = read_object(&cwd.join(".claude").join(file))
-        {
-            drop_shadowed(&mut user, &high);
-        }
-    }
     let settings = merge_under(user, &flag);
     let mut out = without_sources(crate::claude_cloud_auth::without_settings(args));
     let at = out.iter().position(|w| w == "--").unwrap_or(out.len());
@@ -228,6 +232,80 @@ pub fn apply(argv: &mut Vec<String>, cwd: &Path, config_dir: &Path, patterns: &[
     out.insert(0, program.clone());
     *argv = out;
     removed
+}
+
+/// The user settings in `config_dir` without the hook entries `patterns` own, less each value
+/// the `kept` sources (project, local) of `cwd` set over them; and how many entries went. None
+/// when the file does not read as a JSON object or no entry is owned.
+pub fn user_without_owned(
+    cwd: &Path,
+    config_dir: &Path,
+    patterns: &[String],
+    kept: &[String],
+) -> Option<(Map<String, Value>, usize)> {
+    let mut user = read_object(&config_dir.join("settings.json"))?;
+    let removed = without_owned(&mut user, patterns);
+    if removed == 0 {
+        return None;
+    }
+    for (source, file) in [("project", "settings.json"), ("local", "settings.local.json")] {
+        if kept.iter().any(|s| s == source)
+            && let Some(high) = read_object(&cwd.join(".claude").join(file))
+        {
+            drop_shadowed(&mut user, &high);
+        }
+    }
+    Some((user, removed))
+}
+
+/// For a wrapper launch: writes the user settings in `config_dir` without the entries `patterns`
+/// own (and without what `cwd`'s project and local settings set over them) to a file under
+/// `home`, and names it in `env` as [`USER_SETTINGS_ENV`]. How many entries it left out; 0
+/// writes nothing and leaves `env` as it was. The file is named by its contents, so every chat
+/// with the same settings shares one, and files not written for [`KEEP`] go.
+pub fn export_for_wrapper(
+    env: &mut std::collections::BTreeMap<String, String>,
+    home: &Path,
+    cwd: &Path,
+    config_dir: &Path,
+    patterns: &[String],
+) -> usize {
+    if patterns.is_empty() {
+        return 0;
+    }
+    let kept = ["project".to_owned(), "local".to_owned()];
+    let Some((user, removed)) = user_without_owned(cwd, config_dir, patterns, &kept) else {
+        return 0;
+    };
+    let text = Value::Object(user).to_string();
+    let digest = <sha2::Sha256 as sha2::Digest>::digest(text.as_bytes());
+    let name: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
+    let dir = home.join(DIR);
+    let path = dir.join(format!("{name}.json"));
+    let written = std::fs::create_dir_all(&dir)
+        .and_then(|()| crate::agent_login::write_private(&path, text.as_bytes()));
+    if let Err(error) = written {
+        tracing::warn!(path = %path.display(), %error, "hook providers: the wrapper's user settings could not be written");
+        return 0;
+    }
+    prune(&dir, &path);
+    env.insert(USER_SETTINGS_ENV.to_owned(), path.to_string_lossy().into_owned());
+    removed
+}
+
+/// Removes files in `dir` other than `keep` not written for [`KEEP`].
+fn prune(dir: &Path, keep: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for path in entries.filter_map(Result::ok).map(|e| e.path()) {
+        let old = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > KEEP);
+        if old && path != keep && path.extension().is_some_and(|x| x == "json") {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 /// The folder Claude Code reads user settings from for a launch with `env` over this
