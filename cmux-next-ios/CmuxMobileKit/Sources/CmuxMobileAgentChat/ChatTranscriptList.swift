@@ -1815,6 +1815,18 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let cellWidth = layout.columnWidth
         var budget = Self.steadySyncRows
         var late: [String] = []
+        // The native ones among them are laid out on every core at once first; the loop below then
+        // finds each made.
+        var together: [ChatNativeLayouts.Job] = []
+        gather: for turnIndex in (boundary..<end).reversed() {
+            guard let turn = shownTurns[staged[turnIndex]], !turn.unready.isEmpty else { continue }
+            for id in turn.ids.reversed() where turn.unready.contains(id) {
+                guard together.count < Self.steadySyncRows else { break gather }
+                guard let row = rows[id], !streamsOffScreen(row), let job = lookup.job(for: id) else { continue }
+                together.append(job)
+            }
+        }
+        if cellWidth > 0 { lookup.layouts.makeTogether(together) }
         var index = end - 1
         while index >= boundary {
             let turnID = staged[index]
