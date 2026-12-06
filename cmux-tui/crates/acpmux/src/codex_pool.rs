@@ -779,8 +779,8 @@ fn exec_own(program: &str, launch: &[String]) -> anyhow::Error {
     anyhow!("could not run {program}: {error}")
 }
 
+#[cfg(unix)]
 type Ws = tokio_tungstenite::WebSocketStream<tokio::net::UnixStream>;
-
 #[cfg(unix)]
 async fn connect(socket: &Path) -> Result<Ws> {
     let stream = tokio::net::UnixStream::connect(socket)
