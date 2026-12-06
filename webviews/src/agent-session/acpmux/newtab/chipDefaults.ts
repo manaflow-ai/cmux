@@ -152,17 +152,13 @@ export function useNewTabChipPick(snapshot: AcpmuxSnapshot): NewTabChipPick {
   const served = cloudTargetServed(snapshot.catalog, useContext(CloudServedContext)?.served) ?? null;
   const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked ?? null, served).harness : undefined;
   const sessionHarness = onCloud ? cloudAgent : snapshot.summary?.harness;
-  const picker = useMemo(
-    () =>
-      buildPickerCatalog({
-        catalog,
-        user,
-        acpmux: snapshot.catalog,
-        session: { harness: sessionHarness },
-        provisional,
-      }),
-    [catalog, user, snapshot.catalog, sessionHarness, provisional],
-  );
+  const picker = buildPickerCatalog({
+    catalog,
+    user,
+    acpmux: snapshot.catalog,
+    session: { harness: sessionHarness },
+    provisional,
+  });
   if (onCloud) {
     const cloud = resolveCloudPick(thisMac, picker.harnesses, picked, served);
     const harness = cloud.harness;
