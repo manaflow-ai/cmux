@@ -26,7 +26,9 @@ out="${out:-chief-open-bench-$(date -u +%Y%m%dT%H%M%SZ).json}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/chief-open-bench.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 launched="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-DEVICECTL_CHILD_CMUX_MOBILE_CHIEF_OPEN_BENCH="$runs" \
+# The report echoes the nonce: a report is this launch's whatever the phone's clock says.
+nonce="$(od -An -N8 -tx1 /dev/urandom | tr -dc '0-9a-f')"
+DEVICECTL_CHILD_CMUX_MOBILE_CHIEF_OPEN_BENCH="$runs" DEVICECTL_CHILD_CMUX_MOBILE_CHIEF_OPEN_BENCH_NONCE="$nonce" \
   xcrun devicectl device process launch --terminate-existing --device "$device" "$bundle" >/dev/null \
   || { echo "chief-open-bench.sh: could not launch $bundle (is the phone unlocked?)" >&2; exit 1; }
 echo "chief-open-bench.sh: launched $bundle at $launched, $runs rounds; waiting up to $timeout s for its report" >&2
@@ -36,8 +38,8 @@ while (( SECONDS < deadline )); do
   if xcrun devicectl device copy from --device "$device" --domain-type appDataContainer --domain-identifier "$bundle" \
       --source "Library/Application Support/cmux-dogfood/chief-open-bench.json" --destination "$work/report.json" \
       --timeout 15 >/dev/null 2>&1 \
-    && /usr/bin/python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r["startedAt"] >= sys.argv[2] else 1)' \
-      "$work/report.json" "$launched" 2>/dev/null; then
+    && /usr/bin/python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r.get("nonce") == sys.argv[2] else 1)' \
+      "$work/report.json" "$nonce" 2>/dev/null; then
     cp "$work/report.json" "$out"
     /usr/bin/python3 -I - "$out" <<'PY'
 import json, sys

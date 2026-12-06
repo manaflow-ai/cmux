@@ -387,7 +387,14 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpen
             guard let opening = openingPage else { return nil }
             openingPage = nil
             guard opening.rev == rev, limit >= 1, limit <= Self.openingPageSize else { return nil }
-            return await page(of: Array(opening.messages.suffix(limit)))
+            let messages = Array(opening.messages.suffix(limit))
+            // A page the Mac cut short (fewer than `limit` while older messages exist) is not the newest `limit`.
+            guard messages.count == limit || ((messages.first?["seq"] as? NSNumber)?.intValue ?? 1) <= 1 else { return nil }
+            let page = await page(of: messages)
+            // Decoding awaits attachment reads, and the actor routes events meanwhile: a change that
+            // landed makes the page old. Nil sends the store to `history`, whose fresh read decodes the
+            // same newest messages again, so what this decode remembered is replaced.
+            return opening.rev == rev ? page : nil
         }
 
         func history(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage {
@@ -425,7 +432,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpen
             self.continuation = continuation
             do {
                 let id = try await resolve()
-                try await connect(id: id, lagged: false, state: subscribeAndReadNewest(id))
+                try await connect(id: id, lagged: false, state: await subscribeAndReadNewest(id))
             } catch {
                 continuation.yield(.disconnected(reason: (error as? ConversationBackendError)?.message ?? "\(error)"))
                 return
@@ -439,12 +446,14 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationOpen
         /// `subscribe` and the newest page (`conversation-snapshot` tail 100) in one write: one round
         /// trip, not two. The daemon answers a connection's lines in order, so the page is read after the
         /// subscription starts, and `rev` drops the events it already holds. The page is the state
-        /// `connect` takes and the store's first page (``takeOpeningPage(limit:)``).
-        private func subscribeAndReadNewest(_ id: String) async throws -> [String: Any] {
+        /// `connect` takes and the store's first page (``takeOpeningPage(limit:)``). A failed page (a
+        /// refusal, or a reply past its deadline on a slow link) is nil: `connect` then reads the small
+        /// tail-1 state, as before the page rode along, and the store reads its page with its own retries.
+        private func subscribeAndReadNewest(_ id: String) async throws -> [String: Any]? {
             let replies = await client.requests([("subscribe", [:]),
                                                  ("conversation-snapshot", ["conversation": id, "tail": Self.openingPageSize])])
             _ = try Self.data(of: replies[0].get(), "subscribe")
-            return try Self.data(of: replies[1].get(), "conversation-snapshot")
+            return try? Self.data(of: replies[1].get(), "conversation-snapshot")
         }
 
         /// Takes the conversation's state from `state` (read with `subscribe` as the session starts),
