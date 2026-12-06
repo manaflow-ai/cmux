@@ -115,7 +115,14 @@ jobs:
           fi
           case "$status" in
             0) ;;
-            1) echo "::error::acpmux is slower than a harness run directly beyond its budget (ACPMUX-OVERHEAD-FAIL lines)" ;;
+            # Exit 1 is also the client's code for a step the controller cancelled (47705879364: "head is no
+            # branch tip"): that measured nothing, so it is no overhead fail. Only a step that printed a budget
+            # miss (ACPMUX-OVERHEAD-FAIL) or a table (ACPMUX-OVERHEAD |) is one.
+            1) if grep -qE '^ACPMUX-OVERHEAD-FAIL|^ACPMUX-OVERHEAD \|' "$out/step.log"; then
+                 echo "::error::acpmux is slower than a harness run directly beyond its budget (ACPMUX-OVERHEAD-FAIL lines)"
+               else
+                 echo "::error::the step ended with no measurement (cancelled or never ran, exit 1; see the step log); this is no overhead result"
+               fi ;;
             75) echo "::error::still queued for a quiet Mac after 3 h (exit 75); nothing ran, so this is no result" ;;
             *) echo "::error::the rig could not run it (exit $status)" ;;
           esac
