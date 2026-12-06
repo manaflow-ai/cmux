@@ -51,7 +51,9 @@ def step_run(step: dict) -> str:
     for rel in STEP_SCRIPT.findall(run):
         path = ROOT / rel
         if path.is_file():
-            run += "\n" + path.read_text()
+            # Code lines only: a script that names the delta apply in prose (clippy-base-seed.sh restores its own
+            # entry) is not a job that runs it after an r2-cargo-target restore.
+            run += "\n" + "\n".join(ln for ln in path.read_text().splitlines() if not ln.lstrip().startswith("#"))
     return run
 
 
