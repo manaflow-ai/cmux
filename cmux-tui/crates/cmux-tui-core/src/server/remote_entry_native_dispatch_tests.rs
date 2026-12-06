@@ -487,6 +487,8 @@ const NOT_OVER_NATIVE_OWNER: &[&str] = &[
     "agent-session-share-revoke",
     "agent-session-share-room",
     "agent-session-share-uninvite",
+    // The sign-in wall chip (RFD 0125 D7.3) lends the local profile of this Mac's app only.
+    "answer-browser-wall",
     "apps-agent-inventory-changed",
     "apps-chat-action",
     "apps-dispatch",
@@ -509,6 +511,7 @@ const NOT_OVER_NATIVE_OWNER: &[&str] = &[
     "apps-team-event",
     "apps-terminal-links",
     "apps-unmount",
+    "ask-browser-wall",
     "browser-host-provider",
     // The app sends input by the id of a creating terminal only to its local daemon
     // (`queuesCreatingInput`), so no owner link has such input to cancel: default deny
@@ -532,6 +535,7 @@ const NOT_OVER_NATIVE_OWNER: &[&str] = &[
     "delete-saved-screen-group",
     "delete-saved-tab-group",
     "delete-terminal-commands",
+    "end-browser-wall-session",
     "feed-local-handoff-abort",
     "feed-local-handoff-begin",
     "feed-local-handoff-done",

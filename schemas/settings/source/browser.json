@@ -422,6 +422,28 @@
           ]
         },
         {
+          "key": "browser.agents.wallChip",
+          "note": "RFD 0125 D7.3: on, when an agent's tab meets a sign-in it holds no browser grant for, one chip asks in its chat and on the pane: Lend your <site> sign-in to <agent>: Read, Read and act (commit is never offered). Off by default (UI hold) until the person decides.",
+          "title": {
+            "key": "settings.browser.agentsWallChip",
+            "text": "Ask at Sign-In Walls"
+          },
+          "help": {
+            "key": "settings.browser.agentsWallChip.help",
+            "text": "When an agent's tab meets a sign-in, ask once in its chat whether to lend that site for the session."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "agent",
+            "sign-in",
+            "login",
+            "grant",
+            "lend",
+            "chip"
+          ]
+        },
+        {
           "key": "browser.agentMouse.motion",
           "note": "How an agent's pointer moves in browser tabs.",
           "title": {

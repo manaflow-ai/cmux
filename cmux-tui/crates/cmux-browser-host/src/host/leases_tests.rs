@@ -56,3 +56,18 @@ fn a_lease_names_one_site_and_a_tier() {
     let absent = host.dispatch(&caller("user"), "browser.repl.leases", &json!({"session": "s"}));
     assert!(absent.unwrap_err().message.contains("leases"));
 }
+
+#[test]
+fn the_daemons_proof_is_the_person_for_leases_only() {
+    let secret = "a".repeat(64);
+    let host = Host::new(Arc::new(NoEngines), "/tmp")
+        .with_grant_proof(crate::provider::ProviderSecret::new(secret.clone()));
+    assert!(host.proves_user("browser.repl.leases", Some(&secret)));
+    // A wrong or absent proof, or any other method, is no person.
+    assert!(!host.proves_user("browser.repl.leases", Some(&"b".repeat(64))));
+    assert!(!host.proves_user("browser.repl.leases", None));
+    assert!(!host.proves_user("browser.repl.open", Some(&secret)));
+    // A host started without a secret takes no proof.
+    let bare = Host::new(Arc::new(NoEngines), "/tmp");
+    assert!(!bare.proves_user("browser.repl.leases", Some(&secret)));
+}

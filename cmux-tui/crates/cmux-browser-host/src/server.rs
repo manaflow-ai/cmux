@@ -242,8 +242,11 @@ fn handle(stream: UnixStream, host: &Host) -> io::Result<()> {
                 let id = request.get("id").cloned().unwrap_or(Value::Null);
                 let method = request.get("method").and_then(Value::as_str).unwrap_or("");
                 let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+                let proof = request.get("proof").and_then(Value::as_str);
                 let origin = match request.get("origin").and_then(Value::as_str) {
-                    // `user` is reserved for the app's own connections (later: proven by the provider secret).
+                    // `user` is the app's own connections, and a lease handoff proven by
+                    // the provider secret (the daemon's; host/leases.rs `proves_user`).
+                    _ if host.proves_user(method, proof) => "user",
                     Some("mcp") => "mcp",
                     Some("script") => "script",
                     _ => "cli",
