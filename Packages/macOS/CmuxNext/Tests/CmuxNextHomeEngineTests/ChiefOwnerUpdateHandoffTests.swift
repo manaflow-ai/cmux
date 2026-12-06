@@ -3,7 +3,7 @@ import CmuxNextDaemon
 import Foundation
 import Testing
 
-/// Leo, 2026-10-29: "JUST FUCKING REMOVE THE FUCKING OLD DAMEMONS". The Chief's cmux-tui owner
+/// Leo, 2026-10-29: "Just remove the old damemons". The Chief's cmux-tui owner
 /// outlived every update: it was never handed off, so it ran the old build forever. It is handed
 /// off now once an update replaced the binary it runs from (from the owner's own `cli_path` and
 /// `build_commit`), and still never for being another install that exists (two builds sharing

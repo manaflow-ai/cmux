@@ -302,11 +302,8 @@ public struct ObservationStream<Element: Sendable>: AsyncSequence, Sendable {
             guard let emit else { return nil }
             let state = state
             if started {
-                await withTaskCancellationHandler {
-                    await state.waitForChange()
-                } onCancel: {
-                    state.cancel()
-                }
+                await withTaskCancellationHandler { await state.waitForChange() } onCancel: { state.cancel() }
+                if !Task.isCancelled { await state.site.waitUntilMayEvaluate() }
             }
             started = true
             guard !Task.isCancelled else {

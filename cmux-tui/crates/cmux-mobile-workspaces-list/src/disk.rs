@@ -13,6 +13,13 @@
 //!   the last whole record when the log is opened. Compaction writes a new
 //!   log beside the old one and renames it over, so a crash leaves one or
 //!   the other.
+//! - **A failed write is not a hole.** An append that fails (a full disk)
+//!   may leave torn bytes that every later record would land behind, and the
+//!   reader would cut them all off. So after a failure the writer appends
+//!   nothing: its next pass rewrites the whole log from memory (a
+//!   compaction), which also writes the batch that failed. A record whose
+//!   body the reader would refuse (over [`MAX_BODY`]) is written as a
+//!   removal, so the log never serves an older value in its place.
 //! - **Bounded.** When the log holds more than twice its live bytes (plus a
 //!   floor), the writer compacts it to the live records only. The store's
 //!   live set is one record per row, document and Mac.
@@ -35,6 +42,8 @@ const COMPACT_FLOOR: u64 = 1 << 20;
 /// The largest record body the log reads back (a corrupt length past this
 /// ends the log).
 const MAX_BODY: u32 = 8 << 20;
+/// A record's length and hash, before its body.
+const RECORD_HEAD: u64 = 12;
 
 /// One record: the newest value of `key` at `version`, or its removal.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -247,7 +256,11 @@ struct Writer {
     dir: PathBuf,
     file: File,
     len: u64,
+    /// What the log must hold: every record handed to the writer, written or not.
     contents: Contents,
+    /// A write failed: the log may end in torn bytes and lacks what failed.
+    /// The next pass rewrites it whole instead of appending.
+    rewrite: bool,
 }
 
 impl Writer {
@@ -273,14 +286,31 @@ impl Writer {
             {
                 continue;
             }
-            record.encode(&mut out);
+            // The reader takes a body over MAX_BODY for a corrupt length and
+            // ends the log there: write a removal instead.
+            let record = if record.size().saturating_sub(RECORD_HEAD) > u64::from(MAX_BODY) {
+                Record::Delete { key: record.key().to_owned(), version: record.version() }
+            } else {
+                record
+            };
+            if !self.rewrite {
+                record.encode(&mut out);
+            }
             self.contents.apply(record);
+        }
+        if self.rewrite {
+            return self.compact();
         }
         if out.is_empty() {
             return Ok(());
         }
-        self.file.write_all(&out)?;
-        self.file.sync_data()?;
+        if let Err(error) = self.file.write_all(&out).and_then(|()| self.file.sync_data()) {
+            // Cut what landed; whether or not that works, the next pass
+            // rewrites the log (with this batch, which `contents` holds).
+            let _ = self.file.set_len(self.len);
+            self.rewrite = true;
+            return Err(error);
+        }
         self.len += out.len() as u64;
         if self.len > COMPACT_FLOOR.max(2 * self.contents.live_bytes()) {
             self.compact()?;
@@ -291,6 +321,9 @@ impl Writer {
     /// Rewrites the log with the live records only (tombstones go: nothing
     /// older can be read back once the old log is replaced).
     fn compact(&mut self) -> io::Result<()> {
+        // Until the new log is in place and open, a failure leaves the next
+        // pass to try again.
+        self.rewrite = true;
         self.contents.records.retain(|_, record| matches!(record, Record::Put { .. }));
         let tmp = self.dir.join(COMPACT_TMP);
         let mut out = BufWriter::new(File::create(&tmp)?);
@@ -306,17 +339,28 @@ impl Writer {
         let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
         file.sync_all()?;
         fs::rename(&tmp, self.dir.join(LOG))?;
+        // The rename is durable once the directory is.
+        let _ = File::open(&self.dir).and_then(|dir| dir.sync_all());
         self.file = OpenOptions::new().append(true).open(self.dir.join(LOG))?;
         self.len = len;
+        self.rewrite = false;
         Ok(())
     }
 
     fn clear(&mut self) -> io::Result<()> {
         self.contents = Contents::default();
-        self.file.set_len(0)?;
-        self.file.write_all(MAGIC)?;
-        self.file.sync_data()?;
+        let cleared = self
+            .file
+            .set_len(0)
+            .and_then(|()| self.file.write_all(MAGIC))
+            .and_then(|()| self.file.sync_data());
+        if let Err(error) = cleared {
+            // The next pass writes the (empty) contents over the old log.
+            self.rewrite = true;
+            return Err(error);
+        }
         self.len = MAGIC.len() as u64;
+        self.rewrite = false;
         Ok(())
     }
 
@@ -338,7 +382,8 @@ impl Writer {
                 }
                 message = rx.try_recv().ok();
             }
-            // A failed write keeps the memory copy; the next write or the next launch's load catches up.
+            // A failed write marks the log for a rewrite: the next pass (a
+            // batch or a flush) writes everything, this batch included.
             let _ = self.write(batch);
             for done in waiting {
                 let _ = done.send(());
@@ -351,7 +396,7 @@ impl DiskWriter {
     /// Starts the writer on the log `open` returned.
     pub fn spawn(dir: &Path, file: File, len: u64, contents: Contents) -> io::Result<Self> {
         let (tx, rx) = mpsc::channel();
-        let writer = Writer { dir: dir.to_path_buf(), file, len, contents };
+        let writer = Writer { dir: dir.to_path_buf(), file, len, contents, rewrite: false };
         let thread = std::thread::Builder::new()
             .name("cmux-workspaces-list-disk".into())
             .spawn(move || writer.run(rx))?;
