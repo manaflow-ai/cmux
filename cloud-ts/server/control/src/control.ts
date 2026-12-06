@@ -62,6 +62,12 @@ export type ControlOpts = {
    * pings stop). 0 or unset: no pings (an edge object that must be free to sleep).
    */
   linkPingMs?: number;
+  /**
+   * With a driver that pauses machines by itself (`pausesIdle`): a link quiet this long is asked (`ping`) before it
+   * is used (default 15 s), and a machine that has not answered within `linkProbeMs` (default 2.5 s) is woken.
+   */
+  linkQuietMs?: number;
+  linkProbeMs?: number;
   /** One line per machine lifecycle event (link up and down, create failures). */
   log?: (line: string) => void;
   /** `FeatureCtx.routeTag`: how a stateless front finds this control plane from a token it issued. Default: nothing. */
@@ -494,9 +500,72 @@ export class Control {
     return m;
   }
 
+  /** Machines whose quiet link is being asked now, and who waits for each one's `pong`. */
+  private probing = new Map<string, Promise<Link>>();
+  private pongWaiters = new Map<string, Array<() => void>>();
+
+  /**
+   * The link of a machine whose provider may have paused it unasked: one that spoke a moment ago is used as it
+   * is; a quiet one is asked first. A paused machine keeps its socket open and answers nothing, so whatever was
+   * sent on it (a session's start, a prompt, a command) waited for ever. One that does not answer is woken, and
+   * its agent's next dial is the link.
+   */
+  private probed(machineId: string, l: Link): Promise<Link> {
+    let p = this.probing.get(machineId);
+    if (!p) {
+      p = this.probe(machineId, l).finally(() => this.probing.delete(machineId));
+      this.probing.set(machineId, p);
+    }
+    return p;
+  }
+
+  private async probe(machineId: string, l: Link): Promise<Link> {
+    const asked = Date.now();
+    const answered = await new Promise<boolean>((res) => {
+      const timer = setTimeout(() => res(false), this.o.linkProbeMs ?? 2_500);
+      const arr = this.pongWaiters.get(machineId) ?? [];
+      arr.push(() => {
+        clearTimeout(timer);
+        res(true);
+      });
+      this.pongWaiters.set(machineId, arr);
+      try {
+        l.send({ op: "ping", at: asked });
+      } catch {
+        clearTimeout(timer);
+        res(false);
+      }
+    });
+    if (answered) return l;
+    this.pongWaiters.delete(machineId);
+    const m = this.machines.get(machineId);
+    if (!m) throw machineDeleted();
+    // It dialed in again meanwhile (it woke by itself): that link is the one.
+    const now = this.links.get(machineId);
+    if (now && now !== l) return now;
+    this.log(`machine ${machineId} did not answer on its link (quiet ${Math.round((asked - (l.lastRx ?? l.connectedAt)) / 1000)} s): waking it`);
+    if (now === l) {
+      this.links.delete(machineId);
+      this.unlinkedSince.set(machineId, Date.now());
+      l.close?.();
+    }
+    const woken = Date.now();
+    await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
+    const link = await this.waitLink(machineId);
+    this.log(`machine ${machineId} woke and linked in ${Date.now() - woken} ms`);
+    return link;
+  }
+
   waitLink(machineId: string): Promise<Link> {
     const l = this.links.get(machineId);
-    if (l) return Promise.resolve(l);
+    if (l) {
+      if (!this.o.driver.capabilities.pausesIdle) return Promise.resolve(l);
+      const m = this.machines.get(machineId);
+      // A machine this plane paused or is making has its own path; one that just spoke is awake.
+      const quiet = l.lastRx === undefined || Date.now() - l.lastRx >= (this.o.linkQuietMs ?? 15_000);
+      if (!m || !quiet || m.state === "paused" || m.state === "pausing" || m.state === "creating") return Promise.resolve(l);
+      return this.probed(machineId, l);
+    }
     // A machine that is gone never dials in: whoever asks is told so, and does not wait for ever.
     if (!this.machines.has(machineId)) return Promise.reject(machineDeleted());
     return new Promise((res, rej) => {
@@ -618,8 +687,12 @@ export class Control {
         this.execWaiters.get(msg.reqId)?.(msg);
         this.execWaiters.delete(msg.reqId);
         return;
-      case "pong":
+      case "pong": {
+        const waiting = this.pongWaiters.get(machineId);
+        this.pongWaiters.delete(machineId);
+        for (const w of waiting ?? []) w();
         return;
+      }
       case "ext":
         return this.onMachineExt(machineId, msg);
     }
