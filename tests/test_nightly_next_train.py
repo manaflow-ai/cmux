@@ -624,7 +624,7 @@ class Wiring(unittest.TestCase):
     def test_the_tick_starts_the_train(self) -> None:
         tick = self.read("nightly-next-tick.yml")
         self.assertIn("gh workflow run nightly-next-train.yml", tick)
-        self.assertIn("if: vars.NIGHTLY_NEXT_TRAIN != 'on'", tick)
+        self.assertIn("if: vars.NIGHTLY_NEXT_TRAIN == 'on'", tick)
 
 
 class CarGuardBounds(unittest.TestCase):
