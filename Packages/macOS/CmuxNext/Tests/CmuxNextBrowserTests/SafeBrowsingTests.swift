@@ -261,7 +261,7 @@ import Testing
         #expect(service.stats.requests == 1)
 
         // Proceed in one profile must not disable protection in another profile (e.g. incognito).
-        let incognito = BrowserProfileID(rawValue: "incognito-test")
+        let incognito = BrowserProfileID(rawValue: UUID())
         service.proceed(to: evil, profile: .default)
         #expect(!service.covers(evil, profile: .default))
         #expect(service.covers(evil, profile: incognito))
