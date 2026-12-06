@@ -8,8 +8,8 @@ import UIKit
 /// Aziz, 2026-12-04: New Message's list gets the top and bottom scroll edge effect through the
 /// native APIs, checked with more than 20 Chiefs. The list used to stop under To: and above the
 /// message bar, so nothing ever scrolled under either and UIKit drew no edge effect. It now runs
-/// under both, To: and the bar are its edge elements (`UIScrollEdgeElementContainerInteraction`),
-/// and its insets rest the rows between them.
+/// under both, To: and the bar are its edge elements (`UIScrollEdgeElementContainerInteraction`; the
+/// bar's through a shelf behind its glass, `BottomEdgeShelf`), and its insets rest the rows between them.
 @MainActor
 @Suite struct NewMessageScrollEdgeTests {
     /// The rows start this far under To: (`ComposeListInsets.gap`).
@@ -77,10 +77,14 @@ import UIKit
         #expect(top.count == 1)
         #expect(top.first?.scrollView === list)
         #expect(top.first?.edge == .top)
-        let bottom = try Self.bar(compose).interactions.compactMap { $0 as? UIScrollEdgeElementContainerInteraction }
-        #expect(bottom.count == 1)
-        #expect(bottom.first?.scrollView === list)
-        #expect(bottom.first?.edge == .bottom)
+        // A shelf behind the bar's glass, never the bar: glass in a container takes the edge's glass
+        // style (ComposerGlassScrollEdgeTests).
+        #expect(try Self.bar(compose).interactions.isEmpty)
+        let shelves = ComposerGlassScrollEdgeTests.bottomContainers(in: window, serving: list)
+        #expect(shelves.count == 1)
+        let shelf = try #require(shelves.first)
+        #expect(NSStringFromClass(type(of: shelf)).hasSuffix(".BottomEdgeShelf"))
+        #expect(!compose.composer.isDescendant(of: shelf))
         #expect(!list.topEdgeEffect.isHidden)
         #expect(!list.bottomEdgeEffect.isHidden)
         // iOS 27: the automatic style, a navigation bar's, which fades the rows under To: and the
@@ -114,7 +118,7 @@ import UIKit
     }
 
     /// Typed text that matches hides the message bar: the rows run to the keyboard, and the bottom
-    /// edge, whose element is the bar, hides with it.
+    /// edge, whose element is the shelf behind the bar, hides with it.
     @Test func typedMatchesRunToTheKeyboardWithoutABottomEdge() async throws {
         guard #available(iOS 26.0, *) else { return }
         let compose = Self.sheet(chiefs: 24)

@@ -465,6 +465,10 @@ pub(in crate::hub) fn initialize_params() -> Value {
             // policy and rules gate every harness's edits, not only the ones
             // it chooses to ask about.
             "fs": {"readTextFile": true, "writeTextFile": true},
+            // Structured form questions (`elicitation/create`, e.g.
+            // Antigravity's `ask_question`) ask the person through a blocking
+            // question card (`hub/elicitation.rs`).
+            "elicitation": {"form": {}},
             // Subagents arrive as their own sessions (ACP draft #1992),
             // attributed by `crate::subagents`.
             "subagents": {},

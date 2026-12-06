@@ -156,6 +156,8 @@ test("the ask is short: how much more in its title, who may keep the data, where
   expect(text).toContain("Get 5× more included usage?");
   expect(text).toContain("You can turn this off in Settings");
   expect(doc.querySelector('[data-testid="inference-consent-points"]')).toBeNull();
+  // It names the models shared-data mode covers.
+  expect(doc.querySelector('[data-testid="inference-consent-models"]')?.textContent).toContain("Particle-1");
   expect(doc.querySelector('[role="alertdialog"]')).not.toBeNull();
   expect(doc.querySelector('[data-testid="inference-consent-team"]')).toBeNull();
   // The default is "Not now": pressing it changes nothing.
@@ -210,7 +212,8 @@ test("a shared team: a member cannot agree until an admin allows it; an admin's 
   expect(admin).toMatchObject({ team: "admin_enables", canAgree: true });
   const asAdmin = fakePort();
   if (admin.show) expect((await agreeToSharedData(asAdmin.port, admin)).ok).toBe(true);
-  expect(asAdmin.sent.map((s) => s.value)).toEqual(["team:on", "agree"]);
+  // One press gives one ticket: the team's switch and the admin's own agreement go in one ask.
+  expect(asAdmin.sent.map((s) => s.value)).toEqual(["agree:team"]);
   expect(asAdmin.sent.every((s) => s.ticket === `ticket:${CLOUD_INFERENCE_OPTION}:${s.value}`)).toBe(true);
   // An allowed team asks a member like anyone.
   expect(consentView(tiers({ team_required: true, team_enabled: true }))).toMatchObject({

@@ -8,6 +8,17 @@ import type { FromControl, MachineState, ToControl } from "@cloud-ts/protocol";
 export const TERM_WIPE = "\x1b[H\x1b[2J\x1b[3J";
 /** Back to the line's start and erase it: the status line gives way to the next one, or to the shell. */
 const LINE_CLEAR = "\r\x1b[2K";
+/**
+ * Cursor home and erase the screen, for the shell's first bytes after a status line. The line alone is not enough:
+ * a pane that got narrower meanwhile (the tab moved into a split) wrapped the status line onto two rows, and
+ * erasing one row left "Connecting to the Cloud ma" above the prompt. Nothing but the status line is on the
+ * screen then, and the scrollback is left alone.
+ */
+const STATUS_WIPE = "\x1b[H\x1b[2J";
+/** A shell this fresh that nobody typed into is redrawn after a resize (`TERM_REDRAW`): its prompt is all it shows. */
+export const TERM_FRESH_MS = 3000;
+/** Ctrl-L: the shell clears the screen and draws its prompt once, at the width it now has. */
+const TERM_REDRAW = "\x0c";
 
 /** No word from the machine for this long: the terminal says so and stops waiting. */
 export const TERM_GIVE_UP_MS = 240_000;
@@ -24,16 +35,19 @@ export function termWipes(f: Record<string, string | true>, tty: boolean): boole
 }
 
 /**
- * The one line a terminal shows while its machine has not answered: nothing for the first moment (an awake
- * machine answers within it), then that it connects, then that the machine wakes, with the seconds waited.
- * A machine known to sleep says so at once. The list of machines may still call a paused machine ready, so
- * a long wait reads as waking whatever the state said.
+ * The one line a terminal shows while its machine has not answered: nothing while it only connects (the person,
+ * 2026-12-06: "dont need to see connecting to the cloud"; an awake machine answers in a second or two), then
+ * that the machine wakes, with the seconds waited. A machine known to sleep says so at once. The list of machines
+ * may still call a paused machine ready, so a long wait reads as waking whatever the state said.
  */
+/** How long a machine that is not known to sleep or start may take before the terminal says anything. */
+export const TERM_QUIET_MS = 4000;
+
 export function termStatus(state: MachineState | undefined, waitedMs: number): string | undefined {
   const asleep = state === "paused" || state === "pausing" || state === "resuming";
   const starting = state === "creating" || state === "booting";
-  if (!asleep && !starting && waitedMs < 1500) return undefined;
-  const words = starting ? "Starting the Cloud machine…" : asleep || waitedMs >= 8000 ? "Waking the Cloud machine…" : "Connecting to the Cloud machine…";
+  if (!asleep && !starting && waitedMs < TERM_QUIET_MS) return undefined;
+  const words = starting ? "Starting the Cloud machine…" : "Waking the Cloud machine…";
   return waitedMs >= 5000 ? `${words} ${Math.floor(waitedMs / 1000)} s` : words;
 }
 
@@ -96,6 +110,8 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
   let lost: number | undefined;
   let rejoin: number | undefined;
   let now = 0;
+  // Until when (on `now`'s clock) the shell is fresh: answered a moment ago and nobody typed. Never with `run`.
+  let freshUntil: number | undefined;
   const keys = (d: Uint8Array) => send({ op: "term.input", termId, data: Buffer.from(d).toString("base64") });
   const joined = () => {
     rejoin = undefined;
@@ -120,8 +136,9 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
         if (!answered) {
           answered = true;
           if (wipe) io.out(TERM_WIPE);
-          else if (shown && io.tty) io.out(LINE_CLEAR);
+          else if (shown && io.tty) io.out(STATUS_WIPE);
           shown = undefined;
+          freshUntil = o.run || ahead.length ? undefined : now + TERM_FRESH_MS;
           wipe = false;
           send({ op: "term.resize", termId, ...io.size() });
           for (const d of ahead.splice(0)) keys(d);
@@ -162,7 +179,10 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
       if (failed) return io.exit(1);
       // Keys typed while the terminal is away wait: the control plane drops input for a terminal it has not opened.
       if (lost !== undefined || rejoin !== undefined) return void ahead.push(d);
-      if (answered) return keys(d);
+      if (answered) {
+        freshUntil = undefined;
+        return keys(d);
+      }
       if (d.includes(3) || d.includes(4)) {
         if (shown && io.tty) io.out(`${LINE_CLEAR}`);
         send({ op: "term.close", termId });
@@ -171,7 +191,11 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
       ahead.push(d);
     },
     resize() {
-      if (answered && lost === undefined) send({ op: "term.resize", termId, ...io.size() });
+      if (!answered || lost !== undefined) return;
+      send({ op: "term.resize", termId, ...io.size() });
+      // A shell that just opened and was resized (its tab moved into a split): bash redraws its prompt over the
+      // wrapped one and leaves pieces of it. Nobody typed yet, so the shell is asked for a clean screen.
+      if (freshUntil !== undefined && now <= freshUntil && io.tty) keys(Buffer.from(TERM_REDRAW));
     },
     tick(waitedMs) {
       now = waitedMs;

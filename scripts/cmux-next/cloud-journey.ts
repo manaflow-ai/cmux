@@ -779,6 +779,20 @@ export const ownerUnreachable = (body: any): boolean => {
  * long names keep a leak for LONG_JOURNEY_MS before any sweep may delete it.
  */
 export const deleteRetryable = (body: any): boolean => opRetryable(body) || ownerUnreachable(body);
+/**
+ * A delete answer sent again under the same key: deleteRetryable's codes, or any 429 or 5xx the answer does not mark
+ * `retryable: false`. A cleanup that gave up on one transient 5xx of a Cloud machine delete left its machine running.
+ */
+export const deleteAnswerRetryable = (status: number, body: any): boolean => {
+  if (deleteRetryable(body)) return true;
+  const e = body?.error && typeof body.error === "object" ? body.error : body;
+  return (status === 429 || status >= 500) && e?.retryable !== false;
+};
+/** A delete of a machine that is already gone (404, or a `not_found` code): what the delete was for. */
+export const deleteAnswerGone = (status: number, body: any): boolean => {
+  const e = body?.error && typeof body.error === "object" ? body.error : body;
+  return status === 404 || /(^|\.)not_found$/.test(String(e?.code ?? ""));
+};
 /** How long the resume matrix's send arm waits for cmux's own idle pause: the aggressive policy's 60 s window after
  * the turn ends, the VM's next activity report, and the pause itself. */
 const AUTO_PAUSE_WAIT_MS = 300_000;
@@ -895,18 +909,26 @@ export class Api {
     }
   }
   /**
-   * A machine delete that must not leak: retried under the same key while the ops API answers it was cut off
-   * (mutation.indeterminate, retryable) or its owner was reset (owner.unreachable), for up to `budgetMs`. op() gives up after three tries in about six
-   * seconds, which leaked a machine on a 502 storm (cmux-vm run 42485334511).
+   * A machine delete that must not leak: retried under the same key, with a growing pause, while the answer is
+   * retryable (deleteAnswerRetryable: a cut-off provider call, an owner reset, a 429 or a 5xx) or no answer came
+   * back (a network error or timeout), for up to `budgetMs`. A machine already gone (404) counts as deleted. op() gives
+   * up after three tries in about six seconds, which leaked a machine on a 502 storm (cmux-vm run 42485334511). A
+   * delete that still fails logs the machine id and throws; each cleanup caller catches it and goes on to the next.
    */
-  async deleteMachine(machine: string, key: string, budgetMs = DELETE_BUDGET_MS): Promise<any> {
+  async deleteMachine(machine: string, key: string, budgetMs = DELETE_BUDGET_MS, wait: (ms: number) => Promise<unknown> = sleep): Promise<any> {
     const until = Date.now() + budgetMs;
     await this.fresh();
     for (let attempt = 1; ; attempt++) {
-      const r = await http("POST", `${this.origin}/v1/ops`, { op: "cloud.machine.delete", params: { machine }, idempotency_key: key }, await this.headers(), 60_000, true);
-      if (deleteRetryable(r.body) && Date.now() < until) { await sleep(Math.min(2000 * attempt, 15_000)); continue; }
-      if (r.status !== 200 || r.body.ok !== true) throw new Error(`cloud.machine.delete: HTTP ${r.status} ${short(r.body.error ?? r.body)}`);
-      return r.body.value;
+      const r = await http("POST", `${this.origin}/v1/ops`, { op: "cloud.machine.delete", params: { machine }, idempotency_key: key }, await this.headers(), 60_000, true)
+        .catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+      if (!(r instanceof Error)) {
+        if (r.status === 200 && r.body.ok === true) return r.body.value;
+        if (deleteAnswerGone(r.status, r.body)) return null;
+      }
+      const why = r instanceof Error ? `no answer: ${String(r.message).slice(0, 200)}` : `HTTP ${r.status} ${short(r.body.error ?? r.body)}`;
+      if ((r instanceof Error || deleteAnswerRetryable(r.status, r.body)) && Date.now() < until) { await wait(Math.min(2000 * attempt, 15_000)); continue; }
+      console.log(`cloud.machine.delete: machine ${machine} not deleted after ${attempt} attempt(s): ${why}`);
+      throw new Error(`cloud.machine.delete: ${why}`);
     }
   }
   async read(op: string, params: unknown, timeoutMs = 30_000): Promise<any> {
@@ -5136,42 +5158,10 @@ export function stubSettingsKeepDetail(stdout: string, port: string): { ok: bool
  *   sign-in never reaches chatgpt.com (whose 401s would also send Codex to refresh it at auth.openai.com).
  * An active profile's model and provider would win over these, so the root profile key goes (the [profiles.*] tables
  * stay). The image's other settings stay. TOML refuses a table defined twice, so the keys go into the [features] and
- * [analytics] tables the file already has, and a second run replaces its own provider table.
+ * [analytics] tables the file already has, and a second run replaces its own provider table. The program is
+ * tests/fixtures/model-stub/codex_stub_config.py, which the cloud move matrix runs too (scripts/measure/codex-stub-home.py).
  */
-export const CODEX_STUB_CONFIG = String.raw`import pathlib, re, sys
-port = sys.argv[1]
-p = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else '/home/cmux/.codex/config.toml')
-lines = p.read_text().splitlines() if p.exists() else []
-header = re.compile(r'\s*\[\s*([^\]]+?)\s*\]\s*(#.*)?$')
-tables = {'features': {'apps': 'false', 'plugins': 'false', 'remote_plugin': 'false'}, 'analytics': {'enabled': 'false'}}
-root = {'model': '"stub-model"', 'model_provider': '"journeystub"', 'chatgpt_base_url': '"http://127.0.0.1:' + port + '/backend-api/"'}
-def assigns(line, keys):
-    m = re.match(r'\s*([A-Za-z0-9_-]+)\s*=', line)
-    return bool(m) and m.group(1) in keys
-out, table, seen = [], None, set()
-for line in lines:
-    m = header.match(line)
-    if m:
-        table = m.group(1)
-        if table == 'model_providers.journeystub':
-            continue
-        out.append(line)
-        if table in tables and table not in seen:
-            seen.add(table)
-            out += [k + ' = ' + v for k, v in tables[table].items()]
-        continue
-    if table == 'model_providers.journeystub' or assigns(line, {**root, 'profile': ''} if table is None else tables.get(table, {})):
-        continue
-    out.append(line)
-out = [k + ' = ' + v for k, v in root.items()] + out
-for name in tables:
-    if name not in seen:
-        out += ['', '[' + name + ']'] + [k + ' = ' + v for k, v in tables[name].items()]
-out += ['', '[model_providers.journeystub]', 'name = "journey stub"', 'base_url = "http://127.0.0.1:' + port + '/v1"',
-        'wire_api = "responses"', 'requires_openai_auth = true']
-p.parent.mkdir(parents=True, exist_ok=True)
-p.write_text('\n'.join(out) + '\n')
-print('stub-ready')`;
+export const CODEX_STUB_CONFIG = readFileSync(fileURLToPath(new URL("../../tests/fixtures/model-stub/codex_stub_config.py", import.meta.url)), "utf8").trimEnd();
 
 /** The bearer a harness sends the model endpoint for a copied login: Claude's token, Codex's ChatGPT access token. */
 export function loginBearer(provider: "claude" | "codex", value: string): string {
@@ -5805,6 +5795,15 @@ export const REUSE_RESET =
   `[ -n "$stub" ] && grep -qa journey-model-stub.py "/proc/$stub/cmdline" 2>/dev/null && kill "$stub" 2>/dev/null; ` +
   `rm -f /home/cmux/.cmux/journey-model-stub.*; ` +
   `python3 - <<'PY'\nimport json, pathlib\np = pathlib.Path('/home/cmux/.claude/settings.json')\nif p.exists() and not p.is_symlink():\n    c = json.loads(p.read_text())\n    if c.get('env', {}).pop('ANTHROPIC_BASE_URL', None) is not None:\n        p.write_text(json.dumps(c)); print('dropped the stub endpoint')\nPY`;
+
+/**
+ * Whether the platform's idle rules never pause this machine on their own: its read's `idle_kept` says not_allowed
+ * (the same reason as the `cloud.idle.kept` line). The idle walk skips its pause there instead of waiting for one
+ * the policy never owes.
+ */
+export function idlePauseNotAllowed(m: any): boolean {
+  return m?.idle_kept?.why === "not_allowed";
+}
 
 /**
  * --model stub with --idle-pause: the model stub stands in for the model endpoint, which a real walk has off the
@@ -9575,7 +9574,25 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
       await scrollProbe();
       if (autocloudTui) {
-        await J.step("autocloud TUI chat (cmux-autocloud --machine)", async () => ({ value: null, detail: autocloudTuiChat(autocloudTui, cmux, api, created.id, agent, modelStub ? null : "pong") }));
+        // A team with no model gateway has no Claude for a chat machine to reach (a chat machine holds no login, and
+        // no model is called in CI): the Cloud service answers auth.signed_out. That is a skip with its reason, not a
+        // failed journey; any other failure still fails the step.
+        const tuiName = "autocloud TUI chat (cmux-autocloud --machine)"
+        const tui: { detail: string; err?: undefined } | { err: Error; detail?: undefined } = (() => {
+          try {
+            return { detail: autocloudTuiChat(autocloudTui, cmux, api, created.id, agent, modelStub ? null : "pong") }
+          } catch (e) {
+            return { err: e as Error }
+          }
+        })()
+        if (tui.err && /auth\.signed_out/.test(tui.err.message)) {
+          J.skip(tuiName, "the team has no model gateway (auth.signed_out), so a chat machine has no Claude to reach; run it with a modelStub or after `cmux inference setup`")
+        } else {
+          await J.step(tuiName, async () => {
+            if (tui.err) throw tui.err
+            return { value: null, detail: tui.detail }
+          })
+        }
       }
     } else {
       // Without a cmux binary (the production journeys) the dial cannot run; its platform half still can: the
@@ -9828,7 +9845,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }).catch(() => false);
       // The port of the model stub this walk stopped for the wait (modelStubStop), started again with the next message.
       let stubPort = 0;
-      if (teamIdle) await J.step("paused after idle", async () => {
+      // Some machines never pause on their own: the platform's idle pass keeps them (cloud.idle.kept why=not_allowed).
+      // A walk on one waited 900 s and went red on a pause the policy never owes, so it skips with the reason.
+      const idleRow = teamIdle ? await Promise.resolve().then(() => api.read("cloud.machine.get", { machine: created.id })).catch(() => null) : null;
+      const noAutoPause = idlePauseNotAllowed(idleRow);
+      if (teamIdle && noAutoPause) {
+        J.skip("paused after idle", "no automatic pause for this machine (idle_kept: not_allowed)");
+        J.skip("resume by a message", "nothing paused it");
+      }
+      if (teamIdle && !noAutoPause) await J.step("paused after idle", async () => {
         if (modelStub && provider && !only.has("chat")) {
           const s = await exec(modelStubStop());
           stubPort = Number(/@@stopped (\d+)/.exec(s.stdout)?.[1] ?? 0);
@@ -9854,7 +9879,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const stubbed = stubPort ? `; the model stub (127.0.0.1:${stubPort}) was stopped for the wait` : "";
         return { value: m, detail: (idleDefault ? `paused ${took} s after the turn ended, at the deployment's default idle pause` : `paused ${took} s after a ${idlePauseS} s idle policy was set`) + stubbed };
       });
-      if (teamIdle) await J.step("resume by a message", async () => {
+      if (teamIdle && !noAutoPause) await J.step("resume by a message", async () => {
         const t0 = Date.now();
         const pre = stubPort ? modelStubRestart(stubPort, nonce) : "";
         if (lifecycle) {
