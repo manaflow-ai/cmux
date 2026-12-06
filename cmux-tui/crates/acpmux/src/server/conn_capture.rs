@@ -56,7 +56,12 @@ fn stateless(method: &str) -> bool {
 }
 
 /// The connection read a request of `method`.
-pub(super) fn note_request(conn: &Conn, id: &Id, method: &str, params: Option<&mut Value>) {
+pub(super) fn note_request(
+    conn: &Conn,
+    id: &crate::rpc::Id,
+    method: &str,
+    params: Option<&mut Value>,
+) {
     if let Transport::LocalStream { movable: Some(movable), .. } = &conn.transport {
         if !stateless(method) {
             // A prompt runs on in the next daemon, which answers it (`prompt_carry.rs`).
