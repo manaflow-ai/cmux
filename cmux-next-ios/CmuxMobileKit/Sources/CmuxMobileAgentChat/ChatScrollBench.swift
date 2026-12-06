@@ -143,6 +143,11 @@ final class ChatScrollBench: NSObject {
         var pinFrames = 0, pinWorst = 0.0, followWorst = 0.0, followSnaps = 0, followJitters = 0
         var seedMissKinds: [String: Int] = [:]
         var worstFrames: [[String: Any]] = []
+        /// Frames by the main thread's own CPU time in them (what a loaded host cannot add to): a
+        /// frame over 8 ms of it misses a 120 Hz frame, over 16 ms a 60 Hz one.
+        var cpuOver8 = 0, cpuOver12 = 0, cpuOver16 = 0
+        var worstCpuMs = 0.0
+        var cpuFrames: [[String: Any]] = []
         var memMaxMB = 0.0
         /// Frames over 33 ms: how many had a page come or go, and in how many the main thread worked
         /// for most of the frame (the rest waited: for the host's CPU, or on something else).
@@ -404,6 +409,18 @@ final class ChatScrollBench: NSObject {
         }
         if ms > 100 { stats.over100 += 1 }
         stats.worstFrameMs = max(stats.worstFrameMs, ms)
+        let cpuMs = (Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - frameCpuStart) * 1000
+        if cpuMs > 8 { stats.cpuOver8 += 1 }
+        if cpuMs > 12 { stats.cpuOver12 += 1 }
+        if cpuMs > 16 { stats.cpuOver16 += 1 }
+        stats.worstCpuMs = max(stats.worstCpuMs, cpuMs)
+        if cpuMs > 8, stats.cpuFrames.count < 5 || cpuMs > ((stats.cpuFrames.last?["cpuMs"] as? NSNumber)?.doubleValue ?? 0) {
+            var frame: [String: Any] = ["cpuMs": num(cpuMs, 1), "ms": num(ms, 0), "paged": paged, "atMs": num((now - stepStart) * 1000, 0)]
+            for (name, value) in frameCounts { frame[String(name.dropFirst(5))] = num(value, 1) }
+            stats.cpuFrames.append(frame)
+            stats.cpuFrames.sort { (($0["cpuMs"] as? NSNumber)?.doubleValue ?? 0) > (($1["cpuMs"] as? NSNumber)?.doubleValue ?? 0) }
+            if stats.cpuFrames.count > 5 { stats.cpuFrames.removeLast() }
+        }
         // What the list did in the slowest frames (its own counters over the frame).
         if ms > 50 {
             // The main thread's own CPU time over the frame: far under the frame's length, the thread
@@ -828,6 +845,8 @@ final class ChatScrollBench: NSObject {
         line["counts"] = counts
         if !stats.seedMissKinds.isEmpty { line["seedMissKinds"] = stats.seedMissKinds }
         if !stats.worstFrames.isEmpty { line["worstFrames"] = stats.worstFrames }
+        line["frameCpu"] = ["over8": stats.cpuOver8, "over12": stats.cpuOver12, "over16": stats.cpuOver16,
+                            "worstMs": num(stats.worstCpuMs, 1), "frames": stats.cpuFrames] as [String: Any]
         results.append(line)
         emit(Self.line(line))
     }
