@@ -1,6 +1,7 @@
 package import CmuxNextCompat
 package import CmuxNextBridge
 package import CmuxNextSettings
+import Foundation
 import os
 
 /// What ``HiddenChatPages`` reads from the App and asks it to do: the App's `AgentPageHibernation`
@@ -90,6 +91,33 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     package static var idleReleaseUnderWarning: Double { 30 }
     /// How many hidden idle chats, the most recently hidden, wait (the class doc's warm set): 2 under warning pressure.
     package static func warmHidden(_ pressure: MemoryPressureLevel) -> Int { pressure == .normal ? 6 : 2 }
+    /// The share of the Mac's memory that hidden chat pages may hold together at normal pressure, and the memory one
+    /// page is counted at (a chat renderer's page, about 400 MB). Leo, 2026-12-04, on how many to keep: "what should the
+    /// number be?"; the answer is a budget, about 3 GB (7 pages) on a 48 GB Mac. Leo's Mac, 2026-12-03: with the turn
+    /// watch down or most chats working, every hidden chat kept its page, 143 chat renderers and about 43 GB of footprint
+    /// in the app's helpers, swap full (Leo: "cuz i can still talk to you. so idk why the daemon/the gui itself being
+    /// interactive is so dependent on ram/swap").
+    package static var hiddenMemoryShare: Double { 0.06 }
+    package static var pageBytes: UInt64 { 400 << 20 }
+    /// How many hidden chat pages, the most recently viewed first, keep their page whatever their chat does: the
+    /// ``hiddenMemoryShare`` of `memory` in ``pageBytes`` pages (at least 2), half of it under warning pressure (swap
+    /// counts, `KernelMemoryPressureLevel`), none under critical. A working chat (or one whose turn is unknown: the turn
+    /// watch is down) past it gives its page back after ``workingRelease``; acpmux keeps its turn, the page replays it
+    /// when the chat shows, and the pane draws the page's last frame until then. Idle chats keep their own warm set
+    /// (``warmHidden(_:)``) inside the same budget.
+    package static func hiddenPageBudget(_ pressure: MemoryPressureLevel, memory: UInt64) -> Int {
+        let pages = max(2, Int(Double(memory) * hiddenMemoryShare / Double(pageBytes)))
+        switch pressure {
+        case .normal: return pages
+        case .warning: return pages / 2
+        case .critical: return 0
+        }
+    }
+    /// The Mac's memory the budget is a share of (tests set their own).
+    package var memoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    /// How long a hidden working chat past the budget keeps its page at normal pressure (a look away and back
+    /// stays warm); ``idleReleaseUnderWarning`` under warning pressure, ``minimumHidden`` under critical.
+    package static var workingRelease: Double { 120 }
     /// This planner's idle wait at normal pressure, ``idleRelease`` (tests of the freeze alone set it past their clock).
     package var idleWait: Double = HiddenChatPages<Host>.idleRelease
     /// Tab `key` is the chat face of a session whose terminal face its pane draws now (Toggle Terminal and Chat): its
@@ -119,6 +147,17 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     package static var newTabCapacity: Int { 2 }
     private var newTabs = SurfaceRetention<String>(capacity: HiddenChatPages<Host>.newTabCapacity)
     private var excessNewTabs: Set<String> = []
+    /// Hidden working chats past the budget (``hiddenPageBudget(_:memory:)``) at the last plan: their work keeps no page.
+    private var workingOverflow: Set<String> = []
+    /// Tab `key` is a hidden working chat past the budget (tests).
+    package func isWorkingOverflow(_ key: String) -> Bool { workingOverflow.contains(key) }
+    /// When each chat's page was let go, so its reopen is logged with how long it was gone (bounded by the open tabs).
+    private var releasedAt: [String: ContinuousClock.Instant] = [:]
+    /// Reopens of a chat whose page was let go, and how many came within ``quickReopen`` of the release (tests, tuning).
+    package private(set) var reopens = 0
+    package private(set) var quickReopens = 0
+    /// A reopen this soon after the release counts as one the budget should have kept.
+    package static var quickReopen: Double { 30 }
     package func newTabIsExcess(_ key: String) -> Bool { excessNewTabs.contains(key) }
     /// Pages a release kept, and when each is asked again (``keptForNow(_:)``).
     private var retryAt: [String: ContinuousClock.Instant] = [:]
@@ -226,6 +265,15 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         }
     }
 
+    /// Seconds a hidden working chat past the warm working set keeps its page.
+    private var workingThreshold: Double {
+        switch pressure {
+        case .normal: return Self.workingRelease
+        case .warning: return min(Self.workingRelease, Self.idleReleaseUnderWarning)
+        case .critical: return Self.minimumHidden
+        }
+    }
+
     /// The browser setting's own wait for a chat that it lets go on its own (auto discard), nil when it does not.
     private var settingThreshold: Double? {
         setting.isEnabled && setting.discardsAutomatically ? HibernationPlanner.threshold(setting, pressure: pressure) : nil
@@ -257,6 +305,14 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         guard let host, host.hibernationPages() != nil else { return }
         noteNewTab(key, visible: visible)
         if visible {
+            if let gone = releasedAt.removeValue(forKey: key) {
+                // A chat shown again after its page went: how long it was gone, so the budget can be tuned. The
+                // rebuilt page's first paint is the pane's to log.
+                let seconds = (host.pageClock() - gone).seconds
+                reopens += 1
+                if seconds <= Self.quickReopen { quickReopens += 1 }
+                logger.notice("reopened released chat \(key, privacy: .public) after \(Int(seconds), privacy: .public) s quick=\(seconds <= Self.quickReopen, privacy: .public) reopens=\(self.reopens, privacy: .public) quick_total=\(self.quickReopens, privacy: .public)")
+            }
             thaw(key)
             shown.insert(key)
             hiddenAt[key] = nil
@@ -271,6 +327,7 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     }
 
     package func forget(_ key: String) {
+        releasedAt[key] = nil
         newTabs.remove(key)
         excessNewTabs.remove(key)
         thaw(key)
@@ -300,6 +357,19 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         for key in pairedFaces.subtracting(paired) where hiddenAt[key] != nil { hiddenAt[key] = host.pageClock() }
         pairedFaces = paired
         replanFreeze()
+        // The budget (``hiddenPageBudget(_:memory:)``): the most recently viewed hidden chats that hold a page for
+        // their work or as warm idle chats; working chats past it are due too, the least recently viewed first.
+        workingOverflow = []
+        var working: Set<String> = []
+        let holding = hiddenAt.sorted(by: { $0.value > $1.value }).map(\.key).filter { key in
+            guard !releasing.contains(key), !workspaceDue.contains(key), !host.pageArchived(key),
+                  !(excessNewTabs.contains(key) && host.pageIsUntouchedNewTab(key)) else { return false }
+            let kept = keepsPage(key, onScreen: false)
+            if kept == .agentBusy || kept == .agentTurnsUnknown { working.insert(key) }
+            return kept == nil || working.contains(key)
+        }
+        let inBudget = Set(holding.prefix(Self.hiddenPageBudget(pressure, memory: memoryBytes)))
+        workingOverflow = working.subtracting(inBudget)
         // A hidden idle chat's wait: its own, or the setting's when that lets chats go sooner on its own.
         let chatThreshold = max(min(settingThreshold ?? idleThreshold, idleThreshold), Self.minimumHidden)
         let current = host.pageClock()
@@ -310,7 +380,9 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
             .filter { !releasing.contains($0.key) && keepsPage($0.key, onScreen: false) == nil }
         // The warm set (``warmHidden(_:)``): a chat its release kept, one due at once and an excess New Tab take no place.
         let warm = Set(due.map(\.key).filter { key in retryAt[key] == nil && !workspaceDue.contains(key) && !host.pageArchived(key)
+            && !workingOverflow.contains(key)
             && !(excessNewTabs.contains(key) && host.pageIsUntouchedNewTab(key)) }.suffix(Self.warmHidden(pressure)))
+            .intersection(inBudget)
         for (key, at) in due {
             // Its release kept it a moment ago: it is asked again once its recheck comes.
             if let retry = retryAt[key] {
@@ -322,7 +394,8 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
                 retryAt[key] = nil
             }
             let newTab = excessNewTabs.contains(key) && host.pageIsUntouchedNewTab(key)
-            let threshold = newTab || !warm.contains(key) ? Self.minimumHidden : chatThreshold
+            let threshold = workingOverflow.contains(key) ? max(workingThreshold, Self.minimumHidden)
+                : newTab || !warm.contains(key) ? Self.minimumHidden : chatThreshold
             // Its workspace hibernates, or the chat is archived: due now.
             let dueNow = workspaceDue.contains(key) || (!newTab && host.pageArchived(key))
             let remaining = dueNow ? 0 : threshold - (current - at).seconds
@@ -354,10 +427,11 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         guard let host, host.pageMayRelease(key, onScreen: onScreen) else { return .unsupported }
         if pairedFace(key) { return .pairedFace }
         if host.pagePinned(key), !setting.includesPinnedTabs { return .pinned }
-        // No watch, no known turn: a chat that looks idle may be working.
-        if !host.pageTurnsKnown() { return .agentTurnsUnknown }
-        // Working (its turn, a permission or question, a subagent or background command): it keeps its page.
-        if host.pageTurnBusy(key) { return .agentBusy }
+        // No watch, no known turn: a chat that looks idle may be working. Past the budget it goes all the same.
+        if !host.pageTurnsKnown() { return workingOverflow.contains(key) ? nil : .agentTurnsUnknown }
+        // Working (its turn, a permission or question, a subagent or background command): it keeps its page, unless
+        // more recently viewed chats fill the budget (``hiddenPageBudget(_:memory:)``).
+        if host.pageTurnBusy(key) { return workingOverflow.contains(key) ? nil : .agentBusy }
         return nil
     }
 
@@ -378,7 +452,7 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         let byIdle = !forWorkspace && !bySetting && !newTab
         let requiresFrame = !forWorkspace && !byIdle && !setting.discardsAutomatically
         var cause = forWorkspace ? "workspace-idle hidden=\(hiddenFor)s" : pressure == .normal ? "timeout hidden=\(hiddenFor)s" : "memory-pressure=\(pressure.rawValue) hidden=\(hiddenFor)s"
-        if byIdle { cause = (archived ? "archived-chat " : "idle-chat ") + cause }
+        if byIdle { cause = (archived ? "archived-chat " : workingOverflow.contains(key) ? "working-chat " : "idle-chat ") + cause }
         return (hiddenFor, forWorkspace, cause, requiresFrame)
     }
 
@@ -410,6 +484,7 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         hiddenAt[key] = nil
         retryAt[key] = nil
         releasedCount += 1
+        if let host { releasedAt[key] = host.pageClock() }
     }
 
     /// Its workspace hibernates (plans/cmux-next/workspace-hibernation-DESIGN.md): hidden chat page
