@@ -608,7 +608,8 @@ public final class AcpmuxHub {
     }
 
     /// Whether the person marked `cwd` Don't Trust (acpmux `acp.trust.get`: its own decision,
-    /// `untrusted`); the phone then asks no trust question over that answer (T45 review).
+    /// `untrusted`); the phone's trust question is then the Mac's receipt for that answer, with
+    /// Trust Folder still offered, as the Mac's pane does (T45).
     public func isMarkedUntrusted(_ cwd: String) async throws -> Bool {
         let answer = try await request("acp.trust.get", .object(["cwd": .string(cwd)]))
         guard case .bool(true)? = answer["decided"] else { return false }

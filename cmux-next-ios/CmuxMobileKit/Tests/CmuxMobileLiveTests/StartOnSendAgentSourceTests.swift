@@ -61,6 +61,8 @@ import Testing
         /// The folders the person trusted from the phone (`acp.trust.set`), and the Mac's refusal
         /// of that answer, if any.
         var trusted: [String] = []
+        /// `homeConfirmed` of each Trust Folder, in order.
+        var trustHomeConfirmations: [Bool] = []
         var trustRefusal: (any Error)?
         /// The folders the person marked Don't Trust (acpmux `acp.trust.get`'s own decision).
         var distrusted: Set<String> = []
@@ -75,9 +77,10 @@ import Testing
                 },
                 sessionSource: { [self] _ in sink },
                 waitForMac: { true },
-                trust: { [self] cwd in
+                trust: { [self] cwd, homeConfirmed in
                     if let trustRefusal { throw trustRefusal }
                     trusted.append(cwd)
+                    trustHomeConfirmations.append(homeConfirmed)
                 },
                 markedUntrusted: { [self] cwd in distrusted.contains(cwd) })
         }
@@ -203,10 +206,33 @@ import Testing
         #expect(mac.starts == 1)
     }
 
-    /// T45 review: the Mac refuses a folder the person marked Don't Trust as it refuses one nobody
-    /// answered for. The phone reads which it is and asks no trust question over the person's
-    /// answer: the message comes back saying so, and nothing is trusted.
-    @Test func aFolderMarkedDontTrustGivesTheMessageBackWithNoTrustQuestion() async throws {
+    /// T45 post-merge review: the Mac's pane keeps a folder the person marked Don't Trust open with
+    /// its receipt and Trust Folder (webviews TrustAsk), so the phone does too: "You marked app
+    /// Don't Trust" with Trust Folder and Not Now. Trust Folder records `trusted` and the chat starts.
+    @Test func aFolderMarkedDontTrustAsksWithTheMacsReceiptAndTrustStartsTheChat() async throws {
+        let mac = Mac([.success(.untrusted(cwd: "/Users/me/app")), .success(.bound(session: "sess-9"))])
+        mac.distrusted = ["/Users/me/app"]
+        let source = StartOnSendAgentSource(summary: SessionSink.summaryValue, macName: "MacBook Pro", supported: true,
+                                            hooks: mac.trustingHooks())
+        let (store, task) = store(source)
+        defer { task.cancel() }
+        source.send(prompt("hello", "p1"))
+        try await waitUntil { store.pendingPermission != nil }
+        let ask = try #require(store.pendingPermission?.request)
+        #expect(ask.heading == AgentStartCopy.markedTitle("app"))
+        #expect(ask.toolCall.title == AgentStartCopy.markedBody)
+        #expect(ask.options.map(\.name) == [AgentStartCopy.trustFolder, AgentStartCopy.notNow])
+        #expect(store.returnedDraft == nil, "the message waits for the answer")
+        #expect(mac.trusted.isEmpty, "nothing is trusted before the person answers")
+        store.respond(to: ask, option: ask.options.first)
+        try await waitUntil { mac.sink.promptIDs == ["p1"] }
+        #expect(mac.trusted == ["/Users/me/app"])
+        #expect(mac.starts == 2)
+        #expect(source.phase == .bound(session: "sess-9"))
+    }
+
+    /// Not Now on a marked folder's receipt: the message comes back and nothing is trusted.
+    @Test func notNowOnAMarkedFoldersReceiptGivesTheMessageBack() async throws {
         let mac = Mac([.success(.untrusted(cwd: "/Users/me/app"))])
         mac.distrusted = ["/Users/me/app"]
         let source = StartOnSendAgentSource(summary: SessionSink.summaryValue, macName: "MacBook Pro", supported: true,
@@ -214,10 +240,11 @@ import Testing
         let (store, task) = store(source)
         defer { task.cancel() }
         source.send(prompt("hello", "p1"))
+        try await waitUntil { store.pendingPermission != nil }
+        let ask = try #require(store.pendingPermission?.request)
+        store.respond(to: ask, option: ask.options.last)
         try await waitUntil { store.returnedDraft != nil }
-        #expect(store.returnedDraft?.text == "hello")
-        #expect(store.clientError == AgentStartCopy.markedUntrusted("app"))
-        #expect(store.pendingPermission == nil)
+        #expect(store.clientError == AgentStartCopy.notTrusted("app"))
         #expect(mac.trusted.isEmpty)
         #expect(mac.starts == 1)
     }
@@ -291,6 +318,28 @@ import Testing
         store.respond(to: ask, option: ask.options.first)
         try await waitUntil { mac.sink.promptIDs == ["p1", "p2"] }
         #expect(mac.homeConfirmations == [false, true])
+    }
+
+    /// T45 review of #75803: the home folder, after Use Home Folder, refused for its trust: Trust
+    /// Folder says the person chose the home folder (the Mac trusts it only then), as the start did.
+    @Test func trustFolderAfterUseHomeSaysTheHomeFolderWasChosen() async throws {
+        let mac = Mac([.success(.homeUnconfirmed(cwd: "/Users/me")), .success(.untrusted(cwd: "/Users/me")),
+                       .success(.bound(session: "sess-4"))])
+        let source = StartOnSendAgentSource(summary: SessionSink.summaryValue, macName: "MacBook Pro", supported: true,
+                                            hooks: mac.trustingHooks())
+        let (store, task) = store(source)
+        defer { task.cancel() }
+        source.send(prompt("hello", "p1"))
+        try await waitUntil { store.pendingPermission?.request.heading == AgentStartCopy.homeTitle }
+        let home = try #require(store.pendingPermission?.request)
+        store.respond(to: home, option: home.options.first)
+        try await waitUntil { store.pendingPermission?.request.heading == AgentStartCopy.trustTitle }
+        let trust = try #require(store.pendingPermission?.request)
+        store.respond(to: trust, option: trust.options.first)
+        try await waitUntil { mac.sink.promptIDs == ["p1"] }
+        #expect(mac.trusted == ["/Users/me"])
+        #expect(mac.trustHomeConfirmations == [true])
+        #expect(mac.homeConfirmations == [false, true, true])
     }
 
     @Test func dontStartInHomeGivesTheMessageBack() async throws {

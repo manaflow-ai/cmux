@@ -135,7 +135,7 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveAgentChats.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCloudChats.swift	5
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceArrangement.swift	2
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift	4
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift	3
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/PhoneKeys.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/HostSizePolicyModel.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacRemovalCopy.swift	1

@@ -420,6 +420,7 @@ extension WorkspaceCreator {
     /// is never lost. `reason`: the Mac's refusal, shown in New Task.
     func restoreTaskDraft(after placeholderID: String, reason: String?) {
         guard let origin = taskOrigins.removeValue(forKey: placeholderID) else { return }
+        keepGivenBack(origin.id)
         var task = origin
         task.picks = []
         let why = reason?.isEmpty == false ? reason

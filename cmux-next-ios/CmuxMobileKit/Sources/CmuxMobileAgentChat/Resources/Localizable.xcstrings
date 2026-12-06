@@ -2651,61 +2651,120 @@
         }
       }
     },
-    "mobile.agentChat.start.markedUntrusted %@": {
+    "mobile.agentChat.start.markedTitle %@": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لم يُرسل: اخترت عدم الوثوق بـ %@. غيّر ذلك على الـ Mac لبدء محادثة فيه."
+            "value": "اخترت عدم الوثوق بـ %@"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nicht gesendet: Du hast entschieden, %@ nicht zu vertrauen. Ändere das auf dem Mac, um dort einen Chat zu starten."
+            "value": "Du hast %@ als nicht vertrauenswürdig markiert"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not sent: you chose not to trust %@. Change that on the Mac to start a chat there."
+            "value": "You marked %@ Don't Trust"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No enviado: elegiste no confiar en %@. Cámbialo en el Mac para iniciar un chat allí."
+            "value": "Marcaste %@ como No confiar"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Non envoyé : vous avez choisi de ne pas faire confiance à %@. Modifiez ce choix sur le Mac pour y démarrer une discussion."
+            "value": "Vous avez marqué %@ comme Ne pas faire confiance"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "未送信：%@ を信頼しないことを選択しています。ここでチャットを始めるには Mac で変更してください。"
+            "value": "%@ を「信頼しない」に設定しています"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "보내지 않음: %@을(를) 신뢰하지 않도록 선택했습니다. 여기서 채팅을 시작하려면 Mac에서 변경하세요."
+            "value": "%@을(를) 신뢰 안 함으로 표시했습니다"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "未发送：你已选择不信任 %@。请在 Mac 上更改，才能在此开始聊天。"
+            "value": "你已将 %@ 标记为“不信任”"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "未傳送：你已選擇不信任 %@。請在 Mac 上變更，才能在此開始聊天。"
+            "value": "你已將 %@ 標記為「不信任」"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.start.markedBody": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن للوكلاء البدء فيه. «الوثوق بالمجلد» يتيح لهم قراءة ملفاته وتغييرها، ولن يسألك cmux عن هذا المجلد بعد ذلك."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenten können darin nicht starten. Mit „Ordner vertrauen“ dürfen sie seine Dateien lesen und ändern, und cmux fragt nicht mehr nach diesem Ordner."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents can't start in it. Trust Folder lets them read and change its files, and cmux stops asking about this folder."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los agentes no pueden empezar en ella. «Confiar en la carpeta» les permite leer y cambiar sus archivos, y cmux deja de preguntar por esta carpeta."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les agents ne peuvent pas y démarrer. « Faire confiance au dossier » leur permet de lire et modifier ses fichiers, et cmux ne demande plus pour ce dossier."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エージェントはここで開始できません。「フォルダを信頼」を選ぶと、ファイルの読み取りと変更が許可され、cmux はこのフォルダについて再び尋ねません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "에이전트가 여기서 시작할 수 없습니다. 폴더 신뢰를 선택하면 파일을 읽고 변경할 수 있으며, cmux가 이 폴더에 대해 더 이상 묻지 않습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理无法在此开始。选择“信任文件夹”后，它们可以读取和更改其中的文件，cmux 不会再询问此文件夹。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理無法在此開始。選擇「信任資料夾」後，它們可以讀取和變更其中的檔案，cmux 不會再詢問此資料夾。"
           }
         }
       }
