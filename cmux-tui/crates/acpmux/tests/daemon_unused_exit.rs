@@ -246,10 +246,10 @@ async fn the_shared_home_never_stops_for_being_unused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// cosmic-gray, 2026-12-06 (Leo asked why his CPU was still at 100%): four daemons a test script
-/// started with `HOME` at a scratch folder and `ACPMUX_HOME=$HOME/.acpmux` read as the shared
-/// home, so none ever stopped; they ran 13 h with parent 1. A `~/.acpmux` under a `$HOME` that is
-/// not the account's own is a home of its own and stops once unused.
+/// Leo's Mac, 2026-12-06 (he asked why his CPU was still at 100%): daemons a test script started
+/// with `HOME` at a scratch folder and `ACPMUX_HOME=$HOME/.acpmux` read as the shared home, so
+/// none ever stopped; they ran for hours with parent 1. A `~/.acpmux` under a `$HOME` that is not
+/// the account's own is a home of its own and stops once unused.
 #[tokio::test]
 async fn a_shared_looking_home_under_a_scratch_home_stops_once_unused() {
     let dir = scratch("fakehome");

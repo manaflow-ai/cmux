@@ -1991,10 +1991,10 @@ pub(crate) fn is_shared_home(home: &std::path::Path) -> bool {
 /// test starts with `HOME` pointed at a scratch folder and `ACPMUX_HOME=$HOME/.acpmux` passes
 /// [`is_shared_home`], yet it is nobody's shared daemon: it runs no disk care over the machine
 /// (`hub/worktree_care.rs`) and stops once unused like any daemon on a home of its own
-/// (`unused_exit.rs`). cosmic-gray, 2026-12-06: four such daemons, left by an agent's test script
-/// with parent 1, ran 13 h on fake homes; none ever stopped, and each ran disk care over the real
-/// `/tmp`, one `lsof` per entry, at load ~150. True when the account's home cannot be read (no
-/// passwd entry, as in some containers), as before.
+/// (`unused_exit.rs`). Leo's Mac, 2026-12-06: such daemons, left by an agent's test script with
+/// parent 1, ran for hours on scratch homes; none ever stopped, and each ran disk care over the
+/// real `/tmp`, one `lsof` per entry. True when the account's home cannot be read (no passwd
+/// entry, as in some containers), as before.
 pub(crate) fn home_is_accounts() -> bool {
     let env = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(std::path::PathBuf::from);
     // Debug builds only: a test that stands in for the person's own home names it here.
