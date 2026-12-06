@@ -173,8 +173,10 @@ public struct ChiefHome: View {
                 newMessage().present()
             },
         ]
+        // Each with its last message under the name, as in Conversations: two Chiefs may share a name.
         let chiefs = otherChiefs.map { other in
-            UIAction(title: other.title, image: UIImage(systemName: "bubble.left")) { _ in open(other.route) }
+            UIAction(title: other.title, subtitle: other.preview.isEmpty ? nil : other.preview,
+                     image: UIImage(systemName: "bubble.left")) { _ in open(other.route) }
         }
         if !chiefs.isEmpty {
             items.append(UIMenu(title: String(localized: "mobile.chief.tab.otherChiefs", defaultValue: "Other Chiefs", bundle: .module), options: .displayInline, children: chiefs))
@@ -210,14 +212,14 @@ public struct ChiefHome: View {
     }
 
     /// The Chiefs of the Mac's list other than the main one (its subchiefs), and the Mac Chief while
-    /// the main Chief is the Cloud's, each with where a tap goes.
-    private var otherChiefs: [(title: String, route: HomeConversationRoute)] {
-        var others: [(title: String, route: HomeConversationRoute)] = []
+    /// the main Chief is the Cloud's, each with its last message and where a tap goes.
+    private var otherChiefs: [(title: String, preview: String, route: HomeConversationRoute)] {
+        var others: [(title: String, preview: String, route: HomeConversationRoute)] = []
         for row in feed.rows ?? [] where row.kind == .chief {
             if isMacChief(row) {
-                if sources.mac !== session { others.append((row.title, .chief(.mac))) }
+                if sources.mac !== session { others.append((row.title, row.preview, .chief(.mac))) }
             } else {
-                others.append((row.title, .mac(MacConversationRoute(conversationID: row.id, chief: row.chief, title: row.title))))
+                others.append((row.title, row.preview, .mac(MacConversationRoute(conversationID: row.id, chief: row.chief, title: row.title))))
             }
         }
         return others
