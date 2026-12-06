@@ -106,6 +106,10 @@ export class CloudClient {
   cancel(id: string) {
     return this.call("POST", `/v1/threads/${id}/cancel`);
   }
+  /** Removes a chat and its log for good (its machine stays). Refused while it starts or runs. */
+  deleteThread(id: string) {
+    return this.call("DELETE", `/v1/threads/${id}`);
+  }
   /** Every harness with its pickers (models, efforts, modes) and slash commands, as machines report them. */
   harnesses(machineId?: string) {
     return this.call<{ harnesses: HarnessInfo[] }>("GET", `/v1/harnesses${machineId ? `?machineId=${machineId}` : ""}`).then((r) => r.harnesses);
