@@ -93,7 +93,7 @@ struct ChiefWidgetCard: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: action.label).font(.body.weight(.semibold)).lineLimit(1)
                     if let detail = action.detail {
-                        Text(verbatim: detail).font(.footnote).opacity(0.8).lineLimit(1)
+                        Text(verbatim: detail).font(.footnote).opacity(0.8).lineLimit(2).multilineTextAlignment(.leading)
                     }
                 }
                 Spacer(minLength: 4)

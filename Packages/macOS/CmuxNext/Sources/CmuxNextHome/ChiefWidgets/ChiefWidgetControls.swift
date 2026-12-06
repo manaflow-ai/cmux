@@ -36,7 +36,7 @@ func cwBigButton(_ action: ChiefWidgetAction, ink: ChiefWidgetInk, send: @escapi
     var parts: [NSView] = []
     if let symbol = action.symbol { parts.append(cwSymbol(symbol, ink.onAccent, size: 16, weight: .semibold)) }
     var words: [NSView] = [cwLabel(action.label, ink.bodyStrong, ink.onAccent)]
-    if let detail = action.detail { words.append(cwLabel(detail, ink.detail, ink.onAccent.withAlphaComponent(0.78))) }
+    if let detail = action.detail { words.append(cwLabel(detail, ink.detail, ink.onAccent.withAlphaComponent(0.78), lines: 2)) }
     parts.append(cwColumn(words, spacing: 1, fill: false))
     parts.append(cwSpacer())
     if action.opens { parts.append(cwSymbol("arrow.up.right", ink.onAccent.withAlphaComponent(0.85), size: 12, weight: .bold)) }

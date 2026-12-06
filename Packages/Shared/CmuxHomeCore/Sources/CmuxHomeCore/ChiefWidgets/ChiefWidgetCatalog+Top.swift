@@ -22,7 +22,7 @@ extension ChiefWidgetCatalog {
                                        value: "a1184"),
                     ]),
                 ],
-                actions: [openButton("Open dev build", "hook-error-fix · 2af1f65 · built 6 min ago", target: "http://127.0.0.1:17320/hook-error-fix",
+                actions: [openButton("Open dev build", "hook-error-fix · 2af1f65 · 6 min ago", target: "http://127.0.0.1:17320/hook-error-fix",
                                     symbol: "play.fill"),
                                quiet("diff", "View diff · +86 −12", "open the diff", symbol: "plus.forwardslash.minus",
                                      target: "https://github.com/manaflow-ai/cmux/pull/75190/files")])),
@@ -159,7 +159,7 @@ extension ChiefWidgetCatalog {
                     ChiefWidgetRow(id: "vm1", symbol: "server.rack", title: "build-lane-14", detail: "idle 3 d", value: "$1.90/day"),
                     ChiefWidgetRow(id: "vm2", symbol: "server.rack", title: "build-lane-22", detail: "idle 5 d", value: "$1.90/day"),
                 ])],
-                actions: [destroy("Delete 2 machines", "delete both machines", detail: "Saves $3.80/day · disks are not backed up"),
+                actions: [destroy("Delete 2 machines", "delete both machines", detail: "Saves $3.80/day · no disk backup"),
                           quiet("deny", "Keep them", "deny", symbol: "xmark")])),
             .init(name: "Compact", lead: "a1397 wants to delete 2 idle Cloud machines.", widget: ChiefWidget(
                 id: "approve-compact", title: "Delete 2 idle machines?", subtitle: "build-lane-14, build-lane-22 · saves $3.80/day",

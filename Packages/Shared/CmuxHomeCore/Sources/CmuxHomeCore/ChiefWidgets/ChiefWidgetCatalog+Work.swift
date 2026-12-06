@@ -60,11 +60,11 @@ extension ChiefWidgetCatalog {
                     ChiefWidgetRow(id: "2", symbol: "2.circle", title: "Press Cmd+Enter on the second",
                                    detail: "It sends now, ahead of the first"),
                 ])],
-                actions: [openButton("Open dev build", "cmd-enter-steer · 6a2e569 · built 4 min ago", target: "http://127.0.0.1:17320/cmd-enter-steer",
+                actions: [openButton("Open dev build", "cmd-enter-steer · 6a2e569 · 4 min ago", target: "http://127.0.0.1:17320/cmd-enter-steer",
                                     symbol: "play.fill")])),
             .init(name: "Button only", lead: "The dev build for #74358 is up.", widget: ChiefWidget(
                 id: "build-line", title: "#74358 dev build", subtitle: "Built 4 min ago", symbol: "hammer",
-                actions: [openButton("Open dev build", "cmd-enter-steer · 6a2e569 · built 4 min ago", target: "http://127.0.0.1:17320/cmd-enter-steer",
+                actions: [openButton("Open dev build", "cmd-enter-steer · 6a2e569 · 4 min ago", target: "http://127.0.0.1:17320/cmd-enter-steer",
                                     symbol: "play.fill")])),
         ])
 
