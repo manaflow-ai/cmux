@@ -195,6 +195,7 @@ final class WorkspacesStressBench {
     private var teamID: String?
     private var scroller: PerfAutoScroller?
     private var timer: Task<Void, Never>?
+    private var revealer: Task<Void, Never>?
     private var keeping = false
     private var serial = 0
     /// The last start or stop asked for: each waits for the one before it, so a stop still taking
@@ -282,6 +283,18 @@ final class WorkspacesStressBench {
             scroller.start()
             self.scroller = scroller
         }
+        if !load.reveals.isEmpty {
+            // Reveal in Workspaces List for the bench's own rows, through the store, as the tab menu asks.
+            revealer = Task { @MainActor [weak self] in
+                for row in load.reveals {
+                    try? await Task.sleep(for: .seconds(PerfTools.Load.revealEvery))
+                    guard !Task.isCancelled, let self, self.serial == serial else { return }
+                    let found = store.workspaces.first { $0.macID == Self.macID && $0.title.hasPrefix("Agent \(row):") }
+                    monitor.event("bench", detail: "reveal row \(row)" + (found == nil ? ": not in the list" : ""))
+                    if let found { store.requestReveal(found.id) }
+                }
+            }
+        }
         if load.seconds > 0 {
             timer = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(load.seconds))
@@ -301,6 +314,8 @@ final class WorkspacesStressBench {
         serial += 1
         timer?.cancel()
         timer = nil
+        revealer?.cancel()
+        revealer = nil
         scroller?.stop()
         scroller = nil
         monitor.codeScrolls = false
