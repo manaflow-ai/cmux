@@ -2448,6 +2448,7 @@ pre.cv-math-source {
 }
 .acpmux-scroll {
   scroll-padding-bottom: var(--acpmux-dock-space, 0px);
+  overscroll-behavior-y: contain;
   font-family: var(--cv-font);
   font-size: var(--cv-font-size);
   letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
@@ -2532,6 +2533,10 @@ pre.cv-math-source {
    (transcript/openHold.ts): placed and measured out of sight, over inline settle/fade opacity. */
 .acpmux-scroll[data-open-hold] {
   opacity: 0 !important;
+}
+/* Hidden until initial scroll position is applied on open/switch (shadcn MessageScroller). */
+.acpmux-scroll[data-pending-scroll] {
+  visibility: hidden;
 }
 .acpmux-older-loading {
   height: 32px;

@@ -103,7 +103,7 @@ FRESH_VM_JOBS = {
                                             "keeps it off any runner the measuring job may have touched",
 }
 # A runner whose label is what it measures: it probes the vendor runner pool, so it keeps its picker.
-PROBE_JOBS = {("ci-cloud-overflow-probe.yml", "probe")}
+PROBE_JOBS: set[tuple[str, str]] = set()
 NOT_LINUX_X64 = re.compile(r"'(?:macos|windows)[\w.-]*'|-arm'|ubuntu-latest|RUNNER_POOLS\)\.provenance")
 EXCEPTION_COMMENT = re.compile(r"ephemeral-required|github-hosted-required|owned-pool-unfit|frozen-label")
 # A credentialed job that leads with its one-job GCP JIT label behind that label's switch
