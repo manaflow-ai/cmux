@@ -9,9 +9,11 @@
 //! search on every prompt) or work at each stop, so a turn keeps only:
 //!
 //! - `chief.turnHooks`: words; a user hook (`<Claude home>/settings.json`)
-//!   whose command holds one of them is copied into the turn folder's
-//!   project settings under its event and matcher, and hooks turn on. None
-//!   named: hooks stay off, as before.
+//!   whose target (a command hook's `command`, an HTTP hook's `url`) holds
+//!   one of them is copied into the turn folder's project settings under
+//!   its event and matcher, and hooks turn on. None named: hooks stay off,
+//!   as before. A guard served by a hook daemon is an HTTP hook with no
+//!   `command`, so matching the command alone never kept it.
 //! - `chief.turnSkills`: skill folder names under `<Claude home>/skills`;
 //!   each is linked into the turn folder's `.claude/skills`, the project
 //!   skills a turn loads with the `Skill` tool. Claude Code's bundled skills
@@ -47,7 +49,13 @@ pub(crate) fn document() -> Option<Value> {
     crate::agent_memory::settings::document(Path::new(&home))
 }
 
-/// The hooks of `user_settings` whose command holds one of `words`, in
+/// What a hook runs, where a word is looked for: a command hook's
+/// `command`, an HTTP hook's `url`.
+fn hook_target(hook: &Value) -> Option<&str> {
+    hook.get("command").or_else(|| hook.get("url")).and_then(Value::as_str)
+}
+
+/// The hooks of `user_settings` whose target holds one of `words`, in
 /// Claude Code's `hooks` shape (event, then matcher groups); None when none.
 pub fn select_hooks(user_settings: &Value, words: &[String]) -> Option<Value> {
     if words.is_empty() {
@@ -67,8 +75,7 @@ pub fn select_hooks(user_settings: &Value, words: &[String]) -> Option<Value> {
             let kept: Vec<Value> = hooks
                 .iter()
                 .filter(|h| {
-                    h.get("command")
-                        .and_then(Value::as_str)
+                    hook_target(h)
                         .is_some_and(|c| words.iter().any(|w| c.contains(w.as_str())))
                 })
                 .cloned()
