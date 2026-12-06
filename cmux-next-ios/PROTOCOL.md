@@ -1809,7 +1809,9 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   "cookies":[{"name", "value", "domain", "path", "expires_ms"?, "secure",
   "http_only", "same_site"?}], "local_storage": [{"origin",
   "items":[[key, value]]}]}`. The phone checks the page is on the site and
-  takes the site's cookies and origins only, and sets them, HttpOnly, Secure
+  takes the site's cookies and origins only (and still drops a hand-off over
+  300 cookies, 1,000 storage items or 2 MiB, and caps each expiry at 24
+  hours: `SiteDataHandOff.bounded`), and sets them, HttpOnly, Secure
   and SameSite as sent, in that Mac's own web data store
   (`WKWebsiteDataStore(forIdentifier:)`, one per Mac) before the page's first
   load. Nothing comes back to the Mac (v1).

@@ -494,11 +494,17 @@ phone.
   kept. While it is off hostd refuses every ask
   (`off`) and lists only `site-data-switch-v1`, and the phone says once, in
   one line, that the switch is off on that Mac.
-- **The phone's own choice, per Mac.** Settings > Browser > Sign-ins from Macs
-  lists each Mac with its own Ask, Always Allow or Never Allow, keyed by the
-  Mac's device id (Aziz, 2026-12-04: per machine, not per site). This is the
-  phone user's setting for their phone's browser, not a limit the Mac puts on
-  the phone. No Face ID gate and no Mac-side notice (Aziz, 2026-12-04).
+- **The person's consent on the phone, per Mac.** Before a page's first load
+  the phone asks "Use your sign-in from <Mac>?" naming the Mac and the site:
+  Allow (this page), Always Allow (every page from this Mac), Don't Allow
+  (Never Allow for this Mac). Settings > Browser > Sign-ins from Macs lists
+  each Mac with its own Ask, Always Allow or Never Allow, keyed by the Mac's
+  device id (Aziz, 2026-12-04: per machine, not per site). Nothing is asked
+  of the Mac before that consent (`MacSignInConsentTests`). This is the
+  phone user's choice for their phone's browser, not a limit the Mac puts on
+  the phone. A page whose consent was refused, whose Mac refused, or whose
+  site ignores the cookies loads signed out on the phone and stays there. No
+  Face ID gate and no Mac-side notice (Aziz, 2026-12-04).
 - **What comes.** For a browser tab the Mac lists now, at an `http(s)`
   address: its registrable domain's cookies (Domain that site or below it)
   and its origins' storage, from any profile, the Agents profile included,
@@ -508,14 +514,18 @@ phone.
   (incognito workspaces are hidden from every remote device) and every
   machine peer (a Mac or Cloud VM: `not_offered`). It travels only over the
   paired end-to-end link, like every other channel.
-- **On the phone.** The phone sets what comes in that Mac's own data store
-  (`WKWebsiteDataStore(forIdentifier:)`, an id derived from the Mac's device
-  id): one Mac's sign-ins are never seen by another Mac's pages or by pages
-  the person opened on the phone alone. Values are never logged: the logs say
-  counts and refusal codes, the Mac id hashed, and the frame's descriptions
-  and mirror carry counts only (`SiteDataHandOffTests`).
-- **Taken away.** Never Allow for a Mac empties that Mac's store; Remove
-  Sign-ins (per Mac) and Remove All Sign-ins from Macs too. The Mac removed
+- **On the phone.** The phone checks what comes again
+  (`SiteDataHandOff.bounded`: the page's site, `http(s)` origins, and still
+  the pre-T45 bounds of 300 cookies, 1,000 storage items, 2 MiB and a
+  24-hour expiry, open T45 work in the iPhone app) and sets what is left in
+  that Mac's own data store (`WKWebsiteDataStore(forIdentifier:)`, an id
+  derived from the Mac's device id): one Mac's sign-ins are never seen by
+  another Mac's pages or by pages the person opened on the phone alone.
+  Values are never logged: the logs say counts and refusal codes, the Mac id
+  hashed, and the frame's descriptions and mirror carry counts only
+  (`SiteDataHandOffTests`).
+- **Taken away.** Never Allow for a Mac (the alert's Don't Allow, or
+  Settings) empties that Mac's store; Remove Sign-ins (per Mac) and Remove All Sign-ins from Macs too. The Mac removed
   from the account, this iPhone removed from every Mac (unpair) and signing
   out also delete the stores and forget the choices (`MacSignIns.forget`,
   `forgetAll`).
@@ -543,6 +553,10 @@ Code: `folders.rs` (hostd), `MacFolderAccess.swift` and
   and does not block: browsing goes on after it, and nothing is asked of the
   Mac. `grant` only records that the person saw it; `list` does not wait
   for it.
+- **The phone's own choice, per Mac.** Settings > Folders on Macs holds
+  Default (the note first), Allow or Don't Allow for each Mac, by its device
+  id (`MacFolderAccess.swift`). Like the browser's Sign-ins from Macs, it is
+  the phone user's choice for their phone, not a limit the Mac puts on it.
 - **The Mac's switch.** Settings > Mobile > Let iPhones Browse Folders
   (`mobile.phoneFolderAccess`, on by default; a value the person set on the
   Mac is kept, and so is MDM's). hostd counts it on until the app reports
