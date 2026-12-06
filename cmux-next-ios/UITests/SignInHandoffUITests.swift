@@ -318,9 +318,9 @@ private struct HandoffFrames {
     let leftAt: Int?
     let arrivedAt: Int?
     let betweenFrames: Int
-    /// Between `leftAt` and `arrivedAt`, a step across a main-thread stall that the cut rule does not
-    /// judge (`judgedGapMs`, `arrivedShare`): the motion went on in the render server, unread.
-    /// T48's returning account under Reduce Motion: 0 to 85% of Home across a 588 ms stall.
+    /// Between `leftAt` and `arrivedAt`, a step of `cutShare` or more across a main-thread stall that the
+    /// cut rule does not judge (`judgedGapMs`, `arrivedShare`): the motion went on in the render server,
+    /// unread. T48's returning account under Reduce Motion: 0 to 87% of Home across a 588 ms stall.
     let movedUnread: Bool
     /// Frames that show only the background color (no text, no controls), when neither screen does.
     let blankFrames: [Int]
@@ -355,7 +355,10 @@ private struct HandoffFrames {
         betweenFrames = left.flatMap { left in arrived.map { max(0, $0 - left - 1) } } ?? 0
         movedUnread = left.flatMap { left in
             arrived.map { arrived in
-                ((left + 1)...arrived).contains { frames[$0].gapMs > Self.judgedGapMs && newShares[$0] < Self.arrivedShare }
+                ((left + 1)...arrived).contains {
+                    frames[$0].gapMs > Self.judgedGapMs && newShares[$0] < Self.arrivedShare
+                        && newShares[$0] - newShares[$0 - 1] >= Self.cutShare
+                }
             }
         } ?? false
         blankFrames = old.isBlank || end.isBlank ? [] : frames.indices.filter { frames[$0].pixels.isBlank }
