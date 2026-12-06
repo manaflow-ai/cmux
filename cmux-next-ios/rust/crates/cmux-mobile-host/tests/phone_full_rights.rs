@@ -262,12 +262,10 @@ async fn a_late_credential_reopens_the_channel_as_the_phone() {
     assert_eq!(recv_json(&mut channel).await["id"], "before");
 
     credential_for(&fixture.phone_id);
-    loop {
-        match timeout(Duration::from_secs(10), channel.recv()).await.expect("the channel ends in time") {
-            Some(ChannelEvent::Data(_)) => continue,
-            Some(ChannelEvent::Closed(_)) | None => break,
-        }
-    }
+    // Whatever was in flight drains; the channel then ends so the phone reopens it.
+    while let Some(ChannelEvent::Data(_)) =
+        timeout(Duration::from_secs(10), channel.recv()).await.expect("the channel ends in time")
+    {}
     let mut again = connected.link.open("acpmux", json!({})).await.unwrap();
     sends_everything(&mut fixture, &mut again, PHONE_CREDENTIAL).await;
 }
