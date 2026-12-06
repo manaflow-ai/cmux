@@ -273,9 +273,16 @@ final class TerminalNarrowGridUITests: XCTestCase {
         return out
     }
 
+    /// The step's grids, printed and kept beside its screenshot (the run's console is not kept).
+    @MainActor
     private func record(_ step: String, _ probe: [String: String], _ ok: Bool) {
         let keys = ["termMirror", "termPhone", "termHost", "termSent", "termGhostty", "termGrid", "termEarly", "termContent", "termRules", "termFreeze", "termWidthPct", "macPTY", "macScript"]
-        print("CMUX_NARROW_GRID \(step) \(keys.map { "\($0)=\(probe[$0] ?? "-")" }.joined(separator: " ")): \(ok ? "ok" : "FAIL")")
+        let line = "CMUX_NARROW_GRID \(step) \(keys.map { "\($0)=\(probe[$0] ?? "-")" }.joined(separator: " ")): \(ok ? "ok" : "FAIL")"
+        print(line)
+        let attachment = XCTAttachment(string: line)
+        attachment.name = "narrow-grid-\(step).txt"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     @MainActor
