@@ -33,48 +33,65 @@
   left: calc(var(--cv-inset) + var(--cv-lead) - var(--cv-lead-outset));
   right: var(--cv-inset-end, var(--cv-inset));
   box-sizing: border-box;
-  --acpmux-row-gap: var(--grid-gap-block);
   margin-top: 0;
   margin-left: 0;
   margin-right: 0;
-  margin-bottom: var(--acpmux-row-gap);
+  margin-bottom: var(--grid-gap-block);
   min-height: 0;
   padding-top: 0;
   padding-bottom: 0;
   contain: layout style;
 }
 
-.acpmux-thread > .acpmux-row[data-row-gap="none"] {
-  --acpmux-row-gap: 0px;
+.acpmux-thread > .acpmux-row[data-row-gap="none"],
+.acpmux-thread > .acpmux-row:not(:has(> :not(.acpmux-row__gap))) {
+  margin-bottom: 0;
 }
 
 .acpmux-thread > .acpmux-row[data-row-gap="footer"] {
-  --acpmux-row-gap: var(--grid-gap-footer);
+  margin-bottom: var(--grid-gap-footer);
 }
 
 .acpmux-thread > .acpmux-row[data-row-gap="run"] {
-  --acpmux-row-gap: var(--grid-gap-run);
+  margin-bottom: var(--grid-gap-run);
 }
 
 .acpmux-thread > .acpmux-row[data-row-gap="block"] {
-  --acpmux-row-gap: var(--grid-gap-block);
+  margin-bottom: var(--grid-gap-block);
 }
 
 .acpmux-thread > .acpmux-row[data-row-gap="turn"] {
-  --acpmux-row-gap: var(--grid-gap-turn);
-}
-
-.acpmux-thread > .acpmux-row:not(:has(> :not(.acpmux-row__gap))) {
-  --acpmux-row-gap: 0px;
+  margin-bottom: var(--grid-gap-turn);
 }
 
 .acpmux-row__gap {
   position: absolute;
   inset-inline: 0;
   top: 100%;
-  height: var(--acpmux-row-gap, 0px);
+  height: var(--grid-gap-block);
   pointer-events: auto;
   user-select: none;
+}
+
+.acpmux-thread > .acpmux-row[data-row-gap="none"] > .acpmux-row__gap,
+.acpmux-thread > .acpmux-row:not(:has(> :not(.acpmux-row__gap))) > .acpmux-row__gap {
+  height: 0;
+}
+
+.acpmux-thread > .acpmux-row[data-row-gap="footer"] > .acpmux-row__gap {
+  height: var(--grid-gap-footer);
+}
+
+.acpmux-thread > .acpmux-row[data-row-gap="run"] > .acpmux-row__gap {
+  height: var(--grid-gap-run);
+}
+
+.acpmux-thread > .acpmux-row[data-row-gap="block"] > .acpmux-row__gap {
+  height: var(--grid-gap-block);
+}
+
+.acpmux-thread > .acpmux-row[data-row-gap="turn"] > .acpmux-row__gap {
+  height: var(--grid-gap-turn);
 }
 
 /* Composable shadcn-style chat primitives styled strictly with cmux tokens. */

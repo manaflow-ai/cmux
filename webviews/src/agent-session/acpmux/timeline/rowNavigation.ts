@@ -4,7 +4,26 @@ import { findMemberRowId, findRowIndex, type ChatFind, type FindRevealTarget } f
 import { copyTextResult } from "../conversation/clipboard";
 import { transcriptRangeText } from "../conversation/transcriptCopy";
 import { rowsDrawnNow } from "../liveThought";
-import type { AcpmuxRow } from "../model";
+import { rowFrameKey, type AcpmuxRow } from "../model";
+
+export function indexTimelineRows(rows: readonly AcpmuxRow[]): {
+  rowIndexById: ReadonlyMap<string, number>;
+  tailAnchorIndex: number | undefined;
+  tailAnchorKey: string | number | undefined;
+} {
+  const rowIndexById = new Map<string, number>();
+  let tailIdx = -1;
+  for (let i = 0; i < rows.length; i += 1) {
+    const r = rows[i]!;
+    rowIndexById.set(r.id, i);
+    if (r.kind === "user") tailIdx = i;
+  }
+  return {
+    rowIndexById,
+    tailAnchorIndex: tailIdx >= 0 ? tailIdx : undefined,
+    tailAnchorKey: tailIdx >= 0 ? rowFrameKey(rows[tailIdx]!) : undefined,
+  };
+}
 import type { ChatTimelineProps } from "./chatTimelineTypes";
 
 export const rowDomId = (id: string) => `acpmux-row-${encodeURIComponent(id)}`;

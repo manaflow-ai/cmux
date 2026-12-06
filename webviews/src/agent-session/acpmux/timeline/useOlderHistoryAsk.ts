@@ -6,7 +6,8 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import type { ChatVirtualizerHandle } from "../../../ui/chat/useChatVirtualizer";
 import type { AcpmuxRow } from "../model";
 
-const OLDER_PREFETCH_RATIO = 0.3;
+const OLDER_LOOKAHEAD_MS = 400;
+const OLDER_VELOCITY_RESET_MS = 250;
 const OLDER_RETRY_MS = 500;
 const INITIAL_PREFETCH_VIEWPORTS = 6;
 
@@ -47,6 +48,9 @@ type AskMutableState = {
   lastAskKey: string | null;
   askSeq: number;
   newerInFlight: boolean;
+  lastScrollTop: number | null;
+  lastScrollAt: number;
+  upwardSpeedPxPerMs: number;
   live: AskLiveState;
 };
 
@@ -152,6 +156,9 @@ export function useOlderHistoryAsk({
     lastAskKey: null,
     askSeq: 0,
     newerInFlight: false,
+    lastScrollTop: null,
+    lastScrollAt: 0,
+    upwardSpeedPxPerMs: 0,
     live: { virtualizer, rows, totalSize, canLoadOlder, historyFrom, onLoadOlder, canLoadNewer, onLoadNewer },
   });
 
@@ -174,6 +181,9 @@ export function useOlderHistoryAsk({
     state.inFlight = false;
     state.openAsked = false;
     state.lastAskKey = null;
+    state.lastScrollTop = null;
+    state.lastScrollAt = 0;
+    state.upwardSpeedPxPerMs = 0;
     clearAskTimers(state);
   }, [sessionId]);
 
@@ -239,8 +249,23 @@ export function useOlderHistoryAsk({
     const state = stateRef.current;
     const cur = state.live;
     if (cur.canLoadOlder && cur.onLoadOlder) {
+      const now = performance.now();
+      const dt = state.lastScrollTop !== null ? now - state.lastScrollAt : 0;
+      const dy = state.lastScrollTop !== null ? state.lastScrollTop - scrollTop : 0;
+      if (dy > 0 && dt > 0 && dt < OLDER_VELOCITY_RESET_MS) {
+        const instant = dy / dt;
+        state.upwardSpeedPxPerMs =
+          state.upwardSpeedPxPerMs > 0 ? state.upwardSpeedPxPerMs * 0.6 + instant * 0.4 : instant;
+      } else if (dy <= 0 || dt >= OLDER_VELOCITY_RESET_MS) {
+        state.upwardSpeedPxPerMs = 0;
+      }
+      state.lastScrollTop = scrollTop;
+      state.lastScrollAt = now;
       const contentHeight = Math.max(cur.totalSize, node.scrollHeight);
-      const threshold = Math.max(clientHeight * 2, contentHeight * OLDER_PREFETCH_RATIO);
+      const threshold = Math.max(
+        clientHeight * INITIAL_PREFETCH_VIEWPORTS,
+        state.upwardSpeedPxPerMs * OLDER_LOOKAHEAD_MS,
+      );
       const near = scrollTop <= clientHeight;
       const fill = contentHeight <= clientHeight * 1.25;
       if ((scrollTop <= threshold || fill) && !state.inFlight) {

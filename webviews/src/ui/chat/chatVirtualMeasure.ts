@@ -89,6 +89,8 @@ export function buildChatVirtualizerOptions(args: {
   opts: ChatVirtualizerOptions;
   isFollowing: boolean;
   pointerHoldActive: boolean;
+  extraPaddingStart?: number;
+  extraPaddingEnd?: number;
   getScrollElement: () => HTMLDivElement | null;
   estimateSize: (index: number) => number;
   getItemKey: (index: number) => VirtualKey;
@@ -97,7 +99,7 @@ export function buildChatVirtualizerOptions(args: {
   scrollToFn: VirtualizerOptions<HTMLDivElement, HTMLElement>["scrollToFn"];
   onChange: () => void;
 }): VirtualizerOptions<HTMLDivElement, HTMLElement> {
-  const { opts, isFollowing, pointerHoldActive } = args;
+  const { opts, isFollowing, pointerHoldActive, extraPaddingStart = 0, extraPaddingEnd = 0 } = args;
   const canAutoFollow = isFollowing && !pointerHoldActive && (opts.followOnAppend ?? true);
   return {
     count: opts.count,
@@ -105,8 +107,8 @@ export function buildChatVirtualizerOptions(args: {
     estimateSize: args.estimateSize,
     getItemKey: args.getItemKey,
     overscan: opts.overscan ?? 6,
-    paddingStart: opts.paddingStart ?? 0,
-    paddingEnd: opts.paddingEnd ?? 0,
+    paddingStart: (opts.paddingStart ?? 0) + extraPaddingStart,
+    paddingEnd: (opts.paddingEnd ?? 0) + extraPaddingEnd,
     scrollEndThreshold: canAutoFollow ? (opts.scrollEndThreshold ?? 80) : -1,
     anchorTo: "end",
     followOnAppend: canAutoFollow,
@@ -261,12 +263,6 @@ export function computeDomFollowTransition(args: {
   return "keep";
 }
 
-export function pruneDisconnectedNodes(mountedNodes: Map<string, HTMLElement>): void {
-  for (const [key, mounted] of mountedNodes) {
-    if (!mounted.isConnected) mountedNodes.delete(key);
-  }
-}
-
 export function shouldAdjustChatScrollOnResize(
   isFollowing: boolean,
   item: VirtualItem,
@@ -278,61 +274,7 @@ export function shouldAdjustChatScrollOnResize(
   return item.end <= offset;
 }
 
-export function attachAndMeasureVirtualNode(args: {
-  node: HTMLElement | null;
-  mounted: boolean;
-  virtualizer: Virtualizer<HTMLDivElement, HTMLElement>;
-  mountedNodes: Map<string, HTMLElement>;
-  observedNodes: WeakSet<HTMLElement>;
-}): (() => void) | void {
-  const { node, mounted, virtualizer, mountedNodes, observedNodes } = args;
-  if (!node) {
-    pruneDisconnectedNodes(mountedNodes);
-    if (mounted) virtualizer.measureElement(null);
-    return;
-  }
-  const keyAttr = node.getAttribute("data-virtual-key");
-  if (keyAttr !== null) mountedNodes.set(keyAttr, node);
-  const index = Number(node.getAttribute("data-index"));
-  if (Number.isFinite(index) && index >= 0 && index < virtualizer.options.count) {
-    if (keyAttr === null || String(virtualizer.options.getItemKey(index)) === keyAttr) {
-      if (mounted) {
-        virtualizer.measureElement(node);
-        observedNodes.add(node);
-      }
-      const measured = measureChatElementSync(node, virtualizer);
-      if (measured !== undefined) virtualizer.resizeItem(index, measured);
-    }
-  }
-  if (keyAttr === null) return;
-  return () => {
-    if (mountedNodes.get(keyAttr) === node) mountedNodes.delete(keyAttr);
-  };
-}
-
-export function reconcileVirtualNodes(
-  virtualizer: Virtualizer<HTMLDivElement, HTMLElement>,
-  mountedNodes: Map<string, HTMLElement>,
-  observedNodes: WeakSet<HTMLElement>,
-): void {
-  if (mountedNodes.size === 0) return;
-  for (const item of virtualizer.getVirtualItems()) {
-    const key = String(item.key);
-    const node = mountedNodes.get(key);
-    if (!node || !node.isConnected) {
-      mountedNodes.delete(key);
-      continue;
-    }
-    if (!observedNodes.has(node) && Number(node.getAttribute("data-index")) === item.index) {
-      virtualizer.measureElement(node);
-      observedNodes.add(node);
-    }
-    const measured = measureChatElementSync(node, virtualizer);
-    if (measured !== undefined && Math.abs(measured - item.size) > 0.25) {
-      virtualizer.resizeItem(item.index, measured);
-    }
-  }
-}
+export const DOM_MEASURED_NODES = new WeakSet<HTMLElement>();
 
 export function measureChatElement(
   element: HTMLElement,
@@ -353,10 +295,12 @@ export function measureChatElement(
     boxSize >= 0 &&
     (boxSize > 0 || (scroller?.getBoundingClientRect().height ?? 0) > 0)
   ) {
+    DOM_MEASURED_NODES.add(element);
     return boxSize + readMarginBottom(element);
   }
   const syncHeight = measureChatElementSync(element, instance);
   if (syncHeight !== undefined) {
+    DOM_MEASURED_NODES.add(element);
     return syncHeight;
   }
   // In JSDOM tests that stub clientHeight without a CSS layout engine, getBoundingClientRect() returns 0

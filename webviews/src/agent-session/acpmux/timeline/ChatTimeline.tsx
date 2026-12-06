@@ -29,7 +29,12 @@ import type { ChatTimelineProps } from "./chatTimelineTypes";
 import { JumpToLatest, JumpUp } from "./JumpButtons";
 import { LiveTailStore } from "./liveTailStore";
 import { classifyRowEntrances } from "./rowEntrance";
-import { EMPTY_ROW_SELECTION, resolveFindRevealTarget, type RowSelectionState } from "./rowNavigation";
+import {
+  EMPTY_ROW_SELECTION,
+  indexTimelineRows,
+  resolveFindRevealTarget,
+  type RowSelectionState,
+} from "./rowNavigation";
 import { estimateRowHeight } from "./rowSpacing";
 import {
   buildTimelineViewportAttrs,
@@ -328,10 +333,7 @@ export function ChatTimeline(props: ChatTimelineProps) {
   const dockHeight = useElementHeight(props.stackOutside ? null : props.dock);
   const dockSpace = props.stackOutside ? 0 : dockHeight;
 
-  const rowIndexById = new Map<string, number>();
-  for (let i = 0; i < rows.length; i += 1) {
-    rowIndexById.set(rows[i]!.id, i);
-  }
+  const { rowIndexById, tailAnchorIndex, tailAnchorKey } = indexTimelineRows(rows);
 
   const getItemKey = (index: number) => {
     const row = rows[index];
@@ -368,6 +370,10 @@ export function ChatTimeline(props: ChatTimelineProps) {
       onFollowingChange={props.onFollowingChange}
       onUserInput={noteUserInput}
       onWheelUpAtTop={handleWheelUpAtTop}
+      tailAnchorIndex={tailAnchorIndex}
+      tailAnchorKey={tailAnchorKey}
+      working={Boolean(props.working)}
+      seatAtBottomWhenShort={Boolean(props.canLoadOlder)}
       initialIndex={initialIndex}
       initialOffsetInItem={props.openAt?.offset ?? 0}
     >

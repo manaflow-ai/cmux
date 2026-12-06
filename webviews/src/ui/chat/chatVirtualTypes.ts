@@ -35,6 +35,13 @@ export type ChatVirtualizerOptions = {
   onUserInput?: () => void;
   /** Called when the reader wheels upward while already at scrollTop <= 0. */
   onWheelUpAtTop?: () => void;
+  /** Optional index + key of the newest user prompt so mid-turn tail shrinks hold bottom room (#66758). */
+  tailAnchorIndex?: number;
+  tailAnchorKey?: VirtualKey;
+  /** True while the active turn is running (arms tail-hold floor against mid-turn collapses). */
+  working?: boolean;
+  /** When true (older history still loading), seat a short transcript at the viewport's foot (#51174). */
+  seatAtBottomWhenShort?: boolean;
   /** Initial index + sub-row offset to align on mount instead of jumping straight to the end. */
   initialIndex?: number;
   initialOffsetInItem?: number;
@@ -45,6 +52,7 @@ export type ChatVirtualizerHandle = Readonly<{
   getSnapshot: () => ChatVirtualSnapshot;
   viewportRef: (node: HTMLDivElement | null) => (() => void) | void;
   measureElement: (node: HTMLElement | null) => (() => void) | void;
+  remeasureElement: (node: HTMLElement | null) => void;
   scrollToEnd: (options?: { behavior?: ScrollBehavior }) => void;
   scrollToIndex: (index: number, options?: ScrollToIndexOptions) => void;
   scrollToOffset: (offset: number, options?: ScrollToOptions) => void;

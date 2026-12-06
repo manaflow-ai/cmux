@@ -2,10 +2,11 @@
 import type { Virtualizer } from "@tanstack/react-virtual";
 import { attachViewportListeners } from "./chatVirtualListeners";
 import {
+  DOM_MEASURED_NODES,
   JUMP_HIDE_THRESHOLD,
   computeDomFollowTransition,
   computeLatestScrollOffset,
-  measureChatElementSync,
+  isShrinkInducedClamp,
   type ChatVirtualizerOptions,
   type VirtualKey,
 } from "./chatVirtualMeasure";
@@ -156,7 +157,7 @@ export function hasMatchingUnmountedShrinkAbove(args: UnmountedEstimateContext):
     if (!item || item.end > lastKnownScrollTop) continue;
     const key = String(readItemKey(i));
     const node = mountedNodes.get(key);
-    if (node && node.isConnected && measureChatElementSync(node, virtualizer) !== undefined) continue;
+    if (node && node.isConnected && DOM_MEASURED_NODES.has(node)) continue;
     const delta = readEstimateSize(i) - item.size;
     if (delta < 0) shrinkAbove += delta;
   }
@@ -173,7 +174,7 @@ export function syncUnmountedItemEstimates(args: UnmountedEstimateContext): bool
     if (prevItems[i] === nextItems[i]) continue;
     const key = String(readItemKey(i));
     const node = mountedNodes.get(key);
-    if (node && node.isConnected && measureChatElementSync(node, virtualizer) !== undefined) continue;
+    if (node && node.isConnected && DOM_MEASURED_NODES.has(node)) continue;
     const nextEst = readEstimateSize(i);
     const curSize = cache[i]?.size;
     if (curSize !== undefined && Math.abs(curSize - nextEst) > 0.25) {
@@ -182,6 +183,88 @@ export function syncUnmountedItemEstimates(args: UnmountedEstimateContext): bool
     }
   }
   return changed;
+}
+
+export function syncLiveDomOffset(args: {
+  el: HTMLDivElement | null;
+  mounted: boolean;
+  isFollowing: boolean;
+  suppressUnappliedDelta: boolean;
+  virtualizer: Virtualizer<HTMLDivElement, HTMLElement>;
+  lastKnownScrollTop: number;
+  setLastKnownScrollTop: (top: number) => void;
+  notifyOffset: ((offset: number, isScrolling: boolean) => void) | null;
+  captureParkedAnchor: () => void;
+}): void {
+  const { el, mounted, isFollowing, suppressUnappliedDelta, virtualizer, lastKnownScrollTop } = args;
+  if (!el || !mounted || isFollowing || suppressUnappliedDelta) return;
+  const liveTop = el.scrollTop;
+  if (isShrinkInducedClamp(el, virtualizer, lastKnownScrollTop, liveTop)) return;
+  if (Math.abs(liveTop - (virtualizer.scrollOffset ?? 0)) > 0.25 || Math.abs(liveTop - lastKnownScrollTop) > 0.25) {
+    args.setLastKnownScrollTop(liveTop);
+    args.notifyOffset?.(liveTop, false);
+    args.captureParkedAnchor();
+  }
+}
+
+export function isVirtualIndexVisible(
+  el: HTMLDivElement | null,
+  virtualizer: Virtualizer<HTMLDivElement, HTMLElement>,
+  index: number,
+): boolean {
+  const item = el && el.clientHeight > 0 ? virtualizer.measurementsCache[index] : undefined;
+  return item !== undefined && item.start >= el!.scrollTop && item.end <= el!.scrollTop + el!.clientHeight;
+}
+
+export function writeDomScrollTop(args: {
+  el: HTMLDivElement | null;
+  target: number;
+  writer: ((element: HTMLElement, top: number) => void) | undefined;
+  setLastKnownScrollTop: (top: number) => void;
+  notifyOffset: ((offset: number, isScrolling: boolean) => void) | null;
+}): void {
+  const { el, target, writer } = args;
+  if (!el) return;
+  if (writer) writer(el, target);
+  else el.scrollTop = target;
+  args.setLastKnownScrollTop(el.scrollTop);
+  args.notifyOffset?.(el.scrollTop, false);
+}
+
+export function reconcileStoreOptionsUpdate(args: {
+  host: StoreLifecycleHost;
+  prev: ChatVirtualizerOptions;
+  next: ChatVirtualizerOptions;
+  mountedNodes: ReadonlyMap<string, HTMLElement>;
+  readItemKey: (index: number) => VirtualKey;
+  readEstimateSize: (index: number) => number;
+  setSuppressUnappliedDelta: (value: boolean) => void;
+  syncLiveOffset: () => void;
+  applyOptions: () => void;
+}): void {
+  const { host, prev, next } = args;
+  const mounted = host.isMounted();
+  const isFollowing = host.isFollowing();
+  const structural =
+    prev.count !== next.count || prev.paddingStart !== next.paddingStart || prev.paddingEnd !== next.paddingEnd;
+  const itemCtx: UnmountedEstimateContext = {
+    el: host.getScrollElement(),
+    prevItems: prev.items,
+    nextItems: next.items,
+    virtualizer: host.virtualizer,
+    mountedNodes: args.mountedNodes,
+    lastKnownScrollTop: host.getLastKnownScrollTop(),
+    readItemKey: args.readItemKey,
+    readEstimateSize: args.readEstimateSize,
+  };
+  args.setSuppressUnappliedDelta(mounted && !isFollowing && hasMatchingUnmountedShrinkAbove(itemCtx));
+  args.syncLiveOffset();
+  if (mounted && host.getScrollElement() && !isFollowing && structural && !host.hasParkedAnchor()) {
+    host.captureParkedAnchor();
+  }
+  args.applyOptions();
+  if (structural) host.reconcileMountedMeasurements();
+  if (mounted && syncUnmountedItemEstimates(itemCtx)) host.virtualizer._willUpdate();
 }
 
 export function attachStoreViewportInput(host: StoreLifecycleHost, node: HTMLDivElement): () => void {

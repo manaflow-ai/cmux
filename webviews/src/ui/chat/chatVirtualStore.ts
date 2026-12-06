@@ -1,6 +1,6 @@
 // Imperative external store wrapping @tanstack/virtual-core for chat timelines.
 // Exposes immutable snapshots for useSyncExternalStore and owns scrollTop, anchor preservation,
-// follow-on-append, and synchronous pre-paint element measurement.
+// follow-on-append, tail-hold floor, and synchronous pre-paint element measurement.
 import {
   Virtualizer,
   observeElementOffset,
@@ -8,17 +8,15 @@ import {
   type VirtualItem,
   type VirtualizerOptions,
 } from "@tanstack/react-virtual";
+import { ChatFloorController } from "./chatVirtualFloor";
 import {
   EMPTY_SNAPSHOT,
-  attachAndMeasureVirtualNode,
   buildChatSnapshot,
   buildChatVirtualizerOptions,
   captureViewportAnchor,
   computeLatestScrollOffset,
-  isShrinkInducedClamp,
   observeChatViewportRect,
   reconcileParkedAnchorState,
-  reconcileVirtualNodes,
   sameSnapshot,
   scrollChatElement,
   shouldAdjustChatScrollOnResize,
@@ -32,19 +30,20 @@ import {
   applyInitialScrollPosition,
   attachStoreViewportInput,
   handleStoreViewportResize,
-  hasMatchingUnmountedShrinkAbove,
+  isVirtualIndexVisible,
   reconcileStoreDomScroll,
+  reconcileStoreOptionsUpdate,
+  syncLiveDomOffset,
   syncStoreScrollAfterCommit,
-  syncUnmountedItemEstimates,
+  writeDomScrollTop,
   type StoreLifecycleHost,
 } from "./chatVirtualReconcile";
 
 export class ChatVirtualStore {
   private scrollElement: HTMLDivElement | null = null;
   private readonly listeners = new Set<() => void>();
-  private readonly mountedNodes = new Map<string, HTMLElement>();
-  private readonly observedNodes = new WeakSet<HTMLElement>();
   private readonly momentum = new JumpMomentumGuard();
+  private readonly floor = new ChatFloorController();
   private lastViewportSize = "";
   private snapshot: ChatVirtualSnapshot = EMPTY_SNAPSHOT;
   private mounted = false;
@@ -70,11 +69,11 @@ export class ChatVirtualStore {
     this.virtualizer = new Virtualizer<HTMLDivElement, HTMLElement>(this.buildOptions(initial));
     this.virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
       shouldAdjustChatScrollOnResize(this.isFollowingState, item, instance);
-    this.host = this.createLifecycleHost();
+    this.host = this.buildHost();
     this.refreshSnapshot(false);
   }
 
-  private createLifecycleHost(): StoreLifecycleHost {
+  private buildHost(): StoreLifecycleHost {
     return {
       momentum: this.momentum,
       virtualizer: this.virtualizer,
@@ -87,15 +86,9 @@ export class ChatVirtualStore {
       hasDownwardInput: () => this.sawDownwardInput,
       hasParkedAnchor: () => this.parkedAnchor !== null,
       getLastKnownScrollTop: () => this.lastKnownScrollTop,
-      setLastKnownScrollTop: (top) => {
-        this.lastKnownScrollTop = top;
-      },
-      setParkedExplicitly: (value) => {
-        this.parkedExplicitly = value;
-      },
-      setDownwardInput: (value) => {
-        this.sawDownwardInput = value;
-      },
+      setLastKnownScrollTop: (top) => (this.lastKnownScrollTop = top),
+      setParkedExplicitly: (value) => (this.parkedExplicitly = value),
+      setDownwardInput: (value) => (this.sawDownwardInput = value),
       setFollowing: (next) => this.setFollowing(next),
       captureParkedAnchor: () => this.captureParkedAnchor(),
       reconcileParkedAnchorAfterResize: () => this.reconcileParkedAnchorAfterResize(),
@@ -111,7 +104,6 @@ export class ChatVirtualStore {
   private readonly readScrollElement = (): HTMLDivElement | null => this.scrollElement;
   private readonly readItemKey = (index: number) => this.latestOptions.getItemKey(index);
   private readonly readEstimateSize = (index: number) => this.latestOptions.estimateSize(index);
-
   private readonly handleObserveRect = (
     instance: Virtualizer<HTMLDivElement, HTMLElement>,
     cb: (rect: { width: number; height: number }) => void,
@@ -141,6 +133,13 @@ export class ChatVirtualStore {
     options: { adjustments?: number; behavior?: ScrollBehavior },
     instance: Virtualizer<HTMLDivElement, HTMLElement>,
   ) => {
+    if (this.isFollowingState && !this.pointerHoldActive && (options.adjustments ?? 0) !== 0) {
+      this.syncFloor(this.floor.canArmHold(this.pendingInitialDone));
+      const latest = computeLatestScrollOffset(this.scrollElement, instance);
+      if (this.scrollElement && Math.abs(this.scrollElement.scrollTop - latest) <= 0.5) return;
+      this.writeScrollDirect(latest);
+      return;
+    }
     scrollChatElement({
       offset,
       options,
@@ -155,13 +154,32 @@ export class ChatVirtualStore {
     });
   };
 
-  private readonly handleVirtualizerChange = () => this.refreshSnapshot(true);
+  private readonly handleVirtualizerChange = () => {
+    if (this.mounted) this.syncFloor(this.floor.canArmHold(this.pendingInitialDone));
+    this.refreshSnapshot(true);
+  };
+
+  private syncFloor(allowArmHold: boolean): void {
+    this.floor.sync({
+      virtualizer: this.virtualizer,
+      scrollElement: this.scrollElement,
+      isFollowing: this.isFollowingState,
+      allowArmHold,
+      opts: this.latestOptions,
+      applyPadding: () => {
+        this.virtualizer.setOptions(this.buildOptions(this.latestOptions));
+        this.virtualizer._willUpdate();
+      },
+    });
+  }
 
   private buildOptions(opts: ChatVirtualizerOptions): VirtualizerOptions<HTMLDivElement, HTMLElement> {
     return buildChatVirtualizerOptions({
       opts,
       isFollowing: this.isFollowingState,
       pointerHoldActive: this.pointerHoldActive,
+      extraPaddingStart: this.floor.extraPaddingStart,
+      extraPaddingEnd: this.floor.extraPaddingEnd,
       getScrollElement: this.readScrollElement,
       estimateSize: this.readEstimateSize,
       getItemKey: this.readItemKey,
@@ -189,18 +207,17 @@ export class ChatVirtualStore {
   }
 
   private syncLiveOffsetIfMoved(): void {
-    const el = this.scrollElement;
-    if (!el || !this.mounted || this.isFollowingState || this.suppressUnappliedDelta) return;
-    const liveTop = el.scrollTop;
-    if (isShrinkInducedClamp(el, this.virtualizer, this.lastKnownScrollTop, liveTop)) return;
-    if (
-      Math.abs(liveTop - (this.virtualizer.scrollOffset ?? 0)) > 0.25 ||
-      Math.abs(liveTop - this.lastKnownScrollTop) > 0.25
-    ) {
-      this.lastKnownScrollTop = liveTop;
-      this.notifyVirtualOffset?.(liveTop, false);
-      this.captureParkedAnchor();
-    }
+    syncLiveDomOffset({
+      el: this.scrollElement,
+      mounted: this.mounted,
+      isFollowing: this.isFollowingState,
+      suppressUnappliedDelta: this.suppressUnappliedDelta,
+      virtualizer: this.virtualizer,
+      lastKnownScrollTop: this.lastKnownScrollTop,
+      setLastKnownScrollTop: (top) => (this.lastKnownScrollTop = top),
+      notifyOffset: this.notifyVirtualOffset,
+      captureParkedAnchor: () => this.captureParkedAnchor(),
+    });
   }
 
   private reconcileParkedAnchorAfterResize(): void {
@@ -217,12 +234,13 @@ export class ChatVirtualStore {
   }
 
   private writeScrollDirect(target: number): void {
-    const el = this.scrollElement;
-    if (!el) return;
-    if (this.latestOptions.onWriteScrollTop) this.latestOptions.onWriteScrollTop(el, target);
-    else el.scrollTop = target;
-    this.lastKnownScrollTop = el.scrollTop;
-    this.notifyVirtualOffset?.(el.scrollTop, false);
+    writeDomScrollTop({
+      el: this.scrollElement,
+      target,
+      writer: this.latestOptions.onWriteScrollTop,
+      setLastKnownScrollTop: (top) => (this.lastKnownScrollTop = top),
+      notifyOffset: this.notifyVirtualOffset,
+    });
   }
 
   private handlePointerHoldChange(active: boolean): void {
@@ -251,16 +269,12 @@ export class ChatVirtualStore {
     this.jumpShownState = built.jumpShown;
     if (sameSnapshot(this.snapshot, built.snapshot)) return;
     this.snapshot = built.snapshot;
-    if (emit) {
-      for (const listener of this.listeners) listener();
-    }
+    if (emit) for (const listener of this.listeners) listener();
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
+    return () => this.listeners.delete(listener);
   };
   readonly getSnapshot = (): ChatVirtualSnapshot => this.snapshot;
   readonly getServerSnapshot = (): ChatVirtualSnapshot => EMPTY_SNAPSHOT;
@@ -269,9 +283,11 @@ export class ChatVirtualStore {
     if (!node) return;
     this.scrollElement = node;
     this.mounted = true;
+    this.floor.attachViewport(node, this.virtualizer);
     this.virtualizer._willUpdate();
     const unmount = this.virtualizer._didMount();
     this.reconcileMountedMeasurements();
+    this.syncFloor(false);
     this.applyInitialPosition(this.virtualizer.options.count);
     this.lastKnownScrollTop = node.scrollTop;
     this.latestOptions.onFollowingChange?.(this.isFollowingState);
@@ -280,6 +296,7 @@ export class ChatVirtualStore {
     const detachListeners = attachStoreViewportInput(this.host, node);
     return () => {
       detachListeners();
+      this.floor.detachViewport();
       this.pointerHoldActive = false;
       this.suppressUnappliedDelta = false;
       unmount();
@@ -287,35 +304,29 @@ export class ChatVirtualStore {
         this.scrollElement = null;
         this.mounted = false;
         this.lastViewportSize = "";
-        this.mountedNodes.clear();
+        this.floor.clearMountedNodes();
       }
     };
   };
 
   updateOptions(opts: ChatVirtualizerOptions): void {
     const prev = this.latestOptions;
-    const structural =
-      prev.count !== opts.count || prev.paddingStart !== opts.paddingStart || prev.paddingEnd !== opts.paddingEnd;
     this.latestOptions = opts;
-    const itemCtx = {
-      el: this.scrollElement,
-      prevItems: prev.items,
-      nextItems: opts.items,
-      virtualizer: this.virtualizer,
-      mountedNodes: this.mountedNodes,
-      lastKnownScrollTop: this.lastKnownScrollTop,
+    reconcileStoreOptionsUpdate({
+      host: this.host,
+      prev,
+      next: opts,
+      mountedNodes: this.floor.mountedNodes,
       readItemKey: this.readItemKey,
       readEstimateSize: this.readEstimateSize,
-    };
-    this.suppressUnappliedDelta = this.mounted && !this.isFollowingState && hasMatchingUnmountedShrinkAbove(itemCtx);
-    this.syncLiveOffsetIfMoved();
-    if (this.mounted && this.scrollElement && !this.isFollowingState && structural && !this.parkedAnchor) {
-      this.captureParkedAnchor();
-    }
-    this.virtualizer.setOptions(this.buildOptions(opts));
-    this.virtualizer._willUpdate();
-    if (structural) this.reconcileMountedMeasurements();
-    if (this.mounted && syncUnmountedItemEstimates(itemCtx)) this.virtualizer._willUpdate();
+      setSuppressUnappliedDelta: (value) => (this.suppressUnappliedDelta = value),
+      syncLiveOffset: () => this.syncLiveOffsetIfMoved(),
+      applyOptions: () => {
+        this.virtualizer.setOptions(this.buildOptions(opts));
+        this.virtualizer._willUpdate();
+      },
+    });
+    if (this.mounted) this.syncFloor(this.pendingInitialDone);
     this.applyInitialPosition(opts.count);
     this.refreshSnapshot(true);
   }
@@ -323,7 +334,7 @@ export class ChatVirtualStore {
   private reconcileMountedMeasurements(): void {
     if (!this.mounted) return;
     this.syncLiveOffsetIfMoved();
-    reconcileVirtualNodes(this.virtualizer, this.mountedNodes, this.observedNodes);
+    this.floor.reconcileNodes(this.virtualizer);
   }
 
   syncScrollAfterCommit(committedTotalSize: number): void {
@@ -335,13 +346,12 @@ export class ChatVirtualStore {
 
   readonly measureElement = (node: HTMLElement | null): (() => void) | void => {
     this.syncLiveOffsetIfMoved();
-    return attachAndMeasureVirtualNode({
-      node,
-      mounted: this.mounted,
-      virtualizer: this.virtualizer,
-      mountedNodes: this.mountedNodes,
-      observedNodes: this.observedNodes,
-    });
+    return this.floor.attachNode(node, this.mounted, this.virtualizer);
+  };
+
+  readonly remeasureElement = (node: HTMLElement | null): void => {
+    this.syncLiveOffsetIfMoved();
+    this.floor.remeasureNode(node, this.mounted, this.virtualizer);
   };
 
   readonly park = (): void => {
@@ -351,11 +361,8 @@ export class ChatVirtualStore {
     this.refreshSnapshot(true);
   };
 
-  readonly isIndexVisible = (index: number): boolean => {
-    const el = this.scrollElement;
-    const item = el && el.clientHeight > 0 ? this.virtualizer.measurementsCache[index] : undefined;
-    return item !== undefined && item.start >= el!.scrollTop && item.end <= el!.scrollTop + el!.clientHeight;
-  };
+  readonly isIndexVisible = (index: number): boolean =>
+    isVirtualIndexVisible(this.scrollElement, this.virtualizer, index);
 
   readonly scrollToEnd = (options?: { behavior?: ScrollBehavior }): void => {
     this.momentum.armOnJumpToEnd(performance.now());

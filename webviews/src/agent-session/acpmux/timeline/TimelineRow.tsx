@@ -188,7 +188,7 @@ function wrapTimelineRowBody(row: AcpmuxRow, rendered: ReactNode): ReactNode {
 }
 
 function rowMeasureKey(row: AcpmuxRow, gapKind: RowGapKind, expanded: boolean): string {
-  return `${row.version}:${row.text?.length ?? 0}:${gapKind}:${expanded ? 1 : 0}:${row.below ? 1 : 0}:${row.status ?? ""}`;
+  return `${gapKind}:${expanded ? 1 : 0}:${row.below ? 1 : 0}:${row.status ?? ""}`;
 }
 
 function TimelineRowInner(props: TimelineRowProps) {

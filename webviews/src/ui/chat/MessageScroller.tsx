@@ -4,6 +4,7 @@
 // backed solely by TanStack Virtual (@tanstack/virtual-core) so exactly ONE scroll writer
 // owns scrollTop, prepend anchoring, follow-on-append, and row measurement.
 import {
+  useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -41,6 +42,10 @@ export type MessageScrollerProviderProps = {
   onFollowingChange?: (following: boolean) => void;
   onUserInput?: () => void;
   onWheelUpAtTop?: () => void;
+  tailAnchorIndex?: number;
+  tailAnchorKey?: VirtualKey;
+  working?: boolean;
+  seatAtBottomWhenShort?: boolean;
   initialIndex?: number;
   initialOffsetInItem?: number;
   children: ReactNode;
@@ -66,6 +71,10 @@ export function MessageScrollerProvider({
   onFollowingChange,
   onUserInput,
   onWheelUpAtTop,
+  tailAnchorIndex,
+  tailAnchorKey,
+  working,
+  seatAtBottomWhenShort,
   initialIndex,
   initialOffsetInItem,
   children,
@@ -84,6 +93,10 @@ export function MessageScrollerProvider({
     onFollowingChange,
     onUserInput,
     onWheelUpAtTop,
+    tailAnchorIndex,
+    tailAnchorKey,
+    working,
+    seatAtBottomWhenShort,
     initialIndex,
     initialOffsetInItem,
   };
@@ -209,24 +222,31 @@ export function MessageScrollerItem({
   ...rest
 }: MessageScrollerItemProps) {
   const { virtualizer } = useMessageScroller();
-  const { measureElement } = virtualizer;
+  const { measureElement, remeasureElement } = virtualizer;
   const itemNodeRef = useRef<HTMLElement | null>(null);
-  const attachItem = (node: HTMLElement | null) => {
-    itemNodeRef.current = node;
-    const cleanup = measureElement(node);
-    if (!node) return;
-    return () => {
-      if (itemNodeRef.current === node) itemNodeRef.current = null;
-      cleanup?.();
-    };
-  };
+  const prevMeasureRef = useRef<{ key: string | number | undefined; index: number } | null>(null);
+  const attachItem = useCallback(
+    (node: HTMLElement | null) => {
+      itemNodeRef.current = node;
+      const cleanup = measureElement(node);
+      if (!node) return;
+      return () => {
+        if (itemNodeRef.current === node) itemNodeRef.current = null;
+        cleanup?.();
+      };
+    },
+    [measureElement],
+  );
 
-  // Re-measure already-mounted rows synchronously before paint when content/gap/expansion/index changes.
+  // Re-measure already-mounted rows synchronously before paint only when structural measureKey/index changes.
+  // Streaming text growth is reported asynchronously by ResizeObserver with zero commit layout reads.
   useLayoutEffect(() => {
-    if (itemNodeRef.current) {
-      measureElement(itemNodeRef.current);
+    const prev = prevMeasureRef.current;
+    prevMeasureRef.current = { key: measureKey, index: virtualItem.index };
+    if (prev && (prev.key !== measureKey || prev.index !== virtualItem.index) && itemNodeRef.current) {
+      remeasureElement(itemNodeRef.current);
     }
-  }, [measureElement, measureKey, virtualItem.index]);
+  }, [remeasureElement, measureKey, virtualItem.index]);
 
   // Use integral top + fractional marginTop (not translateY) so WebKit drag-selection under UI zoom
   // and large 100k-row offsets stay exact with zero transform containing-block side effects.
