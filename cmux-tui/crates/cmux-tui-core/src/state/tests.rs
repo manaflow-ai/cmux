@@ -323,6 +323,14 @@ fn workspace_pin_is_read_back_by_workspace_list_and_its_filter() {
     .unwrap();
     assert_eq!(replay["replayed"], true);
     assert_eq!(replay["value"], pinned);
+    let conflict = send(
+        &mux,
+        "workspace.update",
+        json!({"workspace": workspace, "pinned": false}),
+        Some("pin-workspace"),
+    )
+    .unwrap_err();
+    assert_eq!(error_code(conflict), "idempotency.conflict");
 }
 
 /// workspace-description-v1 and workspace-status-v1: Edit Workspace
