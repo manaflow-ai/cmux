@@ -2,8 +2,8 @@
 // A web video from a site that keeps the click draws as one row (▶ name · site · Load video), and the row
 // fits the message it is in: in a person's sent message, whose bubble is narrower than a reply, the row
 // ran past the bubble's padding and its name shrank to nothing, because the site and Load could not
-// shrink (capture of PR 74828 on the build host, 2026-12-05). The name and the site now share the room
-// left beside Load, each cut with an ellipsis, and Load stays whole inside the row.
+// shrink (capture of PR 74828 on the build host, 2026-12-05). In a narrow message the site and Load now go
+// to a second line, so the name and the site both stay readable, and Load stays whole inside the row.
 //
 // Real Chromium and WebKit from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";

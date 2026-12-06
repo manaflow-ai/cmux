@@ -419,9 +419,12 @@
    (Lawrence, 2026-12-04: "can we handle videos better"). */
 .cv-media.is-remote:not([data-reserve]) {
   flex-direction: row;
+  /* In a narrow message (a person's sent bubble) the site and Load go to a second line instead of
+     squeezing the name and the site to a few letters (reply-video-row-fit-browser.test.ts). */
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
-  gap: var(--ds-space-fixed-2);
+  gap: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
   min-width: 0;
   min-height: 0;
   padding: 4px 4px 4px 10px;
@@ -446,8 +449,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* In a narrow message (a person's sent bubble) the name and the site share the room left beside Load, each
-   cut with an ellipsis, so the row never runs past its message (reply-video-row-fit-browser.test.ts). */
+/* A name or site longer than its line is cut with an ellipsis, so the row never runs past its message. */
 .cv-media__host {
   flex: 0 1 auto;
   min-width: 0;
