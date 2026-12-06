@@ -289,15 +289,15 @@ final class WindowManager {
                 return WindowRegistry.Changes()
             }
         }
+        // Restored windows but the front one come back at their saved place, in any content arrival order.
+        restacking = Set(registry.value.openRecency.dropFirst())
+        // Only the front window is made now: the others follow its frame (cmux-window-rules `restore`); queued before the membership pass, whose sync would make each at once in front (the back ones reversed).
+        deferredWindows.queue(WindowRules().restoredLater(registry.value.recency.map { .init(id: $0, open: registry.value.window($0)?.isOpen == true, made: controller(for: $0) != nil) }, adopted: adopted?.state.id))
         reconcileMembership()
         // No saved window open (the last one closed, then quit, or the open ones' workspaces ended meanwhile): a relaunch restores
         // only what was open at quit (#31514). Closed windows keep their workspaces; the launch window opens `firstWorkspace`, else what the launch rule says.
         let opensFresh = restoreClosed.windows.isEmpty && !registry.value.windows.isEmpty && !registry.value.windows.contains(where: \.isOpen)
         if opensFresh, let launch = launchWindowID { if let first = firstWorkspace { claimNew(workspaceID: first, window: launch) } else if FirstWorkspaceLanding().opensWithNoSavedWindowOpen(classicHome: services.home.dock.isClassic, homeEnsured: services.home.homeWorkspaceID != nil, homeListed: services.home.homeWorkspace != nil) == .newTab { Task { _ = await createWorkspace(into: launch, newTabPage: true) } } }
-        // Restored windows but the front one come back at their saved place, in any content arrival order.
-        restacking = Set(registry.value.openRecency.dropFirst())
-        // Only the front window is made now: the others follow its frame (cmux-window-rules `restore`).
-        deferredWindows.queue(WindowRules().restoredLater(registry.value.recency.map { .init(id: $0, open: registry.value.window($0)?.isOpen == true, made: controller(for: $0) != nil) }, adopted: adopted?.state.id))
         sync(previous: [:])
         // Registered now (it received workspaces): an ordinary window. If
         // it has none (the daemon failed to create one), it keeps showing

@@ -121,7 +121,9 @@ class Run(live.Run):
             workspace = wait(lambda: self.report()["rows"].get(wid, {}).get("workspace"), 15, 0.1)
             if not workspace:
                 raise SystemExit(f"window {wid} shows no workspace: {json.dumps(self.report()['rows'].get(wid))[:400]}")
-            renamed = self.inst.cmux("workspace", workspace, "rename", name)
+            # The session's socket can still be coming up right after launch: rename once it answers.
+            renamed = wait(lambda: (r := self.inst.cmux("workspace", workspace, "rename", name)) and "socket.unreachable" not in str(r) and r,
+                           30, 0.2) or self.inst.cmux("workspace", workspace, "rename", name)
             self.renames = getattr(self, "renames", []) + [renamed]
             wait(lambda: self.report()["rows"].get(wid, {}).get("name") == name, 15, 0.1)
         if not wait(lambda: set(self.by_name(self.report())) >= set(NAMES), 20, 0.1):
@@ -172,6 +174,36 @@ class Run(live.Run):
             return None
         return self.snapshot()
 
+    def timeline(self, names: dict, limit: float = 20.0) -> list:
+        """Each distinct window state of the restore, read as fast as the socket answers from the new process's first
+        reply: the window server's order, the registry's, the key window, and which windows are made and on screen.
+        Shows the path a window took (ordered in front, or at its place) without a picture."""
+        seen: list = []
+        start = time.monotonic()
+        last, same = None, 0
+        while time.monotonic() - start < limit:
+            try:
+                report = self.rpc("debug.windows", timeout=2) or {}
+            except Exception:  # noqa: BLE001  (the socket is not up yet)
+                report = {}
+            rows = report.get("windows") or [] if isinstance(report, dict) else []
+            if rows:
+                listed = {w.get("id"): w for w in (self.rpc("debug.window_list", timeout=2) or {}).get("windows") or []}
+                key = [names.get(w["id"], w["id"]) for w in rows if (listed.get(w.get("window_number")) or {}).get("key")]
+                state = {"z": [names.get(i, i) for i in report.get("z_order") or []],
+                         "recency": [names.get(i, i) for i in report.get("recency") or []], "key": key,
+                         "made": sorted(names.get(w["id"], w["id"]) for w in rows if w.get("has_controller")),
+                         "awaiting": sorted(names.get(w["id"], w["id"]) for w in rows if w.get("awaiting_content"))}
+                if state != last:
+                    seen.append({"ms": round((time.monotonic() - start) * 1000), **state})
+                    last, same = state, 0
+                else:
+                    same += 1
+                    if same >= 40 and len(state["made"]) == len(names) and not state["awaiting"]:
+                        break
+            time.sleep(0.01)
+        return seen
+
     def restart_round(self, n: int, via: str, named: dict) -> dict:
         row: dict = {"round": n, "via": via, "failures": []}
         failures = row["failures"]
@@ -181,6 +213,8 @@ class Run(live.Run):
         self.frame(f"r{n}-before")
         if before["key"] != [KEY] or before["z"][:1] != [KEY]:
             failures.append(f"setup: {KEY} is not the one key, front window: key {before['key']}, order {before['z']}")
+        # The focus log with call stacks (a DEV build's tunable, kept across the relaunch): who made each window key.
+        self.rpc("debug.tunables", {"action": "set", "key": "diagnostics.focusLog", "value": True}, timeout=10)
         old = (self.app_pids() or [None])[0]
         if old is None:
             failures.append(f"no running app process for {self.binary}: nothing to restart")
@@ -212,7 +246,11 @@ class Run(live.Run):
             gone.kill()
             failures.append("the app did not quit")
             return row
-        if not wait(lambda: [p for p in self.app_pids() if p != old], live.ROUND_LIMIT_S, 0.05) or not wait(self.ready, 60, 0.05):
+        if not wait(lambda: [p for p in self.app_pids() if p != old], live.ROUND_LIMIT_S, 0.05):
+            failures.append("the relaunched app did not start")
+            return row
+        row["restore_timeline"] = self.timeline({wid: name for name, wid in named.items()})
+        if not wait(self.ready, 60, 0.05):
             failures.append("the relaunched app did not answer at its socket")
             return row
         for _ in range(8):  # frames of the restore, until every window is back
@@ -224,6 +262,10 @@ class Run(live.Run):
         after = wait_stable(lambda: self.settled(len(NAMES)), "the restored windows", timeout=10, interval=0.1,
                             reads=5, raise_on_timeout=False) or self.snapshot()
         row["after"] = after
+        # Who moved the keys during the restore (FocusRoute's reasons; an unattributed AppKit move says so).
+        row["focus_log"] = self.rpc("debug.focus_log", {}, timeout=10)
+        for log in Path(self.home).glob("Library/Logs/cmux-next/restart-ui-window*/focus-log.jsonl"):
+            (self.out / f"round{n}-focus-log.jsonl").write_bytes(log.read_bytes())
         row["picture_after"] = self.picture(f"round{n}-after.png")
         self.frame(f"r{n}-after")
         if sorted(after["by_name"]) != sorted(before["by_name"]):
