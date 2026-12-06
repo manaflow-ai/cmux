@@ -24,17 +24,17 @@ use base64::Engine as _;
 use super::cloud_start_chat::shell_quote;
 
 /// Base64 bytes one command carries (a multiple of 4, so each chunk decodes on its own).
-pub(super) const CHUNK_BASE64: usize = 96 * 1024;
+pub const CHUNK_BASE64: usize = 96 * 1024;
 
 /// The most stdin `vm exec` forwards: past it, copy the file another way (`cmux cloud prepare-scp`).
-pub(super) const INPUT_MAX: usize = 16 * 1024 * 1024;
+pub const INPUT_MAX: usize = 16 * 1024 * 1024;
 
 /// How long an unflagged run waits for a non-terminal stdin to show data or its end.
 const PIPE_WAIT: Duration = Duration::from_secs(1);
 
 /// Whether `vm exec` reads its stdin (`--stdin`, `--no-stdin`, or neither).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum StdinMode {
+pub enum StdinMode {
     #[default]
     Auto,
     On,
@@ -43,7 +43,7 @@ pub(super) enum StdinMode {
 
 /// The command line for the machine's shell from `vm exec`'s words: one word as typed (a shell
 /// line), several each shell-quoted, so their argv survives.
-pub(super) fn join_command(words: &[String]) -> String {
+pub fn join_command(words: &[String]) -> String {
     match words {
         [line] => line.clone(),
         _ => words.iter().map(|word| shell_quote(word)).collect::<Vec<_>>().join(" "),
@@ -54,15 +54,15 @@ pub(super) fn join_command(words: &[String]) -> String {
 /// and in order (each must exit 0), the command itself, and the step that removes the scratch
 /// file when a staging step fails.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct InputPlan {
-    pub(super) stage: Vec<String>,
-    pub(super) command: String,
-    pub(super) cleanup: Option<String>,
+pub struct InputPlan {
+    pub stage: Vec<String>,
+    pub command: String,
+    pub cleanup: Option<String>,
 }
 
 /// The plan for `command` with stdin `input`: inline when its base64 fits one chunk of
 /// `chunk` bytes, else staged into `scratch` (a path on the machine) chunk by chunk.
-pub(super) fn plan(command: &str, input: &[u8], scratch: &str, chunk: usize) -> InputPlan {
+pub fn plan(command: &str, input: &[u8], scratch: &str, chunk: usize) -> InputPlan {
     let chunk = (chunk - chunk % 4).max(4);
     let encoded = base64::engine::general_purpose::STANDARD.encode(input);
     // The command on lines of its own: a trailing `# comment` in it cannot swallow the `)`.
@@ -93,13 +93,13 @@ pub(super) fn plan(command: &str, input: &[u8], scratch: &str, chunk: usize) -> 
 }
 
 /// A scratch path on the machine for one run's staged stdin.
-pub(super) fn scratch_path() -> Result<String, String> {
+pub fn scratch_path() -> Result<String, String> {
     super::command::random_prefixed("/tmp/cmux-stdin").map_err(|error| error.0)
 }
 
 /// The stdin `vm exec` forwards under `mode`: `None` for none (a terminal, `--no-stdin`, an empty
 /// one, or an idle pipe on an unflagged run), an error past [`INPUT_MAX`].
-pub(super) fn read_input(mode: StdinMode) -> Result<Option<Vec<u8>>, String> {
+pub fn read_input(mode: StdinMode) -> Result<Option<Vec<u8>>, String> {
     let stdin = std::io::stdin();
     match mode {
         StdinMode::Off => return Ok(None),

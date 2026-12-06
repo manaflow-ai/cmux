@@ -16,8 +16,6 @@
 //! stay the VM API's verbs (vm.rs). A name the app does not list that looks like a VM API id
 //! (`vm_…`) goes there too.
 
-#[cfg(test)]
-mod tests;
 
 use serde_json::{Value, json};
 
@@ -25,7 +23,7 @@ use super::GlobalArgs;
 
 /// Each short verb and the app's Cloud verb it runs (`cli_invoked_actions` checks each is a
 /// CLI action of the catalog).
-pub(super) const VERBS: &[(&str, &str)] = &[
+pub const VERBS: &[(&str, &str)] = &[
     ("ls", "list-machines"),
     ("list", "list-machines"),
     ("status", "machine-status"),
@@ -46,12 +44,12 @@ pub(super) const VERBS: &[(&str, &str)] = &[
 ];
 
 /// The app's Cloud verb a short verb runs (`pause` → `pause-machine`), for its `--help`.
-pub(super) fn long_verb(short: &str) -> Option<&'static str> {
+pub fn long_verb(short: &str) -> Option<&'static str> {
     VERBS.iter().find(|(name, _)| *name == short).map(|(_, long)| *long)
 }
 
 /// The short verbs the VM API (vm.rs) also has: with no signed-in app to answer, they go there.
-pub(super) const API_VERBS: &[&str] =
+pub const API_VERBS: &[&str] =
     &["ls", "list", "pause", "shutdown", "resume", "rm", "fork", "exec"];
 
 /// Options only the VM API reads (its issuer, team and page size): a short verb with one goes
@@ -76,27 +74,27 @@ const LIST: &str = "cmux vm ls";
 
 /// A short verb's words.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Short {
+pub struct Short {
     /// The app's Cloud verb.
-    pub(super) cloud_verb: &'static str,
+    pub cloud_verb: &'static str,
     /// The VM named by position (`cmux vm pause dev`).
-    pub(super) named: Option<String>,
+    pub named: Option<String>,
     /// `--target` was given: the words already name the VM.
-    pub(super) targeted: bool,
+    pub targeted: bool,
     /// The words after the verb, without `named`.
-    pub(super) tail: Vec<String>,
+    pub tail: Vec<String>,
     /// The VM API has this verb too ([`API_VERBS`]).
-    pub(super) api_verb: bool,
+    pub api_verb: bool,
     /// `exec`'s command: the words after the VM's name (or after `--`), shell-quoted when there
     /// are several (vm_exec_input.rs).
-    pub(super) command: Vec<String>,
+    pub command: Vec<String>,
     /// `exec`'s `--stdin` or `--no-stdin`: whether what is piped in reaches the command.
-    pub(super) stdin: super::vm_exec_input::StdinMode,
+    pub stdin: super::vm_exec_input::StdinMode,
 }
 
 /// `Some` for `vm VERB …` (or `cloud VERB …`) with a short verb, no help flag and at most one
 /// name.
-pub(super) fn parse(command: &[String]) -> Option<Short> {
+pub fn parse(command: &[String]) -> Option<Short> {
     let [scope, verb, rest @ ..] = command else { return None };
     if scope != "vm" && scope != "cloud" {
         return None;
@@ -185,7 +183,7 @@ pub(super) fn parse(command: &[String]) -> Option<Short> {
 
 /// Which VM a short verb runs on, from the app's `cloud list-machines` answer.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Resolved {
+pub enum Resolved {
     /// The VM's machine id.
     Id(String),
     /// A name the app does not list that looks like a VM API id: the VM API takes it.
@@ -196,7 +194,7 @@ pub(super) enum Resolved {
 
 /// The app has not loaded its VM list yet (`loaded: false`): a retryable refusal, so no caller
 /// reads its empty list as "you have none".
-pub(super) fn not_loaded(listed: &Value) -> Option<Value> {
+pub fn not_loaded(listed: &Value) -> Option<Value> {
     (listed.get("loaded") == Some(&Value::Bool(false))).then(|| {
         retryable(refusal(
             "cloud.not_loaded",
@@ -207,7 +205,7 @@ pub(super) fn not_loaded(listed: &Value) -> Option<Value> {
     })
 }
 
-pub(super) fn resolve(named: Option<&str>, listed: &Value) -> Resolved {
+pub fn resolve(named: Option<&str>, listed: &Value) -> Resolved {
     // Not loaded yet, the app lists no VMs: say to retry, never that you have none or that a
     // `vm_…` id is the VM API's.
     if let Some(error) = not_loaded(listed) {
@@ -308,7 +306,7 @@ fn refused_unknown(named: &str, titles: &[String]) -> Resolved {
 
 /// Why `short`'s words do not make a command, if they do not: a VM named two ways, or a name
 /// given to `ls`, which lists every VM.
-pub(super) fn misuse(short: &Short) -> Option<&'static str> {
+pub fn misuse(short: &Short) -> Option<&'static str> {
     match (short.named.is_some(), short.targeted, short.cloud_verb) {
         (true, true, _) => Some("name the VM by position or with --target, not both"),
         (true, _, "list-machines") => Some("`cmux vm ls` lists every VM; it takes no name"),
@@ -317,13 +315,13 @@ pub(super) fn misuse(short: &Short) -> Option<&'static str> {
 }
 
 /// `vm pause --all` (or `shutdown --all`): a mass pause, which only the app runs.
-pub(super) fn pause_all_requested(short: &Short) -> bool {
+pub fn pause_all_requested(short: &Short) -> bool {
     short.cloud_verb == "pause-machine" && short.tail.iter().any(|word| word == "--all")
 }
 
 /// `vm pause --all` with any other word (`--all --minutes 15`): refused, so a mass pause never
 /// runs with a flag it quietly drops.
-pub(super) fn pause_all_misuse(short: &Short) -> Option<String> {
+pub fn pause_all_misuse(short: &Short) -> Option<String> {
     if short.cloud_verb != "pause-machine" || !short.tail.iter().any(|word| word == "--all") {
         return None;
     }
@@ -356,7 +354,7 @@ fn refusal(code: &str, message: &str, next: &str, mut details: Value) -> Value {
 /// 2026-12-06 (a1184): a `cmux vm exec` whose app read failed ("Couldn't reach cmux Cloud") went to
 /// the VM API with no key and printed only "no API key: run `cmux vm token create`", which hid the
 /// app's error behind a fix that does not apply (the app, signed in, was what ran these verbs).
-pub(super) fn app_list(
+pub fn app_list(
     short: &Short,
     read: Result<Value, Value>,
     api_credential: bool,
@@ -376,7 +374,7 @@ pub(super) fn app_list(
 /// The app's words for `short` on machine `id`: `--target machine:ID` (`move` names its VM with
 /// `--machine`), the rest as typed, `exec`'s command as its `--command`, and `--yes`/`-y` as the
 /// app's `--confirm`.
-pub(super) fn cloud_words(short: &Short, id: Option<&str>) -> Vec<String> {
+pub fn cloud_words(short: &Short, id: Option<&str>) -> Vec<String> {
     let mut words = Vec::new();
     if let Some(id) = id {
         let flag = if short.cloud_verb == "move" { "--machine" } else { "--target" };
@@ -391,7 +389,7 @@ pub(super) fn cloud_words(short: &Short, id: Option<&str>) -> Vec<String> {
 
 /// `vm move --machine vm:ID`: the global scan took `--machine`, the VM to move to. It names the
 /// VM; with `--target` (the chat tab to move) it goes back as the app's `--machine machine:ID`.
-pub(super) fn restore_machine(short: &mut Short, machine: Option<String>) {
+pub fn restore_machine(short: &mut Short, machine: Option<String>) {
     let Some(machine) = machine else { return };
     let id = super::vm_words::bare_id(&machine).to_owned();
     if short.named.is_none() && !short.targeted {
@@ -402,17 +400,17 @@ pub(super) fn restore_machine(short: &mut Short, machine: Option<String>) {
 }
 
 /// Whether `short` already says yes to a delete: `--yes`, `-y`, or the old `--confirm`.
-pub(super) fn confirmed(short: &Short) -> bool {
+pub fn confirmed(short: &Short) -> bool {
     short.tail.iter().any(|word| matches!(word.as_str(), "--yes" | "-y" | "--confirm"))
 }
 
 /// The one-line note for the old `--confirm`: `--yes` replaced it (every `cmux` delete takes
 /// `--yes`, as `settings set` and the VM API's `vm rm` do).
-pub(super) const CONFIRM_NOTE: &str = "cmux: `--confirm` is now `--yes` (or `-y`); both work.";
+pub const CONFIRM_NOTE: &str = "cmux: `--confirm` is now `--yes` (or `-y`); both work.";
 
 /// The people-facing table `cmux vm ls` prints from the app's `list-machines` answer: one row per
 /// VM (and per VM still being made), its name first because that is what the verbs take.
-pub(super) fn table(listed: &Value) -> String {
+pub fn table(listed: &Value) -> String {
     let rows = listed.get("machines").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     let creating = listed.get("creating").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     // A VM's name is a person's words (a teammate's VM too): no control characters reach the
@@ -530,7 +528,7 @@ fn disk_cell(disk: Option<&Value>) -> String {
 
 /// `Some(exit code)` when `args` is a short `vm` verb and the cmux app is here; `None` leaves
 /// it to the VM API (vm.rs).
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+pub fn run_if_requested(args: &[String]) -> Option<i32> {
     let (mut global, command) = super::parse_globals(args).ok()?;
     let mut short = parse(&command)?;
     if short.cloud_verb == "move" {
@@ -628,7 +626,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
 
 /// The VMs `vm pause --all` pauses: every listed VM that is running (a paused, failed or
 /// still-creating one is left as it is), as (id, name).
-pub(super) fn pausable(listed: &Value) -> Vec<(String, String)> {
+pub fn pausable(listed: &Value) -> Vec<(String, String)> {
     let rows = listed.get("machines").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     rows.iter()
         .filter(|row| row.get("status").and_then(Value::as_str) == Some("running"))
@@ -695,7 +693,7 @@ fn pause_all(global: &GlobalArgs, listed: &Value) -> i32 {
 
 /// A `vm_…` id the app does not list, for a verb only the app runs: deleted, another team's or
 /// mistyped. The id stays verbatim.
-pub(super) fn not_listed(named: &str) -> Value {
+pub fn not_listed(named: &str) -> Value {
     refusal(
         "cloud.unknown_machine",
         &format!(
@@ -746,7 +744,7 @@ fn ask_delete(global: &GlobalArgs, short: &Short, id: &str, listed: &Value) -> O
 /// `vm exec dev -- CMD` for a person: the command's stdout and stderr as it printed them, and its
 /// exit code as this command's, as `ssh HOST CMD` does (`--json` keeps the app's
 /// answer with `exit_code`, `stdout` and `stderr`).
-pub(super) fn exec_here(global: &GlobalArgs, action: &str, words: &[String]) -> i32 {
+pub fn exec_here(global: &GlobalArgs, action: &str, words: &[String]) -> i32 {
     use std::io::Write as _;
     let mut args: Vec<String> = action.split(' ').map(str::to_owned).collect();
     args.extend(words.iter().cloned());
@@ -819,7 +817,7 @@ fn forward_stdin(global: &GlobalArgs, short: &mut Short, id: Option<&str>) -> Re
 }
 
 /// The `--target` value among a short verb's words (`--target X` or `--target=X`).
-fn given_target(tail: &[String]) -> Option<String> {
+pub fn given_target(tail: &[String]) -> Option<String> {
     let mut words = tail.iter();
     while let Some(word) = words.next() {
         if word == "--target" {
@@ -832,7 +830,7 @@ fn given_target(tail: &[String]) -> Option<String> {
     None
 }
 
-fn run(global: &GlobalArgs, action: &str, words: &[String]) -> i32 {
+pub fn run(global: &GlobalArgs, action: &str, words: &[String]) -> i32 {
     super::app::run_cli_action(global, action, words).unwrap_or_else(|| {
         super::app::failure(
             "app.unreachable",

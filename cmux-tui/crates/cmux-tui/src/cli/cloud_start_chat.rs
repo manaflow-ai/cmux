@@ -45,7 +45,7 @@ use serde_json::{Value, json};
 use super::{GlobalArgs, OutputMode, UsageError};
 
 /// The longest `--wait` takes by default, and at most.
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(900);
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(900);
 const MAX_TIMEOUT: Duration = Duration::from_secs(4 * 60 * 60);
 /// `cmux-tui acp wait`'s own timeout inside one `cloud exec` (the exec stops after 25 s).
 const WAIT_SLICE_SECONDS: u64 = 20;
@@ -57,7 +57,7 @@ const NOT_STARTED_PAUSE: Duration = Duration::from_secs(2);
 const GUEST_CMUX: &str = "cmux-tui";
 /// An exec may run without a login profile: the work user's home holds the acpmux socket
 /// (`~/.acpmux/acpmux.sock`).
-pub(super) const GUEST_PRELUDE: &str = "export HOME=\"${HOME:-/home/cmux}\"; c=cmux-tui; \
+pub const GUEST_PRELUDE: &str = "export HOME=\"${HOME:-/home/cmux}\"; c=cmux-tui; \
     [ -x \"$HOME/.cmux/bin/cmux-tui\" ] && c=\"$HOME/.cmux/bin/cmux-tui\"; ";
 
 /// The send's read of where the chat runs on the machine (support.rs `session_cwd`), in the same
@@ -103,7 +103,7 @@ const TAKES_VALUE: &[&str] = &[
 
 /// Which machine the chat starts on.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Machine {
+pub enum Machine {
     /// `--name`: that machine, created when none has the name.
     Named(String),
     /// `--target machine:ID`.
@@ -115,7 +115,7 @@ pub(super) enum Machine {
 impl Request {
     /// The chat's machine is a new one made to a configuration: `--environment`, `--provider`, `--size` or
     /// `--snapshot`. Such a run makes its machine before `cloud start-session`, never reuses one.
-    pub(super) fn configures_machine(&self) -> bool {
+    pub fn configures_machine(&self) -> bool {
         self.environment.is_some()
             || self.provider.is_some()
             || self.size.is_some()
@@ -124,7 +124,7 @@ impl Request {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Request {
+pub struct Request {
     /// `None`: start the chat and send nothing (`ready_ms` and `follow_up.send` in the answer).
     pub prompt: Option<String>,
     pub agent: String,
@@ -194,7 +194,7 @@ pub(super) struct Request {
 // and `Run` costs nothing; boxing `Run` would only add `*` at its two dozen match sites.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Parsed {
+pub enum Parsed {
     Help,
     Run(Box<Request>),
 }
@@ -204,7 +204,7 @@ pub(super) enum Parsed {
 pub(in crate::cli) const CLOUD_V1_OFF: bool = !cfg!(test); // this crate's own tests still run the kept code
 
 /// `Some(exit code)` when `args` is `cloud start-chat …`.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+pub fn run_if_requested(args: &[String]) -> Option<i32> {
     let (mut global, command_args) = super::parse_globals(args).ok()?;
     let [cloud, verb, rest @ ..] = command_args.as_slice() else { return None };
     if cloud != "cloud" || verb != "start-chat" {
@@ -251,14 +251,14 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
 /// A `--from-folder` refused for what the folder is (home, a key folder, gone), printed as its
 /// reason and what to do with [`folder::REFUSED_CODE`], never with the whole help; exit 2. None
 /// for any other usage error.
-pub(super) fn folder_refused(error: &UsageError, output: OutputMode) -> Option<i32> {
+pub fn folder_refused(error: &UsageError, output: OutputMode) -> Option<i32> {
     let reason = folder::refusal(error)?;
     Some(super::app::failure(folder::REFUSED_CODE, &format!("cmux: {reason}"), output, 2))
 }
 
 /// Runs `request` with this binary's own app verbs and prints the answer: `cloud start-chat`
 /// and `cmux chat --on vm:…` (chat_start.rs) are the same run.
-pub(super) fn start(global: &GlobalArgs, request: &Request) -> i32 {
+pub fn start(global: &GlobalArgs, request: &Request) -> i32 {
     // `--allow-large`: the copy of this folder sends it whole, whichever surface runs it.
     if request.allow_large
         && let Some(dir) = &request.from_folder
@@ -291,7 +291,7 @@ pub(super) fn start(global: &GlobalArgs, request: &Request) -> i32 {
 
 /// `cmux chat send SESSION` for a chat on a Cloud VM (chat_send.rs): the prompt to the chat
 /// `session` already running on machine `machine_id`, and with `wait` its reply.
-pub(super) fn send_existing(
+pub fn send_existing(
     global: &GlobalArgs,
     machine_id: &str,
     session: &str,
@@ -336,11 +336,11 @@ pub(super) fn send_existing(
 }
 
 /// The newest records `cmux chat read` reads of a chat on a Cloud VM, in one exec.
-pub(super) const READ_EVENTS: u64 = 2000;
+pub const READ_EVENTS: u64 = 2000;
 
 /// `cmux chat read SESSION` for a chat on a Cloud VM (chat_send.rs): its transcript after `after`, at most
 /// `limit` items, in `cmux chat read`'s page shape, from the records the machine's acpmux prints.
-pub(super) fn read_existing(
+pub fn read_existing(
     global: &GlobalArgs,
     machine_id: &str,
     session: &str,
@@ -361,7 +361,7 @@ pub(super) fn read_existing(
 
 /// [`read_existing`]'s read: `acp tail SESSION --last N` on the machine (one record per line, no attach,
 /// so reading never marks the chat seen), turned into a page here.
-pub(super) fn read_on(
+pub fn read_on(
     runner: &mut dyn Runner,
     machine_id: &str,
     session: &str,
@@ -403,7 +403,7 @@ pub(super) fn read_on(
 
 /// `cmux chat wait SESSION` for a chat on a Cloud VM (chat_send.rs): waits until its turn ends and answers its
 /// reply, as `cmux chat send SESSION TEXT --wait` does after its send (the same exec wait, [`wait_turn`]).
-pub(super) fn wait_existing(
+pub fn wait_existing(
     global: &GlobalArgs,
     machine_id: &str,
     session: &str,
@@ -417,7 +417,7 @@ pub(super) fn wait_existing(
 }
 
 /// [`wait_existing`]'s wait: the newest turn (any seq after 0), within `timeout`.
-pub(super) fn wait_on(
+pub fn wait_on(
     runner: &mut dyn Runner,
     machine_id: &str,
     session: &str,
@@ -518,14 +518,14 @@ fn send_again(request: &Request, machine_id: &str, session: &str) -> String {
 
 /// Whether the app is signed in to cmux Cloud now, as its own machine list answers
 /// (`cloud list-machines`, the first step of every start). An unreadable answer is signed out.
-pub(super) fn app_signed_in(global: &GlobalArgs) -> bool {
+pub fn app_signed_in(global: &GlobalArgs) -> bool {
     app_machines(global)
         .is_ok_and(|listed| listed.pointer("/account/signed_in") != Some(&Value::Bool(false)))
 }
 
 /// The app's `cloud list-machines` answer, or its error. A list this process read within [`LIST_REUSE`] answers
 /// again (`cmux chat --on cloud` asks whether it is signed in, then for its VMs: one read).
-pub(super) fn app_machines(global: &GlobalArgs) -> Result<Value, Value> {
+pub fn app_machines(global: &GlobalArgs) -> Result<Value, Value> {
     let now = Instant::now();
     if let Some(ran) = recent_list(&mut lock_list(), now, false) {
         return step_result(&ran);
@@ -550,7 +550,7 @@ static LAST_LIST: std::sync::Mutex<Option<(Instant, Ran)>> = std::sync::Mutex::n
 /// VM and starts at once, and that start takes it as its own first read ([`start`]) instead of a second
 /// `cloud list-machines` child (up to 1.7 s measured). The app's list moves on a refresh, which this short a reuse
 /// races no more than a second read would.
-pub(super) const LIST_REUSE: Duration = Duration::from_secs(2);
+pub const LIST_REUSE: Duration = Duration::from_secs(2);
 
 fn lock_list() -> std::sync::MutexGuard<'static, Option<(Instant, Ran)>> {
     LAST_LIST.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -558,7 +558,7 @@ fn lock_list() -> std::sync::MutexGuard<'static, Option<(Instant, Ran)>> {
 
 /// The list `kept` holds when it was asked within [`LIST_REUSE`] of `now`; `take` leaves none behind, so it
 /// answers one start once.
-pub(super) fn recent_list(
+pub fn recent_list(
     kept: &mut Option<(Instant, Ran)>,
     now: Instant,
     take: bool,
@@ -574,13 +574,13 @@ pub(super) fn recent_list(
 
 /// One app Cloud verb run as this binary's own `--json` step: its `result`, or its error object
 /// (`cmux vm exec dev -- CMD` reads `exit_code`, `stdout` and `stderr` from it).
-pub(super) fn app_step(global: &GlobalArgs, args: &[String]) -> Result<Value, Value> {
+pub fn app_step(global: &GlobalArgs, args: &[String]) -> Result<Value, Value> {
     app_step_with_options(global, args, false)
 }
 
 /// Runs one app verb, optionally asking `action.run` to join an existing keyed run without
 /// claiming a missing key.
-pub(super) fn app_step_with_options(
+pub fn app_step_with_options(
     global: &GlobalArgs,
     args: &[String],
     join_only: bool,
@@ -601,7 +601,7 @@ pub(super) fn app_step_with_options(
 
 /// One app Cloud verb run as this binary's own `--json` step with every one of the caller's globals (`--session` and
 /// `--machine` too, so the step reaches the app the caller named or is refused as the caller would be), as it ran.
-pub(super) fn app_step_as_caller(global: &GlobalArgs, args: &[String]) -> Ran {
+pub fn app_step_as_caller(global: &GlobalArgs, args: &[String]) -> Ran {
     let mut runner = SelfRunner { globals: caller_globals(global), ..SelfRunner::new(global) };
     let mut args = args.to_vec();
     args.push("--json".to_owned());
@@ -609,7 +609,7 @@ pub(super) fn app_step_as_caller(global: &GlobalArgs, args: &[String]) -> Ran {
 }
 
 /// Every global a step run as the caller is given: [`forwarded_globals`], `--session`, `--machine` and the key.
-pub(super) fn caller_globals(global: &GlobalArgs) -> Vec<String> {
+pub fn caller_globals(global: &GlobalArgs) -> Vec<String> {
     let mut globals = forwarded_globals(global);
     if let Some(session) = &global.session {
         globals.extend(["--session".to_owned(), session.clone()]);
@@ -625,13 +625,13 @@ pub(super) fn caller_globals(global: &GlobalArgs) -> Vec<String> {
 
 /// `rest` without the output flags the global scan left in it, which set `output`. A value of
 /// one of this command's own flags (`--prompt --json`) stays a value.
-pub(super) fn lift_output(rest: &[String], output: &mut OutputMode) -> Vec<String> {
+pub fn lift_output(rest: &[String], output: &mut OutputMode) -> Vec<String> {
     lift_output_of(rest, output, TAKES_VALUE)
 }
 
 /// [`lift_output`] for a command whose flags in `takes_value` take the next word as their value.
 /// Every word from `--` on is text (`cmux chat send S -- --json` sends "--json").
-pub(super) fn lift_output_of(
+pub fn lift_output_of(
     rest: &[String],
     output: &mut OutputMode,
     takes_value: &[&str],
@@ -660,7 +660,7 @@ pub(super) fn lift_output_of(
 }
 
 /// The words after `cloud start-chat`. `stdin` reads the prompt for `--prompt -`.
-pub(super) fn parse(
+pub fn parse(
     words: &[String],
     stdin: impl FnOnce() -> Result<String, String>,
 ) -> Result<Parsed, UsageError> {
@@ -895,14 +895,14 @@ pub(super) use setting_words::{
 
 /// One run of this binary: its exit code and what it printed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Ran {
+pub struct Ran {
     pub code: i32,
     pub stdout: String,
     pub stderr: String,
 }
 
 /// How the steps run: this binary in a child process, or a fake in tests.
-pub(super) trait Runner {
+pub trait Runner {
     fn cmux(&mut self, args: &[String]) -> Ran;
     fn pause(&mut self, duration: Duration);
     fn now(&mut self) -> Instant;
@@ -993,7 +993,7 @@ pub(super) trait Runner {
     }
 }
 
-pub(super) struct SelfRunner {
+pub struct SelfRunner {
     globals: Vec<String>,
     global: GlobalArgs,
     /// The program each step runs: this binary (a test: a stand-in).
@@ -1006,7 +1006,7 @@ pub(super) struct SelfRunner {
 }
 
 impl SelfRunner {
-    pub(super) fn new(global: &GlobalArgs) -> Self {
+    pub fn new(global: &GlobalArgs) -> Self {
         Self {
             globals: forwarded_globals(global),
             global: global.clone(),
@@ -1017,27 +1017,27 @@ impl SelfRunner {
     }
 
     /// The same runner, whose first `cloud list-machines` answers `listed` ([`SelfRunner::listed`]).
-    pub(super) fn listed(mut self, listed: Option<Ran>) -> Self {
+    pub fn listed(mut self, listed: Option<Ran>) -> Self {
         self.listed = listed;
         self
     }
 
     /// The same runner, each of whose steps ends by `until` ([`Runner::until`]).
-    pub(super) fn until(mut self, until: Instant) -> Self {
+    pub fn until(mut self, until: Instant) -> Self {
         self.until = Some(until);
         self
     }
 
     /// Runs `exe` instead of this binary (a test's stand-in `cmux`).
     #[cfg(all(test, target_os = "linux"))]
-    pub(super) fn running(mut self, exe: std::path::PathBuf) -> Self {
+    pub fn running(mut self, exe: std::path::PathBuf) -> Self {
         self.exe = Some(exe);
         self
     }
 }
 
 /// This binary as the runner of another command's steps (`cmux chat cd`, chat_cd.rs), reaching the same app.
-pub(super) fn self_runner(global: &GlobalArgs) -> impl Runner {
+pub fn self_runner(global: &GlobalArgs) -> impl Runner {
     SelfRunner::new(global)
 }
 
@@ -1170,7 +1170,7 @@ impl Runner for SelfRunner {
 
 /// What the command answers: the result object, or an error object and its exit code.
 #[derive(Debug, PartialEq)]
-pub(super) enum Outcome {
+pub enum Outcome {
     Done(Value),
     Failed { error: Value, exit: i32 },
 }
@@ -1184,7 +1184,7 @@ fn failed(code: &str, message: impl Into<String>, details: Value, exit: i32) -> 
 }
 
 /// A step's printed JSON: the whole text, or else its last line that is JSON.
-pub(super) fn step_json(text: &str) -> Option<Value> {
+pub fn step_json(text: &str) -> Option<Value> {
     let text = text.trim();
     serde_json::from_str::<Value>(text).ok().or_else(|| {
         text.lines().rev().find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
@@ -1192,7 +1192,7 @@ pub(super) fn step_json(text: &str) -> Option<Value> {
 }
 
 /// The app's answer to one `--json` step: its `result`, or its error object.
-pub(super) fn step_result(ran: &Ran) -> Result<Value, Value> {
+pub fn step_result(ran: &Ran) -> Result<Value, Value> {
     let parsed = step_json;
     if ran.code == 0
         && let Some(value) = parsed(&ran.stdout)
@@ -1210,7 +1210,7 @@ pub(super) fn step_result(ran: &Ran) -> Result<Value, Value> {
 }
 
 /// The command that asks for this again, for a pending start or a person's answer.
-pub(super) fn again_command(request: &Request, machine: &Machine) -> String {
+pub fn again_command(request: &Request, machine: &Machine) -> String {
     let mut words = vec!["cmux cloud start-chat".to_owned()];
     match machine {
         Machine::Named(name) => words.push(format!("--name {}", shell_quote(name))),
@@ -1309,24 +1309,24 @@ fn signed_out(error: &Value) -> bool {
 /// or neither. A machine that is listed and running is waiting on its link (the machine's
 /// acpmux), not on the provider.
 #[derive(Debug, Default, PartialEq)]
-pub(super) struct StartStage {
-    pub(super) machine_id: Option<String>,
-    pub(super) status: Option<String>,
-    pub(super) creating: bool,
-    pub(super) listed: bool,
+pub struct StartStage {
+    pub machine_id: Option<String>,
+    pub status: Option<String>,
+    pub creating: bool,
+    pub listed: bool,
     /// Why the create failed, as the app's `creating` row says.
-    pub(super) reason: Option<String>,
+    pub reason: Option<String>,
     /// The machine list could not be read.
-    pub(super) unread: bool,
+    pub unread: bool,
 }
 
 impl StartStage {
     /// The machine will not come up: asking again cannot help.
-    pub(super) fn is_final(&self) -> bool {
+    pub fn is_final(&self) -> bool {
         matches!(self.status.as_deref(), Some("failed" | "destroyed" | "deleting" | "deleted"))
     }
 
-    pub(super) fn describe(&self) -> String {
+    pub fn describe(&self) -> String {
         let base = match (self.listed, self.status.as_deref()) {
             (_, Some("failed")) if self.creating => "the machine's create failed".to_owned(),
             (_, Some("failed")) => "the machine failed".to_owned(),
@@ -1354,7 +1354,7 @@ impl StartStage {
 }
 
 /// Reads [`StartStage`] for the machine a pending `start-session` names (by id, else by name).
-pub(super) fn start_stage(runner: &mut dyn Runner, started: &Value) -> StartStage {
+pub fn start_stage(runner: &mut dyn Runner, started: &Value) -> StartStage {
     let id = at(started, "machine_id").as_str().map(str::to_owned);
     let name = at(started, "machine_name").as_str().map(str::to_owned);
     let Ok(listed) = step_result(&runner.cmux(&words(&["cloud", "list-machines", "--json"])))
@@ -1404,10 +1404,10 @@ pub(super) fn start_stage(runner: &mut dyn Runner, started: &Value) -> StartStag
 /// otherwise: the default bounds only a turn waited on). Every step that does I/O or pauses checks it first and gets at
 /// most what is left of it; a step that answers after it is a timeout, never a success.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Deadline(Option<Instant>);
+pub struct Deadline(Option<Instant>);
 
 impl Deadline {
-    pub(super) fn of(request: &Request, began: Instant) -> Self {
+    pub fn of(request: &Request, began: Instant) -> Self {
         if let Some(until) = request.until {
             return Self(Some(until));
         }
@@ -1416,21 +1416,21 @@ impl Deadline {
     }
 
     /// What is left of it; `None` with no deadline.
-    pub(super) fn left(self, runner: &mut dyn Runner) -> Option<Duration> {
+    pub fn left(self, runner: &mut dyn Runner) -> Option<Duration> {
         self.0.map(|end| end.saturating_duration_since(runner.now()))
     }
 
     /// Whether it bounds anything (`--wait` with a prompt, or `--timeout` given).
-    pub(super) fn is_bounded(self) -> bool {
+    pub fn is_bounded(self) -> bool {
         self.0.is_some()
     }
 
-    pub(super) fn passed(self, runner: &mut dyn Runner) -> bool {
+    pub fn passed(self, runner: &mut dyn Runner) -> bool {
         self.left(runner).is_some_and(|left| left.is_zero())
     }
 
     /// `own`, or what is left when that is less.
-    pub(super) fn bound(self, runner: &mut dyn Runner, own: Duration) -> Duration {
+    pub fn bound(self, runner: &mut dyn Runner, own: Duration) -> Duration {
         self.left(runner).map_or(own, |left| left.min(own))
     }
 }
@@ -1545,7 +1545,7 @@ impl Progress {
 ///
 /// A step that answered after the `--timeout` deadline ends the run as that phase's timeout ([`Progress::late`]),
 /// whatever it answered: one check here, after every step, instead of one after each call.
-pub(super) fn run(runner: &mut dyn Runner, request: &Request) -> Outcome {
+pub fn run(runner: &mut dyn Runner, request: &Request) -> Outcome {
     let began = runner.now();
     // `CMUX_CLOUD_FAULT` (start_fault.rs, unset by default): the probe's fault drill answers that class's error in
     // place of this start, so the table below is measured on it against production.
@@ -2339,7 +2339,7 @@ fn send_prompt(
 
 /// `cloud chat send` / `cloud_chat_send`: the next prompt of a running chat, without waiting ([`send_to`]).
 /// Answers `after`, the newest turn before this one, for [`status`] to tell this prompt's turn from an older one.
-pub(super) fn send(
+pub fn send(
     runner: &mut dyn Runner,
     machine_id: &str,
     session: &str,
@@ -2377,12 +2377,12 @@ pub(super) fn send(
 }
 
 /// The longest one [`status`] waits on the machine (`acp wait` inside one `cloud exec`).
-pub(super) const MAX_STATUS_WAIT_SECONDS: u64 = WAIT_SLICE_SECONDS;
+pub const MAX_STATUS_WAIT_SECONDS: u64 = WAIT_SLICE_SECONDS;
 
 /// `cloud chat status|last`: the newest turn after `after` (any without it), waited on up to
 /// `wait_seconds`. `state`: `starting` (none yet), `running`, `permission_waiting`, `ended` (with
 /// `reply`), `failed` (with `message`).
-pub(super) fn status(
+pub fn status(
     runner: &mut dyn Runner,
     machine_id: &str,
     session: &str,
@@ -2453,7 +2453,7 @@ pub(super) fn status(
 }
 
 /// 4. The turn after `baseline` in `session`: its end and its reply.
-fn wait_turn(
+pub fn wait_turn(
     runner: &mut dyn Runner,
     request: &Request,
     machine_id: &str,
@@ -2673,7 +2673,7 @@ struct PushedTurn {
 
 impl PushedTurn {
     /// The turn read from a fresh chat's records, oldest first: None until one ended.
-    fn read(records: &[Value]) -> Option<Self> {
+    pub fn read(records: &[Value]) -> Option<Self> {
         let mut transcript = acpmux::transcript::Transcript::default();
         let (mut prompt_at, mut first_at, mut end, mut marks) =
             (None, None, None, serde_json::Map::new());
@@ -3100,7 +3100,7 @@ fn unused_name(runner: &mut dyn Runner, listed: &Value) -> Result<String, Outcom
 }
 
 /// Whether `listed` (`cloud list-machines`) has a machine titled `name` or a create of that name on its way.
-pub(super) fn lists_name(listed: &Value, name: &str) -> bool {
+pub fn lists_name(listed: &Value, name: &str) -> bool {
     let has = |key: &str, field: &str| {
         at(listed, key)
             .as_array()
@@ -3159,7 +3159,7 @@ fn fresh_start_command(message: &str, name: &str) -> Option<(usize, usize)> {
 }
 
 /// The commands that go on with this chat.
-pub(super) fn follow_ups(machine: &str, session: &str) -> Value {
+pub fn follow_ups(machine: &str, session: &str) -> Value {
     let on = |verb: &str| {
         format!(
             "cmux cloud chat {verb} --target machine:{machine} --session {}",
@@ -3187,7 +3187,7 @@ fn remove_prompt_file(runner: &mut dyn Runner, machine: &str, file: &str, deadli
     let _ = exec(runner, machine, &format!("{GUEST_PRELUDE}{file}rm -f \"$f\""));
 }
 
-pub(super) fn exec(runner: &mut dyn Runner, machine: &str, script: &str) -> Result<String, Value> {
+pub fn exec(runner: &mut dyn Runner, machine: &str, script: &str) -> Result<String, Value> {
     // A runner with a deadline gives the machine what is left of it as the command's own limit: the remote script
     // is killed there, whatever happens to this side's wait.
     let bounded;
@@ -3284,7 +3284,7 @@ fn prompt_file(name: &str) -> String {
 /// A fixed count of tries made a slow-but-working machine `chat.unreachable` with most of `--timeout` left.
 /// Only a wait with no deadline (none today: [`wait_turn`] runs only under `--wait` with a prompt) stops after
 /// [`UNBOUNDED_READ_TRIES`], the hang breaker.
-pub(super) const UNBOUNDED_READ_TRIES: u32 = 30;
+pub const UNBOUNDED_READ_TRIES: u32 = 30;
 /// The longest pause between two unanswered reads.
 const MAX_UNANSWERED_PAUSE: Duration = Duration::from_secs(15);
 
@@ -3305,7 +3305,7 @@ fn read_again_before(deadline: Deadline, runner: &mut dyn Runner, unanswered: u3
 
 /// The pause after the `unanswered`-th unanswered read in a row (from 1): [`NOT_STARTED_PAUSE`], doubled each
 /// time, at most [`MAX_UNANSWERED_PAUSE`].
-pub(super) fn unanswered_pause(unanswered: u32) -> Duration {
+pub fn unanswered_pause(unanswered: u32) -> Duration {
     NOT_STARTED_PAUSE
         .saturating_mul(2u32.saturating_pow(unanswered.saturating_sub(1).min(16)))
         .min(MAX_UNANSWERED_PAUSE)
@@ -3354,7 +3354,7 @@ fn command_too_long(error: &Value) -> bool {
 /// `~/.cmux/prompts`, a file of this upload's own), one `cloud exec` per piece, each piece's base64 decoded there and
 /// appended. There is no limit on the prompt: a route that refuses a large piece as too long a
 /// command gets small ones, as many as it takes. Answers the [`prompt_file`] words for the send.
-pub(super) fn upload_prompt(
+pub fn upload_prompt(
     runner: &mut dyn Runner,
     machine: &str,
     session: &str,
@@ -3547,7 +3547,7 @@ mod settings_exec;
 #[cfg(test)]
 use settings_exec::settings_script;
 use settings_exec::{apply_settings, link_settings};
-mod chat_name;
+pub mod chat_name;
 pub(super) use chat_name::ChatName;
 #[cfg(test)]
 use chat_name::name_tries;

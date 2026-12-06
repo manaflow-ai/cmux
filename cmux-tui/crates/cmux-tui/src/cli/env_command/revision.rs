@@ -17,13 +17,13 @@ use super::daemon::Daemon;
 use super::ops::Failure;
 
 /// How many times one change is tried before it gives up.
-pub(super) const MAX_TRIES: usize = 5;
-pub(super) const CONFLICT: &str = "cloud_environment.revision_conflict";
+pub const MAX_TRIES: usize = 5;
+pub const CONFLICT: &str = "cloud_environment.revision_conflict";
 
 /// Saves `change(record)` to `record`'s environment, then answers the environment as saved.
 /// `change` makes this call's one change on the environment it is given and answers the patch;
 /// it runs again on the current environment after a conflict.
-pub(super) fn update(
+pub fn update(
     daemon: &mut dyn Daemon,
     record: &Value,
     change: impl Fn(&Value) -> Result<Value, Failure>,

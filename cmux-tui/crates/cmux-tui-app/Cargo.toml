@@ -1,0 +1,70 @@
+[package]
+name = "cmux-tui-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Interactive Ratatui TUI, session/config/ui/input runtime extracted from cmux-tui-lib"
+
+[lints]
+workspace = true
+
+[features]
+default = []
+test-support = []
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+bytes.workspace = true
+cmux-api-compat.workspace = true
+cmux-daemon-conn-core.workspace = true
+cmux-focus-core.workspace = true
+cmux-json.workspace = true
+cmux-panic-log.workspace = true
+cmux-process.workspace = true
+cmux-tag-cache.workspace = true
+cmux-tui-cdp.workspace = true
+cmux-tui-core.workspace = true
+cmux-tui-localization.workspace = true
+cmux-tui-machine-protocol.workspace = true
+cmux-tui-support.workspace = true
+cmux-view-rows = { path = "../cmux-view-rows" }
+crossbeam-channel.workspace = true
+crossterm = { workspace = true, features = ["serde", "event-stream"] }
+getrandom.workspace = true
+ghostty-vt.workspace = true
+libc.workspace = true
+notify.workspace = true
+parking_lot.workspace = true
+ratatui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+smallvec.workspace = true
+terminput.workspace = true
+terminput-crossterm.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+uuid.workspace = true
+wait-timeout.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+backtrace = "0.3"
+cmux-remote.workspace = true
+tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+tokio.workspace = true
+windows-sys = { workspace = true, features = ["Win32_System_LibraryLoader"] }
+
+[dev-dependencies]
+cmux-tui-core = { workspace = true, features = ["bundled-identify"] }
+cmux-tui-platform = { workspace = true, features = ["test-support"] }
+cmux-tui-support = { workspace = true, features = ["test-support"] }
+cmux-unix-socket = { workspace = true, features = ["test-support"] }
+cmux-view-rows = { path = "../cmux-view-rows", features = ["frame-work"] }
+rusqlite.workspace = true
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }

@@ -31,7 +31,7 @@ const BEFORE_TAIL_LINES: usize = 3;
 
 /// Whether a terminal's VT state (`terminal <t> state read`) has
 /// bracketed paste on.
-pub(in crate::cli) fn paste_mode_on(state: &[u8]) -> bool {
+pub fn paste_mode_on(state: &[u8]) -> bool {
     let on = b"\x1b[?2004h";
     let off = b"\x1b[?2004l";
     let last = |needle: &[u8]| state.windows(needle.len()).rposition(|window| window == needle);
@@ -45,7 +45,7 @@ pub(in crate::cli) fn paste_mode_on(state: &[u8]) -> bool {
 /// The bytes to type for `message`, without Enter. A trailing newline is
 /// dropped: Enter is the caller's. A paste end marker inside the message
 /// is removed so it cannot end the paste early.
-pub(in crate::cli) fn input_bytes(message: &str, paste_mode: bool) -> Vec<u8> {
+pub fn input_bytes(message: &str, paste_mode: bool) -> Vec<u8> {
     let message = message.trim_end_matches(['\n', '\r']);
     if !paste_mode {
         return message.as_bytes().to_vec();
@@ -57,7 +57,7 @@ pub(in crate::cli) fn input_bytes(message: &str, paste_mode: bool) -> Vec<u8> {
 /// The text the agent printed after `message`, and whether the message's
 /// echo was found (`false`: the whole screen less its footer).
 #[derive(Debug, PartialEq, Eq)]
-pub(in crate::cli) struct Reply {
+pub struct Reply {
     pub text: String,
     pub anchored: bool,
 }
@@ -189,7 +189,7 @@ fn tidy(lines: &[String]) -> String {
 /// typed, the reply is what `lines` hold after the last lines of `before`,
 /// else `screen` (the last screen read) alone; without `before` it is all
 /// of `lines`.
-pub(in crate::cli) fn reply_since(
+pub fn reply_since(
     lines: &[String],
     message: &str,
     before: Option<&[String]>,

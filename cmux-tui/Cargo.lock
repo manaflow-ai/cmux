@@ -3943,6 +3943,54 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-tui-app"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "backtrace",
+ "base64",
+ "bytes",
+ "cmux-api-compat",
+ "cmux-daemon-conn-core",
+ "cmux-focus-core",
+ "cmux-json",
+ "cmux-panic-log",
+ "cmux-process",
+ "cmux-remote",
+ "cmux-tag-cache",
+ "cmux-tui-cdp",
+ "cmux-tui-core",
+ "cmux-tui-localization",
+ "cmux-tui-machine-protocol",
+ "cmux-tui-platform",
+ "cmux-tui-support",
+ "cmux-unix-socket",
+ "cmux-view-rows",
+ "crossbeam-channel",
+ "crossterm",
+ "getrandom 0.4.3",
+ "ghostty-vt",
+ "libc",
+ "notify",
+ "parking_lot",
+ "ratatui",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "tempfile",
+ "terminput",
+ "terminput-crossterm",
+ "tokio",
+ "unicode-segmentation",
+ "unicode-width",
+ "uuid",
+ "wait-timeout",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
 name = "cmux-tui-cdp"
 version = "0.1.0"
 dependencies = [
@@ -4200,6 +4248,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-tui-devices"
+version = "1.0.0"
+dependencies = [
+ "acpmux",
+ "anyhow",
+ "base64",
+ "cmux-device-kind",
+ "cmux-egress",
+ "cmux-json",
+ "cmux-process",
+ "cmux-tui-core",
+ "cmux-tui-remote-host",
+ "cmux-tui-support",
+ "libc",
+ "regex",
+ "reqwest",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "cmux-tui-fs-ops"
 version = "1.0.0"
 dependencies = [
@@ -4341,13 +4415,20 @@ dependencies = [
  "cmux-terminal-client",
  "cmux-theme-pack",
  "cmux-theme-tokens",
+ "cmux-tui-app",
  "cmux-tui-cdp",
  "cmux-tui-core",
  "cmux-tui-core-server",
+ "cmux-tui-devices",
  "cmux-tui-hooks",
+ "cmux-tui-link",
+ "cmux-tui-localization",
+ "cmux-tui-machine-agent",
  "cmux-tui-machine-agent-protocol",
  "cmux-tui-machine-protocol",
  "cmux-tui-platform",
+ "cmux-tui-remote-host",
+ "cmux-tui-support",
  "cmux-unix-socket",
  "cmux-usage-patterns",
  "cmux-vault-e2e",
@@ -4410,6 +4491,111 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-tui-link"
+version = "1.0.0"
+dependencies = [
+ "acpmux",
+ "anyhow",
+ "async-trait",
+ "axum",
+ "base64",
+ "bytes",
+ "cmux-agent-pane-policy",
+ "cmux-build-space",
+ "cmux-bytes",
+ "cmux-cloud-api",
+ "cmux-cloud-client",
+ "cmux-cloud-config",
+ "cmux-cloud-environment",
+ "cmux-cloud-machine",
+ "cmux-cloud-phone-acp",
+ "cmux-cloud-start-core",
+ "cmux-config",
+ "cmux-egress",
+ "cmux-file-lock",
+ "cmux-git",
+ "cmux-host",
+ "cmux-json",
+ "cmux-link",
+ "cmux-live-sync",
+ "cmux-process",
+ "cmux-projection",
+ "cmux-proxy",
+ "cmux-rd-link",
+ "cmux-rd-proto",
+ "cmux-relay",
+ "cmux-remote",
+ "cmux-remote-protocol",
+ "cmux-scope",
+ "cmux-server",
+ "cmux-server-core",
+ "cmux-sync",
+ "cmux-tui-core",
+ "cmux-tui-localization",
+ "cmux-tui-platform",
+ "cmux-tui-support",
+ "cmux-unix-socket",
+ "cmux-wg",
+ "core-foundation 0.10.1",
+ "crossbeam-channel",
+ "diffy",
+ "flate2",
+ "futures-util",
+ "getrandom 0.4.3",
+ "ignore",
+ "libc",
+ "plist",
+ "regex",
+ "reqwest",
+ "ring",
+ "rustls",
+ "security-framework",
+ "security-framework-sys",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "unicode-normalization",
+ "url",
+ "uuid",
+ "x25519-dalek",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
+name = "cmux-tui-localization"
+version = "1.0.0"
+dependencies = [
+ "cmux-config",
+ "cmux-tui-core",
+ "cmux-tui-machine-protocol",
+ "cmux-tui-support",
+ "serde_json",
+ "unicode-width",
+]
+
+[[package]]
+name = "cmux-tui-machine-agent"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "cmux-process",
+ "cmux-tui-core",
+ "cmux-tui-localization",
+ "cmux-tui-machine-agent-protocol",
+ "cmux-tui-support",
+ "getrandom 0.4.3",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
 name = "cmux-tui-machine-agent-protocol"
 version = "0.1.0"
 dependencies = [
@@ -4463,8 +4649,69 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-tui-remote-host"
+version = "1.0.0"
+dependencies = [
+ "acpmux",
+ "anyhow",
+ "base64",
+ "cmux-cloud-client",
+ "cmux-cloud-wire",
+ "cmux-json",
+ "cmux-process",
+ "cmux-tui-core",
+ "cmux-tui-localization",
+ "cmux-tui-support",
+ "libc",
+ "reqwest",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "wait-timeout",
+]
+
+[[package]]
 name = "cmux-tui-source-watch"
 version = "0.0.0"
+
+[[package]]
+name = "cmux-tui-support"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64",
+ "cmux-agent-pane-policy",
+ "cmux-braid-path",
+ "cmux-build-space",
+ "cmux-cloud-api",
+ "cmux-cloud-client",
+ "cmux-cloud-environment",
+ "cmux-cloud-machine",
+ "cmux-config",
+ "cmux-daemon-launch-core",
+ "cmux-egress",
+ "cmux-host",
+ "cmux-process",
+ "cmux-remote",
+ "cmux-remote-protocol",
+ "cmux-tui-core",
+ "cmux-unix-socket",
+ "futures-util",
+ "libc",
+ "plist",
+ "reqwest",
+ "ring",
+ "rustls",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+ "zeroize",
+]
 
 [[package]]
 name = "cmux-tui-test-modules"

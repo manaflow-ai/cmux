@@ -6,7 +6,7 @@ use super::*;
 /// supports (plans/cmux-next/state-ownership.md, section 5). The app scopes
 /// (`app`, `action`, `settings`, `window`, `events`) and `acp` route before
 /// this parser.
-pub(super) const CMUX_SCOPES: &[&str] = &[
+pub const CMUX_SCOPES: &[&str] = &[
     "machine",
     // The session daemon's lifecycle (`server` on the `cmux-tui` surface);
     // `cmux server` is the machine server, routed before this parser.
@@ -38,13 +38,13 @@ pub(super) const CMUX_SCOPES: &[&str] = &[
 /// own tooling and Cloud guests use); every other name is `cmux-tui`, so a
 /// renamed or test binary keeps the full grammar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Surface {
+pub enum Surface {
     Cmux,
     CmuxTui,
 }
 
 impl Surface {
-    pub(crate) fn for_program(argv0: Option<&std::ffi::OsStr>) -> Self {
+    pub fn for_program(argv0: Option<&std::ffi::OsStr>) -> Self {
         let name = argv0.and_then(|value| std::path::Path::new(value).file_name());
         if name.is_some_and(|name| name == "cmux" || name == "cmux.exe") {
             Self::Cmux
@@ -53,11 +53,11 @@ impl Surface {
         }
     }
 
-    pub(super) fn current() -> Self {
+    pub fn current() -> Self {
         Self::for_program(std::env::args_os().next().as_deref())
     }
 
-    pub(super) fn scopes(self) -> &'static [&'static str] {
+    pub fn scopes(self) -> &'static [&'static str] {
         match self {
             Self::Cmux => CMUX_SCOPES,
             Self::CmuxTui => PUBLIC_SCOPES,
@@ -66,7 +66,7 @@ impl Surface {
 
     /// Compares canonical scopes, so `daemon` and the internal lifecycle
     /// scope name `server` are one scope.
-    pub(super) fn accepts(self, scope: &str) -> bool {
+    pub fn accepts(self, scope: &str) -> bool {
         let scope = shorthand::scope(scope);
         self.scopes().iter().any(|known| shorthand::scope(known) == scope)
     }
@@ -75,23 +75,11 @@ impl Surface {
 /// The name this process was run as (`cmux` or `cmux-tui`), read from argv[0]
 /// once. Diagnostics start with it: `format!("{BIN}: …")`; `stderr_log!`
 /// brings it into scope.
-pub(crate) struct ProgramName;
-
-pub(crate) const BIN: ProgramName = ProgramName;
-
-impl std::fmt::Display for ProgramName {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        static SURFACE: std::sync::OnceLock<Surface> = std::sync::OnceLock::new();
-        formatter.write_str(match SURFACE.get_or_init(Surface::current) {
-            Surface::Cmux => "cmux",
-            Surface::CmuxTui => "cmux-tui",
-        })
-    }
-}
+pub use cmux_tui_support::program_name::BIN;
 
 /// `cmux machine --help`: the device noun's old name (cmuxterm-hq#7487 item 6). Its verbs stay;
 /// the VM verbs are `cmux vm` ([`VM_POINTER`]).
-pub(super) const MACHINE_CATALOG_HELP: &str = "\
+pub const MACHINE_CATALOG_HELP: &str = "\
 USAGE
   cmux machine ls [--catalog]
   cmux machine <selector> show [--catalog]
@@ -107,7 +95,7 @@ With the cmux app running, `machine ls` also lists its Cloud machines
 ";
 
 /// `cmux machine ls --help` (and `machine list`): the catalog verb's own help, not the overview.
-pub(super) const MACHINE_LS_HELP: &str = "\
+pub const MACHINE_LS_HELP: &str = "\
 usage: cmux machine ls [--catalog]
        cmux machine list [--catalog]
 
@@ -118,13 +106,13 @@ With the cmux app running it also lists its Cloud machines (`kind: cloud`,
 ";
 
 /// Where a `machine` help sends a person for VMs: `vm` is the one noun that makes them (CMUX-43).
-pub(super) const VM_POINTER: &str = "\
+pub const VM_POINTER: &str = "\
 Cloud VMs (new, run, show, pause, resume, rm, exec, key, access) are `cmux vm`:
 `cmux vm --help`.
 ";
 
 /// `cmux vm`'s VM API verbs (cli/vm.rs), in `cmux vm --help` and a `vm` usage error.
-pub(super) const VM_VERBS_HELP: &str = "\
+pub const VM_VERBS_HELP: &str = "\
 Cloud VMs through the cmux VM API (vm.cmux.dev):
   run       Run a command on a fresh VM, deleted when it ends (--sync, --pull, --keep)
   new       Make a Cloud VM (with the app signed in, the one your sidebar
@@ -157,7 +145,7 @@ resize one.
 ";
 
 /// Japanese VM API verb help for the locale selected by the CLI catalog.
-pub(super) const VM_VERBS_HELP_JA: &str = "\
+pub const VM_VERBS_HELP_JA: &str = "\
 Cloud VM API を通じた cmux の VM 操作:
   run       新しい VM でコマンドを実行し、終了時に削除 (--sync、--pull、--keep)
   new       Cloud VM を作成

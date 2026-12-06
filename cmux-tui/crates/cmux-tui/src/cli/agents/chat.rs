@@ -41,7 +41,7 @@ const MAX_ITEM_TEXT_BYTES: usize = 8 * 1024;
 const MAX_READ_TEXT_BYTES: usize = 160 * 1024;
 /// acpmux events one read takes per request, and requests per read.
 const EVENT_PAGE: u64 = 500;
-const MAX_EVENT_PAGES: usize = 20;
+pub const MAX_EVENT_PAGES: usize = 20;
 /// The most event pages [`turn_items`] reads for one turn.
 const MAX_TURN_PAGES: usize = 100;
 
@@ -257,7 +257,7 @@ pub(in crate::cli) fn started(id: &str) -> Option<Chat> {
 /// CMUX_WORKSPACE_ID`). It is looked up in the caller's own acpmux, then in the cmux app's own
 /// (`agent.acpmux`) when that is another one, as a Chief turn's is (its home's; its `cmux`
 /// calls reach the app's daemon session, #23026). Either way the same scope check applies.
-pub(super) fn scoped_chat(global: &GlobalArgs, target: &str) -> Result<Chat, CallFailure> {
+pub fn scoped_chat(global: &GlobalArgs, target: &str) -> Result<Chat, CallFailure> {
     let not_found = |error: String| {
         not_run(
             "selector.not_found",
@@ -317,7 +317,7 @@ pub(in crate::cli) fn chat_place_verdict(global: &GlobalArgs) -> Result<Value, S
 /// A workspace key in one comparable form: lowercase, without dashes (the
 /// app hands sessions the key's uppercase UUID form). As the daemon's
 /// `agent_message_policy::workspace_key`.
-pub(super) fn workspace_key(value: &str) -> String {
+pub fn workspace_key(value: &str) -> String {
     value.chars().filter(|ch| *ch != '-').flat_map(char::to_lowercase).collect()
 }
 
@@ -358,7 +358,7 @@ fn shown_in_session(global: &GlobalArgs, snapshot: &Value, chat: &str) -> bool {
 
 /// [`shown_in_session`]'s check on the two snapshots: the daemon's SNAPSHOT of this session and
 /// the app's TOPOLOGY.
-pub(super) fn shown_in_workspace(snapshot: &Value, topology: &Value, chat: &str) -> bool {
+pub fn shown_in_workspace(snapshot: &Value, topology: &Value, chat: &str) -> bool {
     fn shows(value: &Value, chat: &str) -> bool {
         match value {
             Value::Object(object) => {
@@ -429,7 +429,7 @@ const MAX_SENDER_NAME_CHARS: usize = 64;
 /// name, optchat-chief `acpmux::turn_tags`), else its name; one line, spaces collapsed, at most
 /// [`MAX_SENDER_NAME_CHARS`] characters. A Chief turn's session name (`optchat-<home>-<n>`) is
 /// never shown.
-fn sender_name_of(info: &Value) -> Option<String> {
+pub fn sender_name_of(info: &Value) -> Option<String> {
     let shown = |value: &Value| {
         let words: Vec<&str> = value
             .as_str()?
@@ -457,7 +457,7 @@ fn format_mark(c: char) -> bool {
 /// (`_acpmux/queue_get` found it), from the chat's `_acpmux/info`: `{state: "queued",
 /// waits_for, reason, queued}`, with the agent still starting, a turn running, or a failed turn's
 /// hold that waits for a resume. None when it is not in the queue: it went in.
-pub(super) fn waiting_in_chat(info: &Value, in_queue: bool) -> Option<Map<String, Value>> {
+pub fn waiting_in_chat(info: &Value, in_queue: bool) -> Option<Map<String, Value>> {
     if !in_queue {
         return None;
     }
@@ -500,7 +500,7 @@ const TURN_ERROR_MAX: usize = 4096;
 /// `error` (its text: `errorText`, `error`, or an error object's `message`, the dead agent's
 /// stderr tail included), and the code, kind, recovery, detail and source beside it, each masked.
 /// Empty for a turn that did not fail and said nothing.
-pub(super) fn turn_failure(msg: &Value) -> Map<String, Value> {
+pub fn turn_failure(msg: &Value) -> Map<String, Value> {
     let mut out = Map::new();
     let text = |value: &Value| -> Option<String> {
         match value {
@@ -553,7 +553,7 @@ pub(super) fn turn_failure(msg: &Value) -> Map<String, Value> {
 
 /// Refuses `chat` when it is the caller's own: a chat never prompts or
 /// interrupts itself.
-pub(super) fn refuse_own_chat(chat: &str, target: &str) -> Result<(), CallFailure> {
+pub fn refuse_own_chat(chat: &str, target: &str) -> Result<(), CallFailure> {
     if let Some(own) = own_chat()
         && (own == chat || acp::lookup(&own, None).is_ok_and(|(id, _)| id == chat))
     {
@@ -566,7 +566,7 @@ pub(super) fn refuse_own_chat(chat: &str, target: &str) -> Result<(), CallFailur
     Ok(())
 }
 
-fn send(
+pub fn send(
     global: &GlobalArgs,
     target: &str,
     text: &str,
@@ -672,7 +672,7 @@ pub(in crate::cli) fn delivery_failed(receipt: &Value) -> bool {
         || (receipt["action"] == "chat.new" && receipt["result"]["prompt"]["state"] == "failed")
 }
 
-fn read(global: &GlobalArgs, target: &str, after: u64, limit: usize) -> Result<Value, CallFailure> {
+pub fn read(global: &GlobalArgs, target: &str, after: u64, limit: usize) -> Result<Value, CallFailure> {
     let found = scoped_chat(global, target)?;
     let chat = &found.id;
     let (transcript, more, cursor) =
@@ -765,7 +765,7 @@ pub(in crate::cli) fn turn_items_of(found: &Chat, after: u64) -> Result<Vec<Valu
 /// The transcript of the events after `after`, read a page at a time from
 /// `events` (the page after a cursor), whether events remain past it, and
 /// the last event read.
-fn load(
+pub fn load(
     after: u64,
     limit: usize,
     mut events: impl FnMut(u64) -> Result<Value, String>,
@@ -851,7 +851,7 @@ fn visible_text(text: &str, partial: bool) -> String {
 /// nor its input or output) and each turn's end (`turn_end`). Thoughts,
 /// plans and acpmux bookkeeping are left out.
 #[derive(Default)]
-struct Transcript {
+pub struct Transcript {
     items: Vec<Item>,
     /// The item the next text chunk extends.
     open_text: Option<usize>,
@@ -862,7 +862,7 @@ struct Transcript {
 }
 
 impl Transcript {
-    fn apply(&mut self, event: &Value) {
+    pub fn apply(&mut self, event: &Value) {
         let seq = event["seq"].as_u64().unwrap_or(0);
         let msg = &event["msg"];
         let kind = event["kind"].as_str().unwrap_or_default();
@@ -1020,7 +1020,7 @@ impl Transcript {
     /// it is read again whole next time, with what follows it. When every
     /// item read is finished and returned, it moves to `scanned`, the last
     /// event read, so a long run of events with no item is not read again.
-    fn page(&self, chat: &str, after: u64, limit: usize, more_events: bool, scanned: u64) -> Value {
+    pub fn page(&self, chat: &str, after: u64, limit: usize, more_events: bool, scanned: u64) -> Value {
         let candidates = self.items.iter().filter(|item| item.id > after).count();
         let returned = self.returned(after, limit);
         let mut items = Vec::new();
@@ -1050,7 +1050,7 @@ impl Transcript {
 }
 
 #[cfg(unix)]
-pub(in crate::cli) mod acp {
+pub mod acp {
     //! The acpmux linked into this binary: the one at `socket` (the app's own, `agent.acpmux`),
     //! else the one at the home `cmux acp` uses (`ACPMUX_SOCKET` first). A chat verb never starts
     //! the acpmux daemon.
@@ -1071,7 +1071,7 @@ pub(in crate::cli) mod acp {
     }
 
     /// The socket `cmux acp` reaches from here (`ACPMUX_SOCKET`, else its home's).
-    pub(super) fn own_socket() -> std::path::PathBuf {
+    pub fn own_socket() -> std::path::PathBuf {
         crate::acp::configure_home();
         acpmux::config::socket_path()
     }
@@ -1198,12 +1198,12 @@ pub(in crate::cli) mod acp {
     }
 
     /// The acpmux's placement verdict (`_acpmux/place`), as `acpmux machine pick` reads it.
-    pub(super) fn place(socket: Option<&Path>) -> Result<Value, String> {
+    pub fn place(socket: Option<&Path>) -> Result<Value, String> {
         block_on(async { client(socket).await?.request("_acpmux/place", json!({})).await })
     }
 
     /// The acpmux's peers (`_acpmux/peers`), as `acpmux host` reads them.
-    pub(super) fn peers(socket: Option<&Path>) -> Result<Value, String> {
+    pub fn peers(socket: Option<&Path>) -> Result<Value, String> {
         block_on(async { client(socket).await?.request("_acpmux/peers", json!({})).await })
     }
 
@@ -1269,7 +1269,7 @@ pub(in crate::cli) mod acp {
     /// `_acpmux/wait` on `session` until its turn ended, it asks for a permission or it
     /// closed, at most `timeout`: the daemon answers on the chat's own events, as `acpmux wait`
     /// does, so the caller learns of the turn's end when acpmux records it (turn.rs).
-    pub(in crate::cli) fn wait_turn(
+    pub fn wait_turn(
         session: &str,
         timeout: std::time::Duration,
         socket: Option<&Path>,
@@ -1382,7 +1382,7 @@ pub(in crate::cli) mod acp {
     }
 
     /// One page of the session's events after `after_seq`.
-    pub(in crate::cli) fn events(
+    pub fn events(
         session: &str,
         after_seq: u64,
         limit: u64,
@@ -1401,7 +1401,7 @@ pub(in crate::cli) mod acp {
 
     /// The newest `limit` of the session's events before `before_seq` (newest first), as `acp last`
     /// reads back from the end.
-    pub(in crate::cli) fn events_before(
+    pub fn events_before(
         session: &str,
         before_seq: u64,
         limit: u64,
@@ -1419,6 +1419,3 @@ pub(in crate::cli) mod acp {
     }
 }
 
-#[cfg(test)]
-#[path = "chat_tests.rs"]
-mod tests;

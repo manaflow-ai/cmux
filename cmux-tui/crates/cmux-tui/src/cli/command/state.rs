@@ -21,7 +21,7 @@ use super::{
 const GROUP_COLORS: &[&str] =
     &["none", "grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"];
 const LOG_LEVELS: &[&str] = &["info", "progress", "success", "warning", "error"];
-pub(super) const STATUS_AREAS: &[&str] = &["status", "progress", "log"];
+pub const STATUS_AREAS: &[&str] = &["status", "progress", "log"];
 
 /// Parameters plus the name lookups they need.
 #[derive(Default)]
@@ -70,7 +70,7 @@ impl Params {
         self.optional_state(flags, flag, field, Op::RoomList)
     }
 
-    fn send(
+    pub fn send(
         mut self,
         operation: Op,
         selectors: &Selectors,
@@ -244,7 +244,7 @@ fn float(flag: &str, value: &str, minimum: f64, maximum: f64) -> Result<Value, U
 // workspace
 
 /// `workspace <selector> update`.
-pub(super) fn workspace_update(
+pub fn workspace_update(
     selectors: &Selectors,
     flags: &mut Flags,
 ) -> Result<CommandPlan, UsageError> {
@@ -288,7 +288,7 @@ fn caller_terminal() -> Option<String> {
 
 /// `workspace [<selector>] status|progress|log …`. Without a selector the
 /// target is the caller's workspace inside a cmux terminal, else `current`.
-pub(super) fn parse_workspace_status(
+pub fn parse_workspace_status(
     words: &[&str],
     selectors: &mut Selectors,
     flags: &mut Flags,
@@ -366,7 +366,7 @@ pub(super) fn parse_workspace_status(
 /// Fills the workspace selector for a status command: the named one, none
 /// for `status list --all`, the caller's workspace inside a cmux terminal,
 /// else `current`.
-fn status_target(
+pub fn status_target(
     target: Option<&str>,
     all: bool,
     caller: Option<String>,
@@ -390,7 +390,7 @@ fn status_target(
 /// `add` and `remove` place a workspace with `workspace.place`.
 /// `workspace list [--order session|personal] [--name <name>] [--cwd <path>]
 /// [--id <id,...>] [--tree]`.
-pub(super) fn workspace_list(
+pub fn workspace_list(
     selectors: &Selectors,
     flags: &mut Flags,
 ) -> Result<CommandPlan, UsageError> {
@@ -400,7 +400,7 @@ pub(super) fn workspace_list(
     params.send(Op::WorkspaceList, selectors, flags).map(|plan| plan.filtered(filter))
 }
 
-pub(super) fn parse_workspace_group(
+pub fn parse_workspace_group(
     words: &[&str],
     selectors: &mut Selectors,
     flags: &mut Flags,
@@ -495,7 +495,7 @@ fn tab_restart(rest: &[&str], selectors: &Selectors) -> Result<CommandPlan, Usag
 /// never writes a browser tab's record: a read before the request finds the
 /// tab's kind and sends a browser tab's zoom to the app's page-zoom action
 /// (`Resolve::TabZoom`).
-pub(super) fn tab_change(
+pub fn tab_change(
     action: &str,
     rest: &[&str],
     selectors: &Selectors,
@@ -576,7 +576,7 @@ pub(super) fn tab_change(
 /// must act (confirm, log in, approve, pick), or drops that mark. Both are
 /// `tab.update {attention}`, the one mutation path every surface uses; neither
 /// moves focus.
-pub(super) fn parse_attention(
+pub fn parse_attention(
     words: &[&str],
     selectors: &mut Selectors,
     flags: &mut Flags,
@@ -601,7 +601,7 @@ pub(super) fn parse_attention(
 
 /// `tab group …`. Group operations take no topology selectors: a group is
 /// addressed by its id or name, its tabs and panes by public id.
-pub(super) fn parse_tab_group(
+pub fn parse_tab_group(
     words: &[&str],
     flags: &mut Flags,
 ) -> Result<CommandPlan, UsageError> {
@@ -695,7 +695,7 @@ fn parse_saved_tab_group(words: &[&str], flags: &mut Flags) -> Result<CommandPla
 // room
 
 /// `room …`: rooms are personal views of the home session.
-pub(super) fn parse_room(words: &[&str], flags: &mut Flags) -> Result<CommandPlan, UsageError> {
+pub fn parse_room(words: &[&str], flags: &mut Flags) -> Result<CommandPlan, UsageError> {
     let mut selectors = Selectors::default();
     let mut params = Params::default();
     let operation = match words {
@@ -762,7 +762,7 @@ pub(super) fn parse_room(words: &[&str], flags: &mut Flags) -> Result<CommandPla
 // screen
 
 /// `screen <selector> update|pin|unpin|move`.
-pub(super) fn screen_change(
+pub fn screen_change(
     action: &str,
     selectors: &Selectors,
     flags: &mut Flags,
@@ -791,7 +791,7 @@ pub(super) fn screen_change(
 }
 
 /// `screen group …`. Only `list` takes the workspace selector.
-pub(super) fn parse_screen_group(
+pub fn parse_screen_group(
     words: &[&str],
     selectors: &mut Selectors,
     flags: &mut Flags,
@@ -854,7 +854,7 @@ pub(super) fn parse_screen_group(
 /// `closed <id> delete [--members]`
 /// and `closed clear [--since-ms T] [--before-ms T] [--keep-newest N]`: the
 /// closed groups of the session.
-pub(super) fn parse_closed(words: &[&str], flags: &mut Flags) -> Result<CommandPlan, UsageError> {
+pub fn parse_closed(words: &[&str], flags: &mut Flags) -> Result<CommandPlan, UsageError> {
     let selectors = Selectors::default();
     let mut params = Params::default();
     let operation = match words {
@@ -960,5 +960,3 @@ mod status_flags;
 pub(super) use checklist::parse_workspace_checklist;
 pub(in crate::cli) use status_flags::parse_duration_ms;
 
-#[cfg(test)]
-mod tests;

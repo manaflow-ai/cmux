@@ -16,11 +16,11 @@ use super::Field as _;
 
 /// How long one request may take to answer: a hang breaker only, so a daemon slow to answer while
 /// it restarts or reloads is waited for, not reported as failed.
-pub(super) const REQUEST_DEADLINE: Duration = Duration::from_secs(30);
+pub const REQUEST_DEADLINE: Duration = Duration::from_secs(30);
 
 /// What woke the dev loop.
 #[derive(Debug)]
-pub(super) enum Wake {
+pub enum Wake {
     /// A file under the extension folder changed (already filtered).
     Files,
     /// One line from the daemon: a reply or an event.
@@ -35,28 +35,28 @@ pub(super) enum Wake {
 
 /// How a wait ended when it did not get what it waited for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Stop {
+pub enum Stop {
     Timeout,
     Gone,
     Interrupted,
 }
 
 /// The connection and the loop's channel.
-pub(super) struct Daemon {
+pub struct Daemon {
     writer: Box<dyn transport::Stream>,
     wakes: Receiver<Wake>,
     next_id: u64,
     /// A file change seen while waiting for the daemon: the loop runs again.
-    pub(super) files_changed: bool,
+    pub files_changed: bool,
     /// `apps-log` lines of the followed apps seen since the last `take_logs`.
     logs: Vec<Value>,
     /// Print each log line as it comes (`ext dev` without `--once`).
-    pub(super) echo_logs: bool,
+    pub echo_logs: bool,
 }
 
 impl Daemon {
     /// Connects to the session daemon `global` names and starts the reader.
-    pub(super) fn connect(
+    pub fn connect(
         global: &GlobalArgs,
         sender: Sender<Wake>,
         wakes: Receiver<Wake>,
@@ -69,7 +69,7 @@ impl Daemon {
     }
 
     /// The loop over an open stream (tests hand in a fake daemon's socket).
-    pub(super) fn over(
+    pub fn over(
         stream: Box<dyn transport::Stream>,
         sender: Sender<Wake>,
         wakes: Receiver<Wake>,
@@ -102,7 +102,7 @@ impl Daemon {
     }
 
     /// Sends `request` (its `id` is set here) and returns the id.
-    pub(super) fn send(&mut self, mut request: Value) -> Result<String, Stop> {
+    pub fn send(&mut self, mut request: Value) -> Result<String, Stop> {
         self.next_id += 1;
         let id = format!("ext-dev-{}", self.next_id);
         if let Some(object) = request.as_object_mut() {
@@ -116,7 +116,7 @@ impl Daemon {
 
     /// Sends `request` and waits for its answer: `Ok(data)`, or the error
     /// as `code: message`.
-    pub(super) fn call(&mut self, request: Value) -> Result<Result<Value, String>, Stop> {
+    pub fn call(&mut self, request: Value) -> Result<Result<Value, String>, Stop> {
         let id = self.send(request)?;
         self.wait(Instant::now() + REQUEST_DEADLINE, |value| {
             (value.get("id").and_then(Value::as_str) == Some(id.as_str())).then(|| answer(value))
@@ -127,7 +127,7 @@ impl Daemon {
     /// passes, the daemon goes away or the person presses Ctrl-C. File
     /// changes on the way are remembered (`files_changed`); log lines are
     /// kept (and printed when `echo_logs`).
-    pub(super) fn wait<T>(
+    pub fn wait<T>(
         &mut self,
         deadline: Instant,
         mut pick: impl FnMut(&Value) -> Option<T>,
@@ -155,7 +155,7 @@ impl Daemon {
     }
 
     /// The next wake with no deadline (the idle loop): no timer runs.
-    pub(super) fn next_wake(&mut self) -> Option<Wake> {
+    pub fn next_wake(&mut self) -> Option<Wake> {
         let wake = self.wakes.recv().ok()?;
         if let Wake::Daemon(value) = &wake {
             self.note_log(value);
@@ -164,7 +164,7 @@ impl Daemon {
     }
 
     /// The next wake within `timeout` (the debounce after a file change).
-    pub(super) fn next_wake_within(&mut self, timeout: Duration) -> Option<Wake> {
+    pub fn next_wake_within(&mut self, timeout: Duration) -> Option<Wake> {
         let wake = self.wakes.recv_timeout(timeout).ok()?;
         if let Wake::Daemon(value) = &wake {
             self.note_log(value);
@@ -174,7 +174,7 @@ impl Daemon {
 
     /// Daemon lines already queued, handled as `wait` would, without
     /// waiting: what came before a sync is not its answer.
-    pub(super) fn drain(&mut self) -> Option<Stop> {
+    pub fn drain(&mut self) -> Option<Stop> {
         while let Ok(wake) = self.wakes.try_recv() {
             match wake {
                 Wake::Files => self.files_changed = true,
@@ -187,7 +187,7 @@ impl Daemon {
         None
     }
 
-    pub(super) fn take_logs(&mut self) -> Vec<Value> {
+    pub fn take_logs(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.logs)
     }
 
@@ -212,7 +212,7 @@ impl Daemon {
     }
 }
 
-pub(super) fn print_installed(installed: bool) {
+pub fn print_installed(installed: bool) {
     if installed {
         println!("installed: it shows where cmux places it (the sidebar for a section)");
     } else {
@@ -221,7 +221,7 @@ pub(super) fn print_installed(installed: bool) {
 }
 
 /// A reply's data, or its error as `code: message`.
-pub(super) fn answer(value: &Value) -> Result<Value, String> {
+pub fn answer(value: &Value) -> Result<Value, String> {
     if value.get("ok").and_then(Value::as_bool) == Some(true) {
         return Ok(value.get("data").cloned().unwrap_or(Value::Null));
     }

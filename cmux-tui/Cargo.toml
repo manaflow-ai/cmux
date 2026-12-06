@@ -163,6 +163,13 @@ members = [
     "crates/cmux-tui-machine-protocol",
     "crates/cmux-tui",
     "crates/cmux-tui-lib",
+    "crates/cmux-tui-support",
+    "crates/cmux-tui-localization",
+    "crates/cmux-tui-machine-agent",
+    "crates/cmux-tui-remote-host",
+    "crates/cmux-tui-devices",
+    "crates/cmux-tui-link",
+    "crates/cmux-tui-app",
     "crates/cmux-tui/tests/it/modules",
     "crates/cmux-wg",
     "crates/cmux-wg-tun",
@@ -371,6 +378,13 @@ default-members = [
     "crates/cmux-tui-machine-protocol",
     "crates/cmux-tui",
     "crates/cmux-tui-lib",
+    "crates/cmux-tui-support",
+    "crates/cmux-tui-localization",
+    "crates/cmux-tui-machine-agent",
+    "crates/cmux-tui-remote-host",
+    "crates/cmux-tui-devices",
+    "crates/cmux-tui-link",
+    "crates/cmux-tui-app",
     "crates/cmux-wg",
     "crates/cmux-wg-tun",
     "crates/cmux-weft",
@@ -620,6 +634,13 @@ cmux-customize = { path = "crates/cmux-customize" }
 cmux-customize-recipes = { path = "crates/cmux-customize-recipes" }
 cmux-tui-cloud-conversations = { path = "crates/cmux-tui-cloud-conversations" }
 cmux-tui-platform = { path = "crates/cmux-tui-platform" }
+cmux-tui-support = { path = "crates/cmux-tui-support" }
+cmux-tui-localization = { path = "crates/cmux-tui-localization" }
+cmux-tui-machine-agent = { path = "crates/cmux-tui-machine-agent" }
+cmux-tui-remote-host = { path = "crates/cmux-tui-remote-host" }
+cmux-tui-devices = { path = "crates/cmux-tui-devices" }
+cmux-tui-link = { path = "crates/cmux-tui-link" }
+cmux-tui-app = { path = "crates/cmux-tui-app" }
 cmux-tui-image-paste = { path = "crates/cmux-tui-image-paste" }
 cmux-tui-hooks = { path = "crates/cmux-tui-hooks" }
 cmux-agent-customize = { path = "crates/cmux-agent-customize" }

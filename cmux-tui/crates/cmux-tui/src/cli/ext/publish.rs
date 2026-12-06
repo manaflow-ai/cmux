@@ -15,15 +15,15 @@ use serde_json::{Value, json};
 use super::Field as _;
 
 /// The badge image cmux.com serves.
-pub(super) const BADGE_SVG: &str = "https://cmux.com/extensions/badge.svg";
+pub const BADGE_SVG: &str = "https://cmux.com/extensions/badge.svg";
 /// The GitHub topic the cmux.com crawler searches.
-pub(super) const TOPIC: &str = "cmux-extension";
+pub const TOPIC: &str = "cmux-extension";
 /// The README line that marks the badge and install line as placeholders.
-pub(super) const PLACEHOLDER_NOTE: &str = "<!-- cmux: OWNER/REPO below is a placeholder; once this folder has a GitHub repository, run `cmux ext publish --repo OWNER/REPO --write-badge` to fill it in. -->";
+pub const PLACEHOLDER_NOTE: &str = "<!-- cmux: OWNER/REPO below is a placeholder; once this folder has a GitHub repository, run `cmux ext publish --repo OWNER/REPO --write-badge` to fill it in. -->";
 
 /// A GitHub repository, `OWNER/REPO` as GitHub spells it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::cli) struct Repo {
+pub struct Repo {
     pub owner: String,
     pub name: String,
 }
@@ -33,7 +33,7 @@ impl Repo {
     /// (with `.git` or a trailing `/`), `git@github.com:OWNER/REPO.git` and
     /// `ssh://git@github.com/OWNER/REPO.git`. `None` for anything else,
     /// another host included.
-    pub(super) fn parse(text: &str) -> Option<Repo> {
+    pub fn parse(text: &str) -> Option<Repo> {
         let text = text.trim();
         let path = ["https://github.com/", "http://github.com/", "ssh://git@github.com/"]
             .iter()
@@ -59,44 +59,44 @@ impl Repo {
     }
 
     /// The repository of a manifest's `repository` field.
-    pub(super) fn of_manifest(manifest: &Value) -> Option<Repo> {
+    pub fn of_manifest(manifest: &Value) -> Option<Repo> {
         let url = manifest.field("repository").as_str()?;
         if url.starts_with("https://github.com/") { Repo::parse(url) } else { None }
     }
 
     /// `OWNER/REPO`.
-    pub(super) fn slug(&self) -> String {
+    pub fn slug(&self) -> String {
         format!("{}/{}", self.owner, self.name)
     }
 
     /// The manifest id's publisher: the owner, lowercased.
-    pub(super) fn publisher(&self) -> String {
+    pub fn publisher(&self) -> String {
         self.owner.to_ascii_lowercase()
     }
 
     /// The manifest's `repository`.
-    pub(super) fn url(&self) -> String {
+    pub fn url(&self) -> String {
         format!("https://github.com/{}", self.slug())
     }
 
     /// The extension's page on cmux.com.
-    pub(super) fn page_url(&self) -> String {
+    pub fn page_url(&self) -> String {
         format!("https://cmux.com/extensions/{}", self.slug())
     }
 
     /// The README badge, linking to the extension's page.
-    pub(super) fn badge(&self) -> String {
+    pub fn badge(&self) -> String {
         badge_for(&self.slug())
     }
 
     /// The command that installs it from the repository.
-    pub(super) fn install_command(&self) -> String {
+    pub fn install_command(&self) -> String {
         install_for(&self.slug())
     }
 
     /// Why an extension in this repository cannot use the id `PUBLISHER/NAME`,
     /// if it cannot: `cmux` and `manaflow-ai` are cmux's own publishers.
-    pub(super) fn publisher_problem(&self) -> Option<String> {
+    pub fn publisher_problem(&self) -> Option<String> {
         let publisher = self.publisher();
         (publisher == "cmux").then(|| {
             format!(
@@ -119,7 +119,7 @@ fn install_for(slug: &str) -> String {
 /// `origin` remote, when that is on github.com. A folder inside another
 /// checkout (an extension in a monorepo) has none: that checkout's remote
 /// is not the extension's.
-pub(super) fn origin_repo(dir: &Path) -> Option<Repo> {
+pub fn origin_repo(dir: &Path) -> Option<Repo> {
     if !dir.join(".git").exists() {
         return None;
     }
@@ -141,7 +141,7 @@ pub(super) fn origin_repo(dir: &Path) -> Option<Repo> {
 /// new extension is ready to commit and push. `Some(true)` when it made one,
 /// `Some(false)` when `dir` already is in one, `None` when git is missing
 /// or failed (the folder is still a working extension).
-pub(super) fn git_init(dir: &Path) -> Option<bool> {
+pub fn git_init(dir: &Path) -> Option<bool> {
     let inside = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -169,14 +169,14 @@ pub(super) fn git_init(dir: &Path) -> Option<bool> {
 /// The README part about getting and sharing it: the badge, then (after the
 /// description) the install line. With no repository, both carry the
 /// `OWNER/REPO` placeholder under `PLACEHOLDER_NOTE`.
-pub(super) fn readme_badge(repo: Option<&Repo>) -> String {
+pub fn readme_badge(repo: Option<&Repo>) -> String {
     match repo {
         Some(repo) => repo.badge(),
         None => format!("{PLACEHOLDER_NOTE}\n{}", badge_for("OWNER/REPO")),
     }
 }
 
-pub(super) fn readme_install(repo: Option<&Repo>) -> String {
+pub fn readme_install(repo: Option<&Repo>) -> String {
     match repo {
         Some(repo) => repo.install_command(),
         None => install_for("OWNER/REPO"),
@@ -187,7 +187,7 @@ pub(super) fn readme_install(repo: Option<&Repo>) -> String {
 /// placeholder's or another repository's) is replaced, the placeholder
 /// install line and note too; with none, the badge goes under the first
 /// heading (or on top). `None` when it is already right.
-pub(super) fn with_badge(readme: &str, repo: &Repo) -> Option<String> {
+pub fn with_badge(readme: &str, repo: &Repo) -> Option<String> {
     let badge = repo.badge();
     let placeholder_install = install_for("OWNER/REPO");
     let mut found = false;
@@ -224,7 +224,7 @@ pub(super) fn with_badge(readme: &str, repo: &Repo) -> Option<String> {
 
 /// `ext publish`'s options.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::cli) struct PublishOptions {
+pub struct PublishOptions {
     pub dir: PathBuf,
     /// `--repo OWNER/REPO`.
     pub repo: Option<String>,
@@ -234,7 +234,7 @@ pub(in crate::cli) struct PublishOptions {
 
 /// One check of `ext publish`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Check {
+pub struct Check {
     pub name: &'static str,
     pub ok: bool,
     pub message: String,
@@ -242,7 +242,7 @@ pub(super) struct Check {
 
 /// What `ext publish` found.
 #[derive(Debug, Clone)]
-pub(super) struct Report {
+pub struct Report {
     pub dir: PathBuf,
     pub repo: Option<Repo>,
     pub id: Option<String>,
@@ -256,11 +256,11 @@ pub(super) struct Report {
 }
 
 impl Report {
-    pub(super) fn ready(&self) -> bool {
+    pub fn ready(&self) -> bool {
         self.checks.iter().all(|check| check.ok)
     }
 
-    pub(super) fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         json!({
             "ok": self.ready(),
             "ready": self.ready(),
@@ -281,7 +281,7 @@ impl Report {
         })
     }
 
-    pub(super) fn text(&self) -> String {
+    pub fn text(&self) -> String {
         let mut out = String::new();
         for check in &self.checks {
             out.push_str(&format!(
@@ -310,7 +310,7 @@ const MANIFESTS: [&str; 2] = ["cmux-app.json", "cmux-app.v2.json"];
 
 /// Checks `options.dir` is ready to list (writes the README badge with
 /// `--write-badge`); an error is a usage problem (bad `--repo`, no folder).
-pub(super) fn check(options: &PublishOptions) -> Result<Report, String> {
+pub fn check(options: &PublishOptions) -> Result<Report, String> {
     let dir = &options.dir;
     if !dir.is_dir() {
         return Err(format!("{} is not a folder", dir.display()));
@@ -547,11 +547,11 @@ fn next_steps(dir: &Path, repo: Option<&Repo>, manifest: &Value) -> Vec<String> 
 
 /// The registry repository whose list is the list of record, and its file
 /// for extensions.
-pub(super) const REGISTRY: &str = "manaflow-ai/cmux-extensions";
-pub(super) const REGISTRY_FILE: &str = "extensions.json";
+pub const REGISTRY: &str = "manaflow-ai/cmux-extensions";
+pub const REGISTRY_FILE: &str = "extensions.json";
 
 /// The extension's entry in the registry's `extensions.json`.
-pub(super) fn registry_entry(repo: Option<&Repo>, manifest: &Value) -> Value {
+pub fn registry_entry(repo: Option<&Repo>, manifest: &Value) -> Value {
     let text = |key: &str| manifest.field(key).as_str().unwrap_or_default().to_string();
     let author = manifest
         .field("publisher")
@@ -572,7 +572,7 @@ pub(super) fn registry_entry(repo: Option<&Repo>, manifest: &Value) -> Value {
 /// The name an extension in development loads under (`local/NAME`): its
 /// own for a `local/` id, the id's name for a published one (`OWNER/NAME`
 /// with a `repository`, whose owner the validator checked), else why not.
-pub(super) fn dev_name(id: &str, manifest: &Value) -> Result<String, String> {
+pub fn dev_name(id: &str, manifest: &Value) -> Result<String, String> {
     match id.split_once('/') {
         Some(("local", name)) => Ok(name.to_string()),
         Some((_, name)) if manifest.field("repository").is_string() => Ok(name.to_string()),
@@ -585,7 +585,7 @@ pub(super) fn dev_name(id: &str, manifest: &Value) -> Result<String, String> {
 
 /// The published id of a package whose manifest names one (`OWNER/NAME`;
 /// `pkg.id` is then `local/NAME`).
-pub(super) fn published_id(pkg: &super::dev::Package) -> Option<&str> {
+pub fn published_id(pkg: &super::dev::Package) -> Option<&str> {
     pkg.manifest.field("id").as_str().filter(|id| *id != pkg.id)
 }
 
@@ -593,7 +593,7 @@ pub(super) fn published_id(pkg: &super::dev::Package) -> Option<&str> {
 /// and catalog say `local/NAME` (and its namespace) instead of its own id,
 /// the only publisher the daemon's local folder holds. Everything else, and
 /// a `local/` extension's every file, as it is.
-pub(super) fn as_loaded(pkg: &super::dev::Package, rel: &Path, bytes: Vec<u8>) -> Vec<u8> {
+pub fn as_loaded(pkg: &super::dev::Package, rel: &Path, bytes: Vec<u8>) -> Vec<u8> {
     let Some(published) = published_id(pkg) else { return bytes };
     let catalog = pkg.manifest.field("catalog").as_str().map(Path::new);
     let is_manifest = MANIFESTS.iter().any(|file| rel == Path::new(file));

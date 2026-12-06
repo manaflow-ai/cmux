@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 /// The words are the shared status words ([`AgentStatus`]) plus `ended`:
 /// a list row and a send receipt say the same word for one agent (W5-Q).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(in crate::cli) enum AgentState {
+pub enum AgentState {
     /// A permission dialog, a question or an error waits for an answer.
     Blocked,
     Working,
@@ -22,7 +22,7 @@ pub(in crate::cli) enum AgentState {
 }
 
 impl AgentState {
-    pub(in crate::cli) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Blocked => "blocked",
             Self::Working => "working",
@@ -33,7 +33,7 @@ impl AgentState {
 
     /// A daemon agent record's state (`agent.list`), or an OSC 7501
     /// program status state.
-    pub(in crate::cli) fn from_record(state: &str) -> Option<Self> {
+    pub fn from_record(state: &str) -> Option<Self> {
         Some(match state {
             "working" => Self::Working,
             "blocked" | "input" | "waiting" | "attention" => Self::Blocked,
@@ -46,7 +46,7 @@ impl AgentState {
 
 /// One terminal that runs an agent.
 #[derive(Clone, Debug, PartialEq)]
-pub(in crate::cli) struct AgentRow {
+pub struct AgentRow {
     pub terminal: String,
     pub harness: String,
     pub state: AgentState,
@@ -67,7 +67,7 @@ pub(in crate::cli) struct AgentRow {
 impl AgentRow {
     /// The table's STATE word: the shared status, `ended` for an ended
     /// session.
-    pub(in crate::cli) fn status_word(&self) -> &'static str {
+    pub fn status_word(&self) -> &'static str {
         self.status.map_or("ended", AgentStatus::as_str)
     }
 
@@ -76,7 +76,7 @@ impl AgentRow {
         self.status.map_or(0, |status| status.rank() + 1)
     }
 
-    pub(in crate::cli) fn to_json(&self, now_ms: u64) -> Value {
+    pub fn to_json(&self, now_ms: u64) -> Value {
         json!({
             "terminal": self.terminal,
             "harness": self.harness,
@@ -146,7 +146,7 @@ fn unseen_terminals(snapshot: &Value) -> HashSet<&str> {
 
 /// Whether `terminal` carries an unread notification in `snapshot`: its
 /// finished turn is `done` until somebody views it.
-pub(in crate::cli) fn unseen(snapshot: &Value, terminal: &str) -> bool {
+pub fn unseen(snapshot: &Value, terminal: &str) -> bool {
     unseen_terminals(snapshot).contains(terminal)
 }
 
@@ -154,7 +154,7 @@ pub(in crate::cli) fn unseen(snapshot: &Value, terminal: &str) -> bool {
 /// OSC 7501 program status state. `done` there is a finished turn
 /// (program status) and `idle` an agent at its prompt; either one is `done`
 /// while its terminal is `unseen`.
-pub(in crate::cli) fn status_of(word: &str, unseen: bool) -> Option<AgentStatus> {
+pub fn status_of(word: &str, unseen: bool) -> Option<AgentStatus> {
     match AgentStatus::parse(word)? {
         AgentStatus::Done | AgentStatus::Idle if unseen => Some(AgentStatus::Done),
         AgentStatus::Done => Some(AgentStatus::Idle),
@@ -167,7 +167,7 @@ pub(in crate::cli) fn status_of(word: &str, unseen: bool) -> Option<AgentStatus>
 /// plugin, `plugin`, or the older `detected`). Only an own report says when
 /// an agent accepts a message or took one (W5-R: a screen record said idle
 /// before Claude Code had started).
-pub(in crate::cli) fn reported_by_agent(record: &Value) -> bool {
+pub fn reported_by_agent(record: &Value) -> bool {
     !matches!(record.get("source").and_then(Value::as_str), Some("plugin" | "detected"))
 }
 
@@ -175,7 +175,7 @@ pub(in crate::cli) fn reported_by_agent(record: &Value) -> bool {
 /// cmux-tui-hooks `provider_events`) include one that `kind` matches, a
 /// cmux-tui-core `agent_hook_event_*` predicate. A harness with no such hook
 /// never reports that event, so no wait may depend on it.
-pub(in crate::cli) fn harness_hooks_report(harness: &str, kind: fn(&str, &str) -> bool) -> bool {
+pub fn harness_hooks_report(harness: &str, kind: fn(&str, &str) -> bool) -> bool {
     let harness = super::super::agent_vocabulary::harness_name(harness);
     cmux_tui_hooks::provider_events(&harness)
         .is_some_and(|events| events.iter().any(|event| kind(&harness, event)))
@@ -184,7 +184,7 @@ pub(in crate::cli) fn harness_hooks_report(harness: &str, kind: fn(&str, &str) -
 /// The agent of one terminal record, from the daemon's agent records of
 /// that terminal (newest first wins) or its OSC 7501 program status.
 /// `unseen` is whether the terminal carries an unread notification.
-pub(in crate::cli) fn agent_of_terminal(
+pub fn agent_of_terminal(
     terminal: &Value,
     agents: &[Value],
     unseen: bool,
@@ -244,7 +244,7 @@ pub(in crate::cli) fn agent_of_terminal(
 
 /// Every terminal of `snapshot` that runs an agent: blocked first, then
 /// done, working, idle, unknown and ended, the most recently changed first.
-pub(in crate::cli) fn agent_rows(snapshot: &Value) -> Vec<AgentRow> {
+pub fn agent_rows(snapshot: &Value) -> Vec<AgentRow> {
     let agents = snapshot["agents"].as_array().map(Vec::as_slice).unwrap_or_default();
     let workspaces = workspaces_of_terminals(snapshot);
     let unseen = unseen_terminals(snapshot);
@@ -276,7 +276,7 @@ pub(in crate::cli) fn agent_rows(snapshot: &Value) -> Vec<AgentRow> {
 }
 
 /// `42s`, `5m`, `3h`, `2d`.
-pub(in crate::cli) fn age(ms: u64) -> String {
+pub fn age(ms: u64) -> String {
     let seconds = ms / 1_000;
     match seconds {
         0..60 => format!("{seconds}s"),
@@ -287,7 +287,7 @@ pub(in crate::cli) fn age(ms: u64) -> String {
 }
 
 /// The human table of `terminal list --agents`.
-pub(in crate::cli) fn table(rows: &[AgentRow], now_ms: u64) -> String {
+pub fn table(rows: &[AgentRow], now_ms: u64) -> String {
     let cells: Vec<[String; 6]> = rows
         .iter()
         .map(|row| {

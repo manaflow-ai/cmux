@@ -15,16 +15,16 @@ use super::Field as _;
 use super::dev;
 
 /// The archive's file name, a release asset.
-pub(super) const ARCHIVE: &str = "cmux-extension.tar.gz";
+pub const ARCHIVE: &str = "cmux-extension.tar.gz";
 /// The manifest's release asset name.
-pub(super) const MANIFEST_ASSET: &str = "cmux-app.v2.json";
+pub const MANIFEST_ASSET: &str = "cmux-app.v2.json";
 /// Where the assets go by default, inside the extension folder (the
 /// scaffold's `.gitignore` leaves it out of the repository).
-pub(super) const OUT_DIR: &str = "release";
+pub const OUT_DIR: &str = "release";
 
 /// `ext pack`'s options.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::cli) struct PackOptions {
+pub struct PackOptions {
     pub dir: PathBuf,
     /// `--out DIR` (default `DIR/release`).
     pub out: Option<PathBuf>,
@@ -32,7 +32,7 @@ pub(in crate::cli) struct PackOptions {
 
 /// What `ext pack` wrote.
 #[derive(Debug, Clone)]
-pub(super) struct Packed {
+pub struct Packed {
     pub id: String,
     pub version: String,
     pub archive: PathBuf,
@@ -42,7 +42,7 @@ pub(super) struct Packed {
 }
 
 impl Packed {
-    pub(super) fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         json!({
             "ok": true,
             "id": self.id,
@@ -54,7 +54,7 @@ impl Packed {
         })
     }
 
-    pub(super) fn text(&self) -> String {
+    pub fn text(&self) -> String {
         format!(
             "packed {} {} ({} files)\n  {}\n  {}\nsha256 {}\n",
             self.id,
@@ -68,7 +68,7 @@ impl Packed {
 }
 
 /// Validates `options.dir` as `ext dev` does, then writes the two assets.
-pub(super) fn pack(options: &PackOptions) -> Result<Packed, String> {
+pub fn pack(options: &PackOptions) -> Result<Packed, String> {
     let dir = &options.dir;
     let pkg = dev::load_package(dir).map_err(|problems| {
         let lines: Vec<String> = problems.iter().map(dev::Problem::text).collect();
@@ -107,7 +107,7 @@ pub(super) fn pack(options: &PackOptions) -> Result<Packed, String> {
 
 /// The gzip'd tar of `files` (relative to `dir`), in order, each a plain
 /// file with mode 644, no time and no owner.
-pub(super) fn archive(dir: &Path, files: &[PathBuf]) -> Result<Vec<u8>, String> {
+pub fn archive(dir: &Path, files: &[PathBuf]) -> Result<Vec<u8>, String> {
     let mut sorted = files.to_vec();
     sorted.sort();
     let mut builder =

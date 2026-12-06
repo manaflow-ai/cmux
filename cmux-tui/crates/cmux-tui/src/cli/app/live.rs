@@ -39,7 +39,7 @@ use super::super::GlobalArgs;
 use super::UsageError;
 
 mod chromium;
-mod web_abi;
+pub mod web_abi;
 
 /// The script in a cmux checkout that runs the dev server and writes `web-dev.json`.
 const SCRIPT: &str = "scripts/cmux-next/web-overlay.sh";
@@ -50,7 +50,7 @@ const SWIFT_SCRIPT: &str = "scripts/live-code/live-mode.py";
 
 /// A parsed `cmux live` command.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Command {
+pub enum Command {
     /// `--help`, `-h`, `help` or no verb.
     Help,
     /// Run `worktree`'s dev server (default: the checkout around the current folder).
@@ -80,7 +80,7 @@ pub(crate) enum Command {
 
 /// What `--rust` (or `--chromium`) does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RustVerb {
+pub enum RustVerb {
     /// Watch the checkout; each saved .rs swaps the running daemon for its build.
     Start,
     /// Stop watching; the daemon keeps the last build it swapped in.
@@ -91,7 +91,7 @@ pub(crate) enum RustVerb {
 
 /// `cmux live start|stop --swift` (scripts/live-code/live-mode.py).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Swift {
+pub struct Swift {
     pub on: bool,
     pub worktree: Option<PathBuf>,
     /// The tagged build (default: the one this terminal belongs to, `CMUX_TAG`).
@@ -107,7 +107,7 @@ pub(crate) struct Swift {
 }
 
 /// Parses the words after `live`.
-pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
+pub fn parse(rest: &[String]) -> Result<Command, UsageError> {
     let messages = &crate::localization::catalog().app_control;
     let verb = rest.first().map(String::as_str);
     if matches!(verb, None | Some("help"))
@@ -301,7 +301,7 @@ fn parse_auto(rest: &[String]) -> Result<Command, UsageError> {
 
 /// `command` with the daemon `cmux --socket S live ...` or `cmux --session S live ...` names, when
 /// `start --rust` names none itself (the flag after the noun wins).
-pub(super) fn routed(command: &Command, socket: Option<&Path>, session: Option<&str>) -> Command {
+pub fn routed(command: &Command, socket: Option<&Path>, session: Option<&str>) -> Command {
     match command {
         Command::Rust {
             verb: RustVerb::Start,
@@ -321,7 +321,7 @@ pub(super) fn routed(command: &Command, socket: Option<&Path>, session: Option<&
 }
 
 /// Runs `command`: the checkout's script, with this process's terminal, and its exit status.
-pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
+pub fn run(global: &GlobalArgs, command: &Command) -> i32 {
     let messages = &crate::localization::catalog().app_control.live;
     let (worktree, args): (&Option<PathBuf>, Vec<String>) = match command {
         Command::Help => {
@@ -473,7 +473,7 @@ fn run_auto(global: &GlobalArgs, verb: RustVerb, worktree: Option<&Path>) -> i32
 }
 
 /// `live-auto`'s answer as the lines `cmux live auto` prints.
-pub(super) fn auto_lines(answer: &Value, verb: RustVerb) -> Vec<String> {
+pub fn auto_lines(answer: &Value, verb: RustVerb) -> Vec<String> {
     let messages = &crate::localization::catalog().app_control.live;
     let trees = answer.get("trees").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut lines = Vec::new();
@@ -551,7 +551,7 @@ fn live_setting(global: &GlobalArgs) -> String {
 }
 
 /// `settings.get`'s answer as the word the script reads.
-pub(super) fn setting_word(answer: &Value) -> String {
+pub fn setting_word(answer: &Value) -> String {
     match answer.get("value") {
         Some(Value::Bool(on)) => on.to_string(),
         Some(Value::String(word)) if word == "true" || word == "false" => word.clone(),
@@ -685,7 +685,7 @@ fn recorded_rust_script() -> Option<PathBuf> {
 }
 
 /// The checkout in a `watch.pid` file (`<pid> <tree>`, written by `rust-live.py`).
-pub(super) fn recorded_watch_tree(file: &Path) -> Option<PathBuf> {
+pub fn recorded_watch_tree(file: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(file).ok()?;
     let (pid, tree) = text.lines().next()?.trim().split_once(' ')?;
     (pid.parse::<u32>().is_ok() && !tree.is_empty()).then(|| PathBuf::from(tree))
@@ -737,7 +737,7 @@ fn swift_checkout(worktree: Option<&Path>, started: bool) -> Option<PathBuf> {
 }
 
 /// The checkout in live mode's `tree` file (one absolute path, written by live-mode.py).
-pub(super) fn recorded_swift_tree(file: &Path) -> Option<PathBuf> {
+pub fn recorded_swift_tree(file: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(file).ok()?;
     let line = text.lines().next()?.trim();
     line.starts_with('/').then(|| PathBuf::from(line))
@@ -767,7 +767,7 @@ fn checkout(worktree: Option<&Path>, started: bool) -> Option<PathBuf> {
 /// `PATH` with the folders `bun` and Homebrew install into appended when missing. The app's
 /// Edit cmux Live action runs this command with a GUI app's short `PATH`, which has neither, and the
 /// script runs `bun` (the webviews dev server). Nil when nothing needs adding.
-pub(super) fn tool_path(
+pub fn tool_path(
     path: Option<std::ffi::OsString>,
     home: Option<std::ffi::OsString>,
 ) -> Option<std::ffi::OsString> {
@@ -801,12 +801,10 @@ fn state_dir() -> Option<PathBuf> {
 }
 
 /// The tree in a `dev-server.tree` file (`<tree>:<port>`, written by `web-overlay.sh`).
-pub(super) fn recorded_tree(file: &Path) -> Option<PathBuf> {
+pub fn recorded_tree(file: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(file).ok()?;
     let line = text.lines().next()?.trim();
     let (tree, port) = line.rsplit_once(':')?;
     (!tree.is_empty() && port.parse::<u16>().is_ok()).then(|| PathBuf::from(tree))
 }
 
-#[cfg(test)]
-mod tests;

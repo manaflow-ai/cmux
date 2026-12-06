@@ -50,7 +50,7 @@ const FAILED: &[&str] = &["failed", "error", "cancelled", "outcome_unknown"];
 
 /// What the command begins with.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::cli) enum Begin {
+pub enum Begin {
     /// `cmux chat [flags] PROMPT --wait`: the words after `agents chat new`.
     New(Vec<String>),
     /// `cmux chat send SESSION TEXT --wait`.
@@ -61,13 +61,13 @@ pub(in crate::cli) enum Begin {
 
 /// What the command answers: the answer, or an error object and its exit code.
 #[derive(Debug, PartialEq)]
-pub(in crate::cli) enum Outcome {
+pub enum Outcome {
     Done(Value),
     Failed { error: Value, exit: i32 },
 }
 
 /// What [`run_turn`] reads and does, so its steps run in tests without an app.
-pub(in crate::cli) trait Port {
+pub trait Port {
     /// Starts the chat or sends the prompt: the `chat.new` or `chat.send` receipt.
     fn begin(&mut self, begin: &Begin) -> Result<Value, Value>;
     /// The chat `target` names (its acpmux id) and its last event's seq.
@@ -86,7 +86,7 @@ pub(in crate::cli) trait Port {
 /// after event `baseline` (a send's: the turn before it, or one its prompt was still held for,
 /// is not its turn): its end's seq and status, its last answer, and why it failed.
 #[derive(Debug, PartialEq, Eq)]
-pub(in crate::cli) struct Ended {
+pub struct Ended {
     pub seq: u64,
     pub status: String,
     pub reply: Option<String>,
@@ -109,7 +109,7 @@ const FAILURE_KEYS: &[&str] = &[
 
 /// The `chat.turn_failed` message for `ended`: its status and the reason its end carries, or,
 /// when it carries none, says so and where to look, never a bare "the turn ended failed".
-pub(in crate::cli) fn failed_turn_message(ended: &Ended, chat: &str) -> String {
+pub fn failed_turn_message(ended: &Ended, chat: &str) -> String {
     let status = ended.status.as_str();
     let field = |key: &str| {
         ended.failure.get(key).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty())
@@ -152,7 +152,7 @@ pub(in crate::cli) fn failed_turn_message(ended: &Ended, chat: &str) -> String {
     message
 }
 
-pub(in crate::cli) fn last_turn(items: &[Value], baseline: u64) -> Option<Ended> {
+pub fn last_turn(items: &[Value], baseline: u64) -> Option<Ended> {
     fn role(item: &Value) -> &str {
         item.get("role").and_then(Value::as_str).unwrap_or_default()
     }
@@ -195,7 +195,7 @@ pub(in crate::cli) fn last_turn(items: &[Value], baseline: u64) -> Option<Ended>
 
 /// The seq of the newest prompt (`user_message`) among `events`, any order. A steer is a message
 /// inside a running turn, not the start of one.
-pub(in crate::cli) fn newest_prompt(events: &[Value]) -> Option<u64> {
+pub fn newest_prompt(events: &[Value]) -> Option<u64> {
     events
         .iter()
         .filter(|event| event["dir"] == "mux" && event["kind"] == "user_message")
@@ -226,7 +226,7 @@ fn text<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
 }
 
 /// The run: begin, then wait slice by slice until the turn ends or `timeout` passes.
-pub(in crate::cli) fn run_turn(port: &mut dyn Port, begin: &Begin, timeout: Duration) -> Outcome {
+pub fn run_turn(port: &mut dyn Port, begin: &Begin, timeout: Duration) -> Outcome {
     let deadline = port.now() + timeout;
     let (chat, mut answer, baseline) = match begin {
         Begin::New(_) => {
@@ -503,7 +503,7 @@ fn call_error(failure: CallFailure) -> Value {
 }
 
 impl<B: Backend> Live<'_, B> {
-    fn execute(&self, words: Vec<String>) -> Result<Value, Value> {
+    pub fn execute(&self, words: Vec<String>) -> Result<Value, Value> {
         let command =
             super::command(&words).map_err(|error| owner_error(AgentFailure::Usage(error.0)))?;
         super::execute(
@@ -519,7 +519,7 @@ impl<B: Backend> Live<'_, B> {
     /// The chat `target` names (`acp:` and its id, its id, its name) and the acpmux it runs in:
     /// found and scope-checked once, then remembered. A chat this command started is known
     /// from its start ([`chat::started`]) and is not looked up at all.
-    fn socket(&mut self, target: &str) -> Result<(String, Option<std::path::PathBuf>), Value> {
+    pub fn socket(&mut self, target: &str) -> Result<(String, Option<std::path::PathBuf>), Value> {
         let target = target.strip_prefix("acp:").unwrap_or(target);
         if let Some((named, found)) = &self.found
             && (named == target || found.id == target)
@@ -587,7 +587,7 @@ impl<B: Backend> Port for Live<'_, B> {
 /// What one `_acpmux/wait` slice answered, as [`run_turn`] reads a wait's match: `None` when it
 /// timed out, else the chat's `state` (`blocked` on a permission or question, `closed`,
 /// `disconnected` or `failed` when its agent is gone, else `idle`).
-pub(in crate::cli) fn waited(chat: &str, answer: &Value) -> Option<Value> {
+pub fn waited(chat: &str, answer: &Value) -> Option<Value> {
     if answer.get("timedOut").and_then(Value::as_bool) == Some(true) {
         return None;
     }
@@ -642,6 +642,3 @@ fn newest_prompt_back(chat: &str, socket: Option<&Path>) -> Result<u64, Value> {
     Ok(before)
 }
 
-#[cfg(test)]
-#[path = "turn_tests.rs"]
-mod tests;

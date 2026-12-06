@@ -19,7 +19,7 @@ use cmux_json::JsonSet as _;
 /// never reached the owner, or it may have reached the owner and its
 /// outcome is unknown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::cli) enum FailureKind {
+pub enum FailureKind {
     Rejected,
     NotRun,
     InProgress,
@@ -27,7 +27,7 @@ pub(in crate::cli) enum FailureKind {
 
 impl FailureKind {
     /// The `state` word a failure reports.
-    pub(super) fn state(self) -> &'static str {
+    pub fn state(self) -> &'static str {
         match self {
             Self::Rejected => "rejected",
             Self::NotRun => "not_run",
@@ -40,14 +40,14 @@ impl FailureKind {
 /// the same `{code, message, details, retryable}` shape) and the mutation's
 /// idempotency key, which a retry reuses so the change cannot apply twice.
 #[derive(Clone, Debug, PartialEq)]
-pub(in crate::cli) struct CallFailure {
+pub struct CallFailure {
     pub kind: FailureKind,
     pub error: Value,
     pub idempotency_key: Option<String>,
 }
 
 impl CallFailure {
-    pub(in crate::cli) fn local(kind: FailureKind, code: &str, message: impl Into<String>) -> Self {
+    pub fn local(kind: FailureKind, code: &str, message: impl Into<String>) -> Self {
         Self {
             kind,
             error: json!({
@@ -69,7 +69,7 @@ impl CallFailure {
 /// A selector or id field that holds a unique prefix of a public id
 /// (`ws_1a2b`): the one id `list` reports with that prefix replaces it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::cli) struct Prefix {
+pub struct Prefix {
     pub field: String,
     pub list: ResourceOperation,
 }
@@ -78,7 +78,7 @@ pub(in crate::cli) struct Prefix {
 /// idempotency key (generated for a mutation that carries none), response
 /// deadline and protocol checks. `prefixes` resolve with list reads on the
 /// request's own connection before it is sent, so the request carries ids.
-pub(super) fn resource(
+pub fn resource(
     global: &GlobalArgs,
     mut plan: RequestPlan,
     prefixes: &[Prefix],
@@ -222,7 +222,7 @@ pub(super) fn resource(
 /// `tick` without one, until `on_wake` returns `true`, the stream ends or
 /// `deadline` passes. Blocking reads bounded by the tick; the daemon is
 /// never polled, and dropping the connection ends the stream.
-pub(super) fn session_events(
+pub fn session_events(
     global: &GlobalArgs,
     cursor: Option<&Value>,
     deadline: Instant,
@@ -364,7 +364,7 @@ fn app_open_failure(failure: resolve::Failure, key: Option<&str>) -> CallFailure
 /// One app control request: the CLI's app discovery, read barrier
 /// (`after: "sync"`), busy retry and, for `action.run`, an idempotency key
 /// (`idempotency_key`, else a new one).
-pub(super) fn app_method(
+pub fn app_method(
     global: &GlobalArgs,
     method: &str,
     mut params: Value,
@@ -405,7 +405,7 @@ pub(super) fn app_method(
 /// Reads the app's `events.stream` and calls `on_frame` with each JSON frame
 /// (the acknowledgement first), blocking until the app closes the stream
 /// (`Ok`) or cannot be reached. Blocking reads, no polling.
-pub(super) fn watch_app_events(
+pub fn watch_app_events(
     global: &GlobalArgs,
     params: Value,
     mut on_frame: impl FnMut(&Value),
@@ -434,7 +434,7 @@ pub(super) fn watch_app_events(
 /// A Chief's daemon link that is gone while its app runs (the app
 /// republishes it later) falls back to the host of this build's own app
 /// daemon, never to a host no app is connected to.
-pub(super) fn browser_host_socket() -> std::path::PathBuf {
+pub fn browser_host_socket() -> std::path::PathBuf {
     use cmux_tui_platform::browser_host_socket as host;
     let (socket, source) = host::resolve_current();
     // Only a link (a Chief's): a plain daemon socket that is gone is that
@@ -468,7 +468,7 @@ fn own_app_host() -> Option<std::path::PathBuf> {
 /// background routes that do work. An agent that read only "the cmux app is
 /// not connected" switched the person's window to its workspace and drove it
 /// with Computer Use (2026-12-04, the Slack-zip session).
-pub(super) fn with_route_hint(mut error: Value, socket: &std::path::Path) -> Value {
+pub fn with_route_hint(mut error: Value, socket: &std::path::Path) -> Value {
     let Some(message) = error.get("message").and_then(Value::as_str) else { return error };
     if !message.starts_with("engine_unavailable") {
         return error;
@@ -504,7 +504,7 @@ fn with_caller_terminal(method: &str, mut params: Value) -> Value {
 /// as one JSON line, answered by `{id, result}` or `{id, error}`. The host
 /// runs each request at most once, so a lost answer to a change is
 /// `in_progress`, never retried here.
-pub(super) fn browser_host(
+pub fn browser_host(
     method: &str,
     params: Value,
     timeout: Duration,
@@ -556,7 +556,7 @@ pub(super) fn browser_host(
 
 /// `ws_1a2b`: fewer than 32 lowercase hex digits after the prefix, so not a
 /// whole id but a unique prefix of one.
-pub(super) fn is_partial_id(value: &str, prefix: &str) -> bool {
+pub fn is_partial_id(value: &str, prefix: &str) -> bool {
     value.strip_prefix(prefix).and_then(|rest| rest.strip_prefix('_')).is_some_and(|hex| {
         !hex.is_empty()
             && hex.len() < 32

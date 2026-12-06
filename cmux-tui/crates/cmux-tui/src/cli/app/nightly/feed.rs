@@ -19,20 +19,20 @@ use serde_json::{Value, json};
 use crate::localization::NightlyMessages;
 
 /// Where the nightly-next track publishes its notes.
-pub(crate) const NOTES_URL: &str = "https://files-next.cmux.com/nightly-next/notes";
+pub const NOTES_URL: &str = "https://files-next.cmux.com/nightly-next/notes";
 /// Each file (and its signature) is a few KB from a CDN.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 const REPO_PULL_URL: &str = "https://github.com/manaflow-ai/cmux/pull/";
 
 /// One notes file: verified JSON, or absent from the feed (404).
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Fetched {
+pub enum Fetched {
     Found(Value),
     Missing,
 }
 
 /// Fetches `names` (paths under [`NOTES_URL`]) at once and checks each against its signature.
-pub(super) fn fetch_all(names: &[String]) -> Vec<Result<Fetched, String>> {
+pub fn fetch_all(names: &[String]) -> Vec<Result<Fetched, String>> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime,
@@ -77,13 +77,13 @@ async fn fetch_one(client: &reqwest::Client, name: &str, key: &str) -> Result<Fe
 }
 
 /// The build number in `system.identify`'s `build` (`4572038238101` or `1.0.0-nightly.4572038238101`).
-pub(super) fn build_number(identified: &str) -> Option<String> {
+pub fn build_number(identified: &str) -> Option<String> {
     let tail = identified.rsplit(['.', '-']).next()?;
     (!tail.is_empty() && tail.bytes().all(|byte| byte.is_ascii_digit())).then(|| tail.to_owned())
 }
 
 /// A PR number from `57000`, `#57000` or a pull request URL.
-pub(super) fn pr_number(word: &str) -> Option<u64> {
+pub fn pr_number(word: &str) -> Option<u64> {
     let word = word.trim_end_matches('/');
     let word = word.rsplit('/').next().unwrap_or(word);
     word.trim_start_matches('#').parse::<u64>().ok().filter(|number| *number > 0)
@@ -95,7 +95,7 @@ fn builds(index: &Value) -> &[Value] {
 }
 
 /// The newest build the index lists.
-pub(super) fn newest(index: &Value) -> Option<String> {
+pub fn newest(index: &Value) -> Option<String> {
     builds(index)
         .iter()
         .filter_map(|build| build.get_nonempty_str("build"))
@@ -104,7 +104,7 @@ pub(super) fn newest(index: &Value) -> Option<String> {
 }
 
 /// The next older build than `build` in the index: where its range starts when the notes do not say.
-pub(super) fn previous(index: &Value, build: &str) -> Option<String> {
+pub fn previous(index: &Value, build: &str) -> Option<String> {
     builds(index)
         .iter()
         .filter_map(|entry| entry.get_nonempty_str("build"))
@@ -121,7 +121,7 @@ fn published_at(notes: &Value) -> Option<&str> {
 }
 
 /// `whats-in`'s report: the build's PRs grouped by area (areas by name, the unnamed last).
-pub(super) fn whats_in(notes: &Value, index: Option<&Value>) -> Value {
+pub fn whats_in(notes: &Value, index: Option<&Value>) -> Value {
     let build = notes.get_str("build").unwrap_or_default();
     let since = notes
         .get("since")
@@ -169,7 +169,7 @@ pub(super) fn whats_in(notes: &Value, index: Option<&Value>) -> Value {
 }
 
 /// `whats-in` as text: a header, then each area and its PRs.
-pub(super) fn whats_in_human(report: &Value, messages: &NightlyMessages) -> String {
+pub fn whats_in_human(report: &Value, messages: &NightlyMessages) -> String {
     let since = report.get("since").and_then(|since| since.get_nonempty_str("build"));
     let header = match since {
         Some(since) => messages.whats_in_since.replace("{since}", since),
@@ -214,7 +214,7 @@ pub(super) fn whats_in_human(report: &Value, messages: &NightlyMessages) -> Stri
 
 /// `which` from `pr-index.json`: `{"prs": {"57000": {...}}}` or `{"57000": {...}}`, each entry naming
 /// at least its `build`. `None` when the index does not list the PR.
-pub(super) fn which_from_pr_index(pr_index: &Value, pr: u64) -> Option<Value> {
+pub fn which_from_pr_index(pr_index: &Value, pr: u64) -> Option<Value> {
     let map = pr_index.get("prs").and_then(Value::as_object).or_else(|| pr_index.as_object())?;
     let entry = map.get(&pr.to_string())?;
     let build = match entry {
@@ -232,7 +232,7 @@ pub(super) fn which_from_pr_index(pr_index: &Value, pr: u64) -> Option<Value> {
 }
 
 /// `which` from the per-build notes: the oldest build whose items list the PR.
-pub(super) fn which_from_notes(notes: &[Value], pr: u64) -> Option<Value> {
+pub fn which_from_notes(notes: &[Value], pr: u64) -> Option<Value> {
     notes
         .iter()
         .filter(|notes| {
@@ -259,12 +259,12 @@ pub(super) fn which_from_notes(notes: &[Value], pr: u64) -> Option<Value> {
 }
 
 /// The answer for a PR no listed build carries; `oldest` is how far back the feed reaches.
-pub(super) fn not_shipped(pr: u64, oldest: Option<&str>) -> Value {
+pub fn not_shipped(pr: u64, oldest: Option<&str>) -> Value {
     json!({ "pr": pr, "shipped": false, "oldestBuild": oldest })
 }
 
 /// `which` as one line.
-pub(super) fn which_human(answer: &Value, messages: &NightlyMessages) -> String {
+pub fn which_human(answer: &Value, messages: &NightlyMessages) -> String {
     let pr = answer.get("pr").and_then(Value::as_u64).unwrap_or(0).to_string();
     if answer.get_bool("shipped") != Some(true) {
         return format!(

@@ -22,11 +22,11 @@ use super::remix::{self, BADGE_SVG, run_quiet};
 use super::scaffold;
 
 /// The GitHub topic cmux.com's crawler searches (the one `ext search` lists).
-pub(super) use super::share::TOPIC;
+pub use super::share::TOPIC;
 
 /// `ext share`'s options.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ShareOptions {
+pub struct ShareOptions {
     pub dir: PathBuf,
     /// `--name`: the repository's name; none is the extension's name.
     pub name: Option<String>,
@@ -38,7 +38,7 @@ pub(super) struct ShareOptions {
 
 /// What `ext share` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Shared {
+pub enum Shared {
     /// Published: `OWNER/REPO`, and whether the repository already was the folder's.
     Published { owner: String, repo: String, private: bool, updated: bool },
     /// GitHub is not connected; the folder is kept. `step` connects it.
@@ -46,12 +46,12 @@ pub(super) enum Shared {
 }
 
 /// The README badge for `owner/repo`, exactly as cmux.com documents it.
-pub(super) fn badge(owner: &str, repo: &str) -> String {
+pub fn badge(owner: &str, repo: &str) -> String {
     format!("[![Get it on cmux]({BADGE_SVG})](https://cmux.com/extensions/{owner}/{repo})")
 }
 
 /// `readme` with the badge for `owner/repo` under its first heading (any other badge line goes).
-pub(super) fn with_badge(readme: &str, owner: &str, repo: &str, title: &str) -> String {
+pub fn with_badge(readme: &str, owner: &str, repo: &str, title: &str) -> String {
     let badge = badge(owner, repo);
     let mut lines: Vec<String> =
         readme.lines().filter(|line| !line.contains(BADGE_SVG)).map(str::to_string).collect();
@@ -74,7 +74,7 @@ pub(super) fn with_badge(readme: &str, owner: &str, repo: &str, title: &str) -> 
 }
 
 impl Shared {
-    pub(super) fn to_json(&self, dir: &Path) -> Value {
+    pub fn to_json(&self, dir: &Path) -> Value {
         match self {
             Shared::Published { owner, repo, private, updated } => json!({
                 "ok": true,
@@ -104,7 +104,7 @@ impl Shared {
         }
     }
 
-    pub(super) fn text(&self, dir: &Path) -> String {
+    pub fn text(&self, dir: &Path) -> String {
         match self {
             Shared::Published { owner, repo, private, updated } => {
                 let mut out = format!(
@@ -175,7 +175,7 @@ fn exists(gh: &Path, slug: &str) -> bool {
 
 /// Runs `ext share`. An error is a problem with the folder (no manifest, invalid) or a failed
 /// `gh` / `git` step after the login was found.
-pub(super) fn share(options: &ShareOptions) -> Result<Shared, String> {
+pub fn share(options: &ShareOptions) -> Result<Shared, String> {
     let dir = &options.dir;
     for file in remix::MANIFESTS {
         if std::fs::symlink_metadata(dir.join(file)).is_ok_and(|meta| meta.file_type().is_symlink())
@@ -332,6 +332,6 @@ pub(super) fn share(options: &ShareOptions) -> Result<Shared, String> {
 
 /// Whether `dir` sits in a git repository with an `origin` remote (then `ext share` prints its
 /// link instead of making a new repository).
-pub(super) fn has_origin(dir: &Path) -> bool {
+pub fn has_origin(dir: &Path) -> bool {
     dir.is_dir() && run_quiet(git(dir).args(["remote", "get-url", "origin"])).is_ok()
 }

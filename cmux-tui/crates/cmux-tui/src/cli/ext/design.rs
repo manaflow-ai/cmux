@@ -58,7 +58,7 @@ const SURFACES: [(&str, [f64; 3]); 2] = [("light", [1.0, 1.0, 1.0]), ("dark", [0
 
 /// One design finding: which check, the node it is about, and what to do.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Finding {
+pub struct Finding {
     pub check: &'static str,
     /// The node's outline line (`scene.rs`), so it can be found in `ext shot`'s outline.
     pub node: Option<String>,
@@ -69,13 +69,13 @@ pub(super) struct Finding {
 }
 
 impl Finding {
-    pub(super) fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         json!({ "check": self.check, "node": self.node, "message": self.message,
                 "fix": self.fix, "count": self.count })
     }
 
     /// `check: message (N nodes): fix`, then the node.
-    pub(super) fn text(&self) -> String {
+    pub fn text(&self) -> String {
         let count = if self.count > 1 { format!(" ({} nodes)", self.count) } else { String::new() };
         let node = self.node.as_deref().map(|n| format!("\n    at {n}")).unwrap_or_default();
         format!("{}: {}{count}\n    fix: {}{node}", self.check, self.message, self.fix)
@@ -84,27 +84,26 @@ impl Finding {
 
 /// What the scene is drawn as: a widget tile checks line limits too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Surface {
+pub enum Surface {
     Widget,
     Other,
 }
 
 impl Surface {
     /// The surface the interface `ext dev` probed draws on.
-    pub(super) fn of(interface: &str) -> Self {
+    pub fn of(interface: &str) -> Self {
         if interface == "cmux.widget/1" { Self::Widget } else { Self::Other }
     }
 }
 
 /// The design findings for the scene `batches` build against cmux's system.
-#[cfg(test)]
-pub(super) fn check(batches: &[&Value], surface: Surface) -> Vec<Finding> {
+pub fn check(batches: &[&Value], surface: Surface) -> Vec<Finding> {
     check_in(batches, surface, &System::cmux())
 }
 
 /// The design findings for the scene `batches` build against `system`: node findings in
 /// outline order, then the per-view counts (`type-roles`, `accents`).
-pub(super) fn check_in(batches: &[&Value], surface: Surface, system: &System) -> Vec<Finding> {
+pub fn check_in(batches: &[&Value], surface: Surface, system: &System) -> Vec<Finding> {
     let (root, nodes) = scene::apply(batches);
     let Some(root) = root else { return Vec::new() };
     let mut findings = Findings::default();
@@ -177,7 +176,7 @@ pub(super) fn check_in(batches: &[&Value], surface: Surface, system: &System) ->
 }
 
 /// The text lines `ext dev` prints for `findings`, capped.
-pub(super) fn lines(findings: &[Finding]) -> Vec<String> {
+pub fn lines(findings: &[Finding]) -> Vec<String> {
     let mut lines: Vec<String> = findings.iter().take(MAX_FINDINGS).map(Finding::text).collect();
     if findings.len() > MAX_FINDINGS {
         lines.push(format!("… {} more (--json lists them all)", findings.len() - MAX_FINDINGS));
@@ -187,7 +186,7 @@ pub(super) fn lines(findings: &[Finding]) -> Vec<String> {
 
 /// The scenes a recorded file holds, by name: one JSON array of ops (named for the file), or
 /// an object of them (a gallery fixture), or of `{ops}` (a store preview's states).
-pub(super) fn scenes_in(file: &str, value: &Value) -> Vec<(String, Value)> {
+pub fn scenes_in(file: &str, value: &Value) -> Vec<(String, Value)> {
     match value {
         Value::Array(_) => vec![(file.to_string(), value.clone())],
         Value::Object(map) => map
@@ -203,7 +202,7 @@ pub(super) fn scenes_in(file: &str, value: &Value) -> Vec<(String, Value)> {
 
 /// `ext design FILE... [--widget] [--json]`: each recorded scene's findings. Exit 0 when none
 /// warns, 1 when one does, 4 when a file does not read as scenes.
-pub(super) fn run(
+pub fn run(
     files: &[std::path::PathBuf],
     surface: Surface,
     system: &System,
@@ -266,7 +265,7 @@ pub(super) fn run(
 /// scenes, against its own system. Any warning refuses the listing; `ext dev` never fails a
 /// load on one (an author mid-edit is never blocked).
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Listing {
+pub struct Listing {
     /// Each recorded scene's name and its findings, in the file's order.
     pub scenes: Vec<(String, Vec<Finding>)>,
     /// Why the folder cannot be checked (no recorded scenes, a file that does not ship), or
@@ -279,17 +278,17 @@ pub(super) struct Listing {
 
 impl Listing {
     /// Clean: every recorded scene was checked and none warns.
-    pub(super) fn ok(&self) -> bool {
+    pub fn ok(&self) -> bool {
         self.missing.is_none() && self.scenes.iter().all(|(_, findings)| findings.is_empty())
     }
 
     /// The warnings, as one count.
-    pub(super) fn warnings(&self) -> usize {
+    pub fn warnings(&self) -> usize {
         self.scenes.iter().map(|(_, findings)| findings.len()).sum()
     }
 
     /// One line for `ext publish`'s check list: what was checked, or the refusal and its fix.
-    pub(super) fn summary(&self) -> String {
+    pub fn summary(&self) -> String {
         if let Some(missing) = &self.missing {
             return missing.clone();
         }
@@ -308,7 +307,7 @@ impl Listing {
     }
 
     /// The refusal in full: each warned scene and its findings with their fixes.
-    pub(super) fn details(&self) -> Vec<String> {
+    pub fn details(&self) -> Vec<String> {
         let mut out = Vec::new();
         for (scene, findings) in &self.scenes {
             if findings.is_empty() {
@@ -322,7 +321,7 @@ impl Listing {
         out
     }
 
-    pub(super) fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         json!({
             "ok": self.ok(),
             "missing": self.missing,
@@ -337,7 +336,7 @@ impl Listing {
 }
 
 /// The recorded scenes' file, in an extension folder (`ext shot --record` writes it).
-pub(super) const RECORDED: &str = super::shot::RECORDED;
+pub const RECORDED: &str = super::shot::RECORDED;
 
 /// Whether the manifest's `files` ship `rel` in the package (no `files`: every non-source file
 /// does, as `dev::package_files` reads it).
@@ -366,7 +365,7 @@ fn surface_of(name: &str, drawn: Option<&str>) -> Surface {
 /// used, so the check here and on the unpacked release agree: an unshipped `cmux-design.json`
 /// is left out (and the listing says so). An extension that draws no view (a command, an
 /// opener) has nothing to check and passes.
-pub(super) fn listing(dir: &std::path::Path, manifest: &Value) -> Listing {
+pub fn listing(dir: &std::path::Path, manifest: &Value) -> Listing {
     let drawn = super::dev::view_interface(manifest);
     let missing = |why: String| Listing { scenes: Vec::new(), missing: Some(why), note: None };
     let path = dir.join(RECORDED);
@@ -436,7 +435,7 @@ pub(super) fn listing(dir: &std::path::Path, manifest: &Value) -> Listing {
 
 /// `ext design --listing DIR [--json]`: [`listing`] for a folder; exit 0 clean, 1 refused,
 /// 4 when the folder has no manifest.
-pub(super) fn run_listing(dir: &std::path::Path, json_out: bool) -> i32 {
+pub fn run_listing(dir: &std::path::Path, json_out: bool) -> i32 {
     let manifest = ["cmux-app.json", "cmux-app.v2.json"]
         .iter()
         .find_map(|file| std::fs::read_to_string(dir.join(file)).ok())
@@ -677,7 +676,7 @@ fn over(fg: [f64; 3], alpha: f64, bg: [f64; 3]) -> [f64; 3] {
     drawn
 }
 
-fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
     let luminance = |c: [f64; 3]| {
         let lin = |v: f64| if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
         0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
@@ -687,6 +686,3 @@ fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
     (hi + 0.05) / (lo + 0.05)
 }
 
-#[cfg(test)]
-#[path = "design_tests.rs"]
-mod tests;

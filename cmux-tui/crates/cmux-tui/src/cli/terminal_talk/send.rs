@@ -61,8 +61,8 @@ use super::reply::{self, Reply};
 use super::roster::{self, AgentState};
 use cmux_json::JsonSet as _;
 
-pub(in crate::cli) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
-pub(in crate::cli) const DEFAULT_SETTLE: Duration = Duration::from_secs(3);
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
+pub const DEFAULT_SETTLE: Duration = Duration::from_secs(3);
 const DEFAULT_ENTER_DELAY: Duration = Duration::from_millis(300);
 /// How long a hook agent may take to report a submitted prompt. Measured on
 /// `sr2 claude` under load 150 (W5-R real build): 116-897 ms from Enter to
@@ -82,7 +82,7 @@ const REPLY_LINES: u32 = 400;
 const REPLY_LINES_MAX: u32 = 2_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::cli) enum Wait {
+pub enum Wait {
     Idle,
     Prompt,
     None,
@@ -108,7 +108,7 @@ impl Wait {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(in crate::cli) struct SendRequest {
+pub struct SendRequest {
     pub target: String,
     pub text: String,
     pub wait: Wait,
@@ -129,7 +129,7 @@ pub(in crate::cli) struct SendRequest {
 }
 
 impl SendRequest {
-    pub(in crate::cli) fn new(target: String, text: String) -> Self {
+    pub fn new(target: String, text: String) -> Self {
         Self {
             target,
             text,
@@ -149,7 +149,7 @@ impl SendRequest {
 
 /// The one daemon call a send makes: a unary resource request. Every MCP
 /// [`Backend`] is one; tests fake it.
-pub(in crate::cli) trait Daemon {
+pub trait Daemon {
     fn request(&self, session: Option<&str>, plan: RequestPlan) -> Result<Value, CallFailure>;
 }
 
@@ -161,7 +161,7 @@ impl<B: Backend> Daemon for B {
 
 /// A failed send, and the exit code the CLI gives it.
 #[derive(Debug)]
-pub(in crate::cli) struct SendFailure {
+pub struct SendFailure {
     pub failure: CallFailure,
     pub exit: i32,
 }
@@ -188,7 +188,7 @@ impl From<CallFailure> for SendFailure {
 }
 
 /// A daemon request from CLI words with plain ids (no name lookup).
-fn plan(words: &[&str]) -> Result<RequestPlan, SendFailure> {
+pub fn plan(words: &[&str]) -> Result<RequestPlan, SendFailure> {
     let words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
     match command::parse(&words, Surface::CmuxTui) {
         Ok(CommandPlan::Protocol(plan)) => Ok(*plan),
@@ -262,7 +262,7 @@ pub(in crate::cli) fn snapshot<B: Daemon + ?Sized>(
 /// `tab_` id it shows in, `current` (the caller's terminal), an exact title,
 /// or (when no title matches) an agent name or unique tab name
 /// (agent_names.rs).
-pub(in crate::cli) fn find_terminal<'a>(
+pub fn find_terminal<'a>(
     snapshot: &'a Value,
     target: &str,
 ) -> Result<&'a Value, SendFailure> {
@@ -330,7 +330,7 @@ pub(in crate::cli) fn find_terminal<'a>(
 
 /// One look at the terminal while the wait runs.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(in crate::cli) struct Sample {
+pub struct Sample {
     /// The screen's revision, or its text when the revision is absent.
     pub screen: String,
     /// A fresh agent record or a program status says `working`, progress
@@ -351,7 +351,7 @@ pub(in crate::cli) struct Sample {
 
 /// The wait's verdict on the samples so far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::cli) enum Verdict {
+pub enum Verdict {
     Pending,
     Done(AgentState),
     Exited,
@@ -361,7 +361,7 @@ pub(in crate::cli) enum Verdict {
 
 /// The wait after Enter: [`Settle::observe`] each sample with its time.
 #[derive(Debug)]
-pub(in crate::cli) struct Settle {
+pub struct Settle {
     wait: Wait,
     settle: Duration,
     sent_at: Instant,
@@ -374,7 +374,7 @@ pub(in crate::cli) struct Settle {
 }
 
 impl Settle {
-    pub(in crate::cli) fn new(wait: Wait, settle: Duration, sent_at: Instant) -> Self {
+    pub fn new(wait: Wait, settle: Duration, sent_at: Instant) -> Self {
         Self {
             wait,
             settle,
@@ -389,17 +389,17 @@ impl Settle {
     /// The wait of a send to an agent that reports every prompt it takes:
     /// [`Verdict::Stalled`] when no report came within `stall`, and never
     /// idle before a report came.
-    pub(in crate::cli) fn expecting_report(self, stall: Duration) -> Self {
+    pub fn expecting_report(self, stall: Duration) -> Self {
         Self { stall: Some(stall), ..self }
     }
 
     /// Whether the agent reported since the send.
-    pub(in crate::cli) fn reported(&self) -> bool {
+    pub fn reported(&self) -> bool {
         self.reported
     }
 
     /// The verdict after `sample`, taken at `now` (the caller's clock).
-    pub(in crate::cli) fn observe(&mut self, sample: &Sample, now: Instant) -> Verdict {
+    pub fn observe(&mut self, sample: &Sample, now: Instant) -> Verdict {
         self.reported |= sample.agent_reported;
         let verdict = self.observe_screen(sample, now);
         let Some(stall) = self.stall.filter(|_| !self.reported) else { return verdict };
@@ -449,7 +449,7 @@ impl Settle {
 
 /// A [`Sample`] from the terminal record, its agent records and its
 /// screen. Agent records older than `sent_ms` neither hold nor end the wait.
-pub(in crate::cli) fn sample(
+pub fn sample(
     terminal: &Value,
     agents: &[Value],
     screen: &Value,
@@ -560,7 +560,7 @@ pub(in crate::cli) fn exit_status(last: &Value) -> Option<i64> {
 }
 
 /// Sends `request` and waits as it asks; the result is the send receipt.
-pub(in crate::cli) fn run<B: Daemon + ?Sized>(
+pub fn run<B: Daemon + ?Sized>(
     backend: &B,
     session: Option<&str>,
     request: &SendRequest,
@@ -572,7 +572,7 @@ pub(in crate::cli) fn run<B: Daemon + ?Sized>(
 
 /// [`run`] on `clock`: the Enter delay, the polls and the stall limit use it
 /// (tests pass a fake one). Agent record times still compare with unix ms.
-pub(in crate::cli) fn run_on<B: Daemon + ?Sized>(
+pub fn run_on<B: Daemon + ?Sized>(
     backend: &B,
     session: Option<&str>,
     request: &SendRequest,
@@ -812,12 +812,12 @@ struct Waited {
 
 /// Whether this daemon joins soft wraps on reads (`terminal-read-unwrap-v1`);
 /// learned from the first read, which an older daemon refuses.
-struct Reads {
+pub struct Reads {
     unwrap: Cell<Option<bool>>,
 }
 
 impl Reads {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self { unwrap: Cell::new(None) }
     }
 

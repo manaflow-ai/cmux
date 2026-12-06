@@ -22,10 +22,9 @@ use zeroize::Zeroizing;
 use super::inference_gateway::TokenSource;
 use super::{OutputMode, UsageError};
 
-/// The API token a script exports (`export CMUX_TOKEN=cmux_pat_…`).
-pub(crate) const API_TOKEN_ENV: &str = "CMUX_TOKEN";
-/// The person's own access token (`cmux auth token`), the older name every Cloud command reads.
-pub(crate) const ACCESS_TOKEN_ENV: &str = "CMUX_CLOUD_ACCESS_TOKEN";
+pub(crate) use cmux_tui_support::platform_client::{
+    ACCESS_TOKEN_ENV, API_TOKEN_ENV, env_credential,
+};
 /// Every cmux API token starts with this.
 pub(crate) const TOKEN_PREFIX: &str = "cmux_pat_";
 
@@ -34,15 +33,6 @@ pub(super) const SCOPES: [&str; 3] = ["machines", "chats", "usage"];
 const DEFAULT_EXPIRY_DAYS: u32 = 90;
 const MAX_EXPIRY_DAYS: u32 = 365;
 const TIMEOUT: Duration = Duration::from_secs(30);
-
-/// The caller's own cmux credential from the environment: `CMUX_CLOUD_ACCESS_TOKEN`, else
-/// `CMUX_TOKEN` (an API token, or an access token exported from `cmux auth token`). `None` when
-/// neither holds one; the command then asks the signed-in app.
-pub(crate) fn env_credential(env: impl Fn(&str) -> Option<String>) -> Option<String> {
-    [ACCESS_TOKEN_ENV, API_TOKEN_ENV]
-        .into_iter()
-        .find_map(|key| env(key).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()))
-}
 
 pub(super) const USAGE: &str = "\
 usage: cmux token create NAME|--name=NAME [--scope=machines --scope=chats ...]

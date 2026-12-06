@@ -18,7 +18,7 @@ use cmux_cloud_start_core::machine_repo::{self, Invalid, Repo};
 
 /// A parsed `ext add` source.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Source {
+pub enum Source {
     /// An extension folder on this Mac.
     Folder(PathBuf),
     /// A repository; `tail` is the path after `/tree/` (a ref, then maybe a folder) or after `@`,
@@ -28,7 +28,7 @@ pub(super) enum Source {
 
 /// Reads `raw`: an existing folder (or one written as a path) is a folder; anything else must
 /// name a repository.
-pub(super) fn parse(raw: &str, cwd: &Path) -> Result<Source, String> {
+pub fn parse(raw: &str, cwd: &Path) -> Result<Source, String> {
     let raw = raw.trim();
     let looks_like_path = raw.starts_with('/') || raw.starts_with('.') || raw.starts_with('~');
     let local = match raw.strip_prefix("~/") {
@@ -79,7 +79,7 @@ pub(super) fn parse(raw: &str, cwd: &Path) -> Result<Source, String> {
 
 /// `url` with any login or token between `://` and `@` left out, for messages: a remote such as
 /// `https://user:token@host/owner/name` must never reach output or logs as written.
-pub(super) fn redact_login(url: &str) -> String {
+pub fn redact_login(url: &str) -> String {
     if let Some((scheme, rest)) = url.split_once("://") {
         let (authority, path) = match rest.find(['/', '?', '#']) {
             Some(end) => rest.split_at(end),
@@ -137,7 +137,7 @@ fn clean_subdir(path: &str) -> Result<String, String> {
 }
 
 /// Where `repo` is cloned: `CACHE/extensions/HOST/OWNER/NAME`, `CACHE` being [`user_cache`].
-pub(super) fn cache_dir(cache: &Path, repo: &Repo) -> PathBuf {
+pub fn cache_dir(cache: &Path, repo: &Repo) -> PathBuf {
     let mut dir = cache.join("extensions").join(&repo.host);
     dir.extend(repo.owner.split('/'));
     dir.join(&repo.name)
@@ -145,13 +145,13 @@ pub(super) fn cache_dir(cache: &Path, repo: &Repo) -> PathBuf {
 
 /// cmux NEXT's own cache folder ([`cmux_config::cache_dir`]), never cmux Classic's
 /// `~/.cache/cmux` on macOS.
-pub(super) fn user_cache() -> Option<PathBuf> {
+pub fn user_cache() -> Option<PathBuf> {
     cmux_config::cache_dir()
 }
 
 /// What a fetch checked out.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Fetched {
+pub struct Fetched {
     /// The clone.
     pub clone: PathBuf,
     /// The extension's folder in it (the clone itself, or a folder inside).
@@ -166,7 +166,7 @@ pub(super) struct Fetched {
 /// Clones `url` into `clone` (or fetches the clone already there), checks out the commit `tail`
 /// names (detached), and finds the extension's folder. `url` must come from [`parse`] (an https
 /// URL); tests pass a local one.
-pub(super) fn fetch(
+pub fn fetch(
     url: &str,
     tail: &[String],
     subdir: Option<&str>,
@@ -238,7 +238,7 @@ pub(super) fn fetch(
 /// part of `tail` that is a branch, tag or commit is the ref (a branch name may hold `/`), the
 /// rest is the folder. Full commit IDs are object pins, never ref names. An empty `tail`
 /// is the default branch.
-pub(super) fn resolve(
+pub fn resolve(
     tail: &[String],
     commit_of: impl Fn(&str) -> Option<String>,
 ) -> Option<(String, Option<String>, Option<String>)> {
@@ -273,7 +273,7 @@ pub(super) fn resolve(
 
 /// `git ARGS` (in `dir` when given) with no prompt: a repository that needs a login fails at once.
 /// Err: what git said.
-pub(super) fn git<I, S>(dir: Option<&Path>, args: I) -> Result<String, String>
+pub fn git<I, S>(dir: Option<&Path>, args: I) -> Result<String, String>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,

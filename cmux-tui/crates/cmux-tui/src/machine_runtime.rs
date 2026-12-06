@@ -12,12 +12,9 @@ use crate::machine::{
 };
 use crate::session::{RemoteSession, Session};
 // The ssh config reader lives in acpmux, which lists the hosts for `_acpmux/machine_candidates` too.
-pub(crate) use acpmux::ssh_config_hosts::{SshConfigHost, ssh_config_hosts, ssh_config_targets};
+pub(crate) use acpmux::ssh_config_hosts::ssh_config_hosts;
 
-/// Provider-backed machine keys grow upward from one. Client-local overlay
-/// keys live in the upper half so the two process-local catalogs cannot
-/// collide without changing the provider protocol.
-pub(crate) const CLIENT_MACHINE_KEY_START: u64 = 1 << 63;
+pub(crate) use crate::machine::CLIENT_MACHINE_KEY_START;
 
 #[derive(Debug, Clone)]
 struct Entry {

@@ -24,14 +24,14 @@ use super::{AppCommand, GlobalArgs, Options, UsageError};
 use crate::localization::AppControlMessages;
 
 /// The app method (AgentChatPerfControl.swift registers it in every build).
-pub(super) const METHOD: &str = "agent.chat.perf";
-pub(super) const MAX_SECONDS: u64 = 60;
-pub(super) const DEFAULT_SECONDS: u64 = 5;
+pub const METHOD: &str = "agent.chat.perf";
+pub const MAX_SECONDS: u64 = 60;
+pub const DEFAULT_SECONDS: u64 = 5;
 /// The app answers within the capture plus 15 s; the CLI waits a little longer.
 const MARGIN: Duration = Duration::from_secs(20);
 
 /// `rest` starts with `chat`.
-pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
+pub fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     let messages = &crate::localization::catalog().app_control.chat_perf;
     if rest.get(1).map(String::as_str) != Some("perf") {
         return Err(UsageError::new(messages.usage));
@@ -60,7 +60,7 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
 }
 
 /// Calls `agent.chat.perf` and prints its report (`--json`) or the summary.
-pub(super) fn run(
+pub fn run(
     global: &GlobalArgs,
     stream: &mut UnixStream,
     params: Value,
@@ -89,7 +89,7 @@ pub(super) fn run(
 const PAGE_SOURCE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Calls `agent.chat.perf {"page_source": true}` and prints the counts (`--json`) or the summary.
-pub(super) fn run_page_source(global: &GlobalArgs, stream: &mut UnixStream, params: Value) -> i32 {
+pub fn run_page_source(global: &GlobalArgs, stream: &mut UnixStream, params: Value) -> i32 {
     match super::wait::request(global, stream, METHOD, &params, Some(PAGE_SOURCE_TIMEOUT)) {
         Ok(Ok(report)) => match global.output {
             OutputMode::Human => {
@@ -134,7 +134,7 @@ fn reasons(map: &Value) -> Option<String> {
 
 /// The summary `cmux app chat perf --page-source` prints without `--json`. An app from before the
 /// counts answers with a capture refusal or an object without `page_source`; that says so.
-pub(super) fn page_source_human(report: &Value, catalog: &AppControlMessages) -> String {
+pub fn page_source_human(report: &Value, catalog: &AppControlMessages) -> String {
     let messages = &catalog.chat_perf;
     let counts = &report["page_source"];
     let mut out = String::new();
@@ -211,7 +211,7 @@ fn fill(template: &str, pairs: &[(&str, String)]) -> String {
 }
 
 /// The summary `cmux app chat perf` prints without `--json`.
-pub(super) fn human(report: &Value, catalog: &AppControlMessages) -> String {
+pub fn human(report: &Value, catalog: &AppControlMessages) -> String {
     let messages = &catalog.chat_perf;
     let mut out = String::new();
     let _ = writeln!(
@@ -488,6 +488,3 @@ fn owners(out: &mut String, report: &Value, catalog: &AppControlMessages) {
     }
 }
 
-#[cfg(test)]
-#[path = "chat_perf_tests.rs"]
-mod tests;

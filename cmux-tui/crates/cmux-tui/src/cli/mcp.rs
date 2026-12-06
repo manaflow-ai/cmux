@@ -84,19 +84,19 @@ use super::{GlobalArgs, OutputMode};
 use action_tools::ActionTool;
 use code_mode::computer_use::TERMINAL_AGENT_ENV;
 use transport::Prefix;
-pub(super) use transport::{CallFailure, FailureKind};
+pub use transport::{CallFailure, FailureKind};
 
 /// Runs one daemon request for the agent composite surface. The composite
 /// surface uses the same socket discovery, routing, idempotency and deadline
 /// handling as MCP without exposing the transport plumbing to the CLI module.
 #[cfg(unix)]
-pub(super) fn agent_resource(global: &GlobalArgs, plan: RequestPlan) -> Result<Value, Value> {
+pub fn agent_resource(global: &GlobalArgs, plan: RequestPlan) -> Result<Value, Value> {
     transport::resource(global, plan, &[]).map_err(agent_failure_value)
 }
 
 /// Runs one app control request for the agent composite surface.
 #[cfg(unix)]
-pub(super) fn agent_app(
+pub fn agent_app(
     global: &GlobalArgs,
     method: &str,
     params: Value,
@@ -109,15 +109,15 @@ pub(super) fn agent_app(
 
 /// The CLI's transport as a `Backend`, so the agent composite surface runs
 /// one code path for the CLI and for MCP tools.
-pub(super) fn cli_backend(global: GlobalArgs) -> impl Backend {
+pub fn cli_backend(global: GlobalArgs) -> impl Backend {
     LiveBackend { global }
 }
 
-pub(super) fn workflow_run(global: GlobalArgs, run_id: String, generation: u64) -> i32 {
+pub fn workflow_run(global: GlobalArgs, run_id: String, generation: u64) -> i32 {
     workflow::run(global, run_id, generation)
 }
 
-pub(super) fn workflow_command(global: GlobalArgs, arguments: Value) -> i32 {
+pub fn workflow_command(global: GlobalArgs, arguments: Value) -> i32 {
     let output = global.output;
     let mut server = Server::new(LiveBackend { global }, None);
     server.allowed = allowed_tools(std::env::var_os(ALLOWED_TOOLS_ENV));
@@ -143,7 +143,7 @@ pub(super) fn workflow_command(global: GlobalArgs, arguments: Value) -> i32 {
 /// `cmux cloud chat …` and `cmux cloud computer …` (cloud_agent.rs): the `cloud_*` tool `name`
 /// with `arguments`, run by the same code as the MCP tool, answered as its tool result.
 #[cfg(unix)]
-pub(super) fn cloud_tool(global: GlobalArgs, name: &str, arguments: &Map<String, Value>) -> Value {
+pub fn cloud_tool(global: GlobalArgs, name: &str, arguments: &Map<String, Value>) -> Value {
     let backend = LiveBackend { global };
     cloud_tools::run(&backend, name, arguments, super::app::action_origin()).unwrap_or_else(|| {
         tool_error(envelope(v2_tools::invalid(format!("no cloud tool {name}")), "not_run", None))
@@ -153,7 +153,7 @@ pub(super) fn cloud_tool(global: GlobalArgs, name: &str, arguments: &Map<String,
 /// A failed owner call as the CLI prints it: the owner's error with its
 /// `state` and idempotency key in `details`.
 #[cfg(unix)]
-pub(super) fn agent_failure_value(failure: CallFailure) -> Value {
+pub fn agent_failure_value(failure: CallFailure) -> Value {
     let mut error = failure.error;
     if let Some(object) = error.as_object_mut() {
         let details = object.entry("details").or_insert_with(|| Value::Object(Map::new()));
@@ -170,13 +170,13 @@ pub(super) fn agent_failure_value(failure: CallFailure) -> Value {
 /// The largest JSON-RPC line read from the client.
 const MAX_MESSAGE_BYTES: usize = 8 << 20;
 /// The largest tool result; a larger page is cut and says where to go on.
-pub(super) const MAX_RESULT_BYTES: usize = 256 << 10;
+pub const MAX_RESULT_BYTES: usize = 256 << 10;
 
 const INSTRUCTIONS: &str = acpmux::agent_tools::prompt_sources::BASE_INSTRUCTIONS;
 
 /// A catalog entry that is not a tool, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Exclusion {
+pub struct Exclusion {
     pub kind: &'static str,
     pub name: String,
     pub reason: String,
@@ -190,7 +190,7 @@ impl Exclusion {
 
 /// Where tool calls go: the session daemon, the app and the browser host.
 /// Tests replace it.
-pub(super) trait Backend {
+pub trait Backend {
     /// Global routing carried into a manual CLI replay of a read.
     fn cli_globals(&self) -> GlobalArgs {
         GlobalArgs::default()
@@ -375,10 +375,10 @@ pub(super) trait Backend {
 }
 
 /// A daemon request sent from its own thread ([`Backend::resource_job`]).
-pub(super) type ResourceJob =
+pub type ResourceJob =
     Box<dyn FnOnce(RequestPlan, Vec<Prefix>) -> Result<Value, CallFailure> + Send>;
 /// `agents_wait` run from its own thread ([`Backend::agent_wait_job`]).
-pub(super) type AgentWaitJob =
+pub type AgentWaitJob =
     Box<dyn FnOnce(Map<String, Value>, Option<agent_wait_tool::Progress>) -> Value + Send>;
 
 /// The CLI's transport, with the CLI's global options.
@@ -388,7 +388,7 @@ struct LiveBackend {
 
 impl LiveBackend {
     /// The global options with the call's session.
-    fn routed(&self, session: Option<&str>) -> Result<GlobalArgs, CallFailure> {
+    pub fn routed(&self, session: Option<&str>) -> Result<GlobalArgs, CallFailure> {
         let mut global = self.global.clone();
         if let Some(session) = session
             && global.session.as_deref() != Some(session)
@@ -573,14 +573,14 @@ impl Backend for LiveBackend {
 }
 
 /// `cmux [global options] mcp …`; `None` when `args` names another scope.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+pub fn run_if_requested(args: &[String]) -> Option<i32> {
     let (global, command_args) = super::parse_globals(args).ok()?;
     let (scope, rest) = command_args.split_first()?;
     (scope == "mcp").then(|| run(global, rest))
 }
 
 /// `cmux [global options] mcp <command>`.
-fn run(global: GlobalArgs, args: &[String]) -> i32 {
+pub fn run(global: GlobalArgs, args: &[String]) -> i32 {
     let usage = messages::messages().usage;
     match args {
         [flag] if matches!(flag.as_str(), "-h" | "--help" | "help") => {
@@ -605,7 +605,7 @@ const AGENT_SESSION_ENV: &str = "CMUX_AGENT_SESSION";
 
 /// Who started this `serve`, by the env acpmux gives the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Caller {
+pub enum Caller {
     /// A client outside cmux's agent chats (a terminal agent, another app).
     Outside,
     /// An agent chat cmux started (`CMUX_AGENT_SESSION` set): also a server a
@@ -628,7 +628,7 @@ pub(super) enum Caller {
 /// inherits the chat's. The env is no security boundary: the same process
 /// can run the cmux CLI. The setting is the person's switch for their
 /// agents, not a sandbox.
-pub(super) fn refusal(path: &std::path::Path) -> Option<String> {
+pub fn refusal(path: &std::path::Path) -> Option<String> {
     let set = |key: &str| std::env::var_os(key).is_some_and(|v| !v.is_empty());
     // An agent cmux started: a chat (`CMUX_AGENT_SESSION`), or a Codex cmux started whose
     // person's own `cmux` entry it told the answer (`CMUX_AGENT_TOOLS_ANSWER`; the terminal shim).
@@ -687,13 +687,13 @@ fn refusal_for(
 /// The settings file, and whether it turns `serve` on for a client outside
 /// a cmux agent chat (Claude Code or Codex started in a terminal), or why
 /// it cannot be read (`cmux setup mcp`).
-pub(super) fn outside_chats() -> (PathBuf, Result<bool, String>) {
+pub fn outside_chats() -> (PathBuf, Result<bool, String>) {
     let path = config::path();
     let on = config::setting(&path).map(|setting| setting == Some(true));
     (path, on)
 }
 
-fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
+pub fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
     let path = config::path();
     let terminal_agent = std::env::var_os(TERMINAL_AGENT_ENV).is_some_and(|v| v == "1");
     let mut config = Some(path.clone());
@@ -822,7 +822,7 @@ fn history_text(mut value: Value) -> Value {
 
 /// The stdio JSON-RPC server: one request per line, answered in order, but for a proxied
 /// server's call and a wait (`Server::detached_wait`), which answer from their own threads.
-pub(super) struct Server<B> {
+pub struct Server<B> {
     backend: B,
     /// The settings file to check before every call; `None` lists only.
     config: Option<PathBuf>,
@@ -885,7 +885,7 @@ pub(super) struct Server<B> {
 }
 
 impl<B: Backend> Server<B> {
-    pub(super) fn new(backend: B, config: Option<PathBuf>) -> Self {
+    pub fn new(backend: B, config: Option<PathBuf>) -> Self {
         Self {
             backend,
             config,
@@ -918,7 +918,7 @@ impl<B: Backend> Server<B> {
     }
 
     /// Answers each line of `input` on `output` until stdin closes.
-    pub(super) fn run(&mut self, mut input: impl BufRead, output: &watch::Output) -> i32 {
+    pub fn run(&mut self, mut input: impl BufRead, output: &watch::Output) -> i32 {
         self.notes = Some(output.clone());
         let mut line = Vec::new();
         loop {
@@ -959,7 +959,7 @@ impl<B: Backend> Server<B> {
     }
 
     /// One JSON-RPC message; `None` for a notification or a client response.
-    pub(super) fn handle(&mut self, message: &Value) -> Option<Value> {
+    pub fn handle(&mut self, message: &Value) -> Option<Value> {
         let Some(object) = message.as_object() else {
             return Some(error_response(Value::Null, -32600, "expected a JSON-RPC object"));
         };
@@ -1118,7 +1118,7 @@ impl<B: Backend> Server<B> {
     /// Every tool: the daemon operations, the browser host's REPL ops,
     /// `window_list`, `agents_snapshot`, `agents_doctor`, `render`, and the app's CLI actions
     /// when the app answers.
-    pub(super) fn list(&mut self) -> Vec<Value> {
+    pub fn list(&mut self) -> Vec<Value> {
         if !self.computer_use_only {
             self.refresh_actions();
             self.refresh_app_ops();
@@ -1131,7 +1131,7 @@ impl<B: Backend> Server<B> {
 
     /// [`Self::list`] from the actions and proxied tools as last read,
     /// asking nothing again.
-    fn listed(&self) -> Vec<Value> {
+    pub fn listed(&self) -> Vec<Value> {
         let mut tools = tool_list::first_party();
         tools.extend(self.actions.iter().map(ActionTool::descriptor_json));
         // An extension's op never takes a cmux tool's name.
@@ -2030,7 +2030,7 @@ fn error_response(id: Value, code: i64, message: &str) -> Value {
 /// array as `{items}`), cut to `MAX_RESULT_BYTES`. A change (`applied`)
 /// whose result does not fit still reports success, so a client never
 /// retries a change that applied.
-pub(super) fn success(value: Value, applied: bool) -> Value {
+pub fn success(value: Value, applied: bool) -> Value {
     let value = match value {
         Value::Object(_) => value,
         Value::Array(items) => json!({ "items": items }),
@@ -2110,7 +2110,7 @@ fn envelope(error: Value, state: &str, idempotency_key: Option<&str>) -> Value {
     envelope
 }
 
-pub(super) fn failure_result(failure: CallFailure) -> Value {
+pub fn failure_result(failure: CallFailure) -> Value {
     // An owner that says whether the run started (the app's `busy` and
     // `timeout`) decides the state. So does one that says it decided the refusal
     // itself (`rejected`: a pane that cannot split): the app marks that `not_run`

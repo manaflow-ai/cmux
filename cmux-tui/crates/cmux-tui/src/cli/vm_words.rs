@@ -19,14 +19,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::Value;
 
 /// Set on this binary's own step subprocesses: they read the app's words unchanged.
-pub(super) const STEP_ENV: &str = "CMUX_CLI_STEP";
+pub const STEP_ENV: &str = "CMUX_CLI_STEP";
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Turns the VM words on for `command` (the words after the global options) when its scope
 /// prints VM targets: `vm`, its old names `cloud` and `machine VERB` (a VM verb), and `chat`
 /// (`--on vm:…`).
-pub(super) fn activate_for(command: &[String]) {
+pub fn activate_for(command: &[String]) {
     if std::env::var_os(STEP_ENV).is_some() {
         return;
     }
@@ -51,7 +51,7 @@ fn machine_vm_verb(_verb: &str) -> bool {
 }
 
 /// Whether this run prints the VM words.
-pub(super) fn active() -> bool {
+pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
@@ -82,7 +82,7 @@ const HINT_KEYS: &[&str] = &[
 ];
 
 /// `value` with every string under a [`HINT_KEYS`] field respelled ([`respell`]).
-pub(super) fn respell_value(value: &Value) -> Value {
+pub fn respell_value(value: &Value) -> Value {
     let mut value = value.clone();
     respell_in_place(&mut value, false);
     // An error's own `message` is the CLI's or the app's words; a `message` deeper down (a
@@ -122,7 +122,7 @@ const PHRASES: &[(&str, &str)] = &[
 
 /// `text` in the CLI's VM words: `machine:ID` is `vm:ID`, `list-machines` is `cmux vm ls`, and
 /// `cmux cloud VERB` is `cmux vm VERB` wherever `vm` runs that verb as Cloud's.
-pub(super) fn respell(text: &str) -> String {
+pub fn respell(text: &str) -> String {
     if !text.contains("machine") && !text.contains("MACHINE") && !text.contains("cmux cloud ") {
         return text.to_owned();
     }
@@ -187,7 +187,7 @@ fn vm_runs_cloud_verb(_verb: &str) -> bool {
 }
 
 /// A `--target`/`--machine` value as the app takes it: `vm:ID` is `machine:ID`.
-pub(super) fn app_target(value: Value) -> Value {
+pub fn app_target(value: Value) -> Value {
     match value.as_str().and_then(|text| text.strip_prefix("vm:")) {
         Some(id) => Value::String(format!("machine:{id}")),
         None => value,
@@ -195,86 +195,10 @@ pub(super) fn app_target(value: Value) -> Value {
 }
 
 /// A VM selector without its `vm:` (or old `machine:`) prefix.
-pub(super) fn bare_id(selector: &str) -> &str {
+pub fn bare_id(selector: &str) -> &str {
     selector.strip_prefix("vm:").or_else(|| selector.strip_prefix("machine:")).unwrap_or(selector)
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn app_words_print_as_vm_words() {
-        assert_eq!(
-            respell("run `cmux vm list-machines` for your VMs"),
-            "run `cmux vm ls` for your VMs"
-        );
-        assert_eq!(
-            respell("cmux cloud file-read --target machine:vm-1 --path /tmp/s"),
-            "cmux vm file-read --target vm:vm-1 --path /tmp/s"
-        );
-        assert_eq!(
-            respell("cmux cloud start-chat --target machine:vm-1 --login none --from-folder /w"),
-            "cmux cloud start-chat --target vm:vm-1 --login none --from-folder /w"
-        );
-        assert_eq!(respell("[--target machine:MACHINE_ID]"), "[--target vm:VM_ID]");
-        assert_eq!(respell("cmux cloud list-machines --json"), "cmux vm ls --json");
-        // Prose about a machine stays prose.
-        assert_eq!(respell("new Cloud machine: no capacity"), "new Cloud machine: no capacity");
-        assert_eq!(respell("cloud.machine:read"), "cloud.machine:read");
-    }
-
-    #[test]
-    fn a_listing_keeps_its_keys_and_prints_vm_targets() {
-        let listed = json!({"result": {"machines": [{"machine_id": "vm-1", "target": "machine:vm-1"}],
-            "next": "cmux cloud exec --target machine:vm-1 --command 'uname -a'"}});
-        let printed = respell_value(&listed);
-        assert_eq!(printed["result"]["machines"][0]["target"], "vm:vm-1");
-        assert_eq!(printed["result"]["machines"][0]["machine_id"], "vm-1");
-        assert_eq!(printed["result"]["next"], "cmux vm exec --target vm:vm-1 --command 'uname -a'");
-        let error = json!({"code": "chat_target.unknown_vm", "message": "run `cmux vm list-machines`",
-            "details": {"list": "cmux cloud list-machines --json"}});
-        let printed = respell_value(&error);
-        assert_eq!(printed["message"], "run `cmux vm ls`");
-        assert_eq!(printed["details"]["list"], "cmux vm ls --json");
-    }
-
-    /// A VM's output and a chat's reply are data: a file that says `--target machine:x` reads
-    /// back byte for byte.
-    #[test]
-    fn only_an_errors_own_message_is_respelled() {
-        let answer = json!({"message": "run `cmux vm list-machines`",
-            "items": [{"message": "--target machine:MACHINE_ID"}],
-            "details": {"again": "cmux cloud start-chat --target machine:vm-a --login none"}});
-        let printed = respell_value(&answer);
-        assert_eq!(printed["message"], "run `cmux vm ls`");
-        assert_eq!(printed["items"][0]["message"], "--target machine:MACHINE_ID");
-        assert_eq!(
-            printed["details"]["again"],
-            "cmux cloud start-chat --target vm:vm-a --login none"
-        );
-    }
-
-    #[test]
-    fn data_the_vm_or_the_agent_wrote_prints_unchanged() {
-        let data = "cmux cloud list-machines --json; --target machine:MACHINE_ID";
-        for key in ["stdout", "stderr", "content", "reply", "reason", "command", "title"] {
-            let answer = json!({"result": {key: data}, "follow_up": {"send": "cmux cloud exec --target machine:vm-a"}});
-            let printed = respell_value(&answer);
-            assert_eq!(printed["result"][key], data, "{key}");
-            assert_eq!(printed["follow_up"]["send"], "cmux vm exec --target vm:vm-a");
-        }
-    }
-
-    #[test]
-    fn vm_targets_reach_the_app_as_machine_targets() {
-        assert_eq!(app_target(json!("vm:vm-1")), json!("machine:vm-1"));
-        assert_eq!(app_target(json!("machine:vm-1")), json!("machine:vm-1"));
-        assert_eq!(app_target(json!("dev")), json!("dev"));
-        assert_eq!(bare_id("vm:vm-1"), "vm-1");
-        assert_eq!(bare_id("machine:vm-1"), "vm-1");
-        assert_eq!(bare_id("dev"), "dev");
-    }
-}
+#[path = "vm_words_tests.rs"]
+mod tests;

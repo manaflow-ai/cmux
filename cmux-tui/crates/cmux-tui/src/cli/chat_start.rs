@@ -57,11 +57,11 @@ use cloud_vm::{cloud_vm, my_vm};
 use cmux_cloud_start_core::machine_repo::Repo;
 
 mod brief;
-pub(crate) mod cloud_token;
+pub mod cloud_token;
 mod cloud_vm;
 mod fallback;
-mod local_repo;
-pub(super) mod topic;
+pub mod local_repo;
+pub mod topic;
 
 /// This command's flags that take the next word as their value.
 const TAKES_VALUE: &[&str] = &[
@@ -95,7 +95,7 @@ const TAKES_VALUE: &[&str] = &[
 /// `terminal send --wait none`), so the global scan reads the word after them as its own:
 /// `cmux chat send S --wait -- --json` keeps `--` and sends "--json". (`vm start-chat` is
 /// refused for `cmux chat --on vm:…`, vm.rs.)
-pub(super) fn own_switch(command: &[String], flag: &str) -> bool {
+pub fn own_switch(command: &[String], flag: &str) -> bool {
     let ours = match command {
         [scope, ..] if scope == "chat" => true,
         [scope, verb, ..] => scope == "cloud" && verb == "start-chat",
@@ -106,14 +106,14 @@ pub(super) fn own_switch(command: &[String], flag: &str) -> bool {
 
 /// The `chat` verbs other modules own (chief/chat_scope.rs, chat_cd.rs, chat_move.rs,
 /// chat_pause.rs and the app's `chat …` actions).
-pub(super) const OTHER_VERBS: &[&str] = &[
+pub const OTHER_VERBS: &[&str] = &[
     "send", "cd", "move", "pause", "resume", "read", "wait", "list", "create", "replies", "colors",
 ];
 
 /// A lone word after `chat` that is a CLI verb, not a prompt (ask-cbd4994acf): `cmux chat ls`
 /// and `acpmux chat stop` started a chat whose prompt was "ls" or "stop". Each one is refused
 /// with the command it meant; a one-word prompt still runs as `chat new WORD`.
-pub(super) const VERB_NOT_PROMPT: &[(&str, &str)] = &[
+pub const VERB_NOT_PROMPT: &[(&str, &str)] = &[
     ("ls", "cmux chats ls"),
     ("show", "cmux info CHAT"),
     ("info", "cmux info CHAT"),
@@ -140,7 +140,7 @@ pub(super) const VERB_NOT_PROMPT: &[(&str, &str)] = &[
 /// "ls"); `agents ls|list …` is `agent ls …`, the engine's session list (`acpmux ls`).
 /// `session ls` stays the mux daemon's, and `sessions …` is the agent session ledger
 /// (sessions_cli.rs, docs/program-resume.md).
-pub(crate) fn list_spellings(raw_args: &mut Vec<String>) -> bool {
+pub fn list_spellings(raw_args: &mut Vec<String>) -> bool {
     let at = raw_args.iter().take_while(|word| word.starts_with("--") && *word != "--").count();
     let word = |i: usize| raw_args.get(i).map(String::as_str);
     let (head, next) = (word(at), word(at + 1));
@@ -164,7 +164,7 @@ fn put(args: &mut [String], at: usize, word: &str) {
 }
 
 /// The refusal for `chat VERB` when VERB is a CLI verb on its own ([`VERB_NOT_PROMPT`]).
-pub(super) fn verb_not_prompt(words: &[String]) -> Option<UsageError> {
+pub fn verb_not_prompt(words: &[String]) -> Option<UsageError> {
     let [word] = words else { return None };
     let (_, meant) = VERB_NOT_PROMPT.iter().find(|(verb, _)| verb == word)?;
     Some(UsageError::new(format!(
@@ -173,11 +173,11 @@ pub(super) fn verb_not_prompt(words: &[String]) -> Option<UsageError> {
 }
 
 /// The environment variable that names the target when `--on` is absent.
-pub(super) const TARGET_ENV: &str = "CMUX_ON";
+pub const TARGET_ENV: &str = "CMUX_ON";
 
 /// The app setting that names the target when `--on` and `CMUX_ON` are both absent
 /// (`cmux config set on TARGET` writes it; settings.rs reads `on` as this key).
-pub(super) const TARGET_SETTING: &str = "chat.on";
+pub const TARGET_SETTING: &str = "chat.on";
 
 /// How long a live app is waited for in all while it answers the `chat.on` read with a passing
 /// refusal (`busy`, its own request deadline): the app bounds each request itself, so this counts
@@ -198,11 +198,11 @@ const CLOUD_START_ONLY: &str = "--account, --make-room, --size, --snapshot and -
      use them with --on cloud, vm, vm:new, vm:new:NAME or vm:ID|NAME";
 
 /// `cmux chat --help` (chat_start/usage.txt).
-pub(super) const USAGE: &str = include_str!("chat_start/usage.txt");
+pub const USAGE: &str = include_str!("chat_start/usage.txt");
 
 /// A parsed `cmux chat …` start.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Start {
+pub struct Start {
     /// `--on`'s value, else `CMUX_ON`'s, else the `chat.on` setting's; None is here.
     pub on: Option<String>,
     pub agent: Option<String>,
@@ -266,14 +266,14 @@ pub(super) struct Start {
 // box would only add an allocation.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Parsed {
+pub enum Parsed {
     Help,
     Run(Start),
 }
 
 /// Where a resolved target runs the chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Route {
+pub enum Route {
     /// This machine's acpmux and app (`agents chat new`).
     Here,
     /// A Cloud VM (`cloud start-chat`'s run).
@@ -286,7 +286,7 @@ pub(super) enum Route {
 
 /// `Some(exit code)` when `args` is a chat start: `cmux chat` with no words, `cmux chat new …`,
 /// or `cmux chat` followed by a flag or the prompt. Every other `chat` verb runs where it did.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+pub fn run_if_requested(args: &[String]) -> Option<i32> {
     let (mut global, command) = super::parse_globals(args).ok()?;
     let (scope, rest) = command.split_first()?;
     if scope != "chat" {
@@ -399,13 +399,13 @@ fn start_words(rest: &[String]) -> Option<&[String]> {
 /// absent (an empty one is unset). No setting is read: [`parse_with`] reads one. Tests only: the
 /// CLI runs [`parse_with`].
 #[cfg(test)]
-pub(super) fn parse(words: &[String], env_target: Option<String>) -> Result<Parsed, UsageError> {
+pub fn parse(words: &[String], env_target: Option<String>) -> Result<Parsed, UsageError> {
     parse_with(words, env_target, || None)
 }
 
 /// [`parse`], with `setting` the `chat.on` read, called only when neither `--on` nor `CMUX_ON`
 /// names a target (and never for `--help`).
-pub(super) fn parse_with(
+pub fn parse_with(
     words: &[String],
     env_target: Option<String>,
     setting: impl FnOnce() -> Option<String>,
@@ -572,7 +572,7 @@ pub(super) fn parse_with(
 /// The chat's target: `--on` (`flag`), else `CMUX_ON` (`env`), else the `chat.on` setting, else
 /// None (here). A blank value is unset. `setting` is called only when the first two are unset, so
 /// the app is asked only then.
-pub(super) fn pick_target(
+pub fn pick_target(
     flag: Option<String>,
     env: Option<String>,
     setting: impl FnOnce() -> Option<String>,
@@ -604,7 +604,7 @@ fn setting_target(global: &GlobalArgs) -> Result<Option<String>, Value> {
 /// closes, is no setting. An ask the app refuses before it ran (`busy`, `timeout`,
 /// `unavailable`) is asked again while less than `total` has passed; past it, or a pending ask
 /// past it, the answer is `app.setting_unanswered`, retryable.
-pub(super) fn read_setting(
+pub fn read_setting(
     stream: &mut UnixStream,
     window: Duration,
     total: Duration,
@@ -677,7 +677,7 @@ fn set_prompt(slot: &mut Option<String>, text: String) -> Result<(), UsageError>
 }
 
 /// What `route` reads, each only when the target needs it.
-pub(super) struct Reads<C, S, L, P> {
+pub struct Reads<C, S, L, P> {
     /// The daemon's machine catalog (`machine.list`, `catalog: true`).
     pub catalog: C,
     /// The app's cloud sign-in now.
@@ -691,7 +691,7 @@ pub(super) struct Reads<C, S, L, P> {
 /// Where target `on` runs a chat (module docs). A device is checked by the SDK's
 /// [`cmux::resolve_chat_target`] against the catalog read now; a name that names exactly one
 /// device is read as its id, and the id is what the check sees.
-pub(super) fn route<C, S, L, P>(on: Option<&str>, reads: Reads<C, S, L, P>) -> Result<Route, Value>
+pub fn route<C, S, L, P>(on: Option<&str>, reads: Reads<C, S, L, P>) -> Result<Route, Value>
 where
     C: FnOnce() -> Result<Value, Value>,
     S: FnOnce() -> bool,
@@ -861,7 +861,7 @@ where
 }
 
 /// A retryable refusal when the app has not loaded its VM list yet (`loaded: false`).
-fn not_loaded(listed: &Value) -> Option<Value> {
+pub fn not_loaded(listed: &Value) -> Option<Value> {
     // A list with the app's `last_error` is as unread as an unloaded one (cloud_machines::Lookup).
     super::cloud_machines::unread_why(listed).map(|why| {
         retryable(refusal(
@@ -883,7 +883,7 @@ fn retryable(mut error: Value) -> Value {
 
 /// The app's existing Cloud VM with machine id `id`, else the one VM titled `name`, from its
 /// `cloud list-machines` answer. Err: the ids that matched (none, or several).
-pub(super) fn existing_vm(
+pub fn existing_vm(
     id: &str,
     name: Option<&str>,
     listed: &Value,
@@ -927,7 +927,7 @@ fn device_id(selector: &str, catalog: &Value) -> Result<String, Value> {
 }
 
 /// The SDK's refusal, with what to run next.
-fn refused(refusal: &ChatTargetRefusal) -> Value {
+pub fn refused(refusal: &ChatTargetRefusal) -> Value {
     let next = match refusal {
         ChatTargetRefusal::SignedOut => "run `cmux login`, then this command again",
         _ => LIST_DEVICES,
@@ -951,7 +951,7 @@ fn machines(catalog: &Value) -> &[Value] {
 /// `first` (the catalog's route, [`route_start`]), then a joined machine (joined.rs) when the
 /// catalog knows no device by that name or has no CLI route to it. `joined:ID` names only a
 /// joined machine and reads no catalog.
-pub(super) fn route_or_joined<F, H, R>(
+pub fn route_or_joined<F, H, R>(
     on: Option<&str>,
     first: F,
     sources: joined::Sources<H, R>,
@@ -986,7 +986,7 @@ where
     }
 }
 
-fn run(global: &GlobalArgs, mut start: Start) -> i32 {
+pub fn run(global: &GlobalArgs, mut start: Start) -> i32 {
     if let Err(error) = brief::settle(&mut start, brief::read_file, read_stdin) {
         return usage_failure(&error, global.output);
     }
@@ -1132,12 +1132,12 @@ fn cloud_start(global: &GlobalArgs, start: &Start, machine: &Machine) -> i32 {
 }
 
 /// Whether target `on` is a Cloud selector (`cloud`, `vm`, `vm:…`), never a chat here.
-pub(super) fn names_cloud(on: &str) -> bool {
+pub fn names_cloud(on: &str) -> bool {
     on == "cloud" || on == "vm" || on.starts_with("vm:")
 }
 
 /// Why [`in_repo`] started nothing.
-enum Failure {
+pub enum Failure {
     Usage(UsageError),
     Repo(Value),
 }
@@ -1209,7 +1209,7 @@ fn repo_dir(start: &Start, repo: &Repo) -> Result<std::path::PathBuf, UsageError
 /// (cmux Cloud's choice of place) is a new machine in it, decided before any VM of yours is
 /// looked at: the VMs `--on cloud` would otherwise pick from (or refuse as several) are not its
 /// choice then. Only the sign-in is checked first. Anything else is [`route`]'s.
-pub(super) fn route_start<C, S, L, P>(
+pub fn route_start<C, S, L, P>(
     start: &Start,
     reads: Reads<C, S, L, P>,
 ) -> Result<Route, Value>
@@ -1232,7 +1232,7 @@ where
 /// The route once `--environment` is read: `--on cloud` and `--on vm:new` make the chat's machine
 /// in it ([`route_start`]). A chat here or on a machine that exists has no environment to pick:
 /// refused, never dropped. Without `--environment` the route is unchanged.
-pub(super) fn in_environment(start: &Start, route: Route) -> Result<Route, UsageError> {
+pub fn in_environment(start: &Start, route: Route) -> Result<Route, UsageError> {
     if start.environment.is_none() {
         return Ok(route);
     }
@@ -1267,7 +1267,7 @@ fn read_catalog(global: &GlobalArgs) -> Result<Value, Value> {
 
 /// The global options `global` holds, as words: the chat here runs with them wherever they were
 /// typed (`cmux chat --prompt hi --json`, `cmux --socket S chat hi`).
-pub(super) fn global_words(global: &GlobalArgs) -> Vec<String> {
+pub fn global_words(global: &GlobalArgs) -> Vec<String> {
     let mut words = Vec::new();
     let paths = [("--socket", &global.socket), ("--app-socket", &global.app_socket)];
     for (flag, value) in paths {
@@ -1297,7 +1297,7 @@ pub(super) fn global_words(global: &GlobalArgs) -> Vec<String> {
 
 /// How long a chat here waits for its turn: None without `--wait`. `--timeout` is seconds, as
 /// a Cloud chat takes it (default 900, at most 4 h), and goes only with `--wait`.
-pub(super) fn here_wait(start: &Start) -> Result<Option<Duration>, UsageError> {
+pub fn here_wait(start: &Start) -> Result<Option<Duration>, UsageError> {
     if !start.wait {
         return match start.timeout {
             Some(_) => Err(UsageError::new("--timeout says how long --wait waits; add --wait")),
@@ -1311,7 +1311,7 @@ pub(super) fn here_wait(start: &Start) -> Result<Option<Duration>, UsageError> {
 /// Every check a chat here makes of its arguments before it starts, run before `--repo` clones
 /// anything: the wait's, and `agents chat new`'s own (`parse_new`). The prompt is not read from
 /// stdin for it; the start reads it once.
-pub(super) fn here_preflight(start: &Start) -> Result<(), UsageError> {
+pub fn here_preflight(start: &Start) -> Result<(), UsageError> {
     here_wait(start)?;
     let mut checked = start.clone();
     if checked.cwd.is_none() && checked.repo.is_some() {
@@ -1327,7 +1327,7 @@ pub(super) fn here_preflight(start: &Start) -> Result<(), UsageError> {
 /// there cannot take is refused, never dropped: `--wait` (it follows a chat of this session's
 /// workspaces, and a peer's chat carries no workspace: `chat_control::session_meta`), `--repo`
 /// (it clones on this Mac) and `--from-folder` (it copies to a Cloud VM).
-pub(super) fn peer_words(
+pub fn peer_words(
     prefix: &[String],
     start: &Start,
     peer: &str,
@@ -1364,7 +1364,7 @@ fn placed_by_autocloud(words: &mut Vec<String>) {
 }
 
 /// `agents chat new …` with this start's settings, after the same globals.
-pub(super) fn here_words(prefix: &[String], start: &Start) -> Result<Vec<String>, UsageError> {
+pub fn here_words(prefix: &[String], start: &Start) -> Result<Vec<String>, UsageError> {
     let mut words = prefix.to_vec();
     words.extend(["agents", "chat", "new"].map(str::to_owned));
     words.extend(new_args(start)?);
@@ -1372,7 +1372,7 @@ pub(super) fn here_words(prefix: &[String], start: &Start) -> Result<Vec<String>
 }
 
 /// The words after `agents chat new` for this start (`-` read from stdin now).
-pub(super) fn new_args(start: &Start) -> Result<Vec<String>, UsageError> {
+pub fn new_args(start: &Start) -> Result<Vec<String>, UsageError> {
     let prompt = match &start.prompt {
         Some(prompt) if prompt == "-" => Some(read_stdin().map_err(UsageError::new)?),
         prompt => prompt.clone(),
@@ -1409,7 +1409,7 @@ fn new_words(start: &Start, prompt: Option<String>) -> Result<Vec<String>, Usage
 }
 
 /// The `cloud start-chat` words for this start on `machine`.
-pub(super) fn cloud_words(start: &Start, machine: &Machine) -> Result<Vec<String>, UsageError> {
+pub fn cloud_words(start: &Start, machine: &Machine) -> Result<Vec<String>, UsageError> {
     if start.force && start.name.is_none() {
         return Err(UsageError::new(
             "--force takes a chat name another chat holds: give --name NAME",
@@ -1481,7 +1481,7 @@ pub(super) fn cloud_words(start: &Start, machine: &Machine) -> Result<Vec<String
     Ok(words)
 }
 
-pub(super) fn read_stdin() -> Result<String, String> {
+pub fn read_stdin() -> Result<String, String> {
     use std::io::Read as _;
     let mut text = String::new();
     std::io::stdin().read_to_string(&mut text).map(|_| text).map_err(|error| error.to_string())
@@ -1496,8 +1496,8 @@ fn usage_failure(error: &UsageError, output: OutputMode) -> i32 {
 
 mod auto_place;
 mod dry_run;
-pub(super) mod hybrid_start;
-pub(super) mod joined;
+pub mod hybrid_start;
+pub mod joined;
 
 #[cfg(test)]
 mod tests;

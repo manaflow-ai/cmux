@@ -16,7 +16,7 @@ use cmux_cloud_start_core::machine_repo::{self, Invalid, Repo};
 use serde_json::{Value, json};
 
 /// The repository `spec` names, or why it names none, for the usage error.
-pub(super) fn parse(spec: &str) -> Result<Repo, String> {
+pub fn parse(spec: &str) -> Result<Repo, String> {
     machine_repo::parse(spec).map_err(|invalid| match invalid {
         Invalid::Unrecognized => format!(
             "--repo {spec}: give OWNER/NAME on GitHub or an https git URL (https://HOST/GROUP/NAME)"
@@ -31,7 +31,7 @@ pub(super) fn parse(spec: &str) -> Result<Repo, String> {
 
 /// Where `repo` is cloned without `--cwd`: `HOME/cmux/repos/HOST/OWNER/NAME`, so two hosts or
 /// owners with the same name never share a folder.
-pub(super) fn default_dir(home: &Path, repo: &Repo) -> PathBuf {
+pub fn default_dir(home: &Path, repo: &Repo) -> PathBuf {
     let mut dir = home.join("cmux").join("repos").join(&repo.host);
     dir.extend(repo.owner.split('/'));
     dir.join(&repo.name)
@@ -39,7 +39,7 @@ pub(super) fn default_dir(home: &Path, repo: &Repo) -> PathBuf {
 
 /// What [`ensure`] did.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Ready {
+pub enum Ready {
     Cloned,
     /// A clone of the same repository was already there.
     Reused,
@@ -54,7 +54,7 @@ pub(super) enum Ready {
 /// what it made. A checkout that fails leaves the clone on its default branch, and says so; a
 /// later start at that ref finds it is not there ([`reuse`]) and is refused, never let in on the
 /// wrong commit.
-pub(super) fn ensure(url: &str, reference: Option<&str>, dir: &Path) -> Result<Ready, Value> {
+pub fn ensure(url: &str, reference: Option<&str>, dir: &Path) -> Result<Ready, Value> {
     if is_nonempty(dir) {
         return reuse(url, reference, dir);
     }
@@ -142,7 +142,7 @@ fn reuse(url: &str, reference: Option<&str>, dir: &Path) -> Result<Ready, Value>
 /// resolves the name and prefers a local branch of it, so a local branch comes first, then the
 /// name anywhere (a tag, a commit, a full ref), then the remote branch checkout would make a
 /// local branch from.
-pub(super) fn checkout_target(
+pub fn checkout_target(
     reference: &str,
     commit: impl Fn(&str) -> Option<String>,
 ) -> Option<Target> {
@@ -158,14 +158,14 @@ pub(super) fn checkout_target(
 /// What [`checkout_target`] found: the commit, and whether checkout puts HEAD on a branch for it
 /// (a local branch, or the one it makes from origin's) rather than detached at a tag or commit.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Target {
+pub struct Target {
     pub commit: String,
     pub branch: bool,
 }
 
 /// Whether two remote URLs name one repository: equal once a trailing `/` and `.git` are dropped
 /// and the host is lowercased (what [`machine_repo::parse`] reads them as, when it reads both).
-pub(super) fn same_remote(a: &str, b: &str) -> bool {
+pub fn same_remote(a: &str, b: &str) -> bool {
     match (machine_repo::parse(a), machine_repo::parse(b)) {
         (Ok(a), Ok(b)) => a.host == b.host && a.owner == b.owner && a.name == b.name,
         _ => trimmed(a) == trimmed(b),
@@ -213,5 +213,3 @@ fn error(code: &str, message: String, details: Value) -> Value {
     json!({"code": code, "message": message, "details": details, "retryable": false})
 }
 
-#[cfg(test)]
-mod tests;

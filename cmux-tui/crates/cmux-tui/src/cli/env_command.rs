@@ -24,24 +24,24 @@ use serde_json::Value;
 
 use super::{GlobalArgs, OutputMode, UsageError};
 
-mod daemon;
-mod ops;
-mod render;
-mod revision;
+pub mod daemon;
+pub mod ops;
+pub mod render;
+pub mod revision;
 mod secret;
 
-const USAGE: &str = super::cloud_help::ENVIRONMENTS_USAGE;
+pub const USAGE: &str = super::cloud_help::ENVIRONMENTS_USAGE;
 
 /// What `--network` sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Network {
+pub enum Network {
     Off,
     Limited,
     Full,
 }
 
 impl Network {
-    pub(super) fn mode(self) -> &'static str {
+    pub fn mode(self) -> &'static str {
         match self {
             Self::Off => "off",
             Self::Limited => "limited",
@@ -52,7 +52,7 @@ impl Network {
 
 /// The flags of `create` and `edit`. `image` and `network` are `edit`'s alone.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct Fields {
+pub struct Fields {
     pub repo: Option<String>,
     pub git_ref: Option<String>,
     pub setup_file: Option<PathBuf>,
@@ -69,7 +69,7 @@ impl Fields {
 
 /// One `cmux env` command. No variant has a field for a secret's value: it is never an argument.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Command {
+pub enum Command {
     Help,
     List,
     Show { env: String },
@@ -86,7 +86,7 @@ pub(super) enum Command {
 }
 
 /// `Some(exit code)` when `args` is `env …`.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+pub fn run_if_requested(args: &[String]) -> Option<i32> {
     let (global, words) = super::parse_globals(args).ok()?;
     let (first, rest) = words.split_first()?;
     if first != "env" {
@@ -110,7 +110,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     Some(run(&global, &command))
 }
 
-fn run(global: &GlobalArgs, command: &Command) -> i32 {
+pub fn run(global: &GlobalArgs, command: &Command) -> i32 {
     let outcome = daemon::Live::connect(global)
         .and_then(|mut live| ops::execute(command, &mut live, &ops::System));
     match outcome {
@@ -138,7 +138,7 @@ fn print(answer: &Value, command: &Command, output: OutputMode) -> i32 {
 }
 
 /// `env`'s words after `env`.
-pub(super) fn parse(words: &[String]) -> Result<Command, UsageError> {
+pub fn parse(words: &[String]) -> Result<Command, UsageError> {
     let Some((verb, rest)) = words.split_first() else { return Ok(Command::Help) };
     if matches!(verb.as_str(), "help" | "--help" | "-h")
         || rest.iter().any(|word| matches!(word.as_str(), "--help" | "-h"))
@@ -269,7 +269,7 @@ pub(super) fn parse(words: &[String]) -> Result<Command, UsageError> {
 }
 
 /// The positional words, and each `--flag VALUE` as (flag, value).
-type Split = (Vec<String>, Vec<(String, String)>);
+pub type Split = (Vec<String>, Vec<(String, String)>);
 
 /// The words, and the `--flag VALUE` (or `--flag=VALUE`) pairs among them. Every flag takes a value.
 fn split_flags(words: &[String]) -> Result<Split, UsageError> {
@@ -297,7 +297,3 @@ fn split_flags(words: &[String]) -> Result<Split, UsageError> {
     Ok((positional, flags))
 }
 
-#[cfg(test)]
-mod revision_tests;
-#[cfg(test)]
-mod tests;

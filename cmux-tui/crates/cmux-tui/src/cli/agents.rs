@@ -17,14 +17,14 @@ use super::mcp::{self, Backend, CallFailure, FailureKind};
 use super::{GlobalArgs, OutputMode, Surface, UsageError, parse_globals, wire};
 use cmux_json::JsonSet as _;
 
-pub(super) const SNAPSHOT_TOOL: &str = "agents_snapshot";
-pub(super) const DEFAULT_SNAPSHOT_LIMIT: usize = 100;
-pub(super) const MAX_SNAPSHOT_LIMIT: usize = 1_000;
+pub const SNAPSHOT_TOOL: &str = "agents_snapshot";
+pub const DEFAULT_SNAPSHOT_LIMIT: usize = 100;
+pub const MAX_SNAPSHOT_LIMIT: usize = 1_000;
 
-mod events;
+pub mod events;
 pub(in crate::cli) use events::follow as follow_events;
-pub(super) mod turn;
-mod wait;
+pub mod turn;
+pub mod wait;
 
 pub(super) use events::{
     DEFAULT_LIMIT as DEFAULT_EVENTS_LIMIT, DEFAULT_TIMEOUT_SECONDS as DEFAULT_EVENTS_SECONDS,
@@ -37,7 +37,7 @@ pub(super) use wait::{
 const HELP: &str = "Usage: cmux agents <snapshot|workspace|tab|terminal|palette|dialog|chat|wait|events|doctor>\n\nAgent-facing JSON topology. Mutations return the changed result and a fresh topology snapshot. Palette and dialogs are owned by the cmux app.\n\n  cmux agents snapshot\n  cmux agents workspace select <workspace-id>\n  cmux agents workspace create [--name <name>] [--empty] [--top]\n  cmux agents tab select <tab-id>\n  cmux agents terminal focus <tab-id>\n  cmux agents terminal split <left|right|up|down> [--surface <pane-id>]\n  cmux agents palette open\n  cmux agents dialog list [--all]\n  cmux agents dialog answer <request-id> --mode <mode>\n  cmux agents dialog answer <request-id> --selection <value> [--selection <value> ...]\n  cmux agents chat new [--workspace <ws>|--pane <pane>|--top] [--harness <h>] [--model <m>] [--effort <e>] [--mode <m>] [--policy <p>] [--cwd <dir>] [--name <n>] [--attach <file>]... [--] [<prompt>]\n  cmux agents chat send <chat> [--] <text>\n  cmux agents chat read <chat> [--after <item-id>] [--limit <n>]\n  cmux agents chat state <chat>\n  cmux agents chat interrupt <chat>\n  cmux agents chat continue <chat> [[--] <text>]\n  cmux agents wait --until idle|dialog|text [--target <id>] [--text <text> [--regex]] [--timeout <seconds>]\n  cmux agents events [--after <cursor>] [--kind dialog|notification|tab|workspace|agent ...] [--timeout <seconds>] [--limit <n>] [--json]\n  cmux agents events --until <kind>.<change>|<prefix>* [--match <path>=<value> ...] [--timeout <duration>] [--json]   (the first matching event; exit 124 on timeout)\n  cmux agents doctor [--json]\n";
 
 /// Handles the `agents` namespace before the normal daemon grammar.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+pub fn run_if_requested(args: &[String]) -> Option<i32> {
     let (mut global, mut command_args) = parse_globals(args).ok()?;
     if command_args.first().map(String::as_str) != Some("agents") {
         return None;
@@ -75,7 +75,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
 
 /// Routes a `<session>:<id>` target to its session (`global.session`) and
 /// leaves the bare id in `args`.
-pub(super) fn normalize_qualified_targets(
+pub fn normalize_qualified_targets(
     global: &mut GlobalArgs,
     args: &mut [String],
 ) -> Result<(), UsageError> {
@@ -120,7 +120,7 @@ fn normalize_qualified_target(
     Ok(())
 }
 
-fn run(global: GlobalArgs, args: &[String], lines: bool) -> i32 {
+pub fn run(global: GlobalArgs, args: &[String], lines: bool) -> i32 {
     if args.is_empty() || asks_help(args) {
         println!("{}", verb_help(args).unwrap_or_else(|| HELP.to_owned()));
         return 0;
@@ -227,7 +227,7 @@ fn asks_help(args: &[String]) -> bool {
     args.iter().take_while(|arg| *arg != "--").any(|arg| matches!(arg.as_str(), "--help" | "-h"))
 }
 
-pub(super) enum AgentCommand {
+pub enum AgentCommand {
     Snapshot,
     Resource {
         action: String,
@@ -244,7 +244,7 @@ pub(super) enum AgentCommand {
 }
 
 /// Why an agent action answered without a receipt.
-pub(super) enum AgentFailure {
+pub enum AgentFailure {
     /// The arguments name no request; nothing reached an owner.
     Usage(String),
     /// An owner refused the call or did not answer.
@@ -253,7 +253,7 @@ pub(super) enum AgentFailure {
 
 /// Parses `cmux agents` words (after `agents`) into a command. The MCP
 /// `agents_<verb>` tools build the same words, so both run this grammar.
-pub(super) fn command(args: &[String]) -> Result<AgentCommand, UsageError> {
+pub fn command(args: &[String]) -> Result<AgentCommand, UsageError> {
     command_capped(args, wait::MAX_TIMEOUT_SECONDS)
 }
 
@@ -347,7 +347,7 @@ fn scoped_resource_path(scope: &str, target: &str, verb: &str) -> Vec<String> {
 }
 
 /// The daemon request used by both the CLI and the special MCP snapshot tool.
-pub(super) fn snapshot_plan() -> RequestPlan {
+pub fn snapshot_plan() -> RequestPlan {
     RequestPlan {
         operation: WireOperation::Typed(ResourceOperation::SessionSnapshot),
         params: json!({"machine": "current", "session": "current"}),
@@ -375,7 +375,7 @@ fn run_snapshot(global: &GlobalArgs) -> i32 {
 /// carried. `session` routes daemon requests; the CLI routes with its global
 /// options and passes `None`. `origin` names the caller in app runs
 /// (`agents` for the CLI, `mcp` for tools).
-pub(super) fn execute<B: Backend>(
+pub fn execute<B: Backend>(
     backend: &B,
     session: Option<&str>,
     command: &AgentCommand,
@@ -651,7 +651,7 @@ fn print_usage(global: &GlobalArgs, message: &str) -> i32 {
 /// Combines app windows/focus with daemon-owned resources without taking
 /// ownership of either topology. Errors are retained so a partial snapshot is
 /// actionable when one owner is temporarily unavailable.
-pub(super) fn compose_snapshot(daemon: Result<Value, Value>, app: Result<Value, Value>) -> Value {
+pub fn compose_snapshot(daemon: Result<Value, Value>, app: Result<Value, Value>) -> Value {
     let (daemon_value, daemon_error) = match daemon {
         Ok(value) => (Some(value), None),
         Err(error) => (None, Some(error)),
@@ -938,7 +938,7 @@ fn tab_belongs_to_workspace(
 
 /// Page whole objects, never silently truncate relationship arrays inside an
 /// object. MCP's shared size limiter can shrink `items` and advance the cursor.
-pub(super) fn snapshot_page(mut snapshot: Value, offset: usize, limit: usize) -> Value {
+pub fn snapshot_page(mut snapshot: Value, offset: usize, limit: usize) -> Value {
     let Some(object) = snapshot.as_object_mut() else {
         return snapshot;
     };
@@ -974,7 +974,7 @@ pub(super) fn snapshot_page(mut snapshot: Value, offset: usize, limit: usize) ->
     snapshot
 }
 
-pub(super) fn snapshot_error(snapshot: &Value) -> Option<Value> {
+pub fn snapshot_error(snapshot: &Value) -> Option<Value> {
     (snapshot["sources"]["daemon"]["available"] == false
         && snapshot["sources"]["app"]["available"] == false)
         .then(|| {
@@ -1003,7 +1003,7 @@ fn selection(
     })
 }
 
-pub(super) fn snapshot_tool() -> Value {
+pub fn snapshot_tool() -> Value {
     json!({
         "name": SNAPSHOT_TOOL,
         "title": "Agent topology snapshot",
@@ -1020,7 +1020,7 @@ pub(super) fn snapshot_tool() -> Value {
     })
 }
 
-pub(super) mod chat;
-pub(super) mod chat_control;
+pub mod chat;
+pub mod chat_control;
 #[cfg(test)]
 mod tests;

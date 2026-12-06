@@ -1,0 +1,38 @@
+[package]
+name = "cmux-tui-devices"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "cmux device CLI and device setup engine extracted from cmux-tui-lib"
+
+[lints]
+workspace = true
+
+[dependencies]
+acpmux = { path = "../acpmux", default-features = false }
+anyhow.workspace = true
+cmux-device-kind = { path = "../cmux-device-kind" }
+cmux-egress.workspace = true
+cmux-json.workspace = true
+cmux-process.workspace = true
+cmux-tui-core.workspace = true
+cmux-tui-remote-host = { path = "../cmux-tui-remote-host" }
+cmux-tui-support.workspace = true
+libc.workspace = true
+regex.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+reqwest = { workspace = true, features = ["stream", "form"] }
+rustls.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+cmux-egress = { workspace = true, features = ["capture"] }
+tempfile = "3"

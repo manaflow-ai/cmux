@@ -38,7 +38,7 @@ const IDENTIFY_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// A parsed `cmux nightly` command.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Command {
+pub enum Command {
     /// `--help`, `-h` or `help`: the usage text, with no app needed.
     Help,
     List {
@@ -61,7 +61,7 @@ pub(crate) enum Command {
 
 /// The build `install` goes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Target {
+pub enum Target {
     /// The newest installable build below the running one.
     Previous,
     /// The oldest installable build above the running one: forward one step, the undo of
@@ -73,7 +73,7 @@ pub(crate) enum Target {
 }
 
 /// Parses the words after `nightly`.
-pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
+pub fn parse(rest: &[String]) -> Result<Command, UsageError> {
     let messages = &crate::localization::catalog().app_control;
     let usage = || UsageError::new(messages.nightly.usage);
     if rest.first().map(String::as_str) == Some("help")
@@ -164,7 +164,7 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
 
 /// Parses `cmux app versions ...` and `cmux app use ...`, the app spelling of
 /// `cmux nightly list ...` and `cmux nightly install ...`.
-pub(super) fn parse_app(verb: &str, rest: &[String]) -> Result<Command, UsageError> {
+pub fn parse_app(verb: &str, rest: &[String]) -> Result<Command, UsageError> {
     let nightly_verb = match verb {
         "versions" => "list",
         _ => "install",
@@ -175,7 +175,7 @@ pub(super) fn parse_app(verb: &str, rest: &[String]) -> Result<Command, UsageErr
 }
 
 /// Runs `command` against the app behind the socket.
-pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
+pub fn run(global: &GlobalArgs, command: &Command) -> i32 {
     let messages = &crate::localization::catalog().app_control.nightly;
     if *command == Command::Help {
         println!("{}", messages.usage);
@@ -292,7 +292,7 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
 
 /// How `updates.switch_build` ended.
 #[derive(Debug)]
-pub(super) enum Switched {
+pub enum Switched {
     /// The app answered: the switch's result or its refusal.
     Answer(Result<Value, Value>),
     /// The connection closed with no answer after the request went out: the app restarted.
@@ -301,7 +301,7 @@ pub(super) enum Switched {
     Failed(String),
 }
 
-pub(super) fn switch_build(stream: &mut std::os::unix::net::UnixStream, params: Value) -> Switched {
+pub fn switch_build(stream: &mut std::os::unix::net::UnixStream, params: Value) -> Switched {
     use std::io::{BufRead, BufReader, Read};
     let line = json!({ "id": 1, "method": "updates.switch_build", "params": params });
     if let Err(message) = super::send_line(stream, &line) {
@@ -324,7 +324,7 @@ pub(super) fn switch_build(stream: &mut std::os::unix::net::UnixStream, params: 
 }
 
 /// The answer line read after `updates.switch_build` went out; empty is the connection closing.
-pub(super) fn switched(response: &str) -> Switched {
+pub fn switched(response: &str) -> Switched {
     if response.trim().is_empty() {
         return Switched::Restarted;
     }
@@ -339,7 +339,7 @@ fn failure(code: &str, message: &str, output: OutputMode) -> i32 {
 }
 
 /// The build `target` names in `updates.builds`' answer, or why none can be installed.
-pub(super) fn pick<'a>(
+pub fn pick<'a>(
     listing: &'a Value,
     target: &Target,
     messages: &NightlyMessages,
@@ -410,17 +410,17 @@ fn by_build(left: &&Value, right: &&Value) -> std::cmp::Ordering {
 }
 
 /// Numeric build order (CFBundleVersion is a monotonic number).
-pub(super) fn order(left: &str, right: &str) -> std::cmp::Ordering {
+pub fn order(left: &str, right: &str) -> std::cmp::Ordering {
     let (left, right) = (left.trim_start_matches('0'), right.trim_start_matches('0'));
     left.len().cmp(&right.len()).then_with(|| left.cmp(right))
 }
 
-pub(super) fn older(build: &str, than: &str) -> bool {
+pub fn older(build: &str, than: &str) -> bool {
     order(build, than) == std::cmp::Ordering::Less
 }
 
 /// One line per build, newest first: `*` marks the running one.
-pub(super) fn human(listing: &Value, messages: &NightlyMessages) -> String {
+pub fn human(listing: &Value, messages: &NightlyMessages) -> String {
     let builds = listing.get_array("builds");
     if builds.is_empty() {
         return format!("{}\n", messages.no_builds);
@@ -574,10 +574,8 @@ fn which(pr: u64, output: OutputMode, messages: &NightlyMessages) -> i32 {
     }
 }
 
-mod feed;
+pub mod feed;
 mod frozen;
-#[cfg(test)]
-mod tests;
 
 /// The pid behind the app's control socket (`LOCAL_PEERPID`): the app process a rollback with no
 /// app ends. A socket connect, not a process scan (plans/cmux-next/pty-holder.md 4).

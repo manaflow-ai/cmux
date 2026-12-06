@@ -20,23 +20,22 @@ use std::path::{Path, PathBuf};
 use super::publish::{self, Repo};
 
 /// The kinds `--kind` takes (`section` is `sidebar`'s first name).
-pub(super) const KINDS: &[&str] =
+pub const KINDS: &[&str] =
     &["sidebar", "section", "session-info", "pane", "newtab", "widget", "command"];
 
 /// The first lines of every kind's `dist/main.js`; the packer's build follows.
-#[cfg(test)]
-pub(super) const FIRST_BUILD_HEADER: &str = "// The packer's build of src/main.ts, so this folder loads before bun is installed. `cmux ext dev`\n\
+pub const FIRST_BUILD_HEADER: &str = "// The packer's build of src/main.ts, so this folder loads before bun is installed. `cmux ext dev`\n\
 // rebuilds it on every save. Do not edit; edit src/main.ts.\n\
 ";
 
 /// Kinds whose cmux interface has not landed: the kind, the interface it
 /// needs, and what to make meanwhile. `ext new` refuses them by name rather
 /// than scaffold an API this cmux does not have.
-pub(super) const PENDING: &[(&str, &str, &str)] =
+pub const PENDING: &[(&str, &str, &str)] =
     &[("menu", "cmux.context_menu/1", "--kind command makes a command for the command palette")];
 
 /// Why `kind` cannot be made, when it is one of `PENDING`.
-pub(super) fn pending(kind: &str) -> Option<String> {
+pub fn pending(kind: &str) -> Option<String> {
     PENDING.iter().find(|(name, ..)| *name == kind).map(|(_, needs, meanwhile)| {
         format!(
             "--kind {kind} needs the {needs} interface, which this cmux does not have yet; meanwhile {meanwhile}"
@@ -130,7 +129,7 @@ const SDK_PATHS: &[(&str, &str)] = &[
 ];
 
 /// `sdk/`: the SDK's files with its imports pointed at the copied tables.
-pub(super) fn runtime_sdk_files() -> Vec<(&'static str, String)> {
+pub fn runtime_sdk_files() -> Vec<(&'static str, String)> {
     let index =
         SDK_PATHS.iter().fold(SDK_INDEX.to_string(), |text, (from, to)| text.replace(from, to));
     vec![
@@ -148,7 +147,7 @@ pub(super) fn runtime_sdk_files() -> Vec<(&'static str, String)> {
 
 /// Whether `name` makes a valid id `local/<name>` (the manifest schema's
 /// name part) other than the customize folder's.
-pub(super) fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     let mut chars = name.chars();
     let first_ok = chars.next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
     first_ok
@@ -160,7 +159,7 @@ pub(super) fn valid_name(name: &str) -> bool {
 /// Why `name` cannot be a command extension's `cmux NAME` word, if it can't:
 /// the manifest's `cli.name` must start with a letter, be 2 to 24
 /// characters and not be a cmux word.
-pub(super) fn cli_name_problem(name: &str) -> Option<String> {
+pub fn cli_name_problem(name: &str) -> Option<String> {
     // The manifest schema's `cli.name`: `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, 2 to 24 long.
     let shape = name.starts_with(|c: char| c.is_ascii_lowercase())
         && (2..=24).contains(&name.len())
@@ -229,7 +228,7 @@ fn readme_parts(kind: &str) -> (&'static str, &'static str, &'static str) {
 /// The id of extension `name`: `PUBLISHER/NAME` when it has a GitHub
 /// repository (the owner, lowercased, as the store requires), else
 /// `local/NAME`.
-pub(super) fn app_id(name: &str, repo: Option<&Repo>) -> String {
+pub fn app_id(name: &str, repo: Option<&Repo>) -> String {
     match repo {
         Some(repo) => format!("{}/{name}", repo.publisher()),
         None => format!("local/{name}"),
@@ -239,7 +238,7 @@ pub(super) fn app_id(name: &str, repo: Option<&Repo>) -> String {
 /// The files of a new `kind` extension called `name`, by relative path, published from `repo`: its id is the owner's,
 /// the manifest names the repository, and the README's badge and install
 /// line point at it (marked placeholders with none).
-pub(super) fn files_for(
+pub fn files_for(
     name: &str,
     kind: &str,
     repo: Option<&Repo>,
@@ -288,14 +287,13 @@ pub(super) fn files_for(
 
 /// Writes a new extension into `dir`, which must not exist yet (or be
 /// empty); returns the files written.
-#[cfg(test)]
-pub(super) fn scaffold(dir: &Path, name: &str, kind: &str) -> Result<Vec<PathBuf>, String> {
+pub fn scaffold(dir: &Path, name: &str, kind: &str) -> Result<Vec<PathBuf>, String> {
     scaffold_for(dir, name, kind, None)
 }
 
 /// `scaffold` for an extension published from `repo`. A folder that holds
 /// only `.git` (a clone of a new, empty repository) counts as empty.
-pub(super) fn scaffold_for(
+pub fn scaffold_for(
     dir: &Path,
     name: &str,
     kind: &str,

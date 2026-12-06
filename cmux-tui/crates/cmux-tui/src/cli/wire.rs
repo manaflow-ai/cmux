@@ -16,7 +16,7 @@ use super::{GlobalArgs, OutputMode, UsageError};
 use cmux_json::JsonSet as _;
 
 const RESPONSE_LIMIT: usize = 16 * 1024 * 1024;
-pub(super) const SERVER_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(2);
+pub const SERVER_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(2);
 const SUPPORTED_SERVER_APP: &str = "cmux-tui";
 /// The session-journal wire shape is compatible from its introduction through
 /// the current protocol. Future protocol versions need an explicit review.
@@ -29,7 +29,7 @@ const SESSION_JOURNAL_PROTOCOL_MAXIMUM: u64 = cmux_tui_core_server::PROTOCOL_VER
 /// idempotency key for a mutation, so the daemon replays it instead of running
 /// it twice (plans/cmux-next/state-ownership.md, section 4). Streams are never
 /// resent. `mutation.outcome_unknown` is printed only after the last try.
-pub(super) fn run(global: GlobalArgs, mut plan: RequestPlan) -> i32 {
+pub fn run(global: GlobalArgs, mut plan: RequestPlan) -> i32 {
     // `--machine <Cloud VM>`: the whole request goes to the VM's daemon over the app's link
     // (cloud_route.rs); the local daemon has no such machine.
     #[cfg(unix)]
@@ -263,7 +263,7 @@ fn run_once(global: &GlobalArgs, mut plan: RequestPlan, tries: &retry::Tries) ->
     code
 }
 
-pub(super) fn encode_request(request: &Value) -> Result<Vec<u8>, i32> {
+pub fn encode_request(request: &Value) -> Result<Vec<u8>, i32> {
     super::resolve::encode_request_bytes(request).map_err(|error| {
         eprintln!("cmux: {error}");
         2
@@ -273,24 +273,24 @@ pub(super) fn encode_request(request: &Value) -> Result<Vec<u8>, i32> {
 /// Reports a mutation's idempotency key once when the command fails after
 /// its request was sent, so `--idempotency-key` can retry it safely
 /// (plans/cmux-next/state-ownership.md, section 4).
-pub(super) struct KeyReport {
+pub struct KeyReport {
     key: Option<String>,
     done: std::cell::Cell<bool>,
 }
 
 impl KeyReport {
-    pub(super) fn new(key: Option<&str>) -> Self {
+    pub fn new(key: Option<&str>) -> Self {
         Self { key: key.map(str::to_owned), done: std::cell::Cell::new(false) }
     }
 
     /// Nothing to retry: the mutation succeeded, or the app never ran it.
-    pub(super) fn succeeded(&self) {
+    pub fn succeeded(&self) {
         self.done.set(true);
     }
 
     /// Adds `details.idempotency_key` to an error the command prints in a
     /// JSON mode. Human modes print the note after the message instead.
-    pub(super) fn annotate(&self, error: &mut Value, output: OutputMode) {
+    pub fn annotate(&self, error: &mut Value, output: OutputMode) {
         let Some(key) = self.key.as_deref() else { return };
         if !matches!(output, OutputMode::Json | OutputMode::JsonLines) || !error.is_object() {
             return;
@@ -308,7 +308,7 @@ impl KeyReport {
     }
 
     /// Prints the key unless an annotated error or a success already did.
-    pub(super) fn finish(&self, output: OutputMode) {
+    pub fn finish(&self, output: OutputMode) {
         let Some(key) = self.key.as_deref() else { return };
         if self.done.replace(true) {
             return;
@@ -339,7 +339,7 @@ fn stream_interrupt(stream: &dyn transport::Stream) -> bool {
 }
 
 #[cfg(unix)]
-pub(super) fn arm_signal_interrupt(stream: &dyn transport::Stream) -> bool {
+pub fn arm_signal_interrupt(stream: &dyn transport::Stream) -> bool {
     let Ok(stream) = stream.try_clone_box() else { return false };
     std::thread::Builder::new()
         .name("cmux-cli-signal-interrupt".into())
@@ -479,7 +479,7 @@ fn validate_capability_identity(identity: &Value) -> Result<(), &'static str> {
 /// `interrupt_handled` is false only for a stream on a platform with no
 /// signal watcher (Windows): there a console interrupt only sets the
 /// shutdown flag, so the read wakes every 250 ms to look at it.
-pub(super) fn response_read_timeout(
+pub fn response_read_timeout(
     plan: &RequestPlan,
     interrupt_handled: bool,
 ) -> Option<Duration> {
@@ -520,7 +520,7 @@ pub(super) fn response_read_timeout(
     Some(Duration::from_secs(10))
 }
 
-pub(super) fn request_value(plan: &RequestPlan) -> Result<Value, UsageError> {
+pub fn request_value(plan: &RequestPlan) -> Result<Value, UsageError> {
     let class = plan.operation.class();
     let mut request = json!({
         "protocol": PROTOCOL,
@@ -546,11 +546,11 @@ pub(super) fn request_value(plan: &RequestPlan) -> Result<Value, UsageError> {
     Ok(request)
 }
 
-pub(super) fn random_request_id() -> Result<String, UsageError> {
+pub fn random_request_id() -> Result<String, UsageError> {
     random_prefixed("request")
 }
 
-pub(super) fn random_idempotency_key() -> Result<String, UsageError> {
+pub fn random_idempotency_key() -> Result<String, UsageError> {
     random_prefixed("mutation")
 }
 
@@ -838,7 +838,7 @@ fn run_response(
 /// Whether a write that failed because the session closed the socket met
 /// the refusal line a session at its connection limit sends before closing
 /// (`type: "refused"`), so the error says "busy", not "broken pipe".
-pub(super) fn refused_at_connect(
+pub fn refused_at_connect(
     reader: &mut BufReader<Box<dyn transport::Stream>>,
     error: &io::Error,
 ) -> bool {
@@ -860,7 +860,7 @@ pub(super) fn refused_at_connect(
         .is_some_and(|value| value.get("type").and_then(Value::as_str) == Some("refused"))
 }
 
-pub(super) fn read_envelope(
+pub fn read_envelope(
     reader: &mut BufReader<Box<dyn transport::Stream>>,
     allow_timeout: bool,
 ) -> Result<Option<Value>, String> {
@@ -906,7 +906,7 @@ pub(super) fn read_envelope(
 
 /// Prints a request's successful result as the command shows it; returns
 /// the exit code.
-pub(super) fn print_result(global: &GlobalArgs, plan: &RequestPlan, result: Value) -> i32 {
+pub fn print_result(global: &GlobalArgs, plan: &RequestPlan, result: Value) -> i32 {
     // `terminal status` prints its program status records; for a person it
     // also names the last command the shell finished (`--json` keeps the
     // record list; `terminal show --json` has it as `extra.last_command`).
@@ -1050,7 +1050,7 @@ fn is_closed_list(plan: &RequestPlan) -> bool {
     )
 }
 
-pub(super) fn print_success(value: &Value, output: OutputMode) -> i32 {
+pub fn print_success(value: &Value, output: OutputMode) -> i32 {
     let result = match output {
         OutputMode::Quiet => Ok(()),
         OutputMode::Json => write_json_line(value),
@@ -1066,7 +1066,7 @@ pub(super) fn print_success(value: &Value, output: OutputMode) -> i32 {
     }
 }
 
-pub(super) fn print_operation_error(error: &Value, output: OutputMode) -> i32 {
+pub fn print_operation_error(error: &Value, output: OutputMode) -> i32 {
     print_local_error(error, output, 1)
 }
 
@@ -1175,7 +1175,7 @@ fn envelope_error_code(message: &str) -> &'static str {
 /// The session socket did not take the connection: `socket.unreachable`
 /// in the one error shape (the `--json` envelope, or the message alone),
 /// exit 3. Every command that dials the session reports it this way.
-pub(super) fn report_connect_failure(socket: &Path, error: &io::Error, output: OutputMode) -> i32 {
+pub fn report_connect_failure(socket: &Path, error: &io::Error, output: OutputMode) -> i32 {
     let error = json!({
         "code": "socket.unreachable",
         "message": connect_failure(socket, error),
@@ -1185,7 +1185,7 @@ pub(super) fn report_connect_failure(socket: &Path, error: &io::Error, output: O
     print_local_error(&error, output, 3)
 }
 
-pub(super) fn print_local_error(error: &Value, output: OutputMode, exit_code: i32) -> i32 {
+pub fn print_local_error(error: &Value, output: OutputMode, exit_code: i32) -> i32 {
     // A VM command's error says `vm:ID` and `cmux vm ls`, never the app's words (vm_words.rs).
     let respelled;
     let error = if super::vm_words::active() {
@@ -1210,7 +1210,7 @@ pub(super) fn print_local_error(error: &Value, output: OutputMode, exit_code: i3
 /// human form prefixes its message with `cmux: ` for a person's terminal;
 /// that prefix is not part of a JSON message, so a caller that built the
 /// message for both forms does not leak it into the envelope.
-pub(super) fn json_error_envelope(error: &Value) -> Value {
+pub fn json_error_envelope(error: &Value) -> Value {
     let mut error = error.clone();
     if let Some(object) = error.as_object_mut() {
         if let Some(Value::String(message)) = object.get_mut("message")
@@ -1260,7 +1260,7 @@ fn human_error_lines(error: &Value) -> String {
     text
 }
 
-pub(super) fn print_local_success(value: &Value, output: OutputMode) -> i32 {
+pub fn print_local_success(value: &Value, output: OutputMode) -> i32 {
     if super::vm_words::active() {
         return print_success(&super::vm_words::respell_value(value), output);
     }
@@ -1303,7 +1303,7 @@ fn write_stderr_json_line(value: &Value) {
 /// U+0000-U+001F (terminal text carries ESC, BEL, CR) are escapes, never raw
 /// bytes, and `jq` reads any line (FEEDBACK 8). The line ends in one `\n`,
 /// the only raw control byte it holds.
-pub(super) fn encode_json_line(value: &Value) -> io::Result<Vec<u8>> {
+pub fn encode_json_line(value: &Value) -> io::Result<Vec<u8>> {
     let mut line = serde_json::to_vec(value).map_err(io::Error::other)?;
     if let Some(raw) = line.iter().position(|byte| *byte < 0x20) {
         return Err(io::Error::other(format!("JSON output held a raw control byte at {raw}")));
@@ -1335,7 +1335,7 @@ mod agent_roster;
 mod closed_view;
 mod created_by_stamp;
 mod hints;
-mod human;
+pub mod human;
 mod list_filter;
 mod list_order;
 mod notify_desktop;
@@ -1343,8 +1343,8 @@ mod notify_desktop;
 mod program_status_view;
 mod retry;
 mod sanitize;
-mod socket;
-pub(super) mod wait_timeout;
+pub mod socket;
+pub mod wait_timeout;
 pub(super) use agent_roster::across as agent_roster_across;
 pub(super) use agent_roster::{NOTIFICATION_LIMIT, daemon_state_for_status};
 // terminal_talk (unix-only) reads unread notifications the same way.

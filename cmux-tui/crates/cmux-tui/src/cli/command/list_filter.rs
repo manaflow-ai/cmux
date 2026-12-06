@@ -164,7 +164,7 @@ fn value(flags: &mut Flags, name: &str) -> Result<Option<String>, UsageError> {
 }
 
 /// Takes `--name` (when `name`) and `--cwd` (when `cwd`) for a list.
-pub(super) fn take(flags: &mut Flags, name: bool, cwd: bool) -> Result<ListFilter, UsageError> {
+pub fn take(flags: &mut Flags, name: bool, cwd: bool) -> Result<ListFilter, UsageError> {
     let name = if name { value(flags, "name")? } else { None };
     let cwd = match if cwd { value(flags, "cwd")? } else { None } {
         Some(path) => {
@@ -189,12 +189,12 @@ pub(super) fn take(flags: &mut Flags, name: bool, cwd: bool) -> Result<ListFilte
 }
 
 /// Takes `--created-by` for a list.
-pub(super) fn take_created_by(flags: &mut Flags) -> Result<Option<CreatedByFilter>, UsageError> {
+pub fn take_created_by(flags: &mut Flags) -> Result<Option<CreatedByFilter>, UsageError> {
     Ok(value(flags, "created-by")?.map(|value| CreatedByFilter::parse(&value)))
 }
 
 /// `workspace list`'s filters: `--name`, `--cwd`, `--id` and `--tree`.
-pub(super) fn take_workspace(flags: &mut Flags) -> Result<ListFilter, UsageError> {
+pub fn take_workspace(flags: &mut Flags) -> Result<ListFilter, UsageError> {
     let mut filter = take(flags, true, true)?;
     if let Some(ids) = value(flags, "id")? {
         filter.ids =
@@ -209,7 +209,7 @@ pub(super) fn take_workspace(flags: &mut Flags) -> Result<ListFilter, UsageError
 
 impl CommandPlan {
     /// The same list with `filter` applied to its rows.
-    pub(super) fn filtered(self, filter: ListFilter) -> Self {
+    pub fn filtered(self, filter: ListFilter) -> Self {
         match self {
             Self::Protocol(mut plan) => {
                 plan.filter = filter;

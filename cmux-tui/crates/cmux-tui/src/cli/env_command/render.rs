@@ -15,7 +15,7 @@ fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default()
 }
 
-pub(super) fn human(command: &Command, answer: &Value) -> String {
+pub fn human(command: &Command, answer: &Value) -> String {
     match command {
         Command::Help => String::new(),
         Command::List => list(answer),

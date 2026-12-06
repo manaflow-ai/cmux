@@ -49,17 +49,7 @@ impl RunningApp {
 }
 
 /// The installed build: the bundle this CLI ships in.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct InstalledApp {
-    pub build: String,
-    pub version: Option<String>,
-}
-
-impl InstalledApp {
-    fn name(&self) -> &str {
-        self.version.as_deref().unwrap_or(&self.build)
-    }
-}
+pub(crate) use cmux_tui_support::app_identity::InstalledApp;
 
 /// The line to print, or `None` when the running app is the installed build, or not older than it
 /// (a build this CLI cannot order never warns: the text would be a guess). `started` is the

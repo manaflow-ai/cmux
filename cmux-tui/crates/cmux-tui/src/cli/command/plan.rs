@@ -6,7 +6,7 @@ use serde_json::Value;
 use super::UsageError;
 
 #[derive(Clone, Debug)]
-pub(in crate::cli) struct RequestPlan {
+pub struct RequestPlan {
     pub operation: WireOperation,
     pub params: Value,
     pub idempotency_key: Option<String>,
@@ -25,7 +25,7 @@ pub(in crate::cli) struct RequestPlan {
 /// `AgentRoster` is `agent list`: the `agent.list` rows ranked, limited and
 /// counted on the client (wire/agent_roster.rs).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::cli) enum ResponseView {
+pub enum ResponseView {
     #[default]
     Full,
     TerminalProgramStatus,
@@ -41,7 +41,7 @@ pub(in crate::cli) enum ResponseView {
 
 /// How `agent list` orders and trims its rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::cli) struct AgentRosterView {
+pub struct AgentRosterView {
     pub sort: AgentSort,
     /// At most this many rows; the counts still cover every listed agent.
     pub limit: Option<usize>,
@@ -56,7 +56,7 @@ pub(in crate::cli) struct AgentRosterView {
 
 /// `agent list --sort`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::cli) enum AgentSort {
+pub enum AgentSort {
     /// Blocked first, then done, working, idle, unknown and ended; the most
     /// recently updated first within each group.
     #[default]
@@ -68,7 +68,7 @@ pub(in crate::cli) enum AgentSort {
 }
 
 impl ResponseView {
-    pub(in crate::cli) fn project(self, result: Value) -> Value {
+    pub fn project(self, result: Value) -> Value {
         match self {
             // wire/agent_roster.rs shapes the roster once it has the
             // terminals' titles and folders.
@@ -94,7 +94,7 @@ impl ResponseView {
 /// the request's own connection just before it sends the request, so the
 /// request itself (and its idempotency fingerprint) carries only ids.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::cli) enum Resolve {
+pub enum Resolve {
     /// `workspace` becomes the workspace that holds this terminal: the
     /// caller's own terminal (`CMUX_TUI_TERMINAL_ID`). With `--socket` or
     /// `--session` the target is that session's `current` workspace.
@@ -124,7 +124,7 @@ pub(in crate::cli) enum Resolve {
 
 /// What `tab … zoom` asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::cli) enum ZoomStep {
+pub enum ZoomStep {
     In,
     Out,
     Reset,
@@ -133,7 +133,7 @@ pub(in crate::cli) enum ZoomStep {
 }
 
 #[derive(Clone, Debug)]
-pub(in crate::cli) enum WireOperation {
+pub enum WireOperation {
     Typed(ResourceOperation),
     Raw { name: String, class: OperationClass },
 }
@@ -157,7 +157,7 @@ impl WireOperation {
 impl super::CommandPlan {
     /// `terminal <selector> status`: the `terminal.get` request printed as
     /// its program status records.
-    pub(super) fn terminal_program_status(self) -> Self {
+    pub fn terminal_program_status(self) -> Self {
         match self {
             Self::Protocol(mut plan) => {
                 plan.view = ResponseView::TerminalProgramStatus;
@@ -168,7 +168,7 @@ impl super::CommandPlan {
     }
 
     /// `terminal <t> screen read` and `copy`: human output prints the text only.
-    pub(super) fn screen_text(self) -> Self {
+    pub fn screen_text(self) -> Self {
         match self {
             Self::Protocol(mut plan) => {
                 plan.view = ResponseView::ScreenText;
@@ -179,7 +179,7 @@ impl super::CommandPlan {
     }
 
     /// `agent report`: the reported record with the CLI's `ended` word.
-    pub(super) fn agent_report(self) -> Self {
+    pub fn agent_report(self) -> Self {
         match self {
             Self::Protocol(mut plan) => {
                 plan.view = ResponseView::AgentReport;
@@ -190,7 +190,7 @@ impl super::CommandPlan {
     }
 
     /// `agent list`: the `agent.list` request printed as a ranked roster.
-    pub(super) fn agent_roster(self, view: AgentRosterView) -> Self {
+    pub fn agent_roster(self, view: AgentRosterView) -> Self {
         match self {
             Self::Protocol(mut plan) => {
                 plan.view = ResponseView::AgentRoster(view);
@@ -202,7 +202,7 @@ impl super::CommandPlan {
 }
 
 /// The scopes a `caller` selector names, outermost first.
-pub(in crate::cli) const CALLER_SCOPES: [&str; 5] =
+pub const CALLER_SCOPES: [&str; 5] =
     ["workspace", "screen", "pane", "tab", "terminal"];
 
 /// `plan` with a [`Resolve::Caller`] lookup when a structural selector is
@@ -210,7 +210,7 @@ pub(in crate::cli) const CALLER_SCOPES: [&str; 5] =
 /// caller (or the person's focus) before it sends the request, and a
 /// [`Resolve::CallerPlace`] when a person's terminal creates a tab with no
 /// place ([`terminal_caller_place`]).
-pub(super) fn with_caller_lookup(
+pub fn with_caller_lookup(
     mut plan: super::CommandPlan,
     selectors: &std::collections::BTreeMap<&'static str, String>,
 ) -> super::CommandPlan {

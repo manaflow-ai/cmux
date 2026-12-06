@@ -24,14 +24,14 @@ use super::{DevOptions, Field as _, exit};
 use crate::cli::GlobalArgs;
 
 /// The GitHub topic `ext share` asks for and `ext search` lists.
-pub(super) const TOPIC: &str = "cmux-extension";
+pub const TOPIC: &str = "cmux-extension";
 
 // timeout: one search request to GitHub's API; past it the search fails with the reason.
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// `ext add`'s options.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::cli) struct AddOptions {
+pub struct AddOptions {
     pub source: String,
     /// Ask the person to install it (the consent card) once it loads.
     pub install: bool,
@@ -49,7 +49,7 @@ fn origin_json(repo: &machine_repo::Repo, fetched: &source::Fetched) -> Value {
 }
 
 /// Adds `origin` to the marker of the copy `ext dev`'s reload made in `folder`.
-pub(super) fn record_origin(folder: &Path, origin: &Value) -> Result<(), String> {
+pub fn record_origin(folder: &Path, origin: &Value) -> Result<(), String> {
     let marker = folder.join(dev::MARKER);
     let mut body: Value = std::fs::read(&marker)
         .ok()
@@ -63,7 +63,7 @@ pub(super) fn record_origin(folder: &Path, origin: &Value) -> Result<(), String>
 }
 
 /// The origin a copy's marker records, if `ext add` made it.
-pub(super) fn recorded_origin(folder: &Path) -> Option<Value> {
+pub fn recorded_origin(folder: &Path) -> Option<Value> {
     let raw = std::fs::read(folder.join(dev::MARKER)).ok()?;
     let body: Value = serde_json::from_slice(&raw).ok()?;
     body.get("origin").filter(|origin| origin.is_object()).cloned()
@@ -112,7 +112,7 @@ fn fetch_source(raw: &str, json_out: bool) -> Result<(PathBuf, Option<Value>), i
 }
 
 /// `ext add SOURCE`.
-pub(super) fn run_add(
+pub fn run_add(
     global: &GlobalArgs,
     options: &AddOptions,
     globals: &[String],
@@ -155,7 +155,7 @@ pub(super) fn run_add(
 }
 
 /// What `ext add` prints and exits with.
-pub(super) fn report(
+pub fn report(
     outcome: &Outcome,
     dir: &Path,
     origin: Option<&Value>,
@@ -194,7 +194,7 @@ pub(super) fn report(
 }
 
 /// The global words for a child `cmux`, without an output mode (the child prints its own).
-fn child_globals(globals: &[String]) -> Vec<String> {
+pub fn child_globals(globals: &[String]) -> Vec<String> {
     globals
         .iter()
         .filter(|word| !matches!(word.as_str(), "--json" | "--jsonl" | "--quiet"))
@@ -221,7 +221,7 @@ fn ask_install(app: &str, globals: &[String]) -> i32 {
 }
 
 /// The link that installs the extension at `commit`: a GitHub folder link, or `URL@COMMIT#PATH`.
-pub(super) fn share_link(repo: &machine_repo::Repo, commit: &str, subdir: Option<&str>) -> String {
+pub fn share_link(repo: &machine_repo::Repo, commit: &str, subdir: Option<&str>) -> String {
     if repo.is_github() {
         let mut link = format!("https://github.com/{}/{}/tree/{commit}", repo.owner, repo.name);
         if let Some(path) = subdir {
@@ -241,7 +241,7 @@ pub(super) fn share_link(repo: &machine_repo::Repo, commit: &str, subdir: Option
 
 /// What keeps a folder from being shared, and notes that do not.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct ShareCheck {
+pub struct ShareCheck {
     pub link: Option<String>,
     pub blocking: Vec<String>,
     pub notes: Vec<String>,
@@ -249,7 +249,7 @@ pub(super) struct ShareCheck {
 
 /// Checks `dir` and makes its link: a valid manifest, in a git repository with an origin that
 /// `ext add` can read, at a commit that is pushed, with the built main script committed.
-pub(super) fn check_share(dir: &Path) -> Result<ShareCheck, Vec<dev::Problem>> {
+pub fn check_share(dir: &Path) -> Result<ShareCheck, Vec<dev::Problem>> {
     let pkg = dev::load_package(dir)?;
     let mut check = ShareCheck::default();
     let git = |args: &[&str]| source::git(Some(dir), args);
@@ -322,7 +322,7 @@ pub(super) fn check_share(dir: &Path) -> Result<ShareCheck, Vec<dev::Problem>> {
 }
 
 /// `ext share [DIR]`.
-pub(super) fn run_share(dir: &Path, json_out: bool) -> i32 {
+pub fn run_share(dir: &Path, json_out: bool) -> i32 {
     let check = match check_share(dir) {
         Ok(check) => check,
         Err(errors) => {
@@ -363,7 +363,7 @@ pub(super) fn run_share(dir: &Path, json_out: bool) -> i32 {
 }
 
 /// The rows of a GitHub repository search answer.
-pub(super) fn search_rows(answer: &Value) -> Vec<Value> {
+pub fn search_rows(answer: &Value) -> Vec<Value> {
     answer
         .field("items")
         .as_array()
@@ -383,7 +383,7 @@ pub(super) fn search_rows(answer: &Value) -> Vec<Value> {
 }
 
 /// The search request's URL.
-pub(super) fn search_url(query: Option<&str>) -> String {
+pub fn search_url(query: Option<&str>) -> String {
     let mut q = format!("topic:{TOPIC}");
     if let Some(words) = query.map(str::trim).filter(|words| !words.is_empty()) {
         q.push(' ');
@@ -398,7 +398,7 @@ pub(super) fn search_url(query: Option<&str>) -> String {
 /// The search's HTTPS client. reqwest here is rustls without a built-in crypto provider (CLI
 /// startup installs none), so ring is installed first, as every other cmux-tui HTTPS client does
 /// (ignored when one is already installed).
-pub(super) fn search_client() -> Result<reqwest::Client, String> {
+pub fn search_client() -> Result<reqwest::Client, String> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     cmux_egress::client_builder("cmux_tui::cli::ext::share")
         .timeout(SEARCH_TIMEOUT)
@@ -423,7 +423,7 @@ async fn search_as(query: Option<&str>, token: Option<&str>) -> Result<Value, St
 }
 
 /// The search with `token` (when there is one) in `Authorization`.
-pub(super) async fn search_with(query: Option<&str>, token: Option<&str>) -> Result<Value, String> {
+pub async fn search_with(query: Option<&str>, token: Option<&str>) -> Result<Value, String> {
     let client = search_client()?;
     let mut request = client.get(search_url(query)).header("Accept", "application/vnd.github+json");
     if let Some(token) = token {
@@ -441,7 +441,7 @@ pub(super) async fn search_with(query: Option<&str>, token: Option<&str>) -> Res
 }
 
 /// `ext search [QUERY]`.
-pub(super) fn run_search(query: Option<&str>, json_out: bool) -> i32 {
+pub fn run_search(query: Option<&str>, json_out: bool) -> i32 {
     let answer = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -478,7 +478,7 @@ pub(super) fn run_search(query: Option<&str>, json_out: bool) -> i32 {
 
 /// The search rows as a table, one extension per two lines: name, stars and description, then
 /// the command that adds it.
-pub(super) fn search_table(rows: &[Value]) -> String {
+pub fn search_table(rows: &[Value]) -> String {
     let mut out = String::new();
     for row in rows {
         let description: String =

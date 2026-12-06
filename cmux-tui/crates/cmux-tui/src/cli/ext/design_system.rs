@@ -13,7 +13,7 @@ use super::design::Finding;
 use super::scene_type;
 
 /// The file a folder's own design system lives in.
-pub(super) const FILE: &str = "cmux-design.json";
+pub const FILE: &str = "cmux-design.json";
 
 /// The format a design system file declares.
 const FORMAT: &str = "cmux.design/1";
@@ -51,7 +51,7 @@ const MAX_ROLES: usize = 12;
 
 /// One type role.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Role {
+pub struct Role {
     pub name: String,
     /// The SDK helper that draws it, for cmux's roles a person's file leaves alone.
     pub helper: Option<&'static str>,
@@ -62,7 +62,7 @@ pub(super) struct Role {
 impl Role {
     /// How a fix names the call that draws this role (a person's role: their `defineDesign` system's
     /// `text`).
-    pub(super) fn call(&self) -> String {
+    pub fn call(&self) -> String {
         match self.helper {
             Some(helper) => format!("{helper}(...) ({} pt)", self.size),
             None => format!("design.text(\"{}\", ...) ({} pt)", self.name, self.size),
@@ -72,7 +72,7 @@ impl Role {
 
 /// A design system: cmux's, or a person's merged over it.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct System {
+pub struct System {
     pub name: String,
     pub roles: Vec<Role>,
     pub space: Vec<f64>,
@@ -86,7 +86,7 @@ pub(super) struct System {
 
 impl System {
     /// cmux's own system.
-    pub(super) fn cmux() -> Self {
+    pub fn cmux() -> Self {
         Self {
             name: "cmux".into(),
             // cmux's type roles come from the one scene type table both renderers draw
@@ -109,7 +109,7 @@ impl System {
 
     /// The system folder `dir` declares in `cmux-design.json`, or cmux's when it has none.
     /// A file that does not read is a `system` finding, and the check uses cmux's system.
-    pub(super) fn load(dir: &Path) -> (Self, Option<Finding>) {
+    pub fn load(dir: &Path) -> (Self, Option<Finding>) {
         let path = dir.join(FILE);
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
@@ -126,7 +126,7 @@ impl System {
     }
 
     /// A `cmux.design/1` document merged over cmux's system; the error names the field and its fix.
-    pub(super) fn from_json(value: &Value) -> Result<Self, String> {
+    pub fn from_json(value: &Value) -> Result<Self, String> {
         let mut system = Self::cmux();
         let doc = value.as_object().ok_or("the file is not a JSON object")?;
         match doc.get("design").and_then(Value::as_str) {
@@ -221,17 +221,17 @@ impl System {
     }
 
     /// The role a point size and weight are, if any.
-    pub(super) fn role_of(&self, size: f64, weight: &str) -> Option<&Role> {
+    pub fn role_of(&self, size: f64, weight: &str) -> Option<&Role> {
         let weight = if weight.is_empty() { "regular" } else { weight };
         self.roles.iter().find(|r| r.size == size && r.weight == weight)
     }
 
-    pub(super) fn has_size(&self, size: f64) -> bool {
+    pub fn has_size(&self, size: f64) -> bool {
         self.roles.iter().any(|r| r.size == size)
     }
 
     /// The two roles nearest an off-scale size, as a fix names them.
-    pub(super) fn nearest_roles(&self, size: f64) -> String {
+    pub fn nearest_roles(&self, size: f64) -> String {
         let mut roles: Vec<&Role> = self.roles.iter().collect();
         roles.sort_by(|a, b| (a.size - size).abs().total_cmp(&(b.size - size).abs()));
         roles.iter().take(2).map(|r| r.call()).collect::<Vec<_>>().join(" or ")
@@ -239,7 +239,7 @@ impl System {
 
     /// The step of the spacing scale nearest `value`: the larger one on a tie, so a gap never
     /// vanishes (the SDK's viewer rounds the same way).
-    pub(super) fn nearest_step(&self, value: f64) -> f64 {
+    pub fn nearest_step(&self, value: f64) -> f64 {
         self.space
             .iter()
             .rev()
@@ -249,7 +249,7 @@ impl System {
     }
 
     /// The scale as a fix prints it: `SPACE: 0 2 4 ...` for cmux's, `space: ...` for a person's.
-    pub(super) fn scale_text(&self) -> String {
+    pub fn scale_text(&self) -> String {
         let steps = self.space.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(" ");
         if self.name == "cmux" {
             format!("SPACE: {steps}")

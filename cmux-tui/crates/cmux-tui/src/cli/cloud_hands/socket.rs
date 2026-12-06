@@ -17,7 +17,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_MESSAGE: usize = 8 << 20;
 
 /// What a connection tells the engine.
-pub(super) enum Seen {
+pub enum Seen {
     /// Subscribed: read the waiting approvals now (the backoff starts over).
     Subscribed,
     Frame(HandFrame),
@@ -25,7 +25,7 @@ pub(super) enum Seen {
 
 /// Runs one connection until it closes; `seen` gets its frames. Errors are
 /// the reason it ended.
-pub(super) async fn session(
+pub async fn session(
     api: &str,
     credential: Option<String>,
     app_version: Option<&str>,

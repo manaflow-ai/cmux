@@ -26,7 +26,7 @@ use crate::cli::GlobalArgs;
 
 /// `ext shot`'s options: the reload's, and where the PNG goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::cli) struct ShotOptions {
+pub struct ShotOptions {
     pub dev: DevOptions,
     /// `--out PATH`; none: a temporary file the app picks (the reply names it).
     pub out: Option<PathBuf>,
@@ -37,12 +37,12 @@ pub(in crate::cli) struct ShotOptions {
 }
 
 /// Where `--record` writes, inside the extension folder.
-pub(super) const RECORDED: &str = "preview/scenes.json";
+pub const RECORDED: &str = "preview/scenes.json";
 
 /// `existing` (a recorded file, or nothing) with each of `scenes` set by name, as
 /// `{name: {ops}}`; the other scenes stay. A file that is not an object of scenes
 /// is replaced.
-pub(super) fn record_into(existing: Option<Value>, scenes: &[(String, Value)]) -> Value {
+pub fn record_into(existing: Option<Value>, scenes: &[(String, Value)]) -> Value {
     let mut file = match existing {
         Some(Value::Object(map)) => map,
         _ => serde_json::Map::new(),
@@ -54,7 +54,7 @@ pub(super) fn record_into(existing: Option<Value>, scenes: &[(String, Value)]) -
 }
 
 /// Writes the reload's scene into `dir/preview/scenes.json`; the file's path, or why not.
-pub(super) fn record(dir: &Path, outcome: &Outcome) -> Result<PathBuf, String> {
+pub fn record(dir: &Path, outcome: &Outcome) -> Result<PathBuf, String> {
     if outcome.recorded.is_empty() {
         return Err(
             "nothing to record: no view rendered (it draws no section, pane, widget or page)"
@@ -77,7 +77,7 @@ pub(super) fn record(dir: &Path, outcome: &Outcome) -> Result<PathBuf, String> {
 
 /// The picture `window screenshot` took: where, and its size in pixels.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Picture {
+pub struct Picture {
     pub path: String,
     pub width: Option<u64>,
     pub height: Option<u64>,
@@ -96,7 +96,7 @@ fn find<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
 }
 
 /// Reads `window screenshot --json`'s answer: the picture, or why there is none.
-pub(super) fn picture_from(status: i32, stdout: &str, stderr: &str) -> Result<Picture, Problem> {
+pub fn picture_from(status: i32, stdout: &str, stderr: &str) -> Result<Picture, Problem> {
     let reply: Option<Value> = stdout
         .lines()
         .rev()
@@ -123,7 +123,7 @@ pub(super) fn picture_from(status: i32, stdout: &str, stderr: &str) -> Result<Pi
 
 /// The `window screenshot` child's words: the global ones but an output mode
 /// (the child's is always `--json`, which another mode cannot join), then the verb.
-pub(super) fn screenshot_argv(globals: &[String], out: Option<&Path>) -> Vec<String> {
+pub fn screenshot_argv(globals: &[String], out: Option<&Path>) -> Vec<String> {
     let mut argv: Vec<String> = globals
         .iter()
         .filter(|word| !matches!(word.as_str(), "--json" | "--jsonl" | "--quiet"))
@@ -170,12 +170,12 @@ fn on_screen(outcome: &Outcome) -> Option<&Value> {
 }
 
 /// Whether a window shows the extension now ([`on_screen`]).
-pub(super) fn shown(outcome: &Outcome) -> bool {
+pub fn shown(outcome: &Outcome) -> bool {
     on_screen(outcome).is_some()
 }
 
 /// What `ext shot` prints and exits with, from the reload and the picture.
-pub(super) fn report(
+pub fn report(
     outcome: &Outcome,
     dir: &Path,
     picture: Option<&Result<Picture, Problem>>,
@@ -272,7 +272,7 @@ pub(super) fn report(
 }
 
 /// `ext shot`: reload once, outline the scene, take the picture.
-pub(super) fn run(
+pub fn run(
     global: &GlobalArgs,
     options: &ShotOptions,
     globals: &[String],
