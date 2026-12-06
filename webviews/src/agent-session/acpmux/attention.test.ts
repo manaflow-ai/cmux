@@ -40,7 +40,7 @@ function harness(idleMs = 1000) {
     }
     clock = end;
   };
-  const fire = (name: string, event?: { clientX: number; clientY: number }) =>
+  const fire = (name: string, event?: { clientX: number; clientY: number; screenX?: number; screenY?: number }) =>
     handlers.get(name)?.forEach((fn) => fn(event && { type: name, ...event }));
   return { attention, advance, fire, changes: () => changes, armed: () => armed, handlers };
 }
@@ -72,25 +72,38 @@ test("each kind of input keeps the reader here, and touch counts as one", () => 
 });
 
 test("a pointer move where the pointer already was is not a hand: the reader still goes away", () => {
-  // Probe on mega-1206-next (cmux-lawrence-2): with no hand on the mouse, the chat page got a trusted
-  // pointermove at the cursor's same point every 30 to 40 s, as Chromium sends one after a layout or
-  // scroll moves content under a still pointer (to update hover). Each one reset the idle time, so a
-  // chat left on screen never went away and its replies read as seen: no "New since you looked".
+  // A probe on a dev build: with no hand on the mouse, the chat page got a trusted pointermove at the
+  // cursor's same point every 30 to 40 s, as Chromium sends one after a layout or scroll moves content
+  // under a still pointer (to update hover). Each one reset the idle time, so a chat left on screen
+  // never went away and its replies read as seen: no "New since you looked".
+  const at = (x: number, y: number, screenX = x + 1000, screenY = y + 100) => ({ clientX: x, clientY: y, screenX, screenY });
   const h = harness();
-  h.fire("pointermove", { clientX: 300, clientY: 713 });
+  h.fire("pointermove", at(300, 713));
   for (let i = 0; i < 6; i++) {
     h.advance(300);
-    h.fire("pointermove", { clientX: 300, clientY: 713 });
+    h.fire("pointermove", at(300, 713));
   }
   expect(h.attention.present()).toBe(false);
+  // The pane moved under the still mouse (a split, a sidebar): a new page point, the same screen point.
+  h.fire("pointermove", at(100, 713, 1300, 813));
+  expect(h.attention.present()).toBe(false);
   // A real move, even of one pixel, is the hand back.
-  h.fire("pointermove", { clientX: 301, clientY: 713 });
+  h.fire("pointermove", at(101, 713, 1301, 813));
   expect(h.attention.present()).toBe(true);
   // A press in place is a hand too, and the move to where it pressed is not a second one.
   h.advance(1000);
   expect(h.attention.present()).toBe(false);
-  h.fire("pointerdown", { clientX: 301, clientY: 713 });
+  h.fire("pointerdown", at(101, 713, 1301, 813));
   expect(h.attention.present()).toBe(true);
+  h.advance(1000);
+  h.fire("pointermove", at(101, 713, 1301, 813));
+  expect(h.attention.present()).toBe(false);
+  // A touch elsewhere counts, and leaves the still mouse's point: its next hover refresh is still none.
+  h.fire("pointerdown", { ...at(5, 5), pointerType: "touch" } as never);
+  expect(h.attention.present()).toBe(true);
+  h.advance(1000);
+  h.fire("pointermove", at(101, 713, 1301, 813));
+  expect(h.attention.present()).toBe(false);
 });
 
 test("window blur immediately ends attention until the next input", () => {
