@@ -25,6 +25,7 @@
 75100  # host budget: warn before launchd's Mach port table fills
 75088  # agy tabs resume after a power loss (draft)
 75272  # cloud exec --timeout-ms up to 5 minutes
+75341  # acpmux: no WebSocket ping or 95 s idle bound on the local app link (a1212)
 74327  # hook events trimmed
 74158  # acpmux: no CMUX_CALLER_HOME_CHAT to agents
 74492  # acpmux: no compaction loop on 429
