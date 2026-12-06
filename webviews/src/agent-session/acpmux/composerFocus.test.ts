@@ -268,6 +268,20 @@ describe("Tab with nothing focused", () => {
   });
 });
 
+/// Resolves once `html` takes the still-caret class: the caret's own timer decides when, so the
+/// test waits for that change, not for a fixed time.
+function goesStill(html: HTMLElement): Promise<void> {
+  if (html.classList.contains(CARET_STILL_CLASS)) return Promise.resolve();
+  return new Promise((resolve) => {
+    const seen = new window.MutationObserver(() => {
+      if (!html.classList.contains(CARET_STILL_CLASS)) return;
+      seen.disconnect();
+      resolve();
+    });
+    seen.observe(html, { attributes: true, attributeFilter: ["class"] });
+  });
+}
+
 describe("an idle composer's caret", () => {
   /// A blinking caret on a shown, idle pane kept the GPU process waking 62.8 times a second
   /// (idleCaret.ts). After a quiet spell the caret stops blinking; a key starts it again.
@@ -280,11 +294,11 @@ describe("an idle composer's caret", () => {
       await act(async () => root!.render(React.createElement(ComposerFocusHarness)));
       const html = document.documentElement;
       expect(html.classList.contains(CARET_STILL_CLASS)).toBe(false);
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+      await act(async () => goesStill(html));
       expect(html.classList.contains(CARET_STILL_CLASS)).toBe(true);
       document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Shift" }));
       expect(html.classList.contains(CARET_STILL_CLASS)).toBe(false);
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+      await act(async () => goesStill(html));
       expect(html.classList.contains(CARET_STILL_CLASS)).toBe(true);
       await act(async () => root!.unmount());
       root = undefined;
