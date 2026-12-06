@@ -40,6 +40,7 @@ extension DevSwitches {
         .featuresVoice,
         .browserKeybar,
         .telemetryUplink,
+        .tabsContentPaging,
         .onboardingPermissions,
     ]
 }

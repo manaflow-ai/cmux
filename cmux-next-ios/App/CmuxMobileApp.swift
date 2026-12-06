@@ -166,6 +166,8 @@ struct CmuxMobileApp: App {
             #if DEBUG
             // `CMUX_MOBILE_LAUNCH_MARKS=1`: the launch marks for LaunchTTIUITests.
             .overlay(alignment: .topLeading) { LaunchMarksProbe() }
+            // `CMUX_MOBILE_ANNOUNCEMENT_PROBE=1`: what the toasts told VoiceOver (UpdatingToastUITests).
+            .overlay(alignment: .topTrailing) { ToastAnnouncementsProbe() }
             #endif
             .modifier(ChiefCallCover(
                 controller: ChiefVoice.controller,

@@ -248,6 +248,11 @@ if [[ -x "$HOME/.bun/bin/bun" ]]; then export PATH="$HOME/.bun/bin:$PATH"; fi
 # No fleet tools folder (a laptop, the tests) must not stop the script: ls fails there and pipefail would end it.
 fleet_bun="$(ls -d /Users/Shared/cmux-build-fleet/tools/bun-[0-9]* 2>/dev/null | sort -t- -k2 -V | tail -n 1 || true)"
 if [[ -n "$fleet_bun" && -x "$fleet_bun/bun" ]]; then export PATH="$fleet_bun:$PATH"; fi
+# Node too, the fleet's newest (tools/node-X.Y.Z/bin): the webviews build needs 22.18 or newer, and an ios-pool mini's
+# account may have none on PATH. 2026-12-05: cmux25 and cmux28 pair 1 Mac builds stopped after an hour at "the
+# webviews app build needs node 22.18 or newer on PATH (found: none)" with node 24.22.1 in the fleet tools.
+fleet_node="$(ls -d /Users/Shared/cmux-build-fleet/tools/node-[0-9]* 2>/dev/null | sort -t- -k2 -V | tail -n 1 || true)"
+if [[ -n "$fleet_node" && -x "$fleet_node/bin/node" ]]; then export PATH="$fleet_node/bin:$PATH"; fi
 
 # own_home DIR: a run's own HOME, as build-fleet gives each step one (HOME=<job>/home): pair-e2e's keychain refuses the
 # account's ("the rig's keychain needs the step's own HOME"), so a held pair and an ios-live pair-e2e run use DIR. The
@@ -1111,9 +1116,14 @@ install_and_launch() {
   else
     simctl install "$udid" "$app"
     simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
-    local envs=()
+    local envs=() setup=()
     for w in ${words[@]+"${words[@]}"}; do envs+=("SIMCTL_CHILD_$w"); done
-    env ${envs[@]+"${envs[@]}"} xcrun simctl --set "$sims" launch "$udid" "$bundle_id" ${launch_args[@]+"${launch_args[@]}"} >/dev/null
+    # A pair's phone is a fresh install signed in at launch, which drops the plist's setupComplete: without the argument
+    # every launch (supervise, swap) opened on setup's intro over the shell (cmux28, cmux13s pairs, 2026-12-05; the
+    # pair e2e's SETUP_DONE). First, so a launch argument of the caller's still wins.
+    [[ -z "$pair" ]] || setup=(-cmuxMobile.setupComplete YES)
+    env ${envs[@]+"${envs[@]}"} xcrun simctl --set "$sims" launch "$udid" "$bundle_id" ${setup[@]+"${setup[@]}"} \
+      ${launch_args[@]+"${launch_args[@]}"} >/dev/null
   fi
 }
 

@@ -49,8 +49,13 @@ public struct WorkspacesList: View {
     @State private var query = ""
     /// Offline Macs whose rows are unfolded (this session).
     @State private var unfolded: Set<String> = []
-    /// A refresh has taken long enough to say so.
-    @State private var showsUpdating = false
+    /// Holds "Updating…" until a refresh over the rows has run ``QuietStatusGate/threshold``
+    /// (``updatesOverRows``): a quick refresh says nothing.
+    @State private var updatingGate = QuietStatusGate()
+    /// "Updating…" for the shell's top toast (``ConnectionBannerState/updating(id:identity:)``),
+    /// which says it under any connection banner's place, never in the page's own subtitle (Aziz,
+    /// 2026-12-05: one toast for "Reconnecting" and "Updating" alike).
+    var updatingNotice: Binding<Bool>?
     /// The page's placeholder rows showed in this load: the list's own (below Mac lines) take
     /// over from them at once.
     @State private var placeholdersShown = false
@@ -105,8 +110,10 @@ public struct WorkspacesList: View {
                 switchTeam: ((String) -> Void)? = nil, openAccount: (() -> Void)? = nil,
                 terminal: (any TerminalTabContent)? = nil,
                 filter: MacFilter = MacFilter(),
+                updating: Binding<Bool>? = nil,
                 open: @escaping (Workspace) -> Void) {
         self.store = store
+        self.updatingNotice = updating
         self.creator = creator
         self.accountEmail = accountEmail
         self.reconnect = reconnect
@@ -125,6 +132,12 @@ public struct WorkspacesList: View {
     /// A remembered Mac that is no longer listed reads as All Macs.
     var scope: MacScope { MacFilter.resolve(filter.scope(in: store.activeTeam), macs: macs) }
     private var scopedMac: MacDevice? { scope.macID.flatMap { id in macs.first { $0.id == id } } }
+    /// An offline Mac this phone can start cmux on (its standby helper is connected), the picked Mac first.
+    private var startableMac: MacDevice? {
+        guard store.startMac != nil else { return nil }
+        let offline = macs.filter { !$0.isOnline && store.macStarts.phase($0.id) != .unavailable }
+        return offline.first { $0.id == store.activeTeam?.pickedMacID } ?? offline.first
+    }
     private var target: MacDevice? {
         scope.newWorkspaceMac(available: creator.availableMacs, fallback: creator.targetMac)
     }
@@ -184,6 +197,14 @@ public struct WorkspacesList: View {
     /// Refreshing: the team is loading, or the linked Mac's list has not arrived.
     var isRefreshing: Bool { store.teamDataState == .loading || inbox.isUpdating }
 
+    /// A refresh runs over the rows: not the first load or a failure (the page says those), not
+    /// over the list's own placeholder rows, not while a Mac says it is starting (its words show).
+    /// The shell's top toast says "Updating…" once this has lasted ``QuietStatusGate/threshold``.
+    var updatesOverRows: Bool {
+        guard isRefreshing, launchState.allowsUpdatingNotice, startingWait == nil else { return false }
+        return !Self.listShowsPlaceholder(inbox)
+    }
+
     /// The page's one state for the team's data (CMUX-49): first load, the list, no Mac, or failed.
     private var launchState: WorkspacesLaunchState {
         WorkspacesLaunchState.resolve(team: store.teamDataState, hasMacs: !macs.isEmpty,
@@ -210,9 +231,9 @@ public struct WorkspacesList: View {
             })
             .navigationTitle("Workspaces")
             .background { WorkspacesToolbarHost(host: self) }
-            // Says "Updating…" only when a refresh is slow: it reads the inbox (every workspace),
-            // so it is its own view, re-run by a Mac update instead of this page.
-            .background { WorkspacesRefreshWatch(host: self, showsUpdating: $showsUpdating) }
+            // "Updating…" (the shell's top toast) only when a refresh is slow: it reads the inbox
+            // (every workspace), so it is its own view, re-run by a Mac update instead of this page.
+            .background { WorkspacesRefreshWatch(host: self, gate: updatingGate, shows: updatingNotice) }
             .background { MacStartingWatch(host: self, gate: startingNotice) }
             // The chosen Mac is the linked Mac: on a choice, on launch with a
             // remembered choice, and when the chosen Mac comes online.
@@ -299,18 +320,15 @@ public struct WorkspacesList: View {
         return "Its workspaces stay open on \(name)."
     }
 
-    /// Filtered: the Mac and its presence. Else "Updating…" for a slow
-    /// refresh, "2 need you", or with several Macs how many are online.
+    /// Filtered: the Mac and its presence. Else "2 need you", or with several Macs how many are
+    /// online. A slow refresh says "Updating…" in the top toast, not here (``updatesOverRows``).
     /// It takes the inbox (nil before the list loads): only `WorkspacesListRows` reads the workspaces.
     func subtitle(_ inbox: WorkspaceInbox?) -> String {
         // cmux on the Mac the page waits on is still starting: said over the cached rows too.
         if let starting = startingMac { return startingSubtitle(starting) }
         if let mac = scopedMac { return Self.scopedSubtitle(mac, name: displayName(mac), now: MinuteClock.shared.now) }
-        let state = launchState
-        // One loading indicator at a time: over the placeholder rows the page already says it loads.
-        if showsUpdating && isRefreshing && state.allowsUpdatingSubtitle && !Self.listShowsPlaceholder(inbox) { return "Updating…" }
         // Rows are the last known only while none of their Macs is live (a live Mac's rows are current).
-        if case .content(refreshFailed: true) = state, let inbox, !inbox.rowMacIDs.isEmpty, liveRowMacs(inbox).isEmpty {
+        if case .content(refreshFailed: true) = launchState, let inbox, !inbox.rowMacIDs.isEmpty, liveRowMacs(inbox).isEmpty {
             return store.isOffline ? "Offline · last known" : "Couldn't refresh · last known"
         }
         let waiting = inbox?.needsYouCount ?? 0
@@ -1152,25 +1170,29 @@ public struct WorkspacesList: View {
     /// (`ClearOfFloatingBanner`): with every Mac offline that banner is the moon "Offline · Retry" pill,
     /// which covered the moon (Aziz, TestFlight, 2026-12-04).
     private func asleepNote(_ note: AllOfflineNote) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: note.symbol)
-                .font(.system(size: 28))
-                .foregroundStyle(theme.colors.label)
-                .accessibilityHidden(true)
-            Text(note.title)
-                .font(theme.type.emptyTitle)
-                .foregroundStyle(theme.colors.label)
-                .multilineTextAlignment(.center)
-            Text(note.message)
-                .font(theme.type.rowSubtitle)
-                .foregroundStyle(theme.colors.label2)
-                .multilineTextAlignment(.center)
+        VStack(spacing: 16) {
+            VStack(spacing: 8) {
+                Image(systemName: note.symbol)
+                    .font(.system(size: 28))
+                    .foregroundStyle(theme.colors.label)
+                    .accessibilityHidden(true)
+                Text(note.title)
+                    .font(theme.type.emptyTitle)
+                    .foregroundStyle(theme.colors.label)
+                    .multilineTextAlignment(.center)
+                Text(note.message)
+                    .font(theme.type.rowSubtitle)
+                    .foregroundStyle(theme.colors.label2)
+                    .multilineTextAlignment(.center)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("workspaces.asleep.note")
+            // A Mac whose standby helper is connected: start cmux on it from here.
+            if let mac = startableMac { MacStartLine(store: store, macID: mac.id, macName: displayName(mac)) }
         }
         .frame(maxWidth: .infinity)
         .modifier(ClearOfFloatingBanner())
         .padding(.bottom, 28)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("workspaces.asleep.note")
     }
 
     /// The list's empty state. Every Mac offline is the inbox's call (`asleepNote`): here only
@@ -1189,6 +1211,9 @@ public struct WorkspacesList: View {
                 primary: { createTapStart(on: target.id) }
             )
             .accessibilityIdentifier("workspaces.empty.all")
+        } else if inbox.asleepNote == .emptyPage, let mac = startableMac {
+            // A Mac whose standby helper is connected: Start cmux on it (``OfflineMacEmptyState``).
+            OfflineMacEmptyState(store: store, macID: mac.id, macName: displayName(mac), offline: offlineCopy(mac))
         } else if inbox.asleepNote == .emptyPage {
             // Same words as the note over rows (``allOfflineNote``).
             let note = allOfflineNote(inbox, overRows: false)
@@ -1209,10 +1234,9 @@ public struct WorkspacesList: View {
         switch MacEmptyState.resolve(isOnline: mac.isOnline, list: listState(mac.id), connection: store.macConnection[mac.id],
                                      tracksLive: store.tracksMacData, reach: linking?.reach(mac.id) ?? .none, canCreate: canCreate) {
         case .offline:
-            // Home's words for the same Mac (``MacOfflineCopy``), and why it went when it said.
-            let offline = offlineCopy(mac)
-            EmptyState(symbol: offline.symbol, title: "\(offline.title)", message: "\(offline.message)")
-                .accessibilityIdentifier("workspaces.empty.offline")
+            // Home's words for the same Mac (``MacOfflineCopy``), and why it went when it said; with
+            // Start cmux when the Mac's standby helper is connected (``OfflineMacEmptyState``).
+            OfflineMacEmptyState(store: store, macID: mac.id, macName: displayName(mac), offline: offlineCopy(mac))
         case .failed:
             EmptyState(
                 symbol: "bolt.horizontal.circle",
@@ -1326,23 +1350,21 @@ struct WorkspacesSkeletonHost: View {
     var body: some View { host.skeletonHost() }
 }
 
-/// The page's slow-refresh watch (`WorkspacesList.isRefreshing`): "Updating…" shows in the
-/// subtitle only when a refresh takes 1.5 s, not on every one. Its own view because it reads the
-/// inbox, which every Mac update changes.
+/// The page's slow-refresh watch (`WorkspacesList.updatesOverRows`): "Updating…" shows in the
+/// shell's top toast only once a refresh over the rows has run the shared quiet bound
+/// (``QuietStatusGate/threshold``, 10 s: it has nothing to tap), not on every refresh. Its own view
+/// because it reads the inbox, which every Mac update changes.
 struct WorkspacesRefreshWatch: View {
     let host: WorkspacesList
-    @Binding var showsUpdating: Bool
+    let gate: QuietStatusGate
+    let shows: Binding<Bool>?
 
     var body: some View {
-        let refreshing = host.isRefreshing
-        Color.clear.task(id: refreshing) {
-            guard refreshing else {
-                showsUpdating = false
-                return
+        Color.clear
+            .onChange(of: host.updatesOverRows, initial: true) { _, on in gate.update(down: on) }
+            .onChange(of: gate.isShown, initial: true) { _, shown in
+                if let shows, shows.wrappedValue != shown { shows.wrappedValue = shown }
             }
-            try? await Task.sleep(for: .seconds(1.5))
-            if !Task.isCancelled { showsUpdating = true }
-        }
     }
 }
 

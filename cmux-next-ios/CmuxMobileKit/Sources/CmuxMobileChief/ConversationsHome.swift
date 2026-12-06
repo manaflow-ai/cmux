@@ -42,8 +42,12 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     @State private var listMemo = MacHomeList.Memo()
     @State private var query = ""
     @State private var homeRetries = 0
+    @State private var homeRetryRun = HomeRetryRun()
     /// Holds the toast of a link that is only down for ``LinkNoticeGrace/delay`` (``homeBanner``).
     @State private var linkGrace = QuietStatusGate(delay: LinkNoticeGrace.delay)
+    /// Holds "Updating…" over kept rows until their update has run ``QuietStatusGate/threshold``
+    /// (``HomeToast/updating``): nothing to tap, so a quick read says nothing.
+    @State private var updatingGate = QuietStatusGate()
     /// The New Chief name prompt is up.
     @State private var namingChief = false
     @State private var newChiefName = ""
@@ -112,14 +116,18 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// The connection toast over kept rows, the states Workspaces' toast uses (``ConnectionBannerState``).
     /// A pull to refresh's retry adds none: its wheel says it (``HomeToast``). A link that is only
     /// down and redialing says so once it has been down for ``LinkNoticeGrace/delay``
-    /// (``linkGrace``): a Mac app restart relinks in 2-3 s and says nothing.
+    /// (``linkGrace``): a Mac app restart relinks in 2-3 s and says nothing. Kept rows whose
+    /// update runs past ``QuietStatusGate/threshold`` say "Updating…" here too (``updatingGate``),
+    /// when no connection toast applies.
     private var homeBanner: ConnectionBannerState? {
         let mac = macTag ?? String(localized: "your Mac")
-        return switch HomeToast.make(status: connectionStatus, keptRowsShow: keptRowsShow, pulling: pulling) {
+        return switch HomeToast.make(status: connectionStatus, keptRowsShow: keptRowsShow, pulling: pulling,
+                                     updating: updatingGate.isShown) {
         case .reconnecting: .reconnecting(to: mac, identity: homeMacID)
         case .macOffline: .macOffline(mac, identity: homeMacID, why: homeMacOfflineReason.map { ($0.detail, $0.symbol) })
         case .unreachable: linkGrace.isShown ? ConnectionBannerState.connectionFailed.identified(homeMacID) : nil
         case .refreshFailed: .refreshFailed(identity: homeMacID)
+        case .updating: .updating(id: "home.updating", identity: homeMacID)
         case nil: nil
         }
     }
@@ -133,7 +141,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// kept conversation, say) does not dial again; the Mac's link reconnects on its own.
     @State private var autoRetriedFor: String?
 
-    /// A pull to refresh runs: its wheel shows the read, so the bottom "Updating…" note waits.
+    /// A pull to refresh runs: its wheel shows the read, so the toast's "Updating…" waits.
     @State private var pulling = false
 
     /// The list note spun for ``HomeListNote/stallAfter`` with no list: Home says it couldn't load.
@@ -157,11 +165,15 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     /// Retry (the empty state's, or arriving at Home while it is not live). The status stays
     /// "Updating…" until the retry answers: reconnecting clears the offline state first.
     /// `refresh` replaces the list's read (the pull rig's slow read, DEBUG).
+    /// A retry asked for while one runs waits for it (``HomeRetryRun``): a pull's wheel turns until the
+    /// Mac has answered.
     private func retryHome(refresh: (@MainActor () async -> Void)? = nil) async {
-        guard homeRetries == 0 else { return }
+        guard !homeRetryRun.isRunning else { return await homeRetryRun.waitForRunning() }
         homeRetries += 1
         defer { homeRetries -= 1 }
-        await HomeRetryAction(feed: feed, reconnect: reconnect, refresh: refresh).retry(macID: homeMacID, reconnectNeeded: homeIsOffline)
+        let action = HomeRetryAction(feed: feed, reconnect: reconnect, refresh: refresh)
+        let macID = homeMacID, offline = homeIsOffline
+        await homeRetryRun.run { await action.retry(macID: macID, reconnectNeeded: offline) }
     }
 
     /// Pull to refresh (Workspaces' own, ``cmuxMobileListPullToRefresh``; the user, 2026-11-23:
@@ -475,26 +487,8 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         .background(theme.colors.bg.color.ignoresSafeArea())
         // Swipe down to refresh, as the Workspaces list (the user, 2026-11-23).
         .cmuxMobileListPullToRefresh { await pullToRefresh() }
-        // Kept rows show while the Mac's list loads: say they are being updated, over the
-        // list (no row moves when it goes).
-        .overlay(alignment: .bottom) {
-            // The wheel at the top says it while a pull refreshes: no second note at the bottom.
-            if listNote(searching: searching) == .updating, !pulling {
-                HStack(spacing: 6) {
-                    CmuxSpinner().controlSize(.small)
-                    Text("Updating…")
-                        .font(.footnote)
-                        .foregroundStyle(theme.colors.label2.color)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(.regularMaterial, in: .capsule)
-                .padding(.bottom, 8)
-                .allowsHitTesting(false)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("home.note.updating")
-            }
-        }
+        // Kept rows show while the Mac's list loads: no note over the list. The top toast says
+        // "Updating…" once the update has run ``QuietStatusGate/threshold`` (``homeBanner``).
         // Arriving at Home while its list is not live dials the Mac again (Workspaces dials a
         // failed Mac again on a choice); the Mac's link also reconnects on its own.
         .task(id: homeMacID) {
@@ -521,6 +515,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         // swipe hides it. With nothing kept, the empty state says it instead.
         .cmuxMobileBanner(homeBanner, retry: { Task { await retryHome() } })
         .onChange(of: connectionStatus?.kind == .unreachable, initial: true) { _, down in linkGrace.update(down: down) }
+        .onChange(of: listNote(searching: false) == .updating, initial: true) { _, on in updatingGate.update(down: on) }
         .onChange(of: connectionStatus?.kind, initial: true) { old, kind in
             // VoiceOver hears that Home is not live when it stops being live (also on arriving
             // with the Mac already away), not on each retry.
