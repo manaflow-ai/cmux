@@ -1946,6 +1946,14 @@ fn mount(
             if let Err(error) = barrier.filled(&head_files) {
                 eprintln!("cmux projection {name}: the head's files are not recorded: {error}");
             }
+            // A daemon that ends before the extend (a restart at the machine's resume) leaves the
+            // folder short of ready: this says the Mac mounts it again, so a turn waits for that
+            // instead of being refused as a failed copy (acpmux `repo_sync.rs`).
+            if let Err(error) = barrier.projected() {
+                eprintln!(
+                    "cmux projection {name}: the sync is not marked as a projection: {error}"
+                );
+            }
             barrier.head_ready();
             barrier
         });

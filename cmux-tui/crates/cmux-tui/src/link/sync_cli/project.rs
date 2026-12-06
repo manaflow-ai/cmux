@@ -67,8 +67,15 @@ mod stream;
 
 /// How long a start waits for the machine to mount the folder.
 const START_WAIT: Duration = Duration::from_secs(120);
-/// How long the server keeps dialing a machine it cannot reach before it stops.
-const GIVE_UP_AFTER: Duration = Duration::from_secs(6 * 60 * 60);
+/// How long the server keeps dialing a machine it cannot reach before it stops: as long as the
+/// machine keeps a sleeping chat's sign-in (acpmux `kept_credential::TIMEOUT_S`), so a pause
+/// overnight or over a weekend ends with this server still there. Nothing starts it again once it
+/// stops, and the machine needs it after a resume: its restarted daemon has forgotten the mount
+/// and the head's sync, and only this server mounts the folder again (whole, which reopens the
+/// sync) and answers its reads. At six hours, chats whose machine slept longer than that came back
+/// to a dead folder and turns refused "repository sync did not complete" (2026-12-02). A server
+/// waiting on an absent machine costs a failed connect every few seconds and a few MB.
+const GIVE_UP_AFTER: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// How often the server redials over a quiet socket: a refused quiet dial costs no platform call.
 const QUIET_RETRY: Duration = Duration::from_millis(500);
 /// The folder this process serves (`serve`), named on each of its dials as `from`.
