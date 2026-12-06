@@ -13,3 +13,4 @@ API Error: 429 rate_limit_error	false	true	-
 Too Many Requests; retry-after 90	false	true	90
 waited 2503s for the build	false	false	-
 API Error: 400 invalid_request_error	false	false	-
+API Error: Request rejected (429) · Background budget spent: the pool's forecast budget for background work is used up until the people's reserve is safe (not an upstream overload); retry after 300s	true	true	300

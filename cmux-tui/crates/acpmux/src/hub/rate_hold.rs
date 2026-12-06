@@ -724,7 +724,14 @@ impl Hub {
             &|_, kind| !kinds.contains(&kind),
             &mut |e: EventRecord| {
                 if e.kind == "turn_result" {
-                    return e.msg.get("status").and_then(Value::as_str) != Some("completed");
+                    let completed =
+                        e.msg.get("status").and_then(Value::as_str) == Some("completed");
+                    let compact = e
+                        .msg
+                        .get("promptId")
+                        .and_then(Value::as_str)
+                        .is_some_and(Self::is_compaction_prompt_id);
+                    return !completed || compact;
                 }
                 last = Some(e);
                 false
@@ -887,8 +894,13 @@ impl Hub {
     /// Whether `session`'s context is past [`COMPACT_BEFORE_TOKENS`].
     pub(super) fn context_past_compact_line(&self, session: &Session) -> bool {
         let m = session.meta();
-        self.usage_stats_of(session, &m)
-            .and_then(|s| s.context_tokens)
+        let compact_used = m.usage.as_ref().and_then(|u| {
+            (u.pointer("/_meta/acpmux/compactionDerived") == Some(&Value::Bool(true)))
+                .then(|| u.get("used").and_then(Value::as_u64))
+                .flatten()
+        });
+        compact_used
+            .or_else(|| self.usage_stats_of(session, &m).and_then(|s| s.context_tokens))
             .is_some_and(|n| n > COMPACT_BEFORE_TOKENS)
     }
 }

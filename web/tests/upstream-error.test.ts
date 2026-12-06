@@ -13,7 +13,7 @@ const rows = readFileSync(
   .map((line) => line.split("\t"));
 
 test("the shared matrix: capacity, account limit and retry-after, as the crate reads them", () => {
-  expect(rows).toHaveLength(12);
+  expect(rows).toHaveLength(13);
   for (const [message, capacity, limit, wait] of rows) {
     expect({ message, isCapacity: isCapacity(message), isAccountLimit: isAccountLimit(message), retryAfter: retryAfterSeconds(message) }).toEqual({
       message,
