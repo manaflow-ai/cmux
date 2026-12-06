@@ -423,11 +423,13 @@ import UIKit
         #expect(host.list.animatedTopJumpCount == 1)
         // On its way: no further from the top than the lead it started with, and a row. Laid out at the lead,
         // the rows there are measured (the list's 44 pt estimate becomes their height) and UIKit keeps them in
-        // place by moving the offset: 9.33 pt on the fleet's iPhone 17 Pro (T54), as `restore` notes.
+        // place by moving the offset: 9.33 pt on the fleet's iPhone 17 Pro (T54). `restore` notes the same
+        // estimate-to-height move for a row under a finger.
         #expect(host.view.contentOffset.y <= top + host.view.bounds.height * WorkspacesListController.topLead + 44)
         // The kit's unit host runs no scroll animation (FeedMemoryCapListTests `jump`: an animated
         // `setContentOffset` never moved and never ended there), so the scroll's last frame and its end are
-        // played as UIKit reports them. The list then stays at its top and asks for nothing more.
+        // played as UIKit reports them. What is checked from here: the list stays at its top once the scroll
+        // ends, asks for nothing more, and lost no page (the scroll's own frames are the stress bench's).
         host.view.contentOffset.y = top
         host.view.layoutIfNeeded()
         host.list.scrollViewDidEndScrollingAnimation(host.view)
@@ -457,6 +459,7 @@ import UIKit
         scroll(host, toLeaveBelow: 1.5)
         // The first list's window is a change of pages too (none to 2..<4): the four below are counted from here.
         let applied = host.list.pageApplyCount
+        #expect(applied == 1, "the first list's window, and nothing during the scroll")
         show(host, places: 100..<400, pages: 1..<4, more: true)
         show(host, places: 100..<500, pages: 1..<5, more: true)
         show(host, places: 200..<500, pages: 2..<5, more: true)
