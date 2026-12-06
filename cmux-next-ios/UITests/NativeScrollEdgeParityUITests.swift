@@ -8,9 +8,10 @@ import XCTest
 ///     cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref HEAD_SHA \
 ///       --arg shots --arg ux-parity=NativeScrollEdgeChatParityUITests --arg base=BASE_SHA [--arg device=iPhone,16e]
 ///
-/// The scenes are split over three suites (`NativeScrollEdgeChatParityUITests`,
-/// `NativeScrollEdgeWorkspaceParityUITests`, `NativeScrollEdgeScreensParityUITests`), one step each: all 27
-/// scenes in one step run past the controller's limit for a simulator step.
+/// The scenes are split over four suites (`NativeScrollEdgeChatParityUITests`,
+/// `NativeScrollEdgeComposerParityUITests`, `NativeScrollEdgeWorkspaceParityUITests`,
+/// `NativeScrollEdgeScreensParityUITests`), one step each: all 27 scenes in one step run past the
+/// controller's limit for a simulator step.
 ///
 /// The step fails these states on purpose (the edge is what changed); its before/after/diff stills are
 /// the evidence. Scrolls are held drags of fixed lengths, so both apps land on the same rows.
@@ -93,6 +94,13 @@ class NativeScrollEdgeParityUITests: UIStateCaptureCase {
 
     // MARK: Scenes
 
+    /// The agent chat's composer: its field, or the collapsed composer it opens as.
+    @MainActor
+    static func composer(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@",
+            ["chat.composer.field", "agentChat.composer.collapsed"])).firstMatch
+    }
+
     static let workspace = ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                             "-cmuxMobile.settings.horizontalTabs", "<true/>", "-devswitch.shell.toolbarPlacement", "top"]
     static let strip = ["CMUX_MOBILE_MOCK_STRIP": "1"]
@@ -110,19 +118,25 @@ class NativeScrollEdgeParityUITests: UIStateCaptureCase {
 
     // MARK: Scenes by suite
 
-    /// The agent chat: in the workspace, on its own page and as a tab.
+    /// The agent chat in the workspace.
     static var chatScenes: [Scene] {
         var scenes: [Scene] = []
         // The workspace agent chat under TabsKit's top bar, and its composer at the bottom.
         scenes += places("agent-chat", args: workspace, env: strip, opensAtEnd: true) { app in
             openWorkspace(app)
         }
+        return scenes
+    }
+
+    /// The agent chat with its composer, on its own page and as a tab.
+    static var composerScenes: [Scene] {
+        var scenes: [Scene] = []
         // The agent chat with its composer (the bottom edge under the dock) on its own page and as a tab.
         scenes += places("chat-composer", args: ["-cmux-mobile-demo", "kbd-chat"], settle: 6, opensAtEnd: true) { app in
-            C.wait(app.textViews["chat.composer.field"], "the composer", timeout: 30)
+            C.wait(composer(app), "the composer", timeout: 30)
         }
         scenes += places("tab-composer", args: ["-cmux-mobile-demo", "kbd-tab"], settle: 6, opensAtEnd: true) { app in
-            C.wait(app.textViews["chat.composer.field"], "the composer", timeout: 30)
+            C.wait(composer(app), "the composer", timeout: 30)
         }
         return scenes
     }
@@ -183,6 +197,12 @@ class NativeScrollEdgeParityUITests: UIStateCaptureCase {
 final class NativeScrollEdgeChatParityUITests: NativeScrollEdgeParityUITests {
     @MainActor
     func testNativeScrollEdgeChatStates() { capture(Self.chatScenes) }
+}
+
+/// The agent chat's composer scenes (`NativeScrollEdgeParityUITests.composerScenes`).
+final class NativeScrollEdgeComposerParityUITests: NativeScrollEdgeParityUITests {
+    @MainActor
+    func testNativeScrollEdgeComposerStates() { capture(Self.composerScenes) }
 }
 
 /// The terminal's, the tab grid's and Chief's scenes.
