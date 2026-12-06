@@ -205,8 +205,13 @@ final class ChiefTabUITests: XCTestCase {
         XCTAssertTrue(more.waitForExistence(timeout: 30), "the header's … button\n\(app.debugDescription)")
         pause(2)
         more.tap()
-        XCTAssertTrue(app.buttons["Reviewer"].firstMatch.waitForExistence(timeout: 5),
+        // Each other Chief carries its last message, so the two Builders can be told apart.
+        let reviewer = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reviewer")).firstMatch
+        XCTAssertTrue(reviewer.waitForExistence(timeout: 5),
                       "the menu lists the Mac's other Chiefs (Reviewer)\n\(app.debugDescription)")
+        let builders = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Builder")).allElementsBoundByIndex.map(\.label)
+        XCTAssertEqual(builders.count, 2, "the menu lists both of the Mac's Builder Chiefs: \(builders)")
+        XCTAssertEqual(Set(builders).count, builders.count, "two Chiefs named Builder read the same: \(builders)")
         let conversations = app.buttons["Conversations"].firstMatch
         XCTAssertTrue(conversations.exists, "the menu's Conversations submenu\n\(app.debugDescription)")
         attach(app, "chief-menu-other-chiefs")
