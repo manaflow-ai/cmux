@@ -3,8 +3,12 @@ import XCTest
 /// In-action states, lane `chat`: agent chat, Agent Chats list, agent chooser, New Task, terminal voice.
 final class InActionChatCaptureUITests: InActionCaptureCase {
     /// Every scene starts with no kept composer drafts (a draft one scene typed would show in the next).
+    /// Set by `test_11_retry`: only these scenes run.
+    private static var retryOnly: Set<String>?
+
     @MainActor
     private func scenes(_ list: [Scene]) {
+        let list = Self.retryOnly.map { only in list.filter { only.contains($0.id) } } ?? list
         run(list.map { scene in
             var scene = scene
             scene.faults = ([scene.faults, "composer.drafts=fresh"].filter { !$0.isEmpty }).joined(separator: ",")
@@ -62,7 +66,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
     /// Opens the newest finished turn's "Worked for" fold (its tool rows are inside).
     @MainActor
     private static func openWorked(_ app: XCUIApplication) -> String? {
-        let folds = app.descendants(matching: .any).matching(identifier: "chat.worked")
+        let folds = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'chat.worked' OR label BEGINSWITH 'Worked for'"))
         guard folds.firstMatch.waitForExistence(timeout: 15) else { return "no Worked for fold" }
         let last = folds.allElementsBoundByIndex.filter { C.onScreen($0) }.max { $0.frame.minY < $1.frame.minY }
         guard let last else { return "no Worked for fold on screen" }
@@ -188,24 +192,25 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
                          { C.tap(C.any(app, "taskComposer.start"), "Start") }, { C.pause(3); return nil },
                          { S.taskBackToList(app) }, { S.openTask(app) }])
             }, expectID: "taskComposer.refusal"),
-            Scene(id: "task-photo-loading", args: fresh, faults: "task.photos=hang", reach: { app in
-                UIPasteboard.general.image = S.samplePhoto()
-                let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-                return C.steps([{ S.openTask(app) }, { C.tap(C.any(app, "taskComposer.attach"), "attach") }, { C.pause(0.8); return nil },
-                                { C.tap(C.any(app, "taskComposer.pastePhoto"), "Paste") },
-                                // iOS asks to allow the paste (in the app or SpringBoard).
-                                { for host in [app, springboard] {
-                                      let allow = host.buttons["Allow Paste"].firstMatch
-                                      if allow.waitForExistence(timeout: 3) { allow.tap(); break }
-                                  }
-                                  return nil }])
-            }, expectID: "taskComposer.attachments", hold: 0.8),
             Scene(id: "task-drafts-loading", args: fresh, env: ["CMUX_MOBILE_TASK_DRAFTS_ON_DISK": "4"], faults: "task.drafts=hang",
                   reach: { app in C.steps([{ S.openTask(app) }, { C.tap(C.any(app, "taskComposer.drafts"), "Drafts") }]) },
                   expect: "Loading drafts", hold: 0.8),
             Scene(id: "task-drafts-empty", args: fresh,
                   reach: { app in C.steps([{ S.openTask(app) }, { C.tap(C.any(app, "taskComposer.drafts"), "Drafts") }]) },
                   expectID: "taskComposer.drafts.empty"),
+            Scene(id: "task-photo-loading", args: fresh, faults: "task.photos=hang", reach: { app in
+                UIPasteboard.general.image = S.samplePhoto()
+                let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+                return C.steps([{ S.openTask(app) }, { C.tap(C.any(app, "taskComposer.attach"), "attach") }, { C.pause(0.8); return nil },
+                                { C.tap(C.any(app, "taskComposer.pastePhoto"), "Paste") },
+                                // iOS asks to allow the paste (in the app or SpringBoard).
+                                { let allow = app.buttons["Allow Paste"].firstMatch
+                                  if allow.waitForExistence(timeout: 3) { allow.tap() } else {
+                                      let sb = springboard.buttons["Allow Paste"].firstMatch
+                                      if sb.exists { sb.tap() }
+                                  }
+                                  return nil }])
+            }, expectID: "taskComposer.attachments", hold: 0.8),
         ])
     }
 
@@ -310,7 +315,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
                   expect: "Waiting for", hold: 0.8),
             Scene(id: "agentchat-queue-paused", args: S.list, faults: "chat.reply=fail-pause", reach: { app in
                 C.steps([{ S.openWorkspace(app) }, { S.send(app, "Check the fleet runners") }, { C.pause(1.0); return nil },
-                         { app.typeText("Then restart the idle ones"); C.pause(0.4); return nil },
+                         { S.composer(app) }, { app.typeText("Then restart the idle ones"); C.pause(0.4); return nil },
                          { C.tap(app.buttons.matching(NSPredicate(format: "label == 'Send' OR label == 'Queue'")).firstMatch, "Send (queue)") }])
             }, expect: "Paused after an error", timeout: 25, hold: 0.8),
         ])
@@ -362,7 +367,10 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
         scenes([
             Scene(id: "agentchat-subagent-offline", args: S.list, faults: "chat.scene=subagents-running,chat.link=drop", reach: { app in
                 C.steps([{ S.openWorkspace(app) }, { S.menu(app, "Subagents") },
-                         { C.tap(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Working' OR label CONTAINS[c] 'Running'")).firstMatch, "a running subagent") }])
+                         { // The scene's subagents are the last rows (still running: no Done/Failed in their line).
+                           let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Relay probe'")).allElementsBoundByIndex
+                           guard let row = rows.filter({ C.onScreen($0) }).max(by: { $0.frame.minY < $1.frame.minY }) else { return "no running subagent" }
+                           return C.tap(row, "a running subagent") }])
             }, expect: "Mac offline", timeout: 30, hold: 0.6),
             Scene(id: "agentchat-subagent-states", args: S.list, faults: "chat.scene=subagents-ended",
                   reach: { app in C.steps([{ S.openWorkspace(app) }, { S.menu(app, "Subagents") }]) },
@@ -392,7 +400,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
             C.steps([{ open(app) }, { C.pause(1.5); return nil },
                      { C.swipeLeft(app.cells.firstMatch, "a checkpoint row") }, { C.pause(0.6); return nil },
                      { C.tap(app.buttons["Restore"].firstMatch, "Restore") }, { C.pause(0.8); return nil },
-                     { C.tap(app.buttons["Restore Files"].firstMatch, "Restore Files") }])
+                     { C.tap(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Restore Files'")).firstMatch, "Restore Files") }])
         }
         scenes([
             Scene(id: "agentchat-checkpoints-loading", args: S.list, faults: "chat.checkpoints=hang", reach: open, hold: 1.0),
@@ -419,9 +427,16 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
         }
         let start: @MainActor (XCUIApplication) -> String? = { app in
             C.steps([{ review(app) }, { C.wait(C.any(app, "handoff.start"), "Start", timeout: 15) }, { C.pause(1.0); return nil },
+                     { let field = app.textFields.firstMatch
+                       guard field.waitForExistence(timeout: 5) else { return "no checkpoint field" }
+                       field.tap(); field.typeText("stash@{0}"); return nil },
+                     { let ret = app.keyboards.buttons["Return"].firstMatch
+                       if ret.exists { ret.tap() }
+                       C.pause(0.6); return nil },
                      { let toggle = app.switches.firstMatch
-                       if toggle.exists, (toggle.value as? String) == "0" { toggle.tap() }
-                       return nil },
+                       guard toggle.waitForExistence(timeout: 5) else { return "no attest switch" }
+                       toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+                       C.pause(0.6); return nil },
                      { C.tap(C.any(app, "handoff.start"), "Start") }])
         }
         scenes([
@@ -449,6 +464,7 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
         scenes([
             Scene(id: "agentchat-edit-resend-sending", args: S.list, faults: "chat.history=seqs,fork.earlier=hang", reach: { app in
                 C.steps([{ S.openWorkspace(app) },
+                         { for _ in 0..<3 { app.swipeDown(velocity: .fast) }; C.pause(1.0); return nil },
                          { // An earlier turn's More (the top-most on screen; the last turn's would edit in place).
                            let more = app.buttons.matching(NSPredicate(format: "label == 'More'")).allElementsBoundByIndex
                                .filter { $0.isHittable }.min { $0.frame.minY < $1.frame.minY }
@@ -483,5 +499,21 @@ final class InActionChatCaptureUITests: InActionCaptureCase {
                                    .element(boundBy: 1), "a Copy row") }])
             }, hold: 0.8),
         ])
+    }
+
+    // MARK: - A second pass over the scenes an earlier run missed
+
+    @MainActor
+    func test_11_retry() {
+        Self.retryOnly = [
+            "task-photo-loading", "task-drafts-loading", "task-drafts-empty", "agentchat-destination-loading",
+            "agentchat-tool-output-failed", "agentchat-tool-no-output", "agentchat-tool-failed", "agentchat-whoelse-none",
+            "agentchat-queue-paused", "agentchat-subagent-offline", "agentchat-checkpoint-restoring",
+            "agentchat-checkpoint-restore-failed", "agentchat-handoff-starting", "agentchat-handoff-start-failed",
+            "agentchat-edit-resend-sending",
+        ]
+        defer { Self.retryOnly = nil }
+        test_2_newTask(); test_3_chooserVoiceDestination(); test_5_chatSend(); test_6_chatCards()
+        test_7_subagentsStatus(); test_8_checkpoints(); test_9_handoff(); test_10_info()
     }
 }
