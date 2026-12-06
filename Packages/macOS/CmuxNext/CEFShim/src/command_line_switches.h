@@ -9,6 +9,16 @@
 
 namespace cmux_shim {
 
+inline bool IsAsciiSpace(char c) {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+}
+
+inline std::string_view TrimAsciiSpace(std::string_view s) {
+  while (!s.empty() && IsAsciiSpace(s.front())) s.remove_prefix(1);
+  while (!s.empty() && IsAsciiSpace(s.back())) s.remove_suffix(1);
+  return s;
+}
+
 // Canonical ASCII-lowercase switch name without leading dashes. Chromium's
 // CommandLine treats switch names case-insensitively and strips leading `-`,
 // so guards must match the normalized form.
@@ -33,7 +43,7 @@ inline bool IsFeatureListSwitch(std::string_view name) {
 }
 
 // `existing` followed by the entries of `added` that it does not contain.
-// Blank entries and surrounding spaces are dropped; order is kept.
+// Blank entries and surrounding ASCII whitespace are dropped; order is kept.
 inline std::string MergeFeatureList(std::string_view existing, std::string_view added) {
   std::vector<std::string> entries;
   auto take = [&entries](std::string_view list) {
@@ -41,9 +51,7 @@ inline std::string MergeFeatureList(std::string_view existing, std::string_view 
     while (start <= list.size()) {
       size_t comma = list.find(',', start);
       if (comma == std::string_view::npos) comma = list.size();
-      std::string_view entry = list.substr(start, comma - start);
-      while (!entry.empty() && entry.front() == ' ') entry.remove_prefix(1);
-      while (!entry.empty() && entry.back() == ' ') entry.remove_suffix(1);
+      std::string_view entry = TrimAsciiSpace(list.substr(start, comma - start));
       if (!entry.empty()) {
         bool seen = false;
         for (const std::string& kept : entries) seen = seen || kept == entry;
@@ -95,8 +103,11 @@ inline bool IsSandboxWeakeningSwitch(std::string_view name) {
       "renderer-cmd-prefix",
       "utility-cmd-prefix",
       "ppapi-plugin-launcher",
+      "zygote-cmd-prefix",
+      "browser-subprocess-path",
       "variations-server-url",
       "variations-insecure-server-url",
+      "accept-empty-variations-seed-signature",
   };
   for (std::string_view known : kSwitches) {
     if (norm == known) return true;
@@ -117,9 +128,9 @@ inline bool IsSandboxWeakeningSwitch(std::string_view name) {
 inline bool IsGuardedFeature(std::string_view entry) {
   size_t end = entry.find_first_of("<:");
   if (end != std::string_view::npos) entry = entry.substr(0, end);
-  while (!entry.empty() && entry.front() == ' ') entry.remove_prefix(1);
-  while (!entry.empty() && entry.back() == ' ') entry.remove_suffix(1);
+  entry = TrimAsciiSpace(entry);
   if (!entry.empty() && entry.front() == '*') entry.remove_prefix(1);
+  entry = TrimAsciiSpace(entry);
   static constexpr std::string_view kFeatures[] = {
       "MacDisclaimGpuTccResponsibility",
       "SitePerProcess",
@@ -145,20 +156,20 @@ inline bool IsGuardedFeature(std::string_view entry) {
 }
 
 // `list` (a `disable-features` value) without its guarded entries.
-inline std::string WithoutGuardedFeatures(std::string_view list) {
+// Sets `*removed` to true if at least one guarded feature was dropped.
+inline std::string WithoutGuardedFeatures(std::string_view list, bool* removed = nullptr) {
+  if (removed) *removed = false;
   std::string result;
   size_t start = 0;
   while (start <= list.size()) {
     size_t comma = list.find(',', start);
     if (comma == std::string_view::npos) comma = list.size();
-    std::string_view entry = list.substr(start, comma - start);
-    if (!IsGuardedFeature(entry)) {
-      while (!entry.empty() && entry.front() == ' ') entry.remove_prefix(1);
-      while (!entry.empty() && entry.back() == ' ') entry.remove_suffix(1);
-      if (!entry.empty()) {
-        if (!result.empty()) result += ',';
-        result += entry;
-      }
+    std::string_view entry = TrimAsciiSpace(list.substr(start, comma - start));
+    if (IsGuardedFeature(entry)) {
+      if (removed) *removed = true;
+    } else if (!entry.empty()) {
+      if (!result.empty()) result += ',';
+      result += entry;
     }
     start = comma + 1;
   }
@@ -182,14 +193,14 @@ inline std::vector<Switch> PlanSwitches(const std::vector<Switch>& existing,
   std::vector<Switch> result;
   auto put = [&result](std::string name, std::string value) {
     std::string norm = NormalizeSwitchName(name);
-    if (IsFeatureListSwitch(norm)) name = norm;
+    if (norm.empty()) return;
     for (Switch& kept : result) {
-      if (NormalizeSwitchName(kept.name) == norm) {
+      if (kept.name == norm) {
         kept.value = IsFeatureListSwitch(norm) ? MergeFeatureList(kept.value, value) : value;
         return;
       }
     }
-    result.push_back({std::move(name), std::move(value)});
+    result.push_back({std::move(norm), std::move(value)});
   };
   for (const Switch& s : existing) put(s.name, s.value);
   for (const std::string& entry : entries) {
@@ -206,9 +217,10 @@ inline std::vector<Switch> PlanSwitches(const std::vector<Switch>& existing,
       if (dropped) dropped->push_back(s.name);
       continue;
     }
-    if (NormalizeSwitchName(s.name) == "disable-features") {
-      std::string kept = WithoutGuardedFeatures(s.value);
-      if (dropped && kept != MergeFeatureList("", s.value)) dropped->push_back("disable-features guarded entry");
+    if (s.name == "disable-features") {
+      bool stripped = false;
+      std::string kept = WithoutGuardedFeatures(s.value, &stripped);
+      if (dropped && stripped) dropped->push_back("disable-features guarded entry");
       if (kept.empty()) continue;
       s.value = kept;
     }
