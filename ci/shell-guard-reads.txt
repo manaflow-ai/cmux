@@ -129,6 +129,7 @@ plans/cmux-next/web-ota.md
 schemas/keymap/key-styles.json
 scripts/agent-pane/bundle.mjs
 scripts/agent-pane/paneCssComments.mjs
+scripts/agent-pane/prerenderNewTab.mjs
 scripts/agent-pane/snapshotCss.mjs
 scripts/agent-pane/tailwind-css.mjs
 scripts/blacksmith-testbox-busy.sh
@@ -547,6 +548,7 @@ tests/test_ci_github_egress_direct.sh
 tests/test_ci_guard_check_isolation.py
 tests/test_ci_homebrew_cask_macos_dependency.sh
 tests/test_ci_init_submodule.sh
+tests/test_ci_macos_xcode_selection.py
 tests/test_ci_member_tests_oom_rerun.sh
 tests/test_ci_nightly_prune_python_compat.sh
 tests/test_ci_nightly_xcode_selection.sh

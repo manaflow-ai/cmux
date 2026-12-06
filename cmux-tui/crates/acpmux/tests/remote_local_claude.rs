@@ -349,8 +349,9 @@ async fn a_removed_phone_is_refused() {
     let r = phone.prompt(&s, "before").await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
     hub.pairing.revoke(&id).unwrap();
+    // Its open connection runs nothing more (`server/pairing.rs` `gate`).
     let r = phone.prompt(&s, "after").await;
-    assert_eq!(reason(&r), "remote.local_claude_session", "{r}");
+    assert_eq!(reason(&r), "device.revoked", "{r}");
     let _ = std::fs::remove_dir_all(&d);
 }
 

@@ -579,9 +579,8 @@ class OwnedRefusal(unittest.TestCase):
         runs_on = cells[0]
         self.assertEqual(jobs["build"]["needs"], "pick-train-runner")
         self.assertIn("needs.pick-train-runner.outputs.attempt == format('{0}', github.run_attempt) && "
-                      "needs.pick-train-runner.outputs.owned || vars.CI_BLACKSMITH_MACOS == 'on' && "
-                      "needs.pick-train-runner.outputs.blacksmith || (vars.CI_BLACKSMITH_MACOS != 'on' && "
-                      "vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26) }}",
+                      "needs.pick-train-runner.outputs.owned || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || "
+                      "fromJSON(vars.RUNNER_POOLS).macos_26 }}",
                       runs_on)
 
 
@@ -624,7 +623,7 @@ class Wiring(unittest.TestCase):
     def test_the_tick_starts_the_train(self) -> None:
         tick = self.read("nightly-next-tick.yml")
         self.assertIn("gh workflow run nightly-next-train.yml", tick)
-        self.assertIn("if: vars.NIGHTLY_NEXT_TRAIN != 'on'", tick)
+        self.assertIn("if: vars.NIGHTLY_NEXT_TRAIN == 'on'", tick)
 
 
 class CarGuardBounds(unittest.TestCase):
