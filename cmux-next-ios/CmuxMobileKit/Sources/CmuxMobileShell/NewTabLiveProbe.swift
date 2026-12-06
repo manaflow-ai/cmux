@@ -34,7 +34,7 @@ enum NewTabLiveProbe {
             if let shell {
                 let store = shell.store
                 let ws = store.workspaces.first { ws in
-                    (focus == nil || ws.macID.lowercased() == focus) && ws.tabs.contains { $0.kind == .terminal }
+                    (focus == nil || ws.macID.lowercased() == focus) && ws.tabStubs.contains { $0.kind == .terminal }
                 }
                 let phase: MacDataMachine.Phase? = ws.map { store.macDataPhase($0.macID) }
                 let macs: [String] = (store.activeTeam?.macs ?? []).map { "\($0.id.prefix(8)) \($0.name) online \($0.isOnline)" }

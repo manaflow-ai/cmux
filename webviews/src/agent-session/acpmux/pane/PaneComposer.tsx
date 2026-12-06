@@ -1,5 +1,7 @@
 // AcpmuxPane's composer tree (RFD 0046 step 2.2): bottom-stack notices, hat and composer, or a subagent pane's
 // composer. A plain render function called inline, so no component boundary; hooks stay in AcpmuxPane, no state here.
+import { cloudInference } from "../cloudV2Inference";
+import { CloudLimitActions } from "../CloudLimitActions";
 import type React from "react";
 import type { HarnessCatalog } from "../catalog";
 import type { useTrustHeldPrompts } from "../trustHeld";
@@ -21,6 +23,7 @@ import { heldPick } from "../newtab/draftFolder";
 import { startThenSend } from "./firstSend";
 import { cloudSendAgent } from "../cloudModePick";
 import { rememberStartedProject, rememberCloudPick } from "../newtab/startedProject";
+import { markDocumentBecameChat } from "../newtab/bootHandoff";
 import { writePersistedDraft } from "../composerDraft";
 import { Composer, type ComposerHandle, type ComposerRelay, type ComposerWake } from "../Composer";
 import type { BrowseRequest } from "../browseProject";
@@ -859,7 +862,10 @@ export function drawPaneComposer({
                       const client = directClient.current;
                       if (!client) throw new Error(t("error.nativeUnavailable"));
                       const sessionId = await client.resume(adopt);
-                      if (sessionId) await callNative("chat.persistSession", { sessionId });
+                      if (sessionId) {
+                        markDocumentBecameChat();
+                        await callNative("chat.persistSession", { sessionId });
+                      }
                     },
                   ).then(
                     (result) => {
@@ -943,14 +949,35 @@ export function drawPaneComposer({
                     {t("cloudSetup.title")}
                   </a>
                 )}{" "}
-                <button
-                  type="button"
-                  className="acpmux-folder-choice-button"
-                  data-action="dismiss"
-                  onClick={dismissCloudV2TurnNotice}
-                >
-                  {t("sideQuestion.dismiss")}
-                </button>
+                {cloudV2TurnNotice?.consent && (
+                  <button
+                    type="button"
+                    className="acpmux-folder-choice-button"
+                    data-action="review-consent"
+                    // Agreed: the line goes; the person sends the message again.
+                    onClick={() => void cloudInference.askConsent({ onAgreed: dismissCloudV2TurnNotice })}
+                  >
+                    {t("cloudIncluded.review")}
+                  </button>
+                )}{" "}
+                {/* A plan limit: the share used, then Upgrade, Buy credits, the data-tier switch, own login (the
+                  start card's own row), with its Not now as the dismiss. */}
+                {cloudV2TurnNotice?.limit ? (
+                  <CloudLimitActions
+                    limit={cloudV2TurnNotice.limit}
+                    runHereLabel=""
+                    onDismiss={dismissCloudV2TurnNotice}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="acpmux-folder-choice-button"
+                    data-action="dismiss"
+                    onClick={dismissCloudV2TurnNotice}
+                  >
+                    {t("sideQuestion.dismiss")}
+                  </button>
+                )}
               </output>
             </Notice>
             <Notice id="btw-failure" tier="error" when={btwFailure}>
