@@ -72,6 +72,33 @@ fn phones_list_only_while_they_share_and_unknown_platforms_never() {
 }
 
 #[test]
+fn provisioned_hosts_report_readiness_without_legacy_setup_fixes() {
+    let ready = |id: &str, state: &str| Machine {
+        screen_share_state: Some(state.into()),
+        ..machine(id, id, "macos")
+    };
+    let rows = rows(&[
+        ready("grant", "needs_grant"),
+        ready("unsupported", "unsupported"),
+        ready("available", "granted"),
+        ready("missing", "not_installed"),
+        Machine { online: false, ..ready("offline", "granted") },
+        Machine { allows_requests: false, ..ready("denied", "needs_grant") },
+        Machine { mac_screen_shared: false, ..ready("off", "needs_grant") },
+    ]);
+    assert_eq!(states(&rows), [
+        ("available", State::View),
+        ("grant", State::NeedsGrant),
+        ("off", State::SharingOff),
+        ("denied", State::NotAllowed),
+        ("missing", State::NotInstalled),
+        ("offline", State::Offline),
+    ]);
+    assert!(rows[0].opens);
+    assert!(rows.iter().skip(1).all(|row| !row.opens && row.fix.is_none()));
+}
+
+#[test]
 fn reads_the_apps_request_with_defaults() {
     let machine: Machine = serde_json::from_str(r#"{"id":"a","name":"A"}"#).unwrap();
     assert!(machine.online_known && machine.allows_requests && !machine.online);

@@ -239,9 +239,9 @@ final class MacScreenCardView: MacScreenThemedView {
                 stack.addArrangedSubview(MacScreenText(detail, font: MacScreenType.body, ink: \.secondary, wraps: true,
                                                        alignment: .center, width: Self.textWidth))
             }
-            if readiness.offersGrant {
+            if let route = readiness.grantRoute {
                 buttons([MacScreenButton(MacScreenHomeView.allowScreenSharingTitle, role: .primary, hint: .return,
-                                         id: "macScreen.hub.openGrant", action: actions.openGrant)])
+                                         id: "macScreen.hub.openGrant") { [actions] in actions.openGrant(route) }])
             }
             return
         }

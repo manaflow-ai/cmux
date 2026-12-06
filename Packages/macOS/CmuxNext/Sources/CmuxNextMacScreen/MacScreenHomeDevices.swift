@@ -354,7 +354,7 @@ extension MacScreenHomeView {
         let setup = device.screenShare == nil ? device.setup.blocking(allowsRequests: device.access.allowsRequests) : .none
         switch state {
         case .readyToShare:
-            views.append(MacScreenButton(L.t("macScreen.home.shareDevice", "Share"), role: .primary,
+            views.append(MacScreenButton(L.t("devices.shareScreen", "Share"), role: .primary,
                                          id: "macScreen.home.share.\(device.name)") { [weak self] in
                 self?.shareDevice(device)
             })
@@ -465,7 +465,7 @@ extension MacScreenHomeView {
 
     static func offlineTitle(lastSeenAt: Date?) -> String {
         guard let lastSeenAt else { return L.t("macScreen.home.offline", "Offline") }
-        return String(format: L.t("macScreen.home.offlineSeen", "Offline · seen %@"),
+        return String(format: L.t("devices.offlineSeen", "Offline · seen %@"),
                       lastSeenAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)))
     }
 

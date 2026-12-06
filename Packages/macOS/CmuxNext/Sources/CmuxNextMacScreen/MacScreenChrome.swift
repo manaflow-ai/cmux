@@ -68,13 +68,18 @@ final class MacScreenChromeActions {
     var requestScope: (SessionScope) -> Void = { _ in }
     /// A device hub tab: stop waiting for the host.
     var cancelRequest: () -> Void = {}
-    var openGrant: () -> Void = {}
+    var openGrant: (MacScreenGrantRoute) -> Void = { _ in }
+}
+
+struct MacScreenGrantRoute: Equatable {
+    let daemonID: String
+    let grant: HubScreenShare.Grant
 }
 
 struct MacScreenHostReadiness: Equatable {
     var title: String
     var detail: String?
-    var offersGrant = false
+    var grantRoute: MacScreenGrantRoute?
 }
 
 /// The card shown over the screen, if any.

@@ -63,8 +63,8 @@ struct MacScreenPickerMenu {
         } else {
             item.title = "\(row.name) — \(reason)"
         }
-        if row.state == .needsGrant, pages.canOpenGrant(for: device) {
-            let runner = MacScreenMenuRunner { [weak pages] in pages?.openGrant(for: device.id) }
+        if row.state == .needsGrant, let route = pages.grantRoute(for: device) {
+            let runner = MacScreenMenuRunner { [weak pages] in pages?.openGrant(for: device.id, route: route) }
             item.target = runner
             item.action = #selector(MacScreenMenuRunner.run)
             item.representedObject = runner

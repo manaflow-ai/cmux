@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextDesign
-import CmuxNextDevices
+@testable import CmuxNextDevices
 @testable import CmuxNextMacScreen
 import CmuxNextTestSupport
 import CmuxNextWakeups
@@ -195,6 +195,80 @@ struct MacScreenAppKitViewTests {
         home.build(MacScreenHomeSnapshot(devices: .list(devices), sharingLook: .list))
         return (pages, home)
     }
+
+    @Test func provisionedRowsShareWithTheAllowedScopeOrOpenTheReportingDaemon() throws {
+        let missing = HubScreenShare(state: .needsGrant, missing: ["screen_recording", "accessibility"], daemonId: "office-daemon")
+        let noRoute = HubScreenShare(state: .needsGrant, missing: ["accessibility"])
+        let devices: [MacScreenHomeSnapshot.Device] = [
+            .init(id: "view", name: "Studio", isPhone: false, online: true, access: .init(.view),
+                  screenShare: .init(state: .granted)),
+            .init(id: "full", name: "Desk", isPhone: false, online: true, access: .init(.full),
+                  screenShare: .init(state: .granted)),
+            .init(id: "ask", name: "Lab", isPhone: false, online: true, access: .init(.ask),
+                  screenShare: .init(state: .granted)),
+            .init(id: "office-device", name: "Office", isPhone: false, online: true, access: .init(.ask), screenShare: missing),
+            .init(id: "old", name: "Archive", isPhone: false, online: true, access: .init(.ask), screenShare: noRoute),
+            .init(id: "gone", name: "Home", isPhone: false, online: false, access: .init(.ask),
+                  screenShare: .init(state: .granted), lastSeenAt: Date.now.addingTimeInterval(-60)),
+        ]
+        var opens: [String: SessionScope?] = [:]
+        var grant: (daemon: String, device: String, kind: HubScreenShare.Grant)?
+        var actions = MacScreenHomeActions()
+        actions.openDevice = { opens.updateValue($1, forKey: $0) }
+        actions.openGrant = { grant = ($0, $1, $2) }
+        let home = MacScreenHomeView(host: MacScreenShareHost(), actions: actions)
+        let window = window(home)
+        defer { window.close() }
+        home.build(MacScreenHomeSnapshot(devices: .list(devices), sharingLook: .list))
+        home.layoutPage()
+        for name in ["Studio", "Desk", "Lab"] {
+            let share = try #require(findView("macScreen.home.share.\(name)", under: home) as? NSButton)
+            share.performClick(nil)
+        }
+        #expect(opens == ["view": .view, "full": .full, "ask": nil])
+        let permission = try #require(findView("macScreen.home.openGrant.Office", under: home) as? NSButton)
+        permission.performClick(nil)
+        #expect(grant?.daemon == "office-daemon" && grant?.device == "office-device" && grant?.kind == .screenRecording)
+        #expect(findView("macScreen.home.openGrant.Archive", under: home) == nil)
+        #expect(findView("macScreen.home.share.Home", under: home) == nil)
+        #expect(texts(under: home).contains { $0.hasPrefix("Offline · seen ") })
+        let unsupported = HubDevice(id: "unsupported", name: "Unsupported", platform: .macos, online: true,
+                                    screenShare: .init(state: .unsupported))
+        #expect(MacScreenHomeSnapshot.listed([unsupported]).isEmpty)
+    }
+
+    #if DEBUG
+    @Test func restoredTabUsesItsOwnPermissionRouteAndRejectsAStaleClick() async throws {
+        var device = HubDevice(id: viewDeviceID, name: "Studio", platform: .macos, macScreenShared: true, online: true,
+                               screenShare: .init(state: .needsGrant, missing: ["accessibility"], daemonId: "first-daemon"))
+        let pages = makePages()
+        let hub = DeviceHub.fixture(devices: [device])
+        var grants: [String] = []
+        pages.events.openGrant = { daemon, device, grant in grants.append("\(daemon)/\(device)/\(grant.rawValue)") }
+        pages.hub = hub
+        pages.prepare("restored", record: MacScreenRecord(deviceID: viewDeviceID), byPerson: false)
+        let tab = pages.makeView(for: "restored")
+        let window = window(tab)
+        defer {
+            pages.tabClosed("restored")
+            window.close()
+        }
+        let id = "macScreen.hub.openGrant"
+        #expect(await settle { findView(id, under: tab) is NSButton })
+        #expect(findView("macScreen.hub.connectFull", under: tab) == nil)
+        let first = try #require(findView(id, under: tab) as? NSButton)
+        first.performClick(nil)
+        #expect(grants == ["first-daemon/\(viewDeviceID)/accessibility"])
+        device.screenShare = .init(state: .needsGrant, missing: ["screen_recording"], daemonId: "second-daemon")
+        hub.showFixture([device])
+        first.performClick(nil)
+        #expect(grants.count == 1)
+        #expect(await settle { findView(id, under: tab) !== first })
+        let second = try #require(findView(id, under: tab) as? NSButton)
+        second.performClick(nil)
+        #expect(grants.last == "second-daemon/\(viewDeviceID)/screen_recording")
+    }
+    #endif
 
     /// A hub device maps to a row's values; its offline word counts only while this Mac's hub link is up.
     @Test func hubDevicesMapToRowsAndOfflineIsUnknownWhileTheHubReconnects() {

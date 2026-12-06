@@ -341,13 +341,18 @@ public final class MacScreenHubViewer {
         guard let hub = hub(), let device = hub.devices.first(where: { $0.id == deviceID }),
               let report = device.screenShare else { return nil }
         let access = MacScreenAccess(hub.scope(host: deviceID, viewer: hub.identity.id))
-        let canOpenGrant = openGrant != nil && device.online && report.daemonId != nil
-            && MacScreenHomeView.firstMacGrant(report) != nil
         switch MacScreenHomeView.rowState(.init(device, access: access, hubConnected: hub.connection == .connected)) {
         case .readyToShare, .usable: return nil
         case .needsGrant:
-            return MacScreenHostReadiness(title: L.t("macScreen.home.permissionNeeded", "Screen sharing permission needed"),
-                                          detail: MacScreenHomeView.grantTitle(report), offersGrant: canOpenGrant)
+            let route: MacScreenGrantRoute?
+            if openGrant != nil, device.online, let daemonID = report.daemonId, let grant = MacScreenHomeView.firstMacGrant(report) {
+                route = MacScreenGrantRoute(daemonID: daemonID, grant: grant)
+            } else {
+                route = nil
+            }
+            let title = L.t("macScreen.home.permissionNeeded", "Screen sharing permission needed")
+            let detail = MacScreenHomeView.grantTitle(report)
+            return MacScreenHostReadiness(title: title, detail: detail == title ? nil : detail, grantRoute: route)
         case .offline:
             return MacScreenHostReadiness(title: MacScreenHomeView.offlineTitle(lastSeenAt: device.lastSeenAt))
         case .blocked:
@@ -360,7 +365,7 @@ public final class MacScreenHubViewer {
     }
 
     /// The permission button opens the pane on the exact daemon that reported the missing grant.
-    @ObservationIgnored var openGrant: (() -> Void)?
+    @ObservationIgnored var openGrant: ((MacScreenGrantRoute) -> Void)?
 
     /// This Mac's current access to the host (the host's permission list, as last read).
     var accessToHost: DeviceScope? {

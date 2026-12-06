@@ -429,21 +429,21 @@ public final class MacScreenPages {
         for viewer in hubViewers { viewer.hubGone(reason: reason) }
     }
 
-    /// The home page opens device `id` asking for `scope` (a person's click).
-    func canOpenGrant(for device: HubDevice) -> Bool {
-        events.openGrant != nil && device.online && device.screenShare?.state == .needsGrant
-            && device.screenShare?.daemonId != nil && MacScreenHomeView.firstMacGrant(device.screenShare) != nil
+    func grantRoute(for device: HubDevice) -> MacScreenGrantRoute? {
+        guard events.openGrant != nil, device.online, device.screenShare?.state == .needsGrant,
+              let daemonID = device.screenShare?.daemonId,
+              let grant = MacScreenHomeView.firstMacGrant(device.screenShare) else { return nil }
+        return MacScreenGrantRoute(daemonID: daemonID, grant: grant)
     }
 
-    func openGrant(for deviceID: String, expectedDaemonID: String? = nil) {
+    func openGrant(for deviceID: String, route: MacScreenGrantRoute) {
         guard let hub, let device = hub.devices.first(where: { $0.id == deviceID }),
-              canOpenGrant(for: device), device.macScreenShared,
-              MacScreenAccess(hub.scope(host: deviceID, viewer: hub.identity.id)).allowsRequests,
-              let daemonID = device.screenShare?.daemonId, expectedDaemonID == nil || expectedDaemonID == daemonID,
-              let grant = MacScreenHomeView.firstMacGrant(device.screenShare) else { return }
-        events.openGrant?(daemonID, deviceID, grant)
+              grantRoute(for: device) == route, device.macScreenShared,
+              MacScreenAccess(hub.scope(host: deviceID, viewer: hub.identity.id)).allowsRequests else { return }
+        events.openGrant?(route.daemonID, deviceID, route.grant)
     }
 
+    /// The home page opens device `id` asking for `scope` (a person's click).
     func openDeviceFromHome(_ id: String, scope: SessionScope?, in key: String) {
         if let scope { want(scope, for: id, startedBy: nil) }
         replace(key, with: MacScreenRecord(deviceID: id))
@@ -643,7 +643,9 @@ public final class MacScreenPages {
         actions.signIn = { [weak self] in self?.events.signIn() }
         actions.signInBackend = signInBackend
         if events.openGrant != nil {
-            actions.openGrant = { [weak self] daemonID, deviceID, _ in self?.openGrant(for: deviceID, expectedDaemonID: daemonID) }
+            actions.openGrant = { [weak self] daemonID, deviceID, grant in
+                self?.openGrant(for: deviceID, route: MacScreenGrantRoute(daemonID: daemonID, grant: grant))
+            }
         }
         actions.shareThisMac = { [weak self] in self?.shareThisMac() }
         // In the tab's theme scope: Settings > Appearance changes show at once. The page fills the tab.
@@ -658,7 +660,7 @@ public final class MacScreenPages {
         viewer.makeSignaling = makeSignaling
         viewer.onStreaming = { [weak self] in self?.viewerStarted() }
         if events.openGrant != nil {
-            viewer.openGrant = { [weak self] in self?.openGrant(for: deviceID) }
+            viewer.openGrant = { [weak self] route in self?.openGrant(for: deviceID, route: route) }
         }
         let pane = MacScreenPane(hubDevice: viewer, name: deviceName(deviceID), platform: hub?.devices.first { $0.id == deviceID }?.platform,
                                  preferences: defaultPreferences)

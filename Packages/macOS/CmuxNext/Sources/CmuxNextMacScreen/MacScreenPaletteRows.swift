@@ -24,8 +24,8 @@ extension MacScreenPages {
                                     hubConnected: hub?.connection == .connected, access: { [weak self] device in
                 guard let hub = self?.hub else { return MacScreenAccess(.ask) }
                 return MacScreenAccess(hub.scope(host: device.id, viewer: hub.identity.id))
-            }, canOpenGrant: { [weak self] in self?.canOpenGrant(for: $0) == true }, openGrant: { [weak self] device in
-                self?.openGrant(for: device.id, expectedDaemonID: device.screenShare?.daemonId)
+            }, grantRoute: { [weak self] in self?.grantRoute(for: $0) }, openGrant: { [weak self] deviceID, route in
+                self?.openGrant(for: deviceID, route: route)
             }) { [weak registry] in
                 _ = registry?.perform(action, invocation: $0)
             }
@@ -35,8 +35,8 @@ extension MacScreenPages {
     /// The rows for `devices`, titled by the action ("Screen Sharing: Studio"); `perform` runs the open.
     static func paletteRows(devices: [HubDevice], actionTitle: String?, hubConnected: Bool = true,
                             access: (HubDevice) -> MacScreenAccess = { _ in MacScreenAccess(.ask) },
-                            canOpenGrant: (HubDevice) -> Bool = { _ in false },
-                            openGrant: @escaping @MainActor (HubDevice) -> Void = { _ in },
+                            grantRoute: (HubDevice) -> MacScreenGrantRoute? = { _ in nil },
+                            openGrant: @escaping @MainActor (String, MacScreenGrantRoute) -> Void = { _, _ in },
                             perform: @escaping @MainActor (ActionInvocation) -> Void) -> [PaletteItem] {
         guard let actionTitle, !actionTitle.isEmpty else { return [] }
         let connect = L.t("macScreen.toolbar.connect", "Connect")
@@ -54,18 +54,18 @@ extension MacScreenPages {
             case .notInstalled, .notViewable: MacScreenPickerMenu.reason(.notInstalled)
             case .readyToShare, .usable, nil: nil
             }
-            let opensGrant = state == .needsGrant && canOpenGrant(device)
+            let route = state == .needsGrant ? grantRoute(device) : nil
             return PaletteItem(
                 id: "\(paletteProviderID):\(device.id)",
                 title: "\(actionTitle): \(device.name)",
                 subtitle: reason,
                 symbol: MacScreenHomeView.glyph(device.platform ?? .macos),
                 keywords: [device.name, "screen sharing", "screen share", "share screen", "remote desktop", "vnc", "view", "device", "machine"],
-                isEnabled: reason == nil || opensGrant,
-                primary: PaletteCommand(id: opensGrant ? "grant" : "open",
-                                        title: opensGrant ? MacScreenHomeView.allowScreenSharingTitle : connect,
+                isEnabled: reason == nil || route != nil,
+                primary: PaletteCommand(id: route == nil ? "open" : "grant",
+                                        title: route == nil ? connect : MacScreenHomeView.allowScreenSharingTitle,
                                         symbol: "return", effect: .perform {
-                    if opensGrant { openGrant(device) }
+                    if let route { openGrant(device.id, route) }
                     else if reason == nil { perform(ActionInvocation(arguments: ["device": .string(device.id)], origin: .user)) }
                 }),
                 frecencyKey: "\(paletteProviderID):\(device.id)"
