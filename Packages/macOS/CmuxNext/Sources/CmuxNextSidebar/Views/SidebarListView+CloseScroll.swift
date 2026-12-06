@@ -52,13 +52,13 @@ extension SidebarListViewComponents {
                                    extent: selectionReveal(in: layout, height: height))
         // A workspace new to the model (Cmd-N). A known one the selection lists again (a collapsed group's member, a
         // Done row out of its fold, Cmd-1…9) is a move like any other: it opens in its gap while the list scrolls.
-        let toNewRow = active.map { displayed.row(for: $0) == nil && layout.row(for: $0) != nil && isNewToModel($0) } ?? false
+        let toNewRow = active.map { displayed.position(of: $0) == nil && layout.position(of: $0) != nil && isNewToModel($0) } ?? false
         // A user action (e.g. unpinning a workspace to the top of the unpinned list) while the list is already at its
         // top: keep offset at 0 so the newly entered top workspace shows at the top instead of being anchored above the
         // fold.
         let enteredTop = offset <= 0.25 && model.followsUserIntent
             && layout.rows.first(where: { if case .workspace = $0.key { true } else { false } })
-                .map { displayed.row(for: $0.key) == nil } == true
+                .map { displayed.position(of: $0.key) == nil } == true
         if enteredTop, abs(target - anchored) <= 0.25 { target = offset }
         // Cmd-N (Lawrence 2026-10-28, sidebar-burst-motion.md): a new row the reveal shows where the list already is
         // (the list at its top, the row inserted there) needs no scroll at all. The anchor shift would move the rows

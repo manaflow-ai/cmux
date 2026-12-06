@@ -207,9 +207,9 @@ struct SidebarListSplice {
 
     /// Whether `layout` is `old` with these changes: each added row listed, each closed one gone, each moved one in both.
     func holds(from old: SidebarLayout, to layout: SidebarLayout) -> Bool {
-        inserted.allSatisfy { layout.row(for: $0) != nil }
-            && removed.allSatisfy { old.row(for: $0) != nil && layout.row(for: $0) == nil }
-            && moved.allSatisfy { old.row(for: $0) != nil && layout.row(for: $0) != nil }
+        inserted.allSatisfy { layout.position(of: $0) != nil }
+            && removed.allSatisfy { old.position(of: $0) != nil && layout.position(of: $0) == nil }
+            && moved.allSatisfy { old.position(of: $0) != nil && layout.position(of: $0) != nil }
     }
 
     /// Each added row's run top in `layout` (as `SidebarRowTransition.runTops`): added rows next to each other open as one run.
