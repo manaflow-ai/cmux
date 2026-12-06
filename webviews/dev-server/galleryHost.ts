@@ -9,7 +9,7 @@
 // Virtual modules, for `bun run dev` and the static build (vite.config.gallery.ts) alike:
 //   virtual:cmux-gallery/themes            every theme the app ships (Resources/ghostty/themes, Resources/cmux-themes)
 //   virtual:cmux-gallery/web-theme         WebTheme.bootstrapScript, the script the app injects at
-//                                          document start in every cmux web view (WebTheme.swift)
+//                                          document start in every cmux web view (WebTheme.swift, from cmux-design-core scripts.rs)
 //   virtual:cmux-gallery/agent-pane.css    the agent pane's shipped stylesheet: the sheets dev.tsx
 //                                          reaches, in the order build-agent-pane-web.sh inlines them
 //   virtual:cmux-gallery/metrics           the chrome metrics (MetricTunables.swift: sidebar width,
@@ -41,7 +41,7 @@ const repoRoot = path.join(webviewsRoot, "..");
 export const THEMES_DIR = path.join(repoRoot, "Resources/ghostty/themes");
 /** cmux's own themes, which the app's bundle phase adds to Ghostty's themes folder. */
 export const CMUX_THEMES_DIR = path.join(repoRoot, "Resources/cmux-themes");
-const WEB_THEME_SWIFT = path.join(repoRoot, "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/WebTheme.swift");
+const WEB_THEME_SCRIPTS = path.join(repoRoot, "cmux-tui/crates/cmux-design-core/src/theme/web/scripts.rs");
 const PANE_BUILD_SCRIPT = path.join(repoRoot, "scripts/cmux-next/build-agent-pane-web.sh");
 const SESSION = path.join(webviewsRoot, "src/agent-session");
 const PANE_TAILWIND = path.join(SESSION, "acpmux/tailwind.css");
@@ -115,21 +115,13 @@ export function readChromeMetrics(file = METRICS_SWIFT): Record<string, { compac
   return out;
 }
 
-/** WebTheme.bootstrapScript's JavaScript: the Swift multi-line literal, without its indentation. */
-export function readWebThemeBootstrap(file = WEB_THEME_SWIFT): string {
-  const swift = fs.readFileSync(file, "utf8");
-  const match = /static let bootstrapScript = """\n([\s\S]*?)\n([ \t]*)"""/.exec(swift);
-  if (!match) throw new Error(`gallery: no bootstrapScript literal in ${file}`);
-  const indent = match[2]!;
-  const script = match[1]!
-    .split("\n")
-    .map((line) => (line.startsWith(indent) ? line.slice(indent.length) : line.trimStart()))
-    .join("\n");
-  // The gallery runs what the app runs: a Swift `\\` is one backslash (a regular expression's, as in
-  // the color transition's rgba parser); any other escape or an interpolation would differ.
-  if (/\\[nt"(]/.test(script.replace(/\\\\/g, "")))
-    throw new Error("gallery: bootstrapScript has Swift escapes; extend the reader");
-  return script.replace(/\\\\/g, "\\");
+/** WebTheme.bootstrapScript's JavaScript: cmux-design-core's `BOOTSTRAP_SCRIPT`, a Rust raw string the app reads as is. */
+export function readWebThemeBootstrap(file = WEB_THEME_SCRIPTS): string {
+  const rust = fs.readFileSync(file, "utf8");
+  const match = /pub const BOOTSTRAP_SCRIPT: &str = r(#+)"([\s\S]*?)"\1;/.exec(rust);
+  if (!match) throw new Error(`gallery: no BOOTSTRAP_SCRIPT raw string in ${file}`);
+  // A raw string has no escapes: the gallery runs the bytes the app runs.
+  return match[2]!;
 }
 
 /**
@@ -439,13 +431,13 @@ export function galleryModules(): Plugin {
         response.setHeader("Content-Type", "text/javascript; charset=utf-8");
         response.end(readVegaLibrary());
       });
-      // The sources live partly outside webviews/ (the themes, WebTheme.swift, the build script),
+      // The sources live partly outside webviews/ (the themes, the core's scripts.rs, the build script),
       // where Vite does not watch: watch them, and reload the module built from a changed one.
       const roots = fixtureRoots().map((root) => path.join(repoRoot, root));
       server.watcher.add([
         THEMES_DIR,
         CMUX_THEMES_DIR,
-        WEB_THEME_SWIFT,
+        WEB_THEME_SCRIPTS,
         PANE_BUILD_SCRIPT,
         FIXTURE_INDEX,
         METRICS_SWIFT,
@@ -470,7 +462,7 @@ export function galleryModules(): Plugin {
               ? `\0${LOOKS_ID}`
               : file.startsWith(`${THEMES_DIR}/`) || file.startsWith(`${CMUX_THEMES_DIR}/`)
                 ? `\0${THEMES_ID}`
-                : file === WEB_THEME_SWIFT
+                : file === WEB_THEME_SCRIPTS
                   ? `\0${WEB_THEME_ID}`
                   : file === PANE_BUILD_SCRIPT
                     ? PANE_CSS_PATH
