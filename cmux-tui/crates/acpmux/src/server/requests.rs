@@ -2291,7 +2291,6 @@ async fn dispatch_method(
                     && (conn.is_person()
                         || (conn.origin == super::Origin::Peer && person_admitted(conn, &params))),
                 unproven_owner,
-                coach: None,
                 agent,
                 class,
                 after_turn: None,
@@ -2358,11 +2357,6 @@ async fn dispatch_method(
                 Some(host) => format!("{}@{host}", conn.label()),
                 None => conn.label(),
             };
-            // A correction from the person, proven by the connection, never by a label: a send
-            // from the owner's terminal (`owner_terminal`) proves nobody (`prompt_coach.rs`).
-            if !agent_message && person_admitted(conn, &params) {
-                opts.coach = Some(sent_text.clone());
-            }
             // The person's answer to the suggestion the chat showed, if any (`suggestion_gate.rs`).
             if !agent_message && person_asks(conn) {
                 crate::suggestion_gate::note_prompt(
@@ -3951,7 +3945,9 @@ async fn dispatch_method(
             heap(|| hub.set_session_hold(&s, held)).await
         }
         method::MUX_FLEET_HOLD => hub.set_fleet_hold(&params),
-        method::MUX_WATCH_TAKE_OVER => super::chats::watch_take_over(hub, &params).await,
+        method::MUX_WATCH_TAKE_OVER => {
+            super::chats::watch_take_over(hub, &params, conn.origin).await
+        }
         method::MUX_RELEASE_TO_WATCH => {
             super::chats::release_to_watch(hub, &params, conn.origin, conn.socket_peer).await
         }

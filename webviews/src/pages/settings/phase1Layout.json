@@ -20,7 +20,7 @@
     {
       "id": "ai",
       "label": "AI & Cloud",
-      "categories": ["agents", "chief", "models", "cloud", "computerUse"]
+      "categories": ["agents", "chief", "models", "cloud", "projects", "computerUse"]
     },
     {
       "id": "system",
@@ -214,6 +214,10 @@
       "equals": true
     },
     "mobile.siteDataHandoff": {
+      "parent": "mobile.allowIPhoneConnections",
+      "equals": true
+    },
+    "mobile.phoneFolderAccess": {
       "parent": "mobile.allowIPhoneConnections",
       "equals": true
     },
@@ -918,6 +922,7 @@
         "layout.paneSeparation",
         "tabs.plusButton",
         "browser.toolbarPosition",
+        "browser.addressBarLayout",
         "tabs.barOrder",
         "layout.defaultColumnWidth",
         "layout.stripScrollbar",
@@ -1400,11 +1405,6 @@
               "key": "agentPane.composerVimKeys",
               "title": "Vim keys in composer",
               "summary": "Enable Vim normal-mode editing inside the chat composer."
-            },
-            {
-              "key": "agentPane.display.promptCoach",
-              "title": "Prompt coach",
-              "summary": "Suggest a stronger opening prompt after chats with many corrections."
             },
             {
               "key": "agentPane.attachmentView",
@@ -1890,6 +1890,11 @@
               "key": "mobile.siteDataHandoff",
               "title": "Share browser session with iPhone",
               "summary": "Pass cookies and site storage when handing a tab off to iPhone."
+            },
+            {
+              "key": "mobile.phoneFolderAccess",
+              "title": "Let iPhones browse folders",
+              "summary": "iPhones you allow can list and open the folders cmux can open here."
             }
           ]
         },

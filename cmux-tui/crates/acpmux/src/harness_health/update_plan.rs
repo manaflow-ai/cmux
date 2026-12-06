@@ -41,6 +41,7 @@ pub(super) fn fixed_argv(row: &HarnessHealth, cli: &str) -> Option<Vec<String>> 
             let expected = match cli {
                 "claude" => "update",
                 "opencode" => "upgrade",
+                "antigravity" => "update",
                 _ => return None,
             };
             (path.is_absolute()

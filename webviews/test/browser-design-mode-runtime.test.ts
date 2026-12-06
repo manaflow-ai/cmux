@@ -98,12 +98,16 @@ function key(name: string, extra: KeyboardEventInit = {}) {
   return event;
 }
 
-test("a click opens the comment bubble under the element, focused, with no buttons; the chat gets nothing yet", () => {
+test("a click opens the comment bubble under the element, focused, as a new pick; the chat gets nothing yet", () => {
   click("h1");
   expect(bubbleOpen()).toBe(true);
   expect(root().activeElement).toBe(field());
-  expect(bubble().querySelectorAll("button")).toHaveLength(0);
+  // The chat's editor for a new annotation: its round Add button, and no Delete, Cancel or Save.
+  expect(bubble().getAttribute("data-mode")).toBe("create");
+  expect(bubble().querySelector(".submit")).not.toBeNull();
   expect(api.snapshot().selections).toEqual([]);
+  // Nothing the chat was sent holds the new pick either: it joins the chat on Return.
+  expect(posted.flatMap((message) => message.snapshot?.selections ?? [])).toEqual([]);
   // The pick's pin already shows the number it will take.
   expect(pins()).toEqual(["1"]);
 });
@@ -263,4 +267,328 @@ test("a kept thread whose element is gone is not put back", () => {
   expect(api.restoreThread("#no-such-element", "Gone", { state: "sent" })).toBe(false);
   expect(api.restoreThread("::not a selector", "Bad", { state: "sent" })).toBe(false);
   expect(added()).toEqual([]);
+});
+
+// Annotate Page as one tool (Lucas, 2026-12-04: "we should either have design mode or react grab ...
+// combine the both", then "absolutely the icon dock one"): a dock with Select, Region, Draw and Erase,
+// the hover on the deepest element ("including children elements, not just parent element"), ↑ and
+// ↓ to walk it, react-grab's right-click menu, and React component names from the page world's probe.
+
+type Rect = { left: number; top: number; right: number; bottom: number; width: number; height: number };
+const rect = (left: number, top: number, width: number, height: number): Rect => ({
+  left,
+  top,
+  width,
+  height,
+  right: left + width,
+  bottom: top + height,
+});
+
+/** Lays `element` out at `box` for the runtime's hit tests (jsdom has no layout). */
+function layout(element: Element, box: Rect) {
+  const list = Object.assign([box], { item: (index: number) => [box][index] ?? null });
+  (element as unknown as { getClientRects(): unknown }).getClientRects = () => list;
+  (element as unknown as { getBoundingClientRect(): unknown }).getBoundingClientRect = () => ({
+    ...box,
+    x: box.left,
+    y: box.top,
+  });
+}
+
+/** The page's hit test at any point: `elements`, topmost first (as `document.elementsFromPoint`). */
+function stack(...elements: Element[]) {
+  (doc() as unknown as { elementsFromPoint(): Element[] }).elementsFromPoint = () => [
+    ...elements,
+    doc().body,
+    doc().documentElement,
+  ];
+}
+
+const move = (x = 20, y = 20) =>
+  doc().dispatchEvent(new dom.window.MouseEvent("pointermove", { bubbles: true, clientX: x, clientY: y }));
+const hovered = () =>
+  (api as unknown as { composerState(): { hovered_selector: string | null } }).composerState().hovered_selector;
+const pageKey = (name: string, extra: KeyboardEventInit = {}) => {
+  const event = new dom.window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...extra });
+  doc().body.dispatchEvent(event);
+  return event;
+};
+const dock = () => root().querySelector(".dock") as HTMLElement;
+const pressedMode = () =>
+  Array.from(dock().querySelectorAll("button[aria-pressed]")).findIndex(
+    (button) => button.getAttribute("aria-pressed") === "true",
+  );
+const count = () => dock().querySelector(".count")!.textContent;
+const menu = () => root().querySelector(".menu") as HTMLElement;
+const menuOpen = () => menu().style.display !== "none" && menu().hasAttribute("data-open");
+
+function setPage(html: string) {
+  doc().body.insertAdjacentHTML("beforeend", html);
+}
+
+test("the hover reaches a child the page's hit test skips, and passes a transparent layer on", () => {
+  setPage(`<button id="go"><span class="label" style="pointer-events: none">Go</span></button><div id="layer"></div>`);
+  const button = doc().querySelector("#go")!;
+  const label = doc().querySelector(".label")!;
+  layout(button, rect(0, 0, 100, 40));
+  layout(label, rect(10, 10, 40, 20));
+  stack(button);
+  move();
+  expect(hovered()).toBe("span.label");
+  // An empty layer on top draws nothing: the element under it gets the hover.
+  stack(doc().querySelector("#layer")!, doc().querySelector("h1")!);
+  move(30, 30);
+  expect(hovered()).toBe("#title");
+});
+
+test("↑ outlines the parent and ↓ comes back; a click then picks the walked-up element", () => {
+  setPage(`<section id="card"><p id="price">Billed <b id="amount">$9</b></p></section>`);
+  const amount = doc().querySelector("#amount")!;
+  layout(amount, rect(0, 0, 30, 20));
+  stack(amount);
+  move();
+  expect(hovered()).toBe("#amount");
+  expect(pageKey("ArrowUp").defaultPrevented).toBe(true);
+  expect(hovered()).toBe("#price");
+  pageKey("ArrowUp");
+  expect(hovered()).toBe("#card");
+  pageKey("ArrowDown");
+  expect(hovered()).toBe("#price");
+  // Moving inside the first element keeps the walked-up one.
+  move(22, 22);
+  expect(hovered()).toBe("#price");
+  under = amount;
+  const init = { bubbles: true, button: 0, clientX: 22, clientY: 22 };
+  doc().dispatchEvent(new dom.window.MouseEvent("pointerdown", init));
+  doc().dispatchEvent(new dom.window.MouseEvent("pointerup", init));
+  type("Bigger");
+  key("Enter");
+  expect(api.snapshot().selections.map((selection) => selection.selector)).toEqual(["#price"]);
+});
+
+test("the dock: V, R, D and E pick the mode, its buttons too, it counts the chat's picks, and Done leaves", () => {
+  expect(dock().querySelectorAll("button").length).toBe(5);
+  expect(pressedMode()).toBe(0);
+  pageKey("r");
+  expect(pressedMode()).toBe(1);
+  pageKey("d");
+  expect(pressedMode()).toBe(2);
+  pageKey("e");
+  expect(pressedMode()).toBe(3);
+  // A page field with focus keeps its typing.
+  setPage(`<input id="name">`);
+  (doc().querySelector("#name") as HTMLInputElement).focus();
+  expect(pageKey("v").defaultPrevented).toBe(false);
+  expect(pressedMode()).toBe(3);
+  (doc().querySelector("#name") as HTMLInputElement).blur();
+  pageKey("v");
+  expect(pressedMode()).toBe(0);
+  // A click on the dock is the dock's (its rect holds the pointer).
+  layout(dock(), rect(0, 0, 400, 400));
+  const region = dock().querySelectorAll("button")[1]!;
+  region.dispatchEvent(
+    new dom.window.MouseEvent("click", { bubbles: true, composed: true, button: 0, clientX: 10, clientY: 10 }),
+  );
+  expect(pressedMode()).toBe(1);
+  layout(dock(), rect(0, 0, 0, 0));
+  pageKey("v");
+  expect(count()).toBe("0");
+  click("h1");
+  type("Bigger");
+  key("Enter");
+  expect(count()).toBe("1");
+  layout(dock(), rect(0, 0, 400, 400));
+  const done = dock().querySelectorAll("button")[4]!;
+  done.dispatchEvent(
+    new dom.window.MouseEvent("click", { bubbles: true, composed: true, button: 0, clientX: 10, clientY: 10 }),
+  );
+  expect(posted.some((message) => message.type === "exit_requested")).toBe(true);
+});
+
+test("right click opens react-grab's menu for the element; Comment opens its bubble, Escape only closes the menu", () => {
+  under = doc().querySelector("h1");
+  const event = new dom.window.MouseEvent("contextmenu", {
+    bubbles: true,
+    cancelable: true,
+    button: 2,
+    clientX: 20,
+    clientY: 20,
+  });
+  doc().dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+  expect(menuOpen()).toBe(true);
+  expect(Array.from(menu().querySelectorAll("button")).map((button) => button.firstChild!.textContent)).toEqual([
+    "Comment",
+    "Copy",
+    "Copy HTML",
+    "Copy Selector",
+    "Select Parent",
+  ]);
+  pageKey("Escape");
+  expect(menuOpen()).toBe(false);
+  expect(posted.some((message) => message.type === "exit_requested")).toBe(false);
+  doc().dispatchEvent(
+    new dom.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 20, clientY: 20 }),
+  );
+  layout(menu(), rect(0, 0, 400, 400));
+  menu()
+    .querySelector("button")!
+    .dispatchEvent(
+      new dom.window.MouseEvent("click", { bubbles: true, composed: true, button: 0, clientX: 10, clientY: 10 }),
+    );
+  expect(menuOpen()).toBe(false);
+  expect(bubbleOpen()).toBe(true);
+});
+
+test("Region drags a box to the chat as a region; Erase takes it away", () => {
+  pageKey("r");
+  const at = (type: string, x: number, y: number) =>
+    doc().dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y }));
+  at("pointerdown", 10, 10);
+  at("pointermove", 60, 50);
+  at("pointerup", 120, 90);
+  const request = posted.find((message) => message.type === "annotation_capture_requested") as unknown as {
+    request: {
+      id: string;
+      stroke_bounds: { x: number; y: number; width: number; height: number };
+      scroll_x: number;
+      scroll_y: number;
+      viewport: { width: number; height: number };
+    };
+  };
+  expect(request.request.stroke_bounds).toEqual({ x: 10, y: 10, width: 110, height: 80 });
+  const { id, stroke_bounds: b, scroll_x, scroll_y, viewport } = request.request;
+  (api as unknown as { completeAnnotationCapture(...values: unknown[]): unknown }).completeAnnotationCapture(
+    id,
+    b.x,
+    b.y,
+    b.width,
+    b.height,
+    scroll_x,
+    scroll_y,
+    viewport.width,
+    viewport.height,
+  );
+  // The region waits for its comment in the same bubble as a pick; the chat gets it on Return.
+  expect(bubbleOpen()).toBe(true);
+  expect(root().activeElement).toBe(field());
+  expect(api.snapshot().selections.length).toBe(0);
+  type("Tighten this block");
+  key("Enter");
+  expect(bubbleOpen()).toBe(false);
+  expect(added()).toEqual([[1, "Tighten this block"]]);
+  expect(count()).toBe("1");
+  // The mode stays Region for the next box.
+  expect(pressedMode()).toBe(1);
+  pageKey("e");
+  at("pointerdown", 50, 50);
+  expect(api.snapshot().selections.length).toBe(0);
+  expect(count()).toBe("0");
+});
+
+test("a Region box holds the elements it shows whole, by their text, and sends their selectors with the region", () => {
+  // Full-width rows of short text: the box is drawn around the text, not the rows' boxes.
+  setPage(`<ul id="list"><li><b>Vertical tabs</b></li><li><b>Split panes</b></li></ul><p id="away">Away</p>`);
+  const list = doc().getElementById("list")!;
+  const [first, second] = Array.from(list.children);
+  layout(list, rect(0, 100, 800, 60));
+  layout(first, rect(0, 100, 800, 30));
+  layout(second, rect(0, 130, 800, 30));
+  layout(first.firstElementChild!, rect(20, 105, 120, 20));
+  layout(second.firstElementChild!, rect(20, 135, 100, 20));
+  layout(doc().getElementById("away")!, rect(0, 300, 800, 30));
+  pageKey("r");
+  const at = (type: string, x: number, y: number) =>
+    doc().dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y }));
+  at("pointerdown", 10, 95);
+  at("pointermove", 200, 170);
+  at("pointerup", 200, 170);
+  const request = posted.find((message) => message.type === "annotation_capture_requested") as unknown as {
+    request: {
+      id: string;
+      stroke_bounds: { x: number; y: number; width: number; height: number };
+      scroll_x: number;
+      scroll_y: number;
+      viewport: { width: number; height: number };
+    };
+  };
+  const { id, stroke_bounds: b, scroll_x, scroll_y, viewport } = request.request;
+  (api as unknown as { completeAnnotationCapture(...values: unknown[]): unknown }).completeAnnotationCapture(
+    id,
+    b.x,
+    b.y,
+    b.width,
+    b.height,
+    scroll_x,
+    scroll_y,
+    viewport.width,
+    viewport.height,
+  );
+  // The bubble names what the box holds.
+  expect(bubble().textContent).toContain("ul#list");
+  key("Enter");
+  const selection = api.snapshot().selections[0] as unknown as { selectors: string[]; text_content?: string };
+  expect(selection.selectors[0]).toBe(`@annotation(${id})`);
+  // The list is the outermost element held whole; the paragraph outside the box is not.
+  expect(selection.selectors.slice(1)).toEqual([expect.stringContaining("list")]);
+  expect(selection.text_content).toContain("Split panes");
+  expect(selection.text_content).not.toContain("Away");
+});
+
+test("Escape on a new region's bubble drops the region; nothing reaches the chat", () => {
+  pageKey("r");
+  const at = (type: string, x: number, y: number) =>
+    doc().dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y }));
+  at("pointerdown", 10, 10);
+  at("pointermove", 60, 50);
+  at("pointerup", 120, 90);
+  const request = posted.find((message) => message.type === "annotation_capture_requested") as unknown as {
+    request: {
+      id: string;
+      stroke_bounds: { x: number; y: number; width: number; height: number };
+      scroll_x: number;
+      scroll_y: number;
+      viewport: { width: number; height: number };
+    };
+  };
+  const { id, stroke_bounds: b, scroll_x, scroll_y, viewport } = request.request;
+  (api as unknown as { completeAnnotationCapture(...values: unknown[]): unknown }).completeAnnotationCapture(
+    id,
+    b.x,
+    b.y,
+    b.width,
+    b.height,
+    scroll_x,
+    scroll_y,
+    viewport.width,
+    viewport.height,
+  );
+  expect(bubbleOpen()).toBe(true);
+  key("Escape");
+  expect(bubbleOpen()).toBe(false);
+  expect(api.snapshot().selections.length).toBe(0);
+  expect(count()).toBe("0");
+});
+
+test("the page world's probe names the element's React components, bounded", () => {
+  dom.window.addEventListener(
+    "cmux-annotate-probe",
+    (event) =>
+      (event.target as Element).setAttribute(
+        "data-cmux-annotate",
+        JSON.stringify({ components: ["PlanCard", "App", 7, "x".repeat(300)], file: "src/PlanCard.tsx", line: 12 }),
+      ),
+    true,
+  );
+  click("p");
+  type("Shorter");
+  key("Enter");
+  const selection = api.snapshot().selections[0] as Selection & {
+    react_components?: string[];
+    source_location?: { file: string; line: number } | null;
+  };
+  expect(selection.react_components?.slice(0, 2)).toEqual(["PlanCard", "App"]);
+  expect(selection.react_components?.[2]?.length).toBe(160);
+  expect(selection.source_location).toMatchObject({ file: "src/PlanCard.tsx", line: 12 });
+  expect(doc().querySelector("p")!.hasAttribute("data-cmux-annotate")).toBe(false);
 });

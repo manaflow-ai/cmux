@@ -170,7 +170,8 @@ public final class ChiefSources {
     /// while it has none.
     public func start(userID: String, config: ChiefCloudConfig?,
                       accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String) {
-        guard let config else {
+        // No Cloud on the iPhone for now (CloudGate): the Mac Chief only, whatever config is given.
+        guard CloudGate.enabled, let config else {
             stop()
             // This authenticated account still owns the Mac Chief even when
             // the build has no Cloud Chief service configured.
@@ -201,6 +202,16 @@ public final class ChiefSources {
             pathMonitor = monitor
         }
         refresh()
+    }
+
+    /// The App Review demo account (server-flagged `cmuxReviewDemoContent`): its simulated Mac's Chief, which
+    /// answers in the phone with written replies and sends nothing anywhere (``ReviewDemoChiefBackend``).
+    /// Without it the demo account's Chief has no Mac and no Cloud, and sits offline.
+    public func useReviewDemo(macName: String) {
+        mac.macName = macName
+        mac.status = nil
+        guard !(mac.backend is ReviewDemoChiefBackend) else { return }
+        mac.use(ReviewDemoChiefBackend(identity: mac.identity))
     }
 
     /// Back in the foreground or on a new network: a ready Cloud Chief checks
@@ -250,6 +261,8 @@ public final class ChiefSources {
         lastPath = nil
         // Signed out: the next account starts without this one's Mac pin.
         mac.macName = nil
+        // The demo account's Chief is that account's alone.
+        if mac.backend is ReviewDemoChiefBackend { mac.use(ChiefSession.defaultBackend()) }
         if !(cloud.backend is ChiefOfflineBackend) {
             cloud.use(ChiefOfflineBackend(reason: Self.signedOutReason))
         }

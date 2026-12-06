@@ -1,9 +1,9 @@
 import CmuxNextSettings
 import Testing
 
-/// `mobile.siteDataHandoff`, `mobile.terminalSizing` and `mobile.terminalSizingOrder` (Settings > Mobile):
-/// this Mac's terminal sizing policy, which the cmux-tui daemon applies and the
-/// iPhone app edits (cmux-next-ios/PROTOCOL.md "Terminal sizing policy").
+/// `mobile.siteDataHandoff`, `mobile.phoneFolderAccess`, `mobile.terminalSizing` and `mobile.terminalSizingOrder`
+/// (Settings > Mobile): the switches hostd hears, and this Mac's terminal sizing policy, which the cmux-tui
+/// daemon applies and the iPhone app edits (cmux-next-ios/PROTOCOL.md "Terminal sizing policy").
 struct MobileTerminalSizingSettingTests {
     private static func parse(_ mobile: [String: JSONValue]?) -> CmuxConfigSnapshot {
         let root: JSONValue = mobile.map { .object(["mobile": .object($0)]) } ?? .object([:])
@@ -26,6 +26,27 @@ struct MobileTerminalSizingSettingTests {
         let snapshot = Self.parse(["siteDataHandoff": .string("yes")])
         #expect(!snapshot.mobile.siteDataHandoff)
         #expect(snapshot.diagnostics.contains { $0.path == "mobile.siteDataHandoff" })
+    }
+
+    @Test func phoneFolderAccessIsOnUntilThePersonTurnsItOff() {
+        #expect(Self.parse(nil).mobile.phoneFolderAccess)
+        #expect(!Self.parse(["phoneFolderAccess": .bool(false)]).mobile.phoneFolderAccess)
+        #expect(Self.parse(["phoneFolderAccess": .bool(true)]).mobile.phoneFolderAccess)
+    }
+
+    @Test func malformedPhoneFolderAccessKeepsTheDefaultAndSaysWhy() {
+        let snapshot = Self.parse(["phoneFolderAccess": .string("no")])
+        #expect(snapshot.mobile.phoneFolderAccess)
+        #expect(snapshot.diagnostics.contains { $0.path == "mobile.phoneFolderAccess" })
+    }
+
+    /// A toggle on the Mobile page, on by default, that only the person changes: an agent's
+    /// `settings_set` never lets phones into this Mac's folders.
+    @Test func phoneFolderAccessIsAUserOnlyToggle() throws {
+        let folders = try #require(SettingsSchema.descriptor(for: MobileSettings.phoneFolderAccessPath))
+        #expect(folders.defaultValue == .bool(true))
+        #expect(folders.kind == .toggle)
+        #expect(SettingsSchema.agentRefusedKeys["mobile.phoneFolderAccess"] == .userOnly)
     }
 
     @Test func eachKeyLoads() {
@@ -61,7 +82,9 @@ struct MobileTerminalSizingSettingTests {
         #expect(handoff.defaultValue == .bool(false))
         #expect(handoff.kind == .toggle)
         let mobile = try #require(SettingsPageLayout().categories().first { $0.spec.id == "mobile" })
-        #expect(mobile.groups.flatMap(\.rows).filter { $0.hasPrefix("mobile.") } == ["mobile.allowIPhoneConnections", "mobile.siteDataHandoff", "mobile.terminalSizing"])
+        let rows = mobile.groups.flatMap(\.rows).filter { $0.hasPrefix("mobile.") }
+        #expect(rows == ["mobile.allowIPhoneConnections", "mobile.siteDataHandoff", "mobile.phoneFolderAccess",
+                         "mobile.autoApprovePhones", "mobile.terminalSizing"])
         // Only the person (here or on the phone, through the daemon) changes it.
         #expect(SettingsSchema.agentRefusedKeys["mobile.siteDataHandoff"] == .userOnly)
         #expect(SettingsSchema.agentRefusedKeys["mobile.terminalSizing"] == .userOnly)

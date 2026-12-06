@@ -37,9 +37,17 @@ public struct SetLayoutSizesRequest: DaemonRequest {
     /// 1 to ``limit`` values of one screen, applied in order.
     public var values: [Value]
     public var transaction: UInt64
+    /// Monotonic screen `layout_revision` fence (`layout-revision-fence-v1`); nil omits the fence.
+    public var expectedLayoutRevision: UInt64?
 
-    public init(values: [Value], transaction: UInt64) {
+    public init(values: [Value], transaction: UInt64, expectedLayoutRevision: UInt64? = nil) {
         self.values = values
         self.transaction = transaction
+        self.expectedLayoutRevision = expectedLayoutRevision
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case values, transaction
+        case expectedLayoutRevision = "expected_layout_revision"
     }
 }

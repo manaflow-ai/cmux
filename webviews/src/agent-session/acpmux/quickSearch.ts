@@ -23,6 +23,8 @@ export type ModelChoice = {
   fast?: boolean;
   /** The catalog release an alias row stands for, named by the curated list. */
   release?: string;
+  /** The plan's included model on Cloud: its note ("Included with your plan · zero data retention"); it leads. */
+  included?: string;
   /** Compact menu's one row for a model several providers serve: each provider's row. */
   offers?: (ModelChoice & { provider: string })[];
   /** The provider the row lands ("OpenRouter"), for a harness routing to several. */

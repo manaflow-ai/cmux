@@ -49,6 +49,42 @@ by the remote machine. The in-process proxy (section 5) connects direct
 destinations itself and refuses a connection whose peer is a loopback or
 unspecified address.
 
+### 2.1 The Cloud's browser: every destination goes to the machine
+
+Decided by the person, 2026-12-05: a browser tab opened for a Cloud chat (the
+tab with the cloud mark) is the Cloud's browser. Every request of it, a public
+site as much as localhost, leaves from the chat's machine. Nothing of such a
+tab connects from this Mac, and a tunnel that does not open is an error in the
+tab, never a silent load from this Mac's network. The table above still holds
+for SSH and remote Mac machines.
+
+What keeps the rebinding protection of this section:
+
+- This Mac resolves nothing for the tab and connects nowhere: the app's proxy
+  hands every target to the Cloud v2 bridge's proxy as the name the page used
+  (`Route.tunnelsEveryHost`, `allowsDirectDestinations: false`).
+- The machine resolves the name itself and connects to the address it checked
+  (cloud-ts `apps/machine/src/ext/net.ts` `tunnelTarget`). A public name that
+  resolves to the machine's loopback is refused; loopback is reached only when
+  the page named it outright (`localhost`, `*.localhost`, `127.x`, `::1`).
+- The machine refuses link-local and metadata addresses (169.254.0.0/16,
+  fe80::/10, fc00::/7), the unspecified address and multicast.
+- The tunnel stays its owner's: the control plane checks the machine is the
+  caller's before it passes the request on.
+
+Storage: the whole tab uses the derived store (profile x machine, section 3),
+so the person's own profile cookies and sign-ins are not in it.
+
+No fallback (the person, 2026-12-06: a tab that went from localhost to a
+public site "turns into non cloud browser"; it must always be the Cloud's
+browser). The app routes every host of such a tab to the bridge's proxy
+whatever the route says, and the tab keeps its cloud mark on every page. The
+bridge still asks whether the control plane passes a tunnel's host on
+(capability `netEgress`) and whether the machine's program takes one; where
+they do not, its proxy refuses the public host (`403`, `X-Cmux-Reason:
+unsupported`) and the tab shows that error. The route's `egress` field is no
+longer read by the app.
+
 ## 3. Storage
 
 The browser profile stays the only storage key (data-model.md 5), with one

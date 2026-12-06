@@ -7,6 +7,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { promptIndexOf } from "./support/promptIndex";
 import { teardownDom } from "./support/domTeardown";
+import { viewOffset } from "./support/viewPlace";
 // These tests drive the full-height map; the default arm draws no minimap (layout.experiment.ts).
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "full" };
 
@@ -191,7 +192,7 @@ test("focus opens the card at once; the arrows walk the prompts; Escape closes; 
     await view.scrolled();
     // The scroll's rows commit on the next display frame (scrollPacer.ts): read the landing after it.
     await frame();
-    expect(view.scroller.scrollTop).toBe(landing(7));
+    expect(viewOffset(view.scroller)).toBe(landing(7));
   } finally {
     await view.unmount();
   }
@@ -213,7 +214,7 @@ for (const [name, props] of [
       await act(async () => tick(7).click());
       await view.scrolled();
       await frame();
-      expect(view.scroller.scrollTop).toBe(landing(7));
+      expect(viewOffset(view.scroller)).toBe(landing(7));
     } finally {
       await view.unmount();
     }
