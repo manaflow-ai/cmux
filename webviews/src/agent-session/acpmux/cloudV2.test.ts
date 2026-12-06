@@ -338,6 +338,32 @@ test("a v2 chat's machine reads as a machine record: its size by name and number
   ).toEqual({ id: "", name: "4xl", stage: "", size: { cpu: 64 } });
 });
 
+test("a command typed for a v2 chat's terminal rides to the bridge as --run, in the argv and in the typed line", () => {
+  const cloudV2 = {
+    machineId: "m_1",
+    terminal: "/bridge term --thread th_1",
+    terminalArgv: ["/bridge", "term", "--thread", "th_1"],
+  };
+  expect(cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2 }, "Cloud", " echo it's | wc ")).toEqual({
+    kind: "terminal",
+    text: "clear; exec /bridge term --thread th_1 --run 'echo it'\\''s | wc'",
+    run: true,
+    machine: { id: "m_1", name: "Cloud", argv: ["/bridge", "term", "--thread", "th_1", "--run", "echo it's | wc"] },
+  });
+  // Nothing typed: the terminal as before.
+  expect(cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2 }, "Cloud", "  ")?.machine.argv).toEqual(
+    cloudV2.terminalArgv,
+  );
+  // The App's command names it after the chat; a `|` in it is the command's own.
+  expect(cloudV2ToolCommand("cloudTool:terminal|s-1|ls -la | head")).toEqual({
+    tool: "terminal",
+    sessionId: "s-1",
+    run: "ls -la | head",
+  });
+  expect(cloudV2ToolCommand("cloudTool:terminal|s-1")).toEqual({ tool: "terminal", sessionId: "s-1" });
+  expect(cloudV2ToolCommand("cloudTool:browser|s-1|ls")).toEqual({ tool: "browser", sessionId: "s-1" });
+});
+
 test("a v2 chat's Terminal opens its machine's shell as a Cloud terminal: named, cleared, and the shell itself", () => {
   const summary = {
     harness: "cloud-v2",
@@ -402,10 +428,11 @@ test("the App's native opens name the tool, the chat and a browser's web address
     sessionId: "s-1",
     url: "http://localhost:3000/a|b",
   });
-  // A terminal takes no address; a browser takes web addresses only.
+  // A terminal takes no address: what follows its chat is the command it runs. A browser takes web addresses only.
   expect(cloudV2ToolCommand("cloudTool:terminal|s-1|http://localhost:3000")).toEqual({
     tool: "terminal",
     sessionId: "s-1",
+    run: "http://localhost:3000",
   });
   expect(cloudV2ToolCommand("cloudTool:browser|s-1|file:///etc/hosts")).toEqual({ tool: "browser", sessionId: "s-1" });
   // Any other command, an unknown tool, or no chat: not this command.

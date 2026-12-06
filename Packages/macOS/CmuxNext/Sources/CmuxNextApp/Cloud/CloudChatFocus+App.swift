@@ -71,14 +71,19 @@ extension CloudFrontedChats {
     /// Makes a Cloud v2 chat's machine terminal in the place its ask kept (``CloudToolPlaces``): the pane of the machine
     /// tab or New Tab page it was asked from, or a split of it. False when no place was kept (the chat's own Terminal),
     /// so the caller opens it beside the chat.
-    static func placeHeldTerminal(ofChat key: String, services: AppServices, make: @escaping LinkOpener.Make) -> Bool {
+    ///
+    /// `make` runs `landed` once the terminal's tab is in the pane, as the machine browser does. The place's own
+    /// `landed` closes the New Tab page the pick came from: run when `make` returned (the daemon had not made the
+    /// tab yet), it closed the only tab of a pane Cmd-D had just split off, and the terminal then landed in a pane
+    /// with nothing drawn, 80 by 24 and out of focus's reach until the next split laid the workspace out again.
+    static func placeHeldTerminal(ofChat key: String, services: AppServices, make: @escaping HeldMake) -> Bool {
         guard let held = services.agentTabs.cloudToolPlaces.take(chat: key, browser: false) else { return false }
         return placeBrowser(in: held.pane, besideChat: false, split: held.place.splitsDown.map { $0 ? SplitDirection.down : SplitDirection.right }, focusing: .content, services: services) { target, placed in
-            let made = make(target, placed)
-            if made { held.landed?() }
-            return made
+            make(target, placed, held.landed)
         }
     }
+    /// ``LinkOpener/Make`` with what runs once the tab it opens is in the pane.
+    typealias HeldMake = @MainActor (_ pane: PaneController, _ placed: (@MainActor (SurfaceID) -> Void)?, _ landed: (@MainActor () -> Void)?) -> Bool
 
     /// Whether chat tab `chat` is a Cloud v2 chat whose page can open its machine's terminal and browser now.
     static func offersCloudTools(_ chat: AgentTabKey, services: AppServices) -> Bool {
@@ -93,7 +98,7 @@ extension CloudFrontedChats {
             // Keyed by the chat's settled tab id, the one its page's `tab.open` is routed by.
             let places = services.agentTabs.cloudToolPlaces, kept = byPerson && place != .besideChat && source != nil, tab = services.agentTabs.tabKey(chat.key, machine: chat.machine)
             if kept, let source { places.expect(place, in: source, chat: tab.key, browser: kind == .browser, landed: onOpened) } else { places.forget(chat: tab.key, browser: kind == .browser) }
-            if let v2 = services.agentTabs.views[tab]?.openCloudTool(browser: kind == .browser, url: url, byPerson: byPerson) { if v2, !kept { onOpened?() }; return v2 }
+            if let v2 = services.agentTabs.views[tab]?.openCloudTool(browser: kind == .browser, url: url, typing: kind == .terminal && typing?.hasSuffix("\n") == true ? typing : nil, byPerson: byPerson) { if v2, !kept { onOpened?() }; return v2 }
             places.forget(chat: tab.key, browser: kind == .browser)
         }
         let folder = cwd ?? (chat.key.isEmpty ? nil : services.agentTabs.terminalFolder(of: chat.key, machine: chat.machine, on: services.machines.session(chat.machine)?.daemon))
