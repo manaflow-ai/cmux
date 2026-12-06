@@ -33,3 +33,25 @@ fn prompt_suggestions_is_carried_with_any_value() {
     assert!(CARRIED_CONFIG_IDS.contains(&crate::claude_stdio::prompt_suggestions::OPTION));
     assert!(!FREE_CONFIG_IDS.contains(&crate::claude_stdio::prompt_suggestions::OPTION));
 }
+
+/// Antigravity starts remotely in its reviewed asking modes (`default`, `plan`), and
+/// rejects non-asking modes (`accept-edits`, `auto`, `full-access`) from `webAskingModes`.
+#[test]
+fn antigravity_starts_in_its_asking_modes_and_rejects_non_asking_ones() {
+    let table = WebModeTable::default();
+    let agy = profile(serde_json::json!({"argv": ["agy", "acp"], "family": "antigravity"}));
+    assert_eq!(
+        remote_start(&table, "antigravity", &agy),
+        Ok(vec!["default".to_string(), "plan".to_string()])
+    );
+    let mut extra = BTreeMap::new();
+    extra.insert(
+        "antigravity".to_string(),
+        vec!["accept-edits".into(), "auto".into(), "full-access".into()],
+    );
+    let (merged, warnings) = WebModeTable::build(&extra);
+    assert_eq!(merged.modes("antigravity"), ["default", "plan"]);
+    assert_eq!(warnings.len(), 3, "{warnings:?}");
+    assert!(runs_everything_unasked("antigravity", "full-access"));
+    assert!(!runs_everything_unasked("antigravity", "default"));
+}
