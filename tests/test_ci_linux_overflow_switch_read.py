@@ -177,7 +177,6 @@ REMAINING: dict[str, int] = {
     "ios-appstore-upload.yml": 1,
     "ios-asc-subscription-records.yml": 1,
     "ios-fast-verdict-dispatch.yml": 2,
-    "ios-fast-verdict-seed.yml": 1,
     "ios-internal-nightly-trigger.yml": 2,
     "ios-internal-nightly.yml": 2,
     "ios-link-ffi-cache-seed.yml": 2,
