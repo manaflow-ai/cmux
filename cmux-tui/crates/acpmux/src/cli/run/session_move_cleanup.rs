@@ -347,31 +347,46 @@ pub(super) async fn exclusive(src: &Client, id: &str, root: &Path) -> Result<boo
 #[cfg(all(test, acpmux_tests_cli))]
 mod tests {
     use super::*;
-    fn git(path: &Path, args: &[&str]) -> String {
-        let output = std::process::Command::new("nice")
-            .args(["-n", "19", "git"])
-            .current_dir(path)
-            .args(args)
-            .output()
-            .unwrap();
+    async fn git(path: &Path, args: &[&str]) -> String {
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            tokio::process::Command::new("nice")
+                .args(["-n", "19", "git"])
+                .current_dir(path)
+                .args(args)
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("fixture git command timed out")
+        .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
-    fn init(path: &Path) {
+    async fn init(path: &Path) {
         std::fs::create_dir(path).unwrap();
-        git(path, &["init", "-q"]);
-        git(path, &["config", "user.name", "Move Test"]);
-        git(path, &["config", "user.email", "move@example.test"]);
-        git(path, &["config", "commit.gpgsign", "false"]);
+        git(path, &["init", "-q"]).await;
+        git(path, &["config", "user.name", "Move Test"]).await;
+        git(path, &["config", "user.email", "move@example.test"]).await;
+        git(path, &["config", "commit.gpgsign", "false"]).await;
         std::fs::write(path.join("file"), "committed").unwrap();
-        git(path, &["add", "file"]);
-        git(path, &["commit", "-qm", "base"]);
+        git(path, &["add", "file"]).await;
+        git(path, &["commit", "-qm", "base"]).await;
     }
-    fn extract(archive: &Path, to: &Path) {
+    async fn extract(archive: &Path, to: &Path) {
         std::fs::create_dir(to).unwrap();
-        let output = std::process::Command::new("python3").args(["-c",
-            "import sys,tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2],filter='data')"])
-            .arg(archive).arg(to).output().unwrap();
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            tokio::process::Command::new("python3")
+                .args(["-c", "import sys,tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2],filter='data')"])
+                .arg(archive)
+                .arg(to)
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("fixture extraction timed out")
+        .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     }
     #[tokio::test]
@@ -379,13 +394,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let a = dir.path().join("source");
         let b = dir.path().join("target");
-        init(&a);
+        init(&a).await;
         std::fs::create_dir(&b).unwrap();
-        git(&a, &["branch", "only-local"]);
+        git(&a, &["branch", "only-local"]).await;
         std::fs::write(a.join("file"), "stashed edit").unwrap();
-        git(&a, &["stash", "push", "-qm", "local stash"]);
-        let stash = git(&a, &["rev-parse", "refs/stash"]);
-        let branch = git(&a, &["rev-parse", "refs/heads/only-local"]);
+        git(&a, &["stash", "push", "-qm", "local stash"]).await;
+        let stash = git(&a, &["rev-parse", "refs/stash"]).await;
+        let branch = git(&a, &["rev-parse", "refs/heads/only-local"]).await;
         std::fs::write(b.join("file"), "committed").unwrap();
         let config = std::fs::read(a.join(".git/config")).unwrap();
         let root = a.canonicalize().unwrap();
@@ -395,14 +410,14 @@ mod tests {
         assert_eq!(recovery.extension().unwrap(), "tar");
         assert!(!recovery.parent().unwrap().join(".git").exists());
         let restored = dir.path().join("restored");
-        extract(recovery, &restored);
-        assert_eq!(git(&restored, &["--git-dir=common", "rev-parse", "refs/stash"]), stash);
+        extract(recovery, &restored).await;
+        assert_eq!(git(&restored, &["--git-dir=common", "rev-parse", "refs/stash"]).await, stash);
         assert_eq!(
-            git(&restored, &["--git-dir=common", "rev-parse", "refs/heads/only-local"]),
+            git(&restored, &["--git-dir=common", "rev-parse", "refs/heads/only-local"]).await,
             branch
         );
         assert_eq!(
-            git(&restored, &["--git-dir=common", "show", "refs/stash:file"]),
+            git(&restored, &["--git-dir=common", "show", "refs/stash:file"]).await,
             "stashed edit"
         );
         assert!(restored.join("common/logs/HEAD").exists());
@@ -420,18 +435,18 @@ mod tests {
     async fn linked_git_recovery_survives_worktree_prune_and_common_gc() {
         let dir = tempfile::tempdir().unwrap();
         let common = dir.path().join("repository");
-        init(&common);
+        init(&common).await;
         let a = dir.path().join("source");
         let b = dir.path().join("target");
-        git(&common, &["worktree", "add", "-q", "--detach", a.to_str().unwrap()]);
-        let base = git(&a, &["rev-parse", "HEAD"]);
+        git(&common, &["worktree", "add", "-q", "--detach", a.to_str().unwrap()]).await;
+        let base = git(&a, &["rev-parse", "HEAD"]).await;
         std::fs::write(a.join("file"), "reflog only").unwrap();
-        git(&a, &["commit", "-qam", "reflog only commit"]);
-        let orphan = git(&a, &["rev-parse", "HEAD"]);
-        git(&a, &["reset", "--hard", &base]);
+        git(&a, &["commit", "-qam", "reflog only commit"]).await;
+        let orphan = git(&a, &["rev-parse", "HEAD"]).await;
+        git(&a, &["reset", "--hard", &base]).await;
         std::fs::create_dir(&b).unwrap();
         std::fs::write(b.join("file"), "committed").unwrap();
-        let unique = git(&a, &["rev-parse", "--absolute-git-dir"]);
+        let unique = git(&a, &["rev-parse", "--absolute-git-dir"]).await;
         let unique_log = std::fs::read(Path::new(&unique).join("logs/HEAD")).unwrap();
         let root = a.canonicalize().unwrap();
         let target = b.canonicalize().unwrap();
@@ -439,24 +454,24 @@ mod tests {
         let recovery = Path::new(verified["git_recovery"].as_str().unwrap());
         // Shared refs can change after backup: they remain on source and must not
         // prevent retiring this checkout. Unique worktree metadata remains guarded.
-        git(&common, &["branch", "after-backup"]);
+        git(&common, &["branch", "after-backup"]).await;
         let original_head = std::fs::read(Path::new(&unique).join("HEAD")).unwrap();
         std::fs::write(Path::new(&unique).join("HEAD"), "changed\n").unwrap();
         assert!(retire(&Source::Here, &root, &verified).await.is_err());
         std::fs::write(Path::new(&unique).join("HEAD"), original_head).unwrap();
         retire(&Source::Here, &root, &verified).await.unwrap();
         assert!(!a.exists());
-        git(&common, &["worktree", "prune", "--expire=now"]);
+        git(&common, &["worktree", "prune", "--expire=now"]).await;
         assert!(!Path::new(&unique).exists());
-        git(&common, &["reflog", "expire", "--expire=now", "--all"]);
-        git(&common, &["gc", "--prune=now"]);
+        git(&common, &["reflog", "expire", "--expire=now", "--all"]).await;
+        git(&common, &["gc", "--prune=now"]).await;
         let restored = dir.path().join("restored");
-        extract(recovery, &restored);
+        extract(recovery, &restored).await;
         assert_eq!(std::fs::read(restored.join("worktree/logs/HEAD")).unwrap(), unique_log);
         assert!(restored.join("git-pointer/pointer").exists());
         assert!(!restored.join("common/worktrees").exists());
         assert_eq!(
-            git(&restored, &["--git-dir=common", "show", &format!("{orphan}:file")]),
+            git(&restored, &["--git-dir=common", "show", &format!("{orphan}:file")]).await,
             "reflog only"
         );
         std::fs::remove_dir_all(recovery.parent().unwrap()).unwrap();
@@ -466,7 +481,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let a = dir.path().join("source");
         let b = dir.path().join("target");
-        init(&a);
+        init(&a).await;
         std::fs::create_dir(&b).unwrap();
         std::fs::write(b.join("file"), "committed").unwrap();
         let root = a.canonicalize().unwrap();

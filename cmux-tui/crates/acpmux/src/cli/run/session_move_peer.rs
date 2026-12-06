@@ -121,8 +121,8 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn selected_binary_executes_both_commands_in_the_isolated_state() {
+    #[tokio::test]
+    async fn selected_binary_executes_both_commands_in_the_isolated_state() {
         use std::os::unix::fs::PermissionsExt as _;
         let fixture = tempfile::tempdir().unwrap();
         let home = fixture.path().join("login-home");
@@ -149,13 +149,19 @@ esac
         }})
         .to_string();
         let script = script_for("user@target", Some(&raw)).unwrap();
-        let output = std::process::Command::new("sh")
-            .args(["-c", &script])
-            .env("HOME", &home)
-            .env("ACPMUX_HOME", "/incorrect-driver-state")
-            .env("ACPMUX_SOCKET", "/incorrect-login-socket")
-            .output()
-            .unwrap();
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            tokio::process::Command::new("sh")
+                .args(["-c", &script])
+                .env("HOME", &home)
+                .env("ACPMUX_HOME", "/incorrect-driver-state")
+                .env("ACPMUX_SOCKET", "/incorrect-login-socket")
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("fixture peer discovery timed out")
+        .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let about =
             super::super::parse_about(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
