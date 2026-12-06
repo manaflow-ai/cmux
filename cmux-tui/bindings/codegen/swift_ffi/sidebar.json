@@ -11,9 +11,19 @@
     "sidebar_edits::Node": {"swift": "RustEditNode", "access": "internal",
       "cases": {"Workspace": {"labels": ["_"]}, "Group": {"labels": ["_"]}, "Item": {"labels": ["_"]}}},
     "sidebar_edits::Section": {"swift": "RustEditSection", "access": "internal"},
-    "sidebar_edits::EditReply": {"swift": "RustEditReply", "access": "internal", "conforms": ["Decodable", "Sendable"]}
+    "sidebar_edits::EditReply": {"swift": "RustEditReply", "access": "internal", "conforms": ["Decodable", "Sendable"]},
+    "sidebar_archive_marks::Record": {"swift": "AutoArchiveRules.Record", "access": "internal", "fields": {"auto_archive": {"type": "AutoArchiveRules.Rule?"}}},
+    "sidebar_archive_marks::Candidate": {"swift": "AutoArchiveRules.MarkCandidate", "access": "internal"},
+    "sidebar_archive_marks::Marked": {"swift": "AutoArchiveRules.Marked", "access": "internal"},
+    "sidebar_archive_marks::Used": {"swift": "AutoArchiveRules.Used", "access": "internal"},
+    "sidebar_archive_marks::ArchivedRow": {"swift": "AutoArchiveRules.ArchivedRow", "access": "internal"},
+    "sidebar_archive_marks::Request": {"swift": "AutoArchiveRules.MarksRequest", "access": "internal"},
+    "auto_archive_ledger::Action": {"swift": "AutoArchiveRules.Action", "access": "internal"},
+    "auto_archive_ledger::Pass": {"swift": "AutoArchiveRules.Pass", "access": "internal"},
+    "auto_archive_ledger::Shown": {"swift": "AutoArchiveRules.Shown", "access": "internal"},
+    "auto_archive_ledger::Request": {"swift": "AutoArchiveRules.LedgerRequest", "access": "internal"}
   },
-  "names": {"SectionId": "RustSectionID", "FoldKind": "SidebarDoneFoldID.Kind", "ListHeader": "SidebarListHeader"},
+  "names": {"SectionId": "RustSectionID", "FoldKind": "SidebarDoneFoldID.Kind", "ListHeader": "SidebarListHeader", "Records": "[String: AutoArchiveRules.Record]", "Ledger": "AutoArchiveLedger", "Style": "AutoArchivePolicy.Style"},
   "string_ids": ["GroupID", "WorkspaceID", "MachineID"],
   "codable": {
     "sidebar_layout_engine::SectionId": {"swift": "SectionID", "payloads": {"Machine": ["MachineID"]}},
