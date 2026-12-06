@@ -121,7 +121,9 @@ const github = {
     repos: {
       // G7: scenario.goldenStatuses is each commit's nightly-golden/compile state.
       listCommitStatusesForRef: async ({ ref }) => ({
-        data: (scenario.goldenStatuses || {})[ref] ? [{ context: 'nightly-golden/compile', state: scenario.goldenStatuses[ref] }] : [],
+        // With no goldenStatuses every commit has a golden pass, so a fallback commit is not refused for want of one.
+        data: scenario.goldenStatuses === undefined ? [{ context: 'nightly-golden/compile', state: 'success' }]
+          : scenario.goldenStatuses[ref] ? [{ context: 'nightly-golden/compile', state: scenario.goldenStatuses[ref] }] : [],
       }),
       // A small commit graph: compare(base...head) lists every commit reachable
       // from head and not from base (all parents), paginated, with the range's
