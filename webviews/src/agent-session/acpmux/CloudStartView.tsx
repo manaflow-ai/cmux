@@ -24,6 +24,7 @@ import { CloudSetupCard } from "./conversation/CloudSetupCard";
 import { CloudSetupSteps } from "./conversation/CloudSetupSteps";
 import { cloudSetupStep, type CloudSetupStepsLook } from "./conversation/cloudSetupStep";
 import type { CloudSetupAction } from "./cloudSetup";
+import { cloudInference } from "./cloudV2Inference";
 import { usePaneLanguage, useT, type Translate } from "./i18n";
 import { cloudPlanRecoveryLabels } from "./cloudPlanRecoveryLabels";
 import type { CloudPlanTeam, CloudPlanTeamRefusal } from "./cloudPlanTeams";
@@ -661,6 +662,7 @@ export function CloudStartView({
   githubStore,
   planStore,
   limitHandlers,
+  onReviewConsent = () => cloudInference.reviewForStart(),
   planTeamLook = "notice",
   setupStepsLook = "rail",
 }: {
@@ -701,6 +703,8 @@ export function CloudStartView({
   /// A plan limit's Buy credits, Manage billing and Use my own login (CloudLimitActions.tsx); the app's own actions
   /// when absent (galleries and tests pass theirs).
   limitHandlers?: CloudLimitHandlers;
+  /// Opens the shared-data consent sheet for a start that needs the agreement; the page's own when absent.
+  onReviewConsent?: () => unknown;
   /// The plan-in-a-team look (galleries compare them); the pane draws `notice`.
   planTeamLook?: CloudPlanTeamLook;
   /// The first-send setup strip's look (galleries compare them); the pane draws `rail`.
@@ -1111,6 +1115,21 @@ export function CloudStartView({
             )}
           </span>
         )}
+      {/* The backend asks for the shared-data agreement first (cloudV2StartRefused.ts): the sheet opened by itself
+          when its facts were known; this button opens it on the person's press when they were not. */}
+      {failed && start.code === "cloud_inference_consent_needed" && (
+        <span className="acpmux-cloud-ask__actions" data-cloud-consent="">
+          <button
+            type="button"
+            className="acpmux-cloud-ask__button"
+            data-action="review-consent"
+            data-role="default"
+            onClick={() => void onReviewConsent()}
+          >
+            {t("cloudIncluded.review")}
+          </button>
+        </span>
+      )}
       {failed && start.code === "cloud_folder_too_big" && start.tooBig && (
         <TooBigActions
           tooBig={start.tooBig}

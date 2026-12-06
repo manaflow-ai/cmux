@@ -22,7 +22,17 @@ export type InferenceTiers = {
   state: string;
   tier?: "zdr" | "retained";
   default?: { agent: string; model: string; tier: "zdr" | "retained"; consent_needed: boolean };
-  offer?: { id: string; name: string; provider: string; tier: "zdr" | "retained"; rank: number }[];
+  offer?: {
+    id: string;
+    name: string;
+    provider: string;
+    tier: "zdr" | "retained";
+    rank: number;
+    /** The agent that runs it and the model its calls go to (the Cloud picker's included row). */
+    agent?: string;
+    model?: string;
+    preselect?: string;
+  }[];
   retention?: {
     available: boolean;
     providers: string[];

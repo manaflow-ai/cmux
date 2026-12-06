@@ -319,6 +319,20 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
         onDismiss: () => undefined,
       },
     },
+    "consent-needed": {
+      note: "The backend asks for the shared-data agreement before this start can run: the consent sheet opens over it; this card keeps the prompt and offers Review, which opens the sheet again.",
+      props: {
+        start: {
+          ...begun,
+          state: "failed",
+          code: "cloud_inference_consent_needed",
+          message: "Particle-1 runs in shared-data mode. Agree to it to use it.",
+        },
+        onReviewConsent: () => undefined,
+        onRunHere: () => undefined,
+        onDismiss: () => undefined,
+      },
+    },
     "limit-machine-minutes": {
       note: "The plan's machine minutes are used: Upgrade leads, then Buy credits, Retry and This Mac.",
       props: {
