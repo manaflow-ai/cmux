@@ -131,6 +131,15 @@ use_pinned_cargo() { # DIR
   export PATH
   echo "cargo: $cargo_bin"
 }
+# Memory-capped Linux slots (cmux-linux 14-24 GiB on 96-thread hosts, blacksmith-8vcpu 32 GiB):
+# clippy-driver on acpmux --all-targets peaks past 9.2 GiB by itself (cmux-tui-spec.yml CLIPPY_GIB_PER_JOB=10).
+# Uses cargo-mem-jobs.sh (not cargo-mem-env.sh) so RUSTC_WRAPPER stays identical to clippy-base-seed.yml.
+cap_clippy_jobs() {
+  local s="$root/scripts/ci/cargo-mem-jobs.sh" jobs
+  [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || return 0
+  jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
+  [[ -z "$jobs" ]] || { export CARGO_BUILD_JOBS="$jobs"; echo "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS"; }
+}
 # Puts the cargo rustup selects in ROOT first on PATH, for the rest of the step.
 use_root_cargo() { # ROOT
   local cargo_bin
@@ -173,25 +182,56 @@ cargo_mem_cap() {
   # shellcheck source=scripts/ci/cargo-mem-env.sh
   source "$root/scripts/ci/cargo-mem-env.sh"
 }
-# clippy_changed_run ARGS...: cmux-tui-clippy-changed.py ARGS. A run whose compiler was killed (the runner's memory,
-# not the change: the script says "the compiler was killed") runs again at -j1, as cmux-tui-spec.yml's clippy step
-# does, and cargo finds every unit the first pass finished fresh. Killed at -j1 too is no verdict (exit 3): a
-# setup fault, which the check's runner retries and never posts as the change's red.
+# clippy_changed_run ARGS...: cmux-tui-clippy-changed.py ARGS.
+# Keeps .cmux-clippy-workspace-seed / .cmux-clippy-workspace-scope alive across a -jN -> -j1 retry
+# (CMUX_CLIPPY_SEED_MARKER_KEEP=1), then removes it on exit or signal. Matches kills only via exit 137 or the
+# anchored ::error title=cmux-tui ...::the compiler was killed line so ordinary lint text cannot masquerade as a
+# kill. At -j1, cmux-tui-clippy-changed.py shards a lone SIGKILLed acpmux (lib test) by ACPMUX_TEST_SHARD.
+# Killed even at -j1 is no verdict (exit 3): a setup fault the controller retries instead of caching as red.
+_clippy_run_log=""
+_clippy_run_marker=""
 clippy_changed_run() {
-  local log rc=0
-  log="$(mktemp)"
-  python3 "$tools/cmux-tui-clippy-changed.py" "$@" 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
-  if [[ "$rc" -ne 0 && "${CARGO_BUILD_JOBS:-0}" != 1 ]] && grep -q "the compiler was killed" "$log"; then
-    echo "::notice title=cmux-tui clippy::a clippy-driver was killed at -j${CARGO_BUILD_JOBS:-cores} (memory); running the rest at -j1"
-    if [[ -n "${CMUX_CLIPPY_BASE_RED_FILE:-}" ]]; then rm -f -- "$CMUX_CLIPPY_BASE_RED_FILE"; fi
-    rc=0
-    CARGO_BUILD_JOBS=1 python3 "$tools/cmux-tui-clippy-changed.py" "$@" 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
+  local rc=0 is_ratchet=0 kill_prefix="::error title=cmux-tui clippy::the compiler was killed" arg
+  for arg in "$@"; do
+    if [[ "$arg" == --panic-ratchet ]]; then
+      is_ratchet=1
+      kill_prefix="::error title=cmux-tui panic ratchet::the compiler was killed"
+      break
+    fi
+  done
+  _clippy_run_marker=""
+  if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
+    if [[ "$is_ratchet" -eq 1 ]]; then
+      _clippy_run_marker="$CARGO_TARGET_DIR/.cmux-clippy-workspace-scope"
+    else
+      _clippy_run_marker="$CARGO_TARGET_DIR/.cmux-clippy-workspace-seed"
+    fi
   fi
-  if [[ "$rc" -ne 0 ]] && grep -q "the compiler was killed" "$log"; then
+  _clippy_run_log="$(mktemp)"
+  trap 'unset CMUX_CLIPPY_SEED_MARKER_KEEP; [[ -z "${_clippy_run_marker:-}" ]] || rm -f -- "$_clippy_run_marker"; rm -f -- "${_clippy_run_log:-}"' EXIT
+  trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
+  export CMUX_CLIPPY_SEED_MARKER_KEEP=1
+  python3 "$tools/cmux-tui-clippy-changed.py" "$@" 2>&1 | tee "$_clippy_run_log" || rc=${PIPESTATUS[0]}
+  if [[ "$rc" -ne 0 && "${CARGO_BUILD_JOBS:-0}" != 1 ]] && { [[ "$rc" -eq 137 ]] || grep -Fq "$kill_prefix" "$_clippy_run_log"; }; then
+    echo "::notice title=cmux-tui clippy::a clippy-driver was killed at -j${CARGO_BUILD_JOBS:-cores} (memory); running the rest at -j1"
+    if [[ "$is_ratchet" -eq 0 && -n "${CMUX_CLIPPY_BASE_RED_FILE:-}" ]]; then rm -f -- "$CMUX_CLIPPY_BASE_RED_FILE"; fi
+    clippy_stay_serial=1
+    rc=0
+    CARGO_BUILD_JOBS=1 python3 "$tools/cmux-tui-clippy-changed.py" "$@" 2>&1 | tee "$_clippy_run_log" || rc=${PIPESTATUS[0]}
+  fi
+  if grep -Fq "retrying its lib tests by ACPMUX_TEST_SHARD" "$_clippy_run_log"; then
+    clippy_stay_serial=1
+  fi
+  if [[ "$rc" -ne 0 ]] && { [[ "$rc" -eq 137 ]] || grep -Fq "$kill_prefix" "$_clippy_run_log"; }; then
     echo "::error title=cmux-tui clippy::the compiler was killed at -j1 too: this runner has too little memory for the build; no verdict (exit 3), the step is retried"
     rc=3
   fi
-  rm -f -- "$log"
+  unset CMUX_CLIPPY_SEED_MARKER_KEEP
+  [[ -z "$_clippy_run_marker" ]] || rm -f -- "$_clippy_run_marker"
+  rm -f -- "$_clippy_run_log"
+  _clippy_run_marker=""
+  _clippy_run_log=""
+  trap - EXIT TERM INT HUP
   return "$rc"
 }
 
@@ -457,7 +497,6 @@ if [[ "$mode" == clippy-changed ]]; then
   fi
   step "pinned cargo" use_pinned_cargo "$root/cmux-tui"
   step "pinned go" use_pinned_go "$root"
-  cargo_mem_cap
   # The target lives in the checkout's .build, which a fleet worker's warm cargo slot keeps between steps at one
   # path (HQ build-fleet step_warm.go; the worker measures the slot, counts it against its disk floor and wipes it
   # over its cap), so the next step rechecks only what changed. Before, it was cmux-tui/target in a fresh checkout:
@@ -472,11 +511,16 @@ if [[ "$mode" == clippy-changed ]]; then
   # change does not touch is not linted (or ratchet-judged) again, so a base red no longer costs the whole run first.
   step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
   if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi
+  cap_clippy_jobs
   # The clippy step writes this when every error it found is in a file the change does not touch (a base red).
   export CMUX_CLIPPY_BASE_RED_FILE="$tools/clippy-base-red"
+  clippy_stay_serial=0
   step "cargo clippy --all-targets on changed cmux-tui packages" clippy_changed_run --repo "$root" --base "$base"
   clippy_rc=$last_rc
   unset CMUX_CLIPPY_BASE_RED_FILE
+  if [[ "$clippy_stay_serial" -eq 1 ]]; then
+    export CARGO_BUILD_JOBS=1
+  fi
   host_identity() {
     local changed log rc=0
     if changed="$(git diff --no-renames --name-only "$base" HEAD)" \
@@ -607,20 +651,9 @@ if [[ "$mode" == compile-rust ]]; then
   step "clippy base seed" bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR"
   step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
   if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi
-  compile_rust_pass() {
-    local log rc=0
-    log="$(mktemp)"
-    export CMUX_CLIPPY_SEED_MARKER_KEEP=1
-    python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" --lints-on-changed-lines 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
-    if [[ "$rc" -ne 0 && "${CARGO_BUILD_JOBS:-2}" -gt 1 ]] && grep -q "the compiler was killed" "$log"; then
-      echo "compile-rust: a rustc was killed; retrying the remaining units at -j1"
-      rc=0
-      CARGO_BUILD_JOBS=1 python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" --lints-on-changed-lines || rc=$?
-    fi
-    rm -f -- "$CARGO_TARGET_DIR/.cmux-clippy-workspace-seed" "$log"
-    return "$rc"
-  }
-  step "compile (changed cmux-tui crates)" compile_rust_pass
+  cap_clippy_jobs
+  clippy_stay_serial=0
+  step "compile (changed cmux-tui crates)" clippy_changed_run --repo "$root" --base "$base" --lints-on-changed-lines
   unset CMUX_CLIPPY_BASE_VERDICT
   finish
 fi

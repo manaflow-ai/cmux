@@ -29,7 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 STUB_PY = ROOT / "tests/fixtures/model-stub/model_stub.py"
-JOURNEY_TS = ROOT / "scripts/cmux-next/cloud-journey.ts"
+CODEX_CONFIG = ROOT / "tests/fixtures/model-stub/codex_stub_config.py"
 GUEST_DIR = "/home/cmux/.cmux"
 STUB_FILE = f"{GUEST_DIR}/proof-model-stub.py"
 SCRIPT_FILE = f"{GUEST_DIR}/proof-model-stub.json"
@@ -113,11 +113,9 @@ def script(browser_url: str, marker: str, folder_file: str | None,
 
 
 def codex_config_program() -> str:
-    """cloud-journey.ts CODEX_STUB_CONFIG, read from there so the journey and the proof point Codex the same way."""
-    m = re.search(r"export const CODEX_STUB_CONFIG = String\.raw`(.*?)`;", JOURNEY_TS.read_text(encoding="utf-8"), re.S)
-    if not m:
-        raise RuntimeError("cloud-journey.ts has no CODEX_STUB_CONFIG")
-    return m.group(1)
+    """cloud-journey.ts CODEX_STUB_CONFIG: the program it reads (tests/fixtures/model-stub/codex_stub_config.py), so the
+    journey, the move matrix and the proof point Codex the same way."""
+    return CODEX_CONFIG.read_text(encoding="utf-8").rstrip()
 
 
 # cloud-journey.ts claudeStubSettingsProgram's effect: Claude Code's settings.json env points it at the stub (settings
