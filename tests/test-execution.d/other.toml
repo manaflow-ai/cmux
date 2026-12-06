@@ -847,6 +847,10 @@ path = "tests/test_no_new_fixed_tmp_cmux_paths.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_no_phone_only_refusals.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_no_playwright_on_macs.py"
 lane = "manual"
 reason = "Kept manual under Lawrence's 2026-10-23 no-new-CI rule, since lifted: the author runs it, python3 -m unittest tests/test_no_playwright_on_macs.py; it needs only bash and a fake uname."

@@ -297,7 +297,8 @@ import Testing
         #expect(rows[0].subtitle == "Runs your agents · Connected")
         #expect(rows[1].state == "pending")
         #expect(rows[1].detail?.contains("has not approved") == true)
-        #expect(rows[2].subtitle == "Phone: approvals and terminals · Offline")
+        // T45: the row no longer says a phone is limited to approvals and terminals.
+        #expect(rows[2].subtitle == "Phone · Offline")
         #expect(directory.activityRows.first?.what == "Added")
         #expect(directory.activityRows.first?.subject == "mini-7")
         let page = try #require(try JSONSerialization.jsonObject(with: directory.pageData(phones: [])) as? [String: Any])
@@ -370,8 +371,10 @@ import Testing
 
     /// Leo: "#2 seems reasonable i think... it's a gate that you can enable for your phone, which
     /// is an attack vector you opt in to". A phone paired with this Mac has its own acpmux record
-    /// (role `phone`, named for the phone), and its row carries that record's switch, off by
-    /// default. The record is never a row of its own, and a phone without one has no switch.
+    /// (role `phone`, named for the phone), and its row carries that record's switch: on unless the
+    /// person turned it off (acpmux's default for a phone; T45, Aziz 2026-12-06: "everything should be
+    /// allowed by default"), and its help says so. The record is never a row of its own, and a phone
+    /// without one has no switch.
     @Test func aPairedPhoneHasTheFullAccessSwitchOfItsOwnRecord() async throws {
         let phone = "6A7B8C9D-0000-4000-8000-000000000002"
         let record = DeviceDirectory.phoneRecordName(phone)
@@ -392,8 +395,11 @@ import Testing
                                            (id: "not-issued", name: "Old iPhone", connected: false)])
         #expect(rows.map(\.id) == ["paired:dv_imposter", "phone:\(phone)", "phone:not-issued"],
                 "a phone's record is not a row of its own")
-        #expect(rows[1].fullAccess == false, "off by default")
-        #expect(rows[1].fullAccessHelp == AddDeviceStrings.fullAccessHelp)
+        #expect(rows[1].fullAccess == false, "the person turned it off")
+        #expect(rows[1].fullAccessHelp == AddDeviceStrings.phoneFullAccessHelp)
+        #expect(rows[1].fullAccessHelp == "Does anything you can do here. Turn off to have it ask")
+        #expect(AddDeviceStrings.phoneFullAccessHelp.count <= 60, "a description line")
+        #expect(rows[0].fullAccessHelp == AddDeviceStrings.fullAccessHelp, "a computer keeps its own help")
         #expect(rows[2].fullAccess == nil && rows[2].fullAccessHelp == nil, "no record yet: no switch")
 
         #expect(await directory.setFullAccess(id: "phone:\(phone)", on: true) == nil)
