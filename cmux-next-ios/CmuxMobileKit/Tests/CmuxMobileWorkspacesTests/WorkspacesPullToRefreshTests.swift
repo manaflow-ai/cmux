@@ -13,8 +13,11 @@ import UIKit
 /// back up. The refresh must stay in the list, and do there what the system's
 /// control does in a list (Mail, Aziz 2026-12-05): the rows rest in a 60 pt slot
 /// under the turning wheel, never under it, and ride back up with it at the end.
+/// Serialized: most cases run on real frames and time real holds (0.7 s after the lift, a 3 s wait for
+/// the close), and run side by side on the main actor they starved each other's frames (the iPhone 16e
+/// run of 2026-12-06: a 0.7 s hold read as 4.8 s).
 @MainActor
-@Suite struct WorkspacesPullToRefreshTests {
+@Suite(.serialized) struct WorkspacesPullToRefreshTests {
     /// A refresh that runs until the test lets it finish.
     @MainActor
     final class Gate {
