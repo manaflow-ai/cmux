@@ -47,6 +47,29 @@ if (( rc != 1 )); then
   else echo "::notice title=cmux-tui tree::could not tell whether tree $key is published (verify-key exit $rc); the resolver decides"; fi
   exit 0
 fi
+# NIGHTLY_TREE_MATCH (nightly.yml env, repository variable; default on): the app and every binary it bundles
+# come from one commit's tree. With the tip's tree unpublished, the newest commit whose tree is published
+# (the resolver's own search: same paths, 50 commits, 24 h) is built instead, app and client together; only
+# when there is none does the tip build while its tree publishes, and the bundle step then waits for that
+# tree, with no older fallback. NIGHTLY 8e1a9c6 (run 47451759537, 2026-12-05) built app 8e1a9c6 but bundled
+# cmux-tui, acpmux and the browser host of 1755554b, so the app's fix (#74401) shipped without its client.
+# NIGHTLY_TREE_MATCH=off brings back the older-tree fallback below.
+if [[ "${NIGHTLY_TREE_MATCH:-on}" != off ]]; then
+  match_rc=0
+  match="$(CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 CMUX_TUI_TREE_DISPATCH="" GITHUB_STEP_SUMMARY="" \
+    bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published </dev/null 2>/dev/null)" || match_rc=$?
+  match_source="$(sed -n 's/^source_commit=//p' < <(printf '%s\n' "$match") | head -1)"
+  if (( match_rc == 0 )) && [[ "$match_source" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "tree_pending=false" >> "$GITHUB_OUTPUT"
+    echo "::notice title=cmux-tui tree::tree $key of the tip is not published yet; building ${match_source:0:12}, the newest commit whose own tree is published, so the app and its bundled binaries match (NIGHTLY_TREE_MATCH)"
+    {
+      echo "### Nightly build commit"
+      echo "- the tip \`$TIP_SHA\`: its cmux-tui tree \`$key\` is still publishing; the resolver builds \`$match_source\` with its own tree (NIGHTLY_TREE_MATCH)"
+    } >> "$GITHUB_STEP_SUMMARY"
+    exit 0
+  fi
+  echo "no commit within the resolver's bounds has its own tree published (exit $match_rc); the tip builds while its tree publishes, with no older fallback (NIGHTLY_TREE_MATCH)"
+fi
 fallback_out="$(mktemp)"
 fallback_err="$(mktemp)"
 fallback_cache="$(mktemp -d)"
@@ -63,6 +86,8 @@ fallback_cache="$(mktemp -d)"
 # run 46157002388 (2026-11-28) found none in 300 commits while c6cd14b5's tree, 384 commits back, was
 # published and under 24 h old.
 fallback_search() {
+  # NIGHTLY_TREE_MATCH: no older tree's client is bundled, so there is none to look for.
+  if [[ "${NIGHTLY_TREE_MATCH:-on}" != off ]]; then echo "no older-tree fallback: NIGHTLY_TREE_MATCH is on" >&2; return 1; fi
   CMUX_TUI_TREE_PROBE_CACHE="$fallback_cache" CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 CMUX_TUI_TREE_SAME_PATHS="" CMUX_TUI_TREE_DISPATCH="" GITHUB_STEP_SUMMARY="" \
     CMUX_TUI_TREE_SEARCH_COMMITS="$1" bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published </dev/null
 }
