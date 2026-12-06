@@ -210,6 +210,8 @@ on:
       - schemas/settings/source/**
       - scripts/cmux-next/check-no-swiftui.py
       - scripts/cmux-next/no-swiftui-allowlist.txt
+      - scripts/cmux-next/check-unbounded-calls.py
+      - scripts/cmux-next/unbounded-calls-ratchet.json
       - scripts/cmux-next/check-launch-stages.py
       - cmux-tui/crates/cmux-launch-record/src/lib.rs
       - Packages/macOS/CmuxNext/Sources/CmuxNextControl/LaunchStageRegistry.swift
@@ -622,6 +624,8 @@ on:
       - schemas/settings/source/**
       - scripts/cmux-next/check-no-swiftui.py
       - scripts/cmux-next/no-swiftui-allowlist.txt
+      - scripts/cmux-next/check-unbounded-calls.py
+      - scripts/cmux-next/unbounded-calls-ratchet.json
       - scripts/cmux-next/check-launch-stages.py
       - cmux-tui/crates/cmux-launch-record/src/lib.rs
       - Packages/macOS/CmuxNext/Sources/CmuxNextControl/LaunchStageRegistry.swift
@@ -1800,6 +1804,12 @@ jobs:
         env:
           EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
         run: bash -e scripts/ci/cmux-next-steps/checks-ui-text-says-only-what-you-can-act-on.sh
+      # RFD 0124 R2: every call has a deadline and an answer. A new acpmux call that can block forever (a Command's
+      # .output()/.status()/.wait() or a socket connect with no timeout in reach) fails; the ratchet holds today's.
+      - name: No new unbounded calls in acpmux (RFD 0124 R2)
+        id: unbounded-calls
+        continue-on-error: true
+        run: python3 -I scripts/cmux-next/check-unbounded-calls.py --root . --ratchet scripts/cmux-next/unbounded-calls-ratchet.json cmux-tui/crates/acpmux/src
       # Why: note-138
       - name: No new SwiftUI (macOS UI is AppKit)
         id: no-swiftui
@@ -2231,6 +2241,7 @@ jobs:
             ${{ steps.single-omnibar.outcome }}|One omnibar (popups, New Tab and tabs share AddressBarView)
             ${{ steps.react-pages.outcome }}|React pages are listed (native chrome and Home are Swift)
             ${{ steps.ui-text-budget.outcome }}|UI text says only what you can act on
+            ${{ steps.unbounded-calls.outcome }}|No new unbounded calls in acpmux (RFD 0124 R2)
             ${{ steps.no-swiftui.outcome }}|No new SwiftUI (macOS UI is AppKit)
             ${{ steps.launch-stages.outcome }}|Launch stages (stage 0 is only the shell, docs/design/launch-shell-first.md)
             ${{ steps.no-process-scan.outcome }}|No process scanning (holders register themselves, plans/cmux-next/pty-holder.md 4)
