@@ -10,7 +10,7 @@ import CmuxNextDesign
 /// (`AppToolbarButtons`): `makeMenuItem` builds them and the registry runs and enables them, with no selector of their
 /// own (check-menu-actions.py). A menu with no vertical tabs row (a pane with no tab bar) gets none.
 @MainActor
-public final class AddressBarLayoutMenuRow: NSObject {
+public final class SearchBarLayoutMenuRow: NSObject {
     static let identifier = NSUserInterfaceItemIdentifier("cmux.setting.browser.addressBarLayout")
     /// The choices' actions. Not the app's registry: there they would join the palette and the control catalog as a
     /// bare "Separate" and "Compact".
@@ -34,7 +34,7 @@ public final class AddressBarLayoutMenuRow: NSObject {
     public static func add(to menu: NSMenu, settings: SettingsController?) -> NSMenu {
         guard let settings else { return menu }
         let path = ChromePlacementSetting.browserAddressBarLayoutPath
-        let row = AddressBarLayoutMenuRow(isManaged: { settings.managedKey(forPath: path) != nil }, write: { layout in
+        let row = SearchBarLayoutMenuRow(isManaged: { settings.managedKey(forPath: path) != nil }, write: { layout in
             // task-owner: one settings write; ends when it lands
             Task { @MainActor in
                 let value: JSONValue? = layout == ChromePlacementSetting.browserAddressBarLayoutDefault ? nil : .string(layout.rawValue)

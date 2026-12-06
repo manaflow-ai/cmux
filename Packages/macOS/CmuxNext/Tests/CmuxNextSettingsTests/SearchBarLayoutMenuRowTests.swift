@@ -4,10 +4,10 @@ import CmuxNextDesign
 @testable import CmuxNextSettings
 import Testing
 
-/// "Search Bar Layout" in the tab bar's empty-area menu (``AddressBarLayoutMenuRow``): it sits above the vertical tabs
+/// "Search Bar Layout" in the tab bar's empty-area menu (``SearchBarLayoutMenuRow``): it sits above the vertical tabs
 /// rows (Lucas 2026-12-04: "order this above turn on vertical tabs"), and its submenu shows the two layouts, the one
 /// in effect checked. A choice writes that layout.
-@MainActor @Suite(.serialized) struct AddressBarLayoutMenuRowTests {
+@MainActor @Suite(.serialized) struct SearchBarLayoutMenuRowTests {
     static let title = "Search Bar Layout"
 
     /// The tab bar's menu as the app makes it, with every row shown.
@@ -19,8 +19,8 @@ import Testing
 
     static func titles(_ menu: NSMenu) -> [String] { menu.items.map { $0.isSeparatorItem ? "—" : $0.title } }
 
-    static func row(written: @escaping (OmnibarPlacement) -> Void = { _ in }, managed: Bool = false) -> AddressBarLayoutMenuRow {
-        AddressBarLayoutMenuRow(isManaged: { managed }, write: written)
+    static func row(written: @escaping (OmnibarPlacement) -> Void = { _ in }, managed: Bool = false) -> SearchBarLayoutMenuRow {
+        SearchBarLayoutMenuRow(isManaged: { managed }, write: written)
     }
 
     static func choose(_ item: NSMenuItem) { _ = (item.target as AnyObject?)?.perform(item.action, with: item) }
@@ -74,7 +74,7 @@ import Testing
         let none = NSMenu()
         none.addItem(NSMenuItem(title: "New Tab", action: nil, keyEquivalent: ""))
         #expect(Self.titles(Self.row().add(to: none)) == ["New Tab"])
-        #expect(Self.titles(AddressBarLayoutMenuRow.add(to: none, settings: nil)) == ["New Tab"], "no settings to write: no row")
+        #expect(Self.titles(SearchBarLayoutMenuRow.add(to: none, settings: nil)) == ["New Tab"], "no settings to write: no row")
 
         let menu = Self.tabBarMenu()
         for item in menu.items { item.image = nil }
