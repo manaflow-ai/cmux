@@ -92,6 +92,7 @@ import { NewTabWidgets } from "./NewTabWidgets";
 import { type NowPlayingCommand } from "./nowPlayingPlayerModel";
 import { ArrowUpIcon } from "../ComposerPickers";
 import { cloudV2On } from "../cloudV2";
+import { includedAsk, useCloudInference } from "../cloudV2Inference";
 import { Spinner } from "../conversation/icons";
 import { useNewTabChipPick, useNewTabStart } from "./chipDefaults";
 import { useChipPick } from "../lastPick";
@@ -1241,6 +1242,7 @@ export function NewTabScreen(props: Props) {
   // The active agent and model drawn on the composer chip: Cloud's own pick when Cloud or Auto is
   // active, else This Mac's pick (useNewTabStart).
   const chipPick = useNewTabChipPick(chipSnapshot);
+  const includedTiers = useCloudInference();
   const harness = chipPick.harness;
   const chipModel = chipPick.model;
   const inline = useInlineAttachments({
@@ -1321,12 +1323,18 @@ export function NewTabScreen(props: Props) {
   // following Cloud's own picker when Cloud or Auto is active so it always matches the model chip.
   // A chip-named harness always has the row: a last pick stands before the catalog lists it
   // (newTabStart); without it Return sent the prompt to web search.
+  // A new Cloud chat on one of the plan's included models (cloudV2Inference.ts) names that model's provider and
+  // draws its mark, as the chip and the picker do, though Claude Code runs it (Austin 2026-12-06, on "Ask Claude
+  // Code" under a chip that read Particle-1: "it still says claude code for some reason").
+  const askIncluded = includedAsk(includedTiers, chipPick.onCloud && cloudV2On(snapshot.catalog), harness, chipModel);
   const ask = harness
-    ? {
-        harness,
-        agent: agentName(harness, chipPick.catalogAgentName),
-        ...(chipPick.modelName ? { model: chipPick.modelName } : {}),
-      }
+    ? askIncluded
+      ? { harness, ...askIncluded }
+      : {
+          harness,
+          agent: agentName(harness, chipPick.catalogAgentName),
+          ...(chipPick.modelName ? { model: chipPick.modelName } : {}),
+        }
     : undefined;
   // Shell mode's text is a command line, where `/` starts a path. `$word` is Codex's skill mark: it
   // opens the menu only for a Codex profile, by family (Lucas 2026-11-24), else it is a price or shell variable.

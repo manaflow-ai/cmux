@@ -10,6 +10,4 @@ nightly-next-deltas and generate-nightly-deltas are not duplicates. The first sh
 
 republish-nightly-deltas only downloads results and uploads to R2 and the feed. It needs no Mac, so on nightly-next it takes the Linux publisher label (as the other tracks already do). `vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER == 'on'` restores the signer route (then CI_NIGHTLY_MINI_PUBLISHER applies as before).
 
-2026-12-05: `NIGHTLY_NEXT_REPUBLISH_ON_SIGNER` was set nowhere, so #75070 folded the switch out of `runs-on`; the job now runs on the Linux nightly label on every ref, and no variable puts it back on a signer.
-
 Patched; root fix still open: generate-nightly-deltas and nightly-next-deltas still occupy a signer, and nightly-next-deltas downloads the DMG the same Mac built.

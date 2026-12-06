@@ -16,10 +16,10 @@ a warning, and the run goes on. On a failure, and only then, it makes its one ki
 GITHUB_TOKEN (issues: write, no other secret) it opens or comments on the nightly's failure incident (notify()), the
 issue its owner watches, since report-nightly-failure never runs for a run that stopped here.
 
-Labels judged (the run's `runs-on` reads, nightly.yml): decide's label, vars.CI_NIGHTLY_ONLY_RUNNER, else
-glaeda-nightly-only-m4pro. vars.CI_NIGHTLY_MINI and vars.CI_NIGHTLY_MINI_BUILDER, the one-mini route of that night,
-route nothing since #75070 folded them (set nowhere) out of every runs-on, so they are not judged: a label no job
-waits on must not fail a run, and decide's own label must not go unjudged.
+Labels judged (the run's `runs-on` reads, nightly.yml):
+- decide's label: vars.CI_NIGHTLY_MINI when set, else vars.CI_NIGHTLY_ONLY_RUNNER, else glaeda-nightly-only-m4pro;
+- vars.CI_NIGHTLY_MINI_BUILDER, when CI_NIGHTLY_MINI is set (build-nightly-app's route then), except on the cache-seed
+  schedule, which builds no app.
 vars.CI_NIGHTLY_SIGN_RUNNER routes only the promote jobs, which run in a promote dispatch this job does not run in.
 A GitHub-hosted (ubuntu-*, macos-N*, the macOS latest alias, windows-*) or Blacksmith label is not ours to count and is
 skipped; a custom label that merely ends in -latest is judged.
@@ -46,6 +46,7 @@ MAX_AGE_S = 10 * 60
 MAX_BYTES = 2 * 1024 * 1024
 DEDICATED = "glaeda-nightly-only-m4pro"  # leo-workspace machines/fleet-registry.json nightly_dedicated
 DEDICATED_HOSTS = "cmux7s-mac-mini and cmux15"
+CACHE_SEED_CRON = "17 */6 * * *"  # nightly.yml: the scheduled cache seed, which builds no app
 # GitHub's hosted families and Blacksmith only: a custom label that merely ends in -latest is ours to judge. Labels
 # compare case-insensitively, as GitHub matches runs-on.
 NOT_OURS = re.compile(r"^(?:ubuntu-|macos-(?:\d|latest)|windows-|blacksmith-)", re.I)
@@ -98,14 +99,24 @@ def runners(doc: dict) -> list[dict]:
 
 def targets(env: dict) -> list[tuple[str, str]]:
     """[(variable, label)] this run's routing will wait on, from the workflow's env (see the module doc)."""
+    mini = (env.get("CI_NIGHTLY_MINI") or "").strip()
     only = (env.get("CI_NIGHTLY_ONLY_RUNNER") or "").strip()
-    # CI_NIGHTLY_MINI and CI_NIGHTLY_MINI_BUILDER route no job since #75070, and CI_NIGHTLY_SIGN_RUNNER routes only the
-    # promote jobs, which run in a promote dispatch this preflight skips: none is judged here (the hourly HQ detector
-    # covers the sign runner).
-    return [("CI_NIGHTLY_ONLY_RUNNER", only) if only else ("(default)", DEDICATED)]
+    out = [("CI_NIGHTLY_MINI", mini) if mini else ("CI_NIGHTLY_ONLY_RUNNER", only) if only
+           else ("(default)", DEDICATED)]
+    builder = (env.get("CI_NIGHTLY_MINI_BUILDER") or "").strip()
+    # build-nightly-app never runs on the 6-hourly cache-seed schedule, so its builder is not waited on there.
+    seed = env.get("GITHUB_EVENT_NAME") == "schedule" and env.get("NIGHTLY_SCHEDULE") == CACHE_SEED_CRON
+    if mini and builder and not seed:
+        out.append(("CI_NIGHTLY_MINI_BUILDER", builder))
+    # CI_NIGHTLY_SIGN_RUNNER routes only the promote jobs, which run in a promote dispatch this preflight skips: not
+    # judged here (the hourly HQ detector covers it).
+    return out
 
 
 def fix(variable: str, label: str) -> str:
+    if variable.startswith("CI_NIGHTLY_MINI"):
+        return (f"if {label} is not coming back, `gh variable delete {variable} -R {REPOSITORY}`: the nightly then "
+                f"takes its default route (the dedicated nightly Macs, {DEDICATED} on {DEDICATED_HOSTS})")
     if variable == "CI_NIGHTLY_ONLY_RUNNER" and label != DEDICATED:
         return (f"`gh variable set {variable} -R {REPOSITORY} --body {DEDICATED}` (the dedicated nightly Macs on "
                 f"{DEDICATED_HOSTS}), or bring {label}'s runners back")

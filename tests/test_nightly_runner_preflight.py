@@ -5,8 +5,6 @@ runner, and only on proof (a fresh, complete census).
 2026-11-10: CI_NIGHTLY_MINI=cmux-lawrence-2-light, CI_NIGHTLY_MINI_BUILDER=cmux-lawrence-2 and
 CI_NIGHTLY_SIGN_RUNNER=cmux-lawrence-2 (set about 21:31Z); that host's runners went offline at 00:45Z and the nightly
 sat queued for 3+ h while the dedicated nightly Macs were idle. The census rows below are that night's, trimmed.
-#75070 folded the one-mini variables (set nowhere since) out of every runs-on, so decide's label is
-vars.CI_NIGHTLY_ONLY_RUNNER, else the dedicated label; the dead label of these tests goes there.
 """
 from __future__ import annotations
 
@@ -14,7 +12,6 @@ import base64
 import datetime as dt
 import gzip
 import json
-import re
 import sys
 import unittest
 from pathlib import Path
@@ -63,29 +60,17 @@ def env(**overrides) -> dict:
 
 
 class Preflight(unittest.TestCase):
-    def test_a_dead_decide_label_fails_with_its_var_and_fix(self) -> None:
-        ok, lines = preflight.judge(env(CI_NIGHTLY_ONLY_RUNNER="cmux-lawrence-2-light",
+    def test_the_2026_11_10_variables_fail_with_each_var_and_its_fix(self) -> None:
+        ok, lines = preflight.judge(env(CI_NIGHTLY_MINI="cmux-lawrence-2-light", CI_NIGHTLY_MINI_BUILDER="cmux-lawrence-2",
                                         CI_NIGHTLY_SIGN_RUNNER="cmux-lawrence-2"), NOW)
         self.assertFalse(ok)
         errors = [l for l in lines if l.startswith("::error")]
-        self.assertEqual(len(errors), 1, lines)
-        self.assertIn("CI_NIGHTLY_ONLY_RUNNER=cmux-lawrence-2-light", errors[0])
-        self.assertIn("gh variable set CI_NIGHTLY_ONLY_RUNNER -R manaflow-ai/cmux --body glaeda-nightly-only-m4pro",
-                      errors[0])
+        self.assertEqual(len(errors), 2, lines)
+        for name in ("CI_NIGHTLY_MINI=cmux-lawrence-2-light", "CI_NIGHTLY_MINI_BUILDER=cmux-lawrence-2"):
+            self.assertTrue(any(name in l for l in errors), name)
+        self.assertIn("gh variable delete CI_NIGHTLY_MINI -R manaflow-ai/cmux", errors[0])
+        self.assertIn("glaeda-nightly-only-m4pro", errors[0])
         self.assertIn("all 2 runners that carry it are offline", errors[0])
-
-    def test_the_one_mini_variables_route_nothing_and_are_never_judged(self) -> None:
-        # The 2026-11-10 variables: no runs-on reads CI_NIGHTLY_MINI or CI_NIGHTLY_MINI_BUILDER since #75070, so their
-        # dead labels fail nothing, and decide's real label is the one judged.
-        night = env(CI_NIGHTLY_MINI="cmux-lawrence-2-light", CI_NIGHTLY_MINI_BUILDER="cmux-lawrence-2",
-                    CI_NIGHTLY_SIGN_RUNNER="cmux-lawrence-2")
-        ok, lines = preflight.judge(night, NOW)
-        self.assertTrue(ok, lines)
-        self.assertEqual(lines, ["CI_NIGHTLY_ONLY_RUNNER=glaeda-nightly-only-m4pro: 2 of 2 runners online"])
-        ok, lines = preflight.judge({**night, "CI_NIGHTLY_ONLY_RUNNER": "cmux-nowhere"}, NOW)
-        self.assertFalse(ok)
-        self.assertEqual(len(lines), 1, lines)
-        self.assertIn("CI_NIGHTLY_ONLY_RUNNER=cmux-nowhere", lines[0])
 
     def test_the_default_route_on_the_dedicated_macs_passes(self) -> None:
         ok, lines = preflight.judge(env(CI_NIGHTLY_SIGN_RUNNER="glaeda-trusted-next-signing"), NOW)
@@ -96,7 +81,7 @@ class Preflight(unittest.TestCase):
         self.assertIn("the default label glaeda-nightly-only-m4pro: 2 of 2 runners online", lines)
 
     def test_a_label_no_runner_carries_fails(self) -> None:
-        ok, lines = preflight.judge(env(CI_NIGHTLY_ONLY_RUNNER="cmux-nowhere"), NOW)
+        ok, lines = preflight.judge(env(CI_NIGHTLY_MINI="cmux-nowhere"), NOW)
         self.assertFalse(ok)
         self.assertIn("no runner registered with manaflow-ai/cmux carries it", lines[0])
 
@@ -106,19 +91,22 @@ class Preflight(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("bring the runners of glaeda-nightly-only-m4pro back", lines[0])
 
-    def test_the_builder_and_the_signer_never_count(self) -> None:
-        # build-nightly-app reads no CI_NIGHTLY_MINI_BUILDER since #75070, on any schedule; CI_NIGHTLY_SIGN_RUNNER routes
-        # only the promote dispatch, which this preflight skips.
-        quiet = env(CI_NIGHTLY_MINI="glaeda-nightly-only-m4pro", CI_NIGHTLY_MINI_BUILDER="cmux-lawrence-2",
-                    CI_NIGHTLY_SIGN_RUNNER="cmux-lawrence-2")
-        for schedule in ("", "17 */6 * * *", "47 8 * * *"):
-            with self.subTest(schedule=schedule):
-                ok, lines = preflight.judge({**quiet, "GITHUB_EVENT_NAME": "schedule", "NIGHTLY_SCHEDULE": schedule}, NOW)
-                self.assertTrue(ok, lines)
-                self.assertFalse(any("CI_NIGHTLY_MINI" in l or "CI_NIGHTLY_SIGN_RUNNER" in l for l in lines), lines)
+    def test_the_builder_counts_only_on_its_route_and_the_signer_never(self) -> None:
+        # Without CI_NIGHTLY_MINI build-nightly-app never reads CI_NIGHTLY_MINI_BUILDER; the cache-seed schedule builds
+        # no app; CI_NIGHTLY_SIGN_RUNNER routes only the promote dispatch, which this preflight skips.
+        quiet = env(CI_NIGHTLY_MINI_BUILDER="cmux-lawrence-2", CI_NIGHTLY_SIGN_RUNNER="cmux-lawrence-2")
+        self.assertTrue(preflight.judge(quiet, NOW)[0])
+        mini = {**quiet, "CI_NIGHTLY_MINI": "glaeda-nightly-only-m4pro"}
+        ok, lines = preflight.judge(mini, NOW)
+        self.assertFalse(ok)
+        self.assertTrue(any("CI_NIGHTLY_MINI_BUILDER=cmux-lawrence-2" in l for l in lines))
+        self.assertFalse(any("CI_NIGHTLY_SIGN_RUNNER" in l for l in lines))
+        seed = {**mini, "GITHUB_EVENT_NAME": "schedule", "NIGHTLY_SCHEDULE": "17 */6 * * *"}
+        self.assertTrue(preflight.judge(seed, NOW)[0])
+        self.assertFalse(preflight.judge({**seed, "NIGHTLY_SCHEDULE": "47 8 * * *"}, NOW)[0])
 
     def test_no_proof_never_fails(self) -> None:
-        bad = env(CI_NIGHTLY_ONLY_RUNNER="cmux-lawrence-2-light")
+        bad = env(CI_NIGHTLY_MINI="cmux-lawrence-2-light")
         for raw, why in ((census(at=NOW - dt.timedelta(minutes=45)), "min old"), ("", "is empty"),
                          ("not base64!", "does not decode"), (census(complete=False), "incomplete"),
                          (census(repository="manaflow-ai/other"), "not a runner-state/v1 census")):
@@ -128,7 +116,7 @@ class Preflight(unittest.TestCase):
                 self.assertTrue(lines[0].startswith("::warning") and why in lines[0], lines)
 
     def test_a_census_over_10_minutes_old_says_nothing(self) -> None:
-        bad = env(CI_NIGHTLY_ONLY_RUNNER="cmux-lawrence-2-light")
+        bad = env(CI_NIGHTLY_MINI="cmux-lawrence-2-light")
         ok, lines = preflight.judge({**bad, "CI_RUNNER_STATE": census(at=NOW - dt.timedelta(minutes=12))}, NOW)
         self.assertTrue(ok)
         self.assertIn("12 min old", lines[0])
@@ -140,20 +128,20 @@ class Preflight(unittest.TestCase):
         self.assertIn("CI_NIGHTLY_ONLY_RUNNER=GLAEDA-Nightly-Only-M4Pro: 2 of 2 runners online", lines)
         rows = [runner("cmux15-glaeda-nightly-only-3", "online", "Glaeda-Nightly-Only-M4PRO")]
         self.assertTrue(preflight.judge(env(CI_RUNNER_STATE=census(rows)), NOW)[0])
-        self.assertTrue(preflight.judge(env(CI_NIGHTLY_ONLY_RUNNER="Ubuntu-24.04", CI_RUNNER_STATE=""), NOW)[0])
+        self.assertTrue(preflight.judge(env(CI_NIGHTLY_MINI="Ubuntu-24.04", CI_RUNNER_STATE=""), NOW)[0])
 
     def test_a_custom_label_ending_in_latest_is_judged(self) -> None:
-        ok, lines = preflight.judge(env(CI_NIGHTLY_ONLY_RUNNER="glaeda-nightly-latest"), NOW)
+        ok, lines = preflight.judge(env(CI_NIGHTLY_MINI="glaeda-nightly-latest"), NOW)
         self.assertFalse(ok)
         self.assertIn("no runner registered with manaflow-ai/cmux carries it", lines[0])
         for label in ("macos-latest", "macos-latest-xlarge", "ubuntu-latest", "windows-latest"):
             with self.subTest(label=label):
-                self.assertTrue(preflight.judge(env(CI_NIGHTLY_ONLY_RUNNER=label, CI_RUNNER_STATE=""), NOW)[0])
+                self.assertTrue(preflight.judge(env(CI_NIGHTLY_MINI=label, CI_RUNNER_STATE=""), NOW)[0])
 
     def test_hosted_and_blacksmith_labels_are_not_judged(self) -> None:
         for label in ("macos-26", "ubuntu-24.04", "blacksmith-6vcpu-macos-26"):
             with self.subTest(label=label):
-                ok, lines = preflight.judge(env(CI_NIGHTLY_ONLY_RUNNER=label, CI_RUNNER_STATE=""), NOW)
+                ok, lines = preflight.judge(env(CI_NIGHTLY_MINI=label, CI_RUNNER_STATE=""), NOW)
                 self.assertTrue(ok)
                 self.assertNotIn("::warning", "".join(lines))
 
@@ -310,7 +298,7 @@ class Notice(unittest.TestCase):
         return call, calls
 
     def lines(self):
-        return preflight.judge(env(CI_NIGHTLY_ONLY_RUNNER="cmux-lawrence-2-light"), NOW)[1]
+        return preflight.judge(env(CI_NIGHTLY_MINI="cmux-lawrence-2-light"), NOW)[1]
 
     def notice_env(self, **extra):
         return {"GITHUB_REF_NAME": "nightly-next", "GITHUB_TOKEN": "t", "GITHUB_RUN_ID": "42", "GITHUB_SHA": "c" * 40,
@@ -325,8 +313,8 @@ class Notice(unittest.TestCase):
         self.assertEqual((method, path), ("POST", "issues"))
         self.assertEqual(body["title"], "cmux NIGHTLY build is failing on nightly-next")
         self.assertEqual(body["labels"], ["nightly-next-failure"])
-        self.assertIn("CI_NIGHTLY_ONLY_RUNNER=cmux-lawrence-2-light", body["body"])
-        self.assertIn("gh variable set CI_NIGHTLY_ONLY_RUNNER -R manaflow-ai/cmux", body["body"])
+        self.assertIn("CI_NIGHTLY_MINI=cmux-lawrence-2-light", body["body"])
+        self.assertIn("gh variable delete CI_NIGHTLY_MINI -R manaflow-ai/cmux", body["body"])
         self.assertIn("/actions/runs/42", body["body"])
         self.assertNotIn("::error", body["body"])
 
@@ -366,10 +354,11 @@ class Wiring(unittest.TestCase):
         self.assertEqual(job["if"], self.JOBS["decide"]["if"], "the preflight runs exactly when decide would")
         runs_on = workflow_jobs.single_runs_on(job)
         # decide's own route, never GitHub-hosted: the org-wide hosted queue held it 1h25m+ on 2026-11-18 (run
-        # 44207617943), so it never waits longer than decide would.
+        # 44207617943). In one-mini mode it stays on vars.CI_NIGHTLY_MINI with the rest of the run
+        # (tests/test_nightly_one_mini.py), so it never waits longer than decide would.
         self.assertEqual(runs_on, workflow_jobs.single_runs_on(self.JOBS["decide"]))
         self.assertEqual(job["permissions"], {"issues": "write"})  # the failure incident only
-        # 3 minutes: #75070 folded the one-mini mode's 120 more (vars.CI_NIGHTLY_MINI, set nowhere) out.
+        # 3 minutes: #75070 folded the one-mini mode (vars.CI_NIGHTLY_MINI, set nowhere) out of the expression.
         self.assertEqual(job["timeout-minutes"], "${{ 3 }}")
         text = json.dumps(job)
         self.assertNotIn("secrets.", text)
@@ -377,21 +366,15 @@ class Wiring(unittest.TestCase):
         self.assertIn("/scripts/ci/deadline_http.py", next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))["with"]["sparse-checkout"])
         step_env = job["steps"][-1]["env"]
         self.assertEqual(step_env["GITHUB_TOKEN"], "${{ github.token }}")
-        for name in ("CI_RUNNER_STATE", "CI_NIGHTLY_ONLY_RUNNER"):
+        for name in ("CI_RUNNER_STATE", "CI_NIGHTLY_MINI", "CI_NIGHTLY_MINI_BUILDER", "CI_NIGHTLY_ONLY_RUNNER"):
             self.assertEqual(step_env[name], "${{ vars.%s }}" % name)
+        self.assertEqual(step_env["NIGHTLY_SCHEDULE"], "${{ github.event.schedule }}")
 
     def test_the_judged_labels_match_decides_route(self) -> None:
-        # decide waits on vars.CI_NIGHTLY_ONLY_RUNNER, else the dedicated label, and the preflight judges exactly that.
+        # #75070 folded vars.CI_NIGHTLY_MINI (set nowhere) out of decide's and the build's routes.
         self.assertIn(f"vars.CI_NIGHTLY_ONLY_RUNNER || '{preflight.DEDICATED}'",
                       workflow_jobs.single_runs_on(self.JOBS["decide"]))
-        one_mini = {"CI_NIGHTLY_MINI": "a", "CI_NIGHTLY_MINI_BUILDER": "b"}
-        self.assertEqual(preflight.targets(one_mini), [("(default)", preflight.DEDICATED)])
-        self.assertEqual(preflight.targets({**one_mini, "CI_NIGHTLY_ONLY_RUNNER": "c"}), [("CI_NIGHTLY_ONLY_RUNNER", "c")])
-        # The preflight judges no one-mini label because no route reads one (#75070): nightly.yml names those
-        # variables only as plain env passthroughs. A route that reads one again has to be judged here too.
-        text = (ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
-        for line in re.findall(r"^.*vars\.CI_NIGHTLY_MINI.*$", text, re.MULTILINE):
-            self.assertRegex(line, r"^\s*(CI_NIGHTLY_MINI\w*): \$\{\{ vars\.\1 \}\}$")
+        self.assertNotIn("CI_NIGHTLY_MINI", workflow_jobs.single_runs_on(self.JOBS["decide"]))
 
 
 if __name__ == "__main__":
