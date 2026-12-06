@@ -98,9 +98,11 @@ env:
 jobs:
   request:
     name: request cmux ios verify
+    # Only under the simulator gate (vars.CI_IOS_GATE=sim): the dev-build gate (scripts/ci/ios_dev_build_gate.py) runs
+    # no simulator step for a PR; `cmux ios verify` by hand still dispatches the verify job below.
     # Heavy-at-land (the header): with CI_HEAVY_AT_LAND and CI_IOS_VERIFY_AT_LAND on (unset is on), only a non-draft
     # head's ready-to-land or full-ci labeled event requests; with either 0, opened and synchronize do, as before.
-    if: ${{ github.event_name == 'pull_request' && github.repository == 'manaflow-ai/cmux' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && format('{0}', vars.CI_IOS_VERIFY_PROOF) != '0' && ((github.event.action == 'labeled' && github.event.pull_request.draft != true && (vars.CI_HEAVY_AT_LAND || '1') != '0' && (vars.CI_IOS_VERIFY_AT_LAND || '1') != '0') || (github.event.action != 'labeled' && ((vars.CI_HEAVY_AT_LAND || '1') == '0' || (vars.CI_IOS_VERIFY_AT_LAND || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ github.event_name == 'pull_request' && github.repository == 'manaflow-ai/cmux' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && format('{0}', vars.CI_IOS_GATE) == 'sim' && format('{0}', vars.CI_IOS_VERIFY_PROOF) != '0' && ((github.event.action == 'labeled' && github.event.pull_request.draft != true && (vars.CI_HEAVY_AT_LAND || '1') != '0' && (vars.CI_IOS_VERIFY_AT_LAND || '1') != '0') || (github.event.action != 'labeled' && ((vars.CI_HEAVY_AT_LAND || '1') == '0' || (vars.CI_IOS_VERIFY_AT_LAND || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: cmux-linux
     # A spent pool parks the head (below) instead of holding this runner until its reset, so 10.
     timeout-minutes: 10
