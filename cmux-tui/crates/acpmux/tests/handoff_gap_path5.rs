@@ -256,6 +256,25 @@ impl Daemon {
         {
             self.socket = bound;
         }
+        // The daemon logs to stdout: under HG5_LOG_INFO its carrier and stop lines go to stderr.
+        if std::env::var_os("HG5_LOG_INFO").is_some() {
+            let pid = child.id();
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                while stdout.read_line(&mut line).unwrap_or(0) > 0 {
+                    if [
+                        "carrier", "handing", "handed", "stopp", "watchdog", "relay", "shutting",
+                        "registr",
+                    ]
+                    .iter()
+                    .any(|k| line.contains(k))
+                    {
+                        eprintln!("HG5_LOG t={} pid={pid} {}", hg5_t(), line.trim_end());
+                    }
+                    line.clear();
+                }
+            });
+        }
         self.child = Some(child);
     }
 
@@ -313,26 +332,6 @@ impl Drop for Daemon {
                         // SAFETY: process groups this test's daemon created.
                         unsafe { libc::killpg(pid as i32, libc::SIGKILL) };
                     }
-                }
-            }
-        }
-        if std::env::var_os("HG5_LOG_INFO").is_some() {
-            if let Ok(log) = std::fs::read_to_string(self.home.join("daemon.log")) {
-                for line in log.lines().filter(|l| {
-                    [
-                        "carrier",
-                        "handing",
-                        "handed",
-                        "shutting down",
-                        "stopped",
-                        "watchdog",
-                        "relay",
-                        "stopping",
-                    ]
-                    .iter()
-                    .any(|k| l.contains(k))
-                }) {
-                    eprintln!("HG5_LOG {line}");
                 }
             }
         }
