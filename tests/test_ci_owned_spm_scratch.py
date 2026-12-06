@@ -1249,6 +1249,31 @@ class SeedRoot(unittest.TestCase):
         self.assertIn("owned_spm_scratch.py seeded", job)
 
 
+    def test_daemon_tests_retain_and_restore_the_seed_like_generated_files(self):
+        jobs = yaml.safe_load(NEXT_WORKFLOW.read_text())["jobs"]
+        for job in ("daemon-test", "generated-files"):
+            with self.subTest(job=job):
+                steps = jobs[job]["steps"]
+                kept, restore = (
+                    next(step for step in steps if step.get("id") == step_id)
+                    for step_id in ("seed-kept", "seed-restore")
+                )
+                replay = next(step for step in steps if step.get("name") == "Replay the seed's input times")
+                self.assertLess(steps.index(kept), steps.index(restore))
+                self.assertLess(steps.index(restore), steps.index(replay))
+                self.assertIn("steps.spm-root.outputs.seed == '1'", kept["if"])
+                self.assertIn("steps.seed-key.outputs.swift-prefix != ''", kept["if"])
+                self.assertIn("steps.reuse.outputs.hit != 'true'", kept["if"])
+                self.assertEqual(kept["env"]["CMUX_FAST_TIER_SEED_KEEP_MINUTES"],
+                                 "${{ vars.CI_FAST_TIER_SEED_KEEP_MINUTES }}")
+                self.assertEqual(kept["env"]["ROOT"], "${{ steps.spm-root.outputs.root }}")
+                self.assertEqual(kept["env"]["PREFIX"], "${{ steps.seed-key.outputs.swift-prefix }}")
+                self.assertIn('seed-kept "$ROOT" "$PREFIX"', kept["run"])
+                self.assertIn("steps.seed-kept.outputs.kept != '1'", restore["if"])
+                self.assertEqual(replay["env"]["MATCHED"], "${{ steps.seed-restore.outputs.cache-matched-key }}")
+                self.assertIn('if [[ "$SEED_ROOT" == 1 ]]; then python3 scripts/ci/owned_spm_scratch.py '
+                              'seeded "$ROOT" "$MATCHED"; fi', step_run(replay))
+
     def test_generated_files_builds_and_checks_in_the_seed_root(self):
         """note-410: generated files takes the seed root like the fast tier, restores the seed there, and
         every step that reads the build or writes the checkout runs in that root, not the slot's workspace."""
@@ -1257,7 +1282,7 @@ class SeedRoot(unittest.TestCase):
         def block(name):
             # The step as the workflow resolves it, one `key: value` line per field (env: and with: by their keys):
             # #72844 made several of this job's blocks YAML aliases of the fast tier's (`run:
-            # *owned-spm-scratch-prefetch`, `with: *restore-the-cmuxnext-build-the-base-seed-with`) to keep the
+            # *owned-spm-scratch-prefetch`, `*restore-the-base-spm-seed`) to keep the
             # workflow under its size budget, and a moved step's run is its script (step_run).
             step = next(step for step in steps if step.get("name") == name)
             lines = []
