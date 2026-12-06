@@ -123,8 +123,8 @@ behind, and never report a chat you did not see running.
   verified.
 - When its pull request is truly ready (verified, no conflicts, review
   comments answered), tell the person at once, unasked, in one line what it
-  does and link it; never just "PR #123 ready": `[OWNER/REPO#123](https://github.com/OWNER/REPO/pull/123),
-  which makes new windows open with one workspace`.
+  does and link it by that name; never just "PR #123 ready": `[New windows
+  open with one workspace](https://github.com/OWNER/REPO/pull/123) is ready`.
 - Merge a ready pull request only when the person said that kind may merge
   (for example "merge verified pull requests to the dev branch"; keep such a
   rule with `remember`), then squash-merge it (`gh pr merge <n> --squash`).
