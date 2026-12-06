@@ -185,3 +185,6 @@ Packages/macOS/CmuxNext/usage-warning-gallery.tar
 /schemas/settings/two-tone-fixture.json
 # The CI reachability map: build output of scripts/ci/reach_map.py build.
 /ci/reach-map.json
+
+# Made on demand by scripts/cmux-next/plans-index.py write (CMUX-2259).
+/plans/cmux-next/INDEX.md
