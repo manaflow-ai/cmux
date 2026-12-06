@@ -2,6 +2,7 @@ import { authenticate, bearerOf, primaryProject, stackProjects, type Caller } fr
 import type { Env } from "./env.ts"
 import { cachedIceServers, hopServers } from "./ice.ts"
 import { createTeam, sendTeamInvite, userEmail, userTeams } from "./stack.ts"
+import { handleTelemetry, telemetrySwitch, TelemetryError } from "./telemetry.ts"
 import { audienceOf, judgedAt, parseReport, ReportError } from "./connectivity-alerts.ts"
 import {
   apnsConfig,
@@ -57,6 +58,7 @@ export { ChunkCache } from "./chunk-cache.ts"
 export { HubRelay } from "./hub-relay.ts"
 export { locationHintFor } from "./placement.ts"
 export { ConnectivityAlertDesk } from "./connectivity-alerts.ts"
+export { TelemetryDedupe } from "./telemetry-dedupe.ts"
 
 const CLOUD_MACHINE = /^vm_[a-z0-9]{20}$/
 const CLOUD_ID = /^[A-Za-z0-9._:-]{1,128}$/
@@ -123,7 +125,15 @@ const MACHINE_ID = /^[0-9a-f]{32}$/
 /** `{machineId}` when the Mac has one, else nothing: a Mac that never sent one keeps its older wire shape. */
 const machineOf = (d: { machineId: string | null }) => (d.machineId ? { machineId: d.machineId } : {})
 /** A Mac's `quietMs` from its hub (PROTOCOL.md "Mac freshness"): only for an online Mac; an older hub sends none. */
-const quietOf = (p: { online: boolean; quietMs?: number } | undefined) => (p?.online && p.quietMs !== undefined ? { quietMs: p.quietMs } : {})
+const quietOf = (p: { online: boolean; quietMs?: number; awake?: boolean | null; lastPingAgeMs?: number } | undefined) =>
+  p?.online
+    ? {
+        ...(p.quietMs !== undefined ? { quietMs: p.quietMs } : {}),
+        // The hub's liveness verdict for an online Mac (PROTOCOL.md "Mac liveness"); an older hub sends none.
+        ...(p.awake !== undefined ? { awake: p.awake } : {}),
+        ...(p.lastPingAgeMs !== undefined ? { lastPingAgeMs: p.lastPingAgeMs } : {})
+      }
+    : {}
 /** `{standby: true}` while the Mac's standby socket is open (PROTOCOL.md "Starting cmux from a phone"), else nothing. */
 const standbyOf = (p: { standby?: boolean } | undefined) => (p?.standby ? { standby: true } : {})
 /**
@@ -462,13 +472,30 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   const space = spaceOf(req, env)
 
   if (path === "/v1/health" && method === "GET")
-    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1", "mac-standby-v1"], stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
+    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1", "mac-standby-v1", "telemetry-v1", "mac-liveness-v1"], telemetry: telemetrySwitch(env), stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
 
   // The Mac helper's standby socket carries no Stack token: its standby key signs it (PROTOCOL.md "Starting cmux
   // from a phone"). Every refusal is the same 401 so nothing tells a prober which part failed.
   if (path === "/v1/standby" && method === "GET") return standbySocket(req, env, ctx, url, space)
 
   const bearer = bearerOf(req)
+  if (path === "/v1/diagnostics/telemetry" && method === "POST") {
+    // PROTOCOL.md "Telemetry": a Stack bearer when the phone has one, else a small anonymous batch (a crash before
+    // sign-in). A bearer that does not verify is a 401, never silently downgraded to anonymous.
+    let who: { caller: Caller; ownerKey: string } | undefined
+    if (bearer) {
+      const a = await timingFor(ctx).span("auth", authenticate(env, bearer.token))
+      if (!("caller" in a)) return fail(401, "unauthorized", `missing or invalid Stack access token (${a.rejection})`)
+      who = { caller: a.caller, ownerKey: ownerKey(env, a.caller) }
+    }
+    try {
+      const r = await handleTelemetry(req, env, ctx, who, colo(req))
+      return json(r.body, r.status)
+    } catch (e) {
+      if (e instanceof TelemetryError) return fail(e.status, e.code, e.message)
+      throw e
+    }
+  }
   if (!bearer) return fail(401, "unauthorized", "missing or invalid Stack access token")
   const t = timingFor(ctx)
   const auth = await t.span("auth", authenticate(env, bearer.token))

@@ -6,6 +6,7 @@ import CmuxMobileDesign
 import CmuxMobileLinkFFI
 import CmuxMobileModel
 import CmuxMobileScreenSharing
+import CmuxTelemetryUplink
 import Observation
 import QuartzCore
 import OSLog
@@ -30,8 +31,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
     var selectedTabID: String? {
         // Every path that changes the active tab while the grid shows (a tap, the active
         // tab closed there, a Mac publish dropping it): the new one holds its frame too.
-        didSet { if freezesStreams, selectedTabID != oldValue { freezeStreams(true) } }
+        didSet {
+            if freezesStreams, selectedTabID != oldValue { freezeStreams(true) }
+            if selectedTabID != oldValue { noteUsage() }
+        }
     }
+    /// Which feature this screen shows now, for usage counters (WorkspaceTabsSource+Usage.swift).
+    @ObservationIgnored let usageSlot = FeatureUsage.Slot()
+    @ObservationIgnored var usageOnScreen = false
     /// From the published tabs (`tabs`), not the workspace: a Mac publish
     /// that changes nothing the kit shows does not re-run the tabs screen.
     public var activeTabID: String? {
@@ -39,7 +46,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         return openingTabID
     }
     /// The workspace's opening tab as of the last `refreshTabs()`.
-    private var openingTabID: String?
+    private(set) var openingTabID: String?
     /// The selected tab as last published, and where: kept on screen through a Mac publish that
     /// leaves it out (WorkspaceTabsSource+StickySelection.swift).
     @ObservationIgnored var heldTab: (tab: WorkspaceTab, index: Int)?
@@ -211,6 +218,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// keyboard on the next page shown).
     public func opened() {
         hasAppeared = true
+        usageOnScreen = true
+        noteUsage()
         // Only a listed choice is remembered: a stand-in shown while the chosen tab is missing
         // (a partial list after a lag) would replace it for good.
         if let selectedTabID, selectedTabID != Self.screenSharingTabID, isListed(selectedTabID) {
@@ -414,6 +423,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if next != listedTabs { listedTabs = next }
         if isSingleTab != (next.count == 1) { isSingleTab = next.count == 1 }
         if preparingCards { prepareTerminalCards(workspace.tabs) }
+        noteUsage()
     }
 
     /// Builds one tab's kit fields, observing its live inputs (only).
@@ -1434,7 +1444,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
     /// One tab listed (TabsKit draws its card larger).
     private(set) var isSingleTab = false
-    @ObservationIgnored private var gridShown = false
+    @ObservationIgnored var gridShown = false
     @ObservationIgnored private var gridScrolling = false
     /// Cards follow their chats only while the grid rests (settled and still,
     /// `overviewIdleChanged`), never in a scroll or zoom frame.
@@ -1509,6 +1519,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     private func setCardsFollow(shown: Bool? = nil, scrolling: Bool? = nil) {
         if let shown { gridShown = shown }
         if let scrolling { gridScrolling = scrolling }
+        if shown != nil { noteUsage() }
         let open = Set(workspaceSnapshot?.tabs.map(\.id) ?? [])
         for id in cardFeeds.keys where !open.contains(id) {
             if let feed = cardFeeds.removeValue(forKey: id) { rasterizer.drop(feed) }
@@ -1687,6 +1698,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// when it is removed with the grid up, and the streamed models outlive this source
     /// (the shared directory), so the next screen of the tab must not find it frozen.
     public func screenDisappeared() {
+        usageOnScreen = false
+        noteUsage()
         freezeStreams(false)
         closedScreenGone()
     }

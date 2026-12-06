@@ -40,6 +40,7 @@ extension DevSwitches {
         .featuresVoice,
         .browserKeybar,
         .chatTelegram,
+        .telemetryUplink,
         .perfDashboard,
         .chatList,
         .chatPace,
