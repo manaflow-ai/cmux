@@ -43,9 +43,11 @@ struct LongPressMenusPage: View {
                 }
             }
             Section {
-                Button("Show All Items") {
+                Button {
                     CmuxMobileMenuCustomization.reset()
                     hidden = []
+                } label: {
+                    SettingsLabel("Show All Items", symbol: "arrow.counterclockwise")
                 }
                 .disabled(hidden.isEmpty)
                 .accessibilityIdentifier("settings.menus.reset")
