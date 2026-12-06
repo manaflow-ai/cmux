@@ -24,7 +24,7 @@ final class PalettePanel: ActiveAppKeyPanel {
         hasShadow = false
         isFloatingPanel = true
         level = .floating
-        hidesOnDeactivate = true
+        hidesWithApp = true
         becomesKeyOnlyIfNeeded = false
         isMovable = false
         animationBehavior = .none
