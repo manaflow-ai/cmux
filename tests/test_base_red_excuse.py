@@ -3381,8 +3381,13 @@ class StatusOnlyChecks(unittest.TestCase):
 
     def test_a_failed_pool_status_is_still_refused(self):
         name = "land gates (routed step-table checks)"
-        self.status = {"context": name, "state": "failure", "description": "failed on the cmux pool (exit 1)",
+        # The pool's own failure text (POOL_RERUN), as the pool posts it.
+        self.status = {"context": name, "state": "failure",
+                       "description": f"failed on the cmux pool (exit 1); rerun: POST /v1/required-checks/rerun?head={HEAD}",
                        "target_url": "http://pool.example:18765/v1/required-checks?head=" + HEAD}
+        # Its refusal names the base's own status of it (pool_base_seen): no recent base commit here.
+        answered = self.gh.json
+        self.gh.json = lambda route, *, paginate=False: [] if "/commits?sha=" in route else answered(route, paginate=paginate)
         with self.assertRaises(excuse.Refused):
             excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[name])
 
