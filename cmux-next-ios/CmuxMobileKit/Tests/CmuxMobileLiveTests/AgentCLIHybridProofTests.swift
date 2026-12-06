@@ -168,16 +168,19 @@ import Testing
     /// mutations above. The decoder never crashes and never draws after it fell back; a stream
     /// with only mutations the wire can tell either draws exactly the reference at every frame or
     /// falls back (a full resync, then bytes mode) before it draws a wrong one. Seeded:
-    /// the same 6,000 cases on every run.
-    @Test func randomFrameStreamsNeverDrawAWrongScreenSilently() throws {
-        #expect(!Thread.isMainThread, "6,000 fuzz cases hold the main thread")
+    /// the same 6,000 cases on every run, in six runs of 1,000 that go in parallel, each on its
+    /// own seed. As one run of 6,000 it was the kit's longest test by far: every other test was
+    /// done long before it, and on a loaded Mac it ran over three minutes alone, which the hang
+    /// watchdog reads as a hang (T38).
+    @Test(arguments: 0..<6) func randomFrameStreamsNeverDrawAWrongScreenSilently(part: Int) throws {
+        #expect(!Thread.isMainThread, "fuzz cases hold the main thread")
         let fixtures = HybridParityFixture.all
         try #require(fixtures.count == HybridParityFixture.names.count, "the parity fixtures")
-        var rng = SeededGenerator(seed: 0x4405_2C0F_FEE0_7CEE)
+        var rng = SeededGenerator(seed: 0x4405_2C0F_FEE0_7CEE &+ UInt64(part))
         var tally: [String: [String: Int]] = [:]
         var failures: [String] = []
-        let cases = 6000
-        for index in 0..<cases {
+        let cases = 1000
+        for index in part * cases..<(part + 1) * cases {
             let fixture = fixtures[index % fixtures.count]
             let lean = index % 2 == 0
             let connections = (fixture.steps.map(\.connection).max() ?? 0) + 1
@@ -336,7 +339,7 @@ import Testing
         }
         #expect(failures.isEmpty, "\(failures.count) cases: \(failures.prefix(5))")
         let summary = (try? JSONSerialization.data(withJSONObject: tally, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        print("HYBRID_PROOF fuzz {\"cases\":\(cases),\"seed\":\"0x44052C0FFEE07CEE\",\"failures\":\(failures.count),\"tally\":\(summary)}")
+        print("HYBRID_PROOF fuzz {\"part\":\(part),\"cases\":\(cases),\"seed\":\"0x44052C0FFEE07CEE+\(part)\",\"failures\":\(failures.count),\"tally\":\(summary)}")
     }
 
     // MARK: The fallback signal
