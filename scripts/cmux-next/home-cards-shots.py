@@ -32,7 +32,8 @@ SCRATCH = tempfile.mkdtemp(prefix="cardshots-")
 BUNDLE = info["CFBundleIdentifier"]
 TAG = BUNDLE.split(".debug.", 1)[1] if ".debug." in BUNDLE else ""
 # The app names its socket from its own identity (CmuxNextControl ControlSocketPath), never the environment.
-SOCKETS = [os.path.expanduser(f"~/.local/state/cmux-next/cmux-debug-{TAG}.sock"), f"/tmp/cmux-debug-{TAG}.sock"] if TAG \
+SOCKETS = [p for t in dict.fromkeys([TAG, TAG.replace(".", "-")]) for p in (
+    os.path.expanduser(f"~/.local/state/cmux-next/cmux-debug-{t}.sock"), f"/tmp/cmux-debug-{t}.sock")] if TAG \
     else [os.path.expanduser("~/.local/state/cmux-next/cmux-debug.sock")]
 SOCKET = SOCKETS[0]
 CONFIG = os.path.join(SCRATCH, "cmux.json")
@@ -183,7 +184,8 @@ try:
         global SOCKET
         for path in SOCKETS:
             SOCKET = path
-            if os.path.exists(path) and (rpc("debug.surfaces") or {}).get("windows"):
+            answer = rpc("debug.surfaces") if os.path.exists(path) else None
+            if isinstance(answer, dict) and "error" not in answer:
                 return True
         return False
     if not wait(up, 120):
