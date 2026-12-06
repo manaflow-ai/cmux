@@ -138,17 +138,15 @@ function textMeasureOf(doc: Document): TextMeasure | null {
     return null;
   }
   const widths = new Map<string, number>();
-  let set = "";
   doc.fonts?.addEventListener?.("loadingdone", () => widths.clear());
   const measure: TextMeasure = {
     width(font, text) {
       const key = `${font}\u0000${text}`;
       let width = widths.get(key);
       if (width === undefined) {
-        if (set !== font) {
-          context.font = font;
-          set = font;
-        }
+        // The canvas is the document's one (canvasOf), and the menu's other measures set its font too:
+        // set on every miss, never assumed from the last one set here.
+        context.font = font;
         width = Math.ceil(context.measureText(text).width);
         if (widths.size >= WIDTHS_KEPT) widths.clear();
         widths.set(key, width);
@@ -329,8 +327,18 @@ export function widestText(
   for (let index = 0; index < texts.length; index++) {
     const text = texts[index]!;
     let sum = 0;
-    for (let at = 0; at < text.length; at++) sum += charWidth(text.charCodeAt(at));
-    bounds[index] = sum * 1.02 + 2;
+    let plain = true;
+    for (let at = 0; at < text.length; at++) {
+      const code = text.charCodeAt(at);
+      // Past Latin and Greek (combining marks, other scripts, surrogate pairs), a character's own width
+      // bounds no shaped text: such a name is measured whole.
+      if (code >= 0x0300) {
+        plain = false;
+        break;
+      }
+      sum += charWidth(code);
+    }
+    bounds[index] = plain ? sum * 1.02 + 2 : Number.POSITIVE_INFINITY;
   }
   const order = Array.from({ length: texts.length }, (_, index) => index).sort((a, b) => bounds[b]! - bounds[a]!);
   let longest = 0;

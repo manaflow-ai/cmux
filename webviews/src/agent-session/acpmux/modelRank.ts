@@ -405,7 +405,7 @@ export function rankTable(names: readonly string[]): RankTable {
   const sorted = firstOfPair
     .map((_, pair) => pair)
     .sort((a, b) => compareVersions(keys[firstOfPair[a]!]!, keys[firstOfPair[b]!]!));
-  // Equal versions (5 and 5.0 hold other arrays) share a rank.
+  // Versions and dates `compareVersions` ties (two arrays of one version, as a cleared cache makes) share a rank.
   const rankOfPair = new Int32Array(firstOfPair.length);
   let ranks = 0;
   for (let at = 0; at < sorted.length; at++) {

@@ -254,3 +254,83 @@ describe("a key's classes", () => {
     }
   });
 });
+
+// Two rows of one provider for one model are one offer of their group (modelVariants.ts): the group kept one
+// of them in `offers`, and the other was in no group. A search that matched both (a class matched in part)
+// listed it as nothing, and ordering it threw (cmux#74194 review).
+describe("models a group joined twice from one provider", () => {
+  const harness = { id: "pi", ids: ["pi"], name: "Pi", models: [], pickable: true } as HarnessChoice;
+  const models: ModelChoice[] = [
+    { id: "openrouter/qwen3-coder", name: "openrouter/qwen3-coder" },
+    { id: "openrouter/qwen/qwen3-coder", name: "openrouter/qwen/qwen3-coder" },
+    { id: "groq/qwen3-coder", name: "groq/qwen3-coder" },
+    { id: "groq/llama-4", name: "groq/llama-4" },
+  ];
+  const read = (query: string) => {
+    const index = new ModelSearchIndex(
+      [harness],
+      () => models,
+      (entry) => entry.name,
+    );
+    const reads: QuickRowReads = {
+      harness: "pi",
+      model: undefined,
+      harnessFixed: false,
+      fastText: "Fast",
+      signInNoteFor: () => undefined,
+      needsSetup: () => false,
+      classes: new Map([[harness, choiceClasses(models, undefined, groupedChoices(models, undefined))]]),
+    };
+    const typed = parseQuery(query, new Set());
+    const sections = quickSearchSections(index.matches(typed), typed, reads);
+    const list = searchModelList(searchSectionGroups(sections, [], undefined));
+    const rows: QuickModel[] = [];
+    for (let row = 0; row < list.rowCount; row++) rows.push(list.row(row)!);
+    return { size: sections[0]?.size ?? 0, rows };
+  };
+
+  test("list each a row, matched in part or whole", () => {
+    for (const query of ["openrouter", "qwen", "coder", "groq"]) {
+      const { size, rows } = read(query);
+      expect(rows.length, query).toBe(size);
+      for (const row of rows) expect(row?.id, query).toBeString();
+    }
+    // Both openrouter rows are one row of the qwen3-coder group.
+    expect(read("openrouter").rows.map((row) => row.name)).toEqual([read("qwen").rows[0]!.name]);
+  });
+});
+
+// The running model's row is found on each key (QuickModelColumns `runningIndex`): a harness whose matches
+// do not list it made every one of its thousands of rows to learn so (cmux#74194 review).
+describe("finding the running model's row", () => {
+  test("makes no row of a harness that lists no model of it", () => {
+    const { index, reads } = catalog(10);
+    const typed = parseQuery("op", new Set());
+    const list = searchModelList(
+      searchSectionGroups(quickSearchSections(index.matches(typed), typed, reads), [], undefined),
+    );
+    const made = () => {
+      let count = 0;
+      for (let at = 0; at < list.count; at++) if (!list.heading(at) && list.known(at) !== undefined) count += 1;
+      return count;
+    };
+    const before = made();
+    const absent = "no/such-model";
+    const found = list.findRow(
+      (row) => row.family === "pi" && row.id === absent,
+      "pi",
+      (model) => model.id === absent,
+    );
+    expect(found).toBe(-1);
+    expect(made() - before, "rows made to find a model no match is").toBe(0);
+    // A model the harness lists is still found, at its row.
+    const first = list.row(0)!;
+    expect(
+      list.findRow(
+        (row) => row.id === first.id,
+        first.family,
+        (model) => model.id === first.id,
+      ),
+    ).toBe(0);
+  });
+});

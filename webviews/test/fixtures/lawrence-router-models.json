@@ -574,10 +574,10 @@
 "openrouter/z-ai/glm-5.3-prime",
 "openrouter/z-ai/glm-5.3:batch",
 "openrouter/z-ai/glm-5v-turbo",
-"subrouter/claude-fable-5",
-"subrouter/gpt-5.6-sol",
-"subrouter/gpt-6-astra",
-"subrouter/gpt-6.1-sol",
-"subrouter-anthropic/claude-fable-5"
+"gateway/claude-fable-5",
+"gateway/gpt-5.6-sol",
+"gateway/gpt-6-astra",
+"gateway/gpt-6.1-sol",
+"gateway-anthropic/claude-fable-5"
 ]
 }

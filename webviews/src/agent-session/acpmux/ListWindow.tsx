@@ -131,18 +131,22 @@ function placeEntries(
   // a search's 10,000 entries was made took half a millisecond of a key). Most entries share an estimate,
   // so the last one's height is kept.
   const anySize = sizes.size > 0;
-  // The made entries, when the keys list them: the next one at or after `index` is `listed[next]`.
-  const listed = anySize ? keys.knownIndices?.() : undefined;
+  // The made entries, when the keys list them: the next one at or after `index` is `listed[next]`. Read past
+  // `reach`, after `key` made the entries above it (a group of several routes makes all its rows at once).
+  let listed: readonly number[] | null | undefined;
   let next = 0;
   let lastGuess = Number.NaN;
   let lastHeight = 0;
   for (let index = 0; index < keys.count; index++) {
     let key: string | undefined;
     if (at[index]! < reach) key = keys.key(index);
-    else if (listed) {
-      while (next < listed.length && listed[next]! < index) next += 1;
-      if (listed[next] === index) key = keys.known(index);
-    } else if (anySize) key = keys.known(index);
+    else if (anySize) {
+      if (listed === undefined) listed = keys.knownIndices?.() ?? null;
+      if (listed) {
+        while (next < listed.length && listed[next]! < index) next += 1;
+        if (listed[next] === index) key = keys.known(index);
+      } else key = keys.known(index);
+    }
     let height = key === undefined ? undefined : sizes.get(key);
     if (height === undefined) {
       const guess = estimate(index);
@@ -187,6 +191,7 @@ function drawnRange(starts: ArrayLike<number>, from: number, to: number) {
 
 export function ListWindow({ scroller, keys, estimate, active, listKey, render, onDrawn }: ListWindowProps) {
   const end = useRef<HTMLDivElement>(null);
+  const afterExtra = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>();
   const [top, setTop] = useState(0);
   // Measured heights that are not their entry's estimate, by entry key; replaced (never mutated) when a
@@ -218,21 +223,18 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
   );
   const total = starts[keys.count]!;
 
-  if (shownList !== listKey) {
-    // Another list shows from its top.
-    setShownList(listKey);
-    setTop(0);
-    setScrollTo({ top: 0 });
-  }
+  // Another list shows from its top, with the active entry in view: a query that keeps the highlight on
+  // one row (the running model's, deep in the matches) shows that row, as each query did before the window.
+  const newList = shownList !== listKey;
+  if (newList) setShownList(listKey);
   const activeKey = active >= 0 && active < keys.count ? keys.key(active) : undefined;
-  if (view && followed !== activeKey) {
+  const fromTop = newList ? 0 : top;
+  if (newList || (view && followed !== activeKey)) {
     setFollowed(activeKey);
-    if (activeKey !== undefined) {
-      const next = followedTop(view, starts, active, top);
-      if (next !== top) {
-        setTop(next);
-        setScrollTo({ top: next });
-      }
+    const next = view && activeKey !== undefined ? followedTop(view, starts, active, fromTop) : fromTop;
+    if (newList || next !== top) {
+      setTop(next);
+      setScrollTo({ top: next });
     }
   }
 
@@ -240,6 +242,7 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
   const from = top - margin - OVERSCAN * height;
   const to = top - margin + (1 + OVERSCAN) * height;
   const { first, last } = drawnRange(starts, from, to);
+  const extra = active >= 0 && active < keys.count && last >= 0 && (active < first || active > last) ? active : -1;
 
   useLayoutEffect(() => {
     if (!scroller) return;
@@ -274,8 +277,27 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
       // Where it landed (the scroller clamps); the same top sets nothing.
       setTop(scrollElement(scroller, scrollTo.top));
     }
-    const measured = measureDrawn(tail, first, last, keys, starts, sizes, learned, estimate);
-    const { firstNode } = measured;
+    const run = measureDrawn(tail, first, last, keys, starts, sizes, learned, estimate);
+    // The active entry drawn apart, measured as the run's entries are.
+    const apart =
+      extra >= 0 && afterExtra.current
+        ? measureDrawn(
+            afterExtra.current,
+            extra,
+            extra,
+            keys,
+            starts,
+            run.changed ?? sizes,
+            run.learned ?? learned,
+            estimate,
+          )
+        : undefined;
+    const measured = {
+      changed: apart?.changed ?? run.changed,
+      learned: apart?.learned ?? run.learned,
+      stale: run.stale || !!apart?.stale,
+    };
+    const { firstNode } = run;
     if (measured.learned) setLearned(measured.learned);
     const sized = sizesAfter(measured, sizes);
     if (sized) setSizes(sized);
@@ -300,9 +322,9 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
         ? previous
         : next,
     );
-  }, [scroller, scrollTo, first, last, keys, sizes, learned, estimate, starts, view]);
+  }, [scroller, scrollTo, first, last, extra, keys, sizes, learned, estimate, starts, view]);
   // Every drawn entry's key: a mark on drawn rows is set again only when another entry is drawn.
-  const drawn = drawnKeys(keys, first, last);
+  const drawn = drawnKeys(keys, first, last) + (extra >= 0 ? `\u0002${keys.key(extra)}` : "");
   useLayoutEffect(() => onDrawn?.(), [drawn, onDrawn]);
 
   // Keyed by place, not by entry: "o" turns a tab's rows into a search's, and each key of a search
@@ -311,6 +333,28 @@ export function ListWindow({ scroller, keys, estimate, active, listKey, render, 
   // first key removed 15 rows and made 15).
   const entries: ReactNode[] = [];
   for (let place = first; place <= last; place++) entries.push(<Fragment key={place}>{render(place)}</Fragment>);
+  // The active entry away from the drawn ones (a wheel scrolled past it) is drawn in its place too, between
+  // spacers: the search field names it as its active option (aria-activedescendant).
+  if (extra >= 0 && extra < first)
+    return (
+      <>
+        {extra > 0 && <div aria-hidden="true" style={{ height: starts[extra] }} />}
+        <Fragment key={extra}>{render(extra)}</Fragment>
+        <div ref={afterExtra} aria-hidden="true" style={{ height: starts[first]! - starts[extra + 1]! }} />
+        {entries}
+        <div ref={end} aria-hidden="true" style={{ height: total - starts[last + 1]! }} />
+      </>
+    );
+  if (extra > last)
+    return (
+      <>
+        {first > 0 && <div aria-hidden="true" style={{ height: starts[first] }} />}
+        {entries}
+        <div ref={end} aria-hidden="true" style={{ height: starts[extra]! - starts[last + 1]! }} />
+        <Fragment key={extra}>{render(extra)}</Fragment>
+        <div ref={afterExtra} aria-hidden="true" style={{ height: total - starts[extra + 1]! }} />
+      </>
+    );
   return (
     <>
       {first > 0 && <div aria-hidden="true" style={{ height: starts[first] }} />}

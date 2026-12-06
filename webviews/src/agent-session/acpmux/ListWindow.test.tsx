@@ -111,3 +111,107 @@ test("places a long list's entries without asking each one for its key when no h
   expect(drawn).toBeLessThan(200);
   expect(asked, `entries of ${count} asked whether they were made`).toBeLessThan(count / 10);
 });
+
+/** A scroller whose scrollTop keeps what is written, and the writes. JSDOM lays nothing out: each entry is laid
+ * out 20 px high (its estimate) and each spacer at its own height, from the scroller's top less its scroll,
+ * so the window reads where its entries start as a browser gives it. */
+function scrolling(scroller: HTMLElement) {
+  const writes: number[] = [];
+  let top = 0;
+  const proto = dom!.window.HTMLElement.prototype;
+  const rect = (y: number, height: number) => ({
+    top: y,
+    bottom: y + height,
+    height,
+    left: 0,
+    right: 200,
+    width: 200,
+    x: 0,
+    y,
+  });
+  const heightOf = (node: Element) =>
+    node.getAttribute("aria-hidden") ? Number.parseFloat((node as HTMLElement).style.height) || 0 : 20;
+  Object.defineProperty(proto, "offsetHeight", {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this === scroller ? 600 : heightOf(this);
+    },
+  });
+  Object.defineProperty(proto, "getBoundingClientRect", {
+    configurable: true,
+    value(this: HTMLElement) {
+      if (this === scroller) return rect(0, 600);
+      let y = 0;
+      for (let node = this.previousElementSibling; node; node = node.previousElementSibling) y += heightOf(node);
+      return rect(y - top, heightOf(this));
+    },
+  });
+  Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => 600 });
+  Object.defineProperty(scroller, "clientWidth", { configurable: true, get: () => 200 });
+  Object.defineProperty(scroller, "scrollTop", {
+    configurable: true,
+    get: () => top,
+    set(value: number) {
+      top = value;
+      writes.push(value);
+    },
+  });
+  return writes;
+}
+
+const many = (count: number): WindowKeys => ({
+  count,
+  key: (index) => `entry ${index}`,
+  known: (index) => `entry ${index}`,
+});
+
+// Each query of the menu's search is another list, shown from its top. A query that keeps the highlight on
+// one row (the running model's, deep in the matches) showed the top with that row out of view; the menu
+// before the window brought it into view on each query (cmux#74194 review).
+test("another list keeps its active entry in view", async () => {
+  const scroller = installDom();
+  const writes = scrolling(scroller);
+  const keys = many(10_000);
+  const props = { scroller, keys, estimate, active: 5_000, render: (index: number) => <div>{index}</div> };
+  await act(async () => {
+    root = createRoot(scroller);
+    root.render(<ListWindow {...props} listKey="o" />);
+  });
+  writes.length = 0;
+  await act(async () => root!.render(<ListWindow {...props} listKey="op" />));
+  expect(writes.length, "scrolls the new list asked for").toBeGreaterThan(0);
+  expect(writes.at(-1), "where the new list was scrolled to").toBeGreaterThan(0);
+  expect([...scroller.children].some((child) => child.textContent === "5000")).toBe(true);
+});
+
+// The search field names the active row as its active option (aria-activedescendant): a wheel that scrolls
+// far from it must not take its element away (cmux#74194 review).
+test("draws the active entry when the view is scrolled away from it", async () => {
+  const scroller = installDom();
+  scrolling(scroller);
+  const keys = many(10_000);
+  await act(async () => {
+    root = createRoot(scroller);
+    root.render(
+      <ListWindow
+        scroller={scroller}
+        keys={keys}
+        estimate={estimate}
+        active={5_000}
+        listKey="o"
+        render={(index) => <div>{index}</div>}
+      />,
+    );
+  });
+  // The wheel takes the view back to the top.
+  await act(async () => {
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent(new dom!.window.Event("scroll"));
+  });
+  const drawn = [...scroller.children]
+    .filter((child) => !child.hasAttribute("aria-hidden"))
+    .map((child) => child.textContent);
+  expect(drawn).toContain("0");
+  expect(drawn).toContain("5000");
+  expect(drawn.length).toBeLessThan(200);
+});

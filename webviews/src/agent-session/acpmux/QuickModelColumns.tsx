@@ -919,13 +919,17 @@ function Columns({
   // one name (two routes of one model) show their model id under the name, so variants read apart
   // (Lawrence 2026-11-05; `twin`).
   const rows = useMemo(() => searchList ?? plainModelList(tabRows), [searchList, tabRows]);
-  const runningIndex = rows.findRow(isRunning, families.current);
+  const runningIndex = rows.findRow(
+    isRunning,
+    families.current,
+    (model) => model.id === current || !!model.offers?.some((offer) => offer.id === current),
+  );
   // A started chat's pick of another harness's model, held for its next message (forkHold.ts): its row is
   // checked and the settings column shows the held effort and Fast.
   const heldFor = families.held;
   const isHeld = (model: QuickModel) =>
     !!heldFor && model.family === heldFor.family && heldFor.id !== undefined && model.id === heldFor.id;
-  const heldIndex = heldFor ? rows.findRow(isHeld, heldFor.family) : -1;
+  const heldIndex = heldFor ? rows.findRow(isHeld, heldFor.family, (model) => model.id === heldFor.id) : -1;
   // What a started chat ran carries the "used here" mark (UsedMark), also while another is held.
   const used = families.used;
 

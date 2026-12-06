@@ -533,10 +533,16 @@ export type QuickSearchSection = {
   made(index: number): QuickModel | undefined;
   /** Optional: the indices of the rows made so far, in order. */
   madeIndices?(): readonly number[];
+  /** Optional: whether a model it lists passes `test`, read from its models (no row made). */
+  holds?(test: (model: ModelProbe) => boolean): boolean;
   /** Whether the row at `index` reads the same as another of its rows (`twinRows`), told without making
    * rows. */
   twin(index: number): boolean;
 };
+
+/// What a row's model is, read without making the row: its id, and its providers' ids (a row's `id` and
+/// `offers`).
+export type ModelProbe = { id: string; offers?: readonly { id: string }[] };
 
 /// Sections of rows already made (a `search.find` without `sections`): each run of one family's rows.
 const sectionsKept = new WeakMap<readonly QuickModel[], QuickSearchSection[]>();
@@ -586,6 +592,8 @@ export type QuickSearchListGroup = {
   made(index: number): QuickModel | undefined;
   /** Optional: the indices of the rows made so far, in order. */
   madeIndices?(): readonly number[];
+  /** Optional: whether a row it lists is of a model `test` passes (QuickSearchSection `holds`). */
+  holds?(test: (model: ModelProbe) => boolean): boolean;
   /** Whether the row at `index` reads the same as another row of the group (`twinRows`). */
   twin(index: number): boolean;
 };
@@ -648,6 +656,7 @@ export function searchSectionGroups(
           row: (index) => only.row(index),
           made: (index) => only.made(index),
           ...(only.madeIndices ? { madeIndices: only.madeIndices } : {}),
+          ...(only.holds ? { holds: only.holds } : {}),
           twin: (index) => only.twin(index),
         };
         return { group, rank: only.rank ?? 0 };
@@ -727,8 +736,9 @@ export type ModelList = {
   knownIndices(): readonly number[];
   row(row: number): QuickModel | undefined;
   entryOfRow(row: number): number;
-  /** The first row `test` passes; with `family`, only groups that list that route are read. */
-  findRow(test: (row: QuickModel) => boolean, family?: string): number;
+  /** The first row `test` passes; with `family`, only groups that list that route are read. With `holds` (true
+   * for every model of a row `test` passes), a group that lists no such model is passed by with no row made. */
+  findRow(test: (row: QuickModel) => boolean, family?: string, holds?: (model: ModelProbe) => boolean): number;
   /** Whether row `row` reads the same as another row of its group (`twinRows`): it shows its model id. */
   twin(row: number): boolean;
 };
@@ -838,10 +848,12 @@ export function searchModelList(groups: readonly QuickSearchListGroup[]): ModelL
       const at = groupAtRow(row);
       return headingAt[at]! + 1 + row - rowStart[at]!;
     },
-    findRow(test, family) {
+    findRow(test, family, holds) {
       for (let at = 0; at < groups.length; at++) {
         const group = groups[at]!;
         if (family !== undefined && !group.families.has(family)) continue;
+        // A router's thousands of matches are not made to learn that none is the running model.
+        if (holds && group.holds && !group.holds(holds)) continue;
         // One row at a time: the first row that passes ends the search, and the rows after it are not made.
         for (let index = 0; index < group.size; index++) if (test(group.row(index))) return rowStart[at]! + index;
       }

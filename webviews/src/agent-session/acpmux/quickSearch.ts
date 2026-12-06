@@ -3,7 +3,7 @@
 // grouped into one row. Moved out of ModelPicker.tsx so its cost per key is tested on its own.
 import { matchStrength, newestFirst, newestFirstRanked, rankTable, readName, type RankTable } from "./modelRank";
 import { fitsQuery, modelEffort, settledWords, type ParsedQuery } from "./modelQuery";
-import { groupName, groupVariants, providerOf } from "./modelVariants";
+import { groupName, groupVariants, providerOf, type ModelGroup } from "./modelVariants";
 import type { SearchRow } from "./modelSearch";
 import type { HarnessChoice } from "./modelPickerModel";
 import type { QuickModel, QuickSearchSection } from "./quickModelMenuModel";
@@ -40,17 +40,19 @@ export type ModelChoice = {
 /// Lists with no Provider row (search, Starred) need this, or an unavailable running provider
 /// would be the only way in. The name drops the provider; a bracketed note becomes `tag`.
 export function groupChoices(choices: readonly ModelChoice[], model: string | undefined): ModelChoice[] {
-  return groupVariants(choices, model).map(({ model: grouped, name, tag, offers }): ModelChoice => {
-    const choice = grouped.unavailable ? (offers.find((offer) => !offer.model.unavailable)?.model ?? grouped) : grouped;
-    const provider = offers.find((offer) => offer.model === choice)?.provider;
-    return {
-      ...choice,
-      name,
-      ...(tag ? { tag } : {}),
-      ...(provider ? { provider } : {}),
-      ...(offers.length > 1 ? { offers: offers.map((offer) => ({ ...offer.model, provider: offer.provider })) } : {}),
-    };
-  });
+  return groupVariants(choices, model).map(choiceOfGroup);
+}
+
+function choiceOfGroup({ model: grouped, name, tag, offers }: ModelGroup<ModelChoice>): ModelChoice {
+  const choice = grouped.unavailable ? (offers.find((offer) => !offer.model.unavailable)?.model ?? grouped) : grouped;
+  const provider = offers.find((offer) => offer.model === choice)?.provider;
+  return {
+    ...choice,
+    name,
+    ...(tag ? { tag } : {}),
+    ...(provider ? { provider } : {}),
+    ...(offers.length > 1 ? { offers: offers.map((offer) => ({ ...offer.model, provider: offer.provider })) } : {}),
+  };
 }
 
 /// What a compact-menu search row reads besides its match (ModelPicker `quickRowReads`).
@@ -68,14 +70,7 @@ export type QuickRowReads = {
 /// Each model of a list, keyed by the group it is in: a model several providers serve is one row
 /// (groupChoices), its providers' rows all keyed by it.
 function groupsOf(models: readonly ModelChoice[], running: string | undefined): Map<ModelChoice, ModelChoice> {
-  return membersOf(models, groupChoices(models, running));
-}
-
-function membersOf(models: readonly ModelChoice[], groups: readonly ModelChoice[]): Map<ModelChoice, ModelChoice> {
-  const byId = new Map(models.map((model) => [model.id, model]));
-  const groupOf = new Map<ModelChoice, ModelChoice>();
-  for (const group of groups) for (const member of group.offers ?? [group]) groupOf.set(byId.get(member.id)!, group);
-  return groupOf;
+  return groupedChoices(models, running).groupOf as Map<ModelChoice, ModelChoice>;
 }
 
 /// A harness's models as their groups (groupChoices) and each model's group: the menu's tab lists the groups,
@@ -83,8 +78,23 @@ function membersOf(models: readonly ModelChoice[], groups: readonly ModelChoice[
 /// (cmux#74194: the tab and the classes each grouped a router's thousands of models).
 export type GroupedChoices = { groups: readonly ModelChoice[]; groupOf: ReadonlyMap<ModelChoice, ModelChoice> };
 export function groupedChoices(models: readonly ModelChoice[], running: string | undefined): GroupedChoices {
-  const groups = groupChoices(models, running);
-  return { groups, groupOf: membersOf(models, groups) };
+  // Every model a group joined, by its ids: two rows of one provider for one model are one offer, and the
+  // one left out of `offers` is still the group's (its match was listed as no group: cmux#74194 review).
+  const byId = new Map<string, ModelChoice[]>();
+  for (const model of models) {
+    const listed = byId.get(model.id);
+    if (listed) listed.push(model);
+    else byId.set(model.id, [model]);
+  }
+  const variants = groupVariants(models, running);
+  const groups = new Array<ModelChoice>(variants.length);
+  const groupOf = new Map<ModelChoice, ModelChoice>();
+  for (let at = 0; at < variants.length; at++) {
+    const group = (groups[at] = choiceOfGroup(variants[at]!));
+    for (const id of variants[at]!.ids)
+      for (const model of byId.get(id) ?? []) if (!groupOf.has(model)) groupOf.set(model, group);
+  }
+  return { groups, groupOf };
 }
 
 /// A harness's models by the class grouping can join them in (variantClass), in the harness's order,
@@ -562,6 +572,7 @@ export function quickSearchSections(
       rows: () => (all ??= order().map((_, index) => row(index))),
       row,
       made: (index) => made[index],
+      holds: (test) => groups.list().some(test),
       madeIndices: () => {
         if (!madeSorted) {
           madeAt.sort((a, b) => a - b);

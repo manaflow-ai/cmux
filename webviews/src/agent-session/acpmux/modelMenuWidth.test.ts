@@ -9,6 +9,7 @@ import {
   MODEL_MENU_MIN_WIDTH,
   modelMenuHeight,
   modelMenuWidth,
+  nameLineWidth,
   naturalMenuWidth,
   setModelMenuHeight,
   setModelMenuWidth,
@@ -195,4 +196,25 @@ test("the names' size key is short whatever the count, and tells their content a
   expect(namesKeyOf(names.slice(1))).not.toBe(key);
   expect(namesKeyOf(["ab", "c"])).not.toBe(namesKeyOf(["a", "bc"]));
   expect(namesKeyOf([])).not.toBe(namesKeyOf([""]));
+});
+
+// A name's one-line width (the star check of each drawn row) and the menu's other measures share the
+// document's one canvas. The width cache set its font only when it was not the last one it set itself, so a
+// measure in another font between two of its misses (the effort column's heading) measured names in that font.
+test("a name's one-line width is read in the name's font, whatever font the canvas was left in", () => {
+  const context = {
+    font: "",
+    measureText(text: string) {
+      return { width: text.length * (this.font.includes("13px") ? 7 : 5) };
+    },
+  };
+  const view = {
+    getComputedStyle: () => ({ fontStyle: "normal", fontWeight: "400", fontSize: "13px", fontFamily: "system-ui" }),
+  };
+  const doc = { defaultView: view, createElement: () => ({ getContext: () => context }) };
+  const name = (text: string) => ({ ownerDocument: doc, scrollWidth: 0, textContent: text }) as unknown as HTMLElement;
+  expect(nameLineWidth(name("Opus 5.5"))).toBe(56);
+  // Another measure leaves the canvas in its own font.
+  context.font = "normal 600 11px system-ui";
+  expect(nameLineWidth(name("Fable 5.2 Pro"))).toBe(13 * 7);
 });
