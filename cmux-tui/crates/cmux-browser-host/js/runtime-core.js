@@ -2971,6 +2971,8 @@
         defaultValue: d.defaultValue(),
         // The app's prompts say who may answer and what each answer does.
         ...(d._p.needsPerson !== undefined ? { needsPerson: d._p.needsPerson, onAccept: d._p.accept, onDismiss: d._p.dismiss } : {}),
+        // A popup window's prompt, told to the agent of the tab that opened it.
+        ...(d._p.popup ? { popup: true } : {}),
         accept: (text) => d.accept(text),
         dismiss: () => d.dismiss(),
       };

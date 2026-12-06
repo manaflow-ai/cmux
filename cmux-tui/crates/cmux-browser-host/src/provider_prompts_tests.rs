@@ -207,3 +207,31 @@ fn text_blocking_and_closed_prompts() {
     let kindless = json!({"targetId": "c1", "promptId": "k", "prompt": {}});
     assert!(prompts.translate("prompt.opened", &kindless).is_none());
 }
+
+/// A popup window's prompt (#74452 gap: a sign-in popup's alert waited on the
+/// person's screen). The popup is no tab the agent drives: its opener's agent
+/// is told, the dialog says it is the popup's, and it never blocks the
+/// opener's calls (the opener's script is not stopped).
+#[test]
+fn a_popup_windows_prompt_reaches_the_opener_agent_and_never_blocks_it() {
+    let prompts = ProviderPrompts::default();
+    let payload = json!({"targetId": "c1", "promptId": "p", "popup": true,
+        "origin": "https://accounts.example.com", "prompt": {"kind": "alert", "message": "Signed in"}});
+    let (name, dialog) = prompts.translate("prompt.opened", &payload).expect("described");
+    assert_eq!(name, "dialog.opened");
+    assert_eq!(dialog["type"], "alert");
+    assert_eq!(dialog["popup"], true);
+    assert_eq!(dialog["blocking"], false);
+    assert_eq!(dialog["message"], "In a popup window: Signed in");
+    assert_eq!(dialog["targetId"], "c1");
+    let answer = prompts
+        .respond(
+            &json!({"targetId": "c1", "dialogId": format!("{DIALOG_PREFIX}p"), "accept": true}),
+        )
+        .expect("an agent may accept a popup's alert");
+    assert_eq!(answer["response"]["kind"], "accept");
+    // A tab's own prompt says nothing of a popup.
+    let own = opened(&prompts, "o", json!({"kind": "alert", "message": "m"}));
+    assert!(own.get("popup").is_none());
+    assert_eq!(own["blocking"], true);
+}

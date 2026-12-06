@@ -11,12 +11,18 @@ nonisolated struct ProviderPromptWire {
 
     /// The prompt's fields, or nil for one the engine already reports to the agent: alert, confirm and prompt of
     /// a WebKit tab (the WebKit driver's `DialogBroker`), and every JavaScript dialog of a Chromium tab (its
-    /// DevTools relay).
-    static func wire(_ kind: BrowserPromptKind, engine: ProviderEngine) -> DriverJSON? {
+    /// DevTools relay). A `popup` window's page is no tab either route drives, so its JavaScript dialogs cross too.
+    static func wire(_ kind: BrowserPromptKind, engine: ProviderEngine, popup: Bool = false) -> DriverJSON? {
         switch kind {
-        case .alert, .confirm, .textInput: return nil
+        case .alert(let message): return popup ? .object(["kind": .string("alert"), "message": .string(message)]) : nil
+        case .confirm(let message): return popup ? .object(["kind": .string("confirm"), "message": .string(message)]) : nil
+        case .textInput(let message, let defaultText):
+            guard popup else { return nil }
+            var fields: [String: DriverJSON] = ["kind": .string("textInput"), "message": .string(message)]
+            if let defaultText { fields["defaultText"] = .string(defaultText) }
+            return .object(fields)
         case .beforeUnload(let isReload):
-            return engine == .cef ? nil : .object(["kind": .string("beforeUnload"), "isReload": .bool(isReload)])
+            return engine == .cef && !popup ? nil : .object(["kind": .string("beforeUnload"), "isReload": .bool(isReload)])
         case .permission(let permission):
             return .object(["kind": .string("permission"), "permission": .string(name(permission))])
         case .credentials(let host, let realm):

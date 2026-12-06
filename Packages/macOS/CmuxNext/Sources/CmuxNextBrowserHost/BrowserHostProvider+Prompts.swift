@@ -38,46 +38,52 @@ extension BrowserHostProvider {
         promptsSent[targetID] = nil
     }
 
-    /// The tab's open prompts and its lease's state: a change re-syncs the tab.
+    /// The tab's open prompts (its popups' too) and its lease's state: a change re-syncs the tab.
     private func promptShape(_ targetID: String) -> [String] {
-        let prompts = tabSource?.prompts(ofTab: targetID) ?? []
-        return prompts.map(\.id.uuidString) + [leases[targetID].map { $0.state ?? "driving" } ?? "none"]
+        let prompts = tabSource?.prompts(ofTab: targetID) ?? ProviderTabPrompts()
+        return (prompts.page + prompts.popups).map(\.id.uuidString) + [leases[targetID].map { $0.state ?? "driving" } ?? "none"]
     }
 
-    /// Reports what changed of the tab's prompts and holds or shows each one.
+    /// Reports what changed of the tab's prompts and holds or shows each one. A popup window's prompt is its
+    /// opener's: the popup is no tab an agent can drive, so the agent that drives the opener is told (`popup`).
     func syncPrompts(_ targetID: String) {
         guard promptWatches[targetID] != nil else { return }
-        let pending = tabSource?.prompts(ofTab: targetID) ?? []
-        let open = pending.filter { !$0.isResolved }
+        let pending = tabSource?.prompts(ofTab: targetID) ?? ProviderTabPrompts()
+        let open = pending.page.filter { !$0.isResolved }
+        let popupOpen = pending.popups.filter { !$0.isResolved }
         let engine = announced[targetID]?.engine
         // Held only while the agent drives the tab and some route tells it of the prompt: this one, or the
         // engine's own for a JavaScript dialog (the WebKit driver once it drove the tab, a Chromium tab's
         // DevTools relay while one is attached). A prompt no route reports stays on the person's screen.
+        // This route reports every popup prompt.
         let drives = Self.agentHolds(leases[targetID]) && connection != nil
         let held = open.filter { prompt in
             guard drives, let engine else { return false }
             if ProviderPromptWire.wire(prompt.kind, engine: engine) != nil { return true }
             return engine == .cef ? relays[targetID] != nil : calledTargets.contains(targetID)
-        }
-        for prompt in open {
+        } + (drives && engine != nil ? popupOpen : [])
+        for prompt in open + popupOpen {
             let holds = held.contains { $0 === prompt }
             if prompt.heldForAgent != holds { prompt.heldForAgent = holds }
         }
-        for prompt in promptsHeld[targetID] ?? [] where prompt.heldForAgent && !open.contains(where: { $0 === prompt }) {
+        let all = open + popupOpen
+        for prompt in promptsHeld[targetID] ?? [] where prompt.heldForAgent && !all.contains(where: { $0 === prompt }) {
             prompt.heldForAgent = false
         }
         promptsHeld[targetID] = held
         guard connection != nil, let engine else { return }
         var sent = promptsSent[targetID] ?? [:]
-        for prompt in open where sent[prompt.id] == nil {
-            guard let wire = ProviderPromptWire.wire(prompt.kind, engine: engine) else { continue }
+        for (prompt, popup) in open.map({ ($0, false) }) + popupOpen.map({ ($0, true) }) where sent[prompt.id] == nil {
+            guard let wire = ProviderPromptWire.wire(prompt.kind, engine: engine, popup: popup) else { continue }
             sent[prompt.id] = prompt
-            send(.event(name: "prompt.opened", payload: .object([
+            var payload: [String: DriverJSON] = [
                 "targetId": .string(targetID), "promptId": .string(prompt.id.uuidString),
                 "origin": .string(prompt.origin), "prompt": wire,
-            ])))
+            ]
+            if popup { payload["popup"] = .bool(true) }
+            send(.event(name: "prompt.opened", payload: .object(payload)))
         }
-        let live = Set(open.map(\.id))
+        let live = Set(all.map(\.id))
         for id in sent.keys where !live.contains(id) {
             sent[id] = nil
             send(.event(name: "prompt.closed", payload: .object([

@@ -272,6 +272,16 @@ impl ProviderPrompts {
                 let prompt = payload.get("prompt")?;
                 let origin = payload.get("origin").and_then(Value::as_str).unwrap_or("");
                 let mut fields = describe(prompt, origin)?;
+                // A popup window's prompt goes to the agent that drives its
+                // opener (the popup is no tab it drives): said so, and never
+                // blocking, as the opener's script is not stopped.
+                if payload.get("popup").and_then(Value::as_bool) == Some(true) {
+                    let message = fields.get("message").and_then(Value::as_str).unwrap_or("");
+                    let message = format!("In a popup window: {message}");
+                    fields.insert("message".into(), json!(message));
+                    fields.insert("blocking".into(), json!(false));
+                    fields.insert("popup".into(), json!(true));
+                }
                 fields.insert("targetId".into(), json!(target));
                 fields.insert("dialogId".into(), json!(dialog_id));
                 open.insert(dialog_id, (target.to_owned(), prompt.clone()));
