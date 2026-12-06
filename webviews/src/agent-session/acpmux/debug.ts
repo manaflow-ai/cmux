@@ -21,7 +21,7 @@ import { tickWatch } from "./tickWatch";
 import { focusRoute } from "../../ui/focusRoute";
 import { wantAllSessions } from "./sessionPages";
 import { followTrace } from "./followTrace";
-import { composerChips, composerFrames, layoutWatch, type LayoutWatchOptions } from "./layoutWatch";
+import { composerChips, layoutWatch, type LayoutWatchOptions, composerFrames } from "./layoutWatch";
 import type { IdleProbeOptions } from "./idleProbe";
 import { queuedRowsState } from "./queuedRowsState";
 import { composerAttachmentsState } from "./composerAttachmentsState";
@@ -46,7 +46,9 @@ export type AcpmuxDebug = {
   /// "tool-summary" (toolSummaryFixture.ts), "shared" (multiplayer/sharedFixture.ts), "subagents" (step `count`
   /// 0-5, else 0; subagentsFixture.ts), "waiting-steers" (waitingSteersFixture.ts), "goal" (goalFixture.ts),
   /// "subagent-report" (subagentReportFixture.ts), "mermaid" (mermaidFixture.ts), "image" (imageFixture.ts),
-  /// or "images" (prompts each carrying a screenshot; imagesFixture.ts).
+  /// "images" (prompts each carrying a screenshot; imagesFixture.ts),
+  /// or "wrap-up" (a running turn whose newest call is a returned wrap-up, drawn as its Needs your input
+  /// card; wrapUpFixture.ts).
   seedRows(count?: number, fixture?: string, agents?: number): Promise<Record<string, unknown>>;
   startFling(seconds?: number, options?: FlingOptions): Promise<Record<string, unknown>>;
   flingStats(): Record<string, unknown>;
@@ -218,6 +220,8 @@ export function createAcpmuxDebug(
         subagentReportLog,
         CAPPED_ID,
         goalSnapshot,
+        WRAP_UP_SNAPSHOT,
+        wrapUpRows,
         imageRows,
       } = await import("./debugFixtures");
       const trayStep = (count: number) =>
@@ -258,10 +262,12 @@ export function createAcpmuxDebug(
                                     ? subagentReportRows(Date.now() - 5_000_000)
                                     : fixture === "images"
                                       ? imageRows(Math.max(3, Math.floor(count)))
-                                      : syntheticRows(
-                                          Math.max(3, Math.floor(count)),
-                                          fixture === "short" ? "short" : "mixed",
-                                        );
+                                      : fixture === "wrap-up"
+                                        ? wrapUpRows(Date.now() - 30_000)
+                                        : syntheticRows(
+                                            Math.max(3, Math.floor(count)),
+                                            fixture === "short" ? "short" : "mixed",
+                                          );
       const start = performance.now();
       const committed = acpmuxPerf.nextCommit();
       host.replaceRows(
@@ -270,7 +276,9 @@ export function createAcpmuxDebug(
           ? WAITING_STEERS_SNAPSHOT
           : fixture === "goal"
             ? goalSnapshot(Date.now())
-            : undefined,
+            : fixture === "wrap-up"
+              ? WRAP_UP_SNAPSHOT
+              : undefined,
       );
       if (fixture === "subagent-report") {
         // The capped card's Show more reads the subagent's own records: showcase mock daemon only
