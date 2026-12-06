@@ -158,7 +158,9 @@ fn optchat_host_anthropic_model_offers_x25519mlkem768_first() {
             ..Default::default()
         };
         let model = AnthropicModel::new(&config);
-        let req = CompactRequest {
+        // rustfmt would move the struct-literal-ok comment off the literal's opening line.
+        #[rustfmt::skip]
+        let req = CompactRequest { // struct-literal-ok: only reaches the TLS handshake
             node: PROBE_NODE,
             system: "sys".into(),
             context: "ctx".into(),
