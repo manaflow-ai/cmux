@@ -138,5 +138,64 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertIn("inputs.commit", request["concurrency"]["group"])
         self.assertIs(request["concurrency"]["cancel-in-progress"], False)
 
+class GoldenRefWriteTest(unittest.TestCase):
+    """2026-12-06: a 504 from the refs/golden/compile write was dropped; the next tick read the old golden commit."""
+
+    OLD, NEW = "1" * 40, "2" * 40
+
+    def fake_gh(self, answers):
+        """subprocess.run for `gh api`: answers maps a path prefix (and method) to a list of (code, stdout, stderr)."""
+        seen = []
+
+        def run(cmd, **_):
+            args = cmd[2:]
+            key = ("PATCH " if "PATCH" in args else "") + args[0]
+            seen.append(key)
+            for prefix, queue in answers.items():
+                if key.startswith(prefix) and queue:
+                    code, out, err = queue.pop(0) if len(queue) > 1 else queue[0]
+                    return golden.subprocess.CompletedProcess(cmd, code, out, err)
+            raise AssertionError(f"unexpected gh api {key}")
+        return run, seen
+
+    def ref(self, sha):
+        return (0, '{"object": {"sha": "%s"}}' % sha, "")
+
+    def test_a_504_on_the_write_is_retried_and_read_back(self):
+        run, seen = self.fake_gh({
+            "repos/o/r/git/ref/": [self.ref(self.OLD), self.ref(self.NEW)],
+            "repos/o/r/compare/": [(0, '{"status": "ahead"}', "")],
+            "PATCH repos/o/r/git/refs/": [(1, "", "gh: HTTP 504: Gateway Timeout"), (0, "{}", "")],
+        })
+        with mock.patch.object(golden.subprocess, "run", side_effect=run), mock.patch.object(golden.time, "sleep"):
+            self.assertTrue(golden.move_golden("o/r", self.NEW))
+        self.assertEqual(seen.count("PATCH repos/o/r/git/refs/golden/compile"), 2)
+
+    def test_a_write_that_never_lands_fails_the_record_loudly(self):
+        run, _ = self.fake_gh({
+            "repos/o/r/git/ref/": [self.ref(self.OLD)],
+            "repos/o/r/compare/": [(0, '{"status": "ahead"}', "")],
+            "PATCH repos/o/r/git/refs/": [(1, "", "gh: HTTP 504: Gateway Timeout")],
+            "repos/o/r/statuses/": [(0, "{}", "")],
+        })
+        with mock.patch.object(golden.subprocess, "run", side_effect=run), mock.patch.object(golden.time, "sleep"):
+            self.assertEqual(golden.record("o/r", self.NEW, "success", "", "https://run"), 1)
+
+    def test_a_504_that_wrote_the_ref_counts_as_moved(self):
+        run, _ = self.fake_gh({
+            "repos/o/r/git/ref/": [self.ref(self.OLD), self.ref(self.NEW)],
+            "repos/o/r/compare/": [(0, '{"status": "ahead"}', "")],
+            "PATCH repos/o/r/git/refs/": [(1, "", "gh: HTTP 504: Gateway Timeout")],
+        })
+        with mock.patch.object(golden.subprocess, "run", side_effect=run), mock.patch.object(golden.time, "sleep"):
+            self.assertTrue(golden.move_golden("o/r", self.NEW))
+
+    def test_an_unreadable_ref_is_not_taken_for_a_missing_one(self):
+        run, seen = self.fake_gh({"repos/o/r/git/ref/": [(1, "", "gh: HTTP 502: Bad Gateway")]})
+        with mock.patch.object(golden.subprocess, "run", side_effect=run), mock.patch.object(golden.time, "sleep"):
+            self.assertFalse(golden.move_golden("o/r", self.NEW))
+        self.assertNotIn("repos/o/r/git/refs", seen)
+
+
 if __name__ == "__main__":
     unittest.main()

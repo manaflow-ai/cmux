@@ -139,4 +139,20 @@ out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=5 run)" || fail "the pin did not move: 
 # Already pinned to HEAD's FFI sources: nothing to do.
 out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=0 run)" || fail "an already current tree failed: $out"
 [[ "$out" == *"already pins cmux-app-ffi-$v2"* ]] || fail "no already line: $out"
+
+# A shallow checkout deepens HEAD's own history only, never every branch of the remote: a bare
+# `fetch --deepen=200 origin` took the remote's +refs/heads/* refspec and deepened ~50,000 branches, 40-52 min of
+# each golden compile (2026-12-06). The clone's refspec is every branch, as a CI checkout's is.
+git -C "$repo" checkout -q -- Packages
+git -C "$repo" branch side "$(git -C "$repo" commit-tree -m side "$v1^{tree}")"
+shallow="$tmp/shallow"
+git clone -q --depth=1 "file://$repo" "$shallow"
+git -C "$shallow" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+[[ "$(git -C "$shallow" rev-parse HEAD)" == "$u2" ]] || fail "the shallow clone is not at $u2"
+out="$(cd "$shallow" && CMUX_APP_FFI_RELEASE_BASE="file://$store" CMUX_NIGHTLY_APP_FFI_POLL_SECONDS=1 \
+  CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=0 CMUX_NIGHTLY_APP_FFI_BUILD="$failbuild" \
+  bash scripts/cmux-next/nightly-app-ffi-tip-pin.sh 2>&1)" || fail "the shallow checkout did not pin: $out"
+[[ "$out" == *"this build links cmux-app-ffi-$v2"* ]] || fail "the shallow checkout did not find the last FFI change $v2: $out"
+! git -C "$shallow" rev-parse --verify --quiet refs/remotes/origin/side >/dev/null \
+  || fail "the deepen fetched every branch of the remote (origin/side), not HEAD's history"
 echo "nightly-app-ffi-tip-pin: ok"

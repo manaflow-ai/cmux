@@ -135,13 +135,16 @@ while IFS= read -r path; do specs+=(":(exclude,literal)$path"); done < <(bash sc
 (( ${#specs[@]} > 0 )) || { echo "error: check-app-ffi-pin.sh --list-inputs named no FFI inputs" >&2; exit 1; }
 
 # A shallow checkout's oldest commit looks like it added every file, so a last change found there is deepened past.
+# The fetch names REV's commit: with only the remote it took the remote's refspec and deepened every branch (about
+# 50,000), 40-52 minutes of each 61-67 minute golden compile on 2026-12-06 (scoped-deepen-fetch.test.py).
 last=""
+rev_sha="$(git rev-parse --verify "$rev^{commit}")"
 for _ in 1 2 3 4 5 6 7 8; do
   last="$(git log -1 --format=%H "$rev" -- "${specs[@]}")"
   [[ -n "$last" ]] || break
   git rev-parse --verify --quiet "$last^" >/dev/null && break
   [[ "$(git rev-parse --is-shallow-repository)" == true ]] || break
-  git fetch --no-recurse-submodules --quiet --deepen=200 "$remote" 2>/dev/null || break
+  git fetch --no-recurse-submodules --quiet --no-tags --deepen=200 "$remote" "$rev_sha" 2>/dev/null || break
 done
 [[ "$last" =~ ^[0-9a-f]{40}$ ]] || { echo "error: no commit on HEAD's history changed the FFI inputs" >&2; exit 1; }
 git diff --quiet "$last" "$rev" -- "${specs[@]}" \
