@@ -27,7 +27,6 @@ chacha20poly1305 = { version = "0.10" }
 cipher = { version = "0.4", default-features = false, features = ["zeroize"] }
 clap = { version = "4", features = ["cargo", "derive", "env"] }
 clap_builder = { version = "4", default-features = false, features = ["cargo", "color", "env", "help", "std", "suggestions", "usage"] }
-cranelift-bitset = { version = "0.135", default-features = false, features = ["enable-serde"] }
 crc32fast = { version = "1" }
 crossterm = { path = "../../vendor/crossterm", features = ["event-stream", "serde"] }
 crypto-common = { version = "0.1", default-features = false, features = ["getrandom", "std"] }
@@ -81,7 +80,6 @@ portable-atomic = { version = "1", features = ["serde"] }
 postcard = { version = "1", default-features = false, features = ["experimental-derive", "use-std"] }
 ppv-lite86 = { version = "0.2", default-features = false, features = ["simd", "std"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
-pulley-interpreter = { version = "48", default-features = false, features = ["disas", "interp", "std"] }
 quote = { version = "1" }
 rand = { version = "0.9" }
 rand_chacha = { version = "0.9", default-features = false, features = ["std"] }
@@ -136,7 +134,6 @@ url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["serde", "v4", "v7"] }
 wasm-encoder = { version = "0.254", features = ["wasmparser"] }
 wasmparser = { version = "0.254", default-features = false, features = ["component-model", "features", "hash-collections", "serde", "simd", "std", "validate"] }
-wasmtime-internal-core = { version = "48", default-features = false, features = ["serde", "std"] }
 x25519-dalek = { version = "2", features = ["reusable_secrets", "static_secrets"] }
 zerocopy = { version = "0.8", default-features = false, features = ["derive", "simd"] }
 zeroize = { version = "1", features = ["derive"] }
@@ -161,7 +158,6 @@ chacha20poly1305 = { version = "0.10" }
 cipher = { version = "0.4", default-features = false, features = ["zeroize"] }
 clap = { version = "4", features = ["cargo", "derive", "env"] }
 clap_builder = { version = "4", default-features = false, features = ["cargo", "color", "env", "help", "std", "suggestions", "usage"] }
-cranelift-bitset = { version = "0.135", default-features = false, features = ["enable-serde"] }
 crc32fast = { version = "1" }
 crossterm = { path = "../../vendor/crossterm", features = ["event-stream", "serde"] }
 crypto-common = { version = "0.1", default-features = false, features = ["getrandom", "std"] }
@@ -217,7 +213,6 @@ portable-atomic = { version = "1", features = ["serde"] }
 postcard = { version = "1", default-features = false, features = ["experimental-derive", "use-std"] }
 ppv-lite86 = { version = "0.2", default-features = false, features = ["simd", "std"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
-pulley-interpreter = { version = "48", default-features = false, features = ["disas", "interp", "std"] }
 quote = { version = "1" }
 rand = { version = "0.9" }
 rand_chacha = { version = "0.9", default-features = false, features = ["std"] }
@@ -273,7 +268,6 @@ url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["serde", "v4", "v7"] }
 wasm-encoder = { version = "0.254", features = ["wasmparser"] }
 wasmparser = { version = "0.254", default-features = false, features = ["component-model", "features", "hash-collections", "serde", "simd", "std", "validate"] }
-wasmtime-internal-core = { version = "48", default-features = false, features = ["serde", "std"] }
 x25519-dalek = { version = "2", features = ["reusable_secrets", "static_secrets"] }
 zerocopy = { version = "0.8", default-features = false, features = ["derive", "simd"] }
 zeroize = { version = "1", features = ["derive"] }

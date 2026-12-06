@@ -6,3 +6,14 @@ platforms = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
 
 [traversal-excludes]
 workspace-members = []
+
+# wasmtime's crates need rustc 1.95 and are built only by acpmux's dev-only
+# `hot-modules` feature (crates/acpmux-hot). Unified into the hack, they made
+# every member need 1.95, and the "Rust MSRV (1.91)" job failed on every run
+# from #70204 on (runs 46534332673, 46535815781, 2026-11-30).
+[final-excludes]
+third-party = [
+    { name = "cranelift-bitset" },
+    { name = "pulley-interpreter" },
+    { name = "wasmtime-internal-core" },
+]
