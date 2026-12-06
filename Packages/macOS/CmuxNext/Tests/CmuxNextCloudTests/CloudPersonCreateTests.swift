@@ -3,9 +3,10 @@ import CmuxNextDaemon
 import Foundation
 import Testing
 
-/// A create the person's own gesture started goes straight to the Cloud API as the person, in one call; every other
-/// create, and every Retry of a key first sent on the relay, stays on the relay and its approval. The server keeps
-/// each key per caller, so a key never changes route: only a fresh key picks one.
+/// A create that asks the person nothing (their own gesture, or a start from the CLI, MCP or an agent that no policy asks
+/// about) goes straight to the Cloud API as the person, in one call; one that must ask them first, and every Retry of a key
+/// first sent on the relay, stays on the relay and its approval. The server keeps each key per caller, so a key never
+/// changes route: only a fresh key picks one. The rules are Rust's (cmux-cloud-start-core `create_start`).
 @Suite struct CloudPersonCreateTests {
     // MARK: The route
 
@@ -13,8 +14,26 @@ import Testing
         #expect(CloudMachineRequest().createRoute(personsOwnCreate: true, team: "team_a") == .direct)
     }
 
-    @Test func anAgentsScriptsOrCLIsCreateNeverGoesDirect() {
-        // Not the person's own gesture (an agent, a script, the CLI, a socket run, an agent's card nobody clicked).
+    /// Every entry point's create asks the same question (Leo, 2026-12-01, on a CLI chat that took minutes where the
+    /// app's took 32 s: "creating a machine in gui is not that slow? i think? so what's happening?"): the app's own
+    /// gesture, and a CLI, MCP or agent start that runs as the person or that no policy asks about, all go as the person.
+    @Test func everyEntryPointThatAsksThePersonNothingGoesAsThem() {
+        let core = CloudStartCore()
+        // The composer's Send, New Cloud Machine, Settings' machine: the person's gesture.
+        #expect(core.createGoesAsPerson(startedByPerson: true, policyAsksFirst: false, directAllowed: true))
+        #expect(core.createGoesAsPerson(startedByPerson: true, policyAsksFirst: true, directAllowed: true))
+        // `cmux chat --on vm:new`, `cmux cloud start-session`, the MCP tools, an agent's start: delegated, so as the person.
+        #expect(core.createGoesAsPerson(startedByPerson: CloudStartCore().startsAsPerson(byPerson: false, delegated: true), policyAsksFirst: false, directAllowed: true))
+        // `cmux cloud new-machine`, `cmux vm new`: a socket run no policy asks about.
+        #expect(core.createGoesAsPerson(startedByPerson: false, policyAsksFirst: false, directAllowed: true))
+        // The person asked to be asked first: the relay, whose hold is that question.
+        #expect(!core.createGoesAsPerson(startedByPerson: false, policyAsksFirst: true, directAllowed: true))
+        // A ledger that keeps no route, or a start whose direct call was refused: the relay.
+        #expect(!core.createGoesAsPerson(startedByPerson: true, policyAsksFirst: false, directAllowed: false))
+    }
+
+    @Test func aCreateThatMustAskThePersonFirstStaysOnTheRelay() {
+        // Not as the person: a create whose confirmation they have not answered (an agent's or a script's under "ask me first").
         #expect(CloudMachineRequest().createRoute(personsOwnCreate: false, team: "team_a") == .relay)
         var sent = CloudMachineRequest()
         sent.wasSent = true
