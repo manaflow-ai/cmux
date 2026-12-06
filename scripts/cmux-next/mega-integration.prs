@@ -45,7 +45,7 @@
 74148  # Point at Element removed from menus
 74149  # one Appearance row in chat menu
 74271  # menu bar menu drops Message the Chief / Start Agent
-74916  # shortcut hints in tooltips and menus
+74916  # live shortcut keys in tooltips and menus (a1479)
 74767  # hold Cmd shows Ctrl hints
 74171  # palette top vs pin (step A, before #74170)
 74170  # palette toggle titles
