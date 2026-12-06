@@ -27,15 +27,10 @@ export function DevBuildCard({ link }: { link: DevBuildLink }) {
   const failed = state?.dot === "failed";
   const className = `cv-devbuild${state?.busy ? " is-busy" : ""}${failed ? " is-failed" : ""}`;
   return (
-    <a
-      className={className}
-      href={link.url}
-      target="_blank"
-      rel="noreferrer"
-    >
+    <a className={className} href={link.url} target="_blank" rel="noreferrer">
       <span className="cv-devbuild__body ui-glass" data-glass-level="chip">
         <span className="cv-devbuild__tile" aria-hidden="true">
-          <Icon name={failed ? "status.warning" : "package"} size={15} />
+          <Icon name={failed ? "status.warning" : "package"} size={16} />
         </span>
         <span className="cv-devbuild__text">
           <span className="cv-devbuild__title">{title}</span>
