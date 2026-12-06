@@ -1,0 +1,13 @@
+{
+  "caption": "Right-click a tab: each row that has a keyboard shortcut shows it, as you set it.",
+  "frameInterval": 0.25,
+  "menus": true,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A workspace", "cmux": ["workspace", "new", "--name", "app"], "wait": 1.5},
+    {"title": "Show it", "cmux": ["workspace", "name:app", "focus"], "wait": 1},
+    {"title": "Right-click its tab: the rows show their keys", "rpc": {"method": "debug.object_menu", "params": {"menu": "tab"}}, "wait": 2, "clip": true},
+    {"title": "Close the menu", "rpc": {"method": "debug.object_menu", "params": {"dismiss": true}}, "wait": 0.5}
+  ],
+  "crop": [0, 0, 0.6, 0.7]
+}

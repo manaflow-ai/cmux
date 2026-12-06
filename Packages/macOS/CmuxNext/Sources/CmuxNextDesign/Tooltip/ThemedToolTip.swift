@@ -71,7 +71,7 @@ final class TooltipTracker: NSResponder {
     var shortcut: String? {
         if let fixedShortcut { return fixedShortcut }
         guard region == nil, let view, let action = Self.action(of: view) else { return nil } // a region has its own text
-        return ActionShortcuts.shared.keys(for: action)
+        return DesignSettings.shared.actionShortcuts.keys(for: action)
     }
 
     static func whole(of view: NSView) -> TooltipTracker? { trackers.object(forKey: view)?.whole }

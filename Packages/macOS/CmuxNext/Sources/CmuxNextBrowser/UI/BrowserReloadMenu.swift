@@ -33,7 +33,7 @@ final class BrowserReloadMenu: NSObject {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             (item.target, item.representedObject) = (target, target)
             item.image = NSImage.menuSymbol(symbol)
-            ActionShortcuts.shared.show(id, on: item) // the action's key as bound now (⌘R, ⇧⌘R)
+            DesignSettings.shared.actionShortcuts.show(id, on: item) // the action's key as bound now (⌘R, ⇧⌘R)
         }
         return menu.themeRows(in: scope)
     }

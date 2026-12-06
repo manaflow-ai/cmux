@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 
 /// One way a menu row shows its action's key (Lawrence 2026-12-04: "every single tooltip and context menu ... render
 /// the proper keyboard shortcut ... must handle if user has a custom keyboard shortcut too"). Every registry row (the
@@ -15,7 +16,7 @@ extension ActionRegistry {
         // A numbered family (`⌘1…9`) never holds a key equivalent, even bound to one key: its key carries a digit
         // argument the menu row cannot pass (a row with ⌃⌘0 would run it with none).
         let family = descriptor(for: id)?.shortcutFamily != nil
-        if !family, let shortcut = effectiveShortcut(for: id), shown == shortcut.displayString {
+        if !family, let shortcut = shownShortcut(for: id), shown == shortcut.displayString {
             (item.keyEquivalent, item.keyEquivalentModifierMask) = (shortcut.key, shortcut.modifiers)
             setShortcutBadge(nil, on: item)
         } else {
@@ -46,6 +47,29 @@ extension ActionRegistry {
             guard item.action == #selector(ActionMenuTarget.performAction(_:)), let raw = item.representedObject as? String else { continue }
             showShortcut(of: ActionID(rawValue: raw), on: item)
         }
+    }
+
+    /// Keeps `menu`'s keys the bindings as they are now: the menu bar is built once, so on each rebind (Settings >
+    /// Keyboard Shortcuts, cmux.json, keybindings.json) its rows draw their new keys with no restart
+    /// (``refreshShortcuts(in:)``). One menu at a time: a new call (the menu bar replaced) cancels the last.
+    /// task-owner: this registry (``menuShortcutsTask``); event-driven (Observation).
+    @discardableResult
+    public func followShortcuts(in menu: NSMenu) -> Task<Void, Never> {
+        let bindings = ObservationStream({ [weak self] () -> ObservationTrigger<Int> in
+            self?.readBindings()
+            return ObservationTrigger(0)
+        })
+        menuShortcutsTask?.cancel()
+        let task = Task { [weak menu, weak self] in
+            // The first value too: a rebind between the build and this task's first read (cmux.json applied at launch)
+            // would be lost if the first were skipped as "the keys the menu was built with".
+            for await _ in bindings {
+                guard let menu, let self else { return }
+                self.refreshShortcuts(in: menu)
+            }
+        }
+        menuShortcutsTask = task
+        return task
     }
 
     /// Reads every binding a key shown in a menu depends on (overrides, chords, alternates, keybindings.json layers,

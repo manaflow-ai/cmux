@@ -12,7 +12,7 @@ import Testing
     enum Variant: String, CaseIterable {
         /// Base: the subtitle runs under the shortcut column and the shortcut draws on it.
         case today
-        /// Chosen: a row that shows a reason shows no shortcut (`ActionTargetTitles.hideShortcut`).
+        /// Chosen: a row that shows a reason shows no shortcut (`ActionRegistry.hideShortcut(on:)`).
         case hideShortcut
         /// The reason wraps at the widest title, so it ends before the shortcut column.
         case wrapBeforeShortcut

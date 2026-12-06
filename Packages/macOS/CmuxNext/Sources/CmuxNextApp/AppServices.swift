@@ -740,8 +740,7 @@ final class AppServices {
         _ = emptyWorkspaces  // built here, as before
         cache.sessionDelegate = terminalDelegate
         cache.pageRequests.services = self
-        _ = keyRouter  // built here, as before
-        keyRouter.services = self
+        keyRouter.services = self  // built here, as before
         keyRouter.whichKey = WhichKeyController()
         cache.keyRouter = keyRouter
         cache.onPageFocusRequest = { [weak self] key in self?.returnFocusToPage(key) }
@@ -767,10 +766,7 @@ final class AppServices {
         cache.makeExtensionMenuHandler = { [weak self] key in self.map { ExtensionMenuRouter(services: $0, tabKey: key) } }
         cache.onDevToolsChange = { [weak self] key, state, focused in self?.devToolsDidChange(key, state: state, focused: focused) }
         registry.menuKeyEquivalentGate = { [weak self] id in self?.keyRouter.allowsMenuKeyEquivalent(id) ?? true }
-        // Every tooltip's key (`themedToolTipAction`) and hand-built menu row's key is its action's binding now, read as it
-        // shows: overrides, cleared keys and chords included, with no copy of a binding kept in a control.
-        ActionShortcuts.shared.display = { [weak registry] id in registry?.shortcutDisplay(for: ActionID(rawValue: id)) }
-        ActionShortcuts.shared.showOnMenuItem = { [weak registry] id, item in registry?.showShortcut(of: ActionID(rawValue: id), on: item) }
+        DesignSettings.shared.actionShortcuts.install(display: { [weak registry] in registry?.shortcutDisplay(for: ActionID(rawValue: $0)) }, menuRow: { [weak registry] in registry?.showShortcut(of: ActionID(rawValue: $0), on: $1) })
         let inputDispatch = inputDispatch
         (NSApp as? CmuxApplication)?.inputDispatch = inputDispatch
         registry.dispatchingInputEvent = { inputDispatch.event }

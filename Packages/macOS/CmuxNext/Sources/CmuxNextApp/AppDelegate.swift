@@ -66,8 +66,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var ghosttyKeybinds: GhosttyKeybindSync?
     /// Watches the exact Ghostty files libghostty loaded and reloads them live.
     private var ghosttyConfigLiveReload: GhosttyConfigLiveReload?
-    /// Redraws the menu bar's keys on each rebind (`MainMenu.followShortcuts`).
-    private var menuShortcuts: Task<Void, Never>?
     /// The system's handler for other apps' sign-ins (`WebAuthSessionHandler`, which owns their broker).
     private var webAuthHandler: WebAuthSessionHandler?
     private var immersiveLaunchCurtain: ImmersiveLaunchCurtain?
@@ -325,9 +323,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let stop: @MainActor () -> Bool = { [weak services] in services?.windows.isTerminating ?? true }, mark: @MainActor @Sendable (String) -> Void = { DebugTimings.markLaunch($0) }
         firstFrame.afterOpen(stop: stop, [{ [weak self, weak services] in mark("after_open.cloud_start"); self?.cloudContext = services?.startCloud(); mark("after_open.cloud_done"); mark("after_open.home_start"); services?.home.start(); mark("after_open.home_done") }])
         // The menu bar is built after the first frame (next-launch-instant); its readers are nil-safe (TerminalKeyEquivalent, DebugKey).
-        firstFrame.afterOpen(stop: stop, mark: mark, ["menu": { [weak self, weak services] in if let services { let menu = MainMenu.make(registry: services.registry, customizations: CustomizationsMenu.item(registry: services.registry,
-            settings: { [weak services] in services?.settings }, openAll: { [weak services] in try? services?.settingsWindow.show(section: nil, route: SettingsDeepLink.customizeRoute) }))
-            NSApp.mainMenu = menu; self?.menuShortcuts?.cancel(); self?.menuShortcuts = MainMenu.followShortcuts(of: menu, registry: services.registry) } },
+        firstFrame.afterOpen(stop: stop, mark: mark, ["menu": { [weak services] in if let services { let menu = MainMenu.make(registry: services.registry, customizations: CustomizationsMenu.item(registry: services.registry,
+            settings: { [weak services] in services?.settings }, openAll: { [weak services] in try? services?.settingsWindow.show(section: nil, route: SettingsDeepLink.customizeRoute) })); NSApp.mainMenu = menu; services.registry.followShortcuts(in: menu) } },
             // SSH, server reach, the updater, ...; Labs > Live Code starts its watcher with them. Then the binding checks, after
             // AppActions.bindDeferred (a whenOpen waiter, so already run).
             "non_paint_services": { [weak services] in if let services { services.startNonPaintServices(); services.liveCode.labsSwitch(services.settings?.snapshot.liveCode == true) } },
