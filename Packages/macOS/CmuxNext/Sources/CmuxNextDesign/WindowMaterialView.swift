@@ -55,9 +55,9 @@ public final class WindowMaterialView: NSView {
     /// inactive (Leo 2026-10-21: "on itself? that should never happen"); a window whose family
     /// never held the keyboard (opening, tests, snapshots) shows the glass alone.
     private var resignedKey: Bool { keyFamily?.isInactive ?? false }
-    /// The art layer (tests read what it shows): the whole image aspect-filled over the whole
-    /// view, centered, like a macOS wallpaper. Its frame autoresizes with the window, so nothing
-    /// is computed per size and nothing jumps while resizing.
+    /// The art layer (tests read what it shows): the whole image (a side-framed work's painting)
+    /// aspect-filled over the whole view, centered, like a macOS wallpaper. Its frame autoresizes
+    /// with the window, so nothing is computed per size and nothing jumps while resizing.
     let artView = NSView()
     /// Adjust Background…'s live placement while the person drags or zooms; nil shows the setting's
     /// (`WindowMaterialView+Placement.swift`).
@@ -69,6 +69,8 @@ public final class WindowMaterialView: NSView {
     /// The art's own gravity and placement while a placement draws it (nil: none does), put back
     /// when it ends.
     var unplacedArtLook: (gravity: CALayerContentsGravity, placement: NSView.LayerContentsPlacement)?
+    /// The shown picture's unplaced part (``BackdropArt/workRect``), set with it (``showArt(_:)``).
+    var shownWork = BackdropWorkFill.whole
     /// Follows `appearance.backgroundPlacement` (``DesignSettings/backgroundPlacements``).
     var placementWatch: Task<Void, Never>?
     /// Whether this backdrop fills its window, edge to edge (a window's backdrop, not a pane's own
@@ -107,7 +109,7 @@ public final class WindowMaterialView: NSView {
     public let videoView: BackdropVideoView
     /// A living wallpaper over the art (its still), drawn every frame while seen (``BackdropShaderView``).
     public let shaderView: BackdropShaderView
-    private(set) var artImage: NSImage? {
+    var artImage: NSImage? {
         didSet {
             guard artImage !== oldValue else { return }
             artLight = artImage.flatMap(images.lightField(of:))
@@ -461,14 +463,6 @@ public final class WindowMaterialView: NSView {
         let shown = (applied.backdrop.selection ?? applied.backdrop.art.map(BackdropSelection.art))?.resolved(dark: loadedDark)
         guard shown == nil || shown == .desktop else { return }
         apply(applied.backdrop, tint: applied.tint)
-    }
-
-    func showArt(_ image: NSImage?) {
-        artImage = image
-        artView.layer?.contents = artContents(for: image)
-        artView.isHidden = hidesArt || artImage == nil
-        applyPlacement()
-        noteGlassSourceChange()
     }
 
     /// Blurs the art and the video or live wallpaper over it by `radius` points (``WindowBackdrop/artBlurRadius``);

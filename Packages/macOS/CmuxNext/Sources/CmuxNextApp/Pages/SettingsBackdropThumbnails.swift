@@ -66,7 +66,9 @@ final class SettingsBackdropThumbnails: PageDynamicResourceSource {
         // which only the main actor can resolve, draws here.
         let data: Data?
         if let url = selection.thumbnailURL {
-            data = await Task.detached { Self.thumbnail(at: url) }.value
+            // A side-framed work's tile shows what the window shows: its painting, filled.
+            let work = if case .art(let art) = selection { art.workRect } else { BackdropWorkFill.whole }
+            data = await Task.detached { BackdropImageStore.thumbnailPNG(at: url, work: work) }.value
         } else {
             data = await selection.image().flatMap(Self.thumbnail)?.pngDataOffMain()
         }
@@ -80,16 +82,6 @@ final class SettingsBackdropThumbnails: PageDynamicResourceSource {
         guard let currentChoices else { return false }
         allowed = Set(currentChoices().map(\.id))
         return allowed.contains(id)
-    }
-
-    /// A PNG at most 240 pixels wide of the image file at `url`, decoded by ImageIO at that size;
-    /// a video's first frame.
-    nonisolated static func thumbnail(at url: URL) -> Data? {
-        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                       kCGImageSourceThumbnailMaxPixelSize: 240] as CFDictionary
-        guard let image = AppleWallpapers.isVideo(url.path) ? BackdropImageStore.poster(url, maxPixelSize: 240)
-            : CGImageSourceCreateWithURL(BackdropShaderRenderer.prepared(url) as CFURL, nil).flatMap({ CGImageSourceCreateThumbnailAtIndex($0, 0, options) }) else { return nil }
-        return image.pngData()
     }
 
     /// A 240-point-wide image, encoded as PNG off the main actor by the caller (the grid shows tiles about 112 points wide on a 2x display).
