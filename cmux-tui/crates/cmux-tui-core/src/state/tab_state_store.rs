@@ -265,8 +265,7 @@ pub(crate) struct TabStateUpdate {
     /// an SF Symbol name, ICON-PICKER-ALL-EMOJI-AND-SF-SYMBOLS, or a stored
     /// `image:`/`svg:` asset, `icon-assets-v1`, checked by `state_update_tab`).
     pub(crate) icon: Option<Option<String>>,
-    /// The tab's own color (`tab-color-v1`): a palette token or `#RRGGBB[AA]`, the shapes a
-    /// screen or workspace color takes; `Some(None)` clears it.
+    /// The tab's own color (`tab-color-v1`): one of the nine palette tokens; `Some(None)` clears it.
     pub(crate) color: Option<Option<String>>,
     /// The device a browser tab emulates (`browser.tab.emulate`,
     /// `browser.tab.emulate.clear`), resolved in the writing transaction.
@@ -308,7 +307,13 @@ impl TabStateUpdate {
             crate::workspace_registry::presentation_store::validate_icon_value(icon)?;
         }
         if let Some(Some(color)) = &self.color {
-            crate::workspace_registry::presentation_store::validate_presentation_color(color)?;
+            // The nine palette tokens only: the tab draws a palette color's glass tint.
+            let palette = crate::workspace_registry::presentation_store::TAB_GROUP_COLORS;
+            anyhow::ensure!(
+                palette.contains(&color.as_str()),
+                "bad request: tab color must be one of {}",
+                palette.join(", ")
+            );
         }
         if let Some(Some(reason)) = &self.attention {
             anyhow::ensure!(

@@ -1,8 +1,8 @@
 use super::*;
 
 /// `tab-color-v1`: a tab_state table from an older build gains the color column (twice is a no-op);
-/// a color alone keeps the tab's row, a clear deletes the emptied row, and a value that is no palette
-/// token or `#RRGGBB[AA]` is refused before it is written.
+/// a color alone keeps the tab's row, a clear deletes the emptied row, and a value that is not one of the
+/// nine palette tokens is refused before it is written.
 #[test]
 fn a_tab_color_column_is_added_kept_alone_and_cleared() {
     let mut connection = Connection::open_in_memory().unwrap();
@@ -41,13 +41,8 @@ fn a_tab_color_column_is_added_kept_alone_and_cleared() {
         connection.query_row("SELECT COUNT(*) FROM tab_state", [], |row| row.get(0)).unwrap();
     assert_eq!(rows, 0, "a cleared color leaves no empty row");
 
-    for bad in ["Purple", "#12345", "red;", ""] {
+    for bad in ["Purple", "#7C3AED", "magenta", "red;", ""] {
         let update = TabStateUpdate { color: Some(Some(bad.into())), ..Default::default() };
         assert!(update.validate().is_err(), "{bad:?} must be refused");
     }
-    assert!(
-        TabStateUpdate { color: Some(Some("#7C3AED".into())), ..Default::default() }
-            .validate()
-            .is_ok()
-    );
 }

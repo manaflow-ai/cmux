@@ -37,7 +37,7 @@ public struct SessionStateMirror: Sendable, Hashable {
         public var markedUnread: Bool
         /// An agent needs the person to act in this tab (`extra.attention`, tab-attention-v1), or nil.
         public var attention: TabAttention?
-        /// The tab's own color (`extra.color`, tab-color-v1): a group palette token or `#RRGGBB`, or nil.
+        /// The tab's own color (`extra.color`, tab-color-v1): a palette token, or nil.
         public var color: String?
 
         public init(zoom: Double? = nil, back: [String] = [], forward: [String] = [], icon: String? = nil,

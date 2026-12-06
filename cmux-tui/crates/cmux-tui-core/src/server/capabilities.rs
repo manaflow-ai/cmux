@@ -14,7 +14,7 @@ use crate::server::page_listener::MuxPageListenerExt;
 /// (mux/browser_tab_create.rs). The CLI sends it only to a daemon that says so.
 pub const TAB_CREATE_BROWSER_AFTER_CAPABILITY: &str = "tab-create-browser-after-v1";
 
-/// A tab's own color: `color` (a palette token or `#RRGGBB[AA]`, or null to clear) on
+/// A tab's own color: `color` (one of the nine palette tokens, or null to clear) on
 /// `tab.update` and the tab resource's `extra.color`. The app draws it as the same glass tint
 /// as a colored screen or workspace row.
 const TAB_COLOR_CAPABILITY: &str = "tab-color-v1";

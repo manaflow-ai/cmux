@@ -130,7 +130,7 @@ Unread) on any tab, separate from notification markers. The daemon keeps it on
 the tab record until a frontend clears it, which the Mac app does when the tab
 comes into view.
 
-`tab-color-v1` adds `color` (a group palette token or `#RRGGBB`, or null to
+`tab-color-v1` adds `color` (one of the nine palette tokens, or null to
 clear) to `tab.update` and, while set, `color` to the tab's `extra`. The Mac
 app draws it as the tab's glass tint, the one a colored screen or workspace
 row draws.

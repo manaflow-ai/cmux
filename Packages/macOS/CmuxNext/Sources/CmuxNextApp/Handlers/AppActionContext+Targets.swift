@@ -169,6 +169,12 @@ extension AppActionContext {
         invocation.actsOnTabSelection || explicitTarget(invocation, kinds: [.tab]) == nil ? pane.stripModel.actingTabs(for: id) : [id]
     }
 
+    /// The daemon tabs a tab action on `tab` acts on (``actingTabs(_:_:_:)``), as models.
+    func actingTabModels(_ invocation: ActionInvocation, _ tab: TabModel) -> [TabModel] {
+        guard let pane = services.locateTab(model: tab).flatMap({ services.paneController(for: $0.1) }) else { return [tab] }
+        return actingTabs(invocation, pane, StripTabID(tab.id)).compactMap { pane.tab($0) }
+    }
+
     /// The daemon tabs Move Tab to New Workspace or Window takes for `tab`: on one of several
     /// selected tabs, every selected tab that may move, in strip order (`tab` among them); else `tab`.
     func movingTabs(_ invocation: ActionInvocation, _ tab: TabModel) -> [TabModel] {

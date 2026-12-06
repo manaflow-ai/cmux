@@ -34,12 +34,10 @@ enum TabIconHandlers {
             guard let target = target(invocation, ctx) else { return }
             change(target, to: nil, origin: invocation.origin, ctx)
         })
-        // The tab's own color (tab-color-v1), drawn as a colored screen's glass tint: shown on this turn, settled by the record.
+        // The tab's own color (tab-color-v1): on one of several selected tabs, every selected tab, as Pin.
         registry.bindColorFamily("tab", colors: GroupColor.allCases.map(\.rawValue), invalid: { RefusalStrings.colorArgumentRequired },
-                                 target: { target($0, ctx).flatMap { ctx.require(DaemonCapability.tabColor.rawValue, on: $0.daemon) ? $0 : nil } }) { tab, color, _ in
-            tab.daemon.intentEffect("tab.update", .setTabColor(surface: tab.tab.surface, color: color)) { [resource = tab.resource] in
-                try await $0.state.updateTabRecord(resource, color: color.map(FieldUpdate.set) ?? .clear)
-            }
+                                 target: { target($0, ctx).flatMap { ctx.require(DaemonCapability.tabColor.rawValue, on: $0.daemon) ? $0 : nil } }) {
+            $0.daemon.setTabColors(ctx.actingTabModels($2, $0.tab), $1)
         }
     }
 

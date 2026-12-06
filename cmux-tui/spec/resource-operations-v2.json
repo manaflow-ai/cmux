@@ -42445,7 +42445,7 @@
                 "name": "string"
               }
             },
-            "description": "tab-color-v1: the tab's own color, a group palette token (grey, blue, red, yellow, green, pink, purple, cyan, orange) or #RRGGBB; null clears it. Shown as the tab's extra.color on every client, which draw it as the tab's glass tint."
+            "description": "tab-color-v1: the tab's own color, one of the nine palette tokens (grey, blue, red, yellow, green, pink, purple, cyan, orange); null clears it. Any other value is refused. Shown as the tab's extra.color on every client, which draw it as the tab's glass tint."
           },
           "marked_unread": {
             "required": false,

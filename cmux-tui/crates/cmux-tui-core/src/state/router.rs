@@ -340,7 +340,7 @@ pub(crate) fn dispatch(
                 forward: fields.contains_key("forward").then(|| strings(fields, "forward")),
                 owner: string(fields, "owner"),
                 icon: nullable_string(fields, "icon"),
-                color: nullable_string(fields, "color"),
+                color: nullable_reason(fields, "color")?,
                 emulation: None,
                 marked_unread: optional_bool(fields, "marked_unread")?,
                 attention: nullable_reason(fields, "attention")?,
