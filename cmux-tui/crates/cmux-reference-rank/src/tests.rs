@@ -9,7 +9,7 @@ fn index() -> Index {
         "RFD 0267: Move to Cloud and Bring Back on AutoCloud's handoff",
     );
     index.put("manaflow-ai/cmux", 3448, "Export current workspace layout to project config");
-    index.put("acme/platform", 3448, "cloud own-host: every pool of an isolate shares");
+    index.put("acme/platform", 3448, "cloud hosts: every pool of an isolate shares");
     index.put(
         "someone/dev-notes",
         19225,
