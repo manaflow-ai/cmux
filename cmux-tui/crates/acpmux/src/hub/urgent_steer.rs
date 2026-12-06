@@ -12,6 +12,11 @@
 //! at most. Stop condition: the steer was read or answered, the turn ended or changed, or the
 //! agent went. Cleanup: the hub's scope owns the task, so it ends with the hub; it holds only
 //! the session, which the hub holds anyway.
+//!
+//! A step with a tool call open is not hung: it is left running (`unlessCallsOpen`), and the
+//! steer is read at the call's result. Stopping it made Claude Code end the call as "User
+//! rejected tool use", which the chat drew as Denied though no person denied it (Leo,
+//! 2026-12-06: "these are always false").
 
 use super::*;
 use std::time::Duration;
@@ -60,11 +65,15 @@ impl Hub {
                 let (Some(child), Some(sid)) = (child, session.read_meta(|m| m.agent_session_id.clone())) else {
                     return;
                 };
-                let ask = child.request(method::MUX_STEP_NOW, json!({"sessionId": sid}));
-                let stopped = matches!(
-                    tokio::time::timeout(STEP_NOW_WAIT, ask).await,
-                    Ok(Ok(v)) if v["interrupted"] == true
-                );
+                let params = json!({"sessionId": sid, "unlessCallsOpen": true});
+                let ask = child.request(method::MUX_STEP_NOW, params);
+                let answer = tokio::time::timeout(STEP_NOW_WAIT, ask).await;
+                if matches!(&answer, Ok(Ok(v)) if v["callsOpen"] == true) {
+                    // A tool call is open: the step is not hung, and the steer is read at its result.
+                    tracing::info!(session = %session.id, turn = %turn_id, step, "a blocker's steer sat unread behind an open tool call; left the step running");
+                    continue;
+                }
+                let stopped = matches!(answer, Ok(Ok(v)) if v["interrupted"] == true);
                 tracing::warn!(session = %session.id, turn = %turn_id, step, stopped, "a blocker's steer sat unread; stopped the agent's step for it");
                 hub.append(
                     &session,

@@ -117,6 +117,35 @@ fn shell(id: &str, background: bool) -> Value {
     json!({"type": "tool_use", "id": id, "name": "Bash", "input": {"command": "sleep 600", "run_in_background": background}})
 }
 
+/// A blocker's steer (`unlessCallsOpen`) never stops a step with a tool call open, of any tool:
+/// Claude Code would end the call as the person's rejection. With no call open (a hung model
+/// request, or the call's result came) it stops the step.
+#[tokio::test]
+async fn a_blockers_steer_never_stops_an_open_call() {
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    let read = json!({"type": "tool_use", "id": "toolu_read", "name": "Read", "input": {"file_path": "/tmp/x"}});
+    turn_with(&t, read).await;
+    let steer = json!({"steer": true});
+    let Outbound::Lines(_) = t.outbound(&prompt(2, "reply PINEAPPLE", steer)).await else {
+        panic!()
+    };
+    let urgent = Message::request(
+        9,
+        method::MUX_STEP_NOW,
+        json!({"sessionId": "acp-1", "unlessCallsOpen": true}),
+    );
+    let Outbound::Reply(reply) = t.outbound(&urgent).await else { panic!("it stopped the call") };
+    let said = answer(&[reply], 9).unwrap();
+    assert_eq!(said["interrupted"], false, "{said}");
+    assert_eq!(said["callsOpen"], true, "{said}");
+    let result = json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_read", "content": "x"}]}});
+    t.inbound(&result).await;
+    let Outbound::Lines(written) = t.outbound(&urgent).await else {
+        panic!("a step with no call open was not stopped")
+    };
+    assert!(written.iter().any(is_interrupt), "{written:?}");
+}
+
 #[tokio::test]
 async fn a_steer_sent_now_never_stops_a_foreground_subagent() {
     for work in [agent("toolu_fg", false)] {

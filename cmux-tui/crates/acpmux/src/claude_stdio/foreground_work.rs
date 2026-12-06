@@ -14,6 +14,7 @@ use super::*;
 impl Translator {
     /// Notes a tool call of the chat's own turn as it comes (`inbound.rs`).
     pub(super) async fn foreground_call(&self, name: &str, id: &str, input: &Value) {
+        self.open_calls.lock().await.insert(id.to_owned());
         if matches!(name, "Bash" | "Agent" | "Task")
             && input.get("run_in_background") != Some(&Value::Bool(true))
         {
@@ -24,11 +25,19 @@ impl Translator {
     /// The result of tool call `id` came: it runs no more.
     pub(super) async fn foreground_done(&self, id: &str) {
         self.foreground_since.lock().await.remove(id);
+        self.open_calls.lock().await.remove(id);
     }
 
     /// The turn ended: none of its calls runs.
     pub(super) async fn foreground_ended(&self) {
         self.foreground_since.lock().await.clear();
+        self.open_calls.lock().await.clear();
+    }
+
+    /// Whether a tool call of the chat's own, of any tool, waits for its result: Claude Code's
+    /// `interrupt` would end it as "User rejected tool use" though no person rejected it.
+    pub(super) async fn calls_open(&self) -> bool {
+        !self.open_calls.lock().await.is_empty()
     }
 
     /// [`FOREGROUND_WORK`]'s answer: the calls still in the foreground, a shell not moved and a
