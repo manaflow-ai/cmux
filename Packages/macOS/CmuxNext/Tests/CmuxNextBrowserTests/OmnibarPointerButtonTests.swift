@@ -63,6 +63,24 @@ struct OmnibarPointerButtonTests {
         withExtendedLifetime(host) {}
     }
 
+    /// A density re-run that leaves the button's side alone keeps its glyph: a new image made the toolbar's
+    /// ink-centered glyph view draw and scan its bitmaps again, in every button of every window at each token change
+    /// (Sentry NEXT Nightly 2026-12-04, 0.6-5 s main-thread hangs under `DensityBinding.start`). A new icon still draws.
+    @Test func aDensityReRunWithTheSameSideKeepsTheGlyph() {
+        for toolbar in [true, false] {
+            let button = ChromeIconButton(icon: .navPreviousMatch, label: "Back", action: nil, target: nil, toolbar: toolbar)
+            let host = row(with: button)
+            defer { host.window.closeAfterTest() }
+            let glyph = button.drawnGlyph
+            #expect(glyph != nil)
+            button.viewDidChangeBackingProperties()
+            #expect(button.drawnGlyph === glyph)
+            button.setIcon(.navForward, label: "Forward")
+            #expect(button.drawnGlyph != nil && button.drawnGlyph !== glyph)
+            withExtendedLifetime(host) {}
+        }
+    }
+
     @Test func anExtensionButtonShowsTheArrow() {
         let button = ExtensionActionButton(actionID: "test-extension")
         let host = row(with: button)

@@ -28,12 +28,15 @@ public nonisolated struct MemoryPressureReport: Sendable, Equatable {
 
     public let kind: Kind
     public let footprintMegabytes: Int
+    public let treeFootprintMegabytes: Int
     public let topOwners: [MemoryPressureOwner]
     public let uptimeNanos: UInt64
 
-    public init(kind: Kind, footprintMegabytes: Int, topOwners: [MemoryPressureOwner], uptimeNanos: UInt64) {
+    public init(kind: Kind, footprintMegabytes: Int, treeFootprintMegabytes: Int? = nil, topOwners: [MemoryPressureOwner],
+                uptimeNanos: UInt64) {
         self.kind = kind
         self.footprintMegabytes = max(0, footprintMegabytes)
+        self.treeFootprintMegabytes = max(self.footprintMegabytes, treeFootprintMegabytes ?? 0)
         self.topOwners = Array(topOwners.prefix(8))
         self.uptimeNanos = uptimeNanos
     }
@@ -53,6 +56,7 @@ public nonisolated struct MemoryPressureReport: Sendable, Equatable {
         event.tags = ["memory_event": kind.rawValue]
         event.extra = [
             "footprint_mb": footprintMegabytes,
+            "tree_footprint_mb": treeFootprintMegabytes,
             "top_owners": topOwners.map(\.eventValue),
             "uptime_nanos": uptimeNanos,
         ]
@@ -62,12 +66,17 @@ public nonisolated struct MemoryPressureReport: Sendable, Equatable {
 
 /// A process-tree footprint sample. It contains no paths or command lines.
 public nonisolated struct MemoryPressureSnapshot: Sendable, Equatable {
+    /// The app process's own footprint.
     public let footprintMegabytes: Int
+    /// The app and every descendant (Chromium helpers, renderers) together. Nil means the app process only.
+    public let treeFootprintMegabytes: Int
     public let topOwners: [MemoryPressureOwner]
     public let uptimeNanos: UInt64
 
-    public init(footprintMegabytes: Int, topOwners: [MemoryPressureOwner], uptimeNanos: UInt64) {
+    public init(footprintMegabytes: Int, treeFootprintMegabytes: Int? = nil, topOwners: [MemoryPressureOwner],
+                uptimeNanos: UInt64) {
         self.footprintMegabytes = max(0, footprintMegabytes)
+        self.treeFootprintMegabytes = max(self.footprintMegabytes, treeFootprintMegabytes ?? 0)
         self.topOwners = Array(topOwners.prefix(8))
         self.uptimeNanos = uptimeNanos
     }
@@ -93,8 +102,9 @@ public nonisolated struct MemoryPressureSnapshot: Sendable, Equatable {
                                  footprintMegabytes: Int($0.physFootprint / 1_048_576))
         }
         let footprint = app.map { Int($0.physFootprint / 1_048_576) } ?? 0
+        let tree = Int(samples.reduce(UInt64(0)) { $0 &+ $1.physFootprint } / 1_048_576)
         let uptime = app?.uptimeNanos ?? clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-        return Self(footprintMegabytes: footprint, topOwners: Array(owners), uptimeNanos: uptime)
+        return Self(footprintMegabytes: footprint, treeFootprintMegabytes: tree, topOwners: Array(owners), uptimeNanos: uptime)
     }
 }
 
@@ -137,11 +147,17 @@ public final class MemoryPressureReporter: Sendable {
 
     public static let defaultHighFootprintMegabytes = 4 * 1024
     public static let highFootprintEnvironmentKey = "CMUX_NEXT_MEMORY_FOOTPRINT_MB"
+    /// The least the app's process tree must hold for the kernel's *warning* level to be reported. The warning is
+    /// system-wide: on a Mac that other apps fill, it fires while cmux holds a few hundred megabytes, and such a report
+    /// names nothing in cmux to fix (Sentry CMUXTERM-MACOS-4ZYA, 2026-12: one Mac, every report a 1.4-1.8 GB tree).
+    /// Critical is always reported.
+    public static let defaultWarningTreeFloorMegabytes = 2 * 1024
 
     private let isEnabled: @Sendable () -> Bool
     private let sink: Sink
     private let limiter: Mutex<MemoryPressureRateLimiter>
     private let highFootprintMegabytes: Int
+    private let warningTreeFloorMegabytes: Int
     private let uptime: @Sendable () -> UInt64
     #if DEBUG || CMUX_BENCH_HOOKS
     // Lock carve-out: counted on the main actor (each level handed out), read by the debug socket. O(1) sections.
@@ -155,17 +171,20 @@ public final class MemoryPressureReporter: Sendable {
                              limiter: MemoryPressureRateLimiter = MemoryPressureRateLimiter(),
                              highFootprintMegabytes: Int = MemoryPressureReporter.highFootprintThreshold()) {
         self.init(limiter: limiter, isEnabled: { reporter.isStarted }, highFootprintMegabytes: highFootprintMegabytes,
+                  warningTreeFloorMegabytes: MemoryPressureReporter.defaultWarningTreeFloorMegabytes,
                   sink: { reporter.reportMemoryPressure($0) })
     }
 
     public init(limiter: MemoryPressureRateLimiter = MemoryPressureRateLimiter(),
                 isEnabled: @escaping @Sendable () -> Bool,
                 highFootprintMegabytes: Int = MemoryPressureReporter.defaultHighFootprintMegabytes,
+                warningTreeFloorMegabytes: Int = 0,
                 sink: @escaping Sink,
                 uptime: @escaping @Sendable () -> UInt64 = { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }) {
         self.limiter = Mutex(limiter)
         self.isEnabled = isEnabled
         self.highFootprintMegabytes = max(1, highFootprintMegabytes)
+        self.warningTreeFloorMegabytes = max(0, warningTreeFloorMegabytes)
         self.sink = sink
         self.uptime = uptime
     }
@@ -211,7 +230,9 @@ public final class MemoryPressureReporter: Sendable {
         case .critical: .critical
         }
         if level == .normal, snapshot.footprintMegabytes < highFootprintMegabytes { return false }
+        if level == .warning, snapshot.treeFootprintMegabytes < warningTreeFloorMegabytes { return false }
         return send(MemoryPressureReport(kind: kind, footprintMegabytes: snapshot.footprintMegabytes,
+                                         treeFootprintMegabytes: snapshot.treeFootprintMegabytes,
                                          topOwners: snapshot.topOwners, uptimeNanos: snapshot.uptimeNanos))
     }
 
@@ -219,6 +240,7 @@ public final class MemoryPressureReporter: Sendable {
     @discardableResult
     public func notePreviousOOM(_ snapshot: MemoryPressureSnapshot) -> Bool {
         send(MemoryPressureReport(kind: .previousOOM, footprintMegabytes: snapshot.footprintMegabytes,
+                                  treeFootprintMegabytes: snapshot.treeFootprintMegabytes,
                                   topOwners: snapshot.topOwners, uptimeNanos: snapshot.uptimeNanos))
     }
 
