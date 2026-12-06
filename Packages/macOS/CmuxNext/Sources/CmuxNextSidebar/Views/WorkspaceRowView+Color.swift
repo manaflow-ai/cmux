@@ -94,9 +94,8 @@ extension WorkspaceRowView {
         guard let rowColor, rowColor.style == .glass, !runsIntoCard, let ground = NSColor(cgColor: base) else { return base }
         let emphasized = isDropTarget || isSelected
         let hovered = isHovered && !isPlaceholderRow && DesignSettings.shared.showsHoverFills
-        let fraction = GlassTint.middle(glassAlpha(emphasized: emphasized, hovered: hovered))
-        let tint = rowColor.color.glassColor.usingColorSpace(.sRGB) ?? rowColor.color.glassColor
-        return (ground.usingColorSpace(.sRGB)?.blended(withFraction: fraction, of: tint) ?? ground).cgColor
+        return GlassTint.middle(over: ground, color: rowColor.color.glassColor,
+                                alpha: glassAlpha(emphasized: emphasized, hovered: hovered)).cgColor
     }
 
     private func makeGlass() -> CAGradientLayer {
