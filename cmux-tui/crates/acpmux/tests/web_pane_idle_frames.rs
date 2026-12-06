@@ -208,7 +208,9 @@ async fn an_idle_app_pane_gets_no_frame_in_three_minutes() {
 #[ignore = "100 s: run with --ignored"]
 async fn the_startup_probe_batch_announces_once() {
     let (_d, mut ws) = app_pane("probe").await;
-    let seen = frames_in(&mut ws, PAST_STARTUP_PROBE).await;
+    // The start's own announce (the warm agent's harness) is not the batch's.
+    let _startup = frames_in(&mut ws, SETTLE).await;
+    let seen = frames_in(&mut ws, PAST_STARTUP_PROBE - SETTLE).await;
     // The batch covered both halves: the ACP probes and Claude Code's live list (its own sub-tasks).
     let models = call(&mut ws, 90, "_acpmux/models", json!({})).await;
     assert!(
