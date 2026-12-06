@@ -291,7 +291,7 @@ class Scenario:
         return code, text
 
     def vm_sh(self, machine: str, line: str, tag: str = "vm-exec") -> tuple[int, str]:
-        return self.vm(machine, "exec", "--json", "--timeout-ms", "60000", "--", "sh", "-c", line, timeout=120, tag=tag)
+        return self.vm(machine, "exec", "--json", "--", "sh", "-c", line, timeout=120, tag=tag)
 
     def cleanup(self) -> None:
         if self.session and self.where():
@@ -552,7 +552,7 @@ def codex_stub_remote(cli: Cli, machine: str) -> str:
                           capture_output=True, text=True)
     if prog.returncode != 0:
         return f"failed: codex-stub-home.py: {prog.stderr[-200:]}"
-    code, ans, text = cli(["vm", "exec", machine, "--json", "--timeout-ms", "60000", "--", "sh", "-c", prog.stdout],
+    code, ans, text = cli(["vm", "exec", machine, "--json", "--", "sh", "-c", prog.stdout],
                           180, "codex-stub")
     port = re.search(r"@@port (\d+)", text or json.dumps(ans))
     if code != 0 or not port:

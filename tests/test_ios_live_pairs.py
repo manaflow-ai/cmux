@@ -284,7 +284,8 @@ class SupervisePair(unittest.TestCase):
         body = text[text.index("supervise_one() {"):]
         body = body[:body.index("\n}\n")]
         guard = body.index('[[ -z "$pair" || -f "$root/pair.json" ]] || return 0')
-        self.assertLess(body.index("! app_running; then"), guard)
+        self.assertLess(body.index("app_running || running=$?"), body.index("(( running == 1 )); then"))
+        self.assertLess(body.index("(( running == 1 )); then"), guard)
         self.assertLess(guard, body.index('bash "$self" _launch'))
 
 
