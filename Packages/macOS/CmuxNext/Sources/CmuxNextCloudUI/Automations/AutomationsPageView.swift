@@ -1,3 +1,4 @@
+public import AppKit
 public import SwiftUI
 import CmuxNextDesign
 
@@ -104,7 +105,7 @@ public struct AutomationsPageView: View {
     private var header: some View {
         HStack(spacing: 8) {
             Text(strings.title).font(palette.header).foregroundStyle(palette.text)
-            AutomationChip(text: strings.active(page.rows.filter(\.enabled).count), palette: palette)
+            AutomationChip(text: strings.active(page.activeCount), palette: palette)
             Spacer()
             if let new = actions.new {
                 Button(strings.new) { new() }.buttonStyle(.borderedProminent).controlSize(.small)
@@ -161,18 +162,24 @@ public struct AutomationsPageView: View {
         target == .cloud && code == "automation.signed_out" ? actions.signIn : nil
     }
 
+    /// Rows are equatable values with the selection as a Bool, so a new selection draws the old and the new row only.
     private var list: some View {
-        ScrollView {
+        let (page, selection) = (page, page.selection)
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(page.sections(now: now), id: \.0) { section, rows in
                     Text(strings.section(section).uppercased()).font(palette.caption).foregroundStyle(palette.tertiary)
                         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
                     ForEach(rows) { row in
-                        AutomationListRow(row: row, selected: row.id == page.selection, palette: palette, strings: strings, now: now) {
+                        AutomationListRow(row: row, selected: row.id == selection, palette: palette, strings: strings, now: now,
+                                          work: page.listWork) {
                             page.draft = nil
                             page.confirmingDelete = nil
                             page.selection = row.id
                         }
+                            .equatable()
+                            .onAppear { page.rowViewsAlive += 1 }
+                            .onDisappear { page.rowViewsAlive -= 1 }
                     }
                 }
             }
@@ -285,5 +292,12 @@ public struct AutomationsPageView: View {
             ? .dateTime.hour().minute()
             : .dateTime.weekday(.abbreviated).hour().minute()
         return date.formatted(style)
+    }
+}
+
+extension AutomationsPageView {
+    /// The page as drawn at `now` in `palette`, in an AppKit view (a test window; the app uses `AutomationsHostingView`).
+    static func hosted(page: AutomationsPage, palette: AutomationsPalette, now: Date) -> NSView {
+        NSHostingView(rootView: AutomationsPageView(page: page, palette: palette, now: now))
     }
 }
