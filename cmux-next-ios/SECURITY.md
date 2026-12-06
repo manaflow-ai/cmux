@@ -37,12 +37,20 @@ What stays, and why:
   connections, and a phone never claiming the Mac app's install identity or another device's.
 - **The approval step.** Settings > Mobile > Allow iPhone Connections
   (`mobile.allowIPhoneConnections`, its default unchanged), the Mac's "Allow <phone> to connect?"
-  prompt, `mobile.autoApprovePhones` off, and removing a phone.
+  prompt, `mobile.autoApprovePhones` off, and removing a phone. A phone never approves a pairing:
+  hostd refuses `pairing-response` and `pairing_request.resolve`, and the daemon refuses an
+  approval from a remote device even on the app's own connection (`pairing_gate_tests.rs`). A
+  phone cannot turn its own Full access on or issue a credential (acpmux's `pair_set` and
+  `pair_issue` answer only its local socket). Who may sign an allow (acpmux's approvers, this
+  Mac's approver key) and the folders other remote clients start chats in stay settings the
+  person changes on the Mac.
 - **The person's own choices on the Mac.** The per-phone Full access switch (Settings > Devices; on
   by default; a phone whose Full access the person turned off gets acpmux's Web rules), the per-chat
   Remote Control switch (every chat exposed by default), the organization's
   `sessions.allowFullAccess = false` (MDM), and incognito workspaces, which no remote device lists.
-  Other switches that let a phone act default to on; a value the person set on the Mac is kept.
+  Other switches that let a phone act (`mobile.siteDataHandoff`, `mobile.startFromPhone`,
+  `mobile.phoneFolderAccess`) default to on; an off the person or MDM set is kept. Taking over
+  Chief's computer-control lease (`take_over`) still needs the person's own gesture on the Mac.
 - **Consent the phone shows for itself.** Chief's AI consent, the informational alert on a
   Mac's folders' first use, and the phone's own per-Mac choice to use a Mac's sign-ins in its
   browser (`site-data`).
@@ -52,7 +60,11 @@ What stays, and why:
   refusals that apply to the Mac app's own connection too (peer changes, the GitHub broker,
   rotating the web token, withdraw, the inbox digest, author and provenance fields).
 - **Other clients.** The shared dashboard token, browsers, read-only machines, Cloud teammates,
-  client machines and peers forwarding for their own web clients keep their rules.
+  client machines and peers forwarding for their own web clients keep their rules. A machine peer
+  (another of the person's Macs or a Linux machine paired with the Control grant) keeps the rules
+  a phone had before T45, in hostd's `machine_policy.rs` and `chief_policy/machine.rs` and the
+  machine branches of `browser`, `file`, `upload`, `surface` and notification replies: T45 covers
+  the phone, and widening what a machine may do is a trust change of its own.
 - **Out of scope.** The phone's path to a Cloud VM (`cloud-acpmux`, below), features behind build
   flags that no release ships, and input to a streamed Mac or Cloud screen.
 
@@ -111,11 +123,22 @@ every resource operation, on any of the person's machines and sessions.
 - `set-client-info` and subscriptions carry `remote: true` and the link's
   own device id; a phone cannot name another device, and it writes
   frontend projections only as its own subject
-  (`ios-device:<phone deviceId>`). The daemon hides incognito workspaces
-  from remote devices.
-- `conversation-agent-token` and `pairing-response` are refused: the first
-  would let the phone speak as an agent, the second answers a pairing,
-  which is the approval step.
+  (`ios-device:<phone deviceId>`).
+- The daemon keeps incognito workspaces from a remote device
+  (`incognito_remote.rs`): a request that names one, or its sidebar item,
+  gets the unknown-object answer; replies and events leave them out; and
+  while one is open, an operation whose answer the daemon does not prune
+  (session snapshot, event and journal subscriptions, the sidebar view,
+  client and conversation reads) is refused (`incognito_unpruned`). With
+  no incognito workspace those are answered as for the Mac app.
+- `conversation-agent-token`, `conversation-bind` and `page-credential` are
+  refused: the first two would let the phone speak as an agent, the third
+  mints a page's credential for this Mac's loopback listener.
+  `pairing-response` and `pairing_request.resolve` are refused: they answer
+  a pairing, which is the approval step (`IDENTITY_COMMANDS`,
+  `IDENTITY_OPERATIONS`, each with its reason).
+- A machine peer gets `machine_policy.rs` instead: the allowlist a phone had
+  before T45, unchanged ("Other clients", above).
 - When the app supervises hostd, a phone that names a session gets only the
   app's own one, so it never reaches another channel's or tag's daemon in
   the same socket folder, and `cmux-chief-*` sessions go through `chief`
@@ -157,6 +180,19 @@ every resource operation, on any of the person's machines and sessions.
     token, withdraw, the inbox digest, author and provenance fields) it
     refuses the phone too, and an organization's
     `sessions.allowFullAccess = false` (`full_access_bound.rs`) binds both.
+    acpmux reads the phone's pairing record and setting again on every
+    request (`server/remote_guard/owner_phone_app.rs`).
+  - **Kept for it, as identity.** An allow still carries the phone's signed
+    decision. A permission group's allow counts as an enrolled Mac's signed
+    one-time allow of every member (`mac_approvers.rs`); "allow for this
+    chat" on a group stays the Mac's (test
+    `the_owners_phone_gives_a_group_no_lasting_grant`). The phone cannot
+    change who may sign an allow or turn its own Full access on ("The
+    approval step", above).
+  - A few methods still apply the Web rules to every remote device, the
+    phone included (history, worktrees, routes, the forum, `run_elsewhere`
+    and a hand-off's device); they are open T45 work, listed in the guard
+    test's allowlist.
   - **Full access off** (the person's choice for that phone), or no
     credential (missing after the wait, or refused): the channel gets
     acpmux's Web rules, the ones a browser on the dashboard token gets: an
@@ -282,9 +318,12 @@ the Mac's Home sends, and the owner's events reach it as they reach Home
 (T45). `ChiefPolicy` (`cmux-next-ios/rust/crates/cmux-mobile-host/src/chief_policy.rs`)
 checks only identity:
 
-- `conversation-agent-token` and the agent-only `answers`/`answers_pending`
-  fields are refused: either would let the phone speak as Chief or an agent.
-  An `actor` parameter is refused for the same reason.
+- `conversation-agent-token`, `conversation-bind`, `client-hello` and the
+  agent-only `answers`/`answers_pending` op fields are refused: each would
+  let the phone speak as an agent, another person or the app's own
+  connection. A launch `credential` on any line and an `origin` claim on a
+  `cmux.protocol/2` request are refused too; the owner stamps the actor
+  from the connection.
 - `question.answer` counts only with the phone's approval-key signature over
   this Mac, conversation, question and answer (one use, at most 300 s;
   `chief_answers.rs`); hostd strips `approval`, and the owner stamps the
@@ -292,10 +331,16 @@ checks only identity:
 - Attachments use the owner's own limits (type allow list, 100 MB, hash
   checks), the same as the Mac's.
 - The phone shows Chief's AI consent before Chief is used from it.
+- Framing: one JSON object of at most 4 MiB per line, at most
+  `MAXIMUM_IN_FLIGHT` (256) requests waiting, and a reply reaches the phone
+  only for its own waiting request.
+- A machine peer keeps the pre-T45 rules (`ChiefPolicy::for_machine()`,
+  `chief_policy/machine.rs`): default deny, exact command and parameter
+  lists, and only conversations between the owner and agents.
 
 | Rule 2 question | Answer |
 | --- | --- |
-| Executes commands or opens content on local objects? | As the Mac's Home does: a message asks the owner's Chief to act, and Chief runs agents on the Mac under its own permission policy. The phone can create, import, bind and draft conversations, inspect Chief, change its engine and stop it, as the Mac can. |
+| Executes commands or opens content on local objects? | As the Mac's Home does: a message asks the owner's Chief to act, and Chief runs agents on the Mac under its own permission policy. The phone can create, import and draft conversations, inspect Chief, change its engine and stop it, as the Mac can. |
 | Mutates or destroys objects the session does not own? | Only the owner's own conversations, through ops the owner's reducer validates. It cannot write as Chief or an agent. |
 | Reads local state the remote should not see? | The owner's own conversations and their attachments, Chief's memory and traces: what the Mac's Home shows. |
 
@@ -337,6 +382,10 @@ A phone browser tab streams from a CEF remote browser host the Mac app runs,
   does. The daemon's `new-browser-tab` and `browser-navigate` take the same
   addresses for the person's own Mac browser tabs. The host's own `file:`
   check (`rb.file_policy`, `file_policy.rs`) is given no phone-only limit.
+  A machine peer keeps the pre-T45 address rules (`browser_policy.rs`): a
+  page one of the Mac's tabs shows, or `http(s)`, `about:blank`, `data:`,
+  `blob:`, web `view-source:` and `file:` inside the shared folders, at
+  most 8 KiB.
 - **How many.** At most `CMUX_MOBILE_RB_MAX_TABS` hosts run at once (4 by
   default): each is a browser process on the Mac.
 - **What it can touch.** Its CEF cache lives in a fresh work folder that is
@@ -440,8 +489,9 @@ signed in as it is on the Mac (`site_data.rs`, PROTOCOL.md `site-data`; hq RFD
 phone.
 
 - **The Mac's switch.** Settings > Mobile > Share Cookies and Site Data on
-  iPhone (`mobile.siteDataHandoff`), on by default since T45; a value the
-  person set on the Mac is kept. While it is off hostd refuses every ask
+  iPhone (`mobile.siteDataHandoff`), on by default since T45 (hostd counts
+  it on until the app reports otherwise); an off the person or MDM set is
+  kept. While it is off hostd refuses every ask
   (`off`) and lists only `site-data-switch-v1`, and the phone says once, in
   one line, that the switch is off on that Mac.
 - **The phone's own choice, per Mac.** Settings > Browser > Sign-ins from Macs
@@ -449,14 +499,15 @@ phone.
   Mac's device id (Aziz, 2026-12-04: per machine, not per site). This is the
   phone user's setting for their phone's browser, not a limit the Mac puts on
   the phone. No Face ID gate and no Mac-side notice (Aziz, 2026-12-04).
-- **What comes.** The tab's registrable domain: cookies whose Domain is that
-  site or below it and storage of its origins, from any profile, the Agents
-  profile included, with their own expiry, HttpOnly, Secure and SameSite. No
-  trigger, count or expiry limit applies to the owner's phone (T45); the
-  hand-off is bounded only by the link's frame size. hostd still refuses an
-  incognito store (incognito workspaces are hidden from every remote device)
-  and every machine peer (a Mac or Cloud VM: `not_offered`). It travels only
-  over the paired end-to-end link, like every other channel.
+- **What comes.** For a browser tab the Mac lists now, at an `http(s)`
+  address: its registrable domain's cookies (Domain that site or below it)
+  and its origins' storage, from any profile, the Agents profile included,
+  with their own expiry, HttpOnly, Secure and SameSite. No trigger, count or
+  expiry limit applies to the owner's phone (T45); the hand-off is one frame
+  of at most 2 MiB (`MAX_BYTES`). hostd still refuses an incognito store
+  (incognito workspaces are hidden from every remote device) and every
+  machine peer (a Mac or Cloud VM: `not_offered`). It travels only over the
+  paired end-to-end link, like every other channel.
 - **On the phone.** The phone sets what comes in that Mac's own data store
   (`WKWebsiteDataStore(forIdentifier:)`, an id derived from the Mac's device
   id): one Mac's sign-ins are never seen by another Mac's pages or by pages
@@ -490,13 +541,14 @@ Code: `folders.rs` (hostd), `MacFolderAccess.swift` and
   folders (New Workspace > Browse Folders…), the phone shows a system alert
   saying cmux on this iPhone can see that Mac's folders. Since T45 it informs
   and does not block: browsing goes on after it, and nothing is asked of the
-  Mac.
+  Mac. `grant` only records that the person saw it; `list` does not wait
+  for it.
 - **The Mac's switch.** Settings > Mobile > Let iPhones Browse Folders
   (`mobile.phoneFolderAccess`, on by default; a value the person set on the
-  Mac is kept). hostd serves `folders` only after the app reported it on
-  (`{"type":"folder_access","enabled":bool}` on stdin); off, every op is
-  refused `off` and `version` lists only `folders-switch-v1`, so the phone
-  says which setting to turn on. There is no per-phone grant: an approved
+  Mac is kept, and so is MDM's). hostd counts it on until the app reports
+  otherwise (`{"type":"folder_access","enabled":bool}` on stdin); off, every
+  op is refused `off`, the alert records are forgotten, and `version` lists
+  only `folders-switch-v1`, so the phone says which setting to turn on. There is no per-phone grant: an approved
   phone needs none (T45). A machine peer (a Mac, a Linux host) is never
   offered the service.
 - **Never more than the Mac app can read.** hostd is the app's child (same
@@ -521,8 +573,8 @@ Code: `folders.rs` (hostd), `MacFolderAccess.swift` and
   `O_NOFOLLOW | O_DIRECTORY | O_NONBLOCK`, its real path (`F_GETPATH`) checked
   again, and read from that descriptor (`folders_tests.rs`).
 - **Names, not contents.** `list` returns one folder's names, kinds, sizes,
-  dates and locks, at most 2,000 entries (20,000 scanned) per answer, a bound
-  on one link frame. File bytes come through `file` (above). Paths and names
+  dates and locks, at most 20,000 entries (100,000 scanned) per answer, a
+  bound on one link frame. File bytes come through `file` (above). Paths and names
   are never logged: only ops, counts and refusal codes.
 - **Forgotten.** On the phone, removing a Mac forgets its alert; removing
   this iPhone from every Mac and signing out forget them all.
@@ -555,7 +607,9 @@ no new path for a peer and no new trust decision.
   Mac's own phone tab does, so it also lands on that simulator's pasteboard
   (which Simulator.app may sync to the Mac's while it is open). The source
   applies input one event at a time from a bounded queue (256), so a flood
-  cannot start more than one `simctl` at once.
+  cannot start more than one `simctl` at once, and at most 64 keys are held
+  down at once (`MAX_HELD_KEYS`). A machine peer's viewer keeps the pre-T45
+  key and button lists and 4 KiB of text per event (`surface_input.rs`).
 - **Lifetime.** The source stops when its tab closes or shows another phone
   (checked at the start, on every input, frame and encode), and hostd hears
   `surface_gone`.
@@ -1203,7 +1257,7 @@ sent as an ACP `resource_link` to that path.
 | --- | --- |
 | Executes commands or opens content on local objects? | No. It creates one regular file. Nothing is executed, opened or indexed. The file mode follows the umask, without the executable bit. |
 | Mutates or destroys objects the session does not own? | It never overwrites. The bytes go to a hidden `.<uuid>.part` file created with `O_EXCL`. That file is hard-linked to `<name>`, or to `<name> 2`, `<name> 3` and so on when the name is taken, and only then removed. A short or long upload removes the part and leaves nothing. The name is reduced to its last path component. Separators, `:` and control characters are replaced, leading dots and spaces are trimmed, and the name is cut at 120 bytes (`safe_file_name`). The size is declared first, with no cap (attachments take files of any size), and the bytes stream to the part file as they arrive. Receiving more than the declared size, or fewer before the channel ends, is refused. |
-| Where can it write? | With `cwd`, any existing folder the Mac app can write (T45). The file goes to `<cwd>/.cmux/attachments/phone-<link session>/`, next to acpmux's own attachments, so the workspace's agent can read it without leaving its folder. hostd canonicalizes that folder again after creating it, so the file lands where the path says. Without `cwd`, the file goes to `<CMUX_MOBILE_STATE_DIR>/uploads/<link session>/` (mode 0700). |
+| Where can it write? | With `cwd`, any existing folder the Mac app can write (T45); a folder macOS guards only while the app has Full Disk Access or one of the Mac's tabs is in it, so no privacy prompt reaches the Mac. A machine peer's `cwd` must be the folder of one of the Mac's tabs, as before T45. The file goes to `<cwd>/.cmux/attachments/phone-<link session>/`, next to acpmux's own attachments, so the workspace's agent can read it without leaving its folder. hostd canonicalizes that folder again after creating it, so the file lands where the path says. Without `cwd`, the file goes to `<CMUX_MOBILE_STATE_DIR>/uploads/<link session>/` (mode 0700). |
 | Reads local state the remote should not see? | No. The reply contains only the path of the file the phone just wrote. |
 
 - **Rule 6 (tests):** `upload_names_are_safe`, `publish_never_replaces`, and
@@ -1694,13 +1748,16 @@ phone would be (T45: no phone-only reply rules). Wire format: PROTOCOL.md
 Policy: `notification-reply` passes on the `daemon` lane as for the Mac app;
 hostd's mailbox applies a reply as the same link request. The mailbox's own
 bounds (4 KiB of text, a 16 KiB sealed box) are the service's frame size.
+A machine peer's `notification-reply` keeps the pre-T45 check (one
+notification, 1 to 4 KiB of text; `machine_policy.rs`).
 
 ## Starting cmux from a phone (`mac-standby-v1`, 2026-12-04; on by default since T45)
 
 A paired phone can start cmux on a Mac where it is not running (PROTOCOL.md "Starting cmux from a
 phone"). Settings > Mobile > Let Your Phone Start cmux (`mobile.startFromPhone`) is on by default
-since T45 (it was off when Aziz, iOS owner, decided the feature on 2026-12-04); a value the person
-set on the Mac is kept. On, with Allow iPhone Connections and a signed-in account, the app
+since T45 (it was off when Aziz, iOS owner, decided the feature on 2026-12-04); an off the person
+set on the Mac (`cmux-next.json`) or MDM set is kept. Only a phone the person approved on the Mac
+can use it. On, with Allow iPhone Connections and a signed-in account, the app
 registers its login item (below).
 
 | Rule 2 question | Answer |

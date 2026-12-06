@@ -1287,7 +1287,11 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   `cwd` and `env` included (T45, 2026-12-06; SECURITY.md "An approved phone
   has the Mac app's rights"). hostd still refuses a line that claims another
   identity (`origin`, a credential, another device's projection) and the
-  identity commands (`pairing-response`, `conversation-agent-token`).
+  identity commands and operations (`client-hello`, `pairing-response`,
+  `conversation-agent-token`, `conversation-bind`, `page-credential`,
+  `origin.confirmation.issue`, `pairing_request.resolve`), and the daemon
+  keeps incognito workspaces from it (SECURITY.md `daemon`). A machine peer
+  keeps the pre-T45 allowlist (`machine_policy.rs`).
   `new-conversation-tab` on an `agent_session` tab gets the Mac's own agent
   tab host as its `host` when the phone names none.
   `agent-session-start` (`agent-session-start-app-tab-v1`) starts an unbound
@@ -1791,14 +1795,16 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   that Mac (Settings > Browser > Sign-ins from Macs: the page's "Use your
   sign-in from <Mac>?" alert, Always Allow or Never Allow), when `version`
   lists `site-data-handoff-v1`. The Mac's switch (Share Cookies and Site Data
-  on iPhone, `mobile.siteDataHandoff`) is on by default since T45; the
+  on iPhone, `mobile.siteDataHandoff`) is on by default since T45, and
+  hostd counts it on until the app reports otherwise; the
   `trigger` (`open_on_iphone`, `allowed_on_iphone`) is still sent for older
   Macs and is no longer required. hostd reads the tab
   through `list-workspaces` as a remote client, so an incognito workspace's
   tab is never found, asks the app to read the store (`need_site_data`,
   below), keeps cookies whose Domain is the site or below it and storage of
   origins on it (the Agents profile included), and drops expired cookies;
-  cookies keep their own expiry, and there is no count cap. One data frame,
+  cookies keep their own expiry, and there is no count cap; names and values
+  together are at most 2 MiB (`MAX_BYTES`). One data frame,
   then `eof`: `{"v":1, "site", "url", "handed_at_ms",
   "cookies":[{"name", "value", "domain", "path", "expires_ms"?, "secure",
   "http_only", "same_site"?}], "local_storage": [{"origin",
@@ -1808,12 +1814,12 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   (`WKWebsiteDataStore(forIdentifier:)`, one per Mac) before the page's first
   load. Nothing comes back to the Mac (v1).
   Refusals: the person turned the Mac's switch off, `off`; not such a tab, or
-  an incognito store: `forbidden`; not an http(s) address: `bad_request`; the
-  app did not answer in 5 s: `unavailable`; a machine peer: `not_offered`
+  an incognito store: `forbidden`; not an http(s) address: `bad_request`;
+  over 2 MiB: `too_large`; the app did not answer in 5 s: `unavailable`; a machine peer: `not_offered`
   (never a Mac or Cloud VM); an older Mac: `unknown_service`. A Mac before T45
   also refuses a missing trigger (`no_person_action`), the Agents profile
-  (`forbidden`) and over 300 cookies, 1,000 storage items or 2 MiB
-  (`too_large`), and caps every expiry at 24 hours. After any refusal the
+  (`forbidden`) and over 300 cookies or 1,000 storage items (`too_large`),
+  and caps every expiry at 24 hours. After any refusal the
   page loads signed out on the phone and stays there (no fall back to the
   stream).
   App control lines: the app says `{"type":"site_data_handoff","enabled"}`
@@ -1839,7 +1845,8 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
     (default `~`), no `..`; `hidden` `"1"` includes dot and hidden items. →
     `{"v":1, "path", "parent"?, "home", "full_disk", "truncated", "entries":
     [{"name", "kind": "folder"|"file"|"link"|"other", "size"?, "modified_ms"?,
-    "hidden", "locked"?: "private"|"privacy"}]}`, folders first, at most 2,000.
+    "hidden", "locked"?: "private"|"privacy"}]}`, folders first, at most 20,000
+    (of at most 100,000 scanned; `truncated` says more were left out).
     `path` is the real path (symlinks resolved). `locked: "privacy"` marks a
     folder macOS protects while the app lacks Full Disk Access; it is listed
     but not entered, and a phone never raises the macOS prompt. Credential and
@@ -1848,7 +1855,8 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
     phone reads an unknown `kind` as `other` and an unknown `locked` word as
     `private`.
   Refusals (close codes): the person turned Let iPhones Browse Folders off
-  (`mobile.phoneFolderAccess`, on by default), `off`; no identity key on the
+  (`mobile.phoneFolderAccess`, on by default; hostd counts it on until the
+  app reports otherwise, and off forgets every phone's alert record), `off`; no identity key on the
   link, `unpaired`; a bad op, a relative path or `..`, `bad_request`; a
   protected folder without Full Disk Access, `privacy`; missing, `not_found`;
   the system refused the read, `unreadable`; a file, `not_a_folder`; a machine
@@ -2849,8 +2857,9 @@ AskUserQuestion and ExitPlanMode) rides the same way: the `list-notifications`
 row carries `approval` `{harness: "claude", tool, command?, target?,
 description?}` while the agent waits on it (memory only; cmux-tui
 `agent_hook_live_approval`, `session.journal.append` `live_approval`). The
-Feed shows it as a permission card with Allow once (types `1`) and Deny
-(Escape), sent only after its own `list-notifications` request still carries
+Feed shows it as a permission card with Allow once (types `1`), Always allow
+(the dialog's lasting option, when its screen offers one) and Deny (Escape),
+sent only after its own `list-notifications` request still carries
 it and `read-screen` shows its dialog at the bottom of the screen; see SECURITY.md "Answering a terminal agent's
 approval from the phone".
 
@@ -2861,7 +2870,7 @@ approval from the phone".
 | `cmux.option.<i>` | question (one choice) | foreground, authenticationRequired | the app opens, answer signed with the phone's approval key |
 | `cmux.answer` ("Answer…") | question | foreground | the app opens on the question |
 | `cmux.allow.once` | permission | foreground, authenticationRequired | the app opens, allow signed with the phone's approval key |
-| `cmux.allow.always` | permission with a lasting option | foreground, authenticationRequired | the app opens, allow signed with the phone's approval key; acpmux records the lasting grant as it does for the Mac app (T45, 2026-12-06). A Mac before T45 refuses it (`remote.lasting_grant_refused`): over the link the phone shows "Allow for this chat on the Mac"; through the mailbox the Mac's signed ack is only `refused`, so it shows "Your Mac didn't accept the reply." |
+| `cmux.allow.always` | permission with a lasting option | foreground, authenticationRequired | the app opens, allow signed with the phone's approval key. acpmux decides: the phone offers every answer the Mac offers, and acpmux records the lasting grant only from the owner's paired phone with Full access on, as for the Mac app (T45, 2026-12-06); a permission group's "allow for this chat" stays the Mac's (a group allow counts only as an enrolled Mac's signed one-time allow). A Mac before T45 refuses it (`remote.lasting_grant_refused`): over the link the phone shows "Allow for this chat on the Mac"; through the mailbox the Mac's signed ack is only `refused`, so it shows "Your Mac didn't accept the reply." |
 | `cmux.deny` | permission | destructive, authenticationRequired | background, unsigned reject |
 | `cmux.reply` (text input) | completed, failed, chief | authenticationRequired | background: a prompt to the session, or a Chief message |
 | `cmux.terminal.reply` (text input) | terminal (PR B) | authenticationRequired | background: input to the terminal |
@@ -3318,15 +3327,14 @@ in-process frontend or a local Unix connection that:
   connected). On Linux it reads `/proc/<pid>/exe` and then checks the pid
   still has the start time of the peer key, which catches pid reuse but not
   an exec after connecting;
-- is not marked `remote`. cmux-mobile-host (and the Mac app's Swift
-  `DaemonLanePolicy` splice) rewrite every phone's `set-client-info` to carry
-  `remote: true` and the link's own device id as `device_id`, so a phone can
+- is not marked `remote`. cmux-mobile-host rewrites every phone's
+  `set-client-info` to carry `remote: true` and the link's own device id as `device_id`, so a phone can
   neither pose as this Mac nor as another phone in the order. The mark is
   sticky and never published in `size-state`.
 
 A phone relays no other device, so a relay sub-view it opens
-(`resize-attached-view {view, identity}`) names no user and no device: both
-splices drop `identity.user_id` and `identity.device_id`, and the daemon drops
+(`resize-attached-view {view, identity}`) names no user and no device:
+cmux-mobile-host drops `identity.user_id` and `identity.device_id`, and the daemon drops
 them again for a phone's lane (one accepted from hostd or marked `remote`).
 Such a sub-view gets its own priority key and is never ranked by a `device:`
 token. A sub-view relayed by one of this Mac's own connections keeps its

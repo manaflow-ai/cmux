@@ -61,9 +61,9 @@ same results (`v1-*`, `v2-*`, `v3-*` on the rig).
    said; since T45, 2026-12-06, the owner's phone with Full access on gives
    one as the Mac app does). The notification button and the long look's row are gone;
    Allow once and Deny stay. `PushAlwaysAllowTests` (red, then green).
-   A prompt with no single-use Allow now matches the Feed (`phoneOptions`):
-   it offers the agent's Always allow and Deny, and acpmux's refusal says to
-   allow it on the Mac, instead of a lone Deny.
+   Since T45 acpmux decides: the phone offers every answer the Mac offers,
+   and acpmux accepts a lasting grant only from the owner's paired phone with
+   Full access on (a permission group's lasting grant stays the Mac's).
 
 4. **A terminal agent's question pushed without its options** and **5. its tap opened an
    empty chat**: see `push-matrix-terminal-questions.md` ("Failures found and fixed").
