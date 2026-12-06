@@ -112,6 +112,7 @@ struct WorkspaceCanvasHostView: View {
         case .rightSidebarTool: return "sidebar.right"
         case .customSidebar: return "wand.and.stars"
         case .simulator: return "iphone.gen3"
+        case .androidEmulator: return "candybarphone"
         case .agentSession: return "sparkles"
         case .project: return "folder"
         case .extensionBrowser: return "puzzlepiece.extension"
