@@ -195,8 +195,8 @@ struct EmailCodeStep: View {
         Task {
             defer { isVerifying = false }
             do {
+                // The root plays sign-in's one success haptic as the next screen arrives.
                 try await auth.verifyCode(value)
-                theme.haptics.success()
             } catch {
                 self.error = CmuxMobileAuthModel.message(for: error) ?? "That code didn't work. Try again."
                 theme.haptics.error()

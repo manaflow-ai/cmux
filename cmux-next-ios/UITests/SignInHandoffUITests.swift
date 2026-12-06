@@ -50,12 +50,19 @@ final class SignInHandoffUITests: XCTestCase {
         for look in ["light", "dark"] { signOutRoute(look) }
     }
 
+    /// PROTOTYPE (T48, removed before landing): each hand-off style side by side.
+    @MainActor func testPrototypeStyles() {
+        for under in ["cut", "fade"] { emailRoute("light", setupDone: false, style: "fade,\(under)") }
+        for open in ["fade", "push", "zoom"] { providerRoute("light", setupDone: false, style: "\(open),cut") }
+        for open in ["fade", "push", "zoom"] { signOutRoute("light", style: "\(open),cut") }
+    }
+
     // MARK: Routes
 
-    @MainActor private func emailRoute(_ look: String, setupDone: Bool, largeType: Bool = false) {
-        let name = "email\(setupDone ? "-returning" : "")\(largeType ? "-ax" : "")-\(look)"
+    @MainActor private func emailRoute(_ look: String, setupDone: Bool, largeType: Bool = false, style: String? = nil) {
+        let name = "email\(setupDone ? "-returning" : "")\(largeType ? "-ax" : "")-\(look)\(style.map { "-" + $0.replacingOccurrences(of: ",", with: "-") } ?? "")"
         let app = launch(look, signedIn: false, setupDone: setupDone, largeType: largeType,
-                         extra: ["-cmux-mobile-email", "aziz@cmux.dev"])
+                         extra: ["-cmux-mobile-email", "aziz@cmux.dev"] + (style.map { ["-cmux-mobile-handoff-style", $0] } ?? []))
         defer { app.terminate() }
         let checkEmail = app.staticTexts["Check your email"]
         XCTAssertTrue(checkEmail.waitForExistence(timeout: 40), "\(name): the code step\n\(app.debugDescription)")
@@ -76,9 +83,9 @@ final class SignInHandoffUITests: XCTestCase {
         judge(name, reads: reads, app: app, arrived: arrived, still: !setupDone)
     }
 
-    @MainActor private func providerRoute(_ look: String, setupDone: Bool) {
-        let name = "provider\(setupDone ? "-returning" : "")-\(look)"
-        let app = launch(look, signedIn: false, setupDone: setupDone)
+    @MainActor private func providerRoute(_ look: String, setupDone: Bool, style: String? = nil) {
+        let name = "provider\(setupDone ? "-returning" : "")-\(look)\(style.map { "-" + $0.replacingOccurrences(of: ",", with: "-") } ?? "")"
+        let app = launch(look, signedIn: false, setupDone: setupDone, extra: style.map { ["-cmux-mobile-handoff-style", $0] } ?? [])
         defer { app.terminate() }
         let google = app.buttons["Continue with Google"]
         XCTAssertTrue(google.waitForExistence(timeout: 40), "\(name): Welcome\n\(app.debugDescription)")
@@ -91,9 +98,10 @@ final class SignInHandoffUITests: XCTestCase {
         judge(name, reads: reads, app: app, arrived: arrived, still: !setupDone)
     }
 
-    @MainActor private func signOutRoute(_ look: String) {
-        let name = "sign-out-\(look)"
-        let app = launch(look, signedIn: true, setupDone: true, extra: ["-cmux-mobile-tab", "settings"])
+    @MainActor private func signOutRoute(_ look: String, style: String? = nil) {
+        let name = "sign-out-\(look)\(style.map { "-" + $0.replacingOccurrences(of: ",", with: "-") } ?? "")"
+        let app = launch(look, signedIn: true, setupDone: true,
+                         extra: ["-cmux-mobile-tab", "settings"] + (style.map { ["-cmux-mobile-handoff-style", $0] } ?? []))
         defer { app.terminate() }
         let logout = app.buttons["settings.logout"]
         XCTAssertTrue(logout.waitForExistence(timeout: 40), "\(name): Settings\n\(app.debugDescription)")
