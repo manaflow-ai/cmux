@@ -21,12 +21,26 @@ import Testing
                           lastOpen: LastOpenMemory(load: { nil }, save: { _ in }))
     }
 
-    @Test func sendMessageAboutAWorkspaceOpensTheChiefWithItsLink() {
+    /// No Chief screen is up in these tests, whatever another suite left in a window: one that is
+    /// would take the text into its own field (``ChiefSession/openComposer(with:)``), and its stack
+    /// defers the shell's moves to the next frame (`NavigationTransitions.afterTransitions`).
+    func clearScreens() {
+        ChiefSources.shared.mac.unsentTextSink = nil
+        _ = ChiefSources.shared.mac.takeCarriedComposer()
+    }
+
+    /// The move to the Chief tab, at most 5 s.
+    func settled(_ shell: ShellModel) async {
+        for _ in 0..<100 where shell.tab != .chief { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
+    @Test func sendMessageAboutAWorkspaceOpensTheChiefWithItsLink() async {
         let shell = makeShell()
         shell.tab = .workspaces
         let subject = ChiefMessageAbout(title: "api [prod]", link: "cmux://workspace/ws_01ABC", macID: "mac-1")
-        _ = ChiefSources.shared.mac.takeCarriedComposer()
+        clearScreens()
         shell.messageChief(about: subject)
+        await settled(shell)
         #expect(shell.tab == .chief)
         #expect(shell.chiefPath.isEmpty)
         let carried = ChiefSources.shared.mac.takeCarriedComposer()
@@ -34,11 +48,12 @@ import Testing
         #expect(carried?.focused == true)
     }
 
-    @Test func theMessageChiefShortcutOpensTheChiefWithItsText() {
+    @Test func theMessageChiefShortcutOpensTheChiefWithItsText() async {
         let shell = makeShell()
         shell.tab = .settings
-        _ = ChiefSources.shared.mac.takeCarriedComposer()
+        clearScreens()
         shell.messageChief(text: "Ship the build")
+        await settled(shell)
         #expect(shell.tab == .chief)
         #expect(shell.chiefPath.isEmpty)
         let carried = ChiefSources.shared.mac.takeCarriedComposer()
@@ -47,10 +62,11 @@ import Testing
     }
 
     /// An empty shortcut still opens the Chief with the keyboard up, and an empty box.
-    @Test func anEmptyShortcutOpensAnEmptyMessageBox() {
+    @Test func anEmptyShortcutOpensAnEmptyMessageBox() async {
         let shell = makeShell()
-        _ = ChiefSources.shared.mac.takeCarriedComposer()
+        clearScreens()
         shell.messageChief(text: "")
+        await settled(shell)
         let carried = ChiefSources.shared.mac.takeCarriedComposer()
         #expect(carried?.text == nil)
         #expect(carried?.focused == true)
