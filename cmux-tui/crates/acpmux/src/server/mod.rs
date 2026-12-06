@@ -483,6 +483,13 @@ enum Transport {
     },
 }
 
+impl Transport {
+    /// The verified root peer of a Cloud VM's non-root daemon (`daemon/provision.rs`).
+    fn provisioner(&self) -> bool {
+        matches!(self, Transport::LocalStream { provisioner: true, .. })
+    }
+}
+
 pub struct Conn {
     /// The owner of this connection's own tasks (each request it sent, a reply waiting for room),
     /// a child of the hub's scope. A request a client sent before it hung up still runs to its

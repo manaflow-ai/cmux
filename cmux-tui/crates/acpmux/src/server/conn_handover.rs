@@ -224,9 +224,7 @@ impl Movable {
 
     /// The connection loop takes the capture up; false when the reader gave it up meanwhile.
     pub(crate) fn begin(&self) -> bool {
-        self.state
-            .compare_exchange(CAPTURING, BEGUN, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
+        self.state.compare_exchange(CAPTURING, BEGUN, Ordering::SeqCst, Ordering::SeqCst).is_ok()
     }
 
     /// The connection said `initialize` with `params` (the last one counts).
@@ -284,9 +282,10 @@ pub(crate) struct Parked(Vec<Arc<Movable>>);
 /// Ask every plain connection's reader to park, so it reads nothing the next daemon should
 /// answer.
 ///
-/// `initialized`: the next daemon takes the state of a connection that said `initialize`
-/// (`conn_capture.rs`), so those are asked too.
-pub(crate) fn park(initialized: bool) -> Parked {
+/// When the next daemon takes the state of a connection that said `initialize`
+/// (`conn_capture.rs`), those are asked too.
+pub(crate) fn park() -> Parked {
+    let initialized = crate::daemon::listener_handover::takes_initialized();
     let asked: Vec<Arc<Movable>> = LIVE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

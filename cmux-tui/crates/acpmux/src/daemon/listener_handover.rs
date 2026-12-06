@@ -240,9 +240,13 @@ pub(crate) fn add_received(received: &mut Received, kind: &[u8], fd: OwnedFd) {
     }
 }
 
-/// The daemon that takes over says whether it takes initialized connections (`PARAM_INIT`).
-pub(crate) fn accept_initialized(on: bool) {
-    INITIALIZED.store(on, Ordering::SeqCst);
+/// Whether a take-over start's shutdown params ask for the connections (`PARAM_CONNS`).
+/// Also records whether it takes initialized ones too (`PARAM_INIT`), for [`takes_initialized`].
+pub(crate) fn asked_conns(params: &serde_json::Value) -> bool {
+    let on = |key| params.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+    let conns = on(PARAM_CONNS);
+    INITIALIZED.store(conns && on(PARAM_INIT), Ordering::SeqCst);
+    conns
 }
 
 /// Whether the daemon that takes over takes the state of initialized connections.
