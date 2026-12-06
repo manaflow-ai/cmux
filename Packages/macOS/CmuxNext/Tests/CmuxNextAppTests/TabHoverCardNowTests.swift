@@ -19,7 +19,7 @@ struct TabHoverCardNowTests {
 
     private func report(_ item: TabItem, gigabytes: UInt64) -> ResourceReport {
         let usage = ResourceUsage(cpu: 0.01, memoryBytes: gigabytes << 30)
-        return ResourceReport(tabs: [TabResourceReport(id: item.id.rawValue, title: "", kind: .browser, usage: usage,
+        return ResourceReport(tabs: [TabResourceReport(id: item.id.rawValue, title: "", kind: .chromium, usage: usage,
                                                        processCount: 1, sharedWithTabs: 0, available: true)],
                               total: usage, processCount: 1)
     }
