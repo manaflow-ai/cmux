@@ -90,6 +90,14 @@ struct ChiefLiveReplyText: View {
                 .font(.body)
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
+                // New words replace the old at once, also while the bubble animates (a step
+                // starting or ending, the details opening). Text that changes inside an
+                // animation is otherwise cross-faded from its old glyphs to its new ones: both
+                // drawn and blended on the main thread for every frame of the fade, and the
+                // text changes again each frame while a reply streams. In the Chief bench's
+                // samples of a reader flinging through history under streaming replies that
+                // was half of the main thread's busy time (1.5 s of 3.0 s).
+                .contentTransition(.identity)
             // Measure SwiftUI's actual eight-line height in this environment.
             // Scaling UIKit's lineHeight can cut through the first visible row.
             Text("Ag\nAg\nAg\nAg\nAg\nAg\nAg\nAg")

@@ -67,6 +67,11 @@ Per phase:
 - **Main thread per frame**: CPU time the main thread used between frames, and the time it spent past the
   frame's budget per second, at 60 Hz and at 120 Hz (`cpuLate60MsPerSecond`, `cpuLate120MsPerSecond`).
   This is the app's own work, which the host's renderer does not change: the number to compare.
+- **Software drawing** (`softwareDrawMsPerSecond`): main-thread time per second spent drawing SwiftUI
+  content in the app instead of handing layers to the render server, from the stack samples below. Text
+  that changes inside an animation is cross-faded this way, every frame of the fade. It should stay near 0:
+  the live reply's text cost 41 ms/s of it while a reader flung through history under streaming replies,
+  until its words replaced each other at once.
 - **Layout shift**, in points:
   - `readerShiftMax`: the largest distance one transcript update moved a bubble for a reader who was not
     following the bottom. Read from the layout before and after the update, so it is exact.

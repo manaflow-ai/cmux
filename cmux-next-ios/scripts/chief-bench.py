@@ -175,6 +175,7 @@ COLUMNS = [
     ("cpuLate60MsPerSecond", "main late ms/s @60", 1),
     ("cpuLateHeld", "held to 5", 1),
     ("cpuLate120MsPerSecond", "@120", 1),
+    ("softwareDrawMsPerSecond", "sw draw ms/s", 1),
     ("cpuP95Ms", "main p95 ms", 1),
     ("cpuMaxMs", "main max ms", 1),
     ("updateMaxMs", "update max ms", 1),

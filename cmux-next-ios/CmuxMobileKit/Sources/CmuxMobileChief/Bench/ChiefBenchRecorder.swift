@@ -34,6 +34,11 @@ public struct ChiefBenchPhase: Codable, Sendable {
     /// work would cause at 60 Hz (16.7 ms) and at 120 Hz (8.3 ms), whatever the host renders.
     public var cpuLate60MsPerSecond = 0.0
     public var cpuLate120MsPerSecond = 0.0
+    /// Main-thread time per second (ms/s) spent drawing SwiftUI content in software: a view
+    /// SwiftUI could not hand to the render server as layers (text cross-fading inside an
+    /// animation, a masked or blended group) is drawn again in the app for each of its frames.
+    /// From the phase's stack samples.
+    public var softwareDrawMsPerSecond = 0.0
     public var cpuOver60Frames = 0
     public var cpuOver120Frames = 0
 
@@ -205,6 +210,7 @@ final class ChiefBenchRecorder {
         phase.cpuOver120Frames = cpu.filter { $0 > 1000.0 / 120 }.count
         phase.cpuLate60MsPerSecond = Self.round(cpu.reduce(0) { $0 + max(0, $1 - 1000.0 / 60) } / duration)
         phase.cpuLate120MsPerSecond = Self.round(cpu.reduce(0) { $0 + max(0, $1 - 1000.0 / 120) } / duration)
+        phase.softwareDrawMsPerSecond = Self.round(ChiefBenchStackSampler.milliseconds(in: stacks, under: "CGDrawingLayer") / duration)
         let updates = open.updateMs.sorted()
         phase.updateP95Ms = percentile(updates, 0.95)
         phase.updateMaxMs = Self.round(updates.last ?? 0)

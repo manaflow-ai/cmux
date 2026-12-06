@@ -176,6 +176,17 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
             .joined(separator: "\n")
     }
 
+    /// The time (ms) of the folded stacks that pass through a function whose name contains
+    /// `name`: their samples, each one sampling interval long.
+    static func milliseconds(in folded: String, under name: String) -> Double {
+        var samples = 0
+        for line in folded.split(separator: "\n") where line.contains(name) {
+            guard let space = line.lastIndex(of: " "), let count = Int(line[line.index(after: space)...]) else { continue }
+            samples += count
+        }
+        return Double(samples) * Double(intervalMicroseconds) / 1000
+    }
+
     /// Whether a sample's innermost function is the main thread waiting for its next event.
     static func isWaiting(_ leaf: String) -> Bool {
         leaf.hasPrefix("mach_msg") || leaf.hasPrefix("__psynch_cvwait") || leaf.hasPrefix("__semwait_signal")
