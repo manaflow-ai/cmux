@@ -3,8 +3,9 @@
 // Browse Files, New File and recent files; an image's zoom pill; a binary file's Open in Tab; the
 // notice's Dismiss. They are ui/Button, and their names ui/Tooltip. The tests named "Files buttons..."
 // hold what each did when #75699 drew them as raw buttons with title attributes (they pass on that
-// version too); the last holds the tooltips that replace the titles.
+// version too); the last two hold the tooltips that replace the titles and their layer.
 import { afterEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -276,4 +277,12 @@ test("the sidebar's names are ui/Tooltip, not title attributes: each shows on ho
   expect(await hover(button(doc, "New file"))).toBe("New File");
   expect(await hover(button(doc, "New folder"))).toBe("New Folder");
   expect(await hover(button(doc, "New folder in src"))).toBe("New Folder");
+});
+
+test("the page's tooltips sit on the tooltip layer, as the title tooltips did, above the sidebar's resize edge", () => {
+  // The page loads no ui.css, so nothing else layers a ui/Tooltip's positioner here.
+  const css = readFileSync(new URL("../src/pages/files/styles.css", import.meta.url), "utf8");
+  const rule =
+    /html\[data-cmux-page="files"\] \.ui-positioner:has\(> \.ui-tooltip\) \{\s*z-index: var\(--layer-tooltip\);\s*\}/;
+  expect(css).toMatch(rule);
 });

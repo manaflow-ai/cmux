@@ -301,6 +301,12 @@ html[data-cmux-page="files"] body {
   z-index: var(--layer-raised, 5);
 }
 
+/* The page's tooltips (ui/Tooltip) portal to its end: their positioner takes the tooltip layer, where
+   the title tooltips they replace drew (desktop.css .ui-title-tooltip), above this resize edge. */
+html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
+  z-index: var(--layer-tooltip);
+}
+
 .fv-sb-head {
   flex: none;
   height: 36px;
