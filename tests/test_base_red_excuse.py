@@ -3380,7 +3380,7 @@ class StatusOnlyChecks(unittest.TestCase):
     def test_a_failed_pool_status_is_still_refused(self):
         name = "land gates (routed step-table checks)"
         self.status = {"context": name, "state": "failure", "description": "failed on the cmux pool (exit 1)",
-                       "target_url": "http://100.89.225.106:18765/v1/required-checks?head=" + HEAD}
+                       "target_url": "http://pool.example:18765/v1/required-checks?head=" + HEAD}
         with self.assertRaises(excuse.Refused):
             excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[name])
 

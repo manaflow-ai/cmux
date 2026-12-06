@@ -4906,8 +4906,8 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
                       f"{f' (run {run[1]})' if run else ''} is the pull request's own: the fast gates ran on it merged "
                       "with that base, never a base red; fix it, or dispatch them again on the tip if that base is stale")
     if state == "success" and name != FAST_GATES_STATUS and "/actions/runs/" not in str(status.get("target_url") or ""):
-        # cmux#75310 at 9139817bf9c1 (2026-12-05): 'land gates (routed step-table checks)' is a success status the owned
-        # pool (owned-cherry-chi-2) posts, with no Actions job of that name in any run that tested the commit, and it
+        # cmux#75310 at 9139817bf9c1 (2026-12-05): 'land gates (routed step-table checks)' is a success status the
+        # required-checks pool posts, with no Actions job of that name in any run that tested the commit, and it
         # was refused as a red. A status the pool posts has no job behind it, and a green one is no red to excuse.
         return (f"excused '{name}': its newest status on {sha} is success "
                 f"({status.get('description') or 'no description'}, {status.get('target_url') or 'no link'}), "
