@@ -30,8 +30,9 @@ public final class SidebarMirror {
 
     /// The bytes `project` moved over the bridge (request and reply), in this process: one pin's redraw costs the rows
     /// it changed, not every row (RFD 0226 piece 4).
-    public nonisolated static var projectBytes: Int { projectBytesCounter.withLock { $0 } }
-    private nonisolated static let projectBytesCounter = OSAllocatedUnfairLock(initialState: 0)
+    /// The bytes `project` moved over the bridge (request and reply), for the redraw cost tests.
+    nonisolated var projectBytes: Int { projectBytesCounter.withLock { $0 } }
+    private nonisolated let projectBytesCounter = OSAllocatedUnfairLock(initialState: 0)
 
     /// Why an intent was not applied (`cross_machine`, `provider_owned`, ...).
     public nonisolated struct Refusal: Error, Hashable, Sendable {
@@ -254,7 +255,7 @@ public final class SidebarMirror {
                                               filter: request.filter, collapsed: request.collapsed)
         guard let body = try? JSONEncoder().encode(ask) else { return nil }
         let answer = reply("project", cmux_sidebar_mirror_project, body)
-        Self.projectBytesCounter.withLock { $0 += body.count + (answer?.count ?? 0) }
+        projectBytesCounter.withLock { $0 += body.count + (answer?.count ?? 0) }
         return answer.flatMap { try? JSONDecoder().decode(SidebarDocWire.DeltaReply.self, from: $0) }
     }
 

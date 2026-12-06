@@ -21,8 +21,6 @@ import Testing
         return Data(json.utf8)
     }
 
-    static var projectBytes: Int { SidebarMirror.projectBytes }
-
     /// The bridge bytes of one pin's redraw at `count` workspaces; checks the shown projection against a whole one.
     static func pinRedrawBytes(_ count: Int) async throws -> Int {
         let store = SidebarDocStore(remote: SidebarGroupDragRailTests.Remote(document: document(count)))
@@ -32,10 +30,10 @@ import Testing
         let live = (0..<count).map { Self.ref("w\($0)") }
         store.show(live: live)
         #expect(store.shown?.machines[Self.session]?.count == count)
-        let before = projectBytes
+        let before = store.mirror.projectBytes
         store.pin(["w_\(count / 2)"], title: "Pin")
         store.show(live: live)
-        let bytes = projectBytes - before
+        let bytes = store.mirror.projectBytes - before
         #expect(store.shown?.machines[Self.session]?.count == count - 1, "the pinned workspace left its machine's list")
         #expect(store.shown?.items[Self.ref("w\(count / 2)")] == "w_\(count / 2)")
         let shown = store.shown
