@@ -11,6 +11,7 @@ import { newTabComposerTrailingGap } from "./composerGap.experiment";
 import { MODEL_PICKER } from "../composerSelectors";
 import { translateNewTab } from "./strings";
 import type { SlashCommand } from "../slashCommands";
+import { EMPTY_ROUTING, learnHarness, writeRouting } from "./harnessRouting";
 
 /// An agent's whole `/` list as Claude Code reports it: its own commands, one with an argument hint,
 /// and skills, which the list labels as such beside cmux's own rows.
@@ -143,6 +144,58 @@ const nowPlayingTrack = (playing: boolean) => ({
 
 // The variants draw Minimal, the page cmux ships (Cards, Default, Threads and Console are built as
 // `cmux.newtab/1` pages now, Leo 2026-11-18); one that names Classic draws that page.
+/// The predict-* variants' history: mail and search typed often, linear and localhost close (no one-letter
+/// guess), reddit visited by links only (Lawrence 2026-12-05: "gm" is gmail.com, "go" google.com).
+const PREDICT_NOW = Date.now();
+const PREDICT_OMNIBAR = {
+  tabs: [],
+  workspaces: [],
+  folders: [CWD],
+  commands: [],
+  history: [
+    { url: "https://mail.google.com/mail/u/0/", title: "Inbox - Gmail", icon: SITE_ICON },
+    { url: "https://github.com/manaflow-ai/cmux/pulls", title: "Pull requests", icon: OTHER_SITE_ICON },
+  ],
+  sites: [
+    { host: "gmail.com", typed: 40, visits: 60, last: PREDICT_NOW - 3_600_000 },
+    { host: "google.com", typed: 25, visits: 300, last: PREDICT_NOW - 600_000 },
+    { host: "github.com", typed: 30, visits: 500, last: PREDICT_NOW - 60_000 },
+    { host: "linear.app", typed: 9, visits: 40, last: PREDICT_NOW - 86_400_000 },
+    { host: "localhost:5173", typed: 9, visits: 40, last: PREDICT_NOW - 86_400_000 },
+    { host: "reddit.com", typed: 0, visits: 3, last: PREDICT_NOW - 200 * 86_400_000 },
+  ],
+};
+
+/// A person who sends Swift and build fixes to Codex and writing to Claude: the routing model their picks
+/// taught (harnessRouting.ts), kept where the page reads it at its first key.
+function seedRouting(ctx: PlayContext): void {
+  const agents = ["claude", "codex"];
+  const habit: [string, string][] = [
+    ["fix the swift build on the fleet", "codex"],
+    ["fix flaky test in CmuxNextAgentPaneTests", "codex"],
+    ["fix the cargo clippy warnings", "codex"],
+    ["write release notes for the new tab", "claude"],
+    ["write a short post about cmux", "claude"],
+    ["design two variants of the sidebar", "claude"],
+  ];
+  let model = EMPTY_ROUTING;
+  for (let round = 0; round < 4; round += 1)
+    habit.forEach(([prompt, harness], index) => {
+      model = learnHarness(model, prompt, harness, agents, { last: index % 2 ? "claude" : "codex", now: PREDICT_NOW });
+    });
+  writeRouting(model, ctx.document.defaultView?.localStorage);
+}
+
+/// Types `text` a key at a time into a predict-* page, as a person does, then waits for what it should
+/// show: the ghost's text, a predicted agent's hover reason, or neither.
+async function typeKeys(ctx: PlayContext, text: string, expect: "ghost" | "predicted" | "none"): Promise<void> {
+  const selector = ".nt-field [contenteditable=true]";
+  await ctx.waitFor(() => ctx.document.querySelector(selector));
+  for (const key of text) await ctx.type(key, { selector });
+  if (expect === "ghost") await ctx.waitFor(() => ctx.document.querySelector(".nt-field .acpmux-ghost-text"));
+  if (expect === "predicted") await ctx.waitFor(() => ctx.document.querySelector("[data-tooltip-anchor='.acpmux-model']"));
+}
+
 const newTab = (fields: Record<string, unknown> = {}) => ({
   newTab: {
     layout: "b",
@@ -436,6 +489,32 @@ export default agentPaneEntry({
     "ui/VirtualList.tsx#VirtualList",
   ],
   variants: withAllChats({
+    // Lawrence 2026-12-05: short text completes from the person's own history; a prompt goes to the agent
+    // they pick for that kind of prompt.
+    ...Object.fromEntries(
+      (
+        [
+          ["predict-gm", "gm", "ghost", "\"gm\" completes to gmail.com from history; the rest is dimmed after the caret."],
+          ["predict-go", "go", "ghost", "\"go\" completes to google.com."],
+          ["predict-one-letter", "l", "none", "One letter with two close sites (linear.app, localhost) completes nothing."],
+          ["predict-three-letters", "red", "ghost", "Three letters keep the full rules: reddit.com from the top sites."],
+          ["predict-sentence", "go to the release page", "none", "A sentence stays a prompt: no completion after the space."],
+          ["predict-codex", "fix the swift compile error in the sidebar", "predicted", "A fix prompt preselects Codex, as the person's picks taught."],
+          ["predict-claude", "write the release notes for this week", "predicted", "A writing prompt preselects Claude."],
+        ] as const
+      ).map(([name, text, expect, note]) => [
+        name,
+        {
+          note,
+          ready: newTab({ omnibar: PREDICT_OMNIBAR, lastAgent: name === "predict-claude" ? "codex" : "claude" }),
+          snapshot: noChat([]),
+          play: async (ctx: PlayContext) => {
+            seedRouting(ctx);
+            await typeKeys(ctx, text, expect);
+          },
+        },
+      ]),
+    ),
     // Leo 2026-11-27: "on creating a new tab tapping/holding command in the new tab page when you have
     // environments open it weirdly expands for no reason". The app reads its lists again at a page's first
     // input (`newTab.touched`, AgentPaneNewTabLists.readAtFirstUse) and sends them as a places event: here

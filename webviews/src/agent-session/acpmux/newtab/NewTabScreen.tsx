@@ -1245,7 +1245,9 @@ export function NewTabScreen(props: Props) {
   // The agent a prompt goes to, learned from this person's own picks (harnessRouting.ts): it stands
   // in for the folder's last pick while the draft reads as a sentence and no pick was made here. A
   // split's own start (`startAs`) is never replaced.
+  // Read again at the page's first key: a prewarmed spare page then has the picks other pages taught.
   const [routing, setRouting] = useState(readRouting);
+  const routingRead = useRef(false);
   const basePick = useChipPick(chatFolder, startAsLocal);
   const routable = useMemo(
     () => snapshot.catalog.filter((entry) => !entry.folder && !entry.unavailable).map((entry) => entry.id),
@@ -1980,6 +1982,10 @@ export function NewTabScreen(props: Props) {
   };
   const edit = (next: string) => {
     touch();
+    if (!routingRead.current) {
+      routingRead.current = true;
+      setRouting(readRouting());
+    }
     emoji.request();
     setTouched(true);
     // Profile search text names a profile: no shell mode, no agent to warm.
@@ -2907,6 +2913,7 @@ export function NewTabScreen(props: Props) {
         data-footer-look={plainFooter ? "plain" : undefined}
         onPointerDownCapture={touch}
         title={!split ? predictedReason : undefined}
+        data-tooltip-anchor={!split && predictedReason ? ".acpmux-model" : undefined}
       >
         {!split && attachmentPicker}
         {/* The folder Enter asks in (screenActions: the picked project, else the tab's), so a pick's
@@ -3284,7 +3291,7 @@ export function NewTabScreen(props: Props) {
               order they read and tab. */}
             {split && attachmentPicker}
             {split && Chips && (
-              <div className="nt-foot" onPointerDownCapture={touch} title={predictedReason} data-predicted={predictedReason ? "" : undefined}>
+              <div className="nt-foot" onPointerDownCapture={touch} title={predictedReason} data-tooltip-anchor={predictedReason ? ".acpmux-model" : undefined}>
                 <ComposerFoot ref={foot} plain={plainFooter}>
                   <ChipsSlot
                     chips={Chips}
