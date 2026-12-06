@@ -170,6 +170,13 @@ class Workflows(unittest.TestCase):
         self.assertEqual(step["env"]["PUBLIC_GROUP"], "${{ vars.IOS_BETA_PUBLIC_GROUP || 'Public Beta' }}")
         self.assertEqual(step["env"]["APP_ID"], "${{ vars.IOS_BETA_APP_ID || '6843544087' }}")
 
+    def test_the_doc_warns_that_an_rc_push_publishes_the_mac_nightly(self):
+        # The first cmux β rc/ pushes started Mac nightly runs that publish rc/** to the Mac RC channel; they were
+        # cancelled by hand. While nightly.yml runs on rc/** pushes, the doc must say to push with [skip ci].
+        nightly = load(ROOT / ".github/workflows/nightly.yml")["on"].get("push") or {}
+        if any(branch == "rc/**" for branch in nightly.get("branches", [])):
+            self.assertIn("[skip ci]", (ROOT / "cmux-next-ios/verify/public-beta.md").read_text())
+
 
 class BetaConfiguration(unittest.TestCase):
     PROJECT = yaml.safe_load((ROOT / "cmux-next-ios/project.yml").read_text())

@@ -31,7 +31,9 @@ gh workflow run ios-beta-testflight.yml --ref rc/cnx-ios-builder \
 Optional inputs:
 
 - `branch`: the branch that has the commit. The default is `feat-cmux-next`; an `rc/` branch (only admins can push
-  one) builds a commit feat-cmux-next does not have yet, such as a fix on top of an RC.
+  one) builds a commit feat-cmux-next does not have yet, such as a fix on top of an RC. Put `[skip ci]` in the
+  pushed commit's message: every push to `rc/**` also starts the Mac nightly (`nightly.yml`), which publishes the
+  branch to the Mac RC channel. Dispatch still runs a `[skip ci]` commit.
 - `what_to_test`: the note testers see. Empty lists the changes since the last cmux β build (the Changelog lines of
   the pull requests merged since then). The note's first line always names the RC and its commit,
   e.g. `cmux β 1.0.0 RC 1, feat-cmux-next 0123456789ab.`
