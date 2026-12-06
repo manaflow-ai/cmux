@@ -1,9 +1,11 @@
 # What to verify in the integration dev build (2026-12-05)
 
-One dev build holds 65 open feat-cmux-next PRs made for Lawrence's prompts.
+One dev build holds 74 feat-cmux-next PRs (a few merged since) made for Lawrence's prompts.
 Branch `integ/mega-2026-12-05`, rebuilt by `scripts/cmux-next/mega-integration.sh`
 from `scripts/cmux-next/mega-integration.prs`. Never merge this branch: each
-source PR merges on its own after you OK it.
+BIG source PR merges on its own after you OK it. SMALL PRs (bug, test, CI or
+copy fixes up to 200 lines, no new UI flow) merge on their own once CI is
+green (hq `scripts/cmux_merge_queue.py`); a row marked SMALL needs no OK.
 
 Legend: **Smoke** is the agent's own check of this build on cmux-lawrence-2
 (pass, fail or not checked). **No action** means CI or infra only: nothing to
@@ -60,6 +62,7 @@ see in the app.
 | [#74976](https://github.com/manaflow-ai/cmux/pull/74976) | One shared fuzzy list search; the model picker uses it | Model menu: type `op4`, `gpt5`, a typo like `sonet` | Good fuzzy matches, same order each time | not checked |
 | [#74357](https://github.com/manaflow-ai/cmux/pull/74357) | Markdown front matter is a key/value table | Open a `.md` file with YAML front matter (title, tags list, date) in rich view | Compact table, title row bold, list as chips, rounded corners | not checked |
 | [#74828](https://github.com/manaflow-ai/cmux/pull/74828) | Videos play in place in chat | Ask the agent to show a PR clip (`raw.githubusercontent.com` .mp4) or a GitHub user attachment | First frame shows, plays in place without a click; other sites: one short "click to load" line | not checked |
+| [#75104](https://github.com/manaflow-ai/cmux/pull/75104) | Home: a long message shows its text in its thread view (draft) | Send Chief a 3-screen message, open its thread view | The full text shows, not an empty bubble | not checked |
 | [#74977](https://github.com/manaflow-ai/cmux/pull/74977) | No "Take a tour of this repo" offer | Start a new chat in a folder no chat used | No tour offer under the composer | not checked |
 | [#75005](https://github.com/manaflow-ai/cmux/pull/75005) | New Tab: a sentence that starts with a path asks first | Top 8, item 4 | Ask first, Open row second | not checked |
 | [#75065](https://github.com/manaflow-ai/cmux/pull/75065) | New Tab shows with its tab; a key typed right after Cmd-T is kept (draft) | Cmd-T on a pane, type at once | Body never shows the old tab or empty; first key kept | not checked |
@@ -71,7 +74,7 @@ see in the app.
 |---|---|---|---|---|
 | [#74056](https://github.com/manaflow-ai/cmux/pull/74056) | Agent tab takeover: your input never takes the tab; Take Over / Hand Back on the page | In a terminal: `cmux browser <tab> click <selector> --agent Claude`, then move/scroll on the page; click Take Over, then Hand Back | Agent keeps the tab while you move; dim and card on Take Over; Hand Back returns it | not checked |
 | [#75041](https://github.com/manaflow-ai/cmux/pull/75041) | Each agent's tabs in their own tab group; a way out of a hung page | Ask an agent to open 2 pages; open a page that hangs (`while(true){}` in DevTools) | One group per agent per pane; hung page shows a way out (reload/close) | not checked |
-| [#74452](https://github.com/manaflow-ai/cmux/pull/74452) | Prompts of an agent-driven tab go to the agent | Have an agent drive a page that calls `alert()` / `confirm()` | No dialog on your screen; the agent handles it | not checked |
+| [#74452](https://github.com/manaflow-ai/cmux/pull/74452) | Popup and JS-dialog prompts of an agent-driven tab go to the agent | In an agent's browser REPL, open a popup with `window.open(...)`; the popup calls `alert('x')`; then call `page.dialog()` | No alert on your screen; `page.dialog()` returns it with `popup: true` | not checked |
 | [#74472](https://github.com/manaflow-ai/cmux/pull/74472) | Home rule `app_links_unclaimed` (CMUX-1250 step A) | No action (daemon rule; works with base #74406) | Agents still reach the browser after Restart cmux UI | not checked |
 | [#74140](https://github.com/manaflow-ai/cmux/pull/74140) | Shift-drag a link into a split, with the "Hold Shift" hint | Drag a link from a page; hold Shift; drop on a pane edge | Hint shows; drop opens the link in a new split; drags without Shift still reach the page | not checked |
 | [#74713](https://github.com/manaflow-ai/cmux/pull/74713) | CEF pinned to cef-157.0.0-cmux.64 (fewer idle browser wakes) | Leave 5 browser tabs open and idle; look at cmux in Activity Monitor (Energy) | Browser pages work as before; idle wakes low | not checked |
@@ -132,9 +135,13 @@ see in the app.
 | [#74492](https://github.com/manaflow-ai/cmux/pull/74492) | No compaction loop on 429 | No action (only under gateway 429s) | No repeated "compacting" every 5 min | no action |
 | [#74764](https://github.com/manaflow-ai/cmux/pull/74764) | Chief sessions ask for the interactive gateway class | No action | — | no action |
 | [#75059](https://github.com/manaflow-ai/cmux/pull/75059) | Chief voice: route first, short replies, status by theme, names not numbers | Ask Chief "status" | Short replies grouped by theme, names not ids | not checked |
-| [#74909](https://github.com/manaflow-ai/cmux/pull/74909) | A page of a long Chief chat loads in 1 ms | Open Chief (Home), scroll up far; open Chief on the iPhone | Older messages load at once | not checked |
-| [#75037](https://github.com/manaflow-ai/cmux/pull/75037) | iOS Chief history compressed 69 KB → 18 KB a page | Needs a phone build of the same head too; else no action | Same history, faster on the phone | needs iOS build |
+| [#74909](https://github.com/manaflow-ai/cmux/pull/74909) + [#75037](https://github.com/manaflow-ai/cmux/pull/75037) | iOS Chief history: cheaper daemon pages, compressed pages, open in 3 trips | Open Chief history on a phone paired with this Mac (phone build: tag `ios-chat-both-v6`) | The first page shows quickly; full history scrolls smoothly | needs the phone |
 | [#74948](https://github.com/manaflow-ai/cmux/pull/74948) | Vault: post-quantum device wraps (ML-KEM-1024 + P-384) | Unlock the vault with Touch ID; read a secret | Works as before; device key is vault-v2 | not checked |
+| [#75341](https://github.com/manaflow-ai/cmux/pull/75341) | acpmux: no WebSocket ping and no 95 s idle bound on this Mac's app link | Leave the app idle 3+ minutes with a chat open, then type in it | The chat answers at once; no reconnect | not checked |
+| [#75100](https://github.com/manaflow-ai/cmux/pull/75100) | Host budget warns before launchd's Mach port table fills | No action (warns only near the limit) | — | no action |
+| [#75088](https://github.com/manaflow-ai/cmux/pull/75088) | agy tabs resume after a power loss (draft) | Start an agy tab, quit cmux hard (Activity Monitor > Force Quit), open it again | The agy tab resumes its session | not checked |
+| [#75272](https://github.com/manaflow-ai/cmux/pull/75272) | `cmux cloud exec --timeout-ms` up to 5 minutes | `cmux cloud exec --timeout-ms 200000 -- sleep 150` on a Cloud machine | It waits and ends with exit 0, not a 60 s timeout | not checked |
+| [#75207](https://github.com/manaflow-ai/cmux/pull/75207) + [#75225](https://github.com/manaflow-ai/cmux/pull/75225) | Post-quantum signed envelopes; cmux-tui clients offer X25519MLKEM768 | Sign in, open a Cloud machine terminal, pair the phone | All connect as before | not checked |
 | [#73387](https://github.com/manaflow-ai/cmux/pull/73387) | Agent hook refuses copying a whole checkout into /tmp | No action (agent guard) | — | no action |
 
 ## Fleet and CI only (no action)
@@ -143,7 +150,7 @@ see in the app.
 [#74360](https://github.com/manaflow-ai/cmux/pull/74360), [#74880](https://github.com/manaflow-ai/cmux/pull/74880),
 [#74146](https://github.com/manaflow-ai/cmux/pull/74146), [#74618](https://github.com/manaflow-ai/cmux/pull/74618),
 [#74623](https://github.com/manaflow-ai/cmux/pull/74623), [#74628](https://github.com/manaflow-ai/cmux/pull/74628),
-[#74178](https://github.com/manaflow-ai/cmux/pull/74178), [#74946](https://github.com/manaflow-ai/cmux/pull/74946).
+[#74178](https://github.com/manaflow-ai/cmux/pull/74178), [#74669](https://github.com/manaflow-ai/cmux/pull/74669) (chat link click test), [#74946](https://github.com/manaflow-ai/cmux/pull/74946).
 
 ## Not in this build
 
