@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.tabs.stripVisibility.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Tab Bar in the command palette brings one pane's tab bar back."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعيد «إظهار شريط علامات التبويب» في لوحة الأوامر شريط جزء واحد."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikaži traku kartica u paleti naredbi vraća traku jednog okna."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis fanelinje i kommandopaletten bringer én rudes fanelinje tilbage."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Tableiste einblenden“ in der Befehlspalette holt die Tableiste eines Bereichs zurück."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar barra de pestañas en la paleta de comandos recupera la barra de un panel."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher la barre d’onglets dans la palette de commandes rétablit la barre d’un volet."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra barra delle schede nella palette dei comandi riporta la barra di un riquadro."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コマンドパレットの「タブバーを表示」で、1 つのペインのタブバーを戻せます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញរបារផ្ទាំង ក្នុងផ្ទាំងពាក្យបញ្ជា នាំរបារផ្ទាំងនៃផ្ទាំងមួយមកវិញ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "명령 팔레트의 탭 막대 보기로 한 창의 탭 막대를 다시 표시합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis fanelinje i kommandopaletten henter tilbake fanelinjen til én rute."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokaż pasek kart w palecie poleceń przywraca pasek jednego panelu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar barra de abas na paleta de comandos traz de volta a barra de um painel."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Показать панель вкладок» в палитре команд возвращает панель одной области."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงแถบแท็บ ในพาเลตคำสั่งจะนำแถบแท็บของบานหน้าต่างหนึ่งกลับมา"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Komut paletindeki Sekme Çubuğunu Göster, bir bölmenin sekme çubuğunu geri getirir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Показати панель вкладок» у палітрі команд повертає панель однієї області."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện thanh thẻ trong bảng lệnh sẽ đưa thanh thẻ của một ngăn trở lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令面板中的“显示标签栏”可恢复单个窗格的标签栏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令面板中的「顯示分頁列」可恢復單一窗格的分頁列。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

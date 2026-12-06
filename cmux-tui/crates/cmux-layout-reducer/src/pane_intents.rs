@@ -12,7 +12,12 @@ pub const LOCAL_BROWSER_PREFIX: &str = "local-browser:";
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StripChromeFacts {
+    /// The pane's own Hide Tab Bar.
     pub hides_tab_bar: bool,
+    /// `tabs.stripVisibility` hides this pane's strip (cmux-window-rules `tabs::panes::strip`) and
+    /// the pane made no Show Tab Bar choice. It hides the horizontal strip only: vertical tabs stay
+    /// allowed, so a pane's tabs remain reachable there.
+    pub setting_hides_strip: bool,
     pub app_workspace: bool,
     pub pinned_dock: bool,
     pub dock_hides_tab_bar: bool,
@@ -37,11 +42,11 @@ pub struct StripChrome {
 pub fn strip_chrome(facts: &StripChromeFacts) -> StripChrome {
     let home_chief = (facts.pinned_dock && facts.dock_hides_tab_bar)
         || (facts.docked_workspaces && facts.window_dock_hides_tab_bar);
-    let hides_strip = facts.hides_tab_bar || facts.app_workspace || home_chief;
+    let refused = facts.hides_tab_bar || facts.app_workspace || home_chief;
     StripChrome {
         home_chief,
-        hides_strip,
-        vertical_tabs_refused: hides_strip || facts.pinned_dock,
+        hides_strip: refused || facts.setting_hides_strip,
+        vertical_tabs_refused: refused || facts.pinned_dock,
         // Swift compares two optionals: no shown tab and no record tab are equal.
         keeps_first_tab: facts.pinned_dock && facts.first_shown_tab == facts.first_record_tab,
         takes_new_tabs: !facts.pinned_dock,
