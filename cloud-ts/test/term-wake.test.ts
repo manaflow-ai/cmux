@@ -360,7 +360,7 @@ test("the person writes a chat's next prompt: its sleeping machine is asked to w
   // Awake and just heard from: nothing is asked of the provider.
   await app.control.exec(t.machineId!, ["true"]);
   const awake = driver.resumes;
-  expect((await wake(t.id)).body).toEqual({ ok: true, asked: false, machineId: t.machineId });
+  expect((await wake(t.id)).body).toEqual({ ok: true, asked: false, machineId: t.machineId! });
   expect(driver.resumes).toBe(awake);
 
   // Paused by its provider, unasked: the first key asks, and is answered before the machine is up.
@@ -369,7 +369,7 @@ test("the person writes a chat's next prompt: its sleeping machine is asked to w
   const before = driver.resumes;
   const started = Date.now();
   const first = await wake(t.id);
-  expect(first.body).toEqual({ ok: true, asked: true, machineId: t.machineId });
+  expect(first.body).toEqual({ ok: true, asked: true, machineId: t.machineId! });
   expect(Date.now() - started).toBeLessThan(300);
   // More keys while it wakes, and the prompt itself: still one wake.
   await Promise.all([wake(t.id), wake(t.id), wake(t.id)]);
