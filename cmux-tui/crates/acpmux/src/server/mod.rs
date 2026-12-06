@@ -559,13 +559,8 @@ pub struct Conn {
     /// Changed under `subs`' lock, so the show that ends it (`view.rs`) sends one `_acpmux/lagged`
     /// with `watch: true` that covers every row left out, and the page reads the list again.
     rows_left_out: AtomicU64,
-    /// Page-level hidden flag set by `_acpmux/view` notifications (e.g. a hidden or frozen tab
-    /// before attaching a session, or a hidden New Tab page).
-    page_hidden: AtomicBool,
-    /// Non-zero (`list_seq + 1`) while other chats' list updates are paused because this page is
-    /// hidden (`is_list_hidden_locked`): `interest` stops routing watch events and `outbound`
-    /// drops any in-flight list notices until the page shows again.
-    list_hidden_at: AtomicU64,
+    /// Whether the page is hidden, and what it is owed when it shows (`hidden_list.rs`).
+    hidden: hidden_list::Hidden,
     watch_inventory: StdMutex<bool>,
     /// The unix socket peer's audit token, read at accept (macOS); what
     /// `_acpmux/person_enroll` checks. None for WebSocket connections.
