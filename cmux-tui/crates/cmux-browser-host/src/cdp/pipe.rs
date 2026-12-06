@@ -35,7 +35,9 @@ pub struct HeadlessOptions {
     pub egress_listener: Option<std::net::SocketAddr>,
     /// Explicitly pass `--disable-component-update`. Defaults to `false` so
     /// Chromium's Component Updater stays enabled for CRLSet, PKI Metadata,
-    /// CT log list, and Safe Browsing updates (CMUX-2538).
+    /// and CT log list updates (CMUX-2538; note `--disable-background-networking`
+    /// remains on in headless browser-host runs and can be bypassed only by a
+    /// persistent profile/headful browser).
     pub disable_component_update: bool,
 }
 

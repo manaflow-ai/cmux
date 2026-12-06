@@ -1,17 +1,26 @@
 //! Certificate Transparency (RFC 6962 embedded SCTs) and emergency SPKI
 //! revocation checks for cmux control-plane TLS handshakes (CMUX-2529).
 //!
-//! Security.framework enforces Apple's CT policy on macOS/iOS, whereas Linux
-//! `rustls-platform-verifier` / `webpki` does not enforce Certificate
-//! Transparency or CRLSet checks at all. When a server certificate chains to
-//! the public Web PKI (i.e. NOT an enterprise TLS-inspecting proxy), this
-//! module enforces:
+//! Security.framework performs cryptographic CT verification against Apple's
+//! log list on macOS/iOS, whereas Linux `rustls-platform-verifier` / `webpki`
+//! does not enforce Certificate Transparency or CRLSet checks at all.
 //!
-//! 1. Emergency SPKI SHA-256 revocation blocklist across leaf + intermediates.
-//! 2. At least two distinct RFC 6962 v1 CT log IDs embedded in the leaf
-//!    certificate's `SignedCertificateTimestampList` extension
-//!    (OID `1.3.6.1.4.1.11129.2.4.2`) for cmux-owned control-plane domains
-//!    (`cmux.com`, `*.cmux.com`, `cmux.dev`, `*.cmux.dev`).
+//! This module enforces two layers across platforms:
+//!
+//! 1. **Emergency SPKI SHA-256 revocation blocklist** (`verify_spki_not_revoked`):
+//!    runs unconditionally across leaf + intermediates even behind an enterprise
+//!    TLS-inspecting proxy, because explicit compromised-key hashes cannot
+//!    false-positive on a benign enterprise CA.
+//! 2. **Structural embedded RFC 6962 v1 SCT enforcement** (`verify_embedded_scts`):
+//!    runs on public Web PKI chains (`!is_inspected` and `TlsTrust::Bundled`)
+//!    for cmux-owned control-plane domains (`cmux.com`, `*.cmux.com`,
+//!    `cmux.dev`, `*.cmux.dev`). Enforces strict DER parsing, no duplicate SCT
+//!    extension, valid v1 algorithm identifiers (`hash_alg == SHA-256`,
+//!    `sig_alg in {RSA, ECDSA}`), non-future SCT timestamps, and at least two
+//!    distinct 32-byte CT log IDs. Note: this layer checks embedded precert SCT
+//!    structure/diversity rather than verifying CT log signatures against a
+//!    compiled-in log key list (Apple platforms verify log signatures natively
+//!    via Security.framework).
 
 use std::collections::HashSet;
 use std::fmt;
@@ -24,6 +33,9 @@ const SCT_LIST_OID: &[u8] = &[0x2b, 0x06, 0x01, 0x04, 0x01, 0xd6, 0x79, 0x02, 0x
 /// Minimum number of distinct RFC 6962 v1 CT log IDs required on public-PKI
 /// certificates for cmux-owned domains (matches Chrome CT policy minimum).
 pub const MIN_DISTINCT_SCT_LOGS: usize = 2;
+
+/// Maximum allowed clock skew (5 minutes) for SCT timestamps in the future.
+const MAX_FUTURE_SKEW_MS: u64 = 5 * 60 * 1000;
 
 /// Emergency SPKI SHA-256 revocation blocklist (lowercase 64-hex digests).
 /// Populated immediately on CA/key compromise out-of-band of OS CRL updates.
@@ -65,23 +77,24 @@ pub fn is_cmux_domain(host: &str) -> bool {
         || bare.ends_with(".cmux.dev")
 }
 
-/// Checks a public-PKI verified certificate chain against the emergency SPKI
-/// blocklist and (for cmux-owned domains) embedded RFC 6962 CT SCTs.
-pub fn verify_public_pki_policy(
-    host: &str,
+/// Checks leaf + intermediates against the compiled-in emergency SPKI blocklist.
+/// Safe to run unconditionally even when `is_inspected == true`.
+pub fn verify_spki_not_revoked(
     end_entity: &CertificateDer<'_>,
     intermediates: &[CertificateDer<'_>],
 ) -> Result<(), CtPolicyError> {
-    verify_public_pki_policy_with_blocklist(host, end_entity, intermediates, REVOKED_SPKI_SHA256)
+    verify_spki_not_revoked_with_blocklist(end_entity, intermediates, REVOKED_SPKI_SHA256)
 }
 
-/// Testable entry point accepting an explicit SPKI SHA-256 blocklist.
-pub fn verify_public_pki_policy_with_blocklist(
-    host: &str,
+/// Testable SPKI revocation check with an explicit SHA-256 blocklist.
+pub fn verify_spki_not_revoked_with_blocklist(
     end_entity: &CertificateDer<'_>,
     intermediates: &[CertificateDer<'_>],
     revoked_spki_hex: &[&str],
 ) -> Result<(), CtPolicyError> {
+    if revoked_spki_hex.is_empty() {
+        return Ok(());
+    }
     for cert in std::iter::once(end_entity).chain(intermediates.iter()) {
         let spki_der = extract_spki_der(cert.as_ref())?;
         let digest = sha256_hex(spki_der);
@@ -89,9 +102,18 @@ pub fn verify_public_pki_policy_with_blocklist(
             return Err(CtPolicyError::RevokedSpki { sha256: digest });
         }
     }
+    Ok(())
+}
 
+/// Checks embedded RFC 6962 v1 CT SCTs on cmux-owned domains for public-PKI chains.
+/// `now_unix_secs` optionally bounds SCT timestamps against future timestamps.
+pub fn verify_embedded_scts(
+    host: &str,
+    end_entity: &CertificateDer<'_>,
+    now_unix_secs: Option<u64>,
+) -> Result<(), CtPolicyError> {
     if is_cmux_domain(host) {
-        let log_ids = extract_embedded_sct_log_ids(end_entity.as_ref())?;
+        let log_ids = extract_embedded_sct_log_ids_at(end_entity.as_ref(), now_unix_secs)?;
         if log_ids.len() < MIN_DISTINCT_SCT_LOGS {
             return Err(CtPolicyError::InsufficientScts {
                 host: host.to_owned(),
@@ -103,6 +125,35 @@ pub fn verify_public_pki_policy_with_blocklist(
     Ok(())
 }
 
+/// Checks both emergency SPKI revocation and (for cmux-owned domains) embedded
+/// RFC 6962 CT SCTs on a public-PKI certificate chain.
+pub fn verify_public_pki_policy(
+    host: &str,
+    end_entity: &CertificateDer<'_>,
+    intermediates: &[CertificateDer<'_>],
+    now_unix_secs: Option<u64>,
+) -> Result<(), CtPolicyError> {
+    verify_public_pki_policy_with_blocklist(
+        host,
+        end_entity,
+        intermediates,
+        REVOKED_SPKI_SHA256,
+        now_unix_secs,
+    )
+}
+
+/// Testable combined policy entry point accepting an explicit SPKI blocklist.
+pub fn verify_public_pki_policy_with_blocklist(
+    host: &str,
+    end_entity: &CertificateDer<'_>,
+    intermediates: &[CertificateDer<'_>],
+    revoked_spki_hex: &[&str],
+    now_unix_secs: Option<u64>,
+) -> Result<(), CtPolicyError> {
+    verify_spki_not_revoked_with_blocklist(end_entity, intermediates, revoked_spki_hex)?;
+    verify_embedded_scts(host, end_entity, now_unix_secs)
+}
+
 struct DerTlv<'a> {
     tag: u8,
     full: &'a [u8],
@@ -110,10 +161,14 @@ struct DerTlv<'a> {
     rest: &'a [u8],
 }
 
-/// Reads a single ASN.1 DER TLV.
+/// Reads a single strict ASN.1 DER TLV (rejects high-tag-number form and
+/// non-canonical BER long-form lengths).
 fn read_tlv(input: &[u8]) -> Result<DerTlv<'_>, CtPolicyError> {
     let (&tag, rest) =
         input.split_first().ok_or(CtPolicyError::MalformedCertificate("truncated tag"))?;
+    if (tag & 0x1f) == 0x1f {
+        return Err(CtPolicyError::MalformedCertificate("high-tag-number DER tag unsupported"));
+    }
     let (&len_byte, rest) =
         rest.split_first().ok_or(CtPolicyError::MalformedCertificate("truncated length"))?;
     let (val_len, header_len) = if len_byte & 0x80 == 0 {
@@ -123,9 +178,17 @@ fn read_tlv(input: &[u8]) -> Result<DerTlv<'_>, CtPolicyError> {
         if count == 0 || count > 4 || rest.len() < count {
             return Err(CtPolicyError::MalformedCertificate("invalid DER length"));
         }
+        if rest[0] == 0 {
+            return Err(CtPolicyError::MalformedCertificate(
+                "non-canonical DER length leading zero",
+            ));
+        }
         let mut len: usize = 0;
         for &b in &rest[..count] {
             len = (len << 8) | (b as usize);
+        }
+        if len < 128 {
+            return Err(CtPolicyError::MalformedCertificate("non-canonical DER long-form length"));
         }
         (len, 2 + count)
     };
@@ -144,9 +207,9 @@ fn read_tlv(input: &[u8]) -> Result<DerTlv<'_>, CtPolicyError> {
     })
 }
 
-/// Walks an X.509 Certificate DER and returns the full DER bytes of its
-/// `SubjectPublicKeyInfo` SEQUENCE and the optional raw `Extensions` SEQUENCE.
-fn parse_tbs_spki_and_extensions(cert_der: &[u8]) -> Result<(&[u8], Option<&[u8]>), CtPolicyError> {
+/// Parses an X.509 Certificate DER through `subjectPublicKeyInfo`, returning
+/// `(spki_der, trailing_tbs_fields)`.
+fn parse_tbs_through_spki(cert_der: &[u8]) -> Result<(&[u8], &[u8]), CtPolicyError> {
     let cert = read_tlv(cert_der)?;
     if cert.tag != 0x30 || !cert.rest.is_empty() {
         return Err(CtPolicyError::MalformedCertificate("certificate must be a DER SEQUENCE"));
@@ -169,36 +232,53 @@ fn parse_tbs_spki_and_extensions(cert_der: &[u8]) -> Result<(&[u8], Option<&[u8]
     if spki.tag != 0x30 {
         return Err(CtPolicyError::MalformedCertificate("subjectPublicKeyInfo must be a SEQUENCE"));
     }
-    let mut rest = spki.rest;
-    let mut extensions = None;
+    Ok((spki.full, spki.rest))
+}
+
+/// Extracts the DER-encoded SubjectPublicKeyInfo bytes from an X.509 certificate
+/// without requiring trailing extension parsing.
+pub fn extract_spki_der(cert_der: &[u8]) -> Result<&[u8], CtPolicyError> {
+    Ok(parse_tbs_through_spki(cert_der)?.0)
+}
+
+/// Extracts the optional `[3] EXPLICIT Extensions` SEQUENCE payload from TBS tail.
+fn extract_tbs_extensions(mut rest: &[u8]) -> Result<Option<&[u8]>, CtPolicyError> {
     while !rest.is_empty() {
         let field = read_tlv(rest)?;
         if field.tag == 0xa3 {
+            if !field.rest.is_empty() {
+                return Err(CtPolicyError::MalformedCertificate(
+                    "trailing bytes after TBS extensions",
+                ));
+            }
             let ext_seq = read_tlv(field.value)?;
             if ext_seq.tag != 0x30 || !ext_seq.rest.is_empty() {
                 return Err(CtPolicyError::MalformedCertificate("extensions must be a SEQUENCE"));
             }
-            extensions = Some(ext_seq.value);
-            break;
+            return Ok(Some(ext_seq.value));
         }
         rest = field.rest;
     }
-    Ok((spki.full, extensions))
-}
-
-/// Extracts the DER-encoded SubjectPublicKeyInfo bytes from an X.509 certificate.
-pub fn extract_spki_der(cert_der: &[u8]) -> Result<&[u8], CtPolicyError> {
-    Ok(parse_tbs_spki_and_extensions(cert_der)?.0)
+    Ok(None)
 }
 
 /// Extracts distinct RFC 6962 v1 32-byte CT log IDs from a certificate's
 /// embedded `SignedCertificateTimestampList` extension (OID 1.3.6.1.4.1.11129.2.4.2).
-/// Returns an empty set if the extension is absent; returns an error if the
-/// extension is present but malformed.
+/// Returns an empty set if the extension is absent; fails closed on malformed
+/// or duplicate SCT extensions.
 pub fn extract_embedded_sct_log_ids(cert_der: &[u8]) -> Result<HashSet<[u8; 32]>, CtPolicyError> {
-    let Some(mut exts) = parse_tbs_spki_and_extensions(cert_der)?.1 else {
+    extract_embedded_sct_log_ids_at(cert_der, None)
+}
+
+pub fn extract_embedded_sct_log_ids_at(
+    cert_der: &[u8],
+    now_unix_secs: Option<u64>,
+) -> Result<HashSet<[u8; 32]>, CtPolicyError> {
+    let (_, tbs_rest) = parse_tbs_through_spki(cert_der)?;
+    let Some(mut exts) = extract_tbs_extensions(tbs_rest)? else {
         return Ok(HashSet::new());
     };
+    let mut found_sct_payload: Option<&[u8]> = None;
     while !exts.is_empty() {
         let ext_entry = read_tlv(exts)?;
         exts = ext_entry.rest;
@@ -209,16 +289,27 @@ pub fn extract_embedded_sct_log_ids(cert_der: &[u8]) -> Result<HashSet<[u8; 32]>
         if oid.tag != 0x06 {
             return Err(CtPolicyError::MalformedCertificate("extension OID missing"));
         }
-        let mut ext = oid.rest;
         if oid.value != SCT_LIST_OID {
             continue;
         }
-        // Optional BOOLEAN critical
+        if found_sct_payload.is_some() {
+            return Err(CtPolicyError::MalformedSctList("duplicate SCT list extension"));
+        }
+        let mut ext = oid.rest;
+        // Optional BOOLEAN critical (RFC 5280: DER BOOLEAN is 1 byte, 0x00 or 0xff)
         if ext.first() == Some(&0x01) {
-            ext = read_tlv(ext)?.rest;
+            let crit = read_tlv(ext)
+                .map_err(|_| CtPolicyError::MalformedSctList("truncated critical BOOLEAN"))?;
+            if crit.value.len() != 1 || (crit.value[0] != 0x00 && crit.value[0] != 0xff) {
+                return Err(CtPolicyError::MalformedSctList(
+                    "invalid DER BOOLEAN in SCT extension",
+                ));
+            }
+            ext = crit.rest;
         }
         // extnValue OCTET STRING wrapping DER OCTET STRING of SerializedSCTList
-        let extn_val = read_tlv(ext)?;
+        let extn_val = read_tlv(ext)
+            .map_err(|_| CtPolicyError::MalformedSctList("truncated extnValue OCTET STRING"))?;
         if extn_val.tag != 0x04 || !extn_val.rest.is_empty() {
             return Err(CtPolicyError::MalformedSctList("extnValue must be OCTET STRING"));
         }
@@ -227,14 +318,24 @@ pub fn extract_embedded_sct_log_ids(cert_der: &[u8]) -> Result<HashSet<[u8; 32]>
         if inner.tag != 0x04 || !inner.rest.is_empty() {
             return Err(CtPolicyError::MalformedSctList("inner SCT wrapper must be OCTET STRING"));
         }
-        return parse_serialized_sct_list(inner.value);
+        found_sct_payload = Some(inner.value);
     }
-    Ok(HashSet::new())
+    match found_sct_payload {
+        Some(payload) => parse_serialized_sct_list_at(payload, now_unix_secs),
+        None => Ok(HashSet::new()),
+    }
 }
 
 /// Parses an RFC 6962 §3.3 `SignedCertificateTimestampList`:
 /// `uint16 list_len` followed by `uint16 sct_len || SerializedSCT` entries.
 pub fn parse_serialized_sct_list(data: &[u8]) -> Result<HashSet<[u8; 32]>, CtPolicyError> {
+    parse_serialized_sct_list_at(data, None)
+}
+
+pub fn parse_serialized_sct_list_at(
+    data: &[u8],
+    now_unix_secs: Option<u64>,
+) -> Result<HashSet<[u8; 32]>, CtPolicyError> {
     if data.len() < 2 {
         return Err(CtPolicyError::MalformedSctList("SCT list shorter than 2-byte length"));
     }
@@ -242,6 +343,8 @@ pub fn parse_serialized_sct_list(data: &[u8]) -> Result<HashSet<[u8; 32]>, CtPol
     if list_len == 0 || data.len() != 2 + list_len {
         return Err(CtPolicyError::MalformedSctList("SCT list length mismatch"));
     }
+    let max_ts_ms =
+        now_unix_secs.map(|s| s.saturating_mul(1000).saturating_add(MAX_FUTURE_SKEW_MS));
     let mut cursor = &data[2..];
     let mut log_ids = HashSet::new();
     while !cursor.is_empty() {
@@ -255,27 +358,49 @@ pub fn parse_serialized_sct_list(data: &[u8]) -> Result<HashSet<[u8; 32]>, CtPol
         }
         let sct = &cursor[..sct_len];
         cursor = &cursor[sct_len..];
+        let version = sct[0];
+        if version != 0 {
+            // Forward-compatibility: skip unknown future SCT versions (even if
+            // shorter than v1's 47-byte minimum) without counting them as v1 logs.
+            continue;
+        }
         // RFC 6962 v1 SerializedSCT:
         // version (1) + log_id (32) + timestamp (8) + ext_len (2) + extensions +
         // hash_alg (1) + sig_alg (1) + sig_len (2) + sig
         if sct.len() < 1 + 32 + 8 + 2 + 4 {
-            return Err(CtPolicyError::MalformedSctList("SCT entry too short"));
+            return Err(CtPolicyError::MalformedSctList("v1 SCT entry too short"));
         }
-        let version = sct[0];
-        if version != 0 {
-            // Skip unknown future SCT versions only if structurally well-formed,
-            // do not count them toward v1 distinct log IDs.
-            continue;
+        let timestamp_ms = u64::from_be_bytes([
+            sct[33], sct[34], sct[35], sct[36], sct[37], sct[38], sct[39], sct[40],
+        ]);
+        if let Some(limit) = max_ts_ms
+            && timestamp_ms > limit
+        {
+            return Err(CtPolicyError::MalformedSctList("SCT timestamp is in the future"));
         }
         let ext_len = u16::from_be_bytes([sct[41], sct[42]]) as usize;
         let sig_offset = 43usize
             .checked_add(ext_len)
             .ok_or(CtPolicyError::MalformedSctList("SCT extensions length overflow"))?;
-        if sig_offset + 4 > sct.len() {
+        let sig_header_end = sig_offset
+            .checked_add(4)
+            .ok_or(CtPolicyError::MalformedSctList("SCT signature header overflow"))?;
+        if sig_header_end > sct.len() {
             return Err(CtPolicyError::MalformedSctList("SCT extensions/signature truncated"));
         }
+        let hash_alg = sct[sig_offset];
+        let sig_alg = sct[sig_offset + 1];
+        // RFC 6962 §3.2: CT v1 uses SHA-256 (4) with RSA (1) or ECDSA (3).
+        if hash_alg != 4 || (sig_alg != 1 && sig_alg != 3) {
+            return Err(CtPolicyError::MalformedSctList(
+                "unsupported RFC 6962 v1 SCT hash/signature algorithm",
+            ));
+        }
         let sig_len = u16::from_be_bytes([sct[sig_offset + 2], sct[sig_offset + 3]]) as usize;
-        if sig_offset + 4 + sig_len != sct.len() || sig_len == 0 {
+        let sig_end = sig_header_end
+            .checked_add(sig_len)
+            .ok_or(CtPolicyError::MalformedSctList("SCT signature length overflow"))?;
+        if sig_end != sct.len() || sig_len == 0 {
             return Err(CtPolicyError::MalformedSctList("SCT signature length mismatch"));
         }
         let mut log_id = [0u8; 32];
@@ -311,15 +436,10 @@ fn sha256_hex(data: &[u8]) -> String {
         padded.push(0);
     }
     padded.extend_from_slice(&bit_len.to_be_bytes());
-    for block in padded.chunks_exact(64) {
+    for chunk in padded.chunks_exact(64) {
         let mut w = [0u32; 64];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([
-                block[i * 4],
-                block[i * 4 + 1],
-                block[i * 4 + 2],
-                block[i * 4 + 3],
-            ]);
+        for (i, word) in chunk.chunks_exact(4).enumerate() {
+            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
@@ -347,36 +467,21 @@ fn sha256_hex(data: &[u8]) -> String {
             *slot = slot.wrapping_add(delta);
         }
     }
-    let mut hex = String::with_capacity(64);
+    let mut out = String::with_capacity(64);
     for word in h {
         use std::fmt::Write;
-        let _ = write!(&mut hex, "{word:08x}");
+        let _ = write!(&mut out, "{word:08x}");
     }
-    hex
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rcgen::{CertificateParams, CustomExtension, KeyPair};
 
-    fn make_sct_v1(log_id_byte: u8) -> Vec<u8> {
-        let mut sct = Vec::new();
-        sct.push(0); // version v1
-        sct.extend_from_slice(&[log_id_byte; 32]); // 32-byte log_id
-        sct.extend_from_slice(&1_796_500_000_000u64.to_be_bytes()); // timestamp ms
-        sct.extend_from_slice(&0u16.to_be_bytes()); // extensions len = 0
-        sct.push(4); // SHA-256
-        sct.push(3); // ECDSA
-        let fake_sig = [0x30u8; 64];
-        sct.extend_from_slice(&(fake_sig.len() as u16).to_be_bytes());
-        sct.extend_from_slice(&fake_sig);
-        sct
-    }
-
-    fn der_octet_string(inner: &[u8]) -> Vec<u8> {
-        let mut out = vec![0x04];
-        let len = inner.len();
+    fn der_tlv(tag: u8, value: &[u8]) -> Vec<u8> {
+        let mut out = vec![tag];
+        let len = value.len();
         if len < 128 {
             out.push(len as u8);
         } else if len < 256 {
@@ -387,37 +492,194 @@ mod tests {
             out.push((len >> 8) as u8);
             out.push((len & 0xff) as u8);
         }
-        out.extend_from_slice(inner);
+        out.extend_from_slice(value);
         out
     }
 
-    fn build_sct_list_extension(scts: &[Vec<u8>]) -> CustomExtension {
+    fn fake_sct_with(
+        log_byte: u8,
+        timestamp_ms: u64,
+        ext: &[u8],
+        hash_alg: u8,
+        sig_alg: u8,
+    ) -> Vec<u8> {
+        let mut sct = Vec::new();
+        sct.push(0); // v1
+        sct.extend_from_slice(&[log_byte; 32]);
+        sct.extend_from_slice(&timestamp_ms.to_be_bytes());
+        sct.extend_from_slice(&(ext.len() as u16).to_be_bytes());
+        sct.extend_from_slice(ext);
+        sct.push(hash_alg);
+        sct.push(sig_alg);
+        sct.extend_from_slice(&4u16.to_be_bytes());
+        sct.extend_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
+        sct
+    }
+
+    fn fake_sct(log_byte: u8) -> Vec<u8> {
+        fake_sct_with(log_byte, 1_796_500_000_000, &[], 4, 3)
+    }
+
+    fn sct_list_bytes(scts: &[Vec<u8>]) -> Vec<u8> {
         let mut body = Vec::new();
         for sct in scts {
             body.extend_from_slice(&(sct.len() as u16).to_be_bytes());
             body.extend_from_slice(sct);
         }
-        let mut list = Vec::with_capacity(2 + body.len());
-        list.extend_from_slice(&(body.len() as u16).to_be_bytes());
+        let mut list = (body.len() as u16).to_be_bytes().to_vec();
         list.extend_from_slice(&body);
-        // RFC 6962 embeds SerializedSCTList inside a DER OCTET STRING inside extnValue.
-        CustomExtension::from_oid_content(
-            &[1, 3, 6, 1, 4, 1, 11129, 2, 4, 2],
-            der_octet_string(&list),
-        )
+        list
     }
 
-    fn cert_with_scts(host: &str, scts: Option<&[Vec<u8>]>) -> CertificateDer<'static> {
-        let key = KeyPair::generate().unwrap();
-        let mut params = CertificateParams::new(vec![host.to_owned()]).unwrap();
-        if let Some(list) = scts {
-            params.custom_extensions.push(build_sct_list_extension(list));
+    fn make_cert_with_raw_exts(exts: Option<&[Vec<u8>]>, spki_seed: u8) -> CertificateDer<'static> {
+        let mut tbs = Vec::new();
+        tbs.extend_from_slice(&der_tlv(0xa0, &der_tlv(0x02, &[2]))); // v3
+        tbs.extend_from_slice(&der_tlv(0x02, &[1])); // serial
+        tbs.extend_from_slice(&der_tlv(0x30, &[])); // signature
+        tbs.extend_from_slice(&der_tlv(0x30, &[])); // issuer
+        tbs.extend_from_slice(&der_tlv(0x30, &[])); // validity
+        tbs.extend_from_slice(&der_tlv(0x30, &[])); // subject
+        tbs.extend_from_slice(&der_tlv(0x30, &[spki_seed; 16])); // SPKI
+        if let Some(ext_list) = exts {
+            let mut joined = Vec::new();
+            for e in ext_list {
+                joined.extend_from_slice(e);
+            }
+            tbs.extend_from_slice(&der_tlv(0xa3, &der_tlv(0x30, &joined)));
         }
-        params.self_signed(&key).unwrap().der().clone()
+        let mut cert_body = der_tlv(0x30, &tbs);
+        cert_body.extend_from_slice(&der_tlv(0x30, &[]));
+        cert_body.extend_from_slice(&der_tlv(0x03, &[0]));
+        CertificateDer::from(der_tlv(0x30, &cert_body))
+    }
+
+    fn make_sct_ext(list: &[u8], critical: Option<bool>) -> Vec<u8> {
+        let mut entry = der_tlv(0x06, SCT_LIST_OID);
+        if let Some(c) = critical {
+            entry.extend_from_slice(&der_tlv(0x01, &[if c { 0xff } else { 0x00 }]));
+        }
+        let inner_octet = der_tlv(0x04, list);
+        entry.extend_from_slice(&der_tlv(0x04, &inner_octet));
+        der_tlv(0x30, &entry)
+    }
+
+    fn make_cert(scts: Option<&[Vec<u8>]>, spki_seed: u8) -> CertificateDer<'static> {
+        match scts {
+            Some(list) => make_cert_with_raw_exts(
+                Some(&[make_sct_ext(&sct_list_bytes(list), None)]),
+                spki_seed,
+            ),
+            None => make_cert_with_raw_exts(None, spki_seed),
+        }
     }
 
     #[test]
-    fn sha256_matches_fips_180_4_vectors() {
+    fn cmux_domain_matching_covers_apex_and_subdomains_only() {
+        assert!(is_cmux_domain("cmux.com"));
+        assert!(is_cmux_domain("files-next.cmux.com."));
+        assert!(is_cmux_domain("relay.CMUX.DEV"));
+        assert!(!is_cmux_domain("notcmux.com"));
+        assert!(!is_cmux_domain("cmux.com.evil.example"));
+    }
+
+    #[test]
+    fn cmux_domain_rejects_missing_or_single_sct_and_accepts_two_distinct_logs() {
+        let now = Some(1_796_500_000);
+        let no_sct = make_cert(None, 0x11);
+        assert!(matches!(
+            verify_public_pki_policy("files.cmux.com", &no_sct, &[], now),
+            Err(CtPolicyError::InsufficientScts { found: 0, required: 2, .. })
+        ));
+
+        let dup_sct = make_cert(Some(&[fake_sct(0xaa), fake_sct(0xaa)]), 0x11);
+        assert!(matches!(
+            verify_public_pki_policy("files.cmux.com", &dup_sct, &[], now),
+            Err(CtPolicyError::InsufficientScts { found: 1, required: 2, .. })
+        ));
+
+        let two_scts = make_cert(
+            Some(&[
+                fake_sct_with(0xaa, 1_796_500_000_000, &[0x01, 0x02], 4, 3),
+                fake_sct_with(0xbb, 1_796_500_000_000, &[], 4, 1),
+            ]),
+            0x11,
+        );
+        assert_eq!(verify_public_pki_policy("files.cmux.com", &two_scts, &[], now), Ok(()));
+    }
+
+    #[test]
+    fn sct_rejects_bad_algorithms_and_future_timestamps_and_skips_short_future_versions() {
+        let now = Some(1_796_500_000);
+        let bad_alg = make_cert(
+            Some(&[fake_sct_with(0xaa, 1_796_500_000_000, &[], 0, 0), fake_sct(0xbb)]),
+            0x11,
+        );
+        assert!(matches!(
+            verify_embedded_scts("files.cmux.com", &bad_alg, now),
+            Err(CtPolicyError::MalformedSctList(_))
+        ));
+
+        let future = make_cert(
+            Some(&[fake_sct_with(0xaa, 1_796_500_600_000, &[], 4, 3), fake_sct(0xbb)]),
+            0x11,
+        );
+        assert!(matches!(
+            verify_embedded_scts("files.cmux.com", &future, now),
+            Err(CtPolicyError::MalformedSctList(_))
+        ));
+
+        // Unknown future SCT version (shorter than 47 bytes) is skipped without failing the list.
+        let future_ver = vec![1u8, 0x02, 0x03];
+        let mixed = make_cert(Some(&[future_ver, fake_sct(0xaa), fake_sct(0xbb)]), 0x11);
+        assert_eq!(verify_embedded_scts("files.cmux.com", &mixed, now), Ok(()));
+    }
+
+    #[test]
+    fn duplicate_sct_extension_and_non_canonical_der_fail_closed() {
+        let list = sct_list_bytes(&[fake_sct(0xaa), fake_sct(0xbb)]);
+        let dup_ext_cert = make_cert_with_raw_exts(
+            Some(&[make_sct_ext(&list, Some(true)), make_sct_ext(&list, None)]),
+            0x11,
+        );
+        assert!(matches!(
+            extract_embedded_sct_log_ids(dup_ext_cert.as_ref()),
+            Err(CtPolicyError::MalformedSctList(_))
+        ));
+
+        // Valid critical=TRUE boolean passes.
+        let crit_cert = make_cert_with_raw_exts(Some(&[make_sct_ext(&list, Some(true))]), 0x11);
+        assert_eq!(extract_embedded_sct_log_ids(crit_cert.as_ref()).unwrap().len(), 2);
+
+        // Non-canonical DER long-form length (< 128) and high-tag-number form fail.
+        assert!(read_tlv(&[0x30, 0x81, 0x01, 0x00]).is_err());
+        assert!(read_tlv(&[0x30, 0x82, 0x00, 0x80]).is_err());
+        assert!(read_tlv(&[0x1f, 0x01, 0x00]).is_err());
+    }
+
+    #[test]
+    fn revoked_leaf_or_intermediate_spki_is_rejected_even_for_non_cmux_hosts() {
+        let leaf = make_cert(None, 0x22);
+        let inter = make_cert(None, 0x33);
+        let inter_hash = sha256_hex(extract_spki_der(inter.as_ref()).unwrap());
+
+        assert_eq!(
+            verify_public_pki_policy("example.com", &leaf, std::slice::from_ref(&inter), None),
+            Ok(())
+        );
+        assert_eq!(
+            verify_public_pki_policy_with_blocklist(
+                "example.com",
+                &leaf,
+                &[inter],
+                &[inter_hash.as_str()],
+                None,
+            ),
+            Err(CtPolicyError::RevokedSpki { sha256: inter_hash })
+        );
+    }
+
+    #[test]
+    fn sha256_matches_fips_180_4_single_and_two_block_vectors() {
         assert_eq!(
             sha256_hex(b""),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -426,83 +688,10 @@ mod tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
-    }
-
-    #[test]
-    fn cmux_domain_matching_is_case_insensitive_and_boundary_safe() {
-        assert!(is_cmux_domain("cmux.com"));
-        assert!(is_cmux_domain("files-next.cmux.com"));
-        assert!(is_cmux_domain("API.CMUX.DEV."));
-        assert!(!is_cmux_domain("notcmux.com"));
-        assert!(!is_cmux_domain("cmux.com.evil.example"));
-    }
-
-    #[test]
-    fn cmux_domain_without_scts_is_rejected() {
-        let cert = cert_with_scts("api.cmux.dev", None);
-        let err = verify_public_pki_policy("api.cmux.dev", &cert, &[]).unwrap_err();
+        // 56-byte input exercises the two-block padding boundary.
         assert_eq!(
-            err,
-            CtPolicyError::InsufficientScts { host: "api.cmux.dev".into(), found: 0, required: 2 }
+            sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
         );
-    }
-
-    #[test]
-    fn cmux_domain_with_single_or_duplicate_sct_log_is_rejected() {
-        let one = cert_with_scts("files.cmux.com", Some(&[make_sct_v1(0x11)]));
-        assert_eq!(
-            verify_public_pki_policy("files.cmux.com", &one, &[]),
-            Err(CtPolicyError::InsufficientScts {
-                host: "files.cmux.com".into(),
-                found: 1,
-                required: 2,
-            })
-        );
-        let dup = cert_with_scts("files.cmux.com", Some(&[make_sct_v1(0x22), make_sct_v1(0x22)]));
-        assert_eq!(
-            verify_public_pki_policy("files.cmux.com", &dup, &[]),
-            Err(CtPolicyError::InsufficientScts {
-                host: "files.cmux.com".into(),
-                found: 1,
-                required: 2,
-            })
-        );
-    }
-
-    #[test]
-    fn cmux_domain_with_two_distinct_sct_logs_passes() {
-        let cert =
-            cert_with_scts("files-next.cmux.com", Some(&[make_sct_v1(0x11), make_sct_v1(0x22)]));
-        verify_public_pki_policy("files-next.cmux.com", &cert, &[]).unwrap();
-    }
-
-    #[test]
-    fn non_cmux_domain_without_scts_passes_unless_spki_revoked() {
-        let cert = cert_with_scts("example.org", None);
-        verify_public_pki_policy("example.org", &cert, &[]).unwrap();
-        let spki_digest = sha256_hex(extract_spki_der(cert.as_ref()).unwrap());
-        let err = verify_public_pki_policy_with_blocklist(
-            "example.org",
-            &cert,
-            &[],
-            &[spki_digest.as_str()],
-        )
-        .unwrap_err();
-        assert_eq!(err, CtPolicyError::RevokedSpki { sha256: spki_digest });
-    }
-
-    #[test]
-    fn malformed_sct_extension_fails_closed() {
-        let key = KeyPair::generate().unwrap();
-        let mut params = CertificateParams::new(vec!["api.cmux.dev".to_owned()]).unwrap();
-        params.custom_extensions.push(CustomExtension::from_oid_content(
-            &[1, 3, 6, 1, 4, 1, 11129, 2, 4, 2],
-            der_octet_string(&[0x00, 0x10, 0x00]), // claims 16 bytes, has 1
-        ));
-        let cert = params.self_signed(&key).unwrap().der().clone();
-        assert!(matches!(
-            verify_public_pki_policy("api.cmux.dev", &cert, &[]),
-            Err(CtPolicyError::MalformedSctList(_))
-        ));
     }
 }
