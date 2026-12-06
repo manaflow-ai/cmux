@@ -98,6 +98,8 @@ struct CmuxMobileApp: App {
         LiveFeedFixture.shared.startIfRequested()
         // CMUX_MOBILE_FEED_TERMINAL_FIXTURE=1 (or =before): terminal agents' events from a fixed Mac.
         TerminalFeedFixture.shared.startIfRequested()
+        // `-cmux-mobile-sheet-trace`: every presented sheet's top edge as drawn, per frame (PhotosPickerSlideUITests).
+        SheetSlideTrace.startIfRequested()
         #endif
     }
 
@@ -125,6 +127,8 @@ struct CmuxMobileApp: App {
                 PagedListLabRoot()
             } else if SpinnerLabRoot.isRequested {
                 SpinnerLabRoot()
+            } else if CodeBoxesLabRoot.isRequested {
+                CodeBoxesLabRoot()
             } else if ShellScreenSharingDemo.isRequested {
                 ShellScreenSharingDemo()
             } else if ShellScreenSharingLink.isRequested {

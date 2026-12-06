@@ -154,21 +154,20 @@ impl Provider {
 fn expand(text: &str, allowed: &[String], env: &BTreeMap<String, String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(start) = rest.find("${") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        match after.find('}') {
-            Some(end) => {
-                let name = &after[..end];
+    while let Some((before, after)) = rest.split_once("${") {
+        out.push_str(before);
+        match after.split_once('}') {
+            Some((name, tail)) => {
                 if allowed.iter().any(|a| a == name)
                     && let Some(v) = env.get(name)
                 {
                     out.push_str(v);
                 }
-                rest = &after[end + 1..];
+                rest = tail;
             }
             None => {
-                out.push_str(&rest[start..]);
+                out.push_str("${");
+                out.push_str(after);
                 rest = "";
             }
         }
@@ -247,42 +246,51 @@ pub fn owned_patterns(providers: &[Provider]) -> Vec<String> {
 
 /// Adds one callback entry per provider and event to Claude Code's `initialize` `request`.
 pub fn add_to_initialize(request: &mut Value, providers: &[Provider]) {
+    let Some(request) = request.as_object_mut() else {
+        return;
+    };
     for provider in providers {
         for event in &provider.events {
-            let mut entry = json!({
-                "hookCallbackIds": [provider.callback_id()],
-                "timeout": provider.timeout_s,
-            });
+            let mut entry = serde_json::Map::new();
+            entry.insert("hookCallbackIds".into(), json!([provider.callback_id()]));
+            entry.insert("timeout".into(), json!(provider.timeout_s));
             if let Some(m) = &provider.matcher {
-                entry["matcher"] = json!(m);
+                entry.insert("matcher".into(), json!(m));
             }
             if provider.on_error == OnError::Deny {
-                entry["onFailure"] = json!("block");
+                entry.insert("onFailure".into(), json!("block"));
             }
-            if !request.get("hooks").is_some_and(Value::is_object) {
-                request["hooks"] = json!({});
+            let hooks = request.entry("hooks").or_insert_with(|| json!({}));
+            if !hooks.is_object() {
+                *hooks = json!({});
             }
-            let hooks = &mut request["hooks"];
-            match hooks.get_mut(event.as_str()).and_then(Value::as_array_mut) {
-                Some(list) => list.push(entry),
-                None => hooks[event.as_str()] = json!([entry]),
+            let Some(hooks) = hooks.as_object_mut() else {
+                continue;
+            };
+            let list = hooks.entry(event.as_str()).or_insert_with(|| json!([]));
+            match list.as_array_mut() {
+                Some(list) => list.push(Value::Object(entry)),
+                None => *list = json!([entry]),
             }
         }
     }
 }
 
-/// The daemon's one client for every provider: keep-alive connections, no proxy (a provider is
-/// the person's own endpoint, usually loopback).
-fn client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .no_proxy()
-            .pool_idle_timeout(Duration::from_secs(90))
-            .pool_max_idle_per_host(32)
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
-    })
+/// The daemon's one client for every provider: keep-alive connections, through the egress gate
+/// (docs/privacy.md, Egress gate). A provider's host is the person's own (usually loopback):
+/// [`post`] names it to the gate before it sends. Err only where reqwest has no TLS backend.
+fn client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            cmux_egress::client_builder("acpmux::hook_providers")
+                .pool_idle_timeout(Duration::from_secs(90))
+                .pool_max_idle_per_host(32)
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 /// What one request to a provider came to, before [`OnError`] decides a failure.
@@ -301,7 +309,13 @@ pub async fn post(
     env: &BTreeMap<String, String>,
     bound: Duration,
 ) -> Reply {
-    let mut request = client().post(&provider.url).timeout(bound).json(input);
+    let client = match client() {
+        Ok(c) => c,
+        Err(e) => return Reply::Failed(format!("no HTTP client: {e}")),
+    };
+    // The provider's URL is one the person registered: its host passes the gate.
+    cmux_egress::allow_named(&provider.url);
+    let mut request = client.post(&provider.url).timeout(bound).json(input);
     for (k, v) in provider.request_headers(env) {
         request = request.header(k, v);
     }
@@ -345,7 +359,7 @@ pub async fn answer(
             match provider.on_error {
                 OnError::Allow => json!({}),
                 OnError::Deny => {
-                    let event = input["hook_event_name"].as_str().unwrap_or("");
+                    let event = input.get("hook_event_name").and_then(Value::as_str).unwrap_or("");
                     Provider::denial(
                         event,
                         &format!(

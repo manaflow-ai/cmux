@@ -926,6 +926,36 @@ class Swapper:
         file: `cmux-tui` there is a link to `cmux`, and both must stay one build)."""
         return exe.resolve() if APP_BIN in str(exe) else None
 
+    @staticmethod
+    def installed_app(target: Path) -> bool:
+        """True when `target` is in an app a person installed (/Applications, ~/Applications). Swapping a file
+        in its bundle breaks the app's code seal, the app then refuses its own daemon (untrustedExecutable)
+        and shows \"background service stopped\". A `cmux app try` copy or a
+        side instance is the place to swap."""
+        roots = ("/Applications/", str(Path.home() / "Applications") + "/")
+        return str(target).startswith(roots)
+
+    def built_by_us(self, exe: Path) -> bool:
+        return bool(self.state) and (self.state / "builds") in exe.resolve().parents
+
+    def hand_back(self, target: Path, owner: tuple[int, Path]) -> None:
+        """The daemon runs a build this tool made (an app's refuses it, or the CLI cannot connect): restart it
+        from the app's own file (`<app>/cmux daemon restart --session S`), SIGTERM if that fails, then check
+        that the next owner runs `target` and answers a status call. RuntimeError when it does not."""
+        pid = owner[0]
+        try:
+            result = run([str(target), "daemon", "restart", *self.selector], env=self.env, timeout=60)
+            ok = result.returncode == 0
+        except (subprocess.TimeoutExpired, OSError):
+            ok = False
+        if not ok:
+            self.terminate_owner(target, pid)
+        if self.wait_for_new_owner(target, pid) is None:
+            raise RuntimeError(f"the daemon still runs a rust-live build; run `{target} daemon restart` yourself")
+        again = self.owner(target, timeout=APP_OWNER_SECS)
+        if not again or again[1].resolve() != target.resolve():
+            raise RuntimeError(f"{target} is the app's own build again, but its daemon is not from it; run stop again")
+
     def app_handoff(self, new: Path, pid: int, target: Path) -> None:
         """Swaps an app's daemon the way the app hands off its own: `new` renamed over `target`, then
         SIGTERM to the owner (`pid`), whose terminal hosts stay for the next owner; the app's
@@ -958,6 +988,8 @@ class Swapper:
                 # An owner that came up after the last poll runs the new build, and while it answers the
                 # app's ensure starts nothing: hand off once more, to the file that is back.
                 self.handoff_to_file(late[0], target)
+            elif late and self.built_by_us(late[1]):
+                self.hand_back(target, late)
             raise RuntimeError(f"no new daemon answered {APP_OWNER_SECS} s after the handoff; {target} is back as it was")
         before.unlink(missing_ok=True)
 
@@ -1008,8 +1040,11 @@ class Swapper:
         staged = target.with_name(f".{target.name}.rust-live")
         self.place(keep, staged)
         os.replace(staged, target)
+        if owner and self.built_by_us(owner[1]) and self.app_file(owner[1]) != target:
+            # A daemon left running from a rust-live build folder (the old swap): back to the app's own file.
+            self.hand_back(target, owner)
         # Only this app's owner hands off: one running from somewhere else is not the swapped build.
-        if owner and self.app_file(owner[1]) == target and self.handoff_to_file(owner[0], target) is None:
+        elif owner and self.app_file(owner[1]) == target and self.handoff_to_file(owner[0], target) is None:
             # The file is the app's own again, but its daemon still runs the swapped build (or none
             # answers): the marker stays, so the next `stop` hands off again.
             raise RuntimeError(f"{target} is the app's own build again, but no daemon from it answered "
@@ -1032,6 +1067,10 @@ class Swapper:
             # `server status` from the build that already ran (warm pages; macOS assessed it once), not the new one.
             owner = self.owner(self.previous if self.previous and self.previous.is_file() else new)
             target = self.app_file(owner[1]) if owner else None
+            if target and self.installed_app(target):
+                raise RuntimeError(f"{target} is in an installed app: a swapped file breaks its code seal and the app "
+                                   "refuses its daemon. Nothing was changed. Run `cmux app try .` and `live start --rust` "
+                                   "against that copy")
             self.marks["owner_found"] = time.monotonic()
             if PREWARM:
                 # The new build's first exec (its macOS scan), apart from the restart: started when cargo wrote it.

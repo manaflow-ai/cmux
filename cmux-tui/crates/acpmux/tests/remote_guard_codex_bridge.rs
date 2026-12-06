@@ -513,11 +513,12 @@ async fn only_the_person_turns_the_setting_on_for_a_client_machine() {
 /// A phone pairs with the Mac app, whose mobile host (cmux-mobile-host)
 /// splices the phone's `acpmux` channel to this daemon. With the phone's own
 /// `phone` credential in place of the shared dashboard token, the connection
-/// is still the Web's (remote, every Web rule), but it names that phone, so
-/// the per-device setting covers it. A new phone starts with it on; once the
-/// person turns it off, the phone is refused Full access; on again, it is
-/// allowed. A request the mobile host marks (what its phone filter refused
-/// before) runs only when the setting covers it, whatever the chat.
+/// names that phone, so the per-device setting covers it. A new phone starts
+/// with it on, and then it is held to the Mac app's rules (T45); once the
+/// person turns it off, the phone is held to every Web rule and refused Full
+/// access; on again, it is allowed. A request the mobile host marks (what its
+/// phone filter refused before) runs only when the setting covers it,
+/// whatever the chat.
 #[tokio::test]
 async fn a_paired_phone_is_refused_full_access_without_its_setting_and_allowed_with_it() {
     let d = dir("phone");
@@ -571,6 +572,9 @@ async fn a_paired_phone_is_refused_full_access_without_its_setting_and_allowed_w
     }
     let r = phone.call("_acpmux/steer", marked(steer.clone())).await;
     assert!(err(&r).contains("no brief"), "setting on, the steer passes the gate: {r}");
+    // The phone's pick widened the chat's own `ask` policy first, as the person's pick does
+    // (T45, `Hub::person_widens_policy_for`).
+    assert_eq!(hub.resolve(&s).unwrap().meta().permission_policy.as_deref(), Some("approve-all"));
     // The other phone, without the setting, is still refused.
     let theirs = bridge_chat(&mut other, &d).await;
     let r = other.call("session/set_mode", full_access(&theirs)).await;
@@ -578,7 +582,7 @@ async fn a_paired_phone_is_refused_full_access_without_its_setting_and_allowed_w
     let r = other.call("session/prompt", marked(prompt(&mac))).await;
     assert_eq!(r["error"]["data"]["reason"], "remote.full_access_required", "the other phone: {r}");
     let r = other.call("session/prompt", prompt(&s)).await;
-    assert_eq!(r["error"]["data"]["reason"], "remote.full_access_device", "the other phone: {r}");
+    assert_eq!(r["error"]["data"]["reason"], "remote.policy_not_asking", "the other phone: {r}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -677,11 +681,17 @@ async fn only_the_person_issues_a_phone_credential_and_a_new_one_ends_the_old() 
     assert!(hub.pairing.device_for(&old_token).is_none(), "the old credential ended");
     assert!(hub.pairing.full_access(&new_id), "the setting moved to the new credential");
     assert!(!hub.pairing.full_access(&old_id));
-    let r = old.call("session/prompt", prompt(&s)).await;
-    assert_eq!(r["error"]["data"]["reason"], "remote.full_access_device", "the old one: {r}");
+    // The old credential is no longer the owner's phone: held to the Web's rules again (its
+    // marked prompt needs a setting, a Web-only rule refuses it), where the new one is not.
+    let r = old.call("session/prompt", marked(prompt(&s))).await;
+    assert_eq!(r["error"]["data"]["reason"], "remote.full_access_required", "the old one: {r}");
+    let r = old.call("_acpmux/workflows", json!({})).await;
+    assert_eq!(r["error"]["data"]["reason"], "workflows.remote", "the old one: {r}");
     let mut phone = Client::device(&hub, &new_token, false);
     let r = phone.call("session/prompt", marked(prompt(&s))).await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "the new one: {r}");
+    let r = phone.call("_acpmux/workflows", json!({})).await;
+    assert!(r.get("error").is_none(), "the new one: {r}");
     // A machine's name is not a phone's: issuing a phone credential never replaces it.
     let laptop = hub.pairing.issue("laptop", Role::Client).unwrap().0;
     let r = person.call("_acpmux/pair_issue", json!({"name": "laptop", "role": "phone"})).await;

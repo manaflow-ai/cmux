@@ -69,6 +69,7 @@ extension NewTabPage {
         let machineID = source.daemon.machineID
         var page = Self.page(services, selected: source.selectedTab, pane: source, paletteActions: false)
         page.startAs = startAs
+        page.isSplit = placed == nil
         let cwd = page.cwd
         // Keys typed after the split wait for the new page's field, in order (cx-kql5h): the page
         // is made, moved to the new pane and shown before it can take them.
