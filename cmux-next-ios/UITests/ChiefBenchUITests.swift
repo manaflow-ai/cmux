@@ -329,7 +329,11 @@ final class ChiefConversationBoundUITests: ChiefBenchCase {
         send("close")
         pause(1.2)
         send("open")
-        pause(2.5)
+        // The runner writes its state when a command ends, and `open` ends before the screen
+        // it asks for exists: the state after it described the screen that had just closed
+        // while that one was still in memory, and nothing once it was gone. A wait that ends
+        // with the new screen up writes the state the checks below read.
+        send("wait", ["ms": 2500])
         shot("bound-reopened")
         let reopened = try XCTUnwrap(state(), "the runner's state")
         XCTAssertEqual(reopened["atNewest"] as? Bool, true, "opened again, the window holds the newest messages (state \(reopened))")
