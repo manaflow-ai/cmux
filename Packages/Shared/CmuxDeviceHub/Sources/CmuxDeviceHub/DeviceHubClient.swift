@@ -228,8 +228,15 @@ public actor DeviceHubClient {
 
     /// From the viewer: asks to see (`view`) or control (`full`) `host`.
     public func requestSession(host: String, scope: SessionScope) async throws -> HubSession {
+        try await requestSessionAnswer(host: host, scope: scope).session
+    }
+
+    /// ``requestSession(host:scope:)`` with the viewer ticket a hub approving at once returns beside
+    /// the session (the ticket it also pushes): nil from an older hub, or while the host decides.
+    public func requestSessionAnswer(host: String, scope: SessionScope) async throws -> SessionRequestAnswer {
         struct Body: Encodable { var hostId: String; var scope: SessionScope }
-        return try await call("POST", "/v1/sessions", body: Body(hostId: host, scope: scope), as: SessionAnswer.self).session
+        let answer = try await call("POST", "/v1/sessions", body: Body(hostId: host, scope: scope), as: TicketedSessionAnswer.self)
+        return SessionRequestAnswer(session: answer.session, ticket: answer.ticket)
     }
 
     /// Renews admission for the same viewer/host session after a transient stream drop.
@@ -392,6 +399,17 @@ public actor DeviceHubClient {
 
     struct DeviceAnswer: Decodable { var device: HubDevice }
     struct SessionAnswer: Decodable { var session: HubSession }
+    /// `POST /v1/sessions`'s answer: a ticket that does not decode is read as none (the push still brings it).
+    struct TicketedSessionAnswer: Decodable {
+        var session: HubSession
+        var ticket: SessionTicket?
+        enum CodingKeys: String, CodingKey { case session, ticket }
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            session = try c.decode(HubSession.self, forKey: .session)
+            ticket = try? c.decodeIfPresent(SessionTicket.self, forKey: .ticket)
+        }
+    }
     struct Empty: Decodable {}
 }
 
