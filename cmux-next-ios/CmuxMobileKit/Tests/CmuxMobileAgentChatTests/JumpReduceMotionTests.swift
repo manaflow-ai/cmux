@@ -117,6 +117,9 @@ import UIKit
         let transcript = try transcript(reducesMotion: true)
         defer { transcript.window.isHidden = true }
         let path = transcript.jump()
+        // The jump's own write is heard: a path that heard nothing would pass the cut check below
+        // without proving anything (it did, from #74389 until the transcript's offset was `dynamic`).
+        #expect(!path.offsets.isEmpty, "the jump wrote no offset an observer heard")
         #expect(transcript.cut(path) == nil, "no cut short of the bottom: \(path.offsets)")
         #expect(!path.opacities.contains { $0 < 1 }, "the transcript is never hidden: \(path.opacities)")
         let motion = transcript.motion()
