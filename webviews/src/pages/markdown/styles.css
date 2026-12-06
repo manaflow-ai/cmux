@@ -2241,22 +2241,45 @@ body {
 }
 
 /* The heading outline (OutlineRail.tsx): a rail of dashes over the pane's left edge, under the
-   toolbar, that takes no room from the document (the host has no height, as the find pill's).
-   A dash per heading, shorter and further in a level down; the current section's dash is in the
-   text color. Pointing at the rail opens the contents beside it. On a narrow pane the rail sits
-   in the page padding, over nothing but margin. */
+   toolbar, that takes no room from the document. A dash per heading on a 12px pitch, shorter a
+   level down and kept flush right, the current section's dash brighter and twice as thick.
+   Pointing at the rail opens the contents over it; leaving both closes them.
+   Values measured from the reference recording (2026-12-05, 2x capture, in points): the dashes
+   8/6/4 wide, 1 thick; the card 8px in from the pane edge, rows 24px, 8px card padding, 8px per
+   level; opening waits 40ms, then a spring (scale 0.5 to 1, ~1% overshoot, 270ms) with an 80ms
+   linear fade, while the rail hides at once; closing starts at once, the same spring back to 0.5
+   and the same fade, and the rail comes back as the card is gone. A row's hover is instant. */
 .md-outline-host {
+  --md-outline-spring: linear(0, 0.056, 0.182, 0.334, 0.484, 0.618, 0.73, 0.819, 0.885, 0.933, 0.966, 0.987, 1, 1.007, 1.01, 1.011, 1.01, 1.009, 1.007, 1.005, 1.004, 1.003, 1.002, 1.001, 1.001, 1);
+  --md-outline-spring-duration: 270ms; /* motion-allow: the reference's spring settles in 270ms (k 1369, c 60.7) */
+  --md-outline-open-delay: calc(var(--cmux-motion-quick) / 2);
+  --md-outline-fade: var(--ds-space-5);
   flex: 0 0 auto;
   display: flex;
   align-items: stretch;
   z-index: var(--layer-raised);
 }
 
+/* Placement (Linear's heuristic, measured 2026-12-05 in three windows): the rail lives in a box of
+   one fixed height, 46 dashes and its padding, centered in the page; the dashes start at the box's
+   top, so a short outline starts where a long one does, and a long one looks centered. The box
+   never starts above 16px under the toolbar and never runs past the page. OutlineRail.tsx sets
+   `--md-outline-nav-top`, the nav's distance from the page's top. An edge with more headings
+   beyond it fades over 24px. */
 .md-outline {
+  --md-outline-nav-top: 0px;
+  --md-outline-max-height: min(
+    calc(var(--ds-space-3) * 46 + var(--ds-space-2) * 2),
+    calc(100vh - var(--md-outline-nav-top) - var(--ds-space-4) * 2)
+  );
+  --md-outline-top: max(
+    var(--ds-space-4),
+    calc((100vh - var(--md-outline-max-height)) / 2 - var(--md-outline-nav-top))
+  );
   display: flex;
   align-items: flex-start;
   height: 100%;
-  padding: var(--ds-space-4) 0 var(--ds-space-4) var(--ds-space-2);
+  padding: var(--md-outline-top) 0 var(--ds-space-4);
   position: relative;
 }
 
@@ -2267,137 +2290,219 @@ body {
 }
 
 .md-outline[data-open="pinned"] .md-outline-rail {
-  margin: var(--ds-space-3) 0 0 var(--ds-space-2);
+  margin: var(--ds-space-3) 0 0;
 }
 
+/* The rail's box is the pointer's target: 4px around the dashes on each side. */
 .md-outline-rail {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-1);
-  width: var(--ds-space-5);
-  max-height: calc(100vh - var(--ds-space-6) * 3);
+  align-items: flex-end;
+  gap: calc(var(--ds-space-3) - 1px);
+  width: var(--ds-space-4);
+  max-height: var(--md-outline-max-height);
   padding: var(--ds-space-2) var(--ds-space-1);
   overflow: hidden;
   border: 0;
-  border-radius: var(--ds-radius-control);
   background: transparent;
   cursor: default;
+  transition: opacity var(--cmux-motion-quick) linear var(--cmux-motion-quick);
 }
 
-.md-outline[data-open] .md-outline-rail {
-  background: var(--cmux-md-accent-background);
+/* The rail and the list fade at an edge with more headings beyond it (OutlineRail.tsx markEdges). */
+.md-outline-rail,
+.md-outline-list {
+  --md-outline-fade-top: 0px;
+  --md-outline-fade-bottom: 0px;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black var(--md-outline-fade-top),
+    black calc(100% - var(--md-outline-fade-bottom)),
+    transparent
+  );
 }
 
-/* Each depth sets its dash's inset (`--md-dash-inset`); the dash fills the rest of the rail. */
+.md-outline-rail[data-more-above],
+.md-outline-list[data-more-above] {
+  --md-outline-fade-top: var(--md-outline-fade);
+}
+
+.md-outline-rail[data-more-below],
+.md-outline-list[data-more-below] {
+  --md-outline-fade-bottom: var(--md-outline-fade);
+}
+
+/* The open card covers the rail: the rail goes in the same frame the card starts. */
+.md-outline[data-open="hover"] .md-outline-rail {
+  opacity: 0;
+  transition: opacity 0s linear var(--md-outline-open-delay);
+}
+
 .md-outline-dash {
-  --md-dash-inset: 0%;
   flex: 0 0 auto;
-  height: var(--grid-half-step);
-  width: calc(100% - var(--md-dash-inset));
-  margin-left: var(--md-dash-inset);
-  border-radius: var(--ds-radius-full, 999px);
-  /* The faint mark at full strength: it is already the 3:1 icon ink, so any opacity drops the
-     rail under the icon floor (2.86:1 at 0.7 on dark paper). The active dash stays apart by
-     colour, thickness and reach. */
-  background: var(--cmux-md-faint-color);
+  width: var(--ds-space-2);
+  height: 1px;
+  background: color-mix(in srgb, var(--cmux-md-text-color) 22%, transparent);
 }
 
 .md-outline-dash[data-depth="1"] {
-  --md-dash-inset: 25%;
+  width: calc(var(--ds-space-1) + var(--grid-half-step));
 }
 
 .md-outline-dash[data-depth="2"],
 .md-outline-dash[data-depth="3"] {
-  --md-dash-inset: 50%;
+  width: var(--ds-space-1);
 }
 
-/* The current section: the accent color, thicker, and reaching 4px further left than its level's
-   dash, so it reads at a glance in light and dark. The thickness scales, so the rail never moves. */
+/* The current section: brighter and twice as thick. The thickness scales, so the rail never moves. */
 .md-outline-dash[data-active] {
-  transform: scaleY(1.5);
-  width: calc(100% - var(--md-dash-inset) + 4px);
-  margin-left: calc(var(--md-dash-inset) - var(--ds-space-fixed-1));
-  background: var(--cmux-md-link-color);
+  transform: scaleY(2);
+  background: color-mix(in srgb, var(--cmux-md-text-color) 86%, transparent);
 }
 
+/* The card: closed it stays mounted, scaled to half from a point left of its corner, transparent
+   and hidden, so a close plays out and a pass of the pointer under 40ms shows nothing. */
 .md-outline-panel {
+  position: absolute;
+  /* 17px over the first dash's middle, as in the reference. */
+  top: calc(var(--md-outline-top) - var(--ds-space-2) - 1px);
+  left: var(--ds-space-2);
   display: flex;
   flex-direction: column;
-  width: calc(var(--ds-space-6) * 8);
-  max-height: 100%;
-  padding: var(--ds-space-3) var(--ds-space-2);
-  overflow: hidden auto;
-  font-size: var(--cmux-md-popover-font-size);
+  box-sizing: border-box;
+  width: max-content;
+  min-width: calc(var(--ds-space-6) * 6);
+  max-width: min(243px, calc(100vw - var(--ds-space-4) * 2));
+  padding: var(--ds-space-2) 0;
+  overflow: hidden;
+  border: 0.5px solid color-mix(in srgb, var(--cmux-md-text-color) 11%, transparent);
+  border-radius: var(--ds-radius-popup);
+  /* Opaque: the page's own color lifted 4% toward the text (#1b1b1b on #111 in the reference). */
+  background: color-mix(in srgb, var(--cmux-md-text-color) 4%, var(--cmux-surface-solid, Canvas));
+  box-shadow: 0 2px 8px color-mix(in srgb, black 30%, transparent);
+  font-size: var(--text-body);
   user-select: none;
+  transform-origin: calc(var(--ds-space-6) * -1.25) var(--ds-space-1);
+  transform: scale(0.5);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    transform var(--md-outline-spring-duration) var(--md-outline-spring),
+    opacity var(--cmux-motion-quick) linear,
+    visibility 0s linear var(--cmux-motion-quick);
 }
 
-/* Hover peek floats cleanly beside the rail; pinning docks it as a real sidebar beside the doc. */
-.md-outline[data-open="hover"] .md-outline-panel {
-  position: absolute;
-  top: var(--ds-space-4);
-  left: calc(var(--ds-space-5) + var(--ds-space-3));
-  width: max-content;
-  min-width: calc(var(--ds-space-6) * 7);
-  max-width: min(280px, calc(100vw - var(--ds-space-6) * 3));
-  max-height: calc(100vh - var(--ds-space-6) * 3);
-  padding: var(--ds-space-2);
-  border: 1px solid var(--cmux-md-border-color);
-  border-radius: var(--ds-radius-popup);
-  background: var(--cmux-md-popover-background);
-  box-shadow: var(--cmux-md-popover-shadow);
+.md-outline[data-open] .md-outline-panel {
+  transform: none;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    transform var(--md-outline-spring-duration) var(--md-outline-spring) var(--md-outline-open-delay),
+    opacity var(--cmux-motion-quick) linear var(--md-outline-open-delay),
+    visibility 0s linear var(--md-outline-open-delay);
+}
+
+/* Pinned (a click or Return): the card comes at once, with no hover wait. */
+.md-outline[data-open="pinned"] .md-outline-panel {
+  transition-delay: 0s;
+}
+
+/* Pinned on a wide pane: the contents dock as a sidebar beside the document, and go at once. */
+@media (min-width: 681px) {
+  .md-outline[data-from="pinned"]:not([data-open]) .md-outline-panel {
+    transition: none;
+  }
+
+  .md-outline[data-open="pinned"] .md-outline-panel {
+    position: static;
+    width: calc(var(--ds-space-6) * 8);
+    min-width: 0;
+    max-width: none;
+    max-height: 100%;
+    padding: var(--ds-space-3) 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    transition: none;
+  }
+
+  .md-outline[data-open="pinned"] .md-outline-list {
+    max-height: none;
+  }
 }
 
 @media (max-width: 680px) {
   .md-outline[data-open="pinned"] {
     border-right: 0;
     background: transparent;
-    padding: var(--ds-space-4) 0 var(--ds-space-4) var(--ds-space-2);
+    padding: var(--md-outline-top) 0 var(--ds-space-4);
   }
 
   .md-outline[data-open="pinned"] .md-outline-rail {
     margin: 0;
-  }
-
-  .md-outline[data-open="pinned"] .md-outline-panel {
-    position: absolute;
-    top: var(--ds-space-4);
-    left: calc(var(--ds-space-5) + var(--ds-space-3));
-    width: max-content;
-    min-width: calc(var(--ds-space-6) * 6);
-    max-width: min(280px, calc(100vw - var(--ds-space-6) * 3));
-    max-height: calc(100vh - var(--ds-space-6) * 3);
-    padding: var(--ds-space-2);
-    border: 1px solid var(--cmux-md-border-color);
-    border-radius: var(--ds-radius-popup);
-    background: var(--cmux-md-popover-background);
-    box-shadow: var(--cmux-md-popover-shadow);
+    opacity: 0;
+    transition: none;
   }
 }
 
-.md-outline-header {
-  padding: 0 var(--ds-space-2) var(--ds-space-2);
-  color: var(--cmux-md-faint-color);
-  font-size: var(--text-caption, 11px);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+/* Motion off or reduced: the card fades, with no scale and no wait. Visible at once on open, so
+   the fade shows; hidden only after the fade on close. */
+:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"]) .md-outline-panel {
+  transform: none;
+  transition:
+    opacity var(--cmux-motion-quick) linear,
+    visibility 0s linear var(--cmux-motion-quick);
+}
+
+:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"]) .md-outline[data-open] .md-outline-panel {
+  transform: none;
+  transition: opacity var(--cmux-motion-quick) linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-cmux-motion]) .md-outline-panel {
+    transform: none;
+    transition:
+      opacity var(--cmux-motion-quick) linear,
+      visibility 0s linear var(--cmux-motion-quick);
+  }
+
+  :root:not([data-cmux-motion]) .md-outline[data-open] .md-outline-panel {
+    transform: none;
+    transition: opacity var(--cmux-motion-quick) linear;
+  }
 }
 
 .md-outline-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(var(--md-outline-max-height) - var(--ds-space-2) * 2);
   margin: 0;
   padding: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  /* The fade says there is more; no scrollbar over the card. */
+  scrollbar-width: none;
   list-style: none;
 }
 
+/* A row spans the card, so the pointer anywhere on its line lights it: the text turns to the text
+   colour at once, with no fill. Top-level headings are secondary, deeper ones tertiary. */
 .md-outline-item {
   display: block;
   width: 100%;
-  padding: var(--ds-space-1) var(--ds-space-2);
+  height: var(--ds-space-5);
+  padding: 0 calc(var(--ds-space-3) + var(--grid-half-step));
   border: 0;
-  border-radius: var(--ds-radius-control);
   background: transparent;
-  color: var(--cmux-md-muted-color);
+  color: color-mix(in srgb, var(--cmux-md-text-color) 58%, transparent);
   font: inherit;
+  line-height: var(--ds-space-5);
   text-align: start;
   white-space: nowrap;
   overflow: hidden;
@@ -2405,22 +2510,30 @@ body {
 }
 
 .md-outline-item[data-depth="1"] {
-  padding-left: calc(var(--ds-space-2) + var(--ds-space-3));
+  padding-left: calc(var(--ds-space-3) + var(--grid-half-step) + var(--ds-space-2));
 }
 
-.md-outline-item[data-depth="2"],
+.md-outline-item[data-depth="2"] {
+  padding-left: calc(var(--ds-space-3) + var(--grid-half-step) + var(--ds-space-2) * 2);
+}
+
 .md-outline-item[data-depth="3"] {
-  padding-left: calc(var(--ds-space-2) + var(--ds-space-3) * 2);
+  padding-left: calc(var(--ds-space-3) + var(--grid-half-step) + var(--ds-space-2) * 3);
 }
 
-.md-outline-item:hover {
-  background: var(--cmux-md-accent-background);
-  color: var(--cmux-md-text-color);
+.md-outline-item:not([data-depth="0"]) {
+  color: color-mix(in srgb, var(--cmux-md-text-color) 30%, transparent);
 }
 
+.md-outline-item:hover,
 .md-outline-item[aria-current] {
   color: var(--cmux-md-text-color);
-  font-weight: 600;
+}
+
+.md-outline-item:focus-visible {
+  outline: none;
+  background: var(--cmux-md-accent-background);
+  color: var(--cmux-md-text-color);
 }
 
 /* Print or Save as PDF: the rendered document alone, on white, at its full length. The toolbar,
