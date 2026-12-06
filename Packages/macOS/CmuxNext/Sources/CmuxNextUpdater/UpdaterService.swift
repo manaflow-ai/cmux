@@ -536,6 +536,12 @@ public final class UpdaterService {
             guard let self else { return }
             await self.pulledWatch.refresh().value
         }
+        // CMUX-2531: enforce <dmg>.signature.json ML-DSA-87 verification, 30-day freshness ceiling,
+        // and the one-way PQ ratchet on normal Sparkle automatic/manual updates before download.
+        controller.verifyUpdateItem = { [weak self] item in
+            guard let self else { return nil }
+            return await self.verifySparkleUpdateItem(item)
+        }
         let pulledListReady = pulledWatch.start(controller: controller)
         // Do not let Sparkle's launch/background check race the pulled-build list. Until that
         // read completes, a pulled appcast item is not yet known to ``refusesUpdate`` and could

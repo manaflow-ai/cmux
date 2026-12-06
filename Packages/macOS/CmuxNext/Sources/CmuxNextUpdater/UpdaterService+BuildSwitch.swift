@@ -47,28 +47,67 @@ extension UpdaterService {
         return await UpdateDropBack(self).failure(to: build, stateDirectories: pulledWatch.stateDirectories(), claimed: true)
     }
 
+    /// Verifies a normal Sparkle appcast update item against `<dmg>.signature.json` before Sparkle
+    /// downloads or prompts for it (CMUX-2531). Enforces the 30-day freshness ceiling, ML-DSA-87
+    /// hybrid signature, and the one-way local PQ downgrade ratchet.
+    func verifySparkleUpdateItem(
+        _ item: UpdateVerificationTarget,
+        policy: ArchiveSignaturePQPolicy = ArchiveSignaturePQPolicy.fromBundle(),
+        ratchet overrideRatchet: ArchiveSignaturePQRatchet? = nil,
+        fetch: @Sendable (URL) async -> ArchiveSignature.SidecarFetchResult = ArchiveSignature.downloadSidecar
+    ) async -> String? {
+        guard let url = item.fileURL else { return "update item has no download URL" }
+        // Never pollute UserDefaults.standard when evaluating a local/test feed override.
+        let ratchet: ArchiveSignaturePQRatchet? = overrideRatchet ?? (testFeedURL == nil ? .standard : nil)
+        // Test feeds over loopback HTTP do not publish HTTPS sidecars unless policy requires PQ.
+        if url.scheme != "https" {
+            if policy.requirePQ || ratchet?.isArmed == true {
+                return "non-HTTPS update URL refused while post-quantum verification is required"
+            }
+            return nil
+        }
+        let sidecar = await ArchiveSignature.fetchPublished(for: url, fetch: fetch)
+        let nowDate = now()
+        switch sidecar {
+        case .failed(let reason):
+            return reason
+        case .notFound:
+            if ratchet?.isArmed == true {
+                return "missing signature sidecar refused: post-quantum ML-DSA-87 ratchet is armed"
+            }
+            if policy.requirePQ {
+                return "missing signature sidecar refused: post-quantum ML-DSA-87 signature is required by policy"
+            }
+            return nil
+        case .found(let sig):
+            return ArchiveSignaturePQ.failure(
+                checkingMetadata: sig,
+                archiveName: url.lastPathComponent,
+                expectedLength: item.contentLength,
+                expectedEdSignature: item.edSignature,
+                policy: policy,
+                ratchet: ratchet,
+                now: nowDate
+            )
+        }
+    }
+
     /// Downloads, checks and keeps `build` for ``switchToBuild(_:)``, moving
     /// ``buildSwitchProgress`` along; nil once kept, else what the person reads.
     private func downloadForSwitch(_ build: String) async -> String? {
         guard let source = await switchDownload(for: build) else { return UpdaterStrings.channelsSwitchGone }
-        // The EdDSA + hybrid ML-DSA-87 check (CMUX-2531): always prefer `<dmg>.signature.json`
-        // when published beside the DMG so PQ signatures and `signedAt` freshness are verified
-        // (and arm the local ratchet) even while the build is still listed on the RSS feed.
-        // If both feed and sidecar are present, they must agree on EdDSA signature and length.
-        let sidecar = await ArchiveSignature.published(for: source.url)
-        let published: ArchiveSignature?
-        if let feedSig = source.signature, let sidecar {
-            guard sidecar.edSignature == feedSig.edSignature, sidecar.length == feedSig.length else {
-                log.append("switch: \(build) sidecar signature disagrees with feed enclosure")
-                return UpdaterStrings.channelsSwitchFailed
-            }
-            published = sidecar
-        } else {
-            published = sidecar ?? source.signature
-        }
-        guard let signature = published else {
-            log.append("switch: \(build) has no published signature")
-            return UpdaterStrings.channelsSwitchUnsigned
+        // The EdDSA + hybrid ML-DSA-87 check (CMUX-2531): always fetch `<dmg>.signature.json`
+        // status-aware and fail closed on transport/5xx/corrupt JSON errors or feed disagreement.
+        let sidecar = await ArchiveSignature.fetchPublished(for: source.url)
+        let signature: ArchiveSignature
+        switch ArchiveSignature.resolve(feed: source.signature, sidecar: sidecar) {
+        case .success(let resolved):
+            signature = resolved
+        case .failure(let reason):
+            log.append("switch: \(build) signature check failed: \(reason)")
+            return reason == "build has no published signature"
+                ? UpdaterStrings.channelsSwitchUnsigned
+                : UpdaterStrings.channelsSwitchFailed
         }
         log.append("switch: downloading \(build) from \(source.url.absoluteString)")
         let started = ContinuousClock.now
@@ -85,11 +124,17 @@ extension UpdaterService {
                     : RevertProgress(step: .verifying, target: build)
             }
         }
+        // Historical build switches inspect immutable `--write-once` sidecars, so omit the 30-day
+        // forward-update age ceiling while still enforcing ML-DSA-87, SHA-256, non-future `signedAt`,
+        // and the one-way PQ ratchet (never arming `.standard` when using a test feed override).
+        let switchPolicy = ArchiveSignaturePQPolicy.fromBundle().withoutAgeCeiling
+        let switchRatchet: ArchiveSignaturePQRatchet? = testFeedURL == nil ? .standard : nil
         // The running app's team is its own code's: no file read.
         if let failure = await BuildSwitchDownload(store: keptVersions, bundleIdentifier: identity.bundleIdentifier,
                                                    teamID: UpdateDropBack.runningTeam,
                                                    publicEDKey: Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String,
-                                                   pqRatchet: .standard,
+                                                   pqPolicy: switchPolicy,
+                                                   pqRatchet: switchRatchet,
                                                    progress: progress)
             .keep(build: build, from: source.url, signature: signature) {
             // The reason names the step and its error: the log keeps it, the person reads plain words.

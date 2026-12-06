@@ -22,7 +22,7 @@ public nonisolated struct MLDSA87Verifier: Sendable {
     private static let gamma1: Int32 = 1 << 19 // 524_288
     private static let gamma2: Int32 = (8_380_417 - 1) / 32 // 261_888
     private static let omega = 75
-    private static let barrettMu: UInt64 = 2_201_172_844_577
+    private static let barrettMu: UInt64 = 2_201_172_575_745 // floor(2^64 / 8_380_417) = 0x200801c0601
 
     private static let zetas: [Int32] = {
         var out = [Int32](repeating: 0, count: 256)
@@ -116,6 +116,9 @@ public nonisolated struct MLDSA87Verifier: Sendable {
     }
 
     // MARK: - Modular arithmetic & NTT
+
+    @inline(__always)
+    internal static func modQForTesting(_ a: Int64) -> Int32 { modQ(a) }
 
     @inline(__always)
     private static func modQ(_ a: Int64) -> Int32 {

@@ -189,23 +189,50 @@ PQ_ALGORITHM = "ML-DSA-87"
 MLDSA87_SIGNATURE_SIZE = 4627
 
 
+def is_valid_archive_name(name: str) -> bool:
+    return bool(name) and name not in (".", "..") and not any(c in name for c in ("/", "\\", "\n", "\r"))
+
+
 def canonical_pq_message(name: str, length: int, sha256_hex: str, signed_at: int, ed_signature: str) -> bytes:
     """Domain-separated canonical message matching ArchiveSignaturePQ.canonicalMessage in Swift."""
+    if not is_valid_archive_name(name):
+        raise ValueError(f"invalid archive name: {name!r}")
+    if "\n" in ed_signature or "\r" in ed_signature or not ed_signature:
+        raise ValueError("ed_signature must be a non-empty single-line value")
     text = f"cmux-sparkle-archive-v1\n{name}\n{length}\n{sha256_hex.lower()}\n{signed_at}\n{ed_signature}"
     return text.encode("utf-8")
 
 
+def _openssl_supports_mldsa87(binary: str) -> bool:
+    try:
+        probe = subprocess.run(
+            [binary, "list", "-signature-algorithms"],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=10,
+        )
+        return probe.returncode == 0 and "ML-DSA-87" in probe.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def resolve_openssl_bin(explicit: str | None = None) -> str:
-    if explicit:
-        return explicit
+    if explicit and explicit.strip():
+        return explicit.strip()
     env_bin = os.environ.get("CMUX_OPENSSL_BIN", "").strip()
     if env_bin:
         return env_bin
+    fallback: str | None = None
     for candidate in ("/opt/homebrew/opt/openssl@4/bin/openssl", "/opt/homebrew/opt/openssl@3/bin/openssl", "openssl"):
-        found = shutil.which(candidate) if "/" not in candidate else (candidate if os.path.isfile(candidate) else None)
-        if found:
+        found = shutil.which(candidate) if "/" not in candidate else (candidate if os.access(candidate, os.X_OK) else None)
+        if not found:
+            continue
+        if fallback is None:
+            fallback = found
+        if _openssl_supports_mldsa87(found):
             return found
-    return "openssl"
+    return fallback or "openssl"
 
 
 def sign_mldsa87(message: bytes, key_pem: str, openssl_bin: str | None = None) -> str:
@@ -218,19 +245,22 @@ def sign_mldsa87(message: bytes, key_pem: str, openssl_bin: str | None = None) -
         msg_path.write_bytes(message)
         if key_pem.lstrip().startswith("-----BEGIN "):
             key_path = scratch_dir / "key.pem"
-            fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            try:
-                os.write(fd, key_pem.encode("utf-8"))
-            finally:
-                os.close(fd)
+            pem_bytes = (key_pem if key_pem.endswith("\n") else key_pem + "\n").encode("utf-8")
+            fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(pem_bytes)
         else:
+            if "\n" in key_pem or "\r" in key_pem or len(key_pem) > 256:
+                raise RuntimeError("ML-DSA-87 inline PEM is malformed (missing '-----BEGIN ' header)")
             key_path = Path(key_pem)
             if not key_path.is_file():
-                raise RuntimeError(f"ML-DSA-87 signing key not found: {key_path}")
+                raise RuntimeError("ML-DSA-87 signing key file not found (or inline PEM missing '-----BEGIN ' header)")
         proc = subprocess.run(
             [openssl, "pkeyutl", "-sign", "-rawin", "-inkey", str(key_path), "-in", str(msg_path), "-out", str(sig_path)],
             capture_output=True,
             text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
         )
         if proc.returncode != 0:
             raise RuntimeError(f"openssl ML-DSA-87 sign failed ({openssl}): {proc.stderr.strip()}")
@@ -258,6 +288,9 @@ def signature(
     `pq_key_id` (or env `CMUX_SPARKLE_PQ_SIGNING_KEY_PEM` + `CMUX_SPARKLE_PQ_KEY_ID`)
     are also supplied, adds a hybrid FIPS 204 ML-DSA-87 signature (CMUX-2531).
     """
+    if not is_valid_archive_name(name):
+        print(f"invalid archive name: {name!r}", file=sys.stderr)
+        return 1
     found = set()
     for feed in feeds:
         if not feed.is_file():
@@ -270,14 +303,16 @@ def signature(
         print(f"{len(found)} different enclosures name {name}, expected 1: {sorted(found)}", file=sys.stderr)
         return 1
     signed, length = found.pop()
-    if not signed or not length.isdigit():
-        print(f"the enclosure {name} has no sparkle:edSignature or length", file=sys.stderr)
+    if not signed or not length.isdigit() or "\n" in signed or "\r" in signed:
+        print(f"the enclosure {name} has no valid sparkle:edSignature or length", file=sys.stderr)
         return 1
     length_int = int(length)
     payload: dict[str, object] = {"name": name, "edSignature": signed, "length": length_int}
 
-    key_pem = pq_key_pem if pq_key_pem is not None else os.environ.get("CMUX_SPARKLE_PQ_SIGNING_KEY_PEM", "").strip() or None
-    key_id = pq_key_id if pq_key_id is not None else os.environ.get("CMUX_SPARKLE_PQ_KEY_ID", "").strip() or None
+    raw_key_pem = pq_key_pem if pq_key_pem is not None else os.environ.get("CMUX_SPARKLE_PQ_SIGNING_KEY_PEM", "")
+    raw_key_id = pq_key_id if pq_key_id is not None else os.environ.get("CMUX_SPARKLE_PQ_KEY_ID", "")
+    key_pem = raw_key_pem.strip() or None
+    key_id = raw_key_id.strip() or None
     if bool(key_pem) != bool(key_id):
         print("both --pq-key-pem/CMUX_SPARKLE_PQ_SIGNING_KEY_PEM and --pq-key-id/CMUX_SPARKLE_PQ_KEY_ID are required together", file=sys.stderr)
         return 1

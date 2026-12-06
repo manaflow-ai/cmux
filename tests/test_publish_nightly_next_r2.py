@@ -56,6 +56,10 @@ class SignatureTests(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_SPARKLE_PQ_")}
+        patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def write(self, name: str, text: str) -> Path:
         path = Path(self.dir.name) / name
@@ -94,12 +98,17 @@ class SignatureTests(unittest.TestCase):
         self.assertEqual(data["signedAt"], 1_796_500_000)
         self.assertNotIn("pqSignature", data)
 
-        # Archive length mismatch and partial PQ options fail closed.
+        # Archive length mismatch, invalid name, malformed inline PEM (no secret leak), and partial PQ options fail closed.
         archive.write_bytes(payload + b"tampered")
         self.assertEqual(r2.signature([f], dmg, out, archive=archive, signed_at=1_796_500_000), 1)
         archive.write_bytes(payload)
+        self.assertEqual(r2.signature([f], "../evil.dmg", out, archive=archive, signed_at=1_796_500_000), 1)
         self.assertEqual(r2.signature([f], dmg, out, archive=archive, pq_key_id="k1"), 1)
+        self.assertEqual(r2.signature([f], dmg, out, archive=archive, pq_key_pem="  ", pq_key_id="k1"), 1)
         self.assertEqual(r2.signature([f], dmg, out, pq_key_pem="-----BEGIN PRIVATE KEY-----\n", pq_key_id="k1"), 1)
+        with self.assertRaises(RuntimeError) as ctx:
+            r2.sign_mldsa87(b"msg", "SUPER_SECRET_INLINE_KEY_LEAK_TEST\nLINE2")
+        self.assertNotIn("SUPER_SECRET_INLINE_KEY_LEAK_TEST", str(ctx.exception))
 
     def test_mldsa87_hybrid_signing_roundtrip_when_openssl_supports_mldsa87(self) -> None:
         import base64
@@ -154,6 +163,10 @@ class RewriteTests(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_SPARKLE_PQ_")}
+        patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         patcher = mock.patch.dict(os.environ, ENV)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -201,6 +214,10 @@ class FeedWriteCase(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_SPARKLE_PQ_")}
+        patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         patcher = mock.patch.dict(os.environ, ENV)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -932,6 +949,10 @@ class ReadbackTests(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_SPARKLE_PQ_")}
+        patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         for patcher in (mock.patch.dict(os.environ, ENV), mock.patch.object(r2, "guard_key", lambda key: None),
                         mock.patch.object(r2, "_sleep", lambda seconds: None)):
             patcher.start()

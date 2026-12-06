@@ -45,12 +45,96 @@ nonisolated public struct ArchiveSignature: Sendable, Equatable, Decodable {
         self.pqSignature = pqSignature
     }
 
-    /// Where the publisher keeps `archive`'s signature: the same name plus `.signature.json`.
-    static func sidecar(for archive: URL) -> URL? {
-        archive.scheme == "https" ? URL(string: archive.absoluteString + ".signature.json") : nil
+    /// Result of fetching a `<dmg>.signature.json` sidecar over HTTPS.
+    public enum SidecarFetchResult: Sendable, Equatable {
+        case data(Data)
+        case notFound
+        case failed(String)
     }
 
-    /// The signature published beside `archive`, else nil (a build published before the file existed).
+    /// Result of loading and decoding a `<dmg>.signature.json` sidecar.
+    public enum PublishedResult: Sendable, Equatable {
+        case found(ArchiveSignature)
+        case notFound
+        case failed(String)
+    }
+
+    /// Where the publisher keeps `archive`'s signature: the archive path plus `.signature.json`,
+    /// stripping any query or fragment from the enclosure URL.
+    static func sidecar(for archive: URL) -> URL? {
+        guard archive.scheme == "https",
+              var components = URLComponents(url: archive, resolvingAgainstBaseURL: false),
+              !components.path.isEmpty else { return nil }
+        components.path += ".signature.json"
+        components.query = nil
+        components.fragment = nil
+        return components.url
+    }
+
+    /// Status-aware HTTPS fetch for `<dmg>.signature.json` distinguishing 404 (not published)
+    /// from transport errors, 5xx responses, and non-200 status codes so callers can fail closed.
+    nonisolated static func downloadSidecar(_ url: URL) async -> SidecarFetchResult {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        do {
+            let (data, response) = try await CmuxEgress.shared(site: "CmuxNextUpdater.ArchiveSignature").data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                return .failed("non-HTTP response while fetching signature sidecar")
+            }
+            if http.statusCode == 200 { return .data(data) }
+            if http.statusCode == 404 { return .notFound }
+            return .failed("signature sidecar fetch returned HTTP \(http.statusCode)")
+        } catch {
+            return .failed("signature sidecar fetch failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Loads `<dmg>.signature.json` beside `archive`, failing closed on transport/HTTP/JSON errors.
+    public static func fetchPublished(
+        for archive: URL,
+        fetch: @Sendable (URL) async -> SidecarFetchResult = ArchiveSignature.downloadSidecar
+    ) async -> PublishedResult {
+        guard let url = sidecar(for: archive) else {
+            return .failed("archive URL is not HTTPS")
+        }
+        switch await fetch(url) {
+        case .notFound:
+            return .notFound
+        case .failed(let reason):
+            return .failed(reason)
+        case .data(let data):
+            do {
+                return .found(try JSONDecoder().decode(ArchiveSignature.self, from: data))
+            } catch {
+                return .failed("invalid signature sidecar JSON: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Resolves the effective ``ArchiveSignature`` from an optional feed enclosure signature and
+    /// a sidecar fetch result, failing closed on sidecar transport/decode errors or feed/sidecar
+    /// disagreement (CMUX-2531).
+    public static func resolve(
+        feed: ArchiveSignature?,
+        sidecar: PublishedResult
+    ) -> Result<ArchiveSignature, String> {
+        switch sidecar {
+        case .failed(let reason):
+            return .failure(reason)
+        case .found(let sidecarSig):
+            if let feed {
+                guard sidecarSig.edSignature == feed.edSignature, sidecarSig.length == feed.length else {
+                    return .failure("sidecar signature disagrees with feed enclosure")
+                }
+            }
+            return .success(sidecarSig)
+        case .notFound:
+            if let feed { return .success(feed) }
+            return .failure("build has no published signature")
+        }
+    }
+
+    /// Convenience wrapper for callers/tests that only care whether a valid sidecar decoded.
     static func published(for archive: URL,
                           fetch: @Sendable (URL) async -> Data? = PulledBuildWatch.download) async -> ArchiveSignature? {
         guard let url = sidecar(for: archive), let data = await fetch(url) else { return nil }
