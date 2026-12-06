@@ -209,7 +209,7 @@ final class AgentTabStore {
     /// no owner holds (`AgentTabs+Liveness`).
     let livePages = AgentPageLiveness(), orphanSweep = DemandTimer(owner: "AgentTabStore.orphanSweep")
     /// The prewarmed New Tab page, for a first page that has no view yet (NewTabSparePool); the next one follows as `refill` says.
-    var takeSpare: ((AgentPaneSpareRefill) -> AgentPaneView?)?
+    var takeSpare: ((AgentPaneSpareRefill) -> AgentPaneView?)?; var pendingSpareTargetSize: NSSize?
     /// What ``idlePage(for:leaving:take:)`` asks of the windows: whether one shows tab `key` (a pane draws it, or a pane of a shown workspace has it selected; the pane that leaves the tab now is the one pane that does not count, so the same pane of another window of the workspace does; with no windows each tab counts, so no page is idle), and that a pane which holds the tab off screen lets go of the view that the tab gave away.
     var idlePanes: (draws: (String, PaneController?) -> Bool, letGo: (String) -> Void) = ({ _, _ in true }, { _ in })
     /// The prewarmed page once it is connected and drawn, for a tab opening an existing chat of
@@ -822,6 +822,13 @@ final class AgentTabStore {
 
     /// The tab still shows the new tab page (it has not become a chat).
     func isNewTabPage(_ key: String, machine: String? = nil) -> Bool { newTabPages[resolvedKey(tabKey(key, machine: machine))] != nil }
+
+    /// Promotes an in-place New Tab composer tab into a live Agent Chat tab with zero reload.
+    func promoteNewTabToChat(_ key: String, machine: String? = nil) {
+        let scoped = resolvedKey(tabKey(key, machine: machine))
+        guard newTabPages.removeValue(forKey: scoped) != nil else { return }
+        views[scoped]?.model.leaveNewTab(); views[scoped]?.applyTheme(); onTabSession()
+    }
 
     /// A chat outside any pane (onboarding's first task, Start Agent's panel), new or on `session`,
     /// on the same daemon and page as the tabs. The caller owns it and closes it.

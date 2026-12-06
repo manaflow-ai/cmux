@@ -2294,16 +2294,11 @@ final class ChatRowLookup {
 }
 
 extension UICollectionViewCell {
-    /// Find in Chat's mark on the row that holds the current match: a tinted rounded
-    /// background reaching 6 pt past the row's 20 pt margins.
+    /// Find in Chat's mark on the row that holds the current match, for VoiceOver only. Nothing
+    /// is painted behind the row: the find bar's count and the scroll to the row say where the
+    /// match is (Aziz, 2026-12-05: the yellow block over a whole message was unnecessary).
     func setFindMarked(_ marked: Bool) {
-        var background = UIBackgroundConfiguration.clear()
-        if marked {
-            background.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.28)
-            background.cornerRadius = 12
-            background.backgroundInsets = NSDirectionalEdgeInsets(top: -6, leading: 14, bottom: -6, trailing: 14)
-        }
-        backgroundConfiguration = background
+        backgroundConfiguration = .clear()
         // VoiceOver hears the current match as selected, as the SwiftUI rows' find marks did.
         // Native rows set their elements' traits on every configure, so this is called after it.
         for case let element as NSObject in accessibilityElements ?? [] where !element.accessibilityTraits.contains(.button) {
