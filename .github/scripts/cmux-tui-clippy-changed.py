@@ -178,6 +178,13 @@ COMPILE_ERROR_CODE = re.compile(r"^E\d{4}$")
 ERROR_SUMMARY = re.compile(r"^(?:aborting due to |could not compile |\d+ previous errors?)")
 CARGO_ERROR = re.compile(r"^error(?:\[|: )")
 MAX_ANNOTATIONS = 50
+# The exit code for a compiler the kernel killed: 128 + SIGKILL, what a shell reports for a killed process. Not 1:
+# the build fleet's required checks read exit 1 as the script's verdict on these inputs and refuse to rerun it
+# (cmuxterm-hq build-fleet/cmd/controller/required_checks.go rerunJudged), while an exit above 128 is a worker
+# fault, retried (requiredCheckWorkerFault). cmux#75477's step 27a1a720 (2026-12-06): acpmux (lib test) SIGKILLed on
+# a 4 vCPU overflow runner, posted red, and land-judge's one pool rerun came back "failed with exit 1 on these
+# inputs", so a PR with no lint stayed red.
+KILLED_RC = 137
 LIB_KINDS = frozenset({"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"})
 # Cargo's own words for a Cargo.lock that no longer matches its manifests under --locked: each spelling
 # scripts/cmux-next/cargo-locks.py knows (cargo changed the sentence, and a missing lock is "create").
@@ -773,7 +780,7 @@ def main(argv: list[str] | None = None) -> int:
               f"Rerun the job; the autofix was not tried (it cannot repair a kill)")
         if skipped:
             report_base_red_skips(skipped, base_reds, dependents, base, verdict_sha, scope, False)
-        return 1
+        return KILLED_RC
     if result.rc and not result.lock and args.autofixed_ok and paths is not None and autofix_fits(lint_seconds) \
             and autofixed(repo, command, paths, workspace, args.autofixed_ok, touched_members):
         return 0

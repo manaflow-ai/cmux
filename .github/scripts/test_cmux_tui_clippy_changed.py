@@ -287,7 +287,7 @@ class ClippyChangedTests(unittest.TestCase):
         result = self.run_check("--base", self.base, "--autofixed-ok", self.head(),
                                 env_extra={"CLIPPY_JSON": "killed", "FIX_FILE": "cmux-tui/crates/b/src/lib.rs",
                                            "FIXABLE": "1"})
-        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.returncode, 137, "a kill is a runner fault (exit > 128), not a verdict (exit 1)")
         self.assertIn("killed (SIGKILL) on pkg-b (lib test)", result.stdout)
         self.assertFalse(any("--fix" in call for call in self.calls()))
 

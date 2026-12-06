@@ -298,7 +298,12 @@ mkdir -p "$C/.github/scripts" "$C/ghostty-next" "$C/cmux-tui/crates/cmux-tailnet
 cat >"$C/.github/scripts/cmux-tui-clippy-changed.py" <<PY
 import os, sys
 open("$TMP/calls", "a").write("clippy-changed incremental=" + os.environ.get("CARGO_INCREMENTAL", "unset") + " "
-                              + " ".join(a for a in sys.argv[1:] if a.startswith("--")) + "\\n")
+                              + " ".join(a for a in sys.argv[1:] if a.startswith("--"))
+                              + " jobs=" + os.environ.get("CARGO_BUILD_JOBS", "unset") + "\\n")
+killed = os.environ.get("CLIPPY_KILLED", "")
+if "--panic-ratchet" not in sys.argv and (killed == "always" or (killed and os.environ.get("CARGO_BUILD_JOBS") != "1")):
+    print("::error title=cmux-tui clippy::the compiler was killed (SIGKILL) on acpmux (lib test) for acpmux")
+    sys.exit(137)
 sys.exit(int(os.environ.get("CLIPPY_RED", "0")) if "--panic-ratchet" not in sys.argv else 0)
 PY
 printf 'import sys\nsys.exit(0)\n' >"$C/.github/scripts/test_cmux_tui_clippy_changed.py"
@@ -336,6 +341,20 @@ grep -q '^Rust panic ratchet on changed cmux-tui packages *pass' < <(printf '%s\
 [[ "$(grep -n -m1 -e '^clippy-base-seed restore' -e '^clippy-changed' "$TMP/calls" | cut -d: -f2 | cut -c1-17)" == 'clippy-base-seed ' ]] || fail "clippy-base-seed must run before clippy: $(calls)"
 # Not incremental: sccache cannot cache an incremental unit, so each workspace crate would be checked from nothing.
 [[ "$(grep -c '^clippy-changed incremental=0 ' "$TMP/calls")" == 2 ]] || fail "clippy and the ratchet must run with CARGO_INCREMENTAL=0: $(calls)"
+# A compiler the kernel killed (out of memory, cmux#75477) is no verdict: the rest runs again at -j1, and a pass
+# there is green with the ratchet after it.
+: >"$TMP/calls"
+out=$(crun CLIPPY_KILLED=1 CARGO_BUILD_JOBS=4) || fail "a clippy step killed at -j4 and green at -j1 must pass: $out"
+[[ "$(grep -v -- '--panic-ratchet' "$TMP/calls" | grep -c '^clippy-changed')" == 2 ]] || fail "a killed clippy step must run once more: $(calls)"
+grep -v -- '--panic-ratchet' "$TMP/calls" | tail -1 | grep -q ' jobs=1$' || fail "the rerun after a kill must run at -j1: $(calls)"
+grep -q -- '--panic-ratchet' "$TMP/calls" || fail "the ratchet did not run after a green -j1 rerun: $(calls)"
+# Killed at -j1 too: the step exits 137 (a runner fault the fleet retries), never 1 (a verdict on the inputs).
+: >"$TMP/calls"
+status=0; out=$(crun CLIPPY_KILLED=always CARGO_BUILD_JOBS=4) || status=$?
+[[ "$status" == 137 ]] || fail "a clippy step killed at -j1 too must exit 137, got $status: $out"
+: >"$TMP/calls"
+status=0; out=$(crun CLIPPY_KILLED=always CARGO_BUILD_JOBS=1) || status=$?
+[[ "$status" == 137 && "$(grep -c '^clippy-changed' "$TMP/calls")" == 1 ]] || fail "a step already at -j1 must not rerun, and exits 137 (got $status): $(calls)"
 rm -f "$TMP/bin/go" "$TMP/bin/zig" "$TMP/calls"
 ARGS=(deploy)
 run CMUX_CI_STEP_KEY=k >/dev/null && fail "accepted an unknown mode"
