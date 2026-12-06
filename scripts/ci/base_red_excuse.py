@@ -4747,6 +4747,39 @@ def merge_train_verdict(repo: str, sha: str, github) -> str:
                   f"never a base red ({said[:200] or 'no description'}); fix it, or base-merge for a new head")
 
 
+# A format or lint red that stopped its job (2026-12-06, hq#49911 at 29f748dc): build-fleet-go's 'gofmt' step was red
+# on main (cmd/controller/main.go, hq#49980), so every 'go vet' and 'go test' step after it was skipped, on main and on
+# the head alike. The head's gofmt output matched main's line for line, so the job was excused, and the PR landed
+# with its own vet and test never run (hq#49915's 8 such steps never ran either). Comparing what the red step printed
+# cannot see a red the job never reached: a job whose red format or lint step skipped a later vet, test, build or
+# compile step is refused, naming them; its fix is the base's format red, or a workflow whose format step continues
+# on error so the rest still run (hq build-fleet-go.yml's does). Handbook: judged-job-skipped-behind-a-red-it-needs.
+FORMAT_STEP = re.compile(r"(?:go ?fmt|rustfmt|cargo fmt|swift-?format|prettier|black|ruff format|clang-format|"
+                         r"\bfmt|\bformat(?:ting)?|\blint)\b", re.IGNORECASE)
+CHECKING_STEP = re.compile(r"\b(?:vet|tests?|build|compile|clippy|check)\b", re.IGNORECASE)
+RUNNER_OWN_STEP = re.compile(r"^(?:Set up job|Set up runner|Complete job|Complete runner|Post )")
+
+
+def format_red_hid_steps(name: str, job: dict) -> str | None:
+    """The refusal for a failed job whose first red step is a format or lint step that skipped a later vet, test,
+    build or compile step (FORMAT_STEP, CHECKING_STEP); None for any other job."""
+    if job.get("conclusion") != "failure":
+        return None
+    steps = [step for step in job.get("steps") or [] if not RUNNER_OWN_STEP.match(step.get("name") or "")]
+    first = next((index for index, step in enumerate(steps) if step.get("conclusion") == "failure"), None)
+    if first is None or not FORMAT_STEP.search(steps[first].get("name") or ""):
+        return None
+    hidden = [step.get("name") or "" for step in steps[first + 1:]
+              if step.get("conclusion") == "skipped" and CHECKING_STEP.search(step.get("name") or "")]
+    if not hidden:
+        return None
+    where = f" (run {job['run_id']})" if job.get("run_id") else ""
+    return (f"'{name}'{where}: its red step '{steps[first].get('name')}' skipped {len(hidden)} later step(s) "
+            f"({'; '.join(hidden)[:400]}), so they never checked this head: a red they would show is never compared "
+            "with the base. Fix the base's format red first (then update this branch), or make the format step "
+            "continue on error so the rest run")
+
+
 def fast_gates_job_red(name: str, job: dict) -> str | None:
     """The refusal for a failed cmux-next-fast-gates.yml `fast gates` or `post` job (FAST_GATES_JOBS), named bare or
     as a called workflow's `caller / job`; None for any other job."""
@@ -11555,6 +11588,8 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
             raise Refused(f"'{name}' was refused at setup by its runner; it gets re-run, never excused")
         if (own := fast_gates_job_red(name, job)) is not None:
             raise Refused(own)
+        if (hidden := format_red_hid_steps(name, job)) is not None:
+            raise Refused(hidden)
         got = read_head(repo, base, sha, name, job, github, run_reads, evidence)
         if got.audit is not None:
             audit.append(got.audit)
