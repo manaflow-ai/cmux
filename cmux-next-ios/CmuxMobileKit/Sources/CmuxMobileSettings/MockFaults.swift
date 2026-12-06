@@ -1,0 +1,33 @@
+#if DEBUG
+import Foundation
+
+/// `CMUX_MOBILE_FAULTS=key=mode,...` (env): faults for the in-action states report
+/// (cmuxterm-hq `reports/ios-states`). Read only by mock layers, never changes behavior when unset,
+/// and compiled out of every non-DEBUG build.
+enum MockFaults {
+    static func mode(_ key: String) -> String? {
+        let raw = ProcessInfo.processInfo.environment["CMUX_MOBILE_FAULTS"] ?? ""
+        for pair in raw.split(separator: ",") {
+            let kv = pair.split(separator: "=", maxSplits: 1)
+            if kv.first.map(String.init) == key { return kv.count > 1 ? String(kv[1]) : "on" }
+        }
+        return nil
+    }
+
+    /// The seconds in a mode such as `slow=4` or `fail:3`: the number after `=` or `:`.
+    static func seconds(_ mode: String?) -> Double? {
+        guard let mode, let mark = mode.firstIndex(where: { $0 == ":" || $0 == "=" }) else { return nil }
+        return Double(mode[mode.index(after: mark)...])
+    }
+
+    /// The mode's name without its seconds (`fail:3` is `fail`).
+    static func name(_ mode: String?) -> String? {
+        mode.map { String($0.split(whereSeparator: { $0 == ":" || $0 == "=" }).first ?? "") }
+    }
+
+    /// Never returns (the loading state stays), short of cancellation.
+    static func hang() async {
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+    }
+}
+#endif

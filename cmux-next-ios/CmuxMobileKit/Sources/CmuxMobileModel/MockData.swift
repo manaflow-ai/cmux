@@ -5,7 +5,7 @@ import Foundation
 extension AppStore {
     /// Sample data for previews, UI verification and first-run demos.
     public static func mock(now: Date = Date(), tabMemory: TabMemory = .standard, groupFolds: WorkspaceGroupFolds = .inMemory()) -> AppStore {
-        let teams = [
+        var teams = [
             // Two Macs, one asleep: the Workspaces list's realistic mix.
             Team(id: "team-manaflow", name: "Manaflow", macs: [
                 MacDevice(id: "mac-studio", name: "Aziz's Mac Studio", isOnline: true),
@@ -22,6 +22,22 @@ extension AppStore {
                 MacDevice(id: "mini-\($0)", name: "mini \($0)", isOnline: $0 % 3 != 0)
             }),
         ]
+        #if DEBUG
+        // In-action states report: `macs.account=empty|loading`, an account whose teams list no Mac (yet).
+        if MockFaults.mode("macs.account") != nil {
+            teams = teams.map { team in var team = team; team.macs = []; return team }
+        }
+        // `macs.reasons=on`: each offline Mac said why it went (PROTOCOL.md "Why a Mac is offline"), as the
+        // service lists it.
+        if MockFaults.mode("macs.reasons") != nil {
+            let reasons = ["mbp": "sleep", "mbp-home": "quit", "5b97a6f1-91c7": "signed_out", "mini-3": "connections_off"]
+            teams = teams.map { team in
+                var team = team
+                team.macs = team.macs.map { mac in var mac = mac; mac.offlineReason = MacOfflineReason(wire: reasons[mac.id]) ?? mac.offlineReason; return mac }
+                return team
+            }
+        }
+        #endif
         func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
         // Needs you (2), working (2), done (1), idle, then the asleep MacBook Pro's.
         let workspaces = [

@@ -121,7 +121,14 @@ final class ShellModel {
     /// Settings → Connection's device list and account deletion (live mode).
     private(set) var deviceDirectory: (any SettingsDeviceDirectory)?
     /// The Macs' terminal sizing policies (Settings and Connected Devices).
-    var sizingService: (any TerminalSizingService)? { live }
+    var sizingService: (any TerminalSizingService)? {
+        #if DEBUG
+        // In-action states report: `sizing.load=hang|fail` in mock mode, a Mac that is slow to answer
+        // or answers with an error (with no fault, mock mode has no Mac to ask, as before).
+        if live == nil, mockMode, MockFaults.mode("sizing.load") != nil { return MockSizingService.shared }
+        #endif
+        return live
+    }
     /// Screen Sharing with the account's Macs while signed in (Settings → Screen Sharing).
     private(set) var screenSharing: ScreenSharingService?
     /// Whether Screen Sharing would run for the account (signed in, or DEBUG mock mode); the
@@ -308,6 +315,9 @@ final class ShellModel {
             }
         }
         if UserDefaults.standard.bool(forKey: "cmux-mobile-mock-no-workspaces") { store.workspaces = [] }
+        // In-action states report: `macs.account=loading`: the account's Macs are still on their way (the
+        // mock fixture lists none, MockData.swift, and the team data is loading).
+        if mockMode, MockFaults.mode("macs.account") == "loading" { store.teamDataState = .loading }
         // `-cmux-mobile-refuse-next-create`: the next workspace the Mac makes is refused (New Task's draft comes back).
         if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
             mock.failNext = "web is a new folder on this Mac. Open cmux on the Mac and trust web, then start the task again."

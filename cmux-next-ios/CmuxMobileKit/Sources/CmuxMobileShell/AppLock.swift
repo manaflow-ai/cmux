@@ -138,6 +138,15 @@ final class AppLockController {
     }
 
     private static func deviceOwner() -> (@MainActor () async -> Bool)? {
+        #if DEBUG
+        // In-action states report: `applock.auth=fail|hang`. A simulator has no passcode, so nothing could
+        // check the owner and the lock would never hold: Face ID answers no (or never answers).
+        switch MockFaults.mode("applock.auth") {
+        case "fail"?: return { false }
+        case "hang"?: return { await MockFaults.hang(); return false }
+        default: break
+        }
+        #endif
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return nil }

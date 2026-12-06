@@ -410,10 +410,28 @@ final class MockDeviceDirectory: SettingsDeviceDirectory {
         self.store = store
     }
 
-    var relayAvailable: Bool? { nil }
+    /// In-action states report: `devices.relay=off` (the service has no TURN relay).
+    var relayAvailable: Bool? { MockFaults.mode("devices.relay") == "off" ? false : nil }
+
+    /// Load counts for `devices.load=fail-again|refresh=N`: the first load is plain, a pull is not.
+    private var loads = 0
 
     func devices() async throws -> [SettingsDevice] {
-        store.teams.flatMap(\.macs).reduce(into: [SettingsDevice]()) { out, mac in
+        // In-action states report: `devices.load=hang|fail|empty|slow=N|fail-again|refresh=N`, as the service
+        // answers (`refresh=N`: the first load at once, every later one, a pull, N seconds).
+        loads += 1
+        let fault = MockFaults.mode("devices.load")
+        if let seconds = MockFaults.seconds(fault), MockFaults.name(fault) != "refresh" || loads > 1 {
+            try await Task.sleep(for: .seconds(seconds))
+        }
+        switch MockFaults.name(fault) {
+        case "hang"?: await MockFaults.hang()
+        case "fail"?: throw URLError(.notConnectedToInternet)
+        case "fail-again"? where loads > 1: throw URLError(.notConnectedToInternet)
+        case "empty"?: return []
+        default: break
+        }
+        return store.teams.flatMap(\.macs).reduce(into: [SettingsDevice]()) { out, mac in
             guard !out.contains(where: { $0.id == mac.id }) else { return }
             out.append(SettingsDevice(ids: [mac.id], kind: .mac, name: mac.name, online: mac.isOnline, lastSeenAt: mac.lastSeenAt,
                                       isThisDevice: false, receivesNotifications: false, offlineReason: mac.offlineReason))
@@ -421,6 +439,10 @@ final class MockDeviceDirectory: SettingsDeviceDirectory {
     }
 
     func remove(_ device: SettingsDevice) async throws {
+        // In-action states report: `devices.remove=fail` (after `fail:N` seconds), with the service's words.
+        let fault = MockFaults.mode("devices.remove")
+        if let seconds = MockFaults.seconds(fault) { try await Task.sleep(for: .seconds(seconds)) }
+        if MockFaults.name(fault) == "fail" { throw LiveAPI.removalMessage(for: URLError(.notConnectedToInternet)) }
         for id in device.ids { store.forgetMac(id) }
     }
 

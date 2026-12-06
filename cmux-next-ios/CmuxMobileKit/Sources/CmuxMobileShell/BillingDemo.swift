@@ -47,6 +47,14 @@ private actor DemoBillingServer: BillingAPI {
     }
 
     func accountToken() async throws -> BillingAccount {
+        // In-action states report: `billing.account=hang|fail|slow=N` (the account read), as the server answers.
+        let fault = MockFaults.mode("billing.account")
+        if let seconds = MockFaults.seconds(fault) { try await Task.sleep(for: .seconds(seconds)) }
+        switch MockFaults.name(fault) {
+        case "hang"?: await MockFaults.hang()
+        case "fail"?: throw BillingAPIError.transport
+        default: break
+        }
         let products = state == "unavailable" ? [] : [BillingPlanID.go, .pro, .max].flatMap { plan in
             BillingPeriod.allCases.map { period in
                 BillingProductReference(productID: "\(bundleIdentifier).\(plan.rawValue).\(period.rawValue)",
@@ -63,6 +71,13 @@ private actor DemoBillingServer: BillingAPI {
     }
 
     func submitTransaction(signedTransactionInfo: String) async throws -> BillingTransactionReceipt {
+        // In-action states report: `billing.purchase=mismatch|rejected|deferred` (the server's answer to a purchase).
+        switch MockFaults.mode("billing.purchase") {
+        case "mismatch"?: throw BillingAPIError.accountMismatch
+        case "rejected"?: throw BillingAPIError.rejected(statusCode: 409)
+        case "deferred"?: throw BillingAPIError.transport
+        default: break
+        }
         let planID = BillingPlanID(rawValue: signedTransactionInfo.split(separator: ".").dropLast().last.map(String.init) ?? "pro")
         plan = BillingCurrentPlan(planID: planID, source: .apple)
         return BillingTransactionReceipt(planID: planID, status: "active", expiresAt: nil)
@@ -78,7 +93,15 @@ private struct DemoStoreKit: StoreKitClient {
     ]
 
     func products(for ids: [String]) async throws -> [StoreProduct] {
-        ids.compactMap { id in
+        // In-action states report: `billing.products=hang|fail|slow=N` (StoreKit's product read).
+        let fault = MockFaults.mode("billing.products")
+        if let seconds = MockFaults.seconds(fault) { try await Task.sleep(for: .seconds(seconds)) }
+        switch MockFaults.name(fault) {
+        case "hang"?: await MockFaults.hang()
+        case "fail"?: throw StoreKitClientError.network
+        default: break
+        }
+        return ids.compactMap { id in
             let parts = id.split(separator: ".").map(String.init)
             guard parts.count >= 2, let entry = Self.prices[parts[parts.count - 2]],
                   let period = BillingPeriod(productID: id),
@@ -97,14 +120,33 @@ private struct DemoStoreKit: StoreKitClient {
     }
 
     func purchase(productID: String, appAccountToken: UUID) async throws -> StorePurchaseResult {
-        .completed(.verified(StoreTransaction(id: 38, productID: productID, jwsRepresentation: productID,
+        // In-action states report: `billing.purchase=hang|pending|notallowed|network|store|unverified` (StoreKit's
+        // answer to Buy).
+        switch MockFaults.mode("billing.purchase") {
+        case "hang"?: await MockFaults.hang()
+        case "pending"?: return .pending
+        case "notallowed"?: throw StoreKitClientError.purchasesNotAllowed
+        case "network"?: throw StoreKitClientError.network
+        case "store"?: throw StoreKitClientError.system
+        case "unverified"?:
+            return .completed(.unverified(transactionID: 38, productID: productID))
+        default: break
+        }
+        return .completed(.verified(StoreTransaction(id: 38, productID: productID, jwsRepresentation: productID,
                                               appAccountToken: appAccountToken, environment: "Xcode")))
     }
 
     func transactionUpdates() -> AsyncStream<StoreTransactionVerification> { AsyncStream { _ in } }
     func unfinishedTransactions() async -> [StoreTransactionVerification] { [] }
     func currentEntitlements() async -> [StoreTransactionVerification] { [] }
-    func syncWithAppStore() async throws {}
+    func syncWithAppStore() async throws {
+        // In-action states report: `billing.restore=hang|fail` (Restore Purchases' App Store sync).
+        switch MockFaults.mode("billing.restore") {
+        case "hang"?: await MockFaults.hang()
+        case "fail"?: throw StoreKitClientError.network
+        default: break
+        }
+    }
     func storefrontCountryCode() async -> String? { "USA" }
     func finish(transactionID: UInt64) async {}
 

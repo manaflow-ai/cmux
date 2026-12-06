@@ -326,6 +326,10 @@ public final class CmuxMobileAuthModel {
     /// tolerates a failed fetch silently, so it cannot tell "no teams" from
     /// "not loaded".
     private var fetchedTeams = TeamListState()
+    #if DEBUG
+    /// Mock team member loads, for the in-action states report's `auth.members=refresh=N`.
+    @ObservationIgnored private var mockMemberLoads = 0
+    #endif
     @ObservationIgnored private var teamsUserID: String?
 
     /// Loads the signed-in account's teams (once per account; again after a
@@ -349,6 +353,11 @@ public final class CmuxMobileAuthModel {
             if let delay = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_TEAMS_DELAY"].flatMap(Double.init), delay > 0 {
                 // Recording pace, not synchronization: a slow team list.
                 try? await Task.sleep(for: .seconds(delay))
+            }
+            // In-action states report: `auth.teams=fail` (the team list's own failure words).
+            if MockFaults.mode("auth.teams") == "fail" {
+                fetchedTeams.failed("Couldn't load your teams.")
+                return
             }
             fetchedTeams.fetched(AppStore.mock().teams.map { AppStore.AccountTeam(id: $0.id, name: $0.name) })
             #else
@@ -381,6 +390,15 @@ public final class CmuxMobileAuthModel {
         if teamID.hasPrefix("personal-") { return [you] }
         if isMock {
             #if DEBUG
+            // In-action states report: `auth.members=hang|fail|slow=N|refresh=N` (`refresh=N`: the first load
+            // at once, every later one, a pull, N seconds).
+            mockMemberLoads += 1
+            let fault = MockFaults.mode("auth.members")
+            if let seconds = MockFaults.seconds(fault), MockFaults.name(fault) != "refresh" || mockMemberLoads > 1 {
+                try? await Task.sleep(for: .seconds(seconds))
+            }
+            if fault == "hang" { await MockFaults.hang() }
+            if MockFaults.name(fault) == "fail" { throw AuthError.networkError }
             return TeamMember.list([(user.id, user.name), ("mock-2", "Lawrence Chen"), ("mock-3", "Austin Wang")], you: (user.id, user.name))
             #else
             return [you]
@@ -396,7 +414,17 @@ public final class CmuxMobileAuthModel {
     /// email code, password or passkey when Stack reports them enabled.
     public func signInMethods() async throws -> [SignInMethod] {
         guard let user else { throw AuthError.unauthorized }
-        if isMock { return SignInMethod.methods(oauthProviderIDs: [], otpEmail: user.email, hasPassword: false, hasPasskey: false) }
+        if isMock {
+            #if DEBUG
+            // In-action states report: `auth.methods=hang|fail|empty|slow=N`.
+            let fault = MockFaults.mode("auth.methods")
+            if let seconds = MockFaults.seconds(fault) { try? await Task.sleep(for: .seconds(seconds)) }
+            if fault == "hang" { await MockFaults.hang() }
+            if MockFaults.name(fault) == "fail" { throw AuthError.networkError }
+            if fault == "empty" { return [] }
+            #endif
+            return SignInMethod.methods(oauthProviderIDs: [], otpEmail: user.email, hasPassword: false, hasPasskey: false)
+        }
         guard let stack, let account = try await stack.getUser(or: .throw) else { throw AuthError.unauthorized }
         let providers = await account.oauthProviders.map(\.id)
         let otp = await account.otpAuthEnabled
@@ -426,6 +454,21 @@ public final class CmuxMobileAuthModel {
         errorMessage = nil
         defer { busyProvider = nil }
         if isMock {
+            #if DEBUG
+            // In-action states report: `auth.signin=hang|offline|unreachable|timeout|fail`: the provider's
+            // flow never ends, or ends with the error the real coordinator throws.
+            if let fault = MockFaults.mode("auth.signin") {
+                if fault == "hang" { await MockFaults.hang() }
+                let error: any Error = switch fault {
+                case "offline": AuthError.offline
+                case "unreachable": AuthError.networkError
+                case "timeout": AuthError.timedOut
+                default: NSError(domain: "cmux.mock.signin", code: 1)
+                }
+                errorMessage = Self.message(for: error, provider: provider)
+                return false
+            }
+            #endif
             mockSignedIn = true
             return true
         }
@@ -448,6 +491,16 @@ public final class CmuxMobileAuthModel {
     public func sendCode(to email: String) async throws {
         if isMock {
             await mockRecordingPause()
+            #if DEBUG
+            // In-action states report: `auth.send=offline|fail` (after `slow=N`, `fail:N`).
+            let fault = MockFaults.mode("auth.send")
+            if let seconds = MockFaults.seconds(fault) { try? await Task.sleep(for: .seconds(seconds)) }
+            switch MockFaults.name(fault) {
+            case "offline"?: throw AuthError.offline
+            case "fail"?: throw AuthError.networkError
+            default: break
+            }
+            #endif
             return
         }
         try await coordinator?.sendCode(to: email)
@@ -458,6 +511,10 @@ public final class CmuxMobileAuthModel {
         if isMock {
             #if DEBUG
             await mockRecordingPause()
+            // In-action states report: `auth.verify=hang|slow=N`.
+            let fault = MockFaults.mode("auth.verify")
+            if let seconds = MockFaults.seconds(fault) { try? await Task.sleep(for: .seconds(seconds)) }
+            if fault == "hang" { await MockFaults.hang() }
             guard code == "424242" else { throw AuthError.invalidCode }
             mockSignedIn = true
             return
@@ -491,7 +548,20 @@ public final class CmuxMobileAuthModel {
     /// dev mobile service (`POST /v1/teams`) for a development one. Then the
     /// team list is read again from Stack.
     public func createTeam(named name: String) async throws -> AppStore.AccountTeam {
-        if isMock { return AppStore.AccountTeam(id: "team-\(UUID().uuidString.prefix(8))", name: name) }
+        if isMock {
+            #if DEBUG
+            // In-action states report: `auth.createteam=fail|unavailable|offline` (after `fail:N` seconds).
+            let fault = MockFaults.mode("auth.createteam")
+            if let seconds = MockFaults.seconds(fault) { try? await Task.sleep(for: .seconds(seconds)) }
+            switch MockFaults.name(fault) {
+            case "fail"?: throw ServiceTeamCreation.Failure.failed
+            case "unavailable"?: throw ServiceTeamCreation.Failure.unavailable
+            case "offline"?: throw AuthError.offline
+            default: break
+            }
+            #endif
+            return AppStore.AccountTeam(id: "team-\(UUID().uuidString.prefix(8))", name: name)
+        }
         guard let coordinator else { throw AuthError.unauthorized }
         let team: AppStore.AccountTeam
         switch teamCreationRoute {
@@ -691,6 +761,20 @@ public final class CmuxMobileAuthModel {
     /// accepted the deletion (the account is blocked from then on) and deletes
     /// everything in the seconds after, so the sign-out does not wait for it.
     public func deleteAccount(purgeServiceData: (@MainActor () async throws -> Void)?) async throws {
+        #if DEBUG
+        // In-action states report: `auth.delete=hang|offline|unconfirmed|fail` (each after `:N` seconds of
+        // progress): the words the real account deletion throws.
+        if isMock, let fault = MockFaults.mode("auth.delete") {
+            if let seconds = MockFaults.seconds(fault) { try? await Task.sleep(for: .seconds(seconds)) }
+            switch MockFaults.name(fault) {
+            case "hang"?: await MockFaults.hang()
+            case "offline"?: throw AccountDeletionError.account("You're offline. Connect to the internet and try again.")
+            case "unconfirmed"?: throw AccountDeletionError.account("Couldn't confirm the account was deleted. Try again in a moment.")
+            case "service"?: throw AccountDeletionError.serviceData("Couldn't remove your devices from the cmux service. Check your connection and try again.")
+            default: throw AccountDeletionError.account("Your account couldn't be deleted. Try again, or contact support from cmux.com.")
+            }
+        }
+        #endif
         if isMock {
             await signOut()
             return

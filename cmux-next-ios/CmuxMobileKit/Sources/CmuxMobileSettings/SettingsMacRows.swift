@@ -100,6 +100,10 @@ struct CopyLogsRow: View {
         Button {
             copying = true
             Task {
+                #if DEBUG
+                // In-action states report: `settings.copylogs=slow=N`, a log read that takes N seconds.
+                if let seconds = MockFaults.seconds(MockFaults.mode("settings.copylogs")) { try? await Task.sleep(for: .seconds(seconds)) }
+                #endif
                 let text = await Task.detached(priority: .userInitiated) { PhoneLogs.report() }.value
                 UIPasteboard.general.string = text
                 copying = false
