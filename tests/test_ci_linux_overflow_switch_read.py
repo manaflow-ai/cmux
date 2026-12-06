@@ -180,7 +180,7 @@ REMAINING: dict[str, int] = {
     "ios-fast-verdict-seed.yml": 1,
     "ios-internal-nightly-trigger.yml": 2,
     "ios-internal-nightly.yml": 2,
-    "ios-link-ffi-cache-seed.yml": 3,
+    "ios-link-ffi-cache-seed.yml": 2,
     "ios-link-ffi-linux.yml": 2,
     "ios-reliability-matrix.yml": 1,
     "ios-review-gate.yml": 4,
