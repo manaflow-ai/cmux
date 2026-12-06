@@ -26,7 +26,6 @@ ACTION = ROOT / ".github" / "actions" / "fleet-client" / "action.yml"
 LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
 
 GATEWAY_MAC = frozenset({
-    "stable-next.yml#perf-budgets",  # on the gateway label by vars.CI_EVAL_STEP_GATEWAY (cmux#54437)
     "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
     "cmux-next-head-compile.yml#compile-fleet",
     # linux-pickers-gone froze these to the label, as release-compile-fleet below (#68646: they took the gateway by
@@ -132,7 +131,6 @@ HOOK_NAMED = frozenset({
 # Gateway jobs the hook's list does not name and whose id does not end in -fleet, from before this check. Each still
 # runs or is skipped by its own condition; renaming one to -fleet takes it off this list.
 HOOK_UNNAMED_KNOWN = frozenset({
-    "stable-next.yml#perf-budgets",
     "cmux-next-perf-budgets.yml#measure",
     "cmux-next-web-perf.yml#stress-measure",
     "ios-base-bisect.yml#bisect",
