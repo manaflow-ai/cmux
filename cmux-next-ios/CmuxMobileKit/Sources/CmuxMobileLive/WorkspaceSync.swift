@@ -1145,7 +1145,9 @@ public final class WorkspaceSync {
             await updateTask?.value
             await onResumed?(.listWaited)
             defer {
-                if self.client === client {
+                // This task's lists, not a later one's: a bind of the same client is a new line
+                // whose own task this one must not clear.
+                if refreshRuns === runs {
                     refreshTask = nil
                     refreshRuns = nil
                     drain()
