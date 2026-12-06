@@ -17,6 +17,7 @@ import { MACHINE_EXTS } from "./ext/index.ts";
 import type { MachineApi } from "./ext/types.ts";
 import { type Identity, ownsIdentity, watchBootFile, watchResume, writePidFile } from "./boot.ts";
 import { setControlIdentity } from "./identity.ts";
+import { modelDirect } from "./model-direct.ts";
 import { startModelProxy } from "./model-proxy.ts";
 import { termCwd } from "./term-cwd.ts";
 
@@ -444,7 +445,7 @@ function sessionFor(sessionId: string, hint?: SessionResume): Promise<AgentSessi
   }
   // The environment comes from the control plane's hint only (it is never in the index on disk).
   const { env, ...kept } = resume;
-  const opts: StartOpts = { sessionId, model: resume.model, effort: resume.effort, mode: resume.mode, config: resume.config, cwd: resume.cwd, env: hint?.env ?? env, resume: kept };
+  const opts: StartOpts = { sessionId, model: resume.model, effort: resume.effort, mode: resume.mode, config: resume.config, cwd: resume.cwd, env: modelDirect.env(hint?.env ?? env), resume: kept };
   return openSession(sessionId, `resume ${JSON.stringify(kept)}`, () => ({ host, opts }));
 }
 

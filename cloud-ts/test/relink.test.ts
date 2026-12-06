@@ -376,7 +376,7 @@ test("when no login comes the turn ends with a code a client acts on, instead of
   }
 });
 
-test("a call the agent gave up on stops waiting and ends no turn; a login the provider refuses is said on the thread", async () => {
+test("a call the agent gave up on stops waiting and ends no turn; a login the provider refuses is said on the thread and ends the turn", async () => {
   const dataDir = tempDir("relink-abort");
   let { app } = await ownLoginPlane(dataDir, 2000);
   try {
@@ -385,6 +385,8 @@ test("a call the agent gave up on stops waiting and ends no turn; a login the pr
     expect((await call(app.url, token, thread)).status).toBe(401);
     upstreamStatus = 200;
     expect((asked(app.control, thread.id)[0]!.ev as { data: { reason: string } }).data.reason).toBe("rejected");
+    // The refused call ended the turn, saying whose login it was, with the code a client shows its sign-in for.
+    expect(errors(app.control, thread.id).map((e) => [e.ev.code, e.ev.details])).toEqual([["cloud_model_login_needed", { family: "anthropic", reason: "rejected" }]]);
     app.stop();
     ({ app } = await ownLoginPlane(dataDir, 2000));
     const c = app.control;
@@ -395,7 +397,7 @@ test("a call the agent gave up on stops waiting and ends no turn; a login the pr
     abort.abort();
     await pending;
     await Bun.sleep(100);
-    expect(errors(c, thread.id)).toEqual([]);
+    expect(errors(c, thread.id)).toHaveLength(1); // the refusal's, and none for the call given up on
   } finally {
     app.stop();
     upstream.stop(true);

@@ -13,11 +13,13 @@
   "paths": [
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/BannerContentInset.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ToastSurface.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/QuietStatusGate.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ConversationsHome.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/MacHome.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesLaunchState.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChatsScreen.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/Screens.swift",
