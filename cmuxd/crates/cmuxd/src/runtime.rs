@@ -1,14 +1,12 @@
 use cmuxd_agent::AgentEngine;
 use cmuxd_kernel::{
-    EventLog, KernelCommand, KernelError, KernelState, ReplaySlice, SeqIdGen, SystemClock,
-    read_journal_records, replay_from_snapshot, write_journal_record,
+    DurableKernelStore, EventLog, KernelCommand, KernelError, KernelState, ReplaySlice, SeqIdGen,
+    SystemClock,
 };
 use cmuxd_proto::{ErrorEnvelope, EventRecord, EventSeq};
 use cmuxd_term::TerminalManager;
-use std::fs::{self, File, OpenOptions};
-use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 use tokio::sync::broadcast;
 
@@ -16,7 +14,7 @@ pub struct KernelStore {
     pub state: KernelState,
     pub ids: SeqIdGen,
     pub log: EventLog,
-    journal_file: Option<File>,
+    durable: Option<DurableKernelStore>,
 }
 
 /// Shared runtime state wired into all `cmuxd` RPC handlers.
@@ -26,6 +24,7 @@ pub struct DaemonRuntime {
     pub agents: AgentEngine,
     pub event_tx: broadcast::Sender<EventRecord>,
     pub socket_path: PathBuf,
+    pub state_dir: Option<PathBuf>,
     pub started_at: Instant,
 }
 
@@ -33,26 +32,17 @@ impl DaemonRuntime {
     pub fn new(socket_path: PathBuf, state_dir: Option<&Path>) -> std::io::Result<Self> {
         let mut state = KernelState::new();
         let mut log = EventLog::new(4_096);
-        let mut journal_file = None;
+        let mut durable = None;
 
         if let Some(dir) = state_dir {
-            fs::create_dir_all(dir)?;
-            let journal_path = dir.join("kernel.journal.ndjson");
-            if journal_path.is_file() {
-                let file = File::open(&journal_path)?;
-                let records = read_journal_records(BufReader::new(file))?;
-                state = replay_from_snapshot(None, &records)
-                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-                log.extend(records);
-            }
-            let file = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&journal_path)?;
-            journal_file = Some(file);
+            let (store, recovered_state, records) = DurableKernelStore::open(dir)?;
+            state = recovered_state;
+            log.extend(records);
+            durable = Some(store);
         }
 
         let ids = seed_id_gen_from_state(&state);
+        let agents = AgentEngine::open(state_dir)?;
         let (event_tx, _) = broadcast::channel(1024);
 
         Ok(Self {
@@ -60,32 +50,36 @@ impl DaemonRuntime {
                 state,
                 ids,
                 log,
-                journal_file,
+                durable,
             }),
             terminals: TerminalManager::default(),
-            agents: AgentEngine::new(),
+            agents,
             event_tx,
             socket_path,
+            state_dir: state_dir.map(Path::to_path_buf),
             started_at: Instant::now(),
         })
+    }
+
+    pub fn lock_kernel(&self) -> MutexGuard<'_, KernelStore> {
+        self.kernel.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn apply_command(&self, cmd: KernelCommand) -> Result<Vec<EventRecord>, ErrorEnvelope> {
         let clock = SystemClock;
         let records = {
-            let mut store = self.kernel.lock().unwrap();
+            let mut store = self.lock_kernel();
             let KernelStore {
                 state,
                 ids,
                 log,
-                journal_file,
+                durable,
             } = &mut *store;
             let records = state.apply(cmd, ids, &clock).map_err(map_kernel_error)?;
             for rec in &records {
                 log.append(rec.clone());
-                if let Some(file) = journal_file.as_mut() {
-                    let _ = write_journal_record(file, rec);
-                    let _ = file.flush();
+                if let Some(wal) = durable.as_mut() {
+                    let _ = wal.append(rec, state);
                 }
             }
             records
@@ -97,7 +91,19 @@ impl DaemonRuntime {
     }
 
     pub fn events_after(&self, after_seq: EventSeq) -> ReplaySlice {
-        self.kernel.lock().unwrap().log.events_after(after_seq)
+        self.lock_kernel().log.events_after(after_seq)
+    }
+
+    /// Compact kernel & agent snapshots cleanly (called on graceful shutdown or explicit flush).
+    pub fn compact_all(&self) {
+        {
+            let mut store = self.lock_kernel();
+            let KernelStore { state, durable, .. } = &mut *store;
+            if let Some(wal) = durable.as_mut() {
+                let _ = wal.compact(state);
+            }
+        }
+        let _ = self.agents.compact_store();
     }
 
     pub fn uptime_ms(&self) -> u64 {
@@ -136,7 +142,7 @@ fn max_counter<'a, I: Iterator<Item = &'a str>>(iter: I) -> u64 {
 pub fn process_rss_bytes() -> u64 {
     #[cfg(target_os = "linux")]
     {
-        if let Ok(status) = fs::read_to_string("/proc/self/status") {
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
             for line in status.lines() {
                 if let Some(rest) = line.strip_prefix("VmRSS:")
                     && let Some(kb) = rest

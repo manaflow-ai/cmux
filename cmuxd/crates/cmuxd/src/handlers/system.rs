@@ -33,7 +33,7 @@ pub fn register(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
         move |ctx, _: EmptyParams| {
             let rt = Arc::clone(&rt_id);
             async move {
-                let head_seq = rt.kernel.lock().unwrap().state.head_seq.as_u64();
+                let head_seq = rt.lock_kernel().state.head_seq.as_u64();
                 Ok(json!({
                     "daemon": "cmuxd",
                     "version": env!("CARGO_PKG_VERSION"),
@@ -68,7 +68,7 @@ pub fn register(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
             let rt = Arc::clone(&rt_stats);
             async move {
                 let (workspaces, panes, tabs, event_seq) = {
-                    let store = rt.kernel.lock().unwrap();
+                    let store = rt.lock_kernel();
                     (
                         store.state.workspaces.len(),
                         store.state.panes.len(),

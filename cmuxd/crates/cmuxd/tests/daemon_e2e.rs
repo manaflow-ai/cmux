@@ -221,3 +221,163 @@ async fn unified_daemon_end_to_end_workspace_pty_agent_and_stats() {
     assert!(state_dir.join("kernel.journal.ndjson").is_file());
     let _ = std::fs::remove_dir_all(&state_dir);
 }
+
+#[tokio::test]
+async fn daemon_restart_preserves_layout_chats_transcripts_and_search() {
+    let dir = std::env::temp_dir().join(format!(
+        "cmuxd_restart_e2e_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let sock = dir.join("cmuxd.sock");
+    let state_dir = dir.join("state");
+
+    let sid: String;
+    {
+        let server = DaemonServer::bind(DaemonConfig {
+            socket_path: sock.clone(),
+            state_dir: Some(state_dir.clone()),
+        })
+        .unwrap();
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let srv_handle = tokio::spawn(server.run_until_shutdown(shutdown_rx));
+
+        let stream = connect_local_raw(&sock).await.unwrap();
+        let mut client = RpcClient::json_lines(stream);
+
+        let ws: Value = client
+            .call(
+                "workspace.create",
+                &json!({ "title": "prod-ws", "cwd": "/tmp" }),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let pane_id = ws["pane_id"].as_str().unwrap().to_string();
+        let _: Value = client
+            .call(
+                "pane.split",
+                &json!({ "pane_id": pane_id, "direction": "vertical" }),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let agt: Value = client
+            .call(
+                "agent.start",
+                &json!({ "kind": "mock", "title": "incident-triage", "cwd": "/tmp", "model": "claude-opus-4-6" }),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        sid = agt["session_id"].as_str().unwrap().to_string();
+        let _: Value = client
+            .call(
+                "agent.send",
+                &json!({ "session_id": sid, "prompt": "investigate zstd-patch-v2 checksum mismatch" }),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut completed = false;
+        while Instant::now() < deadline {
+            let tr: Value = client
+                .call(
+                    "agent.transcript",
+                    &json!({ "session_id": sid, "after_seq": 0 }),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            if tr["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["event"]["event"] == "turn_completed")
+            {
+                completed = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(completed, "turn did not finish before restart");
+
+        let _: Value = client
+            .call(
+                "agent.rename",
+                &json!({ "session_id": sid, "title": "Zstd Checksum RCA" }),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Shut down daemon (compact_all runs)
+        let _ = shutdown_tx.send(true);
+        drop(client);
+        srv_handle.await.unwrap().unwrap();
+    }
+
+    // Boot fresh DaemonServer from same state_dir
+    let server2 = DaemonServer::bind(DaemonConfig {
+        socket_path: sock.clone(),
+        state_dir: Some(state_dir.clone()),
+    })
+    .unwrap();
+    let (shutdown_tx2, shutdown_rx2) = watch::channel(false);
+    let srv_handle2 = tokio::spawn(server2.run_until_shutdown(shutdown_rx2));
+
+    let stream2 = connect_local_raw(&sock).await.unwrap();
+    let mut client2 = RpcClient::json_lines(stream2);
+
+    let ws_list: Value = client2
+        .call("workspace.list", &json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ws_list["workspaces"].as_array().unwrap().len(), 1);
+    assert_eq!(ws_list["workspaces"][0]["title"], "prod-ws");
+
+    let panes: Value = client2
+        .call("pane.list", &json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(panes["panes"].as_array().unwrap().len(), 2);
+
+    let agt_st: Value = client2
+        .call("agent.status", &json!({ "session_id": sid }))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(agt_st["title"], "Zstd Checksum RCA");
+    assert_eq!(agt_st["model"], "claude-opus-4-6");
+
+    let tr2: Value = client2
+        .call(
+            "agent.transcript",
+            &json!({ "session_id": sid, "after_seq": 0 }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(tr2["entries"].as_array().unwrap().len() >= 3);
+
+    let hits: Value = client2
+        .call("agent.search", &json!({ "query": "checksum mismatch" }))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(hits["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(hits["hits"][0]["session_id"], sid);
+
+    let _ = shutdown_tx2.send(true);
+    drop(client2);
+    srv_handle2.await.unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

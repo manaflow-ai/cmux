@@ -53,6 +53,47 @@ pub fn read_journal_records<R: BufRead>(reader: R) -> io::Result<Vec<EventRecord
     Ok(records)
 }
 
+/// Crash-tolerant NDJSON journal reader: discards an incomplete/corrupt *final* line left
+/// behind by an abrupt `SIGKILL`/power-loss crash while still rejecting mid-file corruption.
+/// Returns `(records, discarded_torn_tail)`.
+pub fn read_journal_records_tolerant<R: BufRead>(
+    mut reader: R,
+) -> io::Result<(Vec<EventRecord>, bool)> {
+    let mut raw_lines = Vec::new();
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        let n = reader.read_until(b'\n', &mut buf)?;
+        if n == 0 {
+            break;
+        }
+        let s = String::from_utf8_lossy(&buf).into_owned();
+        if !s.trim().is_empty() {
+            raw_lines.push(s);
+        }
+    }
+
+    let total = raw_lines.len();
+    let mut records = Vec::with_capacity(total);
+    let mut torn_tail = false;
+    for (idx, line) in raw_lines.into_iter().enumerate() {
+        let trimmed = line.trim();
+        match serde_json::from_str::<EventRecord>(trimmed) {
+            Ok(rec) => records.push(rec),
+            Err(_) if idx + 1 == total => {
+                torn_tail = true;
+            }
+            Err(e) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("corrupt journal record at line {}: {e}", idx + 1),
+                ));
+            }
+        }
+    }
+    Ok((records, torn_tail))
+}
+
 /// Reconstruct `KernelState` from an optional snapshot plus journal tail records.
 pub fn replay_from_snapshot(
     snapshot: Option<SnapshotEnvelope>,

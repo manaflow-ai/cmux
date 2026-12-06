@@ -9,6 +9,6 @@ description = "Unified ACP / Claude Code / Codex agent session engine replacing 
 
 [dependencies]
 cmuxd-proto.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }

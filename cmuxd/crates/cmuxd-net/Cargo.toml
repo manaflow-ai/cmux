@@ -11,7 +11,7 @@ description = "Single unified transport crate: Unix 0600 socket + Noise XX encry
 base64.workspace = true
 bytes.workspace = true
 cmuxd-proto.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
 snow.workspace = true

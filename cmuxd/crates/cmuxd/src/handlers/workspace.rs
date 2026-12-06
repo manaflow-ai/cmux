@@ -90,7 +90,7 @@ pub fn register(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
         move |_ctx, _: EmptyParams| {
             let rt = Arc::clone(&rt_l);
             async move {
-                let store = rt.kernel.lock().unwrap();
+                let store = rt.lock_kernel();
                 let list: Vec<_> = store
                     .state
                     .workspace_order

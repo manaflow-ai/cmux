@@ -1,9 +1,9 @@
 use cmuxd_kernel::{
-    EventLog, KernelCommand, KernelState, ManualClock, SeqIdGen, SnapshotEnvelope,
-    read_journal_records, replay_from_snapshot, write_journal_record,
+    DurableKernelStore, EventLog, KernelCommand, KernelState, ManualClock, SeqIdGen,
+    SnapshotEnvelope, read_journal_records, replay_from_snapshot, write_journal_record,
 };
 use cmuxd_proto::{AgentKind, EventRecord, EventSeq, SplitDirection, TabKind};
-use std::io::Cursor;
+use std::io::{Cursor, Write};
 
 #[test]
 fn workspace_split_close_focus_undo_lifecycle() {
@@ -287,4 +287,88 @@ fn generate_random_command(state: &KernelState, rng: &mut Rng, step: usize) -> K
             workspace_id: workspaces[rng.pick(workspaces.len())].clone(),
         },
     }
+}
+
+#[test]
+fn durable_kernel_store_compacts_and_recovers_from_torn_crash_tail() {
+    let dir = std::env::temp_dir().join(format!(
+        "cmuxd_kernel_durable_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (mut store, mut state, _) = DurableKernelStore::open_with_threshold(&dir, 4).unwrap();
+    let mut ids = SeqIdGen::new();
+    let clock = ManualClock::new(5_000);
+
+    // Emit 6 events -> triggers compaction after 4, leaving 2 events in journal tail
+    let cmds = vec![
+        KernelCommand::CreateWorkspace {
+            title: "alpha".into(),
+            cwd: "/alpha".into(),
+        },
+        KernelCommand::CreateWorkspace {
+            title: "beta".into(),
+            cwd: "/beta".into(),
+        },
+        KernelCommand::RenameWorkspace {
+            workspace_id: cmuxd_proto::WorkspaceId::new("ws-1"),
+            title: "alpha-renamed".into(),
+        },
+        KernelCommand::SplitPane {
+            pane_id: cmuxd_proto::PaneId::new("pane-1"),
+            direction: SplitDirection::Vertical,
+            ratio_bps: 5_000,
+        },
+        KernelCommand::CreateTab {
+            pane_id: cmuxd_proto::PaneId::new("pane-1"),
+            kind: TabKind::Terminal,
+            title: "zsh".into(),
+            terminal_id: None,
+            agent_session_id: None,
+        },
+        KernelCommand::RenameTab {
+            tab_id: cmuxd_proto::TabId::new("tab-1"),
+            title: "zsh-main".into(),
+        },
+    ];
+    for cmd in cmds {
+        let recs = state.apply(cmd, &mut ids, &clock).unwrap();
+        for rec in &recs {
+            store.append(rec, &state).unwrap();
+        }
+    }
+    assert!(dir.join("kernel.snapshot.json").is_file());
+    assert_eq!(store.uncompacted_count(), 2);
+    drop(store);
+
+    // Simulate an abrupt SIGKILL leaving a torn partial JSON line at the end of the journal
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(dir.join("kernel.journal.ndjson"))
+            .unwrap();
+        f.write_all(b"{\"seq\":999,\"ts_ms\":123,\"event\":{\"type\":\"workspace")
+            .unwrap();
+        f.flush().unwrap();
+    }
+
+    // Reopen must recover exact pre-crash state without failing or losing committed records
+    let (_reopened, recovered, _) = DurableKernelStore::open_with_threshold(&dir, 4).unwrap();
+    assert_eq!(recovered, state);
+    assert_eq!(
+        recovered.workspaces[&cmuxd_proto::WorkspaceId::new("ws-1")].title,
+        "alpha-renamed"
+    );
+    assert_eq!(
+        recovered.tabs[&cmuxd_proto::TabId::new("tab-1")].title,
+        "zsh-main"
+    );
+    recovered.check_invariants().unwrap();
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

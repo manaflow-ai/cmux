@@ -14,7 +14,7 @@ ghostty = ["dep:ghostty-vt"]
 
 [dependencies]
 cmuxd-proto.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 ghostty-vt = { path = "../../../cmux-tui/crates/ghostty-vt", optional = true }

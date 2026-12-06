@@ -90,7 +90,7 @@ pub fn register(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
             async move {
                 let target = p
                     .pane_id
-                    .or_else(|| rt.kernel.lock().unwrap().state.active_pane_id())
+                    .or_else(|| rt.lock_kernel().state.active_pane_id())
                     .ok_or_else(|| ErrorEnvelope::not_found("no active pane to split"))?;
                 let evs = rt.apply_command(KernelCommand::SplitPane {
                     pane_id: target,
@@ -129,7 +129,7 @@ pub fn register(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
         move |_ctx, _: EmptyParams| {
             let rt = Arc::clone(&rt_pl);
             async move {
-                let store = rt.kernel.lock().unwrap();
+                let store = rt.lock_kernel();
                 let panes: Vec<_> = store.state.panes.values().cloned().collect();
                 Ok(json!({
                     "active_pane": store.state.active_pane_id(),
@@ -206,7 +206,7 @@ pub fn register(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
             async move {
                 let target = p
                     .pane_id
-                    .or_else(|| rt.kernel.lock().unwrap().state.active_pane_id())
+                    .or_else(|| rt.lock_kernel().state.active_pane_id())
                     .ok_or_else(|| ErrorEnvelope::not_found("no active pane for new tab"))?;
                 let evs = rt.apply_command(KernelCommand::CreateTab {
                     pane_id: target,
@@ -246,7 +246,7 @@ pub fn register(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
         move |_ctx, _: EmptyParams| {
             let rt = Arc::clone(&rt_tl);
             async move {
-                let store = rt.kernel.lock().unwrap();
+                let store = rt.lock_kernel();
                 let tabs: Vec<_> = store.state.tabs.values().cloned().collect();
                 Ok(json!({ "tabs": tabs }))
             }

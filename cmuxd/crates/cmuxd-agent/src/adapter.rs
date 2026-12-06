@@ -7,6 +7,20 @@ use tokio::sync::{mpsc, watch};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// MCP server definition passed through to Claude Code / Codex / ACP agents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpServerSpec {
+    pub name: String,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
+}
+
 /// Launch configuration for an agent session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentStartSpec {
@@ -22,9 +36,47 @@ pub struct AgentStartSpec {
     pub env: Vec<(String, String)>,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub permission_mode: Option<String>,
+    #[serde(default)]
+    pub external_session_id: Option<String>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub mcp_servers: Vec<McpServerSpec>,
+    #[serde(default)]
+    pub sandbox_enabled: bool,
 }
 
-/// Structured agent lifecycle & streaming output event.
+impl AgentStartSpec {
+    pub fn minimal(
+        session_id: AgentSessionId,
+        kind: AgentKind,
+        title: impl Into<String>,
+        cwd: impl Into<String>,
+    ) -> Self {
+        Self {
+            session_id,
+            kind,
+            title: title.into(),
+            cwd: cwd.into(),
+            command: None,
+            args: Vec::new(),
+            env: Vec::new(),
+            model: None,
+            effort: None,
+            permission_mode: None,
+            external_session_id: None,
+            workspace_id: None,
+            mcp_servers: Vec::new(),
+            sandbox_enabled: false,
+        }
+    }
+}
+
+/// Structured agent lifecycle & streaming output event (<= 16 variants).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum AgentEvent {
@@ -33,6 +85,10 @@ pub enum AgentEvent {
         prompt: String,
     },
     TextDelta {
+        turn_id: String,
+        text: String,
+    },
+    ThinkingDelta {
         turn_id: String,
         text: String,
     },
@@ -58,6 +114,27 @@ pub enum AgentEvent {
         turn_id: String,
         request_id: String,
         decision: PermissionDecision,
+    },
+    UsageUpdated {
+        turn_id: String,
+        input_tokens: u64,
+        output_tokens: u64,
+        cache_read_tokens: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost_usd: Option<f64>,
+    },
+    StderrLine {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_id: Option<String>,
+        text: String,
+    },
+    SessionMetaUpdated {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        external_session_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<String>,
     },
     TurnCompleted {
         turn_id: String,

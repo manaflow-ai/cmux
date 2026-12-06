@@ -9,5 +9,5 @@ description = "Pure, deterministic, I/O-free event-sourced microkernel for cmuxd
 
 [dependencies]
 cmuxd-proto.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

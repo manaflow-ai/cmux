@@ -14,6 +14,10 @@ pub enum KernelCommand {
     FocusWorkspace {
         workspace_id: WorkspaceId,
     },
+    RenameWorkspace {
+        workspace_id: WorkspaceId,
+        title: String,
+    },
     CloseWorkspace {
         workspace_id: WorkspaceId,
     },
@@ -46,6 +50,10 @@ pub enum KernelCommand {
     FocusTab {
         tab_id: TabId,
     },
+    RenameTab {
+        tab_id: TabId,
+        title: String,
+    },
     CloseTab {
         tab_id: TabId,
     },
@@ -73,6 +81,10 @@ pub enum KernelCommand {
     UpdateAgentStatus {
         session_id: AgentSessionId,
         status: String,
+    },
+    RenameAgent {
+        session_id: AgentSessionId,
+        title: String,
     },
     UpdateRoom {
         room_id: String,

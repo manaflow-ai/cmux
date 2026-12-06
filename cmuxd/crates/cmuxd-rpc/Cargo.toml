@@ -9,6 +9,6 @@ description = "Flat HashMap-based async RPC router and framing over AsyncRead + 
 
 [dependencies]
 cmuxd-proto.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync"] }

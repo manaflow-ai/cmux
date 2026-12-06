@@ -19,7 +19,7 @@ path = "src/main.rs"
 cmuxd-net.workspace = true
 cmuxd-proto.workspace = true
 cmuxd-rpc.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }
 

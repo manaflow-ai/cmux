@@ -84,6 +84,7 @@ impl DaemonServer {
             }
         }
         self.runtime.terminals.close_all();
+        self.runtime.compact_all();
         Ok(())
     }
 }

@@ -1,5 +1,5 @@
 use crate::runtime::DaemonRuntime;
-use cmuxd_agent::AgentStartSpec;
+use cmuxd_agent::{AgentStartSpec, McpServerSpec};
 use cmuxd_kernel::KernelCommand;
 use cmuxd_proto::{
     AgentKind, AgentSessionId, ErrorEnvelope, MethodSpec, PermissionDecision, TabId,
@@ -23,6 +23,18 @@ struct StartAgentParams {
     args: Vec<String>,
     #[serde(default)]
     model: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
+    #[serde(default)]
+    permission_mode: Option<String>,
+    #[serde(default)]
+    external_session_id: Option<String>,
+    #[serde(default)]
+    workspace_id: Option<String>,
+    #[serde(default)]
+    mcp_servers: Vec<McpServerSpec>,
+    #[serde(default)]
+    sandbox_enabled: bool,
     #[serde(default)]
     tab_id: Option<TabId>,
 }
@@ -65,6 +77,53 @@ struct TargetAgentParams {
 }
 
 #[derive(Deserialize)]
+struct RenameAgentParams {
+    session_id: AgentSessionId,
+    title: String,
+}
+
+#[derive(Deserialize)]
+struct ArchiveAgentParams {
+    session_id: AgentSessionId,
+    #[serde(default = "default_true")]
+    archived: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+struct DeleteAgentParams {
+    session_id: AgentSessionId,
+    #[serde(default)]
+    purge: bool,
+}
+
+#[derive(Deserialize)]
+struct ConfigAgentParams {
+    session_id: AgentSessionId,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
+    #[serde(default)]
+    permission_mode: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct SearchAgentParams {
+    #[serde(default)]
+    query: String,
+    #[serde(default = "default_limit")]
+    limit: usize,
+}
+
+fn default_limit() -> usize {
+    50
+}
+
+#[derive(Deserialize)]
 struct TranscriptParams {
     session_id: AgentSessionId,
     #[serde(default)]
@@ -75,6 +134,11 @@ struct TranscriptParams {
 struct EmptyParams {}
 
 pub fn register(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
+    register_core(router, Arc::clone(&rt));
+    register_manage(router, rt);
+}
+
+fn register_core(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
     let rt_st = Arc::clone(&rt);
     router.register_typed(
         "agent.start",
@@ -89,7 +153,10 @@ pub fn register(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
                     "title": { "type": "string" },
                     "cwd": { "type": "string" },
                     "command": { "type": "string" },
-                    "model": { "type": "string" }
+                    "model": { "type": "string" },
+                    "effort": { "type": "string" },
+                    "permission_mode": { "type": "string" },
+                    "external_session_id": { "type": "string" }
                 }
             }),
         ),
@@ -107,6 +174,12 @@ pub fn register(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
                         args: p.args,
                         env: vec![],
                         model: p.model,
+                        effort: p.effort,
+                        permission_mode: p.permission_mode,
+                        external_session_id: p.external_session_id,
+                        workspace_id: p.workspace_id,
+                        mcp_servers: p.mcp_servers,
+                        sandbox_enabled: p.sandbox_enabled,
                     })
                     .map_err(ErrorEnvelope::internal)?;
                 let _ = rt.apply_command(KernelCommand::RegisterAgent {
@@ -247,6 +320,114 @@ pub fn register(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
             }
         },
     );
+}
+
+fn register_manage(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
+    let rt_rn = Arc::clone(&rt);
+    router.register_typed(
+        "agent.rename",
+        MethodSpec::new(
+            "agent.rename",
+            "agent",
+            "Durably rename an agent session",
+            json!({ "type": "object", "required": ["session_id", "title"] }),
+        ),
+        move |_ctx, p: RenameAgentParams| {
+            let rt = Arc::clone(&rt_rn);
+            async move {
+                let st = rt
+                    .agents
+                    .rename_session(&p.session_id, p.title.clone())
+                    .map_err(ErrorEnvelope::not_found)?;
+                let _ = rt.apply_command(KernelCommand::RenameAgent {
+                    session_id: p.session_id,
+                    title: p.title,
+                });
+                Ok(json!(st))
+            }
+        },
+    );
+
+    let rt_cfg = Arc::clone(&rt);
+    router.register_typed(
+        "agent.config",
+        MethodSpec::new(
+            "agent.config",
+            "agent",
+            "Update model, effort, or permission mode on an agent session",
+            json!({ "type": "object", "required": ["session_id"] }),
+        ),
+        move |_ctx, p: ConfigAgentParams| {
+            let rt = Arc::clone(&rt_cfg);
+            async move {
+                let st = rt
+                    .agents
+                    .update_config(&p.session_id, p.model, p.effort, p.permission_mode)
+                    .map_err(ErrorEnvelope::not_found)?;
+                Ok(json!(st))
+            }
+        },
+    );
+
+    let rt_ar = Arc::clone(&rt);
+    router.register_typed(
+        "agent.archive",
+        MethodSpec::new(
+            "agent.archive",
+            "agent",
+            "Archive or unarchive an agent session",
+            json!({ "type": "object", "required": ["session_id"] }),
+        ),
+        move |_ctx, p: ArchiveAgentParams| {
+            let rt = Arc::clone(&rt_ar);
+            async move {
+                let st = rt
+                    .agents
+                    .set_archived(&p.session_id, p.archived)
+                    .map_err(ErrorEnvelope::not_found)?;
+                Ok(json!(st))
+            }
+        },
+    );
+
+    let rt_del = Arc::clone(&rt);
+    router.register_typed(
+        "agent.delete",
+        MethodSpec::new(
+            "agent.delete",
+            "agent",
+            "Stop and optionally purge an agent session",
+            json!({ "type": "object", "required": ["session_id"] }),
+        ),
+        move |_ctx, p: DeleteAgentParams| {
+            let rt = Arc::clone(&rt_del);
+            async move {
+                let deleted = rt
+                    .agents
+                    .delete_session(&p.session_id, p.purge)
+                    .map_err(ErrorEnvelope::internal)?;
+                Ok(json!({ "session_id": p.session_id, "deleted": deleted, "purged": p.purge }))
+            }
+        },
+    );
+
+    let rt_sr = Arc::clone(&rt);
+    router.register_typed(
+        "agent.search",
+        MethodSpec::new(
+            "agent.search",
+            "agent",
+            "Full-text search across persisted agent chat titles, cwds, and transcripts",
+            json!({ "type": "object", "properties": { "query": { "type": "string" }, "limit": { "type": "integer" } } }),
+        ),
+        move |_ctx, p: SearchAgentParams| {
+            let rt = Arc::clone(&rt_sr);
+            async move {
+                let hits = rt.agents.search_sessions(&p.query, p.limit);
+                Ok(json!({ "query": p.query, "hits": hits }))
+            }
+        },
+    );
 
     // Compatible `_acpmux/*` method bridge replacing v1 acpmux daemon endpoints
     router.register_alias(
@@ -273,5 +454,10 @@ pub fn register(router: &mut RpcRouter, rt: Arc<DaemonRuntime>) {
         "_acpmux/transcript",
         "agent.transcript",
         "acpmux compat alias for agent.transcript",
+    );
+    router.register_alias(
+        "_acpmux/search",
+        "agent.search",
+        "acpmux compat alias for agent.search",
     );
 }

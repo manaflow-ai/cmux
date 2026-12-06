@@ -63,12 +63,14 @@ fn scanner_catches_synthetic_violations() {
     )
     .unwrap();
 
-    // 2. Oversized async fn + oversized #[serde(tag = ...)] enum + inline *_tests.rs
+    // 2. Oversized async fn + oversized #[serde(tag = ...)] enum + inline *_tests.rs + unwrap + #[cfg(test)]
     let mut big_rs = String::from("#[serde(tag = \"op\")]\npub enum Giant {\n");
     for n in 0..35 {
         big_rs.push_str(&format!("    V{n},\n"));
     }
-    big_rs.push_str("}\n\npub async fn huge_dispatch() {\n");
+    big_rs.push_str("}\n\npub fn panicky() { let _ = Some(1).unwrap(); }\n");
+    big_rs.push_str("#[cfg(test)]\nmod bad_inline {}\n");
+    big_rs.push_str("\npub async fn huge_dispatch() {\n");
     for n in 0..160 {
         big_rs.push_str(&format!("    let _x{n} = {n};\n"));
     }
@@ -96,5 +98,13 @@ fn scanner_catches_synthetic_violations() {
     assert!(
         joined.contains("huge_dispatch"),
         "missed huge async fn: {joined}"
+    );
+    assert!(
+        joined.contains("unwrap"),
+        "missed prod unwrap violation: {joined}"
+    );
+    assert!(
+        joined.contains("#[cfg(test)]"),
+        "missed inline #[cfg(test)] violation: {joined}"
     );
 }
