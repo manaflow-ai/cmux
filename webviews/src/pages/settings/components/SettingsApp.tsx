@@ -8,6 +8,7 @@ import { homes, shownSection } from "../categories";
 import { modelConnectionFocus } from "../sectionQueries";
 import { rowsByKey } from "../schema";
 import { placeCategory, visibleRowSection } from "../search";
+import { usePreparedSearch } from "../preparedSearch";
 import { managedOf } from "../store";
 import { ReadOnlyNotice } from "./ReadOnlyBanner";
 import { SearchField } from "./SearchField";
@@ -35,6 +36,8 @@ export function SettingsApp() {
   const router = useSettingsRouter();
   const store = useStore();
   const state = useSettingsState();
+  // The search's text is built in idle moments, not by the key that starts a search (searchPrepared.test).
+  usePreparedSearch(state);
   const href = useRouterState({ router, select: (routerState) => routerState.location.href });
   // `app.keyStyle` and `app.shortcutLayout` are this page's own rows: every list on it follows them
   // (the page gets no `display` event), the rows and search field (keyboard.ts) and its listboxes.
@@ -239,7 +242,7 @@ export function SettingsApp() {
       <aside className="sidebar" data-searching={query !== "" || shownQuery !== "" ? "" : undefined}>
         <SearchField query={query} onQuery={setQuery} onSubmit={submit} onStep={handleStep} onRest={keepSearch} />
         <ScrollArea fade className="sidebar-scroll" viewportClassName="sidebar-scroll-viewport">
-          {searching ? (
+          {searching && (
             <SidebarSearchResults
               query={shownQuery}
               model={sidebarModel}
@@ -248,9 +251,10 @@ export function SettingsApp() {
               onSelect={handleSelectItem}
               onHover={setActiveIndex}
             />
-          ) : (
-            <SectionList current={section} onSelect={selectSection} />
           )}
+          {/* Hidden, not unmounted, while the results show: the key that ends a search would
+              otherwise mount every category link again (searchKeepsList.test). */}
+          <SectionList current={section} onSelect={selectSection} hidden={searching} />
         </ScrollArea>
       </aside>
       <main className="content" ref={content}>

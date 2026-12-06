@@ -17,7 +17,7 @@ import {
 } from "../search";
 import type { SettingsState } from "../store";
 import { valueOf } from "../store";
-import { locale, t, text } from "../strings";
+import { locale, stringsTable, t, text } from "../strings";
 
 const CATEGORY_ICON_OVERRIDES: Readonly<Record<string, string>> = {
   developer: "key",
@@ -75,13 +75,48 @@ function rowTitle(row: SchemaRow, isEnglish: boolean): string {
   return (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
 }
 
+/** How many recent queries' results the sidebar keeps. */
+const RECENT_QUERIES = 64;
+
+const NO_RESULTS: SidebarSearchModel = { sections: [], items: [], defaultActiveIndex: 0, totalCount: 0 };
+
+/**
+ * The recent queries' results, for the one page state and strings table they were made from. The
+ * state is one object until a value, the host or the UI changes (SettingsStore.getSnapshot), and
+ * the table until the locale or the catalog changes (strings.ts `stringsTable`): either new, the
+ * results go and the search runs again. A delete only walks back through queries of the state now,
+ * so no older state keeps any.
+ */
+let recentSearches: { state: SettingsState; strings: object; byQuery: Map<string, SidebarSearchModel> } | null = null;
+
 /**
  * Builds Linear-style grouped sidebar search results: each matching category appears once as a
- * clickable icon + title header, with its matching settings cleanly indented beneath it.
+ * clickable icon + title header, with its matching settings cleanly indented beneath it. A query
+ * searched before with the same page state gets the same results back without searching again:
+ * deleting walks back through the queries just typed, and each delete scored every setting again
+ * (searchRecent.test).
  */
 export function buildSidebarSearch(query: string, state: SettingsState): SidebarSearchModel {
   const trimmed = query.trim();
-  if (!trimmed) return { sections: [], items: [], defaultActiveIndex: 0, totalCount: 0 };
+  if (!trimmed) return NO_RESULTS;
+  const strings = stringsTable();
+  if (recentSearches?.state !== state || recentSearches.strings !== strings)
+    recentSearches = { state, strings, byQuery: new Map() };
+  const recent = recentSearches.byQuery;
+  const known = recent.get(trimmed);
+  if (known) {
+    // The query asked last goes last, so the one evicted is the one asked longest ago.
+    recent.delete(trimmed);
+    recent.set(trimmed, known);
+    return known;
+  }
+  const model = searchSidebar(trimmed, state);
+  if (recent.size >= RECENT_QUERIES) recent.delete(recent.keys().next().value!);
+  recent.set(trimmed, model);
+  return model;
+}
+
+function searchSidebar(trimmed: string, state: SettingsState): SidebarSearchModel {
   const devBuild = state.host?.dev_build === true;
   const isEnglish = locale() === "en";
 
