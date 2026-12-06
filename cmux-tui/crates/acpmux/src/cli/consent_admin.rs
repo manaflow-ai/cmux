@@ -40,12 +40,39 @@ pub(crate) fn set_if_admin(surface: &str, granted: bool) -> Result<Option<Consen
         "unset ACPMUX_HOME: as this Mac's admin, consent is set in the account's own acpmux home"
     );
     let home = super::machine_consent::home_of_uid(uid)?;
-    // The account's own acpmux home: its join (for `signedInMachines`) and legacy consent live there.
-    crate::config::set_home_override(crate::config::default_home_in(&home));
     drop_to(uid, gid)?;
+    // The account's own acpmux home: its join (for `signedInMachines`) and legacy consent live
+    // there, or in the one build home that joined (read as the account, after the drop).
+    crate::config::set_home_override(joined_home(&crate::config::default_home_in(&home))?);
     let consent = super::cloud_join::set_consent_for_person(surface, granted)?;
     tracing::info!(surface, granted, uid, "machine consent set by this Mac's admin (sudo)");
     Ok(Some(consent))
+}
+
+/// The home whose join the admin's `signedInMachines` grant is for: the account's default acpmux
+/// home (`root`) when it holds a join or nothing joined at all, else the one build home under
+/// `root/builds` that did. A tagged build keeps its join in its own home
+/// (`BuildIdentity::acpmux_home`), so on a Mac where only such a build signed in the grant read
+/// no join and refused with "this machine is not joined to an account" (own-machine-parity r13).
+/// Consent itself is one authority per account (`Authority::current`), whichever home this is.
+pub(super) fn joined_home(root: &std::path::Path) -> Result<std::path::PathBuf> {
+    let joined = |home: &std::path::Path| home.join("machine-credential.json").exists();
+    if joined(root) {
+        return Ok(root.to_path_buf());
+    }
+    let mut builds: Vec<std::path::PathBuf> = match std::fs::read_dir(root.join("builds")) {
+        Ok(entries) => entries.flatten().map(|e| e.path()).filter(|p| joined(p)).collect(),
+        Err(_) => Vec::new(),
+    };
+    builds.sort();
+    match builds.len() {
+        0 => Ok(root.to_path_buf()),
+        1 => Ok(builds.remove(0)),
+        _ => Err(anyhow!(
+            "several builds joined here ({}); set consent from the app of the one you mean",
+            builds.iter().filter_map(|p| p.file_name()?.to_str()).collect::<Vec<_>>().join(", ")
+        )),
+    }
 }
 
 /// Becomes the account for good: its group alone, then its gid, then its uid (real, effective and
