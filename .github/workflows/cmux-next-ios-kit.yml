@@ -741,8 +741,10 @@ jobs:
         # per-bundle cutover) and the fleet pool runs the rest; with none listed it ends at once.
         if: ${{ !cancelled() && !(github.event_name == 'pull_request' && startsWith(runner.name, 'blacksmith')) }}
         # About 3x its usual 10 min: a hung simulator ends the step, not the job's
-        # 60 min with a macOS runner held (run 43604565423, 2026-11-14).
-        timeout-minutes: 30
+        # 60 min with a macOS runner held (run 43604565423, 2026-11-14). 34: the main run's 1500 s bound and the
+        # measured-alone pass's 360 s, each with its 60 s to close its result bundle (scripts/ci/ios-kit-sim-mac-test.sh),
+        # and a minute to set up.
+        timeout-minutes: 34
         working-directory: cmux-next-ios/CmuxMobileKit
         env:
           CMUX_IOS_SIM_LINUX: ${{ vars.CMUX_IOS_SIM_LINUX || 'shadow' }}
@@ -824,7 +826,7 @@ jobs:
       - name: xcodebuild test (iOS simulator, Mac fallback)
         id: ios-sim-fallback
         if: ${{ !cancelled() && (vars.CMUX_IOS_SIM_LINUX || 'shadow') == 'on' && steps.sim-linux.outputs.verdict == 'none' && !(github.event_name == 'pull_request' && startsWith(runner.name, 'blacksmith')) }}
-        timeout-minutes: 30
+        timeout-minutes: 34  # as the step above: the main run's bound plus the measured-alone pass
         working-directory: cmux-next-ios/CmuxMobileKit
         env:
           REASON: ${{ steps.sim-linux.outputs.reason }}
@@ -867,7 +869,7 @@ jobs:
         if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         # Advisory, as the macOS bench above.
         continue-on-error: true
-        # The same bound as the test step above: a hung simulator ends the step.
+        # A hung simulator ends the step (the bench has no measured-alone pass: 30 min, as the test step had).
         timeout-minutes: 30
         working-directory: cmux-next-ios/CmuxMobileKit
         env:
