@@ -27,11 +27,11 @@ import Foundation
 /// - `net=offline` (CmuxMobileTransport): the phone reports no usable network.
 @MainActor
 enum MockLive {
-    static let teamID = "team-manaflow"
-    static let studio = "mac-studio"
-    static let mbp = "mbp"
-    static let userID = "mock"
-    static let host = "mock-live.cmux.invalid"
+    nonisolated static let teamID = "team-manaflow"
+    nonisolated static let studio = "mac-studio"
+    nonisolated static let mbp = "mbp"
+    nonisolated static let userID = "mock"
+    nonisolated static let host = "mock-live.cmux.invalid"
 
     static var asked: Bool { MockFaults.mode("live") != nil }
 
@@ -153,7 +153,7 @@ final class MockLiveDialer: MacLinkDialer, @unchecked Sendable {
     private var dials = 0
     private var droppedAt: Date?
 
-    func dial(_ endpoint: LinkEndpoint, transport: TransportKind, accessToken: String) async throws -> any MacLink {
+    func dial(_ endpoint: LinkEndpoint, transport: CmuxMobileTransport.TransportKind, accessToken: String) async throws -> any MacLink {
         let n = lock.withLock { () -> Int in
             dials += 1
             return dials
@@ -199,7 +199,7 @@ final class MockLiveDialer: MacLinkDialer, @unchecked Sendable {
 /// The in-process Mac's link: `daemon` answers as the Mac's daemon, `auth` as its pairing
 /// (`pair=...`), every other service is silent.
 final class MockLiveLink: MacLink, @unchecked Sendable {
-    let transport: TransportKind
+    let transport: CmuxMobileTransport.TransportKind
     let states: AsyncStream<LinkState>
     private let continuation: AsyncStream<LinkState>.Continuation
     private let lock = NSLock()
@@ -207,7 +207,7 @@ final class MockLiveLink: MacLink, @unchecked Sendable {
     private var channels: [MockLiveChannel] = []
     private var nextID: UInt32 = 1
 
-    init(transport: TransportKind) {
+    init(transport: CmuxMobileTransport.TransportKind) {
         self.transport = transport
         (states, continuation) = AsyncStream.makeStream()
         continuation.yield(.connected(transport, .direct, rttMillis: 12))
