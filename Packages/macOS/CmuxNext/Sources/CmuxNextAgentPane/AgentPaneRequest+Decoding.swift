@@ -212,13 +212,20 @@ extension AgentPaneRequest {
             if let kind = (params?["kind"] as? String).flatMap(AgentPaneTabKind.init(rawValue:)), kind != .agent {
                 let text = params?["text"] as? String ?? ""
                 let cwd = (params?["cwd"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(Self.maximumOpenTabText)) }
-                self = .openTab(AgentPaneOpenTab(kind: kind, text: String(text.prefix(Self.maximumOpenTabText)), cwd: kind == .terminal ? cwd : nil,
-                                                 search: kind == .browser && params?["search"] as? Bool == true,
-                                                 run: kind != .terminal || params?["run"] as? Bool != false,
-                                                 keep: params?["keep"] as? Bool == true,
-                                                 profile: kind == .browser ? AgentPaneOpenTabProfile(params: params) : nil,
-                                                 inPlace: params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
-                                                 beside: kind == .browser && params?["beside"] as? Bool == true))
+                var open = AgentPaneOpenTab(kind: kind, text: String(text.prefix(Self.maximumOpenTabText)), cwd: kind == .terminal ? cwd : nil,
+                                            search: kind == .browser && params?["search"] as? Bool == true,
+                                            run: kind != .terminal || params?["run"] as? Bool != false,
+                                            keep: params?["keep"] as? Bool == true,
+                                            profile: kind == .browser ? AgentPaneOpenTabProfile(params: params) : nil,
+                                            inPlace: params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
+                                            beside: kind == .browser && params?["beside"] as? Bool == true)
+                // A machine that does not parse is refused, never opened as a tab of this Mac's localhost.
+                if kind == .browser, params?["machine"] != nil {
+                    guard let machine = AgentPaneOpenTabMachine(params: params) else { self = .unsupported(method); return }
+                    open.machine = machine
+                }
+                if kind == .terminal { open.cloudTerminal = AgentPaneOpenTabMachine.terminalName(params: params) }
+                self = .openTab(open)
             } else {
                 self = .unsupported(method)
             }

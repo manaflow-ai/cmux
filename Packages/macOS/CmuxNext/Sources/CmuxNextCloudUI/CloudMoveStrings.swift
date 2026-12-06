@@ -174,6 +174,12 @@ public struct CloudMoveStrings {
         String(format: String(localized: "cloud.move.loginFailed", defaultValue: "The chat stays here: your agent login for %1$@ couldn't be read: %2$@",
                               table: "Cloud", bundle: .localizedModule), machine, detail)
     }
+    /// A Codex chat whose move found no ChatGPT login for Cloud: the sign-in has opened, and Retry moves it after.
+    public static var chatGPTSignIn: String {
+        String(localized: "cloud.move.chatGPTSignIn",
+               defaultValue: "Sign in to ChatGPT for Cloud to move this Codex chat. The sign-in has opened; choose Retry when it finishes.",
+               table: "Cloud", bundle: .localizedModule)
+    }
     /// The move can read the chosen connection, but cannot carry it to the machine.
     package static var loginUnsupported: String {
         String(localized: "cloud.move.loginUnsupported",

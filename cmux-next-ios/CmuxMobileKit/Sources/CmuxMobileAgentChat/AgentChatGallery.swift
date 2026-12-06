@@ -117,7 +117,7 @@ struct AgentChatGalleryHost: View {
         self.scenario = scenario
         self.pushed = pushed
         let session = GallerySession(scenario: scenario)
-        // The quiet line shows at once (it waits 10 s in a real chat), so the capture holds it.
+        // The quiet line shows at once (it waits 3.5 s in a real chat), so the capture holds it.
         _store = State(initialValue: AgentChatStore(source: session, quietStatus: QuietStatusGate(delay: .zero)))
     }
 
@@ -158,6 +158,8 @@ struct AgentChatGalleryHost: View {
     private func open(_ what: Set<GalleryOpen>) {
         guard !what.isEmpty else { return }
         for turn in store.turns {
+            // A long prompt's Show more (`PromptFold`).
+            if what.contains(.prompts) { surface.disclosures.set(PromptFold.key(rowID: "u-\(turn.id)"), true) }
             // A finished turn's work is under its "Worked for" folds: open them to show it.
             if what.contains(.worked) || what.contains(.tools) || what.contains(.groups) || what.contains(.diffs) {
                 for key in MacTurnFold.keys(turn) { surface.disclosures.set(key, true) }
@@ -183,6 +185,8 @@ struct AgentChatGalleryHost: View {
 
 enum GalleryOpen: Hashable {
     case thoughts, tools, groups, diffs
+    /// Every long prompt's Show more.
+    case prompts
     /// Every finished turn's "Worked for" fold.
     case worked
 }

@@ -1,12 +1,12 @@
-// Leo 2026-10-22: "why did you guys even remove the fucking harness model picker in the first place
-// down here?", "the harnes picker exists but it's ass and it's not per-account available...?" and
+// Leo 2026-10-22: "why did you guys even remove the harness model picker in the first place
+// down here?", "the harnes picker exists but it's bad and it's not per-account available...?" and
 // "need to be able to switch to different harnesses, can expose as fork". A started chat's model
 // menu keeps the New Tab's harness rail, and each launch configuration is a distinct, readable
 // harness entry rather than a Profile submenu. Leo 2026-11-06: "Everybody wants to see the models"
 // ... "it should only need to necessarily fork when you enter a message on that new model": every
 // harness the chat can fork to lists its models; a pick of one is held (forkHold.ts) and the next
 // message forks. Leo 2026-11-11: "if i switch to a different model in a chat, it should just be able
-// to seamlesly within the same pane do stuff and stop asking so much bullshit ... across any and all
+// to seamlesly within the same pane do stuff and stop asking so much nonsense ... across any and all
 // conditions of workspaces/folders/models/provides/harnesses": that fork happens in the same pane,
 // with no review or question (App.tsx `chat.switchModel`). The real composer, catalog and menu, in JSDOM.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
@@ -254,8 +254,8 @@ async function search(text: string) {
   await settle();
 }
 
-// One tab per model family (Leo 2026-10-31: "FUCKING HELL WHY DO YOU GUYS STILLLLLLLLLLLLLLLLLLLLLL
-// SHOW THESE AS SEPARATE HARNESSES" / "THE FUCKING APP SERVER THE FUCKING SR"): a launch
+// One tab per model family (Leo 2026-10-31: "Hell why do you guys stillllllllllllllllllllll
+// show these as separate harnesses" / "The app server the sr"): a launch
 // configuration or transport of a family is a route on the account card, never a tab.
 const tabNames = () => railTabs().map((tab) => tab.getAttribute("aria-label") ?? "");
 

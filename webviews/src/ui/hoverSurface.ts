@@ -1,4 +1,4 @@
-// ONE HOVER SURFACE AT A TIME (Leo, 2026-11-22: "the humongous bullshit fucking terrible multiple
+// one hover surface at a time (Leo, 2026-11-22: "the humongous nonsense terrible multiple
 // styles for hover previews"). A "Subagent disconnected" row showed two hovers for one pointer: the
 // title tooltip of its sentence (ui/titleTooltips.ts) and the hover card of the subagent's chip inside
 // it (ui/Tooltip.tsx). Every hover surface on a page (a Base UI tooltip or hover card, an

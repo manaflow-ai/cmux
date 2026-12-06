@@ -42,7 +42,7 @@ const agent = (id: string, name: string, startedAt: number): Subagent => ({
   startedAt,
 });
 const AGENTS = [
-  agent("chat/toolu_a", "Unfuck sidebar group layout when collapsed groups reorder", 1_000),
+  agent("chat/toolu_a", "Fix sidebar group layout when collapsed groups reorder", 1_000),
   agent("chat/toolu_b", "Analyze Lucas's Claude bottleneck on the long session", 1_400),
   agent("chat/toolu_c", "Check the third thing nobody asked about", 1_600),
 ];

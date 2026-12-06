@@ -116,6 +116,10 @@ public struct RootView: View {
     public var body: some View {
         ZStack {
             theme.colors.bg.color.ignoresSafeArea()
+            #if DEBUG
+            // `-cmux-scroll-edge-probe`: the scroll edge effects on screen, for UI tests.
+            if ScrollEdgeProbe.enabled { ScrollEdgeProbeAnchor().frame(width: 1, height: 1).accessibilityHidden(true) }
+            #endif
             if launchFinished {
                 Group {
                     switch destination {
@@ -291,6 +295,8 @@ public struct RootView: View {
                 MachineInviteSheet(invite: invite) { machineInvite = nil }
             }
         }
+        // Over every page: the terminals give their sizes back to their Macs (ShellModel).
+        .onChange(of: machineInvite != nil) { _, shown in shellModel.current?.machineInviteShown = shown }
         .onChange(of: auth.teamList.phase, initial: true) { _, _ in planSetup() }
         .onChange(of: asksNotifications) { _, _ in planSetup() }
         .task(id: auth.isSignedIn) {
@@ -328,6 +334,13 @@ public struct RootView: View {
             #else
             _ = text
             #endif
+        case .devPerf(let host, let query):
+            #if DEBUG
+            log.notice("dev perf link: \(host, privacy: .public)")
+            PerfTools.shared.open(host: host, query: query)
+            #else
+            _ = (host, query)
+            #endif
         }
     }
 
@@ -364,12 +377,16 @@ public struct RootView: View {
         #if DEBUG
         // Captures of one page: every page, in setup's order, so Back walks them all.
         // The plans page only with a billing model (BillingDemo in captures), as in a real plan.
-        if options.setupStep != nil { return SetupFlow.order.filter { $0 != .createTeam && ($0 != .plan || offeredBilling != nil) } }
+        if let step = options.setupStep {
+            return SetupFlow.captureSteps(sellsPlans: offeredBilling != nil,
+                                          permissions: PermissionsOnboardingVariant.current() != nil || step == SetupFlow.Step.permissions.rawValue)
+        }
         #endif
         // Until the team list loads, the team step shows its loading state
         // (and a failed list still lets the user choose Personal). The intro
         // is the root from the first frame, so the plan never swaps it.
-        return setupPlan ?? SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: asksNotifications == true)
+        return setupPlan ?? SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: asksNotifications == true,
+                                           permissions: PermissionsOnboardingVariant.current())
     }
 
     /// Setup's plans page over this account's billing model; none (and no page) without one
@@ -464,14 +481,17 @@ public struct RootView: View {
     /// Fixes setup's steps once the account's teams are known.
     private func planSetup() {
         // The review demo's space is local: setup never waits on the Stack team list for it. Its
-        // demo Mac has no live link, so it counts as allowed (`setupApprovals`) and Connect your
-        // Mac is planned only when it is offline, as before.
+        // demo Mac has no live link, so it counts as allowed (`setupApprovals`). Connect your Mac
+        // is still planned for it, already showing "MacBook Pro is ready" with Continue
+        // (`SetupFlow`), as the review notes tell the reviewer (Aziz 2026-12-06). Presentation
+        // only: nothing dials, pairs or asks a Mac for that account.
         guard auth.teamList.isLoaded || auth.isReviewDemo, setupPlan == nil, let asksNotifications else { return }
         let count = auth.isMock || auth.isReviewDemo ? store.teams.count : auth.teamList.teams.count
         let steps = SetupFlow.plan(teamCount: count,
-                                   macReady: MacApproval.anyAllowed(setupApprovals()),
+                                   macReady: !auth.isReviewDemo && MacApproval.anyAllowed(setupApprovals()),
                                    asksNotifications: asksNotifications,
-                                   sellsPlans: offeredBilling != nil)
+                                   sellsPlans: offeredBilling != nil,
+                                   permissions: PermissionsOnboardingVariant.current())
         setupPlan = steps
         log.info("setup plan: \(String(describing: steps), privacy: .public)")
         // Nothing to set up (one team, a Mac online, notifications decided).
@@ -554,6 +574,11 @@ public struct RootView: View {
             accountUserID = nil
         }
         store.resetForSignOut()
+        // Every Mac's sign-ins on this iPhone (their pages' web data) and every Mac's choice go.
+        // task-owner: one removal per sign-out; nothing waits on it
+        Task { await MacSignIns.shared.forgetAll() }
+        // Folders on Macs: the next account asks again for each Mac.
+        MacFolderAccess.shared.forgetAll()
         // The chats loaded in this launch go too: the next background would save them again.
         AgentSessionDirectory.shared.removeAll()
         // A shared thumbnail cache can still hold this account's file
