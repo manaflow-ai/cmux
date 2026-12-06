@@ -213,6 +213,8 @@ public final class ConversationViewController: UIViewController {
     var backUnreadCount: Int?
     private var headerUnreadCount: Int { backUnreadCount ?? options.unreadCount }
     private var lastBottomInset: CGFloat = 0
+    /// The transcript's size at the last layout pass (``followNewestAfterResize()``).
+    private var lastTranscriptSize: CGSize = .zero
     /// Whether the reader is following the bottom. Only the reader's own
     /// scrolling (or a send) changes it; inset changes never do.
     var isPinnedToBottom = true
@@ -569,6 +571,7 @@ public final class ConversationViewController: UIViewController {
             view.layoutIfNeeded()
         }
         updateInsets()
+        followNewestAfterResize()
         // A full field stops 3.3 pt below the header's bottom edge (and below a
         // host's pinned row), just under the name pill (Messages: field top 157.3 pt, pill bottom 148.6 pt).
         let fieldBottom = composerContainer.frame.maxY - 4
@@ -694,6 +697,18 @@ public final class ConversationViewController: UIViewController {
             }
         }
         lastBottomInset = bottom
+    }
+
+    /// The transcript took a new size (its first real one, when it was built off screen at a
+    /// zero or interim size; a rotation) while the reader rests on the newest message: it stays
+    /// on the newest. ``updateInsets()`` keeps it there only when an inset moves.
+    private func followNewestAfterResize() {
+        let size = collectionView.bounds.size
+        guard size != lastTranscriptSize else { return }
+        lastTranscriptSize = size
+        guard hasPositionedInitially, isPinnedToBottom, !collectionView.isTracking, !collectionView.isDecelerating else { return }
+        collectionView.layoutIfNeeded()
+        collectionView.contentOffset = bottomOffset
     }
 
     /// 0 with the keyboard hidden, 1 when it is fully shown (the share of the
@@ -1607,14 +1622,26 @@ public final class ConversationViewController: UIViewController {
                 collectionView.setContentOffset(collectionView.contentOffset, animated: false)
                 isScrollingToTop = false
             }
+            // A whole new window (the server's newest page over the kept messages, a trim) while the
+            // reader rests on the newest message: it stays on the newest, as a first load does. A row
+            // kept in place there needs a row on screen to keep: before the transcript was first laid
+            // out in a window (a tab's root, built at launch, takes the page while off screen) there
+            // was none, and the transcript stayed where the kept rows had put it, on old history.
+            let followsNewest = change == .reset && wasAtBottom && !collectionView.isTracking && !collectionView.isDecelerating
             UIView.performWithoutAnimation {
                 self.collectionView.performBatchUpdates(updates)
                 if structural, !updated.isEmpty { self.collectionView.reconfigureItems(at: updated) }
-                // The batch already prepared the new layout, so the anchor is
-                // restored first: laying out at the stale offset would build
-                // a screenful of cells (a page landing above shifts every
-                // row) only to throw them away.
-                self.restore(anchor)
+                if followsNewest {
+                    self.isPinnedToBottom = true
+                    self.collectionView.layoutIfNeeded()
+                    self.collectionView.contentOffset = self.bottomOffset
+                } else {
+                    // The batch already prepared the new layout, so the anchor is
+                    // restored first: laying out at the stale offset would build
+                    // a screenful of cells (a page landing above shifts every
+                    // row) only to throw them away.
+                    self.restore(anchor)
+                }
                 self.collectionView.layoutIfNeeded()
             }
             glideRegrouped(from: screenBefore)
