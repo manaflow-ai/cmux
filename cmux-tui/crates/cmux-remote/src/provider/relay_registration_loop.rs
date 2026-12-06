@@ -497,6 +497,7 @@ async fn run_registration_once(
                     RelayControl::Incoming { circuit, .. }
                         if reoffers && daemon.defers_incoming() =>
                     {
+                        eprintln!("P5DIAG deferred circuit={circuit:?}");
                         if let Some(label) = &log.label {
                             eprintln!(
                                 "{label}: left circuit {circuit:?} for the registration that \
@@ -506,6 +507,10 @@ async fn run_registration_once(
                         continue;
                     }
                     RelayControl::Incoming { circuit, lane, generation, join_ticket } => {
+                        eprintln!(
+                            "P5DIAG current-socket join circuit={circuit:?} reoffers={reoffers} defers={}",
+                            daemon.defers_incoming()
+                        );
                         spawn_incoming(
                             circuits,
                             &daemon,
