@@ -351,20 +351,10 @@
    "deadline": "2027-12-31",
    "reason": "device identity, pairing and push sealing (P-256/X25519, Secure Enclave): hybrid ML-DSA-87 / ML-KEM-1024 beside the Secure Enclave key"
   },
-  "cmux-next-ios/rust/crates/cmux-mobile-link/src/egress/tls.rs": {
-   "count": 1,
-   "deadline": "2027-03-31",
-   "reason": "TLS on rustls's ring provider (no X25519MLKEM768) in a separate Cargo workspace: move to the aws-lc-rs provider as cmux-tui did"
-  },
   "cmux-next-ios/rust/crates/cmux-mobile-link/src/keepalive.rs": {
    "count": 1,
    "deadline": "2027-12-31",
    "reason": "device identity, pairing and push sealing (P-256/X25519, Secure Enclave): hybrid ML-DSA-87 / ML-KEM-1024 beside the Secure Enclave key"
-  },
-  "cmux-next-ios/rust/crates/cmux-mobile-link/src/lib.rs": {
-   "count": 1,
-   "deadline": "2027-03-31",
-   "reason": "TLS on rustls's ring provider (no X25519MLKEM768) in a separate Cargo workspace: move to the aws-lc-rs provider as cmux-tui did"
   },
   "cmux-next-ios/rust/crates/cmux-mobile-link/src/testing.rs": {
    "count": 1,
