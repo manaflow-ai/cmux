@@ -137,7 +137,9 @@ launch_env=()
 if [[ ",$harness," == *",codex,"* && -s "$out/harness-install-codex.log" ]]; then
   codex_bin="$(tail -n 1 "$out/harness-install-codex.log" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")' 2>/dev/null || true)"
   if [[ -x "$codex_bin" ]]; then
-    if "$cli" acp harness add codex --example codex --command "$codex_bin" --force >"$out/codex-profile.log" 2>&1; then
+    # The codex example is codex-acp's argv; the installed program is the codex CLI, which acpmux bridges only
+    # as `codex app-server` (bare, it is the TUI: "Error: stdin is not a terminal", run 47638093411).
+    if "$cli" acp harness add codex --example codex --command "$codex_bin" --arg app-server --force >"$out/codex-profile.log" 2>&1; then
       echo "CMM codex profile: $codex_bin"
     else
       echo "CMM codex profile refused: $(tail -n 1 "$out/codex-profile.log")"
@@ -151,9 +153,11 @@ claude_profile=()
 cmux_models="https://cmux-platform-production.debussy.workers.dev/v1/inference"
 if [[ ",$harness," == *",claude,"* ]]; then
   # The add needs a model (run 47558204361: "cmux acp: model is required"); the three fill Claude Code's
-  # Opus, Sonnet and Haiku slots, Opus the default.
+  # Opus, Sonnet and Haiku slots, the first the default. They must be ids of the router's catalog
+  # (cmux-platform src/server/inference/Catalog.ts): claude-* ids are 404 model.not_found there, and the
+  # doctor's prompt never ended (run 47638093411, "turn did not end in 90 s").
   if "$cli" acp harness add cmm-claude --example anthropic-endpoint --base-url "$cmux_models" \
-      --model claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5 \
+      --model deepseek/deepseek-v4-flash,z-ai/glm-5.3,qwen/qwen3.7-flash \
       --name "Claude (cmux models)" >"$out/claude-cmux-models.log" 2>&1; then
     # A profile without the apiKeyHelper is a plain keyless endpoint: every turn "Not logged in" (run 47583277018).
     prof="$(sed -n 's/^wrote //p' "$out/claude-cmux-models.log" | head -n 1)"

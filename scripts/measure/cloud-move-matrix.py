@@ -525,8 +525,15 @@ SCENARIOS = {
 # ---------------------------------------------------------------- the run
 
 def new_machine(cli: Cli, out: Path) -> str:
-    code, ans, text = cli(["cloud", "new-machine", "--name", f"cmm-{os.getpid()}", "--json"], 900, "new-machine")
-    made = ans.get("machine_id") or ans.get("id")
+    # The create's action can miss its 40 s bound once (run 47638093411: "action.run did not finish within
+    # 39999 ms") while the next one makes a machine in about 6 s: try three times before calling the rig broken.
+    for attempt in range(3):
+        code, ans, text = cli(["cloud", "new-machine", "--name", f"cmm-{os.getpid()}-{attempt}", "--json"], 900, "new-machine")
+        made = ans.get("machine_id") or ans.get("id")
+        if made:
+            break
+        print(f"CMM new-machine attempt {attempt + 1}: exit {code}: {why(ans, text)[-200:]}", flush=True)
+        time.sleep(10)
     if not made:
         raise Rig(f"cloud new-machine: exit {code}: {why(ans, text)[-300:]}")
     deadline = time.monotonic() + 120
