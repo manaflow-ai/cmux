@@ -1,7 +1,7 @@
 name: Executor journey nightly dispatcher
 
 # Leo 2026-11-22: "we can also look into executor.sh (which doesn't work!?) but austin likes the concept. it's just a
-# bit shitty. well how about we make it work and we make it not shitty and we go above and beyond!?" Once a day this file on main
+# bit poor. well how about we make it work and we make it not poor and we go above and beyond!?" Once a day this file on main
 # starts feat-cmux-next's executor-journey.yml: a fresh `cmux-test-exec-<tag>` machine on cmux Cloud staging
 # installs executor.sh, adds DeepWiki's MCP server as an app, runs `executor execute` with a job that calls one of
 # its tools, checks the answer, and is deleted. Scheduled workflows run only from the default branch and the

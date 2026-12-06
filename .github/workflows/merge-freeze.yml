@@ -39,7 +39,7 @@ jobs:
     # Into feat-cmux-next the check runs inside risk tier's `risk evidence` job, which already starts a
     # runner for every head, and posts a `merge freeze / merge freeze` status (risk-tier.yml): this job
     # then skips as `merge freeze (in risk evidence)`. vars.MERGE_FREEZE_OWN_RUNNER=1 runs it here again.
-    # Agent gate: a person's pull request skips it (Leo 2026-11-29: "for everybody else, just keep shit normal"); feat-cmux-next scripts/ci/pr_author.py has the same test.
+    # Agent gate: a person's pull request skips it (Leo 2026-11-29: "for everybody else, just keep stuff normal"); feat-cmux-next scripts/ci/pr_author.py has the same test.
     if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (github.event_name == 'pull_request_target' && !github.event.pull_request.draft && !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok') && !(github.event.pull_request.base.ref == 'feat-cmux-next' && vars.MERGE_FREEZE_OWN_RUNNER != '1')) }}
     name: ${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok' && 'merge freeze label (ignored)' || (github.event.pull_request.base.ref == 'feat-cmux-next' && vars.MERGE_FREEZE_OWN_RUNNER != '1') && 'merge freeze (in risk evidence)' || 'merge freeze' }}
     concurrency:
