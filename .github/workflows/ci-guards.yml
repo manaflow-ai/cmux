@@ -2095,6 +2095,11 @@ jobs:
         if: ${{ matrix.group == 'quality-determinism' }}
         run: python3 tests/test_issue_5164_starship_prompt_composition.py
 
+      - name: Validate workflow service ports bind to localhost
+        if: ${{ matrix.group == 'quality-determinism' }}
+        # A service container published on 0.0.0.0 was taken over on an owned host (2026-12-06 security fire).
+        run: python3 -I scripts/lint-workflow-service-ports.py
+
       - name: Validate errno is captured before Swift test assertions
         if: ${{ matrix.group == 'quality-determinism' }}
         run: |
