@@ -31,8 +31,13 @@ struct Connection {
 
 type Seen = Arc<Mutex<Vec<Arc<Mutex<Connection>>>>>;
 
+/// The event the fake daemon writes in the same write as the mark's answer: it must reach the
+/// phone, so nothing hostd's reader buffered past the answer is lost.
+const AFTER_MARK_EVENT: &str = "t45-after-mark";
+
 /// A daemon that answers every request, holds the mark's answer for [`MARK_HELD`], and answers
-/// the mark with `ok: mark_ok`.
+/// the mark with `ok: mark_ok`. Its reader records each line as it arrives, apart from the task
+/// that answers, so a line hostd sends before the mark's answer is seen before it.
 fn fake_daemon(listener: tokio::net::UnixListener, mark_ok: bool) -> (Seen, tokio::task::JoinHandle<()>) {
     let seen: Seen = Arc::default();
     let recorded = Arc::clone(&seen);
@@ -44,17 +49,28 @@ fn fake_daemon(listener: tokio::net::UnixListener, mark_ok: bool) -> (Seen, toki
                     let (stream, _) = accepted.unwrap();
                     let connection = Arc::new(Mutex::new(Connection::default()));
                     recorded.lock().unwrap().push(Arc::clone(&connection));
+                    let (read, mut write) = stream.into_split();
+                    let (requests_tx, mut requests_rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
+                    let reading = Arc::clone(&connection);
                     clients.spawn(async move {
-                        let (read, mut write) = stream.into_split();
                         let mut lines = BufReader::new(read).lines();
                         while let Ok(Some(line)) = lines.next_line().await {
                             let request: Value = serde_json::from_str(&line).unwrap();
-                            connection.lock().unwrap().lines.push((request.clone(), Instant::now()));
+                            reading.lock().unwrap().lines.push((request.clone(), Instant::now()));
+                            if requests_tx.send(request).is_err() {
+                                return;
+                            }
+                        }
+                    });
+                    clients.spawn(async move {
+                        while let Some(request) = requests_rx.recv().await {
                             let mut answer = json!({"id": request["id"], "ok": true, "data": request});
+                            let mut out = String::new();
                             if request["id"] == REMOTE_MARK_ID {
                                 tokio::time::sleep(MARK_HELD).await;
                                 answer["ok"] = json!(mark_ok);
                                 connection.lock().unwrap().mark_answered = Some(Instant::now());
+                                out = format!("{answer}\n{}\n", json!({"event": AFTER_MARK_EVENT}));
                             }
                             match request["cmd"].as_str() {
                                 Some("list-workspaces") => answer["data"] = json!({"registry_id": "t45", "workspaces": []}),
@@ -62,7 +78,10 @@ fn fake_daemon(listener: tokio::net::UnixListener, mark_ok: bool) -> (Seen, toki
                                 _ if request["operation"] == "sidebar_layout.get" => answer["result"] = json!({"sections": []}),
                                 _ => {}
                             }
-                            if write.write_all(format!("{answer}\n").as_bytes()).await.is_err() {
+                            if out.is_empty() {
+                                out = format!("{answer}\n");
+                            }
+                            if write.write_all(out.as_bytes()).await.is_err() {
                                 return;
                             }
                         }
@@ -148,23 +167,34 @@ async fn next_event(channel: &mut Channel) -> Option<ChannelEvent> {
 
 /// The phone's first line goes out with the channel; hostd's mark reaches the daemon first, with
 /// `remote: true` and the link's device id, and the phone's line follows only once the daemon
-/// answered the mark. The phone never sees the mark's answer.
+/// answered the mark. The phone never sees the mark's answer, and it gets what the daemon wrote
+/// right behind that answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_mark_reaches_the_daemon_and_is_answered_before_the_phones_first_line() {
     let host = host(true).await;
     let mut channel = host.phone.open("daemon", json!({})).await.unwrap();
     channel.send(Bytes::from_static(b"{\"id\":\"p1\",\"cmd\":\"identify\"}\n")).await.unwrap();
     let mut buffer = Vec::new();
-    let first = loop {
+    let mut received = Vec::new();
+    while !(received.iter().any(|line: &Value| line["id"] == "p1")
+        && received.iter().any(|line: &Value| line["event"] == AFTER_MARK_EVENT))
+    {
         if let Some(end) = buffer.iter().position(|&b| b == b'\n') {
-            break serde_json::from_slice::<Value>(&buffer[..end]).unwrap();
+            let line: Vec<u8> = buffer.drain(..=end).collect();
+            received.push(serde_json::from_slice::<Value>(&line).unwrap());
+            continue;
         }
         match next_event(&mut channel).await {
             Some(ChannelEvent::Data(data)) => buffer.extend_from_slice(&data),
-            other => panic!("the daemon channel ended before its first answer: {other:?}"),
+            other => panic!(
+                "the daemon channel ended before the phone's answer and the event: {other:?} {received:?}"
+            ),
         }
-    };
-    assert_eq!(first["id"], "p1", "the phone's first answer is its own, never the mark's: {first}");
+    }
+    assert!(
+        received.iter().all(|line| line["id"] != REMOTE_MARK_ID),
+        "the mark's answer reached the phone: {received:?}"
+    );
 
     let connection = host.connection_with("p1").expect("the phone's line reached the daemon");
     let (lines, answered) = {

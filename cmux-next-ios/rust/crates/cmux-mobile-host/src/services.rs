@@ -719,6 +719,21 @@ where
     R: tokio::io::AsyncBufRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
 {
+    mark_remote_within(reader, write, device, label, REMOTE_MARK_WAIT).await
+}
+
+/// [`mark_remote`], waiting at most `wait` for the daemon's answer (tests shorten it).
+async fn mark_remote_within<R, W>(
+    reader: &mut R,
+    write: &mut W,
+    device: &str,
+    label: &str,
+    wait: Duration,
+) -> Result<(), Refusal>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
     let unavailable = |why: &str| Refusal::new("unavailable", format!("cmux-tui session {label}: {why}"));
     let mut request = serde_json::json!({
         "cmd": "set-client-info",
@@ -729,7 +744,7 @@ where
     .to_string();
     request.push('\n');
     write.write_all(request.as_bytes()).await.map_err(|e| unavailable(&e.to_string()))?;
-    timeout(REMOTE_MARK_WAIT, async {
+    timeout(wait, async {
         loop {
             let mut line = Vec::new();
             match reader.read_until(b'\n', &mut line).await {
@@ -779,6 +794,9 @@ async fn splice(
     let (daemon_read, mut daemon_write) = socket.into_split();
     let mut daemon_reader = BufReader::with_capacity(64 * 1024, daemon_read);
     // A phone's or a machine's lane is a remote device's before its first line reaches the daemon.
+    // The Chief lane is unmarked: it reaches the Chief's conversation owner (`cmux-chief-*`,
+    // chief_policy.rs), a session of conversations the person opens as on the Mac, never the
+    // Mac's workspaces where an incognito one lives.
     if let Some(device) = &reply_phone {
         mark_remote(&mut daemon_reader, &mut daemon_write, device, label).await?;
     }
@@ -1947,20 +1965,20 @@ impl crate::browser_policy::MacPages for ServiceConfig {
     }
 }
 
+/// The `list-workspaces` a phone's `surface` stream is checked against. Page tabs read as their
+/// record (`conversation.page`) only for a client that negotiated `page-tabs-v1`; without it every
+/// page tab reads `browser`. It asks as a remote client (site_data.rs `tabs_query`): the stream is
+/// the phone's, so a phone tab in an incognito workspace is not listed to it.
+const SURFACE_TABS_QUERY: &[u8] = b"{\"cmd\":\"set-client-info\",\"id\":\"cmux-mobile-surface-hello\",\"name\":\"cmux-mobile-host\",\"kind\":\"cli\",\"remote\":true,\"device_id\":\"cmux-mobile-host-surface\",\"capabilities\":[\"conversation-tabs-v1\",\"page-tabs-v1\"]}\n{\"cmd\":\"list-workspaces\",\"id\":\"cmux-mobile-surface\"}\n";
+
 /// A phone tab is one this Mac's daemon lists now (`list-workspaces`); no
 /// answer streams nothing.
 impl crate::surface::SurfaceTabs for ServiceConfig {
     fn is_phone_tab(&self, surface: u64) -> futures_util::future::BoxFuture<'_, bool> {
         Box::pin(async move {
-            // Page tabs read as their record (`conversation.page`) only for a client
-            // that negotiated `page-tabs-v1`; without it every page tab reads `browser`.
-            daemon_query(
-                &self.daemon_socket(),
-                b"{\"cmd\":\"set-client-info\",\"id\":\"cmux-mobile-surface-hello\",\"name\":\"cmux-mobile-host\",\"kind\":\"cli\",\"capabilities\":[\"conversation-tabs-v1\",\"page-tabs-v1\"]}\n{\"cmd\":\"list-workspaces\",\"id\":\"cmux-mobile-surface\"}\n",
-                "cmux-mobile-surface",
-            )
-            .await
-            .is_ok_and(|reply| crate::surface::phone_tab_in(&reply, surface))
+            daemon_query(&self.daemon_socket(), SURFACE_TABS_QUERY, "cmux-mobile-surface")
+                .await
+                .is_ok_and(|reply| crate::surface::phone_tab_in(&reply, surface))
         })
     }
 }
@@ -2443,6 +2461,20 @@ mod tests {
         }
     }
 
+    /// T45: the `surface` stream's tab check asks as a remote client, before its `list-workspaces`.
+    #[test]
+    fn the_surface_tab_check_asks_as_a_remote_client() {
+        let lines: Vec<Value> = std::str::from_utf8(SURFACE_TABS_QUERY)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines[0]["cmd"], "set-client-info");
+        assert_eq!(lines[0]["remote"], true);
+        assert!(lines[0]["device_id"].is_string());
+        assert_eq!(lines[1]["cmd"], "list-workspaces");
+    }
+
     /// T45: the mark is one `set-client-info` with `remote: true` and the link's device id, and it
     /// is done only when the daemon answers it; a refusal, or a daemon that closes first, refuses
     /// the channel, so no phone line reaches a connection the daemon treats as the Mac's own.
@@ -2481,6 +2513,14 @@ mod tests {
         let other = format!("{}\n", serde_json::json!({"id":"p1","ok":true}));
         assert_eq!(mark(&other).await.0.unwrap_err().code, "unavailable");
         assert_eq!(mark("").await.0.unwrap_err().code, "unavailable");
+        // A daemon that keeps the connection open and never answers: refused once the wait ends.
+        let (daemon, hostd) = tokio::io::duplex(1024);
+        let (read, mut write) = tokio::io::split(hostd);
+        let mut read = BufReader::new(read);
+        let waited =
+            mark_remote_within(&mut read, &mut write, "phone-7", "main", Duration::from_millis(50)).await;
+        assert_eq!(waited.unwrap_err().code, "unavailable");
+        drop(daemon);
     }
 
     #[tokio::test]
