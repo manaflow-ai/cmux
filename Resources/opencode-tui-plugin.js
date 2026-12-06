@@ -243,19 +243,36 @@ function isTurnStart(event) {
   return event?.type === "session.status" && statusType(properties(event).status) === "busy";
 }
 
+// Signals that a user turn actually began. Unlike `isTurnStart`, this
+// excludes `session.created` (opening a session is not a turn) and a bare
+// busy status (which can repeat after a stop without a new prompt).
+function isPromptRunSignal(event) {
+  return ["session.next.prompted", "session.execution.started"].includes(event?.type);
+}
+
 // A turn publishes exactly one terminal stop, and only a run signal opens the
 // next one. The first terminal event settles the turn: a published stop cannot
 // be reclassified, so a later idle or failure for the same turn is dropped.
 function createTurnLedger() {
   const stopped = new Set();
+  // A turn can publish several run signals (a prompted event, execution
+  // started, a repeated busy status). Only the first one opens the turn for
+  // the prompt-submit hook; the rest belong to the turn already in flight.
+  const running = new Set();
   return {
     begin(id) { stopped.delete(id); },
+    beginRun(id) {
+      if (running.has(id)) return false;
+      running.add(id);
+      return true;
+    },
     settle(id) {
+      running.delete(id);
       if (stopped.has(id)) return false;
       stopped.add(id);
       return true;
     },
-    end(id) { stopped.delete(id); },
+    end(id) { running.delete(id); stopped.delete(id); },
   };
 }
 
@@ -304,11 +321,24 @@ async function handleEvent(ctx, ownership, feed, details, environment, retrySess
   if (!id) return;
   // Track turn boundaries even while the session is hidden, so a turn that
   // starts in a background tab still publishes its stop once visible again.
+  const startedRun = isPromptRunSignal(event) && turns?.beginRun(id);
   if (isTurnStart(event)) turns?.begin(id);
   if (hook === "session-end") retrySessionStart?.cancel(id);
   if (!ownership.belongs(id)) {
     if (hook === "session-start") retrySessionStart?.enqueue(event, id);
     return;
+  }
+  if (startedRun) {
+    // OpenCode has no UserPromptSubmit hook config, so the hook bridge is the
+    // only place that sees a turn start. Report it or the sidebar keeps the
+    // previous turn's Idle row until the next Stop rewrites it.
+    dispatchSessionHook("prompt-submit", {
+      session_id: id,
+      cwd: cwd(ctx, event),
+      event: event.type,
+      hook_event_name: "UserPromptSubmit",
+      ...(rootFor(ctx, id) !== id ? { subagent: true } : {}),
+    }, spawn, environment);
   }
   if (hook === "session-start") retrySessionStart?.cancel(id);
   await deliverEvent(ctx, feed, event, id, environment, turns);
