@@ -78,10 +78,52 @@ class NoFfmpegMovieTest(unittest.TestCase):
 class TabReadTest(unittest.TestCase):
     """A Screen Sharing open that names no tab still replays, into the tab the app picks."""
 
+    empty_open = {"action": "macScreen.open", "ran": True, "created": []}
+
+    def reply(self, value, exit_code=0):
+        return subprocess.CompletedProcess([], exit_code, json.dumps(value), "")
+
     def test_named_tab_is_passed(self) -> None:
         self.assertEqual(replay.tab_from('{"tab": "t-1"}'), "t-1")
         argv = replay.replay_argv("cmux", "t-1", Path("/m.mp4"), "120")
         self.assertEqual(argv[1:5], ["app", "mac-screen-replay", "--tab", "t-1"])
+        cli_run = mock.Mock()
+        self.assertEqual(replay.resolve_opened_screen_tab(cli_run, self.reply({"tab": "t-1"}), {}), "t-1")
+        cli_run.assert_not_called()
+
+    def test_empty_open_recovers_existing_store_tab(self) -> None:
+        cli_run = mock.Mock(return_value=self.reply({"tabs": [{"tab": "page-1", "store_tab": "tab_1"}]}))
+        self.assertEqual(replay.resolve_opened_screen_tab(cli_run, self.reply(self.empty_open), {}), "tab_1")
+        cli_run.assert_called_once_with("app", "mac-screens", "--json")
+
+    def test_empty_open_retries_once_when_fresh_state_confirms_no_tabs(self) -> None:
+        cli_run = mock.Mock(side_effect=[
+            self.reply({"pending": None, "tabs": []}), self.reply({}), self.reply(self.empty_open),
+            self.reply({"pending": None, "tabs": [{"tab": "page-1"}]}),
+        ])
+        receipt = {}
+        self.assertEqual(replay.resolve_opened_screen_tab(cli_run, self.reply(self.empty_open), receipt), "page-1")
+        self.assertEqual(cli_run.call_args_list, [
+            mock.call("app", "mac-screens", "--json"), mock.call("app", "new-window", "--json"),
+            mock.call("tab", "new-mac-screen", "--json"), mock.call("app", "mac-screens", "--json"),
+        ])
+        self.assertEqual(receipt["state"]["fresh_tab_count"], 0)
+        self.assertEqual(receipt["new_window"]["exit"], 0)
+        self.assertEqual(receipt["retry"]["exit"], 0)
+        self.assertEqual(receipt["retry_state"]["fresh_tab_count"], 1)
+
+    def test_empty_open_with_unconfirmed_state_does_not_open_a_window(self) -> None:
+        for state in (
+            self.reply({"pending": "main_actor", "tabs": []}),
+            self.reply({"cached_age_ms": 0, "tabs": []}),
+            self.reply({"tabs": []}, exit_code=1),
+            self.reply({}),
+            self.reply({"tabs": [{"tab": "page-1"}, {"tab": "page-2"}]}),
+        ):
+            with self.subTest(state=state.stdout, exit_code=state.returncode):
+                cli_run = mock.Mock(return_value=state)
+                self.assertIsNone(replay.resolve_opened_screen_tab(cli_run, self.reply(self.empty_open), {}))
+                cli_run.assert_called_once_with("app", "mac-screens", "--json")
 
     def test_no_tab_replays_without_one(self) -> None:
         for out in ("", "{}", '{"ok": true}', "not json", "[]"):
@@ -107,6 +149,25 @@ class TabReadTest(unittest.TestCase):
         got = replay.retry_tabs({"ok": False, "tab": "local-page:mac-screen:e98f", "store_tab": "tab_10df",
                                  "frames_presented": 0})
         self.assertEqual(got, ["tab_10df", "local-page:mac-screen:e98f"])
+
+    def test_timeout_keeps_the_structured_error_code(self) -> None:
+        proc = subprocess.CompletedProcess([], 3, "", '{"code":"app_unreachable","message":"no reply"}')
+        with mock.patch.object(replay.subprocess, "run", return_value=proc):
+            report, _ = replay.replay_once("cmux", {}, None, Path("/m.mp4"), "120")
+        self.assertEqual(report["error_code"], "app_unreachable")
+        self.assertFalse(report["ok"])
+
+    def test_state_recovers_tab_ids_from_a_fresh_reply_after_timeout(self) -> None:
+        tab = {"store_tab": "tab_10df", "tab": "local-page:mac-screen:e98f", "window_id": None}
+        state = {"pending": None, "tabs": [tab]}
+        self.assertEqual(replay.state_retry_tabs(json.dumps(state), None), ["tab_10df", tab["tab"]])
+        self.assertEqual(replay.state_retry_tabs(json.dumps(state), tab["tab"]), ["tab_10df", tab["tab"]])
+        self.assertEqual(replay.state_retry_tabs(json.dumps(state), "tab_other"), [])
+        state["tabs"].append({"store_tab": "tab_other", "tab": "existing"})
+        self.assertEqual(replay.state_retry_tabs(json.dumps(state), None), [])
+        self.assertEqual(replay.state_retry_tabs(json.dumps(state), "tab_10df"), ["tab_10df", tab["tab"]])
+        state["pending"] = "main_actor"
+        self.assertEqual(replay.state_retry_tabs(json.dumps(state), "tab_10df"), [])
 
     def test_window_tab_picks_a_tab_with_a_window(self) -> None:
         rows = {"tabs": [{"tab": "a", "window_id": None}, {"tab": "b", "window_id": 41}]}
