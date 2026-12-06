@@ -10,7 +10,7 @@ import { MoveError } from "../../../packages/client/src/move-git.ts";
 import { EXIT, OpError, Ops, toOpError } from "../../../packages/client/src/ops.ts";
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import type { BridgeOptions } from "./bridge.ts";
-import { backendMissing, optionsFromEnv } from "./config.ts";
+import { optionsFromEnv } from "./config.ts";
 import { folderStart, resumeProjections } from "./folders.ts";
 import { GithubLogin, defaultMachineSize, gitIdentity } from "./github.ts";
 import { Prewarmer } from "./prewarm.ts";
@@ -254,7 +254,6 @@ async function doctor(c: CloudContext, a: Json): Promise<Json> {
     admitted: null,
   };
   const fail = (code: string, error: string, exit: number) => ({ ...out, code, error, exit });
-  if (backendMissing(url)) return fail("backend.missing", "no Cloud v2 backend is configured for this build: sign in to cmux (a development or staging account names its own backend), or set CMUX_CLOUD_V2_URL to the backend's origin and, for a tagged dev build, CMUX_BUILD_SPACE=dev:<tag>", EXIT.unavailable);
   try {
     const r = await fetch(`${url}/v1/health`, { signal: AbortSignal.timeout(10_000) });
     out.reachable = r.ok;
