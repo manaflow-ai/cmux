@@ -75,10 +75,15 @@ What keeps the rebinding protection of this section:
 Storage: the whole tab uses the derived store (profile x machine, section 3),
 so the person's own profile cookies and sign-ins are not in it.
 
-Gate: the bridge's route carries `egress: true` only when the control plane
-passes a tunnel's host on (capability `netEgress`) and that machine's program
-takes one (asked once per machine). Without it the tab behaves as the table
-above says, and a public page of it does not wear the cloud mark.
+No fallback (the person, 2026-12-06: a tab that went from localhost to a
+public site "turns into non cloud browser"; it must always be the Cloud's
+browser). The app routes every host of such a tab to the bridge's proxy
+whatever the route says, and the tab keeps its cloud mark on every page. The
+bridge still asks whether the control plane passes a tunnel's host on
+(capability `netEgress`) and whether the machine's program takes one; where
+they do not, its proxy refuses the public host (`403`, `X-Cmux-Reason:
+unsupported`) and the tab shows that error. The route's `egress` field is no
+longer read by the app.
 
 ## 3. Storage
 

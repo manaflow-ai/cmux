@@ -65,6 +65,11 @@ export function InferenceConsentDialog({
         {t("inferenceConsent.lead", { provider: view.provider })}
         {!warn && ` ${t("inferenceConsent.revoke")}`}
       </DialogDescription>
+      {!warn && view.models.length > 0 && (
+        <p data-testid="inference-consent-models">
+          {t("inferenceConsent.appliesTo", { models: view.models.join(", ") })}
+        </p>
+      )}
       {warn && (
         <ul data-testid="inference-consent-points">
           <li>{t("inferenceConsent.sent", { provider: view.provider, models: view.models.join(", ") })}</li>

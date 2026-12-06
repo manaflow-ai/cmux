@@ -192,7 +192,9 @@ impl Hub {
                     // of its own.
                     let ask = (m == method::SESSION_REQUEST_PERMISSION)
                         .then(|| super::permission_groups::AskInFlight::new(&session));
-                    if m == method::SESSION_REQUEST_PERMISSION {
+                    if m == method::SESSION_REQUEST_PERMISSION
+                        || m == super::super::elicitation::METHOD
+                    {
                         hub.register_agent_request(&s, &id, host_incarnation.as_deref());
                     }
                     let request_id = id.clone();

@@ -121,8 +121,9 @@
       mask-image: none;
     }
 
-    /* Nested links sit inside the expanding group. The folder cutout belongs to top-level tabs. */
-    :root[data-settings-look="refined"]:not([data-settings-folder-tab="pill"]) .settings .sidebar-scroll-viewport:not(:has(.section-link[data-section-link][aria-current])) {
+    /* Nested links sit inside the expanding group. The folder cutout belongs to top-level tabs. The
+       category list hidden while a search shows (SettingsApp) cuts out nothing. */
+    :root[data-settings-look="refined"]:not([data-settings-folder-tab="pill"]) .settings .sidebar-scroll-viewport:not(:has(.section-list:not([hidden]) .section-link[data-section-link][aria-current])) {
       background: var(--cmux-sidebar-surface, transparent);
     }
 
@@ -829,10 +830,10 @@
   transition: color var(--cmux-motion-micro) var(--look-ease);
 }
 
-/* A search starting or ending moves no link's color (SettingsApp `data-searching`): the shown page's
+/* A search starting or ending moves no link's color (the sidebar's `data-searching`, SettingsApp): the shown page's
    link loses its mark as the first key draws the results and takes it back with the key that ends
    them, and a key moves nothing. */
-:root[data-settings-look="refined"] .settings[data-searching] .section-link {
+:root[data-settings-look="refined"] .settings .sidebar[data-searching] .section-link {
   transition: none;
 }
 
