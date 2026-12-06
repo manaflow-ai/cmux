@@ -206,6 +206,13 @@ private final class Run {
     let probe: XCUIElement
     var steps: [String] = []
     var failures = 0
+    /// This run switched to the emoji keyboard and not back.
+    var onEmoji = false
+    /// UIKit's keyboard placeholder can keep the emoji keyboard's frame after the switch back to
+    /// letters. On iOS 27.2 at XXL text it stayed 60 pt higher while the screen and the keyboard
+    /// notification had the letters' (the 50-round loop, 2026-12-06). Until it agrees with the
+    /// notified keyboard again, the field is judged against the notified one.
+    var placeholderMayLag = false
 
     init(test: XCTestCase, look: String, appearance: XCUIDevice.Appearance, size: String) {
         XCUIDevice.shared.orientation = .portrait
@@ -318,6 +325,8 @@ private final class Run {
         let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
         from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
         _ = keyboard.waitForNonExistence(timeout: 3)
+        // The keyboard comes back with letters.
+        onEmoji = false
         check(name)
     }
 
@@ -344,32 +353,48 @@ private final class Run {
         check(name)
     }
 
+    /// The key that switches letters and emoji: labelled "Emoji" on both keyboards (on the emoji
+    /// keyboard it shows "ABC").
+    var emojiToggle: XCUIElement? {
+        [keyboard.buttons["Emoji"], keyboard.keys["Emoji"], app.buttons["Emoji"],
+         keyboard.buttons["Next keyboard"], app.buttons["Next keyboard"]].first { $0.exists && $0.isHittable }
+    }
+
     /// The emoji keyboard, and one emoji typed from it.
     func emojiKeyboard(_ name: String) {
-        let candidates = [keyboard.buttons["Emoji"], keyboard.keys["Emoji"], app.buttons["Emoji"],
-                          keyboard.buttons["Next keyboard"], app.buttons["Next keyboard"]]
-        if let key = candidates.first(where: \.exists) {
-            key.tap()
-        } else {
-            print("T58 NOTE \(look) | no emoji key; keyboard buttons: \(keyboard.buttons.allElementsBoundByIndex.map(\.label))")
+        if !onEmoji {
+            if let key = emojiToggle {
+                key.tap()
+                onEmoji = true
+            } else {
+                print("T58 NOTE \(look) | no emoji key; keyboard buttons: \(keyboard.buttons.allElementsBoundByIndex.map(\.label))")
+            }
         }
         check(name)
         let before = (field.value as? String)?.count ?? 0
-        let emoji = keyboard.cells.firstMatch.exists ? keyboard.cells.element(boundBy: min(3, keyboard.cells.count - 1)) : keyboard.keys.firstMatch
-        if emoji.exists { emoji.tap() }
+        // A cell of the emoji grid when XCUITest reaches one (never a key with no frame).
+        let cells = keyboard.cells
+        if onEmoji, cells.count > 0 {
+            let cell = cells.element(boundBy: min(3, cells.count - 1))
+            if cell.isHittable { cell.tap() }
+        }
         // The emoji keyboard's grid is not always reachable from XCUITest; the same character typed then.
         if (field.value as? String)?.count ?? 0 == before { field.typeText("😀") }
         check(name + ", one emoji")
     }
 
     func letterKeyboard(_ name: String) {
-        let letters = NSPredicate(format: "label IN {'ABC', 'abc', 'Next keyboard', 'Next Keyboard'}")
-        let candidates = [keyboard.buttons.matching(letters).firstMatch, keyboard.keys.matching(letters).firstMatch,
-                          app.buttons.matching(letters).firstMatch]
-        if let key = candidates.first(where: \.exists) {
-            key.tap()
-        } else {
-            print("T58 NOTE \(look) | no letters key; keyboard buttons: \(keyboard.buttons.allElementsBoundByIndex.map(\.label))")
+        if onEmoji {
+            let letters = NSPredicate(format: "label IN {'ABC', 'abc', 'Next keyboard', 'Next Keyboard'}")
+            let candidates = [keyboard.buttons.matching(letters).firstMatch, keyboard.keys.matching(letters).firstMatch,
+                              app.buttons.matching(letters).firstMatch]
+            if let key = candidates.first(where: { $0.exists && $0.isHittable }) ?? emojiToggle {
+                key.tap()
+                onEmoji = false
+                placeholderMayLag = true
+            } else {
+                print("T58 NOTE \(look) | no letters key; keyboard buttons: \(keyboard.buttons.allElementsBoundByIndex.map(\.label))")
+            }
         }
         check(name)
     }
@@ -418,6 +443,16 @@ private final class Run {
         Thread.sleep(forTimeInterval: menuWait)
         let r = stable()
         var problems: [String] = []
+        var keyboardTop = r.keyboardTop
+        var lag = ""
+        if placeholderMayLag, let placeholder = r.keyboardTop, let notified = r.dockTop {
+            if abs(placeholder - notified) > 1 {
+                keyboardTop = notified
+                lag = String(format: " kbLag=%.2f", placeholder)
+            } else {
+                placeholderMayLag = false
+            }
+        }
         if let visible = r.visible, r.focused {
             for (label, caret) in [("drawn caret", r.drawnCaret), ("caret rect", r.caretRect)] {
                 guard let caret else { continue }
@@ -433,7 +468,7 @@ private final class Run {
                 problems.append(String(format: "drawn caret at %.2f, %.2f pt from UIKit's caret rect at %.2f", drawn.top, drawn.top - rect.top, rect.top))
             }
         }
-        if let top = r.keyboardTop, r.docked, let glass = r.glass {
+        if let top = keyboardTop, r.docked, let glass = r.glass {
             let overlap = glass.1 - top
             if overlap > 0.5 {
                 problems.append(String(format: "field bottom %.2f under the keyboard top %.2f by %.2f pt", glass.1, top, overlap))
@@ -449,7 +484,7 @@ private final class Run {
             }
         }
         let verdict = problems.isEmpty ? "ok" : "FAIL " + problems.joined(separator: "; ")
-        let line = "T58 STEP \(look) | \(name) | \(verdict) | \(r.summary) at=\(String(format: "%.3f", Date().timeIntervalSince1970))"
+        let line = "T58 STEP \(look) | \(name) | \(verdict) | \(r.summary)\(lag) at=\(String(format: "%.3f", Date().timeIntervalSince1970))"
         print(line)
         steps.append(line)
         if !problems.isEmpty {
@@ -458,6 +493,11 @@ private final class Run {
             shot.name = "\(look)-\(steps.count)-\(name)"
             shot.lifetime = .keepAlways
             test.add(shot)
+            // The readings so far: a later XCUITest error can end the test before finish().
+            let readings = XCTAttachment(string: steps.joined(separator: "\n"))
+            readings.name = "\(look)-readings-to-\(steps.count).txt"
+            readings.lifetime = .keepAlways
+            test.add(readings)
             XCTFail("\(look) \(name): \(problems.joined(separator: "; "))\n\(r.summary)")
         }
     }
@@ -481,6 +521,8 @@ private struct Reading {
     }
 
     var keyboardTop: CGFloat? { numbers("kb")?.first }
+    /// The composer's dock (`MobileKeyboardDock`): the notified keyboard's top.
+    var dockTop: CGFloat? { numbers("dg")?.first }
     var docked: Bool {
         let width = values["win"]?.split(separator: "x").first.flatMap { Double($0) } ?? 0
         return Double(numbers("kbw")?.first ?? 0) >= width - 1
