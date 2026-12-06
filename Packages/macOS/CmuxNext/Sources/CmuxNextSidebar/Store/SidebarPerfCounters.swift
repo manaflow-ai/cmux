@@ -60,6 +60,8 @@ nonisolated enum SidebarPerfCounters {
         /// Blocks drawn again in place, every height kept (`SidebarListView.patchBlocks`: a pinned workspace's status or
         /// progress), no list reload.
         case blockPatches = "block_patches"
+        /// A top section's fold drawn by resizing its block row (`SidebarListView.foldBlock`), no list reload.
+        case blockFolds = "block_folds"
         case rowPatches = "row_patches"
         case rowConfigures = "row_configures"
         case selectionPatches = "selection_patches"
