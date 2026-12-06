@@ -65,7 +65,11 @@ public final class UpdateIdleGate {
         default: break
         }
         guard let daemon else { return (.unknown, nil) }
-        let blockers = activity.applying(to: daemon.currentRelaunchBlockers(quietInput: nil))
+        // Only the mirror's availability is a fact here (``agentFacts``): turns, busy tabs and input do not hold this
+        // install, so the per-tab walk of ``DaemonService/currentRelaunchBlockers(quietInput:)`` is not run once a
+        // second while the person is away (Sentry CMUXTERM-MACOS-52M8: a 2 s main-thread hang in that walk here).
+        let mirror: UpdateRelaunchBlockers = daemon.relaunchMirrorAvailable ? .empty : .daemonUnavailable
+        let blockers = activity.applying(to: mirror)
         if let drafts = Self.agentFacts(census: activity.census, blockers: blockers, newChatDrafts: newChatDrafts()) {
             facts.unsentDrafts = drafts
         }
