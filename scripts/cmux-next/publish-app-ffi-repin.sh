@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Prepare the GitHub-signed pin before moving the PR's stable head (#33943).
-# bash32-parse: skip (app-ffi-repin.yml and app-ffi-release.yml run it on Linux; mapfile)
 set -euo pipefail
 branch=app-ffi-repin
 staging="${branch}-stage-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
@@ -181,7 +180,7 @@ current="$(pin_of Packages/macOS/CmuxNext 2>"$pin_err" | awk '{print $1}' || tru
 # not compared, but a dependency change is itself a change to a listed input (a crate's Cargo.toml), so it still counts.
 input_paths=()
 if inputs="$(bash scripts/cmux-next/check-app-ffi-pin.sh --list-inputs)" && [[ -n "$inputs" ]]; then
-  mapfile -t input_paths < <(printf '%s\n' "$inputs")
+  while IFS= read -r input_path; do input_paths+=("$input_path"); done <<<"$inputs"
 fi
 same_inputs() { # same_inputs A B: exit 0 when the app FFI inputs of commits A and B are the same (a failed read: no)
   [[ "$1" =~ ^[0-9a-f]{40}$ && ${#input_paths[@]} -gt 0 ]] || return 1

@@ -1340,6 +1340,7 @@ class GlaedaKeptLog(unittest.TestCase):
         "ios_kit_base_red.py": "not switched yet: follow-up to the glaeda job-log cache",
         "nightly_next_retry_exhausted.py": "not switched yet: follow-up to the glaeda job-log cache",
         "post_merge_batch.py": "not switched yet: follow-up to the glaeda job-log cache",
+        "nightly_status.py": "not switched yet: follow-up to the glaeda job-log cache",
     }
 
     def test_every_job_log_reader_asks_glaeda_gh_first(self):
