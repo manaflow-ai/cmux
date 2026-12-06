@@ -512,7 +512,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // composer (in light mode inside a workspace they drew light glass
         // over the black grid).
         keyBar.overrideUserInterfaceStyle = .dark
-        composer.overrideUserInterfaceStyle = .dark
+        if UserDefaults.standard.integer(forKey: "cmuxExpGlass") != 60 { composer.overrideUserInterfaceStyle = .dark } // EXPERIMENT ONLY
         jumpRow.overrideUserInterfaceStyle = .dark
         composer.sizingOptions = [.intrinsicContentSize]
         jumpRow.sizingOptions = [.intrinsicContentSize]

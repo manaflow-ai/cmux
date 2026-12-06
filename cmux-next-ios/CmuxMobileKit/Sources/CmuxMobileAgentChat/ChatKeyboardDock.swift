@@ -207,6 +207,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         list = ChatTranscriptList(store: store, surface: surface)
         emptyHost = UIHostingController(rootView: empty)
         if dock != nil { dockHost = UIHostingController(rootView: AnyView(EmptyView())) }
+        if UserDefaults.standard.integer(forKey: "cmuxExpChatGlass") == 3 { dockHost?.overrideUserInterfaceStyle = .dark } // EXPERIMENT ONLY
         if let jump { jumpHost = UIHostingController(rootView: jump) }
         jumpVisibility = JumpToBottomVisibility(isShown: surface.showJump)
         shownIdentity = ObjectIdentifier(store)

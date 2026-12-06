@@ -19,6 +19,7 @@ final class ExpComposerRimProbeUITests: XCTestCase {
     @MainActor func testV13() throws { try run(13, looks: [("dark", .dark)]) }
     @MainActor func testV20() throws { try run(20, looks: [("dark", .dark)]) }
     @MainActor func testV50() throws { try run(50, looks: [("dark", .dark)]) }
+    @MainActor func testV60() throws { dumpMode = true; try run(60, looks: [("dark", .dark), ("light", .light)]) }
     @MainActor func testDump() throws { dumpMode = true; try run(0, looks: [("dark", .dark)]) }
 
     private var dumpMode = false
@@ -45,6 +46,7 @@ final class ExpComposerRimProbeUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle",
                                 "-cmuxExpGlass", String(variant)] + (dumpMode ? ["-cmuxExpDump", "1"] : [])
+        _ = look
         app.launch()
         defer { app.terminate() }
         let field = app.textViews["terminal.composer.field"]

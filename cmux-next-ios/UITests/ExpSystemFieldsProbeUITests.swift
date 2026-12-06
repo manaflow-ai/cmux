@@ -78,6 +78,12 @@ final class ExpSystemFieldsProbeUITests: XCTestCase {
     private var dumpMode = false
 
     @MainActor
+    func testChatComposerForcedDark() throws { dumpMode = true; try chat(prefix: "chatdark", extra: ["-cmuxExpChatGlass", "3", "-cmuxExpDump", "1"], looks: [("dark", .dark), ("light", .light)]) }
+
+    @MainActor
+    func testChiefComposerDump() throws { dumpMode = true; try chief(prefix: "chiefdump", extra: ["-cmuxExpDump", "1"], looks: [("dark", .dark)]) }
+
+    @MainActor
     func testChatComposerUIKitGlass() throws { try chat(prefix: "chatuikit", extra: ["-cmuxExpChatGlass", "1"], looks: [("dark", .dark)]) }
 
     @MainActor

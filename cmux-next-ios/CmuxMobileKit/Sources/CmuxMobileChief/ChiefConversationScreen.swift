@@ -222,6 +222,9 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     public override func viewDidLoad() {
         super.viewDidLoad()
+        #if DEBUG
+        ExpGlassDump.install(in: view) // EXPERIMENT ONLY
+        #endif
         addChild(conversation)
         conversation.view.frame = view.bounds
         conversation.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
