@@ -805,6 +805,103 @@ class ACutShortTipRunIsNoVerdict(unittest.TestCase):
                     self.assertEqual(run.returncode, code, run.stdout + run.stderr)
                     self.assertEqual("timed out" in run.stdout, not complete)
 
+    def test_a_cut_or_missing_shard_leaves_the_join_incomplete(self) -> None:
+        """cmux-next-guards.yml runs the group as shards (--shard I/K) and joins their --results (--merge-shards). One
+        shard cut short, or one whose job left no results, must not let the joined run read as whole: its unrun steps
+        would read as passed."""
+        import json  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+
+            def shard(name: str, body: dict | None, failures: dict | None = None) -> Path:
+                path = root / name / "guards-head.json"
+                path.parent.mkdir()
+                if body is not None:
+                    path.write_text(json.dumps(body), encoding="utf-8")
+                if failures is not None:
+                    run_ci_guards.failures_path(path).write_text(json.dumps(failures), encoding="utf-8")
+                return path
+
+            one = shard("1", {"_cmux_complete": True, "init": True, "a": True, "a :: x": True},
+                      {})
+            two = shard("2", {"_cmux_complete": True, "init": False, "b": False, "b :: y": False},
+                      {"init": ["init failed in 2"], "b": ["b failed"]})
+            cut = shard("3", {"_cmux_complete": False, "c": True})
+            missing = shard("4", None)
+            out = root / "joined.json"
+            complete, passed, failed, red_in = run_ci_guards.merge_shard_results(2, out, [one, two])
+            self.assertTrue(complete)
+            joined = json.loads(out.read_text(encoding="utf-8"))
+            # A step that hands state runs in each shard that needs it: red in any is red.
+            self.assertEqual(joined, {"_cmux_complete": True, "init": False, "a": True, "a :: x": True, "b": False,
+                                      "b :: y": False})
+            self.assertEqual((passed, failed), (1, 2))
+            self.assertEqual(red_in, {"init": [2], "b": [2]})
+            self.assertEqual(json.loads(run_ci_guards.failures_path(out).read_text(encoding="utf-8")),
+                             {"init": ["init failed in 2"], "b": ["b failed"]})
+            for shards, why in (([one, two, cut], "a shard cut short"), ([one, two, missing], "a shard with no results"),
+                                ([one, two], "fewer shards than K")):
+                with self.subTest(why=why):
+                    complete, *_ = run_ci_guards.merge_shard_results(3, out, shards)
+                    self.assertFalse(complete)
+                    self.assertIs(json.loads(out.read_text(encoding="utf-8"))["_cmux_complete"], False)
+            # The command line: the closing line the merge gate reads only for a whole join.
+            for shards, code in (([one, two], 0), ([one, cut], 1)):
+                with self.subTest(shards=len(shards), code=code):
+                    run = subprocess.run([sys.executable, str(ROOT / "scripts/ci/run_ci_guards.py"), "--merge-shards",
+                                          "--closing-line", "2", str(out), *map(str, shards)],
+                                         capture_output=True, text=True, timeout=60)
+                    self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+                    self.assertEqual("cmux guards: 1 steps passed, 2 failed" in run.stdout, code == 0, run.stdout)
+
+
+class ShardsSplitTheGroup(unittest.TestCase):
+    """`--shard I/K` runs the steps whose name hashes to shard I, with the earlier steps that hand them state: the K
+    shards together run every step of the plan, each step's verdict in exactly the shards that hold it."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.units = run_ci_guards.plan(run_ci_guards.load_yaml(run_ci_guards.WORKFLOW), "base", "head")
+
+    def test_every_step_is_in_one_shard_by_its_name(self) -> None:
+        names = [step.name for unit in self.units for step in unit.steps]
+        for count in (1, 2, 4):
+            with self.subTest(count=count):
+                shards = [run_ci_guards.shard_units(self.units, index, count) for index in range(1, count + 1)]
+                held = [{step.name for unit in units for step in unit.steps} for units in shards]
+                self.assertEqual(set().union(*held), set(names))
+                for name in names:
+                    home = run_ci_guards.shard_of(name, count)
+                    self.assertIn(name, held[home - 1])
+                    # Only a step that hands state may run in another shard too (the steps after it read it).
+                    others = [i + 1 for i, names_in in enumerate(held) if name in names_in and i + 1 != home]
+                    if others:
+                        step = next(s for u in self.units for s in u.steps if s.name == name)
+                        self.assertTrue(run_ci_guards.hands_state(step), name)
+        # A step's shard is its name's alone: never its place in the plan or the run.
+        self.assertEqual(run_ci_guards.shard_of("Lint every workflow", 4),
+                         run_ci_guards.shard_of("Lint every workflow", 4))
+        self.assertEqual({run_ci_guards.shard_of(f"step {n}", 4) for n in range(200)}, {1, 2, 3, 4})
+
+    def test_a_stateful_groups_steps_keep_their_order_and_their_setup(self) -> None:
+        for index in range(1, 5):
+            for unit in run_ci_guards.shard_units(self.units, index, 4):
+                whole = next(u for u in self.units if u.label == unit.label)
+                order = [s.name for s in whole.steps]
+                with self.subTest(shard=index, unit=unit.label):
+                    positions = [order.index(s.name) for s in unit.steps]
+                    self.assertEqual(positions, sorted(positions))
+                    last = max(positions)
+                    self.assertEqual([s.name for s in whole.steps[:last + 1] if run_ci_guards.hands_state(s)],
+                                     [s.name for s in unit.steps if run_ci_guards.hands_state(s)])
+
+    def test_the_shard_argument_is_checked(self) -> None:
+        self.assertEqual(run_ci_guards.parse_shard("2/4"), (2, 4))
+        for bad in ("0/4", "5/4", "4", "a/b", "1/0", "-1/4"):
+            with self.subTest(bad=bad), self.assertRaises(Exception):
+                run_ci_guards.parse_shard(bad)
+
 
 if __name__ == "__main__":
     unittest.main()

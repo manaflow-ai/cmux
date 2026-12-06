@@ -248,9 +248,12 @@ class APushThatTouchesTheGuardsIsJudgedAtItsTip(unittest.TestCase):
         workflow = yaml.safe_load((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
         steps = {step.get("name"): step for step in workflow["jobs"]["ci-guard-group"]["steps"]}
         self.assertIn("steps.changes.outputs.tip != 'true'", steps["Checkout the base"]["if"])
-        run = steps["Run the ci guard group and the routed groups"]
+        run = steps["Run this shard of the ci guard group and the routed groups"]
         self.assertEqual(run["env"]["GUARDS_AT_TIP"], "${{ steps.changes.outputs.tip }}")
-        self.assertIn('python3 scripts/ci/guards_new_reds.py --tip "$RUNNER_TEMP/guards-head.json"', run["run"])
+        # Each shard hands the tip flag on; the job named "cmux-next CI guard group" judges every red at the tip.
+        self.assertIn('printf \'%s\\n\' "${GUARDS_AT_TIP:-}" > "$out/tip"', run["run"])
+        verdict = (ROOT / "scripts/ci/guard-shards-verdict.sh").read_text(encoding="utf-8")
+        self.assertIn('python3 "$scripts/guards_new_reds.py" --tip "$out/guards-head.json"', verdict)
 
 
 class TheRoutedGroupsHaveTheirTools(unittest.TestCase):
@@ -332,6 +335,93 @@ class TheGuardGroupRunsOnItsMeasuredSize(unittest.TestCase):
         deadline = re.search(r"GUARD_JOB_STARTED:-\$step_started\} \+ \((\d+) - 3\) \* 60", run)
         self.assertIsNotNone(deadline, "no job deadline counted from the job's timeout-minutes")
         self.assertEqual(int(deadline.group(1)), int(self.job()["timeout-minutes"]))
+
+    def test_the_group_runs_as_shards_and_one_job_judges_them(self):
+        # As one job the head pass did not fit: a 4-CPU elastic slot finished 637 of 737 steps in its 32 minutes (run
+        # 47021138989). The steps are split by a hash of their name into a matrix of shards, each its own job and bound,
+        # and the job the merge gate reads by name (base_red_excuse.py GUARD_GROUP_JOB, GUARD_GROUP_STEP) joins them.
+        sys.path.insert(0, str(ROOT / "scripts/ci"))
+        import base_red_excuse  # noqa: PLC0415
+
+        workflow = yaml.safe_load((WORKFLOWS / "cmux-next-guards.yml").read_text(encoding="utf-8"))
+        shards = self.job()
+        count = len(shards["strategy"]["matrix"]["shard"])
+        self.assertEqual(shards["strategy"]["matrix"]["shard"], list(range(1, count + 1)))
+        self.assertIs(shards["strategy"]["fail-fast"], False)
+        self.assertEqual(shards["name"], f"cmux-next CI guard shard ${{{{ matrix.shard }}}}/{count}")
+        # A shard is bounded on its own: no longer than the one job's 35 minutes, never a longer timeout.
+        self.assertLessEqual(int(shards["timeout-minutes"]), 30)
+        step = next(s for s in shards["steps"] if s.get("name") == "Run this shard of the ci guard group and the routed groups")
+        self.assertEqual(step["env"]["GUARD_SHARD"], f"${{{{ matrix.shard }}}}/{count}")
+        self.assertIn('--shard "$GUARD_SHARD"', step["run"])
+        upload = next(s for s in shards["steps"] if s.get("name") == "Upload this shard's results")
+        self.assertEqual(upload["with"]["name"], "guard-shard-${{ matrix.shard }}")
+
+        verdict = workflow["jobs"]["ci-guard-verdict"]
+        self.assertEqual(verdict["name"], base_red_excuse.GUARD_GROUP_JOB)
+        self.assertEqual(verdict["needs"], "ci-guard-group")
+        self.assertIn("!cancelled() && needs.ci-guard-group.result != 'skipped'", verdict["if"])
+        by_name = {s.get("name"): s for s in verdict["steps"]}
+        judge = by_name[base_red_excuse.GUARD_GROUP_STEP]
+        self.assertEqual(str(judge["env"]["GUARD_SHARDS"]), str(count))
+        self.assertIn("guard-shards-verdict.sh", judge["run"])
+        self.assertEqual(by_name["Download the shards' results"]["with"]["pattern"], "guard-shard-*")
+        # The push's verdicts, which pull requests reuse as their base (guard_base_verdicts.py), are the joined head.
+        upload = by_name["Upload the guard verdicts for pull requests on this base"]
+        self.assertEqual(upload["with"]["name"], "guard-verdicts-${{ github.sha }}")
+        self.assertIn("${{ runner.temp }}/guards-head.json", upload["with"]["path"])
+        self.assertNotIn("Upload the guard verdicts for pull requests on this base", [s.get("name") for s in shards["steps"]])
+
+    def test_the_verdict_over_the_shards_reads_as_the_one_job_did(self):
+        # guard-shards-verdict.sh joins the shards' results and judges them; the merge gate reads its output with
+        # base_red_excuse.guard_red_steps (the closing line, then the verdict lines), as it read the one job's.
+        sys.path.insert(0, str(ROOT / "scripts/ci"))
+        import base_red_excuse  # noqa: PLC0415
+        import json  # noqa: PLC0415
+
+        def run(shards: dict, tip: str = "") -> tuple[int, str]:
+            with tempfile.TemporaryDirectory(prefix="guard-shards-") as temp:
+                root = Path(temp)
+                for number, files in shards.items():
+                    folder = root / "in" / f"guard-shard-{number}"
+                    folder.mkdir(parents=True)
+                    (folder / "tip").write_text(tip + "\n", encoding="utf-8")
+                    for name, body in files.items():
+                        (folder / name).write_text(json.dumps(body), encoding="utf-8")
+                done = run_bounded(["bash", str(ROOT / "scripts/ci/guard-shards-verdict.sh"), "2", str(root / "in"),
+                                    str(root / "out"), str(ROOT / "scripts/ci")],
+                                   capture_output=True, text=True, timeout=120)
+                return done.returncode, done.stdout
+
+        head_1 = {"_cmux_complete": True, "a": True, "b": False}
+        head_2 = {"_cmux_complete": True, "c": False, "d": True}
+        base_1 = {"_cmux_complete": True, "b": False}
+        base_2 = {"_cmux_complete": True, "c": True}
+        # A step red on both sides is the base's only when its head failure names nothing the base's does not.
+        failure = {"b": ["FAIL: test_b (tests/test_b.py) expected 1"]}
+        code, out = run({1: {"guards-head.json": head_1, "guards-head.json.failures.json": failure,
+                             "guards-base.json": base_1, "guards-base.json.failures.json": failure},
+                         2: {"guards-head.json": head_2, "guards-head.json.failures.json": {"c": ["FAIL: c"]},
+                             "guards-base.json": base_2}})
+        self.assertEqual(code, 1, out)
+        self.assertIn("cmux guards: 2 steps passed, 2 failed, in 2 shards", out)
+        self.assertEqual(base_red_excuse.guard_red_steps(out),
+                         {"new": {"c"}, "base": {"b"}, "flaky": set(), "unknown": set(), "tip": set()})
+        # Judged at the tip: every red fails, with no base.
+        code, out = run({1: {"guards-head.json": head_1}, 2: {"guards-head.json": head_2}}, tip="true")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(base_red_excuse.guard_red_steps(out)["tip"], {"b", "c"})
+        code, out = run({1: {"guards-head.json": {"_cmux_complete": True, "a": True}},
+                         2: {"guards-head.json": {"_cmux_complete": True, "d": True}}}, tip="true")
+        self.assertEqual(code, 0, out)
+        # A shard cut short, or one that left nothing: red, and no closing line, so it is never read as a verdict.
+        for shards in ({1: {"guards-head.json": head_1}, 2: {"guards-head.json": dict(head_2, _cmux_complete=False)}},
+                       {1: {"guards-head.json": {"_cmux_complete": True, "a": True}}, 2: {}}):
+            with self.subTest(shards=shards):
+                code, out = run(shards, tip="true")
+                self.assertEqual(code, 1, out)
+                self.assertNotIn("steps passed", out)
+                self.assertIsNone(base_red_excuse.guard_red_steps(out))
 
 
 if __name__ == "__main__":
