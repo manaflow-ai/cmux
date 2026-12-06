@@ -60,6 +60,7 @@ mkdir -p "$work/side" "$work/chat"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)
 side="$root/scripts/cmux-next/side-instance.sh"
 name="movematrix"
 cleanup() {
+  [[ -n "${codex_stub_pid:-}" ]] && kill "$codex_stub_pid" >/dev/null 2>&1
   [[ -n "${app:-}" && -n "${config:-}" ]] && python3 scripts/measure/cloud-mvp-nightly-readback.py keychain-end \
     --app "$app" --config "$config" --out "$out" >/dev/null 2>&1
   "$side" stop "$name" >/dev/null 2>&1 || true
@@ -137,7 +138,20 @@ launch_env=()
 if [[ ",$harness," == *",codex,"* && -s "$out/harness-install-codex.log" ]]; then
   codex_bin="$(tail -n 1 "$out/harness-install-codex.log" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")' 2>/dev/null || true)"
   if [[ -x "$codex_bin" ]]; then
-    if "$cli" acp harness add codex --example codex --command "$codex_bin" --force >"$out/codex-profile.log" 2>&1; then
+    # No real model and no real login in CI (Leo, 11-30): the codex rows answer from the model stub, as in
+    # cloud-journey's --model stub. Here: a stub on this Mac and a CODEX_HOME of the profile's own (the worker's
+    # ~/.codex is untouched); cloud-move-matrix.py --codex-stub sets up the same on the machine it makes.
+    codex_home_arg=()
+    if stub="$(python3 -I scripts/measure/codex-stub-home.py local "$work/codex-home" "$out" 2>"$out/codex-stub.err")"; then
+      codex_stub_pid="${stub##* }"
+      codex_home_arg=(--home "$work/codex-home")
+      echo "CMM codex stub: $stub"
+    else
+      echo "CMM codex stub refused: $(tail -n 1 "$out/codex-stub.err")"
+    fi
+    # The codex example is codex-acp's argv; the installed program is the codex CLI, which acpmux bridges only
+    # as `codex app-server` (bare, it is the TUI: "Error: stdin is not a terminal", run 47638093411).
+    if "$cli" acp harness add codex --example codex --command "$codex_bin" --arg app-server ${codex_home_arg[@]+"${codex_home_arg[@]}"} --force >"$out/codex-profile.log" 2>&1; then
       echo "CMM codex profile: $codex_bin"
     else
       echo "CMM codex profile refused: $(tail -n 1 "$out/codex-profile.log")"
@@ -151,9 +165,11 @@ claude_profile=()
 cmux_models="https://cmux-platform-production.debussy.workers.dev/v1/inference"
 if [[ ",$harness," == *",claude,"* ]]; then
   # The add needs a model (run 47558204361: "cmux acp: model is required"); the three fill Claude Code's
-  # Opus, Sonnet and Haiku slots, Opus the default.
+  # Opus, Sonnet and Haiku slots, the first the default. They must be ids of the router's catalog
+  # (cmux-platform src/server/inference/Catalog.ts): claude-* ids are 404 model.not_found there, and the
+  # doctor's prompt never ended (run 47638093411, "turn did not end in 90 s").
   if "$cli" acp harness add cmm-claude --example anthropic-endpoint --base-url "$cmux_models" \
-      --model claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5 \
+      --model deepseek/deepseek-v4-flash,z-ai/glm-5.3,qwen/qwen3.7-flash \
       --name "Claude (cmux models)" >"$out/claude-cmux-models.log" 2>&1; then
     # A profile without the apiKeyHelper is a plain keyless endpoint: every turn "Not logged in" (run 47583277018).
     prof="$(sed -n 's/^wrote //p' "$out/claude-cmux-models.log" | head -n 1)"
@@ -184,7 +200,7 @@ if [[ -z "$install_fail" && "$ready" != 2 ]]; then
     python3 -I -c 'import subprocess,sys
 try: sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode)
 except subprocess.TimeoutExpired: print("doctor: no answer in", sys.argv[1], "s"); sys.exit(124)' \
-      240 "$cli" acp harness doctor "$id" --timeout 90 >"$out/doctor-$h.log" 2>&1 || doc_rc=$?
+      240 "$cli" acp harness doctor "$id" --timeout 90 </dev/null >"$out/doctor-$h.log" 2>&1 || doc_rc=$?
     while IFS= read -r line; do echo "CMM doctor $h: $line"; done < <(grep -v '^[[:space:]]*$' "$out/doctor-$h.log" | tail -n 12)
     if [[ "$doc_rc" != 0 ]]; then
       why="$(grep -E '^FAIL|^doctor: no answer' "$out/doctor-$h.log" | head -n 1 | tr -s ' ' | cut -c1-300)"
@@ -201,7 +217,7 @@ elif [[ "$ready" == 2 ]]; then
 else
   python3 scripts/measure/cloud-move-matrix.py --app "$app" --control-socket "$("$side" socket "$name")" \
     --scenario "$scenarios" --harness "$harness" ${claude_profile[@]+"${claude_profile[@]}"} \
-    ${harness_down[@]+"${harness_down[@]}"} --work "$work/matrix" --out "$out" 2>&1 | tee "$out/run.log"
+    ${harness_down[@]+"${harness_down[@]}"} ${codex_stub_pid:+--codex-stub} --work "$work/matrix" --out "$out" 2>&1 | tee "$out/run.log"
   status=${PIPESTATUS[0]}
 fi
 if [[ "$status" != 0 ]]; then

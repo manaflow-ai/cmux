@@ -2049,19 +2049,19 @@ pub async fn serve_ws_gated(
                 }
             });
             children.track(&reader);
-            // A rotation ends a Web or Peer connection, which presented the
-            // dashboard token; a revocation ends a paired machine's, which
-            // presented its own. Ending its read half closes `in_rx`, so
-            // `serve_connection_with` returns through its own cleanup
-            // (detach counts, fan-out task) before the writer sends Close.
-            // LocalApp also proved this launch's LocalApp token, so it stays.
+            // A rotation ends a Web or Peer connection, which presented the dashboard token; a
+            // revocation ends a paired machine's, which presented its own, a phone served as the
+            // app's pane included (`pairing::origin_of`). Ending its read half closes `in_rx`, so
+            // `serve_connection_with` returns through its own cleanup (detach counts, fan-out
+            // task) before the writer sends Close. The app's own pane (LocalApp with no device)
+            // proved this launch's LocalApp token, so it stays.
             let _open = device.as_ref().map(|d| hub.pairing.opened(&d.id));
             let ends: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
                 match &device {
                     Some(d) => Box::pin(hub.pairing.revoked(&d.id)),
                     None => Box::pin(rotated),
                 };
-            let watcher = matches!(origin, Origin::Web | Origin::Peer).then(|| {
+            let watcher = (device.is_some() || origin.web_class()).then(|| {
                 let read_half = reader.abort_handle();
                 tokio::spawn(async move {
                     ends.await;
