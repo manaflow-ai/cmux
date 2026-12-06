@@ -284,6 +284,9 @@ private final class CLIProcessOutputBuffer: @unchecked Sendable {
 }
 
 enum CLIProcessRunner {
+    /// How long a timed-out run waits for its output readers to reach EOF.
+    static let timedOutReaderGracePeriod: TimeInterval = 1
+
     static func runProcess(
         executablePath: String,
         arguments: [String],
@@ -363,8 +366,17 @@ enum CLIProcessRunner {
             timedOut = false
         }
 
-        stdoutFinished.wait()
-        stderrFinished.wait()
+        if timedOut {
+            // A descendant can outlive the killed launcher and keep the pipes
+            // open, which would hold the readers off EOF forever. Give them a
+            // short grace period and return whatever was read by then.
+            let readerDeadline = DispatchTime.now() + timedOutReaderGracePeriod
+            _ = stdoutFinished.wait(timeout: readerDeadline)
+            _ = stderrFinished.wait(timeout: readerDeadline)
+        } else {
+            stdoutFinished.wait()
+            stderrFinished.wait()
+        }
 
         let stdout = String(data: stdoutBuffer.get(), encoding: .utf8) ?? ""
         var stderr = String(data: stderrBuffer.get(), encoding: .utf8) ?? ""
