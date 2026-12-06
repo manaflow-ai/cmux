@@ -14,6 +14,9 @@ import UIKit
 public struct TabsView<Source: TabsDataSource>: View {
     let source: Source
     let isShowingOverview: Binding<Bool>?
+    @Environment(\.tabsKitTheme) private var theme
+    /// UIKit's room for the window's top-leading corner (`onLeadingCornerRoomChange`); nil until read.
+    @State private var cornerRoom: CGFloat?
 
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
@@ -38,8 +41,11 @@ public struct TabsView<Source: TabsDataSource>: View {
                                safeLeading: outer.safeAreaInsets.leading, safeTrailing: outer.safeAreaInsets.trailing,
                                keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
                         // The window controls' corner on iPad (an iPhone app in a window): the top
-                        // row starts past it, as a navigation bar's leading items do.
-                        .environment(\.tabsKitLeadingCorner, full.containerCornerInsets.topLeading)
+                        // row starts past it, as a navigation bar's leading items do. A corner the
+                        // side inset already clears (iPhone Duo's rounded screen corner) moves nothing.
+                        .environment(\.tabsKitLeadingCorner,
+                                     theme.metrics.cornerToClear(full.containerCornerInsets.topLeading, room: cornerRoom))
+                        .onLeadingCornerRoomChange { cornerRoom = $0 }
                 }
                 .ignoresSafeArea()
             }

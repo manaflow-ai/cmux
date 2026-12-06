@@ -4,6 +4,7 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileSettings
 import CmuxSpinner
+import CmuxTabsKit
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -23,8 +24,10 @@ struct TeamSidebar: View {
     @State private var inviteLink = ""
     /// The header's extra leading room: the iPad window controls' corner over an iPhone app's
     /// window (close, minimize, arrange), so "Teams" starts past them as a navigation bar's
-    /// title would. Zero on iPhone.
+    /// title would. Zero on iPhone and iPhone Duo.
     @State private var cornerRoom: CGFloat = 0
+    /// UIKit's room for that corner (`onLeadingCornerRoomChange`); nil until read.
+    @State private var uikitCornerRoom: CGFloat?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -125,11 +128,16 @@ struct TeamSidebar: View {
         .background {
             // Up to the window's top-leading corner: the corner's size is the window's, the
             // header's top is this reader's height less the 44 pt row.
+            // A corner the side margin already clears (iPhone Duo's rounded screen corner, by
+            // UIKit's corner adaptation) leaves the title where it is.
             GeometryReader { window in
-                let corner = window.containerCornerInsets.topLeading
-                Color.clear.onChange(of: corner.height > window.size.height - 44 ? corner.width : 0, initial: true) { _, room in
-                    cornerRoom = room
-                }
+                let corner = LeadingCornerRoom.cornerToClear(window.containerCornerInsets.topLeading, room: uikitCornerRoom,
+                                                             sideInset: theme.metrics.sideMargin)
+                Color.clear
+                    .onChange(of: corner.height > window.size.height - 44 ? corner.width : 0, initial: true) { _, room in
+                        cornerRoom = room
+                    }
+                    .onLeadingCornerRoomChange { uikitCornerRoom = $0 }
             }
             .ignoresSafeArea()
         }

@@ -151,6 +151,12 @@ public struct TabsKitTheme: Sendable {
         public func topLeading(rowY: CGFloat, corner: CGSize) -> CGFloat {
             corner.width > 0 && corner.height > rowY ? topSideInset + corner.width : topSideInset
         }
+
+        /// The window's top-leading corner a top row clears (`topLeading`), its first control
+        /// `topSideInset` in (`LeadingCornerRoom.cornerToClear`).
+        public func cornerToClear(_ corner: CGSize, room: CGFloat?) -> CGSize {
+            LeadingCornerRoom.cornerToClear(corner, room: room, sideInset: topSideInset)
+        }
     }
 
     /// Springs fitted to the Safari reference recordings. The tab zoom's
@@ -275,9 +281,10 @@ public enum TabsKitQuickSlide: String, Sendable, Equatable, CaseIterable {
 extension EnvironmentValues {
     /// The kit's theme (`.tabsKitTheme(_:)`).
     @Entry public var tabsKitTheme = TabsKitTheme()
-    /// The screen's top-leading container corner (`GeometryProxy.containerCornerInsets`): the
-    /// iPad window controls over an iPhone app's window, empty on iPhone. `TabsView` sets it; the
-    /// top row's leading controls start past it (`ToolbarLayout.topLeading`).
+    /// The screen's top-leading container corner (`GeometryProxy.containerCornerInsets`) a top row
+    /// clears (`Metrics.cornerToClear`): the iPad window controls over an iPhone app's window, empty
+    /// on iPhone and iPhone Duo. `TabsView` sets it; the top row's leading controls start past it
+    /// (`ToolbarLayout.topLeading`).
     @Entry var tabsKitLeadingCorner: CGSize = .zero
 }
 

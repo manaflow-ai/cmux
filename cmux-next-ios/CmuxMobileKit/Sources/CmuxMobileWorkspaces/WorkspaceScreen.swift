@@ -429,6 +429,8 @@ struct WorkspaceGridHeader: View {
     /// Back's leading edge in the window: past the iPad window controls' corner as the page's
     /// Back is (`TabsKitTheme.Metrics.topLeading`), so it stays in one place on page and grid.
     @State private var backX: CGFloat = TabsKitTheme.mobile.metrics.topSideInset
+    /// UIKit's room for that corner (`onLeadingCornerRoomChange`); nil until read.
+    @State private var cornerRoom: CGFloat?
 
     var body: some View {
         ZStack {
@@ -468,10 +470,13 @@ struct WorkspaceGridHeader: View {
             // Up to the window's top edge, so the corner is the window's and the row's top is
             // the reader's height less the row.
             GeometryReader { window in
-                Color.clear.onChange(of: metrics.topLeading(rowY: window.size.height - metrics.overviewTopControl,
-                                                            corner: window.containerCornerInsets.topLeading), initial: true) { _, x in
-                    backX = x
-                }
+                let corner = metrics.cornerToClear(window.containerCornerInsets.topLeading, room: cornerRoom)
+                Color.clear
+                    .onChange(of: metrics.topLeading(rowY: window.size.height - metrics.overviewTopControl, corner: corner),
+                              initial: true) { _, x in
+                        backX = x
+                    }
+                    .onLeadingCornerRoomChange { cornerRoom = $0 }
             }
             .ignoresSafeArea()
         }
