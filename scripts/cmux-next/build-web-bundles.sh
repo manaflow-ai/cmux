@@ -241,11 +241,19 @@ BUILDERS=""
 # At most SLOTS builders run at once: as many as the job's memory limit holds at CMUX_WEB_BUILDER_GIB each
 # (web-builder-slots.py), every one when no limit is set. All five at once inside a 4 GiB CI runner was killed with
 # exit 137: each builder fits alone, five together did not.
-SLOTS="$(python3 "$ROOT/scripts/cmux-next/web-builder-slots.py" 5 2>/dev/null || echo 5)"
-case "$SLOTS" in ''|*[!0-9]*|0) SLOTS=5 ;; esac
+# A helper that fails (no python3, a scratch tree without it) falls back to one at a time where a cgroup may limit
+# memory (Linux) and to all five elsewhere, and says so.
+SLOTS="$(python3 "$ROOT/scripts/cmux-next/web-builder-slots.py" 5 || true)"
+case "$SLOTS" in
+  ''|*[!0-9]*|0)
+    if [ -d /sys/fs/cgroup ]; then SLOTS=1; else SLOTS=5; fi
+    echo "warning: scripts/cmux-next/web-builder-slots.py gave no count; running $SLOTS builder(s) at once" >&2 ;;
+esac
 echo "web bundle builders: up to $SLOTS at once"
 RUNNING=""
-# spawn NAME COMMAND...: starts one builder in the background, once fewer than SLOTS run (the oldest is waited for).
+# spawn NAME COMMAND...: starts one builder in the background, once fewer than SLOTS run (the oldest is waited for:
+# POSIX sh has no `wait -n`, so a slot a younger builder frees stays empty until the oldest ends; that costs wall time
+# only in a memory-limited job, which runs fewer than all five).
 spawn() {
   name="$1"; shift
   while :; do

@@ -60,6 +60,33 @@ class SlotMath(unittest.TestCase):
         self.assertIsNone(slots_mod.cgroup_path(""))  # no cgroup v2 line (macOS)
         self.assertIsNone(slots_mod.memory_limit(Path("/nonexistent"), None))
 
+    def test_memory_the_cgroup_already_uses_is_taken_off(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cgroup_tree(root, {"runner.service": str(7 * GIB)})
+            (root / "runner.service/memory.current").write_text(str(2 * GIB) + "\n")
+            proc = "0::/runner.service\n"
+            self.assertEqual(slots_mod.free_memory(root, proc), 5 * GIB)
+            # 7 GiB alone held two builders; with 2 GiB in use only one fits.
+            self.assertEqual(slots_mod.slots(5, slots_mod.free_memory(root, proc), 3.0, None), 1)
+
+    def test_a_cgroup_v1_memory_limit_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            d = root / "memory/docker/abc"
+            d.mkdir(parents=True)
+            (d / "memory.limit_in_bytes").write_text(str(4 * GIB) + "\n")
+            (d / "memory.usage_in_bytes").write_text("0\n")
+            (root / "memory/memory.limit_in_bytes").write_text("9223372036854771712\n")  # v1's "no limit"
+            proc = "12:memory:/docker/abc\n11:cpu,cpuacct:/docker/abc\n"
+            self.assertEqual(slots_mod.free_memory(root, proc), 4 * GIB)
+            self.assertIsNone(slots_mod.free_memory(root, "12:memory:/\n"))
+
+    def test_odd_builder_sizes_never_divide_by_zero(self):
+        self.assertEqual(slots_mod.slots(5, 4 * GIB, 1e-12, None), 5)  # counted at 0.25 GiB
+        self.assertEqual(slots_mod.slots(5, 4 * GIB, float("inf"), None), 1)  # the default, 3 GiB
+        self.assertEqual(slots_mod.slots(5, 4 * GIB, float("nan"), None), 1)
+
     def test_the_helper_prints_the_count(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(os.environ, CMUX_CGROUP_ROOT=tmp, CMUX_WEB_BUILDERS_MAX="3")
@@ -67,6 +94,9 @@ class SlotMath(unittest.TestCase):
             self.assertIn(out.stdout.strip(), {"1", "2", "3"})
             bad = subprocess.run(["python3", str(HELPER)], env=env, capture_output=True, text=True)
             self.assertEqual(bad.returncode, 2)
+            zero = subprocess.run(["python3", str(HELPER), "5"], env=dict(env, CMUX_WEB_BUILDERS_MAX="0"),
+                                  capture_output=True, text=True, check=True)
+            self.assertIn("not a positive integer", zero.stderr)
 
 
 def spawn_code() -> str:
@@ -79,31 +109,35 @@ def spawn_code() -> str:
 
 class SpawnThrottle(unittest.TestCase):
     def run_builders(self, slots: int) -> int:
-        """Runs five stub builders through the script's spawn() with SLOTS=slots; returns the most at once."""
+        """Runs five stub builders through the script's spawn() under sh (the script's own shell) with SLOTS=slots;
+        returns the most at once. Each stub holds its slot until SLOTS run together (or a second passes, for the
+        last odd one), so the count does not depend on how fast the host starts processes."""
         with tempfile.TemporaryDirectory() as tmp:
             stub = Path(tmp) / "builder.sh"
-            stub.write_text('#!/bin/bash\nd="$1"\nmkdir "$d/run.$$"\n'
-                            'n=$(ls -d "$d"/run.* | wc -l); echo "$n" >> "$d/seen"\n'
-                            'sleep 0.3\nrmdir "$d/run.$$"\n')
+            stub.write_text('#!/bin/sh\nd="$1"; want="$2"\nmkdir "$d/run.$$"\n'
+                            'i=0; while [ "$(ls -d "$d"/run.* | wc -l)" -lt "$want" ] && [ $i -lt 20 ]; do '
+                            'sleep 0.05; i=$((i+1)); done\n'
+                            'ls -d "$d"/run.* | wc -l >> "$d/seen"\n'
+                            'sleep 0.1\nrmdir "$d/run.$$"\n')
             stub.chmod(0o755)
             program = "\n".join([
-                "set -euo pipefail",
+                "set -eu",
                 f'LOGS="{tmp}/logs"; mkdir -p "$LOGS"',
                 "now() { perl -MTime::HiRes=time -e 'printf \"%.1f\", time'; }",
                 'BUILDERS=""',
                 f"SLOTS={slots}",
                 spawn_code(),
-                *[f'spawn b{i} "{stub}" "{tmp}"' for i in range(5)],
+                *[f'spawn b{i} "{stub}" "{tmp}" {slots}' for i in range(5)],
                 'for entry in $BUILDERS; do wait "${entry#*:}" || true; done',
                 f'test "$(ls "$LOGS"/*.done | wc -l)" -eq 5',
-                f'grep -h . "$LOGS"/*.done | cut -d" " -f1 | sort -u | tr -d "\\n" | grep -qx 0',
+                f'test "$(cut -d" " -f1 "$LOGS"/*.done | sort -u | tr -d "\\n")" = 0',
             ])
-            subprocess.run(["bash", "-c", program], check=True, timeout=60)
+            subprocess.run(["sh", "-c", program], check=True, timeout=60)
             return max(int(x) for x in (Path(tmp) / "seen").read_text().split())
 
     def test_spawn_never_runs_more_than_the_slots(self):
         self.assertEqual(self.run_builders(1), 1)
-        self.assertLessEqual(self.run_builders(2), 2)
+        self.assertEqual(self.run_builders(2), 2)
 
     def test_the_old_packing_ran_all_five_at_once(self):
         # SLOTS=5 is what a host with no memory limit gets: every builder at once, as before this change.
