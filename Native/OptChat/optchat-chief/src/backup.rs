@@ -612,8 +612,8 @@ impl Backup {
         self.config.allow.with_file_name("backup-kept-out.txt")
     }
 
-    /// The kept-out lines the user has not allowed. Unreadable, or missing
-    /// after a kept-out push, is an error: nothing may be pushed then.
+    /// The kept-out lines the user has not allowed. Unreadable, malformed,
+    /// or missing after a kept-out push is an error: nothing may be pushed then.
     fn kept_out(&self, dir: &Path) -> Result<Vec<(String, String)>, String> {
         let path = self.kept_out_path();
         let text = match std::fs::read_to_string(&path) {
@@ -627,12 +627,16 @@ impl Backup {
             Err(e) => return Err(format!("read {}: {e}", path.display())),
         };
         let allowed = self.allowed();
-        Ok(text
-            .lines()
-            .filter_map(|l| l.split_once('\t'))
-            .filter(|(_, what)| !is_allowed(&allowed, what))
-            .map(|(f, w)| (f.to_owned(), w.to_owned()))
-            .collect())
+        let mut kept = Vec::new();
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let (file, what) = line
+                .split_once('\t')
+                .ok_or_else(|| format!("{}: a line is not file<TAB>owner", path.display()))?;
+            if !is_allowed(&allowed, what) {
+                kept.push((file.to_owned(), what.to_owned()));
+            }
+        }
+        Ok(kept)
     }
 
     /// The scan base: the last scanned commit, else the last pushed one.
@@ -644,14 +648,17 @@ impl Backup {
     }
 
     /// The commit to push for `head`: `head` itself while nothing was kept
-    /// out, else a commit of its tree without the kept-out lines on top of the
-    /// last pushed commit.
+    /// out. Else a commit on top of the last pushed one whose memory files are
+    /// the pushed lines plus the local lines they lack, kept-out lines never
+    /// added: the remote only ever grows by appends, whoever wrote it.
     fn publish(&self, dir: &Path, head: &str) -> Result<String, String> {
         let kept = self.kept_out(dir)?;
         if kept.is_empty() && git(dir, &["rev-parse", "--verify", "-q", PUBLISHED]).is_err() {
             return Ok(head.to_owned());
         }
-        let index = private_temp("index");
+        let parent = git(dir, &["rev-parse", "--verify", "-q", PUSHED]).ok();
+        let tmp = private_temp()?;
+        let index = tmp.join("index");
         let with_index = |args: &[&str]| -> Result<String, String> {
             let out = Command::new("git")
                 .arg("-C")
@@ -667,34 +674,52 @@ impl Backup {
             Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
         };
         let tree = (|| {
-            with_index(&["read-tree", head])?;
-            let mut files: Vec<&str> = kept.iter().map(|(f, _)| f.as_str()).collect();
-            files.sort_unstable();
-            files.dedup();
-            for file in files {
-                // A file gone from HEAD carries nothing; one that cannot be read
-                // could carry a kept-out line: no push.
-                if git(dir, &["ls-tree", "--name-only", head, "--", file])?.is_empty() {
+            with_index(&["read-tree", parent.as_deref().unwrap_or("--empty")])?;
+            let changed = match &parent {
+                Some(p) => git(dir, &["diff", "--name-only", "--no-renames", p, head])?,
+                None => git(dir, &["ls-tree", "-r", "--name-only", head])?,
+            };
+            for path in changed.lines() {
+                // A file gone locally stays as pushed; any other read error
+                // could let a kept-out line through: no push.
+                if git(dir, &["ls-tree", "--name-only", head, "--", path])?.is_empty() {
                     continue;
                 }
-                let text = git_raw(dir, &["show", &format!("{head}:{file}")])?;
-                let out: String = text
-                    .lines()
-                    .filter(|l| !kept.iter().any(|(f, w)| f == file && *w == line_owner(l)))
-                    .map(|l| format!("{l}\n"))
-                    .collect();
+                let ours = git_raw(dir, &["show", &format!("{head}:{path}")])?;
+                let mut out = match &parent {
+                    Some(p)
+                        if !git(dir, &["ls-tree", "--name-only", p, "--", path])?.is_empty() =>
+                    {
+                        git_raw(dir, &["show", &format!("{p}:{path}")])?
+                    }
+                    _ => String::new(),
+                };
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                let mut seen: std::collections::HashSet<String> =
+                    out.lines().map(str::to_owned).collect();
+                for line in ours.lines() {
+                    let kept_line = kept
+                        .iter()
+                        .any(|(f, w)| f == path && *w == line_owner(line));
+                    if !kept_line && seen.insert(line.to_owned()) {
+                        out.push_str(line);
+                        out.push('\n');
+                    }
+                }
                 let blob = hash_blob(dir, out)?;
                 with_index(&[
                     "update-index",
+                    "--add",
                     "--cacheinfo",
-                    &format!("100644,{blob},{file}"),
+                    &format!("100644,{blob},{path}"),
                 ])?;
             }
             with_index(&["write-tree"])
         })();
-        let _ = std::fs::remove_file(&index);
+        let _ = std::fs::remove_dir_all(&tmp);
         let tree = tree?;
-        let parent = git(dir, &["rev-parse", "--verify", "-q", PUSHED]).ok();
         if let Some(p) = &parent
             && git(dir, &["rev-parse", &format!("{p}^{{tree}}")])
                 .ok()
@@ -793,6 +818,11 @@ impl Backup {
         }
         if !lines.is_empty() {
             use std::io::Write;
+            // A torn last line must not swallow the first new entry.
+            let old = std::fs::read(self.kept_out_path()).unwrap_or_default();
+            if old.last().is_some_and(|b| *b != b'\n') {
+                lines.insert(0, '\n');
+            }
             let written = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -804,15 +834,19 @@ impl Backup {
             }
         }
         match self.push(dir, &head) {
-            Ok(pushed) => {
-                let _ = git(dir, &["update-ref", SCANNED, &head]);
+            Ok((pushed, local)) => {
+                // `local` is HEAD after any merge: the merged-in lines are the
+                // other writer's, already in the backup.
+                let _ = git(dir, &["update-ref", SCANNED, &local]);
                 Outcome::Pushed { head: pushed }
             }
             Err(error) => self.failed(error, now),
         }
     }
 
-    fn push(&mut self, dir: &Path, head: &str) -> Result<String, String> {
+    /// Push `head` (or its kept-out commit); the pushed commit and the local
+    /// HEAD it was made from.
+    fn push(&mut self, dir: &Path, head: &str) -> Result<(String, String), String> {
         let url = self.url();
         match git(dir, &["remote", "get-url", REMOTE]) {
             Ok(current) if current == url => {}
@@ -845,14 +879,15 @@ impl Backup {
         // gh signs the push in for github.com; never forced. A moved branch is
         // reconciled below and then pushed again from the merged commit.
         let helper = "credential.helper=!gh auth git-credential";
+        let mut auth: Vec<&str> = Vec::new();
+        if self.config.url.is_none() {
+            auth.extend(["-c", "credential.helper=", "-c", helper]);
+        }
         let mut head = head.to_owned();
         for _ in 0..=RECONCILE_ATTEMPTS {
             let commit = self.publish(dir, &head)?;
             let refspec = format!("{commit}:refs/heads/main");
-            let mut args: Vec<&str> = Vec::new();
-            if self.config.url.is_none() {
-                args.extend(["-c", "credential.helper=", "-c", helper]);
-            }
+            let mut args = auth.clone();
             args.extend(["push", "--quiet", REMOTE, &refspec]);
             match git(dir, &args) {
                 Ok(_) => {
@@ -860,13 +895,13 @@ impl Backup {
                     if commit != head {
                         git(dir, &["update-ref", PUBLISHED, &commit])?;
                     }
-                    return Ok(commit);
+                    return Ok((commit, head));
                 }
                 Err(push_error) => {
-                    // After a kept-out push the two histories share no commit
-                    // but the published one: merge from there.
+                    // After a kept-out push local history is never pushed again:
+                    // fetch, take the other writer's lines, publish on top.
                     let reconcile = match git(dir, &["rev-parse", "--verify", "-q", PUBLISHED]) {
-                        Ok(published) => reconcile_published(dir, &published),
+                        Ok(_) => reconcile_published(dir, &auth),
                         Err(_) => reconcile_remote(dir),
                     };
                     match reconcile {
@@ -963,14 +998,23 @@ impl Backup {
     }
 }
 
-/// A new path in a private (0700) directory of the temp dir, unique per call.
-fn private_temp(ext: &str) -> PathBuf {
+/// A new directory only this user can read (0700), unique per call; an
+/// existing path is never reused.
+fn private_temp() -> Result<PathBuf, String> {
     use std::os::unix::fs::DirBuilderExt;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!("optchat-backup-{}", std::process::id()));
-    let _ = std::fs::DirBuilder::new().mode(0o700).create(&dir);
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    dir.join(format!("{n}.{ext}"))
+    for _ in 0..8 {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir =
+            std::env::temp_dir().join(format!("optchat-backup-{}-{nanos}-{n}", std::process::id()));
+        if std::fs::DirBuilder::new().mode(0o700).create(&dir).is_ok() {
+            return Ok(dir);
+        }
+    }
+    Err("could not make a private temp directory".into())
 }
 
 /// `git hash-object -w --stdin`, fed from a thread so a full stdout pipe
@@ -1005,21 +1049,25 @@ fn hash_blob(dir: &Path, data: String) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-/// After a kept-out push: the lines another writer pushed since `published`
-/// (append-only, as in `merge_jsonl`) are added to the local export files and
-/// committed, so the next published commit holds both writers' memory.
-fn reconcile_published(dir: &Path, published: &str) -> Result<(), String> {
-    let _ = git(dir, &["fetch", "--quiet", REMOTE, "main"]);
-    let remote = git(dir, &["rev-parse", "--verify", "-q", PUSHED])?;
-    if git(dir, &["merge-base", "--is-ancestor", published, &remote]).is_err() {
-        return Err("the backup branch no longer holds the last published commit".into());
+/// After a kept-out push, a refused push: fetch the backup branch and add
+/// the lines it has that the local export files lack, as a local commit.
+/// `publish` then appends the local lines onto the fetched files, so neither
+/// writer's memory is replaced and nothing is reordered.
+fn reconcile_published(dir: &Path, auth: &[&str]) -> Result<(), String> {
+    if !git(dir, &["status", "--porcelain", "--", "main", "tree"])?.is_empty() {
+        return Err("export lines not committed yet; merging after the next commit".into());
     }
+    let mut fetch = auth.to_vec();
+    fetch.extend(["fetch", "--quiet", REMOTE, "main"]);
+    git(dir, &fetch)?;
+    let remote = git(dir, &["rev-parse", "--verify", "-q", PUSHED])?;
     let changed = git(
         dir,
         &[
             "diff",
             "--name-only",
-            published,
+            "--no-renames",
+            "HEAD",
             &remote,
             "--",
             "main",
@@ -1028,31 +1076,37 @@ fn reconcile_published(dir: &Path, published: &str) -> Result<(), String> {
     )?;
     let mut added = false;
     for path in changed.lines() {
-        let base = git_raw(dir, &["show", &format!("{published}:{path}")]).unwrap_or_default();
-        let theirs = git_raw(dir, &["show", &format!("{remote}:{path}")])
-            .map_err(|_| format!("merge conflict in {path}: one writer removed an export file"))?;
-        let Some(tail) = theirs
-            .strip_prefix(base.as_str())
-            .filter(|t| t.is_empty() || t.ends_with('\n'))
-        else {
-            return Err(format!(
-                "merge conflict in {path}: both writers changed existing export lines"
-            ));
-        };
-        let mut ours = std::fs::read_to_string(dir.join(path)).unwrap_or_default();
-        let seen: std::collections::HashSet<String> = ours.lines().map(str::to_owned).collect();
-        for line in tail.lines().filter(|l| !seen.contains(*l)) {
-            ours.push_str(line);
-            ours.push('\n');
-            added = true;
+        if git(dir, &["ls-tree", "--name-only", &remote, "--", path])?.is_empty() {
+            continue;
         }
-        if let Some(parent) = dir.join(path).parent() {
+        let theirs = git_raw(dir, &["show", &format!("{remote}:{path}")])?;
+        let mut ours = if git(dir, &["ls-tree", "--name-only", "HEAD", "--", path])?.is_empty() {
+            String::new()
+        } else {
+            git_raw(dir, &["show", &format!("HEAD:{path}")])?
+        };
+        if !ours.is_empty() && !ours.ends_with('\n') {
+            ours.push('\n');
+        }
+        let mut seen: std::collections::HashSet<String> = ours.lines().map(str::to_owned).collect();
+        let before = ours.len();
+        for line in theirs.lines() {
+            if seen.insert(line.to_owned()) {
+                ours.push_str(line);
+                ours.push('\n');
+            }
+        }
+        if ours.len() == before {
+            continue;
+        }
+        let file = dir.join(path);
+        if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("write merged export {path}: {e}"))?;
         }
-        std::fs::write(dir.join(path), ours)
-            .map_err(|e| format!("write merged export {path}: {e}"))?;
+        std::fs::write(&file, ours).map_err(|e| format!("write merged export {path}: {e}"))?;
         git(dir, &["add", "--", path])?;
+        added = true;
     }
     if added {
         git(
@@ -1067,9 +1121,10 @@ fn reconcile_published(dir: &Path, published: &str) -> Result<(), String> {
 /// and rule; none when clean or when gitleaks is missing or fails (the
 /// built-in scan runs anyway).
 fn gitleaks(dir: &Path, base: &str) -> Result<Vec<(String, String, String)>, String> {
-    // Unredacted, so each finding's line can be confirmed below; the report
-    // is private (0600) and removed at once, and no secret is ever printed.
-    let report = private_temp("json");
+    // Unredacted, so each finding's lines can be found below; the report is
+    // in a 0700 directory, removed at once, and no secret is ever printed.
+    let tmp = private_temp()?;
+    let report = tmp.join("report.json");
     let range = if base == EMPTY_TREE {
         "HEAD".to_owned()
     } else {
@@ -1091,49 +1146,50 @@ fn gitleaks(dir: &Path, base: &str) -> Result<Vec<(String, String, String)>, Str
         .arg(format!("--log-opts={range}"))
         .output();
     let Ok(out) = out else {
-        return Ok(Vec::new());
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Ok(Vec::new()); // gitleaks is not installed: the built-in scan runs
     };
-    if out.status.code() != Some(3) {
-        let _ = std::fs::remove_file(&report);
-        return Ok(Vec::new());
-    }
     let findings: Value = std::fs::read(&report)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or(Value::Null);
-    let _ = std::fs::remove_file(&report);
+    let _ = std::fs::remove_dir_all(&tmp);
+    match out.status.code() {
+        Some(0) => return Ok(Vec::new()),
+        Some(3) => {}
+        // A crash or a config error is no clean result: no push.
+        code => return Err(format!("gitleaks exited {code:?}")),
+    }
     let Some(all) = findings.as_array().filter(|a| !a.is_empty()) else {
-        // A finding gitleaks did not describe: hold the push rather than guess.
         return Err("gitleaks reported a finding without a report".into());
     };
-    // A finding whose line cannot be read back could not be kept out: no push.
-    all.iter()
-        .map(|f| {
-            let rule = f["RuleID"].as_str().unwrap_or("gitleaks").to_owned();
-            let file = f["File"].as_str().unwrap_or_default().to_owned();
-            let at = f["Commit"]
-                .as_str()
-                .filter(|c| !c.is_empty())
-                .unwrap_or("HEAD");
-            let n = f["StartLine"].as_u64().unwrap_or(0) as usize;
-            let secret = f["Secret"]
-                .as_str()
-                .and_then(|s| s.lines().next())
-                .unwrap_or("");
-            let text = git_raw(dir, &["show", &format!("{at}:{file}")])?;
-            let lines: Vec<&str> = text.lines().collect();
-            let holds = |l: &str| !secret.is_empty() && l.contains(secret);
-            let line = n
-                .checked_sub(1)
-                .and_then(|i| lines.get(i).copied())
-                .filter(|l| holds(l))
-                .or_else(|| lines.iter().copied().find(|l| holds(l)));
-            let what = line
-                .map(line_owner)
-                .ok_or("a gitleaks finding is on no line of its file")?;
-            Ok((file, what, rule))
-        })
-        .collect()
+    // Every line of the finding's file that holds its secret is kept out (the
+    // same secret may be in several messages); none found: no push.
+    let mut hits = Vec::new();
+    for f in all {
+        let rule = f["RuleID"].as_str().unwrap_or("gitleaks").to_owned();
+        let file = f["File"].as_str().unwrap_or_default().to_owned();
+        let at = f["Commit"]
+            .as_str()
+            .filter(|c| !c.is_empty())
+            .unwrap_or("HEAD");
+        let secret = f["Secret"]
+            .as_str()
+            .and_then(|s| s.lines().next())
+            .unwrap_or("");
+        let text = git_raw(dir, &["show", &format!("{at}:{file}")])?;
+        let before = hits.len();
+        for line in text
+            .lines()
+            .filter(|l| !secret.is_empty() && l.contains(secret))
+        {
+            hits.push((file.clone(), line_owner(line), rule.clone()));
+        }
+        if hits.len() == before {
+            return Err("a gitleaks finding is on no line of its file".into());
+        }
+    }
+    Ok(hits)
 }
 
 /// One trace line, `{"ts", "ev", ...}`, in `dir/YYYY-MM-DD.jsonl` (the

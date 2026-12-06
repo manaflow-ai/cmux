@@ -153,6 +153,16 @@ fn a_possible_secret_is_kept_out_and_the_rest_is_pushed() {
     assert!(git(&s.bare, &["show", "main:main/2026-10-06.jsonl"]).contains("third"));
     assert!(!everything(&s.bare).contains("ghp_"));
     assert_eq!(backup.run(&s.chat), Outcome::UpToDate);
+    // An entry whose day file is gone carries nothing and stops nothing.
+    let kept_path = s.config.allow.with_file_name("backup-kept-out.txt");
+    let kept = std::fs::read_to_string(&kept_path).unwrap() + "main/gone.jsonl\tmessage 5\n";
+    std::fs::write(&kept_path, kept).unwrap();
+    turn(
+        &s.chat,
+        &["hello", &token, "after", "third", "x"],
+        "turn:optchat:3:3",
+    );
+    assert!(matches!(backup.run(&s.chat), Outcome::Pushed { .. }));
     std::fs::write(&s.config.allow, "# a test token\n1\n").unwrap();
     turn(
         &s.chat,
@@ -240,10 +250,18 @@ fn a_second_writer_on_top_of_a_kept_out_push_is_merged_without_the_secret() {
         Backup::new(config).run(&second),
         Outcome::Pushed { .. }
     ));
-    // The first writer's next push merges it and still keeps the secret out.
+    // The first writer's next push merges it and still keeps the secret out;
+    // the backup only grows by appends, so no writer's lines are reordered.
+    let before = git(&s.bare, &["show", "main:main/2026-10-06.jsonl"]);
     turn(&s.chat, &["base", &token, "a", "b"], "turn:optchat:1:2");
     assert!(matches!(first.run(&s.chat), Outcome::Pushed { .. }));
     let pushed = git(&s.bare, &["show", "main:main/2026-10-06.jsonl"]);
+    assert!(pushed.starts_with(&before), "{before}\n---\n{pushed}");
+    let local = std::fs::read_to_string(s.chat.join("main/2026-10-06.jsonl")).unwrap();
+    assert!(
+        local.contains("second writer"),
+        "the local export learns the other writer's lines"
+    );
     assert!(
         pushed.contains("second writer") && pushed.contains(r#""text":"b""#),
         "{pushed}"
