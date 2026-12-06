@@ -74,6 +74,14 @@ pub(super) const GOAL_PERIOD: std::time::Duration = std::time::Duration::from_se
 /// the model moves the turn to its own period.
 pub(super) const FIRST_SIGN_PERIOD: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
+/// How long a turn adopted across a daemon restart is not judged (`watch_stalled_turn`, at most
+/// `stalledTurnEndMs`): its
+/// holds are not known at the new daemon's start, since the client that shows it has not
+/// attached again and its owner's turn may not be adopted yet. On 2026-11-30 the first pass
+/// after each daemon swap ended at once every overdue turn the old daemon held (up to 16 in
+/// one second), none between swaps.
+pub(super) const ADOPTED_HOLDS_KNOWN: std::time::Duration = std::time::Duration::from_secs(2 * 60);
+
 /// The longest a turn whose harness began its model request (`harness_beat`) may wait on that
 /// request with no word at all from its harness: no model sign, no retry, no new request. The
 /// request is open upstream (a provider or gateway slow to answer, Claude Code's own 10 minute
@@ -297,9 +305,17 @@ impl Hub {
         }
         session.heard_at.store(at, Ordering::Relaxed);
         // The model has not answered this prompt until its next sign (`inbox_admit.rs`
-        // `codex_unanswered`).
-        session.prompt_heard.store(session.heard.load(Ordering::SeqCst), Ordering::SeqCst);
-        session.stalled_recheck.store(0, Ordering::Relaxed);
+        // `codex_unanswered`); an adopted turn whose log shows its model after its start has
+        // answered, so it keeps its own period, not [`FIRST_SIGN_PERIOD`].
+        let heard = session.heard.load(Ordering::SeqCst);
+        let answered = heard_ms.zip(session.turn()).is_some_and(|(ms, t)| ms > t.started_at);
+        session.prompt_heard.store(heard.wrapping_sub(u64::from(answered)), Ordering::SeqCst);
+        // An adopted turn is judged once its holds are known again ([`ADOPTED_HOLDS_KNOWN`], at
+        // most the configured period, as a held turn's `RECHECK`).
+        let configured = self.config.try_read().ok().and_then(|c| c.stalled_turn_end());
+        let wait = configured.map_or(ADOPTED_HOLDS_KNOWN, |p| ADOPTED_HOLDS_KNOWN.min(p));
+        let settle = (now.max(0) as u64).saturating_add(wait.as_nanos() as u64);
+        session.stalled_recheck.store(heard_ms.map_or(0, |_| settle), Ordering::Relaxed);
         *session.stalled_counted.lock().unwrap_or_else(|e| e.into_inner()) =
             session.turn().map(|t| t.turn_id);
         session.stalled_gen.fetch_add(1, Ordering::SeqCst);
