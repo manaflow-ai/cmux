@@ -42,7 +42,7 @@ cu_call() {
     printf '%s\n' "$result" >&2
     return 1
   fi
-  jq -e '.result // .' <<<"$result"
+  printf '%s' "$result" | jq -e '.result // .'
 }
 
 file_target() {
@@ -56,7 +56,7 @@ file_target() {
 capture_menu() {
   local window="$1" photo="$2" args dismiss
   args="$(file_target "$window")"
-  args="$(jq -c '. + {delivery:"foreground",observe:false}' <<<"$args")"
+  args="$(printf '%s' "$args" | jq -c '. + {delivery:"foreground",observe:false}')"
   dismiss="$(jq -nc --arg window "$window" '{window_id:$window,delivery:"foreground",keys:"Escape",observe:false}')"
   cu_call click "$args" >/dev/null
   local status=0
@@ -113,15 +113,15 @@ PY
   window=""
   for ((i=0; i<20; i++)); do
     windows="$(cu_call list_windows "$app_filter")"
-    window="$(jq -r --argjson pid "$pid" '[.windows[] | select(.pid == $pid and .on_screen)] |
-      if length == 1 then .[0].window_id elif length == 0 then empty else error("expected one app window") end' <<<"$windows")"
+    window="$(printf '%s' "$windows" | jq -r --argjson pid "$pid" '[.windows[] | select(.pid == $pid and .on_screen)] |
+      if length == 1 then .[0].window_id elif length == 0 then empty else error("expected one app window") end')"
     [[ -n "$window" ]] && break
     sleep 1
   done
   [[ -n "$window" ]] || { echo "file-menu-look: no on-screen window for $bundle" >&2; exit 1; }
 
   args="$(file_target "$window")"
-  cu_call click "$(jq -c '. + {delivery:"background"}' <<<"$args")" | jq -er 'select(.menu.state == "menu_bar" and .menu.title == "File") | .tree' \
+  cu_call click "$(printf '%s' "$args" | jq -c '. + {delivery:"background"}')" | jq -er 'select(.menu.state == "menu_bar" and .menu.title == "File") | .tree' \
     >"$evidence/$name-menu-items.txt"
   if [[ -n "$display" ]]; then
     capture_menu "$window" "$evidence/$name-file-menu.png"
