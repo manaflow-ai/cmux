@@ -1512,6 +1512,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             layerCorrected = 0
             layerMoved = 0
         }
+        if layerCorrected == 0 {
+            // UIKit paid a cell's own sizing above the reader (`sized`) inside the layer's layout, with no
+            // layout correction announced: settled, and the pixel UIKit's snap left it short is put back in
+            // the same frame (stress run 47665098872, down-medium-sections mid-fling: `m+84.3,L+84.0`,
+            // pending 84.33 left owed, 0.67 pt).
+            let owed = ledger.pending
+            guard owed * layerMoved > 0, abs(owed - layerMoved) <= 0.5 else { return }
+            ledger.settle(layerMoved)
+            let short = owed - layerMoved
+            if abs(short) > 0.01, abs(short) <= pixel + 0.01 { correctOffset(by: short) }
+            return
+        }
         guard layerCorrected * layerMoved > 0 else { return }
         ledger.settle(abs(layerMoved) < abs(layerCorrected) ? layerMoved : layerCorrected)
     }
