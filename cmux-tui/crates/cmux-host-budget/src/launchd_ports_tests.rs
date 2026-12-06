@@ -32,68 +32,61 @@ fn a_shortened_count_reads_as_its_lowest() {
     assert_eq!(parse_top("PID #PORTS\n1   K\n"), None);
 }
 
-fn read(turn: Turn) -> u64 {
-    assert_eq!(turn.kill, None, "{turn:?}");
-    turn.read.expect("a read is due")
-}
-
 #[test]
 fn the_first_read_is_due_and_claims_the_slot() {
     let cache = Cache::new();
     let now = Instant::now();
     assert_eq!(cache.value(now), None);
-    read(cache.claim(now));
-    assert_eq!(cache.claim(now), Turn::default(), "one read at a time");
+    assert!(cache.claim(now).is_some());
+    assert_eq!(cache.claim(now), None, "one read at a time");
 }
 
 #[test]
 fn a_stored_reading_holds_for_the_read_interval() {
     let cache = Cache::new();
     let t0 = Instant::now();
-    let ticket = read(cache.claim(t0));
+    let ticket = cache.claim(t0).expect("due");
     cache.store(ticket, Some(5_891), t0);
     assert_eq!(cache.value(t0), Some(5_891));
-    assert_eq!(cache.claim(t0 + READ_EVERY - Duration::from_secs(1)), Turn::default());
-    read(cache.claim(t0 + READ_EVERY));
+    assert_eq!(cache.claim(t0 + READ_EVERY - Duration::from_secs(1)), None);
+    assert!(cache.claim(t0 + READ_EVERY).is_some());
 }
 
 #[test]
 fn a_failed_read_keeps_the_last_value_and_waits_the_interval() {
     let cache = Cache::new();
     let t0 = Instant::now();
-    let first = read(cache.claim(t0));
+    let first = cache.claim(t0).expect("due");
     cache.store(first, Some(60_000), t0);
     let t1 = t0 + READ_EVERY;
-    let second = read(cache.claim(t1));
+    let second = cache.claim(t1).expect("due");
     cache.store(second, None, t1);
     assert_eq!(cache.value(t1), Some(60_000));
-    assert_eq!(cache.claim(t1 + Duration::from_secs(1)), Turn::default());
+    assert_eq!(cache.claim(t1 + Duration::from_secs(1)), None);
 }
 
 #[test]
 fn a_value_with_no_good_read_since_goes_stale() {
     let cache = Cache::new();
     let t0 = Instant::now();
-    let ticket = read(cache.claim(t0));
+    let ticket = cache.claim(t0).expect("due");
     cache.store(ticket, Some(60_000), t0);
     assert_eq!(cache.value(t0 + STALE_AFTER - Duration::from_secs(1)), Some(60_000));
     assert_eq!(cache.value(t0 + STALE_AFTER), None);
 }
 
 #[test]
-fn a_hung_read_is_given_up_its_top_ended_and_the_next_read_waits_the_interval() {
+fn a_hung_read_is_given_up_and_the_next_read_waits_the_interval() {
     let cache = Cache::new();
     let t0 = Instant::now();
-    let hung = read(cache.claim(t0));
-    cache.spawned(hung, 4242);
-    assert_eq!(cache.claim(t0 + READ_TIMEOUT - Duration::from_secs(1)), Turn::default());
-    // Given up at the timeout: its top is ended, and it counts as a failed read at t0.
-    assert_eq!(cache.claim(t0 + READ_TIMEOUT), Turn { read: None, kill: Some(4242) });
-    assert_eq!(cache.claim(t0 + READ_TIMEOUT), Turn::default(), "killed once");
+    let hung = cache.claim(t0).expect("due");
+    assert_eq!(cache.claim(t0 + READ_TIMEOUT - Duration::from_secs(1)), None);
+    // Given up at the timeout: it counts as a failed read at t0, so no read starts yet.
+    assert_eq!(cache.claim(t0 + READ_TIMEOUT), None);
     // Its late answer changes nothing; the next read starts on time.
     cache.store(hung, Some(1), t0 + READ_TIMEOUT);
     assert_eq!(cache.value(t0 + READ_TIMEOUT), None);
-    let next = read(cache.claim(t0 + READ_EVERY));
+    let next = cache.claim(t0 + READ_EVERY).expect("due");
     cache.store(next, Some(5_900), t0 + READ_EVERY);
     assert_eq!(cache.value(t0 + READ_EVERY), Some(5_900));
 }
@@ -102,11 +95,18 @@ fn a_hung_read_is_given_up_its_top_ended_and_the_next_read_waits_the_interval() 
 fn a_late_answer_never_ends_the_read_after_it() {
     let cache = Cache::new();
     let t0 = Instant::now();
-    let hung = read(cache.claim(t0));
+    let hung = cache.claim(t0).expect("due");
     let t1 = t0 + READ_EVERY;
-    assert_eq!(cache.claim(t1), Turn { read: Some(hung + 1), kill: None });
+    assert_eq!(cache.claim(t1), Some(hung + 1));
     cache.store(hung, Some(1), t1);
-    assert_eq!(cache.claim(t1), Turn::default(), "the newer read still runs");
+    assert_eq!(cache.claim(t1), None, "the newer read still runs");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn top_reads_launchds_count_on_this_mac() {
+    let ports = read_top().expect("top answers for pid 1");
+    assert!(ports > 0 && ports < PORT_CAP, "{ports}");
 }
 
 #[test]
