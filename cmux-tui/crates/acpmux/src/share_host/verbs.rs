@@ -51,7 +51,8 @@ pub(crate) fn start(call: Call<'_>, own_id: &str, to: &str, view_only: bool) -> 
     let viewer = device(call, own_id, to)?;
     let scope = if view_only { "view" } else { "full" };
     let body = json!({"hostId": own_id, "viewerId": viewer.id, "scope": scope});
-    let answer = call("POST", "/v1/sessions", Some(&body)).map_err(|e| explain(e, &viewer.name))?;
+    let answer = call("POST", "/v1/sessions", Some(&body))
+        .map_err(|e| explain(e, "This device", &viewer.name))?;
     Ok(record(answer.get("session").unwrap_or(&Value::Null)))
 }
 
@@ -72,12 +73,12 @@ pub(crate) fn move_share(
 ) -> Res<Value> {
     let id = session_id(call, session)?;
     let target = device(call, own_id, to)?;
-    let key = match side {
-        Side::Viewer => "viewerId",
-        Side::Host => "hostId",
+    let (key, host, viewer) = match side {
+        Side::Viewer => ("viewerId", "The current host", target.name.as_str()),
+        Side::Host => ("hostId", target.name.as_str(), "the current viewer"),
     };
     let answer = call("POST", &format!("/v1/sessions/{id}/move"), Some(&json!({key: target.id})))
-        .map_err(|e| explain(e, &target.name))?;
+        .map_err(|e| explain(e, host, viewer))?;
     Ok(record(answer.get("session").unwrap_or(&Value::Null)))
 }
 
@@ -197,19 +198,21 @@ pub(crate) fn pick_session(ids: &[&str], session: &str) -> Result<String, String
     }
 }
 
-/// The hub's refusal in a person's words, naming `device`.
+/// The hub's pushed-share checks describe the proposed host and its permission for the viewer.
 fn explain(
     e: Box<dyn std::error::Error + Send + Sync>,
-    device: &str,
+    host: &str,
+    viewer: &str,
 ) -> Box<dyn std::error::Error + Send + Sync> {
     let Some(h) = e.downcast_ref::<HubError>() else { return e };
-    let device = cmux_hub_host::printable(device);
+    let host = cmux_hub_host::printable(host);
+    let viewer = cmux_hub_host::printable(viewer);
     match h.code.as_str() {
-        "host_offline" => format!("{device} is offline").into(),
-        "not_shared" => format!("{device} does not share its screen").into(),
-        "permission_none" => format!("{device} does not let this device in").into(),
+        "host_offline" => format!("{host} is offline").into(),
+        "not_shared" => format!("{host} does not share its screen").into(),
+        "permission_none" => format!("{host} does not let {viewer} view its screen").into(),
         "needs_approval" => format!(
-            "this needs {device}'s person to allow it first; a share never asks on the way (device hub {})",
+            "{host} must allow {viewer} first; start a request from the viewer (device hub {})",
             h.status
         )
         .into(),
