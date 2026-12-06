@@ -171,14 +171,13 @@ import Testing
         #expect(m.pinnedRowHeight == m.listRowHeight, "\(setting): pinned row \(m.pinnedRowHeight), workspace row \(m.listRowHeight)")
         #expect(m.pinnedTitle == tokens.titleSize, "\(setting): pinned title \(m.pinnedTitle), token \(tokens.titleSize)")
         #expect(m.pinnedTitle == m.listTitle, "\(setting): pinned title \(m.pinnedTitle), workspace title \(m.listTitle)")
-        // The pinned row's glyph fills the one optical side (Lawrence 2026-11-09, one icon size). A density with its own
-        // icon column draws a workspace favicon's bitmap at the tab's icon box (Lucas 2026-11-14: a row's icon is its
-        // tab's size); the others draw it 4/3 its optical side, so its ink, not its margin, fills that side.
-        // A favicon takes its tab's size (#49583), its bitmap that side's box.
-        let (box, optical, favicon) = Self.at(setting) {
-            (SidebarStyle.rowFaviconOptics.box, SidebarStyle.rowGlyphOpticalSide, SidebarStyle.rowFaviconOpticalSide)
-        }
-        #expect(abs(m.pinnedGlyph - optical) <= 0.5, "\(setting): pinned icon \(m.pinnedGlyph), optical side \(optical)")
+        // A density with its own icon column draws a workspace favicon's bitmap at the tab's icon box (Lucas 2026-11-14: a
+        // row's icon is its tab's size); the others draw it 4/3 its optical side, so its ink, not its margin, fills that
+        // side. A favicon takes its tab's size (#49583), its bitmap that side's box. A pinned favicon is the picture its
+        // list row draws, at the list row's bitmap side (Lawrence 2026-12-04: it drew at the line glyphs' side, smaller
+        // than the same favicon one row down).
+        let (box, favicon) = Self.at(setting) { (SidebarStyle.rowFaviconOptics.box, SidebarStyle.rowFaviconOpticalSide) }
+        #expect(abs(m.pinnedGlyph - m.listGlyph) <= 0.5, "\(setting): pinned favicon \(m.pinnedGlyph), its list row's \(m.listGlyph)")
         if let box {
             #expect(abs(m.listGlyph - box) <= 0.5, "\(setting): workspace favicon \(m.listGlyph), the tab's icon box \(box)")
         } else {
@@ -187,15 +186,15 @@ import Testing
         }
     }
 
-    /// At an app density with its own icon column a workspace favicon is the tab's icon box and the pinned glyph keeps
-    /// the one optical side (Lucas 2026-11-14: a row's icon is its tab's size).
+    /// At an app density with its own icon column a workspace favicon is the tab's icon box (Lucas 2026-11-14: a row's
+    /// icon is its tab's size), and so is a pinned row's favicon (Lawrence 2026-12-04).
     @Test(arguments: iconColumnSettings)
     func aRowAtAnIconColumnDensityDrawsTheTabsBox(_ setting: Setting) throws {
         let m = try Self.measure(setting)
-        let (box, optical) = Self.at(setting) { (SidebarStyle.rowFaviconOptics.box, SidebarStyle.rowGlyphOpticalSide) }
+        let box = Self.at(setting) { SidebarStyle.rowFaviconOptics.box }
         let tabBox = try #require(box, "\(setting): no icon box")
         #expect(abs(m.listGlyph - tabBox) <= 0.5, "\(setting): workspace favicon \(m.listGlyph), the tab's icon box \(tabBox)")
-        #expect(abs(m.pinnedGlyph - optical) <= 0.5, "\(setting): pinned icon \(m.pinnedGlyph), optical side \(optical)")
+        #expect(abs(m.pinnedGlyph - tabBox) <= 0.5, "\(setting): pinned favicon \(m.pinnedGlyph), the tab's icon box \(tabBox)")
     }
 
     /// The card the pinned row opens takes its sizes from ``SidebarRowTokens/hoverCard``.
