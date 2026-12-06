@@ -57,6 +57,12 @@ current one on each connect. The control plane takes it when `CLOUD_TS_JWT_ISSUE
 `CLOUD_TS_JWT_JWKS_URL` name cmux's identity provider. A signed-out cmux fails the prompt with "Sign in to cmux to
 use Cloud v2".
 
+Included models (cmux NEXT Plus, Pro and Max, on by default): the bridge also hands each minted account token to the
+model route (`model-route` `account.token`), so a Claude chat with no login of its own runs on the models the
+person's plan includes, through the cmux platform's router, counted in the plan's credits (DESIGN.md "Model
+route"). A control plane that trusts cmux's identity sets `CLOUD_TS_INCLUDED_UPSTREAM` to the same platform's
+`https://<platform>/v1/inference`. A fixed `CMUX_CLOUD_V2_TOKEN` (an API token) hands nothing on.
+
 State on 2026-12-02: the setting row, its strings, the schema export, the daemon code and its unit tests are
 written; the daemon code is **not compiled or run** (this Mac refuses local cargo builds), so the setting and
 `CMUX_CLOUD_V2=1` are unproven in an app. No shipped app carries a compiled bridge yet. What turns v2 on in an app

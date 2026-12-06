@@ -404,11 +404,11 @@ final class LinkOpener {
                 (source.workspace?.panes[id] ?? source).newTerminalTab(cwd: path)
                 done()
             case .besideDock:
-                source.workspace?.newColumn(after: source.layoutPaneID, options: SpawnOptions(cwd: path, workspace: source.workspace?.workspace.key))
+                source.workspace?.newColumn(after: source.layoutPaneID, options: SpawnOptions(cwd: path, size: source.workspace.flatMap { workspaceProjectedNewColumnTerminalSize($0, after: source.layoutPaneID) }, workspace: source.workspace?.workspace.key))
                 done()
             case .dockChat:
                 // The chat docks and leaves the folder's terminal in its pane, in one daemon commit.
-                let spawn = SpawnOptions(cwd: path, workspace: source.workspace?.workspace.key)
+                let spawn = SpawnOptions(cwd: path, size: source.newTerminalSize, workspace: source.workspace?.workspace.key)
                 ChatColumnPlacement.route(from: source, respawn: .terminal(spawn), services: source.services)?.newTerminalTab(cwd: path)
                 done()
             case .splitRight, .newColumn:

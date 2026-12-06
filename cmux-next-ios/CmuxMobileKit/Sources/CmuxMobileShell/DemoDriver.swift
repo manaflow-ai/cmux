@@ -27,7 +27,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "home-pull-refresh", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "home-pull-refresh", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -79,6 +79,7 @@ struct DemoDriver {
             store.teams = teams.map { var team = $0; team.macs = []; return team }
             store.isOffline = false
             store.teamDataState = .loading
+            LaunchBandMeter.note("team-loading")
             try? await Task.sleep(for: .seconds(2.5))
             let macIDs = teams.flatMap(\.macs).map(\.id)
             store.accountMacCount = macIDs.count
@@ -90,13 +91,16 @@ struct DemoDriver {
             store.tracksMacData = true
             store.teams = teams
             store.teamDataState = .loaded
+            LaunchBandMeter.note("macs-known")
             try? await Task.sleep(for: .seconds(2.5))
             // The Mac line (#48947): an offline Mac's rows arrive first, folded under its line, while
             // the online Mac's list still loads, so the list's own loading rows take over from the page's.
             let offline = Set(teams.flatMap(\.macs).filter { !$0.isOnline }.map(\.id))
             store.workspaces = rows.filter { offline.contains($0.macID) }
+            LaunchBandMeter.note("mac-line")
             try? await Task.sleep(for: .seconds(2.5))
             store.workspaces = rows
+            LaunchBandMeter.note("rows")
             for id in macIDs {
                 store.macData[id]?.handle(.received(count: rows.filter { $0.macID == id }.count))
             }
@@ -168,8 +172,10 @@ struct DemoDriver {
             shell.settings.tailscaleFallback = true
             await pause(2)
         case "home-pull-refresh":
-            // Home's pull to refresh (the user, 2026-11-23): a live list of eight Chiefs.
-            MacHomeFeed.shared.seedStressRows(count: 8, macID: "mac-studio")
+            // Home's pull to refresh (the user, 2026-11-23): a live list of eight Chiefs, four pinned.
+            // `CMUX_MOBILE_HOME_PULL_ROWS=N`: N rows, none pinned (Aziz's Home of one Chief row).
+            let rows = ProcessInfo.processInfo.environment["CMUX_MOBILE_HOME_PULL_ROWS"].flatMap { Int($0) }
+            MacHomeFeed.shared.seedStressRows(count: rows ?? 8, macID: "mac-studio", pinned: rows == nil ? 4 : 0)
             shell.store.tracksMacData = true
             shell.store.macConnection["mac-studio"] = .connected
             shell.tab = .home
@@ -449,8 +455,10 @@ struct DemoDriver {
             await pause(1.2)
             shell.terminalTabs.model(forTabID: "t-zsh")?.toggleKeyboard()
         case "tab-chip-menu": await tabChipMenu()
+        case "swipe-between-tabs": await swipeBetweenTabs()
         case _ where Self.feedClosedTabsNames.contains(name): await feedClosedTabs(name)
         case _ where Self.pageNoticeNames.contains(name): await pageNotice(name)
+        case _ where Self.updatingToastNames.contains(name): await updatingToast(name)
         case _ where Self.macStartingNames.contains(name): await macStarting(name)
         case _ where Self.offlineReasonNames.contains(name): await offlineReasons(name)
         default: break

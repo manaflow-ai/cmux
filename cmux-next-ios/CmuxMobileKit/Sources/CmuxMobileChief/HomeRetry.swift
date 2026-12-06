@@ -21,6 +21,37 @@ struct HomeRetryAction {
     }
 }
 
+/// One Home retry at a time. A retry asked for while one runs (a pull to refresh while Home's own
+/// retry on arriving still dials the Mac) starts nothing: it waits for the running one and ends with
+/// it, so the pull's wheel turns until the Mac has answered instead of shrinking away at once (Aziz,
+/// 2026-12-05: Mail's refresh holds while it connects and checks). Cancelling the retry that started
+/// it cancels the work; one that only waits stops waiting.
+@MainActor
+final class HomeRetryRun {
+    private var running: Task<Void, Never>?
+    /// Times `run` started work (tests).
+    private(set) var started = 0
+
+    var isRunning: Bool { running != nil }
+
+    /// Returns when the running retry ends (at once with none).
+    func waitForRunning() async {
+        await running?.value
+    }
+
+    func run(_ work: @escaping @MainActor () async -> Void) async {
+        if let running {
+            await running.value
+            return
+        }
+        started += 1
+        let task = Task { @MainActor in await work() }
+        running = task
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        running = nil
+    }
+}
+
 /// The screen owns the task; this state only publishes the latest load's result.
 ///
 /// A conversation that was open keeps showing when the Mac's link drops
