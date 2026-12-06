@@ -17,25 +17,70 @@ public nonisolated struct MemoryPressureOwner: Sendable, Equatable {
     var eventValue: String { "\(name):\(footprintMegabytes)" }
 }
 
+/// How a cmux process ended out of memory: killed by jetsam (the kernel's out-of-memory killer), or ended with
+/// no signal, exception or quit while the kernel reported memory pressure (SIGKILL from Force Quit in the
+/// "Your system has run out of application memory" window leaves no other record).
+public nonisolated struct MemoryExit: Sendable, Equatable {
+    /// The process (`cmux`, `cmux Helper (Renderer)`): an executable name, never a path.
+    public var process: String
+    /// Jetsam's reason (`low-swap`, `per-process-limit`, `vm-pageshortage`); nil without a jetsam record.
+    public var jetsamReason: String?
+    /// Its lifetime peak physical footprint, in megabytes; nil when unknown.
+    public var peakFootprintMegabytes: Int?
+    /// How long it ran, in seconds: awake time from a jetsam record, else launch to the last run marker write.
+    public var uptimeSeconds: Int?
+    /// The last memory pressure level the app saw (`warning`, `critical`); nil at normal or unknown.
+    public var memoryPressure: String?
+    /// The other cmux processes the same jetsam record killed or named largest (`name:MB`).
+    public var others: [String]
+
+    public init(process: String, jetsamReason: String? = nil, peakFootprintMegabytes: Int? = nil, uptimeSeconds: Int? = nil,
+                memoryPressure: String? = nil, others: [String] = []) {
+        self.process = process
+        self.jetsamReason = jetsamReason
+        self.peakFootprintMegabytes = peakFootprintMegabytes
+        self.uptimeSeconds = uptimeSeconds
+        self.memoryPressure = memoryPressure
+        self.others = Array(others.prefix(8))
+    }
+}
+
 /// The bounded, privacy-safe payload sent for a memory incident.
 public nonisolated struct MemoryPressureReport: Sendable, Equatable {
     public enum Kind: String, Sendable, Equatable {
         case warning
         case critical
         case highFootprint = "high_footprint"
+        /// The app's previous run ended with no signal, exception or quit, under memory pressure or after a high
+        /// footprint, and no jetsam record names it.
         case previousOOM = "previous_oom"
+        /// Jetsam killed a cmux process (the app's previous run, the daemon, a host, a Chromium helper).
+        case jetsamKill = "jetsam_kill"
+        /// The system ran out of memory and a cmux process held the most of it; jetsam killed others.
+        case jetsamLargest = "jetsam_largest"
     }
 
     public let kind: Kind
     public let footprintMegabytes: Int
     public let topOwners: [MemoryPressureOwner]
     public let uptimeNanos: UInt64
+    /// The ended (or largest) process, for ``Kind/previousOOM``, ``Kind/jetsamKill`` and ``Kind/jetsamLargest``.
+    public let exit: MemoryExit?
 
-    public init(kind: Kind, footprintMegabytes: Int, topOwners: [MemoryPressureOwner], uptimeNanos: UInt64) {
+    public init(kind: Kind, footprintMegabytes: Int, topOwners: [MemoryPressureOwner], uptimeNanos: UInt64,
+                exit: MemoryExit? = nil) {
         self.kind = kind
         self.footprintMegabytes = max(0, footprintMegabytes)
         self.topOwners = Array(topOwners.prefix(8))
         self.uptimeNanos = uptimeNanos
+        self.exit = exit
+    }
+
+    /// The report for `exit`, its footprint at the end (or at the last record), its uptime as ``uptimeNanos``.
+    public init(kind: Kind, footprintMegabytes: Int, exit: MemoryExit) {
+        let nanos = UInt64(max(0, exit.uptimeSeconds ?? 0)).multipliedReportingOverflow(by: 1_000_000_000)
+        self.init(kind: kind, footprintMegabytes: footprintMegabytes, topOwners: [],
+                  uptimeNanos: nanos.overflow ? .max : nanos.partialValue, exit: exit)
     }
 
     /// The event at the Sentry capture boundary. The reporter's normal
@@ -49,13 +94,23 @@ public nonisolated struct MemoryPressureReport: Sendable, Equatable {
         mechanism.handled = true
         exception.mechanism = mechanism
         event.exceptions = [exception]
-        event.fingerprint = ["memory-pressure", kind.rawValue]
-        event.tags = ["memory_event": kind.rawValue]
-        event.extra = [
+        event.fingerprint = ["memory-pressure", kind.rawValue] + (exit.map { [$0.process] } ?? [])
+        var tags = ["memory_event": kind.rawValue]
+        var extra: [String: Any] = [
             "footprint_mb": footprintMegabytes,
             "top_owners": topOwners.map(\.eventValue),
             "uptime_nanos": uptimeNanos,
         ]
+        if let exit {
+            tags["process"] = exit.process
+            if let reason = exit.jetsamReason { tags["jetsam_reason"] = reason }
+            if let pressure = exit.memoryPressure { tags["memory_pressure"] = pressure }
+            if let peak = exit.peakFootprintMegabytes { extra["peak_footprint_mb"] = peak }
+            if let uptime = exit.uptimeSeconds { extra["uptime_seconds"] = uptime }
+            if !exit.others.isEmpty { extra["other_processes"] = exit.others }
+        }
+        event.tags = tags
+        event.extra = extra
         return event
     }
 }
@@ -141,7 +196,8 @@ public final class MemoryPressureReporter: Sendable {
     private let isEnabled: @Sendable () -> Bool
     private let sink: Sink
     private let limiter: Mutex<MemoryPressureRateLimiter>
-    private let highFootprintMegabytes: Int
+    /// The footprint that counts as high (`CMUX_NEXT_MEMORY_FOOTPRINT_MB`, else 4 GB).
+    let highFootprintMegabytes: Int
     private let uptime: @Sendable () -> UInt64
     #if DEBUG || CMUX_BENCH_HOOKS
     // Lock carve-out: counted on the main actor (each level handed out), read by the debug socket. O(1) sections.
@@ -177,18 +233,22 @@ public final class MemoryPressureReporter: Sendable {
     /// - Parameters:
     ///   - events: The app's memory pressure events.
     ///   - sample: Samples the footprint (off the main thread); a test passes its own.
+    ///   - onLevel: Main-actor work for each level too (the app rewrites the run marker's context, which keeps it).
     /// - Returns: The registration; keep it in a stored property.
     public func follow(_ events: MemoryPressureEvents,
-                       sample: @escaping @Sendable () -> MemoryPressureSnapshot = { MemoryPressureSnapshot.current() })
+                       sample: @escaping @Sendable () -> MemoryPressureSnapshot = { MemoryPressureSnapshot.current() },
+                       onLevel: @escaping @MainActor @Sendable (MemoryPressureLevel) -> Void = { _ in })
         -> MainActorHandlerRegistration<MemoryPressureLevel> {
         #if DEBUG || CMUX_BENCH_HOOKS
         // A level injected through the debug override (`debug.hibernation.pressure`) is no kernel reading: it is
         // counted and sampled like one, and never sent as a report.
         let injection = events.debugOverride
         return events.observe { [weak self, weak injection] level in
+            let reports = injection?.injected == nil
+            // An injected level is no kernel reading: the run marker never keeps it.
+            if reports { onLevel(level) }
             guard let self else { return }
             handed.withLock { $0 += 1 }
-            let reports = injection?.injected == nil
             Task.detached(priority: .utility) {
                 let snapshot = sample()
                 if reports { self.note(level: level, snapshot: snapshot) }
@@ -196,6 +256,7 @@ public final class MemoryPressureReporter: Sendable {
         }
         #else
         events.observe { [weak self] level in
+            onLevel(level)
             guard let self else { return }
             Task.detached(priority: .utility) { self.note(level: level, snapshot: sample()) }
         }
@@ -215,12 +276,14 @@ public final class MemoryPressureReporter: Sendable {
                                          topOwners: snapshot.topOwners, uptimeNanos: snapshot.uptimeNanos))
     }
 
-    /// Reports a signal-less, high-footprint previous run discovered at launch.
+    /// Reports how the app's previous run ended out of memory, found at launch (``MemoryExit``).
     @discardableResult
-    public func notePreviousOOM(_ snapshot: MemoryPressureSnapshot) -> Bool {
-        send(MemoryPressureReport(kind: .previousOOM, footprintMegabytes: snapshot.footprintMegabytes,
-                                  topOwners: snapshot.topOwners, uptimeNanos: snapshot.uptimeNanos))
+    public func notePreviousExit(_ report: MemoryPressureReport) -> Bool {
+        send(report)
     }
+
+    /// Crash reports are on this launch: false with the crash-report opt-out, so nothing is read or sent.
+    public var isReporting: Bool { isEnabled() }
 
     private func send(_ report: MemoryPressureReport) -> Bool {
         guard isEnabled() else { return false }
