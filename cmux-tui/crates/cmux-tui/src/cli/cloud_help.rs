@@ -163,7 +163,7 @@ const GROUPS: &[Group] = &[
         verbs: &[
             verb(
                 "exec",
-                "{target} --command COMMAND",
+                "{target} --command COMMAND [--timeout-ms MS]",
                 "Run a command; answers exit_code, stdout, stderr",
                 "コマンドを実行し、exit_code、stdout、stderr を返す",
             ),
@@ -1033,6 +1033,8 @@ Piped stdin reaches the command, binary included (up to 16 MiB), so this copies 
 --stdin waits for a slow pipe; --no-stdin never reads stdin. Without either, stdin is read
 when it is not a terminal and has data within a second. A larger file: scp
 (`cmux cloud prepare-scp --help`).
+The command stops after 25 s; --timeout-ms MS gives it up to 300000 (5 minutes):
+  cmux vm exec dev --timeout-ms 120000 -- make test
 ";
 
 #[cfg(unix)]
@@ -1044,6 +1046,8 @@ const EXEC_NOTE_JA: &str = "\
 --stdin は遅いパイプを待ち、--no-stdin は標準入力を読みません。どちらもなければ、端末でなく
 1 秒以内にデータがある標準入力を読みます。もっと大きいファイルは scp で
 （`cmux cloud prepare-scp --help`）。
+コマンドは 25 秒で止まります。--timeout-ms MS で最大 300000（5 分）まで延ばせます:
+  cmux vm exec dev --timeout-ms 120000 -- make test
 ";
 
 /// The short spelling's usage (vm_short.rs): the VM by name or id, or none when you have one.
@@ -1053,7 +1057,9 @@ fn short_usage(name: &str, verb: &Verb) -> String {
     let flags = flags.trim();
     match name {
         "ls" | "list" => format!("cmux vm {name}"),
-        "exec" => "cmux vm exec [NAME|ID] [--stdin|--no-stdin] -- COMMAND...".to_owned(),
+        "exec" => {
+            "cmux vm exec [NAME|ID] [--stdin|--no-stdin] [--timeout-ms MS] -- COMMAND...".to_owned()
+        }
         "rename" => "cmux vm rename [NAME|ID] NEW_NAME".to_owned(),
         // `--all`: every running VM (vm_short.rs `pause_all`).
         "pause" | "shutdown" => format!("cmux vm {name} [NAME|ID | --all]"),
