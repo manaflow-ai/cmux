@@ -73,52 +73,121 @@ fn gesture_refused(checked: Checked) {
     assert_eq!(spend.as_deref(), Some("native-ticket"));
 }
 
+/// cmux#74936: a question's answer is the person's reply to the agent and goes like a Send. A key
+/// press (the card's number keys, Return on a row, ⌘↩) or no gesture at all passes it, the host's
+/// ticket verifier is never asked, and a ticket that would not redeem refuses nothing.
 #[test]
-fn raw_key_and_ticket_stay_closed_but_verified_click_and_return_are_single_use() {
+fn a_question_answer_needs_no_click_and_no_verified_ticket() {
     with_state(|state| {
         let frame = answer();
-        gesture_refused(check_frame(&frame.to_string(), state));
-        for origin in [AnswerTicketOrigin::Click, AnswerTicketOrigin::QuestionReturn] {
-            let mut host = ticket(&frame, origin);
-            let Checked::Frame { frame: checked, facts } =
+        let Checked::Frame { frame: checked, facts } = check_frame(&frame.to_string(), state)
+        else {
+            panic!("a question's answer was refused for want of a click")
+        };
+        assert!(
+            facts.question_answer && facts.needs_gesture && !facts.needs_click && !facts.free()
+        );
+        assert_eq!(facts.redeemed_answer, None);
+        assert_eq!(facts.ticket.as_deref(), Some("native-ticket"));
+        assert!(checked["params"].get("_meta").is_none());
+        assert_eq!(facts.to_json()["question_answer"], true);
+        for mismatch in ["none", "approval_or_freshness", "answer", "session", "unknown_ticket"] {
+            let mut host = ticket(&frame, AnswerTicketOrigin::QuestionReturn);
+            match mismatch {
+                "approval_or_freshness" => host.valid = false,
+                "answer" => {
+                    host.pick.params.as_mut().unwrap().insert("answers".into(), json!("other"));
+                }
+                "session" => host.session = "other".into(),
+                "unknown_ticket" => host.available = false,
+                _ => {}
+            }
+            let Checked::Frame { facts, .. } =
                 check_frame_with_answer_tickets(&frame.to_string(), state, &mut host)
             else {
-                panic!("verified native answer refused")
+                panic!("{mismatch}: a question's answer was refused")
             };
-            assert_eq!(facts.redeemed_answer, Some(origin));
-            assert!(facts.needs_click && facts.needs_gesture && !facts.free());
-            assert_eq!(facts.ticket.as_deref(), Some("native-ticket"));
-            assert!(checked["params"].get("_meta").is_none());
-            gesture_refused(check_frame_with_answer_tickets(&frame.to_string(), state, &mut host));
-            assert_eq!(host.attempts, 2);
+            assert!(facts.question_answer && !facts.needs_click, "{mismatch}");
+            assert_eq!(host.attempts, 0, "{mismatch}: no ticket is redeemed for a question");
         }
     });
 }
 
+/// A tool permission's allow keeps the click rule: a key and a raw ticket stay closed, only a
+/// verified native click or Return redeems once.
 #[test]
-fn failed_host_validation_and_changed_answer_or_session_never_supply_input() {
-    with_state(|state| {
-        for mismatch in ["approval_or_freshness", "answer", "session", "unknown_ticket"] {
-            let frame = answer();
-            let mut host = ticket(&frame, AnswerTicketOrigin::QuestionReturn);
-            match mismatch {
-                "approval_or_freshness" => host.valid = false,
-                "answer" => host
-                    .pick
-                    .params
-                    .as_mut()
-                    .unwrap()
-                    .insert("answers".into(), json!("other-digest"))
-                    .map(|_| ())
-                    .unwrap(),
-                "session" => host.session = "other".into(),
-                _ => host.available = false,
-            }
-            gesture_refused(check_frame_with_answer_tickets(&frame.to_string(), state, &mut host));
-            assert!(!host.available);
-            assert_eq!(host.attempts, 1);
+fn a_tool_permission_allow_still_needs_a_verified_click() {
+    let scope = PaneSessions::new();
+    scope.add("own");
+    let options = PermissionOptions::new();
+    options.observe(json!({"method":"_acpmux/permission_pending", "params":{
+        "permissionId":"p2", "request":{
+            "options":[{"optionId":"yes", "kind":"allow_once"}, {"optionId":"no", "kind":"reject_once"}],
+            "toolCall":{"title":"rm -rf build"}
         }
-    });
+    }}).as_object().unwrap(), None);
+    let state = FrameState {
+        is_first: false,
+        local_app_token: None,
+        mode_fields: None,
+        remote_wire: false,
+        gesture: Gesture::Key,
+        scope: &scope,
+        options: &options,
+    };
+    let frame = json!({"jsonrpc":"2.0", "id":8, "method":"_acpmux/permission_respond", "params":{
+        "sessionId":"own", "permissionId":"p2", "optionId":"yes", "_meta":{"cmuxGesture":"native-ticket"}
+    }});
+    gesture_refused(check_frame(&frame.to_string(), &state));
+    let mut host = ticket(&frame, AnswerTicketOrigin::Click);
+    let Checked::Frame { facts, .. } =
+        check_frame_with_answer_tickets(&frame.to_string(), &state, &mut host)
+    else {
+        panic!("verified native click refused")
+    };
+    assert!(!facts.question_answer && facts.needs_click);
+    assert_eq!(facts.redeemed_answer, Some(AnswerTicketOrigin::Click));
+    gesture_refused(check_frame_with_answer_tickets(&frame.to_string(), &state, &mut host));
+}
+
+/// A card the daemon raises for the person alone (a folder trust, a chat move) draws as a question
+/// but is no question here: it keeps the click rule, and `answers` to it are refused.
+#[test]
+fn a_person_card_keeps_the_click_and_takes_no_answers() {
+    for card in [json!({"trust": {"cwd": "/w"}}), json!({"moveAsk": {"askId": "m1"}})] {
+        let scope = PaneSessions::new();
+        scope.add("own");
+        let options = PermissionOptions::new();
+        let mut acpmux = card.clone();
+        acpmux["question"] =
+            json!({"harness": "acp", "items": [{"id": "choice", "prompt": "Trust /w?"}]});
+        options.observe(json!({"method":"_acpmux/permission_pending", "params":{
+            "permissionId":"p3", "request":{
+                "options":[{"optionId":"yes", "kind":"allow_once"}, {"optionId":"no", "kind":"reject_once"}],
+                "toolCall":{"_meta":{"acpmux": acpmux}}
+            }
+        }}).as_object().unwrap(), None);
+        assert_eq!(options.question_keys("p3"), None, "{card}");
+        let state = FrameState {
+            is_first: false,
+            local_app_token: None,
+            mode_fields: None,
+            remote_wire: false,
+            gesture: Gesture::Key,
+            scope: &scope,
+            options: &options,
+        };
+        let pick = json!({"jsonrpc":"2.0", "id":9, "method":"_acpmux/permission_respond", "params":{
+            "sessionId":"own", "permissionId":"p3", "optionId":"yes", "_meta":{"cmuxGesture":"native-ticket"}
+        }});
+        gesture_refused(check_frame(&pick.to_string(), &state));
+        let mut forged = pick.clone();
+        forged["params"]["answers"] = json!({"choice": "yes"});
+        let Checked::Refuse { refused, .. } = check_frame(&forged.to_string(), &state) else {
+            panic!("answers to a person card passed: {card}")
+        };
+        assert_eq!(refused.refusal, Refusal::IntentInvalid, "{card}");
+    }
 }
 
 #[test]
@@ -158,4 +227,19 @@ fn structural_refusal_precedes_verifier_and_preserves_spending() {
         assert_eq!(spend.as_deref(), Some("native-ticket"));
         assert_eq!(host.attempts, 0);
     });
+}
+
+/// A prompt the next daemon run adopted comes again as `permission_reissued` (a daemon restart while
+/// the question waited, cmux#74936's chat): its options and question are known from that record alone.
+#[test]
+fn a_reissued_question_is_known_from_its_reissue_record() {
+    let options = PermissionOptions::new();
+    let reissued = json!({"method": "_acpmux/event", "params": {"dir": "mux", "kind": "permission_reissued",
+        "sessionId": "own", "msg": {"permissionId": "p4", "request": {
+            "options": [{"optionId": "allow_once", "kind": "allow_once"}, {"optionId": "reject_once", "kind": "reject_once"}],
+            "toolCall": {"_meta": {"acpmux": {"question": {"items": [{"id": "q0", "prompt": "Which?"}]}}}}}}}});
+    options.observe(reissued.as_object().unwrap(), None);
+    assert!(options.question_keys("p4").is_some_and(|keys| keys.contains("q0")));
+    assert!(options.is_known_allow("p4", "allow_once"));
+    assert!(options.is_deny("p4", "reject_once"));
 }

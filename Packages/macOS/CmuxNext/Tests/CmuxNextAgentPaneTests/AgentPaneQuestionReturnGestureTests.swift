@@ -92,7 +92,11 @@ struct AgentPaneQuestionReturnGestureTests {
         #expect(contexts.pendingQuestionVersion() == version)
     }
 
-    @Test func aReturnTicketSendsItsExactAnswerOnlyAfterDOMRedemptionAndCannotReplay() async throws {
+    /// cmux#74936: a question's answer is the person's reply and goes like a Send. A Return whose
+    /// DOM proof does not hold (the card changed under it) still sends the answer instead of coming
+    /// back "Click the choice again to apply it."; one whose proof holds sends it once and spends
+    /// the witness. acpmux, not the relay, refuses an answer to a question already answered.
+    @Test func aQuestionAnswerGoesWhetherOrNotItsReturnProofHolds() async throws {
         typealias Allow = AgentPaneRelayedAllowTests
         let server = AcpmuxStandInServer()
         try await server.start()
@@ -114,9 +118,9 @@ struct AgentPaneQuestionReturnGestureTests {
         transport.offerQuestionKeyCredit(target: PageQuestionKeyTarget(sessionID: "s", permissionID: "p1"),
                                          intent: intent, context: context, connection: connection, witness: rejectedWitness) { false }
         let rejectedTicket = try #require(transport.reserveGesture(intent))
-        let rejectedAnswer = #"{"jsonrpc":"2.0","id":6,"method":"_acpmux/permission_respond","params":{"sessionId":"s","permissionId":"p1","optionId":"yes","answers":{"q1":"My answer"},"_meta":{"cmuxGesture":"\#(rejectedTicket)"}}}"#
-        #expect(await transport.send(connection: connection, frames: [rejectedAnswer]) == .gestureRequired)
-        #expect(server.peers.first?.frames.contains { $0.contains("permission_respond") } == false)
+        let unproved = #"{"jsonrpc":"2.0","id":6,"method":"_acpmux/permission_respond","params":{"sessionId":"s","permissionId":"p1","optionId":"yes","answers":{"q1":"My answer"},"_meta":{"cmuxGesture":"\#(rejectedTicket)"}}}"#
+        #expect(await transport.send(connection: connection, frames: [unproved]) == nil)
+        _ = await inbox.frame(containing: #""id":6"#)
         transport.gestures.record()
         transport.gestures.recordQuestionReturn(true)
         let witness = try #require(transport.gestures.questionReturnWitness)
@@ -131,11 +135,11 @@ struct AgentPaneQuestionReturnGestureTests {
         #expect(await transport.send(connection: connection, frames: [answer]) == nil)
         _ = await inbox.frame(containing: #""id":7"#)
         #expect(redeemed == 1)
+        #expect(!transport.gestures.consumeQuestionReturn(witness), "the witness is spent")
         #expect(!transport.gestures.consumeForSend())
-        #expect(await transport.send(connection: connection, frames: [answer]) == .gestureRequired)
         let responses = server.peers.first?.frames.filter { $0.contains("permission_respond") } ?? []
-        #expect(responses.count == 1)
-        #expect(responses.first?.contains("My answer") == true)
+        #expect(responses.count == 2)
+        #expect(responses.allSatisfy { $0.contains("My answer") && !$0.contains("cmuxGesture") })
     }
 
     @Test func aReturnWitnessIsSingleUseAndCannotSpendAnOrdinaryPermissionClick() throws {

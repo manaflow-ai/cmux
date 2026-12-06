@@ -202,8 +202,12 @@ impl PermissionOptions {
             asked: &mut Asked,
         ) {
             let Some(event) = value.and_then(Value::as_object) else { return };
-            if event.get("kind").and_then(Value::as_str) != Some("permission_request")
-                || event.get("dir").and_then(Value::as_str) != Some("mux")
+            // A prompt the next daemon run adopted comes again as `permission_reissued`,
+            // with the same request: a page that attached after the restart may see only it.
+            if !matches!(
+                event.get("kind").and_then(Value::as_str),
+                Some("permission_request" | "permission_reissued")
+            ) || event.get("dir").and_then(Value::as_str) != Some("mux")
             {
                 return;
             }
@@ -282,15 +286,18 @@ impl PermissionOptions {
 /// Claude Code's own AskUserQuestion (`toolCall._meta.claude.tool`, a shape
 /// older than the normalized envelope), the text of each
 /// `toolCall.rawInput.questions[].question`. None when the request is no
-/// question.
+/// question, and for a card the daemon raises for the person alone (acpmux
+/// `questions::person_card`: a folder trust, a chat move), which draws as a
+/// question but is answered by its picked option, never with `answers`, and
+/// keeps the click rule (cmux#74936: a question's answer needs no click).
 fn question_keys(request: &Map<String, Value>) -> Option<BTreeSet<String>> {
     let tool = request.get("toolCall").and_then(Value::as_object);
     let meta = tool.and_then(|t| t.get("_meta")).and_then(Value::as_object);
-    let normalized = meta
-        .and_then(|m| m.get("acpmux"))
-        .and_then(Value::as_object)
-        .and_then(|a| a.get("question"))
-        .and_then(Value::as_object);
+    let acpmux = meta.and_then(|m| m.get("acpmux")).and_then(Value::as_object);
+    if is_person_card(acpmux) {
+        return None;
+    }
+    let normalized = acpmux.and_then(|a| a.get("question")).and_then(Value::as_object);
     if let Some(question) = normalized {
         let mut keys = BTreeSet::new();
         for item in question.get("items").and_then(Value::as_array).into_iter().flatten() {
@@ -313,4 +320,13 @@ fn question_keys(request: &Map<String, Value>) -> Option<BTreeSet<String>> {
             .filter_map(|q| q.get("question").and_then(Value::as_str).map(str::to_owned))
             .collect(),
     )
+}
+
+/// acpmux `questions::person_card`: `_meta.acpmux.trust.cwd` or
+/// `_meta.acpmux.moveAsk.askId` is a string.
+fn is_person_card(acpmux: Option<&Map<String, Value>>) -> bool {
+    let named = |card: &str, key: &str| {
+        acpmux.and_then(|a| a.get(card)).and_then(|c| c.get(key)).is_some_and(Value::is_string)
+    };
+    named("trust", "cwd") || named("moveAsk", "askId")
 }
