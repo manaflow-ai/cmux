@@ -99,7 +99,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         // A plain tap opens at the Mac's default folder, as its New Workspace does. The
         // agent entry ("", the Mac's default agent) is New Agent Chat in a folder.
         WorkspaceCreationOptions(directories: true, agents: canStartAgents ? [""] : [], browser: true,
-                                 cloneFromGit: false, tapUsesLastDirectory: false)
+                                 cloneFromGit: false, tapUsesLastDirectory: false,
+                                 agentsInAnyFolder: canStartAgents && supportsAppTabStart(on: macID))
     }
 
     /// The Mac's New Agent Chat over Home: a new workspace whose only tab is the
@@ -111,17 +112,23 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     func createChatWorkspace(_ request: NewWorkspaceRequest, start: AgentChatStart, placeholder: Workspace,
                              client: DaemonClient, deadline: ContinuousClock.Instant) async throws -> Workspace {
         let folders = Set((sync.tree?.directories ?? [:]).values)
+        // A plain New Agent Chat on a Mac that starts a tab's chat from its first message: any
+        // folder, as on the Mac. The phone refuses none; the Mac's daemon judges the folder at the
+        // first send (`agent-session-start`): a folder it can open starts there, the home folder
+        // after the Mac's own "Start in your home folder?", and no folder is the workspace's own.
+        if request.task == nil, supportsAppTabStart(on: request.macID) {
+            let cwd = Self.macFolder(request.directory, known: folders)
+            if request.directory?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false, cwd == nil {
+                throw WorkspaceCreationError(Self.chatFolderRefusal, isForPerson: true)
+            }
+            return try await createUnboundChatWorkspace(start, cwd: cwd, request: request, placeholder: placeholder,
+                                                        client: client, deadline: deadline)
+        }
         guard let cwd = Self.chatFolder(request.directory, known: folders) else {
             throw WorkspaceCreationError(Self.chatFolderRefusal, isForPerson: true)
         }
         guard !Self.isHomeOrAbove(cwd) else {
             throw WorkspaceCreationError("Agent chats start in a project folder, not the home folder. Pick a project folder.", isForPerson: true)
-        }
-        // A plain New Agent Chat opens at once on a Mac that starts a tab's chat from its first
-        // message: the tab is made unbound, and the chat's first send starts it there.
-        if request.task == nil, supportsAppTabStart(on: request.macID) {
-            return try await createUnboundChatWorkspace(start, cwd: cwd, request: request, placeholder: placeholder,
-                                                        client: client, deadline: deadline)
         }
         // A Retry of a create whose answer was lost reuses the chat its first try started, so the
         // keyed tab it sends again names the same chat (the Mac replays it) and no second chat runs.
@@ -285,6 +292,34 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         return known.sorted().first { DaemonTree.abbreviated($0) == directory }
     }
 
+    /// `directory` as an absolute folder on the Mac, for a chat the Mac's daemon judges: one of its
+    /// workspace folders (``chatFolder(_:known:)``), an absolute folder (``absoluteFolder(_:)``), or
+    /// `~` / `~/…` under the Mac's home folder, read from its workspace folders (`/Users/<name>/…`).
+    /// Nil when it is none of these, or names no folder at all.
+    nonisolated static func macFolder(_ directory: String?, known: Set<String>) -> String? {
+        if let folder = chatFolder(directory, known: known) ?? absoluteFolder(directory) { return folder }
+        guard let directory = directory?.trimmingCharacters(in: .whitespacesAndNewlines),
+              directory == "~" || directory.hasPrefix("~/"),
+              !directory.split(separator: "/").contains(".."),
+              let home = macHomeFolder(of: known) else { return nil }
+        let rest = directory.dropFirst(1).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return rest.isEmpty ? home : "\(home)/\(rest)"
+    }
+
+    /// The Mac's home folder, from its workspace folders: the home most of them sit in (ties by name).
+    nonisolated static func macHomeFolder(of known: Set<String>) -> String? {
+        let counts = Dictionary(known.compactMap(macHome).map { ($0, 1) }, uniquingKeysWith: +)
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.first?.key
+    }
+
+    /// The home folder `path` sits in (`/Users/<name>` or `/home/<name>`), else nil.
+    nonisolated static func macHome(of path: String) -> String? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count >= 3, parts[0].isEmpty, parts[1] == "Users" || parts[1] == "home", !parts[2].isEmpty,
+              parts[2] != "Shared" else { return nil }
+        return "/\(parts[1])/\(parts[2])"
+    }
+
     /// `directory` when it is an absolute folder (`/…`, no `..` part), else nil.
     nonisolated static func absoluteFolder(_ directory: String?) -> String? {
         guard let directory = directory?.trimmingCharacters(in: .whitespacesAndNewlines), directory.hasPrefix("/"),
@@ -353,13 +388,13 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
                 } catch let uncertain as TerminalLaunchUncertain {
                     // Maybe running: the workspace stands; the person checks it (no draft comes back).
                     let tree = try? await sync.listNow()
-                    if let made = tree?.workspaces.first(where: { $0.tabs.contains { $0.id == opening } }) { return made }
+                    if let made = tree?.workspaces.first(where: { $0.tabStubs.contains { $0.id == opening } }) { return made }
                     throw WorkspaceCreationError("The task may have started on the Mac: \(uncertain.message). Check its workspaces before starting it again.",
                                                  isForPerson: true, mayHaveStarted: true)
                 } catch {
                     // The phone reports this start as failed (its draft comes back): the
                     // workspace goes too, with nothing running in it.
-                    if let made = try? await sync.listNow().workspaces.first(where: { $0.tabs.contains { $0.id == opening } }) {
+                    if let made = try? await sync.listNow().workspaces.first(where: { $0.tabStubs.contains { $0.id == opening } }) {
                         _ = try? await client.request("close-workspace", params: ["key": made.id])
                     }
                     throw error
@@ -367,7 +402,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
                 // Typed: the agent runs from here, so no failure below hands the task back.
                 do {
                     let tree = try await sync.listNow()
-                    if let made = tree.workspaces.first(where: { $0.tabs.contains { $0.id == opening } }) { return made }
+                    if let made = tree.workspaces.first(where: { $0.tabStubs.contains { $0.id == opening } }) { return made }
                     throw WorkspaceCreationError("The new workspace didn't appear on the Mac")
                 } catch {
                     throw WorkspaceCreationError("The task started on the Mac, but its workspace didn't show here: \(AcpmuxSessionSource.message(error)). Check its workspaces before starting it again.",
@@ -384,8 +419,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
                 }
             }
             let tree = try await sync.listNow()
-            guard let created = tree.workspaces.first(where: { $0.tabs.contains { $0.id == opening } })
-                ?? tree.workspaces.first(where: { $0.tabs.contains { $0.id == DaemonTree.tabID(surface: surface) } }) else {
+            guard let created = tree.workspaces.first(where: { $0.tabStubs.contains { $0.id == opening } })
+                ?? tree.workspaces.first(where: { $0.tabStubs.contains { $0.id == DaemonTree.tabID(surface: surface) } }) else {
                 throw WorkspaceCreationError("The new workspace didn't appear on the Mac")
             }
             return created
@@ -528,7 +563,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
             let id = DaemonTree.tabID(surface: surface)
             let tree = try await sync.listNow()
             guard let tab = tree.workspaces.first(where: { $0.id == workspace.id })?.tabs.first(where: { $0.id == id })
-                ?? tree.workspaces.flatMap(\.tabs).first(where: { $0.id == id }) else {
+                ?? tree.workspaces.tab(id: id) else {
                 throw WorkspaceCreationError("The new tab didn't appear on the Mac")
             }
             return tab
@@ -853,7 +888,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
                     tree = try await sync.listNow()
                 }
             }
-            guard let created = tree.workspaces.flatMap(\.tabs).first(where: { $0.id == id }) else {
+            guard let created = tree.workspaces.tab(id: id) else {
                 throw WorkspaceCreationError("The new tab didn't appear on the Mac")
             }
             return created
@@ -896,7 +931,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
             }
             let id = DaemonTree.tabID(surface: surface)
             let tree = try await sync.listNow()
-            guard let copy = tree.workspaces.flatMap(\.tabs).first(where: { $0.id == id }) else {
+            guard let copy = tree.workspaces.tab(id: id) else {
                 throw WorkspaceCreationError("The new tab didn't appear on the Mac")
             }
             return copy
@@ -941,7 +976,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
             }
             let id = DaemonTree.tabID(surface: surface)
             let tree = try await sync.listNow()
-            guard let opened = tree.workspaces.flatMap(\.tabs).first(where: { $0.id == id }) else {
+            guard let opened = tree.workspaces.tab(id: id) else {
                 throw WorkspaceCreationError("The new tab didn't appear on the Mac")
             }
             return opened
@@ -1003,7 +1038,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
                 try WorkspaceSync.check(await client.request(command, params: Self.moveParams(surface: surface, workspace: number, name: nil)))
             }
             let tree = try await sync.listNow()
-            return tree.workspaces.first { $0.tabs.contains { $0.id == tab.id } }
+            return tree.workspaces.first { $0.tabStubs.contains { $0.id == tab.id } }
         } catch let error as DaemonReplyError {
             throw WorkspaceCreationError(error.message)
         }
@@ -1168,7 +1203,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     private func listedTab(_ surface: Int) async throws -> WorkspaceTab {
         let id = DaemonTree.tabID(surface: surface)
         let tree = try await sync.listNow()
-        guard let tab = tree.workspaces.flatMap(\.tabs).first(where: { $0.id == id }) else {
+        guard let tab = tree.workspaces.tab(id: id) else {
             throw WorkspaceCreationError("The new tab didn't appear on the Mac")
         }
         return tab
@@ -1366,7 +1401,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
             let id = DaemonTree.tabID(surface: surface)
             let tree = try await sync.listNow()
             // A chat of the Mac's Home forks there too (its tabs are listed apart).
-            guard let copy = (tree.workspaces + tree.homeWorkspaces).flatMap(\.tabs).first(where: { $0.id == id }) else {
+            guard let copy = (tree.workspaces + tree.homeWorkspaces).tab(id: id) else {
                 throw WorkspaceCreationError("The new tab didn't appear on the Mac")
             }
             return copy
@@ -1597,7 +1632,7 @@ extension LiveWorkspaceCreationBackend {
 
     /// New Agent Chat in a folder on a Mac that starts a tab's chat from its first message: an
     /// empty workspace and its unbound chat tab, at once; the chat's first send starts it in `cwd`.
-    func createUnboundChatWorkspace(_ start: AgentChatStart, cwd: String, request: NewWorkspaceRequest, placeholder: Workspace,
+    func createUnboundChatWorkspace(_ start: AgentChatStart, cwd: String?, request: NewWorkspaceRequest, placeholder: Workspace,
                                     client: DaemonClient, deadline: ContinuousClock.Instant) async throws -> Workspace {
         do {
             var agent: [String: String] = [:]

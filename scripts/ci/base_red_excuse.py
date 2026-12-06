@@ -5092,14 +5092,6 @@ def ffi_input(path: str) -> bool:
 FFI_PIN_CHECK_CODE = ("scripts/cmux-next/check-app-ffi-pin.sh", "scripts/cmux-next/check_app_ffi_ops.py",
                       "scripts/ci/app_ffi_pin.py", "scripts/ci/api_call_log/",
                       "scripts/ci/base_red_excuse.py", ".github/workflows/cmux-next.yml")
-# Generated Swift that is data only, never a call into the app FFI: step A's "changes Swift" rule ignores it. A step-A
-# Rust PR that changes the daemon's request schema regenerates it in the same PR (generated-files.json keeps it fresh),
-# so the rule refused every such PR (cmux#40449 at d375f032 and #40455, 2026-11-12: their one Swift file is this). Only
-# a file whose generator emits literals and nothing callable belongs here.
-FFI_PIN_DATA_SWIFT = frozenset({
-    # scripts/cmux-next/gen-phone-lane-fields.py from cmux-tui/spec/sdk-schema.json: one [String: Set<String>] literal.
-    "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy+Fields.generated.swift",
-})
 FFI_RELEASE_SECONDS = 30
 FFI_ASSET = "CCmuxAppFFI.xcframework.zip"
 
@@ -5264,7 +5256,7 @@ def ffi_pin_step_a(repo: str, base: str, sha: str, name: str, steps: Counter, er
     if moved := [path for path in FFI_PIN_PATHS if path in paths]:
         why = (f"#{number} changes {moved[0]}: a PR that moves the pin must pin a release built from its own "
                "sources")
-    elif swift := [path for path in paths if path.endswith(".swift") and path not in FFI_PIN_DATA_SWIFT]:
+    elif swift := [path for path in paths if path.endswith(".swift")]:
         why = (f"#{number} changes Swift ({'; '.join(swift[:5])}): app code may call what the pinned library lacks; "
                "land the Rust alone, then the Swift after the re-pin")
     elif not any(ffi_input(path) for path in paths):
@@ -6916,8 +6908,6 @@ PACKAGE_JOBS = {
                   "cmux-tui/vendor/smoltcp/",
                   # CmuxDeviceHub's glyph plugin reads the device kinds from the web (#43444)
                   "webviews/src/ui/deviceGlyphKinds.json",
-                  # cmux-mobile-host's tests read the Mac's lane policy to keep the two in step
-                  "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy.swift",
                   # the kit's Swift tests read the shared specs from the repository root at run time
                   "cmux-tui/spec/full-access-modes.json", "schemas/deeplinks/agent-link.json",
                   # the crates cmux-next-ios/rust reaches since (cargo_crates at feat-cmux-next, 2026-11-26)
@@ -9047,6 +9037,28 @@ def ws_check_status(repo: str, sha: str, github) -> dict | None:
     return next((found for found in statuses if found.get("context") == WS_CHECK), None)
 
 
+# A crash word inside a double-quoted string is a test's data, not this run's crash: 2026-12-06 main e51261b3's red
+# test_perf_vm_replay.py printed its fixture's reading, `"error": "... panic: Segmentation fault at address 0x0 | Bun
+# ..."`, and every main verdict holding that red read as crashed, so base_red_excuse.py found "none of the 100 newest
+# main commits has a ws-check verdict to compare with (12 unreadable, first e51261b31459)" and refused lw#19075 and
+# lw#18870. A crash the run itself printed (the shell's "Segmentation fault (core dumped)", Bun's "panic: ...") is
+# never inside quotes.
+WS_CHECK_QUOTE = re.compile(r'(?<!\\)"')
+
+
+class StepCrashed(Refused):
+    """A red unit that crashed or a signal (or its bound, exit 142) ended: never compared by its test names."""
+
+
+def ws_check_crash(section: list[str]) -> str | None:
+    """The first line of SECTION that names a crash (WS_CHECK_CRASH) outside a double-quoted string, else None."""
+    for text in section:
+        for match in WS_CHECK_CRASH.finditer(text):
+            if len(WS_CHECK_QUOTE.findall(text, 0, match.start())) % 2 == 0:
+                return text
+    return None
+
+
 def ws_check_step(lines: list[str], end: int, step: str) -> dict:
     """{"tests", "lines", "failures" ({test: its failure text, unittest_failures'})} for red STEP, whose closing line
     is LINES[END]; Refused when its output cannot be read."""
@@ -9058,9 +9070,9 @@ def ws_check_step(lines: list[str], end: int, step: str) -> dict:
     if code is None:
         raise Refused(f"'{step}': its result line names no exit code")
     if int(code[1]) < 0 or int(code[1]) > 128:
-        raise Refused(f"'{step}' exited {code[1]} (a signal): a crash is never a base red")
-    if crashed := next((text for text in section if WS_CHECK_CRASH.search(text)), None):
-        raise Refused(f"'{step}' crashed ({crashed[:200]}): a crash is never a base red")
+        raise StepCrashed(f"'{step}' exited {code[1]} (a signal): a crash is never a base red")
+    if crashed := ws_check_crash(section):
+        raise StepCrashed(f"'{step}' crashed ({crashed[:200]}): a crash is never a base red")
     reds = [match[1] for text in section if (match := UNITTEST_RED.match(text))]
     counted = 0
     for text in section:
@@ -9275,10 +9287,12 @@ def ws_check_lane_published(repo: str, sha: str, state: str, github) -> dict | N
     return None
 
 
-def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
+def ws_check_verdict(repo: str, sha: str, github, base: bool = False) -> tuple[str, dict]:
     """(kind, verdict) of SHA's ws-check status: kind "none" (no result), "pass" or "fail". A fail's verdict has
     "steps" ({step: {"tests", "lines", "failures" ({test: its failure text})}}), "url" and "at" (the status time);
-    Refused when a failure cannot be read."""
+    Refused when a failure cannot be read. BASE (a base commit's read, ws_check_base_verdict): a red unit that crashed
+    (StepCrashed) is left out of the verdict, so it excuses nothing on the head, instead of making the whole verdict
+    unreadable; the head's and the merge-base's reads stay strict."""
     status = ws_check_status(repo, sha, github)
     if status is None:
         return "none", {"why": "no ws-check status"}
@@ -9451,7 +9465,16 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
         tests, printed, failures, suites, line_suites = set(), set(), {}, set(), {}
         try:
             for end, unit in ends:
-                red = ws_check_step(lines, end, step + unit)
+                try:
+                    red = ws_check_step(lines, end, step + unit)
+                except StepCrashed:
+                    # 2026-12-06: main e51261b3's unit [test_leo_asks.py 1/6] ended at its bound (exit 142), and every
+                    # main verdict holding such a unit read as unreadable: "none of the 100 newest main commits has a
+                    # ws-check verdict to compare with (12 unreadable, first e51261b31459)" refused lw#19075 and
+                    # lw#18870. On a base read that unit is only evidence missing: it excuses nothing, the rest reads.
+                    if not base:
+                        raise
+                    continue
                 # A test is named with its unit's suite ("[test_new.py] test_check (__main__.FastForward.test_check)"):
                 # every suite runs as __main__, so two suites' same-named tests read alike and one's red on the base
                 # excused the other's on the head (cmux#41298 F1). A shard number ("2/4") is dropped, since shards move.
@@ -9577,7 +9600,7 @@ def ws_check_base_verdict(repo: str, commit: str, github) -> tuple[str, dict]:
     test_demand_scaler.py (leo-workspace tools/ws_check_collect.py quiet), 16 of 17 FAIL lines, and every
     leo-workspace PR was refused "its failing tests cannot be listed" on main's run, not its own."""
     try:
-        return ws_check_verdict(repo, commit, github)
+        return ws_check_verdict(repo, commit, github, base=True)
     except Refused as error:
         return "none", {"why": f"its verdict cannot be read ({str(error)[:300]})", "url": "", "unreadable": True}
 
@@ -10086,14 +10109,18 @@ def base_caller(repo: str, base: str, run: dict, name: str, github=None) -> tupl
     return called_push_check(repo, base, file, name, github)
 
 
-def base_dispatch(repo: str, base: str, run: dict, runs: list[dict], github, now: datetime | None = None) -> str | None:
+def base_dispatch(repo: str, base: str, run: dict, runs: list[dict], github, now: datetime | None = None,
+                  stale: bool = False) -> str | None:
     """For RUN's workflow in BASE_DISPATCH: the state of its base dispatch, starting one when none is running and
     none started within BASE_DISPATCH_EVERY (RUNS: its BASE runs, newest first, as list_base_runs read them). None for
-    any other workflow, base or repo."""
+    any other workflow, base or repo, unless STALE: the base's newest verdict for it is older than the PR's
+    merge-base (before_merge_base), which only a new base run can fix, so any repo's workflow is dispatched on the
+    base tip (cmux-platform#3449 waited 2.3 h on a path-filtered 'backend gateway checks' that main had not run).
+    A workflow without a workflow_dispatch trigger refuses the dispatch, and that reads as the Refused below."""
     file = workflow_file(run)
-    if repo != HOME_REPO or file is None:
+    if file is None or (not stale and repo != HOME_REPO):
         return None
-    if (base, file) not in BASE_DISPATCH:
+    if not stale and (base, file) not in BASE_DISPATCH:
         return None
     dispatched = [found for found in runs if found.get("event") == "workflow_dispatch"]
     if (pending := next((found for found in dispatched if found.get("status") != "completed"), None)) is not None:
@@ -11671,7 +11698,7 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                     except Refused as green_why:
                         why = Refused(f"{why}; green since: {green_why}")
                 if (stale := before_merge_base(repo, base, sha, base_run, github, evidence)) is not None:
-                    dispatch = base_dispatch(repo, base, workflow_info, evidence.runs(workflow), github)
+                    dispatch = base_dispatch(repo, base, workflow_info, evidence.runs(workflow), github, stale=True)
                     raise Refused(f"'{name}' has no {base} verdict at or after this PR's merge-base yet: the newest, "
                                   f"a pass in run {base_run['id']}, {stale}; re-check once a {base} run at or after "
                                   "the merge-base has a verdict for it" + (f": {dispatch}" if dispatch else "")

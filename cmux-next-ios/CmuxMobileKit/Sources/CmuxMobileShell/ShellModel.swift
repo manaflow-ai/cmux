@@ -223,7 +223,7 @@ final class ShellModel {
         if mockMode {
             let base = AgentSessionDirectory.shared.makeSource
             AgentSessionDirectory.shared.makeSource = { [weak store] summary in
-                if let store, store.pendingWorkspaceIDs.contains(where: { store.workspace(id: $0)?.tabs.contains { $0.id == summary.id } == true }) {
+                if let store, store.pendingWorkspaceIDs.contains(where: { store.workspace(id: $0)?.tabStubs.contains { $0.id == summary.id } == true }) {
                     return StartingAgentSource(summary: summary)
                 }
                 return base(summary)
@@ -264,6 +264,16 @@ final class ShellModel {
         if CommandLine.arguments.contains("-cmux-mobile-refuse-next-create") {
             mock.failNext = "Agent chats start in a folder that's open on the Mac. Open a workspace there first (New Workspace › Open Folder…), then start the chat."
             mock.failNextForPerson = true
+        }
+        // Mock mode: each Mac says what it says about its folders in `version` (Settings > Folders on
+        // Macs reads it), as `-cmux-mobile-folders-off|older` set the mock Macs' side (MockMacFolders.swift).
+        if mockMode {
+            let folders: Set<String> = switch mock.folderHost.support {
+            case .serves: [MacFolderSupport.capability, MacFolderSupport.switchCapability]
+            case .switchedOff: [MacFolderSupport.switchCapability]
+            case .older: []
+            }
+            for mac in AppStore.mock().teams.flatMap(\.macs) { store.macCapabilities[mac.id, default: []].formUnion(folders) }
         }
         // `-cmux-mobile-lose-next-create`: the next workspace's link drops before the Mac answers
         // and doesn't come back in time, as a live keyed create ends (its toast offers Retry);
@@ -324,6 +334,11 @@ final class ShellModel {
         let draftsFolder = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
         #endif
         creator = WorkspaceCreator(store: store, backend: offlineCreation, taskDrafts: TaskDraftStore(directory: draftsFolder))
+        #if DEBUG
+        // `-cmux-mobile-folders-open` (with `-cmux-mobile-folders-choice`, `-cmux-mobile-folders-autoanswer`):
+        // Browse Folders… on the mock Mac Studio by itself, for the captures and the What's New clip.
+        if mockMode { MacFolderDemo.startIfRequested(creator.folders) }
+        #endif
         terminalTabs.mockDataEnabled = mockMode || reviewDemo
         terminalTabs.reviewDemo = reviewDemo
         terminalTabs.macName = { [weak store] workspace in
@@ -663,6 +678,8 @@ final class ShellModel {
         // Its pages' web data on this iPhone (the sign-ins it handed over) and its choice go with it.
         // task-owner: one removal per removed Mac; nothing waits on it
         Task { await MacSignIns.shared.forget(macID: macID) }
+        // Its Folders on Macs choice too: a Mac paired again asks again.
+        MacFolderAccess.shared.forget(macID: macID)
     }
 
     /// Opens a tapped notification: Chief's reply on Home, an agent's event in

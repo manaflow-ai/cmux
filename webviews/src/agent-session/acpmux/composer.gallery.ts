@@ -1102,27 +1102,32 @@ export default agentPaneEntry({
       },
     },
     // Austin (dogfood 2026-10-20): typing "1. " drew the list number with its left edge cut off.
-    // The marker hangs left of the item, and the editor scrolls, so it clips at the editor's edge.
+    // Numbers now draw at a fixed 0.55em lead via a left-aligned counter (markdownField.css)
+    // and widen for 2+ digits via data-ol-digits, keeping single-digit lists compact without clipping "10.".
     "ordered-list-draft": {
-      note: "A numbered draft up to 10: every number draws whole inside the prompt, none cut at its left edge.",
+      note: "A numbered draft up to 10: every number draws whole inside the prompt with clear room before item text.",
       ready: { draft: Array.from({ length: 10 }, (_, i) => `${i + 1}. Step ${i + 1}`).join("\n") },
       snapshot: chat(finished),
       play: async (ctx) => {
         await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-md ol > li").length === 10);
         const editor = ctx.find({ selector: ".acpmux-md" });
+        const list = ctx.find({ selector: ".acpmux-md ol" });
         const item = ctx.find({ selector: ".acpmux-md ol > li:last-child" });
-        // The widest marker ("10.", in the tabular digits markers use) plus WebKit's gap before the
-        // text must fit between the editor's clipping edge and the item's text.
+        if (list.getAttribute("data-ol-digits") !== "2")
+          throw new Error(`expected data-ol-digits="2" on a 10-item list, got ${list.getAttribute("data-ol-digits")}`);
+        // The widest marker ("10.", tabular digits) draws at the 0.55em lead offset and must
+        // keep clear breathing room before the item's text without bloated over-indentation.
         const probe = ctx.document.createElement("span");
         probe.textContent = "10.";
         probe.style.position = "absolute";
         probe.style.fontVariantNumeric = "tabular-nums";
         editor.parentElement!.append(probe);
         const fontSize = parseFloat(ctx.document.defaultView!.getComputedStyle(editor).fontSize);
-        const marker = probe.getBoundingClientRect().width + 1.2 * fontSize;
+        const markerWidth = probe.getBoundingClientRect().width;
         probe.remove();
         const room = item.getBoundingClientRect().left - editor.getBoundingClientRect().left;
-        if (room < marker) throw new Error(`the list number needs ${marker}px but the prompt leaves ${room}px`);
+        const minRoom = 0.55 * fontSize + markerWidth + 0.35 * fontSize;
+        if (room < minRoom) throw new Error(`the list number needs ${minRoom}px but the prompt leaves ${room}px`);
       },
     },
     // Leo (dogfood 2026-10-08, 22-composer-image-chip.png): a pasted image draws as a cropped

@@ -32,6 +32,8 @@ extension LiveCoordinator {
                 self.incidents.dropped(macID: session.macID, reason: reason)
             case .dialFailed(let reason):
                 self.incidents.dialFailed(macID: session.macID, reason: reason)
+            case .kept:
+                self.linkKept(session)
             }
         }
         session.link.endpoint = { [weak self] macID in
@@ -97,19 +99,60 @@ extension LiveCoordinator {
             self.apply(tree, session: session)
             self.updateDiagnostics(session)
         }
+        // A long list's first pages, while the rest are read: drawn only for a Mac the phone shows
+        // nothing of (no launch snapshot, no earlier list), so its list starts after one page and
+        // grows downward; a Mac with rows on screen keeps them until its whole list is read. Only
+        // the rows and the Mac's data state: the tree's other consumers (the Feed's open tabs,
+        // which a part of the tree would close, chats, browser tabs) wait for the whole tree.
+        // The line is still setting up when its setup's own pages come (`WorkspaceSync.firstList`).
+        session.workspaces.onFirstRows = { [weak self, weak session] part in
+            guard let self, let session, self.sessions[session.macID] === session, session.workspaces.daemon != nil,
+                  !part.workspaces.isEmpty else { return }
+            let macID = session.macID
+            let held = self.store.workspaces.reduce(0) { $1.macID == macID ? $0 + 1 : $0 }
+            if session.showsFirstRows {
+                // A read that failed midway starts again at its first page: the list never loses
+                // rows it shows to a shorter part.
+                guard part.workspaces.count > held else { return }
+            } else {
+                guard held == 0 else { return }
+                session.showsFirstRows = true
+            }
+            // The Mac's data is live from here: a line that goes says so (`closeSession`).
+            session.fedData = true
+            if session.workspacesRebind != nil, self.store.macData[macID]?.source != .live {
+                session.workspacesRebindHeldSince = self.instants.now()
+            }
+            session.daemonError = nil
+            self.store.replaceWorkspaces(macID: macID, with: part.workspaces)
+            self.store.handleMacData(.received(count: part.workspaces.count), macID: macID)
+            ConnectTimeline.shared.mark("workspaces_first_rows", detail: "\(part.workspaces.count) workspaces")
+        }
+        session.workspaces.movesFast = { [weak self] in
+            self?.store.listMotion.holdsTrees(now: ProcessInfo.processInfo.systemUptime) ?? false
+        }
         session.workspaces.onRows = { [weak self, weak session] tree, ids, agentChanged in
             guard let self, let session, self.sessions[session.macID] === session else { return }
             session.tree = tree
-            self.store.updateWorkspaces(macID: session.macID, rows: tree.workspaces.filter { ids.contains($0.id) })
-            // A tab closed inside a workspace: its Feed rows go.
-            self.feedStore.setOpenTabs(FeedOpenTabs(tree: tree), macID: session.macID)
+            let rows = session.workspaces.changedRows(in: tree, ids: ids)
+            self.store.updateWorkspaces(macID: session.macID, rows: rows, keepingPlaces: session.workspaces.rowsAheadOfTree)
+            // A tab closed inside a workspace: its Feed rows go. Only the changed rows' tabs are
+            // read (a busy Mac changes rows many times a second; the whole tree's tabs were built
+            // and compared each time). A changed row that is not among the listed ones (a home
+            // workspace), or a Mac whose tabs were never set, takes the whole tree's.
+            var tabs: [String: Set<String>] = [:]
+            for row in rows { tabs[row.id, default: []].formUnion(row.tabStubs.lazy.map(\.id)) }
+            if tabs.count != ids.count || !self.feedStore.updateOpenTabs(tabs, macID: session.macID) {
+                self.feedStore.setOpenTabs(FeedOpenTabs(tree: tree), macID: session.macID)
+            }
             if agentChanged {
                 session.terminalFeed.treeChanged(tree, macID: session.macID,
-                                                connection: session.workspaces.connectionSerial, changedWorkspaceIDs: ids)
+                                                connection: session.workspaces.connectionSerial, changedWorkspaceIDs: ids,
+                                                changedRows: session.workspaces.publishedRows?.all)
             } else {
                 session.terminalFeed.updateTreeMetadata(tree)
             }
-            self.scheduleSnapshotSave()
+            self.scheduleSnapshotSave(paced: true)
         }
         session.terminalFeed.send = { [weak session] surface, text, expectForeground, agentSession, connection in
             guard let agentSession else { throw LinkError(code: "no-session", message: "The agent session is not known") }
@@ -242,7 +285,8 @@ extension LiveCoordinator {
         do {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             ConnectTimeline.shared.mark("daemon_channel_open")
-            return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName)))
+            let pages = macID.map(WorkspaceSync.listsFirstPage) ?? false
+            return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: pages)))
         } catch {
             return PreparedLink(auth: auth, daemon: .failure(error as? LinkError ?? LinkError(code: "daemon", message: LinkController.reason(error))))
         }
@@ -899,6 +943,8 @@ extension LiveCoordinator {
         for session in sessions.values { session.link.send(.target(nil)) }
         // No Mac knows this iPhone now: the sign-ins they handed over and the choices go too.
         await MacSignIns.shared.forgetAll()
+        // The Macs forgot this iPhone's folder grants with its pairing (hostd drop_phone): the choices go too.
+        MacFolderAccess.shared.forgetAll()
         pairing.keys.reset()
         pairing.push?.reset(user: userID)
         removedFromMacsCount += 1
@@ -1263,16 +1309,21 @@ extension LiveCoordinator {
         // must not open them again (transport-verify-20261019.md defect 7).
         // This phone's pending workspaces keep theirs.
         let liveTabs = sessions.values.reduce(into: Set<String>()) { tabs, other in tabs.formUnion(other.tree?.surfaces.keys ?? [:].keys) }
-        StreamedBrowserDirectory.shared.retain(tabs: liveTabs.union(store.workspaces.flatMap { $0.tabs.map(\.id) }))
+        StreamedBrowserDirectory.shared.retain(tabs: liveTabs.union(store.workspaces.flatMap { $0.tabStubs.map(\.id) }))
         // New browser tabs of this Mac open on the phone or stream, as the person's rule says.
-        let browserTabs = tree.workspaces.flatMap { $0.tabs.filter { $0.kind == .browser } }
+        // Only a workspace with a browser tab has its tabs read (the rest may wait on disk).
+        let browserTabs = tree.workspaces.flatMap { workspace in
+            workspace.tabStubs.contains { $0.kind == .browser } ? workspace.tabs.filter { $0.kind == .browser } : []
+        }
         // Each tab's `tab_` resource id: a tab the Mac restored after a restart (a new
         // surface id) is the same tab, never a new one to place again.
         StreamedBrowserDirectory.shared.listed(
             macID: macID, browserTabs: browserTabs.map { (id: $0.id, url: $0.url) },
             resources: browserTabs.reduce(into: [:]) { ids, tab in ids[tab.id] = tab.linkIDs?.tab })
         ConnectTimeline.shared.mark("workspaces_live", detail: "\(tree.workspaces.count) workspaces")
-        scheduleSnapshotSave()
+        session.showsFirstRows = false
+        // Paced: a Mac whose workspaces come and go many times a second lists whole each time.
+        scheduleSnapshotSave(paced: true)
         // History items name their workspace and tab once the tree places their session.
         if session.acpmux.isReady { session.feed.hydrate(Array(session.acpmux.sessions.values)) }
         session.terminalFeed.treeChanged(tree, macID: macID, connection: session.workspaces.connectionSerial)
@@ -1324,6 +1375,11 @@ extension LiveCoordinator {
             store.handleMacData(.failed("Signed out"), macID: macID)
             store.macConnection[macID] = .failed("Signed out")
         case .connecting:
+            // A redial of a Mac this phone was linked to keeps the list as it was, live and not
+            // dimmed, for the banner's grace, as the header line does (`reconnectQuietLeft`): the
+            // redial or the link kept beside it is back well within it. When it ends with the link
+            // still down, `redialQuietEnded` says it.
+            guard reconnectQuietLeft(session, now: instants.now()) == .zero else { return }
             if store.macData[macID]?.source == .live { store.handleMacData(.disconnected(at: Date()), macID: macID) }
             store.handleMacData(.connecting, macID: macID)
             if store.macConnection[macID] == nil || store.macConnection[macID] == .connected {
@@ -1332,11 +1388,28 @@ extension LiveCoordinator {
         case .connected:
             store.macConnection[macID] = .connected
             endOfflineHold(macID)
+            // Every Mac's, not only the focused one's (`updateBanner`): its redial's grace needs it.
+            connectedMacIDs.insert(macID)
         case .waiting:
+            guard reconnectQuietLeft(session, now: instants.now()) == .zero else { return }
+            // Last-known now, if the grace above kept it live (else `.connecting` already did).
+            if store.macData[macID]?.source == .live { store.handleMacData(.disconnected(at: Date()), macID: macID) }
             holdOffline(macID)
             store.macConnection[macID] = .failed("Offline")
         }
         scheduleSnapshotSave()
+    }
+
+    /// The link kept beside a redial answered first and is the link again (``LinkController/LinkSignal/kept``):
+    /// its channels never closed, so a list it served that went last-known meanwhile (the redial
+    /// outlasted the grace) is its live list again. Before, it read "Updating…", dimmed, until the
+    /// Mac's next change (ios-link-stability soak, 2026-12-05: three minutes after a return).
+    func linkKept(_ session: MacSession) {
+        let macID = session.macID
+        guard sessions[macID] === session, let link = session.currentLink, session.servedLink === link,
+              session.workspaces.daemon != nil, !session.workspacesLost,
+              let data = store.macData[macID], case .cache = data.source else { return }
+        store.handleMacData(.received(count: data.count), macID: macID)
     }
 
     /// A Mac's terminal tabs say it is offline once its link has been down
@@ -1345,11 +1418,7 @@ extension LiveCoordinator {
     private func updateTerminalsOffline(_ session: MacSession) {
         let phase = session.link.phase
         let now = instants.now()
-        if phase.isConnected || phase == .idle {
-            session.linkDownSince = nil
-        } else if session.linkDownSince == nil {
-            session.linkDownSince = now
-        }
+        noteLinkDown(session, now: now)
         let down = session.linkDownSince.map { now - $0 } ?? .zero
         // A closed (idle) link cannot reattach: its terminals say so until it opens again.
         // Not while the team is still starting (a cold launch before its first list):
@@ -1371,6 +1440,49 @@ extension LiveCoordinator {
         }
     }
 
+    /// How much longer a redial of a Mac this phone was linked to keeps its header line at
+    /// "Connected" (zero: not in the quiet). The banner's grace (``LinkNoticeGrace/delay``,
+    /// ``updateBanner(_:)``), so the header and the banner turn together. A redial lands well
+    /// within it (a dial takes 0.1 to 0.6 s; a standby that answers again, 1.25 s); before
+    /// this the header said "Reconnecting…" then "Connected" on every return to the app
+    /// (ios-link-stability).
+    func reconnectQuietLeft(_ session: MacSession, now: ContinuousClock.Instant) -> Duration {
+        guard session.link.phase.isRedialing, let macID = session.link.target?.macID, connectedMacIDs.contains(macID),
+              let since = session.linkDownSince else { return .zero }
+        return LinkNoticeGrace.remaining(downFor: now - since)
+    }
+
+    /// Every Mac's header line, and a look again when the first redial quiet ends.
+    func updateLinkStatus() {
+        let status = statusLines()
+        if status != store.macLinkStatus { store.macLinkStatus = status }
+        linkStatusTask?.cancel()
+        linkStatusTask = nil
+        let now = instants.now()
+        let next = sessions.values.map { reconnectQuietLeft($0, now: now) }.filter { $0 > .zero }.min()
+        guard let next else { return }
+        linkStatusTask = Task { [weak self, clock] in
+            do { try await clock.sleep(for: next) } catch { return }
+            self?.redialQuietEnded()
+        }
+    }
+
+    /// A redial's grace ended: a Mac still redialing has its list and header line say so now.
+    private func redialQuietEnded() {
+        for session in sessions.values where session.link.phase.isRedialing { updateMacState(session) }
+        updateLinkStatus()
+    }
+
+    /// When the link went down: nil while it is up or closed, else the first look that saw it down.
+    private func noteLinkDown(_ session: MacSession, now: ContinuousClock.Instant) {
+        let phase = session.link.phase
+        if phase.isConnected || phase == .idle {
+            session.linkDownSince = nil
+        } else if session.linkDownSince == nil {
+            session.linkDownSince = now
+        }
+    }
+
     /// One line per linked Mac for its section header and Settings.
     private func statusLines() -> [String: String] {
         var status: [String: String] = [:]
@@ -1381,8 +1493,11 @@ extension LiveCoordinator {
             // (``QuietStatusGate/threshold``); before that the line is the usual one.
             let quietOver = session.linkDownSince.map { now - $0 >= QuietStatusGate.threshold } ?? false
             let block = quietOver ? session.link.networkBlock : nil
-            guard let line = session.link.phase.statusLine(macName: target.name, media: session.link.media,
-                                                           block: block) else { continue }
+            // A redial of a Mac this phone was linked to keeps its last line for the banner's grace.
+            let phase: LinkMachine.Phase = reconnectQuietLeft(session, now: now) > .zero
+                ? .connected(session.link.transport, .noPath, rttMillis: nil) : session.link.phase
+            guard let line = phase.statusLine(macName: target.name, media: session.link.media,
+                                              block: block) else { continue }
             // Keep the section header actionable and calm. Raw acpmux/daemon
             // failures belong in diagnostics, never in the normal status line.
             status[target.macID] = session.outdated ? "\(line) · Update cmux on this Mac" : line
@@ -1406,12 +1521,13 @@ extension LiveCoordinator {
     }
 
     func phaseChanged(_ session: MacSession) {
+        // First: the list's and the header's redial grace count from it.
+        noteLinkDown(session, now: instants.now())
         updateDiagnostics(session)
         updateMacState(session)
         workspacesLinkBack(session)
         updateTerminalsOffline(session)
-        let status = statusLines()
-        if status != store.macLinkStatus { store.macLinkStatus = status }
+        updateLinkStatus()
         // The banner speaks for the focused Mac only: another Mac's link
         // shows in its own section header.
         guard session === focused else { return }

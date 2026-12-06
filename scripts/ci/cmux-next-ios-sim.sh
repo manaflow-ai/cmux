@@ -1064,11 +1064,71 @@ sim_set_dir() {
 # sim_reduce_motion UDID [SET] and reduce_motion_app_verdict LOG (reducemotion=1).
 # shellcheck source-path=SCRIPTDIR source=lib/ios-sim-reduce-motion.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/ios-sim-reduce-motion.sh"
+# sim_boot_and_wait [--set SET] UDID: boot a simulator and wait for bootstatus -b under a host-wide
+# flock (/tmp/cmux-ios-sim-boot.d, default 1 concurrent boot) shared with scripts/ios-live/host.sh.
+# Prevents 4-5 simultaneous 245-process simulator boots from driving 14-core Macs past load 900.
+sim_boot_and_wait() {
+  local set_dir="" udid
+  if [[ "${1:-}" == "--set" ]]; then set_dir="$2"; shift 2; fi
+  udid="${1:?sim_boot_and_wait UDID}"
+  local slots="${CMUX_IOS_SIM_BOOT_SLOTS:-1}"
+  [[ "$slots" =~ ^[1-9][0-9]?$ ]] || slots=1
+  python3 -I - "${CMUX_IOS_SIM_BOOT_LOCK_DIR:-/tmp/cmux-ios-sim-boot.d}" "$slots" "${CMUX_IOS_SIM_BOOT_WAIT_S:-300}" "$set_dir" "$udid" <<'PYBOOT'
+import fcntl, os, subprocess, sys, time
+lock_dir, slots, wait_s, set_dir, udid = sys.argv[1], int(sys.argv[2]), float(sys.argv[3]), sys.argv[4], sys.argv[5]
+old_umask = os.umask(0)
+try:
+    os.makedirs(lock_dir, mode=0o1777, exist_ok=True)
+    try: os.chmod(lock_dir, 0o1777)
+    except OSError: pass
+finally:
+    os.umask(old_umask)
+t0 = time.monotonic()
+held = None
+warned = False
+while held is None:
+    for i in range(1, slots + 1):
+        path = os.path.join(lock_dir, f"boot.{i}.lock")
+        old_u = os.umask(0)
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+        except OSError:
+            continue
+        finally:
+            os.umask(old_u)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held = fd
+            break
+        except OSError:
+            os.close(fd)
+    if held is not None:
+        break
+    if time.monotonic() - t0 >= wait_s:
+        sys.stderr.write(f"cmux-next-ios-sim.sh: sim boot lock wait exceeded {int(wait_s)}s; proceeding\n")
+        sys.stderr.flush()
+        break
+    if not warned:
+        sys.stderr.write(f"cmux-next-ios-sim.sh: waiting for host simulator boot slot (max {slots} concurrent)\n")
+        sys.stderr.flush()
+        warned = True
+    time.sleep(1.0)
+base = ["xcrun", "simctl"] + (["--set", set_dir] if set_dir else [])
+try:
+    subprocess.run(base + ["boot", udid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    rc = subprocess.run(base + ["bootstatus", udid, "-b"], stdout=subprocess.DEVNULL).returncode
+finally:
+    if held is not None:
+        try: os.close(held)
+        except OSError: pass
+sys.exit(rc)
+PYBOOT
+}
+
 # sim_boot_reduce_motion UDID WHAT: boots a default-set simulator (unless booted) and turns Reduce Motion on.
 sim_boot_reduce_motion() {
   local value
-  xcrun simctl boot "$1" >/dev/null 2>&1 || true
-  xcrun simctl bootstatus "$1" -b >/dev/null
+  sim_boot_and_wait "$1"
   value="$(sim_reduce_motion "$1")" || {
     note "- reduce motion ($2 simulator): FAIL: ReduceMotionEnabled read back in the simulator: '$value'"; exit 3; }
   note "- reduce motion ($2 simulator): on, ReduceMotionEnabled read back in the simulator: $value"
@@ -1085,8 +1145,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/ios-sim-keyboard.sh"
 # reads back dark while the app and every screenshot stay light (lib/ios-sim-appearance.sh). Lasts across reboots.
 sim_boot_appearance() {
   local value
-  xcrun simctl boot "$1" >/dev/null 2>&1 || true
-  xcrun simctl bootstatus "$1" -b >/dev/null
+  sim_boot_and_wait "$1"
   if value="$(sim_prime_appearance "$1" light)"; then
     note "- appearance ($2 simulator): primed for XCUIDevice.appearance, simctl reads $value"
   else
@@ -1682,8 +1741,7 @@ if [[ -n "$ui_prebuild_pid" ]]; then
 fi
 compile_close
 fi  # end local build; the launch check below is shared with restored products
-simctl boot "$udid"
-simctl bootstatus "$udid" -b >/dev/null
+sim_boot_and_wait --set "$sims" "$udid"
 if [[ "${CMUX_CI_SIM_SLIM:-0}" == 1 && -f "${CMUX_CI_SIM_STATE:-/nonexistent}/fallback" ]]; then
   note "- simulators: stock (slimming fell back: $(head -c 300 "$CMUX_CI_SIM_STATE/fallback"))"
 elif [[ "${CMUX_CI_SIM_SLIM:-0}" == 1 ]]; then
@@ -1897,7 +1955,10 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   # log is the build's own. A clear the helper refuses leaves no clean retry, and the second build is the last,
   # whatever it says. Any other failure is the verdict. Tested by tests/test_ios_sim_warm_dd.py (ci-guards.yml).
   kit_xcb=(-scheme CmuxMobileKit-Package -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO
-    -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet ${kit_only[@]+"${kit_only[@]}"})
+    -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet)
+  # The products and iPhone without the filter: the measured pass below adds its own -only-testing ids.
+  kit_xcb_products=("${kit_xcb[@]}")
+  kit_xcb+=(${kit_only[@]+"${kit_only[@]}"})
   kit_build_t0=$SECONDS
   compile_open "CmuxMobileKit tests, build-for-testing"
   for kit_try in 1 2; do
@@ -1933,6 +1994,16 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
     (cd cmux-next-ios/CmuxMobileKit && env ${kit_env[@]+"${kit_env[@]}"} xcodebuild test-without-building "${kit_xcb[@]}" \
       -resultBundlePath "$work/kit.xcresult") >>"$work/test.log" 2>&1 || test_status=$?
     kit_test_s=$((SECONDS - kit_test_t0))
+    # The tests that read the main thread's CPU time (CMUX_KIT_MEASURED_ALONE) run after the rest, alone, when the
+    # filter selects them: beside the other @MainActor suites their frames measured those suites' work too (T43).
+    # Same products and iPhone, no build; their own result bundle (kit-measured-*), lines in SUMMARY.md.
+    kit_measured_status=0
+    : > "$work/kit-measured.txt"
+    (cd cmux-next-ios/CmuxMobileKit && python3 -I ../../scripts/ci/ios_kit_measured_alone.py run \
+      --result "$work/kit-measured.xcresult" --summary "$work/kit-measured.txt" ${kit_only[@]+"${kit_only[@]}"} -- \
+      xcodebuild test-without-building "${kit_xcb_products[@]}") >"$work/test-measured.log" 2>&1 || kit_measured_status=$?
+    while IFS= read -r line || [[ -n "$line" ]]; do note "$line"; done < "$work/kit-measured.txt"
+    [[ $test_status -ne 0 ]] || test_status=$kit_measured_status
   else
     tail -60 "$work/test.log"
   fi
@@ -1961,9 +2032,13 @@ for root in json.load(sys.stdin).get("testNodes", []):
 ' > "$out/test-failures.txt" 2>/dev/null || true
   cat "$out/test-failures.txt"
   keep_test_logs "$work/test.log" "$work/kit.xcresult" kit
+  [[ ! -d "$work/kit-measured.xcresult" ]] || keep_test_logs "$work/test-measured.log" "$work/kit-measured.xcresult" kit-measured
   # -only-testing that names no test (a suite in another target, a typo) runs nothing and exits 0:
-  # a filtered run that selected no test fails, naming the filter (ios_sim_test_filter.py).
-  if [[ ${#kit_only[@]} -gt 0 ]] && ! python3 -I scripts/ci/ios_sim_test_filter.py "$out/kit-tests.json" "${kit_only[@]}" | tee "$out/kit-filter.txt"; then
+  # a filtered run that selected no test fails, naming the filter (ios_sim_test_filter.py). A measured test runs in
+  # its own pass (skipped in the main one), so that pass's tree counts too.
+  kit_trees=("$out/kit-tests.json")
+  [[ ! -f "$out/kit-measured-tests.json" ]] || kit_trees+=(--also "$out/kit-measured-tests.json")
+  if [[ ${#kit_only[@]} -gt 0 ]] && ! python3 -I scripts/ci/ios_sim_test_filter.py "${kit_trees[@]}" "${kit_only[@]}" | tee "$out/kit-filter.txt"; then
     note "- kit filter selected no test: $(tr '\n' ' ' < "$out/kit-filter.txt")"
     [[ $test_status -ne 0 ]] || test_status=1
   fi
@@ -2130,7 +2205,7 @@ ui_cold_tests() {
       for ((run = 1; run <= runs; run++)); do
         xcrun simctl shutdown "$ui_udid" >/dev/null 2>&1 || true
         # A run counts as cold only after a confirmed fresh boot; a failed transition is no sample.
-        if ! { xcrun simctl boot "$ui_udid" && xcrun simctl bootstatus "$ui_udid" -b >/dev/null; }; then
+        if ! sim_boot_and_wait "$ui_udid"; then
           ui_status=1; note "- cold $suite/$test run $run: simulator reboot failed, no sample"; continue
         fi
         local bundle="$work/ui-cold-${test}-${run}.xcresult"
@@ -2221,8 +2296,7 @@ ui_duress_runs() {
     fi
     note "- duress: cmux-duress built in $((SECONDS - t1)) s"
   fi
-  xcrun simctl boot "$ui_udid" >/dev/null 2>&1 || true
-  xcrun simctl bootstatus "$ui_udid" -b >/dev/null
+  sim_boot_and_wait "$ui_udid"
   for spec in "${duress_specs[@]}"; do
     slug="$(printf '%s' "$spec" | tr ',=' '__')"
     # The replay files stay in the work folder (heavy's history is tens of MB); the artifact keeps
@@ -2277,8 +2351,7 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
   if [[ -n "$parity_base" ]]; then
     # ux-parity: both runs see the same clock and bars, and start with no app data (a warm pool iPhone may
     # hold an earlier step's app).
-    xcrun simctl boot "$ui_udid" >/dev/null 2>&1 || true
-    xcrun simctl bootstatus "$ui_udid" -b >/dev/null
+    sim_boot_and_wait "$ui_udid"
     xcrun simctl status_bar "$ui_udid" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
       --cellularMode active --cellularBars 4 --operatorName "" --batteryState charged --batteryLevel 100 || true
     xcrun simctl uninstall "$ui_udid" "$bundle_id" >/dev/null 2>&1 || true

@@ -10,6 +10,10 @@ if [[ -x "$acpmux_bin" && ( -z "${CMUX_TUI_TREE_KEY:-}" ||
   printf 'commit=%s\nsource=same-tree\n' "$(git rev-parse HEAD)" > "$acpmux_bin.ref"
 else
   acpmux_bin="$RUNNER_TEMP/cmux-next-acpmux/acpmux"
-  scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"
+  # Another commit of this checkout's own tree may have built it already (acpmux-tree-cache.sh).
+  if ! bash scripts/ci/acpmux-tree-cache.sh restore "$acpmux_bin"; then
+    scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"
+    bash scripts/ci/acpmux-tree-cache.sh save "$acpmux_bin" || true
+  fi
 fi
 echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"

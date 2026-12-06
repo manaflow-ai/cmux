@@ -217,6 +217,10 @@
       "parent": "mobile.allowIPhoneConnections",
       "equals": true
     },
+    "mobile.phoneFolderAccess": {
+      "parent": "mobile.allowIPhoneConnections",
+      "equals": true
+    },
     "mobile.terminalSizing": {
       "parent": "mobile.allowIPhoneConnections",
       "equals": true
@@ -1403,11 +1407,6 @@
               "summary": "Enable Vim normal-mode editing inside the chat composer."
             },
             {
-              "key": "agentPane.display.promptCoach",
-              "title": "Prompt coach",
-              "summary": "Suggest a stronger opening prompt after chats with many corrections."
-            },
-            {
               "key": "agentPane.attachmentView",
               "title": "Attachment View",
               "summary": "How pictures and files show in the composer and in sent messages."
@@ -1891,6 +1890,11 @@
               "key": "mobile.siteDataHandoff",
               "title": "Share browser session with iPhone",
               "summary": "Pass cookies and site storage when handing a tab off to iPhone."
+            },
+            {
+              "key": "mobile.phoneFolderAccess",
+              "title": "Let iPhones browse folders",
+              "summary": "iPhones you allow can list and open the folders cmux can open here."
             }
           ]
         },

@@ -102,14 +102,18 @@ public struct WorkspaceCreationOptions: Hashable, Sendable {
     public var cloneFromGit: Bool
     /// A plain tap reuses the last directory used here (else the Mac's default folder).
     public var tapUsesLastDirectory: Bool
+    /// An agent chat may start in any folder of the Mac (the Mac's daemon judges it at the first
+    /// send), not only in one of its workspace folders: Browse Folders… offers New Agent Chat.
+    public var agentsInAnyFolder: Bool
 
     public init(directories: Bool = false, agents: [String] = [], browser: Bool = false, cloneFromGit: Bool = false,
-                tapUsesLastDirectory: Bool = true) {
+                tapUsesLastDirectory: Bool = true, agentsInAnyFolder: Bool = false) {
         self.directories = directories
         self.agents = agents
         self.browser = browser
         self.cloneFromGit = cloneFromGit
         self.tapUsesLastDirectory = tapUsesLastDirectory
+        self.agentsInAnyFolder = agentsInAnyFolder
     }
 
     /// Only the default (a terminal in the Mac's home).
@@ -655,7 +659,11 @@ public final class WorkspaceCreator {
     /// Bumped when a group with no workspace is made or deleted from here: the list reads it, since
     /// such a change leaves the workspaces as they were (an empty group shows as its own header).
     public internal(set) var groupsRevision = 0
-    public var backend: any WorkspaceCreationBackend
+    public var backend: any WorkspaceCreationBackend {
+        didSet { folders.backend = backend as? any MacFolderBackend }
+    }
+    /// Browse Folders…: the first-use ask and the browser of a Mac's folders (MacFolderBrowsing.swift).
+    public let folders: MacFolderBrowsing
     /// The Mac the next workspace goes to, when it can take one.
     public private(set) var preferredMacID: String?
     /// A creation the Mac refused: the removed placeholder and the reason.
@@ -681,10 +689,25 @@ public final class WorkspaceCreator {
 
     /// The Mac's distinct workspace folders, most recent activity first (at
     /// most `limit`): one pass over the workspaces, then a sort of the folders.
+    /// A list of this many workspaces reads its recent folders at most once every `seenInterval`
+    /// seconds (`seenDirectories`).
+    static let seenPacedRows = 1_000
+    static let seenInterval: TimeInterval = 1
+    @ObservationIgnored private var seenReadAt: TimeInterval = 0
+
     private func seenDirectories(on macID: String, limit: Int) -> [String] {
         let workspaces = store.workspaces
         let (revision, pending) = (store.workspacesRevision, store.pendingWorkspaceIDs)
-        if let cache = seenCache, cache.macID == macID, cache.revision == revision, cache.pending == pending { return cache.directories }
+        if let cache = seenCache, cache.macID == macID, cache.pending == pending {
+            if cache.revision == revision { return cache.directories }
+            // A long list on a busy Mac changes every frame (a title, an agent's state), and each
+            // change read every row again for a menu's few folders. They are read at most once
+            // an interval there; a short list is read on every change, as before.
+            if workspaces.count >= Self.seenPacedRows, ProcessInfo.processInfo.systemUptime - seenReadAt < Self.seenInterval {
+                return cache.directories
+            }
+        }
+        seenReadAt = ProcessInfo.processInfo.systemUptime
         var newest: [String: Date] = [:]
         for ws in workspaces where ws.macID == macID && !ws.directory.isEmpty && !pending.contains(ws.id) {
             if let known = newest[ws.directory], known >= ws.lastActivityAt { continue }
@@ -723,6 +746,7 @@ public final class WorkspaceCreator {
         self.taskDrafts = taskDrafts
         self.store = store
         self.backend = backend
+        folders = MacFolderBrowsing(access: .shared, backend: backend as? any MacFolderBackend)
         self.defaults = defaults
         recents = RecentDirectories(defaults: defaults)
         preferredMacID = defaults.string(forKey: Self.preferredMacKey)
@@ -732,6 +756,8 @@ public final class WorkspaceCreator {
             for key in [Self.taskSetupKey, Self.taskLaunchKey, Self.agentSettingsKey] { defaults.removeObject(forKey: key) }
         }
         #endif
+        // Settings > Folders on Macs takes grants back from the account's Macs.
+        folders.knownMacs = { [weak store] in store?.teams.flatMap(\.macs).map(\.id) ?? [] }
         // New Task starts as it was last left: its agents, Mac, folder and Chat or Terminal (a
         // terminal until a chat is chosen); each agent's settings are kept per agent.
         restoreTaskSetup()
@@ -1084,6 +1110,8 @@ public final class UnavailableWorkspaceCreationBackend: WorkspaceCreationBackend
 @MainActor
 public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     public var failNext: String?
+    /// The Macs' folders as the mock store lists them (MockMacFolders.swift).
+    public let folderHost = MockMacFolderHost()
     /// The workspace groups each Mac lists (`WorkspaceGroupBackend.groups(on:)`), by Mac id: none
     /// unless a mock fixture sets them (`CMUX_MOBILE_MOCK_EMPTY_GROUPS=1`).
     public var listedGroups: [String: [MacWorkspaceGroup]] = [:]
