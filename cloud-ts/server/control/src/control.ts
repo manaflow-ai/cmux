@@ -385,8 +385,10 @@ export class Control {
     for (const m of [...this.machines.values()]) {
       if (!m.providerId || this.links.has(m.id) || !(m.state === "ready" || m.state === "booting" || m.state === "busy")) continue;
       // A machine that has linked and whose provider pauses by itself is asleep, not lost: writing its boot would
-      // wake it every two minutes, for nobody. It is woken when something needs it (`waitLink`).
-      if (this.o.driver.capabilities.pausesIdle && !m.pooled && m.state !== "booting") continue;
+      // wake it every two minutes, for nobody. It is woken when something needs it (`waitLink`). One with a turn
+      // running is not asleep: its link is lost, or its VM is, and only this sweep would find that out.
+      const working = [...this.threads.values()].some((t) => t.machineId === m.id && t.status === "working");
+      if (this.o.driver.capabilities.pausesIdle && !m.pooled && m.state !== "booting" && !working) continue;
       const since = Math.max(this.unlinkedSince.get(m.id) ?? this.startedAt, m.createdAt);
       if (m.pooled && now - since > 5 * 60_000) {
         // A spare nobody uses that has not dialed in for minutes will not: make a new one.
@@ -687,6 +689,8 @@ export class Control {
         this.log(`machine ${machineId} woken in ${Date.now() - asked} ms`);
       } catch (e) {
         this.log(`machine ${machineId}: not woken: ${(e as Error).message}`);
+        // The provider no longer has the VM: whoever waits for its link is told the machine is gone.
+        await this.vmGone(m, e);
       } finally {
         this.waking.delete(machineId);
       }
@@ -1009,6 +1013,7 @@ export class Control {
         await p;
       } catch (e) {
         this.log(`machine ${m.id}: not woken: ${(e as Error).message}`);
+        if (await this.vmGone(m, e)) throw machineDeleted();
         throw unreachable(`The machine could not be woken: ${(e as Error).message}`);
       }
     }
