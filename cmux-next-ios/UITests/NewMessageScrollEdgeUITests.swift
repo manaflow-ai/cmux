@@ -96,8 +96,12 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
             }
 
             // A Chief picked: its conversation under To:, whose transcript takes the top edge. The first
-            // Chief on screen (the Mac's own Chief can sit below the 26 others, off screen).
-            let chief = chiefs.allElementsBoundByIndex.first { $0.exists && $0.isHittable }
+            // Chief on screen other than the Mac's own: with no Cloud Chief in this demo that one is the
+            // main Chief, the Chief tab's root under the sheet, and New Message keeps a blank page for it
+            // (no second copy of the root's conversation).
+            let chief = chiefs.allElementsBoundByIndex.first {
+                $0.exists && $0.isHittable && $0.identifier != "conversation.compose.suggestion.chief:mac"
+            }
             XCTAssertNotNil(chief, "\(look): a Chief to pick")
             if let chief {
                 chief.tap()
