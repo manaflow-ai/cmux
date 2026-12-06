@@ -10,13 +10,16 @@
 ///   "links": {
 ///     "cmdClick": "backgroundTab",
 ///     "cmdShiftClick": "foregroundTab",
-///     "shiftClick": "newWindow",
+///     "shiftClick": "splitRight",
 ///     "optionClick": "download",
 ///     "middleClick": "backgroundTab"
 ///   }
 /// }
 /// ```
 ///
+/// Shift-click opens the link in the split right of the page (Lawrence
+/// 2026-12-06: "hold shift click should just open in split to right"), as a
+/// terminal's or a chat's Shift-click does; Chrome's `newWindow` stays a choice.
 /// A plain click always loads the link in the current tab. A Shift-middle
 /// click follows `cmdShiftClick`, as in Chrome. Each key's path and default come from
 /// schemas/settings/source/browser.json (SettingsSchema+Browser.generated.swift).
@@ -64,6 +67,9 @@ public nonisolated enum BrowserLinkClickAction: String, Sendable, Hashable, Case
     /// Where `layout.linkPlacement` puts every link (default: the pane
     /// right of the page's pane, or a new split there).
     case linkPlacement
+    /// The split right of the page's pane, whatever `layout.linkPlacement` says
+    /// (Shift-click's default since 2026-12-06).
+    case splitRight
     case newWindow
     case download
 }

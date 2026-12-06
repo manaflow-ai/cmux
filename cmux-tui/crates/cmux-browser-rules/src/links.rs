@@ -68,6 +68,9 @@ pub enum NewTabDisposition {
     BackgroundTab,
     /// Where the host puts every link the person opens (`layout.linkPlacement`).
     LinkPlacement,
+    /// The split right of the opener's pane, whatever `layout.linkPlacement` says: the pane there,
+    /// else a new split (a Shift-click by default, Open Link in Split Right).
+    SplitRight,
     /// `window.open` with window features.
     Popup,
     /// A new cmux window.
@@ -83,6 +86,7 @@ pub enum LinkAction {
     BackgroundTab,
     ForegroundTab,
     LinkPlacement,
+    SplitRight,
     NewWindow,
     /// Downloads the link target.
     Download,
@@ -95,6 +99,7 @@ impl LinkAction {
             Self::BackgroundTab => Some(NewTabDisposition::BackgroundTab),
             Self::ForegroundTab => Some(NewTabDisposition::ForegroundTab),
             Self::LinkPlacement => Some(NewTabDisposition::LinkPlacement),
+            Self::SplitRight => Some(NewTabDisposition::SplitRight),
             Self::NewWindow => Some(NewTabDisposition::NewWindow),
             Self::CurrentTab | Self::Download => None,
         }

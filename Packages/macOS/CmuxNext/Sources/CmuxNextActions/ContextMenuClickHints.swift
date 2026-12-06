@@ -2,8 +2,8 @@ public import AppKit
 
 /// Rows a click with keys held also runs, named after the row's title the way a key shortcut is: Open Link in
 /// Split Right shows "Shift-Click" (a Shift-click on a link opens it there, `LinkRouter.opensInSplit`). Only menus
-/// whose Shift-click goes through `LinkRouter` add it (a terminal's link rows); a browser page's Shift-click follows
-/// `browser.links.shiftClick`, so its link menu shows none.
+/// whose Shift-click opens there add it: a terminal's link rows, and a browser page's while `browser.links.shiftClick`
+/// is `splitRight` (its default).
 @MainActor
 public struct ContextMenuClickHints {
     public init() {}

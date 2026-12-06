@@ -4,18 +4,10 @@ import CmuxNextSettings
 import Observation
 
 extension BrowserLinkClickMapping {
-    /// Pure: cmux.json `browser.links.*` as the browser module's value (1:1).
+    /// Pure: cmux.json `browser.links.*` as the browser module's value (1:1, by name: BrowserLinkClickSettingMappingTests
+    /// checks that every choice names a browser action).
     init(_ setting: BrowserLinkClickSetting) {
-        func action(_ value: BrowserLinkClickSetting.Action) -> BrowserLinkAction {
-            switch value {
-            case .currentTab: .currentTab
-            case .backgroundTab: .backgroundTab
-            case .foregroundTab: .foregroundTab
-            case .linkPlacement: .linkPlacement
-            case .newWindow: .newWindow
-            case .download: .download
-            }
-        }
+        func action(_ value: BrowserLinkClickSetting.Action) -> BrowserLinkAction { BrowserLinkAction(rawValue: value.rawValue) ?? .currentTab }
         self.init(cmdClick: action(setting.cmdClick), cmdShiftClick: action(setting.cmdShiftClick), shiftClick: action(setting.shiftClick),
                   optionClick: action(setting.optionClick), middleClick: action(setting.middleClick))
     }

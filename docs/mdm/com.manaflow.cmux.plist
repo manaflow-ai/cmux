@@ -11276,6 +11276,7 @@
 			<key>pfm_range_list</key>
 			<array>
 				<string>linkPlacement</string>
+				<string>splitRight</string>
 				<string>backgroundTab</string>
 				<string>foregroundTab</string>
 				<string>newWindow</string>
@@ -11297,6 +11298,7 @@
 			<key>pfm_range_list</key>
 			<array>
 				<string>linkPlacement</string>
+				<string>splitRight</string>
 				<string>backgroundTab</string>
 				<string>foregroundTab</string>
 				<string>newWindow</string>
@@ -11310,7 +11312,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<string>newWindow</string>
+			<string>splitRight</string>
 			<key>pfm_description</key>
 			<string>In Chromium tabs, Download keeps Chrome's default.</string>
 			<key>pfm_name</key>
@@ -11318,6 +11320,7 @@
 			<key>pfm_range_list</key>
 			<array>
 				<string>linkPlacement</string>
+				<string>splitRight</string>
 				<string>backgroundTab</string>
 				<string>foregroundTab</string>
 				<string>newWindow</string>
@@ -11339,6 +11342,7 @@
 			<key>pfm_range_list</key>
 			<array>
 				<string>linkPlacement</string>
+				<string>splitRight</string>
 				<string>backgroundTab</string>
 				<string>foregroundTab</string>
 				<string>newWindow</string>
@@ -11360,6 +11364,7 @@
 			<key>pfm_range_list</key>
 			<array>
 				<string>linkPlacement</string>
+				<string>splitRight</string>
 				<string>backgroundTab</string>
 				<string>foregroundTab</string>
 				<string>newWindow</string>

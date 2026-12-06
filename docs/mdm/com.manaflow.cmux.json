@@ -3728,6 +3728,7 @@
       "description" : "In Chromium tabs, Download keeps Chrome's default.",
       "enum" : [
         "linkPlacement",
+        "splitRight",
         "backgroundTab",
         "foregroundTab",
         "newWindow",
@@ -3742,6 +3743,7 @@
       "description" : "Shift-middle-click does the same.",
       "enum" : [
         "linkPlacement",
+        "splitRight",
         "backgroundTab",
         "foregroundTab",
         "newWindow",
@@ -3756,6 +3758,7 @@
       "description" : "Chromium tabs use the Command-Click setting.",
       "enum" : [
         "linkPlacement",
+        "splitRight",
         "backgroundTab",
         "foregroundTab",
         "newWindow",
@@ -3770,6 +3773,7 @@
       "description" : "Chromium tabs always download.",
       "enum" : [
         "linkPlacement",
+        "splitRight",
         "backgroundTab",
         "foregroundTab",
         "newWindow",
@@ -3780,10 +3784,11 @@
       "type" : "string"
     },
     "browser.links.shiftClick" : {
-      "default" : "newWindow",
+      "default" : "splitRight",
       "description" : "In Chromium tabs, Download keeps Chrome's default.",
       "enum" : [
         "linkPlacement",
+        "splitRight",
         "backgroundTab",
         "foregroundTab",
         "newWindow",

@@ -465,7 +465,7 @@ fn link_clicks_default_to_chrome() {
     assert_eq!(
         Value::Object(setting),
         json!({
-        "cmdClick": "backgroundTab", "cmdShiftClick": "foregroundTab", "shiftClick": "newWindow",
+        "cmdClick": "backgroundTab", "cmdShiftClick": "foregroundTab", "shiftClick": "splitRight",
         "optionClick": "download", "middleClick": "backgroundTab" })
     );
 
@@ -481,7 +481,7 @@ fn link_clicks_default_to_chrome() {
     assert_eq!(paths(&problems), ["browser.links.middleClick"]);
     assert_eq!(
         problems[0].message,
-        r#"expected one of "currentTab", "backgroundTab", "foregroundTab", "linkPlacement", "newWindow", "download""#
+        r#"expected one of "currentTab", "backgroundTab", "foregroundTab", "linkPlacement", "splitRight", "newWindow", "download""#
     );
 
     let (_, problems) = read_clicks(&json!({ "browser": { "links": [] } }));

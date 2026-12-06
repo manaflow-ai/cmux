@@ -62,8 +62,15 @@ pub const SSH_HOSTS_KEY: &str = "ssh.linkAllowedHosts";
 /// `layout.linkPlacement`'s choices, in the Swift enum's order.
 pub const PLACEMENTS: [&str; 3] = ["split-right", "new-column", "same-pane"];
 /// `browser.links.*`'s actions, in the Swift enum's order.
-pub const CLICK_ACTIONS: [&str; 6] =
-    ["currentTab", "backgroundTab", "foregroundTab", "linkPlacement", "newWindow", "download"];
+pub const CLICK_ACTIONS: [&str; 7] = [
+    "currentTab",
+    "backgroundTab",
+    "foregroundTab",
+    "linkPlacement",
+    "splitRight",
+    "newWindow",
+    "download",
+];
 /// The keys under `browser.links`.
 pub const CLICK_KEYS: [&str; 5] =
     ["cmdClick", "cmdShiftClick", "shiftClick", "optionClick", "middleClick"];

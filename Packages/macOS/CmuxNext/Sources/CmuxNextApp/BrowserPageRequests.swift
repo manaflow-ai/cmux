@@ -187,15 +187,15 @@ final class BrowserPageRequests: BrowserTabDelegate {
         let profile = services.cache.tabModel(key).map(services.browserProfiles.profileID(ofTab:))
         if CloudFrontedChats.handleBoundIntent(intent, openerKey: key, page: page, services: services, place: { [weak self] url, disposition, child in
             guard let self else { return child.close() }
-            if disposition == .linkPlacement { self.openOnRight(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, from: pane, opener: openerTab.surface) }
+            if disposition.opensBeside { self.openOnRight(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, from: pane, opener: openerTab.surface, split: disposition == .splitRight) }
             else { self.open(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab) }
         }) { return }
         linkTitles.noteLink(of: intent, from: page)
         switch intent {
         case .openURL(let url, .newWindow): openInNewWorkspace(url, opener: page)
         case .adoptTab(let child, .newWindow): openInNewWorkspace(child.state.url, adopting: child, opener: page)
-        case .openURL(let url, .linkPlacement): openOnRight(url: url, adopting: nil, engine: engine, profile: profile, from: pane, opener: openerTab.surface)
-        case .adoptTab(let child, .linkPlacement): openOnRight(url: child.state.url, adopting: child, engine: engine, profile: profile, from: pane, opener: openerTab.surface)
+        case .openURL(let url, let disposition) where disposition.opensBeside: openOnRight(url: url, adopting: nil, engine: engine, profile: profile, from: pane, opener: openerTab.surface, split: disposition == .splitRight)
+        case .adoptTab(let child, let disposition) where disposition.opensBeside: openOnRight(url: child.state.url, adopting: child, engine: engine, profile: profile, from: pane, opener: openerTab.surface, split: disposition == .splitRight)
         case .openURL(let url, let disposition): open(url: url, adopting: nil, engine: engine, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab)
         case .adoptTab(let child, let disposition): open(url: child.state.url, adopting: child, engine: engine, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab)
         case .close:
@@ -284,8 +284,8 @@ final class BrowserPageRequests: BrowserTabDelegate {
     /// tab `key`.
     func hitItems(for target: BrowserContextMenuTarget, tab key: String) -> [NSMenuItem] {
         guard let services else { return [] }
-        return BrowserHitMenu.items(for: target, tab: ActionTargetRef(kind: .tab, id: key), registry: services.registry,
-                                    searchEngine: services.cache.suggestionEngine.resolver.searchEngine.name)
+        let rows = BrowserHitMenu.items(for: target, tab: ActionTargetRef(kind: .tab, id: key), registry: services.registry, searchEngine: services.cache.suggestionEngine.resolver.searchEngine.name)
+        return services.settings?.snapshot.browserLinkClicks.shiftClick == .splitRight ? rows.map(ContextMenuClickHints.decorated) : rows  // a Shift-click opens Split Right: its row says so
     }
 
     /// Routes `chrome`'s modified omnibar commits to ``openFromOmnibar``;
@@ -375,18 +375,18 @@ final class BrowserPageRequests: BrowserTabDelegate {
         services.popups.open(child, request: request, from: window, openerKey: openerKey)
     }
 
-    /// A click mapped to `linkPlacement` (`browser.links.*`): where every link goes (``LinkOpener``,
-    /// `layout.linkPlacement`), the pane right of the page's pane, else a new split there. The page keeps
+    /// A click mapped to `linkPlacement` (`browser.links.*`): where every link goes (``LinkOpener``, `layout.linkPlacement`; `split`, a click
+    /// mapped to `splitRight`: the Split Right rule whatever it says), the pane right of the page's pane, else a new split there. The page keeps
     /// showing: kept in its own pane (Same Pane, a page already the side pane) it is a background tab after
     /// the opener, as in Chrome (user 2026-12-01). The opener's engine and browser profile carry over, an
     /// engine-made child page is adopted (`window.opener` kept); with the pane off screen, a background tab.
     private func openOnRight(url: URL?, adopting child: (any BrowserTab)?, engine: String, profile: String?, from pane: PaneModel,
-                             opener: SurfaceID) {
+                             opener: SurfaceID, split: Bool = false) {
         guard let services, let source = services.paneController(for: pane) else {
             return open(url: url, adopting: child, engine: engine, profile: profile, in: pane, opener: opener, background: true)
         }
         // A refusal closes an adopted child itself (PaneBrowserTabOpener).
-        services.linkOpener.open(from: source, kind: .browser) { target, placed in
+        services.linkOpener.open(from: source, kind: .browser, splitRight: split) { target, placed in
             if target === source, placed == nil {
                 self.open(url: url, adopting: child, engine: engine, profile: profile, in: pane,
                           opener: opener, background: true)
