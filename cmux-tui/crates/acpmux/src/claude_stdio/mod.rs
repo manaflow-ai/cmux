@@ -79,8 +79,12 @@ pub const ALLOW_BYPASS_FLAG: &str = "--allow-dangerously-skip-permissions";
 /// Whether Claude Code accepts `ALLOW_BYPASS_FLAG` for `profile`: it exits
 /// at start when the flag comes as root, unless `IS_SANDBOX=1` or
 /// `CLAUDE_CODE_BUBBLEWRAP` is set (Claude Code 2.1.296), and the profile
-/// must not pass a skip flag of its own.
+/// must not pass a skip flag of its own. Restricted mode also rejects the
+/// bypass capability at startup, even with normal permission mode selected.
 pub fn bypass_allowed(profile: &HarnessProfile) -> bool {
+    if profile.argv.iter().any(|a| a == "--restricted" || a == "--restricted=true") {
+        return false;
+    }
     let own = profile
         .argv
         .iter()
