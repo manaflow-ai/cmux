@@ -1,0 +1,405 @@
+/* The Settings page in Glisse (glisseControls.tsx; Kelvin Zhang's Liquid Glass, MIT, vendored in
+   src/vendor/glisse). Glisse's own sheet draws its switches, sliders and segmented controls; this
+   sheet hands them cmux's colors, keeps the page's older control rules off them, dresses every
+   pop-up, combobox, picker, button and input in fully rounded pill geometry with tasteful hover
+   states, and keeps resting inline controls free of nested backdrop-filters so open pop-up menus
+   layer cleanly without bleed-through. Every rule is scoped to the page (`.settings`) or to a popup
+   it opened (`.glisse-menu`, `.theme-popover`, `.domain-panel`, `.bg-popover`). Loaded last
+   (page.css), each selector carries the page look's own prefix, so it wins over look.css and
+   refined.css by order. */
+
+/* ── cmux's colors & Liquid Glass field/menu tokens ───────────────────────────────────────────── */
+
+:root[data-settings-look="refined"] .settings,
+:root[data-settings-look="refined"] .ui-popup.glisse-menu,
+:root[data-settings-look="refined"] .ui-popup.theme-popover,
+:root[data-settings-look="refined"] .ui-popup.domain-panel,
+:root[data-settings-look="refined"] .ui-popup.models-picker,
+:root[data-settings-look="refined"] .ui-popup.models-row-menu,
+:root[data-settings-look="refined"] .models-dialog.ui-dialog,
+:root[data-settings-look="refined"] .bg-popover {
+  /* A switch that is on keeps the page's own on blue (look.css --look-bg-4, the switch it replaced);
+     a slider's filled part is the accent, neutral by default (layout.css, the no-blue rule). */
+  --lg-on: var(--look-bg-4, var(--accent));
+  --lg-fill: var(--accent);
+  --lg-ring: var(--polish-focus);
+  --lg-foreground: var(--polish-ink);
+  --glisse-field-bg: var(--lg-field-glass);
+  --glisse-field-bg-hover: light-dark(
+    color-mix(in oklch, var(--lg-field-glass) 96%, black),
+    color-mix(in oklch, var(--lg-field-glass) 93%, white)
+  );
+  --glisse-field-bg-active: light-dark(
+    color-mix(in oklch, var(--lg-field-glass) 91%, black),
+    color-mix(in oklch, var(--lg-field-glass) 86%, white)
+  );
+  --glisse-field-shadow:
+    inset 0 4px 10px var(--lg-field-inner),
+    inset 0 1px 0 rgb(255 255 255 / calc(var(--lg-field-shine) * 0.9)),
+    inset 0 -1px 0 rgb(255 255 255 / calc(var(--lg-field-shine) * 0.35)),
+    0 0 0 0.5px var(--lg-field-outline),
+    1.5px 0 0 -0.5px var(--lg-field-shade),
+    -1.5px 0 0 -0.5px var(--lg-field-shade),
+    0 1px 3px var(--lg-drop);
+  --glisse-field-shadow-hover:
+    inset 0 4px 10px var(--lg-field-inner),
+    inset 0 1px 0 rgb(255 255 255 / calc(var(--lg-field-shine) * 1.15)),
+    inset 0 -1px 0 rgb(255 255 255 / calc(var(--lg-field-shine) * 0.45)),
+    0 0 0 0.5px var(--lg-field-outline),
+    1.5px 0 0 -0.5px var(--lg-field-shade),
+    -1.5px 0 0 -0.5px var(--lg-field-shade),
+    0 1px 3px var(--lg-drop);
+  /* Frosted menu glass: high enough opacity (84%) that underlying switches and labels never bleed
+     sharply through, while staying under the 90% glass cap (check-glass-never-opaque.ts). */
+  --glisse-menu-bg: light-dark(rgb(250 250 252 / 0.84), rgb(34 34 38 / 0.84)); /* colour-allow: Glisse frosted menu surface */
+  --glisse-menu-highlight: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.1)); /* colour-allow: subtle neutral menu row hover */
+  --glisse-disabled-opacity: 0.45;
+  /* Rounder cards and full-pill controls across Settings (including host --cmux-button-radius overrides). */
+  --cmux-button-radius: var(--ds-radius-full, 999px);
+  --look-card-radius: 16px;
+  --look-control-radius: var(--ds-radius-full, 999px);
+  --look-nav-radius: var(--ds-radius-full, 999px);
+}
+
+/* ── Switch (44x20 macOS Tahoe pill geometry, subtle hover, consistent disabled) ──────────────── */
+
+:root[data-settings-look="refined"] .settings .lg-switch {
+  margin-block: 0;
+}
+
+:root[data-settings-look="refined"] .settings .lg-switch:focus-visible {
+  outline: 2px solid var(--lg-ring);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .lg-switch:not(:disabled):hover .lg-switch-track {
+    filter: brightness(1.06);
+  }
+}
+
+:root[data-settings-look="refined"] .settings .lg-switch:disabled {
+  opacity: var(--glisse-disabled-opacity);
+}
+
+:root[data-settings-look="refined"] .settings .lg-switch:disabled .lg-switch-thumb {
+  box-shadow: 0 1px 2px var(--lg-drop);
+}
+
+/* Dependent inactive rows already dim `.row-main` to 0.45 (look.css); controls inside them keep
+   opacity 1 so they are never double-dimmed to ~0.16. */
+:root[data-settings-look="refined"] .settings .row[data-inactive] .lg-switch:disabled,
+:root[data-settings-look="refined"] .settings .row[data-inactive] fieldset.glisse-segmented:disabled,
+:root[data-settings-look="refined"] .settings .row[data-inactive] .lg-slider:has(input:disabled),
+:root[data-settings-look="refined"] .settings .row[data-inactive] :is(.select, .ui-select).glisse-select .ui-select-button:is(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .row[data-inactive] :is(.theme-button, .domain-button):is(:disabled, [data-disabled]) {
+  opacity: 1;
+}
+
+/* ── Slider ───────────────────────────────────────────────────────────────────────────────────── */
+
+:root[data-settings-look="refined"] .settings .glisse-slider {
+  flex: none;
+  width: var(--page-size-160);
+  height: 40px;
+  margin-block: calc(var(--ds-space-2) * -1);
+}
+
+:root[data-settings-look="refined"] .settings .glisse-slider:has(input:disabled) {
+  opacity: var(--glisse-disabled-opacity);
+}
+
+/* The page's own range look (refined.css, look.css) draws a visible thumb and a filled track on any
+   range input; Glisse's input is only the hit area under its glass thumb, so it draws neither. */
+:root[data-settings-look="refined"] .settings .glisse-slider input[type="range"] {
+  height: 40px;
+  background: transparent;
+}
+
+:root[data-settings-look="refined"] .settings .glisse-slider input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  background: transparent;
+}
+
+:root[data-settings-look="refined"] .settings .glisse-slider input[type="range"]::-webkit-slider-thumb,
+:root[data-settings-look="refined"] .settings .glisse-slider input[type="range"]:hover:not(:disabled)::-webkit-slider-thumb,
+:root[data-settings-look="refined"] .settings .glisse-slider input[type="range"]:focus-visible::-webkit-slider-thumb {
+  width: 36px;
+  height: 40px;
+  margin-top: -17px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  opacity: 0;
+  transform: none;
+  transition: none;
+}
+
+:root[data-settings-look="refined"] .settings .glisse-slider input[type="range"]:disabled {
+  opacity: 1;
+}
+
+/* An unset row's thumb sits on the live value, dimmed (styles.css `.number-editor[data-inherited]`). */
+:root[data-settings-look="refined"] .settings .number-editor[data-inherited] .glisse-slider .lg-slider-thumb {
+  opacity: 0.6;
+}
+
+/* ── Segmented control ────────────────────────────────────────────────────────────────────────── */
+
+:root[data-settings-look="refined"] .settings fieldset.glisse-segmented {
+  display: inline-flex;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+:root[data-settings-look="refined"] .settings fieldset.glisse-segmented:disabled {
+  opacity: var(--glisse-disabled-opacity);
+  pointer-events: none;
+}
+
+/* Keep the resting segmented track free of backdrop-filter so overlapping menus never hit WebKit's
+   nested backdrop-filter cutout bug. */
+:root[data-settings-look="refined"] .settings .glisse-segmented .lg-tab-bar-glass {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:root[data-settings-look="refined"] .settings .glisse-segmented .lg-tab {
+  font-size: var(--text-body, 13px);
+}
+
+/* One line per choice, as the segmented control it replaced: Computer Use's "Always Allow" wrapped
+   to two in its equal slots. The labels, their lensed copy and their tint copy all stay on one. */
+:root[data-settings-look="refined"] .settings .glisse-segmented :is(.lg-tab, .lg-tab-copy, .lg-tab-text) {
+  white-space: nowrap;
+}
+
+.glisse-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ── Pop-up buttons & combobox/picker triggers: one unified fully-rounded Glisse field pill ───── */
+
+:root[data-settings-look="refined"] .settings :is(.select, .ui-select).glisse-select .ui-select-button,
+:root[data-settings-look="refined"] .settings .row-control :is(.select, .ui-select).glisse-select .ui-select-button,
+:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button,
+:root[data-settings-look="refined"] .settings .row-control :is(.ui-button.ui-btn, .button):is(.theme-button, .domain-button),
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"]:is(.theme-button, .domain-button),
+:root[data-settings-look="refined"] .settings :is(.theme-button, .domain-button) {
+  height: 28px;
+  min-height: 28px;
+  border: 0;
+  border-radius: var(--ds-radius-full, 999px); /* radius-allow: Glisse capsule pop-up and combobox trigger */
+  color: var(--lg-foreground);
+  background-color: var(--glisse-field-bg);
+  /* No backdrop-filter on resting inline triggers: avoids WebKit's nested backdrop-filter punch-through
+     when a pop-up menu opens over them. */
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--glisse-field-shadow);
+  transition:
+    background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out),
+    box-shadow var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+:root[data-settings-look="refined"] .settings :is(.select, .ui-select).glisse-select .ui-select-button,
+:root[data-settings-look="refined"] .settings .row-control :is(.select, .ui-select).glisse-select .ui-select-button,
+:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button {
+  padding: 0 30px 0 12px;
+}
+
+:root[data-settings-look="refined"] .settings .row-control :is(.ui-button.ui-btn, .button):is(.theme-button, .domain-button),
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"]:is(.theme-button, .domain-button),
+:root[data-settings-look="refined"] .settings :is(.theme-button, .domain-button) {
+  padding: 0 12px;
+}
+
+/* Hover preserves the entire specular rim + hairline shadow (never wiped out by look.css) and shifts
+   the fill subtly for both pop-up buttons and combobox triggers. */
+:root[data-settings-look="refined"] .settings :is(.select, .ui-select).glisse-select .ui-select-button:is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .row-control :is(.select, .ui-select).glisse-select .ui-select-button:is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button:is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"]:is(.theme-button, .domain-button):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root:root[data-settings-look="refined"] .settings .row-control :is(.ui-button.ui-btn, .button):is(.theme-button, .domain-button):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings :is(.theme-button, .domain-button):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]) {
+  border-color: transparent;
+  background: var(--glisse-field-bg-hover);
+  box-shadow: var(--glisse-field-shadow-hover);
+}
+
+:root[data-settings-look="refined"] .settings :is(.select, .ui-select).glisse-select .ui-select-button:active:not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .row-control :is(.select, .ui-select).glisse-select .ui-select-button:active:not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button:active:not(:disabled, [data-disabled]),
+:root:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"]:is(.theme-button, .domain-button):active:not(:disabled, [data-disabled]),
+:root:root[data-settings-look="refined"] .settings .row-control :is(.ui-button.ui-btn, .button):is(.theme-button, .domain-button):active:not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings :is(.theme-button, .domain-button):active:not(:disabled, [data-disabled]) {
+  background: var(--glisse-field-bg-active);
+  box-shadow: var(--glisse-field-shadow);
+  transition-duration: 0s;
+}
+
+:root[data-settings-look="refined"] .settings :is(.select, .ui-select).glisse-select .ui-select-button:focus-visible,
+:root[data-settings-look="refined"] .settings .row-control :is(.select, .ui-select).glisse-select .ui-select-button:focus-visible,
+:root:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"]:is(.theme-button, .domain-button):focus-visible,
+:root[data-settings-look="refined"] .settings :is(.theme-button, .domain-button):focus-visible {
+  outline: 2px solid var(--lg-ring);
+  outline-offset: 2px;
+  box-shadow: var(--glisse-field-shadow);
+}
+
+:root[data-settings-look="refined"] .settings :is(.select, .ui-select).glisse-select .ui-select-button:is(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings :is(.theme-button, .domain-button):is(:disabled, [data-disabled]) {
+  opacity: var(--glisse-disabled-opacity);
+}
+
+/* Glisse's pop-up chevrons: up over down, muted, 10 px in from the end. */
+:root[data-settings-look="refined"] .settings :is(.select, .ui-select).glisse-select .ui-select-button .ui-select-chevron {
+  right: 10px;
+  width: 16px;
+  height: 16px;
+  background-color: var(--lg-muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 6.5 3-3 3 3M5 9.5l3 3 3-3'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 6.5 3-3 3 3M5 9.5l3 3 3-3'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+  transform: translateY(-50%);
+  transition: background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+:root[data-settings-look="refined"] .settings :is(.select, .ui-select).glisse-select .ui-select-button:is(:hover, [data-popup-open]):not(:disabled, [data-disabled]) .ui-select-chevron {
+  background-color: var(--lg-foreground);
+}
+
+/* ── Full rounding across all remaining Settings controls, buttons, inputs, nav and popovers ──── */
+
+:root[data-settings-look="refined"] .settings :is(.button, .ui-btn):not(.thumb-opt, .bg-card, .bg-tile, .theme-swatch-btn),
+:root:root[data-settings-look="refined"] .settings .ui-button.ui-btn:not(.thumb-opt, .bg-card, .bg-tile, .theme-swatch-btn),
+:root[data-settings-look="refined"] .bg-popover .art-browser-search .button {
+  border-radius: var(--ds-radius-full, 999px); /* radius-allow: Glisse full-pill Settings buttons */ /* concentric-allow: capsule button */
+}
+
+:root[data-settings-look="refined"] .settings .search .search-input,
+:root[data-settings-look="refined"] .settings input.ui-input,
+:root[data-settings-look="refined"] .settings input.field,
+:root[data-settings-look="refined"] .settings .row-control .ui-input,
+:root[data-settings-look="refined"] .settings .row-control .ui-input[data-variant="filled"],
+:root[data-settings-look="refined"] .settings .row-control input.field,
+:root[data-settings-look="refined"] .ui-popup.theme-popover .theme-search,
+:root[data-settings-look="refined"] .ui-popup.domain-panel .font-search,
+:root[data-settings-look="refined"] .ui-popup.models-picker input,
+:root[data-settings-look="refined"] .models-dialog.ui-dialog input.ui-input,
+:root[data-settings-look="refined"] .bg-popover :is(.search .search-input, .art-browser-search .ui-input) {
+  border-radius: var(--ds-radius-full, 999px);
+}
+
+:root[data-settings-look="refined"] .settings .segmented,
+:root[data-settings-look="refined"] .settings .segment,
+:root[data-settings-look="refined"] .settings .crafted-seg,
+:root[data-settings-look="refined"] .settings .crafted-seg-item,
+:root[data-settings-look="refined"] .settings .bg-seg-ctrl,
+:root[data-settings-look="refined"] .settings .bg-seg-ctrl-btn,
+:root[data-settings-look="refined"] .settings .font-sample,
+:root[data-settings-look="refined"] .settings .row-managed,
+:root[data-settings-look="refined"] .settings .sidebar-more,
+:root[data-settings-look="refined"] .settings .more-options::before {
+  border-radius: var(--ds-radius-full, 999px); /* radius-allow: Glisse full-pill Settings segments, badges and nav */
+}
+
+/* ── Pop-up menus & combobox popovers: clean layering, crisp frosted glass, full-pill rows ────── */
+
+:root[data-settings-look="refined"] .ui-positioner:has(> .ui-popup.glisse-menu),
+:root[data-settings-look="refined"] .ui-positioner:has(> .ui-popup.theme-popover),
+:root[data-settings-look="refined"] .ui-positioner:has(> .ui-popup.domain-panel) {
+  z-index: var(--layer-dropdown);
+}
+
+:root:root[data-settings-look="refined"] .ui-popup.ui-select-popup.glisse-menu,
+:root:root[data-settings-look="refined"] .ui-popup.theme-popover,
+:root:root[data-settings-look="refined"] .ui-popup.theme-popover.ui-glass,
+:root:root[data-settings-look="refined"] .ui-popup.domain-panel,
+:root:root[data-settings-look="refined"] .ui-popup.domain-panel.ui-glass {
+  isolation: isolate;
+  padding: 6px;
+  border: 0;
+  border-radius: 20px; /* radius-allow: Glisse menu card corner */ /* concentric-allow: 20px menu card with 6px padding around pill rows */
+  color: var(--lg-foreground);
+  background: var(--glisse-menu-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6); /* glass-raw-blur-allow: Glisse frosted menu card (24px blur over 84% veil prevents underlying row bleed-through) */
+  backdrop-filter: blur(24px) saturate(1.6); /* glass-raw-blur-allow: Glisse frosted menu card (24px blur over 84% veil prevents underlying row bleed-through) */
+  box-shadow:
+    inset 0 0 0 0.5px var(--lg-edge),
+    inset 0 1px 0 rgb(255 255 255 / var(--lg-rim-shine)),
+    0 12px 40px var(--lg-shadow);
+}
+
+:root[data-settings-look="refined"] .ui-popup.ui-select-popup.glisse-menu[data-ending-style] {
+  pointer-events: none;
+}
+
+:root[data-settings-look="refined"] .ui-popup.ui-select-popup.glisse-menu .ui-menu-item,
+:root[data-settings-look="refined"] .ui-popup.models-picker .ui-menu-item,
+:root[data-settings-look="refined"] .ui-popup.models-row-menu .ui-menu-item,
+:root[data-settings-look="refined"] .ui-popup.theme-popover .theme-option,
+:root[data-settings-look="refined"] .ui-popup.domain-panel .domain-option {
+  min-height: 28px;
+  border-radius: var(--ds-radius-full, 999px); /* radius-allow: Glisse full-pill menu and combobox rows */
+  transition: background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+:root[data-settings-look="refined"] .ui-popup.theme-popover .theme-option,
+:root[data-settings-look="refined"] .ui-popup.domain-panel .domain-option {
+  display: flex;
+  align-items: center;
+}
+
+:root[data-settings-look="refined"] .ui-popup.theme-popover .theme-option-row,
+:root[data-settings-look="refined"] .ui-popup.domain-panel .font-option-row {
+  width: 100%;
+}
+
+:root[data-settings-look="refined"] .ui-popup.ui-select-popup.glisse-menu .ui-menu-item:is([data-highlighted], :focus-visible),
+:root[data-settings-look="refined"] .ui-popup.models-picker .ui-menu-item:is([data-highlighted], :focus-visible),
+:root[data-settings-look="refined"] .ui-popup.models-row-menu .ui-menu-item:is([data-highlighted], :focus-visible),
+:root[data-settings-look="refined"] .ui-popup.theme-popover .theme-option:is([data-highlighted], :focus-visible),
+:root[data-settings-look="refined"] .ui-popup.accent-popover .theme-option[aria-selected="true"],
+:root[data-settings-look="refined"] .ui-popup.domain-panel .domain-option:is([data-highlighted], :focus-visible) {
+  color: var(--lg-foreground);
+  background: var(--glisse-menu-highlight);
+}
+
+/* Reduce Transparency: the field and the card turn solid, as Glisse's glass does. */
+@media (prefers-reduced-transparency: reduce) {
+  :root:root[data-settings-look="refined"] .ui-popup.ui-select-popup.glisse-menu,
+  :root:root[data-settings-look="refined"] .ui-popup.theme-popover,
+  :root:root[data-settings-look="refined"] .ui-popup.theme-popover.ui-glass,
+  :root:root[data-settings-look="refined"] .ui-popup.domain-panel,
+  :root:root[data-settings-look="refined"] .ui-popup.domain-panel.ui-glass {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--lg-surface);
+  }
+}
+
+/* cmux's own Reduce Transparency or Liquid Glass Off: no frost behind the menus or the lifted thumbs;
+   the menu takes a solid surface. */
+:root:root:is([data-reduce-transparency], [data-glass="off"]) .ui-popup.ui-select-popup.glisse-menu,
+:root:root:is([data-reduce-transparency], [data-glass="off"]) .ui-popup.theme-popover,
+:root:root:is([data-reduce-transparency], [data-glass="off"]) .ui-popup.theme-popover.ui-glass,
+:root:root:is([data-reduce-transparency], [data-glass="off"]) .ui-popup.domain-panel,
+:root:root:is([data-reduce-transparency], [data-glass="off"]) .ui-popup.domain-panel.ui-glass,
+:root:is([data-reduce-transparency], [data-glass="off"]) .settings :is(.lg-switch-thumb, .lg-slider-thumb, .lg-glass) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root:root:is([data-reduce-transparency], [data-glass="off"]) .ui-popup.ui-select-popup.glisse-menu,
+:root:root:is([data-reduce-transparency], [data-glass="off"]) .ui-popup.theme-popover,
+:root:root:is([data-reduce-transparency], [data-glass="off"]) .ui-popup.theme-popover.ui-glass,
+:root:root:is([data-reduce-transparency], [data-glass="off"]) .ui-popup.domain-panel,
+:root:root:is([data-reduce-transparency], [data-glass="off"]) .ui-popup.domain-panel.ui-glass {
+  background: var(--surface-popup, Canvas);
+}

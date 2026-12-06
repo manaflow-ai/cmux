@@ -24,6 +24,7 @@ import {
   COMPUTER_USE_SWITCHES,
   COMPUTER_USE_ROWS,
 } from "../cardRows";
+import { GlisseSegmented } from "../glisseControls";
 
 export { COMPUTER_USE_MODE, COMPUTER_USE_DENIED_APPS, COMPUTER_USE_MENUS, COMPUTER_USE_SWITCHES, COMPUTER_USE_ROWS };
 
@@ -338,26 +339,16 @@ function Approvals({ approvals, run, disabled }: { approvals: ComputerUseApprova
                 <span className="computer-use-app-id">{approval.app_id}</span>
               </span>
               <span className="computer-use-approval-controls">
-                <fieldset className="segmented" aria-label={approval.name}>
-                  {(["always", "never"] as const).map((decision) => (
-                    <label
-                      key={decision}
-                      className="segment"
-                      data-checked={approval.decision === decision ? "" : undefined}
-                    >
-                      <input
-                        type="radio"
-                        name={`${labelId}-${approval.app_id}`}
-                        aria-label={t(`settingsWindow.computerUse.approval.${decision}`)}
-                        value={decision}
-                        checked={approval.decision === decision}
-                        disabled={disabled}
-                        onChange={() => run("computerUse.approval.set", { app_id: approval.app_id, decision })}
-                      />
-                      {t(`settingsWindow.computerUse.approval.${decision}`)}
-                    </label>
-                  ))}
-                </fieldset>
+                <GlisseSegmented
+                  name={approval.name}
+                  disabled={disabled}
+                  choices={(["always", "never"] as const).map((decision) => ({
+                    value: decision,
+                    label: t(`settingsWindow.computerUse.approval.${decision}`),
+                  }))}
+                  value={approval.decision}
+                  onChange={(decision) => run("computerUse.approval.set", { app_id: approval.app_id, decision })}
+                />
                 <Button
                   type="button"
                   className="button"
