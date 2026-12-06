@@ -151,10 +151,6 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if let Some(run) = crate::mcp_pool::subcommand(&args) {
         return run;
     }
-    // A Codex chat's relay to its shared app-server, and that server's keeper (`codex_pool.rs`).
-    if let Some(run) = crate::codex_pool::subcommand(&args) {
-        return run;
-    }
     // `acpmux collate stats|install` (`collate.rs`): no daemon, no runtime. A collate shim's own
     // call comes in as `run-vm --shim collate-PROGRAM` (below), whose exit the shell reads.
     if args.first().is_some_and(|a| a == crate::collate::SUBCOMMAND) {

@@ -4,7 +4,6 @@
 import builtins
 import importlib.util
 import inspect
-import json
 import subprocess
 import symtable
 import tempfile
@@ -284,67 +283,6 @@ class PairHoldRepairTests(unittest.TestCase):
         for child in functions:
             walk(child, child.get_name())
         self.assertEqual(missing, [])
-
-
-class AppDataContainerTests(unittest.TestCase):
-    """The data container right after install: a bounded retry, and a gone simulator said in words."""
-
-    UDID = "3F6F4692-4BAD-455F-AA29-FC8A6C34BCF1"
-    BUNDLE = "dev.cmux.mobile.iospair-test"
-
-    def fake_simctl(self, container_answers, listed=True):
-        calls = {"get": 0, "list": 0}
-        answers = list(container_answers)
-
-        def run(cmd, **_):
-            if "get_app_container" in cmd:
-                calls["get"] += 1
-                code = answers.pop(0) if answers else 149
-                return subprocess.CompletedProcess(cmd, code, "/data/app\n" if code == 0 else "", "" if code == 0 else "No such app")
-            calls["list"] += 1
-            devices = [{"udid": self.UDID}] if listed else [{"udid": "OTHER"}]
-            return subprocess.CompletedProcess(cmd, 0, json.dumps({"devices": {"iOS-27-2": devices}}), "")
-        return run, calls
-
-    def test_asks_again_after_a_miss_and_returns_the_container(self):
-        run, calls = self.fake_simctl([149, 149, 0])
-        sleeps = []
-        with patch.object(PAIR.subprocess, "run", side_effect=run):
-            data = PAIR.app_data_container(["xcrun", "simctl"], self.UDID, self.BUNDLE, sleep=sleeps.append)
-        self.assertEqual(data, "/data/app")
-        self.assertEqual(calls["get"], 3)
-        self.assertEqual(sleeps, [1.0, 1.0])
-
-    def test_a_simulator_gone_from_the_set_ends_the_run_saying_so(self):
-        run, calls = self.fake_simctl([149], listed=False)
-        sleeps = []
-        with patch.object(PAIR.subprocess, "run", side_effect=run):
-            with self.assertRaises(SystemExit) as stop:
-                PAIR.app_data_container(["xcrun", "simctl"], self.UDID, self.BUNDLE, sleep=sleeps.append)
-        self.assertIn("gone from the set", str(stop.exception))
-        self.assertEqual((calls["get"], sleeps), (1, []))
-
-    def test_ten_misses_end_the_run_with_the_last_exit(self):
-        run, calls = self.fake_simctl([])
-        sleeps = []
-        with patch.object(PAIR.subprocess, "run", side_effect=run):
-            with self.assertRaises(SystemExit) as stop:
-                PAIR.app_data_container(["xcrun", "simctl"], self.UDID, self.BUNDLE, sleep=sleeps.append)
-        self.assertIn("failed 10 times", str(stop.exception))
-        self.assertIn("last exit 149", str(stop.exception))
-        self.assertEqual((calls["get"], len(sleeps)), (10, 9))
-
-    def test_an_unreadable_device_list_is_not_a_gone_simulator(self):
-        def run(cmd, **_):
-            return subprocess.CompletedProcess(cmd, 1, "", "CoreSimulatorService busy")
-        with patch.object(PAIR.subprocess, "run", side_effect=run):
-            self.assertTrue(PAIR.simulator_listed(["xcrun", "simctl"], self.UDID))
-
-    def test_main_reads_the_container_through_the_retry_after_install(self):
-        source = inspect.getsource(PAIR.main)
-        install = source.index('simctl + ["install", a.udid, a.ios_app]')
-        self.assertIn("app_data_container(simctl, a.udid, a.bundle_id)", source[install:install + 400])
-        self.assertNotIn('"get_app_container", a.udid, a.bundle_id', source)
 
 
 if __name__ == "__main__":

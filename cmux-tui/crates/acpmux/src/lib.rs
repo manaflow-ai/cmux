@@ -105,8 +105,6 @@ pub mod codex_cmux_entry;
 pub mod codex_dedupe;
 pub mod codex_desktop;
 mod codex_device_sign_in;
-/// One shared `codex app-server` per login and launch; each chat a thread on it.
-pub mod codex_pool;
 pub mod codex_repo_gate;
 mod codex_signed_out;
 pub mod collate;

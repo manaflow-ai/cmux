@@ -329,34 +329,8 @@ fn build_harness_command(
     // So is the CLI an agent runs (`cli_caller.rs`): never a profile's.
     env.remove(crate::cli_caller::BIN_ENV);
     let (program, args) = (&owned.0, &owned.1);
-    // A chat's local Codex: a relay to the shared app-server of its login and launch, in place of
-    // an app-server of its own (`codex_pool.rs`). The relay runs the chat's own when it cannot.
-    let pooled = (codex_launch && session.is_some() && !remote_environment)
-        .then(|| {
-            let path = env.get("PATH").map(String::as_str);
-            (crate::codex_pool::wanted(&env) && crate::codex_pool::serves_unix(program, path))
-                .then(|| crate::codex_pool::link_argv(program))
-        })
-        .flatten()
-        .flatten();
-    let mut cmd = match &pooled {
-        Some((relay, words)) => {
-            let mut cmd = crate::session_scope::command(
-                relay,
-                session.map(|(id, _)| id),
-                &env,
-                remote_environment,
-            );
-            cmd.args(words);
-            cmd
-        }
-        None => crate::session_scope::command(
-            program,
-            session.map(|(id, _)| id),
-            &env,
-            remote_environment,
-        ),
-    };
+    let mut cmd =
+        crate::session_scope::command(program, session.map(|(id, _)| id), &env, remote_environment);
     if remote_environment {
         apply_remote_base(&mut cmd);
     }
@@ -453,9 +427,6 @@ fn build_harness_command(
     if let Some(kind) = own_endpoint {
         crate::byo_endpoint::clear_inherited(&mut cmd, kind, &env);
     }
-    // What the env is before the session's own values: those set from here on go to the chat's
-    // Codex thread, not to a shared app-server (`codex_pool::THREAD_ENV`).
-    let before_session = pooled.is_some().then(|| explicit_env(cmd.as_std()));
     if let Some((id, sname)) = session {
         cmd.env("ACPMUX_ENV", "1")
             .env("ACPMUX_SESSION_ID", id)
@@ -548,10 +519,6 @@ fn build_harness_command(
             }
         }
     }
-    // The session's own values, set above: the chat's thread gets them.
-    let mut thread_env = before_session
-        .as_ref()
-        .map(|before| crate::codex_pool::changed_names(before, &explicit_env(cmd.as_std())));
     // The durable store is bound by acpmux's profile spawn path; never
     // inherit a controller or shell value into another harness.
     cmd.env_remove("CMUX_HARNESS_SESSION_STORE_DIR");
@@ -647,15 +614,9 @@ fn build_harness_command(
     // A sub-session's harness execs only in the folder its start checked (`cwd_pin.rs`).
     #[cfg(unix)]
     crate::cwd_pin::CwdPin::pin(crate::cwd_pin::CwdPin::current(), &mut cmd);
-    let before_credential = thread_env.is_some().then(|| explicit_env(cmd.as_std()));
     // Only its own session's credential: never acpmux's, a preset's or a Chief's.
     crate::launch_credential::apply(&mut cmd, session.map(|(id, _)| id));
-    if let (Some(names), Some(before)) = (thread_env.as_mut(), before_credential) {
-        names.extend(crate::codex_pool::changed_names(&before, &explicit_env(cmd.as_std())));
-    }
-    // And its own chat secrets, never another chat's (`chat_secrets.rs`). They stay in the
-    // launch's env, not the thread's: a chat with secrets keys a shared server of its own, so
-    // its MCP servers get them too and no other chat's process holds them (`codex_pool.rs`).
+    // And its own chat secrets, never another chat's (`chat_secrets.rs`).
     crate::chat_secrets::apply(&mut cmd, session.map(|(id, _)| id));
     crate::harness_limits::lift_claude(&mut cmd, profile, session.is_some(), !remote_environment);
     // A Chief turn or compactor (fresh process per turn): one sticky
@@ -759,12 +720,6 @@ fn build_harness_command(
     cmd.env_remove(crate::bg_hook::HOME_ENV);
     if plugin_hooks && !remote_environment {
         cmd.env(crate::bg_hook::HOME_ENV, crate::config::home());
-    }
-    if let Some(mut names) = thread_env {
-        names.push(crate::agent_tools::AGENT_SESSION_ENV.to_owned());
-        names.sort();
-        names.dedup();
-        cmd.env(crate::codex_pool::THREAD_ENV, names.join(","));
     }
     Ok((cmd, codex))
 }

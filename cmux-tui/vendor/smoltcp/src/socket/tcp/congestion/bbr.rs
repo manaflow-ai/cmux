@@ -235,7 +235,11 @@ impl Controller for Bbr {
             let startup_cap = self.bdp().map_or(cap, |bdp| {
                 (bdp.saturating_mul(STARTUP_GAIN_MILLI) / 1000).max(self.floor())
             });
-            self.cwnd = self.cwnd.saturating_add(len).min(startup_cap.max(self.cwnd)).min(cap);
+            self.cwnd = self
+                .cwnd
+                .saturating_add(len)
+                .min(startup_cap.max(self.cwnd))
+                .min(cap);
             return;
         }
         let target = self
@@ -361,7 +365,10 @@ mod test {
             drive(&mut bbr, &mut now, 1, 50, 1_250_000, MSS);
         }
         let bounded = bbr.window();
-        assert!(bounded >= bdp && bounded < window, "{bounded} bdp {bdp} window {window}");
+        assert!(
+            bounded >= bdp && bounded < window,
+            "{bounded} bdp {bdp} window {window}"
+        );
         // With no more loss the bound grows a segment a round.
         drive(&mut bbr, &mut now, 5, 50, 1_250_000, MSS);
         assert!(bbr.window() > bounded && bbr.window() <= bounded + 6 * MSS);
@@ -384,7 +391,11 @@ mod test {
         let window = bbr.window();
         bbr.on_loss(now, window);
         assert!(!bbr.startup);
-        assert!(bbr.window() <= window * 7 / 10 + MSS, "{} of {window}", bbr.window());
+        assert!(
+            bbr.window() <= window * 7 / 10 + MSS,
+            "{} of {window}",
+            bbr.window()
+        );
     }
 
     #[test]
