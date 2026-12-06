@@ -124,7 +124,7 @@ see in the app.
 |---|---|---|---|---|
 | [#74155](https://github.com/manaflow-ai/cmux/pull/74155) | Cmd-F colors every match like Ghostty | Top 8, item 5 | Yellow matches, peach current | not checked |
 | [#74882](https://github.com/manaflow-ai/cmux/pull/74882) | An ended terminal gives back its PTY at once (PTY leak) | Open and `exit` 20 terminals; run `ls /dev/ttys* \| wc -l` before and after | Count goes back down | not checked |
-| [#74889](https://github.com/manaflow-ai/cmux/pull/74889) | No free PTY: the tab stays and says why | Start the build with `CMUX_NEXT_HOLDER_TEST_OPENPTY_FAILURES=1000`, open a terminal | Tab stays with a "cannot allocate a PTY" message | not checked |
+| [#74889](https://github.com/manaflow-ai/cmux/pull/74889) | No free PTY: the tab stays and says why (a1477) | Quit this build, start it with `CMUX_NEXT_HOLDER_TEST_OPENPTY_FAILURES=1000` and open a terminal; then again with `=4` | With 1000 the tab says "This Mac is out of terminals". With 4 the shell starts by itself within a few seconds | not checked |
 | [#74367](https://github.com/manaflow-ai/cmux/pull/74367) | macOS 14.0: session daemon no longer stops when a hook ends | Only on a macOS 14.0 Mac: run an agent with hooks | Daemon stays up | no action on macOS 26 |
 
 ## CLI, daemons, Chief, vault, iOS

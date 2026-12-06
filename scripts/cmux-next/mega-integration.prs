@@ -31,7 +31,7 @@
 74492  # acpmux: no compaction loop on 429
 74764  # Chief sessions ask interactive gateway class
 74882  # PTY back when a terminal ends (before PTY work)
-74889  # no free PTY: tab stays, says why
+74889  # no free PTY: tab stays, says why (a1477, BIG, head 37785720)
 74713  # CEF cef-157.0.0-cmux.64 pin (best of a1212 trio)
 # 74451  # CEF cmux.63 pin: replaced by #74713 (cmux.64)
 # 74538  # busy-watchdog calm window: a1212 experiment beside #74713, left out
