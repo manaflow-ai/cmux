@@ -109,10 +109,20 @@ type Landed =
   | { kind: "combo"; harness: string; model: string; effort?: string; fast?: boolean }
   | { kind: "land"; model: string }
   | { kind: "harness"; harness: string }
-  | { kind: "setup"; harness: string; model: string };
+  | { kind: "setup"; harness: string; model: string }
+  | { kind: "effort"; effort: string };
 
-/** Renders the composer's model chip on a Claude Code chat running Opus 5.5 and opens its menu. */
-async function openPicker(catalog?: ModelCatalog) {
+type ChatState = {
+  harness: string;
+  model: string;
+  /** The session's level list and level (the composer's Reasoning). */
+  effort?: { levels: string[]; current: string };
+  /** A started chat whose next message forks to another harness's held pick (forkHold.ts). */
+  fork?: { targets: string[]; held: { harness: string; model: string; effort?: string; name: string } };
+};
+
+/** Renders the composer's model chip on a Claude Code chat running Opus 5.5 (or `chat`) and opens its menu. */
+async function openPicker(catalog?: ModelCatalog, chat?: ChatState) {
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
   const { createRoot } = await import("react-dom/client");
   const { picker, entries } = await pickerEntries(catalog);
@@ -123,10 +133,17 @@ async function openPicker(catalog?: ModelCatalog) {
       <ModelPicker
         catalog={entries}
         {...(picker.searchWords ? { searchWords: picker.searchWords } : {})}
-        harness="claude"
-        model="claude-opus-5-5"
-        label="Opus 5.5"
+        harness={chat?.harness ?? "claude"}
+        model={chat?.model ?? "claude-opus-5-5"}
+        label="Model"
         efforts={[]}
+        {...(chat?.effort ? { effort: chat.effort.current } : {})}
+        {...(chat?.fork
+          ? {
+              harnessFixed: true,
+              fork: { targets: new Set(chat.fork.targets), hold: () => {}, held: chat.fork.held },
+            }
+          : {})}
         recents={[]}
         signedOut={{}}
         onLand={(model) => landed.push({ kind: "land", model })}
@@ -134,7 +151,17 @@ async function openPicker(catalog?: ModelCatalog) {
         onHarness={(harness) => landed.push({ kind: "harness", harness })}
         onEffort={() => {}}
         onSetUpPick={(pick) => landed.push({ kind: "setup", harness: pick.harness, model: pick.model })}
-        quick={{}}
+        quick={
+          chat?.effort
+            ? {
+                effort: {
+                  levels: chat.effort.levels.map((id) => ({ id, name: id })),
+                  current: chat.effort.current,
+                  onPick: (value: string) => landed.push({ kind: "effort", effort: value }),
+                },
+              }
+            : {}
+        }
       />,
     ),
   );
@@ -312,6 +339,59 @@ describe("model menu search over a realistic catalog", () => {
       expect(got.fast, summary).toBe(want.fast === true);
     });
   }
+});
+
+/** The Reasoning column's checked level (`.acpmux-cols-tune` radios), with every level and its state for failure messages. */
+function checkedLevel() {
+  const radios = [...doc().querySelectorAll<HTMLElement>(".acpmux-cols-tune [role=radio]")];
+  const label = (radio: HTMLElement) => (radio.getAttribute("aria-label") ?? radio.textContent ?? "").trim();
+  return {
+    checked: radios.filter((radio) => radio.getAttribute("aria-checked") === "true").map(label),
+    all: radios.map((radio) => `${label(radio)}=${radio.getAttribute("aria-checked")}`),
+  };
+}
+
+// Reported 2026-12-06 on a dev build: with "neon xhigh" typed, the first row was right, but the Reasoning
+// column kept Medium checked and Return left the chat at Medium. The chat already ran (or held) Gemini 4
+// Neon at Medium, so the held or running level hid the level the query named.
+describe("a typed level over a model the chat already runs or holds", () => {
+  const NEON_LEVELS = ["low", "medium", "high", "xhigh"];
+  const states: [string, ChatState][] = [
+    [
+      "a chat that runs Antigravity's Gemini 4 Neon at Medium",
+      { harness: "antigravity", model: "gemini-4-neon", effort: { levels: NEON_LEVELS, current: "medium" } },
+    ],
+    [
+      "a Claude Code chat whose next message forks to Antigravity's Gemini 4 Neon at Medium",
+      {
+        harness: "claude",
+        model: "claude-opus-5-5",
+        effort: { levels: ["low", "medium", "high", "xhigh", "max"], current: "high" },
+        fork: {
+          targets: ["antigravity", "codex", "opencode", "pi", "github-copilot"],
+          held: { harness: "antigravity", model: "gemini-4-neon", effort: "medium", name: "Antigravity" },
+        },
+      },
+    ],
+  ];
+  for (const [label, chat] of states)
+    test(`"neon xhigh" on ${label}: the Reasoning column checks Extra High and Return lands it`, async () => {
+      const landed = await openPicker(undefined, chat);
+      await type("neon xhigh");
+      const first = highlighted();
+      const levels = checkedLevel();
+      const context = `highlighted ${JSON.stringify(first)}; levels ${levels.all.join(", ")}`;
+      expect(first?.family, context).toBe("antigravity");
+      expect(first?.id, context).toBe("gemini-4-neon");
+      expect(levels.checked, context).toEqual([expect.stringMatching(/^(extra high|xhigh)$/i)]);
+      await pressReturn();
+      const last = landed.at(-1);
+      const summary = `${context}; Return landed ${JSON.stringify(landed)}`;
+      // The composer's level becomes Extra High: as one combo pick, or the running session's level.
+      const effort = last?.kind === "combo" || last?.kind === "effort" ? last.effort : undefined;
+      expect(effort, summary).toBe("xhigh");
+      if (last?.kind === "combo") expect(last, summary).toMatchObject({ harness: "antigravity", model: "gemini-4-neon" });
+    });
 });
 
 // The words that are not model names (level and mode spellings, a model's other names) come with the
