@@ -84,7 +84,7 @@ export function compareVersions(a: VersionKey, b: VersionKey): number {
 /// else 3 (it matched the id or the harness name).
 export function matchStrength(name: string, queryWords: readonly string[]): number {
   if (queryWords.length === 0) return 0;
-  const { text, nameWords, flatName, numbered } = nameParts(name);
+  const { text, wordLengths, flatName, numbered } = nameParts(name);
   const { flats, flatQuery } = compiled(queryWords);
   // A name with no version that the query spells names its line ("fable"), not one model: its
   // numbered models stay ahead of it.
@@ -97,9 +97,9 @@ export function matchStrength(name: string, queryWords: readonly string[]): numb
     // "opus55" starts "Opus 5.5": the word's letters and digits start a run of the name's words. Read in
     // place: a router's names hold "op" inside a word ("copy") by the thousand (cmux#74194).
     let at = 0;
-    for (const part of nameWords) {
+    for (const length of wordLengths) {
       if (flatName.startsWith(flat, at)) return true;
-      at += part.length;
+      at += length;
     }
     return false;
   };
@@ -135,10 +135,11 @@ export function readName(name: string): void {
   nameParts(name);
 }
 
-/// A name lowercased, its words, those joined, and whether it states a version: once per name, not per key.
-/// Strings and a flag only: a router's thousands of names are kept, and a typed array per name (an array
-/// buffer each) made the collector's pause longer (cmux#74194).
-type NameParts = { text: string; nameWords: string[]; flatName: string; numbered: boolean };
+/// A name lowercased, its words' lengths, the words joined, and whether it states a version: once per name,
+/// not per key. A router's thousands of names are kept, so each keeps few objects: no typed array (an array
+/// buffer each made the collector's pause longer) and no string per word, as `flatName` holds their
+/// letters (cmux#74194).
+type NameParts = { text: string; wordLengths: number[]; flatName: string; numbered: boolean };
 const partsKept = new Map<string, NameParts>();
 function nameParts(name: string): NameParts {
   let parts = partsKept.get(name);
@@ -147,7 +148,7 @@ function nameParts(name: string): NameParts {
   const text = name.toLowerCase();
   parts = {
     text,
-    nameWords,
+    wordLengths: nameWords.map((word) => word.length),
     flatName: nameWords.join(""),
     numbered: versionKey(name).version.length > 0,
   };
