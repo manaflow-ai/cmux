@@ -1027,6 +1027,10 @@ function Columns({
   /// Lands `row` as the settings column shows it (`next`): nothing when that is what already runs or is
   /// held. A settings click (`byHand`) on the running model goes through the session's level and Fast;
   /// anything else lands as one pick, which on the running model drops a held fork pick or another pick here.
+  /// The Fast a pick of `row` names: on, or off only where the column showed the switch (a row with no
+  /// Fast says nothing about the chat's Fast, #48444).
+  const fastNamed = (row: QuickModel, on: boolean) =>
+    on ? true : (runs(row) ? !!fast : !!row.canFast) ? false : undefined;
   const land = (row: QuickModel, next: Shown, byHand = false) => {
     if (row.disabled) return;
     const target = next.model;
@@ -1056,12 +1060,12 @@ function Columns({
       if ((lands === undefined || lands === effort?.current) && next.fast === !!fast?.checked) {
         setPending(undefined);
         menu.families.onPick(withoutChoice(target));
-      } else hold(target, { ...(lands ? { effort: lands } : {}), fast: next.fast });
+      } else hold(target, { ...(lands ? { effort: lands } : {}), fast: fastNamed(row, next.fast) });
       return;
     }
     if (same && (runs(target) || (next.picked && keyOf(next.picked) === keyOf(target)))) return;
     if (next.fast && fastOffFor === keyOf(row)) setFastOffFor(undefined);
-    hold(target, { ...(lands ? { effort: lands } : {}), fast: next.fast });
+    hold(target, { ...(lands ? { effort: lands } : {}), fast: fastNamed(row, next.fast) });
     // Fast switched off on this row before its pick: the chat's own Fast goes off too (a pick never turns it off).
     if (fastOffFor === keyOf(row) && !next.fast && target.family === families.current && fast?.checked)
       fast.onChange(false);

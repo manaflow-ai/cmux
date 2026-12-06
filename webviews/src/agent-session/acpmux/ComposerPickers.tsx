@@ -729,13 +729,14 @@ export function ComposerPickers({
       return;
     }
     land(picked.model, picked.effort);
-    // Before a session the switch holds the chat's Fast: the combo holds the Fast its row showed, on or
-    // off (a menu pick names it either way), as the option drawn now names it (a catalog's priority
-    // tier, pendingSpeed.ts), else plain on or off; the switch maps either onto the session's names.
-    // The drawn value is not compared: it can be the start's, not the held pick's (a typed Fast on a
-    // New Tab was lost, 2026-12-06).
+    // Before a session the switch holds the chat's Fast: the combo holds the Fast its row showed, on, or
+    // off where its row showed the switch off (a menu pick names it), as the option drawn now names it
+    // (a catalog's priority tier, pendingSpeed.ts), else plain on or off; the switch maps either onto the
+    // session's names. On is held whatever is drawn (a typed Fast on a New Tab was lost, 2026-12-06).
     if (presession) {
-      if (picked.fast === undefined) return;
+      // No pick to hold: Fast not named, an option with no plain fast tier, or off where it is off.
+      if (picked.fast === undefined || (picked.fast && fastOption && !comboFast)) return;
+      if (!picked.fast && !(fastMode && fastModeIsOn(fastMode))) return;
       const value = picked.fast ? (comboFast?.value ?? HELD_FAST_ON) : (fastMode?.offValue ?? "off");
       sendOption(comboFast?.configId ?? fastOption?.id ?? HELD_FAST_ID, value);
       return;

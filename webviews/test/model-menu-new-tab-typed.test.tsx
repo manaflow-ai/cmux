@@ -304,11 +304,7 @@ test("a New Tab holding Opus 5.5 at Medium: \"opus ultracode\" shows and holds E
   expect(shown).not.toContain("Ultracode");
   expect(shown).toContain("Extra High=true");
   await press("Enter");
-  // Before a session the pick holds the Fast the column showed too (off here).
-  expect(app.calls).toEqual([
-    ["option", "effort", "xhigh"],
-    ["option", "fast-mode", "off"],
-  ]);
+  expect(app.calls).toEqual([["option", "effort", "xhigh"]]);
   await open();
   expect(column()).toContain("Extra High=true");
 });
@@ -471,4 +467,29 @@ test("the New Tab page: \"gpt 6.2 sol fast\" over GPT-6.2 Sol at High holds Fast
   const shown = column();
   expect(shown, JSON.stringify(app.calls)).toContain("High=true");
   expect(shown, JSON.stringify(app.calls)).toContain("Fast=true");
+});
+
+// A harness whose last session this page did not see has no Fast option to draw a held Fast on: the
+// menu drew the start's off, so a Fast held by Return (or by the switch) read off after a reopen.
+test("the New Tab page with no Fast option seen yet: \"opus 5.5 fast\" holds Fast, and the reopened menu shows it", async () => {
+  const app = await mountPage("claude", "claude-opus-5-5", [EFFORT("medium")]);
+  await open();
+  await search("opus 5.5 fast");
+  expect(column()).toContain("Fast=true");
+  await press("Enter");
+  await settle();
+  await open();
+  expect(column(), JSON.stringify(app.calls)).toContain("Fast=true");
+});
+
+// A row with no Fast switch says nothing about the chat's Fast (#48444): its pick keeps the held Fast.
+test("the New Tab page with Fast held on: \"sonnet 5.5 high\" (no Fast) keeps the held Fast", async () => {
+  const app = await mountPage("claude", "claude-opus-5-5", [EFFORT("medium"), FAST]);
+  await open();
+  await click(doc().querySelector<HTMLElement>(".acpmux-cols-tune [role=switch]")!);
+  await search("sonnet 5.5 high");
+  expect(highlighted()).toBe("Sonnet 5.5");
+  await press("Enter");
+  await settle();
+  expect(app.calls, JSON.stringify(app.calls)).not.toContainEqual(["option", "fast-mode", "off"]);
 });
