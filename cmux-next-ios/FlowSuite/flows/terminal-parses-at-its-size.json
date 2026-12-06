@@ -7,8 +7,8 @@
   ],
   "kit": [
     "CmuxMobileTerminalTests/TerminalSurfaceFirstSizeTests",
-    "CmuxMobileTerminalTests/TerminalScreenFirstSizeTests",
-    "CmuxMobileTerminalTests/TerminalHostThemeSurfaceTests"
+    "CmuxMobileTerminalTests/TerminalHostThemeSurfaceTests",
+    "CmuxMobileTerminalTests/TerminalHiddenOutputPacingTests"
   ],
   "ui": [
     "TerminalNarrowGridUITests"
