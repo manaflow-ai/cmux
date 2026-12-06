@@ -254,7 +254,7 @@ public final class LayoutModel {
     public func apply(screens newScreens: [LayoutScreen]) {
         let previous = daemonScreens
         // Shown closes leaving the daemon's tree now reconcile column widths across pending closes.
-        let landed = Set(paneCloses.keys.filter { pane in !newScreens.contains { $0.contains(pane) } })
+        let landed = Set(paneCloses.keys.filter { pane in !newScreens.contains { LayoutZoomedClose.screenContains(pane, in: $0) } })
         LayoutSizingBatch.prepareSync(previous: previous, newScreens: newScreens, landed: landed, in: self)
         defer { LayoutSizingBatch.finishSync(previous: previous, newScreens: newScreens, landed: landed, in: self) }
         daemonScreens = newScreens
@@ -330,7 +330,7 @@ public final class LayoutModel {
     private func overlaid(_ source: [LayoutScreen]) -> [LayoutScreen] {
         var result = source
         for index in result.indices {
-            var layout = result[index].layout
+            var layout = LayoutZoomedClose.unzoomIfClosing(&result[index], paneCloses: paneCloses)
             layout = overlayingPaneCloses(layout)
             for (split, override) in splitOverrides {
                 guard let incoming = layout.ratio(of: split) else { continue }

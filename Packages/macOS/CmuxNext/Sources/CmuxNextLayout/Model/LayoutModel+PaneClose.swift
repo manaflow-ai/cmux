@@ -24,12 +24,13 @@ extension LayoutModel {
     ///
     /// - Parameter pane: The pane whose last tab (or which) closes.
     /// - Returns: The pending close, for ``settlePaneClose(_:)`` or ``cancelPaneClose(_:)``; nil when
-    ///   the pane is not shown, is zoomed, or nothing stays to take its space.
+    ///   the pane is not shown or nothing stays to take its space (e.g. the screen's lone pane).
+    ///   A zoomed tiled pane with siblings optimistically unzooms and closes.
     public func showPaneClose(_ pane: PaneID) -> PendingPaneClose? {
         if let existing = paneCloses[pane], existing.handedOff { return LayoutSizingBatch.handOffClose(pane, existing: existing, in: self) }
         struct Request: Encodable { var pane: PaneID, layout: ScreenLayout, sizing: PaneCloseReply.Sizing }
-        guard let screen = closableScreen(pane),
-              let shown = PaneCloseReply.call("pane_close_show", Request(pane: pane, layout: screen.layout, sizing: closeSizing))?.shown
+        guard let target = closableScreen(pane),
+              let shown = PaneCloseReply.call("pane_close_show", Request(pane: pane, layout: target.baseLayout, sizing: closeSizing))?.shown
         else { return nil }
         let close = PendingPaneClose(pane: pane, successor: shown.successor, transaction: .make())
         paneCloseSequence += 1
@@ -49,13 +50,11 @@ extension LayoutModel {
     /// that may still be rolled back (a terminal's close while the daemon's read decides) hides the
     /// pane only when the layout can show it leaving.
     public func canShowPaneClose(_ pane: PaneID) -> Bool {
-        closableScreen(pane).flatMap { Self.removingSplitPane(pane, from: $0.layout) } != nil
+        closableScreen(pane).flatMap { Self.removingSplitPane(pane, from: $0.baseLayout) } != nil
     }
 
-    /// `pane`'s screen, when no close of it is pending and the screen is not zoomed.
-    private func closableScreen(_ pane: PaneID) -> LayoutScreen? {
-        guard paneCloses[pane] == nil, let screen = screens.first(where: { $0.layout.contains(pane) }), !screen.zoomed else { return nil }
-        return screen
+    private func closableScreen(_ pane: PaneID) -> (screen: LayoutScreen, baseLayout: ScreenLayout)? {
+        LayoutZoomedClose.closable(pane, in: screens, paneCloses: paneCloses)
     }
 
     /// The sizing settings a close reads.
@@ -107,7 +106,7 @@ extension LayoutModel {
     /// the landed close sizes, `noteLandedCloses`), or the close was settled and this snapshot is
     /// the truth (pre-settlement intermediate snapshots keep the hold alive).
     func resolvePaneCloses(in screens: [LayoutScreen]) {
-        for (pane, hold) in paneCloses where hold.settled || !screens.contains(where: { $0.layout.contains(pane) }) {
+        for (pane, hold) in paneCloses where hold.settled || !screens.contains(where: { LayoutZoomedClose.screenContains(pane, in: $0) }) {
             paneCloses[pane] = nil
         }
     }

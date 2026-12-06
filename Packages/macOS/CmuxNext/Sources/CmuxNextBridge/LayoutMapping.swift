@@ -31,14 +31,25 @@ public struct LayoutMapping {
             handles.screens[screenID] = screen.handle
             let zoomed = screen.zoomedPane.flatMap { paneIDs[$0] } != nil
             // A zoomed pane fills its screen, whether it floats or not: the floating panes come back with the unzoom.
-            let floating = zoomed ? [] : floatingPanes(of: screen, paneIDs: paneIDs)
+            let unzoomedFloating = floatingPanes(of: screen, paneIDs: paneIDs)
+            let floating = zoomed ? [] : unzoomedFloating
             var tiled = paneIDs
             for entry in screen.floating where !floating.isEmpty { tiled[entry.pane] = nil }
             guard let layout = layout(of: screen, paneIDs: tiled, handles: &handles) else { continue }
+            let unzoomedLayout: ScreenLayout?
+            if zoomed {
+                var unzoomedTiled = paneIDs
+                for entry in screen.floating where !unzoomedFloating.isEmpty { unzoomedTiled[entry.pane] = nil }
+                unzoomedLayout = tiledLayout(of: screen, paneIDs: unzoomedTiled, handles: &handles)
+            } else {
+                unzoomedLayout = nil
+            }
             let covered = zoomed ? Set(paneIDs.values).subtracting(layout.panes) : nil
             screens.append(LayoutScreen(id: screenID, name: screen.name ?? "", layout: layout, zoomed: zoomed,
                                         hiddenDividers: hiddenDividers(of: screen, in: layout, handles: handles),
-                                        floating: floating, coveredPanes: covered))
+                                        floating: floating, coveredPanes: covered,
+                                        unzoomedLayout: unzoomedLayout,
+                                        unzoomedFloating: zoomed ? unzoomedFloating : []))
         }
         return Result(screens: screens, handles: handles)
     }
@@ -72,6 +83,11 @@ public struct LayoutMapping {
         if let zoomed = screen.zoomedPane, let id = paneIDs[zoomed] {
             return .splits(.leaf(id))
         }
+        return tiledLayout(of: screen, paneIDs: paneIDs, handles: &handles)
+    }
+
+    private func tiledLayout(of screen: ScreenModel, paneIDs: [DaemonPaneID: LayoutPaneID],
+                             handles: inout LayoutHandleMap) -> ScreenLayout? {
         if !screen.columns.isEmpty {
             let columns = screen.columns.compactMap { self.column($0, paneIDs: paneIDs, handles: &handles) }
             return columns.isEmpty ? nil : .columns(columns)

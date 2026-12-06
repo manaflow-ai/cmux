@@ -179,7 +179,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         services.keyRouter.creationInputCoordinator.windowClosed(window) // a new terminal's keyboard claim goes with it
         stopShortcutHints()
         (window as? ShellWindow)?.overlayLayer.teardown()
-        focusApplier.teardown(); root.paintHold.cancel()
+        focusApplier.teardown(); root.paintHold.cancel(drainDeferred: true)
         workspaceObservation?.cancel()
         sidebarObservation?.cancel()
         titleObservation?.cancel()

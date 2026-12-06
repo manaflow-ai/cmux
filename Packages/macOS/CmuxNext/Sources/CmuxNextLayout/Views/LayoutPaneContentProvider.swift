@@ -359,13 +359,14 @@ final class LayoutViewContext {
     }
 
     /// Holds `work` until closing `pane` goes (the frame that showed its close is committed, or its screen goes) or
-    /// comes back, then runs it after that frame's commit; false (nothing held) when `pane` is not closing. A second
-    /// `id` replaces the first. The teardown of what a closing pane showed is work no frame shows (RESIZE VIDEOS F1):
+    /// comes back, then runs it after that frame's commit; false (nothing held) when `pane` is not closing. Repeated
+    /// registrations for the same `id` chain in order. The teardown of what a closing pane showed is work no frame shows (RESIZE VIDEOS F1):
     /// in a frame of the close it missed refreshes, so it follows that frame, as Chrome keeps its UI thread to what the
     /// next frame shows.
     func afterClosing(_ pane: PaneID, id: String, _ work: @escaping @MainActor () -> Void) -> Bool {
         guard isClosing(pane) else { return false }
-        closingWork[pane, default: [:]][id] = work
+        let previous = closingWork[pane]?[id]
+        closingWork[pane, default: [:]][id] = previous.map { p in { @MainActor in p(); work() } } ?? work
         return true
     }
 
