@@ -152,9 +152,12 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             struct Request {
                 taken: Vec<String>,
                 candidates: Vec<String>,
+                /// The chat's folder on this Mac, when the machine is made for a chat.
+                #[serde(default)]
+                folder: Option<String>,
             }
-            let request: Request = read(request)?;
-            json!({"name": rules::default_name(&request.taken, &request.candidates)})
+            let Request { taken, candidates, folder } = read(request)?;
+            json!({"name": rules::default_name_for(&taken, &candidates, folder.as_deref())})
         }
         // The Pause, Resume and Kill overlay: each answers the new state.
         b"cloud_machine_changes_begin" => {

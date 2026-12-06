@@ -9,6 +9,8 @@ struct PageMenu: View {
     var origin: CGRect
     var capsule: CGRect
     var topLimit: CGFloat
+    /// A top bar's menu drops down from the capsule to here (nil: it grows up from a bottom bar).
+    var bottomLimit: CGFloat? = nil
     var expanded: Bool
     /// Content fades in over 80-200 ms and unblurs, on its own clock.
     var contentVisible: Bool
@@ -25,11 +27,34 @@ struct PageMenu: View {
         return rows * m.menuRow + CGFloat(max(0, groups.count - 1)) * m.menuGroupGap + 20
     }
 
-    var body: some View {
-        let m = theme.metrics
+    /// The capsule a menu opened from a page's own row (`TabsKitContentContext.openPageMenu`)
+    /// grows from: `anchor`, moved left when the menu would run past the screen's trailing edge
+    /// (a row's capsule can start further right than the bar's), keeping 8 pt from either edge,
+    /// measured inside the screen's side safe-area insets.
+    static func capsule(from anchor: CGRect, screenWidth: CGFloat, menuWidth: CGFloat,
+                        safeLeading: CGFloat = 0, safeTrailing: CGFloat = 0) -> CGRect {
+        var r = anchor
+        r.origin.x = max(safeLeading + 8, min(anchor.minX, screenWidth - safeTrailing - menuWidth - 8))
+        return r
+    }
+
+    /// The open menu's frame: it drops down from a top bar's capsule (to `bottomLimit`) or
+    /// grows up from a bottom bar's (to `topLimit`).
+    private var fullFrame: CGRect {
+        let width = theme.metrics.menuWidth
+        if let bottomLimit {
+            let top = capsule.minY + 1
+            return CGRect(x: capsule.minX, y: top, width: width, height: max(1, min(contentHeight, bottomLimit - top)))
+        }
         let bottom = capsule.maxY - 1
         let height = max(1, min(contentHeight, bottom - topLimit))
-        let full = CGRect(x: capsule.minX, y: bottom - height, width: m.menuWidth, height: height)
+        return CGRect(x: capsule.minX, y: bottom - height, width: width, height: height)
+    }
+
+    var body: some View {
+        let m = theme.metrics
+        let full = fullFrame
+        let height = full.height
         let r = expanded ? full : origin
         ZStack(alignment: .topLeading) {
             Color.clear

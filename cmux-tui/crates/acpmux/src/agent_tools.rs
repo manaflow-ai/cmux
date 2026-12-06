@@ -900,9 +900,12 @@ pub(crate) fn persons_cmux_entry_under(
         let effective = crate::login_env::effective_for(Some("codex"), &env);
         let app_server = crate::codex_app_server::is_profile_launch(launch.argv);
         let program = if app_server {
+            // A gateway launcher (`sr2 codex app-server`) runs its own codex: it is asked.
             effective
                 .get("CODEX_PATH")
-                .filter(|p| !p.is_empty())
+                .filter(|p| {
+                    !p.is_empty() && !crate::codex_app_server::is_profile_launcher(launch.argv)
+                })
                 .cloned()
                 .or_else(|| launch.argv.first().cloned())
         } else {

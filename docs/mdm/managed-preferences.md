@@ -42,6 +42,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `tabs.plusButton` | string | `"hover"` | `hover`, `always` | + Button Visibility. Applies in Minimal Mode; otherwise the + always shows. |
 | `tabs.barPosition` | string | `"top"` | `top`, `bottom` | Tab Bar Position |
 | `browser.toolbarPosition` | string | `"top"` | `top`, `bottom` | Browser Toolbar Position. Where the address bar of browser and Markdown panes sits. |
+| `browser.addressBarLayout` | string | `"separate"` | `separate`, `compact` | Search Bar Layout. Separate gives the search bar its own row. Compact puts it in the tab bar, before the tabs. |
 | `tabs.barOrder` | string | `"aboveToolbar"` | `aboveToolbar`, `belowToolbar` | Tab Bar and Browser Toolbar. Whether the tab bar sits above or below the address bar. |
 | `tabs.toolbarButtons` | array | `[]` | `splitRight`, `splitDown`, `openDiffViewer`, `file.open`, `agentPane.searchChats`, `toggleSplitZoom` | Tab Bar Buttons. The rest are in the More menu. |
 | `appearance.metrics.tabFontSize` | real |  | 10 to 18 | Tab Text Size. Text size of tab titles. Unset, tabs follow the interface size. |
@@ -53,7 +54,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `appearance.metrics.tabMinInactiveWidth` | real |  | 16 to 320 | Minimum Tab Width. Narrowest the other tabs get before the strip scrolls. |
 | `appearance.metrics.tabPinnedWidth` | real |  | 24 to 120 | Pinned Tab Width. Width of a pinned tab. |
 | `newTerminal.opensWorkspace` | boolean | `false` |  | New Terminal Opens a Workspace. Hold Option to reverse it for one click. |
-| `tabs.verticalTabs` | boolean | `false` |  | Use Vertical Tabs for All Workspaces. Tabs in a list beside the panes. A tab bar's menu changes one workspace. |
+| `tabs.verticalTabs` | boolean | `false` |  | Use Vertical Tabs for All Workspaces. Tabs in a list beside the panes, in every workspace. |
 | `tabs.verticalTabsExpandOnHover` | boolean | `true` |  | Expand Collapsed Vertical Tabs on Hover. Show titles while the pointer is over the collapsed list. |
 | `tabs.hideLoneChatTab` | boolean | `false` |  | Hide the Tab of a Chat Alone in Its Pane |
 | `tabs.swapCmdTAndCmdN` | boolean | `false` |  | Swap Cmd-T and Cmd-N. Cmd-T opens a workspace and Cmd-N opens a tab. |
@@ -107,6 +108,8 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `sessions.keepAwakeWhenLocked` | boolean | `false` |  | Keep Agents Running While Locked. While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep. |
 | `sessions.keepAwakeForCommands` | boolean | `false` |  | Also While Terminal Commands Run. A build or test running over a minute keeps the Mac awake. |
 | `sessions.resumeAgents` | boolean | `true` |  | Resume Agents After Restart. Terminal agents reopen their session after a crash or restart. |
+| `sessions.askAgentResume` | boolean | `true` |  | Offer Resume for Other Agents. When an agent without resume support starts in a terminal, cmux asks once to turn it on. |
+| `sessions.agentResumeNeverAsk` | array | `[]` |  | Never Offer Resume For. Agents cmux never asks about turning on resume, such as ["antigravity"]. Nested; see `cmux settings schema` for its shape. |
 | `sessions.allowFullAccess` | boolean | `true` |  | Allow Full-Access Modes. Off, cmux won't switch an agent into a mode that skips approvals. |
 | `sessions.lockdown` | boolean | `false` |  | Lockdown Mode. Turns off Cloud and computer use, and runs only the agents and models listed below. |
 | `sessions.lockdownHarnesses` | string | `""` |  | Lockdown Agents. Agent ids such as claude, codex, comma separated. Empty allows every agent. |
@@ -114,6 +117,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `sessions.promptSuggestions` | boolean | `true` |  | Suggest Follow-Up Tasks. Agents suggest next tasks you can start as child chats. |
 | `agents.promptSuggestions` | boolean | `true` |  | Suggest Next Prompt. Suggests your next prompt in grey; Tab takes it. Each one is an extra model call. |
 | `phone.keepAwake` | string | `"pluggedIn"` | `off`, `pluggedIn`, `always` | Keep Mac Awake for Your Phone. Closing the lid still puts the Mac to sleep. |
+| `phone.keepAwakeWhileConnected` | boolean | `false` |  | Stay Awake While a Phone Is Connected. Also on battery, while a phone is connected and for two minutes after. Closing the lid still puts the Mac to sleep. |
 | `phone.cloudReplica` | boolean | `false` |  | Show This Mac's Workspaces on Your Phone While It's Off. Stores workspace names, colors and unread counts. No paths, titles or output. |
 | `phone.cloudDesktop` | boolean | `false` |  | Show Your Cloud Machine's Screen on Your Phone. View only, streamed by this Mac while the page is open. |
 | `appearance.machineColors` | dictionary | `{}` |  | Machine Color. By machine name: "#RRGGBB" or an accent name, such as red or blue. |
@@ -121,7 +125,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `machines.hosts` | string | `[]` |  | Hosts. Computers you reach over ssh, each a label and the addresses tried in order. cmux hosts check says which ones answer. |
 | `cloud.newWorkspacesInCloud` | boolean | `false` |  | Run New Workspaces in Cloud. Each new workspace gets its own Cloud machine, and its chats run there. |
 | `cloud.newWorkspaceFolder` | string | `"inherit"` | `inherit`, `empty` | New Cloud Workspaces Start In. Current Folder copies your git working copy to the new machine. |
-| `cloud.useMyGitHubLogin` | boolean | `true` |  | Use My GitHub Login on Cloud Machines. Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine. |
+| `cloud.useMyGitHubLogin` | boolean | `true` |  | Use My GitHub Login on Cloud Machines. Cloud machines you start use this Mac’s GitHub login (from the GitHub CLI or git) for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine. |
 | `cloud.defaultImage` | string | `"auto"` |  | Default Image. The Cloud environment new Cloud chats start from. Auto picks one from the chat's repository. Any other environment gives each new chat its own machine. |
 | `cloud.defaultMachineSize` | string | `"auto"` | `auto`, `sm`, `md`, `lg`, `xl`, `2xl` | Default Machine Size. The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max. |
 | `cloud.agentsStartWithoutAsking` | boolean | `true` |  | Let Agents Use Cloud Without Asking. Agents, `cmux cloud` in a terminal and scripts create Cloud machines, move chats to Cloud and start sessions there with no card asking you first. Your plan's limits still apply. Only you can change this. |
@@ -156,9 +160,11 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `agents.trust.autoTrust` | boolean | `false` |  | Trust My Own Folders Without Asking. Agents start in folders under your project roots, and in repositories owned by your organizations, without asking. Other folders ask first. |
 | `agents.trust.projectRoots` | array | `[]` |  | Trusted Project Roots. Everything inside these folders is trusted. Use full paths or ~/ paths. |
 | `agents.trust.ownOrgs` | array | `[]` |  | Trusted GitHub Owners. A repository is trusted when all of its GitHub remotes belong to these users or organizations. |
-| `mobile.allowIPhoneConnections` | boolean | `true` |  | Allow iPhone Connections. The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once. |
-| `mobile.siteDataHandoff` | boolean | `false` |  | Share Cookies and Site Data on iPhone. When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site. |
+| `mobile.allowIPhoneConnections` | boolean | `true` |  | Allow iPhone Connections. The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once. |
+| `mobile.siteDataHandoff` | boolean | `true` |  | Share Cookies and Site Data on iPhone. When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site. |
+| `mobile.phoneFolderAccess` | boolean | `true` |  | Let iPhones Browse Folders. After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones. |
 | `mobile.autoApprovePhones` | boolean | `false` |  | Approve Phone Requests Automatically. A new phone signed in to your account connects without asking you first, and so do phones already waiting. Other accounts never connect. |
+| `mobile.startFromPhone` | boolean | `true` |  | Let Your Phone Start cmux. When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep. |
 | `mobile.terminalSizing` | string | `"smallest"` | `smallest`, `mac`, `latest`, `priority` | Terminal Size When Shared. The size of a terminal shown on this Mac and a phone at once. |
 | `mobile.terminalSizingOrder` | array | `[]` |  | Terminal Size Priority. The devices a shared terminal sizes to first, highest first. |
 | `layout.splitSizing` | string | `"even"` | `even`, `halve` | Split Sizing. Even gives every pane in the column the same size after a split. |
@@ -432,6 +438,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `agentPane.display.subagentOf` | boolean | `false` |  | Subagent Of in Header. In a subagent's own pane, show which chat it belongs to beside its name in the header. |
 | `agentPane.display.environmentCard` | boolean | `false` |  | Environment Card. A card at the chat's top right with its changes, branch, commit and pull request. |
 | `agentPane.display.changesPill` | boolean | `false` |  | Changes Pill. A pill over the composer with how many files the chat changed. |
+| `agentPane.display.framesPreview` | boolean | `false` |  | Floating Turn Preview. A floating window over the chat with a live picture of what the agent's turn changes. |
 | `agentPane.display.finishSound` | boolean | `false` |  | Play Sound When Work Finishes. A soft sound when a long turn ends, its checks pass or its pull request merges. |
 | `agentPane.display.compactShortTurns` | boolean | `false` |  | Compact Summary for Short Turns. A short turn shows a one-line summary of what it did, instead of folding under Worked for. |
 | `agentPane.display.sendPop` | boolean | `false` |  | Pop In Sent Prompts. A prompt you send pops in and settles where it lands, instead of appearing at once. |
@@ -468,7 +475,6 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `agentPane.display.presentation` | string | `"transcript"` | `transcript`, `messages` | Chat Presentation |
 | `agentPane.display.transcriptLook` | string | `"cmux"` | `cmux`, `claude`, `codex`, `studio` | Transcript Look. How messages, cards and spacing look. |
 | `agentPane.display.transcriptTokens` | string | `{}` |  | Transcript Look Tokens. Token values that override the transcript look. |
-| `agentPane.display.promptCoach` | boolean | `true` |  | Prompt Coach. After a chat with many corrections, shows a better first prompt. |
 | `agentPane.display.statusVerbs.mode` | string | `"thinking"` | `thinking`, `rotate`, `custom` | Working Status Verbs. Choose whether the live status line rotates through verbs or stays on Thinking. |
 | `agentPane.display.liveLineTokens` | string | `"off"` | `off`, `total`, `split` | Tokens on the Working Line. Show how many tokens a running turn has written so far, after its time. |
 | `agentPane.display.statusVerbs.custom` | string |  |  | Custom Working Verbs. Comma-separated -ing verbs for the live status line. |
@@ -589,7 +595,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `sidebar.settleFinished` | boolean | `false` |  | Settle Finished Chats. A chat whose answer you have read folds into Settled at the end of its list until its next turn. |
 | `sidebar.showAgentSessions` | boolean | `false` |  | Show Sessions Started by Agents. Sessions an agent starts list under the session that started them. Off, they stay in the parent chat's list; one that needs you still shows. |
 | `sidebar.showColors` | boolean | `true` |  | Show Workspace Colors |
-| `workspaceColors.indicatorStyle` | string | `"leftRail"` | `dot`, `leftRail`, `fill` | Workspace Color Style. How a workspace's color shows in the sidebar. |
+| `workspaceColors.indicatorStyle` | string | `"glass"` | `glass`, `dot`, `leftRail`, `fill` | Workspace Color Style. How a workspace's color shows in the sidebar. |
 | `sidebar.showLocalMachine` | boolean | `false` |  | Mark This Mac's Workspaces. With more than one computer, this Mac's workspaces show its icon too. |
 | `sidebar.groupHeader.memberCount` | boolean | `false` |  | Show Group Member Count. A collapsed group shows how many workspaces it holds. |
 | `sidebar.groupHeader.unreadCount` | boolean | `false` |  | Show Group Unread Count. A collapsed group shows its unread notification count. |
@@ -726,6 +732,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `browser.showLoadingBar` | boolean | `false` |  | Show Loading Bar. A thin line under the address bar while a page loads. |
 | `browser.defaultEngine` | string | `"chromium"` | `chromium`, `webkit` | Browser Engine. Browser tabs and cmux pages, such as History and Apps, open in this engine. |
 | `browser.siteEngines` | dictionary | `{"amazon.com/gp/video":"webkit","disneyplus.com":"webkit","hulu.com":"webkit","max.com":"webkit","music.apple.com":"webkit","netflix.com":"webkit","primevideo.com":"webkit","spotify.com":"webkit","tv.apple.com":"webkit"}` |  | Site Engines. Sites that always open in chromium or webkit, such as spotify.com. |
+| `browser.learnedWebKitSites` | array | `[]` |  | Sites Moved to WebKit. Sites whose protected audio or video did not play in Chromium. They open in WebKit. Remove one to try Chromium again. |
 | `browser.newTabPage` | string | `""` |  | New Tab Page. An address such as https://example.com. Empty opens a blank page. |
 | `browser.showBookmarksBar` | boolean | `false` |  | Show Bookmarks Bar. A row of bookmarks under each browser toolbar. |
 | `browser.import.enabled` | boolean | `true` |  | Import from Other Browsers. Offers to import bookmarks, history, passwords and sign-ins. Off hides the offers. |
@@ -874,6 +881,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `labs.automations` | boolean | `false` |  | Automations. Show the cloud automations and webhook editor in Settings. Still being shaped. |
 | `labs.commentThreads` | boolean | `false` |  | Comment Threads in Browser and Terminal. Send browser and terminal comments to the chat as threads that show the agent's reply. |
 | `labs.previousBuild` | boolean | `false` |  | Go Back to Previous Build. Show the build cmux kept before the last update on the Updates card, with a button to go back to it. |
+| `labs.autoCloud` | boolean | `false` |  | AutoCloud. Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud. |
 | `labs.teamCompute` | boolean | `false` |  | Team Compute. Show your team's compute allotment and each member's use in Settings > Cloud. |
 | `labs.hostsSidebar` | boolean | `false` |  | Hosts Sidebar. Shows your machines in the sidebar with Add Host and per-host terminal actions. |
 | `labs.connectionsUpcoming` | boolean | `false` |  | Upcoming Connections. Lists Slack and Google in Connections before they can be connected. |
@@ -960,6 +968,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `agents.codexPersonality` | string | `"agent"` | `agent`, `pragmatic`, `friendly`, `none` | Codex Personality. The personality new Codex chats use. Agent’s Own keeps Codex’s setting. |
 | `agents.commitAttribution` | string | `"agent"` | `agent`, `strip` | Co-Author Line on Commits and PRs. Remove leaves Claude Code’s co-author line and footer off commits and pull requests. Codex has no such setting. |
 | `agents.claudeCodeInboxRelay` | boolean | `false` |  | Add Message Relay to Claude Code. Adds a small server to Claude Code's settings so messages from other agents arrive without being held. Applies to Claude Code chats started afterwards. |
+| `agents.desktopSessions.enabled` | boolean | `true` |  | Show Desktop App Chats. Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name. |
 | `agents.defaults.claude.model` | string | `""` |  | Claude Code Model for New Chats. A model id such as claude-opus-5-5. Empty starts on the last model you picked. |
 | `agents.defaults.claude.effort` | string | `"auto"` | `auto`, `low`, `medium`, `high`, `xhigh`, `max` | Claude Code Effort for New Chats. How hard a new chat thinks. Last Used keeps the last effort you picked. |
 | `agents.defaults.codex.model` | string | `""` |  | Codex Model for New Chats. A model id such as gpt-6.2-sol. Empty starts on the last model you picked. |

@@ -1,5 +1,6 @@
 import CmuxNextBrowserTabs
 import CmuxNextCompat
+import CmuxNextDesignTokens
 import CmuxNextSettings
 import Observation
 
@@ -11,7 +12,8 @@ import Observation
 @Observable
 final class BrowserEnginePreference {
     var defaultEngine: BrowserDefaultEngine = .fallback
-    /// The live `browser.siteEngines`: sites that open in a set engine.
+    /// The live `browser.siteEngines`, plus `browser.learnedWebKitSites` on WebKit with the `learned`
+    /// DRM fallback (`BrowserDRMFallback`): sites that open in a set engine.
     var siteEngines: BrowserSiteEngines = .fallback
     @ObservationIgnored private var observation: Task<Void, Never>?
     @ObservationIgnored private var siteObservation: Task<Void, Never>?
@@ -27,7 +29,7 @@ final class BrowserEnginePreference {
         }
         siteObservation?.cancel()
         siteObservation = Task { [weak self] in
-            for await rules in ObservationStream({ settings.snapshot.browserSiteEngines }) {
+            for await rules in ObservationStream({ BrowserDRMFallback(variant: VariantSwitch.browserDRMFallback.current).rules(settings.snapshot.browserSiteEngines) }) {
                 guard let self else { return }
                 if self.siteEngines != rules { self.siteEngines = rules }
             }

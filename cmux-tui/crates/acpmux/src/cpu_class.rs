@@ -189,7 +189,7 @@ impl CpuClass {
 
     /// The class of a session whose harness has `kind` and `argv` in its profile and gets the
     /// environment `harness_env` (the command's complete one: the profile's values resolved, the daemon's own
-    /// `ACPMUX_*` removed), with the daemon's env and config read now (at each spawn, as the
+    /// `ACPMUX_*` removed), with the daemon's env and config.json's `session` read now (at each spawn, as the
     /// session scope's limits are).
     #[cfg(target_os = "macos")]
     pub fn for_session<'a>(
@@ -198,7 +198,10 @@ impl CpuClass {
         harness_env: impl IntoIterator<Item = (&'a str, &'a str)>,
     ) -> Self {
         let profile = harness_env.into_iter().find(|(k, _)| *k == ENV).map(|(_, v)| v);
-        let config = crate::config::Config::load().ok().and_then(|c| c.session.cpu_class);
+        // config.json's  alone: a whole load costs a chat's start 0.4-0.7 s
+        // ().
+        let read = crate::config::Config::section::<crate::config::SessionResourceConfig>;
+        let config = read("session").and_then(|session| session.cpu_class);
         let flag = std::env::var(DYNAMIC_DEFAULT_FLAG).ok();
         let default = flagged_default(default_for(kind, argv), flag.as_deref());
         Self::resolve(profile, std::env::var(ENV).ok(), config, default)

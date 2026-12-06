@@ -68,6 +68,8 @@ extension PageWebView {
         members["in_flight"] = .array(router.inFlightCalls())
         // The first frame of this document (preflights wait on it with a deadline).
         members["painted"] = .bool(hasPainted)
+        members["loaded"] = .bool(loaded)
+        members["claim_pending"] = .bool(claimState.pending)
         members["painted_uptime"] = paintedUptime.map { .number($0) } ?? .null
         // Why a page may not paint: no window, a hidden view, or a window macOS reports
         // as occluded (WebKit stops rendering updates for an occluded window).

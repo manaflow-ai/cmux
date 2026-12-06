@@ -249,12 +249,21 @@ public nonisolated struct CloudMoveCLI: Sendable {
         }
     }
 
-    /// ``startChatPreflight(local:)`` with its size: a pass that could not run is a pass with no size.
+    /// `cmux link start-chat preflight --local FOLDER` with its size: a pass that could not run is a pass with no size.
     public func startChatPreflightAnswer(local: String) async -> StartChatPreflight {
         struct Call: Encodable { var verb = "start-chat-preflight"; var local: String }
         guard let read = try? await run(Call(local: local), reading: "reservation"), let object = read.object,
               let answer = try? JSONSerialization.jsonObject(with: object) as? [String: Any] else { return .passed(bytes: nil, size: nil) }
         return StartChatPreflight(answer: answer)
+    }
+
+    /// `cmux link project prewarm FOLDER`: builds and caches the folder's full projection manifest
+    /// and catalog on disk under its single-flight lock while the person is composing, so Send's
+    /// extend finishes in seconds instead of walking the folder cold.
+    public func projectPrewarm(local: String, limit: Duration = .seconds(10 * 60)) async -> Bool {
+        let result = try? await ProcessRunner.run(executable: binary, arguments: ["link", "project", "prewarm", local],
+                                                  environment: nil, stdin: nil, timeout: limit, clock: ContinuousClock())
+        return result?.status == 0
     }
 
     /// The start's machine size for the folder `local` (``StartChatPreflight/size(folder:)``), its refusal thrown.
@@ -315,6 +324,16 @@ public nonisolated struct CloudMoveCLI: Sendable {
         }
         return try await run(Call(from: from, surface: surface, to: to, cwd: cwd, sync: sync, thenSync: thenSync, askFirst: askFirst,
                                   vmKind: vmKind, toPid: toPID, login: login != nil), stdin: stdin).answer
+    }
+
+    /// `cmux link agent preflight`, before any update, copy or freeze: the machine's refusal in its own words (Rust's
+    /// `moves::target_ask`; the chip reads it as Not moved, cmux#73318; Leo's 40+ s, 2026-12-03), with the chat's agent: a
+    /// move picks the login it carries by that agent, since a chat started from the CLI records none on its tab (a Codex
+    /// chat carried a Claude login, 2026-12-05).
+    public func askBeforeMove(from: String, surface: UInt64, to: String, vmKind: String?) async -> Preflight {
+        struct Call: Encodable { var verb = "agent-move-preflight"; var from: String, surface: UInt64, to: String, vmKind: String? }
+        guard let read = try? await run(Call(from: from, surface: surface, to: to, vmKind: vmKind), reading: "agent-move-preflight") else { return Preflight(vmKind: vmKind) }
+        return Preflight(refusal: read.refusal, agent: read.agent, vmKind: vmKind)
     }
 
     /// `cmux link machine update`: updates the machine's cmux-tui to this app's own pinned build when it is outdated;
@@ -664,16 +683,21 @@ public nonisolated struct CloudMoveCLI: Sendable {
         var plan: StartChatPlan?
         var copy: Copy?
         var trust: Trust?
+        var refusal: String?
+        /// `link agent preflight`: the chat's agent as this Mac's acpmux reports it.
+        var agent: String?
         /// The reservation's answer object, as JSON.
         var object: Data?
 
-        enum CodingKeys: String, CodingKey { case answer, plan, copy, trust, object }
+        enum CodingKeys: String, CodingKey { case answer, plan, copy, trust, refusal, agent, object }
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             answer = try container.decode(Answer.self, forKey: .answer)
             plan = try container.decodeIfPresent(StartChatPlan.self, forKey: .plan)
             copy = try container.decodeIfPresent(Copy.self, forKey: .copy)
             trust = try container.decodeIfPresent(Trust.self, forKey: .trust)
+            refusal = try container.decodeIfPresent(String.self, forKey: .refusal)
+            agent = try container.decodeIfPresent(String.self, forKey: .agent)
             object = try container.decodeIfPresent(JSONValue.self, forKey: .object).flatMap { try? JSONEncoder().encode($0) }
         }
 
