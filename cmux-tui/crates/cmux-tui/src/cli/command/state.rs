@@ -274,7 +274,7 @@ pub(super) fn workspace_update(
         (None, false) => {}
     }
     if let Some(pinned) = flags.take("pinned") {
-        params.insert("pinned", Value::Bool(parse_bool("--pinned", &pinned)?));
+        params.insert("pinned".into(), Value::Bool(parse_bool("--pinned", &pinned)?));
     }
     if params.is_empty() {
         return Err(UsageError::new(
