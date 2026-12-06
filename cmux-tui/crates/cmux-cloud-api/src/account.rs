@@ -13,18 +13,25 @@
 //! - `POST v1/model-route/credits/checkout`: a credit pack's payment page.
 //!
 //! A write takes its JSON object body as `args.body`, or as `args.body_json` (the same object as
-//! the app's JSON text); a read takes none. Owner auth only (another is refused before any
-//! request): the access token as the bearer and again in [`ACCOUNT_TOKEN_HEADER`] (cloud-ts
-//! `MODEL_ROUTE_ACCOUNT_HEADER`: a caller with no live connection hands its account token on these
-//! routes, and the control plane reads the plan as the account with it), the team in `x-cmux-team`
-//! when one is named, `accept: application/json` and the build's space. The refresh token is
-//! never sent.
+//! the app's JSON text); a read takes none. Owner auth with the person's session only: another
+//! auth, or this Mac's install token (which owner auth also carries, for the app's feed), is
+//! refused before any request. The session goes as the bearer and again in
+//! [`ACCOUNT_TOKEN_HEADER`] (cloud-ts `MODEL_ROUTE_ACCOUNT_HEADER`: a caller with no live
+//! connection hands its account token on these routes, and the control plane keeps it as the
+//! account's and reads the plan with it), the team in `x-cmux-team` when one is named,
+//! `accept: application/json` and the build's space. The refresh token is never sent.
 //!
 //! The call has one deadline, its answer's body included: `args.timeout_ms` (the app's 15 s when
 //! absent, 1 to 60 s). It answers `{status, body}` for every HTTP status, `body` the answer as
 //! text: a refusal is an answer, which the app reads in the backend's own words. No answer by the
 //! deadline is `timed_out`, a connection that failed `transport`. Nothing is retried, cached or
-//! logged, and no redirect is followed ([`Http`]).
+//! logged.
+//!
+//! No redirect is followed ([`Http`]), where the app's URLSession followed one: a 3xx is answered
+//! as `{status, body}` like any other status, which the app reads as a refusal. A redirect would
+//! carry [`ACCOUNT_TOKEN_HEADER`] to the address it names (an HTTP client drops `Authorization` on
+//! a redirect to another host, not a header of the caller's own), and none of these routes
+//! answers one: a credit pack's payment page comes back as a URL in a 2xx body.
 
 use std::time::Duration;
 
@@ -54,11 +61,12 @@ const MAX_BODY_BYTES: usize = 64 * 1024;
 
 /// `owner.account`.
 pub(crate) async fn run(http: &Http, args: &Map<String, Value>) -> Result<Value, Failure> {
-    // Only the person's own session: the account token header would hand on whatever credential
-    // the call carries, and the control plane keeps it as the account's.
-    if http.auth != Auth::Owner {
+    // Only the person's own session: the account token header hands on the call's credential,
+    // and the control plane keeps it as the account's token (cloud-ts setAccountToken). Owner
+    // auth also carries this Mac's install token (the app's feed, `CloudDaemon.owner`).
+    if http.auth != Auth::Owner || super::is_install_token(http.credential()) {
         return Err(Failure::Transport(
-            "owner.account takes the person's session (owner auth)".into(),
+            "owner.account takes the person's session (owner auth, not an install token)".into(),
         ));
     }
     let (name, path) = route(text(args, "method")?, text(args, "path")?)?;

@@ -326,6 +326,26 @@ pub fn longest(request: &Request) -> std::time::Duration {
     std::time::Duration::from_millis(call_ms.max(LONGEST_FIXED_MS))
 }
 
+/// Whether `token` is an install token (`FeedInstallPrincipal.install(ofToken:)`: a JWT whose
+/// payload has an `inst` claim), not a person's session. Owner auth carries either (the app's
+/// feed sends this Mac's install token); `team.device.policy` answers for the install principal
+/// only, and `owner.account` refuses one ([`account`]).
+pub fn is_install_token(token: &str) -> bool {
+    use base64::Engine as _;
+    let mut parts = token.split('.');
+    let (Some(_), Some(payload), Some(_), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|claims| claims.get("inst").and_then(|inst| inst.as_str()).map(str::len))
+        .is_some_and(|len| len > 0)
+}
+
 /// A refusal never carries the caller's credentials back (a server or proxy that echoed one).
 pub fn scrub(line: String, request: &Request) -> String {
     let ok = serde_json::from_str::<Value>(&line)

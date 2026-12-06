@@ -94,22 +94,87 @@ fn a_refusal_is_an_answer_its_status_and_body_as_sent() {
 }
 
 #[test]
+fn an_empty_2xx_a_conflict_a_rate_limit_and_a_redirect_are_answers_as_sent() {
+    for (status, text) in [
+        (200, ""),
+        (204, ""),
+        (409, r#"{"state":"unavailable","reason":"not_configured"}"#),
+        (429, r#"{"error":"slow down"}"#),
+    ] {
+        let (origin, _) = fake(move |_| Some((status, text.into())));
+        let args = json!({ "method": "GET", "path": "v1/account/usage" });
+        assert_eq!(account(&origin, args).unwrap(), json!({ "status": status, "body": text }));
+    }
+}
+
+/// A 3xx is answered, never followed (the app's URLSession followed one): a redirect would carry
+/// the account token header to the address it names.
+#[test]
+fn a_redirect_is_answered_not_followed() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let targets = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&targets);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut head = Vec::new();
+            let mut byte = [0_u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                head.push(byte[0]);
+            }
+            let line = String::from_utf8_lossy(&head).lines().next().unwrap_or_default().to_owned();
+            log.lock().unwrap().push(line);
+            let moved = r#"{"moved":true}"#;
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 307 Temporary Redirect\r\nlocation: /v1/ops\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{moved}",
+                    moved.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+    let args = json!({ "method": "GET", "path": "v1/model-route/inference" });
+    assert_eq!(
+        account(&origin, args).unwrap(),
+        json!({ "status": 307, "body": r#"{"moved":true}"# })
+    );
+    assert_eq!(*targets.lock().unwrap(), ["GET /v1/model-route/inference HTTP/1.1"]);
+}
+
+#[test]
+fn an_install_token_is_refused_before_any_request_and_a_session_is_sent() {
+    use base64::Engine as _;
+    let jwt = |claims: Value| {
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(serde_json::to_vec(&claims).unwrap());
+        format!("e30.{payload}.sig")
+    };
+    let (origin, seen) = fake(|_| ok("{}"));
+    let args = json!({ "method": "GET", "path": "v1/account/usage" });
+    let mut install = request(&origin, Auth::Owner, "owner.account", args.clone());
+    install.credential = jwt(json!({ "inst": "i-1", "sub": "u" }));
+    assert!(matches!(go(&install), Err(Failure::Transport(_))));
+    assert!(seen.lock().unwrap().is_empty());
+    let mut session = request(&origin, Auth::Owner, "owner.account", args);
+    session.credential = jwt(json!({ "sub": "u" }));
+    go(&session).unwrap();
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].header("x-cmux-account-token"), Some(session.credential));
+}
+
+#[test]
 fn no_answer_is_a_transport_failure_not_an_answer() {
     let (origin, seen) = fake(|_| None);
     let failure = account(&origin, json!({ "method": "GET", "path": "v1/model-route/inference" }))
         .unwrap_err();
     assert!(matches!(failure, Failure::Transport(_)), "{failure:?}");
     assert_eq!(seen.lock().unwrap().len(), 1);
-    // A loopback backend that is not running is `no_backend` when the build says it is local.
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let mut local = request(
-        &format!("http://127.0.0.1:{port}"),
-        Auth::Owner,
-        "owner.account",
-        json!({ "method": "GET", "path": "v1/account/usage" }),
-    );
-    local.local_only = true;
-    assert_eq!(go(&local).unwrap_err(), Failure::NoBackend);
+    // A loopback backend that is not running is `no_backend` (the shared `Http`'s, tested once in
+    // `a_local_backend_that_is_not_running_is_no_backend`: a dropped port here could be another
+    // test's fake by the time it is dialed).
 }
 
 #[test]
@@ -191,5 +256,39 @@ fn the_whole_call_has_one_deadline() {
             waited >= expected && waited < expected + Duration::from_secs(1),
             "{timeout_ms:?}: {waited:?}"
         );
+    }
+}
+
+/// The four routes' answers as the control plane gives them (`account_routes.json`: its handlers'
+/// bodies, and a refusal recorded from the dev Worker) come back byte for byte as `{status, body}`,
+/// each from the request the app's Swift sent. The app's reading of the same file is
+/// CmuxNextCloudUITests' CloudAccountRouteFixtureTests.
+#[test]
+fn each_route_answers_the_control_planes_recorded_body_byte_for_byte() {
+    let fixtures: Value = serde_json::from_str(include_str!("account_routes.json")).unwrap();
+    for answer in fixtures["answers"].as_array().unwrap() {
+        let (status, body) = (answer["status"].as_u64().unwrap(), answer["body"].to_string());
+        let reply = body.clone();
+        let (origin, seen) = fake(move |_| Some((u16::try_from(status).unwrap(), reply.clone())));
+        let mut args = json!({ "method": answer["method"], "path": answer["path"] });
+        if !answer["request"].is_null() {
+            args["body_json"] = json!(answer["request"].to_string());
+        }
+        let api = format!("{origin}{MOUNT}");
+        assert_eq!(
+            account(&api, args).unwrap(),
+            json!({ "status": status, "body": body }),
+            "{}",
+            answer["name"]
+        );
+        let seen = seen.lock().unwrap();
+        let path = answer["path"].as_str().unwrap();
+        assert_eq!(
+            seen[0].target(),
+            format!("{} {MOUNT}/{path}", answer["method"].as_str().unwrap())
+        );
+        let sent =
+            if answer["request"].is_null() { Value::Null } else { answer["request"].clone() };
+        assert_eq!(seen[0].json(), sent, "{}", answer["name"]);
     }
 }
