@@ -217,6 +217,7 @@ struct ThumbPalette: View {
                     }
                     .buttonStyle(.cmuxPressGlass)
                     .glassEffect(.regular.interactive(), in: .circle)
+                    .paletteOpaqueUnderlay(in: .circle)
                     .accessibilityLabel("Close")
                     .accessibilityIdentifier("palette.close")
                     HStack(spacing: 6) {
@@ -234,6 +235,9 @@ struct ThumbPalette: View {
                         } close: { source.palette = nil }
                     }
                     .glassEffect(.regular.interactive(), in: .capsule)
+                    // Drawn over the agent composer: through bare glass its placeholder and its
+                    // send/stop button read behind the typed text and the clear button.
+                    .paletteOpaqueUnderlay(in: .capsule)
                 }
             }
             .padding(.horizontal, 10)
@@ -370,6 +374,8 @@ struct DetentPaletteSheet: View {
                     source.pickFirst(source.paletteRows(query, scope: scope))
                 } close: { source.palette = nil }
                     .glassEffect(.regular.interactive(), in: .capsule)
+                    // Rows scroll under this bar: through bare glass they read behind the field's text.
+                    .paletteOpaqueUnderlay(in: .capsule)
                 PaletteStylePicker()
             }
             .padding(.horizontal, 14)
@@ -458,6 +464,8 @@ struct PaletteResultsList: View {
     var top: AnyView? = nil
     var bottom: AnyView? = nil
     let pick: (PaletteCommand) -> Void
+    /// Where the list is scrolled; back to its resting edge (where the best match is) on each new query.
+    @State private var position = ScrollPosition()
 
     var body: some View {
         let typed = !query.trimmingCharacters(in: .whitespaces).isEmpty
@@ -478,6 +486,10 @@ struct PaletteResultsList: View {
                     .padding(.horizontal, 6)
             }
             .defaultScrollAnchor(reversed ? .bottom : .top)
+            .scrollPosition($position)
+            // A list scrolled before typing kept its offset, so the new best match (the row Return
+            // runs) was off screen (Spotlight and Thumb, PaletteStylesUITests' scrolled-then-typed frames).
+            .onChange(of: query) { position.scrollTo(edge: reversed ? .bottom : .top) }
             .scrollDismissesKeyboard(.never)
             .scrollBounceBehavior(.basedOnSize)
             // On the scroll view itself, before its bars: set after them it also named the
@@ -508,6 +520,12 @@ private struct PaletteEdgeBand: View {
 }
 
 extension View {
+    /// An opaque fill in the page's color behind a glass control that sits over other content (the
+    /// composer, scrolled rows), so that content never reads through it; the glass still draws on top.
+    func paletteOpaqueUnderlay<S: Shape>(in shape: S) -> some View {
+        background(theme.colors.bg.color, in: shape)
+    }
+
     /// Every palette list scrolls under its edges with the system's soft scroll edge effect: the
     /// card's own bars (`top`, `bottom`) or a thin band where it has none. The effect shows only
     /// while rows are under an edge; a list at rest at that edge shows none.
