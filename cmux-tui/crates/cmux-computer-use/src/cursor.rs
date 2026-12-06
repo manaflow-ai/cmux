@@ -106,6 +106,11 @@ pub trait CursorSink: Send + Sync {
     /// use this to z-order directly above the target window (behind foreground
     /// windows like cmux) and hide when the target is occluded or off-screen.
     fn set_target_window(&self, _session: &str, _window_id: Option<&str>) {}
+    /// What draws the cursor on screen, for `status` and the behaviour
+    /// suite: `none` when nothing does (the events go nowhere visible).
+    fn overlay(&self) -> &'static str {
+        "none"
+    }
 }
 
 /// No overlay (headless, or the person turned the cursor off).
@@ -185,6 +190,10 @@ impl CursorSink for Lifecycle {
 
     fn set_target_window(&self, session: &str, window_id: Option<&str>) {
         self.inner.set_target_window(session, window_id);
+    }
+
+    fn overlay(&self) -> &'static str {
+        self.inner.overlay()
     }
 }
 

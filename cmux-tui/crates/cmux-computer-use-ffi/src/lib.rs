@@ -310,6 +310,12 @@ impl Host {
 }
 
 impl CursorSink for Host {
+    /// The host draws it when it passed a cursor callback (the Swift worker's
+    /// AgentCursorOverlay), else nothing does.
+    fn overlay(&self) -> &'static str {
+        if self.0.cursor.is_some() { "host" } else { "none" }
+    }
+
     fn show(&self, event: CursorEvent) {
         let session = event.session().to_string();
         let clear_target = matches!(
