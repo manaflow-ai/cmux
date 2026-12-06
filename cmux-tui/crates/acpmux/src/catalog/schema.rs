@@ -72,7 +72,8 @@ pub struct CatalogHarness {
     /// offer this entry's models even when the harness's own menu does not name them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runs_any_model: Option<bool>,
-    /// The public-feed rules this entry's models come from (`super::feed`).
+    /// The public-feed rules the catalog server selected this entry's models with. The daemon
+    /// reads them but does not apply them: the server's publish already did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feed: Option<HarnessFeed>,
     pub models: Vec<HarnessModel>,

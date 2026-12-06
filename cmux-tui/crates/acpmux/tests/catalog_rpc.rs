@@ -186,7 +186,8 @@ async fn a_claude_session_offers_every_catalog_claude_model() {
 /// (web/services/model-catalog, scripts/models/scout.ts), and never from models.dev itself (user
 /// 2026-12-06: "ensure we don't talk directly to models.dev but we talk to cmux.com which should
 /// wrap models.dev"). The catalog is wired as the daemon wires it, and every request a gated
-/// client sends goes to the capture server (`cmux_egress::capture`), which records its host.
+/// client sends goes to the capture server (`cmux_egress::capture`), which records its host. The
+/// gate's audit also keeps the hosts it refused, so a host taken off the allowlist still counts.
 #[tokio::test]
 async fn a_catalog_refresh_reads_only_the_cmux_catalog_servers() {
     cmux_egress::capture::install().unwrap();
@@ -201,8 +202,11 @@ async fn a_catalog_refresh_reads_only_the_cmux_catalog_servers() {
     assert!(reply.get("error").is_some(), "{reply}");
     assert_eq!(reply["delivery"], "bundled", "{reply}");
 
-    let hosts: std::collections::BTreeSet<String> =
-        cmux_egress::capture::requests().into_iter().map(|r| r.host).collect();
+    let hosts: std::collections::BTreeSet<String> = cmux_egress::capture::requests()
+        .into_iter()
+        .map(|r| r.host)
+        .chain(cmux_egress::audit().into_iter().map(|e| e.host))
+        .collect();
     assert!(hosts.contains("cloud-api.cmux.dev"), "the catalog is read from cmux: {hosts:?}");
     let cmux = ["cloud-api.cmux.dev", "cmux.com"];
     let other: Vec<&String> = hosts.iter().filter(|h| !cmux.contains(&h.as_str())).collect();

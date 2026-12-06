@@ -52,6 +52,8 @@ fn a_disabled_model_never_shows() {
     let mut flash = neon.clone();
     flash.id = "gemini-4-flash".into();
     flash.reference = Some("google/gemini-4-flash".into());
+    flash.name = "Gemini 4 Flash".into();
+    flash.short_name = "4 Flash".into();
     flash.status = None;
     newer.harnesses[0].models.insert(0, neon);
     newer.harnesses[0].models.insert(1, flash);
