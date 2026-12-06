@@ -1223,6 +1223,11 @@ impl Hub {
             if !facts.plan_limits && m.usage_limits.is_none() {
                 v.set("usageLimitsApply", json!(false));
             }
+        } else if let Some(label) = google_auth_source(m.family.as_deref().unwrap_or(&m.harness)) {
+            // Gemini CLI and Antigravity: the Google account the chat runs as, which the picker's
+            // Account row names (Leo, 2026-11-30: "i have a couple google accounts so idk which
+            // one this is supposed to be"). `signInName` shows the part before the parentheses.
+            v.set("authSource", json!(label));
         }
         // The newest command list: a client that has it needs no read of the log for it.
         if let Some(commands) = &m.available_commands {
@@ -1667,6 +1672,24 @@ mod status_budget_tests;
 #[cfg(all(test, acpmux_tests_hub, unix))]
 #[path = "composer_status_cost_tests.rs"]
 mod composer_status_cost_tests;
+
+/// The `/status` sign-in line of a Gemini CLI or Antigravity chat: its Google account's email,
+/// with how many others this machine has signed in to; None for any other harness.
+fn google_auth_source(family: &str) -> Option<String> {
+    use crate::agent_login::{Agent, Cli, google_account};
+    let agent = match family {
+        "antigravity" => Agent::Antigravity,
+        "gemini" => Agent::Gemini,
+        _ => return None,
+    };
+    let store = Cli::default().store(agent);
+    let account = google_account::read(agent, &store);
+    let email = account.email?;
+    Some(match account.others.len() {
+        0 => format!("{email} (Google account)"),
+        n => format!("{email} (Google account; {n} more on this machine)"),
+    })
+}
 
 /// The icon of a Cloud v2 chat that set none: its agent's mark. Such a chat is a session of the
 /// `cloud-v2` bridge harness, whose model ids name the agent the machine runs

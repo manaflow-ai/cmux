@@ -95,6 +95,7 @@ mod device_flow;
 pub(crate) use device_flow::pending;
 use device_flow::{device_stop_error, output_text};
 pub mod github;
+pub(crate) mod google_account;
 mod hot;
 pub mod machine_sign_out;
 pub mod parse;
@@ -1090,9 +1091,13 @@ pub(crate) fn google_oauth_status(
             let text = Zeroizing::new(String::from_utf8_lossy(&b).into_owned());
             dotenv_value(&text, "GEMINI_API_KEY").is_some_and(|v| !v.is_empty())
         });
+    // Which Google account it runs as, and the others this machine remembers (never a token).
+    let account = google_account::read(agent, &store);
     Ok(serde_json::json!({
         "signedIn": signed_in,
         "apiKey": api_key,
+        "email": if signed_in { account.email } else { None },
+        "otherAccounts": account.others,
     }))
 }
 
