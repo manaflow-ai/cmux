@@ -80,10 +80,12 @@ fn a_tab_rename_reaches_history_and_feed_pages_at_once() {
     let mut history = relay(&mux, "history");
     let mut feed = relay(&mux, "feed");
     assert!(mux.rename_surface(surface, "api".into()));
-    let seen = history.event_within(Duration::from_secs(10), |event| named(event, "history-changed"));
+    let seen =
+        history.event_within(Duration::from_secs(10), |event| named(event, "history-changed"));
     let seen = seen.expect("History hears the rename");
     assert_eq!(seen["kinds"], json!(["agent", "renamed"]));
-    let seen = feed.event_within(Duration::from_secs(10), |event| named(event, "feed-view-changed"));
+    let seen =
+        feed.event_within(Duration::from_secs(10), |event| named(event, "feed-view-changed"));
     // A Feed page that never started the feed client has no view to refresh.
     if let Some(seen) = seen {
         assert_eq!(seen["changed"], json!([]));
