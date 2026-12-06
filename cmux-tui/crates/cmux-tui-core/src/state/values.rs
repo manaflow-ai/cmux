@@ -260,10 +260,12 @@ pub(crate) fn decorate_workspace_list_fields(
     })?;
     let fields = rows.collect::<Result<HashMap<_, _>, _>>()?;
     for workspace in workspaces {
-        let Some(id) = workspace.get("id").and_then(Value::as_str) else { continue };
+        let Some(id) = workspace.get("id").and_then(Value::as_str).map(str::to_owned) else {
+            continue;
+        };
         let Some(object) = workspace.as_object_mut() else { continue };
         let (group_id, group_name, position) =
-            fields.get(id).cloned().unwrap_or((None, None, None));
+            fields.get(&id).cloned().unwrap_or((None, None, None));
         object.insert(
             "pinned".into(),
             Value::Bool(object["extra"]["pinned"].as_bool().unwrap_or(false)),
