@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextAgentPane
 import CmuxNextPages
 import CmuxNextSettings
 
@@ -9,7 +10,9 @@ import CmuxNextSettings
 extension FilePageService {
     /// The selection menu of tab `key`'s page; `then` adds the page's own rows after it (the table rows).
     func installSelectionMenu(on page: PageWebView, key: String, then: (@MainActor (NSMenu) -> Void)? = nil) {
-        var rows: [ViewerSelectionMenu.Row] = [
+        // The markdown page annotates a selection itself ("Add to chat", MarkdownAnnotations.tsx,
+        // Lucas 2026-12-03: it replaces Comment… and Quote in Chat there); the code editor keeps them.
+        var rows: [ViewerSelectionMenu.Row] = kind == .markdown ? [] : [
             .init(title: ViewerSelectionMenu.Titles.comment) { [weak self, weak page] in
                 if let page { self?.quoteSelection(of: key, page: page, askComment: true) }
             },
@@ -54,5 +57,14 @@ extension FilePageService {
                 Task { @MainActor in await provider.addComment(quote) }
             }
         }
+    }
+
+    /// The markdown page's annotations (`cmux.markdown.annotate`, the `cmux.markdown.annotations` stream):
+    /// its file's, with the chat that opened the file for a new one, else the chat a person messaged last (this tab's
+    /// workspace first), else this workspace's agent chat (`ChatQuoteDelivery.chat(for:services:)`, ViewerAnnotationRelay).
+    func annotationRoutes(_ provider: FilePageProvider, key: String) -> [PageRoute] {
+        guard kind == .markdown, let relay = services.agentTabs.paneShared.viewerAnnotations else { return [] }
+        return [relay.route(namespace: kind.namespace, scope: { [weak provider] in provider?.file.map { .file(path: $0.path) } },
+                            owner: { [weak provider] in provider?.file.map { .opener(path: $0.path, viewer: key) } })]
     }
 }

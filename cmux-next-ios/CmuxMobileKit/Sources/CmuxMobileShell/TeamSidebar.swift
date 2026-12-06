@@ -4,6 +4,7 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileSettings
 import CmuxSpinner
+import CmuxTabsKit
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -21,6 +22,16 @@ struct TeamSidebar: View {
     @State private var joiningTeam = false
     @State private var newTeamName = ""
     @State private var inviteLink = ""
+    /// The header's extra leading room: the iPad window controls' corner over an iPhone app's
+    /// window (close, minimize, arrange), so "Teams" starts past them as a navigation bar's
+    /// title would. Zero on iPhone and iPhone Duo.
+    @State private var cornerRoom: CGFloat = 0
+    /// UIKit's room for that corner (`onLeadingCornerRoomChange`); nil until read.
+    @State private var uikitCornerRoom: CGFloat?
+    /// UIKit's room above the drawer for the window's top corners (`onTopCornerRoomChange`): 16 pt
+    /// on iPhone Duo's inner display in landscape, where the window's top is 0 (its status bar is in
+    /// the side strip) and the header met the screen's edge; 0 under a status bar.
+    @State private var topCornerRoom: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -68,6 +79,7 @@ struct TeamSidebar: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background { Color.clear.onTopCornerRoomChange { topCornerRoom = $0 } }
         .background(theme.colors.bg.color.ignoresSafeArea())
         .alert("Create team", isPresented: $creatingTeam) {
             TextField("Team name", text: $newTeamName)
@@ -88,6 +100,15 @@ struct TeamSidebar: View {
             Button("Join") { shell.joinTeam(inviteLink: inviteLink); inviteLink = "" }
                 .keyboardShortcut(.defaultAction)
         }
+    }
+
+    /// Room above the header for a rounded screen corner over the drawer's top: UIKit's vertical
+    /// corner adaptation (`topCornerRoom`), where its horizontal one is a room the side margin
+    /// already clears. Where the corner needs more than the margin (iPad's window controls), the
+    /// title moves past it instead (`cornerRoom`), as before; never both.
+    private var headerTopRoom: CGFloat {
+        guard let room = uikitCornerRoom, room <= theme.metrics.sideMargin else { return 0 }
+        return topCornerRoom
     }
 
     /// "Teams" and the drawer's add menu. The title names what the drawer
@@ -115,8 +136,25 @@ struct TeamSidebar: View {
             .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel("Add team")
         }
+        .padding(.leading, cornerRoom)
         .padding(.horizontal, theme.metrics.sideMargin)
-        .padding(.top, 0)
+        .padding(.top, headerTopRoom)
+        .background {
+            // Up to the window's top-leading corner: the corner's size is the window's, the
+            // header's top is this reader's height less the 44 pt row.
+            // A corner the side margin already clears (iPhone Duo's rounded screen corner, by
+            // UIKit's corner adaptation) leaves the title where it is.
+            GeometryReader { window in
+                let corner = LeadingCornerRoom.cornerToClear(window.containerCornerInsets.topLeading, room: uikitCornerRoom,
+                                                             sideInset: theme.metrics.sideMargin)
+                Color.clear
+                    .onChange(of: corner.height > window.size.height - 44 ? corner.width : 0, initial: true) { _, room in
+                        cornerRoom = room
+                    }
+                    .onLeadingCornerRoomChange { uikitCornerRoom = $0 }
+            }
+            .ignoresSafeArea()
+        }
     }
 
     /// A glass capsule, "Invite", 44 pt tall like the drawer's `+`; it acts on
@@ -131,7 +169,7 @@ struct TeamSidebar: View {
             HStack(spacing: 6) {
                 ZStack {
                     if shell.isFetchingInvite {
-                        CmuxSpinner()
+                        CmuxSpinner(role: .button)
                     } else {
                         Image(systemName: "person.badge.plus")
                             .font(.system(size: theme.metrics.glassSymbol, weight: .regular))

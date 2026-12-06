@@ -27,10 +27,8 @@ public final class DaemonStore: StateResourceQueries {
             return workspaceList
         }
         set {
-            guard listBeforeLift == nil else {
-                workspaceList = newValue
-                return
-            }
+            snapshotMemo.dropStaleList(comparing: newValue)
+            guard listBeforeLift == nil else { workspaceList = newValue; return }
             let old = workspaceList
             withMutation(keyPath: \.workspaces) { workspaceList = newValue }
             adoptUnread(from: old)

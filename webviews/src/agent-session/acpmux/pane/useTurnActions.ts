@@ -3,7 +3,8 @@
 import type { AnswerBlock } from "../subagents/restart";
 import type { RefObject } from "react";
 import type { AccessOffer } from "../accessOffer";
-import { agentName } from "../agents";
+import { agentName, chatAgentName } from "../agents";
+import { CLOUD_V2_HARNESS, isCloudV2Chat } from "../cloudV2";
 import { callNative } from "../callNative";
 import type { HarnessCatalog } from "../catalog";
 import type { HunkReview } from "../changes/hunkReview";
@@ -13,7 +14,7 @@ import type { ComposerHandle } from "../Composer";
 import { PICKER_LABELS } from "../composerPickerModel";
 import { chatAfterRewind, type ChatMarks } from "../conversation/cloudTurnCheckpoints";
 import { projectInboxRows } from "../conversation/laneNoticeBatches";
-import { detailRows, showsHooks, showsThoughts } from "../chatDetail";
+import { detailRows, showsThoughts, showsHooks } from "../chatDetail";
 import { withHookRuns } from "../conversation/hookRun";
 import { chatDetailOf } from "../conversation/chatDetailChoice";
 import { takeBackSteer, takesSteersBack } from "../conversation/pendingSteerModel";
@@ -49,6 +50,8 @@ import { currentTranslator, translate } from "../i18n";
 import { sessionLink } from "../links";
 import { GITHUB_CONNECT_ACTION, type GitHubConnectOffer } from "../conversation/githubConnect";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
+import { cloudV2On } from "../cloudV2";
+import { cloudV2GitHubConnect, cloudV2Meta } from "../cloudV2Moves";
 import { postNative } from "../native";
 import { openPicker } from "../pickerOpeners";
 import { acpmuxPerf } from "../perf";
@@ -567,8 +570,16 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     // Connect GitHub (githubConnect.ts, a GitHub call with no connection for this chat): the app's `accounts.githubConnect` with the call's repository and this chat's link for GitHub's return; then Continue, same reach. A Connect the app did not run rejects with its reason, for the card.
     ...(restartChat && {
       githubConnect: ((owner: string): GitHubConnectOffer => ({
-        connect: (repo, org) => {
+        connect: async (repo, org) => {
           const returnTo = sessionLink(owner);
+          // A Cloud v2 chat connects through Cloud v2's own page (cloudV2Moves.ts); any other chat as before.
+          const v2 = await cloudV2GitHubConnect({
+            on: () => cloudV2On(catalog),
+            chat: () => ({ harness: snapshot.summary?.harness }),
+            set: async (configId, value) => cloudV2Meta(await directClient.current?.setCloudV2Option(configId, value)),
+            openURL: (url) => void postNative("browser.openIn", { url, browserId: "cmux" }).catch(() => undefined),
+          });
+          if (v2) return;
           return callNative("action.run", {
             id: GITHUB_CONNECT_ACTION,
             ...(repo && { repo }),
@@ -659,7 +670,11 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     review: hunkReview,
     route: {
       harness: snapshot.summary?.harness,
-      name: catalog.find((entry) => entry.id === (snapshot.summary?.harness ?? ""))?.name,
+      // A Cloud v2 chat's failures name the agent it runs, never the bridge profile ("Cloud V2 ran into a problem").
+      name:
+        snapshot.summary && isCloudV2Chat(snapshot.summary)
+          ? chatAgentName({ harness: CLOUD_V2_HARNESS, model: snapshot.summary.model })
+          : catalog.find((entry) => entry.id === (snapshot.summary?.harness ?? ""))?.name,
       hostKind: cloudRouteHostKind,
       ...(cloudMachineID && cloudTeamMachine && { teamMachine: true }),
       ...(terminalLogin.onCloud && { terminalSignIn: true }),

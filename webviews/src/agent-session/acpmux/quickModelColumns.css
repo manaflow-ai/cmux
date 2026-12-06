@@ -482,6 +482,15 @@ button.acpmux-cols-profile:hover,
   width: 14px;
   color: var(--agent-accent);
 }
+/* The running model's mark in the check's slot (QuickModelColumns): no margin of its own, so it sits where the check
+   does, and the check's 1.6 px stroke weight. The undo glyph has more ink than the check, so 1.4 px reads as the same
+   weight (an icon's own stroke at 12 px is 0.94 px). */
+.acpmux-cols-check > .acpmux-used-mark {
+  margin: 0;
+}
+.acpmux-cols-check > .acpmux-used-glyph svg [stroke] {
+  stroke-width: 2.8;
+}
 /* A note never widens its column: it adds no width of its own and wraps inside it. */
 .acpmux-cols-note {
   contain: inline-size;

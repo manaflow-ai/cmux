@@ -3,8 +3,8 @@ import CmuxNextCompat
 import CmuxNextWakeups
 
 /// What a person does while this Mac's cmux is still starting waits and runs once it is ready, in the
-/// order they did it, instead of a "Try again in a moment" refusal (Leo, 2026-11-17: "remove bullshit
-/// ceremony + bullshit text + bullshit belt and suspenders"). Two reasons wait: the local service has
+/// order they did it, instead of a "Try again in a moment" refusal (Leo, 2026-11-17: "remove nonsense
+/// ceremony + nonsense text + nonsense belt and suspenders"). Two reasons wait: the local service has
 /// not answered yet (``RefusalStrings/daemonConnecting``), and the home session's spaces and groups
 /// are still loading (``RefusalStrings/personalStateLoading``). A run waits when its action is off for
 /// one of them (``ActionRecovery``, for a key, a menu or the palette) or its handler refused with one

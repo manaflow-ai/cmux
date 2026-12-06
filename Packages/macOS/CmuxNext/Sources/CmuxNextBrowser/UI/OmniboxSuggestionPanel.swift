@@ -126,7 +126,8 @@ final class OmniboxSuggestionPanel {
         if ring { clip.size.height = max(clip.height, origin.maxY - clip.minY) }
         // Only the rows take the pointer: the ring and its cut-out leave clicks to the bar and the tabs.
         let mouseRect = content.cardFrame
-        if let overlay, !overlay.isDismissed, content.window?.parent === window {
+        // Open over this window (in-window or in the overlay panel): moved in place, never faded in again per key.
+        if let overlay, overlay.isShown(over: window) {
             overlay.update(paneClip: clip)
             overlay.update(anchor: origin, modalRegion: nil, mouseRect: mouseRect)
             return
@@ -199,7 +200,14 @@ final class SuggestionCardView: NSView {
     /// corners rounded as the card's, `ringHole` (the bar) cut out.
     var ringFrame: NSRect = .zero { didSet { needsLayout = true } }
     var ringHole: NSRect = .zero { didSet { needsLayout = true } }
-    private let ring = CAShapeLayer()
+    /// The card's own shape over `ringFrame` (the corner and curve of `OmnibarCardTopView`, which draws the same frame
+    /// behind the bar), shown through `ringCut`. A path of the rounded frame with the bar as an even-odd hole painted
+    /// the hole's corners where they lie outside the rounded ones: with the card's sides on the bar's and a corner
+    /// taller than the reach above the bar, a dot at each top corner of the bar (Lucas 2026-12-05: "a pixel or
+    /// something chipped there").
+    let ring = CALayer()
+    /// The ring's mask: all of it but the bar.
+    let ringCut = CAShapeLayer()
     /// Above the bar: rounded at the top, not the bottom.
     var opensUpward = false { didSet { needsLayout = true } }
 
@@ -221,7 +229,9 @@ final class SuggestionCardView: NSView {
         // the bar; one that stops at the seam shows a gap. A rows shadow needs a cut-out like
         // PopupHostView's and a device check (cx-iif6y follow-up).
         addSubview(card)
-        ring.fillRule = .evenOdd
+        ring.cornerCurve = .continuous
+        ringCut.fillRule = .evenOdd
+        ring.mask = ringCut
         layer?.addSublayer(ring)
     }
 
@@ -236,23 +246,22 @@ final class SuggestionCardView: NSView {
         card.layer?.cornerRadius = OmnibarStyle.cardCornerRadius
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        ring.frame = bounds
-        ring.path = ringFrame.isEmpty ? nil : Self.ringPath(ringFrame, hole: ringHole, radius: OmnibarStyle.cardCornerRadius)
+        ring.isHidden = ringFrame.isEmpty
+        ring.frame = ringFrame
+        ring.cornerRadius = OmnibarStyle.cardCornerRadius
+        ring.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] // the top ones: the layer's y points up
+        ringCut.frame = ring.bounds
+        ringCut.path = Self.ringCutPath(ring.bounds, hole: ringHole.offsetBy(dx: -ringFrame.minX, dy: -ringFrame.minY))
         CATransaction.commit()
         refresh()
     }
 
-    /// `rect` with its top corners rounded by `radius` (the view's y grows up), and `hole` as a second subpath, for an
-    /// even-odd fill.
-    static func ringPath(_ rect: NSRect, hole: NSRect, radius: CGFloat) -> CGPath {
-        let r = min(radius, rect.width / 2, rect.height)
+    /// What of the ring shows, in its own coordinates: all of `bounds` but `hole`, for an even-odd fill.
+    static func ringCutPath(_ bounds: CGRect, hole: CGRect) -> CGPath {
         let path = CGMutablePath()
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY), tangent2End: CGPoint(x: rect.maxX - r, y: rect.maxY), radius: r)
-        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: CGPoint(x: rect.minX, y: rect.maxY - r), radius: r)
-        path.closeSubpath()
-        if !hole.isEmpty { path.addRect(hole) }
+        path.addRect(bounds)
+        let cut = hole.intersection(bounds)
+        if !cut.isEmpty { path.addRect(cut) }
         return path
     }
 
@@ -274,7 +283,7 @@ final class SuggestionCardView: NSView {
     private func refresh() {
         performWithTheme {
             card.layer?.backgroundColor = OmnibarStyle.cardFill.cgColor
-            ring.fillColor = OmnibarStyle.cardFill.cgColor
+            ring.backgroundColor = OmnibarStyle.cardFill.cgColor
         }
     }
 }

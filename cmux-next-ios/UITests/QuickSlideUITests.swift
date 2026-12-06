@@ -58,6 +58,13 @@ final class QuickSlideUITests: XCTestCase {
     @MainActor func testDockLight40() throws { try run("dock", "light", 40) }
     @MainActor func testDockDark40() throws { try run("dock", "dark", 40) }
 
+    // MARK: I42: the dock with Release's values (cmux INTERNAL, the App Store)
+
+    /// Release starts on the dock (`CmuxMobilePreferences.defaultQuickSlide`) with the bottom thumb
+    /// row (`shell.toolbarPlacement`'s Release default): one gesture still reaches the last tab and New Tab.
+    @MainActor func testReleaseValuesDockLight12() throws { try run("dock", "light", 12, placement: "bottom") }
+    @MainActor func testReleaseValuesDockDark12() throws { try run("dock", "dark", 12, placement: "bottom") }
+
     // MARK: I22: the dock's polish (Aziz, 2026-12-03)
 
     @MainActor func testDockDark50() throws { try run("dock", "dark", 50) }
@@ -134,11 +141,12 @@ final class QuickSlideUITests: XCTestCase {
         let app = open(mode: "dock", appearance: a, tabs: 0, large: large)
         let strip = app.descendants(matching: .any)["tabs.strip"]
         XCTAssertTrue(strip.waitForExistence(timeout: 15))
-        // Every tab of the pane visited once (fresh tabs too: the last ones never were).
+        // Every tab of the first pane visited once (fresh tabs too: the last ones never were).
         pause(2.0)
         let s = strip.frame
         let origin = app.coordinate(withNormalizedOffset: .zero)
-        let entries: CGFloat = 7  // six tabs and New Tab
+        // Every pane's tabs (six, one, two) and New Tab: the strip lists the whole workspace.
+        let entries: CGFloat = 10
         let cell = (app.frame.width - 32) / entries
         let kinds = ["agent-wellbeing", "agent-ho", "agent-greeting", "terminal-zsh", "browser-docs", "terminal-long"]
         for (i, kind) in kinds.enumerated() {
@@ -209,9 +217,9 @@ final class QuickSlideUITests: XCTestCase {
     // MARK: One run
 
     @MainActor
-    private func run(_ mode: String, _ a: String, _ n: Int) throws {
-        let name = "\(mode)-\(a)-\(n)"
-        let app = open(mode: mode, appearance: a, tabs: n)
+    private func run(_ mode: String, _ a: String, _ n: Int, placement: String = "top") throws {
+        let name = placement == "top" ? "\(mode)-\(a)-\(n)" : "\(mode)-\(placement)-\(a)-\(n)"
+        let app = open(mode: mode, appearance: a, tabs: n, placement: placement)
         let strip = app.descendants(matching: .any)["tabs.strip"]
         XCTAssertTrue(strip.waitForExistence(timeout: 15), "strip\n\(app.debugDescription)")
         let quick = app.descendants(matching: .any)["tabs.quickSlide"]
@@ -311,7 +319,9 @@ final class QuickSlideUITests: XCTestCase {
     // MARK: Helpers
 
     @MainActor
-    private func open(mode: String, appearance: String, tabs: Int, large: Bool = false) -> XCUIApplication {
+    /// `placement`: `shell.toolbarPlacement`, passed on every launch: a launch argument's switch is
+    /// stored, so a run that left `bottom` would otherwise carry it into the next test.
+    private func open(mode: String, appearance: String, tabs: Int, large: Bool = false, placement: String = "top") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
@@ -321,7 +331,8 @@ final class QuickSlideUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", appearance,
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
-                                "-devswitch.tabs.quickSlide", mode]
+                                "-devswitch.tabs.quickSlide", mode,
+                                "-devswitch.shell.toolbarPlacement", placement]
         app.launch()
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]

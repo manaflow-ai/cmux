@@ -68,6 +68,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_asc_subscription_records.py"
 
 [[test]]
+path = "tests/test_ask_golden_tree.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_attachment_caps_guard.py"
 lane = "linux-guard"
 
@@ -236,10 +240,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_classic_frozen_guard.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cleanup_stale_runs.py"
 lane = "linux-guard"
 
 [[test]]
@@ -588,6 +588,10 @@ path = "tests/test_job_reuse.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_kit_sessions_patient_liveness.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_known_red.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_known_red.py"
@@ -843,6 +847,14 @@ path = "tests/test_next_line.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_no_new_fixed_tmp_cmux_paths.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_no_phone_only_refusals.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_no_playwright_on_macs.py"
 lane = "manual"
 reason = "Kept manual under Lawrence's 2026-10-23 no-new-CI rule, since lifted: the author runs it, python3 -m unittest tests/test_no_playwright_on_macs.py; it needs only bash and a fake uname."
@@ -854,6 +866,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_normalize_pbxproj.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_notary_log_retry.py"
+lane = "manual"
+reason = "Drives notary_log_retry in scripts/ci/lib/notary-wait-recover.sh with a fake xcrun; run python3 tests/test_notary_log_retry.py yourself after changing it (under 1 s, no Mac)."
 
 [[test]]
 path = "tests/test_notary_submit_retry.py"
@@ -1435,8 +1452,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_testflight_build_checkers.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_testflight_build_checkers.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_tour_requirements.py"
