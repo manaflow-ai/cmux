@@ -718,6 +718,7 @@ import { type ForumRule, forumRules } from "./rulesNoticeModel";
 import { type SignIn, SignInContext, signedOutHarnesses } from "./signIn";
 import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
 import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
+import { ModelSwitchCatalog } from "./modelSwitch";
 import { localAccountSignIn, loginFor } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
 import { HostError, HostLineSlot, HostRecoveringLine, HostUnavailableLine } from "./HostError";
@@ -865,8 +866,6 @@ import { dismissedRecapKeys, subscribeRecapDismissed } from "./conversation/reca
 import { ReadOnlyMemoryOfferRow } from "./rows/MemoryOfferRow";
 import { ReadOnlyPresetApprovalRow } from "./rows/PresetApprovalRow";
 import { MEMORY_OFFER } from "./conversation/memoryInbox";
-import { ReadOnlyPromptCoachRow } from "./rows/PromptCoachRow";
-import { PROMPT_COACH } from "./conversation/promptCoach";
 import { PRESET_APPROVAL } from "./conversation/presetApproval";
 import { type ScrollAnchor, VirtualTranscript } from "./VirtualTranscript";
 import { NativeTranscript } from "./nativeTranscript/NativeTranscript";
@@ -4631,13 +4630,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   };
   const [registry, setRegistry] = useState<NativeRegistry>(defaultRegistry);
   /// For a transcript acting on nothing live (replay, read-only subagent): recaps draw no × (ReadOnlyRecapRow),
-  /// memory offers no Accept or Dismiss, prompt coach card no ×, preset approvals no Approve or Not now.
+  /// memory offers no Accept or Dismiss, preset approvals no Approve or Not now.
   const noDismissRegistry = useMemo(
     () => ({
       ...registry,
       recap: ReadOnlyRecapRow,
       [MEMORY_OFFER]: ReadOnlyMemoryOfferRow,
-      [PROMPT_COACH]: ReadOnlyPromptCoachRow,
       [PRESET_APPROVAL]: ReadOnlyPresetApprovalRow,
     }),
     [registry],
@@ -12578,8 +12576,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     </HostLineSlot>
   );
   // Pending Fork Conversation and its Cancel, in the dock and Quick Chat alike: Quick Chat's menu forks too (review of #36979).
+  // A model switch names the model it switches to: the held pick's, as the model menu labels it.
+  const switchingModel = heldForkPick
+    ? (snapshot.catalog
+        .find((harness) => harness.id === heldForkPick.harness)
+        ?.models.find((model) => model.id === heldForkPick.model)?.name ??
+      heldForkPick.model ??
+      heldForkPick.name)
+    : undefined;
   const forkPendingLine = snapshot.forkPending && (
-    <ForkPendingLine since={snapshot.forkPending.since} onCancel={() => directClient.current?.cancelFork()} />
+    <ForkPendingLine
+      since={snapshot.forkPending.since}
+      {...(snapshot.forkPending.switching ? { switching: switchingModel ? { model: switchingModel } : {} } : {})}
+      onCancel={() => directClient.current?.cancelFork()}
+    />
   );
   // The floating chat's compact bar shows working vs waiting on the user, and the reply's last line.
   let lastReply: (typeof snapshot.rows)[number] | undefined;
@@ -13058,7 +13068,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               <OpenBackgroundTasks.Provider value={quick ? undefined : openBackgroundTask}>
                 <ClaudeConnectContext.Provider value={modelConnect}>
                   <TranscriptRowsContext.Provider value={rowsRef}>
-                    <NoticeSlot>{pane}</NoticeSlot>
+                    <ModelSwitchCatalog.Provider value={catalog}>
+                      <NoticeSlot>{pane}</NoticeSlot>
+                    </ModelSwitchCatalog.Provider>
                     {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}
                     <InferenceConsentHost />
                   </TranscriptRowsContext.Provider>

@@ -462,7 +462,6 @@ pub mod usage_limit;
 pub(crate) mod worker_lock;
 // The shadow admission verdict beside each placement and create (cmuxterm-hq#7342).
 pub mod memory_inbox;
-pub mod prompt_coach;
 pub mod shadow_admission;
 pub(crate) mod shell_readonly;
 pub mod shell_words;
