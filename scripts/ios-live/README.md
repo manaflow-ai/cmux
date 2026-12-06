@@ -163,6 +163,17 @@ host.sh keeps the last `lease take`'s in `host.conf` for the supervisor, which k
 says. A client older than this floor sends none, and its host commands still take slots and start runs on a full host
 until its checkout is past this change; the disk cap (below) holds its slots for it.
 
+## No iOS simulator runtime
+
+A host whose `xcrun simctl list -j runtimes` lists no available iOS runtime cannot boot a slot's iPhone, so it is refused
+the same way as under the Data floor: `slot-take` and `test-start` exit 3 with `ios-live: HOST: no available iOS
+simulator runtime on this host (...); no new slot here` (or `no test run here`), `lease take` goes on to the next host,
+and the slot you hold there still renews. cmux10s-mac-mini and cmux11s-mac-mini lost every runtime on 2026-12-05, and
+until this check each `ios-live test` that `lease take` sent there ended at once in `cmux-next-ios-sim.sh` with exit 3
+and no verdict. A host that had a runtime is believed for 10 minutes (`~/ios-live/logs/runtime.ok`); no `xcrun`, a
+`simctl` that does not answer in 20 s, or output that is not its JSON never counts as no runtime. The fix on the host is
+to add the fleet's pinned runtime (cmuxterm-hq REPAIR.md, "no available iOS simulator runtime on this host").
+
 ## Disk cap
 
 The floor stops new work only once a host is under it. A cold slot build that starts over it takes 25-50 GiB more (src,

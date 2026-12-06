@@ -29,6 +29,8 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "scripts" / "ios-live"
+IOS_27_2 = {"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-2", "buildversion": "24B8117", "platform": "iOS",
+            "isAvailable": True}
 SESSION_VARS = ("IOS_LIVE_REPO_URL", "IOS_LIVE_OWNER", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_THREAD_ID",
                 "CODEX_SESSION_ID", "IOS_LIVE_HOST", "IOS_LIVE_AT", "IOS_LIVE_MIN_FREE_GIB")
 
@@ -52,6 +54,13 @@ class IosLiveLeaseOwner(unittest.TestCase):
             'echo "Filesystem 1G-blocks Used Available Capacity Mounted on"\n'
             'echo "/dev/disk3s5 500 $((500 - free)) $free 90% /System/Volumes/Data"\n')
         (bin_dir / "df").chmod(0o755)
+        # `xcrun simctl list -j runtimes` as simctl prints it: FAKE_RUNTIMES_FILE's text when that file exists, else one
+        # available iOS runtime. host.sh reads it for the no-runtime refusal, never this Mac's simulators.
+        (bin_dir / "xcrun").write_text(
+            '#!/usr/bin/env bash\n[[ "$*" == "simctl list -j runtimes" ]] || exit 1\n'
+            'if [[ -n "${FAKE_RUNTIMES_FILE:-}" && -f "$FAKE_RUNTIMES_FILE" ]]; then cat "$FAKE_RUNTIMES_FILE"; exit 0; fi\n'
+            f"echo '{json.dumps({'runtimes': [IOS_27_2]})}'\n")
+        (bin_dir / "xcrun").chmod(0o755)
         # This checkout's ios-live and host.sh, committed in a scratch repo and in the host's fleet mirror.
         repo = self.tmp / "repo"
         shutil.copytree(SRC, repo / "scripts" / "ios-live")
@@ -177,6 +186,49 @@ class IosLiveLeaseOwner(unittest.TestCase):
         r = self.call("b", "lease", "take", IOS_LIVE_OWNER="d/x", **env)
         self.assertEqual(r.stdout.strip().splitlines()[-1], "roomy/2", r.stderr)
         self.assertIn("ios-live: full: Data 12 GiB free, under the 40 GiB floor; no new slot here", r.stderr)
+
+    def test_no_ios_runtime_sends_a_take_to_the_next_host(self) -> None:
+        # cmux10s-mac-mini and cmux11s-mac-mini, 2026-12-06: CoreSimulator's store had lost every runtime, and `lease
+        # take` kept handing their slots out first, so each `ios-live test` there ended at once with "no available iOS
+        # simulator runtime on this host" (exit 3, no verdict). A host whose simctl lists no available iOS runtime now
+        # takes no new slot and starts no test run, as under the Data floor; the holder there still renews hers.
+        hosts = self.tmp / "hosts"
+        hosts.mkdir()
+        bin_dir = self.tmp / "bin"
+        (bin_dir / "reach").write_text(
+            '#!/usr/bin/env bash\nh="$1"; shift\nmkdir -p "$FAKE_HOSTS/$h"\n'
+            'HOME="$FAKE_HOSTS/$h" FAKE_RUNTIMES_FILE="$FAKE_HOSTS/$h.runtimes" '
+            'CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$FAKE_MIRROR_DIR" exec bash -c "$*"\n')
+        env = dict(FAKE_HOSTS=str(hosts), IOS_LIVE_HOSTS="bare,stocked")
+        self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "bare/1")
+        # Only a watchOS runtime, and an iOS one simctl marks unavailable: no iPhone boots there.
+        (hosts / "bare.runtimes").write_text(json.dumps({"runtimes": [
+            dict(IOS_27_2, isAvailable=False),
+            {"identifier": "com.apple.CoreSimulator.SimRuntime.watchOS-26-0", "platform": "watchOS", "isAvailable": True},
+        ]}))
+        # A host that had a runtime is believed for 10 min (logs/runtime.ok), so a take costs no simctl call there...
+        ok = hosts / "bare" / "ios-live" / "logs" / "runtime.ok"
+        self.assertTrue(ok.exists())
+        self.assertEqual(self.ok("b", "lease", "take", IOS_LIVE_OWNER="c/x", **env).splitlines()[-1], "bare/2")
+        # ...and asked again after that.
+        old = time.time() - 11 * 60
+        os.utime(ok, (old, old))
+        r = self.call("b", "lease", "take", **env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "stocked/1")
+        said = ("ios-live: bare: no available iOS simulator runtime on this host (xcrun simctl list runtimes is empty: "
+                "add the fleet's pinned runtime); ")
+        self.assertIn(said + "no new slot here", r.stderr)
+        self.assertNotIn("every slot is held", r.stderr)
+        # The holder there renews her slot, and her test run is refused with the reason, exit 3, before any run starts.
+        self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "bare/1")
+        r = self.call("a", "test", "--ref", "0" * 40, "test", **env)
+        self.assertEqual(r.returncode, 3, f"{r.stdout}\n{r.stderr}")
+        self.assertIn(said + "no test run here", r.stderr)
+        self.assertFalse((hosts / "bare" / "ios-live" / "slots" / "1" / "tests").exists())
+        # A simctl that says nothing readable is not "no runtime": the take is not turned away.
+        (hosts / "bare.runtimes").write_text("CoreSimulator is out of date\n")
+        self.assertEqual(self.ok("b", "lease", "take", IOS_LIVE_OWNER="d/x", **env).splitlines()[-1], "bare/3")
 
     # A slot test run that ends with no result. aws-m4pro-1, 2026-12-04: its Data volume reached 0 bytes free, the run
     # died, and writing tests/ID/rc failed too ("No space left on device"), so `ios-live test` polled for 30-60 min. Each
