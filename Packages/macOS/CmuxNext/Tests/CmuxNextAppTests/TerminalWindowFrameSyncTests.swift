@@ -165,7 +165,7 @@ struct TerminalWindowFrameSyncTests {
         screen.root.context.reduceMotionOverride = false
         let refresh = Duration.milliseconds(Self.refreshMs(of: screen.window))
         recorder.start()
-        try #require(PaneResize.press("p2", .right, model: screen.model, view: screen.root), "Ctrl-Shift-L on p2 moved nothing")
+        try #require(PaneResize.press("p1", .right, model: screen.model, view: screen.root), "Ctrl-Shift-L on p1 moved nothing")
         var moving = true, steps = 0, hidAndShown = false
         while moving, steps < 240 {
             let stepped = ContinuousClock.now
@@ -416,7 +416,7 @@ struct TerminalWindowFrameSyncTests {
     // MARK: Motions
 
     /// Warm-up press (Ctrl-Shift-H on p2, a spring) and rest: one-time setup is not the press under test, and the split
-    /// is at 0.45 so the next Ctrl-Shift-L shrinks p2.
+    /// is at 0.45 so the next Ctrl-Shift-L on p1 shrinks p2.
     static func warmUp(_ screen: Screen) async throws {
         screen.root.context.reduceMotionOverride = false
         try #require(PaneResize.press("p2", .left, model: screen.model, view: screen.root), "the warm-up press moved nothing")
@@ -437,7 +437,7 @@ struct TerminalWindowFrameSyncTests {
         defer { screen.root.context.reduceMotionOverride = false }
         let frame = screen.root.context.hosts["p2"]?.frame
         recorder.start()
-        let pressed = PaneResize.press("p2", .right, model: screen.model, view: screen.root)
+        let pressed = PaneResize.press("p1", .right, model: screen.model, view: screen.root)
         var moving = true, steps = 0
         while moving, steps < 4 {
             moving = screen.root.advanceFrame(1.0 / 120)
@@ -449,7 +449,7 @@ struct TerminalWindowFrameSyncTests {
         return (pressed && screen.root.context.hosts["p2"]?.frame != frame, steps)
     }
 
-    /// Normal motion, one press on p2 (`direction`, default Ctrl-Shift-L: p2 shrinks), stepped one frame per commit
+    /// Normal motion, one press moving the p1 | p2 divider (`direction`, default L on p1: p2 shrinks), stepped one frame per commit
     /// (the step, its layout pass, its commit) to the landing, recorded from the press to rest.
     /// `pacedByRefresh`: after each frame's commit, commits until one refresh of wall-clock time passed since the step
     /// (the renderer draws the size asked ahead meanwhile), with a line of output in each terminal. Returns whether p2
@@ -467,14 +467,14 @@ struct TerminalWindowFrameSyncTests {
         let refresh = Duration.milliseconds(refreshMs(of: screen.window))
         recorder.start()
         let pressed = ContinuousClock.now
-        let moved = PaneResize.press("p2", direction, model: screen.model, view: screen.root)
+        let pane: LayoutPaneID = direction == .right ? "p1" : "p2", moved = PaneResize.press(pane, direction, model: screen.model, view: screen.root)
         var moving = true, steps = 0, firstFrameMs = 0.0, stepMs: [Double] = []
         while moving, steps < 240 {
             let stepped = ContinuousClock.now
             stepMs.append(TurnRecorder.ms(pressed.duration(to: stepped)))
             if steps == 1 { firstFrameMs = TurnRecorder.ms(pressed.duration(to: stepped)) }
             if steps > 0, steps % framesBetweenPresses == 0, steps / framesBetweenPresses < presses {
-                _ = PaneResize.press("p2", direction, model: screen.model, view: screen.root)
+                _ = PaneResize.press(pane, direction, model: screen.model, view: screen.root)
             }
             moving = screen.root.advanceFrame(1.0 / 120)
             screen.root.layoutSubtreeIfNeeded() // sync-layout: the stepped frame's own layout pass, as the frame tick runs it

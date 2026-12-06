@@ -106,8 +106,8 @@ struct ReduceMotionKeyResizeGridTests {
     }
 
     /// Review of cab3639d25a (P1): the take-back while another pane of the screen still moves. p1 | (p2 | p3), pane
-    /// animations on: Ctrl-Shift-L on p2 moves p2 and p3; Ctrl-Shift-L on p1 draws p1's size ahead; Ctrl-Shift-H on p1
-    /// takes that back, all in one turn. p1 is at rest, so the last press draws nothing ahead for it and no hold begins
+    /// animations on: Ctrl-Shift-L on p2 moves p2 and p3; Ctrl-Shift-L on p1 draws p1's size ahead; Ctrl-Shift-H on p2
+    /// (the pane across p1's edge: pane keys, "One edge") takes that back, all in one turn. p1 is at rest, so the last press draws nothing ahead for it and no hold begins
     /// or ends for it; p2 and p3 still move, so the screen has motion. Before, nothing let p1's size go: Ghostty and the
     /// PTY kept the taken-back size and grid until p1 moved again.
     @Test func aPressTakenBackWhileAnotherPaneMovesLeavesNoSizeDrawnAhead() async throws {
@@ -121,7 +121,7 @@ struct ReduceMotionKeyResizeGridTests {
         try #require(PaneResize.press("p1", .right, model: screen.model, view: screen.root), "Ctrl-Shift-L on p1 moved nothing")
         try #require(view.frameOwnership.pendingAhead != nil || view.frameOwnership.ahead != nil,
                      "SETUP: Ctrl-Shift-L on p1 drew no size ahead for p1's terminal")
-        try #require(PaneResize.press("p1", .left, model: screen.model, view: screen.root), "Ctrl-Shift-H on p1 moved nothing")
+        try #require(PaneResize.press("p2", .left, model: screen.model, view: screen.root), "Ctrl-Shift-H on p2 moved nothing")
         await TerminalKeyResizeFrameTests.commit() // the keys' turn, its presenter pass and its commit
         let presenter = TerminalFramePresenter.forWindow(screen.window)
         for _ in 0..<60 {
@@ -132,7 +132,7 @@ struct ReduceMotionKeyResizeGridTests {
         _ = await ReduceMotionPaneCloseFrameTests.commits(screen, seconds: 1) { screen in
             !screen.sessions.contains { presenter.isWaiting($0.surfaceView) }
         }
-        try #require(host.frame == frame, "SETUP: Ctrl-Shift-H on p1 did not take the first press back (\(frame) -> \(host.frame))")
+        try #require(host.frame == frame, "SETUP: Ctrl-Shift-H on p2 did not take the first press back (\(frame) -> \(host.frame))")
 
         let surface = try #require(view.surface)
         let size = ghostty_surface_size(surface), pixels = view.convertToBacking(view.bounds.size)
@@ -145,7 +145,8 @@ struct ReduceMotionKeyResizeGridTests {
                 "p1: the PTY kept the grid \(String(describing: last)), the view fits \(String(describing: view.fittedGrid))")
     }
 
-    /// Ctrl-Shift-L then Ctrl-Shift-H on p2 in one turn; then frame ticks to rest: no terminal keeps the first press's
+    /// Ctrl-Shift-L on p2 then Ctrl-Shift-H on p3 (the pane across the same edge) in one turn; then frame ticks to rest: no
+    /// terminal keeps the first press's
     /// size or grid.
     private func pressTakenBackLeavesNoSizeDrawnAhead(reduceMotion: Bool) async throws {
         let screen = try await Screen(reduceMotion: reduceMotion)
@@ -157,7 +158,7 @@ struct ReduceMotionKeyResizeGridTests {
         try #require(PaneResize.press("p2", .right, model: screen.model, view: screen.root), "Ctrl-Shift-L on p2 moved nothing")
         let drewAhead = screen.sessions.indices.filter { screen.sessions[$0].surfaceView.frameOwnership.pendingAhead != nil
             || screen.sessions[$0].surfaceView.frameOwnership.ahead != nil }
-        try #require(PaneResize.press("p2", .left, model: screen.model, view: screen.root), "Ctrl-Shift-H on p2 moved nothing")
+        try #require(PaneResize.press("p3", .left, model: screen.model, view: screen.root), "Ctrl-Shift-H on p3 moved nothing")
         await TerminalKeyResizeFrameTests.commit() // the keys' turn, its presenter pass and its commit
         try #require(!drewAhead.isEmpty, "SETUP: the first press drew no terminal's size ahead")
         let presenter = TerminalFramePresenter.forWindow(screen.window)

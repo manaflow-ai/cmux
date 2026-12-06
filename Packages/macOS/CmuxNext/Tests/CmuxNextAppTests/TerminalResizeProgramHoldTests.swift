@@ -21,9 +21,9 @@ import Testing
 /// film after #38125.
 ///
 /// p1 | p2, each a full-screen program (the alternate screen, a ring on its edges) that redraws its ring at each grid
-/// its PTY gets, 3 ms after the send (``AnnouncingTerminalIO``). A held key: Ctrl-Shift-L, L, H on p2 two frames apart,
-/// the last to its landing; and a divider drag. The keys move p2's divider in the arrow's direction (0193eeb02b7), so L
-/// shrinks p2 and H grows it. Each frame waits (at most 2 s) for its sizes to show.
+/// its PTY gets, 3 ms after the send (``AnnouncingTerminalIO``). A held key: Ctrl-Shift-L, L on p1, H on p2 two frames
+/// apart, the last to its landing; and a divider drag. Each key grows its pane across the divider (pane keys, "One
+/// edge"), so L shrinks p2 and H grows it. Each frame waits (at most 2 s) for its sizes to show.
 @MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(1)),
                   .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" }))
 struct TerminalResizeProgramHoldTests {
@@ -36,7 +36,8 @@ struct TerminalResizeProgramHoldTests {
         var steps = 0
         let presses: [LayoutDirection] = [.right, .right, .left]
         for (index, direction) in presses.enumerated() {
-            try #require(PaneResize.press("p2", direction, model: screen.model, view: screen.root), "Ctrl-Shift-\(direction) on p2 moved nothing")
+            let pane: LayoutPaneID = direction == .right ? "p1" : "p2"
+            try #require(PaneResize.press(pane, direction, model: screen.model, view: screen.root), "Ctrl-Shift-\(direction) on \(pane) moved nothing")
             let last = index == presses.count - 1
             var moving = true, stepped = 0
             while moving, stepped < (last ? 240 : 2) {
@@ -91,7 +92,7 @@ struct TerminalResizeProgramHoldTests {
     /// a frame the program drew for a HELD request cleared, so from then on no size of that terminal waited and every
     /// frame showed the program's last picture clipped or padded (#38206 at 340d74d5967: the hold was off for the rest of
     /// the session after one slow redraw).
-    /// p1 | p2 full-screen programs; press 1 (Ctrl-Shift-L on p2) while they print nothing, to its landing (the sizes show
+    /// p1 | p2 full-screen programs; press 1 (Ctrl-Shift-L on p1) while they print nothing, to its landing (the sizes show
     /// at the bound); then they redraw at each grid again, and press 2 (Ctrl-Shift-H) must show each new grid only with
     /// the program's redraw at it.
     @Test func aProgramThatMissedOneBoundIsHeldAgainAtTheNextPress() async throws {
@@ -101,7 +102,7 @@ struct TerminalResizeProgramHoldTests {
         let presenter = TerminalFramePresenter.forWindow(screen.window)
 
         let before = presenter.stats.boundPresents
-        try #require(PaneResize.press("p2", .right, model: screen.model, view: screen.root), "Ctrl-Shift-L on p2 moved nothing")
+        try #require(PaneResize.press("p1", .right, model: screen.model, view: screen.root), "Ctrl-Shift-L on p1 moved nothing")
         try await Self.stepToLanding(screen)
         await TerminalKeyResizeFrameTests.settle(screen)
         try #require(presenter.stats.boundPresents > before,
@@ -209,7 +210,7 @@ struct TerminalResizeProgramHoldTests {
     /// supersedes it: the tick shows the panes at their new sizes, and each terminal's placement asks for its size then,
     /// with a hold for its program's redraw, so a busy program's terminal trails its pane at its old size until the
     /// hold's bound (``TerminalFramePresenter/resizeHoldTicks``), as in a divider drag.
-    /// p1 | p2 full-screen programs, busy (they print nothing after a resize); Reduce Motion on; Ctrl-Shift-L on p2 twice
+    /// p1 | p2 full-screen programs, busy (they print nothing after a resize); Reduce Motion on; Ctrl-Shift-L on p1 twice
     /// (p2 shrinks, p1 grows), each press's first frame tick in the key's own run loop turn, then a refresh of time per tick.
     @Test func aReduceMotionPressTickedInTheKeysOwnTurnShowsItsPanesAtThatTick() async throws {
         let screen = try await Self.ringScreen(RingProgram(redraws: false))
@@ -218,7 +219,7 @@ struct TerminalResizeProgramHoldTests {
         var trailing: [String] = []
         for press in 1...2 {
             let before = screen.sessions.map { $0.view.bounds.size }
-            try #require(PaneResize.press("p2", .right, model: screen.model, view: screen.root), "press \(press): Ctrl-Shift-L on p2 moved nothing")
+            try #require(PaneResize.press("p1", .right, model: screen.model, view: screen.root), "press \(press): Ctrl-Shift-L on p1 moved nothing")
             // Tick 1 runs in the key's own turn, before the presenter's pass (a HID key and a display tick in one wake).
             _ = screen.root.advanceFrame(1.0 / 120)
             screen.root.layoutSubtreeIfNeeded() // sync-layout: the stepped frame's own layout pass, as the frame tick runs it
