@@ -78,12 +78,6 @@ struct WorkspacesListModel: Equatable {
     var pageWindow: Range<Int>?
     var hasMore = false
     var pageBreaks: [String] = []
-    /// Of a model that shows a window of pages: the rows the list would draw before it, the rows
-    /// it holds, and the rows after it. Where the scroll indicator is on its track follows them
-    /// (`WorkspacesListController.placeKnob`).
-    var rowsBefore = 0
-    var rowsHeld = 0
-    var rowsAfter = 0
 
     static func == (a: Self, b: Self) -> Bool { a.sections == b.sections && a.items == b.items }
 
@@ -173,8 +167,7 @@ struct WorkspacesCollection: UIViewRepresentable {
         let bottomRoom = context.environment.cmuxMobileFloatingBottomRoom
         if view.contentInset.bottom != bottomRoom {
             view.contentInset.bottom = bottomRoom
-            context.coordinator.knobBottomRoom = bottomRoom
-            context.coordinator.placeKnob()
+            view.verticalScrollIndicatorInsets.bottom = bottomRoom
         }
     }
 }
@@ -530,7 +523,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             guard let self else { return }
             // After every pass: the content's length is the layout's then (an apply, a row sized).
             self.askForPages()
-            self.placeKnob()
             guard self.isLiveStructure, self.liveCompensation == .screenSpace else { return }
             self.settleShownCells(inLayout: true)
         }
@@ -719,7 +711,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         pageWindow = next.pageWindow
         hasMore = next.hasMore
         pageBreaks = next.pageBreaks
-        knobRows = (next.rowsBefore, next.rowsHeld, next.rowsAfter)
         let changedItems = pendingItems
         let movedItems = pendingMoves
         lastMovedCount = movedItems.count
@@ -1633,67 +1624,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         guard let coast, coast.rate > 0, coast.rate < 1 else { return 0 }
         let speed = coast.velocity * pow(coast.rate, CGFloat(max(0, (now ?? coastClock()) - coast.began) * 1000))
         return speed * coast.rate / (1 - coast.rate)
-    }
-
-    // MARK: The scroll indicator over a window of pages
-
-    /// The rows before the pages the list holds, in them, and after them (`WorkspacesListModel`).
-    private var knobRows = (before: 0, held: 0, after: 0)
-    /// Room at the track's end for what floats over the list's bottom (the owner's).
-    var knobBottomRoom: CGFloat = 0
-    /// The track's ends as last set, past `knobBottomRoom` (tests, the rig).
-    private(set) var knobEnds = (top: CGFloat(0), bottom: CGFloat(0))
-    /// The shortest the system draws its indicator: a list long enough to ask for less gets this.
-    static let knobShortest: CGFloat = 36
-    /// What the system keeps clear at each end of its indicator's track (read off the indicator's
-    /// own frame, iOS 27: it rests 3 pt inside the track's end). Left out, the indicator sat up to
-    /// 5 pt early; should the system change it, the place is off by under a hundredth of the track.
-    static let knobPad: CGFloat = 3
-    /// `devswitch.workspaces.knob` = `pages`: the indicator shows the place in the pages held (the
-    /// earlier way), not in the whole list.
-    private static var knobShowsWholeList: Bool {
-        UserDefaults.standard.string(forKey: DevSwitches.keyPrefix + "workspaces.knob") != "pages"
-    }
-
-    /// Puts the system's scroll indicator where the screen is in the whole list. The list holds
-    /// only the pages around the screen, and UIKit draws the indicator from the rows a list holds,
-    /// so by itself it showed the place in those few hundred rows and jumped as a page came or
-    /// went. The rows stay as they are: only the indicator's track is shortened, from each end, to
-    /// the stretch the pages held cover, and the system moves its own indicator inside it. With
-    /// `before` rows above the pages, `after` below and the screen `f` of the way through them,
-    /// the indicator is then where one over every row would be:
-    ///
-    ///     top    = before / (all - screen) * (track - length)
-    ///     travel = (held - screen) / (all - screen) * (track - length)
-    ///
-    /// in rows' heights (the mean of the rows held stands for the rest: only the indicator's
-    /// place leans on it, by a few points). The system keeps `knobPad` clear at each end of
-    /// whatever track it is given, so `track` here is the full one less both pads, and the
-    /// shortened one is given them back. Nothing here reads or draws a row.
-    func placeKnob() {
-        guard let collectionView else { return }
-        var ends = (top: CGFloat(0), bottom: CGFloat(0))
-        let rows = knobRows
-        let visible = collectionView.bounds.height - collectionView.adjustedContentInset.top - collectionView.adjustedContentInset.bottom
-        // The system's track: the list's height less its safe area (the bars) and the room at its end.
-        let track = collectionView.bounds.height - collectionView.safeAreaInsets.top - collectionView.safeAreaInsets.bottom - knobBottomRoom
-        let held = collectionView.contentSize.height
-        if Self.knobShowsWholeList, rows.before + rows.after > 0, rows.held > 0, visible > 0, held > visible, track > Self.knobShortest * 2 {
-            let row = held / CGFloat(rows.held)
-            let all = held + row * CGFloat(rows.before + rows.after)
-            let run = track - Self.knobPad * 2
-            let length = max(Self.knobShortest, run * visible / all)
-            let room = run - length
-            let top = row * CGFloat(rows.before) / (all - visible) * room
-            let travel = (held - visible) / (all - visible) * room
-            ends = (max(0, top), max(0, run - top - travel - length))
-        }
-        // Whole points: the content's length moves by fractions as rows are measured.
-        ends = (ends.top.rounded(), ends.bottom.rounded())
-        let insets = UIEdgeInsets(top: ends.top, left: 0, bottom: knobBottomRoom + ends.bottom, right: 0)
-        guard collectionView.verticalScrollIndicatorInsets != insets else { return }
-        knobEnds = ends
-        collectionView.verticalScrollIndicatorInsets = insets
     }
 
     /// Keeps the window of pages around the screen, after each layout pass: asks the owner for the
