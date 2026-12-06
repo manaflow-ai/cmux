@@ -15,6 +15,10 @@
 //! - Every later start replays the held mode instead of the agent's report, and before each
 //!   prompt a running agent that now offers it is put in it (`reapply_held_mode`), as a
 //!   person's switch is (`set_mode`), with its checks.
+//! - Every start holds the chat's mode, with cmux's mark, from the moment it takes the mark
+//!   (`fresh_agent`) until its replay gives it back: a start that fails first, or a daemon
+//!   restart during it, no longer loses the mark, which let the next start replay the mode as
+//!   nobody's and an Antigravity chat's Full access be saved as Auto (cmux#75252).
 //! - The hold ends when an agent takes the mode, or when a mode is set on the chat (the person's
 //!   pick, a start mode, a policy: `ModeWrite::MarkSetByCmux`), which then wins. A held full-access
 //!   mode while `sessions.allowFullAccess` is off is dropped, as a saved one is not replayed.
@@ -31,7 +35,10 @@ pub(super) fn mode_to_replay(
     saved: &SessionMeta,
     last_mark: Option<&str>,
 ) -> Option<(String, bool)> {
-    if let Some(held) = &saved.mode_held {
+    // A harness with no declared modes (its mode is only its `mode` option) gets a held mode back
+    // with its options, as below; `restore_mode_mark` then gives the mark back from the hold.
+    let declared = saved.modes.as_ref().and_then(|m| m.get("currentModeId")).is_some();
+    if let Some(held) = saved.mode_held.as_ref().filter(|_| declared) {
         let by_cmux = held.set_by_cmux || last_mark == Some(held.mode.as_str());
         return Some((held.mode.clone(), by_cmux));
     }

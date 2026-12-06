@@ -192,3 +192,34 @@ async fn synthetic_full_access_suppresses_in_flight_and_active_standin_echo() {
     assert_eq!(session.meta().modes.unwrap()["currentModeId"], json!("default"));
     assert_eq!(session.meta().mode_set_by_cmux, None);
 }
+
+/// cmux#75252: a chat in synthetic `full-access` without cmux's mark (a start had dropped it)
+/// runs its agent in `auto` all the same: the agent's report of `auto` after the guard is gone
+/// leaves the chat in Full access, where it was saved in Auto before.
+#[tokio::test]
+async fn unmarked_synthetic_full_access_keeps_its_mode_through_a_late_standin_echo() {
+    let hub = test_hub();
+    let session = hub
+        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() })
+        .await
+        .expect("session");
+    session.meta.lock().unwrap().family = Some("antigravity".into());
+    hub.write_mode_state(
+        &session,
+        [ModeWrite::Modes(json!({
+            "currentModeId": "full-access",
+            "availableModes": [
+                {"id": "default", "name": "Ask"},
+                {"id": "auto", "name": "Auto"},
+            ],
+        }))],
+    );
+    session.meta.lock().unwrap().mode_set_by_cmux = None;
+
+    hub.write_mode_state(&session, [ModeWrite::HarnessCurrentMode(json!("auto"))]);
+    assert_eq!(session.meta().modes.unwrap()["currentModeId"], json!("full-access"));
+
+    // A move off the backing mode is still the agent's own.
+    hub.write_mode_state(&session, [ModeWrite::HarnessCurrentMode(json!("default"))]);
+    assert_eq!(session.meta().modes.unwrap()["currentModeId"], json!("default"));
+}
