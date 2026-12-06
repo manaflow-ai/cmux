@@ -170,18 +170,19 @@ struct QuickSlideLandingTests {
     }
 
     /// The card's page pops as the phase animator it replaced did (measured on iPhone, fleet run
-    /// a4cb9def): at rest 0.95; at the swap it springs to 1 within 0.15 s, holds it until the
-    /// spring settles (0.44 s), and is back at 0.95 0.15 s later.
+    /// a4cb9def): at rest 0.95; at the swap it springs to 1 by 0.15 s, starts back at 0.22 s (the
+    /// spring's duration), and is at 0.95 again 0.15 s later, until the spring settles.
     @Test func theDocksPagePopsToWholeAndBackToNinetyFivePercent() {
         let pop = KeyframeTimeline(initialValue: DockPagePopCurve.rest) { DockPagePopCurve.keyframes }
-        let settle = DockPagePopCurve.spring.settlingDuration
+        let spring = DockPagePopCurve.spring
         #expect(DockPagePopCurve.rest == 0.95)
+        #expect(spring.duration == 0.22)
         #expect(pop.value(time: 0) == 0.95)
         #expect(abs(pop.value(time: 0.15) - 1) < 0.002)
-        #expect(abs(pop.value(time: settle - 0.01) - 1) < 0.001)
-        #expect(abs(pop.value(time: settle + 0.15) - 0.95) < 0.002)
+        #expect(abs(pop.value(time: spring.duration) - 1) < 0.002)
+        #expect(abs(pop.value(time: spring.duration + 0.15) - 0.95) < 0.003)
         #expect(abs(pop.value(time: pop.duration) - 0.95) < 0.0005)
-        #expect(abs(pop.duration - 2 * settle) < 1e-9)
+        #expect(abs(pop.duration - (spring.duration + spring.settlingDuration)) < 1e-9)
     }
     #endif
 }

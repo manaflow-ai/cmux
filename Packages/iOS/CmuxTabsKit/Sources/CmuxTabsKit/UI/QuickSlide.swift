@@ -1155,16 +1155,17 @@ private struct DockPagePop: ViewModifier {
     }
 }
 
-/// The card page's pop: from where it rests to 1 and back, each way on the phase animator's spring for
-/// as long as the phase animator gave it (the spring's settling time, 0.44 s; measured on iPhone: the
-/// page held 1 for 0.44 to 0.48 s after the swap, then went back to 0.95 in 0.15 s).
+/// The card page's pop on the phase animator's spring: from where it rests up to 1 for the spring's
+/// duration (0.22 s, where the phase animator moved on to its next phase), then back down to rest until
+/// the spring settles. Measured on iPhone with the phase animator: the page reached 1 and started back
+/// about 0.2 s after the swap, and was at 0.95 again 0.15 s later.
 enum DockPagePopCurve {
     static let rest: CGFloat = 0.95
     static let spring = Spring(response: 0.22, dampingRatio: 0.8)
 
     static var keyframes: some Keyframes<CGFloat> {
         KeyframeTrack {
-            SpringKeyframe<CGFloat>(1, duration: spring.settlingDuration, spring: spring)
+            SpringKeyframe<CGFloat>(1, duration: spring.duration, spring: spring)
             SpringKeyframe<CGFloat>(rest, duration: spring.settlingDuration, spring: spring)
         }
     }
