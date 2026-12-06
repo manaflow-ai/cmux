@@ -3,5 +3,5 @@
 - Section: Chief and the Feed
 - Mac sends: the Mac's own `cloudMove`, `cloudMoveToMachine`, `cloudBringBack` actions
 - Phone: —
-- State: not from a phone
-- Notes: The move runs on the Mac: it copies the Mac's folder (`cmux link seed push`) and hands the agent over between daemon sockets on the Mac (`cmux link agent move`), which a paired phone may not start (SECURITY.md, "Remote CLI relay"); the chat's Move to… has no phone row either. The phone follows the chat where it lands, as it lists that machine's chats.
+- State: missing
+- Notes: The move runs on the Mac: it copies the Mac's folder (`cmux link seed push`) and hands the agent over between daemon sockets on the Mac (`cmux link agent move`), Since T45 (2026-12-06) no trust rule keeps it off an approved phone ([SECURITY.md](../../SECURITY.md) "An approved phone has the Mac app's rights"); the phone has no Move to… row yet, and a phone version asks the Mac to run the same move and shows the same row (a follow-up). The phone follows the chat where it lands, as it lists that machine's chats.

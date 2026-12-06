@@ -85,9 +85,20 @@ pub(super) fn team_files_from_live(
     let key = tree_key(payload.tree_key.as_deref()).ok_or(
         "this Team-signed app takes only a Team-signed build, and the live file names no tree",
     )?;
-    let completion =
-        fetch_team_signed_completion(base, key, &store.root, &channel::trusted_keys(), &[])?
-            .ok_or_else(|| format!("tree {key} has no Team-signed set yet"))?;
+    let completion = fetch_team_signed_completion(
+        base,
+        key,
+        &store.root,
+        &channel::trusted_keys(),
+        &[],
+    )?
+    .ok_or_else(|| {
+        format!(
+            "tree {key} has no Team-signed set yet, and this Team-signed app runs no ad-hoc \
+                     binary (only merged feat-cmux-next commits are Team-signed, by \
+                     cmux-tui-team-signed.yml)"
+        )
+    })?;
     team_signed(files, key, &completion, base)
 }
 
