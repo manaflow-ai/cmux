@@ -20,6 +20,17 @@
 //! A folder changed within [`RACY`] of its look may change again within the same modify-time
 //! tick, so that look is not reused (git's racy-index rule).
 //!
+//! One look of a folder runs at a time, and a look that waited on another reuses it when that
+//! other one began listing after the waiter began: it saw every change the waiter could. Why:
+//! Leo's NIGHTLY daemon (ed456636, 2026-12-06) ran at 78% of a core over 10 minutes and peaked
+//! at 293% for a second, with `BgFolders::look` in 17,706 of its ~20,000 busy samples (59% of
+//! them in `getdirentries`). Every fan-out event builds its chat's row (`row_inputs` ->
+//! `bg_running_count`), so each change of a 35,800-entry folder sent dozens of workers listing
+//! it at once, each look landing inside the racy second and so listed again by the next: 1 to 6
+//! seconds at 150-290% per change. A filesystem that keeps sub-second modify times has its racy
+//! window cut to [`RACY_FINE`]: its times are stamped from a clock coarse to the kernel's tick,
+//! far under that.
+//!
 //! A running task's liveness (its runner's lock, `bg_tasks::bg_gone`) is kept on its record's
 //! look too ([`BgTask::gone`]): every count and list of every chat opened and probed each running
 //! task's lock, about 1,000 lock probes a second on Leo's dev Mac (cmux#62401: `bg_gone` ->
@@ -38,6 +49,11 @@ use std::sync::OnceLock;
 /// A modify time this close to a look may hide a later change in the same tick: such a look is
 /// listed again next time.
 const RACY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// [`RACY`] on a filesystem that keeps sub-second modify times (APFS, ext4: the folder's time
+/// has a nonzero nanosecond part). Its times come from a clock coarse to the kernel's tick
+/// (10 ms at most), so a change after a look lands on a later time than one this old.
+const RACY_FINE: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// How long a running task's held lock is taken as held before it is probed again.
 pub(super) const LIVE_FOR: std::time::Duration = std::time::Duration::from_secs(1);
@@ -92,6 +108,8 @@ impl BgTask {
 pub(super) struct BgFolder {
     /// The folder's device, inode and modify time (ns), when the look may be reused.
     stamp: Option<(u64, u64, i128)>,
+    /// When its listing began (none: an empty look of a folder that is gone).
+    looked: Option<std::time::Instant>,
     /// The tasks of the folder's generation, oldest first.
     pub(super) tasks: Vec<Arc<BgTask>>,
     /// Every record the look read, by id, of any generation: the next look keeps the ended ones.
@@ -147,11 +165,14 @@ fn entry_ino(_: &std::fs::DirEntry) -> u64 {
 
 /// Lists `dir` once, keeping what `prev` read of records that had ended.
 fn scan(dir: &Path, prev: Option<&BgFolder>) -> BgFolder {
+    let began = std::time::Instant::now();
     let looked = std::time::SystemTime::now();
     #[cfg(unix)]
     let stamp = std::fs::metadata(dir).ok().and_then(|meta| {
+        use std::os::unix::fs::MetadataExt;
+        let racy = if meta.mtime_nsec() == 0 { RACY } else { RACY_FINE };
         let fresh = meta.modified().ok().and_then(|m| looked.duration_since(m).ok());
-        fresh.is_some_and(|age| age >= RACY).then(|| stamp_of(&meta))
+        fresh.is_some_and(|age| age >= racy).then(|| stamp_of(&meta))
     });
     #[cfg(not(unix))]
     let stamp = {
@@ -159,9 +180,9 @@ fn scan(dir: &Path, prev: Option<&BgFolder>) -> BgFolder {
         None
     };
     let Ok(generation) = super::bg_tasks::bg_generation(dir, false) else {
-        return BgFolder { stamp, ..BgFolder::default() };
+        return BgFolder { stamp, looked: Some(began), ..BgFolder::default() };
     };
-    let mut folder = BgFolder { stamp, ..BgFolder::default() };
+    let mut folder = BgFolder { stamp, looked: Some(began), ..BgFolder::default() };
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let Ok(name) = entry.file_name().into_string() else { continue };
         if let Some(id) = name.strip_suffix(".json") {
@@ -192,35 +213,66 @@ fn scan(dir: &Path, prev: Option<&BgFolder>) -> BgFolder {
     folder
 }
 
+/// One folder's last look, behind the lock its next look takes.
+type Slot = Arc<StdMutex<Option<Arc<BgFolder>>>>;
+
 /// The chat folders' last looks, by path.
 #[derive(Default)]
-pub(crate) struct BgFolders(StdMutex<HashMap<PathBuf, Arc<BgFolder>>>);
+pub(crate) struct BgFolders(StdMutex<HashMap<PathBuf, Slot>>, std::sync::atomic::AtomicU64);
 
 impl BgFolders {
     /// `dir` now: its last look when the folder has not changed since, else a new one. A folder
     /// that is gone (never made, purged) is empty and forgotten.
     pub(super) fn look(&self, dir: &Path) -> Arc<BgFolder> {
-        let prev = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(dir).cloned();
+        self.look_since(dir, std::time::Instant::now())
+    }
+
+    /// [`Self::look`] for a caller that began at `begun`: a look of the folder that began listing
+    /// since then is as fresh as one it would make, so it is reused even when racy.
+    fn look_since(&self, dir: &Path, begun: std::time::Instant) -> Arc<BgFolder> {
+        let slot = {
+            let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            match map.get(dir) {
+                Some(slot) => slot.clone(),
+                None => map.entry(dir.to_owned()).or_default().clone(),
+            }
+        };
+        let mut last = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(prev) = last.as_ref()
+            && prev.looked.is_some_and(|at| at >= begun)
+        {
+            return prev.clone();
+        }
         let meta = match std::fs::metadata(dir) {
             Ok(meta) => meta,
             Err(_) => {
-                if prev.is_some() {
-                    self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(dir);
+                *last = None;
+                drop(last);
+                let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+                if map.get(dir).is_some_and(|s| Arc::ptr_eq(s, &slot)) {
+                    map.remove(dir);
                 }
                 return Arc::default();
             }
         };
         #[cfg(unix)]
-        if let Some(prev) = &prev
+        if let Some(prev) = last.as_ref()
             && prev.stamp == Some(stamp_of(&meta))
         {
             return prev.clone();
         }
         #[cfg(not(unix))]
         let _ = meta;
-        let folder = Arc::new(scan(dir, prev.as_deref()));
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_owned(), folder.clone());
+        self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let folder = Arc::new(scan(dir, last.as_deref()));
+        *last = Some(folder.clone());
         folder
+    }
+
+    /// How many listings the looks made (tests: the regression detector of the look herd).
+    #[cfg(all(test, acpmux_tests_hub, unix))]
+    fn scans(&self) -> u64 {
+        self.1.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -286,6 +338,9 @@ mod tests {
     fn a_change_inside_the_racy_window_is_seen_even_with_the_same_modify_time() {
         let (_root, dir) = folder();
         bg_run::write_record(&dir, &record("a", "g1", false)).unwrap();
+        // A modify time ahead of the clock is racy however slow the machine runs this test.
+        let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+        std::fs::File::open(&dir).unwrap().set_modified(ahead).unwrap();
         let folders = BgFolders::default();
         let first = folders.look(&dir);
         let mtime = std::fs::metadata(&dir).unwrap().modified().unwrap();
@@ -295,6 +350,96 @@ mod tests {
         let second = folders.look(&dir);
         assert!(!Arc::ptr_eq(&first, &second));
         assert!(second.tasks[0].record.ended_at.is_some());
+    }
+
+    /// The look herd of 2026-12-06: lookers that began before a racy listing reuse it instead
+    /// of each listing the folder again; one that begins after it lists again.
+    #[test]
+    fn a_look_that_began_before_a_racy_listing_reuses_it() {
+        let (_root, dir) = folder();
+        bg_run::write_record(&dir, &record("a", "g1", false)).unwrap();
+        let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+        std::fs::File::open(&dir).unwrap().set_modified(ahead).unwrap();
+        let folders = BgFolders::default();
+        let begun = std::time::Instant::now();
+        let first = folders.look_since(&dir, begun);
+        assert_eq!(folders.scans(), 1);
+        for _ in 0..8 {
+            assert!(Arc::ptr_eq(&first, &folders.look_since(&dir, begun)));
+        }
+        assert_eq!(folders.scans(), 1, "a looker that waited on a fresher listing listed again");
+        let later = folders.look(&dir);
+        assert!(!Arc::ptr_eq(&first, &later), "a racy look was reused by a later looker");
+        assert_eq!(folders.scans(), 2);
+    }
+
+    /// The duress number of the look herd: 16 threads x 8 looks at once on a 20,000-entry folder
+    /// kept racy, as a fan-out burst right after a chat's folder changed. Before 2026-12-06 every
+    /// look listed it (128 listings); now waiters share one. Run by hand or on an idle fleet Mac:
+    /// `cargo test --release -p acpmux --lib look_herd_duress -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "duress bench: prints listings, CPU and wall time"]
+    fn look_herd_duress() {
+        fn cpu_now() -> std::time::Duration {
+            // SAFETY: getrusage fills the struct it is given.
+            let usage = unsafe {
+                let mut usage: libc::rusage = std::mem::zeroed();
+                libc::getrusage(libc::RUSAGE_SELF, &mut usage);
+                usage
+            };
+            let tv = |t: libc::timeval| {
+                std::time::Duration::from_secs(t.tv_sec as u64)
+                    + std::time::Duration::from_micros(t.tv_usec as u64)
+            };
+            tv(usage.ru_utime) + tv(usage.ru_stime)
+        }
+        let (_root, dir) = folder();
+        bg_run::write_record(&dir, &record("a", "g1", false)).unwrap();
+        for i in 0..20_000 {
+            std::fs::write(dir.join(format!("t{i}.out.0")), b"").unwrap();
+        }
+        let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(600);
+        std::fs::File::open(&dir).unwrap().set_modified(ahead).unwrap();
+        let folders = BgFolders::default();
+        let barrier = std::sync::Barrier::new(16);
+        let (cpu0, wall0) = (cpu_now(), std::time::Instant::now());
+        std::thread::scope(|s| {
+            for _ in 0..16 {
+                s.spawn(|| {
+                    barrier.wait();
+                    for _ in 0..8 {
+                        assert_eq!(folders.look(&dir).tasks.len(), 1);
+                    }
+                });
+            }
+        });
+        println!(
+            "LOOK_HERD_DURESS looks=128 entries=20001 listings={} cpu_ms={:.0} wall_ms={:.0}",
+            folders.scans(),
+            (cpu_now() - cpu0).as_secs_f64() * 1000.0,
+            wall0.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+
+    #[test]
+    fn a_sub_second_modify_time_is_trusted_past_racy_fine_and_a_whole_second_one_is_not() {
+        let (_root, dir) = folder();
+        bg_run::write_record(&dir, &record("a", "g1", true)).unwrap();
+        let mut old = std::time::SystemTime::now() - 3 * RACY_FINE;
+        if old.duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos() == 0 {
+            old += std::time::Duration::from_nanos(1);
+        }
+        std::fs::File::open(&dir).unwrap().set_modified(old).unwrap();
+        let folders = BgFolders::default();
+        let first = folders.look(&dir);
+        assert!(Arc::ptr_eq(&first, &folders.look(&dir)), "a settled sub-second time was not kept");
+        assert_eq!(folders.scans(), 1);
+        // A whole-second time under a second old may hide a change in its second: listed again.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+        let whole = std::time::UNIX_EPOCH + std::time::Duration::from_secs(now.as_secs());
+        std::fs::File::open(&dir).unwrap().set_modified(whole).unwrap();
+        let second = folders.look(&dir);
+        assert!(!Arc::ptr_eq(&second, &folders.look(&dir)));
     }
 
     #[test]
