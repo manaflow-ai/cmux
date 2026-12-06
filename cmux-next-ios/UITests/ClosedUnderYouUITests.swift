@@ -159,7 +159,103 @@ final class ClosedUnderYouUITests: XCTestCase {
         app.terminate()
     }
 
+    /// The notice at the largest accessibility text size (AX5), light and dark: it wraps, Copy Text
+    /// stays reachable, and VoiceOver reads it as one element saying what closed and where (the
+    /// accessibility tree is attached beside the still).
+    @MainActor func testNoticeAtTheLargestTextSize() {
+        for dark in [false, true] {
+            let mode = dark ? "dark" : "light"
+            let app = launch("closed-terminal-draft", dark: dark,
+                             extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+            let notice = closeNotice(app)
+            XCTAssertTrue(notice.waitForExistence(timeout: 30), "\(mode): the notice shows\n\(app.debugDescription)")
+            XCTAssertTrue(text(app, "“server” was closed on Mac Studio").exists, "\(mode): what closed, and where, at AX5")
+            let copy = app.buttons["closed.notice.copy"]
+            XCTAssertTrue(copy.exists && copy.isHittable, "\(mode): Copy Text stays reachable at AX5")
+            attach(app, "ax5-\(mode)-notice")
+            attachText("ax5-\(mode)-accessibility-tree", app.debugDescription)
+            app.terminate()
+        }
+    }
+
+    /// Every other permutation of the audit, light and dark, each with a still of where it landed:
+    /// a shell that exited (close on exit), scrolled back, a browser page, the overview grid, the
+    /// workspace closed on a chat page, with a draft, under a sheet (rename, palette, new tab), a
+    /// tab then its workspace in a burst, a close missed while reconnecting, this phone's own close
+    /// (says nothing) and a chat opened from Home.
+    @MainActor func testEveryOtherPermutationLandsAndSaysSo() {
+        continueAfterFailure = true
+        struct Scene {
+            let demo: String
+            /// The line the person reads after (nil: nothing may be said).
+            let line: String?
+            /// Where it lands: a tab of the strip, or "workspaces" (back to the list), or nil.
+            let lands: String?
+            var types: Bool = false
+            var within: TimeInterval = 20
+        }
+        let scenes = [
+            Scene(demo: "closed-terminal-exit", line: "“server” closed when its process exited", lands: "t-strip-tests"),
+            Scene(demo: "closed-terminal-scrolled", line: "“server” was closed on Mac Studio", lands: "t-strip-tests"),
+            Scene(demo: "closed-browser", line: "“Swift docs” was closed on Mac Studio", lands: "t-strip-long"),
+            Scene(demo: "closed-overview", line: "“server” was closed on Mac Studio", lands: nil),
+            Scene(demo: "closed-workspace-page", line: "“cmux” was closed on Mac Studio", lands: "workspaces"),
+            Scene(demo: "closed-workspace-draft", line: "“strip” was closed on Mac Studio", lands: "workspaces", types: true),
+            Scene(demo: "closed-workspace-rename", line: "“strip” was closed on Mac Studio", lands: "workspaces"),
+            Scene(demo: "closed-workspace-palette", line: "“strip” was closed on Mac Studio", lands: "workspaces"),
+            Scene(demo: "closed-workspace-newtab", line: "“strip” was closed on Mac Studio", lands: "workspaces"),
+            Scene(demo: "closed-burst", line: "“strip” was closed on Mac Studio", lands: "workspaces"),
+            Scene(demo: "closed-reconnecting", line: "“server” is no longer on Mac Studio", lands: "t-strip-tests", within: 40),
+            Scene(demo: "closed-this-phone", line: nil, lands: nil, within: 12),
+            Scene(demo: "closed-agent-home", line: "“Claude” was closed on Mac Studio", lands: nil),
+        ]
+        for scene in scenes {
+            for dark in [false, true] {
+                let mode = dark ? "dark" : "light"
+                let name = "\(scene.demo)-\(mode)"
+                let app = launch(scene.demo, dark: dark)
+                if scene.types {
+                    let field = app.textViews["terminal.composer.field"]
+                    XCTAssertTrue(field.waitForExistence(timeout: 30), "\(name): the terminal page opened")
+                    field.tap()
+                    field.typeText("rm -rf build && make")
+                }
+                if let line = scene.line {
+                    let said = text(app, line)
+                    XCTAssertTrue(said.waitForExistence(timeout: scene.within), "\(name): says \(line)\n\(app.debugDescription)")
+                    if scene.types { XCTAssertTrue(app.buttons["closed.notice.copy"].exists, "\(name): the unsent text is offered back") }
+                    switch scene.lands {
+                    case "workspaces"?:
+                        XCTAssertTrue(waitFor(5) { !app.descendants(matching: .any)["tabs.strip"].firstMatch.exists },
+                                      "\(name): back to the list, no page left over")
+                    case let tab?:
+                        XCTAssertTrue(waitFor(5) { self.selectedTab(app) == tab }, "\(name): landed on \(tab), not \(self.selectedTab(app) ?? "none")")
+                    case nil:
+                        break
+                    }
+                    if !scene.types { waitForKeyboard(app, shown: false, "\(name): no keyboard left up") }
+                } else {
+                    // This phone's own close: nothing to say.
+                    let end = Date().addingTimeInterval(scene.within)
+                    while Date() < end {
+                        XCTAssertFalse(closeNotice(app).exists, "\(name): its own close says nothing")
+                        Thread.sleep(forTimeInterval: 1)
+                    }
+                }
+                attach(app, "tour-\(name)")
+                app.terminate()
+            }
+        }
+    }
+
     // MARK: Helpers
+
+    private func attachText(_ name: String, _ text: String) {
+        let attachment = XCTAttachment(string: text)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
 
     @MainActor private func launch(_ demo: String, dark: Bool, extra: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
