@@ -1,5 +1,6 @@
 // In every build: DEBUG mock mode and the App Review demo account (server-flagged,
 // AppStore.loadReviewDemo) use it. A live account never does (TerminalSessionChoice).
+import CmuxMobileTransport
 import Foundation
 #if os(iOS)
 import AVFoundation
@@ -16,6 +17,9 @@ public struct MockArtifactSource: ArtifactSource {
     public init() {}
 
     public func load(_ artifact: TerminalArtifact) async throws -> ArtifactContent {
+        #if DEBUG
+        if let faulted = try await Self.faulted(artifact) { return faulted }
+        #endif
         switch artifact.kind {
         case .link:
             guard let url = URL(string: artifact.reference) else { throw ArtifactNotFound(reference: artifact.reference) }
@@ -45,6 +49,43 @@ public struct MockArtifactSource: ArtifactSource {
             throw ArtifactNotFound(reference: artifact.reference)
         }
     }
+
+    #if DEBUG
+    /// In-action states report (`CMUX_MOBILE_FAULTS`), what the Mac's file read does instead:
+    /// - `artifacts.load=hang|fail|lowspace|offline|link:CODE`: never answers / the file is gone / this
+    ///   iPhone has no room for it / no link to the Mac / the Mac refuses the read with CODE (`not_found`,
+    ///   `forbidden`, `bad_request`, `unknown_service`), each the error the live source throws;
+    /// - `artifacts.binary=quicklook`: a binary comes back as a local copy Quick Look can't show;
+    /// - `artifacts.image=garbage`: an image's bytes are not an image.
+    static func faulted(_ artifact: TerminalArtifact) async throws -> ArtifactContent? {
+        let mac = "Aziz's Mac Studio"
+        switch MockFaults.mode("artifacts.load") {
+        case "hang"?:
+            try await Task.sleep(for: .seconds(3_600))
+            throw CancellationError()
+        case "fail"?:
+            throw ArtifactNotFound(reference: artifact.reference)
+        case "lowspace"?:
+            let size: Int64 = 26_214_400
+            try PreviewStorage.check(FileManager.default.temporaryDirectory.appendingPathComponent(artifact.name),
+                                     path: artifact.reference, size: size, remaining: size, capacity: { _ in 0 })
+        case "offline"?:
+            return try await LinkFileArtifactSource(macName: mac, baseDirectory: "/Users/aziz/Development/cmux") { nil }.load(artifact)
+        case let mode? where mode.hasPrefix("link:"):
+            throw LinkFileArtifactSource.unavailable(LinkError(code: String(mode.dropFirst(5)), message: ""),
+                                                     path: artifact.reference, macName: mac)
+        default:
+            break
+        }
+        if artifact.kind == .binary, MockFaults.mode("artifacts.binary") == "quicklook" {
+            return .quickLook(try ArtifactLocalCopy.write(Data([0xCF, 0xFA, 0xED, 0xFE, 7, 0, 0, 1, 3, 0, 0, 0]), for: artifact))
+        }
+        if artifact.kind == .image, MockFaults.mode("artifacts.image") == "garbage" {
+            return .image(Data("not a png".utf8))
+        }
+        return nil
+    }
+    #endif
 
     /// A plausible file for code paths the samples don't cover (agent edits and reads).
     static func genericCode(for artifact: TerminalArtifact) -> String {

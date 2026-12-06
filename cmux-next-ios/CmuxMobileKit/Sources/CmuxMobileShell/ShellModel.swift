@@ -648,7 +648,11 @@ final class ShellModel {
                 mockMacTerminals = mac
                 terminalTabs.sessionProvider = { tab, _ in mac.session(tabID: tab.id, programName: tab.title) }
                 terminalTabs.hasLiveSession = { _, _ in true }
+                // In-action states report: `terminal.upload=hang|fail` gives the tabs an uploader that never ends or fails.
+                if let uploader = mac.faultUploader { terminalTabs.uploaderProvider = { _, _ in uploader } }
             }
+            // In-action states report: `browser.*` / `simulator.*` faults stream the browser tabs from a faulted Mac.
+            if mockMode { MockBrowserFaults.install() }
             #endif
         }
     }
@@ -1155,6 +1159,8 @@ extension ShellModel {
         let service = ScreenSharingService(configuration: configuration)
         #if DEBUG
         if let demo = ScreenSharingService.demoMode() { service.useDemo(demo) }
+        // In-action states report: `screenSharing.*` faults (ScreenSharingMockFaults.swift).
+        service.useMockFaults()
         #endif
         screenSharing = service
         ScreenSharingService.current = service

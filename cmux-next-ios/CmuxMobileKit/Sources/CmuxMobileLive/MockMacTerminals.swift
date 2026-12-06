@@ -39,7 +39,25 @@ import Foundation
         session.macName = "Demo Mac"
         session.onLinkSuspect = { [offline] in if !offline { daemon.redial() } }
         if offline { session.setMacOffline(true) }
+        // In-action states report: `terminal.mac=offline-after-N`, the Mac goes offline N s after the tab opens
+        // (the coordinator's word on the Mac, as `LiveCoordinator` says it).
+        if let after = MockFaults.mode("terminal.mac").flatMap({ Double($0.replacingOccurrences(of: "offline-after-", with: "")) }) {
+            Task { @MainActor [weak session] in
+                try? await Task.sleep(for: .seconds(after))
+                session?.setMacOffline(true)
+            }
+        }
         return session
+    }
+
+    /// In-action states report: `terminal.upload=hang|fail`, a composer attachment's upload to the Mac never
+    /// ends or is refused (nil: mock mode's terminals have no uploader, as before).
+    public var faultUploader: (@MainActor (LinkUpload.Payload, String) async throws -> String)? {
+        switch MockFaults.mode("terminal.upload") {
+        case "hang"?: return { _, name in try await Task.sleep(for: .seconds(3_600)); return "/tmp/\(name)" }
+        case "fail"?: return { _, _ in throw LinkError(code: "upload", message: "Demo Mac refused the file.") }
+        default: return nil
+        }
     }
 
     /// The Mac's daemon: answers every request, and an attach with the surface's screen.
@@ -59,10 +77,33 @@ import Foundation
             return data.split(separator: 0x0A).flatMap { respondLine(Data($0)) }
         }
 
+        /// When the first attach was answered (`terminal.drop`).
+        private var attachedAt: Date?
+
         private func respondLine(_ line: Data) -> [Data] {
             guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   let id = object["id"] as? String, let cmd = object["cmd"] as? String else { return [] }
             let reply = { (data: [String: Any]) in Self.line(["id": id, "ok": true, "data": data]) }
+            // In-action states report faults (`CMUX_MOBILE_FAULTS`):
+            // - `terminal.drop=N`: the Mac goes quiet N s after the first attach (the liveness probe drops the channel,
+            //   and every reattach waits);
+            // - `terminal.send=refuse`: the daemon takes the composer's paste-and-submit, then refuses it;
+            // - `terminal.attach=hang|fail`: the attach is never answered / is refused every time.
+            if let quietAfter = MockFaults.mode("terminal.drop").flatMap(Double.init),
+               let at = lock.withLock({ attachedAt }), Date().timeIntervalSince(at) > quietAfter { return [] }
+            if MockFaults.mode("terminal.send") == "refuse" {
+                if cmd == "identify" { return [reply(["capabilities": ["send-expect-agent-v1"]])] }
+                if cmd == "send", object["paste"] as? Bool == true {
+                    return [Self.line(["id": id, "ok": false, "error": "the terminal did not take the text"])]
+                }
+            }
+            if cmd == "attach-surface" {
+                switch MockFaults.mode("terminal.attach") {
+                case "hang"?: return []
+                case "fail"?: return [Self.line(["id": id, "ok": false, "error": "attach failed"])]
+                default: lock.withLock { if attachedAt == nil { attachedAt = Date() } }
+                }
+            }
             guard cmd == "attach-surface", let surface = object["surface"] as? Int else { return [reply([:])] }
             let screen = "Demo Mac: attached to surface \(surface)\r\n~/project $ "
             return [

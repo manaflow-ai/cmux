@@ -174,6 +174,15 @@ extension AppStore {
         // CMUX_MOBILE_MOCK_GROUPS=1: the Mac Studio's rows in its sidebar order, with two of its
         // workspace groups (GroupCollapseUITests).
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_GROUPS"] == "1" { all = Self.mockGroups(all) }
+        // In-action states report (`CMUX_MOBILE_FAULTS`), surfaces lane: `terminal.shell=ended`, the xcodebuild
+        // terminal's shell ended on the Mac; a `simulator.*` fault, cmux also shows a simulator on the Mac.
+        if MockFaults.mode("terminal.shell") == "ended", let w = all.firstIndex(where: { $0.id == "ws-ios" }) {
+            all[w].tabs[0].shellEnded = true
+        }
+        if MockFaults.mode("simulator.open") != nil || MockFaults.mode("simulator.stream") != nil,
+           let w = all.firstIndex(where: { $0.id == "ws-cmux" }) {
+            all[w].tabs.append(WorkspaceTab(id: "t-sim", kind: .simulator, title: "iPhone 17", subtitle: "Simulator"))
+        }
         // In-action states report (`CMUX_MOBILE_FAULTS`): `mac.mbp.offline=sleep|quit|...` says why the MacBook Pro
         // went offline; `teams.load=hang` leaves the account's teams loading, `teams.load=empty` lists none.
         var faultedTeams = teams

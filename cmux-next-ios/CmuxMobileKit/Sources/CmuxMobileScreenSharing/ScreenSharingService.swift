@@ -65,6 +65,10 @@ public final class ScreenSharingService {
     var demoMacs: [HubDevice] = []
     var demoAccess: [String: DeviceScope] = [:]
     @ObservationIgnored var demoTask: Task<Void, Never>?
+    /// In-action states report (ScreenSharingMockFaults.swift): the hub connection failure a fault names.
+    @ObservationIgnored var demoFault: String?
+    /// In-action states report: a faked hub this phone never starts, for a viewer's faulted calls.
+    func attachMockHub(_ hub: DeviceHub) { attach(hub) }
     #endif
 
     /// The hub's state once it loaded (it follows the hub: a removed or replaced socket fails it).

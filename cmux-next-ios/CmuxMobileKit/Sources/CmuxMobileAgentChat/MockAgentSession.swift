@@ -300,6 +300,13 @@ public final class MockAgentSession: AgentSessionSource {
         let turnID = "turn-\(turnCount)-\(promptID.prefix(4))"
         emit(.userMessage(text: text, promptId: promptID, turnId: turnID, attachments: attachments, at: Date()))
         emit(.turnStarted(turnId: turnID, at: Date()))
+        #if DEBUG
+        // In-action states report (`CMUX_MOBILE_FAULTS=chat.turn=fail`): the agent stops with an error.
+        if (ProcessInfo.processInfo.environment["CMUX_MOBILE_FAULTS"] ?? "").contains("chat.turn=fail") {
+            emit(.turnResult(turnId: turnID, status: .failed, errorText: "rate_limit_error: Rate limited", at: Date()))
+            return
+        }
+        #endif
         checkpointLog.append(AgentCheckpoint(id: "cp-\(turnID)", title: text, turnID: turnID, createdAt: Date(),
                                              branch: summary.branch, head: "9f2c1ab", files: 5))
         // The first prompt the person sends gets the rich turn, even after a waiting turn.

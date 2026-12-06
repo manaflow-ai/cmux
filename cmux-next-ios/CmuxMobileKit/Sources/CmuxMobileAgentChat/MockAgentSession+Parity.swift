@@ -74,9 +74,16 @@ extension MockAgentSession {
     func replaySubagentTurn(at start: Date) {
         let turnID = "history-2"
         let S = MockScript.self
+        // In-action states report (`CMUX_MOBILE_FAULTS=chat.attachment=gone`): the sent image's bytes are not on this
+        // iPhone and the Mac can't hand them over.
+        #if DEBUG
+        let sentImage = (ProcessInfo.processInfo.environment["CMUX_MOBILE_FAULTS"] ?? "").contains("chat.attachment=gone") ? nil : S.attachmentPNG
+        #else
+        let sentImage = S.attachmentPNG
+        #endif
         emit(.userMessage(text: "Audit the transport switch: check both dialers in parallel and write a report with a screenshot",
                           promptId: "p-h2", turnId: turnID,
-                          attachments: [AgentAttachment(id: "att-1", kind: .image, name: "connection-settings.png", data: S.attachmentPNG)],
+                          attachments: [AgentAttachment(id: "att-1", kind: .image, name: "connection-settings.png", data: sentImage)],
                           at: start))
         emit(.turnStarted(turnId: turnID, at: start))
         emit(.update(.agentThoughtChunk(text: "Two dialers and the relay can be checked independently; split them across subagents.")))

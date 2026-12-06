@@ -39,7 +39,7 @@ extension ScreenSharingService {
         demoTask?.cancel()
         demoMacs = []
         if mode == .failed {
-            demoDiscovery = .failed(String(localized: "The network connection was lost."))
+            demoDiscovery = faultedDiscovery() ?? .failed(String(localized: "The network connection was lost."))
             return
         }
         demoDiscovery = .finding
