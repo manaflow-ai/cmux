@@ -112,6 +112,7 @@ on:
       - "cmux-tui/crates/cmux-rd-ffi/**"
       - "cmux-tui/crates/cmux-sdk-ffi/**"
       - "cmux-tui/crates/cmux-sign-clone-sweep/**"
+      - "cmux-tui/crates/cmux-signed-envelope/**"
       - "cmux-tui/crates/cmux-app-feed/**"
       - "cmux-tui/crates/cmux-feed-push-core/**"
       - "cmux-tui/bindings/rust/**"
@@ -155,6 +156,8 @@ on:
       # cmux-cloud-start-core's client_ops_catalog_tests.rs names "/tests/" (a path filter), which check-app-ffi-pin.sh
       # --list-excluded reads as naming its tests/ (app_ffi_pin.py not_built), so that directory stays an input.
       - "cmux-tui/crates/cmux-cloud-start-core/tests/**"
+      # cmux-signed-envelope's hybrid_tests.rs includes tests/fixtures/production_ml_dsa_87_partner.json.
+      - "cmux-tui/crates/cmux-signed-envelope/tests/**"
   workflow_dispatch:
     inputs:
       rescue:
