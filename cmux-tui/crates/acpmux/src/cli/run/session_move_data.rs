@@ -487,6 +487,20 @@ async fn copy(source: Option<&str>, target: &str, from: &str, to: &str) -> Resul
     tokio::time::timeout(COPY_BOUND, work).await.context("lane-data copy timed out")?
 }
 
+// Return the physical spelling at creation: macOS /tmp and configured parent
+// aliases must not reach the later O_NOFOLLOW publication walk.
+const CREATE_STAGE_SCRIPT: &str = r#"
+set -eu
+command -v rsync >/dev/null
+command -v python3 >/dev/null
+umask 077
+d="${ACPMUX_MOVE_STAGE_DIR:-$HOME/.cache/moves}"
+mkdir -p -- "$d"
+cd -- "$d"
+d=$(pwd -P)
+mktemp -d "$d/lane-data.XXXXXXXX"
+"#;
+
 pub(super) async fn precopy(
     source_ssh: Option<&str>,
     target_ssh: &str,
@@ -497,7 +511,7 @@ pub(super) async fn precopy(
     let roots = parse_manifest(&bytes)?;
     validate(source_ssh, top, &roots).await?;
     output(source_ssh, "command -v rsync >/dev/null").await?;
-    let stage = output(Some(target_ssh), "set -eu; command -v rsync >/dev/null; command -v python3 >/dev/null; umask 077; d=\"${ACPMUX_MOVE_STAGE_DIR:-$HOME/.cache/moves}\"; mkdir -p -- \"$d\"; mktemp -d \"$d/lane-data.XXXXXXXX\"").await?;
+    let stage = output(Some(target_ssh), CREATE_STAGE_SCRIPT).await?;
     let stage = String::from_utf8(stage)?.trim_end().to_owned();
     plain_top(Path::new(&stage))?;
     let mut data = Data {

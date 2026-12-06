@@ -1,5 +1,34 @@
 use super::*;
 
+#[cfg(unix)]
+#[tokio::test]
+async fn stage_creation_returns_a_physical_path_through_a_linked_parent() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+    let base = tempfile::tempdir().unwrap();
+    let physical = std::fs::canonicalize(base.path()).unwrap();
+    std::fs::create_dir(physical.join("real")).unwrap();
+    symlink(physical.join("real"), physical.join("alias")).unwrap();
+    let mut cmd = command(None, CREATE_STAGE_SCRIPT).unwrap();
+    cmd.env("ACPMUX_MOVE_STAGE_DIR", physical.join("alias/stages"));
+    let out = tokio::time::timeout(Duration::from_secs(10), cmd.output()).await.unwrap().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stage = String::from_utf8(out.stdout).unwrap();
+    let stage = Path::new(stage.trim_end());
+    assert_eq!(stage.parent(), Some(physical.join("real/stages").as_path()));
+    assert_eq!(std::fs::canonicalize(stage).unwrap(), stage);
+    assert_eq!(std::fs::metadata(stage).unwrap().permissions().mode() & 0o777, 0o700);
+    // The physical path is accepted by the same no-follow descriptor walk used at install.
+    let script = format!(
+        "python3 -c {} {} {}",
+        quote(CHECKOUT_STAGE_SCRIPT),
+        quote(physical.to_str().unwrap()),
+        quote(stage.to_str().unwrap())
+    );
+    assert!(output(None, &script).await.unwrap().is_empty());
+    assert_eq!(std::fs::read_dir(stage).unwrap().count(), 0);
+    std::fs::remove_dir(stage).unwrap();
+}
+
 #[test]
 fn registration_requires_disjoint_plain_owned_directories() {
     for bad in [
