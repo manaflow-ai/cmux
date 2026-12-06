@@ -2211,9 +2211,16 @@ X25519 and ML-KEM (`cmux-mobile-link` `dial/wireguard_pq.rs`).
   of the ML-KEM shared secret, with info = the session id's length (8 bytes, big-endian), the session
   id, the phone's WireGuard public key and the Mac's.
 - An older phone sends no `pqKey`, and an older Mac ignores it and sends no `pqCiphertext`: the
-  tunnel is classical, as before. A ciphertext that does not decapsulate to the Mac's key (changed in
-  flight) gives the two sides different preshared keys, so the WireGuard handshake fails; it never
-  falls back to a classical tunnel.
+  tunnel is classical, as before (each side marks `wg_classical` on its dial timeline and logs it).
+  A ciphertext changed in flight gives the two sides different preshared keys, so the WireGuard
+  handshake fails; that never becomes a classical tunnel.
+- Scope: this guards against a passive recording of the tunnel ("record now, decrypt later").
+  Stripping or changing `pqCiphertext` fails the handshake, because the Mac already keyed its
+  tunnel with ML-KEM. An active attacker on signaling who strips `pqKey` from `wg-init` still gets
+  a classical tunnel. That attacker
+  can already swap the WireGuard keys, because the phone's `auth` (v1) does not cover the tunnel.
+  Closing both needs the phone on a proof over the tunnel keys and this exchange, plus a per-Mac
+  record that the Mac answered with ML-KEM before (a follow-up).
 - Both values are public. The exchange needs signaling only to deliver them unchanged, as it does
   for the WireGuard public keys beside them. The Worker forwards them like any other payload field
   (a text frame stays far under its 64 KiB cap).

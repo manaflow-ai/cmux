@@ -17,8 +17,14 @@
 //! WireGuard public keys, so it is good for this one tunnel only. Both ML-KEM values are public:
 //! the exchange needs no secrecy from signaling, only that it is not changed in flight, as for the
 //! WireGuard public keys beside them. A peer without either field (an older phone or Mac) keeps
-//! the classical tunnel; a ciphertext that does not decapsulate to the key the Mac used makes the
+//! the classical tunnel (timeline mark `wg_classical`); a ciphertext changed in flight makes the
 //! WireGuard handshake fail, never a classical tunnel.
+//!
+//! What this guards: a passive recording of the tunnel (harvest now, decrypt later). What it does
+//! not yet guard: an active attacker on signaling who strips `pqKey` from `wg-init`, so the Mac
+//! takes the phone for an older one (stripping `pqCiphertext` fails the handshake instead). That attacker can already swap the WireGuard keys themselves, because
+//! the phone's `auth` proof (v1) does not cover the tunnel; the fix for both is one proof over the
+//! tunnel keys and this exchange, plus a per-Mac record that it answered with ML-KEM before.
 
 use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_1024};
 use base64::Engine as _;
