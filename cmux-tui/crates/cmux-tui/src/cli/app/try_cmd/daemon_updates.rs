@@ -415,6 +415,12 @@ fn worker(session: &str, socket: Option<PathBuf>) {
     }
 }
 
+/// Opens the app-try store and binds the persistent post-quantum ratchet to its root.
+pub(super) fn open_store(root: PathBuf) -> Store {
+    cmux_host::updater::channel::persist_ratchet_at(root.join("pq-ratchet.json"));
+    Store { root }
+}
+
 /// One look: the started apply and its log line, else why nothing started.
 #[cfg(target_os = "macos")]
 fn check(
@@ -452,9 +458,7 @@ fn check(
     }
     gate(&inputs).map_err(|why| format!("off ({why})"))?;
     let app = app.ok_or("off (not in an app bundle)")?;
-    let store = Store::default_root(Some(&app))
-        .map(|root| Store { root })
-        .ok_or("off (no app-try store)")?;
+    let store = Store::default_root(Some(&app)).map(open_store).ok_or("off (no app-try store)")?;
 
     let body = match live::get_small(&live::channel_url(), live::LIVE_MAX_BYTES) {
         Ok(Some(body)) => body,

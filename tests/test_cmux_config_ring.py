@@ -127,6 +127,13 @@ class ConfigRing(unittest.TestCase):
         self.assertEqual(base64.b64decode(envelope["payload"]), open(out, "rb").read())
         self.assertLessEqual(os.path.getsize(signed), ring.MAX_RING_BYTES)
         self.assertEqual(run("seq", "--published", signed)[1].strip(), "7")
+        # With --keys: an unsigned or forged high-seq file is ignored (0) instead of blocking publishes.
+        forged = self.published(999_999_999_999)
+        self.assertEqual(run("seq", "--published", forged, "--keys", keys)[1].strip(), "0")
+        self.assertEqual(run("newer", "--published", forged, "--payload", out, "--keys", keys)[0], 0)
+        # A legitimately signed higher-seq file still blocks a lower seq.
+        _, older = self.payload({"chat.fast-send": True}, seq=6)
+        self.assertEqual(run("newer", "--published", signed, "--payload", older, "--keys", keys)[0], 3)
 
 
 if __name__ == "__main__":

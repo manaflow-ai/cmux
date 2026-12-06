@@ -32,14 +32,21 @@ def repo(files: dict[str, str]) -> Path:
 class ClassicalCryptoTest(unittest.TestCase):
     def test_each_family_is_found(self) -> None:
         root = repo({
-            "a.swift": "let k = Curve25519.Signing.PrivateKey()\nlet e = P256.KeyAgreement.PrivateKey()\n",
+            "a.swift": "let k = Curve25519.Signing.PrivateKey()\nlet e = P256.KeyAgreement.PrivateKey()\nlet p = P384.Signing.PrivateKey()\n",
             "b.rs": "use ring::signature::ED25519;\nuse x25519_dalek::PublicKey;\nlet n = snow::Builder::new(p);\n",
-            "c.ts": 'await importKey("raw", raw, { name: "ECDSA", namedCurve: "P-256" })\nsetProtectedHeader({ alg: "EdDSA" })\n',
+            "c.ts": 'await importKey("raw", raw, { name: "ECDSA", namedCurve: "P-256" })\nsetProtectedHeader({ alg: "EdDSA" })\nsetProtectedHeader({ alg: "ES384" })\nsetProtectedHeader({ alg: "PS256" })\n',
             "d.py": "from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey\n",
             "e.go": 'import "crypto/ed25519"\n',
+            "f.sh": "openssl genpkey -algorithm X25519\nopenssl genpkey -algorithm RSA\n",
         })
         found = check.counts(root)
-        self.assertEqual(found, {"a.swift": 2, "b.rs": 3, "c.ts": 2, "d.py": 1, "e.go": 1})
+        self.assertEqual(found, {"a.swift": 3, "b.rs": 3, "c.ts": 4, "d.py": 1, "e.go": 1, "f.sh": 2})
+
+    def test_invalid_allowlist_entries_are_rejected(self) -> None:
+        self.assertTrue(check.validate_allowlist({"a.rs": {"count": 0, "reason": "ok", "deadline": "2027-12-31"}}))
+        self.assertTrue(check.validate_allowlist({"a.rs": {"count": 1, "reason": "  ", "deadline": "2027-12-31"}}))
+        self.assertTrue(check.validate_allowlist({"a.rs": {"count": 1, "reason": "ok", "deadline": "not-a-date"}}))
+        self.assertEqual(check.validate_allowlist({"a.rs": {"count": 1, "reason": "ok", "deadline": "2027-12-31"}}), [])
 
     def test_tests_docs_and_vendored_code_are_exempt(self) -> None:
         root = repo({"x/tests/t.rs": "ED25519", "x/src/foo_tests.rs": "ED25519", "README.md": "Ed25519KeyPair",

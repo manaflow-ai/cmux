@@ -315,7 +315,7 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
 }
 
 fn store_for(app: Option<&Path>) -> Option<Store> {
-    Store::default_root(app).map(|root| Store { root })
+    Store::default_root(app).map(daemon_updates::open_store)
 }
 
 // ------------------------------------------------------------------ the plan

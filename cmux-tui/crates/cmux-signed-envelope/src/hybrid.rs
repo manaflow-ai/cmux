@@ -10,31 +10,38 @@
 //!
 //! A reader built before this file knows no ML-DSA key id, skips the second entry and opens the
 //! file with the ed25519 one, so old apps and hosts keep updating. A reader built with this file
-//! pairs each trusted ed25519 key with its ML-DSA-87 partner ([`Partner`], [`PARTNERS`]):
+//! pairs each trusted ed25519 key with its ML-DSA-87 partner(s) ([`Partner`], [`PARTNERS`]):
 //!
 //! - Partners are the compiled [`PARTNERS`] plus the ones the caller passes for this one file
 //!   ([`crate::open_with_partners`], from its keys file); nothing a call passes outlives the call.
-//! - A partner's signature that is present must check (and say `"alg": "ml-dsa-87"`). A bad one refuses the file even when the
-//!   ed25519 signature is good: a file is never opened on its classical half while its
-//!   post-quantum half fails.
-//! - A partner marked `required` (CI signs every file of that key with both) refuses a file that
-//!   carries no ML-DSA-87 signature: stripping the post-quantum half is a downgrade.
-//! - Otherwise the first file that carries a good partner signature arms a one-way ratchet for
-//!   that ed25519 key ([`Ratchet`]): from then on the reader refuses that key's files without the
-//!   partner signature, as a browser that has seen a hybrid-signed seed distrusts the old key.
-//!   The ratchet never disarms; [`persist_ratchet_at`] keeps it across restarts.
+//!   A malformed partner definition fails closed rather than falling back to classical-only.
+//! - Any signature matching a trusted partner in the caller's keyring must check (and say
+//!   `"alg": "ml-dsa-87"`). A bad one refuses the file immediately and never falls through to
+//!   another key: a file is never opened on its classical half while a trusted post-quantum
+//!   signature fails.
+//! - When any partner in the caller's keyring is marked `required`, or once any key in the
+//!   keyring has armed the one-way ratchet ([`Ratchet`]), classical-only envelopes under ANY key
+//!   in that keyring are refused: as a browser that has seen a hybrid-signed seed distrusts
+//!   legacy classical-only keys.
+//! - The ratchet never disarms; [`persist_ratchet_at`] (or per-call `ratchet_path`) keeps it
+//!   across restarts. A corrupt or unreadable existing ratchet file fails closed and is never
+//!   overwritten with an empty set.
 //!
 //! Verification is AWS-LC's (aws-lc-rs, FIPS 140-3 validated), pure ML-DSA with an empty context,
 //! which is what OpenSSL 3.5+ `pkeyutl -sign -rawin` writes (scripts/cmux-next/web-ota-pointer.py).
 //! The NIST ACVP vectors in tests/fixtures hold the verifier to FIPS 204.
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use aws_lc_rs::signature::{ML_DSA_87, UnparsedPublicKey};
 use base64::Engine as _;
 use sha2::{Digest as _, Sha256};
+
+use crate::ct_eq;
 
 /// The `alg` of an ML-DSA-87 entry in an envelope's `signatures`.
 pub const ALG: &str = "ml-dsa-87";
@@ -70,6 +77,30 @@ pub fn key_id(raw: &[u8]) -> String {
     Sha256::digest(raw).iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
+fn is_key_id(text: &str) -> bool {
+    text.len() == 16 && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn validate_partner(partner: &Partner) -> Result<(), String> {
+    if !is_key_id(&partner.classical_id) {
+        return Err(format!("malformed ML-DSA-87 partner classical_id {:?}", partner.classical_id));
+    }
+    if partner.key.len() != PUBLIC_KEY_LEN {
+        return Err(format!(
+            "ML-DSA-87 partner {} key is {} bytes, not {PUBLIC_KEY_LEN}",
+            partner.id,
+            partner.key.len()
+        ));
+    }
+    if !is_key_id(&partner.id) || !ct_eq(&key_id(&partner.key), &partner.id) {
+        return Err(format!(
+            "ML-DSA-87 partner {} does not match its public key digest",
+            partner.id
+        ));
+    }
+    Ok(())
+}
+
 /// Whether `signature` is a valid ML-DSA-87 signature by the raw public key `key` over `message`
 /// (pure ML-DSA, empty context).
 pub fn verify(key: &[u8], message: &[u8], signature: &[u8]) -> bool {
@@ -79,58 +110,154 @@ pub fn verify(key: &[u8], message: &[u8], signature: &[u8]) -> bool {
 }
 
 /// [`PARTNERS`], decoded. A row whose key is not 2592 bytes or whose id is not its [`key_id`] is
-/// left out, so no key is trusted under another key's id.
+/// rejected by [`shipped_partners`]; this returns the valid compiled entries.
 pub fn partners() -> Vec<Partner> {
-    let b64 = base64::engine::general_purpose::STANDARD;
-    PARTNERS
-        .iter()
-        .filter_map(|(classical_id, id, key, required)| {
-            let key = b64.decode(key).ok()?;
-            (key.len() == PUBLIC_KEY_LEN && key_id(&key) == *id).then(|| Partner {
-                classical_id: (*classical_id).to_owned(),
-                id: (*id).to_owned(),
-                key,
-                required: *required,
-            })
-        })
-        .collect()
+    shipped_partners().unwrap_or_default()
 }
 
-/// The partners a keys file names: `{"keys": [{"id": "…", "ed25519": "…", "ml_dsa_87": {"id":
-/// "…", "key": "<base64 raw>", "required": true}}]}`.
-pub fn partners_from_json(json: &str) -> Vec<Partner> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else { return Vec::new() };
+fn shipped_partners() -> Result<Vec<Partner>, String> {
     let b64 = base64::engine::general_purpose::STANDARD;
-    value["keys"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| {
-            let classical_id = entry["id"].as_str()?;
-            let pq = &entry["ml_dsa_87"];
-            let key = b64.decode(pq["key"].as_str()?).ok()?;
-            let id = pq["id"].as_str()?;
-            (key.len() == PUBLIC_KEY_LEN && key_id(&key) == id).then(|| Partner {
-                classical_id: classical_id.to_owned(),
-                id: id.to_owned(),
-                key,
-                required: pq["required"].as_bool().unwrap_or(false),
-            })
-        })
-        .collect()
+    let mut out = Vec::with_capacity(PARTNERS.len());
+    for (classical_id, id, key_b64, required) in PARTNERS {
+        let key = b64
+            .decode(key_b64)
+            .map_err(|_| format!("compiled ML-DSA-87 partner {id} is not valid base64"))?;
+        let partner = Partner {
+            classical_id: (*classical_id).to_owned(),
+            id: (*id).to_owned(),
+            key,
+            required: *required,
+        };
+        validate_partner(&partner)?;
+        out.push(partner);
+    }
+    Ok(out)
 }
+
+fn parse_one_partner(
+    classical_id: &str,
+    pq: &serde_json::Value,
+    b64: &base64::engine::GeneralPurpose,
+) -> Result<Partner, String> {
+    let obj = pq.as_object().ok_or_else(|| {
+        format!("malformed ml_dsa_87 entry for key {classical_id}: expected object")
+    })?;
+    let id = obj
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| format!("ml_dsa_87 entry for key {classical_id} has no string id"))?;
+    let key_str = obj
+        .get("key")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| format!("ml_dsa_87 entry {id} has no string key"))?;
+    let key = b64
+        .decode(key_str)
+        .map_err(|_| format!("ml_dsa_87 entry {id} key is not canonical base64"))?;
+    let required = match obj.get("required") {
+        None => false,
+        Some(v) => {
+            v.as_bool().ok_or_else(|| format!("ml_dsa_87 entry {id} required is not a bool"))?
+        }
+    };
+    let partner =
+        Partner { classical_id: classical_id.to_owned(), id: id.to_owned(), key, required };
+    validate_partner(&partner)?;
+    Ok(partner)
+}
+
+/// Strictly parses the ML-DSA-87 partners named by a keys file:
+/// `{"keys": [{"id": "…", "ed25519": "…", "ml_dsa_87": {"id": "…", "key": "<base64>", "required": true}}]}`
+/// or an array of partner objects under `"ml_dsa_87"` (for zero-downtime PQ key rotation).
+/// Fails closed on any malformed or digest-mismatched partner entry.
+pub fn parse_partners_json(json: &str) -> Result<Vec<Partner>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|_| "keys file is not valid JSON".to_owned())?;
+    let entries = value
+        .get("keys")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| "keys file has no keys array".to_owned())?;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let mut out = Vec::new();
+    for entry in entries {
+        let Some(pq) = entry.get("ml_dsa_87") else { continue };
+        if pq.is_null() {
+            continue;
+        }
+        let classical_id = entry
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "keys entry with ml_dsa_87 has no string id".to_owned())?;
+        if let Some(list) = pq.as_array() {
+            if list.is_empty() {
+                return Err(format!("ml_dsa_87 array for key {classical_id} must not be empty"));
+            }
+            for item in list {
+                out.push(parse_one_partner(classical_id, item, &b64)?);
+            }
+        } else {
+            out.push(parse_one_partner(classical_id, pq, &b64)?);
+        }
+    }
+    Ok(out)
+}
+
+/// The partners a keys file names (single object or multi-slot array under `ml_dsa_87`).
+/// Callers opening envelopes from untrusted or external keys files should prefer
+/// [`parse_partners_json`] so malformed partner entries fail closed.
+pub fn partners_from_json(json: &str) -> Vec<Partner> {
+    parse_partners_json(json).unwrap_or_default()
+}
+
+/// Reads an existing ratchet file without following symlinks.
+/// Returns `Ok(None)` when the file does not exist, `Ok(Some(ids))` when valid, or `Err(())`
+/// when the file exists but cannot be read or parsed (which puts the ratchet into fail-closed mode).
+fn read_ratchet_file(path: &Path) -> Result<Option<BTreeSet<String>>, ()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_file() => {}
+        Ok(_) => return Err(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+    }
+    let text = std::fs::read_to_string(path).map_err(|_| ())?;
+    let value: serde_json::Value = serde_json::from_str(&text).map_err(|_| ())?;
+    let obj = value.as_object().ok_or(())?;
+    if obj.get("schema").and_then(serde_json::Value::as_u64) != Some(1) {
+        return Err(());
+    }
+    let list = obj.get("armed").and_then(serde_json::Value::as_array).ok_or(())?;
+    let mut ids = BTreeSet::new();
+    for item in list {
+        let id = item.as_str().ok_or(())?;
+        if !is_key_id(id) {
+            return Err(());
+        }
+        ids.insert(id.to_owned());
+    }
+    Ok(Some(ids))
+}
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// The one-way record of ed25519 keys whose files have carried a good partner signature.
 #[derive(Default)]
 pub struct Ratchet {
     armed: BTreeSet<String>,
     file: Option<PathBuf>,
+    /// True when an existing ratchet file could not be read or parsed: refuses classical-only
+    /// files and never overwrites the file on disk.
+    corrupt: bool,
 }
 
 impl Ratchet {
-    /// Whether files of the ed25519 key `classical_id` must carry its partner's signature.
+    /// Whether files of the ed25519 key `classical_id` must carry a partner signature.
+    /// Fails closed when the ratchet file on disk was corrupt or unreadable.
     pub fn armed(&self, classical_id: &str) -> bool {
-        self.armed.contains(classical_id)
+        self.corrupt || self.armed.contains(classical_id)
+    }
+
+    /// Whether the ratchet entered fail-closed mode due to a corrupt or unreadable file on disk.
+    pub fn is_corrupt(&self) -> bool {
+        self.corrupt
     }
 
     fn arm(&mut self, classical_id: &str) {
@@ -139,15 +266,77 @@ impl Ratchet {
         }
     }
 
-    fn save(&self) {
-        let Some(path) = &self.file else { return };
-        let body = serde_json::json!({"schema": 1, "armed": self.armed}).to_string();
-        let tmp = path.with_extension("tmp");
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+    fn sync_from_disk(&mut self) {
+        let Some(path) = self.file.clone() else { return };
+        match read_ratchet_file(&path) {
+            Ok(Some(on_disk)) => self.armed.extend(on_disk),
+            Ok(None) => {}
+            Err(()) => self.corrupt = true,
         }
-        if std::fs::write(&tmp, body).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
+    }
+
+    fn save(&mut self) {
+        if self.corrupt {
+            return;
+        }
+        let Some(path) = self.file.clone() else { return };
+        // Merge any concurrent armings from sibling processes before writing, and never overwrite
+        // a file that became corrupt on disk.
+        match read_ratchet_file(&path) {
+            Ok(Some(on_disk)) => self.armed.extend(on_disk),
+            Ok(None) => {}
+            Err(()) => {
+                self.corrupt = true;
+                return;
+            }
+        }
+        if self.armed.is_empty() {
+            return;
+        }
+        let body = serde_json::json!({"schema": 1, "armed": self.armed}).to_string();
+        if let Some(parent) = path.parent()
+            && std::fs::create_dir_all(parent).is_err()
+        {
+            return;
+        }
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("pq-ratchet");
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".{name}.tmp.{}.{seq}", std::process::id()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let written = (|| -> std::io::Result<()> {
+            let mut file = options.open(&tmp)?;
+            file.write_all(body.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&tmp, &path)
+        })();
+        if written.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+
+    /// Adds the keys `path` holds and keeps the ratchet there from now on.
+    /// An existing corrupt or unreadable file puts the ratchet into fail-closed mode and is kept
+    /// untouched on disk.
+    fn load(&mut self, path: PathBuf) {
+        match read_ratchet_file(&path) {
+            Ok(Some(ids)) => self.armed.extend(ids),
+            Ok(None) => {}
+            Err(()) => {
+                self.corrupt = true;
+                self.file = Some(path);
+                return;
+            }
+        }
+        self.file = Some(path);
+        if !self.armed.is_empty() {
+            self.save();
         }
     }
 }
@@ -157,82 +346,134 @@ fn ratchet() -> &'static Mutex<Ratchet> {
     RATCHET.get_or_init(|| Mutex::new(Ratchet::default()))
 }
 
-/// Keeps the ratchet in `path` (a small JSON file): loads what an earlier run armed, and writes
-/// each new arming. Keys only ever join; a file that does not parse arms nothing and is kept.
+fn path_ratchets() -> &'static Mutex<BTreeMap<PathBuf, Ratchet>> {
+    static PATH_RATCHETS: OnceLock<Mutex<BTreeMap<PathBuf, Ratchet>>> = OnceLock::new();
+    PATH_RATCHETS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// Keeps the process-wide ratchet in `path` (a small JSON file): loads what an earlier run armed,
+/// and writes each new arming. Keys only ever join; an existing file that does not parse fails
+/// closed and is kept untouched on disk.
 pub fn persist_ratchet_at(path: PathBuf) {
-    let Ok(mut ratchet) = ratchet().lock() else { return };
-    ratchet.load(path);
+    let mut r = ratchet().lock().unwrap_or_else(PoisonError::into_inner);
+    r.load(path);
 }
 
-impl Ratchet {
-    /// Adds the keys `path` holds and keeps the ratchet there from now on.
-    fn load(&mut self, path: PathBuf) {
-        if let Ok(text) = std::fs::read_to_string(&path)
-            && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
-        {
-            for id in value["armed"].as_array().into_iter().flatten().filter_map(|v| v.as_str()) {
-                self.armed.insert(id.to_owned());
-            }
-        }
-        self.file = Some(path);
-        self.save();
-    }
-}
-
-/// Whether the ratchet is armed for the ed25519 key `classical_id`.
+/// Whether the process-wide ratchet is armed for the ed25519 key `classical_id`.
 pub fn ratchet_armed(classical_id: &str) -> bool {
-    ratchet().lock().map(|r| r.armed(classical_id)).unwrap_or(true)
+    let r = ratchet().lock().unwrap_or_else(PoisonError::into_inner);
+    r.armed(classical_id)
 }
 
-/// One `signatures` entry, as [`check`] reads it.
+/// One `signatures` entry, as [`prepare`] reads it.
 pub(crate) struct Entry<'a> {
     pub key_id: &'a str,
     pub alg: Option<&'a str>,
     pub sig: &'a [u8],
 }
 
-/// The post-quantum rule for a payload whose ed25519 signature by `classical_id` checked: Ok when
-/// the file may open, else why not. Arms the ratchet on a good partner signature.
-pub(crate) fn check(
-    classical_id: &str,
+/// Pre-validated post-quantum state for one envelope open call against a caller's trusted keyring.
+pub(crate) struct DomainCheck {
+    /// Classical key ids in the keyring that carry a verified ML-DSA-87 partner signature in this
+    /// envelope.
+    pq_good_for: BTreeSet<String>,
+    /// True when any partner paired with any key in the keyring is marked `required`.
+    any_required: bool,
+}
+
+/// Validates partner definitions and checks every present ML-DSA-87 signature matching any partner
+/// of any trusted key in `trusted_ids`. Fails closed immediately on any malformed partner or
+/// invalid ML-DSA-87 signature (never falls through to another key).
+pub(crate) fn prepare(
+    trusted_ids: &[&str],
     payload: &[u8],
     entries: &[Entry<'_>],
     extra: &[Partner],
-) -> Result<(), String> {
-    let valid = |p: &&Partner| p.key.len() == PUBLIC_KEY_LEN && key_id(&p.key) == p.id;
-    let partners: Vec<Partner> = partners()
+) -> Result<DomainCheck, String> {
+    let mut all_partners = shipped_partners()?;
+    for partner in extra {
+        validate_partner(partner)?;
+        all_partners.push(partner.clone());
+    }
+    let domain_partners: Vec<Partner> = all_partners
         .into_iter()
-        .chain(extra.iter().filter(valid).cloned())
-        .filter(|p| p.classical_id == classical_id)
+        .filter(|p| trusted_ids.iter().any(|id| ct_eq(id, &p.classical_id)))
         .collect();
-    if partners.is_empty() {
-        return Ok(());
-    }
-    let mut good = false;
+    let any_required = domain_partners.iter().any(|p| p.required);
+    let mut pq_good_for = BTreeSet::new();
     for entry in entries {
-        let Some(partner) = partners.iter().find(|p| p.id == entry.key_id) else { continue };
-        if entry.alg != Some(ALG) || !verify(&partner.key, payload, entry.sig) {
-            return Err(format!("the ML-DSA-87 signature by {} does not check", partner.id));
+        let matching: Vec<&Partner> =
+            domain_partners.iter().filter(|p| ct_eq(&p.id, entry.key_id)).collect();
+        if matching.is_empty() {
+            continue;
         }
-        good = true;
+        for partner in matching {
+            if entry.alg != Some(ALG) || !verify(&partner.key, payload, entry.sig) {
+                return Err(format!("the ML-DSA-87 signature by {} does not check", partner.id));
+            }
+            pq_good_for.insert(partner.classical_id.clone());
+        }
     }
-    if good {
-        if let Ok(mut ratchet) = ratchet().lock() {
-            ratchet.arm(classical_id);
+    Ok(DomainCheck { pq_good_for, any_required })
+}
+
+fn enforce_with(
+    ratchet: &mut Ratchet,
+    trusted_ids: &[&str],
+    verified_classical: &[&str],
+    domain: &DomainCheck,
+) -> Result<(), String> {
+    ratchet.sync_from_disk();
+    let hybrid_verified: Vec<&str> =
+        verified_classical.iter().copied().filter(|id| domain.pq_good_for.contains(*id)).collect();
+    if !hybrid_verified.is_empty() {
+        for id in hybrid_verified {
+            ratchet.arm(id);
         }
         return Ok(());
     }
-    if partners.iter().any(|p| p.required) {
+    if domain.any_required {
+        let first = verified_classical.first().copied().unwrap_or("");
         return Err(format!(
-            "key {classical_id} needs its ML-DSA-87 signature too, and the file has none"
+            "key {first} needs an ML-DSA-87 partner signature too, and the file has none"
         ));
     }
-    if ratchet_armed(classical_id) {
+    if ratchet.is_corrupt() {
+        return Err("the ML-DSA-87 ratchet state is unreadable; a classical-only file is refused"
+            .to_owned());
+    }
+    if let Some(armed_id) = trusted_ids.iter().copied().find(|id| ratchet.armed(id)) {
         return Err(format!(
-            "key {classical_id} has signed with ML-DSA-87 before; a file without it is refused"
+            "key {armed_id} in this keyring has signed with ML-DSA-87 before; a file without ML-DSA-87 is refused"
         ));
     }
     Ok(())
+}
+
+/// Applies the hybrid requirement and one-way ratchet across the caller's trusted keyring:
+/// once any key in `trusted_ids` is required to use ML-DSA-87 or has armed the ratchet, no
+/// classical-only signature by any key in `trusted_ids` may open an envelope.
+pub(crate) fn enforce(
+    trusted_ids: &[&str],
+    verified_classical: &[&str],
+    domain: &DomainCheck,
+    ratchet_path: Option<&Path>,
+) -> Result<(), String> {
+    match ratchet_path {
+        Some(path) => {
+            let mut map = path_ratchets().lock().unwrap_or_else(PoisonError::into_inner);
+            let entry = map.entry(path.to_path_buf()).or_insert_with(|| {
+                let mut r = Ratchet::default();
+                r.load(path.to_path_buf());
+                r
+            });
+            enforce_with(entry, trusted_ids, verified_classical, domain)
+        }
+        None => {
+            let mut r = ratchet().lock().unwrap_or_else(PoisonError::into_inner);
+            enforce_with(&mut r, trusted_ids, verified_classical, domain)
+        }
+    }
 }
 
 #[cfg(test)]

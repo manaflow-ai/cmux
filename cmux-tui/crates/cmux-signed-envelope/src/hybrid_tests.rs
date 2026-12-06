@@ -176,13 +176,246 @@ fn a_reader_without_hybrid_support_still_opens_a_hybrid_file() {
 }
 
 #[test]
-fn a_partner_under_the_wrong_id_is_not_trusted() {
+fn a_partner_under_the_wrong_id_fails_closed() {
     let signer = Signer::new();
-    let mut partner = signer.partner(true);
+    let mut partner = signer.partner(false);
     partner.id = "0000000000000000".to_owned();
     let partners = vec![partner];
-    // The bad row was dropped, so the key has no partner and the classical file opens.
-    assert!(open_with_partners(&signer.classical_only(), &signer.trust(), &partners).is_ok());
+    // A malformed partner must fail closed rather than silently falling back to classical-only.
+    assert!(open_with_partners(&signer.classical_only(), &signer.trust(), &partners).is_err());
+    assert!(open_with_partners(&signer.hybrid(), &signer.trust(), &partners).is_err());
+}
+
+#[test]
+fn cross_key_classical_downgrade_is_refused_after_ratchet() {
+    let s1 = Signer::new();
+    let s2 = Signer::new();
+    let trust = vec![(s1.classical_id(), s1.raw()), (s2.classical_id(), s2.raw())];
+    let partners = vec![s1.partner(false)];
+    // Before any hybrid file: either key opens classical-only during transition.
+    assert!(open_with_partners(&s2.classical_only(), &trust, &partners).is_ok());
+    // First hybrid file arms the ratchet for this trust domain.
+    assert!(open_with_partners(&s1.hybrid(), &trust, &partners).is_ok());
+    // Classical-only under a sibling key in the same keyring must now be refused.
+    let err = open_with_partners(&s2.classical_only(), &trust, &partners).unwrap_err();
+    assert!(err.contains("ML-DSA-87"), "{err}");
+}
+
+#[test]
+fn cross_key_classical_downgrade_is_refused_when_any_key_requires_pq() {
+    let s1 = Signer::new();
+    let s2 = Signer::new();
+    let trust = vec![(s1.classical_id(), s1.raw()), (s2.classical_id(), s2.raw())];
+    let partners = vec![s1.partner(true)];
+    let err = open_with_partners(&s2.classical_only(), &trust, &partners).unwrap_err();
+    assert!(err.contains("ML-DSA-87"), "{err}");
+}
+
+#[test]
+fn a_bad_ml_dsa_signature_never_falls_through_to_another_key() {
+    let s1 = Signer::new();
+    let s2 = Signer::new();
+    let trust = vec![(s1.classical_id(), s1.raw()), (s2.classical_id(), s2.raw())];
+    let partners = vec![s1.partner(false)];
+    let mut bad_sig = s1.pq_sig(PAYLOAD);
+    bad_sig[42] ^= 0xff;
+    // Even with a valid classical signature from s2 alongside s1's tampered PQ signature, fail closed.
+    let both = s1.envelope(vec![
+        s1.classical_entry(PAYLOAD),
+        s1.pq_entry(&bad_sig),
+        s2.classical_entry(PAYLOAD),
+    ]);
+    assert!(open_with_partners(&both, &trust, &partners).is_err());
+    // Even without s1's classical entry, a tampered PQ signature for a trusted partner fails closed.
+    let sibling_only = s1.envelope(vec![s2.classical_entry(PAYLOAD), s1.pq_entry(&bad_sig)]);
+    assert!(open_with_partners(&sibling_only, &trust, &partners).is_err());
+}
+
+#[test]
+fn corrupt_ratchet_file_fails_closed_and_is_not_overwritten() {
+    let dir = std::env::temp_dir().join(format!("cmux-pq-corrupt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("ratchet.json");
+    std::fs::write(&path, "{not valid json").unwrap();
+    let mut ratchet = Ratchet::default();
+    ratchet.load(path.clone());
+    assert!(ratchet.armed("feedfacecafebeef"), "corrupt ratchet must fail closed");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "{not valid json",
+        "corrupt ratchet file must not be overwritten with an empty armed set"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn duplicate_key_ids_and_excess_signatures_are_refused() {
+    let signer = Signer::new();
+    let dup =
+        signer.envelope(vec![signer.classical_entry(PAYLOAD), signer.classical_entry(PAYLOAD)]);
+    assert!(open(&dup, &signer.trust()).is_err());
+
+    let mut many = Vec::new();
+    for i in 0..40_u64 {
+        many.push(json!({"key_id": format!("{i:016x}"), "sig": "AAAA"}));
+    }
+    many.push(signer.classical_entry(PAYLOAD));
+    let flooded = signer.envelope(many);
+    assert!(open(&flooded, &signer.trust()).is_err());
+}
+
+#[test]
+fn multi_slot_ml_dsa_partners_rotate_without_rotating_ed25519() {
+    let signer = Signer::new();
+    let pq2 = PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap();
+    let pq2_raw = pq2.public_key().as_ref().to_vec();
+    let pq2_id = key_id(&pq2_raw);
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let doc = json!({"keys": [{
+        "id": signer.classical_id(),
+        "ed25519": b64.encode(signer.raw()),
+        "ml_dsa_87": [
+            {"id": key_id(&signer.pq_raw()), "key": b64.encode(signer.pq_raw()), "required": true},
+            {"id": pq2_id, "key": b64.encode(&pq2_raw), "required": true},
+        ],
+    }]})
+    .to_string();
+    let partners = partners_from_json(&doc);
+    assert_eq!(partners.len(), 2);
+    let mut sig2 = vec![0; SIGNATURE_LEN];
+    let n = pq2.sign(PAYLOAD, &mut sig2).unwrap();
+    sig2.truncate(n);
+    let body = signer.envelope(vec![
+        signer.classical_entry(PAYLOAD),
+        json!({"key_id": pq2_id, "alg": ALG, "sig": b64.encode(&sig2)}),
+    ]);
+    assert_eq!(open_with_partners(&body, &signer.trust(), &partners).unwrap(), PAYLOAD);
+}
+
+#[test]
+fn shipped_partners_match_web_update_keys() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../../Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json",
+    );
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    let mut from_json = parse_partners_json(&text).unwrap();
+    let mut shipped = partners();
+    from_json.sort_by(|a, b| (&a.classical_id, &a.id).cmp(&(&b.classical_id, &b.id)));
+    shipped.sort_by(|a, b| (&a.classical_id, &a.id).cmp(&(&b.classical_id, &b.id)));
+    assert_eq!(shipped, from_json, "hybrid::PARTNERS must equal web-update-keys.json");
+}
+
+#[test]
+fn parse_partners_json_fails_closed_on_malformed_entries() {
+    let signer = Signer::new();
+    let b64 = base64::engine::general_purpose::STANDARD;
+    for bad in [
+        // Wrong id digest.
+        json!({"keys": [{"id": signer.classical_id(), "ed25519": b64.encode(signer.raw()),
+                         "ml_dsa_87": {"id": "0000000000000000", "key": b64.encode(signer.pq_raw())}}]}),
+        // Truncated key.
+        json!({"keys": [{"id": signer.classical_id(), "ed25519": b64.encode(signer.raw()),
+                         "ml_dsa_87": {"id": key_id(&signer.pq_raw()), "key": b64.encode([1u8; 32])}}]}),
+        // Empty partner array.
+        json!({"keys": [{"id": signer.classical_id(), "ed25519": b64.encode(signer.raw()),
+                         "ml_dsa_87": []}]}),
+        // Non-bool required.
+        json!({"keys": [{"id": signer.classical_id(), "ed25519": b64.encode(signer.raw()),
+                         "ml_dsa_87": {"id": key_id(&signer.pq_raw()), "key": b64.encode(signer.pq_raw()), "required": "yes"}}]}),
+    ] {
+        assert!(parse_partners_json(&bad.to_string()).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn per_path_ratchet_persists_isolates_unions_and_fails_closed_on_corrupt() {
+    let dir = std::env::temp_dir().join(format!("cmux-pq-per-path-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path_a = dir.join("ratchet-a.json");
+    let path_b = dir.join("ratchet-b.json");
+    let s1 = Signer::new();
+    let partners = vec![s1.partner(false)];
+    // Arm ratchet A via hybrid envelope.
+    assert!(
+        crate::open_with_partners_and_ratchet(&s1.hybrid(), &s1.trust(), &partners, Some(&path_a))
+            .is_ok()
+    );
+    // Ratchet A now refuses classical-only; ratchet B is still unarmed.
+    assert!(
+        crate::open_with_partners_and_ratchet(
+            &s1.classical_only(),
+            &s1.trust(),
+            &partners,
+            Some(&path_a)
+        )
+        .is_err()
+    );
+    assert!(
+        crate::open_with_partners_and_ratchet(
+            &s1.classical_only(),
+            &s1.trust(),
+            &partners,
+            Some(&path_b)
+        )
+        .is_ok()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(std::fs::metadata(&path_a).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    // Concurrent union: another process writes a second key into path_a; next arm keeps both.
+    let s2 = Signer::new();
+    std::fs::write(&path_a, json!({"schema": 1, "armed": [s2.classical_id()]}).to_string())
+        .unwrap();
+    let s3 = Signer::new();
+    assert!(
+        crate::open_with_partners_and_ratchet(
+            &s3.hybrid(),
+            &s3.trust(),
+            &[s3.partner(false)],
+            Some(&path_a)
+        )
+        .is_ok()
+    );
+    let saved = std::fs::read_to_string(&path_a).unwrap();
+    assert!(saved.contains(&s2.classical_id()) && saved.contains(&s3.classical_id()), "{saved}");
+    // Corrupting path_b fails closed without overwriting it.
+    std::fs::write(&path_b, "corrupt").unwrap();
+    assert!(
+        crate::open_with_partners_and_ratchet(
+            &s1.classical_only(),
+            &s1.trust(),
+            &partners,
+            Some(&path_b)
+        )
+        .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(&path_b).unwrap(), "corrupt");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn non_canonical_base64_and_duplicate_json_fields_are_refused() {
+    let signer = Signer::new();
+    let valid: Value = serde_json::from_slice(&signer.classical_only()).unwrap();
+    // Duplicate "payload" field in JSON object.
+    let dup_json = format!(
+        r#"{{"schema":1,"payload":"{}","payload":"{}","signatures":{}}}"#,
+        valid["payload"].as_str().unwrap(),
+        valid["payload"].as_str().unwrap(),
+        valid["signatures"]
+    );
+    assert!(open(dup_json.as_bytes(), &signer.trust()).is_err());
+    // Non-canonical base64 trailing bits ("e31=" vs canonical "e30=" for "{}").
+    let non_canon = json!({
+        "schema": 1,
+        "payload": "e31=",
+        "signatures": valid["signatures"],
+    });
+    assert!(open(&serde_json::to_vec(&non_canon).unwrap(), &signer.trust()).is_err());
 }
 
 #[test]

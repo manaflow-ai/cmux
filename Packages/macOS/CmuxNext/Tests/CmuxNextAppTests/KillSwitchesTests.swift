@@ -128,6 +128,23 @@ import Testing
         try Data(#"{"version":1,"default":{"DisabledFeatures":["pr-9"]}}"#.utf8).write(to: fixture.cache.appending(path: "flags.json"))
         #expect(await store.flags() == nil)
     }
+    @Test func contentSignatureRefusesNonCanonicalBase64AndWrongLengths() throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let pub = key.publicKey.rawRepresentation.base64EncodedString()
+        let data = Data(Self.offPR.utf8)
+        let sig = try key.signature(for: data).base64EncodedString()
+        #expect(ContentSignature.verify(data, signature: sig, publicKey: pub))
+        // Non-canonical trailing padding bits (last non-'=' character perturbed in unused low bits).
+        let unpadded = String(sig.dropLast(2))
+        let lastChar = try #require(unpadded.last)
+        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+        let idx = try #require(alphabet.firstIndex(of: lastChar))
+        let malleable = String(unpadded.dropLast()) + String(alphabet[idx ^ 1]) + "=="
+        #expect(!ContentSignature.verify(data, signature: malleable, publicKey: pub))
+        // Whitespace or truncated signature.
+        #expect(!ContentSignature.verify(data, signature: " " + sig, publicKey: pub))
+        #expect(!ContentSignature.verify(data, signature: Data(repeating: 0, count: 63).base64EncodedString(), publicKey: pub))
+    }
     static func reader(store: ReleaseNotesStore, switches: KillSwitches) throws -> (UpdaterService, KillSwitchReader) {
         let identity = UpdateBuildIdentity(bundleIdentifier: "com.cmuxterm.app.debug.kill-switches", shortVersion: "1.0.0",
                                            build: "100", minimumSystemVersion: nil,
