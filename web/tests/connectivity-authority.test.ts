@@ -240,6 +240,8 @@ describe("Connectivity authority", () => {
       authority,
     });
     expect(malformed.status).toBe(400);
+    // Below the window: the typed code naming a version mismatch, not the shape error (RFD 0246 rule 7).
+    expect(await malformed.json()).toEqual({ error: "version.incompatible" });
 
     const oversized = await handleConnectivitySync(new Request(
       "https://cmux.test/api/connectivity/v2/sync",
