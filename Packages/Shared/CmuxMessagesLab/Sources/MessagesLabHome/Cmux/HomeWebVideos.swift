@@ -26,7 +26,7 @@ import UniformTypeIdentifiers
 /// credentials). Decoding (the first frame, the length) happens here in the app, as for any attachment video; the
 /// file is never run. Each transcript owns one (HomeProjection). Thread safe: the mapping reads it on the main thread
 /// and the stream mapper's queue.
-final class HomeWebVideos: HomeVideoSource, Sendable {
+final class HomeWebVideos: Sendable {
     /// Downloads `url` (hops: every host the first request and each redirect may reach; nil: any public host) and
     /// returns its body, at most `maximumBytes` within `timeoutSeconds`; nil when refused or failed.
     typealias Fetch = @Sendable (_ url: URL, _ hops: Set<String>?, _ maximumBytes: Int, _ timeoutSeconds: Int) async -> Data?
@@ -42,6 +42,8 @@ final class HomeWebVideos: HomeVideoSource, Sendable {
         var height: Int
         var duration: Double?
         var bytes: Int
+        /// The container its bytes are (mp4, mov), for its name.
+        var ext: String
     }
 
     enum State: Sendable, Equatable {
@@ -58,6 +60,9 @@ final class HomeWebVideos: HomeVideoSource, Sendable {
     private struct Locked: Sendable {
         var states: [String: State] = [:]
         var tasks: [String: Task<Void, Never>] = [:]
+        /// Loads with no click waiting for a slot (``autoSlots``), oldest first, and how many run.
+        var waiting: [String] = []
+        var running = 0
         var fetch: Fetch?
         var onChange: (@MainActor @Sendable (String) -> Void)?
     }
@@ -97,14 +102,35 @@ final class HomeWebVideos: HomeVideoSource, Sendable {
         }
     }
 
-    func state(_ source: String) -> State { locked.withLock { $0.states[source] ?? .idle } }
+    /// At most this many loads with no click run at once (a transcript of many PR clips loads them two by two).
+    static let autoSlots = 2
+
+    func state(_ source: String) -> State {
+        // A WebM file is never fetched here: this Mac's player cannot decode it, so its card opens the browser.
+        if Self.unplayable(source) { return .failed }
+        return locked.withLock { $0.states[source] ?? .idle }
+    }
+
+    static func unplayable(_ source: String) -> Bool {
+        (WebMedia.webURL(source).map { ($0.path(percentEncoded: false) as NSString).pathExtension.lowercased() }) == "webm"
+    }
+
+    /// The pane closed: loads with no click that have not begun never will (one under way ends by its timeout).
+    func stop() {
+        locked.withLock { s in
+            for source in s.waiting { s.states[source] = .idle }
+            s.waiting = []
+            s.onChange = nil
+        }
+    }
 
     // MARK: The part a link shows as
 
     /// The part for the web video `source`: its bubble once ready, else its card. A source that loads with no click
     /// starts loading here (once). Always one part, whatever the state, so a message's rows never depend on it.
-    func attachment(for source: String) -> Attachment {
-        Self.attachment(for: source, state: startIfClickFree(source))
+    /// `starts`: false for a running reply, whose link may still grow; it shows what is loaded and starts nothing.
+    func attachment(for source: String, starts: Bool = true) -> Attachment {
+        Self.attachment(for: source, state: starts ? startIfClickFree(source) : state(source))
     }
 
     /// The part for `source` in `state` (``idle``: a mapping with no store, as HomeDiff's).
@@ -116,7 +142,9 @@ final class HomeWebVideos: HomeVideoSource, Sendable {
         let mime = mimeType(name)
         switch state {
         case .ready(let r):
-            return Attachment(id: id, kind: "video", fileName: name, mimeType: mime, byteSize: r.bytes, asset: nil,
+            // A name with no extension (a GitHub attachment's id) takes its bytes' (Save As, Open With).
+            let named = (name as NSString).pathExtension.isEmpty ? name + "." + r.ext : name
+            return Attachment(id: id, kind: "video", fileName: named, mimeType: mime, byteSize: r.bytes, asset: nil,
                               poster: r.poster.absoluteString, width: r.width, height: r.height, durationSeconds: r.duration,
                               transfer: .done)
         case .loading, .idle, .needsClick, .failed:
@@ -154,13 +182,15 @@ final class HomeWebVideos: HomeVideoSource, Sendable {
     /// once it is ready, failed or waits for the click.
     func prepare(_ source: String, click: Bool = false) async {
         if click { start(source, click: true) } else { _ = startIfClickFree(source) }
-        let task = locked.withLock { $0.tasks[source] }
-        await task?.value
+        while state(source) == .loading {
+            guard let task = locked.withLock({ $0.tasks[source] ?? $0.tasks.values.first }) else { break }
+            await task.value
+        }
     }
 
-    /// Returns once every load started so far has ended.
+    /// Returns once every load started so far, and every one waiting for a slot, has ended.
     func settle() async {
-        for task in locked.withLock({ Array($0.tasks.values) }) { await task.value }
+        while let task = locked.withLock({ $0.tasks.values.first }) { await task.value }
     }
 
     private func startIfClickFree(_ source: String) -> State {
@@ -171,6 +201,7 @@ final class HomeWebVideos: HomeVideoSource, Sendable {
     }
 
     private func start(_ source: String, click: Bool) {
+        guard !Self.unplayable(source) else { return }
         let begin: Fetch? = locked.withLock { s in
             let state = s.states[source] ?? .idle
             guard state == .idle || (click && state == .needsClick) else { return nil }
@@ -180,21 +211,36 @@ final class HomeWebVideos: HomeVideoSource, Sendable {
                 return nil
             }
             s.states[source] = .loading
+            // A load with no click waits for a slot; a click never waits.
+            if !click, s.running >= Self.autoSlots {
+                s.waiting.append(source)
+                return nil
+            }
+            s.running += 1
             return fetch
         }
         guard let fetch = begin else {
-            if click { notify(source) }
+            notify(source)
             return
         }
+        run(source, click: click, fetch: fetch)
+    }
+
+    private func run(_ source: String, click: Bool, fetch: @escaping Fetch) {
         // task-owner: one load per source; it ends when the video is ready or refused, and this store keeps it
         // (``settle()``) until then.
         let task = Task.detached(priority: .utility) { [self] in
             let next = await self.fetchAndPrepare(source, click: click, fetch: fetch)
-            locked.withLock { s in
+            let after: String? = locked.withLock { s in
                 s.states[source] = next
                 s.tasks.removeValue(forKey: source)
+                s.running -= 1
+                guard !s.waiting.isEmpty else { return nil }
+                s.running += 1
+                return s.waiting.removeFirst()
             }
             notify(source)
+            if let after { run(after, click: false, fetch: fetch) }
         }
         locked.withLock { s in
             // The load may have ended already (a refusing fetch): keep no finished task.
@@ -211,18 +257,25 @@ final class HomeWebVideos: HomeVideoSource, Sendable {
 
     private func fetchAndPrepare(_ source: String, click: Bool, fetch: Fetch) async -> State {
         guard let url = WebMedia.webURL(source) else { return .failed }
+        // The same address loaded before (another chat, an earlier open): its copy and first frame, no request.
+        let name = Self.name(source)
+        let poster = directory.appendingPathComponent(name + "-poster.png")
+        for ext in WebMedia.videoExtensions {
+            let file = directory.appendingPathComponent(name).appendingPathExtension(ext)
+            guard let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else { continue }
+            if let ready = await Self.describe(file, bytes: size, ext: ext, poster: poster) { return .ready(ready) }
+        }
         let hops = click ? nil : WebMedia.clickFreeHops(source)
         let data = await fetch(url, hops, click ? WebMedia.maximumBytes : WebMedia.autoMaximumBytes,
                                click ? WebMedia.timeoutSeconds : WebMedia.autoTimeoutSeconds)
         guard let data else { return click ? .failed : .needsClick }
         // The bytes decide what it is, never the link's name or the server's word: only video plays.
-        guard let ext = WebMedia.container(data), WebMedia.videoExtensions.contains(ext) else { return .failed }
-        let name = Self.name(source)
+        guard let ext = WebMedia.container(data), WebMedia.videoExtensions.contains(ext), ext != "webm" else { return .failed }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let file = directory.appendingPathComponent(name).appendingPathExtension(ext)
             try data.write(to: file, options: [.atomic])
-            guard let ready = await Self.describe(file, bytes: data.count, poster: directory.appendingPathComponent(name + "-poster.png"))
+            guard let ready = await Self.describe(file, bytes: data.count, ext: ext, poster: poster)
             else {
                 try? FileManager.default.removeItem(at: file)
                 return .failed
@@ -239,7 +292,7 @@ final class HomeWebVideos: HomeVideoSource, Sendable {
 
     /// The video's first frame (written to `poster`), its shown size and its length; nil when it has no picture
     /// this Mac can decode.
-    private static func describe(_ file: URL, bytes: Int, poster: URL) async -> Ready? {
+    private static func describe(_ file: URL, bytes: Int, ext: String, poster: URL) async -> Ready? {
         let asset = AVURLAsset(url: file)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
               let loaded = try? await track.load(.naturalSize, .preferredTransform) else { return nil }
@@ -256,7 +309,7 @@ final class HomeWebVideos: HomeVideoSource, Sendable {
         guard CGImageDestinationFinalize(dest) else { return nil }
         let seconds = (try? await asset.load(.duration)).map(CMTimeGetSeconds)
         return Ready(file: file, poster: poster, width: width, height: height,
-                     duration: seconds.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }, bytes: bytes)
+                     duration: seconds.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }, bytes: bytes, ext: ext)
     }
 
     // MARK: The length on the bubble
@@ -295,8 +348,12 @@ final class HomeWebVideos: HomeVideoSource, Sendable {
         if case .ready(let r) = state(source) { return r.file }
         return nil
     }
+}
 
-    func originalURL(for ref: AttachmentRef) async throws -> URL {
+/// The player (``HomeVideo``) reads a ready web video's local copy, as it reads an attachment's; only this method is
+/// the protocol's (main actor): the store stays usable from the mapping's queues.
+extension HomeWebVideos: HomeVideoSource {
+    nonisolated func originalURL(for ref: AttachmentRef) async throws -> URL {
         let file = locked.withLock { s in
             s.states.lazy.compactMap { source, state -> URL? in
                 guard case .ready(let r) = state, Self.name(source) == ref.hash else { return nil }

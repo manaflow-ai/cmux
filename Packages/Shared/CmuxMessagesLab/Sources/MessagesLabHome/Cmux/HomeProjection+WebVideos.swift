@@ -68,9 +68,16 @@ extension HomeProjection {
         return true
     }
 
-    /// A ready web video's local copy (Open With, Save As); nil for any other part.
-    func webVideoFile(_ attachment: ID) -> URL? {
-        HomeWebVideos.source(attachment).flatMap(webVideos.file)
+    /// A ready web video's local copy under its shown name (Open With, Save As), as an attachment's
+    /// (`HomeAttachmentOpen.namedCopy`); nil for any other part.
+    func webVideoFile(_ message: ID, _ attachment: ID) async -> URL? {
+        guard let source = HomeWebVideos.source(attachment), let file = webVideos.file(source) else { return nil }
+        let name = webVideo(message, attachment)?.fileName ?? file.lastPathComponent
+        let hash = file.deletingPathExtension().lastPathComponent
+        let opener = HomeAttachmentOpen(folder: HomeMedia.directory)
+        return await Task.detached(priority: .userInitiated) {
+            (try? opener.namedCopy(of: file, name: name, hash: hash)) ?? file
+        }.value
     }
 }
 

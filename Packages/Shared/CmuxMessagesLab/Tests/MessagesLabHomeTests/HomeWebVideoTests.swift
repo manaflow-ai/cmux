@@ -146,6 +146,63 @@ import Testing
         #expect(parts.filter { if case let .attachment(a) = $0 { HomeWebVideos.source(a.id) != nil } else { false } }.count == 1)
     }
 
+    /// Review of #75384: a GitHub screenshot (`![alt](…/user-attachments/assets/<id>)`) is a picture, never a video
+    /// row, and nothing is fetched for it.
+    @Test func aPictureOfAGitHubAttachmentIsNoVideo() {
+        let network = Network(body: nil)
+        let videos = Self.videos(network)
+        let shot = "https://github.com/user-attachments/assets/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+        #expect(Self.webVideo(Self.parts("The fix:\n![after](\(shot))", videos)) == nil)
+        #expect(Self.webVideo(Self.parts("Before ![b](\(shot)) and after.", videos)) == nil)
+        #expect(network.requests.isEmpty)
+    }
+
+    /// Review of #75384: a running reply starts no load (a user attachment's id is a valid address after 8 of its
+    /// characters, so each token would fetch a new, cut address); the posted reply does.
+    @Test func aRunningReplyStartsNoLoad() async {
+        let network = Network(body: nil)
+        let videos = Self.videos(network)
+        let cut = "https://github.com/user-attachments/assets/2c19c512"
+        let parts = HomeStreamMapper().parts("Here is the clip: \(cut)", links: { _ in nil }, videos: videos)
+        #expect(Self.webVideo(parts) != nil, "the row holds its place while it streams")
+        await videos.settle()
+        #expect(network.requests.isEmpty, "\(network.requests)")
+    }
+
+    /// Review of #75384: this Mac's player cannot decode WebM, so a WebM clip is never fetched: its card opens the browser.
+    @Test func aWebMClipOpensInTheBrowserWithNoRequest() async throws {
+        let network = Network(body: try Data(contentsOf: Self.fixture))
+        let videos = Self.videos(network)
+        let webm = "https://raw.githubusercontent.com/o/r/pr-media/1/demo.webm"
+        let row = try #require(Self.webVideo(Self.parts(webm, videos)))
+        #expect(row.kind == "file" && row.transfer == .failed)
+        await videos.prepare(webm, click: true)
+        #expect(network.requests.isEmpty)
+    }
+
+    /// Review of #75384: a person's own text shows as typed (its local send has no video rows).
+    @Test func aPersonsOwnTextIsNotSplit() {
+        let parts = HomeMapping.parts(.text("Look at \(Self.clip) please"), markdown: false, videos: Self.videos(Network(body: nil)))
+        #expect(Self.webVideo(parts) == nil)
+    }
+
+    /// Review of #75384: a clip loaded before (another chat, an earlier open) shows from its copy, with no request;
+    /// a GitHub attachment's name takes its bytes' extension.
+    @Test func aClipLoadedBeforeNeedsNoRequest() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("home-web-videos-\(UUID().uuidString)")
+        let first = Network(body: try Data(contentsOf: Self.fixture))
+        let attachment = "https://github.com/user-attachments/assets/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+        let one = HomeWebVideos(directory: folder, fetch: first.fetch)
+        await one.prepare(attachment)
+        #expect(first.requests.count == 1)
+        #expect(Self.webVideo(Self.parts(attachment, one))?.fileName == "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0.mp4")
+        let again = Network(body: nil)
+        let two = HomeWebVideos(directory: folder, fetch: again.fetch)
+        await two.prepare(attachment)
+        #expect(again.requests.isEmpty)
+        #expect(Self.webVideo(Self.parts(attachment, two))?.kind == "video")
+    }
+
     /// The rows a message maps to never depend on whether a video loaded (HomeDiff and replies map parts with no
     /// lookups): a video is one part, a row or a bubble.
     @Test func theNumberOfPartsIsTheSameBeforeAndAfterTheLoad() async throws {

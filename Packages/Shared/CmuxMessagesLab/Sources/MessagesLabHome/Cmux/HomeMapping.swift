@@ -231,15 +231,18 @@ enum HomeMapping {
     /// (`HomeDiagramRowProvider`) is a diagram bubble of its own, between the text before and
     /// after it; without a renderer, or for a source it refuses, the fence stays in the text.
     ///
-    /// A web video it links to (CmuxEgress `WebMedia`) is a part of its own, after the paragraph that names it, or in
+    /// A web video an agent's Markdown links to (CmuxEgress `WebMedia`) is a part of its own, after the paragraph that names it, or in
     /// place of a line that is only its link (``videoParts(_:videos:_:)``): its bubble or card from `videos` (the
     /// pane's ``HomeWebVideos``); with none, its Load Video card. One part either way, so the rows are the same.
     static func parts(_ p: MessagePart, media: Media = { _ in nil }, progress: [String: Double] = [:], markdown: Bool = false,
-                      links: Links = { _ in nil }, videos: HomeWebVideos? = nil, splitsVideos: Bool = true) -> [Part] {
+                      links: Links = { _ in nil }, videos: HomeWebVideos? = nil, splitsVideos: Bool = true,
+                      startsVideoLoads: Bool = true) -> [Part] {
         // A work part shows its preview; its session id is no text (`WorkRef.shownText`).
         if case .work(let work) = p, work.shownText == nil { return [] }
-        if splitsVideos, case .text(let whole, let mentions) = p, mentions.isEmpty,
-           let split = videoParts(whole, videos: videos, { parts(.text($0), media: media, progress: progress, markdown: markdown, links: links, splitsVideos: false) }) {
+        // An agent's Markdown only: a person's own text shows as typed, as its local send did (no split).
+        if splitsVideos, markdown, case .text(let whole, let mentions) = p, mentions.isEmpty,
+           let split = videoParts(whole, videos: videos, starts: startsVideoLoads,
+                                  { parts(.text($0), media: media, progress: progress, markdown: markdown, links: links, splitsVideos: false) }) {
             return split
         }
         // An agent's pipe tables are cards of their own (HomeTableRowProvider), between its text.
