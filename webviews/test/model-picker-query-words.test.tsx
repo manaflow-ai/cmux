@@ -531,7 +531,8 @@ describe("a typed level or Fast over a model the chat runs or holds", () => {
     const landed = await openPicker(undefined, forkHolding({ ...NEON_HELD, effort: "medium" }));
     await type("neon xhigh");
     await clickSetting("medium");
-    expect(lastCombo(landed), JSON.stringify(landed)).toMatchObject({ harness: "antigravity", effort: "medium" });
+    // Medium is what the fork pick holds already: nothing lands.
+    expect(landed, JSON.stringify(landed)).toEqual([]);
     await type("neon xhigh ");
     const shown = column();
     expect(shown.level, shown.all.join(", ")).toEqual([expect.stringMatching(LEVEL.medium)]);
@@ -754,6 +755,56 @@ describe("a typed level or Fast over a model the chat runs or holds", () => {
     expect(shown.level, context).toEqual([expect.stringMatching(LEVEL.high)]);
     expect(shown.fast, context).toBe(true);
     expect(landed.slice(before), context).toEqual([{ kind: "fast", on: true }]);
+  });
+});
+
+describe("one value for what the settings column shows and lands", () => {
+  test("Return on the running row with another pick here lands the hand-picked session level, not the typed one", async () => {
+    const landed = await openPicker(undefined, codexTwo("gpt-6.2-sol", false));
+    await type("gpt 6.1 terra");
+    await clickRow();
+    expect(lastCombo(landed), JSON.stringify(landed)).toMatchObject({ model: "gpt-6.1-terra" });
+    await type("gpt 6.2 sol high");
+    expect(highlighted()?.id).toBe("gpt-6.2-sol");
+    await clickSetting("medium");
+    await type("gpt 6.2 sol high ");
+    const shown = column();
+    const context = `column ${shown.all.join(", ")}; landed ${JSON.stringify(landed)}`;
+    expect(shown.level, context).toEqual([expect.stringMatching(LEVEL.medium)]);
+    const before = landed.length;
+    await pressReturn();
+    const after = landed.slice(before);
+    expect(after.some((pick) => "effort" in pick && pick.effort === "high"), context).toBe(false);
+    expect(after.some((pick) => "model" in pick && pick.model === "gpt-6.2-sol"), context).toBe(true);
+  });
+
+  test("a provider pick, then the running provider again, lands the running provider", async () => {
+    const chat = { ...deepseekChat(), model: "opencode/deepseek-v4-pro" };
+    const landed = await openPicker(undefined, { ...chat, effort: { levels: ["low", "medium", "high"], current: "medium" } });
+    await type("deepseek v4 pro");
+    await clickSetting("OpenRouter");
+    expect(lastCombo(landed), JSON.stringify(landed)).toMatchObject({ model: "openrouter/deepseek/deepseek-v4-pro" });
+    const before = landed.length;
+    await clickSetting("OpenCode");
+    const shown = column();
+    const context = `column ${shown.all.join(", ")}; landed ${JSON.stringify(landed)}`;
+    expect(shown.provider, context).toEqual(["OpenCode"]);
+    expect(landed.slice(before).at(-1), context).toMatchObject({ model: "opencode/deepseek-v4-pro" });
+  });
+
+  test("the Fast switch off on a shown model keeps the typed level checked, and Return lands it", async () => {
+    const landed = await openPicker(undefined, CLAUDE_CHAT);
+    await type("gpt 6.2 sol high fast");
+    await clickSetting("fast");
+    await type("gpt 6.2 sol high fast ");
+    const shown = column();
+    const context = `column ${shown.all.join(", ")}; landed ${JSON.stringify(landed)}`;
+    expect(shown.level, context).toEqual([expect.stringMatching(LEVEL.high)]);
+    expect(shown.fast, context).toBe(false);
+    await pressReturn();
+    const combo = lastCombo(landed);
+    expect(combo, context).toMatchObject({ model: "gpt-6.2-sol", effort: "high" });
+    expect(combo?.fast === true, context).toBe(false);
   });
 });
 
