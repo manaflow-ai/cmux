@@ -8,6 +8,8 @@ extension HomeProjection {
         controller.actionCardAction = { [weak self] ref in self?.actionCardTapped(ref) }
         controller.onDevBuildLink = { [weak self] tag, url in self?.devBuilds.open(tag, link: url) }
         devBuilds.onChange = { [weak self] in self?.refreshActionCards() }
+        // An older opener's link opens where Home's links go (the cmux browser beside the pane), as before the card.
+        devBuilds.openLink = { [weak self] url in self?.controller.onOpenLink(url, false) }
     }
 
     func stopActionCards() {

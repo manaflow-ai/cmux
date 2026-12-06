@@ -34,8 +34,18 @@ final class HomeDevBuildClient {
     private var streams: [String: Task<Void, Never>] = [:]
     /// Tags opened from a card: they keep their stream while it runs, even when older than the newest.
     private var opened: Set<String> = []
-    /// The opener on this Mac lacks the card routes: clicks open the link as before, no streams.
-    private var olderOpener = false
+    /// When an answer said the opener on this Mac lacks the card routes. For ``olderOpenerPause`` after it, clicks
+    /// open the link as before and no streams start; then the opener is asked again (it may have been updated).
+    private var olderOpenerAt: ContinuousClock.Instant?
+    static let olderOpenerPause = Duration.seconds(300)
+    /// The clock for ``olderOpenerPause`` (tests: a later instant).
+    var now: () -> ContinuousClock.Instant = { ContinuousClock.now }
+    private var olderOpener: Bool {
+        guard let olderOpenerAt else { return false }
+        if now() - olderOpenerAt < Self.olderOpenerPause { return true }
+        self.olderOpenerAt = nil
+        return false
+    }
     private let base: URL
     /// Made on first use and released by ``stop()``.
     private var urlSession: URLSession?
@@ -78,7 +88,7 @@ final class HomeDevBuildClient {
         streams.values.forEach { $0.cancel() }
         streams = [:]
         opened = []
-        olderOpener = false
+        olderOpenerAt = nil
         urlSession?.invalidateAndCancel()
         urlSession = nil
     }
@@ -97,7 +107,7 @@ final class HomeDevBuildClient {
                     let (bytes, response) = try await session.bytes(for: request)
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                     if Self.isOlderOpener(status: status) {
-                        self?.olderOpenerFound(tag)
+                        self?.olderOpenerFound()
                         return
                     }
                     if status == 200 {
@@ -121,9 +131,11 @@ final class HomeDevBuildClient {
         }
     }
 
-    private func olderOpenerFound(_ tag: String) {
-        olderOpener = true
-        streams[tag] = nil
+    /// An opener without the card routes: no streams until ``olderOpenerPause`` passes (``watch(_:)`` starts them).
+    private func olderOpenerFound() {
+        olderOpenerAt = now()
+        streams.values.forEach { $0.cancel() }
+        streams = [:]
     }
 
     private func apply(_ state: HomeActionCardState, tag: String) {
@@ -176,7 +188,8 @@ final class HomeDevBuildClient {
         }
         opened.insert(tag)
         if streams[tag] == nil { startStream(tag) }
-        if states[tag]?.isBusy != true {
+        // A ready build only comes to the front: its card keeps Show (the opener may send no event for it).
+        if states[tag]?.isBusy != true, states[tag]?.phase != .ready {
             states[tag] = HomeActionCardState(phase: .opening)
             onChange?()
         }
@@ -203,9 +216,7 @@ final class HomeDevBuildClient {
             if outcome == "opened", streams[tag] == nil { apply(HomeActionCardState(phase: .ready), tag: tag) }
         case _ where Self.isOlderOpener(status: status):
             // An opener without the card routes: its own page opens the build, as the link always did.
-            olderOpener = true
-            streams.values.forEach { $0.cancel() }
-            streams = [:]
+            olderOpenerFound()
             opened.remove(tag)
             openLink(link)
             states[tag] = HomeActionCardState(phase: .unknown)
