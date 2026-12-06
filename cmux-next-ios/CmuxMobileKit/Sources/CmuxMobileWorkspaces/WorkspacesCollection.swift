@@ -192,9 +192,22 @@ final class WorkspacesCollectionView: UICollectionView {
     /// Shows the list's own scroll indicator for a moment; false when the system's is in use.
     var flashOwnIndicator: (() -> Bool)?
 
+    /// The list's own scroll indicator while it takes a finger (`WorkspacesScrollKnob`).
+    weak var ownIndicator: UIView?
+
     override func flashScrollIndicators() {
         if flashOwnIndicator?() == true { return }
         super.flashScrollIndicators()
+    }
+
+    /// A touch on the list's own indicator is the indicator's. Hit testing goes by the order the
+    /// subviews were added in, and the cells come after it, so the list would give it to a cell.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if let ownIndicator, !ownIndicator.isHidden, ownIndicator.isUserInteractionEnabled, ownIndicator.frame.contains(point),
+           self.point(inside: point, with: event) {
+            return ownIndicator
+        }
+        return super.hitTest(point, with: event)
     }
 
     override func layoutSubviews() {
@@ -560,6 +573,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
         collectionView = view
         knob.attach(to: view)
+        view.ownIndicator = knob.touchView
         knob.grabbed = { [weak self] in self?.actions?.scrollBegan?() }
         knob.pageOfRow = { [weak self] row in self?.actions?.pageOfRow?(row) ?? row / WorkspacesListPages.size }
         knob.ask = { [weak self] pages in self?.showPages(pages) }

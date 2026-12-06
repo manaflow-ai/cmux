@@ -83,6 +83,9 @@ final class WorkspacesScrollKnob: NSObject {
     private let view = UIView()
     private let bar = UIView()
     private var press: UILongPressGestureRecognizer?
+    /// The strip of the list that takes a finger for the indicator while it shows (the list hit
+    /// tests it first: `WorkspacesCollectionView.hitTest`).
+    var touchView: UIView { view }
 
     /// The rows before the pages held, in them and after them, and the pages (nil: every row).
     var rows = (before: 0, held: 0, after: 0)
@@ -123,7 +126,7 @@ final class WorkspacesScrollKnob: NSObject {
     static let fade: TimeInterval = 0.3
     /// How long a finger rests on it before it is taken (a tap or a swipe that starts there
     /// scrolls the list as anywhere else).
-    static let hold: TimeInterval = 0.1
+    static let hold: TimeInterval = 0.15
     /// Rows kept between the screen and an end of the pages held that is not the list's end: a
     /// place nearer than this gets its own pages.
     static let margin: CGFloat = 30
