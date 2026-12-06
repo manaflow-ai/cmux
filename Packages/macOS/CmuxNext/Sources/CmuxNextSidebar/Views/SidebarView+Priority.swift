@@ -30,7 +30,10 @@ extension SidebarViewComponents {
     /// The person's choices in the Priority view and on its bell. Nil drops them.
     public var onPriorityAction: ((SidebarPriorityAction) -> Void)? {
         get { priorityPanelView.onAction }
-        set { priorityPanelView.onAction = newValue }
+        set {
+            priorityPanelView.onAction = newValue
+            spacePaging.priorityPage.onAction = newValue
+        }
     }
 
     func buildPriority() {

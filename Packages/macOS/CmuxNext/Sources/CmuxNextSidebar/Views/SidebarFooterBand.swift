@@ -93,7 +93,7 @@ final class SidebarFooterBand {
         guard let host else { return }
         let bar = host.profileBar, footer = host.footer, bounds = host.bounds
         // The Search button sits at the row's right end and the update button left of it: the strip ends before them.
-        let searchMinX = placeSearch()
+        let searchMinX = host.spacePaging.priorityPage.placeButton(before: placeSearch(), in: host, row: bandFirstRow?.frame, side: searchSide)
         // Swift live mode's mark follows the avatar; the dots and the update button start after it.
         // The Live toggle comes first, right after the avatar; the badge follows it.
         let liveMaxX = placeLiveToggle(before: searchMinX)

@@ -49,7 +49,8 @@ extension SidebarView {
     /// Over the bottom of `listFrame`; the list scrolls past it. Edit mode's bar takes that place, so
     /// the tray steps aside while it shows (the bar's own layout, SidebarView+EditItems).
     func layoutNeedsYou(over listFrame: NSRect) {
-        let height = isEditingItems ? 0 : needsYouTray.preferredHeight, inset = Metrics.space2
+        // The tray lies over the list: it steps out while the Priority page has the list's place.
+        let height = isEditingItems || showsPriorityPage ? 0 : needsYouTray.preferredHeight, inset = Metrics.space2
         needsYouTray.frame = NSRect(x: listFrame.minX + inset, y: listFrame.maxY - height - (height > 0 ? inset : 0),
                                     width: max(0, listFrame.width - 2 * inset), height: height)
         let bottom = height > 0 ? height + 2 * inset : 0
