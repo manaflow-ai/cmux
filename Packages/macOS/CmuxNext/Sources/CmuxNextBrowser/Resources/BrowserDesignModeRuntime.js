@@ -751,11 +751,46 @@
     };
   };
 
+  // The inner scroll containers that hold a viewport point, innermost first. A page that scrolls in an
+  // element (an app shell's main pane) leaves the window's scroll at 0, so a region also follows these.
+  const scrollersAt = (x, y) => {
+    const scrollers = [];
+    let node = elementUnderPoint(x, y);
+    while (node && node.nodeType === 1) {
+      if (node !== document.scrollingElement && node !== document.documentElement) {
+        const style = getComputedStyle(node);
+        const scrolls = (overflow, size, client) => /(auto|scroll|overlay)/.test(overflow) && size > client;
+        if (scrolls(style.overflowY, node.scrollHeight, node.clientHeight)
+            || scrolls(style.overflowX, node.scrollWidth, node.clientWidth)) scrollers.push(node);
+      }
+      node = node.parentElement || node.getRootNode?.().host || null;
+    }
+    return scrollers;
+  };
+
+  // The page offset of a region: the window's scroll plus each inner scroller's that holds it. Page
+  // points minus this offset are viewport points.
+  const regionScroll = (region) => {
+    let x = globalThis.scrollX || 0;
+    let y = globalThis.scrollY || 0;
+    for (const scroller of region?.scrollers || []) {
+      if (!scroller.isConnected) continue;
+      x += scroller.scrollLeft || 0;
+      y += scroller.scrollTop || 0;
+    }
+    return { x, y };
+  };
+
+  // A region's top-left corner in viewport coordinates.
+  const regionOrigin = (region) => {
+    const scroll = regionScroll(region);
+    return { x: region.pageX - scroll.x, y: region.pageY - scroll.y };
+  };
+
   // Annotation snapshots translate page-anchored regions to current viewport
   // coordinates while keeping a stable identity across scrolling.
   const regionSnapshotFor = (region) => {
-    const x = region.pageX - (globalThis.scrollX || 0);
-    const y = region.pageY - (globalThis.scrollY || 0);
+    const { x, y } = regionOrigin(region);
     const held = (region.elements || []).filter((element) => element.isConnected);
     const heldSelectors = held.map((element) => selectorsFor(element)[0]).filter(Boolean);
     return {
@@ -1637,7 +1672,7 @@
         continue;
       }
       const rect = region
-        ? { left: region.pageX - (globalThis.scrollX || 0), top: region.pageY - (globalThis.scrollY || 0) }
+        ? (({ x, y }) => ({ left: x, top: y }))(regionOrigin(region))
         : element.getBoundingClientRect();
       const key = region ? `@annotation(${region.id})` : reference.baseline?.selector;
       const chatNumber = reference.added === false ? undefined : pinNumbers.get(key);
@@ -1721,9 +1756,9 @@
     overlay.bubble.style.display = "";
     const rect = region
       ? {
-        left: region.pageX - (globalThis.scrollX || 0),
-        top: region.pageY - (globalThis.scrollY || 0),
-        bottom: region.pageY - (globalThis.scrollY || 0) + region.height,
+        left: regionOrigin(region).x,
+        top: regionOrigin(region).y,
+        bottom: regionOrigin(region).y + region.height,
       }
       : element.getBoundingClientRect();
     const width = overlay.bubble.offsetWidth || 294;
@@ -1766,8 +1801,7 @@
         ? `0 0 0 4px ${colorWithAlpha(tint, 0.55)}`
         : "none";
       place(outline, {
-        x: region.pageX - (globalThis.scrollX || 0),
-        y: region.pageY - (globalThis.scrollY || 0),
+        ...regionOrigin(region),
         width: region.width,
         height: region.height,
       });
@@ -1777,8 +1811,6 @@
       overlay.regionInkPaths.push(path);
       overlay.regionInkSvg.append(path);
     }
-    const scrollX = globalThis.scrollX || 0;
-    const scrollY = globalThis.scrollY || 0;
     let hasVisibleInk = false;
     for (let index = 0; index < overlay.regionInkPaths.length; index += 1) {
       const path = overlay.regionInkPaths[index];
@@ -1789,10 +1821,11 @@
         continue;
       }
       path.setAttribute("stroke", selectionColor(region.colorIndex || 0));
+      const scroll = regionScroll(region);
       path.setAttribute(
         "points",
         region.pagePoints
-          .map((point) => `${point.x - scrollX},${point.y - scrollY}`)
+          .map((point) => `${point.x - scroll.x},${point.y - scroll.y}`)
           .join(" "),
       );
       path.style.display = "";
@@ -1803,11 +1836,10 @@
 
   const annotationInkPoints = () => {
     if (!pendingAnnotation) return marqueePoints;
-    const scrollX = globalThis.scrollX || 0;
-    const scrollY = globalThis.scrollY || 0;
+    const scroll = regionScroll(pendingAnnotation);
     return pendingAnnotation.pagePoints.map((point) => ({
-      x: point.x - scrollX,
-      y: point.y - scrollY,
+      x: point.x - scroll.x,
+      y: point.y - scroll.y,
     }));
   };
 
@@ -2513,12 +2545,10 @@
 
   const annotationCaptureDescriptor = (id) => {
     if (!pendingAnnotation || pendingAnnotation.id !== String(id || "")) return null;
+    // The native capture checks the window's scroll; inner scrollers only move the stroke.
     const scrollX = globalThis.scrollX || 0;
     const scrollY = globalThis.scrollY || 0;
-    const viewportPoints = pendingAnnotation.pagePoints.map((point) => ({
-      x: point.x - scrollX,
-      y: point.y - scrollY,
-    }));
+    const viewportPoints = annotationInkPoints();
     return {
       id: pendingAnnotation.id,
       stroke_bounds: boundsForPoints(viewportPoints),
@@ -2640,11 +2670,10 @@
       const pin = overlay.pins[index];
       if (pin && pin.style.display !== "none" && insideRect(pin.getBoundingClientRect(), x, y)) return index;
     }
-    const scrollX = globalThis.scrollX || 0;
-    const scrollY = globalThis.scrollY || 0;
     for (let index = regionReferences.length - 1; index >= 0; index -= 1) {
       const region = regionReferences[index];
-      const rect = { left: region.pageX - scrollX, top: region.pageY - scrollY, width: region.width, height: region.height };
+      const origin = regionOrigin(region);
+      const rect = { left: origin.x, top: origin.y, width: region.width, height: region.height };
       rect.right = rect.left + rect.width;
       rect.bottom = rect.top + rect.height;
       if (insideRect(rect, x, y)) return selectedReferences.length + index;
@@ -2665,7 +2694,7 @@
     }
     const region = regionReferences[index - selectedReferences.length];
     return region ? {
-      x: region.pageX - (globalThis.scrollX || 0), y: region.pageY - (globalThis.scrollY || 0),
+      ...regionOrigin(region),
       width: region.width, height: region.height,
     } : null;
   };
@@ -3065,11 +3094,14 @@
       try { handler?.postMessage({ type: "annotation_cancelled", id }); } catch (_) {}
       return;
     }
-    const scrollX = globalThis.scrollX || 0;
-    const scrollY = globalThis.scrollY || 0;
+    // The region moves with every scroller under its center, the window's and an inner pane's.
+    const center = boundsForPoints(marqueePoints);
+    const scrollers = scrollersAt(center.x + center.width / 2, center.y + center.height / 2);
+    const scroll = regionScroll({ scrollers });
     pendingAnnotation = {
       id,
-      pagePoints: marqueePoints.map((point) => ({ x: point.x + scrollX, y: point.y + scrollY })),
+      scrollers,
+      pagePoints: marqueePoints.map((point) => ({ x: point.x + scroll.x, y: point.y + scroll.y })),
       colorIndex: colorSequence,
       box,
       elements: box ? elementsInBox(boxOf(marqueePoints)) : [],
@@ -3525,10 +3557,13 @@
           || descriptor.viewport.height !== expectedViewportHeight) {
         return null;
       }
+      // `x`, `y` are viewport points; the window's scroll matched, inner scrollers add theirs.
+      const scroll = regionScroll(pendingAnnotation);
       regionReferences.push({
         id: pendingAnnotation.id,
-        pageX: x + expectedScrollX,
-        pageY: y + expectedScrollY,
+        scrollers: pendingAnnotation.scrollers || [],
+        pageX: x + scroll.x,
+        pageY: y + scroll.y,
         width,
         height,
         pagePoints: pendingAnnotation.pagePoints.map((point) => ({ ...point })),

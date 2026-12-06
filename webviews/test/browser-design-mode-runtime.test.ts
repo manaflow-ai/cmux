@@ -570,6 +570,51 @@ test("Escape on a new region's bubble drops the region; nothing reaches the chat
   expect(count()).toBe("0");
 });
 
+// Lucas, 2026-12-05: "when scrolling down after having a region selected, it brings the region
+// selected with your scroll". Red at base: a page that scrolls in an inner pane left the window's
+// scroll at 0, so the region kept its viewport place.
+test("a region on a page that scrolls in an inner pane moves with that pane", () => {
+  setPage(`<main id="pane" style="overflow-y: auto"><p>Open source</p></main>`);
+  const pane = doc().getElementById("pane")!;
+  let scrollTop = 0;
+  Object.defineProperty(pane, "scrollHeight", { value: 2000 });
+  Object.defineProperty(pane, "clientHeight", { value: 600 });
+  Object.defineProperty(pane, "scrollTop", { get: () => scrollTop });
+  stack(pane);
+  pageKey("r");
+  const at = (type: string, x: number, y: number) =>
+    doc().dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y }));
+  at("pointerdown", 10, 10);
+  at("pointermove", 60, 50);
+  at("pointerup", 120, 90);
+  const request = posted.find((message) => message.type === "annotation_capture_requested") as unknown as {
+    request: {
+      id: string;
+      stroke_bounds: { x: number; y: number; width: number; height: number };
+      scroll_x: number;
+      scroll_y: number;
+      viewport: { width: number; height: number };
+    };
+  };
+  const { id, stroke_bounds: b, scroll_x, scroll_y, viewport } = request.request;
+  (api as unknown as { completeAnnotationCapture(...values: unknown[]): unknown }).completeAnnotationCapture(
+    id,
+    b.x,
+    b.y,
+    b.width,
+    b.height,
+    scroll_x,
+    scroll_y,
+    viewport.width,
+    viewport.height,
+  );
+  key("Enter");
+  const bounds = () => (api.snapshot().selections[0] as unknown as { bounds: { x: number; y: number } }).bounds;
+  expect(bounds()).toMatchObject({ x: 10, y: 10 });
+  scrollTop = 300;
+  expect(bounds()).toMatchObject({ x: 10, y: -290 });
+});
+
 test("the page world's probe names the element's React components, bounded", () => {
   dom.window.addEventListener(
     "cmux-annotate-probe",
