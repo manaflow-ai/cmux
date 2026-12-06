@@ -143,7 +143,8 @@ class Run(live.Run):
             self.rpc("debug.window_frame", {"window": named[name], "frame": frame})
         self.minimized = None
         if not self.report()["rows"].get(named[DOCKED], {}).get("miniaturized"):
-            self.minimized = self.rpc("action.run", {"action": "minimizeWindow", "target": f"window:{named[DOCKED]}"})
+            self.focus(named[DOCKED])  # minimizeWindow acts on the active window (it takes no target)
+            self.minimized = self.rpc("action.run", {"action": "minimizeWindow"})
         if not wait(lambda: self.report()["rows"].get(named[DOCKED], {}).get("miniaturized"), 10, 0.1):  # the Dock case must run
             raise SystemExit(f"{DOCKED} did not go to the Dock: minimizeWindow answered {json.dumps(getattr(self, 'minimized', None))[:400]}; "
                              f"its row {json.dumps(self.report()['rows'].get(named[DOCKED]))[:400]}")
