@@ -1,21 +1,9 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextBridge
+import CmuxNextDaemonService
 import CmuxNextDesign
-
-/// What a user run of an action does while a window of a kind is key
-/// (plans/cmux-next/windows.md, "One keyboard table").
-nonisolated enum WindowKeyBehavior: Equatable, Sendable {
-    /// The action runs as usual (against the last main window's focus).
-    case run
-    /// Close the root window as its close button does, in the key's turn
-    /// (`NSWindow.closeFromCloseKey()`; its delegate may decline).
-    case closeWindow
-    /// Nothing runs and nothing beeps: a sheet or panel over a window of
-    /// its own got a close shortcut.
-    case consume
-    /// The menu item is off and a run is refused with the reason.
-    case disabled(reason: String)
-}
+import CmuxNextFocusUI
 
 /// The one table of what each action means in each ``WindowKind``. It runs
 /// in the registry before availability, confirmation and the handler
@@ -89,15 +77,27 @@ struct WindowKeyTable {
     static func install(_ services: AppServices) {
         let table = WindowKeyTable(registry: services.registry)
         services.registry.keyWindowRoute = { [weak services] id, invocation in
-            // Automation and targeted runs never look at the key window.
-            guard let services, invocation.origin == .user, !hasTarget(invocation),
-                  let key = services.keyWindowRole else { return nil }
-            switch table.behavior(for: id, close: key.close, overRoot: key.overRoot) {
-            case .run: return nil
-            case .closeWindow: return .run { [weak root = key.root] in root?.closeFromCloseKey() }
-            case .consume: return .run {}
-            case .disabled(let reason): return .disabled(reason: reason)
+            // Targeted runs (a context menu, the CLI naming its tab) act on their object wherever the keyboard is.
+            guard let services, !hasTarget(invocation), !invocation.besideCaller else { return nil }
+            // Automation never looks at the key window; a person's run, at the key window's kind first.
+            if invocation.origin == .user, let key = services.keyWindowRole {
+                switch table.behavior(for: id, close: key.close, overRoot: key.overRoot) {
+                case .run: if key.overRoot { return nil } // a sheet or panel over the main window keeps its own keys
+                case .closeWindow: return .run { [weak root = key.root] in root?.closeFromCloseKey() }
+                case .consume: return .run {}
+                case .disabled(let reason): return .disabled(reason: reason)
+                }
             }
+            // A main window's Cmd-W and Shift-Cmd-W: the one close-key rule (WindowDockFrame+CloseKey).
+            guard id == "closeTab" || id == "closeWorkspace", let window = services.windows.active,
+                  let shown = window.workspaceContent?.workspace ?? window.state.workspaceID.flatMap(services.workspace(id:)) else { return nil }
+            let pane = window.shownTopPage == nil ? window.content?.focusedPane : nil, selected = pane?.stripModel.selectedID
+            let others = services.windows.registry.members(of: window.state.id).filter { $0 != shown.id }.map { services.machines.workspace(id: $0)?.0 }
+            let counts = CloseKeyCounts(shown: shown, others: others, strips: window.workspaceContent?.panes.values.map(\.stripModel) ?? [], focused: pane?.stripModel)
+            let settling = WorkspaceLanes.shared.unsettledCreates(in: window.state.id) { services.workspace(id: $0) != nil } > 0 || window.workspaceContent?.focus.state.expectation != nil
+                || pane.flatMap { pane in selected.map { TabCloseGuard.cmdWTarget($0, in: pane) != $0 } } == true // a close still asking: the next tab's
+            return window.closeKeyRoute(id, person: invocation.origin == .user, counts: counts, shownIsHome: shown.isAnyHome, topPage: window.shownTopPage != nil,
+                                        settling: settling) { [weak window] in window?.window?.closeFromCloseKey() }
         }
     }
 }
