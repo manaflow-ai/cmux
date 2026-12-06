@@ -102,7 +102,7 @@ extension AppServices {
             for await state in ObservationStream({ (cloud.isSignedIn, machines.cloud.count, cloud.auth.user?.id, cloud.auth.teamID, cloud.auth.managedTeamID != nil) }) {
                 guard let self else { return }
                 self.cloudContextDidChange()
-                if state.0, state.2 != nil { cloud.lastSeen.markReadyAtLaunch(for: cloud.account) } // the probe's launch mark (CloudLastSeenMachines.readyMark)
+                if state.0, state.2 != nil { await cloud.lastSeen.markReadyAtLaunch(for: cloud.account) } // the probe's launch mark (CloudLastSeenMachines.readyMark)
                 self.agentTabs.syncCloudAccountActions(services: self)
                 let user = state.0 ? state.2 : nil
                 // The sign-in acpmux mints GitHub App tokens with (GitHubAppLease) follows the user
