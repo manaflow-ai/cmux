@@ -848,20 +848,33 @@ elif head.group(1) == "shots" and not re.search(r"^- screens: \d+ s$", text, re.
 test_device="iPhone,17,Pro"
 # device_say DEVICE: "iPhone 17 Pro, iOS 27.2 (24B8117)", the device type and runtime the run gets, by
 # scripts/ci/ios_sim_runtime.py of this slot's test tree (else its app checkout); the bare name when neither is there.
+# With CMUX_CI_IOS_SIM_RUNTIME (the run's runtime, `ios-live test --runtime BUILD`) it names that runtime, as the step
+# picks it; when the host has none of those builds it prints the ones it has and returns 3. Before, it always named the
+# newest runtime: a run asked for iOS 26.5 (23F77) said "iOS 27.2 (24B8117)" and booted 26.5 (2026-12-06).
 device_say() {
-  local py="" d
-  [[ "$1" != appstore ]] || { echo "the 6.9-inch iPhone the appstore= scene takes"; return 0; }
+  local py="" d out rc=0
+  [[ "$1" != appstore ]] || { echo "the 6.9-inch iPhone the appstore= scene takes${CMUX_CI_IOS_SIM_RUNTIME:+, iOS runtime $CMUX_CI_IOS_SIM_RUNTIME}"; return 0; }
   for d in "$root/test-src" "$root/src"; do
     if [[ -f "$d/scripts/ci/ios_sim_runtime.py" ]]; then py="$d/scripts/ci/ios_sim_runtime.py"; break; fi
   done
-  [[ -n "$py" ]] && bounded 30 xcrun simctl list -j runtimes devicetypes 2>/dev/null | python3 -I -c '
-import importlib.util, json, sys
+  if [[ -n "$py" ]]; then
+    out="$(bounded 30 xcrun simctl list -j runtimes devicetypes 2>/dev/null | python3 -I -c '
+import importlib.util, json, os, re, sys
 spec = importlib.util.spec_from_file_location("ios_sim_runtime", sys.argv[1])
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 listing = json.load(sys.stdin)
-rt, _, name = m.select(listing, [], sys.argv[2])
+declared = [b for b in re.split(r"[\s,]+", os.environ.get("CMUX_CI_IOS_SIM_RUNTIME", "").strip()) if b]
+ios = [x for x in listing.get("runtimes", []) if x.get("isAvailable") and x.get("platform") == "iOS"]
+if declared and not any(x.get("buildversion") in declared for x in ios):
+    have = ", ".join("%s (%s)" % (x.get("name", x.get("identifier")), x.get("buildversion")) for x in ios) or "none"
+    print("iOS runtime %s is not on this host; it has %s" % (" or ".join(declared), have)); sys.exit(3)
+rt, _, name = m.select(listing, declared, sys.argv[2])
 r = next(x for x in listing["runtimes"] if x["identifier"] == rt)
-print("%s, %s (%s)" % (name, r.get("name", rt), r.get("buildversion", "?")))' "$py" "$1" 2>/dev/null || echo "${1//,/ }"
+print("%s, %s (%s)" % (name, r.get("name", rt), r.get("buildversion", "?")))' "$py" "$1" 2>/dev/null)" || rc=$?
+    [[ "$rc" != 3 ]] || { echo "$out"; return 3; }
+    [[ "$rc" != 0 || -z "$out" ]] || { echo "$out"; return 0; }
+  fi
+  echo "${1//,/ }${CMUX_CI_IOS_SIM_RUNTIME:+, iOS runtime $CMUX_CI_IOS_SIM_RUNTIME}"
 }
 
 # The Rust FFI is the slow part (about 5 min cold). It is rebuilt only when its inputs change: from
@@ -2130,8 +2143,17 @@ except Exception: print(0)' "$root/state.json")" ;;
     dev=""
     for a in ${args[@]+"${args[@]}"}; do case "$a" in device=*) dev="${a#device=}" ;; appstore=*) dev=appstore ;; esac; done
     dev_how=""; [[ -n "$dev" ]] || { dev="$test_device"; args+=("device=$dev"); dev_how=" (the default; device=NAME for another)"; }
-    echo "device: $(device_say "$dev")$dev_how"
+    # The runtime: CMUX_CI_IOS_SIM_RUNTIME (`ios-live test --runtime BUILD` sends it), else the newest that has the
+    # device. Kept in TDIR/runtime, which _test-run hands the step; a host without that build starts no run.
+    runtime="${CMUX_CI_IOS_SIM_RUNTIME:-}"
+    [[ -z "$runtime" || "$runtime" =~ ^[0-9]{2}[A-Z][0-9]{1,5}[a-z]?([ ,]+[0-9]{2}[A-Z][0-9]{1,5}[a-z]?)*$ ]] \
+      || die "CMUX_CI_IOS_SIM_RUNTIME wants simulator runtime builds such as 23F77, got '$runtime'"
+    [[ -z "$runtime" ]] || dev_how+=" (runtime $runtime, as asked)"
+    rc=0; said="$(device_say "$dev")" || rc=$?
+    [[ "$rc" != 3 ]] || die "no test run here: $said"
+    echo "device: $said$dev_how"
     id="$(date -u +%Y%m%dT%H%M%SZ)-$$"; tdir="$root/tests/$id"; mkdir -p "$tdir"
+    [[ -z "$runtime" ]] || echo "$runtime" >"$tdir/runtime"
     [[ -z "$patch" ]] || cp "$patch" "$tdir/patch"
     printf '%q ' "${args[@]}" >"$tdir/args"
     echo "$ref" >"$tdir/ref"; echo "$owner" >"$tdir/owner"; now_ms >"$tdir/queued_ms"
@@ -2196,6 +2218,8 @@ p = int(sys.argv[1]); os.setpriority(os.PRIO_PROCESS, p, max(10, os.getpriority(
     [[ "${1:-}" != pair-e2e ]] || (cd "$src" && tui_client_env && echo "${CMUX_TUI_CLIENT_LOCAL:-}" >"$tdir/tui-client")
     [[ ! -s "$tdir/tui-client" ]] || signin_env+=("CMUX_TUI_CLIENT_LOCAL=$(cat "$tdir/tui-client")")
     [[ "${1:-}" != pair-e2e ]] || own_home "$tdir/home"
+    # The runtime test-start took (TDIR/runtime), and no other: ios_sim_runtime.py picks only that build.
+    if [[ -s "$tdir/runtime" ]]; then export CMUX_CI_IOS_SIM_RUNTIME="$(cat "$tdir/runtime")"; else unset CMUX_CI_IOS_SIM_RUNTIME; fi
     ffi_cache_env; build_shims "$tdir"
     rm -rf "$src/cmux-next-ios/rust/target"  # the FFI builds in the cache's warm cargo targets (ffi_cache_env)
     (cd "$src" && env PATH="$tdir/bin:$PATH" ${signin_env[@]+"${signin_env[@]}"} CMUX_DERIVED_DATA_SLOT="$root/test-dd" \
