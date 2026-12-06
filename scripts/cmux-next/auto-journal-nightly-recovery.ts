@@ -431,7 +431,8 @@ async function main() {
     // A plain folder is a supported snapshot source. No network clone or invented remote.
     writeFileSync(path.join(work, "silent.py"), `import os,time\nwith open(${JSON.stringify(marker)},'a') as f:\n f.write(${JSON.stringify(nonce + "\n")});f.flush();os.fsync(f.fileno())\ntime.sleep(600)\n`);
     const settings = path.join(home, ".config/cmux/cmux-next.json");
-    writeJson(settings, { cloud: { autoCloud: true } });
+    // AutoCloud is behind the labs.autoCloud flag (#74266, off by default): this run's daemon opts in.
+    writeJson(settings, { labs: { autoCloud: true }, cloud: { autoCloud: true } });
     // Claude Code's own settings name the local stub, as claudeStubSettingsProgram does on the guest.
     writeJson(path.join(home, ".claude/settings.json"), { env: { ANTHROPIC_BASE_URL: stubUrl, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" } });
     const stateFile = path.join(out, "install-state.json"); writeJson(stateFile, state);

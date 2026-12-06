@@ -9,7 +9,7 @@
 //!   `session/prompt` with the reply id as its `promptId` (acpmux runs each
 //!   once);
 //! - chief: `conversation-list` through `ChiefPolicy` shows the conversation
-//!   in the phone's scope, then `conversation-op` `message.send`;
+//!   still there, then `conversation-op` `message.send`;
 //! - terminal: the notification is still in the ledger on that surface
 //!   (`list-notifications`), its poster asked for replies (`reply`), it is at
 //!   most [`TERMINAL_REPLY_AGE`] old, and the program that posted it (its
@@ -466,7 +466,7 @@ impl LiveApplier {
         exposure_allows(self.session_exposure.as_ref(), session)
     }
     async fn respond(&self, reply: &Reply) -> Result<(), Rejection> {
-        let mut acpmux = Acpmux::connect(&self.acpmux).await?;
+        let mut acpmux = Acpmux::connect_for(&self.acpmux, Some(&reply.phone)).await?;
         let info = acpmux.call("_acpmux/info", json!({"sessionId": reply.target.session_id})).await?;
         let session = resolved_session(&info)?;
         let pending = info
@@ -488,7 +488,7 @@ impl LiveApplier {
     }
 
     async fn prompt(&self, reply: &Reply) -> Result<(), Rejection> {
-        let mut acpmux = Acpmux::connect(&self.acpmux).await?;
+        let mut acpmux = Acpmux::connect_for(&self.acpmux, Some(&reply.phone)).await?;
         let info = acpmux
             .call("_acpmux/info", json!({"sessionId": reply.target.session_id}))
             .await
@@ -548,8 +548,19 @@ struct Acpmux {
 }
 
 impl Acpmux {
-    async fn connect(target: &AcpmuxTarget) -> Result<Self, Rejection> {
-        let socket = crate::services::connect_acpmux(target).await.map_err(|r| unavailable(r.reason))?;
+    /// As the phone that sent the reply, by its own acpmux credential (`control::phone_credential`),
+    /// so acpmux gives it that phone's rights, as on the phone's own channel; the dashboard token
+    /// when it has none here or acpmux refuses it.
+    async fn connect_for(target: &AcpmuxTarget, phone: Option<&str>) -> Result<Self, Rejection> {
+        let credential = phone.and_then(crate::control::phone_credential);
+        let own = match credential.as_deref() {
+            Some(credential) => crate::services::connect_acpmux_as(target, Some(credential)).await.ok(),
+            None => None,
+        };
+        let socket = match own {
+            Some(socket) => socket,
+            None => crate::services::connect_acpmux(target).await.map_err(|r| unavailable(r.reason))?,
+        };
         let mut this = Self { socket, next: 0 };
         this.call(
             "initialize",
@@ -564,10 +575,6 @@ impl Acpmux {
         self.next += 1;
         let id = format!("mailbox-{}", self.next);
         let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string();
-        // The phone's own narrowing on top of acpmux's remote guard.
-        if crate::acpmux_policy::refusal(&request).is_some() {
-            return Err(refused("an agent from iPhone runs only in a mode that asks"));
-        }
         self.socket.send(Message::Text(request.into())).await.map_err(|e| refused(e.to_string()))?;
         Ok(id)
     }
@@ -881,19 +888,17 @@ mod tests {
     fn requests_pass_the_policies_a_link_uses() {
         // The prompt keeps the session's mode (no mode change in it).
         let prompt = json!({"jsonrpc": "2.0", "id": 1, "method": "session/prompt", "params": prompt_params(&reply("completed", ActionKind::Text))});
-        assert!(crate::acpmux_policy::refusal(&prompt.to_string()).is_none());
         assert_eq!(prompt["params"]["_meta"]["acpmux"]["promptId"], "r1");
         // Chief: message.send of the phone's text.
         let line = serde_json::to_vec(&chief_line(&reply("chief", ActionKind::Text))).unwrap();
         let policy = ChiefPolicy::new();
-        // Unknown conversation: refused until the list put it in scope.
-        assert!(matches!(policy.evaluate(&line), Verdict::Refuse(_)));
+        // T45: any conversation, listed or not (the apply checks it is still there itself).
+        assert_eq!(policy.evaluate(&line), Verdict::Forward);
         let list = br#"{"id":"mailbox-list","cmd":"conversation-list"}"#;
         assert!(matches!(policy.evaluate(list), Verdict::Forward));
         let listed = json!({"id": "mailbox-list", "ok": true, "data": {"conversations": [{"id": "conv_A", "participants": [
             {"id": "user_local", "kind": "human"}, {"id": "agent_mux", "kind": "agent"}]}]}});
         assert!(policy.filter_reply(listed.to_string().as_bytes()).is_some());
-        assert!(matches!(policy.evaluate(&line), Verdict::Forward), "{:?}", policy.evaluate(&line));
         // Terminal: the ledger read, process-info and both sends pass the daemon policy.
         let daemon = DaemonPolicy::new("phone-1");
         for line in terminal_lines(7, "y", "/usr/bin/vim").into_iter().chain([

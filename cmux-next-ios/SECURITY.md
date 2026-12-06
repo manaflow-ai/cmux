@@ -1825,6 +1825,39 @@ token to that origin, so the origin is allowlisted in each app, not only in the 
   readiness receipt's `cloud_backend` and the Mac's `auth.status`; the hand-off checks both apps
   report the asked-for origin.
 
+## The performance dashboard (DEBUG and Demo builds, `aziz/ios-ws-list-perf`)
+
+Settings > Developer > Performance can serve a live dashboard of the app's own measurements to a
+browser on the person's Mac (`PerfServer`, port 17355 to 17359). It is the app's one listener that is not
+bound to loopback, so its bounds are written here.
+
+- **Who can reach it.** It is compiled only into DEBUG and Demo builds, and listens only while the
+  person has turned the Performance Monitor on (off by default, `devswitch.perf.monitor`) and the app
+  is in front. A peer whose address is not private (loopback, link-local, RFC 1918, 100.64.0.0/10,
+  fc00::/7, fe80::/10) is closed before a byte is read, and it never listens on the cellular
+  interface. It advertises nothing (no Bonjour): the person reads the address off the Settings page.
+  A first bind never asks for address reuse, so no other app can share the port; a rebind of the
+  port it listened on in the last minute (the app came back from the background) asks for reuse,
+  as the loopback listeners above do, so the dashboard keeps its address.
+- **Which requests it takes.** The `Host` must name the phone by an address, `localhost`, a
+  one-word name, a `.local` name or a tailnet's `.ts.net` name: a DNS-rebinding page names its own
+  site and is refused, so a page of another site can neither read the numbers nor start the bench.
+- **What it answers.** GET: the monitor's numbers (CPU, memory, frames, stalls, the Workspaces
+  list's counts and layout shifts), the phone's model, iOS version and the build's bundle id and
+  version, the stress bench's runs, and, for a main thread held 12 ms or more, the names of the
+  functions it was running (the app's and the system's code symbols, or a system library's name
+  and a place in it, never an argument or a value), with those holds added up by the app's
+  innermost function on the stack. No workspace, title, chat, path, account or token: an event's detail names a row only
+  when it is one of the bench's own fake rows.
+- **What it does.** POST starts or stops the Workspaces stress bench, which lists a fake Mac's rows
+  in the app and sends nothing to a real Mac. A POST needs the `X-Cmux-Perf` header: a page of
+  another site cannot send it without a CORS preflight, and the server answers no preflight. A POST
+  that carries an `Origin` other than the server's own is refused too.
+- **Limits.** A request is at most 16 KiB and one connection answers one request, with no body
+  read. There is no authentication beyond the above: anyone on the same private network can read
+  the numbers and start the bench while the monitor is on. That is the reason it is off by default
+  and absent from Release, TestFlight and App Store builds.
+
 ## Notification replies: the mailbox, sealed pushes and terminal input (`feat-cmux-next-ios-push-fallback`)
 
 Held for #13742 (`verify/notifications-trust.md`). Wire format: PROTOCOL.md

@@ -13,7 +13,11 @@ import Foundation
 /// - `offline-reason-home-<word>`: Home for that Mac, nothing kept (its empty state);
 /// - `offline-reason-several`: two Macs, one quit and one asleep: "Your Macs are offline", each
 ///   Mac's line saying its own reason;
-/// - `offline-reason-devices`: Settings → Devices, one Mac per reason and one that said nothing.
+/// - `offline-reason-devices`: Settings → Devices, one Mac per reason and one that said nothing;
+/// - `pull-one-mac-asleep`: Workspaces with two Macs, Mac Studio awake and MacBook Pro asleep with its
+///   link still open (`asleep-online`), each with its kept rows, for a pull whose read of the asleep Mac
+///   never answers (the pull rig's read, `CMUX_MOBILE_LIST_REFRESH_SECONDS`, stands in for it);
+/// - `pull-one-mac-asleep-home`: Home for that asleep Mac, its kept rows over the link still open.
 ///
 /// `<word>`: `quit`, `sleep`, `connections-off`, `signed-out`, or `asleep-online` (listed online
 /// with `sleep`: its socket is half open while it sleeps). The Macs carry no person's name.
@@ -22,7 +26,7 @@ extension DemoDriver {
 
     nonisolated static let offlineReasonNames: Set<String> = Set(
         offlineReasonWords.flatMap { ["offline-reason-\($0)", "offline-reason-home-\($0)"] }
-            + ["offline-reason-several", "offline-reason-devices"]
+            + ["offline-reason-several", "offline-reason-devices", "pull-one-mac-asleep", "pull-one-mac-asleep-home"]
     )
 
     /// The Mac as the service would list it for a scene's word.
@@ -51,7 +55,19 @@ extension DemoDriver {
                 return team
             }
         }
+        let awake = MacDevice(id: "mac-studio", name: "Mac Studio", isOnline: true, lastSeenAt: now)
         switch name {
+        case "pull-one-mac-asleep":
+            setMacs([awake, mac("mbp", "MacBook Pro", "asleep-online", minutesAgo: 2)])
+            shell.tab = .workspaces
+        case "pull-one-mac-asleep-home":
+            MacHomeFeed.shared.seedStressRows(count: 6, macID: "mbp", pinned: 2)
+            setMacs([awake, mac("mbp", "MacBook Pro", "asleep-online", minutesAgo: 2)])
+            store.tracksMacData = true
+            // A sleeping Mac's link can stay open with nothing answering on it.
+            store.macConnection["mac-studio"] = .connected
+            store.macConnection["mbp"] = .connected
+            shell.tab = .home
         case "offline-reason-several":
             setMacs([mac("mac-studio", "Mac Studio", "quit", minutesAgo: 5), mac("mbp", "MacBook Pro", "sleep", minutesAgo: 120)])
             shell.tab = .workspaces

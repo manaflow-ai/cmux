@@ -1049,6 +1049,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextPages",
                 "CmuxNextSettings",
                 "CmuxNextWakeups",
+                .product(name: "CmuxAgentCursorKit", package: "CmuxAgentCursorKit"),
             ],
             resources: [
                 .process("Resources"),

@@ -230,7 +230,6 @@ class ChecksJobStructure(unittest.TestCase):
         "Tests inject their notification center",
         "String tables (21 languages)",
         "Module resource bundles",
-        "Phone lane field allowlist",
         "Stale scheme PCM cleanup",
         "Script tests (pin-cmux-tui, embed-cef, ensure-cef store)",
         "Ghostty resources bundle",

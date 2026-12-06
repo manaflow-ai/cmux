@@ -91,6 +91,17 @@ public final class ChiefSession {
     /// Whether ``engineReport`` came from this connection (false: the copy
     /// kept from an earlier one, shown while the Mac's Chief can't answer).
     public private(set) var engineReportIsCurrent = false
+    /// The AI services what the person sends this Chief goes to, from ``engineReport``
+    /// (``ChiefAIConsent`` names them before a send): unknown until the phone has read the
+    /// Mac's engine once.
+    public var aiProviders: ChiefAIProviders {
+        if engineReport == nil, backend is ReviewDemoChiefBackend { return ChiefAIProviders(ReviewDemoChiefBackend.engineReport) }
+        #if DEBUG
+        // The mock Chief has no Mac to read: it reports the engine a launch picks.
+        if engineReport == nil, backend is ChiefMockBackend { return ChiefAIProviders(ChiefMockBackend.engineReport) }
+        #endif
+        return ChiefAIProviders(engineReport)
+    }
     /// Why the newest engine read failed (or came back without models); nil
     /// once a read listed them.
     public private(set) var engineProblem: ChiefEngineProblem?

@@ -1,5 +1,6 @@
-import type { MachineEnvUpdate } from "@cloud-ts/protocol/ext/model-route";
+import type { MachineDirectClear, MachineDirectLogin, MachineEnvUpdate } from "@cloud-ts/protocol/ext/model-route";
 import { MODEL_ROUTE_ENV_KEYS, MODEL_ROUTE_NS } from "@cloud-ts/protocol/ext/model-route";
+import { modelDirect } from "../model-direct.ts";
 import { modelProxy } from "../model-proxy.ts";
 import type { MachineExt } from "./types.ts";
 
@@ -11,7 +12,19 @@ import type { MachineExt } from "./types.ts";
  */
 export const modelRouteExt: MachineExt = {
   ns: MODEL_ROUTE_NS,
+  init(api) {
+    modelDirect.onNeeded = (body) => api.send({ op: "ext", ns: MODEL_ROUTE_NS, type: "direct.needed", body });
+  },
+  // A session whose calls go from this machine itself is pointed at this process's relay (model-direct.ts).
+  beforeSessionStart(opts) {
+    const env = modelDirect.env(opts.env);
+    return env === opts.env ? undefined : { env };
+  },
+  shutdown: () => modelDirect.stop(),
   handle(msg, api) {
+    // A login for one thread's direct calls: memory only, and nothing of it is answered or logged.
+    if (msg.type === "direct") return modelDirect.set((msg.body ?? {}) as MachineDirectLogin);
+    if (msg.type === "direct.clear") return modelDirect.clear(String((msg.body as MachineDirectClear | undefined)?.threadId));
     if (msg.type !== "env") throw new Error(`unknown ${MODEL_ROUTE_NS} message ${msg.type}`);
     const set = (msg.body as MachineEnvUpdate | undefined)?.set ?? {};
     const applied: string[] = [];

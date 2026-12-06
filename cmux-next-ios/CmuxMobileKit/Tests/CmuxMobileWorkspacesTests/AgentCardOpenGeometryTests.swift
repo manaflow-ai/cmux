@@ -115,8 +115,8 @@ import UIKit
         /// TabsKit's accessory padding: the toolbar capsule's top (`ToolbarLayout.make`: the
         /// bottom less max(safe bottom, 20) less the 48 pt control) plus 8.
         var accessoryBottom: CGFloat { max(insets.bottom, 20) + 48 + 8 }
-        /// The card shows the page's top this tall (`AgentTabCard.cardAspect`).
-        var cardHeight: CGFloat { min(size.height, size.width * AgentTabCard.cardAspect) }
+        /// The card shows the page's top this tall (TabsKit's iPhone card, `tabsKitCardAspect`).
+        var cardHeight: CGFloat { min(size.height, size.width * 249.3 / 177) }
 
         func show(_ view: some View) { host.rootView = AnyView(view) }
 

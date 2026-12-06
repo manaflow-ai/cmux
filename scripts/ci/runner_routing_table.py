@@ -673,7 +673,7 @@ def hosted_light_policy(map_path: Path = MAP_PATH, workflows: Path = WORKFLOWS) 
             measured16_pool = ("vars.LINUX_RUNNER == 'blacksmith-16vcpu-ubuntu-2404' && "
                                "fromJSON(vars.RUNNER_POOLS).linux_16")
             # A retry may read the ephemeral LINUX_RUNNER mirror, bounded to Blacksmith labels
-            # (tests/test_ci_runner_pool_reconcile.py), then the overflow switch's failover
+            # (main's tests/test_ci_runner_pool_reconcile.py), then the overflow switch's failover
             # (tests/test_ci_blacksmith_linux_failover.py), then the retry size.
             if tail and EPHEMERAL_MIRROR_TERM.fullmatch(tail[0]):
                 tail = tail[1:]
@@ -780,7 +780,7 @@ def check(map_path: Path = MAP_PATH, workflows: Path = WORKFLOWS) -> list[str]:
             problems.append(
                 f"{job.key} is class {entry['class']!r}, which runs on Linux runners: "
                 f"{spec['description']} Move the job to a Linux runner "
-                f"(fromJSON(needs.runners.outputs.map).linux, via resolve-runners.yml)."
+                f"(cmux-linux)."
             )
         elif spec["needs"] == "macos" and entry.get("linux_followup"):
             problems.append(f"{job.key}: class {entry['class']!r} needs macOS; remove its linux_followup")

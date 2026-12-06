@@ -16,8 +16,8 @@ import XCTest
 /// - the toast waits the shared 10 s bound (`QuietStatusGate.threshold`; it has nothing to tap): no look
 ///   shows it before 9 s, a look between 3 s and 9 s shows nothing, it shows by 13.5 s (the bound and a
 ///   busy host's slack), and it goes once the list answers; a list that answers in 4 s says nothing;
-/// - the toast is at the top and covers nothing: Home's list moves down by at least its height (its
-///   first pinned chat, `home.pin.stress-0`), and on Workspaces it floats above the first row's text;
+/// - the toast is at the top and covers nothing: each list moves down by at least its height (Home's
+///   first pinned chat, `home.pin.stress-0`; Workspaces' first row, since T40);
 /// - VoiceOver hears "Updating…" once while it stays up (`CMUX_MOBILE_ANNOUNCEMENT_PROBE`);
 /// - "Reconnecting…" and "Updating…" at once show only "Reconnecting…";
 /// - a pull to refresh shows only its wheel: the toast goes while the wheel turns (#74996).
@@ -315,20 +315,16 @@ final class UpdatingToastUITests: XCTestCase {
             XCTFail("\(name): no first item to place the toast against\n\(app.debugDescription)")
             return
         }
-        if page == .home {
-            // Home's list makes room for its toast (`cmuxMobileBanner`'s inset): its first pinned chat
-            // moved down by at least the toast's height.
-            if let topBefore {
-                XCTAssertGreaterThanOrEqual(firstFrame.minY - topBefore, frame.height - 1,
-                                            "\(name): the list moved \(Int(firstFrame.minY - topBefore)) pt for a \(Int(frame.height)) pt toast")
-            } else {
-                XCTFail("\(name): no look before the toast measured the first pinned chat")
-            }
+        // Both lists make room for their toast (`cmuxMobileBanner`'s inset; Workspaces' since T40, whose
+        // floating toast covered "Needs You" at large type, SPEC 7.4): at its top, the first item moved
+        // down by at least the toast's height, and the toast covers none of it.
+        if let topBefore {
+            XCTAssertGreaterThanOrEqual(firstFrame.minY - topBefore, frame.height - 1,
+                                        "\(name): the list moved \(Int(firstFrame.minY - topBefore)) pt for a \(Int(frame.height)) pt toast")
         } else {
-            // Workspaces' toast floats over the list's top, as its Reconnecting… does (SPEC 7.4: the
-            // rows stay put when it comes and goes), over the section's title: never the row's text.
-            XCTAssertLessThan(frame.maxY, firstFrame.midY, "\(name): the toast covers the first row's text")
+            XCTFail("\(name): no look before the toast measured the first item")
         }
+        XCTAssertLessThan(frame.maxY, firstFrame.midY, "\(name): the toast covers the first item's text")
         XCTAssertTrue(toast.label.contains("Updating"), "\(name): the toast says \(toast.label)")
     }
 

@@ -577,11 +577,16 @@ public struct AgentChatScreen: View {
 /// The transcript of an agent chat (follow mode, jump detection, diff
 /// pushes, demo commands). Pushed: under the system toolbar with the bottom
 /// stack in its safe area inset. In a workspace tab: full screen under the
-/// tab toolbar, with `topInset` / `bottomInset` for the chrome.
+/// tab toolbar, with `topInset` / `bottomInset` for the chrome and
+/// `leadingInset` / `trailingInset` for the screen's side bar.
 public struct AgentChatTranscript: View {
     let store: AgentChatStore
     @Bindable var surface: AgentChatSurface
     var topInset: CGFloat?
+    /// The screen's side safe-area insets in a workspace tab (iPhone Duo's vertical bar on one
+    /// side; 0 elsewhere): the rows, the find bar and the jump button keep between them.
+    var leadingInset: CGFloat = 0
+    var trailingInset: CGFloat = 0
     /// The bottom edge of the chrome over the transcript when `topInset` adds spacing under it:
     /// where the scroll indicator starts (`ScrollIndicatorEdges`).
     var chromeBottom: CGFloat?
@@ -600,12 +605,16 @@ public struct AgentChatTranscript: View {
     /// stack; the transcript places itself above it from the keyboard
     /// layout guide and the stack's reported size. `bottomInset` is unused
     /// (kept for source compatibility). `chromeBottom`: the tab chrome's bottom edge, where the
-    /// scroll indicator starts, when `topInset` adds spacing under it. `onUserScroll` receives
-    /// finger travel while the user drags (positive = finger down).
+    /// scroll indicator starts, when `topInset` adds spacing under it. `leadingInset` and
+    /// `trailingInset` are the screen's side safe-area insets (`TabsKitContentContext`), each its
+    /// own. `onUserScroll` receives finger travel while the user drags (positive = finger down).
     public init(store: AgentChatStore, surface: AgentChatSurface, topInset: CGFloat? = nil, bottomInset: CGFloat? = nil,
-                chromeBottom: CGFloat? = nil, onUserScroll: ((CGFloat) -> Void)? = nil) {
+                chromeBottom: CGFloat? = nil, leadingInset: CGFloat = 0, trailingInset: CGFloat = 0,
+                onUserScroll: ((CGFloat) -> Void)? = nil) {
         self.init(store: store, surface: surface, placement: .external, topInset: topInset, onUserScroll: onUserScroll)
         self.chromeBottom = chromeBottom
+        self.leadingInset = leadingInset
+        self.trailingInset = trailingInset
     }
 
     init(store: AgentChatStore, surface: AgentChatSurface, placement: ChatDockPlacement, topInset: CGFloat? = nil,
@@ -626,7 +635,8 @@ public struct AgentChatTranscript: View {
         let surface = surface
         let openFile = openFile
         return ChatTranscriptRepresentable(
-            placement: placement, surface: surface, topInset: topInset, chromeBottom: chromeBottom, onUserScroll: onUserScroll,
+            placement: placement, surface: surface, topInset: topInset, leadingInset: leadingInset,
+            trailingInset: trailingInset, chromeBottom: chromeBottom, onUserScroll: onUserScroll,
             isEmpty: !store.hasTurns,
             store: store,
             configureRows: { context in
@@ -650,10 +660,14 @@ public struct AgentChatTranscript: View {
             if let find = surface.find {
                 AgentChatFindBar(find: find, surface: surface, store: store)
                     .padding(.top, (topInset ?? 0) + 4)
+                    .padding(.leading, leadingInset)
+                    .padding(.trailing, trailingInset)
                     .transition(.opacity)
             } else if let navigator = surface.turnNavigator {
                 ChatTurnBar(navigator: navigator, store: store, surface: surface)
                     .padding(.top, (topInset ?? 0) + 4)
+                    .padding(.leading, leadingInset)
+                    .padding(.trailing, trailingInset)
                     .transition(.opacity)
             }
         }
@@ -1064,7 +1078,7 @@ struct UserBubble: View {
             .background(Color.cmuxMobileChatBubble, in: .rect(cornerRadius: 20, style: .continuous))
             .textSelection(.enabled)
         }
-        .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in Self.maxWidth(in: width) }
+        .horizontalContainerRelativeFrame(alignment: .trailing) { Self.maxWidth(in: $0) }
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
@@ -1329,7 +1343,7 @@ struct RetryModelChoice {
     static let title = "Retry with another model"
 
     var menu: some View {
-        Menu {
+        StillMenu {
             ForEach(store.retryModels) { model in
                 Button {
                     store.retry(turn, model: model.id)
@@ -1384,7 +1398,8 @@ struct AnswerActionRow: View {
             if isLast {
                 IconAction("arrow.clockwise", label: "Retry", action: retry)
             }
-            Menu {
+            // A card's picture draws its label (`StillMenu`).
+            StillMenu {
                 Section(AgentTurn.menuTimestamp(turn.endedAt ?? turn.promptAt)) {
                     Button("Copy as Markdown", systemImage: "text.document") { UIPasteboard.general.string = turn.answerMarkdown }
                     Button("Retry", systemImage: "arrow.clockwise", action: retry)

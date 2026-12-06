@@ -35,6 +35,8 @@ public struct RootView: View {
     @State private var sidebar = SidebarModel()
     /// The app's keyboard notifications, for every keyboard-pinned composer.
     @State private var keyboard = MobileKeyboardFrameTracker()
+    /// The window's layout class: a fold or unfold changes it, and the orientations follow.
+    @Environment(\.cmuxMobileLayoutClass) private var layoutClass
     @State private var launchFinished = false
     @State private var previewSweepStarted = false
     /// Live data from sign-in on (setup included); nil in mock mode.
@@ -171,15 +173,9 @@ public struct RootView: View {
         }
         .animation(theme.motion.gentle.animation.unlessReduceMotion, value: destination)
         .environment(\.mobileKeyboardFrameTracker, keyboard)
-        // A fold or unfold resizes the window with no rotation: the app's orientations follow it.
-        .onGeometryChange(for: Bool.self) { proxy in
-            let insets = proxy.safeAreaInsets
-            return ScreenSharingOrientation.isUnfolded(windowSize: CGSize(
-                width: proxy.size.width + insets.leading + insets.trailing,
-                height: proxy.size.height + insets.top + insets.bottom))
-        } action: { _ in
-            ScreenSharingOrientation.shared.foldChanged()
-        }
+        // A fold or unfold changes the window's size classes with no rotation: the app's
+        // orientations follow its layout class.
+        .onChange(of: layoutClass) { _, _ in ScreenSharingOrientation.shared.layoutChanged() }
         .environment(offeredBilling)
         // Plans follow the account: a purchase StoreKit still holds is delivered
         // for whoever signs in; sign-out forgets the old account's plan.
@@ -334,6 +330,13 @@ public struct RootView: View {
             #else
             _ = text
             #endif
+        case .devPerf(let host, let query):
+            #if DEBUG
+            log.notice("dev perf link: \(host, privacy: .public)")
+            PerfTools.shared.open(host: host, query: query)
+            #else
+            _ = (host, query)
+            #endif
         }
     }
 
@@ -474,12 +477,14 @@ public struct RootView: View {
     /// Fixes setup's steps once the account's teams are known.
     private func planSetup() {
         // The review demo's space is local: setup never waits on the Stack team list for it. Its
-        // demo Mac has no live link, so it counts as allowed (`setupApprovals`) and Connect your
-        // Mac is planned only when it is offline, as before.
+        // demo Mac has no live link, so it counts as allowed (`setupApprovals`). Connect your Mac
+        // is still planned for it, already showing "MacBook Pro is ready" with Continue
+        // (`SetupFlow`), as the review notes tell the reviewer (Aziz 2026-12-06). Presentation
+        // only: nothing dials, pairs or asks a Mac for that account.
         guard auth.teamList.isLoaded || auth.isReviewDemo, setupPlan == nil, let asksNotifications else { return }
         let count = auth.isMock || auth.isReviewDemo ? store.teams.count : auth.teamList.teams.count
         let steps = SetupFlow.plan(teamCount: count,
-                                   macReady: MacApproval.anyAllowed(setupApprovals()),
+                                   macReady: !auth.isReviewDemo && MacApproval.anyAllowed(setupApprovals()),
                                    asksNotifications: asksNotifications,
                                    sellsPlans: offeredBilling != nil,
                                    permissions: PermissionsOnboardingVariant.current())

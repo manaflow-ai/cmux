@@ -6,6 +6,7 @@ import CmuxMobileRealtime
 import CmuxMobileTerminal
 import CmuxMobileTransport
 import CmuxMobileWorkspaces
+import CmuxTabsKit
 import SwiftUI
 import UIKit
 import Observation
@@ -1028,9 +1029,10 @@ struct TerminalTabSlotCard: View {
     let insets: EdgeInsets
     @Environment(\.workspaceTabCardInsets) private var pageInsets
     @Environment(\.workspaceTabCardPrefersFrame) private var prefersFrame
+    @Environment(\.tabsKitCardAspect) private var cardAspect
 
     var body: some View {
-        TerminalTabCard(model: slot.host.model, insets: pageInsets ?? insets, prefersFrame: prefersFrame)
+        TerminalTabCard(model: slot.host.model, insets: pageInsets ?? insets, prefersFrame: prefersFrame, cardAspect: cardAspect)
             .id(ObjectIdentifier(slot.host))
     }
 }

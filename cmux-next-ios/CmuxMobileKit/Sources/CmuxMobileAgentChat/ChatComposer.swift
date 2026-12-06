@@ -567,8 +567,8 @@ struct ChatComposer: View {
     }
 
     /// The Mac's agents other than the chat's, in its order, as its own picker lists every harness
-    /// (`ComposerPickers.tsx`): each a submenu of its models. One a phone can't start shows
-    /// disabled with the Mac's reason. Before the first message a pick makes it the chat's agent;
+    /// (`ComposerPickers.tsx`): each a submenu of its models. One the Mac can't run now (its
+    /// launcher's `unavailable`) shows disabled with the Mac's reason. Before the first message a pick makes it the chat's agent;
     /// in a started chat it opens a new chat on that agent, as the Mac's `chat.new {harness}`.
     @ViewBuilder private var otherAgentsSection: some View {
         if let agentSwitch {
@@ -586,7 +586,7 @@ struct ChatComposer: View {
     @ViewBuilder private func otherAgentRow(_ agent: AgentHarnessChoice, _ agentSwitch: ChatAgentSwitch) -> some View {
         let models = AgentNewChatChoices.models(of: agent)
         if let reason = agent.unavailableReason {
-            // The Mac's words for why a phone can't start it (acpmux `remote.reason`).
+            // The Mac's words for why its launcher can't run now (acpmux `unavailable`).
             Button {} label: {
                 Text(agent.name)
                 Text(reason)
@@ -618,10 +618,8 @@ struct ChatComposer: View {
         }
     }
 
-    /// ACP `session/set_mode` over the link. The Mac accepts from the phone only the modes that
-    /// still ask before running tools, and the harness's Full access mode when this phone's
-    /// Full-access setting covers it (`ACPMode.phoneChoices`); a refused one comes back as the
-    /// chat's error line.
+    /// ACP `session/set_mode` over the link: every mode the agent offers, as the Mac's menu lists
+    /// them. The Mac decides the switch; a refusal it sends comes back as the chat's error line.
     private var modeSubmenu: some View {
         Menu {
             ForEach(store.modes) { mode in

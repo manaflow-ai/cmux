@@ -1955,7 +1955,10 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   # log is the build's own. A clear the helper refuses leaves no clean retry, and the second build is the last,
   # whatever it says. Any other failure is the verdict. Tested by tests/test_ios_sim_warm_dd.py (ci-guards.yml).
   kit_xcb=(-scheme CmuxMobileKit-Package -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO
-    -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet ${kit_only[@]+"${kit_only[@]}"})
+    -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet)
+  # The products and iPhone without the filter: the measured pass below adds its own -only-testing ids.
+  kit_xcb_products=("${kit_xcb[@]}")
+  kit_xcb+=(${kit_only[@]+"${kit_only[@]}"})
   kit_build_t0=$SECONDS
   compile_open "CmuxMobileKit tests, build-for-testing"
   for kit_try in 1 2; do
@@ -1991,6 +1994,16 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
     (cd cmux-next-ios/CmuxMobileKit && env ${kit_env[@]+"${kit_env[@]}"} xcodebuild test-without-building "${kit_xcb[@]}" \
       -resultBundlePath "$work/kit.xcresult") >>"$work/test.log" 2>&1 || test_status=$?
     kit_test_s=$((SECONDS - kit_test_t0))
+    # The tests that read the main thread's CPU time (CMUX_KIT_MEASURED_ALONE) run after the rest, alone, when the
+    # filter selects them: beside the other @MainActor suites their frames measured those suites' work too (T43).
+    # Same products and iPhone, no build; their own result bundle (kit-measured-*), lines in SUMMARY.md.
+    kit_measured_status=0
+    : > "$work/kit-measured.txt"
+    (cd cmux-next-ios/CmuxMobileKit && python3 -I ../../scripts/ci/ios_kit_measured_alone.py run \
+      --result "$work/kit-measured.xcresult" --summary "$work/kit-measured.txt" ${kit_only[@]+"${kit_only[@]}"} -- \
+      xcodebuild test-without-building "${kit_xcb_products[@]}") >"$work/test-measured.log" 2>&1 || kit_measured_status=$?
+    while IFS= read -r line || [[ -n "$line" ]]; do note "$line"; done < "$work/kit-measured.txt"
+    [[ $test_status -ne 0 ]] || test_status=$kit_measured_status
   else
     tail -60 "$work/test.log"
   fi
@@ -2019,9 +2032,13 @@ for root in json.load(sys.stdin).get("testNodes", []):
 ' > "$out/test-failures.txt" 2>/dev/null || true
   cat "$out/test-failures.txt"
   keep_test_logs "$work/test.log" "$work/kit.xcresult" kit
+  [[ ! -d "$work/kit-measured.xcresult" ]] || keep_test_logs "$work/test-measured.log" "$work/kit-measured.xcresult" kit-measured
   # -only-testing that names no test (a suite in another target, a typo) runs nothing and exits 0:
-  # a filtered run that selected no test fails, naming the filter (ios_sim_test_filter.py).
-  if [[ ${#kit_only[@]} -gt 0 ]] && ! python3 -I scripts/ci/ios_sim_test_filter.py "$out/kit-tests.json" "${kit_only[@]}" | tee "$out/kit-filter.txt"; then
+  # a filtered run that selected no test fails, naming the filter (ios_sim_test_filter.py). A measured test runs in
+  # its own pass (skipped in the main one), so that pass's tree counts too.
+  kit_trees=("$out/kit-tests.json")
+  [[ ! -f "$out/kit-measured-tests.json" ]] || kit_trees+=(--also "$out/kit-measured-tests.json")
+  if [[ ${#kit_only[@]} -gt 0 ]] && ! python3 -I scripts/ci/ios_sim_test_filter.py "${kit_trees[@]}" "${kit_only[@]}" | tee "$out/kit-filter.txt"; then
     note "- kit filter selected no test: $(tr '\n' ' ' < "$out/kit-filter.txt")"
     [[ $test_status -ne 0 ]] || test_status=1
   fi

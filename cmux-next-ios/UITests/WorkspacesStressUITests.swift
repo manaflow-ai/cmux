@@ -63,6 +63,20 @@ final class WorkspacesStressUITests: XCTestCase {
     @MainActor func testLandingsLive() { landings(live: true) }
     @MainActor func testAzizPace() { azizPace(live: false) }
     @MainActor func testAzizPaceLive() { azizPace(live: true) }
+    @MainActor func testBenchAziz() {
+        bench("aziz", agents: 40, rows: 545, titleHz: 2, addSeconds: 1, closeSeconds: 3, moveSeconds: 4, burst: 0)
+    }
+    @MainActor func testBenchWorst() {
+        bench("worst", agents: 500, rows: 10_000, titleHz: 3, addSeconds: 0.5, closeSeconds: 1, moveSeconds: 1, burst: 300)
+    }
+    /// The same with live structure on (rows slide to their new places under a moving list), as
+    /// his phone runs it.
+    @MainActor func testBenchAzizLive() {
+        bench("aziz-live", agents: 40, rows: 545, titleHz: 2, addSeconds: 1, closeSeconds: 3, moveSeconds: 4, burst: 0, live: true)
+    }
+    @MainActor func testBenchWorstLive() {
+        bench("worst-live", agents: 500, rows: 10_000, titleHz: 3, addSeconds: 0.5, closeSeconds: 1, moveSeconds: 1, burst: 300, live: true)
+    }
 
     enum Speed: String {
         case slow, medium, fast
@@ -103,7 +117,8 @@ final class WorkspacesStressUITests: XCTestCase {
     @MainActor
     /// `agents` working agents over `rows` workspaces, titles changing `titleHz` a second each, a new
     /// workspace every `addSeconds`.
-    private func launch(agents: Int = 8, rows: Int = 120, titleHz: Int = 3, addSeconds: Int = 1, live: Bool = false) -> (XCUIApplication, XCUIElement, XCUIElement) {
+    private func launch(agents: Int = 8, rows: Int = 120, titleHz: Int = 3, addSeconds: Double = 1, closeSeconds: Double = 0,
+                        moveSeconds: Double = 0, burst: Int = 0, live: Bool = false) -> (XCUIApplication, XCUIElement, XCUIElement) {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         if live { app.launchEnvironment["CMUX_MOBILE_LIST_LIVE_STRUCTURE"] = "1" }
@@ -116,6 +131,9 @@ final class WorkspacesStressUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_ROWS"] = "\(rows)"
         app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_TITLE_HZ"] = "\(titleHz)"
         app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_ADD_SECONDS"] = "\(addSeconds)"
+        if closeSeconds > 0 { app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_CLOSE_SECONDS"] = "\(closeSeconds)" }
+        if moveSeconds > 0 { app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_MOVE_SECONDS"] = "\(moveSeconds)" }
+        if burst > 0 { app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_BURST"] = "\(burst)" }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
         app.launch()
         let choose = app.scrollViews["setup.teams.choose"]
@@ -253,6 +271,92 @@ final class WorkspacesStressUITests: XCTestCase {
             + "\"raw\":\"\(reading.raw)\",\"list\":\"\(listCounts)\"}"
         edgeNote(line, name)
         print("WORKSPACES \(name) \(line)")
+    }
+
+    /// The stress bench's loads (Settings > Developer > Performance: "Aziz's Mac" and "Worst case")
+    /// under his flings, far enough that the list's pages turn over both ways: 30 flings down the
+    /// list, 24 back up, his recorded session, then down again and a tap on the status bar. The
+    /// Mac adds, closes and moves workspaces throughout, as the bench does.
+    ///
+    /// The list shows a window of pages of 100 workspaces. A page that comes or goes is off screen,
+    /// so the rows on screen must stay where they are (`pageShifts=0`), a change of pages must
+    /// never leave the list showing other rows (`pageLost=0`), and the tap on the status bar must
+    /// scroll to the top, not cut to it (`topAnimated`). His recordings of 2026-12-04 showed the
+    /// list a page off for the rest of a coast, pushed to its last rows, and a cut to the top.
+    @MainActor
+    private func bench(_ load: String, agents: Int, rows: Int, titleHz: Int, addSeconds: Double, closeSeconds: Double,
+                       moveSeconds: Double, burst: Int, live: Bool = false) {
+        let (app, list, watch) = launch(agents: agents, rows: rows, titleHz: titleHz, addSeconds: addSeconds,
+                                        closeSeconds: closeSeconds, moveSeconds: moveSeconds, burst: burst, live: live)
+        defer { app.terminate() }
+        let name = "WSBENCH-\(load)"
+        Thread.sleep(forTimeInterval: 4)
+        let frame = list.frame
+        var strategy: AzizFlings.Strategy?
+        for candidate in [AzizFlings.Strategy.manyPaths, .eachFling, .onePath] {
+            let before = read(watch)
+            let trial = AzizFlings.play([AzizFlings.calibration], in: frame, strategy: candidate)
+            Thread.sleep(forTimeInterval: 1.5)
+            let after = read(watch)
+            if trial != nil, after.value("flings") - before.value("flings") >= 3, after.value("liftMax") > max(800, before.value("liftMax")) {
+                strategy = candidate
+                break
+            }
+        }
+        func counts() -> String { (list.value as? String) ?? "" }
+        func count(_ key: String) -> Int {
+            for part in counts().split(separator: " ") where part.hasPrefix(key + "=") { return Int(part.dropFirst(key.count + 1)) ?? 0 }
+            return 0
+        }
+        let fast = [3000.0, 3600, 4200, 4800, 4800, 4800]
+        let down = AzizFlings.Burst(deeper: true, every: 0.3, speeds: fast, pause: 0.8)
+        let up = AzizFlings.Burst(deeper: false, every: 0.3, speeds: fast, pause: 0.8)
+        var phases: [String] = []
+        func phase(_ what: String, _ bursts: [AzizFlings.Burst]) {
+            let played = AzizFlings.play(bursts, in: frame, strategy: strategy ?? .eachFling)
+            if played == nil {
+                for burst in bursts { for _ in burst.speeds { if burst.deeper { list.swipeUp(velocity: .fast) } else { list.swipeDown(velocity: .fast) } } }
+            }
+            // The last fling's coast, and the list at rest after it.
+            Thread.sleep(forTimeInterval: 2.5)
+            let reading = read(watch)
+            phases.append("\(what):shifted\(reading.shifted),max\(reading.maxShift),\(counts().replacingOccurrences(of: " ", with: ","))")
+            edgeShot(app, "\(name)-\(what)")
+        }
+        phase("down", Array(repeating: down, count: 5))
+        // Slowly back up across the starts of the pages just passed: where his recording of
+        // 2026-12-04 went blank and came to rest at the list's last rows.
+        let crawl = AzizFlings.Burst(deeper: false, every: 0.45, speeds: [500, 700, 900, 700, 500, 900], pause: 0.6)
+        phase("crawl-up", Array(repeating: crawl, count: 6))
+        phase("up", Array(repeating: up, count: 4))
+        phase("session", AzizFlings.session)
+        phase("down-again", Array(repeating: down, count: 3))
+        // A tap on the status bar, pages below the list's top.
+        let jumpsBefore = count("topJumps")
+        let bar = XCUIApplication(bundleIdentifier: "com.apple.springboard").statusBars.firstMatch
+        if bar.waitForExistence(timeout: 2) { bar.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.02)).tap() }
+        Thread.sleep(forTimeInterval: 0.15)
+        edgeShot(app, "\(name)-top-on-the-way")
+        Thread.sleep(forTimeInterval: 2)
+        edgeShot(app, "\(name)-top")
+        let reading = read(watch)
+        let listCounts = counts()
+        let jumps = count("topJumps") - jumpsBefore
+        let line = "{\"case\":\"bench-\(load)\",\"samples\":\(reading.samples),\"shifted\":\(reading.shifted),\"maxShift\":\(reading.maxShift),"
+            + "\"pages\":\(count("pages")),\"pageShifts\":\(count("pageShifts")),\"pageShiftMax\":\(count("pageShiftMax")),"
+            + "\"pageLost\":\(count("pageLost")),\"topJumps\":\(jumps),\"topAnimated\":\(count("topAnimated")),"
+            + "\"pageAsks\":\(count("pageAsks")),\"pageRecovers\":\(count("pageRecovers")),\"pageWalls\":\(count("pageWalls")),"
+            + "\"phases\":\"\(phases.joined(separator: " "))\",\"raw\":\"\(reading.raw)\",\"list\":\"\(listCounts)\"}"
+        edgeNote(line, name)
+        print("WORKSPACES \(name) \(line)")
+        XCTAssertEqual(app.state, .runningForeground, "\(name): the app stopped")
+        XCTAssertGreaterThan(count("pages"), 4, "\(name): the flings did not turn the list's pages over (\(listCounts))")
+        XCTAssertEqual(count("pageLost"), 0, "\(name): a change of pages left the list showing other rows (\(listCounts))")
+        XCTAssertEqual(count("pageShifts"), 0,
+                       "\(name): a change of pages moved the rows on screen, up to \(count("pageShiftMax")) pt (\(listCounts))")
+        XCTAssertEqual(count("pageRecovers"), 0, "\(name): the list was found past its last row with none on screen (\(listCounts))")
+        XCTAssertGreaterThan(jumps, 0, "\(name): the tap on the status bar did not bring the first page back (\(listCounts))")
+        XCTAssertEqual(count("topAnimated"), count("topJumps"), "\(name): a tap on the status bar cut to the top (\(listCounts))")
     }
 
     /// Deep in the list, a finger lands again and again (`testLandingsLive`).

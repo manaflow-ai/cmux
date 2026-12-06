@@ -24,6 +24,8 @@ export type HarnessChoice = {
     fast?: boolean;
     inlineFast?: boolean;
     release?: string;
+    /** The Cloud plan's included model: its note, and its row leads (cloudV2Inference.ts). */
+    included?: string;
   }[];
   unavailable?: string;
   acpmuxHarness?: string;

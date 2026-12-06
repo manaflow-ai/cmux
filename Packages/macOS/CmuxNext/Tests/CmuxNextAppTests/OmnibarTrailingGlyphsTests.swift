@@ -175,9 +175,10 @@ import Testing
     /// The star's hover plate is Helium's (Lucas 2026-11-18: "we should show a more promiment hover, and bigger container.
     /// this is how helium does it match it 1:1"; measured from his screenshot at 2x): a square the bar's height less 2 pt
     /// on each side, as far from the bar's trailing edge as from its top, rounded a quarter of its side with circular
-    /// corners. 24 pt with 6 pt corners on Compact's 28 pt bar. Default's is 28 pt on its 30 pt bar, Compact's padding
-    /// around its 16 pt star (Lucas 2026-11-18: "they seem to be quite big? ... don't have an insane amount of padding").
-    @Test(arguments: [(DensityPreset.compact, CGFloat(24)), (.cozy, 28)])
+    /// corners. 24 pt with 6 pt corners on Compact's 28 pt bar. Default's is 28 pt on its own 34 pt bar, Compact's padding
+    /// around its 16 pt star (Lucas 2026-11-18: "they seem to be quite big? ... don't have an insane amount of padding"),
+    /// and keeps that 3 pt from the bar's top and bottom on the bar a tab tall: 24 pt on 30 (2026-12-05, `OmnibarPointerStarGapTests`).
+    @Test(arguments: [(DensityPreset.compact, CGFloat(24)), (.cozy, 24)])
     func theStarsPlateIsHeliums(preset: DensityPreset, side: CGFloat) throws {
         let design = DesignSettings.shared
         let saved = design.densityTokens

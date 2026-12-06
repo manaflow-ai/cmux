@@ -351,12 +351,6 @@
       "title" : "Chat Presentation",
       "type" : "string"
     },
-    "agentPane.display.promptCoach" : {
-      "default" : true,
-      "description" : "After a chat with many corrections, shows a better first prompt.",
-      "title" : "Prompt Coach",
-      "type" : "boolean"
-    },
     "agentPane.display.queueing" : {
       "default" : true,
       "description" : "On, Send and ⌘Return queue a prompt sent while a turn runs, and Return steers it into the turn. Off, every send steers, so nothing waits.",
