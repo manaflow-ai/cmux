@@ -58,6 +58,11 @@
 //! `owner.slack` and `owner.slack_awake` are Settings' Slack page: the connection, its install
 //! link, a bot of the person's own and a Chief's Slack awake time (`slack.rs`).
 //!
+//! `owner.account` is the Cloud control plane's four account routes (`args.method`, `args.path`:
+//! the plan's included models, the data tier's switch, the account's usage and a credit pack's
+//! payment page), on Cloud's mount of the API: it answers `{status, body}` for every status, and
+//! the app reads a refusal ([`account`]).
+//!
 //! An answer is `Ok(body)` or a [`Failure`]; [`answer_line`] writes `{"ok": true, "body": B}` or
 //! `{"ok": false, "error": E}`, where `E.kind` is `timed_out` (with `path`), `transport`
 //! (`message`), `no_backend`, `http` (`status`, `code`, `message`, `action`, `trace_id`),
@@ -76,6 +81,7 @@
 
 #![cfg(unix)]
 
+mod account;
 mod artifacts;
 pub mod auto_sessions;
 pub mod background;
@@ -198,6 +204,7 @@ pub async fn perform(request: &Request, tail: Zeroizing<Vec<u8>>) -> Result<Valu
         "owner.acpmux_keyed_start" => owner::keyed_start(&http, args, tail).await,
         "owner.slack" => slack::slack(&http, args).await,
         "owner.slack_awake" => slack::slack_awake(&http, args).await,
+        "owner.account" => account::run(&http, args).await,
         "owner.turn_checkpoint" | "owner.turn_rewind" | "owner.turns" => {
             turns::run(&http, request.call.as_str(), args).await
         }
@@ -239,7 +246,7 @@ pub fn answer_line(result: &Result<Value, Failure>) -> String {
 }
 
 /// Every call [`perform`] answers.
-pub const CALLS: [&str; 54] = [
+pub const CALLS: [&str; 55] = [
     "vm.scp_endpoint",
     "vm.agent_key_create",
     "vm.tunnel_enroll",
@@ -279,6 +286,7 @@ pub const CALLS: [&str; 54] = [
     "owner.github_clone_token",
     "owner.slack",
     "owner.slack_awake",
+    "owner.account",
     "owner.turn_checkpoint",
     "owner.turn_rewind",
     "owner.turns",

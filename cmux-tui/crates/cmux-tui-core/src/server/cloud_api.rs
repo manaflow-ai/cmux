@@ -73,6 +73,7 @@ pub(super) const fn handles(operation: ResourceOperation) -> bool {
             | Op::CloudOwnerGithubCloneToken
             | Op::CloudOwnerSlack
             | Op::CloudOwnerSlackAwake
+            | Op::CloudOwnerAccount
             | Op::CloudOwnerTurnCheckpoint
             | Op::CloudOwnerTurnRewind
             | Op::CloudOwnerTurns

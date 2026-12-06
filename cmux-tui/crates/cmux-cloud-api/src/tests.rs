@@ -2271,5 +2271,6 @@ mod turn_checkpoints {
 mod fork_runs;
 mod machine_fork;
 
+mod account;
 mod slack;
 mod vm_agent_key;
