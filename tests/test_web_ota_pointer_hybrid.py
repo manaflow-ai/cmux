@@ -202,6 +202,184 @@ class HybridSignTest(unittest.TestCase):
         verify = self.script("verify", "--pointer", str(out), "--keys", str(keys))
         self.assertNotEqual(verify.returncode, 0)
 
+    def _make_keypair(self, tag: str) -> tuple[Path, Path, str, bytes, str, bytes]:
+        ed = self.tmp / f"ed-{tag}.pem"
+        pq = self.tmp / f"pq-{tag}.pem"
+        self.run_openssl("genpkey", "-algorithm", "ed25519", "-out", str(ed))
+        self.run_openssl("genpkey", "-algorithm", "ML-DSA-87", "-out", str(pq))
+        ed_raw = self.run_openssl("pkey", "-in", str(ed), "-pubout", "-outform", "DER")[len(ED25519_SPKI_PREFIX):]
+        pq_raw = self.run_openssl("pkey", "-in", str(pq), "-pubout", "-outform", "DER")[-2592:]
+        return (ed, pq, hashlib.sha256(ed_raw).hexdigest()[:16], ed_raw,
+                hashlib.sha256(pq_raw).hexdigest()[:16], pq_raw)
+
+    def test_cross_key_classical_downgrade_refused_when_any_key_requires_pq(self) -> None:
+        ed2, _, ed2_id, ed2_raw, _, _ = self._make_keypair("s2")
+        keys_path = self.tmp / "keys-mixed.json"
+        keys_path.write_text(json.dumps({"keys": [
+            {"id": self.ed_id, "ed25519": base64.b64encode(self.ed_raw).decode(),
+             "ml_dsa_87": {"id": self.pq_id, "key": base64.b64encode(self.pq_raw).decode(), "required": True}},
+            {"id": ed2_id, "ed25519": base64.b64encode(ed2_raw).decode()},
+        ]}))
+        ed2_only = self.tmp / "keys-ed2.json"
+        ed2_only.write_text(json.dumps({"keys": [{"id": ed2_id, "ed25519": base64.b64encode(ed2_raw).decode()}]}))
+        out = self.tmp / "ed2-classical.json"
+        res = self.script("sign", "--payload", str(self.payload), "--key", str(ed2), "--keys", str(ed2_only),
+                          "--out", str(out))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        verify = self.script("verify", "--pointer", str(out), "--keys", str(keys_path))
+        self.assertNotEqual(verify.returncode, 0, "classical-only sibling key must be refused when keyring requires PQ")
+
+    def test_bad_ml_dsa_signature_never_falls_through_to_second_key(self) -> None:
+        ed2, _, ed2_id, ed2_raw, _, _ = self._make_keypair("ft")
+        keys_path = self.tmp / "keys-ft.json"
+        keys_path.write_text(json.dumps({"keys": [
+            {"id": self.ed_id, "ed25519": base64.b64encode(self.ed_raw).decode(),
+             "ml_dsa_87": {"id": self.pq_id, "key": base64.b64encode(self.pq_raw).decode(), "required": False}},
+            {"id": ed2_id, "ed25519": base64.b64encode(ed2_raw).decode()},
+        ]}))
+        result, out = self.sign(keys_path, "--extra-key", str(ed2), "--pq-key", str(self.pq))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        envelope = json.loads(out.read_text())
+        for entry in envelope["signatures"]:
+            if entry["key_id"] == self.pq_id:
+                sig = bytearray(base64.b64decode(entry["sig"]))
+                sig[7] ^= 1
+                entry["sig"] = base64.b64encode(bytes(sig)).decode()
+        out.write_text(json.dumps(envelope))
+        verify = self.script("verify", "--pointer", str(out), "--keys", str(keys_path))
+        self.assertNotEqual(verify.returncode, 0, "bad PQ signature must not fall through to sibling classical key")
+        # Also when the tampered PQ partner's paired classical key is absent.
+        envelope["signatures"] = [s for s in envelope["signatures"] if s["key_id"] != self.ed_id]
+        out.write_text(json.dumps(envelope))
+        verify2 = self.script("verify", "--pointer", str(out), "--keys", str(keys_path))
+        self.assertNotEqual(verify2.returncode, 0, "bad PQ signature must fail closed even without its paired Ed25519 entry")
+
+    def test_encoding_duplicate_keys_alg_and_signature_count_checks(self) -> None:
+        keys = self.keys(required=None)
+        result, out = self.sign(keys)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        envelope = json.loads(out.read_text())
+        # Non-null alg on an Ed25519 entry must be refused.
+        bad_alg = json.loads(json.dumps(envelope))
+        bad_alg["signatures"][0]["alg"] = "ed25519-bogus"
+        p = self.tmp / "bad-alg.json"
+        p.write_text(json.dumps(bad_alg))
+        self.assertNotEqual(self.script("verify", "--pointer", str(p), "--keys", str(keys)).returncode, 0)
+        # Duplicate key_id in signatures must be refused.
+        dup_id = json.loads(json.dumps(envelope))
+        dup_id["signatures"].append(dict(dup_id["signatures"][0]))
+        p = self.tmp / "dup-id.json"
+        p.write_text(json.dumps(dup_id))
+        self.assertNotEqual(self.script("verify", "--pointer", str(p), "--keys", str(keys)).returncode, 0)
+        # Duplicate JSON key in envelope must be refused.
+        raw_dup = '{"schema":1,"payload":"' + envelope["payload"] + '","payload":"' + envelope["payload"] + '","signatures":' + json.dumps(envelope["signatures"]) + '}'
+        p = self.tmp / "dup-json.json"
+        p.write_text(raw_dup)
+        self.assertNotEqual(self.script("verify", "--pointer", str(p), "--keys", str(keys)).returncode, 0)
+        # Excess signature count must be refused.
+        flood = json.loads(json.dumps(envelope))
+        flood["signatures"] = [{"key_id": f"{i:016x}", "sig": "AAAA"} for i in range(40)] + flood["signatures"]
+        p = self.tmp / "flood.json"
+        p.write_text(json.dumps(flood))
+        self.assertNotEqual(self.script("verify", "--pointer", str(p), "--keys", str(keys)).returncode, 0)
+        # Non-canonical base64 (non-zero trailing pad bits) on keys/payload must be refused.
+        bad_b64 = json.loads(json.dumps(envelope))
+        # "e30=" is "{}" (valid); "e31=" has non-zero unused bits and decodes to b"{}" without canonical check.
+        bad_b64["payload"] = "e31="
+        p = self.tmp / "noncanon.json"
+        p.write_text(json.dumps(bad_b64))
+        self.assertNotEqual(self.script("verify", "--pointer", str(p), "--keys", str(keys)).returncode, 0)
+
+    def test_multi_slot_ml_dsa_partners_and_concatenated_env_pem(self) -> None:
+        _, pq2, _, _, pq2_id, pq2_raw = self._make_keypair("slot2")
+        keys_path = self.tmp / "keys-multislot.json"
+        keys_path.write_text(json.dumps({"keys": [{
+            "id": self.ed_id,
+            "ed25519": base64.b64encode(self.ed_raw).decode(),
+            "ml_dsa_87": [
+                {"id": self.pq_id, "key": base64.b64encode(self.pq_raw).decode(), "required": True},
+                {"id": pq2_id, "key": base64.b64encode(pq2_raw).decode(), "required": True},
+            ],
+        }]}))
+        env = {**self.env, "CMUX_PQ_SIGNING_KEY": self.pq.read_text() + "\n" + pq2.read_text()}
+        result, out = self.sign(keys_path, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sigs = json.loads(out.read_text())["signatures"]
+        self.assertEqual({s["key_id"] for s in sigs}, {self.ed_id, self.pq_id, pq2_id})
+        verify = self.script("verify", "--pointer", str(out), "--keys", str(keys_path))
+        self.assertEqual(verify.returncode, 0, verify.stderr)
+        # Verifying with only the second slot present must also succeed.
+        one_slot = json.loads(out.read_text())
+        one_slot["signatures"] = [s for s in one_slot["signatures"] if s["key_id"] != self.pq_id]
+        out.write_text(json.dumps(one_slot))
+        verify2 = self.script("verify", "--pointer", str(out), "--keys", str(keys_path))
+        self.assertEqual(verify2.returncode, 0, verify2.stderr)
+
+    def test_newer_upgrades_classical_current_to_hybrid_and_rejects_tampered_pq_current(self) -> None:
+        p = {"schema": 1, "channel": "every-merge", "key": "a" * 64, "archive": f"web-bundles-{'b' * 64}.tar.gz",
+             "sha256": "b" * 64, "size": 42, "outputs": "c" * 64, "abi": 2, "commit": "2" * 40,
+             "committed_at": 1_760_000_100, "published_at": 1_760_000_160}
+        self.payload.write_text(json.dumps(p))
+        result, classical = self.sign(self.keys(required=None))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        current = self.tmp / "current-classical.json"
+        classical.rename(current)
+        keys = self.keys(required=True)
+        result, hybrid_new = self.sign(keys, "--pq-key", str(self.pq))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Same build/key, but current lacks the configured ML-DSA-87 signature while new carries it: must publish (0)!
+        upgrade = self.script("newer", "--pointer", str(hybrid_new), "--keys", str(keys), "--current", str(current))
+        self.assertEqual(upgrade.returncode, 0, f"expected 0 to upgrade classical current to hybrid: {upgrade.stderr}")
+        # Current with a TAMPERED PQ signature (newer committed_at than new) must be rejected and replaced (0).
+        newer_p = {**p, "commit": "3" * 40, "key": "d" * 64, "committed_at": 1_760_000_999}
+        self.payload.write_text(json.dumps(newer_p))
+        result, bad_cur = self.sign(keys, "--pq-key", str(self.pq))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env_doc = json.loads(bad_cur.read_text())
+        for s in env_doc["signatures"]:
+            if s["key_id"] == self.pq_id:
+                raw = bytearray(base64.b64decode(s["sig"]))
+                raw[5] ^= 1
+                s["sig"] = base64.b64encode(bytes(raw)).decode()
+        tampered = self.tmp / "tampered-current.json"
+        tampered.write_text(json.dumps(env_doc))
+        replace = self.script("newer", "--pointer", str(hybrid_new), "--keys", str(keys), "--current", str(tampered))
+        self.assertEqual(replace.returncode, 0, replace.stderr)
+        self.assertIn("replacing the published pointer", replace.stderr)
+
+
+class WorkflowPqSecretWiringTest(unittest.TestCase):
+    def test_reusable_workflows_using_pq_signing_key_declare_and_receive_it(self) -> None:
+        workflows_dir = ROOT / ".github" / "workflows"
+        for wf in sorted(workflows_dir.glob("*.yml")):
+            text = wf.read_text(encoding="utf-8")
+            if "secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY" not in text:
+                continue
+            if "workflow_call:" not in text:
+                continue
+            header = text.split("\njobs:", 1)[0]
+            if "CMUX_WEB_OTA_SIGNING_KEY:" not in header:
+                continue
+            self.assertIn(
+                "CMUX_WEB_OTA_PQ_SIGNING_KEY:",
+                header,
+                f"{wf.name} declares CMUX_WEB_OTA_SIGNING_KEY in workflow_call.secrets but omits CMUX_WEB_OTA_PQ_SIGNING_KEY",
+            )
+            rel = f"./.github/workflows/{wf.name}"
+            for caller in sorted(workflows_dir.glob("*.yml")):
+                caller_text = caller.read_text(encoding="utf-8")
+                if rel not in caller_text:
+                    continue
+                for block in caller_text.split(rel)[1:]:
+                    # Bound to this caller job block (until the next top-level job under `  <id>:`).
+                    job_tail = re.split(r"\n  [A-Za-z0-9_-]+:\n", block, maxsplit=1)[0]
+                    if "CMUX_WEB_OTA_SIGNING_KEY:" in job_tail:
+                        self.assertIn(
+                            "CMUX_WEB_OTA_PQ_SIGNING_KEY:",
+                            job_tail,
+                            f"{caller.name} calls {wf.name} with CMUX_WEB_OTA_SIGNING_KEY without forwarding CMUX_WEB_OTA_PQ_SIGNING_KEY",
+                        )
+
 
 if __name__ == "__main__":
     unittest.main()

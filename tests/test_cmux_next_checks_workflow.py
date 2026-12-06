@@ -102,6 +102,7 @@ def is_setup(step: dict) -> bool:
     the start of the slow checks in the background, whose own steps wait for their results."""
     run = str(step.get("run", ""))
     return ("uses" in step or "scripts/ci/reset-stale-submodules.sh" in run
+            or "scripts/ci/ensure-openssl-pq.sh" in run
             or step.get("name") in ("Prepare check Python (PyYAML) and timeout", "Previous checked tip")
             or "scripts/ci/run-checks-concurrently.sh --start" in run)
 

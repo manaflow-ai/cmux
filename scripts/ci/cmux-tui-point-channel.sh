@@ -89,10 +89,10 @@ export COMMITTED_AT
 
 # Exit 10 from the reader: a windows-* tree with no acpmux (its companion build is optional).
 status=0
-python3 - "$key" "$tmp/completion.json" "$channel" > "$tmp/channel.json" <<'PY' || status=$?
-import json, os, re, sys
+python3 - "$key" "$tmp/completion.json" "$channel" "$tmp/signed-payload.json" > "$tmp/channel.json" <<'PY' || status=$?
+import json, os, re, sys, time
 from datetime import datetime
-key, path, channel = sys.argv[1], sys.argv[2], sys.argv[3]
+key, path, channel, signed_out = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 completion = json.load(open(path))
 if completion.get("key") != key or not isinstance(completion.get("binaries"), dict):
     raise SystemExit(f"error: the completion.json of tree {key} names another key or no binaries")
@@ -102,17 +102,36 @@ binaries = {
     if (name.startswith("cmux-tui-acpmux-") or re.fullmatch(r"cmux-tui-rd-(x86_64|aarch64)-unknown-linux-gnu", name))
     and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
 }
+signed_binaries = dict(binaries)
+for name, digest in completion["binaries"].items():
+    if (re.fullmatch(r"cmux-tui-(x86_64|aarch64)-unknown-linux-(musl|gnu)", name)
+            or name == "cmux-tui-x86_64-pc-windows-gnu.exe") and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest):
+        signed_binaries[name] = digest
 if not any(name.startswith("cmux-tui-acpmux-") for name in binaries) and channel.startswith("windows-"):
     sys.exit(10)
 if not any(name.startswith("cmux-tui-acpmux-") for name in binaries):
     raise SystemExit(f"error: tree {key} lists no acpmux binaries")
 doc = {"key": key, "commit": os.environ["GITHUB_SHA"], "binaries": binaries}
+now = int(time.time())
+signed_doc = {
+    "schema": 1,
+    "purpose": "cmux-acpmux-channel",
+    "channel": channel,
+    "published_at": now,
+    "expires_at": now + 7 * 86400,
+    "key": key,
+    "commit": os.environ["GITHUB_SHA"],
+    "binaries": signed_binaries,
+}
 at = os.environ.get("COMMITTED_AT", "").strip()
 try:
     if datetime.fromisoformat(at.replace("Z", "+00:00")).tzinfo is not None:
         doc["committed_at"] = at
+        signed_doc["committed_at"] = at
 except ValueError:
     pass
+with open(signed_out, "w") as f:
+    json.dump(signed_doc, f, sort_keys=True, separators=(",", ":"))
 print(json.dumps(doc, indent=2, sort_keys=True))
 PY
 if [[ "$status" == 10 ]]; then
@@ -165,6 +184,16 @@ compare_status() { # <commit>
   fi
 }
 
+if [[ -n "${SIGNING_KEY:-}" ]]; then
+  repo_root="${CMUX_POINT_REPO_ROOT:-$(cd "$script_dir/../.." && pwd)}"
+  ptr="${CMUX_WEB_OTA_POINTER:-$repo_root/scripts/cmux-next/web-ota-pointer.py}"
+  keys_file="${CMUX_CHANNEL_KEYS:-$repo_root/Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json}"
+  (umask 077; printf '%s\n' "$SIGNING_KEY" > "$tmp/signing-key.pem")
+  python3 "$ptr" sign --payload "$tmp/signed-payload.json" --key "$tmp/signing-key.pem" --keys "$keys_file" --out "$tmp/channel.signed.json"
+  rm -f "$tmp/signing-key.pem"
+  python3 "$ptr" verify --pointer "$tmp/channel.signed.json" --keys "$keys_file" --channel "$channel" --purpose cmux-acpmux-channel >/dev/null
+fi
+
 upload=(python3 "$script_dir/upload-r2-object.py" --file "$tmp/channel.json" --endpoint-url "$R2_ENDPOINT"
   --bucket cmux-binaries --key "cmux-tui/channels/$channel.json"
   --cache-control "no-cache, no-store, must-revalidate" --content-type application/json --conflict-exit-code 3)
@@ -197,6 +226,11 @@ for attempt in 1 2 3 4 5; do
   rc=0
   "${upload[@]}" "${mode[@]}" || rc=$?
   if [[ "$rc" == 0 ]]; then
+    if [[ -f "$tmp/channel.signed.json" ]]; then
+      python3 "$script_dir/upload-r2-object.py" --file "$tmp/channel.signed.json" --endpoint-url "$R2_ENDPOINT" \
+        --bucket cmux-binaries --key "cmux-tui/channels/$channel.signed.json" \
+        --cache-control "no-cache, no-store, must-revalidate" --content-type application/json
+    fi
     echo "The $channel channel now names tree $key (commit $GITHUB_SHA)."
     exit 0
   fi
