@@ -24,7 +24,7 @@ make_app() { # <app> <bundle id>
   local app="$1"
   mkdir -p "$app/Contents/Resources/bin" "$app/Contents/Resources/libexec" "$app/Contents/MacOS"
   /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $2" "$app/Contents/Info.plist" >/dev/null
-  for f in bin/cmux bin/cmux-diff-sidecar bin/cmux-app-host libexec/cmux-server-helper libexec/cmux-extra-helper; do
+  for f in bin/cmux bin/cmux-diff-sidecar bin/cmux-app-host bin/cmux-cloud-v2-bridge libexec/cmux-server-helper libexec/cmux-extra-helper; do
     printf 'MACHO\n' > "$app/Contents/Resources/$f"
     chmod +x "$app/Contents/Resources/$f"
   done
@@ -47,13 +47,30 @@ for f in "$APP"/Contents/Resources/libexec/* "$APP"/Contents/Resources/bin/cmux 
   grep -q -- "--sign Developer ID Application: Test (TEAMID1234) .*$f\$" "$TMP/nightly.log" \
     || fail "$rel was not signed with the team identity"
 done
-[[ "$(grep -c -- '--sign' "$TMP/nightly.log")" == 5 ]] || fail "expected 5 signatures: $(cat "$TMP/nightly.log")"
+[[ "$(grep -c -- '--sign' "$TMP/nightly.log")" == 6 ]] || fail "expected 6 signatures: $(cat "$TMP/nightly.log")"
 helper_line=$(grep -- '/libexec/cmux-server-helper$' "$TMP/nightly.log")
 [[ "$helper_line" == *"--options runtime --timestamp"*"--identifier cmux-server-helper"* ]] \
   || fail "root helper not signed with the hardened runtime, a timestamp and its identifier: $helper_line"
 [[ "$helper_line" != *--entitlements* ]] || fail "root helper got entitlements: $helper_line"
 grep -q -- "--entitlements .*cmux-helper.entitlements .*/libexec/cmux-extra-helper\$" "$TMP/nightly.log" \
   || fail "other libexec helpers must get the helper entitlements"
+grep -q -- "--entitlements .*cmux-helper-jit.entitlements .*/bin/cmux-cloud-v2-bridge\$" "$TMP/nightly.log" \
+  || fail "compiled bun bridge must get scoped JIT helper entitlements"
+grep -q -- "--entitlements .*cmux-helper.entitlements .*/bin/cmux\$" "$TMP/nightly.log" \
+  || fail "native CLI helper must get minimal cmux-helper.entitlements"
+# CMUX-2533: verify entitlement plist keys directly via plistlib (not comments).
+python3 -I - "$ROOT/cmux-helper.entitlements" "$ROOT/cmux-helper-jit.entitlements" <<'PY'
+import plistlib, sys
+base = plistlib.load(open(sys.argv[1], "rb"))
+jit = plistlib.load(open(sys.argv[2], "rb"))
+if base:
+    sys.exit(f"cmux-helper.entitlements must be empty, got {sorted(base)}")
+if set(jit.keys()) != {
+    "com.apple.security.cs.allow-jit",
+    "com.apple.security.cs.allow-unsigned-executable-memory",
+} or not all(v is True for v in jit.values()):
+    sys.exit(f"cmux-helper-jit.entitlements has unexpected keys/values: {jit}")
+PY
 grep -q 'cmux-shell-hook\|bin/cmux-tui$' "$TMP/nightly.log" && fail "a script or symlink was codesigned"
 
 # The launchd plists follow the final bundle id (they are sealed by the app signature).

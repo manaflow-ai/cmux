@@ -53,4 +53,17 @@ if [ "$PROVISIONS_ALL_DEVICES" != "true" ]; then
   exit 1
 fi
 
+# Passkeys K5 (CMUX-2535): verify the Developer ID signing certificate matches
+# one of the profile's DeveloperCertificates so AMFI never fails at launch with
+# AppleMobileFileIntegrityError -413 ("No matching profile found").
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SIGNING_SHA1="${CMUX_SIGNING_CERT_SHA1:-}"
+if [ -z "$SIGNING_SHA1" ] && [[ "${APPLE_SIGNING_IDENTITY:-}" =~ ^[0-9A-Fa-f]{40}$ ]]; then
+  SIGNING_SHA1="$APPLE_SIGNING_IDENTITY"
+fi
+if [ -n "$SIGNING_SHA1" ]; then
+  python3 -I "$SCRIPT_DIR/../check_profile_cert_match.py" \
+    --profile-plist "$TMP_PLIST" --cert-sha1 "$SIGNING_SHA1"
+fi
+
 cp "$TMP_PROFILE" "$PROFILE_PATH"

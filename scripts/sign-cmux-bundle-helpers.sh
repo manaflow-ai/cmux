@@ -59,7 +59,14 @@ for helper_dir in bin libexec; do
       "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --identifier cmux-server-helper "$helper"
       continue
     fi
+    entitlements_file="$HELPER_ENTITLEMENTS"
+    if [[ "$helper_dir/$(basename "$helper")" == "bin/cmux-cloud-v2-bridge" ]]; then
+      jit_entitlements="${CMUX_HELPER_JIT_ENTITLEMENTS:-$(dirname "$HELPER_ENTITLEMENTS")/cmux-helper-jit.entitlements}"
+      if [[ -f "$jit_entitlements" ]]; then
+        entitlements_file="$jit_entitlements"
+      fi
+    fi
     echo "==> signing helper $helper_dir/$(basename "$helper")"
-    "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --entitlements "$HELPER_ENTITLEMENTS" "$helper"
+    "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" --entitlements "$entitlements_file" "$helper"
   done
 done

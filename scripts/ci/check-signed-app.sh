@@ -69,16 +69,44 @@ if grep -q "com.apple.developer.networking.networkextension" "$SIGNED_ENTITLEMEN
   exit 1
 fi
 
-# Helpers must NOT carry the main app's application-identifier.
+# Passkeys K5 (CMUX-2535): if the app embeds a provisioning profile, verify the
+# app's leaf signing certificate matches one of its DeveloperCertificates.
+if [[ -f "$APP_PATH/Contents/embedded.provisionprofile" ]]; then
+  PROFILE_PLIST="$work/embedded-profile.plist"
+  /usr/bin/security cms -D -i "$APP_PATH/Contents/embedded.provisionprofile" > "$PROFILE_PLIST"
+  mkdir -p "$work/certs"
+  /usr/bin/codesign -d --extract-certificates="$work/certs/cert" "$APP_PATH" 2>/dev/null || {
+    echo "error: unable to extract signing certificates from $APP_PATH" >&2
+    exit 1
+  }
+  python3 -I "$SCRIPT_DIR/check_profile_cert_match.py" \
+    --profile-plist "$PROFILE_PLIST" --cert-der "$work/certs/cert0"
+fi
+
+# Helpers must NOT carry the main app's application-identifier or
+# disable-library-validation, and only the compiled bun bridge may carry JIT
+# entitlements (CMUX-2533).
 for helper_dir in bin libexec; do
   for helper in "$APP_PATH/Contents/Resources/$helper_dir"/*; do
     [[ ! -L "$helper" ]] || continue
     [[ -f "$helper" && -x "$helper" ]] || continue
     /usr/bin/file -b "$helper" | grep -q 'Mach-O' || continue
     # Read whole, then match: `codesign | grep -q` under pipefail misses a match when grep's exit SIGPIPEs codesign.
-    if [[ "$(/usr/bin/codesign -d --entitlements :- "$helper" 2>&1 || true)" == *application-identifier* ]]; then
-      echo "error: helper $(basename "$helper") unexpectedly carries application-identifier" >&2
+    helper_ent="$(/usr/bin/codesign -d --entitlements :- "$helper" 2>&1 || true)"
+    helper_name="$(basename "$helper")"
+    if [[ "$helper_ent" == *application-identifier* ]]; then
+      echo "error: helper $helper_name unexpectedly carries application-identifier" >&2
       exit 1
+    fi
+    if [[ "$helper_ent" == *com.apple.security.cs.disable-library-validation* ]]; then
+      echo "error: helper $helper_name unexpectedly carries disable-library-validation (CMUX-2533)" >&2
+      exit 1
+    fi
+    if [[ "$helper_name" != "cmux-cloud-v2-bridge" ]]; then
+      if [[ "$helper_ent" == *com.apple.security.cs.allow-jit* || "$helper_ent" == *com.apple.security.cs.allow-unsigned-executable-memory* ]]; then
+        echo "error: native helper $helper_name unexpectedly carries JIT/unsigned-memory entitlements (CMUX-2533)" >&2
+        exit 1
+      fi
     fi
   done
 done

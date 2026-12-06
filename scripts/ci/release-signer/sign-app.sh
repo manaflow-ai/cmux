@@ -143,6 +143,10 @@ profile=(--no-profile)
 if [[ -f "$APP_PATH/Contents/embedded.provisionprofile" ]]; then
   openssl cms -verify -noverify -inform DER -in "$APP_PATH/Contents/embedded.provisionprofile" -out "$work/profile.plist" 2>/dev/null
   profile=(--profile "$work/profile.plist")
+  # Passkeys K5 (CMUX-2535): verify the signing certificate matches DeveloperCertificates.
+  signer_fp="$(openssl x509 -noout -fingerprint -sha1 < "$secrets/identity.pem")"; signer_fp="${signer_fp#*=}"
+  python3 -I "$SCRIPTS_DIR/ci/check_profile_cert_match.py" \
+    --profile-plist "$work/profile.plist" --cert-sha1 "$signer_fp"
 fi
 python3 "$SCRIPTS_DIR/reconcile-entitlements-with-profile.py" --entitlements "$APP_ENTITLEMENTS" \
   "${profile[@]}" --output "$work/app.entitlements" --json > "$work/reconcile.json"
@@ -211,11 +215,14 @@ exe_of "$APP_PATH"; main_exe="$exe"
 # scripts/sign-cmux-bundle-helpers.sh, blob fb53f0b0): helper entitlements;
 # cmux-server-helper none, identifier cmux-server-helper; symlinks and scripts
 # are left to the bundle seal.
+HELPER_JIT_ENTITLEMENTS="${CMUX_HELPER_JIT_ENTITLEMENTS:-$(dirname "$HELPER_ENTITLEMENTS")/cmux-helper-jit.entitlements}"
 for helper in "$APP_PATH/Contents/Resources/"{bin,libexec}/*; do
   rel="${helper#"$APP_PATH/"}"
   [[ ! -L "$helper" && -x "$helper" && -n "${is_macho[$rel]:-}" ]] || continue
   if [[ "$rel" == Contents/Resources/libexec/cmux-server-helper ]]; then
     clear["$rel"]=1; ident["$rel"]=cmux-server-helper
+  elif [[ "$rel" == Contents/Resources/bin/cmux-cloud-v2-bridge && -f "$HELPER_JIT_ENTITLEMENTS" ]]; then
+    ent["$rel"]="$HELPER_JIT_ENTITLEMENTS"
   else
     ent["$rel"]="$HELPER_ENTITLEMENTS"
   fi
