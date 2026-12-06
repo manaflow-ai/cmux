@@ -322,7 +322,8 @@ bounds = {
         "reading": {"opens": len(opens), "p50_ms": pct(opens, 50), "p99_ms": pct(opens, 99), "not_loaded": not_loaded},
         "note": "Release chat-open log lines from the last hour (AgentPaneOpenTiming); warm/cold is not split there, "
         "and nothing here opens a chat"},
-    "jump_to_bottom<100ms": {"reading": None, "unreadable": "no Release timing or driver for jump-to-bottom"},
+    "jump_to_bottom<100ms": {"reading": None, "unreadable": "this mode drives no chat; --fleet reads it per size "
+                             "(perf.drive.jump End presses timed by agent.chat.perf's jump.to_visible)"},
 }
 report = {"schema": "chats-felt-nightly/v1", "facts": facts, "nightly": nightly, "answers": answers,
           "debug_methods_answer": debug_answers, "frames": frames, "input_latency": input_latency, "scroll": scroll, "cpu_load": json.loads(cpu_json), "bounds": bounds}
