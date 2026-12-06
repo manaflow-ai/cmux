@@ -149,6 +149,15 @@ jobs:
             done
             # The answer carries counts and an error code only (worker.ts), no machine name.
             echo "$provider: HTTP $code $(head -c 400 "$RUNNER_TEMP/inventory-answer.json")"
+            # NOW's list is complete and moving machines off a provider shrinks it for good: the platform's
+            # shrink guard refuses a list under half of what it holds, so resend that list once with shrink on.
+            if [ "$code" = 409 ] && grep -q fleet_inventory.shrink "$RUNNER_TEMP/inventory-answer.json"; then
+              python3 -c 'import json,sys; b=json.load(open(sys.argv[1])); b["shrink"]=True; json.dump(b,open(sys.argv[1],"w"))' "$body"
+              code=$(curl -sS -o "$RUNNER_TEMP/inventory-answer.json" -w '%{http_code}' -X POST \
+                -H 'content-type: application/json' -H @<(printf 'authorization: Bearer %s\n' "$token") \
+                --data @"$body" "https://cmux-platform-production.debussy.workers.dev/v1/internal/fleet-inventory") || code=000
+              echo "$provider (shrink accepted): HTTP $code $(head -c 400 "$RUNNER_TEMP/inventory-answer.json")"
+            fi
             [ "$code" = 200 ] || failed=1
           done
           exit "$failed"

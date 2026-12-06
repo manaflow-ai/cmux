@@ -114,7 +114,7 @@ extension AgentTabStore {
     /// The agent tabs' view store of `services`, wired to every machine's tree and daemon.
     static func wired(to services: AppServices) -> AgentTabStore {
         let tabs = AgentTabStore(build: services.environment.build, registry: services.registry, environment: services.agentPaneEnvironment ?? ProcessInfo.processInfo.environment, showcase: services.environment.showcase,
-                                 linkScheme: services.linkScheme, settings: services.settings, paneShared: AgentPaneShared(openPanel: services.openPanel, eventSources: services.personInput.sources, apps: services.apps.client, actAsMe: services.personInput.actAsMe, flickerLog: AgentPageFlickerLog.forAppRun(), focusLoss: { [weak focusLog = services.focusLog] window, detail in focusLog?.pageInputBlurred(window: window, detail: detail) }, hostMarks: services.personInput.hostMarks, computerUseState: { [weak services] in services.map { let setup = $0.onboarding.computerUseSetup; return AgentPaneComputerUseState(phase: (setup.rechecking ? .starting : setup.phase).rawValue, granted: setup.permissions.accessibility && setup.permissions.screenRecording) } }, projectPalette: { [weak services] in services?.palette }),
+                                 linkScheme: services.linkScheme, settings: services.settings, paneShared: AgentPaneShared(openPanel: services.openPanel, eventSources: services.personInput.sources, apps: services.apps.client, actAsMe: services.personInput.actAsMe, flickerLog: AgentPageFlickerLog.forAppRun(), focusLoss: { [weak focusLog = services.focusLog] window, detail in focusLog?.pageInputBlurred(window: window, detail: detail) }, hostMarks: services.personInput.hostMarks, computerUseState: { [weak services] in services.map { let setup = $0.onboarding.computerUseSetup; return AgentPaneComputerUseState(phase: (setup.rechecking ? .starting : setup.phase).rawValue, granted: setup.permissions.accessibility && setup.permissions.screenRecording) } }, projectPalette: { [weak services] in services?.palette }, viewerAnnotations: ViewerAnnotationRelay(chat: { [weak services] owner in services.flatMap { ChatQuoteDelivery.chat(for: owner, services: $0) } }, fallback: { [weak services] annotation in services.map { ChatQuoteDelivery(services: $0).deliver(annotation: annotation) } ?? false })),
                                  attentionTabs: services.attentionTabs,
                                  daemons: services.acpmuxDaemons, updates: services.daemonUpdates, peerApprover: services.peerApprover, secondCopy: services.environment.secondCopy)
         CloudFrontedChats.wire(tabs, services: services); tabs.onRemoteChatStarted = { [weak services] host, session, cwd, harness in // the Cloud chats Mac tabs show in place first (cmux#47677)
@@ -227,6 +227,10 @@ extension AgentTabStore {
         tabs.offersTerminalSwitch = { [weak services] key in
             guard let services, let (tab, _) = services.locateTab(key.key, onMachine: key.machine) else { return false }
             return TerminalChatHandler.offersToggle(on: tab, services: services)
+        }
+        tabs.terminalRunsChat = { [weak services] key in
+            guard let services, let (tab, _) = services.locateTab(key.key, onMachine: key.machine) else { return false }
+            return TerminalChatHandler.runsInTerminal(tab, services: services)
         }
         // This Mac's stable install id (the Cloud device id): only this host attaches to its acpmux.
         tabs.blankChatHandler = { [weak services, weak tabs] key in
@@ -347,9 +351,9 @@ extension AgentTabStore {
             // Shown, and no keyboard focus moved: the chat keeps it (an unfocused subagent's tab, AgentBesidePlacement).
             services.paneController(for: pane)?.selectWhenReportedKeepingFocus(surface: tab.surface)
         }
-        tabs.holdSplitSizing = { [weak services] pane, daemon, direction in
-            guard let controller = daemon.store.pane(pane).flatMap({ services?.paneController(for: $0) }), let layout = controller.workspace?.layoutModel else { return nil }
-            return layout.showSplitSizing(splitting: controller.layoutPaneID, axis: direction == .right ? .horizontal : .vertical).map { shown -> @MainActor (Bool) -> Void in { [weak layout] landed in layout?.settleSplitSizing(shown, landed: landed) } }
+        tabs.holdSplitSizing = { [weak services] pane, daemon, dir in
+            let ctrl = daemon.store.pane(pane).flatMap { services?.paneController(for: $0) }
+            return LayoutSizingCoordinator.holdSplitSizing(daemon: daemon, layout: ctrl?.workspace?.layoutModel, pane: ctrl?.layoutPaneID, direction: dir)
         }
         tabs.showSplitScoped = { [weak services] chat, key, focus in // the chat's pane: the split's provisional one has no controller yet
             guard let services, let (_, pane) = services.locateTab(chat.key, onMachine: chat.machine), let content = services.paneController(for: pane)?.workspace else { return { _ in } }
@@ -638,6 +642,11 @@ extension AgentTabStore {
         tabs.openTool = { [weak tabs] chat, kind, cwd in
             guard let tabs else { return false }
             return tabs.openToolScoped?(tabs.tabKey(chat), kind, cwd) ?? false
+        }
+        tabs.openMachineBrowser = { [weak services] chat, machine, address in
+            guard let services else { return }
+            let url = address.isEmpty ? nil : URL(string: address).flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
+            CloudFrontedChats.openProxyBrowser(machine, beside: chat, url: url, services: services)
         }
         tabs.runAttach = { [weak tabs] key, request in
             guard let tabs, let runAttachScoped = tabs.runAttachScoped else { throw AgentPaneHostError.timedOut }
