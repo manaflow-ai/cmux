@@ -151,7 +151,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
             # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33. No picked host: the run's own slot,
             # never a shared 'cmux15' one, so no run queues behind one Mac.
             "group": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
-                     "inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && vars.CI_NIGHTLY_MINI == '' && format('nightly-next-one-push-{0}', "
+                     "inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && format('nightly-next-one-push-{0}', "
                      "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
                      "needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || "
                      "format('nightly-next-one-{0}', github.run_id) }}",
@@ -401,8 +401,13 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(select, sdk)
         self.assertLess(sdk, stray)
         self.assertIn("refuse_stray_processes.py", steps[stray].get("run", ""))
+        r2_read = names.index("Read the build's DMG from R2")
         secrets = [i for i, b in enumerate(blobs) if "secrets." in b]
-        self.assertEqual(secrets, [build, upload])
+        self.assertEqual(secrets, [r2_read, build, upload])
+        # The DMG read takes only the nightly-next R2 keys, never a signing or notary one.
+        self.assertEqual(sorted(set(re.findall(r"secrets\.(\w+)", blobs[r2_read]))),
+                         ["NIGHTLY_NEXT_R2_ACCESS_KEY_ID", "NIGHTLY_NEXT_R2_ACCOUNT_ID",
+                          "NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY"])
         self.assertRegex(blobs[build], self.SPARKLE_SECRET)
         self.assertIsNone(re.search(r"secrets\.(APPLE_|ASC_API_)", blobs[build]))
         self.assertIn("appcast-with-nearest-deltas.sh after-feed", steps[build].get("run", ""))
