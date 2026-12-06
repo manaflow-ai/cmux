@@ -326,6 +326,8 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
       {...marks({
         "data-sidebar-search-results": "",
         "data-search-results": "",
+        // The query these results are for (searchOneCommit.test).
+        "data-results-for": query.trim(),
         "data-matches": totalCount,
         role: "listbox",
         "aria-label": t("settingsPage.search"),

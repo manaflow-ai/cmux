@@ -55,6 +55,8 @@ export async function renderPage(
     closedMore?: boolean;
     /** Draw the page while the store still starts, as the app does: a read the mock holds stays pending. */
     drawBeforeStart?: boolean;
+    /** Wraps the page (a React Profiler that counts its commits). */
+    wrap?: (page: ReactNode) => ReactNode;
   } = {},
 ): Promise<Rendered> {
   setLocale(options.locale ?? "en");
@@ -74,7 +76,8 @@ export async function renderPage(
   let root: Root | null = null;
   await act(async () => {
     root = createRoot(container);
-    root.render(<SettingsPage store={store} history={history} />);
+    const settings = <SettingsPage store={store} history={history} />;
+    root.render(options.wrap ? options.wrap(settings) : settings);
   });
   await settle();
   if (!options.closedMore) await openMoreOptions(container);
