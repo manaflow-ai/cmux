@@ -97,6 +97,12 @@ struct AcpmuxRecords {
         }
     }
 
+    /// A background command's end that acpmux sends its chat (hub/bg_notify.rs `PROMPT_PREFIX`).
+    static let backgroundEndPrefix = "bg-done-"
+
+    /// Whether `promptID` is a background command's end, never a prompt of the person's.
+    static func isBackgroundEnd(_ promptID: String) -> Bool { promptID.hasPrefix(backgroundEndPrefix) }
+
     /// Claude Code's to-do tools, by the name acpmux gives the call (`_meta.claude.tool`).
     private static let todoTools: Set<String> = ["TodoWrite", "TodoRead", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]
 
@@ -168,6 +174,12 @@ struct AcpmuxRecords {
             // prompts (direct/queue.ts `ACPMUX_KINDS`). It runs as the turn it continues.
             let origin = msg["_meta"]?["provenance"]?["kind"]?.stringValue
             if origin == "inbox_notice" || origin == "auto_resume" { return [] }
+            // Nor is a background command's end acpmux brings the agent (`bg-done-<task>`, a notice
+            // from acpmux, hub/bg_notify.rs): it waited behind the running turn as "[notice from
+            // acpmux · WARN] Background command finished: …" chips with a clock and an X, as if the
+            // person had queued them (Aziz, 2026-12-05). The Mac draws none while it waits
+            // (direct.ts `bgDoneNotice`, direct/queue.ts `mergeQueue`); it runs as the agent's turn.
+            if Self.isBackgroundEnd(promptID) { return [] }
             return [.queued(text: msg["text"]?.stringValue ?? "", promptId: promptID, position: Int(msg["position"]?.numberValue ?? 0))]
         case "dequeued",
              // Taken out of the queue without running (the X, a withdrawn agent message, a Stop's

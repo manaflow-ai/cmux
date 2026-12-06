@@ -145,9 +145,6 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// Every agent the chat's Mac lists (`_acpmux/harnesses` with its models), in its order: the
     /// composer's picker offers the others below the chat's own, as the Mac's lists every harness.
     case harnessChoices([AgentHarnessChoice])
-    /// Whether this phone's Full-access setting on the Mac covers it (acpmux `initialize`
-    /// `_meta.acpmux.fullAccess`, read on each connection; false after acpmux refuses it).
-    case fullAccess(Bool)
     case status(AgentSessionSummary.Status)
     /// A call the source made for the person failed (refused allow, trust gate, link down).
     case clientError(String)

@@ -115,8 +115,8 @@ import UIKit
         /// TabsKit's accessory padding: the toolbar capsule's top (`ToolbarLayout.make`: the
         /// bottom less max(safe bottom, 20) less the 48 pt control) plus 8.
         var accessoryBottom: CGFloat { max(insets.bottom, 20) + 48 + 8 }
-        /// The card shows the page's top this tall (`AgentTabCard.cardAspect`).
-        var cardHeight: CGFloat { min(size.height, size.width * AgentTabCard.cardAspect) }
+        /// The card shows the page's top this tall (TabsKit's iPhone card, `tabsKitCardAspect`).
+        var cardHeight: CGFloat { min(size.height, size.width * 249.3 / 177) }
 
         func show(_ view: some View) { host.rootView = AnyView(view) }
 
@@ -182,7 +182,15 @@ import UIKit
 
     /// The tab was shown before: its surface measured its composer stack. The card drawn now and
     /// the page it opens to put every message the card shows at the same point.
-    @Test(arguments: [(1, 1), (3, 4), (8, 0)])
+    ///
+    /// Each side settles for a count of display frames, so it runs only in a run of its own
+    /// (`CMUX_KIT_MEASURED_ALONE=1`, scripts/ci/ios_kit_measured_alone.py). Beside the other `@MainActor` suites of
+    /// CmuxMobileWorkspacesTests the live page had not taken its composer's inset by its 40th frame in four of
+    /// five whole-kit runs (the one-turn case: "session-start card 523.3 live 237.3 (-286.0)"); alone every case
+    /// matches (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "settles each side for a count of display frames: runs alone, CMUX_KIT_MEASURED_ALONE=1"),
+          arguments: [(1, 1), (3, 4), (8, 0)])
     func aMeasuredTabsCardMatchesItsPage(turns: Int, paragraphs: Int) async throws {
         let harness = Harness()
         defer { harness.window.isHidden = true }

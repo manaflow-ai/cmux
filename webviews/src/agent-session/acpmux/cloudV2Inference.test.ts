@@ -112,6 +112,8 @@ const four = (over: Partial<Record<string, "zdr" | "retained">> = {}) =>
       tier: over[model!] ?? ("zdr" as const),
       rank,
       ...(rank === 0 ? { preselect: "no_login" } : {}),
+      // The backend lists the first model's reasoning levels; the rest list none (an earlier backend).
+      ...(rank === 0 ? { efforts: ["none", "low", "medium", "high"], default_effort: "medium" } : {}),
     })),
   });
 const note = (tier: "zdr" | "retained") =>
@@ -142,7 +144,16 @@ test("the picker lists the included models under their provider's own entry, fir
     mark: "particle",
     pickable: true,
     models: [
-      { id: "particle-ai/particle-1", name: "Particle-1", shortName: "Particle-1", included: note("zdr") },
+      // The row carries the offer's reasoning levels and default: the picker's Reasoning column lists them, since the
+      // agent that runs the model offers none for it. A model the backend lists no levels for has none.
+      {
+        id: "particle-ai/particle-1",
+        name: "Particle-1",
+        shortName: "Particle-1",
+        included: note("zdr"),
+        efforts: ["none", "low", "medium", "high"],
+        defaultEffort: "medium",
+      },
       {
         id: "deepseek-ai/deepseek-v41-flash-1017",
         name: "DeepSeek V4.1 Flash",
@@ -373,4 +384,48 @@ test("a status ask that keeps failing is not repeated by itself; a button's ask 
   expect(asked).toHaveLength(2);
   expect(await store.askConsent()).toBe("unknown");
   expect(asked).toHaveLength(3);
+});
+
+test("in shared-data mode the models it serves say shared-data and how much more usage; the rest keep their tier", () => {
+  const shared = () => four({ "moonshotai/kimi-k3.1-pro": "retained" });
+  // Zero data retention (not in the mode): each row keeps the backend's tier and names no multiple.
+  expect(includedOffers(shared()).map((offer) => [offer.model, offer.tier, offer.more])).toEqual([
+    ["particle-ai/particle-1", "zdr", undefined],
+    ["deepseek-ai/deepseek-v41-flash-1017", "zdr", undefined],
+    ["moonshotai/kimi-k3.1-pro", "retained", undefined],
+    ["particle-ai/glm-5.3-flash", "zdr", undefined],
+  ]);
+  // In the mode: the two models it serves run shared-data with the backend's multiple, also one a zero data
+  // retention route could serve; a model the mode does not serve keeps zero data retention.
+  const on = {
+    ...shared(),
+    retention: retention({
+      active: true,
+      retained_multiplier: 3,
+      models: [
+        { id: "particle-ai/particle-1", name: "Particle-1" },
+        { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro" },
+      ],
+    }),
+  } as InferenceTiers;
+  const offers = includedOffers(on);
+  expect(offers.map((offer) => [offer.model, offer.tier, offer.more])).toEqual([
+    ["particle-ai/particle-1", "retained", 3],
+    ["deepseek-ai/deepseek-v41-flash-1017", "zdr", undefined],
+    ["moonshotai/kimi-k3.1-pro", "retained", 3],
+    ["particle-ai/glm-5.3-flash", "zdr", undefined],
+  ]);
+  // The row's note is given the multiple, so the picker can say it.
+  const entries = [{ id: "claude", name: "Claude Code", models: [{ id: "sonnet", name: "Sonnet" }] }];
+  const listed = withIncludedEntries(entries, offers, (tier, more) => (more ? `${tier} ${more}x` : tier));
+  expect(listed[0]!.models.map((model) => (model as { included?: string }).included)).toEqual([
+    "retained 3x",
+    "zdr",
+    "retained 3x",
+    "zdr",
+  ]);
+  // No number from the backend: shared-data is still said, with no multiple made up.
+  const bare = { ...on, retention: { ...on.retention!, retained_multiplier: null } } as InferenceTiers;
+  expect(includedOffers(bare)[0]).toMatchObject({ tier: "retained" });
+  expect(includedOffers(bare)[0]!.more).toBeUndefined();
 });

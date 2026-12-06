@@ -47,8 +47,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     let chrome: TerminalChrome
     let surface = TerminalSurfaceView(frame: .zero)
     /// Embedded: what TabsKit's status bar area (top) and toolbar (bottom,
-    /// up to 8 pt above the capsule) cover.
+    /// up to 8 pt above the capsule) cover, and the screen's side safe-area
+    /// insets (left, right: iPhone Duo's vertical bar on one side).
     private var embeddedInsets = UIEdgeInsets.zero
+    /// The rows, the full-screen app's area and the composer stack keep between the side
+    /// insets (constants: the left inset, minus the right one); the page's black runs under them.
+    private var bandLeft: [NSLayoutConstraint] = []
+    private var bandRight: [NSLayoutConstraint] = []
     /// Stack bottom <= the chrome's resting line (safe area or toolbar).
     private var stackRestingLimit: NSLayoutConstraint!
     private var tuiTop: NSLayoutConstraint!
@@ -666,11 +671,17 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             bottomStack.bottomAnchor.constraint(lessThanOrEqualTo: guide.topAnchor),
             prioritized(bottomStack.bottomAnchor.constraint(equalTo: guide.topAnchor), .defaultHigh),
         ])
+        // Physical edges: the side insets are the screen's left and right ones.
+        bandLeft = [scrollView, tuiClip, bottomStack].map {
+            $0.leftAnchor.constraint(equalTo: view.leftAnchor, constant: embeddedInsets.left)
+        }
+        bandRight = [scrollView, tuiClip, bottomStack].map {
+            $0.rightAnchor.constraint(equalTo: view.rightAnchor, constant: -embeddedInsets.right)
+        }
+        NSLayoutConstraint.activate(bandLeft + bandRight)
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
             bottomBacking.topAnchor.constraint(equalTo: bottomStack.topAnchor),
             bottomFade.bottomAnchor.constraint(equalTo: bottomStack.topAnchor),
@@ -680,8 +691,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             bottomBacking.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bottomBacking.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             bottomBacking.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            bottomStack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            bottomStack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             stackRestingLimit,
             // Rest on the chrome's line when nothing pins the stack higher.
             prioritized(bottomStack.bottomAnchor.constraint(equalTo: view.bottomAnchor), .defaultLow),
@@ -705,8 +714,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
             tuiTop,
             tuiClip.bottomAnchor.constraint(equalTo: bottomStack.topAnchor),
-            tuiClip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tuiClip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             // Bottom-pinned: the grid's bottom rides the composer stack inside
             // the keyboard's animation and its top is clipped until the app's
             // redraw at the new rows arrives (`TerminalGridSizing`).
@@ -727,7 +734,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // under it, down outside the keyboard's animation.
             tuiBelowCover.heightAnchor.constraint(equalTo: view.heightAnchor),
 
-            scrollToBottomButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            scrollToBottomButton.trailingAnchor.constraint(equalTo: bottomStack.trailingAnchor, constant: -16),
             scrollToBottomButton.bottomAnchor.constraint(equalTo: bottomStack.topAnchor, constant: -10),
             scrollToBottomButton.widthAnchor.constraint(equalToConstant: 40),
             scrollToBottomButton.heightAnchor.constraint(equalToConstant: 40),
@@ -1007,10 +1014,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
     }
 
-    /// Embedded: the chrome over the page changed (rotation, first layout).
+    /// Embedded: the chrome over the page changed (rotation, first layout), or the screen's side
+    /// insets did (iPhone Duo's vertical bar): the grid is measured again between them.
     func setEmbeddedInsets(_ insets: UIEdgeInsets) {
         guard chrome == .embedded, insets != embeddedInsets else { return }
         embeddedInsets = insets
+        for constraint in bandLeft where constraint.constant != insets.left { constraint.constant = insets.left }
+        for constraint in bandRight where constraint.constant != -insets.right { constraint.constant = -insets.right }
         tuiTop.constant = insets.top
         // Solid under the status bar, then an 18 pt fade that ends at the top
         // inset: row 0 at rest is at full brightness, and only rows scrolled
@@ -2103,7 +2113,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // Every parsed byte, the reset and replay the gate holds included:
         // the bench's echo and drain offsets count them (fleet bench
         // 2026-10-26: a 2-byte gap read idle echo as 413 ms, drain as -1).
-        TerminalBenchProbe.shared?.outputProcessed(raw)
+        if let probe = TerminalBenchProbe.shared, probe.counts(self) { probe.outputProcessed(raw) }
         #endif
         let replayDone = replayGate.parsed(raw)
         finder.outputArrived()
@@ -2695,7 +2705,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if firstEcho.presented() { LaunchMarks.shared.mark("terminal_echo_presented") }
         if model.connectionState.isAttached { LaunchMarks.shared.mark("terminal_ready") }
         #if DEBUG
-        if let probe = TerminalBenchProbe.shared {
+        if let probe = TerminalBenchProbe.shared, probe.counts(self) {
             probe.presented()
             if probe.readScreen == nil {
                 probe.readScreen = { [weak self] in self?.surface.screenRows()?.rows }
@@ -3520,7 +3530,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     // MARK: Copy Mode, Select All, Scroll to Top
 
     private func installCopyMode() {
-        copyMode.install(in: view, above: bottomStack.topAnchor)
+        // Centered on the composer stack, which keeps between the page's side insets.
+        copyMode.install(in: view, above: bottomStack.topAnchor, centerX: bottomStack.centerXAnchor)
         copyMode.isAvailable = { [weak self] in
             guard let self else { return false }
             return !model.isTUI && document != nil && cell.height > 0
@@ -4178,15 +4189,22 @@ public enum TerminalChrome: Sendable {
 extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
     var hostLayout: TerminalHostGridLayout {
         let remoteColumns = appliedHostColumns ?? model.session.remoteColumns
-        return TerminalHostGridLayout(viewportWidth: view.bounds.width - 2 * Self.sidePadding, cell: cell,
+        return TerminalHostGridLayout(viewportWidth: TerminalHostGridLayout.viewportWidth(
+                                          pageWidth: view.bounds.width, leftInset: embeddedInsets.left,
+                                          rightInset: embeddedInsets.right, sidePadding: Self.sidePadding), cell: cell,
                                       scale: view.window?.screen.scale ?? surface.renderScale, hostColumns: remoteColumns,
                                       hostRows: remoteColumns == nil ? nil : appliedHostRows ?? model.session.remoteRows,
                                       visibleRows: tuiGridHold.rows(page: tuiRows))
     }
 
+    /// The page's width between its side insets: the scroll view's.
+    var bandWidth: CGFloat {
+        max(0, view.bounds.width - embeddedInsets.left - embeddedInsets.right)
+    }
+
     /// The page's scrollable width: the mirror plus its side padding.
     var contentWidth: CGFloat {
-        max(view.bounds.width, hostLayout.surfaceWidth + 2 * Self.sidePadding)
+        max(bandWidth, hostLayout.surfaceWidth + 2 * Self.sidePadding)
     }
 
     func applyContentWidth() {
@@ -4194,7 +4212,7 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         if scrollView.contentSize.width != width {
             scrollView.contentSize.width = width
         }
-        let maxX = max(0, width - view.bounds.width)
+        let maxX = max(0, width - bandWidth)
         if scrollView.contentOffset.x > maxX || scrollView.contentOffset.x < 0 {
             scrollView.contentOffset.x = min(max(0, scrollView.contentOffset.x), maxX)
         }
@@ -4336,7 +4354,8 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         case .none:
             break
         case .corner(let size):
-            frame = CGRect(x: view.bounds.width - Self.sidePadding - size.width, y: areaTop + 4, width: size.width, height: size.height)
+            frame = CGRect(x: view.bounds.width - embeddedInsets.right - Self.sidePadding - size.width, y: areaTop + 4,
+                           width: size.width, height: size.height)
         case .letterbox(let gridHeight, let offset):
             let gridBottom: CGFloat?
             if model.isTUI {
@@ -4358,7 +4377,8 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
                 gridBottom = nil
             }
             if let gridBottom {
-                frame = CGRect(x: Self.sidePadding, y: gridBottom + offset, width: view.bounds.width - 2 * Self.sidePadding, height: line)
+                frame = CGRect(x: embeddedInsets.left + Self.sidePadding, y: gridBottom + offset,
+                               width: bandWidth - 2 * Self.sidePadding, height: line)
             }
         }
         let shown = !frame.isEmpty && frame.minY >= areaTop - 0.5 && frame.maxY <= areaBottom + 0.5

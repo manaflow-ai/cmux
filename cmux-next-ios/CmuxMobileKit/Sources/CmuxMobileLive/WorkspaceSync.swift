@@ -58,6 +58,8 @@ public final class WorkspaceSync {
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var setupTask: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    /// The lists `refreshTask` runs and who waits for which (``refresh(joining:)``).
+    @ObservationIgnored private var refreshRuns: ListRuns?
     @ObservationIgnored private var updateTask: Task<Void, Never>?
     /// The projection the current line maps into (tests read it to see who writes to it).
     @ObservationIgnored private(set) var projection = WorkspaceProjection()
@@ -265,7 +267,6 @@ public final class WorkspaceSync {
     /// the rights (panes, screens, tab groups, tab order) stayed read-only after each redial until
     /// something else it read changed (review M1 of #66704).
     private var initializing = false
-    @ObservationIgnored private var dirty = false
     /// The daemon takes `known` on `list-workspaces` (`list-workspaces-known-v1` in its
     /// `identify`): a list then answers `unchanged` when the held tree is current. An older
     /// daemon (and the Mac lane in front of it, which refuses a field it does not know) never gets it.
@@ -585,6 +586,7 @@ public final class WorkspaceSync {
         updateTask?.cancel()
         eventTask = nil
         refreshTask = nil
+        refreshRuns = nil
         updateTask = nil
         queued.removeAll()
         snapshotSequence = 0
@@ -615,7 +617,6 @@ public final class WorkspaceSync {
         connectionSerial += 1
         if asksWaiting { handOnAsks() }
         initializing = false
-        dirty = false
     }
 
     /// The bound channel closed under this sync while it was bound (2026-11-28: the Mac's daemon
@@ -1119,30 +1120,44 @@ public final class WorkspaceSync {
         await refresh()
     }
 
-    public func refresh() async {
-        if let refreshTask {
-            dirty = true
-            await refreshTask.value
+    /// Lists the Mac again and returns once a list that started after this call has answered (or
+    /// failed, or the line went). `joining`: a list already out will do (pull to refresh: the
+    /// events after that list's position keep the rows current, so a second list adds nothing).
+    ///
+    /// Lists coalesce (``ListRuns``): the lists asked for while one is out share one more, and a
+    /// caller waits for at most the list out and that one. Before, every caller waited for the
+    /// task's whole chain, which grew by one list for each list asked for while another was out
+    /// (chats, creation, arrangement): a pull that joined it on a busy Mac waited tens of seconds.
+    public func refresh(joining: Bool = false) async {
+        if let runs = refreshRuns {
+            await runs.wait(for: runs.ask(joining: joining))
             return
         }
         guard let client, !initializing else { return }
         let projection = projection
+        let runs = ListRuns()
+        let first = runs.ask(joining: joining)
         let task = Task { [weak self] in
+            // Every caller still waiting goes on once the task ends, however it ends.
+            defer { runs.end() }
             guard let self else { return }
             // Let a delta already being mapped commit before replacing its snapshot.
             await updateTask?.value
             await onResumed?(.listWaited)
             defer {
-                if self.client === client {
+                // This task's lists, not a later one's: a bind of the same client is a new line
+                // whose own task this one must not clear.
+                if refreshRuns === runs {
                     refreshTask = nil
+                    refreshRuns = nil
                     drain()
                 }
             }
-            repeat {
-                // A list whose line went while it waited clears nothing: `dirty` is then the
-                // next line's "list again". Cancelled too: a bind of the same client is a new line.
+            while runs.wantsAnother {
+                // A list whose line went while it waited clears nothing: a list asked for then is
+                // the next line's. Cancelled too: a bind of the same client is a new line.
                 guard self.client === client, !Task.isCancelled else { return }
-                dirty = false
+                runs.start()
                 do {
                     let reloadArrangement = arrangementStale
                     let arrangementCoveredThrough = await client.receivedPosition
@@ -1187,6 +1202,7 @@ public final class WorkspaceSync {
                             // gathered now, so a caller of `listNow` reads it in `tree`.
                             flushPublication()
                         }
+                        runs.finish()
                         continue
                     }
                     let next = try await projection.reset(snapshot: reply, macID: macID,
@@ -1200,16 +1216,18 @@ public final class WorkspaceSync {
                     tree = next
                     lastError = nil
                     onTree?(next)
+                    runs.finish()
                 } catch {
                     guard self.client === client, !Task.isCancelled else { return }
                     lastError = LinkController.reason(error)
                     log.error("list-workspaces failed: \(String(describing: error), privacy: .public)")
                     return
                 }
-            } while dirty && !Task.isCancelled
+            }
         }
         refreshTask = task
-        await task.value
+        refreshRuns = runs
+        await runs.wait(for: first)
     }
 
     /// Coalesces with an in-flight list and requires a new list after it, so a

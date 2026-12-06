@@ -2519,9 +2519,6 @@ export function paneSnapshotEffect({
           );
         },
         "chat.recap.dismiss": async ({ rowId, key }) => client.dismissRecap(String(rowId), String(key)),
-        // The prompt coach card's × (conversation/PromptCoachCard.tsx).
-        "chat.coach.dismiss": async ({ rowId, sessionId }) =>
-          client.dismissPromptCoach(String(rowId), String(sessionId)),
         // Accept or Dismiss on a memory offer's facts (conversation/MemoryOfferCard.tsx).
         "chat.memory.resolve": async ({ offerId, accept, dismiss }) =>
           client.resolveMemory(

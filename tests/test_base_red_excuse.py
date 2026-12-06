@@ -20046,7 +20046,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
     # test_every_pull_request_workflow_is_classified until it is classified here or in excuse.GUARD_WORKFLOWS.
     NOT_GUARD_WORKFLOWS = {
         "product builds and tests (Swift, Rust, web, backend, cloud, iOS), whose reds read product code": (
-            "app-platform.yml", "auth-refresh-tests.yml", "backend-migrations.yml",
+            "agent-turn-cloud.yml", "app-platform.yml", "auth-refresh-tests.yml", "backend-migrations.yml",
             # The Billing lane (cmux#42867): billing web, DB and iOS package tests.
             "billing.yml",
             "backend.yml", "ci.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
@@ -20070,6 +20070,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-browser-host-release.yml",
             # React Doctor (da29cd0a): a ratchet over the React projects' own code.
             "cmux-next-react-doctor.yml",
+            # Changed test files (#75390): runs the test files a pull request changes; a red is the PR's own tests.
+            "changed-tests.yml",
             # The tab switch check: a display Mac measures the pull request head's tab switches (advisory).
             "cmux-next-tab-switch.yml",
             # The scale fixture gate (#63279): a display Mac times main-thread blocks at 1,100 workspaces (advisory).

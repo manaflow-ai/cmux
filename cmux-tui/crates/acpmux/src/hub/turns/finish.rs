@@ -475,9 +475,6 @@ impl Hub {
                     if status == "completed" && taught {
                         self.offer_learned(session, learned);
                     }
-                    // A chat that took several corrections, kept now (`prompt_coach.rs`): settled
-                    // by this turn's own prompt only.
-                    self.coach_turn_ended(session, prompt_id, status == "completed");
                     // A goal set with goal_set goes on, or stops at its budget (`goal_tools.rs`).
                     if status == "completed" {
                         self.continue_goal(session, spent);

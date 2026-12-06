@@ -3755,7 +3755,6 @@ inputs = [
   "cmux-tui/crates/acpmux/tests/durable_watch_lifecycle/*",
   "cmux-tui/crates/acpmux/tests/fixtures/*",
   "cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/*",
-  "cmux-tui/crates/acpmux/tests/fixtures/prompt_coach/*",
   "cmux-tui/crates/acpmux/tests/fixtures/scorecard-replay/sessions/compacted-long/*",
   "cmux-tui/crates/acpmux/tests/fixtures/scorecard-replay/sessions/compacted-long/events/*",
   "cmux-tui/crates/acpmux/tests/fixtures/scorecard-replay/sessions/compacted-short/*",

@@ -2419,17 +2419,19 @@ RESTART_ACPMUX = ("--restart-acpmux",)
 
 
 def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, scratch: Path,
-               given: Path | None = None, head_binary: Path | None = None) -> dict:
+               given: Path | None = None, head_binary: Path | None = None,
+               restart_acpmux: bool = True) -> dict:
     """The change's daemon into the copy (hot-apply.py apply --branch --parts rust): the published build of the
     head's cmux-tui tree, else a local cargo build of a dir: source. A plan with daemon_from (the change applied
     onto the app's commit) takes that commit's published build, else GIVEN (look --rust-binary), never the
     head's: the head's daemon is the skew the plan stepped around. HEAD_BINARY (look --rust-binary-head) is a cmux-tui
     the caller built from the head itself: it goes in only when the head's tree has no published build (a sha:
     source of a lane head, whose tree CI never publishes), the published build otherwise."""
+    restart = RESTART_ACPMUX if restart_acpmux else ()
     onto = planned.get("daemon_from")
     if onto:
         argv = [sys.executable, str(rules / "scripts/cmux-next/hot-apply.py"), "apply", onto, "--branch",
-                "--parts", "rust", "--app", str(side.app()), "--repo", str(rules), *RESTART_ACPMUX]
+                "--parts", "rust", "--app", str(side.app()), "--repo", str(rules), *restart]
         if given is None and not hot().published(planned["tree_key"]):
             raise LookError(f"the daemon of the change applied onto the app's commit ({onto[:12]}) is not "
                             "published: build that commit's cmux-tui and pass it as --rust-binary")
@@ -2439,7 +2441,7 @@ def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, sc
                else "published tree build of the change applied onto the app's commit")
         return run_hot_apply_rust(argv, side, how)
     argv = [sys.executable, str(rules / "scripts/cmux-next/hot-apply.py"), "apply", planned["head"], "--branch",
-            "--parts", "rust", "--app", str(side.app()), "--repo", str(rules), *RESTART_ACPMUX]
+            "--parts", "rust", "--app", str(side.app()), "--repo", str(rules), *restart]
     if given is not None:
         # The look's own plan has no daemon_from, so a binary built for one (the worker's plan) is not this change's
         # daemon: swapping it in would label another daemon as the head's.
@@ -3647,19 +3649,28 @@ def command_run(args) -> int:
                           # A copy of a built app never passes for a clone of the golden one (reusable_copy).
                           try_app=app_info(the_app) if built_app is None else {"built": planned["head"]},
                           try_label=label, try_layers=layers)
-            launched = side.run("launch", timeout=launch_seconds())
-            found = re.search(r"pid (\d+)", launched)
-            if not found:
-                raise LookError(f"side-instance.sh launch said no pid: {launched[-200:]}")
-            pid = int(found.group(1))
-            named = side.socket()
-            sock = copy_socket(side, pid, named)
-        result.update(copy=str(side.app()), socket=sock, pid=pid)
         try:
-            handed = time.monotonic()
+            handed = None
+            # Swap Rust into the stopped copy before launch: the app boots cmux-tui and acpmux
+            # directly on the new build with no post-launch handoff, acpmux restart race, or SSH
+            # outside_login_session() skip leaving acpmux on the old build.
+            if built_app is None and "rust" in planned["layers"]:
+                handed = time.monotonic()
+                with phases("apply"):
+                    result["applied"]["rust"] = apply_rust(rules, planned, src_tree, side, scratch,
+                                                           restart_acpmux=False)
+            with phases("side"):
+                launched = side.run("launch", timeout=launch_seconds())
+                found = re.search(r"pid (\d+)", launched)
+                if not found:
+                    raise LookError(f"side-instance.sh launch said no pid: {launched[-200:]}")
+                pid = int(found.group(1))
+                named = side.socket()
+                sock = copy_socket(side, pid, named)
+            result.update(copy=str(side.app()), socket=sock, pid=pid)
+            if handed is None:
+                handed = time.monotonic()
             with phases("apply"):
-                if built_app is None and "rust" in planned["layers"]:
-                    result["applied"]["rust"] = apply_rust(rules, planned, src_tree, side, scratch)
                 if built_app is None and "web" in planned["layers"]:
                     kept = side.state().get("web_applied") if result.get("copy_reused") else None
                     result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False,

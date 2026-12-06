@@ -249,12 +249,12 @@ extension WorkspaceTabsSource {
         let layoutPages = paletteItems + panesItems() + screensItems(tab) + messageItems(tab, in: workspace) + copyItems(tab, in: workspace)
         let close = TabsKitMenuItem(title: "Close Tab", systemImage: "xmark", isDestructive: true) { [weak self] in Task { _ = await self?.close(kit.id) } }
         let closes = [close] + sideCloseItems(tab)
-        let leave = TabsKitMenuItem(title: "All Workspaces", systemImage: "square.stack.3d.up") { [weak self] in self?.exit() }
+        let leave = TabsKitMenuItem(title: "All Workspaces", systemImage: "square.stack.3d.up") { [weak self] in self?.leaveForList(.show) }
         // The Mac's Reveal Workspace in Sidebar: back to the list, this workspace's row shown and flashed.
         let reveal = TabsKitMenuItem(id: "workspace.reveal", title: "Reveal in Workspaces List", systemImage: "scope") { [weak self] in
             guard let self else { return }
             self.store.requestReveal(self.workspaceID)
-            self.exit()
+            self.leaveForList(.show)
         }
         switch tab.kind {
         case .agent:

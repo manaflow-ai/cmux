@@ -83,8 +83,8 @@ jobs:
       name: cmux-next-cloud-journey
       deployment: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
-    # Up to 3 h for a display Mac, then the step's 90 min (a build at build_at plus the scenarios).
-    timeout-minutes: 290
+    # Bounded at 2x the measured p95 of this job (110 min over 14 runs, 2026-12): a hung step stops here, not at 290 min.
+    timeout-minutes: 220
     steps:
       # This runner's workspace is reused: run 47583277018's checkout found a full tree with changed files a job
       # left and git refused 8 of them ("not uptodate; will not remove from working tree"). Back to the last commit

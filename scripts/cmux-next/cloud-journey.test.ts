@@ -4887,3 +4887,14 @@ describe("meteredMachineTime", () => {
     expect(meteredMachineTime(null).metered).toBe(false);
   });
 });
+
+describe("idlePauseNotAllowed", () => {
+  // A machine the idle rules never pause on their own: the idle walk skips there.
+  test("reads idle_kept's not_allowed and nothing else", () => {
+    expect(journey.idlePauseNotAllowed({ idle_kept: { why: "not_allowed" } })).toBe(true);
+    expect(journey.idlePauseNotAllowed({ idle_kept: { why: "sessions" } })).toBe(false);
+    expect(journey.idlePauseNotAllowed({ idle_kept: null })).toBe(false);
+    expect(journey.idlePauseNotAllowed({})).toBe(false);
+    expect(journey.idlePauseNotAllowed(null)).toBe(false);
+  });
+});

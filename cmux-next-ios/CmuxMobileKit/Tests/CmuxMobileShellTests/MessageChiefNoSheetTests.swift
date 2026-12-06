@@ -20,12 +20,25 @@ import Testing
                           lastOpen: LastOpenMemory(load: { nil }, save: { _ in }))
     }
 
-    @Test func sendMessageAboutAWorkspaceOpensTheChiefWithItsLink() {
+    /// Waits for the shell's queued moves to run. Since #74912 a move waits for the next display frame whenever a
+    /// navigation stack is on screen anywhere in the process (`NavigationTransitions.shared`, `afterTransitions`), and
+    /// another suite of this test process can have one in a window (WorkspacesNavBarAfterRouteTests,
+    /// WorkspaceOverPageTests): a whole-kit run then read the tab before the move ran (".workspaces"). Alone, with no
+    /// stack on screen, the moves run at once and this returns at once.
+    func moved(_ shell: ShellModel) async {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while shell.navigator.running || !shell.navigator.queue.isEmpty, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10)) // test: polls the shell's move queue, which runs on display frames
+        }
+    }
+
+    @Test func sendMessageAboutAWorkspaceOpensTheChiefWithItsLink() async {
         let shell = makeShell()
         shell.tab = .workspaces
         let subject = ChiefMessageAbout(title: "api [prod]", link: "cmux://workspace/ws_01ABC", macID: "mac-1")
         _ = ChiefSources.shared.mac.takeCarriedComposer()
         shell.messageChief(about: subject)
+        await moved(shell)
         #expect(shell.tab == .home)
         #expect(shell.homePath.count == 1)
         let carried = ChiefSources.shared.mac.takeCarriedComposer()
@@ -33,11 +46,12 @@ import Testing
         #expect(carried?.focused == true)
     }
 
-    @Test func theMessageChiefShortcutOpensTheChiefWithItsText() {
+    @Test func theMessageChiefShortcutOpensTheChiefWithItsText() async {
         let shell = makeShell()
         shell.tab = .settings
         _ = ChiefSources.shared.mac.takeCarriedComposer()
         shell.messageChief(text: "Ship the build")
+        await moved(shell)
         #expect(shell.tab == .home)
         #expect(shell.homePath.count == 1)
         let carried = ChiefSources.shared.mac.takeCarriedComposer()

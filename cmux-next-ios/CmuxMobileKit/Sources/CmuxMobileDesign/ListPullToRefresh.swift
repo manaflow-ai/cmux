@@ -105,6 +105,11 @@ public final class ListPullToRefresh {
     private let indicator = ListRefreshIndicator()
     private let panTarget = PanTarget()
     public private(set) var isRefreshing = false
+    /// Called as the wheel starts (`true`, the pull arms) and as it ends (`false`): when the work is
+    /// done, or at ``longestHoldAfterLift`` while the work carries on. A screen whose own status waits
+    /// while the wheel shows (Home's connection toast, #74996) reads this, not its work, so it speaks
+    /// again once the wheel has gone.
+    public var onRefreshingChanged: (@MainActor (Bool) -> Void)?
     /// This pull already started its refresh: no ticks and no second refresh until the finger
     /// lifts or the list is back at its top (a refresh that ended under a held finger started
     /// another one at once, the wheel restarting in place).
@@ -168,6 +173,11 @@ public final class ListPullToRefresh {
         held = 0
         indicator.removeFromSuperview()
         armHaptic = nil
+        // A wheel that goes with its list never turns again: whoever follows it hears so.
+        if isRefreshing {
+            isRefreshing = false
+            onRefreshingChanged?(false)
+        }
         #if DEBUG
         stopWatching()
         #endif
@@ -254,6 +264,7 @@ public final class ListPullToRefresh {
     private func begin(pulled: Bool) {
         guard let scrollView else { return }
         isRefreshing = true
+        onRefreshingChanged?(true)
         workDone = false
         liftedAt = nil
         turn &+= 1
@@ -331,6 +342,7 @@ public final class ListPullToRefresh {
     private func end() {
         guard isRefreshing else { return }
         isRefreshing = false
+        onRefreshingChanged?(false)
         workDone = false
         liftedAt = nil
         endWait?.cancel()

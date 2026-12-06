@@ -925,14 +925,6 @@
     },
     {
       "kind": "request",
-      "name": "_acpmux/prompt_coach",
-      "params": {
-        "$ref": "#/types/PromptCoachParams"
-      },
-      "result": true
-    },
-    {
-      "kind": "request",
       "name": "_acpmux/pull_request_action",
       "params": {
         "$ref": "#/types/PullRequestActionParams"
@@ -4886,6 +4878,13 @@
             "null"
           ]
         },
+        "includeReplies": {
+          "description": "With `promptIndex`: whether to scan the raw log to attach reply previews (`true` by default).\n`false` skips the 4 MiB raw-log reply scan so thousands of prompt heads load in one fast read.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "kinds": {
           "anyOf": [
             {
@@ -4934,6 +4933,13 @@
           "description": "Only this subagent's own records: the updates acpmux tagged with it and those that start\nor change it (`EventFilter::of_subagent`). A subagent pane reads its subagent with it.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "turnOpener": {
+          "description": "Whether to include `turnOpener` for a page that opens mid-turn.",
+          "type": [
+            "boolean",
             "null"
           ]
         },
@@ -7558,17 +7564,6 @@
           "type": "string"
         }
       ]
-    },
-    "PromptCoachParams": {
-      "additionalProperties": false,
-      "properties": {
-        "_meta": {
-          "$ref": "#/types/RequestMeta"
-        },
-        "coachId": true,
-        "sessionId": true
-      },
-      "type": "object"
     },
     "PromptsDeleteParams": {
       "additionalProperties": false,

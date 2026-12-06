@@ -333,7 +333,10 @@ jobs:
         continue-on-error: true
         run: |
           set -uo pipefail
-          out="$(python3 -I scripts/cmux-next/check-objc-selectors.py 2>&1)"
+          # The check exits 1 on a "probe needed" line, and Actions runs this under `bash -e`: a bare `out="$(...)"`
+          # ended the step there, before probe=true, so the Mac probe never ran (feat-cmux-next red from
+          # #74188, #74610, #74825 on 2026-12-05 with three keys unrecorded). The verdict is the grep below.
+          out="$(python3 -I scripts/cmux-next/check-objc-selectors.py 2>&1)" || true
           if grep -q ': probe needed; ' <<<"$out"; then
             grep ': probe needed; ' <<<"$out"
             echo "probe=true" >> "$GITHUB_OUTPUT"

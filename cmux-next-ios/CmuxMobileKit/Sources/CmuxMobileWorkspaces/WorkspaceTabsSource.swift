@@ -76,6 +76,24 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored let clock: any Clock<Duration>
     /// Leaves the workspace (back to the list).
     @ObservationIgnored public var exit: @MainActor () -> Void = {}
+    /// Set while the page is the detail of the Workspaces split view, with the list beside it
+    /// (a regular-width window: iPhone Duo's inner display): Back, All Workspaces and Reveal in
+    /// Workspaces List show or hide the list there, as the Mac's sidebar toggle does, and the
+    /// page stays. Nil on a pushed page, where they `exit`.
+    @ObservationIgnored public var listBeside: (@MainActor (ListRequest) -> Void)?
+
+    /// What a way back asks of the list beside the page (``listBeside``).
+    public enum ListRequest: Sendable {
+        /// Back: hide the list when it shows, show it when hidden.
+        case toggle
+        /// All Workspaces, Reveal in Workspaces List: show it.
+        case show
+    }
+
+    /// Back to the list: closes a pushed page, or shows (or toggles) the list beside a split's.
+    func leaveForList(_ request: ListRequest) {
+        if let listBeside { listBeside(request) } else { exit() }
+    }
     @ObservationIgnored var surfaces: [String: AgentChatSurface] = [:]
     /// Each chat tab's composer draft, kept across rebuilds and launches (nil: not kept).
     @ObservationIgnored var drafts: ComposerDraftStore? = .shared
@@ -1023,7 +1041,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         // One tab at a time; a second request says so instead of doing nothing (full verify D8).
         if let pending = pendingTabTitle {
             tabsLog.info("tab request \(option.id, privacy: .public) while \(pending, privacy: .public) is opening")
-            show("Still opening \(pending). Try again once it's open.")
+            show(Self.stillOpening(pending))
             return nil
         }
         tabsLog.info("tab request \(option.id, privacy: .public) on \(self.macName, privacy: .public)")
@@ -1037,8 +1055,17 @@ public final class WorkspaceTabsSource: TabsDataSource {
         return nil
     }
 
-    /// The new-tab option being created on the Mac ("New Claude Chat"), or nil.
-    public internal(set) var pendingTabTitle: String?
+    /// The new-tab option being created on the Mac ("New Claude Chat"), or nil. When it ends, opened
+    /// or refused, the "Still opening" toast a second request got while it waited is withdrawn: it
+    /// no longer holds, and a refused tab shows no toast (I37).
+    public internal(set) var pendingTabTitle: String? {
+        didSet {
+            if pendingTabTitle == nil, let oldValue, toastText == Self.stillOpening(oldValue) { clearNotice() }
+        }
+    }
+
+    /// The toast a request gets while `pending` opens: one tab at a time (full verify D8).
+    static func stillOpening(_ pending: String) -> String { "Still opening \(pending). Try again once it's open." }
     /// A tab the Mac just created and this phone made active: the screen leaves the
     /// grid for it, then clears this.
     public var openedTab: TabsKitTab.ID?
@@ -1542,6 +1569,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// taken again from that page (a terminal's still off the main thread, a browser's snapshot)
     /// and an agent card catches up with its chat, so the quick slide's frozen preview of it is
     /// the tab as it was left, not as the grid last saw it.
+    /// A chat: its preview is a page of transcript (80 to 110 ms to build) that changes with every
+    /// token of a streaming answer, and its page is plain views the screen copy holds whole.
+    public func capturesLivePage(for id: TabsKitTab.ID) -> Bool {
+        workspaceTab(id)?.kind == .agent
+    }
+
     public func refreshCardStill(for id: TabsKitTab.ID) {
         guard let tab = workspaceTab(id) else { return }
         switch tab.kind {
@@ -1612,7 +1645,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 feed, colorScheme: template.colorScheme, page: template.page, visibleHeight: template.visibleHeight,
                 topInset: lastInsets.top + 8,
                 bottomInset: WorkspaceTabPage.bottomInset(surface: surface(tab.id)),
-                scale: template.scale, textSize: template.textSize)
+                scale: template.scale, layoutScale: template.layoutScale, textSize: template.textSize)
             if !rasterizer.isDone(feed, key) { return (feed, key) }
         }
         return nil
@@ -1688,7 +1721,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if let tab = workspaceTab(id), tab.kind == .browser, browser(tab).canGoBack {
             browser(tab).goBack()
         } else {
-            exit()
+            leaveForList(.toggle)
         }
     }
 
@@ -1699,7 +1732,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     // MARK: Page history (TabsKitHistoryStyle: the Thumb Dock ships)
 
     /// Back under a style that keeps it for leaving: the workspace list, whatever the page's history.
-    public func leave(_ id: TabsKitTab.ID) { exit() }
+    public func leave(_ id: TabsKitTab.ID) { leaveForList(.toggle) }
 
     public func goBackInPage(_ id: TabsKitTab.ID) {
         if let tab = workspaceTab(id), tab.kind == .browser, browser(tab).canGoBack { browser(tab).goBack() }
@@ -1875,7 +1908,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             return
         }
         if let pending = pendingTabTitle {
-            show("Still opening \(pending). Try again once it's open.")
+            show(Self.stillOpening(pending))
             return
         }
         let title = WorkspaceTabsSource.option(.browser).title
@@ -2153,11 +2186,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     /// Fork Conversation… from inside the chat (its composer's picker): the tab menu's question of
-    /// where the copy opens; a tab this phone may not change says why instead.
+    /// where the copy opens; while the Mac is not connected it says so instead.
     func askForkDestination(_ id: TabsKitTab.ID) {
         guard let tab = workspaceTab(id), tab.kind == .agent else { return }
         guard canEditTabs else {
-            show("\(macName) doesn't let this phone change its tabs.")
+            show("Connect to \(macName) first.")
             return
         }
         forkingTab = tab

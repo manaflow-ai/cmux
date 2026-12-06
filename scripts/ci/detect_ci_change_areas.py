@@ -114,7 +114,6 @@ CI_CONTROL_PLANE_ONLY = frozenset({
     # cache_restore_receipt.py stays out.
     "scripts/ci/actions_artifact_prune.py",
     "scripts/ci/build_graph_health.py",
-    "scripts/ci/cleanup-stale-runs.py",
     "scripts/ci/cmux_workload_profile.py",
     # The portable guard runner and its regression suite execute only in the
     # Linux guard jobs. They are CI control-plane inputs, not native product

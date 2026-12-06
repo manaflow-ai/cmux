@@ -41,6 +41,23 @@ import Testing
         #expect(records.map(notice) == [])
     }
 
+    /// Aziz, 2026-12-05: three "[notice from acpmux · WARN] Background…" chips with a clock and an
+    /// X sat over the composer, as if he had queued them. A background command's end that acpmux
+    /// sends the chat (`bg-done-<task>`, hub/bg_notify.rs) waits behind the running turn; the Mac
+    /// draws nothing for it until its turn takes it (direct.ts `bgDoneNotice`), and nor does the
+    /// phone. A prompt of the person's still queues.
+    @Test @MainActor func aBackgroundCommandsEndIsNoQueuedPrompt() throws {
+        let end = try json(#"""
+        {"seq":8,"dir":"mux","kind":"queued","msg":{"promptId":"bg-done-bg-0123abcd","text":"[notice from acpmux \u00b7 WARN] Background command finished: make test (exit 2)\nFAIL","position":0,"_meta":{"provenance":{"kind":"notice","bgTaskId":"bg-0123abcd","notice":{"sender":"acpmux","severity":"warn","title":"Background command finished: make test (exit 2)"}}}}}
+        """#)
+        #expect(records.map(end) == [])
+        // Without its provenance (a relay that dropped it) it is still the background end.
+        let bare = try json(#"{"seq":9,"dir":"mux","kind":"queued","msg":{"promptId":"bg-done-bg-9","text":"[notice from acpmux] Background command finished: x (exit 0)","position":1}}"#)
+        #expect(records.map(bare) == [])
+        let mine = try json(#"{"seq":10,"dir":"mux","kind":"queued","msg":{"promptId":"p-2","text":"then open a PR","position":0}}"#)
+        #expect(records.map(mine) == [.queued(text: "then open a PR", promptId: "p-2", position: 0)])
+    }
+
     @Test func userMessageLeavesOutTheVideoFrames() throws {
         let user = try json(#"""
         {"seq":4,"dir":"mux","kind":"user_message","msg":{"turnId":"t","promptId":"p","text":"what happens here?\nFrames from the video clip.mov (0:08, 640×360), in order, at: 0:01.0.\nclip.mov frame at 0:01.0","images":[{"id":"img1","name":"clip.mov frame at 0:01.0"},{"id":"img2","name":"photo.png"}]}}
