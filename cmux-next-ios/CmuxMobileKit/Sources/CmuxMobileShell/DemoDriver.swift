@@ -330,6 +330,7 @@ struct DemoDriver {
         case "live-terminal": await liveTerminal()
         case "review-terminal": await reviewTerminal()
         case _ where Self.shellOpenNames.contains(name): await shellOpen(name)
+        case _ where Self.closedUnderYouNames.contains(name): await closedUnderYou(name)
         case _ where Self.navRouteNames.contains(name): await navRoute(name)
         case _ where Self.edgeSwipeNames.contains(name): await edgeSwipe(name)
         case "terminal-bench": await terminalBench()

@@ -407,14 +407,14 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         self.assertIn("!cancelled()", job["if"])
         # No land tier skip: a cheap head runs it (tests/test_head_tier.py KEEP_ON_EVERY_HEAD).
         self.assertNotIn("ready-to-land') && vars.CI_LAND_FULL_PER_PR", job["if"])
-        # Own branches on the cmux-linux pool, fork pull requests and other owners on GitHub-hosted Ubuntu
-        # (Blacksmith retired, #68244).
+        # Own branches on the cmux-linux pool (overflowing through the switch when it is full, #75392), fork pull
+        # requests and other owners on GitHub-hosted Ubuntu (Blacksmith retired, #68244).
         sys.path.insert(0, str(ROOT / "tests"))
         import workflow_jobs  # noqa: PLC0415
 
         values, unresolved = workflow_jobs.runs_on_values(job)
         self.assertEqual(values, {"ubuntu-24.04", "cmux-linux"})
-        self.assertEqual(unresolved, set())
+        self.assertEqual(unresolved, {"vars.CI_OVERFLOW_LINUX"})
         runs = [s.get("run", "") for s in job["steps"]]
         self.assertIn("python3 -I tests/test_ci_spec_checks.py", runs)
         self.assertTrue(any('python3 -I scripts/ci/spec_checks.py run "${base[@]}"' in r and "--base HEAD^1" in r
