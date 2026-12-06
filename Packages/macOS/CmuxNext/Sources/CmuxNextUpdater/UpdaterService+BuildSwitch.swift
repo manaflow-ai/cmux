@@ -47,48 +47,16 @@ extension UpdaterService {
         return await UpdateDropBack(self).failure(to: build, stateDirectories: pulledWatch.stateDirectories(), claimed: true)
     }
 
-    /// Verifies a normal Sparkle appcast update item against `<dmg>.signature.json` before Sparkle
-    /// downloads or prompts for it (CMUX-2531). Enforces the 30-day freshness ceiling, ML-DSA-87
-    /// hybrid signature, and the one-way local PQ downgrade ratchet.
-    func verifySparkleUpdateItem(
-        _ item: UpdateVerificationTarget,
-        policy: ArchiveSignaturePQPolicy = ArchiveSignaturePQPolicy.fromBundle(),
-        ratchet overrideRatchet: ArchiveSignaturePQRatchet? = nil,
-        fetch: @Sendable (URL) async -> ArchiveSignature.SidecarFetchResult = ArchiveSignature.downloadSidecar
-    ) async -> String? {
-        guard let url = item.fileURL else { return "update item has no download URL" }
-        // Never pollute UserDefaults.standard when evaluating a local/test feed override.
-        let ratchet: ArchiveSignaturePQRatchet? = overrideRatchet ?? (testFeedURL == nil ? .standard : nil)
-        // Test feeds over loopback HTTP do not publish HTTPS sidecars unless policy requires PQ.
-        if url.scheme != "https" {
-            if policy.requirePQ || ratchet?.isArmed == true {
-                return "non-HTTPS update URL refused while post-quantum verification is required"
-            }
-            return nil
+    /// Wires pre-download pulled-build and CMUX-2531 PQ/freshness gates onto the Sparkle controller.
+    func wireSparkleUpdateGates(on controller: UpdateController) {
+        controller.refusesUpdate = { [weak self] in self?.isKnownPulled($0) ?? false }
+        controller.prepareUpdate = { [weak self] in
+            guard let self else { return }
+            await self.pulledWatch.refresh().value
         }
-        let sidecar = await ArchiveSignature.fetchPublished(for: url, fetch: fetch)
-        let nowDate = now()
-        switch sidecar {
-        case .failed(let reason):
-            return reason
-        case .notFound:
-            if ratchet?.isArmed == true {
-                return "missing signature sidecar refused: post-quantum ML-DSA-87 ratchet is armed"
-            }
-            if policy.requirePQ {
-                return "missing signature sidecar refused: post-quantum ML-DSA-87 signature is required by policy"
-            }
-            return nil
-        case .found(let sig):
-            return ArchiveSignaturePQ.failure(
-                checkingMetadata: sig,
-                archiveName: url.lastPathComponent,
-                expectedLength: item.contentLength,
-                expectedEdSignature: item.edSignature,
-                policy: policy,
-                ratchet: ratchet,
-                now: nowDate
-            )
+        controller.verifyUpdateItem = { [weak self] item in
+            guard let self else { return nil }
+            return await ArchiveSignaturePQ.verifyUpdateItem(item, isTestFeed: self.testFeedURL != nil, now: self.now())
         }
     }
 

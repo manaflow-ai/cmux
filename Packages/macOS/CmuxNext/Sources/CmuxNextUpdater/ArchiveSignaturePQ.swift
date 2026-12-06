@@ -1,3 +1,4 @@
+import CmuxUpdater
 import CryptoKit
 public import Foundation
 
@@ -313,5 +314,48 @@ public nonisolated struct ArchiveSignaturePQ: Sendable {
         }
         ratchet?.arm()
         return nil
+    }
+
+    /// Pre-download gate for normal Sparkle updates (CMUX-2531): fetches `<dmg>.signature.json`,
+    /// verifies agreement with the appcast item, enforces the 30-day freshness ceiling, verifies
+    /// ML-DSA-87, and enforces/arms the one-way local PQ ratchet (never arming `.standard` on a test feed).
+    public static func verifyUpdateItem(
+        _ item: UpdateVerificationTarget,
+        isTestFeed: Bool,
+        policy: ArchiveSignaturePQPolicy = ArchiveSignaturePQPolicy.fromBundle(),
+        ratchet overrideRatchet: ArchiveSignaturePQRatchet? = nil,
+        now: Date = Date(),
+        fetch: @Sendable (URL) async -> ArchiveSignature.SidecarFetchResult = ArchiveSignature.downloadSidecar
+    ) async -> String? {
+        guard let url = item.fileURL else { return "update item has no download URL" }
+        let ratchet: ArchiveSignaturePQRatchet? = overrideRatchet ?? (isTestFeed ? nil : .standard)
+        if url.scheme != "https" {
+            if policy.requirePQ || ratchet?.isArmed == true {
+                return "non-HTTPS update URL refused while post-quantum verification is required"
+            }
+            return nil
+        }
+        switch await ArchiveSignature.fetchPublished(for: url, fetch: fetch) {
+        case .failed(let reason):
+            return reason
+        case .notFound:
+            if ratchet?.isArmed == true {
+                return "missing signature sidecar refused: post-quantum ML-DSA-87 ratchet is armed"
+            }
+            if policy.requirePQ {
+                return "missing signature sidecar refused: post-quantum ML-DSA-87 signature is required by policy"
+            }
+            return nil
+        case .found(let sig):
+            return failure(
+                checkingMetadata: sig,
+                archiveName: url.lastPathComponent,
+                expectedLength: item.contentLength,
+                expectedEdSignature: item.edSignature,
+                policy: policy,
+                ratchet: ratchet,
+                now: now
+            )
+        }
     }
 }
