@@ -895,7 +895,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         cache.save(key, sessionID: sessionID, earlier: keptEarlier, records: kept)
     }
 
-    public func events() -> AsyncStream<AgentSessionEvent> {
+    public func events() -> AsyncStream<AgentSessionEvent> { reader(holdingFirst: false).later }
+
+    /// The batch a reader starts from comes back as `held`, for the chat store to apply in its
+    /// own init: a reopened chat's first frame draws the turns this phone kept.
+    public func openEvents() -> (held: [AgentSessionEvent], later: AsyncStream<AgentSessionEvent>) {
+        reader(holdingFirst: true)
+    }
+
+    /// A new reader: the batch it starts from (yielded first, or returned as `held`) and its stream.
+    private func reader(holdingFirst: Bool) -> (held: [AgentSessionEvent], later: AsyncStream<AgentSessionEvent>) {
         let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
         // Flushing can exhaust the cache: decide whether to resync afterwards.
         flushOpenChunk()
@@ -903,7 +912,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             guard let hub else {
                 continuation.yield(.clientError("Reconnect to load this chat."))
                 continuation.finish()
-                return stream
+                return ([], stream)
             }
             let source = hub.source(sessionID: sessionID, summary: summary)
             let upstream = source.events()
@@ -913,15 +922,20 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 continuation.finish()
             }
             continuation.onTermination = { _ in task.cancel() }
-            return stream
+            return ([], stream)
         }
         // A reader made after the attach caught up starts current in the same batch. A message
         // waiting for the link shows after what the Mac sent (``ShownPrompt``).
         let waitingRows = shownEvents()
+        var first: AgentSessionEvent?
         if !replay.events.isEmpty || !waitingRows.isEmpty {
-            continuation.yield(.batch(replay.events + waitingRows + (attached ? [.historyLoading(false)] : [])))
+            first = .batch(replay.events + waitingRows + (attached ? [.historyLoading(false)] : []))
         } else if attached {
-            continuation.yield(.historyLoading(false))
+            first = .historyLoading(false)
+        }
+        var held: [AgentSessionEvent] = []
+        if let first {
+            if holdingFirst { held = [first] } else { continuation.yield(first) }
         }
         let id = UUID()
         continuations[id] = continuation
@@ -932,7 +946,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 self?.readerLeft()
             }
         }
-        return stream
+        return (held, stream)
     }
 
     /// A reader's stream ended (its chat closed, or ``dropKept()`` ended it): with no reader left,
