@@ -17,7 +17,10 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+import json
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -42,6 +45,10 @@ def load(path: Path) -> dict:
     doc = yaml.safe_load(path.read_text())
     doc["on"] = doc.pop(True, doc.get("on"))  # YAML 1.1 reads the bare key `on` as true
     return doc
+
+
+def is_mint(step: dict) -> bool:
+    return str(step.get("uses", "")).startswith("actions/create-github-app-token@")
 
 
 def steps_text(job: dict) -> str:
@@ -104,21 +111,45 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("ios_beta_testflight.py distribute", steps_text(doc["jobs"]["upload"]))
 
     def test_every_job_with_a_secret_checks_who_started_this_attempt_first(self):
-        # "Re-run failed jobs" keeps a passed guard and runs the failed job as whoever clicked.
+        # "Re-run failed jobs" keeps a passed guard and runs the failed job as whoever clicked. The one secret
+        # before that check is the repository's cmux-bot App key, minting a read-only token for the check itself.
         for path in (BUILD_WORKFLOW, PROMOTE_WORKFLOW):
             for name, job in load(path)["jobs"].items():
-                if "environment" not in job:
-                    self.assertNotIn("secrets.", str(job), f"{path.name}:{name} reads a secret outside an environment")
-                    continue
                 steps = job["steps"]
-                first_secret = next(i for i, step in enumerate(steps) if "secrets." in str(step))
+                secret_steps = [i for i, step in enumerate(steps) if "secrets." in str(step) and not is_mint(step)]
+                if "environment" not in job:
+                    self.assertFalse(secret_steps, f"{path.name}:{name} reads a secret outside an environment")
+                    continue
                 people = [i for i, step in enumerate(steps) if "ios_beta_testflight.py people" in str(step.get("run", ""))]
                 self.assertTrue(people, f"{path.name}:{name} never checks the people")
-                self.assertLess(people[0], first_secret, f"{path.name}:{name} reads a secret before the people check")
-                self.assertFalse(any("secrets." in str(step) for step in steps[:people[0]]), f"{path.name}:{name}")
+                self.assertLess(people[0], secret_steps[0], f"{path.name}:{name} reads a secret before the people check")
+                self.assertNotIn("secrets.", str(job.get("env", {})).replace("secrets.ASC_API_KEY_ID", "")
+                                 .replace("secrets.ASC_API_ISSUER_ID", ""), f"{path.name}:{name}")
                 env = steps[people[0]]["env"]
                 self.assertEqual(env["TRIGGERING_ACTOR"], "${{ github.triggering_actor }}", f"{path.name}:{name}")
                 self.assertEqual(env["ACTOR"], "${{ github.actor }}", f"{path.name}:{name}")
+
+    def test_github_reads_go_on_the_apps_quota_with_the_run_token_as_the_fallback(self):
+        # Run 47609659356's guard stopped on the repository's spent GITHUB_TOKEN quota.
+        for path in (BUILD_WORKFLOW, PROMOTE_WORKFLOW):
+            for name, job in load(path)["jobs"].items():
+                steps = job["steps"]
+                for index, step in enumerate(steps):
+                    if is_mint(step):
+                        self.assertTrue(step["continue-on-error"], f"{path.name}:{name}: a failed mint falls back")
+                        self.assertEqual(step["with"]["private-key"], "${{ secrets.CMUX_BOT_APP_KEY }}")
+                        perms = {k: v for k, v in step["with"].items() if k.startswith("permission-")}
+                        self.assertTrue(perms and set(perms.values()) == {"read"}, f"{path.name}:{name}: {perms}")
+                        self.assertFalse({"owner", "repositories"} & set(step["with"]), "this repository only")
+                    if "ios_beta_testflight.py" not in str(step.get("run", "")):
+                        continue
+                    if not any(f"ios_beta_testflight.py {cmd}" in step["run"] for cmd in ("guard", "people", "notes")):
+                        self.assertNotIn("GH_TOKEN", step.get("env", {}), f"{path.name}:{name}:{step['name']}")
+                        continue
+                    self.assertEqual(step["env"]["GH_TOKEN"], "${{ steps.app.outputs.token }}", f"{path.name}:{name}")
+                    self.assertEqual(step["env"]["GH_FALLBACK_TOKEN"], "${{ github.token }}", f"{path.name}:{name}")
+                    mint = [s for s in steps[:index] if s.get("id") == "app"]
+                    self.assertTrue(mint and is_mint(mint[-1]), f"{path.name}:{name}:{step['name']} has no mint")
 
     def test_the_build_signs_cmux_beta_with_its_own_identity(self):
         doc = load(BUILD_WORKFLOW)
@@ -210,6 +241,36 @@ class BetaConfiguration(unittest.TestCase):
         script = (ROOT / "cmux-next-ios/scripts/testflight-build.sh").read_text()
         self.assertIn("  TestFlight|AppStore|Beta)\n", script)
         self.assertIn("[[ $config == AppStore ]] && submittable=1", script, "Beta is TestFlight only")
+
+
+class SignerFloor(unittest.TestCase):
+    """testflight-build.sh's version and build floor, run against a stand-in asc. Run 47610668649's signer exited
+    in it with no message: the runner's asc (2.1.0) answers a paginated list with nothing in it as `"data": null`,
+    which the floor's parsers read as a list, and cmux β's record had no TestFlight train and no build yet."""
+
+    def floor(self, answer: str, marketing: str = "1.0.0", number: str = "20261206050153.1"):
+        script = (ROOT / "cmux-next-ios/scripts/testflight-build.sh").read_text()
+        block = re.search(r'^log "versions"\n.*?^echo "version \$marketing.*?\n', script, re.M | re.S).group(0)
+        stub = f"""asc_() {{ echo '{answer}'; }}
+log() {{ printf '\\n==> %s\\n' "$*"; }}
+json() {{ python3 -I -c "$1" 2>/dev/null; }}
+die() {{ echo "error: $*" >&2; exit 1; }}
+build_number_re='^[0-9]+(\\.[0-9]+)?$'
+app_id=6843544087 app_name="cmux β" submittable=0 marketing=$1 build_number=$2
+"""
+        return subprocess.run(["bash", "-c", "set -euo pipefail\n" + stub + block, "_", marketing, number],
+                              capture_output=True, text=True)
+
+    def test_a_record_with_no_train_and_no_build_takes_the_first_rc(self):
+        for empty in ('{"data":null,"links":{}}', '{"data":[],"links":{}}'):
+            run = self.floor(empty)
+            self.assertEqual(run.returncode, 0, (empty, run.stderr))
+            self.assertIn("version 1.0.0 (20261206050153.1); floor 0", run.stdout)
+
+    def test_an_answer_it_cannot_read_stops_with_a_message(self):
+        run = self.floor("Error: something App Store Connect said")
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("error: could not read cmux β's TestFlight versions from App Store Connect", run.stderr)
 
 
 class People(unittest.TestCase):
@@ -313,7 +374,7 @@ class People(unittest.TestCase):
             return reset if argv[2] == "rate_limit" else answers.pop(0)
 
         found = b.gh_api(f"repos/{b.REPO}/collaborators/aziz/permission", runner=run, sleep=slept.append,
-                         clock=lambda: 0.0, max_wait=600)
+                         clock=lambda: 0.0, max_wait=600, tokens=["app"])
         self.assertEqual(found, {"role_name": "admin"})
         self.assertEqual(slept, [600], "waits for the reset, no longer than it may")
 
@@ -325,7 +386,8 @@ class People(unittest.TestCase):
 
         slept = []
         with self.assertRaises(RuntimeError):
-            b.gh_api(f"repos/{b.REPO}/collaborators/aziz/permission", runner=run, sleep=slept.append)
+            b.gh_api(f"repos/{b.REPO}/collaborators/aziz/permission", runner=run, sleep=slept.append,
+                     tokens=["app", "run"])
         self.assertEqual(slept, [])
 
     def test_the_wait_ends_at_its_bound(self):
@@ -337,7 +399,65 @@ class People(unittest.TestCase):
             return mock.Mock(returncode=1, stdout="", stderr="gh: You have exceeded a secondary rate limit (HTTP 403)")
 
         with self.assertRaises(RuntimeError):
-            b.gh_api("repos/x", runner=run, sleep=lambda s: None, clock=lambda: next(clock), max_wait=300)
+            b.gh_api("repos/x", runner=run, sleep=lambda s: None, clock=lambda: next(clock), max_wait=300,
+                     tokens=["app", "run"])
+
+    def test_the_run_token_answers_when_the_apps_quota_is_spent_or_it_may_not_read(self):
+        for refusal in ("gh: API rate limit exceeded for installation ID 1 (HTTP 403)",
+                        "gh: Resource not accessible by integration (HTTP 403)"):
+            asked, slept = [], []
+
+            def run(argv, env=None, **kwargs):
+                token = (env or {}).get("GH_TOKEN")
+                if argv[2] == "rate_limit":
+                    return mock.Mock(returncode=0, stdout='{"resources": {"core": {"remaining": 9, "reset": 1}}}')
+                asked.append(token)
+                if token == "app":
+                    return mock.Mock(returncode=1, stdout="", stderr=refusal)
+                return mock.Mock(returncode=0, stdout='{"role_name": "maintain"}', stderr="")
+
+            found = b.gh_api("repos/x/collaborators/aziz/permission", runner=run, sleep=slept.append,
+                             tokens=["app", "run"])
+            self.assertEqual(found, {"role_name": "maintain"}, refusal)
+            self.assertEqual((asked, slept), (["app", "run"], []), refusal)
+
+    def test_with_every_quota_spent_it_waits_for_the_soonest_reset_then_asks_the_app_again(self):
+        resets = {"app": 1000 + 300, "run": 1000 + 900}
+        answers = {"app": [mock.Mock(returncode=1, stdout="", stderr="gh: API rate limit exceeded (HTTP 403)"),
+                           mock.Mock(returncode=0, stdout='{"role_name": "admin"}', stderr="")],
+                   "run": [mock.Mock(returncode=1, stdout="", stderr="gh: Resource not accessible by integration "
+                                     "(HTTP 403)")]}
+        asked, slept = [], []
+
+        def run(argv, env=None, **kwargs):
+            token = env["GH_TOKEN"]
+            if argv[2] == "rate_limit":
+                spent = token == "app" or not answers["run"]
+                return mock.Mock(returncode=0, stdout=json.dumps(
+                    {"resources": {"core": {"remaining": 0 if spent else 5, "reset": resets[token]}}}))
+            asked.append(token)
+            return answers[token].pop(0)
+
+        with mock.patch.object(b.time, "time", return_value=1000):
+            found = b.gh_api("repos/x/collaborators/aziz/permission", runner=run, sleep=slept.append,
+                             clock=lambda: 0.0, tokens=["app", "run"])
+        self.assertEqual(found, {"role_name": "admin"})
+        self.assertEqual(asked, ["app", "run", "app"])
+        self.assertEqual(slept, [305], "the App's reset, though the run token may not read at all")
+
+    def test_tokens_are_the_apps_then_the_runs(self):
+        self.assertEqual(b.api_tokens({"GH_TOKEN": "app", "GH_FALLBACK_TOKEN": "run"}), ["app", "run"])
+        self.assertEqual(b.api_tokens({"GH_TOKEN": "", "GH_FALLBACK_TOKEN": "run"}), ["run"])
+        self.assertEqual(b.api_tokens({"GH_TOKEN": "run", "GH_FALLBACK_TOKEN": "run"}), ["run"])
+        self.assertEqual(b.api_tokens({}), [""])
+
+    def test_a_failed_mint_puts_every_gh_call_on_the_run_token(self):
+        with mock.patch.dict(b.os.environ, {"GH_TOKEN": "", "GH_FALLBACK_TOKEN": "run", "ACTOR": "aziz",
+                                            "TRIGGERING_ACTOR": "aziz"}), \
+                mock.patch.object(b, "cmd_people", return_value=0) as people:
+            self.assertEqual(b.main(["people"]), 0)
+            self.assertEqual(b.os.environ["GH_TOKEN"], "run", "ios_internal_notes' gh calls read GH_TOKEN")
+        people.assert_called_once()
 
     def test_promote_guard(self):
         api, _ = self.fake_api()
