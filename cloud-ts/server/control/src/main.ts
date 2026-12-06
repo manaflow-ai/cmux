@@ -75,6 +75,8 @@ export async function start(o: StartOptions = {}) {
     env,
     linkWaitMs: o.linkWaitMs,
     linkPingMs: Number(env.CLOUD_TS_LINK_PING_MS ?? 15_000),
+    ...(env.CLOUD_TS_LINK_QUIET_MS ? { linkQuietMs: Number(env.CLOUD_TS_LINK_QUIET_MS) } : {}),
+    ...(env.CLOUD_TS_LINK_PROBE_MS ? { linkProbeMs: Number(env.CLOUD_TS_LINK_PROBE_MS) } : {}),
     log: o.log,
   });
   await control.init();

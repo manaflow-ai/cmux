@@ -251,9 +251,20 @@ test("before the app answers whether the person is signed in, a Cloud pick signs
     root.render(<Unknown />);
   });
   await open(container);
+  // Nothing says the person is signed out yet, so the row reads Cloud, never Sign in for Cloud (cmux#75337).
+  const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+  expect(row.textContent).not.toContain(translate("composer.cloudSignIn"));
+  expect(row.querySelector(".acpmux-menu-description")).toBeNull();
   await choose('[data-mode="cloud"]');
   expect(modes).toEqual([]);
   expect(connects).toEqual(["cloudSignIn"]);
+});
+
+test("signed in, the Cloud row never says Sign in for Cloud", async () => {
+  const { container } = await render("persistent", true);
+  await open(container);
+  const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+  expect(row.textContent).not.toContain(translate("composer.cloudSignIn"));
 });
 
 test("an unread plan never locks the Cloud row", async () => {

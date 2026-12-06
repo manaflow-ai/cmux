@@ -79,6 +79,7 @@ struct DemoDriver {
             store.teams = teams.map { var team = $0; team.macs = []; return team }
             store.isOffline = false
             store.teamDataState = .loading
+            LaunchBandMeter.note("team-loading")
             try? await Task.sleep(for: .seconds(2.5))
             let macIDs = teams.flatMap(\.macs).map(\.id)
             store.accountMacCount = macIDs.count
@@ -90,13 +91,16 @@ struct DemoDriver {
             store.tracksMacData = true
             store.teams = teams
             store.teamDataState = .loaded
+            LaunchBandMeter.note("macs-known")
             try? await Task.sleep(for: .seconds(2.5))
             // The Mac line (#48947): an offline Mac's rows arrive first, folded under its line, while
             // the online Mac's list still loads, so the list's own loading rows take over from the page's.
             let offline = Set(teams.flatMap(\.macs).filter { !$0.isOnline }.map(\.id))
             store.workspaces = rows.filter { offline.contains($0.macID) }
+            LaunchBandMeter.note("mac-line")
             try? await Task.sleep(for: .seconds(2.5))
             store.workspaces = rows
+            LaunchBandMeter.note("rows")
             for id in macIDs {
                 store.macData[id]?.handle(.received(count: rows.filter { $0.macID == id }.count))
             }
@@ -168,8 +172,10 @@ struct DemoDriver {
             shell.settings.tailscaleFallback = true
             await pause(2)
         case "home-pull-refresh":
-            // Home's pull to refresh (the user, 2026-11-23): a live list of eight Chiefs.
-            MacHomeFeed.shared.seedStressRows(count: 8, macID: "mac-studio")
+            // Home's pull to refresh (the user, 2026-11-23): a live list of eight Chiefs, four pinned.
+            // `CMUX_MOBILE_HOME_PULL_ROWS=N`: N rows, none pinned (Aziz's Home of one Chief row).
+            let rows = ProcessInfo.processInfo.environment["CMUX_MOBILE_HOME_PULL_ROWS"].flatMap { Int($0) }
+            MacHomeFeed.shared.seedStressRows(count: rows ?? 8, macID: "mac-studio", pinned: rows == nil ? 4 : 0)
             shell.store.tracksMacData = true
             shell.store.macConnection["mac-studio"] = .connected
             shell.tab = .home
@@ -449,6 +455,7 @@ struct DemoDriver {
             await pause(1.2)
             shell.terminalTabs.model(forTabID: "t-zsh")?.toggleKeyboard()
         case "tab-chip-menu": await tabChipMenu()
+        case "swipe-between-tabs": await swipeBetweenTabs()
         case _ where Self.feedClosedTabsNames.contains(name): await feedClosedTabs(name)
         case _ where Self.pageNoticeNames.contains(name): await pageNotice(name)
         case _ where Self.updatingToastNames.contains(name): await updatingToast(name)
@@ -862,8 +869,8 @@ struct DemoDriver {
         step("live-terminal start")
         shell.tab = .workspaces
         guard await until(120, { shell.live?.link.phase.isConnected == true }) else { return step("live-terminal no link") }
-        guard await until(60, { shell.store.workspaces.contains { $0.tabs.contains { $0.kind == .terminal } } }),
-              let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.kind == .terminal } }),
+        guard await until(60, { shell.store.workspaces.contains { $0.tabStubs.contains { $0.kind == .terminal } } }),
+              let ws = shell.store.workspaces.first(where: { $0.tabStubs.contains { $0.kind == .terminal } }),
               let tab = ws.tabs.first(where: { $0.kind == .terminal }) else { return step("live-terminal no terminal") }
         shell.store.requestOpen(tabID: tab.id, in: ws.id)
         shell.workspacesPath = [ws]
@@ -895,8 +902,8 @@ struct DemoDriver {
         guard await until(120, { shell.live?.link.phase.isConnected == true }), let link = shell.live?.link else {
             return step("terminal-bench no link")
         }
-        guard await until(60, { shell.store.workspaces.contains { $0.tabs.contains { $0.kind == .terminal } } }),
-              let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.kind == .terminal } }),
+        guard await until(60, { shell.store.workspaces.contains { $0.tabStubs.contains { $0.kind == .terminal } } }),
+              let ws = shell.store.workspaces.first(where: { $0.tabStubs.contains { $0.kind == .terminal } }),
               let tab = ws.tabs.first(where: { $0.kind == .terminal }) else { return step("terminal-bench no terminal") }
         let openedAt = TerminalLatencyTrace.now()
         shell.store.requestOpen(tabID: tab.id, in: ws.id)
@@ -940,7 +947,7 @@ struct DemoDriver {
         shell.sidebar.close()
         await pause(1.5)
         // Open the workspace that has an agent tab, on that tab.
-        guard let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.kind == .agent } }),
+        guard let ws = shell.store.workspaces.first(where: { $0.tabStubs.contains { $0.kind == .agent } }),
               let agent = ws.tabs.first(where: { $0.kind == .agent }) else { return }
         shell.store.requestOpen(tabID: agent.id, in: ws.id)
         step("open workspace \(ws.title) on \(agent.title)")
