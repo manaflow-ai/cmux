@@ -174,10 +174,15 @@ impl<B: Backend> Server<B> {
     /// Puts the caller's own ids in place of `current` selectors and the
     /// app's focus in place of `focused` ([`caller_scope`]). A call to
     /// another session than the server's has neither there.
-    pub(super) fn place_caller(&self, call: &mut v2_tools::CallPlan) -> Result<(), Value> {
-        let Some(params) = call.plan.params.as_object_mut() else { return Ok(()) };
+    pub(super) fn place_caller(
+        &self,
+        call: &mut v2_tools::CallPlan,
+    ) -> Result<caller_scope::Applied, Value> {
+        let Some(params) = call.plan.params.as_object_mut() else {
+            return Ok(caller_scope::Applied::default());
+        };
         if call.session.is_some() {
-            return Ok(());
+            return Ok(caller_scope::Applied::default());
         }
         // A `current` browser is the one nearest the caller (#26648). A bare
         // `browser: current` that the app cannot place keeps the daemon's chain,
@@ -228,8 +233,195 @@ impl<B: Backend> Server<B> {
         let focus = caller_scope::wants_focus(params)
             .then(|| self.backend.focus().ok().flatten())
             .flatten();
-        caller_scope::apply(params, caller.as_ref(), focus.as_ref());
-        Ok(())
+        Ok(caller_scope::apply_tracked(params, caller.as_ref(), focus.as_ref()))
+    }
+
+    /// When a `"current"`-substituted selector (`pane`, `screen`, `tab`, or `workspace`) is
+    /// rejected as `not_found` by the daemon (no mutation ran), tries once to self-heal:
+    /// 1. Refreshes `system.identify` and retries if the app now reports a different id.
+    /// 2. For non-destructive operations on `pane` or `screen`, falls back to `daemon_caller()`
+    ///    or the caller workspace's live daemon list (`pane_list` / `screen_list`).
+    /// If healing still cannot resolve a live target, rewrites the opaque error to explain that
+    /// `current` was stale and what to pass instead.
+
+    /// Runs a planned v2 daemon call, self-healing once if a `"current"`-substituted selector is
+    /// rejected as `not_found`.
+    pub(super) fn run_v2_resource(
+        &self,
+        tool: &v2_tools::V2Tool,
+        arguments: &Map<String, Value>,
+        call: v2_tools::CallPlan,
+        applied: &caller_scope::Applied,
+        plain_history: bool,
+    ) -> Result<Value, CallFailure> {
+        let session = call.session.clone();
+        let key = call.plan.idempotency_key.clone();
+        match self.backend.resource(call.session.as_deref(), call.plan, &call.prefixes) {
+            Ok(value) => Ok(value),
+            Err(failure)
+                if failure.kind == FailureKind::Rejected
+                    && session.is_none()
+                    && !applied.current_substitutions.is_empty() =>
+            {
+                self.heal_stale_current(
+                    tool,
+                    arguments,
+                    applied,
+                    plain_history,
+                    key.as_deref(),
+                    failure,
+                )
+            }
+            Err(failure) => Err(failure),
+        }
+    }
+
+    fn heal_stale_current(
+        &self,
+        tool: &v2_tools::V2Tool,
+        arguments: &Map<String, Value>,
+        applied: &caller_scope::Applied,
+        plain_history: bool,
+        idempotency_key: Option<&str>,
+        failure: CallFailure,
+    ) -> Result<Value, CallFailure> {
+        let Some((field, stale_id)) = caller_scope::matched_stale_current(applied, &failure.error)
+        else {
+            return Err(failure);
+        };
+        let stale_id = stale_id.to_owned();
+        let rewrite = |failed: CallFailure, stale: &str| CallFailure {
+            kind: FailureKind::Rejected,
+            error: caller_scope::stale_current_error(field, stale, &failed.error),
+            idempotency_key: failed.idempotency_key,
+        };
+        let send_with_caller =
+            |caller: Value,
+             avoid: &[&str]|
+             -> Option<(caller_scope::Applied, Result<Value, CallFailure>)> {
+                let mut retry = tool.plan(arguments).ok()?;
+                if let Some(key) = idempotency_key {
+                    retry.plan.idempotency_key = Some(key.to_owned());
+                }
+                let params = retry.plan.params.as_object_mut()?;
+                let focus = caller_scope::wants_focus(params)
+                    .then(|| self.backend.focus().ok().flatten())
+                    .flatten();
+                let retry_applied =
+                    caller_scope::apply_tracked(params, Some(&caller), focus.as_ref());
+                let next_id = params.get(field).and_then(Value::as_str)?;
+                if next_id == "current" || avoid.contains(&next_id) {
+                    return None;
+                }
+                if plain_history {
+                    params.insert("styled".into(), json!(false));
+                }
+                let answer =
+                    self.backend.resource(retry.session.as_deref(), retry.plan, &retry.prefixes);
+                Some((retry_applied, answer))
+            };
+
+        let mut last_failure = failure;
+        let mut last_stale = stale_id.clone();
+
+        // Step 1: refresh caller identity from the app (`system.identify` with `after: "sync"`).
+        if let Ok(Some(identity)) = self.backend.identity()
+            && let Some(caller) =
+                identity.get("caller").filter(|caller| caller_scope::is_placed(caller))
+            && let Some((retry_applied, answer)) = send_with_caller(caller.clone(), &[&stale_id])
+        {
+            match answer {
+                Ok(value) => return Ok(value),
+                Err(retry_failure) if retry_failure.kind == FailureKind::Rejected => {
+                    if let Some((_, retry_stale)) =
+                        caller_scope::matched_stale_current(&retry_applied, &retry_failure.error)
+                    {
+                        last_stale = retry_stale.to_owned();
+                        last_failure = retry_failure;
+                    } else {
+                        return Err(retry_failure);
+                    }
+                }
+                Err(other) => return Err(other),
+            }
+        }
+
+        // Step 2: for non-destructive ops on `pane` or `screen`, fall back to live daemon state
+        // scoped strictly to the caller's own workspace (never another workspace, never a close).
+        if matches!(field, "pane" | "screen") && !is_destructive_to_field(tool.wire, field) {
+            let avoid = [stale_id.as_str(), last_stale.as_str()];
+            if let Some(caller) = self.live_caller_fallback(applied, field, &avoid)
+                && let Some((retry_applied, answer)) = send_with_caller(caller, &avoid)
+            {
+                return match answer {
+                    Ok(value) => Ok(value),
+                    Err(retry_failure) if retry_failure.kind == FailureKind::Rejected => {
+                        if let Some((_, retry_stale)) = caller_scope::matched_stale_current(
+                            &retry_applied,
+                            &retry_failure.error,
+                        ) {
+                            Err(rewrite(retry_failure, retry_stale))
+                        } else {
+                            Err(retry_failure)
+                        }
+                    }
+                    Err(other) => Err(other),
+                };
+            }
+        }
+
+        Err(rewrite(last_failure, &last_stale))
+    }
+
+    /// Resolves a live `pane` or `screen` for the caller from the daemon directly: first via
+    /// `daemon_caller()` (when running in a terminal), else from `pane_list` / `screen_list` in
+    /// the caller's own workspace.
+    fn live_caller_fallback(
+        &self,
+        applied: &caller_scope::Applied,
+        field: &str,
+        avoid: &[&str],
+    ) -> Option<Value> {
+        if let Some(caller) = self.daemon_caller()
+            && caller.get(field).and_then(Value::as_str).is_some_and(|id| !avoid.contains(&id))
+        {
+            return Some(caller);
+        }
+        let workspace = applied.caller_workspace.as_deref()?;
+        let list_tool = match field {
+            "pane" => v2_tools::find("pane_list")?,
+            "screen" => v2_tools::find("screen_list")?,
+            _ => return None,
+        };
+        let mut list_args = Map::new();
+        list_args.insert("workspace".into(), json!(workspace));
+        list_args.insert("limit".into(), json!(500));
+        let call = list_tool.plan(&list_args).ok()?;
+        let answer = self.backend.resource(None, call.plan, &call.prefixes).ok()?;
+        let items = answer.get("items").and_then(Value::as_array).or_else(|| answer.as_array())?;
+        let live = items
+            .iter()
+            .filter(|item| {
+                item.get("id").and_then(Value::as_str).is_some_and(|id| !avoid.contains(&id))
+            })
+            .collect::<Vec<_>>();
+        let chosen = live
+            .iter()
+            .find(|item| {
+                item.get("focused").and_then(Value::as_bool) == Some(true)
+                    || item.get("active").and_then(Value::as_bool) == Some(true)
+            })
+            .or_else(|| live.first())?;
+        let live_id = chosen.get("id")?.as_str()?;
+        let mut caller = Map::new();
+        caller.insert("workspace".into(), json!(workspace));
+        caller.insert(field.into(), json!(live_id));
+        if field == "pane"
+            && let Some(screen) = chosen.get("screen_id").and_then(Value::as_str)
+        {
+            caller.insert("screen".into(), json!(screen));
+        }
+        Some(Value::Object(caller))
     }
 
     /// A `tab_move` that names its destination pane but not that pane's screen and
@@ -414,4 +606,16 @@ impl<B: Backend> Server<B> {
         }
         Some(Value::Object(caller))
     }
+}
+
+/// Operations that destroy the target container itself must never silently fall back to another
+/// pane or screen in the workspace when `current` is stale.
+fn is_destructive_to_field(wire: &str, field: &str) -> bool {
+    matches!(
+        (wire, field),
+        ("pane.close", "pane")
+            | ("screen.close", "screen")
+            | ("tab.close", "tab")
+            | ("workspace.close", "workspace")
+    )
 }

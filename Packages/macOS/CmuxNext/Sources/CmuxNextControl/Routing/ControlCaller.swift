@@ -86,7 +86,9 @@ struct ControlCallerLocation: Sendable, Equatable {
     /// window shows focused there, else a screen's default pane, else its first pane with a tab.
     static func ownWorkspace(_ caller: ControlCaller, in topology: ControlTopology) -> Self? {
         guard caller.agentSession != nil, let key = caller.workspaceKey.map(workspaceKeyForm), !key.isEmpty,
-              let workspace = topology.workspaces.first(where: { workspaceKeyForm($0.id) == key }) else { return nil }
+              let workspace = topology.workspaces.first(where: {
+                  workspaceKeyForm($0.id) == key || workspaceKeyForm($0.publicID) == key
+              }) else { return nil }
         var candidates: [(screen: ControlScreenInfo, pane: ControlPaneInfo)] = []
         for window in topology.windows where window.workspaceID == workspace.id {
             for screen in workspace.screens {

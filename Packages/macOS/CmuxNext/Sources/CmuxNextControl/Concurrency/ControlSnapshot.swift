@@ -151,6 +151,9 @@ public final class ControlSnapshotStore: Sendable {
     /// `isReady` runs under the store's lock: keep it a cheap read.
     public func snapshot(where isReady: @escaping @Sendable (ControlSnapshot) -> Bool,
                          deadline: ContinuousClock.Instant) async -> ControlSnapshot? {
+        if isStale, let refresh = refresher.load() {
+            await refresh()
+        }
         let (ready, id) = state.withLock { state -> (ControlSnapshot?, UInt64) in
             if isReady(state.snapshot) { return (state.snapshot, 0) }
             state.nextWaiter &+= 1

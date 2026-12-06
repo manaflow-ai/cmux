@@ -208,7 +208,23 @@ impl<B: Backend> Server<B> {
             (true, Some(pane)) => self.browser_tabs(pane),
             _ => None,
         };
-        let answer = self.call_action(tool, &run);
+        let mut answer = self.call_action(tool, &run);
+        let implicit_target = made.is_some() || text(arguments, "pane").is_none();
+        if implicit_target
+            && answer.get("isError").and_then(Value::as_bool) == Some(true)
+            && is_target_not_found(&answer, target.as_deref())
+        {
+            // The app's topology snapshot may not have caught up to a newly split pane or a
+            // daemon restart yet. Force one synced `system.identify` round-trip and retry the
+            // unstarted action once with the same idempotency key.
+            let _ = self.backend.identity();
+            answer = self.call_action(tool, &run);
+            if answer.get("isError").and_then(Value::as_bool) == Some(true)
+                && is_target_not_found(&answer, target.as_deref())
+            {
+                answer = annotate_stale_open_target(answer, target.as_deref(), made.is_some());
+            }
+        }
         if answer.get("isError").and_then(Value::as_bool) == Some(true) {
             return self.failed_open(made, answer, &open_id);
         }
@@ -555,4 +571,55 @@ fn holds(node: &Value, pane: &str) -> bool {
         || ["first", "second", "root"]
             .iter()
             .any(|key| node.get(*key).is_some_and(|child| holds(child, pane)))
+}
+
+/// Whether `answer` is a `rejected` `not_found` error naming `target` (or any pane/tab target).
+fn is_target_not_found(answer: &Value, target: Option<&str>) -> bool {
+    let Some(structured) = answer.get("structuredContent") else { return false };
+    if structured.get("state").and_then(Value::as_str) != Some("rejected") {
+        return false;
+    }
+    let Some(error) = structured.get("error") else { return false };
+    if !matches!(
+        error.get("code").and_then(Value::as_str),
+        Some("not_found" | "selector.not_found")
+    ) {
+        return false;
+    }
+    let Some(target) = target else { return true };
+    let detail_id = error
+        .pointer("/details/id")
+        .or_else(|| error.pointer("/details/selector"))
+        .and_then(Value::as_str);
+    let message = error.get("message").and_then(Value::as_str).unwrap_or_default();
+    detail_id.map_or_else(|| message.contains(target), |id| id == target)
+}
+
+/// Replaces a raw `No pane matches pane_<opaque>` error from an implicit `open` target (either
+/// newly split by `open` or resolved from `current`) with an actionable explanation.
+fn annotate_stale_open_target(answer: Value, target: Option<&str>, newly_split: bool) -> Value {
+    let Some(mut receipt) = answer.get("structuredContent").cloned() else { return answer };
+    let Some(error) = receipt.get_mut("error").and_then(Value::as_object_mut) else {
+        return answer;
+    };
+    let target_label = target.unwrap_or("current");
+    let message = if newly_split {
+        format!(
+            r#"open: the cmux app did not recognize newly created target {target_label} (its mirror of the daemon may still be syncing after a restart); retry or pass an explicit `pane` from `pane_list({{ workspace: "current" }})`"#
+        )
+    } else {
+        format!(
+            r#"open: current target (resolved to stale {target_label}) no longer exists in the cmux app — the layout or daemon session may have restarted; pass an explicit `pane` from `pane_list({{ workspace: "current" }})`, or retry"#
+        )
+    };
+    error.insert("message".into(), json!(message));
+    error.insert("retryable".into(), json!(true));
+    if let Some(details) =
+        error.entry("details".to_owned()).or_insert_with(|| json!({})).as_object_mut()
+    {
+        details
+            .insert("resolved_from".into(), json!(if newly_split { "split" } else { "current" }));
+        details.insert("stale_id".into(), json!(target_label));
+    }
+    tool_error(receipt)
 }
