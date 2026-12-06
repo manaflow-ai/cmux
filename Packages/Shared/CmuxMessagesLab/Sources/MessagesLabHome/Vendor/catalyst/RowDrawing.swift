@@ -456,6 +456,8 @@ enum PartRenderer {
                 tri.close()
                 UIColor(white: 1, alpha: 0.85).setFill()
                 tri.fill()
+                // cmux: a web video's length (HomeWebVideos), as the agent pane shows it.
+                if HomeWebVideos.source(a.id) != nil, let seconds = a.durationSeconds { HomeWebVideos.drawLength(seconds, ctx, body: body) }
             }
             // cmux: no save button drawn beside the picture: it did nothing when clicked and sat at a different x for
             // every width (user 2026-11-16). Save As… is on hover (HomeMediaSaveHover) and in the menu.
