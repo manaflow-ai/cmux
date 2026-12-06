@@ -32,8 +32,10 @@ extension AppServices {
               let dial = CloudCarrierDial.Connector(machine: session.machineID, service: .desktop, cli: cloud.binary, auth: cloud.auth, platform: cloud.configuration.relayAPIBaseURL(),
                                                     team: session.machine.team, stateDirectory: cloud.tuiState, streams: cloud.desktopStreams) else { return nil }
         return { [weak self] control in
+            guard !dial.isAccountFenced else { return nil }
+            let currentDial = dial.refreshed()
             let carrier = RemoteRdStreamCarrier(reportingOpen: { progress in
-                let stream = try await dial.open(progress: progress)
+                let stream = try await currentDial.open(progress: progress)
                 return RemoteRdByteStream(read: { await stream.read() }, write: { try await stream.send($0) }, close: { stream.close() })
             })
             return RemoteRdStreamTransport(carrier: carrier, hello: RemoteRdHello.cloudDesktop(sharpText: self?.settings?.snapshot.remoteDesktop.sharpLinuxText ?? false), startKey: UUID().uuidString, control: control)
@@ -214,11 +216,8 @@ extension AppServices {
             RemoteDesktopWatchFeed.logger.error("computer live: machine serves no carrier desktop")
             return nil
         }
-        guard let transport = cloudDesktopRdTransport(machine: machine)?(false) else {
-            RemoteDesktopWatchFeed.logger.error("computer live: no transport")
-            return nil
-        }
-        return RemoteDesktopWatchFeed(name: name, transport: transport, agentActs: agentActs)
+        let connect = cloudDesktopRdTransport(machine: machine)
+        return RemoteDesktopWatchFeed(name: name, agentActs: agentActs) { connect?(false) }
     }
 
     /// Draws the shared agent cursor over a Chief's screen (a Linux screen capture does not include
