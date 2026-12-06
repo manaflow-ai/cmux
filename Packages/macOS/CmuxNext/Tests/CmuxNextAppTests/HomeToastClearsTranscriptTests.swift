@@ -131,4 +131,68 @@ import Testing
         let back = try expectClear(window, view, "toast gone", toasts: [])
         #expect(abs(back - rest) < 1, "the newest message did not come back to rest (\(back) vs \(rest))")
     }
+
+    /// When `HomeNativeTranscriptView` hides (switching tabs/workspaces) or unmounts from its window,
+    /// `CmuxToastAvoidance` is told at once so an already-shown toast drops to the 24 pt window foot
+    /// without waiting for a resize or sidebar toggle, and lifts back if it unhides.
+    @Test func aShownToastDropsToTheBottomWhenTheTranscriptHidesOrUnmounts() async throws {
+        _ = NSApplication.shared
+        TunableStore.shared.activate(file: nil)
+        TunableStore.shared.register(HomeTunables.all)
+        let store = HomeStore(source: MockHomeSource(options: .immediate))
+        store.start()
+        defer { store.stop() }
+        await until { store.me != nil && store.isOnline }
+        let me = try #require(store.me?.id)
+
+        let host = CmuxToastOverlayHost()
+        let center = CmuxToastCenter(host: host)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 800), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        defer {
+            let panel = WindowOverlayHost.existingHost(for: window)?.panel
+            window.closeAfterTest()
+            panel?.close()
+        }
+        let content = try #require(window.contentView)
+        let workspace = NSView(frame: content.bounds)
+        content.addSubview(workspace)
+
+        let view = HomeNativeTranscriptView(store: store, conversation: Self.conversation, me: me)
+        defer { view.stop() }
+        view.frame = workspace.bounds
+        workspace.addSubview(view)
+        content.layoutSubtreeIfNeeded()
+
+        let composer = view.convert(view.toastAvoidanceRect, to: nil)
+        let expectedLifted = composer.maxY + CmuxToastAvoidance.avoidanceGap
+        let lift = CmuxToastOverlayHost.overlayLift
+        #expect(expectedLifted > lift + 10, "the Home composer did not stand above the 24 pt lift: \(composer)")
+
+        let handle = center.show(CmuxToast(id: "terminal.selectionHint", message: "Option or Shift + drag selects text",
+                                           duration: CmuxToast.untilClosed), in: window)
+        defer { handle.dismiss() }
+
+        let initial = try #require(host.toastFrames(in: window).last)
+        #expect(abs(initial.minY - expectedLifted) < 0.5, "toast did not clear Home composer initially: \(initial)")
+
+        // Hiding an ancestor container (tab/workspace switch): toast drops to 24 pt right away.
+        workspace.isHidden = true
+        await until { (host.toastFrames(in: window).last.map { abs($0.minY - lift) < 0.5 }) == true }
+        let hidden = try #require(host.toastFrames(in: window).last)
+        #expect(abs(hidden.minY - lift) < 0.5, "toast stayed lifted after Home hid: \(hidden)")
+        #expect(abs(hidden.midX - content.bounds.midX) < 0.5, "toast left window center: \(hidden)")
+
+        // Unhiding the ancestor container: toast lifts back clear of the composer.
+        workspace.isHidden = false
+        await until { (host.toastFrames(in: window).last.map { abs($0.minY - expectedLifted) < 0.5 }) == true }
+        let unhidden = try #require(host.toastFrames(in: window).last)
+        #expect(abs(unhidden.minY - expectedLifted) < 0.5, "toast did not lift back after Home unhid: \(unhidden)")
+
+        // Unmounting from the window: toast drops to 24 pt right away.
+        view.removeFromSuperview()
+        await until { (host.toastFrames(in: window).last.map { abs($0.minY - lift) < 0.5 }) == true }
+        let unmounted = try #require(host.toastFrames(in: window).last)
+        #expect(abs(unmounted.minY - lift) < 0.5, "toast stayed lifted after Home unmounted: \(unmounted)")
+    }
 }
