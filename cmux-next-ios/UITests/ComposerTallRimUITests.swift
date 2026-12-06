@@ -14,7 +14,8 @@ import XCTest
 /// Grows each composer from one line to its tallest, scrolls inside it and puts the keyboard down,
 /// and reads the field's fill and its rim at the left, right, top and bottom edges (and the circle
 /// beside it) in every frame. Each state's fill and rim stay within a few levels of the
-/// one-line field's. Frames and numbers are attachments for the PR's crops. On iOS 27 the
+/// one-line field's. Frames, numbers and the edge probe's report (`-cmux-scroll-edge-probe`: the
+/// bottom edge's containers and UIKit's edge views) are attachments for the PR's crops. On iOS 27 the
 /// material does not change with size, so the test passes there with or without the fix.
 final class ComposerTallRimUITests: XCTestCase {
     override func setUp() {
@@ -45,7 +46,8 @@ final class ComposerTallRimUITests: XCTestCase {
         defer { XCUIDevice.shared.appearance = .dark }
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"] + extra
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle",
+                                "-cmux-scroll-edge-probe"] + extra
         app.launch()
         defer { app.terminate() }
 
@@ -108,7 +110,8 @@ final class ComposerTallRimUITests: XCTestCase {
         defer { XCUIDevice.shared.appearance = .dark }
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open"]
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open",
+                                "-cmux-scroll-edge-probe"]
         app.launch()
         defer { app.terminate() }
 
@@ -227,6 +230,13 @@ final class ComposerTallRimUITests: XCTestCase {
         note.name = "\(surface)-\(look)-\(state)-numbers"
         note.lifetime = .keepAlways
         add(note)
+        let probe = app.descendants(matching: .any)["scroll.edge.probe"]
+        if probe.exists, let report = probe.value as? String {
+            let edges = XCTAttachment(string: report)
+            edges.name = "\(surface)-\(look)-\(state)-edges"
+            edges.lifetime = .keepAlways
+            add(edges)
+        }
         return Reading(state: state, height: glass.height, fill: fill, rims: rims, circleFill: circleFill, circleRim: circleRim)
     }
 }

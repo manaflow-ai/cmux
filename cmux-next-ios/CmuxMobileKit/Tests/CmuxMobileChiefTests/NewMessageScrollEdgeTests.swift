@@ -77,10 +77,13 @@ import UIKit
         #expect(top.count == 1)
         #expect(top.first?.scrollView === list)
         #expect(top.first?.edge == .top)
-        let bottom = try Self.bar(compose).interactions.compactMap { $0 as? UIScrollEdgeElementContainerInteraction }
-        #expect(bottom.count == 1)
-        #expect(bottom.first?.scrollView === list)
-        #expect(bottom.first?.edge == .bottom)
+        // The bar's send and mic controls, never the bar: glass in a container takes the edge's glass
+        // style (ComposerGlassScrollEdgeTests).
+        #expect(try Self.bar(compose).interactions.isEmpty)
+        let bottom = [compose.composer.sendButton, compose.composer.micButton]
+            .flatMap { $0.interactions.compactMap { $0 as? UIScrollEdgeElementContainerInteraction } }
+        #expect(bottom.count == 2)
+        #expect(bottom.allSatisfy { $0.scrollView === list && $0.edge == .bottom })
         #expect(!list.topEdgeEffect.isHidden)
         #expect(!list.bottomEdgeEffect.isHidden)
         // iOS 27: the automatic style, a navigation bar's, which fades the rows under To: and the

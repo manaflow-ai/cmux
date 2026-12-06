@@ -4,6 +4,11 @@
   "source": [
     "regression:composer-tall-glass-rim"
   ],
+  "kit": [
+    "CmuxMobileChiefTests/ComposerGlassScrollEdgeTests",
+    "CmuxMobileChiefTests/NewMessageScrollEdgeTests",
+    "CmuxMobileTerminalTests/TerminalComposerScrollEdgeTests"
+  ],
   "ui": [
     "ComposerTallRimUITests"
   ],
@@ -13,6 +18,8 @@
     "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposerView.swift",
     "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
     "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposeViewController.swift",
-    "cmux-next-ios/UITests/ComposerTallRimUITests.swift"
+    "cmux-next-ios/UITests/ComposerTallRimUITests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ComposerGlassScrollEdgeTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalComposerScrollEdgeTests.swift"
   ]
 }
