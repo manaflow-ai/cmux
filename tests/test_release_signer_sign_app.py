@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/release-signer/sign-app.sh"
 APP_ENTITLEMENTS = ROOT / "cmux.next-dev.entitlements"
 HELPER_TEXT = (ROOT / "cmux-helper.entitlements").read_text()
+HELPER_JIT_TEXT = (ROOT / "cmux-helper-jit.entitlements").read_text()
 
 P12 = b"dummy-pkcs12-\x01\x02-identity"
 P12_BASE64 = base64.b64encode(P12).decode()
@@ -77,6 +78,11 @@ if argv[0] == "pkcs12":
     if sys.stdin.buffer.read() != os.environb[b"FAKE_P12"] or os.environ["APPLE_CERTIFICATE_PASSWORD"] != os.environ["FAKE_PASSWORD"]:
         sys.exit("bad PKCS#12 or password")
     print("-----BEGIN CERTIFICATE-----\nQ0VSVA==\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\nS0VZ\n-----END PRIVATE KEY-----")
+elif argv[0] == "cms":
+    out_idx = argv.index("-out") + 1
+    in_idx = argv.index("-in") + 1
+    with open(argv[in_idx], "rb") as src, open(argv[out_idx], "wb") as dst:
+        dst.write(src.read())
 elif "-subject" in argv:
     print("subject=\n    userId                    = TEAM123456\n    commonName                = " + os.environ["FAKE_CN"])
 elif "-fingerprint" in argv:
@@ -350,6 +356,44 @@ class SignAppTest(unittest.TestCase):
     def test_system_extension_is_refused(self) -> None:
         write(self.app / "Contents/Library/SystemExtensions/t.systemextension/Contents/MacOS/t", b"\xcf\xfa\xed\xfe")
         self.assertIn("no Cloud tunnel", self.run_script(ok=False).stderr)
+        self.assertEqual(self.calls("signer", "sign"), [])
+
+    def test_bun_bridge_gets_jit_entitlements_and_missing_jit_fails_closed(self) -> None:
+        bridge = "Contents/Resources/bin/cmux-cloud-v2-bridge"
+        write(self.app / bridge, b"\xcf\xfa\xed\xfe" + bridge.encode())
+        self.run_script()
+        [sign] = self.signs(self.app)
+        self.assertEqual(sign["entitlements"][bridge], HELPER_JIT_TEXT)
+        self.assertEqual(sign["entitlements"]["Contents/Resources/bin/cmux"], HELPER_TEXT)
+        res = self.run_script(ok=False, CMUX_HELPER_JIT_ENTITLEMENTS=str(self.app / "missing-jit.entitlements"))
+        self.assertIn("JIT helper entitlements missing", res.stderr)
+
+    def test_k5_provisioning_profile_cert_match_and_mismatch(self) -> None:
+        # Derive a DER blob whose SHA-1 matches FAKE_SHA1? Use a fake cert and pass its SHA-1 as FAKE_SHA1.
+        cert_der = b"fake-der-leaf-cert-for-k5"
+        cert_sha1 = hashlib.sha1(cert_der).hexdigest().upper()
+        profile_match = plistlib.dumps({
+            "Entitlements": {
+                "com.apple.application-identifier": f"TEAM123456.{BUNDLE_ID}",
+                "com.apple.security.personal-information.addressbook": True,
+                "com.apple.security.personal-information.calendars": True,
+                "com.apple.security.personal-information.location": True,
+                "com.apple.security.personal-information.photos-library": True,
+            },
+            "DeveloperCertificates": [cert_der],
+        })
+        write(self.app / "Contents/embedded.provisionprofile", profile_match, 0o644)
+        self.run_script(FAKE_SHA1=cert_sha1, APPLE_SIGNING_IDENTITY=cert_sha1)
+
+        profile_mismatch = plistlib.dumps({
+            "Entitlements": {
+                "com.apple.application-identifier": f"TEAM123456.{BUNDLE_ID}",
+            },
+            "DeveloperCertificates": [b"rotated-out-old-cert"],
+        })
+        write(self.app / "Contents/embedded.provisionprofile", profile_mismatch, 0o644)
+        res = self.run_script(ok=False, FAKE_SHA1=cert_sha1, APPLE_SIGNING_IDENTITY=cert_sha1)
+        self.assertIn("not in the provisioning profile's DeveloperCertificates", res.stderr)
         self.assertEqual(self.calls("signer", "sign"), [])
 
 
