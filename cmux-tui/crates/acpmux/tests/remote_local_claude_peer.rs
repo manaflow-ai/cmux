@@ -343,7 +343,8 @@ async fn recording_peer() -> (u16, mpsc::UnboundedReceiver<(String, Value)>) {
                     let lane = json!({"sessionId": "remote-lane", "name": "lane", "harness": "fake", "status": "idle"});
                     let result = match m.as_str() {
                         method::INITIALIZE => json!({"protocolVersion": 1, "_meta": {"acpmux": {
-                            "version": "0", "build": "fake", "origin": "peer", "features": []}}}),
+                            "version": "0", "build": "fake", "origin": "peer", "features": [],
+                            "trustGate": true}}}),
                         method::MUX_WATCH => json!({"sessions": [lane]}),
                         method::SESSION_PROMPT => json!({"stopReason": "end_turn"}),
                         _ => json!({}),
