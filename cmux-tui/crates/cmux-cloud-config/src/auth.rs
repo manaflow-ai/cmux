@@ -596,6 +596,31 @@ pub fn sign_in_place(
     }
 }
 
+/// Whether a browser page at `url` is cmux's own hosted sign-in (or another flow page there, such
+/// as Connections): same scheme, host and port as `auth_web_origin`, any path. The browser's
+/// "Import sign-ins from <browser>" card never offers itself on such a page: a person signing in
+/// to cmux is asked for cmux's own account, not another browser's cookies, and a card over the
+/// sign-in form hid its Email & Password choice (onboarding-new-person probe 46295331096,
+/// `gui.np_sign_in.no_effect`). A URL with no host is never one.
+pub fn is_own_auth_page(url: &str, auth_web_origin: &str) -> bool {
+    fn key(raw: &str) -> Option<(String, String, String)> {
+        let parts = crate::origin::parse(raw).filter(|parts| !parts.host.is_empty())?;
+        let port = match parts.port.filter(|port| !port.is_empty()) {
+            Some(port) => port.to_owned(),
+            None => match parts.scheme.as_str() {
+                "https" => "443".to_owned(),
+                "http" => "80".to_owned(),
+                _ => String::new(),
+            },
+        };
+        Some((parts.scheme, parts.host, port))
+    }
+    match (key(url), key(auth_web_origin)) {
+        (Some(page), Some(own)) => page == own,
+        _ => false,
+    }
+}
+
 /// Whether a person's creation waiting on a hosted sign-in survives an account scope change
 /// (`[user, team]`, before and after). Hosted auth publishes its user before loading the initial
 /// active team: that nil-to-team hydration belongs to the sign-in being awaited. A later user

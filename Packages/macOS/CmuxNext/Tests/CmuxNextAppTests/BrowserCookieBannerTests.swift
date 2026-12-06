@@ -4,6 +4,7 @@ import AppKit
 @testable import CmuxNextBrowser
 import CmuxNextBrowserCore
 import CmuxNextBrowserImport
+import CmuxNextCloud
 import CmuxNextDesign
 import CmuxNextFocus
 @testable import CmuxNextImportCards
@@ -298,6 +299,24 @@ import Testing
         #expect(BrowserImportOfferState.launchOffers(noActivate: false, bundleID: "com.cmuxterm.app.nightly", forced: false))
         #expect(!BrowserImportOfferState.launchOffers(noActivate: true, bundleID: "com.cmuxterm.app.nightly", forced: false))
         #expect(BrowserImportOfferState.launchOffers(noActivate: false, bundleID: tryCopy, forced: true), "forced: tests and demos")
+    }
+
+    /// onboarding-new-person probe 46295331096 (`gui.np_sign_in.no_effect`): a new person's Sign in opened cmux's
+    /// own sign-in page in a cmux tab, and "Import sign-ins from Google Chrome" sat over its form. cmux's own
+    /// sign-in (any page on the auth web origin) never offers the card; a provider's page still may.
+    @Test func cmuxsOwnSignInPageNeverOffersTheCard() throws {
+        let origin = try #require(URL(string: "https://cmux.com"))
+        for own in ["https://cmux.com/handler/sign-in", "https://cmux.com/handler/native-sign-in?after_auth_return_to=x",
+                    "https://cmux.com:443/handler/after-sign-in"] {
+            #expect(CloudConfiguration.isOwnAuthPage(try #require(URL(string: own)), authWebOrigin: origin), "\(own)")
+        }
+        for other in ["https://accounts.google.com/signin", "https://www.cmux.com/handler/sign-in", "http://cmux.com/handler/sign-in",
+                      "https://cmux.com:8443/handler/sign-in"] {
+            #expect(!CloudConfiguration.isOwnAuthPage(try #require(URL(string: other)), authWebOrigin: origin), "\(other)")
+        }
+        let state = BrowserImportOfferState()
+        #expect(!state.offers(BrowserImportOfferPage(isPersonal: true, showsOtherNotice: false, profile: "default", isOwnSignIn: true)))
+        #expect(state.offers(BrowserImportOfferPage(isPersonal: true, showsOtherNotice: false, profile: "default", isOwnSignIn: false)))
     }
 
     /// A record from before profiles were kept still reads, with no profile shown on.
