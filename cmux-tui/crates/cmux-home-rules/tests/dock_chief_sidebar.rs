@@ -21,13 +21,20 @@ fn menu_removals_match_each_row_kind() {
         json!(["sidebar.chief.toggleIdleSubagents", "sidebar.item.hideApp"])
     );
     assert_eq!(removals(true, false, false), json!(["sidebar.chief.toggleIdleSubagents"]));
-    assert_eq!(removals(false, true, false), json!(["sidebar.item.hideApp"]));
-    assert_eq!(removals(true, true, false), json!([]));
-    assert_eq!(removals(true, true, true), json!(["sidebar.item.toggleArchive"]));
+    // No row offers the subagent fold: no subagent rows draw under the Chief (cmux#65795).
+    assert_eq!(
+        removals(false, true, false),
+        json!(["sidebar.chief.toggleIdleSubagents", "sidebar.item.hideApp"])
+    );
+    assert_eq!(removals(true, true, false), json!(["sidebar.chief.toggleIdleSubagents"]));
+    assert_eq!(
+        removals(true, true, true),
+        json!(["sidebar.chief.toggleIdleSubagents", "sidebar.item.toggleArchive"])
+    );
     // isTile defaults to false, as in Swift.
     assert_eq!(
         op("chief_sidebar_menu_removals", json!({"isApp": true, "isChief": true})),
-        json!([])
+        json!(["sidebar.chief.toggleIdleSubagents"])
     );
 }
 
