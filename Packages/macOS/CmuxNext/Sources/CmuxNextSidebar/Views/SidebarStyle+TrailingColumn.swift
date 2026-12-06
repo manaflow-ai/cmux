@@ -91,6 +91,16 @@ extension SidebarStyle {
         trailingColumnFrame(rowWidth: sidebarWidth - rowEdgeGap, centerY: centerY, side: side)
     }
 
+    /// Leading hover pin slot (`columns.lead`, aligned with Home's house and pinned tiles' leading pin from #73048):
+    /// centered on the row's leading icon column and sharing `centerY` with the trailing hover controls.
+    static func leadingPinFrame(columns: SidebarColumns, centerY: CGFloat, control: CGFloat, scale: CGFloat) -> NSRect {
+        let pinCenterX = leadingColumnLook == .centered
+            ? columns.lead + columns.iconBox / 2
+            : columns.lead + min(columns.iconBox, rowGlyphOpticalSide) / 2
+        let x = max(0, pixelSnapped(pinCenterX - control / 2, scale: scale))
+        return NSRect(x: x, y: centerY - control / 2, width: control, height: control)
+    }
+
     /// ChromeLabel's alignment rectangle excludes its cell padding; its reported baseline
     /// measures the actual font. Center the capitals, rather than the line box.
     /// A browser density (`sidebarLineBoxBaseline`, Default, Comfortable and Spacious) places the baseline as its tab does

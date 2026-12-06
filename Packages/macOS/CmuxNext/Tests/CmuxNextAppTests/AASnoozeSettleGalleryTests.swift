@@ -126,6 +126,14 @@ import Testing
         for dark in [true, false] {
             let image = try Self.renderCustomSnoozeSheet(dark: dark)
             try AAGroupHeaderDensityGalleryTests.write(image, to: out.appending(path: "after-custom-snooze-sheet-\(dark ? "dark" : "light").png"))
+            let wsHover = try Self.renderWorkspacePinScene(hoverPinnedTile: false, dark: dark)
+            try AAGroupHeaderDensityGalleryTests.write(wsHover, to: out.appending(path: "pin-left-workspace-hover-\(dark ? "dark" : "light").png"))
+            let wsPinned = try Self.renderWorkspacePinScene(hoverPinnedTile: true, dark: dark)
+            try AAGroupHeaderDensityGalleryTests.write(wsPinned, to: out.appending(path: "pin-left-workspace-pinned-\(dark ? "dark" : "light").png"))
+            let prioHover = try Self.renderPriorityPinScene(hoverPinned: false, dark: dark)
+            try AAGroupHeaderDensityGalleryTests.write(prioHover, to: out.appending(path: "pin-left-priority-hover-\(dark ? "dark" : "light").png"))
+            let prioPinned = try Self.renderPriorityPinScene(hoverPinned: true, dark: dark)
+            try AAGroupHeaderDensityGalleryTests.write(prioPinned, to: out.appending(path: "pin-left-priority-pinned-\(dark ? "dark" : "light").png"))
         }
         let tar = Process()
         tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
@@ -134,6 +142,101 @@ import Testing
         try tar.run()
         tar.waitUntilExit()
         #expect(tar.terminationStatus == 0)
+    }
+
+    static func renderWorkspacePinScene(hoverPinnedTile: Bool, dark: Bool) throws -> CGImage {
+        Motion.reduceMotionOverride = true
+        defer { Motion.reduceMotionOverride = nil }
+        let harness = SidebarHomePinnedDragHarness()
+        defer { harness.close() }
+        let pinnedID = WorkspaceID(SidebarHomePinnedDragHarness.pins[0].ref.value.replacingOccurrences(of: "local:", with: ""))
+        let looseHover = SidebarHomePinnedDragHarness.loose[0]
+        harness.list.model.workspacePin = (isPinned: { $0 == pinnedID }, toggle: { _ in })
+        harness.list.contextMenuProvider = { _ in NSMenu() }
+        let size = NSSize(width: 280, height: 340)
+        harness.window.setContentSize(size)
+        harness.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let theme = dark ? "Soft Blue" : "Soft Blue Light"
+        let input = try AANestedGroupsGalleryTests.input(theme)
+        _ = ThemeScope.app.store.apply(input)
+        let root = try #require(harness.window.contentView)
+        root.wantsLayer = true
+        root.appearance = harness.window.appearance
+        harness.sidebar.frame = root.bounds
+        let scope = ThemeScope(level: .room)
+        scope.setOverride(ThemeSpec(theme), input: input, animated: false)
+        scope.root(root)
+        root.layer?.backgroundColor = scope.perform { Palette.windowBackground.withAlphaComponent(1) }.cgColor
+        harness.window.orderFrontRegardless()
+        harness.settle()
+        defer { PointerHover.setDebugPointer(nil, in: harness.window) }
+        if hoverPinnedTile {
+            let tile = try harness.item(SidebarHomePinnedDragHarness.pins[0].id)
+            tile.layoutSubtreeIfNeeded()
+            if let button = tile.pinToggle?.button {
+                let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+                PointerHover.setDebugPointer(point, in: harness.window)
+            } else {
+                PinnedLikeRegularTests.hover(tile, in: harness)
+            }
+            tile.needsLayout = true
+            tile.layoutSubtreeIfNeeded()
+        } else {
+            harness.list.setHovered(.workspace(looseHover))
+            let row = try #require(harness.list.rowViews[.workspace(looseHover)] as? WorkspaceRowView)
+            row.wire(looseHover, in: harness.list)
+            row.needsLayout = true
+            row.layoutSubtreeIfNeeded()
+        }
+        for view in AANestedGroupsGalleryTests.all(root) { view.layoutSubtreeIfNeeded(); view.needsDisplay = true; view.displayIfNeeded() }
+        CATransaction.flush()
+        let rep = try #require(root.bitmapImageRepForCachingDisplay(in: root.bounds))
+        root.cacheDisplay(in: root.bounds, to: rep)
+        return try #require(rep.cgImage)
+    }
+
+    static func renderPriorityPinScene(hoverPinned: Bool, dark: Bool) throws -> CGImage {
+        Motion.reduceMotionOverride = true
+        defer { Motion.reduceMotionOverride = nil }
+        var pinnedFirst = activeEntries[0]
+        pinnedFirst.pinned = true
+        let entries = [pinnedFirst, activeEntries[1], activeEntries[2]]
+        let panel = SidebarPriorityPanel(
+            entries: entries,
+            snoozed: SidebarSnoozedChats(count: snoozedRows.count, rows: [], folded: true),
+            done: SidebarArchivedChats(count: doneRows.count, rows: [], folded: true)
+        )
+        let (_, sidebar, window) = SidebarRowCloseSpotTests.sidebar()
+        defer { window.close() }
+        let size = NSSize(width: 300, height: 420)
+        window.setContentSize(size)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let root = NSView(frame: NSRect(origin: .zero, size: size))
+        root.wantsLayer = true
+        root.appearance = window.appearance
+        window.contentView = root
+        sidebar.frame = root.bounds
+        root.addSubview(sidebar)
+        let theme = dark ? "Soft Blue" : "Soft Blue Light"
+        let input = try AANestedGroupsGalleryTests.input(theme)
+        _ = ThemeScope.app.store.apply(input)
+        let scope = ThemeScope(level: .room)
+        scope.setOverride(ThemeSpec(theme), input: input, animated: false)
+        scope.root(root)
+        root.layer?.backgroundColor = scope.perform { Palette.windowBackground.withAlphaComponent(1) }.cgColor
+        window.orderFrontRegardless()
+        sidebar.showPriority(panel)
+        sidebar.renderNow()
+        let targetID = hoverPinned ? pinnedFirst.id : activeEntries[1].id
+        for case let row as SidebarPriorityRowView in AANestedGroupsGalleryTests.all(root) where row.entry.id == targetID {
+            row.isHovered = true
+            row.needsLayout = true
+        }
+        for view in AANestedGroupsGalleryTests.all(root) { view.layoutSubtreeIfNeeded(); view.needsDisplay = true; view.displayIfNeeded() }
+        CATransaction.flush()
+        let rep = try #require(root.bitmapImageRepForCachingDisplay(in: root.bounds))
+        root.cacheDisplay(in: root.bounds, to: rep)
+        return try #require(rep.cgImage)
     }
 
     static func renderCustomSnoozeSheet(dark: Bool) throws -> CGImage {

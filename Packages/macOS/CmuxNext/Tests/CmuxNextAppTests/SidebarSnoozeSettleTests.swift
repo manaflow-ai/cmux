@@ -184,4 +184,45 @@ struct SidebarSnoozeSettleTests {
         row.keyDown(with: event)
         #expect(received == [.settle("chat-1")])
     }
+
+    @Test func priorityRowPlacesPinOnLeftAndFreesTrailingActions() throws {
+        var received: [SidebarPriorityAction] = []
+        let unpinned = SidebarPriorityEntry(id: "chat-pin", title: "Review auth PR", project: "api", preview: "Ready", state: .done, unread: true)
+        let row = SidebarPriorityRowView(entry: unpinned)
+        row.frame = NSRect(x: 0, y: 0, width: 280, height: SidebarPriorityRowView.height(unpinned))
+        row.onAction = { received.append($0) }
+        row.layoutSubtreeIfNeeded()
+
+        // Unpinned at rest: brand icon shows on the left, pin is hidden.
+        #expect(!row.agentIcon.isHidden)
+        #expect(row.pin.isHidden)
+
+        // Unpinned on hover: pin takes the left icon column, freeing the right for mark-read/snooze/settle/archive.
+        row.isHovered = true
+        row.layoutSubtreeIfNeeded()
+        #expect(row.agentIcon.isHidden)
+        #expect(!row.pin.isHidden)
+        #expect(row.pin.frame.midX < row.bounds.midX, "priority pin should sit on the left")
+        #expect(row.trailingButtons.allSatisfy { !$0.isHidden && $0.frame.midX > row.bounds.midX })
+        #expect(!row.trailingButtons.contains { $0 === row.pin })
+        #expect(row.pin.accessibilityPerformPress())
+        #expect(received == [.togglePin("chat-pin")])
+
+        // Pinned at rest: filled pin stays visible on the left; hover flips it to Unpin.
+        var pinnedEntry = unpinned
+        pinnedEntry.pinned = true
+        row.isHovered = false
+        row.configure(pinnedEntry)
+        row.layoutSubtreeIfNeeded()
+        #expect(row.agentIcon.isHidden)
+        #expect(!row.pin.isHidden)
+        #expect(row.pin.icon == .statePinned)
+        #expect(row.pin.label == CmuxNextSidebar.Strings.priorityUnpin)
+
+        row.isHovered = true
+        row.layoutSubtreeIfNeeded()
+        #expect(!row.pin.isHidden)
+        #expect(row.pin.icon == .browserToolbarUnpin)
+        #expect(row.pin.frame.midX < row.bounds.midX)
+    }
 }

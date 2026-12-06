@@ -31,7 +31,7 @@ final class SidebarPriorityRowView: NSView {
     var slot: NSRect?
 
     private let title = ChromeLabel(labelWithString: "")
-    private let agentIcon = DecorativeImageView()
+    let agentIcon = DecorativeImageView()
     /// The harness has a registered mark, drawn in the text colour; else the stable fallback colour tints the glyph.
     private var hasBrandMark = false
     private let placeLabel = ChromeLabel(labelWithString: "")
@@ -39,15 +39,16 @@ final class SidebarPriorityRowView: NSView {
     private let chip = ChromeLabel(labelWithString: "")
     private let indicator = StatusIndicatorView()
     private let unreadDot = CALayer()
-    private let markRead = SidebarIconButton(symbol: "envelope.open", label: Strings.priorityMarkRead)
-    private let pin = SidebarIconButton(symbol: "pin", label: Strings.priorityPin)
-    private let snooze = SidebarIconButton(symbol: "moon.zzz", label: Strings.prioritySnoozeMenu)
-    private let settle = SidebarIconButton(symbol: "checkmark.circle", label: Strings.prioritySettle)
-    private let archive = SidebarIconButton(symbol: "archivebox", label: Strings.priorityArchive)
-    private var actionButtons: [SidebarIconButton] { [markRead, pin, snooze, settle, archive] }
+    let markRead = SidebarIconButton(symbol: "envelope.open", label: Strings.priorityMarkRead)
+    let pin = SidebarIconButton.rowControl(icon: .actionPin, label: Strings.priorityPin)
+    let snooze = SidebarIconButton(symbol: "moon.zzz", label: Strings.prioritySnoozeMenu)
+    let settle = SidebarIconButton(symbol: "checkmark.circle", label: Strings.prioritySettle)
+    let archive = SidebarIconButton(symbol: "archivebox", label: Strings.priorityArchive)
+    var trailingButtons: [SidebarIconButton] { [markRead, snooze, settle, archive] }
+    private var actionButtons: [SidebarIconButton] { [pin] + trailingButtons }
     let answers = SidebarAnswerButtons()
     private var pointerHover: PointerHover?
-    private var isHovered = false { didSet { if isHovered != oldValue { needsLayout = true; needsDisplay = true } } }
+    var isHovered = false { didSet { if isHovered != oldValue { needsLayout = true; needsDisplay = true } } }
     /// The chip says the row's state in words (`sidebar.priorityView.statusWords`), not only a working
     /// row's time. Off by default: the status mark alone.
     var statusWords = false {
@@ -231,9 +232,10 @@ final class SidebarPriorityRowView: NSView {
         agentIcon.frame = NSRect(x: SidebarStyle.iconColumnCenterX(leading: inset) - iconSide / 2,
                                  y: pad + (lineHeight - iconSide) / 2, width: iconSide, height: iconSide)
         var trailing = b.width - inset
-        // The pointer over the row shows its actions in the chip's place.
+        // The pointer over the row shows its actions in the chip's place; pin lives on the left over the brand mark.
         let button = lineHeight
-        for (index, view) in actionButtons.reversed().enumerated() {
+        layoutLeadingPin(inset: inset, pad: pad, lineHeight: lineHeight, button: button)
+        for (index, view) in trailingButtons.reversed().enumerated() {
             view.isHidden = !isHovered
             view.frame = NSRect(x: trailing - CGFloat(index + 1) * button, y: pad, width: button, height: button)
         }
@@ -241,7 +243,7 @@ final class SidebarPriorityRowView: NSView {
         indicator.isHidden = isHovered || !indicator.state.isVisible
         unreadDot.isHidden = isHovered || !entry.unread
         if isHovered {
-            trailing -= CGFloat(actionButtons.count) * button + Metrics.space1
+            trailing -= CGFloat(trailingButtons.count) * button + Metrics.space1
         } else {
             let chipSize = chip.naturalSize
             chip.frame = NSRect(x: trailing - chipSize.width, y: pad + (lineHeight - chipSize.height) / 2,

@@ -101,7 +101,8 @@ extension WorkspaceRowView {
         performWithTheme {
             // Every row's title, named or not ("workspace-1", "~"), reads in the same ink (Lucas 2026-11-12).
             title.textColor = SidebarStyle.nameInk(.title, archived: isArchived)
-            icon.alphaValue = (isArchived ? SidebarStyle.archivedAlpha : 1) * SidebarStyle.glyphOpacity
+            let pinCoversLeading = pinSlot.made.map { !$0.isHidden && $0.alphaValue > 0.01 } == true
+            icon.alphaValue = pinCoversLeading ? 0 : (isArchived ? SidebarStyle.archivedAlpha : 1) * SidebarStyle.glyphOpacity
             // A detail line is the Codex sidebar's `text-tertiary` (#39956): quieter than the title by a full step.
             // Archived (archiving-DESIGN.md): the title drops to the detail ink, no opacity of its own (Leo 2026-10-27).
             [subtitle, timeLabel, metaLabel, tabCount].forEach { $0.setColor(SidebarStyle.TextInk.tertiary.color) }
@@ -271,9 +272,11 @@ extension WorkspaceRowView {
         (closeSlot.frame, moreSlot.frame) = (closeFrame, moreFrame)
         // The pill gives way to the hover controls as the column's mark does; they keep their slots.
         if let pillView = agentPillView { fadeOpacity(pillView, to: showsPill && (showClose || showMore) ? 0 : 1, fades: fades) }
-        let pinStart = layoutPin(rowWidth: b.width, showMore: showMore, moreFrame: moreFrame, control: control, fades: controlFades)
-        let overlayStart = [showClose ? closeFrame.minX : nil, showMore ? moreFrame.minX : nil, pinStart].compactMap { $0 }.min()
-        let shownControls = [showClose ? closeFrame : nil, showMore ? moreFrame : nil, pinStart.map { _ in pinSlot.frame }].compactMap { $0 }
+        let showsLeadingPin = layoutPin(columns: columns, showMore: showMore, centerY: moreFrame.midY, control: control, fades: controlFades)
+        let restIconAlpha = (isArchived ? SidebarStyle.archivedAlpha : 1) * SidebarStyle.glyphOpacity
+        fadeOpacity(icon, to: showsLeadingPin ? 0 : restIconAlpha, fades: controlFades)
+        let overlayStart = [showClose ? closeFrame.minX : nil, showMore ? moreFrame.minX : nil].compactMap { $0 }.min()
+        let shownControls = [showClose ? closeFrame : nil, showMore ? moreFrame : nil, showsLeadingPin ? pinSlot.frame : nil].compactMap { $0 }
         let ind = SidebarStyle.indicatorSize
         if !statusLeads, markReplacesStatus, columnMark?.view !== agentMark {
             agentMark.frame = columns.trailingFrame(before: trailing, centerY: cy, size: CGSize(width: SidebarStyle.statusGlyphSize, height: SidebarStyle.statusGlyphSize))
@@ -307,8 +310,9 @@ extension WorkspaceRowView {
 
         // Without an icon the title starts on lead; with one (or a left rail's kept dot slot), on the text column
         // (`workspaceTitleX`).
-        // A leading status keeps the icon slot idle or not, so the title's x never moves as work starts or stops.
-        var textX = SidebarStyle.workspaceTitleX(icon: iconKind, treeDepth: treeDepth, reservesIconSlot: statusLeads)
+        // A leading status or leading hover pin reserves the icon column so the title never collides with it.
+        let reservesLeading = statusLeads || showsLeadingPin
+        var textX = SidebarStyle.workspaceTitleX(icon: iconKind, treeDepth: treeDepth, reservesIconSlot: reservesLeading)
         if !agentMark.isHidden && agentMarkVariant == .besideTitle {
             agentMark.frame = NSRect(x: textX + Self.labelInset, y: cy - ind / 2, width: ind, height: ind)
             textX = SidebarStyle.titleXAfterLeadingMark(textX)
@@ -324,8 +328,8 @@ extension WorkspaceRowView {
         // The marquee fades glyphs out across the padding left of them.
         let inset = Self.labelInset
         let fadeStart = side > 0 ? icon.frame.maxX : columns.lead
-        // A leading status mark owns its slot: the marquee fades out after it, never across it.
-        title.leadingPadding = textX + inset - (statusLeads ? max(fadeStart, leading + columns.iconBox) : fadeStart)
+        // A leading status mark or leading pin owns its slot: the marquee fades out after it, never across it.
+        title.leadingPadding = textX + inset - (reservesLeading ? max(fadeStart, leading + columns.iconBox) : fadeStart)
         title.fadeWidth = SidebarStyle.titleFadeWidth
         let titleWidth = max(0, textW - inset) // draws at its edge, so it runs to `trailing`
         layoutTextLines(x: textX, inset: inset, titleWidth: titleWidth, width: textW, head: b, top: top, title: th, line: sh)
@@ -356,7 +360,7 @@ extension WorkspaceRowView {
             // A leading status mark sits before the title, clear of the hover controls: it never gives way.
             let statusMark = mark === activity || (mark === agentMark && markReplacesStatus)
             let status = !statusLeads && statusMark
-            let keepsPlace = (statusLeads && statusMark) || mark === audioSlot.made
+            let keepsPlace = (statusLeads && statusMark && !showsLeadingPin) || mark === audioSlot.made
                 || (mark === agentMark && agentMarkVariant == .besideTitle)
             let covered = mark === columnMark?.view ? markGivesWay || controlsShow
                 : (controlsShow && !keepsPlace) || (status && coverStart != nil) || coverStart.map { mark.frame.maxX > $0 - Metrics.space1 } == true
