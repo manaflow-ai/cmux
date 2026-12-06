@@ -39,6 +39,9 @@ final class WorkspacesIndicatorProxy: NSObject, UIScrollViewDelegate {
     private(set) var isOn = false
     /// The offset being set is the list's place, not a finger's.
     private var syncing = false
+    /// The offset being set is the stress bench's: the list follows it as it follows a finger,
+    /// and the next pass still brings this view to the list (a finger's hold would not).
+    private var benchMoves = false
     /// When a finger last moved the indicator, and when it was last flashed.
     private var fingerAt: CFTimeInterval = 0
     private var flashedAt: CFTimeInterval = 0
@@ -61,6 +64,9 @@ final class WorkspacesIndicatorProxy: NSObject, UIScrollViewDelegate {
         view.showsVerticalScrollIndicator = true
         view.showsHorizontalScrollIndicator = false
         view.contentInsetAdjustmentBehavior = .never
+        // The indicator's track is the list's, set in `sync`: this view's own safe area is not
+        // the list's (its indicator started 59 pt above the list's on the first build).
+        view.automaticallyAdjustsScrollIndicatorInsets = false
         // The list answers a tap on the status bar; this view is no list.
         view.scrollsToTop = false
         view.bounces = false
@@ -100,9 +106,10 @@ final class WorkspacesIndicatorProxy: NSObject, UIScrollViewDelegate {
         let insets = list.adjustedContentInset
         let wanted = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
         if view.contentInset != wanted { view.contentInset = wanted }
-        if view.verticalScrollIndicatorInsets != list.verticalScrollIndicatorInsets {
-            view.verticalScrollIndicatorInsets = list.verticalScrollIndicatorInsets
-        }
+        // The list's own track: between the bars, less the list's indicator insets.
+        let safe = list.safeAreaInsets, own = list.verticalScrollIndicatorInsets
+        let track = UIEdgeInsets(top: safe.top + own.top, left: 0, bottom: safe.bottom + own.bottom, right: safe.right)
+        if view.verticalScrollIndicatorInsets != track { view.verticalScrollIndicatorInsets = track }
         let size = CGSize(width: bounds.width, height: geometry.all)
         if abs(view.contentSize.height - size.height) > 0.5 || view.contentSize.width != size.width { view.contentSize = size }
         let y = geometry.place * geometry.range - insets.top
@@ -146,10 +153,10 @@ final class WorkspacesIndicatorProxy: NSObject, UIScrollViewDelegate {
     /// The system's indicator as drawn (the stress bench): its top from the top of this view's
     /// bounds, its length and how opaque. A private view, found by its class's name: read only,
     /// in DEBUG builds, and nothing relies on it.
-    var drawn: (y: CGFloat, length: CGFloat, alpha: CGFloat)? {
+    var drawn: (y: CGFloat, length: CGFloat, alpha: CGFloat, width: CGFloat)? {
         guard isOn else { return nil }
         for sub in view.subviews where sub.bounds.height > sub.bounds.width && String(describing: type(of: sub)).contains("ScrollIndicator") {
-            return (sub.frame.minY - view.bounds.minY, sub.frame.height, sub.alpha)
+            return (sub.frame.minY - view.bounds.minY, sub.frame.height, sub.alpha, sub.frame.width)
         }
         return nil
     }
@@ -159,6 +166,8 @@ final class WorkspacesIndicatorProxy: NSObject, UIScrollViewDelegate {
         guard isOn, let geometry = geometry?(), geometry.scrolls else { return }
         let y = min(max(place, 0), 1) * max(0, view.contentSize.height - view.bounds.height + view.contentInset.top + view.contentInset.bottom)
             - view.contentInset.top
+        benchMoves = true
+        defer { benchMoves = false }
         if abs(view.contentOffset.y - y) > 0.25 { view.contentOffset.y = y }
     }
 
@@ -169,9 +178,11 @@ final class WorkspacesIndicatorProxy: NSObject, UIScrollViewDelegate {
         guard isOn, !syncing else { return }
         let range = scrollView.contentSize.height - scrollView.bounds.height + scrollView.contentInset.top + scrollView.contentInset.bottom
         guard range > 0.5 else { return }
-        let now = CACurrentMediaTime()
-        if now - fingerAt >= Self.fingerFor { grabbed?() }
-        fingerAt = now
+        if !benchMoves {
+            let now = CACurrentMediaTime()
+            if now - fingerAt >= Self.fingerFor { grabbed?() }
+            fingerAt = now
+        }
         fingerMoveCount += 1
         seek?(min(max((scrollView.contentOffset.y + scrollView.contentInset.top) / range, 0), 1))
     }

@@ -658,15 +658,19 @@ final class ListReaderWatchProbe: NSObject {
         let inBounds = offset >= top - 0.5 && offset <= bottom + 0.5
         let codeMoved = codeScrolls && lastCodeOffset.map { abs($0 - offset) > 0.01 } ?? false
         lastCodeOffset = offset
+        // A finger on the list's scroll indicator moves the list far more than it moves itself:
+        // nothing to measure a row against.
+        let indicatorHeld = name.flatMap { ListApplyProbe.shared.indicatorHeld[$0]?() } ?? false
         let motion: ListReaderWatch.Motion
-        if !codeMoved, !insetChanged, list.isDecelerating, wasDecelerating, inBounds, lastInBounds,
+        if !codeMoved, !insetChanged, !indicatorHeld, list.isDecelerating, wasDecelerating, inBounds, lastInBounds,
            state != .began, state != .changed, let interval {
             // A coast inside the list's bounds, the finger off it: measured against the coast itself.
             let frame = link?.duration ?? 1.0 / 60
             motion = .coasting(frames: max(1, Int((interval / frame).rounded())),
                                decay: CGFloat(pow(Double(list.decelerationRate.rawValue), frame * 1000)))
-        } else if codeMoved || insetChanged || list.isDecelerating || !inBounds || !lastInBounds {
-            // UIKit's own moves: a coast's first frame, a bounce or rubber band, the bars or the search drawer.
+        } else if codeMoved || insetChanged || indicatorHeld || list.isDecelerating || !inBounds || !lastInBounds {
+            // UIKit's own moves: a coast's first frame, a bounce or rubber band, the bars or the search
+            // drawer, the scroll indicator under a finger.
             motion = .moving
         } else if state == .changed, lastPanState == .changed {
             motion = .dragging(translation - lastTranslation)

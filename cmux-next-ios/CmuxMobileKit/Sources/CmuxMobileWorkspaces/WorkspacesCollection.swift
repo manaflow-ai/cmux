@@ -646,6 +646,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         ListApplyProbe.shared.listView["workspaces"] = { [weak view] in view }
         ListApplyProbe.shared.seek["workspaces"] = { [weak self] place in self?.seekForBench(place) }
         ListApplyProbe.shared.indicator["workspaces"] = { [weak self] in self?.indicatorForBench() }
+        ListApplyProbe.shared.indicatorHeld["workspaces"] = { [weak self] in self?.indicatorIsHeld() ?? false }
         #endif
         return view
     }
@@ -829,6 +830,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         hasMore = next.hasMore
         pageBreaks = next.pageBreaks
         knob.pageWindow = next.pageWindow
+        let rowsCame = knob.rows.held != next.rowsHeld
         knob.rows = (next.rowsBefore, next.rowsHeld, next.rowsAfter)
         // `length`: the room for the rows of the pages this model does not hold is the layout's
         // from this apply on, and settled after it. How far into the rows held the list is now
@@ -836,7 +838,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         let snapshotsBefore = applyCount
         let intoHeld = collectionView.map { $0.contentOffset.y - length.laidOut.before }
         roomSettled = false
-        keepRoom(for: next, pagesMoved: pagesMoved)
+        keepRoom(for: next, pagesMoved: pagesMoved, rowsCame: rowsCame)
         defer {
             if !roomSettled { settleRoom(rowsChanged: applyCount != snapshotsBefore, keepingReader: !jumpingToPages) }
         }
@@ -1910,13 +1912,14 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// `length`: the room for the rows of the pages `next` does not hold. Other pages move it
     /// with the rows they bring; otherwise it follows only once it is well off (a workspace that
     /// came or went somewhere in the list), since a change of room lays the list out again.
-    private func keepRoom(for next: WorkspacesListModel, pagesMoved: Bool) {
+    private func keepRoom(for next: WorkspacesListModel, pagesMoved: Bool, rowsCame: Bool) {
         guard indicatorMode == .length, next.pageWindow != nil, let collectionView else {
             length.want(rowsBefore: 0, rowsAfter: 0)
             if length.differs(by: 0.5) { length.commit() }
             return
         }
-        if pagesMoved || !length.isMeasured { measureRow(next.sections, next.items, in: collectionView) }
+        // With each change of the rows held (other pages, or rows that came or went in them).
+        if pagesMoved || rowsCame || !length.isMeasured { measureRow(next.sections, next.items, in: collectionView) }
         length.want(rowsBefore: next.rowsBefore, rowsAfter: next.rowsAfter)
         if pagesMoved || length.differs(by: max(1, collectionView.bounds.height)) { length.commit() }
     }
@@ -1936,7 +1939,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 if item.isRow { rows += 1 }
             }
         }
-        length.measure(sum: sum, rows: rows, size: size, width: width)
+        length.measure(sum: sum, rows: rows)
     }
 
     /// The width the list's items are laid out at (the heights are known by it).
@@ -2060,9 +2063,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
               collectionView.bounds.height > 0 else { return }
         let over = screenOverRoom(collectionView)
         guard over.above || over.below else { return }
-        // The page under the middle of the screen, by its place in the list's length.
-        let middle = max(0, collectionView.contentOffset.y + collectionView.bounds.height / 2)
-        let row = Int(middle / max(1, length.row))
+        // The page of the row under the middle of the screen.
+        let row = rowOfList(at: collectionView.contentOffset.y + collectionView.bounds.height / 2, in: collectionView)
         let page = max(0, actions?.pageOfRow?(row) ?? row / WorkspacesListPages.size)
         let wanted = max(0, page - 1)..<(page + 2)
         // Pages the list does not hold. (Pages count workspaces, and a collapsed group's draw no
@@ -2072,6 +2074,18 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         filling = true
         defer { filling = false }
         showNow(wanted, jump: over.noRows)
+    }
+
+    /// `length`: which row of the whole list is at `y` of the list's content, as the layout has
+    /// it: in the room before the rows held, among them, or in the room after.
+    private func rowOfList(at y: CGFloat, in view: UICollectionView) -> Int {
+        let rows = knob.rows
+        let held = heldExtent(view)
+        let each = max(1, length.row)
+        if y < held.top { return max(0, min(rows.before - 1, Int(max(0, y) / each))) }
+        if y >= held.bottom { return rows.before + rows.held + max(0, min(rows.after - 1, Int((y - held.bottom) / each))) }
+        let span = max(1, held.bottom - held.top)
+        return rows.before + min(max(0, rows.held - 1), Int((y - held.top) / span * CGFloat(rows.held)))
     }
 
     /// `length`: shows `pages` now, from the owner's model for them. `jump`: none of their rows
@@ -2094,8 +2108,15 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         pageFillCount += 1
         guard jump else { return true }
         pageJumpCount += 1
-        // The offset is the place the list was sent to: the rows there show.
-        if abs(collectionView.contentOffset.y - place) > 0.25 { collectionView.contentOffset.y = place }
+        // The offset is the place the list was sent to: the rows there show. Never past an end of
+        // the list: its length follows the rows it holds (`WorkspacesListLength.row`), so the last
+        // rows can end above where the room kept for them did (a finger that held the indicator
+        // at the end of its track left the list past its last row, blank below it).
+        collectionView.layoutIfNeeded()
+        let least = -collectionView.adjustedContentInset.top
+        let most = max(least, collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
+        let sent = min(max(place, least), most)
+        if abs(collectionView.contentOffset.y - sent) > 0.25 { collectionView.contentOffset.y = sent }
         collectionView.layoutIfNeeded()
         if screenOverRoom(collectionView).noRows {
             // The rows held are not under the place (their heights or their page were off): the
@@ -2135,21 +2156,35 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         if abs(y - collectionView.contentOffset.y) > 0.25 { collectionView.contentOffset.y = y }
     }
 
+    /// The system's vertical scroll indicator of `view`: a private view, found by its class's
+    /// name. Read only, in DEBUG builds only (the stress bench's readout, and the reader watch,
+    /// which must not take a finger dragging it for a layout shift), and nothing else relies on it.
+    private static func systemIndicator(of view: UIScrollView) -> UIView? {
+        view.subviews.last { $0.bounds.height > $0.bounds.width && String(describing: type(of: $0)).contains("ScrollIndicator") }
+    }
+
+    /// A finger holds the system's indicator (it draws wider then: 8 pt against 3 on iOS 27),
+    /// the list's own or the proxy's.
+    private func indicatorIsHeld() -> Bool {
+        guard let view = collectionView else { return false }
+        if indicatorMode == .proxy { return proxy.isFingers }
+        guard indicatorMode != .app, view.isTracking, let own = Self.systemIndicator(of: view) else { return false }
+        return own.alpha > 0.5 && own.frame.width > 4.5
+    }
+
     /// The scroll indicator as it is drawn now, and where the list is among all its rows (the
     /// stress bench notes it twice a second, and `knobcheck` compares the two). The system's
     /// indicator is a private view of the list, found here by its class's name: read only, in
     /// DEBUG builds only, and nothing relies on it.
     private func indicatorForBench() -> String? {
         guard let view = collectionView, view.window != nil, view.bounds.height > 0 else { return nil }
-        var drawn: (y: CGFloat, h: CGFloat, a: CGFloat)?
+        var drawn: (y: CGFloat, h: CGFloat, a: CGFloat, w: CGFloat)?
         if indicatorMode == .app {
-            drawn = knob.drawn.map { (y: $0.y - view.bounds.minY, h: $0.length, a: $0.alpha) }
+            drawn = knob.drawn.map { (y: $0.y - view.bounds.minY, h: $0.length, a: $0.alpha, w: WorkspacesScrollKnob.width) }
         } else if indicatorMode == .proxy {
-            drawn = proxy.drawn.map { (y: $0.y, h: $0.length, a: $0.alpha) }
-        } else {
-            for sub in view.subviews where sub.bounds.height > sub.bounds.width && String(describing: type(of: sub)).contains("ScrollIndicator") {
-                drawn = (y: sub.frame.minY - view.bounds.minY, h: sub.frame.height, a: sub.alpha)
-            }
+            drawn = proxy.drawn.map { (y: $0.y, h: $0.length, a: $0.alpha, w: $0.width) }
+        } else if let own = Self.systemIndicator(of: view) {
+            drawn = (y: own.frame.minY - view.bounds.minY, h: own.frame.height, a: own.alpha, w: own.frame.width)
         }
         guard let drawn else { return nil }
         // The first row at the top of the visible area (below the bars), how much of it is
@@ -2177,7 +2212,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         let first = firstID == nil ? -1 : Double(rows.before + before) + Double(part)
         let safe = view.safeAreaInsets, adjusted = view.adjustedContentInset, insets = view.verticalScrollIndicatorInsets
         func f(_ value: CGFloat) -> String { String(format: "%.2f", Double(value)) }
-        return "mode=\(indicatorMode.rawValue) y=\(f(drawn.y)) h=\(f(drawn.h)) a=\(f(drawn.a)) off=\(f(view.contentOffset.y))"
+        return "mode=\(indicatorMode.rawValue) y=\(f(drawn.y)) h=\(f(drawn.h)) a=\(f(drawn.a)) w=\(f(drawn.w)) off=\(f(view.contentOffset.y))"
             + " content=\(f(view.contentSize.height)) bounds=\(f(view.bounds.height)) safe=\(f(safe.top)),\(f(safe.bottom))"
             + " adj=\(f(adjusted.top)),\(f(adjusted.bottom)) ins=\(f(insets.top)),\(f(insets.bottom))"
             + " rows=\(rows.before),\(rows.held),\(rows.after) first=\(String(format: "%.3f", first)) rowh=\(f(rowHeight))"

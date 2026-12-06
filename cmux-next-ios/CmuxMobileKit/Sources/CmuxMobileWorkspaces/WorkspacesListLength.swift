@@ -49,16 +49,16 @@ enum WorkspacesIndicatorMode: String, CaseIterable {
 /// layout, and the layout reads it when it next asks for its sections (`laidOut`).
 ///
 /// `row` is the mean of the heights the items held were measured at, over the rows among them
-/// (so a title's or a group header's height counts toward the rows around it), taken once and
-/// kept: a measure that moved with each page would move the list's length, and the indicator
-/// with it. It is taken again when the text size or the list's width changes, or when the rows
-/// held are far from it (the compact list turned on or off).
+/// (so a title's or a group header's height counts toward the rows around it), taken again with
+/// each change of pages. The room and the rows held are then in one measure: the list is `row`
+/// times all its rows long, and the screen is at the same share of that length as the row at its
+/// top is of all the rows, whatever the rows held measure. So the indicator stays where it is
+/// when a page comes or goes, though the list's length in points changes with it.
 @MainActor
 final class WorkspacesListLength {
     /// One row's height, for the rows the list does not hold. A guess until rows were measured.
     private(set) var row: CGFloat = WorkspacesListLength.guess
     private(set) var isMeasured = false
-    private var key: (size: UIContentSizeCategory, width: CGFloat)?
     /// The room the rows not held need, before the rows held and after them (points).
     private(set) var wanted: (before: CGFloat, after: CGFloat) = (0, 0)
     /// The room the layout is to keep (`commit`), and the room it last read.
@@ -71,21 +71,16 @@ final class WorkspacesListLength {
 
     /// A plain row at the standard text size (two lines of text, 10 pt above and below).
     static let guess: CGFloat = 61
-    /// How far the rows held may be from `row` before it is taken again.
-    static let drift: CGFloat = 0.15
 
     /// Takes the measure from the items held whose height is known: their heights' `sum`, over
-    /// the `rows` among them, at this text size and width. Nothing known: the last measure stays.
-    /// True when the measure changed.
+    /// the `rows` among them. Nothing known: the last measure stays. True when the measure changed.
     @discardableResult
-    func measure(sum: CGFloat, rows: Int, size: UIContentSizeCategory, width: CGFloat) -> Bool {
+    func measure(sum: CGFloat, rows: Int) -> Bool {
         guard rows > 0, sum > 0 else { return false }
         let mean = sum / CGFloat(rows)
-        let sameKey = key.map { $0.size == size && $0.width == width } ?? false
-        if isMeasured, sameKey, abs(mean - row) <= row * Self.drift { return false }
+        if isMeasured, abs(mean - row) < 0.01 { return false }
         row = mean
         isMeasured = true
-        key = (size, width)
         return true
     }
 

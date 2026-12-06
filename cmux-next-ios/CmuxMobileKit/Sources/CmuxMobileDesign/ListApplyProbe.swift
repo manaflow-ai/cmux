@@ -33,6 +33,9 @@ public final class ListApplyProbe {
     /// one line of `name=value` parts; nil while no indicator shows. The stress bench reads it
     /// twice a second and hands it on (`onIndicator`).
     public var indicator: [String: @MainActor () -> String?] = [:]
+    /// Whether a finger holds the list's scroll indicator (the list then moves far more than the
+    /// finger, by design: the reader watch measures no layout shift against that finger).
+    public var indicatorHeld: [String: @MainActor () -> Bool] = [:]
     public var onIndicator: (@MainActor (_ list: String, _ detail: String) -> Void)?
     /// The places of the workspaces each list's pages show now (nil: every row it has).
     public var pageWindow: [String: Range<Int>?] = [:]
