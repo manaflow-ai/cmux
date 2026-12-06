@@ -42,9 +42,10 @@ def sample(control):
     if point is None:
         raise RuntimeError("no visible workspace row for the scroll gesture")
     x, y = point["x"] + point["width"] / 2, point["y"] + point["height"] / 2
-    event = {"action": "scroll", "x": x, "y": y}
+    event = {"action": "scroll", "window": window, "x": x, "y": y}
     for _ in range(3):
-        call(control, "debug.mouse", {**event, "dy": 100000})
+        call(control, "debug.mouse", {**event, "dy": 100000, "phase": "began"})
+        call(control, "debug.mouse", {**event, "dy": 0, "phase": "ended", "hover": False})
     # Let scroll-to-top finish before starting the measured window.
     time.sleep(0.3)
     _, before = workspace_rows(control, window)
@@ -58,7 +59,7 @@ def sample(control):
         for index in range(EVENTS):
             tick = time.monotonic()
             phase = "began" if index == 0 else "ended" if index == EVENTS - 1 else "changed"
-            call(control, "debug.mouse", {**event, "dy": -30, "phase": phase})
+            call(control, "debug.mouse", {**event, "dy": -30, "phase": phase, "hover": index == 0})
             time.sleep(max(0, 1 / RATE - (time.monotonic() - tick)))
     finally:
         frames = call(control, "debug.frames", {"action": "stop", "raw": True})

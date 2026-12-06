@@ -20,6 +20,19 @@ def stream_event(at, kind="agent_message_chunk", text="word1 "):
 
 
 class SidebarScroll(unittest.TestCase):
+    def test_long_chat_requires_transcript_marker_in_visible_window(self):
+        marker = "tab-switch-fixture-end-100000"
+        driver = mock.Mock()
+        harness = tsf.Harness(None, types.SimpleNamespace(control=None, process=types.SimpleNamespace(pid=12)),
+                              types.SimpleNamespace(session=driver), None)
+        windows = {"windows": [{"window_id": 1, "is_on_screen": False}, {"window_id": 2, "is_on_screen": True}]}
+        driver.tool.side_effect = [windows, {"tree_markdown": "Loading chat"},
+                                   windows, {"elements": [{"label": marker}]}]
+        self.assertFalse(harness.chat_tail_rendered(marker))
+        self.assertTrue(harness.chat_tail_rendered(marker))
+        self.assertEqual(driver.tool.call_args.args[0], "get_window_state")
+        self.assertEqual(driver.tool.call_args.args[1]["window_id"], 2)
+
     def test_counts_only_stream_chunks_inside_each_window(self):
         events = [stream_event(99), stream_event(100), stream_event(110, kind="user_message"),
                   stream_event(119, text="seeded text"), stream_event(120), stream_event(130), stream_event(149),
@@ -363,6 +376,42 @@ class ChatTabReadback(unittest.TestCase):
         harness.pane_tabs = lambda: (tabs, None)
         self.assertEqual(harness.open_chat_tab("chat"), "tab_chat")
         control.action.assert_called_once_with("agent.openSessionTab", session="chat", target="pane:pane_1")
+
+    def build_with_late_chat(self, chat_session):
+        control = mock.Mock()
+        control.action.return_value = {}
+        terminal = {"id": "tab_term", "terminal": "term_1"}
+        control.focused_tabs.return_value = ([terminal], {"id": "pane_1"})
+        harness = tsf.Harness(types.SimpleNamespace(), types.SimpleNamespace(control=control), None, self.root)
+        harness.workspace_ids = mock.Mock(side_effect=[[], ["workspace_1"]])
+        harness.open_chat_tab = mock.Mock(side_effect=tsf.Unmeasurable("chat open timed out"))
+        harness.pages_loaded = mock.Mock(return_value=True)
+        harness.calibrate = mock.Mock()
+        chat = {"id": "tab_chat", "agent_session": chat_session}
+        browser = {"id": "tab_chromium"}
+        harness.pane_tabs = mock.Mock(side_effect=[([terminal, chat], None),
+                                                    ([terminal, chat, browser], None),
+                                                    ([terminal, chat, browser], None)])
+        return harness
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="tsw-")
+        self.addCleanup(folder.cleanup)
+        self.root = folder.name
+
+    def test_build_recovers_a_chat_arriving_after_open_timed_out(self):
+        harness = self.build_with_late_chat("chat")
+        with mock.patch.object(tsf.time, "sleep"):
+            harness.build("chat")
+        self.assertEqual(harness.ids, {"terminal": "tab_term", "chat": "tab_chat", "chromium": "tab_chromium"})
+        self.assertEqual(harness.index, {"terminal": 1, "chat": 2, "chromium": 3})
+        self.assertIsNone(harness.chat_note)
+        self.assertEqual(harness.pane_tabs.call_count, 3)
+
+    def test_build_rejects_a_late_chat_for_a_different_session(self):
+        harness = self.build_with_late_chat("other")
+        with mock.patch.object(tsf.time, "sleep"), self.assertRaisesRegex(tsf.Unmeasurable, "unexpected chat tab"):
+            harness.build("chat")
 
 
 class SetupFaultRows(unittest.TestCase):

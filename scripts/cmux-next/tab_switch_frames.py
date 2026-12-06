@@ -443,12 +443,19 @@ def daemon_home_from_lock(socket_path, rows, open_files=None):
 
 def seed_long_chat(seeder, home, rows, cwd):
     harness, script = TURNS_AGENT
-    result = subprocess.run([seeder, home, "--chat-rows", str(rows), harness, cwd, sys.executable, script],
-                            capture_output=True, text=True, timeout=120)
+    try:
+        result = subprocess.run([seeder, home, "--chat-rows", str(rows), harness, cwd, sys.executable, script],
+                                capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise Unmeasurable(f"long chat seeder: {error}") from error
     if result.returncode:
         raise Unmeasurable(f"long chat seeder: {result.stderr.strip()[-600:]}")
-    seeded = json.loads(result.stdout.strip().splitlines()[-1])
-    if seeded.get("rows") != rows or seeded.get("last_seq") != rows or not seeded.get("session"):
+    try:
+        seeded = json.loads(result.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError) as error:
+        raise Unmeasurable("long chat seeder produced no JSON receipt") from error
+    if (not isinstance(seeded, dict) or seeded.get("rows") != rows or seeded.get("last_seq") != rows
+            or not seeded.get("session") or not seeded.get("tail_marker")):
         raise Unmeasurable(f"long chat fixture receipt did not match {rows} rows: {seeded}")
     say(f"seeded long chat: {json.dumps(seeded)}")
     return seeded
@@ -615,7 +622,8 @@ class Harness:
         deadline = time.monotonic() + limit
         while time.monotonic() < deadline:
             tabs, _ = self.pane_tabs()
-            if len(tabs) >= count and not any(str(t.get("id", "")).startswith("pending_tab_") for t in tabs):
+            base_tabs = [t for t in tabs if not t.get("agent_session")]
+            if len(base_tabs) >= count and not any(str(t.get("id", "")).startswith("pending_tab_") for t in tabs):
                 return tabs
             time.sleep(0.2)  # test script: waiting for the tab
         raise Unmeasurable(f"the pane never had {count} tabs")
@@ -702,6 +710,22 @@ class Harness:
             raise Unmeasurable(f"agent.openSessionTab: {reply.get('error') or 'no matching tab appeared'} ({session})")
         return tab
 
+    def chat_tail_rendered(self, marker):
+        """Read the seeded transcript through the app's accessibility tree, including on signed Nightly."""
+        pid = self.app.process.pid
+        driver = self.rec.session
+        windows = driver.tool("list_windows", {"pid": pid}).get("windows") or []
+        visible = [w for w in windows if w.get("window_id") is not None and w.get("is_on_screen") is not False]
+        if not visible:
+            return False
+        window = max(visible, key=lambda w: (w.get("bounds") or {}).get("width", 0)
+                     * (w.get("bounds") or {}).get("height", 0))
+        state = driver.tool("get_window_state", {
+            "pid": pid, "window_id": window["window_id"], "include_screenshot": False,
+            "include_accessibility_tree": True, "timeout_ms": 8000, "max_depth": 120, "max_elements": 12000,
+        })
+        return marker in (state.get("tree_markdown") or "") or marker in json.dumps(state.get("elements") or [])
+
     def build(self, chat_session, second_session=None):
         before = set(self.workspace_ids())
         reply = self.c.action("workspace new")
@@ -716,17 +740,18 @@ class Harness:
         _tabs, pane = self.c.focused_tabs()
         self.pane_id = (pane or {}).get("id")
         # The chat is optional: without it the terminal and page scenarios still run, the chat's reported unmeasured.
-        order = ["terminal"]
+        base_tabs = ["terminal"]
+        chat_names = {}
         chat_tabs = {}
         for name, session, settle_seconds in (("chat", chat_session, 4), ("chat2", second_session, 3)):
             if not session:
                 continue
+            chat_names[session] = name
             try:
                 chat_tabs[name] = self.open_chat_tab(session)
             except Unmeasurable as error:
                 setattr(self, f"{name}_note", str(error))
             else:
-                order.append(name)
                 time.sleep(settle_seconds)  # test script: the transcript loads
         page = os.path.join(self.root, "page.html")
         with open(page, "w") as handle:
@@ -734,21 +759,34 @@ class Harness:
         reply = self.c.action("openBrowser.chromium", url="file://" + page)
         if reply.get("error"):
             raise Unmeasurable(f"openBrowser.chromium: {reply['error']}")
-        order.append("chromium")
-        self.wait_tabs(len(order))
+        base_tabs.append("chromium")
+        self.wait_tabs(len(base_tabs))
         if self.opt("webkit", False):
             reply = self.c.action("openBrowser.webkit", url="file://" + page)
             if not reply.get("error"):
-                order.append("webkit")
-                self.wait_tabs(len(order))
+                base_tabs.append("webkit")
             else:
                 self.webkit_note = f"openBrowser.webkit: {reply['error']}"
-        tabs = self.wait_tabs(len(order))
+        tabs = self.wait_tabs(len(base_tabs))
         self.tabs_at_build = tabs
-        if len(tabs) != len(order):
-            raise Unmeasurable(f"the workspace's pane has {len(tabs)} tabs, want {len(order)} ({', '.join(order)}): {json.dumps(tabs)[:600]}")
-        other_tabs = iter(tab.get("id") for tab in tabs if tab.get("id") not in chat_tabs.values())
-        self.ids = {name: chat_tabs[name] if name in chat_tabs else next(other_tabs) for name in order}
+        confirmed_chats = {}
+        other_tabs = []
+        for tab in tabs:
+            session = tab.get("agent_session")
+            if not session:
+                other_tabs.append(tab.get("id"))
+                continue
+            name = chat_names.get(session)
+            if not name or name in confirmed_chats or not tab.get("id"):
+                raise Unmeasurable(f"unexpected chat tab in the measured pane: {json.dumps(tab)}")
+            confirmed_chats[name] = tab["id"]
+        if len(other_tabs) != len(base_tabs) or any(not tab for tab in other_tabs):
+            raise Unmeasurable(f"the workspace's pane needs {', '.join(base_tabs)}: {json.dumps(tabs)[:600]}")
+        if chat_tabs.keys() - confirmed_chats.keys():
+            raise Unmeasurable(f"chat tabs disappeared: {', '.join(chat_tabs.keys() - confirmed_chats.keys())}")
+        for name in confirmed_chats:
+            setattr(self, f"{name}_note", None)
+        self.ids = {**dict(zip(base_tabs, other_tabs)), **confirmed_chats}
         indexes = {tab.get("id"): i + 1 for i, tab in enumerate(tabs)}
         self.index = {name: indexes[tab] for name, tab in self.ids.items()}
         pages = [n for n in ("chromium", "webkit") if n in self.ids]
@@ -833,14 +871,19 @@ class Harness:
                 self.saved_chat = (self.ids.get("chat"), self.refs.get("chat"))
                 self.ids["chat"] = tab
                 self.index.setdefault("chat", len(self.index) + 1)
-                self.chat_session = session
+                self.refs.pop("chat", None)
                 self.select("chat")
-                time.sleep(6)  # test script: the 100k-row transcript opens
+                self.wait_selected("chat")
+                marker = self.seeded_chat["tail_marker"]
+                wait_until(lambda: self.chat_tail_rendered(marker), "the seeded transcript's last row on screen",
+                           timeout=90, interval=0.5)
+                say(f"  read back {marker} from the open chat")
                 self.rec.begin()
                 self.rec.flip("ref-chat100k")
                 time.sleep(0.3)  # sleep-ok: recorded span after the ref flip, so the chat's frame is in the video
                 frames, flips = self.rec.end()
                 self.refs["chat"] = self.at(frames, flips["ref-chat100k"])
+                self.chat_session = session
             except Exception as error:  # noqa: BLE001
                 notes.append(f"chat-100k: {type(error).__name__}: {error}"[:300])
         if spec.get("live"):
@@ -1465,6 +1508,8 @@ class Harness:
     def measure_sidebar_scroll(self, load, spec, rounds, setup):
         result = {"samples": [], "setup": setup}
         self.sidebar_scroll[load] = result
+        if setup:
+            return
         try:
             if spec.get("live"):
                 self.select("chat")
@@ -1591,6 +1636,8 @@ def main(argv=None):
             os.makedirs(app.acpmux_home)
         if scale:
             scale_ids = matrix.seed_home(args.seeder, app.acpmux_home, scale[0], say)
+            if len(scale_ids) != scale[0]:
+                raise Unmeasurable(f"scale fixture has {len(scale_ids)} sessions, expected {scale[0]}")
             extra["scale"] = {"sessions": len(scale_ids), "workspaces": scale[1]}
         if needs_long_chat:
             extra["long_chat_fixture"] = seed_long_chat(args.seeder, app.acpmux_home, args.chat_rows, root)
@@ -1637,6 +1684,8 @@ def main(argv=None):
             made = matrix.open_scale_workspaces(harness, scale_ids, scale[1], say)
             extra["scale"]["workspaces_shown"] = len(harness.workspace_ids())
             extra["scale"]["opened"] = len(made)
+            if len(made) != len(scale_ids[1:scale[1]]):
+                raise Unmeasurable(f"scale fixture opened {len(made)} seeded workspaces, expected {scale[1] - 1}")
         if agents is not None and any(s in scenarios for s in ("chat-10k-open", "chat-10k-return")):
             try:
                 matrix.prepare_10k(harness, agents, say)
