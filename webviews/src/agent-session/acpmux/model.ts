@@ -1227,6 +1227,8 @@ export type AcpmuxCatalogModel = {
   contextWindow?: number;
   /** The catalog release an alias stands for (picker catalog alias rows). */
   release?: string;
+  /** The Cloud plan's included model (cloudV2Inference.ts): this note beside its name, and its row leads the list. */
+  included?: string;
 };
 
 /// A change to a waiting prompt (`_acpmux/queue_edit`): text, place (0 runs next), send now (steered into

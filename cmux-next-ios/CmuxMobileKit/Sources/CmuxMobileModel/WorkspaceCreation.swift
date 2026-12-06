@@ -689,10 +689,25 @@ public final class WorkspaceCreator {
 
     /// The Mac's distinct workspace folders, most recent activity first (at
     /// most `limit`): one pass over the workspaces, then a sort of the folders.
+    /// A list of this many workspaces reads its recent folders at most once every `seenInterval`
+    /// seconds (`seenDirectories`).
+    static let seenPacedRows = 1_000
+    static let seenInterval: TimeInterval = 1
+    @ObservationIgnored private var seenReadAt: TimeInterval = 0
+
     private func seenDirectories(on macID: String, limit: Int) -> [String] {
         let workspaces = store.workspaces
         let (revision, pending) = (store.workspacesRevision, store.pendingWorkspaceIDs)
-        if let cache = seenCache, cache.macID == macID, cache.revision == revision, cache.pending == pending { return cache.directories }
+        if let cache = seenCache, cache.macID == macID, cache.pending == pending {
+            if cache.revision == revision { return cache.directories }
+            // A long list on a busy Mac changes every frame (a title, an agent's state), and each
+            // change read every row again for a menu's few folders. They are read at most once
+            // an interval there; a short list is read on every change, as before.
+            if workspaces.count >= Self.seenPacedRows, ProcessInfo.processInfo.systemUptime - seenReadAt < Self.seenInterval {
+                return cache.directories
+            }
+        }
+        seenReadAt = ProcessInfo.processInfo.systemUptime
         var newest: [String: Date] = [:]
         for ws in workspaces where ws.macID == macID && !ws.directory.isEmpty && !pending.contains(ws.id) {
             if let known = newest[ws.directory], known >= ws.lastActivityAt { continue }

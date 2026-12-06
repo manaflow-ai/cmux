@@ -85,6 +85,9 @@ public struct TabsKitTheme: Sendable {
         public var quickSlide: TabsKitQuickSlide = .off
         /// How the dock's preview card becomes the page when the finger lifts (`TabsKitQuickSlideLanding`).
         public var quickSlideLanding: TabsKitQuickSlideLanding = .snapshot
+        /// The strip along the leading edge where a page swipe to the next tab never starts: the
+        /// host's back swipe starts there (`ContentPaging`; set it to that swipe's own strip).
+        public var pageSwipeEdge: CGFloat = 20
         /// The top bar's distance below the status bar.
         public var topBarGap: CGFloat = 2
         /// The top bar's side inset: the grid header's (20), so Back sits in one place on page and grid.
