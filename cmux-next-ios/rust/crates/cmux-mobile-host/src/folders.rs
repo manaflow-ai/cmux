@@ -3,23 +3,22 @@
 //! the mac can access but we should ask them for permission with a native
 //! alert the first time the folder information is needed").
 //!
-//! The phone asks the person ("Allow “cmux” to see folders on “<Mac>”?"); this
-//! module is the Mac's half, and it decides on its own what a phone gets:
+//! The phone tells the person the first time ("“cmux” can see folders on “<Mac>”"); this
+//! module is the Mac's half. A paired phone has the Mac's own reach (T45, Aziz, 2026-12-06:
+//! "remove every single thing that blocks the phone from doing something on the mac.
+//! Everything should be allowed by default."):
 //!
 //! - **The person's switch on this Mac.** Settings > Mobile > Let iPhones
 //!   Browse Folders (`mobile.phoneFolderAccess`) reaches hostd as
-//!   `{"type":"folder_access","enabled":bool}`. Until that line, and while it is
-//!   off, every op is refused `off` and `version` lists only
-//!   [`SWITCH_CAPABILITY`] (once the line came) or nothing. Turning it off
-//!   forgets every phone's grant ([`set_enabled`]): a kill switch.
-//! - **A grant per phone, recorded here.** `list` needs a grant this Mac holds
-//!   for that phone's device id and identity key (`folder-grants.json` in
-//!   hostd's state folder, mode 0600). The phone sends `grant` only after the
-//!   person's Allow (`trigger` `allowed_on_iphone`, or `allowed_up_front` for
-//!   their Allow for every Mac in onboarding or Settings); a phone that never
-//!   asked, a removed phone (`drop_phone`) and a re-keyed phone are refused
-//!   `not_granted`. Machines (a Mac or Linux peer) are never offered the
-//!   service (`peer::need_for`).
+//!   `{"type":"folder_access","enabled":bool}`. It is on until the app says
+//!   otherwise; only the person turning it off on the Mac refuses an op (`off`).
+//!   Turning it off forgets every phone's record of the alert ([`set_enabled`]),
+//!   so each phone tells its person again once it is back on. Machines (a Mac or
+//!   Linux peer) are never offered the service (`peer::need_for`).
+//! - **The phone's alert, recorded here.** `grant` records that the person saw the
+//!   phone's alert for this Mac (`folder-grants.json` in hostd's state folder, mode
+//!   0600); `status` says whether this phone has, so it tells its person only once.
+//!   A listing does not wait for it.
 //! - **Never more than the Mac app can read.** hostd runs as the app's child
 //!   (same user, the app as its macOS responsible process), so the system's
 //!   own checks stand; a read the system refuses is `unreadable`.
@@ -32,10 +31,6 @@
 //!   Otherwise they list as locked (`privacy`) and are never touched: every
 //!   path is checked a component at a time before hostd looks at it, and a
 //!   stat of the protected folder itself raises no prompt.
-//! - **Credential and settings trees never** (`.ssh`, `.gnupg`, `.aws`,
-//!   `.azure`, `.kube`, `.docker`, `.config`, `.password-store`, `Library`;
-//!   `services::SENSITIVE_HOME_TREES`): listed as locked (`private`), never
-//!   entered, whatever the switch, the grant or Full Disk Access say.
 //! - **No escape.** A path is absolute (or `~`), has no `..`, and resolves one
 //!   component at a time: each prefix and each symlink target is checked
 //!   (case-insensitively, as APFS compares names) before hostd stats it, at
@@ -44,9 +39,8 @@
 //!   checked again, so a component swapped for a symlink in between cannot
 //!   escape.
 //! - **Names, not contents.** `list` returns names, kinds, sizes and dates of
-//!   one folder (at most [`MAX_ENTRIES`]). A file's bytes come only through
-//!   `file-preview` ([`confine_file`]), which also refuses any path with a
-//!   hidden (dot) component, so `~/.netrc`, `.env` and `.git` stay on the Mac.
+//!   one folder (at most [`MAX_ENTRIES`]; hidden items when the phone asks). A
+//!   file's bytes come through `file` and `file-preview` ([`confine_file`]).
 //!
 //! Values (paths, names) are never logged: only ops, counts and refusal codes.
 
@@ -63,25 +57,26 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::services::{Refusal, SENSITIVE_HOME_TREES};
+use crate::services::Refusal;
 
 /// The service name.
 pub const SERVICE: &str = "folders";
-/// The `version` capability while the person's switch is on: the Mac serves `folders`.
+/// The `version` capability while the person's switch is on (or not reported yet): the Mac
+/// serves `folders`.
 pub const CAPABILITY: &str = "folders-v1";
 /// The `version` capability once the app reported the switch, on or off: without
 /// [`CAPABILITY`] beside it, the switch is off on this Mac (not an older Mac).
 pub const SWITCH_CAPABILITY: &str = "folders-switch-v1";
-/// A grant's trigger: the person's Allow in the phone's alert for this Mac.
-pub const ALLOWED_ON_IPHONE: &str = "allowed_on_iphone";
-/// A grant's trigger: the person allowed every Mac up front (onboarding, Settings).
-pub const ALLOWED_UP_FRONT: &str = "allowed_up_front";
-/// The triggers a grant takes; any other is not the person's action.
-pub const TRIGGERS: [&str; 2] = [ALLOWED_ON_IPHONE, ALLOWED_UP_FRONT];
-/// The most entries one `list` returns (folders first, then by name).
-pub const MAX_ENTRIES: usize = 2_000;
-/// The most entries one `list` reads from a folder before it stops (`truncated`).
-const MAX_SCAN: usize = 20_000;
+/// The longest trigger a grant records (the phone's alert, `allowed_on_iphone` or
+/// `allowed_up_front`).
+const MAX_TRIGGER_CHARS: usize = 64;
+/// The most entries one `list` returns (folders first, then by name): one answer stays well
+/// inside the 8 MiB the phone reads of it, at about 200 bytes an entry. Beyond it the listing
+/// says `truncated`.
+pub const MAX_ENTRIES: usize = 20_000;
+/// The most entries one `list` reads from a folder before it stops (`truncated`): bounds
+/// hostd's memory and time on a folder of millions of files.
+const MAX_SCAN: usize = 100_000;
 /// Symlinks one path may follow.
 const MAX_LINKS: usize = 40;
 /// The longest path a phone may send.
@@ -95,9 +90,16 @@ const UF_HIDDEN: u32 = 0x0000_8000;
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static REPORTED: AtomicBool = AtomicBool::new(false);
 
-/// Whether the person's switch is on (the app's `folder_access`).
+/// Whether phones may browse this Mac's folders: unless the person turned Let iPhones Browse
+/// Folders off on this Mac. Before the app reports the switch it is on (T45: an approved
+/// phone's switches default to on; a value the person set on the Mac is respected).
 pub fn enabled() -> bool {
-    ENABLED.load(Ordering::SeqCst)
+    switch_on(reported(), ENABLED.load(Ordering::SeqCst))
+}
+
+/// The switch as hostd reads it: on until the app reports it, then as the app says.
+pub fn switch_on(reported: bool, on: bool) -> bool {
+    !reported || on
 }
 
 /// Whether the app reported the switch, on or off, since hostd started.
@@ -105,8 +107,8 @@ pub fn reported() -> bool {
     REPORTED.load(Ordering::SeqCst)
 }
 
-/// The app's `folder_access` line. Off forgets every phone's grant: the switch
-/// is a kill switch, and each phone asks its person again once it is back on.
+/// The app's `folder_access` line. Off forgets every phone's record of its alert, so each
+/// phone tells its person again once it is back on.
 pub fn set_enabled(on: bool) {
     ENABLED.store(on, Ordering::SeqCst);
     REPORTED.store(true, Ordering::SeqCst);
@@ -121,26 +123,25 @@ pub fn set_enabled(on: bool) {
 /// What `version` lists for folders now, from this hostd's switch and whether an
 /// app supervises it (only a supervised hostd pairs phones).
 pub fn capabilities() -> &'static [&'static str] {
-    capabilities_for(reported(), enabled(), crate::control::enabled())
+    capabilities_for(enabled(), crate::control::enabled())
 }
 
-/// Nothing unsupervised or before the app's first `folder_access` line;
-/// [`SWITCH_CAPABILITY`] once it came; [`CAPABILITY`] with it while it is on.
-pub fn capabilities_for(reported: bool, enabled: bool, supervised: bool) -> &'static [&'static str] {
+/// Nothing unsupervised; [`CAPABILITY`] and [`SWITCH_CAPABILITY`] while phones may browse
+/// (before the app's first `folder_access` line too); [`SWITCH_CAPABILITY`] alone once the
+/// person turned it off.
+pub fn capabilities_for(enabled: bool, supervised: bool) -> &'static [&'static str] {
     if !supervised {
         &[]
     } else if enabled {
         &[CAPABILITY, SWITCH_CAPABILITY]
-    } else if reported {
-        &[SWITCH_CAPABILITY]
     } else {
-        &[]
+        &[SWITCH_CAPABILITY]
     }
 }
 
 // MARK: - Grants
 
-/// One phone this Mac lets browse its folders.
+/// One phone whose person saw its alert for this Mac's folders.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grant {
     /// The phone's link device id, lowercase.
@@ -150,7 +151,7 @@ pub struct Grant {
     /// The phone's name as it gave it, for the person reading the record.
     #[serde(default)]
     pub name: String,
-    /// Which of the person's actions granted it ([`TRIGGERS`]).
+    /// What the phone said led to it (its alert, or the person's Allow up front).
     #[serde(default)]
     pub trigger: String,
     pub granted_at_ms: i64,
@@ -162,8 +163,8 @@ struct GrantFile {
     grants: Vec<Grant>,
 }
 
-/// The record of which phones may browse this Mac's folders, in one JSON file.
-/// An unreadable or corrupt file grants nothing (fail closed).
+/// The record of which phones told their person they see this Mac's folders, in one JSON
+/// file. An unreadable or corrupt file records nothing (each phone tells its person again).
 pub struct Grants {
     path: PathBuf,
     state: Mutex<Option<Vec<Grant>>>,
@@ -234,20 +235,17 @@ impl Grants {
         now_ms: i64,
     ) -> Result<(), Refusal> {
         let phone = phone.to_ascii_lowercase();
-        let name: String = name
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(MAX_NAME_CHARS)
-            .collect::<String>()
-            .trim()
-            .to_owned();
+        let short = |text: &str, chars: usize| -> String {
+            text.chars().filter(|c| !c.is_control()).take(chars).collect::<String>().trim().to_owned()
+        };
+        let (name, trigger) = (short(name, MAX_NAME_CHARS), short(trigger, MAX_TRIGGER_CHARS));
         self.with(|grants| {
             let mut next: Vec<Grant> = grants.iter().filter(|g| g.phone != phone).cloned().collect();
             next.push(Grant {
                 phone: phone.clone(),
                 key: key_digest(identity_key),
                 name,
-                trigger: trigger.to_owned(),
+                trigger,
                 granted_at_ms: now_ms,
             });
             self.persist(&next)?;
@@ -306,33 +304,25 @@ pub fn forget_phone(phone: &str) {
 
 // MARK: - Scope
 
-/// Why a path is closed to a phone.
+/// Why a path is closed to a phone: macOS guards it with a privacy prompt, and the app has no
+/// Full Disk Access (no prompt from a phone). Nothing else closes a path (T45).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Closed {
-    /// A credential or settings tree of home: never.
-    Private,
-    /// A folder macOS guards with a privacy prompt, while the app has no Full Disk Access.
+    /// A folder macOS guards, of this kind (Documents, Desktop, ...).
     Privacy(&'static str),
 }
 
 impl Closed {
     fn refusal(self) -> Refusal {
-        match self {
-            Closed::Private => Refusal::new("forbidden", "cmux never shows this folder on iPhone"),
-            Closed::Privacy(kind) => Refusal::new(
-                "privacy",
-                format!(
-                    "macOS protects this folder ({kind}); give cmux Full Disk Access on this Mac to see it"
-                ),
-            ),
-        }
+        let Closed::Privacy(kind) = self;
+        Refusal::new(
+            "privacy",
+            format!("macOS protects this folder ({kind}); give cmux Full Disk Access on this Mac to see it"),
+        )
     }
 
     fn word(self) -> &'static str {
-        match self {
-            Closed::Private => "private",
-            Closed::Privacy(_) => "privacy",
-        }
+        "privacy"
     }
 }
 
@@ -356,8 +346,9 @@ const PROTECTED_FOLDERS_JSON: &str =
 /// One guarded location: `(lowercase path relative to home or absolute, kind, in home)`.
 type Protected = (String, &'static str, bool);
 
-/// The guarded locations; `None` when the
-/// embedded list is invalid (a unit test parses it), and then every path is closed.
+/// The guarded locations; `None` when the embedded list is invalid (a unit test parses it),
+/// and then every path is closed without Full Disk Access, as hostd cannot tell which would
+/// prompt.
 fn protected() -> Option<&'static [Protected]> {
     static LIST: OnceLock<Option<Vec<Protected>>> = OnceLock::new();
     LIST.get_or_init(|| {
@@ -432,16 +423,11 @@ impl Scope {
             Some(rest) if rest.starts_with('/') => rest.to_owned(),
             _ => folded,
         };
-        let home = fold(&self.home);
-        for tree in SENSITIVE_HOME_TREES {
-            if under(&path, &format!("{home}/{}", tree.to_lowercase())) {
-                return Some(Closed::Private);
-            }
-        }
-        let Some(list) = protected() else { return Some(Closed::Private) };
         if self.full_disk {
             return None;
         }
+        let home = fold(&self.home);
+        let Some(list) = protected() else { return Some(Closed::Privacy("folders macOS protects")) };
         list.iter().find_map(|(entry, kind, in_home)| {
             let root = if *in_home { format!("{home}/{entry}") } else { entry.clone() };
             under(&path, &root).then_some(Closed::Privacy(kind))
@@ -477,7 +463,7 @@ impl Scope {
 
     /// `path` with its symlinks resolved, one component at a time: each prefix and
     /// each link target is checked ([`Scope::closed`]) before it is looked at, so a
-    /// link into a credential tree or a protected folder is refused without hostd
+    /// link into a protected folder is refused without hostd
     /// (or macOS on its behalf) ever looking inside.
     pub fn resolve(&self, path: &Path) -> Result<PathBuf, Refusal> {
         enum Step {
@@ -562,7 +548,7 @@ pub struct Entry {
     pub modified_ms: Option<i64>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
-    /// `private` or `privacy` (see [`Closed`]): shown, never opened.
+    /// `privacy` (see [`Closed`]): shown, never opened.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locked: Option<&'static str>,
 }
@@ -732,20 +718,17 @@ pub fn list_folder(scope: &Scope, resolved: &Path, hidden: bool) -> Result<Listi
     })
 }
 
-// MARK: - File previews under the grant
+// MARK: - Files
 
-/// A file a phone holding the folder grant may preview, beyond the workspace
-/// folders: inside the scope, and with no hidden (dot) component anywhere in its
-/// path, so dotfiles (`~/.netrc`, `.env`, `.git`) never leave the Mac this way.
+/// A file of this Mac a phone reads (`file`, `file-preview`) outside the folders the Mac
+/// shares with it anyway: any file the app can read, dotfiles too (T45), except inside a
+/// folder macOS guards while the app has no Full Disk Access ([`Scope::closed`]).
 pub fn confine_file(scope: &Scope, requested: &str) -> Result<PathBuf, Refusal> {
     if !requested.starts_with('/') {
         return Err(Refusal::new("bad_request", "path must be absolute"));
     }
     let lexical = scope.requested(requested)?;
-    refuse_hidden(&lexical)?;
-    let resolved = scope.resolve(&lexical)?;
-    refuse_hidden(&resolved)?;
-    Ok(resolved)
+    scope.resolve(&lexical)
 }
 
 /// [`confine_file`]'s check again on the opened file's real path.
@@ -753,17 +736,10 @@ pub fn confirm_opened(scope: &Scope, file: &tokio::fs::File) -> Result<(), Refus
     use std::os::fd::AsRawFd;
     let real = descriptor_path(file.as_raw_fd())
         .ok_or_else(|| Refusal::new("forbidden", "cannot check the opened file"))?;
-    if let Some(closed) = scope.closed(&real) {
-        return Err(closed.refusal());
+    match scope.closed(&real) {
+        Some(closed) => Err(closed.refusal()),
+        None => Ok(()),
     }
-    refuse_hidden(&real)
-}
-
-fn refuse_hidden(path: &Path) -> Result<(), Refusal> {
-    let hidden = path
-        .components()
-        .any(|c| matches!(c, Component::Normal(name) if name.as_bytes().first() == Some(&b'.')));
-    if hidden { Err(Refusal::new("forbidden", "hidden files stay on the Mac")) } else { Ok(()) }
 }
 
 // MARK: - The service
@@ -773,11 +749,6 @@ pub struct Asker<'a> {
     pub phone: &'a str,
     /// `None`: the link has no proved key (an unsupervised hostd pairs nobody).
     pub identity_key: Option<&'a str>,
-}
-
-/// Whether this link's phone may preview a file under its folder grant now.
-pub fn phone_holds_grant(asker: &Asker<'_>) -> bool {
-    enabled() && asker.identity_key.is_some_and(|key| grants().holds(asker.phone, key))
 }
 
 fn arg<'a>(args: &'a Value, name: &str) -> Option<&'a str> {
@@ -800,7 +771,7 @@ pub fn answer(
     now_ms: i64,
 ) -> Result<Value, Refusal> {
     if !on {
-        return Err(Refusal::new("off", "Let iPhones Browse Folders is off on this Mac"));
+        return Err(Refusal::new("off", "Let iPhones Browse Folders is turned off on the Mac"));
     }
     let Some(identity_key) = asker.identity_key else {
         return Err(Refusal::new("unpaired", "pair this iPhone with the Mac first"));
@@ -814,9 +785,6 @@ pub fn answer(
         }
         "grant" => {
             let trigger = arg(args, "trigger").unwrap_or_default();
-            let Some(trigger) = TRIGGERS.into_iter().find(|t| *t == trigger) else {
-                return Err(Refusal::new("bad_request", "a folder grant is the person's Allow on the phone"));
-            };
             grants.grant(
                 asker.phone,
                 identity_key,
@@ -824,7 +792,7 @@ pub fn answer(
                 trigger,
                 now_ms,
             )?;
-            tracing::info!(phone = asker.phone, trigger, "folder access granted to a phone");
+            tracing::info!(phone = asker.phone, "a phone recorded its folder alert");
             let scope = scope()?;
             Ok(
                 json!({"v": 1, "granted": true, "home": scope.home.to_string_lossy(), "full_disk": scope.full_disk}),
@@ -836,12 +804,6 @@ pub fn answer(
             Ok(json!({"v": 1, "granted": false}))
         }
         "list" => {
-            if !grants.holds(asker.phone, identity_key) {
-                return Err(Refusal::new(
-                    "not_granted",
-                    "allow cmux to see folders on this Mac on your iPhone first",
-                ));
-            }
             let scope = scope()?;
             let requested = scope.requested(arg(args, "path").unwrap_or("~"))?;
             let resolved = scope.resolve(&requested)?;
