@@ -286,17 +286,12 @@
                 "text": "Strip"
               },
               "note": "The attachments together in a row."
-            },
-            {
-              "value": "both",
-              "title": {
-                "key": "settings.choice.agentChatAttachmentBoth",
-                "text": "Inline and Strip"
-              },
-              "note": "In the text and in the row too, so every attachment shows in one place with its remove (Leo, 2026-10-24: \"ALSO show the top displayed attachments alongside the inline attachments\")."
             }
           ],
-          "default": "strip",
+          "default": "inline",
+          "aliases": {
+            "both": "inline"
+          },
           "keywords": [
             "attachment",
             "attachments",
@@ -305,7 +300,6 @@
             "file",
             "inline",
             "strip",
-            "both",
             "composer",
             "messages"
           ],

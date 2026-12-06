@@ -145723,8 +145723,7 @@
     {
       "accepts" : [
         "inline",
-        "strip",
-        "both"
+        "strip"
       ],
       "agent_refusal" : null,
       "agent_settable" : true,
@@ -145742,19 +145741,12 @@
             "text" : "Strip"
           },
           "value" : "strip"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.agentChatAttachmentBoth",
-            "text" : "Inline and Strip"
-          },
-          "value" : "both"
         }
       ],
       "consumers" : [
         "cmux-next"
       ],
-      "default" : "strip",
+      "default" : "inline",
       "default_label" : null,
       "group" : {
         "key" : "settings.group.agentChat",
@@ -145774,7 +145766,6 @@
         "file",
         "inline",
         "strip",
-        "both",
         "composer",
         "messages"
       ],

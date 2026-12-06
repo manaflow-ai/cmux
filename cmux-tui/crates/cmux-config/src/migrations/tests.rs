@@ -168,6 +168,13 @@ fn the_daemon_reads_an_old_choice_value_as_its_replacement() {
     let root = json!({ "updates": { "notify": "card" } });
     let read = crate::schema::effective_value(row, &root, &Default::default());
     assert_eq!(read, Some(json!("badge")));
+
+    let attachment = Schema::embedded().row("agentPane.attachmentView").expect("the row");
+    let legacy = json!({ "agentPane": { "attachmentView": "both" } });
+    assert_eq!(
+        crate::schema::effective_value(attachment, &legacy, &Default::default()),
+        Some(json!("inline")),
+    );
 }
 
 /// Every section source's aliases are compiled in: a section that gains one
