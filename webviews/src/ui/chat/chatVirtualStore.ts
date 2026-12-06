@@ -102,6 +102,7 @@ export class ChatVirtualStore {
           options,
           instance,
           writer: this.latestOptions.onWriteScrollTop,
+          lastKnownScrollTop: this.lastKnownScrollTop,
           onSettled: (scrollTop, notify) => {
             this.lastKnownScrollTop = scrollTop;
             if (notify) this.notifyVirtualOffset?.(scrollTop, false);
@@ -135,8 +136,12 @@ export class ChatVirtualStore {
     if (!el || !this.mounted || this.isFollowingState) return;
     const liveTop = el.scrollTop;
     const maxScroll = Math.max(0, this.virtualizer.getTotalSize() - el.clientHeight);
-    const clampedExpected = Math.min(this.lastKnownScrollTop, maxScroll);
-    if (Math.abs(liveTop - clampedExpected) > 0.25) {
+    const domMaxScroll = el.scrollHeight > 0 ? Math.max(0, el.scrollHeight - el.clientHeight) : maxScroll;
+    if (this.lastKnownScrollTop > domMaxScroll + 0.25 && Math.abs(liveTop - domMaxScroll) <= 0.5) return;
+    if (
+      Math.abs(liveTop - (this.virtualizer.scrollOffset ?? 0)) > 0.25 ||
+      Math.abs(liveTop - this.lastKnownScrollTop) > 0.25
+    ) {
       this.lastKnownScrollTop = liveTop;
       this.notifyVirtualOffset?.(liveTop, false);
       this.captureParkedAnchor();

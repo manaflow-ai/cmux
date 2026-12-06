@@ -96,8 +96,9 @@ export function resolveAnchoredScroll(
   }
   if (!current || current.start === anchor.start) return null;
   const maxScroll = Math.max(0, virtualizer.getTotalSize() - el.clientHeight);
+  const domMaxScroll = el.scrollHeight > 0 ? Math.max(0, el.scrollHeight - el.clientHeight) : maxScroll;
   // Distinguish a browser clamp when content above shrinks from an unapplied user wheel/scroll delta.
-  const clampedLastKnown = Math.min(lastKnownScrollTop, maxScroll);
+  const clampedLastKnown = Math.min(lastKnownScrollTop, domMaxScroll);
   const unappliedUserDelta = el.scrollTop - clampedLastKnown;
   const desired = Math.min(maxScroll, Math.max(0, current.start - anchor.offsetInViewport + unappliedUserDelta));
   return { current, desired };
@@ -229,18 +230,29 @@ export function scrollChatElement(args: {
   options: { adjustments?: number; behavior?: ScrollBehavior };
   instance: Virtualizer<HTMLDivElement, HTMLElement>;
   writer: ((element: HTMLElement, top: number) => void) | undefined;
+  lastKnownScrollTop: number;
   onSettled: (scrollTop: number, notify: boolean) => void;
 }): void {
-  const { offset, options, instance, writer, onSettled } = args;
+  const { offset, options, instance, writer, lastKnownScrollTop, onSettled } = args;
   const el = instance.scrollElement;
   if (!el) return;
-  const target = offset + (options.adjustments ?? 0);
+  const adj = options.adjustments ?? 0;
+  let target = offset + adj;
+  if (adj !== 0) {
+    // Preserve any unapplied compositor wheel/scroll delta when Virtualizer.resizeItem adjusts scrollTop
+    // before the async scroll event arrives, without double-applying a shrink-induced browser clamp.
+    const maxScroll = Math.max(0, instance.getTotalSize() - el.clientHeight);
+    const domMaxScroll = el.scrollHeight > 0 ? Math.max(0, el.scrollHeight - el.clientHeight) : maxScroll;
+    const clampedLastKnown = Math.min(lastKnownScrollTop, domMaxScroll);
+    const unappliedUserDelta = el.scrollTop - clampedLastKnown;
+    target = Math.max(0, Math.min(maxScroll, offset + unappliedUserDelta + adj));
+  }
   if (writer && options.behavior !== "smooth") {
     writer(el, target);
     onSettled(el.scrollTop, true);
     return;
   }
-  elementScroll(offset, options, instance);
+  elementScroll(target, { behavior: options.behavior }, instance);
   onSettled(el.scrollTop, options.behavior !== "smooth");
 }
 
@@ -278,7 +290,7 @@ export function shouldAdjustChatScrollOnResize(
   instance: Virtualizer<HTMLDivElement, HTMLElement>,
 ): boolean {
   if (isFollowing) return false;
-  const offset = (instance.scrollOffset ?? 0) + instance.scrollAdjustments;
+  const offset = (instance.scrollElement?.scrollTop ?? instance.scrollOffset ?? 0) + instance.scrollAdjustments;
   if (!instance.itemSizeCache.has(item.key)) return item.start < offset;
   return item.end <= offset;
 }
