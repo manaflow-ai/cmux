@@ -35,6 +35,8 @@ final class TerminalKeyGlassSpillUITests: XCTestCase {
         try spill(look: "dark", appearance: .dark, keyboard: false, start: nil)
     }
 
+    /// The app in light appearance. The terminal draws its key row dark in both appearances
+    /// (`TerminalViewController`), so this row looks as in dark; it shows light brings no spill back.
     @MainActor
     func testArmedKeysDoNotSpillLight() throws {
         try spill(look: "light", appearance: .light, keyboard: true, start: nil)
@@ -298,6 +300,8 @@ final class TerminalKeyGlassSpillUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle",
                                 "-cmux-mobile-keybar-reset", "-cmux-mobile-term-no-intro"]
         if let start { app.launchArguments += ["-cmux-mobile-keybar-offset", start] }
+        // The app's own appearance setting: the simulator does not follow `XCUIDevice.appearance` on macOS 27 hosts.
+        app.launchArguments += ["-cmuxMobile.settings.appearance", look]
         app.launch()
         let customize = app.buttons["terminal.key.customize"]
         XCTAssertTrue(customize.waitForExistence(timeout: 30), "\(look): key row\n\(app.debugDescription)")
