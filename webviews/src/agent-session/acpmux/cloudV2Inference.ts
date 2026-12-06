@@ -22,32 +22,103 @@ export function cloudInferenceOf(answer: unknown): InferenceTiers | undefined {
   return said && typeof said.state === "string" ? (said as unknown as InferenceTiers) : undefined;
 }
 
-/// The included model a Cloud picker lists first: the offer's lowest rank that names its agent and model.
+/// A model the plan includes, as a Cloud picker lists it: the agent that runs it, the model and what people read.
 export type IncludedOffer = {
   id: string;
   agent: string;
   model: string;
   name: string;
   provider: string;
+  /// The tier a chat on it runs in now: shared-data once the person is in shared-data mode and that mode serves it.
   tier: "zdr" | "retained";
+  /// How many times more included usage it has in shared-data mode, when the person is in that mode and the backend
+  /// says a number: the picker says so on the row.
+  more?: number;
   /// The default only for a person with no model login of their own.
   preselect: boolean;
+  /// The model's reasoning levels, lowest first, and the one it runs at with none picked. The agent that runs it
+  /// offers none for it, so these are the picker's.
+  efforts?: string[];
+  defaultEffort?: string;
 };
-export function includedOffer(tiers: InferenceTiers | undefined): IncludedOffer | undefined {
-  if (!tiers || tiers.state === "unavailable") return undefined;
-  const first = [...(tiers.offer ?? [])]
+/// Every included model the backend offers, in its order (the lowest rank leads): each names its agent and model.
+export function includedOffers(tiers: InferenceTiers | undefined): IncludedOffer[] {
+  if (!tiers || tiers.state === "unavailable") return [];
+  // The backend's offer says which route can serve each model. A person in shared-data mode runs every model that
+  // mode serves in it, so those rows say shared-data, never zero data retention, and how much more usage it gives.
+  const r = tiers.retention;
+  const sharedOn = new Set(r?.available && r.active ? r.models.map((model) => model.id) : []);
+  const times = typeof r?.retained_multiplier === "number" && r.retained_multiplier > 1 ? r.retained_multiplier : null;
+  return [...(tiers.offer ?? [])]
     .filter((entry) => entry.agent && entry.model && entry.name)
-    .sort((left, right) => left.rank - right.rank)[0];
-  if (!first) return undefined;
-  return {
-    id: first.id,
-    agent: first.agent!,
-    model: first.model!,
-    name: first.name,
-    provider: first.provider,
-    tier: first.tier,
-    preselect: first.preselect === "no_login",
-  };
+    .sort((left, right) => left.rank - right.rank)
+    .map((entry) => ({
+      id: entry.id,
+      agent: entry.agent!,
+      model: entry.model!,
+      name: entry.name,
+      provider: entry.provider,
+      tier: sharedOn.has(entry.model!) ? ("retained" as const) : entry.tier,
+      ...(sharedOn.has(entry.model!) && times !== null ? { more: times } : {}),
+      preselect: entry.preselect === "no_login",
+      ...(entry.efforts?.length
+        ? { efforts: [...entry.efforts], defaultEffort: entry.default_effort ?? entry.efforts[0]! }
+        : {}),
+    }));
+}
+/// The included model a new Cloud chat starts on: the offer's first.
+export function includedOffer(tiers: InferenceTiers | undefined): IncludedOffer | undefined {
+  return includedOffers(tiers)[0];
+}
+
+/// The picker entry an offer lists under: its provider's ("Particle" is `particle`), an entry of its own in the
+/// rail, never a row inside the agent that runs it (Austin, 2026-12-05: "particle should be its own harness ... it
+/// should not be categorized as inside of claude"). The id is also the entry's mark (shared/harnessIcons.ts).
+export const includedEntryId = (provider: string): string =>
+  provider
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+/// An offer's name inside its provider's entry: "GLM 5.3 Flash (Particle)" is "GLM 5.3 Flash" there.
+export function includedRowName(offer: Pick<IncludedOffer, "name" | "provider">): string {
+  const suffix = ` (${offer.provider})`;
+  return offer.name.endsWith(suffix) && offer.name.length > suffix.length
+    ? offer.name.slice(0, -suffix.length)
+    : offer.name;
+}
+
+/// The offer for `model` on `agent`, if the plan includes it.
+export function includedOfferFor(
+  offers: readonly IncludedOffer[],
+  agent: string | undefined,
+  model: string | undefined,
+): IncludedOffer | undefined {
+  return agent && model ? offers.find((offer) => offer.agent === agent && offer.model === model) : undefined;
+}
+
+/// The picker entry that shows `model` on `agent` as running: the included entry when the plan's offer names it,
+/// else the agent's own.
+export function includedEntryOf(
+  offers: readonly IncludedOffer[],
+  agent: string | undefined,
+  model: string | undefined,
+): string | undefined {
+  const offer = includedOfferFor(offers, agent, model);
+  return offer ? includedEntryId(offer.provider) : agent;
+}
+
+/// What a pick in the picker starts: an included entry is a view, so its pick is the agent that runs it with the
+/// picked model (the entry's first when the entry alone was picked). Any other pick is itself.
+export function includedPick(
+  offers: readonly IncludedOffer[],
+  entry: string,
+  model?: string,
+): { harness: string; model?: string; offer?: IncludedOffer } {
+  const listed = offers.filter((offer) => includedEntryId(offer.provider) === entry);
+  const offer = model ? listed.find((candidate) => candidate.model === model) : listed[0];
+  if (!offer) return { harness: entry, ...(model ? { model } : {}) };
+  return { harness: offer.agent, model: offer.model, offer };
 }
 
 /// The row's second line: the plan covers it, and which data tier it runs in.
@@ -60,34 +131,56 @@ export function includedNeedsConsent(tiers: InferenceTiers | undefined, offer: I
 }
 
 type PickerModel = { id: string; name?: string; shortName?: string; included?: string };
-type PickerEntry<M> = { id: string; models: M[]; top?: readonly string[]; topModels?: readonly string[] };
+type PickerEntry<M> = {
+  id: string;
+  name: string;
+  models: M[];
+  mark?: string;
+  pickable?: boolean;
+  top?: readonly string[];
+  topModels?: readonly string[];
+};
 
-/// The Cloud picker's entries with the included model listed first: its agent's entry leads, and its row leads that
-/// entry's models, named as the backend names it with `note` beside it. An agent the picker does not list changes
-/// nothing (the offer is the machine's agent's; no entry is made up for it).
-export function withIncludedOffer<M extends PickerModel, E extends PickerEntry<M>>(
+/// The Cloud picker's entries with the plan's included models listed first, under an entry of their provider's own
+/// (its name, its mark): that entry leads the rail, and its rows are named as the backend names them, each with its
+/// own tier's `note` beside it. The agent that runs them lists none of them. An offer whose agent the picker does not
+/// list is left out (the offer is the machine's agent's; nothing starts it otherwise).
+export function withIncludedEntries<M extends PickerModel, E extends PickerEntry<M>>(
   entries: readonly E[],
-  offer: IncludedOffer | undefined,
-  note: string,
+  offers: readonly IncludedOffer[],
+  note: (tier: "zdr" | "retained", more?: number) => string,
 ): E[] {
-  if (!offer) return [...entries];
-  const at = entries.findIndex((entry) => entry.id === offer.agent);
-  if (at < 0) return [...entries];
-  const entry = entries[at]!;
-  const row = {
-    ...entry.models.find((model) => model.id === offer.model),
-    id: offer.model,
-    name: offer.name,
-    shortName: offer.name,
-    included: note,
-  } as M;
-  const led: E = {
-    ...entry,
-    models: [row, ...entry.models.filter((model) => model.id !== offer.model)],
-    ...(entry.top ? { top: [offer.model, ...entry.top.filter((id) => id !== offer.model)] } : {}),
-    ...(entry.topModels ? { topModels: [offer.model, ...entry.topModels.filter((id) => id !== offer.model)] } : {}),
-  };
-  return [led, ...entries.filter((_, index) => index !== at)];
+  const runs = offers.filter((offer) => entries.some((entry) => entry.id === offer.agent));
+  if (runs.length === 0) return [...entries];
+  const led = new Map<string, E>();
+  for (const offer of runs) {
+    const id = includedEntryId(offer.provider);
+    const name = includedRowName(offer);
+    // The row's levels are the offer's (the picker's Reasoning column reads a row's `efforts` and `defaultEffort`).
+    const levels = offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {};
+    const row = {
+      id: offer.model,
+      name,
+      shortName: name,
+      included: note(offer.tier, offer.more),
+      ...levels,
+    } as unknown as M;
+    const entry = led.get(id) ?? ({ id, name: offer.provider, mark: id, pickable: true, models: [] } as unknown as E);
+    led.set(id, { ...entry, models: [...entry.models.filter((model) => model.id !== offer.model), row] });
+  }
+  const rest = entries
+    .filter((entry) => !led.has(entry.id))
+    .map((entry) => {
+      const own = new Set(runs.filter((offer) => offer.agent === entry.id).map((offer) => offer.model));
+      if (!entry.models.some((model) => own.has(model.id))) return entry;
+      return {
+        ...entry,
+        models: entry.models.filter((model) => !own.has(model.id)),
+        ...(entry.top ? { top: entry.top.filter((id) => !own.has(id)) } : {}),
+        ...(entry.topModels ? { topModels: entry.topModels.filter((id) => !own.has(id)) } : {}),
+      };
+    });
+  return [...led.values(), ...rest];
 }
 
 /// The plan's included model leads whatever order the rest took (Austin, 2026-12-05: "particle harness is up at the

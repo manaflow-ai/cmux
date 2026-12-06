@@ -184,6 +184,37 @@ pub fn same_team_as_this_build(path: &std::path::Path) -> Result<TeamMatch, Stri
     }
 }
 
+/// The Team ID the code at `path` (an app bundle or an executable) is signed
+/// with; `None` when it is ad hoc, unsigned, or not on macOS. The signature is
+/// read, not validated: a bundle whose `bin/` a live try changed still names
+/// its team.
+pub fn team_of_path(path: &std::path::Path) -> Result<Option<String>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::caller::macos::path_team(path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Ok(None)
+    }
+}
+
+/// Checks that the executable at `path` is validly signed by `team` (an app's
+/// Team ID, read with [`team_of_path`]). A different team, an ad hoc or
+/// unsigned file, or a signature that does not validate, is an error.
+pub fn signed_by_team(path: &std::path::Path, team: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::caller::macos::path_signed_by(path, team)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (path, team);
+        Err("code signatures are checked only on macOS".to_string())
+    }
+}
+
 /// Resolve a signed macOS update clone to its matching installed executable.
 /// Both bundles and executable signatures must validate; a path alone grants
 /// no trust. Unsigned builds and other platforms return `None`.

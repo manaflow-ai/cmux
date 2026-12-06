@@ -44,6 +44,11 @@ fn checkout_defaults_to_pro_and_opens_where_the_app_decides() {
         checkout(Plan::Max, None, OpenMode::Auto)
     );
     assert!(split(&args(&["workspace", "list"])).is_none());
+    // `billing usage` belongs to billing_usage.rs, later in the chain.
+    assert!(split(&args(&["billing", "usage"])).is_none());
+    assert!(split(&args(&["billing", "usage", "--json"])).is_none());
+    assert!(split(&args(&["billing"])).is_some());
+    assert!(split(&args(&["billing", "status"])).is_some());
 }
 
 #[test]
