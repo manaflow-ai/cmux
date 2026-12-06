@@ -1,0 +1,2 @@
+product
+# The pool's first compile (#60943): `cargo check` of the app FFI workspace a change reaches.

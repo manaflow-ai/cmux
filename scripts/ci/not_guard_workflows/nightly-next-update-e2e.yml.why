@@ -1,0 +1,2 @@
+product
+# The Nightly auto-update e2e (#62005): a PR touching it runs it against the live Nightly feed.

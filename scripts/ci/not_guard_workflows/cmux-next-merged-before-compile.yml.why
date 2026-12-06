@@ -1,0 +1,3 @@
+pull-request-reads
+# Runs on a feat-cmux-next merge (closed), reads the merged head's compile jobs over the API and
+# comments; it checks out only its own script (scripts/ci/merged_before_compile.py), never base's tree.

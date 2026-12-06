@@ -1,0 +1,2 @@
+product
+# PagedList stress (cmux#45778): an iOS simulator run over product code, never a guard.

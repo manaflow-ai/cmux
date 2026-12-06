@@ -1340,6 +1340,8 @@ class GlaedaKeptLog(unittest.TestCase):
         "ios_kit_base_red.py": "not switched yet: follow-up to the glaeda job-log cache",
         "nightly_next_retry_exhausted.py": "not switched yet: follow-up to the glaeda job-log cache",
         "post_merge_batch.py": "not switched yet: follow-up to the glaeda job-log cache",
+        "nightly_status.py": "not switched yet (a50157a006 reads a failed nightly job's log): follow-up to the "
+                             "glaeda job-log cache",
     }
 
     def test_every_job_log_reader_asks_glaeda_gh_first(self):
@@ -20042,123 +20044,31 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
     every workflow that runs on pull requests is a declared guard job, a package job, or excluded with a reason, and
     every hard-coded copy of a guard job's name is a name GitHub reports for a job of the workflows."""
 
-    # Workflows that run on pull requests and declare no guard job, each with why. A new one fails
-    # test_every_pull_request_workflow_is_classified until it is classified here or in excuse.GUARD_WORKFLOWS.
-    NOT_GUARD_WORKFLOWS = {
-        "product builds and tests (Swift, Rust, web, backend, cloud, iOS), whose reds read product code": (
-            "agent-turn-cloud.yml", "app-platform.yml", "auth-refresh-tests.yml", "backend-migrations.yml",
-            # The Billing lane (cmux#42867): billing web, DB and iOS package tests.
-            "billing.yml",
-            "backend.yml", "ci.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
-            "cloudflare-relay.yml", "device-hub.yml", "cmux-cloud-cli.yml", "cmux-next-crash-class.yml",
-            "cmux-next-media.yml", "cmux-next-hot-verify.yml", "cmux-next-motion-golden.yml", "cmux-next-remote-daemon.yml",
-            "cmux-next-shell-integration.yml", "cmux-next-shim-cpp.yml", "cmux-tui-sdks.yml", "cmux-tui-spec.yml",
-            "cmux-tui-windows-check.yml", "cmux-vm-clients.yml", "cmux-vm-cloud.yml", "cmux-vm.yml", "cmux-vnc.yml",
-            "fleet-test-compile.yml", "fleet-rd-host-macos.yml", "gallery-advisory.yml",
-            "gallery-health.yml",
-            "ios-e2e.yml", "ios-reliability-matrix.yml", "ios-review-gate.yml", "iroh-v2.yml", "mux.yml",
-            "nightly-next-canary.yml", "nightly-next-launch-smoke.yml",
-            "relay-tls.yml", "rust-workspaces.yml", "signing-keychain-macos.yml",
-            "swift-acpmux-protocol.yml", "swift-linux-packages.yml",
-            "terminal-hang-diagnostics.yml", "test-ios.yml", "web-complexity.yml",
-            "web-validation.yml", "cmux-next-ios-kit.yml", "cmux-actions.yml",
-            "agent-brands.yml",
-            # The Cloud VM image canary (#65993): bakes and boots a PR's image payload; a red is the image's own.
-            "cloud-vm-image-canary.yml",
-            # The browser-host release (cmux#65808): on PRs only its version job runs, generating the Linux
-            # notices the build packages; a red reads the crate graph and its licenses.
-            "cmux-browser-host-release.yml",
-            # React Doctor (da29cd0a): a ratchet over the React projects' own code.
-            "cmux-next-react-doctor.yml",
-            # Changed test files (#75390): runs the test files a pull request changes; a red is the PR's own tests.
-            "changed-tests.yml",
-            # The tab switch check: a display Mac measures the pull request head's tab switches (advisory).
-            "cmux-next-tab-switch.yml",
-            # The scale fixture gate (#63279): a display Mac times main-thread blocks at 1,100 workspaces (advisory).
-            "cmux-next-scale-fixture.yml",
-            # PagedList stress (cmux#45778): an iOS simulator run over product code, never a guard.
-            "cmux-next-ios-pagedlist-stress.yml",
-            # cmux ios verify per iOS PR head (ask-292c9fdd30): dispatches the protected-branch run that posts the
-            # ios-flows proof record; cmux/ios-fast (pr-router.yml) is the gate, this job never is.
-            "cmux-next-ios-verify-auto.yml",
-            # Split latency measurements (#61185) and acpmux's transfer_cli product tests (#58314).
-            "cmux-next-split-table.yml", "session-move-tests.yml",
-            # Type-checks the measuring probes (scripts/measure/*.swift) on a Mac when a change touches them.
-            "measure-swift-typecheck.yml",
-            # The Nightly auto-update e2e (#62005): a PR touching it runs it against the live Nightly feed.
-            "nightly-next-update-e2e.yml",
-            # Its stable-channel twin (ask-3683): the same harness, --channel stable, against the live Stable feed.
-            "stable-next-update-e2e.yml",
-            # The chat-size ladder (#63929): the 1 MB and 1 GB chats' ratio, base vs head in one job (advisory).
-            "chat-size-ladder.yml",
-            # iOS product UI on a fleet simulator: the gesture-conflict suite (#52373) and the composer and terminal
-            # keyboard screenshot loop (#62182).
-            "cmux-next-ios-gestures.yml", "ios-sim-screenshot-loop.yml",
-            # The vault proven on staging with no Mac (cmux#56893): a product end-to-end run, not a guard.
-            "vault-e2e.yml",
-            # Push-only checks that also run, advisory and path-gated, on PRs into feat-cmux-next (#47445): the
-            # acpmux simulator sweep, Chief's evals, the mobile FFI, the cmux-next terminal and the Windows RD host.
-            "acpmux-sim-sweep.yml", "chief-evals.yml", "cmux-mobile-ffi.yml", "cmux-next-terminal.yml",
-            "cmux-rd-windows.yml",
-            # Calls ci.yml, cmux-next-guards.yml and the other docs-only-filtered workflows when their filter can
-            # be wrong (scripts/ci/docs_only_paths.py FALLBACK); a called guard job's check name carries the
-            # caller's prefix, so no guard job declaration matches it and its red is judged as any job's.
-            "docs-only-fallback.yml",
-            # One router per push (RFD 0023): its route job lists changed files; it calls the routed workflows
-            # (scripts/ci/pr_router.json), whose check names carry the `pr router / ` prefix, as the fallback's do.
-            "pr-router.yml",
-            # Staging journeys, perf reports and the self-host chart, path-gated on the code they drive.
-            "app-store-shelf.yml", "chat-open-perf-report.yml", "cloud-chief-machine.yml",
-            "cloud-fork-placement.yml", "cloud-resume-matrix.yml",
-            "cloud-wake-echo.yml", "executor-journey.yml", "helm-chart.yml",
-            "migrate-journey-pr.yml", "repro-capsule-journey.yml", "rfd0135-gates.yml", "runnable-link.yml", "tailnet-stable-node-move.yml",
-            "vm-hassle.yml", "zero-to-going.yml",
-            # RFD 0087 §9.3 two-owner forum run on staging (#69483), path-gated on its own script.
-            "forum-two-owner-run.yml",
-            # RFD 0166's cas/1 replay: cmux-cas's tests and the web bundle replay (reports, does not gate).
-            "cas-replay.yml",
-            # Its W1 row (RFD 0166): the web OTA bundles replayed through cas/1, path-gated on cmux-cas (reports).
-            "cmux-cas-replay.yml",
-            # The pool's first compile (#60943): `cargo check` of the app FFI workspace a change reaches.
-            "pool-build-path.yml",
-            # The degenerate lab (#57434): one job per daemon part, scale and load; a red is the product's panic.
-            "cmux-next-degenerate-lab.yml",
-            # The Windows RD host's build (path-gated on its crates), as cmux-rd-windows.yml.
-            "cmux-rd-windows-host-build.yml",
-            # cmux-shotdiff's self-check on real Chrome renders (#57873): reads the tool's own code.
-            "shotdiff.yml",
-            # The Make cmux Yours intro walk (#60998), path-gated on the onboarding page: a red is that page's.
-            "intro-walk-check.yml",
-            # Measurements of a product build on pull requests, not gates: iOS first connect on a hosted runner
-            # (#57443) and the pause-policy A/B on staging (#54833).
-            "ios-launch-tti-hosted.yml", "pause-ab.yml",
-            # The acpmux turn bench on a staging Cloud VM (#47017): times a PR head's turns, nothing gates on it.
-            "agent-turn-cloud.yml"),
-        "bots, labels, receipts, comments and policy reads of the pull request or GitHub, not of the tree": (
-            "classic-frozen-guard.yml", "labels-sync.yml",
-            "merge-freeze.yml", "pr-body-checks.yml", "cmux-next-pr-autofix-closed-cancel.yml", "cmux-next-pr-autofix.yml",
-            "cmux-next-pr-closed-cancel.yml", "language-boundaries.yml",
-            "required-checks-drift.yml",
-            "cmux-next-chromium-currency.yml",
-            # Private names (#57782): the ops repo's checker reads the pull request's title, body and diff via the
-            # API; nothing is checked out, so its red names the pull request's text, never base's tree.
-            "private-names.yml",
-            # Dispatch-only secrets seal; on a pull request that edits it every job is skipped.
-            "cmux-vm-secrets-seal.yml",
-            # Closes the issues a feat-cmux-next merge fixes ("Fixes #N" closes only on main).
-            "cmux-next-closes-issues.yml",
-            # Cancels a pull request's runs on its older heads (scripts/ci/cancel_superseded_pr_runs.py).
-            "ci-pr-superseded-cancel.yml",
-            # Runs on a feat-cmux-next merge (closed), reads the merged head's compile jobs over the API and
-            # comments; it checks out only its own script (scripts/ci/merged_before_compile.py), never base's tree.
-            "cmux-next-merged-before-compile.yml"),
-        "guard checks of their own whose reds are judged as any job's: no guard test declares its reads yet": (
-            "classic-api-guard.yml", "cmux-next-batch.yml", "cmux-next-car-guards.yml",
-            "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
-            "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
-            # The bundle-size budget (scripts/cmux-next/bundle-size-pr.py): reads the pull request's own diff and body.
-            "cmux-next-size-budget.yml"),
+    # Workflows that run on pull requests and declare no guard job carry their class in a file of their own,
+    # scripts/ci/not_guard_workflows/WORKFLOW.why: its first line is one of NOT_GUARD_REASONS' keys, `#` lines say why.
+    # One file per workflow, never a shared list: two pull requests that classify the same new workflow cannot turn
+    # the base red (cmux#72666 and #73055 both listed agent-turn-cloud.yml in the hand-kept NOT_GUARD_WORKFLOWS and
+    # feat-cmux-next went red; #75475 and #72699 both listed changed-tests.yml). A new pull-request workflow fails
+    # test_every_pull_request_workflow_is_classified, naming its file, until it has one here or is in
+    # excuse.GUARD_WORKFLOWS.
+    NOT_GUARD_DIR = ROOT / "scripts/ci/not_guard_workflows"
+    NOT_GUARD_REASONS = {
+        "product": "product builds and tests (Swift, Rust, web, backend, cloud, iOS), whose reds read product code",
+        "pull-request-reads": "bots, labels, receipts, comments and policy reads of the pull request or GitHub, not "
+                              "of the tree",
+        "own-guard": "guard checks of their own whose reds are judged as any job's: no guard test declares its reads "
+                     "yet",
     }
+
+    @classmethod
+    def not_guard_workflows(cls, folder: Path | None = None) -> dict[str, str]:
+        """{workflow file: its first line} for every WORKFLOW.why under FOLDER (NOT_GUARD_DIR)."""
+        found = {}
+        for path in sorted((folder or cls.NOT_GUARD_DIR).glob("*.why")):
+            lines = [line.strip() for line in path.read_text().splitlines()]
+            found[path.name.removesuffix(".why")] = next((line for line in lines if line and not line.startswith("#")),
+                                                         "")
+        return found
 
     @classmethod
     def setUpClass(cls):
@@ -20195,19 +20105,36 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
         self.assertEqual(excuse.GUARD_JOBS, frozenset(excuse.derive_guard_jobs()["jobs"]))
 
     def test_every_pull_request_workflow_is_classified(self):
-        listed = [file for files in self.NOT_GUARD_WORKFLOWS.values() for file in files]
+        # Every mismatch in one run: a class that is no reason (unknown_reason), a workflow with none (unclassified),
+        # a class whose workflow is gone (removed), and a guard workflow classed as not one (conflicting).
+        listed = self.not_guard_workflows()
         guard = set(excuse.GUARD_WORKFLOWS) | {file for file, _ in excuse.GUARD_JOB_IDS}
-        # Report every mismatch in one run: a duplicate must not hide unclassified workflows after a base merge.
-        with self.subTest(check="duplicates"):
-            self.assertEqual(len(listed), len(set(listed)), "a workflow is listed twice")
+        with self.subTest(check="unknown_reason"):
+            self.assertEqual({file: why for file, why in listed.items() if why not in self.NOT_GUARD_REASONS}, {},
+                             f"a scripts/ci/not_guard_workflows/WORKFLOW.why's first line must be one of "
+                             f"{sorted(self.NOT_GUARD_REASONS)}")
         with self.subTest(check="unclassified"):
             self.assertEqual(sorted(self.pull_request_workflows() - guard - set(listed)), [],
-                             "a workflow that runs on pull requests is neither in excuse.GUARD_WORKFLOWS nor "
-                             "NOT_GUARD_WORKFLOWS: classify its jobs")
+                             "a workflow that runs on pull requests is neither in excuse.GUARD_WORKFLOWS nor has "
+                             "scripts/ci/not_guard_workflows/WORKFLOW.why: add one (first line: "
+                             f"{' | '.join(self.NOT_GUARD_REASONS)}; `#` lines say why)")
         with self.subTest(check="removed"):
-            self.assertEqual(sorted(set(listed) - set(self.workflows)), [], "a classified workflow is gone")
+            self.assertEqual(sorted(set(listed) - set(self.workflows)), [],
+                             "a classified workflow is gone: remove its scripts/ci/not_guard_workflows/WORKFLOW.why")
         with self.subTest(check="conflicting"):
-            self.assertEqual(sorted(set(listed) & guard), [], "a guard workflow is listed as not one")
+            self.assertEqual(sorted(set(listed) & guard), [], "a guard workflow is classed as not one")
+
+    def test_a_workflow_with_no_class_file_is_named(self):
+        """The detector itself: a class file dropped (or never added) leaves its workflow unclassified, by name."""
+        listed = self.not_guard_workflows()
+        file = next(iter(sorted(set(listed) & self.pull_request_workflows())))
+        with tempfile.TemporaryDirectory() as root:
+            for name, why in listed.items():
+                if name != file:
+                    (Path(root) / f"{name}.why").write_text(f"{why}\n")
+            guard = set(excuse.GUARD_WORKFLOWS) | {f for f, _ in excuse.GUARD_JOB_IDS}
+            self.assertEqual(sorted(self.pull_request_workflows() - guard - set(self.not_guard_workflows(Path(root)))),
+                             [file])
 
     def test_every_job_of_a_guard_workflow_is_declared_or_excluded_with_a_reason(self):
         declared = set(excuse.GUARD_JOB_IDS)

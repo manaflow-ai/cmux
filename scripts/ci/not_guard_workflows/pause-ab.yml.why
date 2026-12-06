@@ -1,0 +1,3 @@
+product
+# Measurements of a product build on pull requests, not gates: iOS first connect on a hosted runner
+# (#57443) and the pause-policy A/B on staging (#54833).
