@@ -240,6 +240,9 @@ public final class AgentPaneGitLink {
     }
 }
 
+// crash-allow: AgentPaneGitLink is accessed only by app main-actor callbacks; no concurrent link access.
+extension AgentPaneGitLink: @unchecked Sendable {}
+
 extension AgentPaneGitRequest {
     /// The session host's params (cmux-tui `spec/resource-operations-v2.json`).
     var sessionHostParams: [String: JSONValue] {
