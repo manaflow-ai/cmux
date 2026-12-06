@@ -48,6 +48,12 @@ pub const ALLOWED_KEYS: &[&str] = &[
     // sign-in, so no value reaches a server the account lacks. Validated as a
     // comma list of ids.
     crate::hosted_mcp_select::SESSION_SERVERS_ENV,
+    // The machine a chat's file and shell tools run on (`hands/mcp.rs`, `acpmux new --hands`),
+    // and its folder there. Where the tools act, not where this session runs or connects: each
+    // call goes to that machine's daemon over the person's own machine link and runs under that
+    // machine's grant and policy, which decide. Validated as a machine name and an absolute path.
+    crate::hands::mcp::HANDS_ENV,
+    crate::hands::mcp::HANDS_DIR_ENV,
 ];
 
 /// The key the daemon itself sets on an ephemeral session (`server/ephemeral.rs`,
@@ -182,6 +188,20 @@ pub fn parse(meta: Option<&Value>) -> Result<BTreeMap<String, String>, RpcError>
             return Err(refusal(
                 "env.value_refused",
                 format!("env.{key} must be 64 hex digits"),
+                Some(key),
+            ));
+        }
+        if key == crate::hands::mcp::HANDS_ENV && !crate::hands::mcp::is_machine_name(value) {
+            return Err(refusal(
+                "env.value_refused",
+                format!("env.{key} must be a machine name (`acpmux machine ls`)"),
+                Some(key),
+            ));
+        }
+        if key == crate::hands::mcp::HANDS_DIR_ENV && !value.starts_with('/') {
+            return Err(refusal(
+                "env.value_refused",
+                format!("env.{key} must be an absolute path"),
                 Some(key),
             ));
         }

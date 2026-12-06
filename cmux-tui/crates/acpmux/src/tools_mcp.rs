@@ -37,7 +37,7 @@ pub const ARG: &str = "tools-mcp";
 pub const SERVER_META: &str = "cmux/server";
 
 /// The servers it serves, each with its own command word.
-pub const SERVERS: [(&str, &str); 8] = [
+pub const SERVERS: [(&str, &str); 9] = [
     (crate::secret_mcp::SERVER_NAME, "secret-mcp"),
     (crate::offer_mcp::SERVER_NAME, "offer-mcp"),
     (crate::subsession_mcp::SERVER_NAME, "subsession-mcp"),
@@ -50,6 +50,8 @@ pub const SERVERS: [(&str, &str); 8] = [
     (crate::hosted_mcp::SERVER_NAME, crate::hosted_mcp::COMMAND),
     // Cloud repository tools on a Cloud machine (`cloud_repo_mcp.rs`).
     (crate::cloud_repo_mcp::SERVER_NAME, crate::cloud_repo_mcp::COMMAND),
+    // A chat's file and shell tools on its hands machine (`hands/mcp.rs`).
+    (crate::hands::mcp::SERVER_NAME, crate::hands::mcp::COMMAND),
 ];
 
 static MCP_CLIENT: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
@@ -198,7 +200,7 @@ impl Daemon {
 }
 
 /// The makers of [`SERVERS`], in its order.
-pub(crate) const MAKERS: [fn(&Arc<Daemon>) -> Result<Served>; 8] = [
+pub(crate) const MAKERS: [fn(&Arc<Daemon>) -> Result<Served>; 9] = [
     crate::secret_mcp::served,
     crate::offer_mcp::served,
     crate::subsession_mcp::served,
@@ -207,6 +209,7 @@ pub(crate) const MAKERS: [fn(&Arc<Daemon>) -> Result<Served>; 8] = [
     crate::computer_use::served::served,
     crate::hosted_mcp::served,
     crate::cloud_repo_mcp::served,
+    crate::hands::mcp::served,
 ];
 
 /// Every server of [`SERVERS`] whose session the env ([`crate::tool_env`]) names, on `daemon`.
