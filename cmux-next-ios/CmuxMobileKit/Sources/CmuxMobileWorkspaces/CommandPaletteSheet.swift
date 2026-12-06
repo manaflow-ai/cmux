@@ -51,12 +51,10 @@ struct CommandPaletteSheet: View {
                 }
             }
         }
+        // DEBUG only: the Style menu that tries the prototype palettes. Release keeps today's sheet.
+        .paletteStyleMenuBar()
         // Search is the sheet's purpose (HIG Search fields): the field takes focus once the
         // sheet is up. Set from onAppear alone it was sometimes dropped (rig run).
-        // A bar, not an inset: rows scrolled under the Style menu get the system's scroll edge effect,
-        // as they do under the search bar at the top.
-        .safeAreaBar(edge: .bottom) { PaletteStylePicker().padding(.bottom, 4) }
-        .scrollEdgeEffectStyle(.soft, for: .vertical)
         .task { searching = true }
         .accessibilityIdentifier("palette")
     }

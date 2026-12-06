@@ -519,6 +519,20 @@ private struct PaletteEdgeBand: View {
 }
 
 extension View {
+    /// The default sheet's Style menu, in a bar rather than an inset: rows scrolled under it get the
+    /// system's scroll edge effect, as they do under the search bar at the top. DEBUG builds only
+    /// (where `PaletteStyle.named` reads the switch); a Release build adds no bar and no edge style,
+    /// so its palette sheet is exactly today's.
+    @ViewBuilder
+    func paletteStyleMenuBar() -> some View {
+        #if DEBUG
+        safeAreaBar(edge: .bottom) { PaletteStylePicker().padding(.bottom, 4) }
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
+        #else
+        self
+        #endif
+    }
+
     /// An opaque fill in the page's color behind a glass control that sits over other content (the
     /// composer, scrolled rows), so that content never reads through it; the glass still draws on top.
     func paletteOpaqueUnderlay<S: Shape>(in shape: S) -> some View {
