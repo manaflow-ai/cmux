@@ -443,7 +443,7 @@ async fn managed_provider_settings_start_on_the_machine_route_not_a_refusal() {
 
 /// A remote-origin Claude start (a peer's `acpmux new --machine`) on a joined machine: one its
 /// caller put at the VM boundary runs unsandboxed, as a local start does, so it takes the hub's
-/// route by the local rules; a sandboxed one reaches no loopback proxy and stays off it.
+/// route by the local rules; a sandboxed one takes it through the forwarder on its API port.
 #[tokio::test]
 async fn a_remote_origin_claude_at_the_vm_boundary_takes_the_joined_route_as_a_local_start() {
     let home = tempfile::tempdir().unwrap();
