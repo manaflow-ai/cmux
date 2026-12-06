@@ -99,3 +99,22 @@ test("account invalidation drops the previous team's plan and team before a new 
     stop();
   }
 });
+
+test("a failed machine list cannot invent a signed-out verdict when the app account read failed", async () => {
+  const { cloudV2MachinesCall } = await import("./cloudV2Machines");
+  const call = cloudV2MachinesCall(
+    {
+      on: () => true,
+      told: async (heard) => {
+        heard({ "cmux.cloud": { machines: { machines: [], error: "team unavailable" } } });
+      },
+      ask: async () => ({}),
+      confirmDelete: () => false,
+    },
+    async () => {
+      throw { code: "native.not_connected" };
+    },
+  );
+  await refreshCloudMachines(call);
+  expect(cloudSignedInForDebug()).toBeUndefined();
+});
