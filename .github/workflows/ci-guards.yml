@@ -114,6 +114,11 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_repo_variable_defaults.py
 
+      # Why: 2026-12-06, a renamed gate job stalled NIGHTLY for hours because nothing tested the promote gate names.
+      - name: Validate the nightly promote gate names and the promote script syntax
+        if: ${{ matrix.group == 'ci' }}
+        run: node --check scripts/ci/promote-nightly-next.mjs && python3 tests/test_nightly_gate_job_names.py
+
       - name: Validate scripts keep full clones full
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_shallow_dev_fetch.py
@@ -1913,6 +1918,7 @@ jobs:
           python3 tests/test_classic_nightly_job_conditions.py
           python3 tests/test_ci_publisher_mac_jobs_move.py
           python3 tests/test_ci_helper_prebuild_lifecycle.py
+          python3 tests/test_ci_killpg_tolerates_eperm.py
 
       - name: Validate test compilation cache seeding
         if: ${{ matrix.group == 'quality-sharding' }}

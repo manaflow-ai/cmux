@@ -15,7 +15,10 @@ description: >-
   e.g. CI_POOL_TOKEN_1/2) gets that token when its installation has at least
   pool-floor calls left, and then neither App is minted: the reads move off
   the routing App's 5,000 (spent to 0 every hour on 2026-11-25..27).
-  Past the pool, cmux-bot is picked whenever it has route-floor calls left:
+  Past the pool, cmux-bot is minted first and glaeda-route only when cmux-bot
+  did not mint, lacks a grant, or has under route-floor left (an unused
+  glaeda-route token still spent its post-job revoke on every job).
+  cmux-bot is picked whenever it has route-floor calls left:
   glaeda-route's installation is the build controller's, which mints JIT
   runners from it, so a read lands there only when cmux-bot is nearly spent
   and glaeda-route has more. Picking the fuller of the two drained the
@@ -95,6 +98,16 @@ inputs:
       cmux-bot did not mint.
     required: false
     default: "500"
+  bot-grants:
+    description: >-
+      The permissions the cmux-bot App's installation grants (name=level, space
+      separated, as installation 175618676 read on 2026-12-05). A request for any
+      other permission, or a higher level, skips the cmux-bot mint instead of
+      asking: GitHub refuses the whole token with 422 "The permissions requested
+      are not granted to this installation", and that ##[error] sat in every
+      administration: read caller's log next to its real failure.
+    required: false
+    default: "actions=write checks=write contents=write issues=write pull-requests=write organization-self-hosted-runners=write"
   probe:
     description: The label of this mint in the app-budget log line.
     required: false
@@ -165,14 +178,54 @@ runs:
         fi
         echo "pool-budget fits=$fits floor=${POOL_FLOOR:-500}${seen}"
 
-    - name: Mint on the glaeda-route App
-      id: route
-      if: steps.pool.outputs.token == '' && inputs.route-app-id != '' && inputs.route-private-key != ''
+    - name: Check the request against cmux-bot's grants
+      id: bot-scope
+      if: steps.pool.outputs.token == '' && inputs.bot-app-id != '' && inputs.bot-private-key != ''
+      shell: bash
+      env:
+        BOT_GRANTS: ${{ inputs.bot-grants }}
+        P_ACTIONS: ${{ inputs.permission-actions }}
+        P_ADMIN: ${{ inputs.permission-administration }}
+        P_CHECKS: ${{ inputs.permission-checks }}
+        P_CONTENTS: ${{ inputs.permission-contents }}
+        P_ISSUES: ${{ inputs.permission-issues }}
+        P_PRS: ${{ inputs.permission-pull-requests }}
+        P_RUNNERS: ${{ inputs.permission-organization-self-hosted-runners }}
+      run: |
+        # Ask cmux-bot only for what its installation grants: one ungranted permission
+        # fails the whole mint with 422, logged as ##[error] even though glaeda-route's
+        # token carries the step.
+        rank() { case "$1" in read) echo 1 ;; write) echo 2 ;; admin) echo 3 ;; *) echo 9 ;; esac; }
+        missing=""
+        for pair in "actions=$P_ACTIONS" "administration=$P_ADMIN" "checks=$P_CHECKS" \
+                    "contents=$P_CONTENTS" "issues=$P_ISSUES" "pull-requests=$P_PRS" \
+                    "organization-self-hosted-runners=$P_RUNNERS"; do
+          name="${pair%%=*}" want="${pair#*=}"
+          [ -n "$want" ] || continue
+          have=""
+          for g in $BOT_GRANTS; do
+            if [ "${g%%=*}" = "$name" ]; then have="${g#*=}"; fi
+          done
+          if [ -z "$have" ] || [ "$(rank "$want")" -gt "$(rank "$have")" ]; then
+            missing="${missing:+$missing,}$name:$want"
+          fi
+        done
+        if [ -n "$missing" ]; then
+          echo "fits=0" >> "$GITHUB_OUTPUT"
+          echo "missing=$missing" >> "$GITHUB_OUTPUT"
+          echo "cmux-bot not minted: its installation does not grant $missing (glaeda-route mints alone)"
+        else
+          echo "fits=1" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Mint on the cmux-bot App
+      id: bot
+      if: steps.pool.outputs.token == '' && steps.bot-scope.outputs.fits == '1'
       continue-on-error: true
       uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
       with:
-        app-id: ${{ inputs.route-app-id }}
-        private-key: ${{ inputs.route-private-key }}
+        app-id: ${{ inputs.bot-app-id }}
+        private-key: ${{ inputs.bot-private-key }}
         owner: ${{ inputs.owner }}
         repositories: ${{ inputs.repositories }}
         skip-token-revoke: ${{ inputs.skip-token-revoke }}
@@ -184,14 +237,38 @@ runs:
         permission-pull-requests: ${{ inputs.permission-pull-requests }}
         permission-organization-self-hosted-runners: ${{ inputs.permission-organization-self-hosted-runners }}
 
-    - name: Mint on the cmux-bot App
-      id: bot
-      if: steps.pool.outputs.token == '' && inputs.bot-app-id != '' && inputs.bot-private-key != ''
+    - name: Read cmux-bot's budget
+      id: bot-left
+      if: steps.bot.outputs.token != ''
+      shell: bash
+      env:
+        BOT_TOKEN: ${{ steps.bot.outputs.token }}
+        ROUTE_FLOOR: ${{ inputs.route-floor }}
+      run: |
+        # GET /rate_limit is free. low=1 (under route-floor) is the one case glaeda-route is minted beside it.
+        body="$(curl -sS --max-time 10 -H "Authorization: Bearer $BOT_TOKEN" \
+          -H "Accept: application/vnd.github+json" "${GITHUB_API_URL:-https://api.github.com}/rate_limit" 2>/dev/null | tr -d ' \t\r\n')" || body=""
+        core="${body#*\"core\":}"; core="${core%%\}*}"
+        left="$(printf '%s' "$core" | grep -o '"remaining":[0-9]*' | head -n 1 | cut -d: -f2)"
+        low=0
+        if [ -n "$left" ] && [ "$left" -lt "${ROUTE_FLOOR:-500}" ]; then low=1; fi
+        echo "low=$low" >> "$GITHUB_OUTPUT"
+        echo "cmux-bot left=${left:-unread} floor=${ROUTE_FLOOR:-500} low=$low"
+
+    - name: Mint on the glaeda-route App
+      id: route
+      # Only when cmux-bot cannot serve: no mint, a missing grant, or under route-floor left. A glaeda-route
+      # token minted beside a cmux-bot one that wins still cost its installation the post-job revoke
+      # (DELETE /installation/token) on every job, and that installation is the one the controller mints
+      # runners from.
+      if: >-
+        steps.pool.outputs.token == '' && inputs.route-app-id != '' && inputs.route-private-key != '' &&
+        (steps.bot.outputs.token == '' || steps.bot-left.outputs.low == '1')
       continue-on-error: true
       uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
       with:
-        app-id: ${{ inputs.bot-app-id }}
-        private-key: ${{ inputs.bot-private-key }}
+        app-id: ${{ inputs.route-app-id }}
+        private-key: ${{ inputs.route-private-key }}
         owner: ${{ inputs.owner }}
         repositories: ${{ inputs.repositories }}
         skip-token-revoke: ${{ inputs.skip-token-revoke }}
@@ -213,6 +290,7 @@ runs:
         POOL_APP: ${{ steps.pool.outputs.app }}
         POOL_LEFT: ${{ steps.pool.outputs.remaining }}
         ROUTE_FLOOR: ${{ inputs.route-floor }}
+        BOT_MISSING: ${{ steps.bot-scope.outputs.missing }}
         PROBE: ${{ github.workflow }}/${{ inputs.probe || github.job }}
       run: |
         # GET /rate_limit is free: it does not count against the installation's budget.
@@ -259,6 +337,10 @@ runs:
           echo "remaining=$left"
         } >> "$GITHUB_OUTPUT"
         if [ -z "$token" ]; then
-          echo "::warning::Neither the glaeda-route nor the cmux-bot App minted a token for $PROBE."
+          if [ -n "$BOT_MISSING" ]; then
+            echo "::warning::No token for $PROBE: glaeda-route did not mint (see its step), and cmux-bot's installation does not grant $BOT_MISSING."
+          else
+            echo "::warning::Neither the glaeda-route nor the cmux-bot App minted a token for $PROBE."
+          fi
           exit 1
         fi
