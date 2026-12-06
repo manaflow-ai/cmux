@@ -20,6 +20,8 @@ public struct LiveCallScreen: View {
     let openKeySettings: () -> Void
     @State private var typing = false
     @State private var draft = ""
+    /// The captions' place: on the newest line, as the call opens.
+    @State private var captionsPosition = ScrollPosition(edge: .bottom)
     @FocusState private var draftFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -165,35 +167,35 @@ public struct LiveCallScreen: View {
     // MARK: Captions
 
     private var captions: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if session.lines.isEmpty, session.isLive {
-                        Text(LiveCallText.hint)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .multilineTextAlignment(.center)
-                            .padding(.top, 24)
-                    }
-                    ForEach(session.lines) { line in
-                        LiveCallLineView(line: line)
-                            .id(line.id)
-                    }
-                    Color.clear.frame(height: 1).id("end")
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if session.lines.isEmpty, session.isLive {
+                    Text(LiveCallText.hint)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 24)
                 }
-                .padding(.vertical, 16)
+                ForEach(session.lines) { line in
+                    LiveCallLineView(line: line)
+                        .id(line.id)
+                }
             }
-            .scrollIndicators(.hidden)
-            // The newest caption stays in view when the keyboard opens or closes.
-            .defaultScrollAnchor(.bottom)
-            .defaultScrollAnchor(.bottom, for: .sizeChanges)
-            // A caption growing word by word stays on the bottom through the size-change
-            // anchor above; an animated scroll per word fought it (and each one ran a scroll
-            // animation for every token). A new line still scrolls into view once.
-            .onChange(of: session.lines.count) { _, _ in
-                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { proxy.scrollTo("end", anchor: .bottom) }
-            }
+            .padding(.vertical, 16)
+        }
+        .scrollIndicators(.hidden)
+        .scrollPosition($captionsPosition)
+        // The newest caption stays in view when the keyboard opens or closes.
+        .defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        // A caption growing word by word stays on the bottom through the size-change
+        // anchor above; an animated scroll per word fought it (and each one ran a scroll
+        // animation for every token). A new line still scrolls into view once, to the bottom
+        // edge: the controls are the captions' bottom bar, and an id scrolled to the anchor
+        // `.bottom` landed under them (the scroll view's own bottom), where the bottom edge is.
+        .onChange(of: session.lines.count) { _, _ in
+            withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { captionsPosition.scrollTo(edge: .bottom) }
         }
         .accessibilityIdentifier("chief.call.captions")
     }
