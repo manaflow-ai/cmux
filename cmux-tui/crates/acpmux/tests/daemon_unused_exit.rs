@@ -135,7 +135,7 @@ impl Rpc {
 }
 
 /// Leo's Mac, 2026-10-30: daemons from tagged and temporary homes ran for days beside the
-/// app's own, with nothing attached ("JUST FUCKING REMOVE THE FUCKING OLD DAMEMONS").
+/// app's own, with nothing attached ("Just remove the old damemons").
 #[tokio::test]
 async fn a_daemon_nobody_uses_stops_after_its_grace() {
     let dir = scratch("idle");

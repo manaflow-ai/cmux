@@ -116,8 +116,8 @@ public struct TerminalTabPage: View {
             // Not attached, the page as last seen on this phone (or a skeleton for a terminal
             // never opened here) is drawn by the controller under the key row and the composer
             // (`TerminalPageCover`): an overlay here covered them until the attach. No status
-            // over the content: the connection's line is by the composer after 10 s
-            // (`TerminalModel.connectionLine`).
+            // over the content: the connection's line is the workspace's top toast after the
+            // link's grace, 3.5 s (`TerminalModel.connectionLine`, `LinkNoticeGrace.delay`).
             // Presented by the controller (UIKit), not with `.sheet` here: a
             // SwiftUI sheet presented from inside the TabsKit page left the
             // controller's keyboard layout guide at 172 pt with no keyboard

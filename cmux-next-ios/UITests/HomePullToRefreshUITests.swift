@@ -2,7 +2,8 @@ import XCTest
 
 /// The user, 2026-11-23: "the Chiefs list should have swipe to refresh just like the Workspaces
 /// list does." Home's pull to refresh: idle, a short pull, a full pull that refreshes, then done,
-/// in light and in dark.
+/// in light and in dark. While it refreshes, its wheel is the only thing that says so: no
+/// "Reconnecting…" toast over it (Aziz, 2026-12-04, on his iPhone).
 final class HomePullToRefreshUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -15,6 +16,8 @@ final class HomePullToRefreshUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.settings.appearance", mode]
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         if let refreshSeconds { app.launchEnvironment["CMUX_MOBILE_LIST_REFRESH_SECONDS"] = "\(refreshSeconds)" }
+        // The refresh ledger: its trace of the wheel's steps goes into every failure message.
+        app.launchEnvironment["CMUX_MOBILE_REFRESH_LEDGER"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-demo", demo]
         app.launch()
         let choose = app.scrollViews["setup.teams.choose"]
@@ -25,8 +28,8 @@ final class HomePullToRefreshUITests: XCTestCase {
     private let modes = ["light", "dark"]
 
     /// Workspaces' pull to refresh on the Chiefs list: idle, a short pull that springs back,
-    /// a full pull that refreshes (the wheel turns over the rows under the search field, and the
-    /// rows spring back to where they were: no slot opens above them), then done.
+    /// a full pull that refreshes (the rows rest a 60 pt slot lower, under the turning wheel, as
+    /// Mail's do: Aziz, 2026-12-05), then done, the rows back where they were.
     @MainActor
     func testPullToRefresh() throws {
         for mode in modes {
@@ -50,14 +53,26 @@ final class HomePullToRefreshUITests: XCTestCase {
             fullPull(app)
             // Read the rows before the screenshot: on a busy simulator a screenshot takes seconds.
             let refreshingAt = first.frame.minY
+            // The pull's wheel is the one thing that says Home is reaching the Mac (Aziz, 2026-12-04:
+            // "when pull to refresh is specifcially used we must let it be the mechanism for
+            // indicsting connectinv rather then showing a new toast"). The rig's refresh is Home's
+            // own retry with a slow read (8 s), so a toast it brings shows within the first 3 s;
+            // read before any screenshot, while the wheel still turns.
+            let toast = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "Reconnecting")).firstMatch
+            let toastShowed = toast.waitForExistence(timeout: 3)
+            let during = readout(app)
             attach(app, "ptr-2-refreshing-\(mode)")
-            XCTAssertTrue(readout(app).contains("began=1"), "the full pull did not refresh; \(readout(app))")
-            // The refresh runs (8 s) with the rows where they were: under the search field, or at
-            // the list's top with the search drawer tucked away again. A slot held them 60 pt down.
-            XCTAssertTrue(abs(refreshingAt - rest) < 2 || abs(refreshingAt - top) < 2,
-                          "the rows moved down for the refresh (\(refreshingAt), rest \(rest)); \(readout(app))")
+            XCTAssertTrue(during.contains("began=1"), "the full pull did not refresh; \(during)")
+            XCTAssertTrue(during.contains("refreshing=true"), "the wheel stopped before the toast was looked for; \(during)")
+            XCTAssertFalse(toastShowed, "a pull to refresh showed a Reconnecting toast beside its own wheel")
+            // The refresh runs (8 s) with the rows in the slot under the wheel, never back up under it
+            // (Aziz, 2026-12-05: "our pull to refresh spinner overlays over the first list row").
+            XCTAssertGreaterThan(refreshingAt - rest, 45,
+                                 "the rows sprang back under the wheel (\(refreshingAt), rest \(rest)); \(readout(app))")
+            XCTAssertLessThan(abs(first.frame.minY - rest - ListSlot.height), 2,
+                              "the rows did not rest a slot lower (\(first.frame.minY), rest \(rest)); \(readout(app))")
             sleep(10)
-            // Done: the rows are still under the search field, or at the list's top.
+            // Done: the slot closed, the rows back under the search field, or at the list's top.
             XCTAssertTrue(abs(first.frame.minY - rest) < 2 || abs(first.frame.minY - top) < 2,
                           "the rows moved when the refresh ended (\(first.frame.minY)); \(readout(app))")
             attach(app, "ptr-3-done-\(mode)")
@@ -69,7 +84,9 @@ final class HomePullToRefreshUITests: XCTestCase {
     @MainActor
     private func readout(_ app: XCUIApplication) -> String {
         let element = app.descendants(matching: .any)["list.pullToRefresh.readout"]
-        return element.exists ? "readout: \(element.value as? String ?? "?")" : "readout: missing (the probe never found the list)"
+        let ledger = app.descendants(matching: .any)["refresh.ledger"]
+        let trace = ledger.exists ? " ledger: \(ledger.value as? String ?? "?")" : ""
+        return (element.exists ? "readout: \(element.value as? String ?? "?")" : "readout: missing (the probe never found the list)") + trace
     }
 
     /// From the top of the list to the bottom of the screen, slowly, then let go.
@@ -89,4 +106,9 @@ final class HomePullToRefreshUITests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
     }
+}
+
+/// `ListPullToRefresh.slotHeight`: the room above the rows while a refresh runs.
+enum ListSlot {
+    static let height: CGFloat = 60
 }

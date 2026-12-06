@@ -21,6 +21,7 @@ import { heldPick } from "../newtab/draftFolder";
 import { startThenSend } from "./firstSend";
 import { cloudSendAgent } from "../cloudModePick";
 import { rememberStartedProject, rememberCloudPick } from "../newtab/startedProject";
+import { markDocumentBecameChat } from "../newtab/bootHandoff";
 import { writePersistedDraft } from "../composerDraft";
 import { Composer, type ComposerHandle, type ComposerRelay, type ComposerWake } from "../Composer";
 import type { BrowseRequest } from "../browseProject";
@@ -45,6 +46,8 @@ import { ImageViewerContext } from "../conversation/imageViewerContext";
 import { HarnessStatusCard } from "../HarnessStatusCard";
 import { cloudStartFolder, cloudPickExtras } from "../cloudRun";
 import { cloneRepository } from "../startFolderModel";
+import { settingsLink } from "../links";
+import type { CloudV2TurnRefusal } from "../cloudV2StartRefused";
 import { repickCloudChat, type RepickMachine } from "../cloudRepick";
 import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { HarnessHealthNotice } from "../HarnessHealthNotice";
@@ -236,6 +239,8 @@ export type PaneComposerDeps = {
   startInWorktree: (cwd: string, github?: { repo: string; candidates: string[] }) => void;
   setWorktreeError: React.Dispatch<React.SetStateAction<WorktreeError | undefined>>;
   btwFailure: { sessionId: string; reason: string } | undefined;
+  cloudV2TurnNotice: CloudV2TurnRefusal | undefined;
+  dismissCloudV2TurnNotice: () => void;
   setBtwFailure: React.Dispatch<React.SetStateAction<{ sessionId: string; reason: string } | undefined>>;
   sandboxUncheckedNotice: boolean;
   sandboxUnchecked: React.JSX.Element;
@@ -297,7 +302,7 @@ export type PaneComposerDeps = {
   onNewChatDraft: (text: string) => Promise<unknown>;
   onCloudTyping: (text: string, sessionId?: string) => void;
   onCloudMachinePicked: (machine: CloudMachine | undefined) => void;
-  wakeOnTyping: () => void;
+  wakeOnTyping: (text: string) => void;
   handleCmuxCommand: (
     command: CmuxCommand,
     typedArgs?: string,
@@ -508,6 +513,8 @@ export function drawPaneComposer({
   startInWorktree,
   setWorktreeError,
   btwFailure,
+  cloudV2TurnNotice,
+  dismissCloudV2TurnNotice,
   setBtwFailure,
   sandboxUncheckedNotice,
   sandboxUnchecked,
@@ -853,7 +860,10 @@ export function drawPaneComposer({
                       const client = directClient.current;
                       if (!client) throw new Error(t("error.nativeUnavailable"));
                       const sessionId = await client.resume(adopt);
-                      if (sessionId) await callNative("chat.persistSession", { sessionId });
+                      if (sessionId) {
+                        markDocumentBecameChat();
+                        await callNative("chat.persistSession", { sessionId });
+                      }
                     },
                   ).then(
                     (result) => {
@@ -926,6 +936,26 @@ export function drawPaneComposer({
                 onRetry={() => worktreeError && startInWorktree(worktreeError.cwd, worktreeError.github)}
                 onDismiss={() => setWorktreeError(undefined)}
               />
+            </Notice>
+            {/* A Cloud v2 chat's later turn refused by a rule: Cloud's words, with Set up Cloud when a model login
+              is what it needs (Settings > Cloud) and Dismiss. */}
+            <Notice id="cloud-v2-turn-refused" tier="error" when={cloudV2TurnNotice}>
+              <output className="acpmux-switch-notice acpmux-folder-choice" data-cloud-v2-refusal="">
+                <span role="alert">{cloudV2TurnNotice?.message}</span>{" "}
+                {cloudV2TurnNotice?.setUp && (
+                  <a className="acpmux-folder-choice-button" data-action="set-up-cloud" href={settingsLink("cloud")}>
+                    {t("cloudSetup.title")}
+                  </a>
+                )}{" "}
+                <button
+                  type="button"
+                  className="acpmux-folder-choice-button"
+                  data-action="dismiss"
+                  onClick={dismissCloudV2TurnNotice}
+                >
+                  {t("sideQuestion.dismiss")}
+                </button>
+              </output>
             </Notice>
             <Notice id="btw-failure" tier="error" when={btwFailure}>
               <output className="acpmux-switch-notice acpmux-folder-choice">
@@ -1076,6 +1106,7 @@ export function drawPaneComposer({
                 cloudStart: cloudPicked,
                 cloudWake: Boolean(cloudWakeChat && cloudRecovery.state !== "deleted"),
                 sandbox: sandboxing || sandboxPickedNotOffered || (sandboxHoldsChat && !sandboxDraftMoved),
+                takesBack: snapshot.summary?.held === true,
               };
               return client && bindsHeldSendNow(route) ? client.bindSendGesture() : undefined;
             }}
@@ -1106,6 +1137,7 @@ export function drawPaneComposer({
                 cloudStart: cloudPicked,
                 cloudWake: Boolean(cloudWakeChat && cloudRecovery.state !== "deleted"),
                 sandbox: sandboxing || sandboxPickedNotOffered || (sandboxHoldsChat && !sandboxDraftMoved),
+                takesBack: snapshot.summary?.held === true,
               };
               return client && plainPath && bindsHeldSendNow(route) ? client.bindSendGesture() : undefined;
             }}
@@ -1351,7 +1383,7 @@ export function drawPaneComposer({
               // A held pick of another harness's model (forkHold.ts; Leo 2026-11-06: "it should only
               // need to necessarily fork when you enter a message on that new model"; Leo 2026-11-11:
               // "it should just be able to seamlesly within the same pane do stuff and stop asking so
-              // much bullshit"): this message forks the chat onto that harness and model in this pane and goes to
+              // much nonsense"): this message forks the chat onto that harness and model in this pane and goes to
               // the fork with attachments (`chat.switchModel`). If the fork or send fails, the composer keeps the
               // message and the pick.
               if (snapshot.sessionId && surfaceRef.current !== "quick") {

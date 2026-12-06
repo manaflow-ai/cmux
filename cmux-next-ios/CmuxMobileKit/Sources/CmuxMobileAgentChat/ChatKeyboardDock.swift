@@ -57,13 +57,18 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     let placement: ChatDockPlacement
     let surface: AgentChatSurface
     var topInset: CGFloat? { didSet { if oldValue != topInset { view.setNeedsLayout() } } }
+    /// The tab chrome's bottom edge when `topInset` adds spacing under it: where the scroll
+    /// indicator starts (`runIndicator`). Nil: the header's bottom edge.
+    var chromeBottom: CGFloat? { didSet { if oldValue != chromeBottom { view.setNeedsLayout() } } }
     var onUserScroll: ((CGFloat) -> Void)?
 
     /// The transcript: a collection view of reused rows (`ChatTranscriptList`).
     private let list: ChatTranscriptList
     private var scrollView: ChatTranscriptCollectionView { list.collectionView }
-    /// Workspace chats have no navigation bar to provide a native top edge.
-    private let topShelf = UIView()
+    /// Workspace chats have no navigation bar to provide a native top edge: TabsKit's top bar is
+    /// drawn over the page, and this strip under it shapes the system's edge to the bar
+    /// (`TopBarEdgeShelf`).
+    private let topShelf = TopBarEdgeShelf()
     /// Like the embedded terminal, iOS 26 also needs a gradient fallback:
     /// a bare top edge container alone does not obscure text under the clock.
     private let topFade = EdgeFadeView(edge: .top)
@@ -180,9 +185,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private var lastChaseMotion: ChatFollowMotion = .none
     #if DEBUG
     private var trace: ChatKeyboardTrace?
-    /// `stackHeight` as a bare layer's height, set with no action beside each change, so the trace
-    /// reads it from the same render pipeline as the transcript's offset (`drawnStackHeight`).
-    private let drawnStackMarker = CALayer()
+    /// `stackHeight` as a bare layer's height, so the trace reads it from the same commit as the
+    /// transcript's drawn offset (`drawnStackHeight`). Its own actions are off, so a change never
+    /// animates and needs no transaction of its own (`markDrawnStackHeight`).
+    private let drawnStackMarker: CALayer = {
+        let marker = CALayer()
+        marker.actions = ["bounds": NSNull(), "position": NSNull()]
+        return marker
+    }()
     #endif
 
     /// Gap between the stack and the keyboard (or the bottom safe area).
@@ -304,9 +314,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         }
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.contentInsetAdjustmentBehavior = .never
+        // The indicator's insets are the whole of its track (`runIndicator`): no safe area on top.
+        scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         scrollView.keyboardDismissMode = .interactive
         scrollView.alwaysBounceVertical = true
         scrollView.backgroundColor = .cmuxMobileBackground
+        // Under TabsKit's bar (`.external`) on iOS 27, `topShelf` makes it `.automatic`.
         scrollView.topEdgeEffect.style = .soft
         list.scrollDelegate = self
         // Safari's bottom bar: a tap on the page while the field is being edited ends the
@@ -320,12 +333,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         setContentScrollView(scrollView, for: .top)
 
         if placement == .external {
-            topShelf.isUserInteractionEnabled = false
+            topShelf.scrollView = scrollView
             view.addSubview(topShelf)
-            let topEdge = UIScrollEdgeElementContainerInteraction()
-            topEdge.scrollView = scrollView
-            topEdge.edge = .top
-            topShelf.addInteraction(topEdge)
             if #unavailable(iOS 27) {
                 topFade.isUserInteractionEnabled = false
                 topFade.isAccessibilityElement = false
@@ -722,10 +731,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // there first while the old range still holds it, so it never passes through that end.
         if writesOffset, Self.holds(y, insets: scrollView.contentInset, in: scrollView) { scrollView.contentOffset.y = y }
         if scrollView.contentInset != insets { scrollView.contentInset = insets }
-        if let headerBottom {
-            let indicators = UIEdgeInsets(top: headerBottom, left: 0, bottom: pinnedBottom, right: 0)
-            if scrollView.verticalScrollIndicatorInsets != indicators { scrollView.verticalScrollIndicatorInsets = indicators }
-        }
+        if let headerBottom { runIndicator(headerBottom: headerBottom) }
         if writesOffset, abs(scrollView.contentOffset.y - y) > 0.001 { scrollView.contentOffset.y = y }
         placedY = writesOffset || abs(scrollView.contentOffset.y - y) <= 0.5 ? y : nil
     }
@@ -955,12 +961,25 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         pinnedTop = top
         pinnedBottom = bottom
         slack = .zero
-        if scrollView.contentInset != insets {
-            scrollView.contentInset = insets
-            scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(top: headerBottom, left: 0, bottom: bottom, right: 0)
-        }
+        if scrollView.contentInset != insets { scrollView.contentInset = insets }
+        runIndicator(headerBottom: headerBottom)
         lastOffsetY = scrollView.contentOffset.y
         updateJump()
+    }
+
+    /// The scroll indicator runs from the header's bottom edge to the stack's top edge
+    /// (`ScrollIndicatorEdges`, T28): the content's `contentGap` above the stack and its slack are
+    /// the content's own. Set in the pass that sets the insets, so the thumb rides the keyboard and
+    /// the composer's growth in the same animation as the content.
+    private func runIndicator(headerBottom: CGFloat) {
+        scrollView.runVerticalIndicator(chromeBottom: indicatorTop(headerBottom: headerBottom),
+                                        composerTop: view.bounds.maxY - max(0, pinnedBottom - Self.contentGap))
+    }
+
+    /// Where the indicator starts: the tab chrome's bottom edge when the host names it (its
+    /// `topInset` adds the content's spacing under it), else the header's.
+    private func indicatorTop(headerBottom: CGFloat) -> CGFloat {
+        chromeBottom.map { min(headerBottom, max(0, $0)) } ?? headerBottom
     }
 
     /// The stack's height as drawn this frame, from the stack itself
@@ -1554,11 +1573,15 @@ extension ChatTranscriptController: ChatBottomPinSource {
     }
 
     #if DEBUG
+    /// The change rides the transaction already open, committed with the frame. Never a
+    /// `CATransaction` of its own: this runs from `DrawnHeightReporter`'s `animatableData` setter,
+    /// inside SwiftUI's graph update on a display-link frame, where no transaction is open, so
+    /// its commit was the outermost one. Core Animation laid the window out there and then, and a
+    /// hosting view rendered inside the update still running: `AG::precondition_failure` (a DEBUG
+    /// simulator build, 2026-12-05). It also put the marker a commit ahead of the offset it is
+    /// read beside (`DrawnStackHeightCommitTests`).
     fileprivate func markDrawnStackHeight() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         drawnStackMarker.bounds = CGRect(x: 0, y: 0, width: 0, height: stackHeight)
-        CATransaction.commit()
     }
     #endif
 
@@ -1575,6 +1598,17 @@ extension ChatTranscriptController: ChatBottomPinSource {
         let resting = externalRest.map { view.convert(CGPoint(x: 0, y: $0), to: window).y } ?? rest
         let bottom = probe.drawnTop(in: window).map { min(resting, $0 - Self.dockGap) } ?? resting
         return bottom - stackHeight
+    }
+}
+
+/// What the DEBUG scroll indicator probe measures the thumb against: the header's bottom edge and
+/// the stack's top edge as drawn (`ScrollIndicatorEdges`).
+extension ChatTranscriptController: ScrollIndicatorEdgesSource {
+    var indicatorScrollView: UIScrollView? { scrollView }
+
+    func indicatorEdges(in window: UIWindow) -> (chromeBottom: CGFloat, composerTop: CGFloat)? {
+        guard let composerTop = chatPinComposerTop(in: window) else { return nil }
+        return (MobileKeyboardProbe().onScreen(view, in: window).minY + indicatorTop(headerBottom: headerBottom), composerTop)
     }
 }
 
@@ -1672,6 +1706,7 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
     let placement: ChatDockPlacement
     let surface: AgentChatSurface
     var topInset: CGFloat?
+    var chromeBottom: CGFloat?
     var onUserScroll: ((CGFloat) -> Void)?
     var isEmpty: Bool
     /// The store shown (see `ChatTranscriptController.update`).
@@ -1685,6 +1720,7 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> ChatTranscriptController {
         let controller = ChatTranscriptController(placement: placement, surface: surface, store: store, empty: empty, dock: dock, jump: jump)
         controller.topInset = topInset
+        controller.chromeBottom = chromeBottom
         controller.onUserScroll = onUserScroll
         controller.isEmpty = isEmpty
         controller.update(store: store, empty: empty, dock: dock, jump: jump)
@@ -1694,6 +1730,7 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: ChatTranscriptController, context: Context) {
         controller.topInset = topInset
+        controller.chromeBottom = chromeBottom
         controller.onUserScroll = onUserScroll
         // Read here so SwiftUI calls update when they change.
         _ = (surface.stackHeight, surface.stackMaxY, surface.composerFocused, surface.showJump)
