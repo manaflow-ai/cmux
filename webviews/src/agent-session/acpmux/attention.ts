@@ -19,7 +19,7 @@
 /// leaves what came after unread.
 export const ATTENTION_IDLE_MS = 2 * 60_000;
 
-/// The inputs that say a hand is on the page.
+/// The inputs that say a hand is on the page; a pointer move only where the pointer moved (`pointer`).
 const INPUTS = ["pointermove", "pointerdown", "wheel", "keydown", "touchstart"] as const;
 
 /// Whether a reader whose last input was at `lastInputAt` is still here at `now`.
@@ -70,6 +70,16 @@ export function createAttention(
     here = false;
     changed();
   }
+  // Where the pointer last was: Chromium sends a trusted pointermove at the same point when a layout
+  // or scroll moves content under a still pointer (to update hover), every 30 to 40 s on a working
+  // chat. That is no hand, and counting it kept a chat left on screen from ever going away.
+  let pointAt: { x?: number; y?: number } | undefined;
+  const pointer = (event?: Event) => {
+    const { clientX: x, clientY: y } = (event ?? {}) as Partial<PointerEvent>;
+    const still = x !== undefined && pointAt?.x === x && pointAt.y === y;
+    pointAt = { x, y };
+    if (!still || event?.type !== "pointermove") input();
+  };
   const input = () => {
     lastInputAt = now();
     if (timer === undefined) arm(idleMs);
@@ -82,17 +92,19 @@ export function createAttention(
     here = false;
     changed();
   };
+  const listen = (name: (typeof INPUTS)[number]) => (name.startsWith("pointer") ? pointer : input);
   const start = () => {
-    for (const name of INPUTS) target.addEventListener(name, input, { capture: true, passive: true });
+    for (const name of INPUTS) target.addEventListener(name, listen(name), { capture: true, passive: true });
     target.addEventListener("focus", input);
     target.addEventListener("blur", blur);
     // Watching starts with a reader here: whoever opened the chat did it by hand.
     lastInputAt = now();
     here = true;
+    pointAt = undefined;
     arm(idleMs);
   };
   const stop = () => {
-    for (const name of INPUTS) target.removeEventListener(name, input, { capture: true });
+    for (const name of INPUTS) target.removeEventListener(name, listen(name), { capture: true });
     target.removeEventListener("focus", input);
     target.removeEventListener("blur", blur);
     if (timer !== undefined) timers.clear(timer);
