@@ -66,7 +66,7 @@ extension SidebarDocWire.Projection {
     /// Folds `delta` onto the projection it was made from (as `project_delta::apply` does). Keyed parts keep their
     /// content, not their order: the app reads the items as a table and the id lists as sets. False when a splice
     /// does not fit (another base): the caller asks for the whole projection.
-    mutating func apply(_ delta: SidebarDocWire.ProjectionDelta) -> Bool {
+    nonisolated mutating func apply(_ delta: SidebarDocWire.ProjectionDelta) -> Bool {
         for session in delta.machinesRemoved ?? [] { machines[session] = nil }
         for edit in delta.machines ?? [] {
             var nodes = machines.removeValue(forKey: edit.session) ?? []
@@ -92,7 +92,7 @@ extension SidebarDocWire.Projection {
         return true
     }
 
-    private static func apply(_ changes: SidebarDocWire.IDChanges?, to list: inout [String]) {
+    private nonisolated static func apply(_ changes: SidebarDocWire.IDChanges?, to list: inout [String]) {
         guard let changes else { return }
         if let removed = changes.removed, !removed.isEmpty {
             let gone = Set(removed)
