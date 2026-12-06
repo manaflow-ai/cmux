@@ -2,6 +2,7 @@ public import AppKit
 import CmuxAgentCursorKit
 import CmuxNextDesign
 import CmuxNextIcons
+import CmuxNextWakeups
 import ImageIO
 import QuartzCore
 
@@ -143,8 +144,9 @@ public final class TerminalComputerUsePreview: NSView {
     /// The done session whose linger ran out: hidden until it runs again.
     private var settled: String?
     private var fadeGeneration = 0
-    /// The pending linger of a done card, with its session.
-    private var linger: (session: String, task: Task<Void, Never>)?
+    /// The session whose done card lingers, and its deadline.
+    private var lingerSession: String?
+    private let lingerTimer = DemandTimer(owner: "terminal.computerUsePreview.linger")
     /// How long a done card stays here (tests shorten it).
     var lingerDuration: Duration = TerminalComputerUsePreview.doneLinger
     /// Dragging, manual resizing and the expand button (on by default). Off, the card is the top
@@ -325,28 +327,25 @@ public final class TerminalComputerUsePreview: NSView {
             if settled == card.session { settled = nil }
             return
         }
-        guard linger?.session != card.session, settled != card.session else { return }
+        guard lingerSession != card.session, settled != card.session else { return }
         endLinger()
         let session = card.session
         let duration = lingerDuration
-        // task-owner: one done card's linger; a running card, another session or a hide ends it (`linger`).
-        let task = Task { [weak self] in
-            try? await Task.sleep(for: duration)
-            guard !Task.isCancelled else { return }
+        lingerSession = session
+        lingerTimer.schedule(after: duration) { @MainActor [weak self] in
             self?.lingerEnded(session)
         }
-        linger = (session, task)
     }
 
     private func endLinger() {
-        linger?.task.cancel()
-        linger = nil
+        lingerTimer.cancel()
+        lingerSession = nil
     }
 
     /// The done card of `session` stayed its linger: it fades and goes until the session runs again.
     private func lingerEnded(_ session: String) {
-        guard linger?.session == session, card?.session == session, card?.done == true else { return }
-        linger = nil
+        guard lingerSession == session, card?.session == session, card?.done == true else { return }
+        lingerSession = nil
         settled = session
         guard !isHidden else { return }
         fadeGeneration += 1

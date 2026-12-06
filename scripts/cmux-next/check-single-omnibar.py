@@ -50,7 +50,8 @@ HOST_RANGE_ALLOWED = {
 
 TYPE_DECL = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|internal|private|fileprivate|open|final|nonisolated)\s+)*"
                        r"(?:class|struct|enum|actor|protocol)\s+(\w+)", re.MULTILINE)
-BAR_NAME = re.compile(r"(AddressBar|LocationBar|AddressField|URLBar|UrlBar|URLField|UrlField|Omnibar\w*View)")
+# A coachmark or tip that points at the omnibar (onboarding's "Type any URL") is not a bar.
+BAR_NAME = re.compile(r"(AddressBar|LocationBar|AddressField|URLBar|UrlBar|URLField|UrlField|Omnibar(?!\w*(?:Coachmark|Tip))\w*View)")
 HOST_RANGE = re.compile(r"BrowserURLDisplay\s*\.\s*hostRange\s*\(")
 
 

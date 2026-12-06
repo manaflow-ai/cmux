@@ -248,6 +248,12 @@ final class WorkspacesScrollKnob: NSObject {
         UIView.animate(withDuration: 0.1, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.view.alpha = 1 }
     }
 
+    /// Lays the knob out again: eased, or at once under Reduce Motion (a fade still fades: it moves nothing).
+    private func placeEased() {
+        guard !UIAccessibility.isReduceMotionEnabled else { return place() }
+        UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) { self.place() }
+    }
+
     private func stay() {
         guard fadeWaits else { return }
         fadeWaits = false
@@ -301,7 +307,7 @@ final class WorkspacesScrollKnob: NSObject {
             list.panGestureRecognizer.isEnabled = true
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             grabbed?()
-            UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) { self.place() }
+            placeEased()
         case .changed:
             guard let grab = drag?.grab else { return }
             let top = min(max(y - grab, WorkspacesKnobGeometry.pad), WorkspacesKnobGeometry.pad + geometry.travel)
@@ -311,7 +317,7 @@ final class WorkspacesScrollKnob: NSObject {
         case .ended, .cancelled, .failed:
             guard drag != nil else { return }
             drag = nil
-            UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState]) { self.place() }
+            placeEased()
             fadeLater()
         default:
             break

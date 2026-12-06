@@ -35,7 +35,7 @@ struct HostSizePolicyEditor: View {
                         Spacer(minLength: 8)
                         Button("Try Again") { Task { await model.reload() } }
                             .font(theme.type.rowTitle.weight(.medium))
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.cmuxPressFill)
                             .accessibilityIdentifier("sizing.retry")
                     }
                 }

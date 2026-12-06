@@ -554,7 +554,7 @@ struct WorkedLine: View {
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.cmuxPressLine)
             .disabled(line.empty)
             .padding(.vertical, -6)
             .accessibilityLabel(line.label)
@@ -619,7 +619,7 @@ struct BackgroundTaskLine: View {
                     .frame(minHeight: 44)
                     .contentShape(.rect)
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.cmuxPressLine)
             .padding(.vertical, -6)
             .accessibilityLabel(line.end.text)
             .accessibilityValue(line.open ? "Expanded" : "Collapsed")

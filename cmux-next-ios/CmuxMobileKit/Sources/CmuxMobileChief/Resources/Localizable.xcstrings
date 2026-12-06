@@ -32,7 +32,7 @@
     "mobile.chief.aiConsent.footer.generic": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Chief's replies come from the AI service of the coding agent Chief uses on your Mac. With sharing off, Chief asks before your next message. %@"}},
+        "en": {"stringUnit": {"state": "translated", "value": "Chief's replies come from the AI service of the coding agent on your Mac. With sharing off, Chief asks before your next message. %@"}},
         "de": {"stringUnit": {"state": "translated", "value": "Chiefs Antworten stammen vom KI-Dienst des Coding-Agents, den Chief auf deinem Mac nutzt. Ist das Teilen aus, fragt Chief vor deiner nächsten Nachricht. %@"}},
         "fr": {"stringUnit": {"state": "translated", "value": "Les réponses de Chief proviennent du service d’IA de l’agent de code que Chief utilise sur votre Mac. Si le partage est désactivé, Chief demande avant votre prochain message. %@"}},
         "ar": {"stringUnit": {"state": "translated", "value": "تأتي ردود Chief من خدمة الذكاء الاصطناعي الخاصة بوكيل البرمجة الذي يستخدمه Chief على Mac الخاص بك. عند إيقاف المشاركة، يسأل Chief قبل رسالتك التالية. %@"}},
@@ -46,7 +46,7 @@
     "mobile.chief.aiConsent.message.generic": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "To answer, Chief sends what you write, attach or say to the AI service of the coding agent Chief uses on your Mac. That service processes it to write replies, as cmux's Privacy Policy describes. You can turn this off in Chief's info."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Chief sends your messages, attachments and voice to your Mac's coding agent's AI service, per cmux's Privacy Policy. Turn it off in Chief's info."}},
         "de": {"stringUnit": {"state": "translated", "value": "Um zu antworten, sendet Chief, was du schreibst, anhängst oder sagst, an den KI-Dienst des Coding-Agents, den Chief auf deinem Mac nutzt. Dieser Dienst verarbeitet es, um Antworten zu schreiben, wie in der Datenschutzerklärung von cmux beschrieben. Du kannst das in Chiefs Info ausschalten."}},
         "fr": {"stringUnit": {"state": "translated", "value": "Pour répondre, Chief envoie ce que vous écrivez, joignez ou dites au service d’IA de l’agent de code que Chief utilise sur votre Mac. Ce service le traite pour rédiger les réponses, comme le décrit la politique de confidentialité de cmux. Vous pouvez désactiver cela dans les infos de Chief."}},
         "ar": {"stringUnit": {"state": "translated", "value": "للرد، يرسل Chief ما تكتبه أو ترفقه أو تقوله إلى خدمة الذكاء الاصطناعي الخاصة بوكيل البرمجة الذي يستخدمه Chief على Mac الخاص بك. وتعالجه هذه الخدمة لكتابة الردود كما توضح سياسة خصوصية cmux. يمكنك إيقاف ذلك من معلومات Chief."}},
@@ -60,7 +60,7 @@
     "mobile.chief.aiConsent.message.named": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "To answer, Chief sends what you write, attach or say to the third-party AI models that run it on your Mac: %@. They process it to write replies, as cmux's Privacy Policy describes. You can turn this off in Chief's info."}},
+        "en": {"stringUnit": {"state": "translated", "value": "Chief sends your messages, attachments and voice to third-party AI models (%@), per cmux's Privacy Policy. Turn it off in Chief's info."}},
         "de": {"stringUnit": {"state": "translated", "value": "Um zu antworten, sendet Chief, was du schreibst, anhängst oder sagst, an die KI-Modelle von Drittanbietern, die Chief auf deinem Mac ausführen: %@. Sie verarbeiten es, um Antworten zu schreiben, wie in der Datenschutzerklärung von cmux beschrieben. Du kannst das in Chiefs Info ausschalten."}},
         "fr": {"stringUnit": {"state": "translated", "value": "Pour répondre, Chief envoie ce que vous écrivez, joignez ou dites aux modèles d’IA tiers qui l’exécutent sur votre Mac : %@. Ils le traitent pour rédiger les réponses, comme le décrit la politique de confidentialité de cmux. Vous pouvez désactiver cela dans les infos de Chief."}},
         "ar": {"stringUnit": {"state": "translated", "value": "للرد، يرسل Chief ما تكتبه أو ترفقه أو تقوله إلى نماذج الذكاء الاصطناعي التابعة لجهات خارجية التي تشغّله على Mac الخاص بك: %@. وتعالجه لكتابة الردود كما توضح سياسة خصوصية cmux. يمكنك إيقاف ذلك من معلومات Chief."}},
