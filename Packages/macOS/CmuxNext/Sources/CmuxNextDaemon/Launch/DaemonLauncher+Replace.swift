@@ -74,15 +74,25 @@ extension DaemonLauncher {
     }
 
     /// ``ensure()`` for the endpoint provider, recording how it ended in ``ensureOutcome``.
+    /// Every copy of this launcher shares one ``LaunchGate`` (``EnsureOutcome/gate``): one ensure at a time, a
+    /// backoff after a failure however often the reconnect is woken, reset by a new binary file (RFD 0112).
     func ensureRecordingOutcome() async throws -> EnsureResult {
         do {
-            let ensured = try await ensure()
+            let ensured = try await ensureOutcome.gate.run(executable: configuration.binary, waits: true, classify: { error in
+                error is CancellationError ? nil : LaunchGate.classify(ensure: error)
+            }) {
+                try await ensure()
+            }
+            ensureOutcome.noteSocket(ensured.socket)
             ensureOutcome.note(nil, pid: ensured.pid)
             return ensured
         } catch {
             // A cancelled ensure (its connection torn down, or shutdown) says nothing about the owner.
             if !Task.isCancelled, !(error is CancellationError) {
                 let free = DaemonStartFailure.freeBytes(at: configuration.stateDirectory ?? configuration.runtimeBase)
+                // Whether a daemon answers on the owner's socket now: then nothing is drawn (``DaemonRecovery``).
+                let socket = ensureOutcome.socket ?? configuration.rememberedSocket
+                ensureOutcome.noteSocketAnswers(socket.map(DaemonSocketMemory.acceptsConnections) ?? false)
                 ensureOutcome.note(error, freeBytes: free)
             }
             throw error
@@ -137,11 +147,32 @@ public final class EnsureOutcome: Sendable {
         /// or an end of an earlier one that lands late changes nothing.
         var restoreEnsure: UInt64 = 0
         var restoringObserver: (@MainActor @Sendable () -> Void)?
+        /// The owner's socket from the last ensure that worked.
+        var socket: String?
+        /// A daemon accepted a connection on ``socket`` when the last ensure failed.
+        var socketAnswers = false
     }
 
     private let state = Mutex(State())
 
+    /// The launches of this owner (``LaunchGate``): one at a time, with a backoff after a failure.
+    public let gate = LaunchGate()
+
     public init() {}
+
+    /// The owner's socket from the last ensure that worked; nil before one.
+    public var socket: String? { state.withLock { $0.socket } }
+
+    /// A daemon accepted a connection on the owner's socket when the last ensure failed.
+    public var socketAnswers: Bool { state.withLock { $0.socketAnswers } }
+
+    func noteSocket(_ socket: String) {
+        state.withLock { $0.socket = socket; $0.socketAnswers = true }
+    }
+
+    func noteSocketAnswers(_ answers: Bool) {
+        state.withLock { $0.socketAnswers = answers }
+    }
 
     /// The last ensure failed as a stuck owner makes it fail; false after one that succeeded.
     public var ownerLooksStuck: Bool { state.withLock { $0.ownerLooksStuck } }
@@ -203,6 +234,8 @@ public final class EnsureOutcome: Sendable {
     /// Records how an ensure ended (nil: it succeeded, finding or starting the owner `pid`).
     /// `freeBytes`: the free space on the state's volume after a failure (nil: unknown).
     func note(_ error: (any Error)?, pid: Int32? = nil, freeBytes: UInt64? = nil) {
+        // An owner that is ready (a Restart's replace too) ends the gate's failures.
+        if error == nil { gate.served() }
         let stuck = error.map(DaemonLauncher.isStuckOwnerFailure) ?? false
         let failure = error.map { DaemonStartFailure($0, freeBytes: freeBytes) }
         let (observer, watch) = state.withLock { state -> ((@MainActor @Sendable () -> Void)?, UnresponsiveOwnerWatch?) in
