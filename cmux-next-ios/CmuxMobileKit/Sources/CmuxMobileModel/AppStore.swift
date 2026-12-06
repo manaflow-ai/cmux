@@ -360,21 +360,7 @@ public final class AppStore {
         if workspaceIndexRevision != workspacesRevision {
             var map: [String: Int] = [:]
             map.reserveCapacity(workspaceStorage.count)
-            if PerfTrial.storeIndex {
-                // Each id is read where its row is, last row first, so an id's first row is the
-                // one left standing. Walking the rows themselves copied each one (a workspace is
-                // a large value) and looked every id up twice: a few milliseconds of the main
-                // thread after each change of a 10,000-row list's shape.
-                workspaceStorage.withUnsafeBufferPointer { rows in
-                    var offset = rows.count
-                    while offset > 0 {
-                        offset -= 1
-                        map[rows[offset].id] = offset
-                    }
-                }
-            } else {
-                for (offset, workspace) in workspaceStorage.enumerated() where map[workspace.id] == nil { map[workspace.id] = offset }
-            }
+            for (offset, workspace) in workspaceStorage.enumerated() where map[workspace.id] == nil { map[workspace.id] = offset }
             workspaceIndex = map
             workspaceIndexRevision = workspacesRevision
         }
