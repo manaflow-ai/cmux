@@ -120,7 +120,7 @@ pub enum CaptureTarget {
 }
 
 /// Raw pixels from the desktop. The engine owns encoding (see [`crate::frame`]).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct RawFrame {
     pub width: u32,
     pub height: u32,
