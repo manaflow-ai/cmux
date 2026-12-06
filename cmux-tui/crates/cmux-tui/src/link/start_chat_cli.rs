@@ -377,6 +377,7 @@ struct PlanRequest {
 
 /// One `env_vars` entry of a plan request: a `value` or a `secret_ref` (a vault item name), never both.
 #[derive(serde::Deserialize, Debug, Clone, PartialEq, Eq)]
+// skew: strict a secret-bearing entry with a key this build doesn't know fails the plan, never starts a chat without it
 #[serde(deny_unknown_fields)]
 pub(super) struct PlanEnvVar {
     pub(super) name: String,
