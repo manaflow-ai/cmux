@@ -39,7 +39,8 @@ import WebKit
 
     private func showStop(_ view: WKWebView, _ shown: Bool) async throws {
         let script = shown
-            ? "const b = document.createElement('button'); b.id = 'stop'; b.setAttribute('aria-label', 'Stop response'); b.textContent = 'Stop'; document.getElementById('chat').append(b); true"
+            // In a function of its own: a page that shows its Stop twice declares `b` twice.
+            ? "(() => { const b = document.createElement('button'); b.id = 'stop'; b.setAttribute('aria-label', 'Stop response'); b.textContent = 'Stop'; document.getElementById('chat').append(b); return true })()"
             : "document.getElementById('stop')?.remove(); true"
         _ = try await view.evaluateJavaScript(script)
     }
