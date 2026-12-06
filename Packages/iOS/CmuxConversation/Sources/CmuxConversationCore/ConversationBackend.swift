@@ -78,6 +78,15 @@ public protocol ConversationBackend: AnyObject, Sendable {
     func sendScheduledNow(scheduledID: String) async throws -> ConversationMessage
 }
 
+/// A backend that reads the newest page while its session starts, in the same round trip, so the store's
+/// first page needs no read of its own. Only the store's first load after `.connected` takes it, once;
+/// `history` stays a fresh read for everyone else.
+public protocol ConversationOpeningPageBackend: ConversationBackend {
+    /// The newest `limit` messages read while the session started, or nil when there is none, it is
+    /// smaller than `limit` asks for, or a change came after it. A non-nil page is never returned twice.
+    func takeOpeningPage(limit: Int) async -> ConversationHistoryPage?
+}
+
 extension ConversationBackend {
     /// Backends without a conversation list reject list actions.
     public func updateListState(_ change: ConversationListStateChange) async throws -> ConversationInfo {

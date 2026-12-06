@@ -136,6 +136,16 @@ fn fake_chief(dir: &std::path::Path) {
                             }
                             out.push(serde_json::json!({"event": "terminal-registry-changed"}));
                         }
+                        // A history page of a long Chief: 100 messages, about 70 KB of JSON.
+                        Some("conversation-snapshot") if request["tail"] == 100 => {
+                            let messages: Vec<serde_json::Value> = (1..=100)
+                                .map(|seq| serde_json::json!({"id": format!("msg_{seq:026}"), "conversation": "conv_CHIEF",
+                                    "seq": seq, "author": "agent_mux", "created_at": "2026-12-04T20:00:00.000Z", "reactions": [],
+                                    "parts": [{"type": "text", "text": format!("Message {seq}: the nightly is green and two PRs wait for review. ").repeat(8)}]}))
+                                .collect();
+                            out.push(serde_json::json!({"id": request["id"], "ok": true, "data": {
+                                "conversation": {"id": "conv_CHIEF", "participants": [human, chief]}, "messages": messages}}));
+                        }
                         _ => out.push(serde_json::json!({"id": request["id"], "ok": true, "data": {"cmd": request["cmd"]}})),
                     }
                     for answer in out {
@@ -346,6 +356,35 @@ async fn next_line(channel: &mut Channel, buffer: &mut Vec<u8>) -> serde_json::V
     }
 }
 
+/// The next line or compressed line (`link_deflate` envelope) on a line channel: its JSON, its
+/// bytes on the wire, and whether it came as an envelope.
+async fn next_item(channel: &mut Channel, buffer: &mut Vec<u8>) -> (serde_json::Value, usize, bool) {
+    use std::io::Read as _;
+    loop {
+        if buffer.first() == Some(&0x00) && buffer.len() >= 9 {
+            let text = u32::from_be_bytes(buffer[1..5].try_into().unwrap()) as usize;
+            let deflated = u32::from_be_bytes(buffer[5..9].try_into().unwrap()) as usize;
+            if buffer.len() >= 9 + deflated {
+                let envelope: Vec<u8> = buffer.drain(..9 + deflated).collect();
+                let mut out = Vec::new();
+                flate2::read::DeflateDecoder::new(&envelope[9..]).read_to_end(&mut out).unwrap();
+                assert_eq!(out.len(), text);
+                assert_ne!(out.last(), Some(&b'\n'), "the newline stays out of the envelope");
+                return (serde_json::from_slice(&out).unwrap(), envelope.len(), true);
+            }
+        } else if buffer.first() != Some(&0x00)
+            && let Some(newline) = buffer.iter().position(|&b| b == b'\n')
+        {
+            let line: Vec<u8> = buffer.drain(..=newline).collect();
+            return (serde_json::from_slice(&line).unwrap(), line.len(), false);
+        }
+        match tokio::time::timeout(Duration::from_secs(10), channel.recv()).await.expect("in time") {
+            Some(ChannelEvent::Data(data)) => buffer.extend_from_slice(&data),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}
+
 /// Reads rd stream-carrier frames off a channel.
 #[derive(Default)]
 struct RdReader(cmux_rd_proto::StreamDeframer);
@@ -535,6 +574,33 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
     let events: Vec<_> = rest.iter().filter(|v| v.get("event").is_some()).collect();
     assert_eq!(events.len(), 1, "{rest:?}");
     assert_eq!(events[0]["conversation"], "conv_CHIEF");
+
+    // chief, compressed (`compression: deflate`): a history page comes as one envelope in place of
+    // its line, about a quarter of its size; a phone that does not ask reads the same line plain.
+    // Each channel lists first: the policy learns the Chief's conversation from the list's reply.
+    let list = Bytes::from_static(b"{\"id\":\"l\",\"cmd\":\"conversation-list\"}\n");
+    let page = Bytes::from_static(
+        b"{\"id\":\"p1\",\"cmd\":\"conversation-snapshot\",\"conversation\":\"conv_CHIEF\",\"tail\":100}\n",
+    );
+    let mut plain = link.open("chief", serde_json::json!({})).await.unwrap();
+    let mut plain_buffer = Vec::new();
+    plain.send(list.clone()).await.unwrap();
+    assert_eq!(next_item(&mut plain, &mut plain_buffer).await.0["id"], "l");
+    plain.send(page.clone()).await.unwrap();
+    let (plain_page, plain_bytes, plain_packed) = next_item(&mut plain, &mut plain_buffer).await;
+    assert!(!plain_packed, "an envelope for a phone that did not ask");
+    assert_eq!(plain_page["data"]["messages"].as_array().map(Vec::len), Some(100), "{plain_page}");
+    let mut packed = link.open("chief", serde_json::json!({"compression": "deflate"})).await.unwrap();
+    let mut packed_buffer = Vec::new();
+    packed.send(list).await.unwrap();
+    let (listed, _, list_packed) = next_item(&mut packed, &mut packed_buffer).await;
+    assert_eq!(listed["id"], "l");
+    assert!(!list_packed, "a small line stays a line on the compressed channel");
+    packed.send(page).await.unwrap();
+    let (packed_page, wire, was_packed) = next_item(&mut packed, &mut packed_buffer).await;
+    assert!(was_packed, "the history page came as a line");
+    assert_eq!(packed_page, plain_page);
+    assert!(wire * 3 < plain_bytes, "an envelope of {wire} bytes for a {plain_bytes}-byte line");
 
     // file
     let mut file = link
