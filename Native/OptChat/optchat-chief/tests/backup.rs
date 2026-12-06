@@ -66,8 +66,10 @@ fn setup() -> Setup {
 }
 
 fn init_bare(bare: &Path) {
+    // Stock git, as on the CI runners: a new repository's first branch is
+    // `master` unless the machine's own config says otherwise.
     let out = Command::new("git")
-        .args(["init", "-q", "--bare"])
+        .args(["-c", "init.defaultBranch=master", "init", "-q", "--bare"])
         .arg(bare)
         .output()
         .unwrap();
