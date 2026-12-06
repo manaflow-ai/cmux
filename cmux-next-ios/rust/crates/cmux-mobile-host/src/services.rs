@@ -122,8 +122,15 @@ pub async fn serve(
         "acpmux" => acpmux(&config, &peer, &args, &sender, receiver).await,
         "cloud-directory" => cloud_directory(&sender, &args).await,
         "cloud-acpmux" => cloud_acpmux(&sender, receiver, &args).await,
-        "file" => file(&config, &args, &sender, false).await,
-        "file-preview" => file(&config, &args, &sender, true).await,
+        "file" => file(&config, &args, &sender, false, false).await,
+        "file-preview" => {
+            // A phone the person let browse this Mac's folders previews any file of
+            // them (folders.rs `confine_file`), not only the workspace folders'.
+            let identity = link.peer().map(|(_, key)| key);
+            let asker = crate::folders::Asker { phone: &peer.device_id, identity_key: identity.as_deref() };
+            let granted = machine_grants.is_none() && crate::folders::phone_holds_grant(&asker);
+            file(&config, &args, &sender, true, granted).await
+        }
         "upload" => upload(&config, &peer, &args, &sender, receiver).await,
         "version" => version(&config, &sender).await,
         "machine" => {
@@ -137,6 +144,12 @@ pub async fn serve(
         "browser" => crate::browser::serve(&config.browser, &*config, &peer, &args, &sender, receiver).await,
         "surface" => crate::surface::serve(&config.surface, &*config, &peer, &args, &sender, receiver).await,
         "localhost" => crate::localhost::serve(&args, &sender, receiver).await,
+        // The Mac's folders, to a phone the person allowed on it (folders.rs).
+        "folders" => {
+            let identity = link.peer().map(|(_, key)| key);
+            let asker = crate::folders::Asker { phone: &peer.device_id, identity_key: identity.as_deref() };
+            crate::folders::serve(asker, &args, &sender).await
+        }
         // A browser tab's sign-ins for its own site, on the person's action (site_data.rs).
         "site-data" => {
             let (socket, query) = (config.daemon_socket(), crate::site_data::tabs_query());
@@ -253,6 +266,9 @@ pub fn capabilities(config: &ServiceConfig) -> Vec<&'static str> {
     // `site-data-switch-v1` once the app reported the person's switch, and
     // `site-data-handoff-v1` while it is on (site_data.rs).
     out.extend_from_slice(crate::site_data::capabilities());
+    // `folders-switch-v1` once the app reported Let iPhones Browse Folders, and
+    // `folders-v1` while it is on (folders.rs).
+    out.extend_from_slice(crate::folders::capabilities());
     out
 }
 
@@ -1667,11 +1683,15 @@ async fn file(
     args: &Value,
     sender: &ChannelSender,
     preview_metadata: bool,
+    folder_grant: bool,
 ) -> Result<(), Refusal> {
     let requested = args
         .get("path")
         .and_then(Value::as_str)
         .ok_or_else(|| Refusal::new("bad_request", "missing path"))?;
+    // How the opened file is checked again: inside these roots, or (a phone with the
+    // folder grant) inside the folder scope.
+    let mut granted_scope = None;
     let (resolved, roots) = match confine(&config.file_roots, Path::new(requested)) {
         Ok(resolved) => (resolved, config.file_roots.clone()),
         Err(refusal) if refusal.code == "forbidden" => {
@@ -1681,7 +1701,16 @@ async fn file(
             };
             let folders = daemon_folders(config).await.unwrap_or_default();
             let roots = shared_file_roots(&config.file_roots, folders, &home);
-            (confine(&roots, Path::new(requested))?, roots)
+            match confine(&roots, Path::new(requested)) {
+                Ok(resolved) => (resolved, roots),
+                Err(refusal) if refusal.code == "forbidden" && folder_grant => {
+                    let scope = crate::folders::Scope::current()?;
+                    let resolved = crate::folders::confine_file(&scope, requested)?;
+                    granted_scope = Some(scope);
+                    (resolved, Vec::new())
+                }
+                Err(refusal) => return Err(refusal),
+            }
         }
         Err(refusal) => return Err(refusal),
     };
@@ -1695,7 +1724,10 @@ async fn file(
         .map_err(|_| Refusal::new("not_found", "cannot open"))?;
     // A path component swapped for a symlink between the check and the open would
     // escape the roots: check again where the open descriptor really points.
-    confine_open(&roots, &file)?;
+    match &granted_scope {
+        Some(scope) => crate::folders::confirm_opened(scope, &file)?,
+        None => confine_open(&roots, &file)?,
+    }
     let metadata = file.metadata().await.map_err(|_| Refusal::new("not_found", "cannot stat"))?;
     if !metadata.is_file() {
         return Err(Refusal::new("bad_request", "not a regular file"));

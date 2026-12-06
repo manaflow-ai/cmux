@@ -3,7 +3,7 @@ import { useExperimentSwitch } from "../../../experiments/switches";
 import { gatedPlaceModes } from "../autoCloudLab";
 import { useAutoCloudLab } from "../chatDisplay";
 import { useHeaderState } from "../header/headerState";
-import { useCloudV2Place } from "../cloudV2Place";
+import { useCloudV2Place, type CloudV2Chat } from "../cloudV2Place";
 import { placeActions } from "../place/usePlace";
 import { CLOUD_TOGGLE_SWITCH } from "./hybridModel";
 import type { SessionInfoCloudControl } from "./SessionInfoCloud";
@@ -18,12 +18,24 @@ import type { SessionInfoCloudControl } from "./SessionInfoCloud";
 export function useSessionInfoCloud(
   session: string | undefined,
   say?: (text: string) => void,
+  own?: CloudV2Chat,
 ): SessionInfoCloudControl | undefined {
   const toggle = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
   const header = useHeaderState();
   const lab = useAutoCloudLab();
   // Cloud v2 (cloudV2Place.ts): the bridge's word of where the chat runs and the move the page runs for it.
-  const place = useCloudV2Place(header.place, session, lab);
+  // `own`: the chat on screen as its summary says it, so a bridge chat never reads the app's place.
+  const ownBridge = own?.onBridge === true;
+  const ownPlace = own?.moved?.place;
+  const ownPolicy = own?.moved?.policy;
+  const ownChat = useMemo<CloudV2Chat | undefined>(
+    () =>
+      ownBridge
+        ? { onBridge: true, ...(ownPlace && ownPolicy ? { moved: { place: ownPlace, policy: ownPolicy } } : {}) }
+        : undefined,
+    [ownBridge, ownPlace, ownPolicy],
+  );
+  const place = useCloudV2Place(header.place, session, lab, ownChat);
   return useMemo(() => {
     if (!place || !session) return undefined;
     // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts): off, its choice is not offered.

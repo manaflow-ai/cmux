@@ -378,9 +378,17 @@ public enum HomeToast: Equatable, Sendable {
     case macOffline
     case unreachable
     case refreshFailed
+    /// The kept rows show while the Mac's list is on its way (``HomeListNote/updating``), and have
+    /// for ``QuietStatusGate/threshold``: "Updating…", in this same toast (Aziz, 2026-12-05: "the
+    /// updating chip below is redundant ui", the capsule that floated over the tab bar). It has
+    /// nothing to tap, so a quick read shows nothing; a connection toast wins over it (one toast at
+    /// a time: "Reconnecting…" says more than "Updating…"), and a pull's wheel replaces it.
+    case updating
 
-    public static func make(status: HomeConnectionStatus?, keptRowsShow: Bool, pulling: Bool) -> HomeToast? {
-        guard let status, keptRowsShow else { return nil }
+    /// `updating`: the kept rows' update has run for ``QuietStatusGate/threshold`` (Home's gate).
+    public static func make(status: HomeConnectionStatus?, keptRowsShow: Bool, pulling: Bool, updating: Bool = false) -> HomeToast? {
+        guard keptRowsShow else { return nil }
+        guard let status else { return updating && !pulling ? .updating : nil }
         if status.isRetrying, !pulling { return .reconnecting }
         switch status.kind {
         case .macOffline: return .macOffline
@@ -487,8 +495,8 @@ public final class MacHomeFeed {
 
     #if DEBUG
     /// The list scroll rig (verify/listperf/): `count` rows shaped like a busy Mac's Home
-    /// (four pinned, some Chiefs working, long Markdown previews), with no link.
-    public func seedStressRows(count: Int, macID: String) {
+    /// (the first `pinned` pinned, some Chiefs working, long Markdown previews), with no link.
+    public func seedStressRows(count: Int, macID: String, pinned: Int = 4) {
         let stamp = ISO8601DateFormatter()
         let kinds = ["chief", "direct", "channel", "group"]
         setRows((0..<count).compactMap { (index: Int) -> MacHomeRow? in
@@ -504,7 +512,7 @@ public final class MacHomeFeed {
                 wire["chief"] = "chief-\(index)"
                 wire["chief_state"] = index % 12 == 0 ? "working" : "idle"
             }
-            wire["pinned"] = index < 4
+            wire["pinned"] = index < pinned
             wire["pin_position"] = index
             return MacHomeRow.pooled(wire: wire)
         }, complete: true)
@@ -514,12 +522,27 @@ public final class MacHomeFeed {
     /// The `retry-home-failed` demo: the last read failed on a live link.
     public func setProblemForDemo(_ text: String) { problem = text }
 
+    /// The `updating-home` demo: `count` rows kept from an earlier read show while the Mac's list
+    /// is on its way (``isShowingKeptRows``), until ``answerKeptRowsForDemo()``.
+    public func seedKeptRowsForDemo(count: Int, macID: String) {
+        seedStressRows(count: count, macID: macID)
+        isShowingKeptRows = true
+    }
+
+    /// The Mac's list answered: the rows on screen are its own now.
+    public func answerKeptRowsForDemo() { isShowingKeptRows = false }
+
     /// New Message's demo (verify/new-message): a Mac's Home with its Chief, two more Chiefs and
     /// a few other conversations, with no link.
-    public func seedNewMessageRows(macID: String, macChief: String? = nil) {
+    /// `moreChiefs` adds that many Chiefs after them, for a list that scrolls under New Message's bars.
+    public func seedNewMessageRows(macID: String, macChief: String? = nil, moreChiefs: Int = 0) {
         let chiefRow = macChief ?? "conv-mac-chief"
         let stamp = ISO8601DateFormatter()
-        let rows: [(id: String, kind: String, name: String, chief: String?, minutes: Double, preview: String)] = [
+        let more = (0..<moreChiefs).map { index in
+            (id: "conv-chief-\(index + 1)", kind: "chief", name: "Chief \(index + 1)", chief: Optional("agent_chief_\(index + 1)"),
+             minutes: Double(120 + index * 37), preview: "Standing by.")
+        }
+        let rows: [(id: String, kind: String, name: String, chief: String?, minutes: Double, preview: String)] = more + [
             (chiefRow, "chief", "Chief", "agent_mux", 4, "The nightly is green. Two flaky tests were retried."),
             ("conv-builder", "chief", "Builder", "agent_builder", 52, "I opened the release branch and bumped the version."),
             ("conv-reviewer", "chief", "Reviewer", "agent_reviewer", 60 * 26, "Three PRs are waiting for your review."),
