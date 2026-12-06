@@ -41,7 +41,9 @@ jobs:
     # Linux runner expression absorb overflow instead of consuming hosted
     # capacity.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 5
+    # On the shared cmux-linux pool (no overflow runners) its steps run about 3x slower than on the
+    # last green run: the pool took 214-333 s and one step 87 s (was 40 s), so 5 min cancelled it mid-run.
+    timeout-minutes: 12
     permissions:
       contents: read
     steps:
