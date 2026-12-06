@@ -40,7 +40,11 @@ async fn watch_setup() -> (Arc<Hub>, TestClient, std::path::PathBuf) {
     let store = acpmux::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     let hub = Hub::new(cfg, store);
     std::fs::create_dir_all(root.join("project")).unwrap();
-    hub.set_harness_homes(HarnessHomes { claude: root.join("claude"), codex: root.join("codex") });
+    hub.set_harness_homes(HarnessHomes {
+        claude: root.join("claude"),
+        codex: root.join("codex"),
+        antigravity: root.join("antigravity"),
+    });
     let c = connect(&hub).await;
     (hub, c, root)
 }
@@ -249,6 +253,70 @@ async fn taking_over_a_watched_chat_lets_it_run_the_conversation() {
     until_prompts(&hub, &sid, 1).await;
     let taken = c.request("_acpmux/watch_take_over", json!({"sessionId": sid})).await.unwrap();
     assert!(taken["watching"].is_null(), "{taken}");
+    let r = c.request(method::SESSION_PROMPT, prompt(&sid, "carry on", None)).await.unwrap();
+    assert_eq!(r["stopReason"], "end_turn", "{r}");
+    assert_eq!(prompts(&hub, &sid), ["earlier", "carry on"]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// One tab: Switch to Chat on the terminal a chat's own hand-off opened ends that terminal's
+/// agent also for a chat that could follow it (Codex, Claude Code), so the chat is the only
+/// process on the conversation, then the chat runs it. The app names the process
+/// (`endsTerminal`), and only the family's own program is ever ended: any other process is
+/// refused and left running, and the chat keeps watching.
+#[tokio::test]
+async fn a_chat_that_follows_its_terminal_ends_the_agent_the_app_names_and_takes_over() {
+    let (hub, mut c, root) = watch_setup().await;
+    let id = uuid::Uuid::now_v7().to_string();
+    let rollout =
+        root.join(format!("codex/sessions/2026/10/18/rollout-2026-10-18T09-00-00-{id}.jsonl"));
+    std::fs::create_dir_all(rollout.parent().unwrap()).unwrap();
+    append(
+        &rollout,
+        &[
+            json!({"type": "session_meta", "payload": {"id": id, "cwd": root.join("project")}}),
+            codex_event("user_message", "earlier"),
+        ],
+    );
+    backdate(&rollout);
+    let s = c.request(method::SESSION_NEW, watch("fakecodex", &id)).await.unwrap();
+    let sid = s["sessionId"].as_str().unwrap().to_owned();
+    until_prompts(&hub, &sid, 1).await;
+    // A process the test names as the terminal's program: a script of that name that waits on a
+    // pipe nobody writes, with no child process (`/bin/sh <dir>/<name>`).
+    let terminal = |name: &str| {
+        let dir = root.join("terminal-bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join(name);
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nmkfifo \"$0.wait\" 2>/dev/null\nread _ < \"$0.wait\"\n",
+        )
+        .unwrap();
+        std::process::Command::new("/bin/sh").arg(&script).spawn().unwrap()
+    };
+    let ends = |child: &std::process::Child| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+        json!({"pid": child.id(), "seenMs": u64::try_from(now.as_millis()).unwrap()})
+    };
+    let mut other = terminal("vim");
+    let refused = c
+        .request("_acpmux/watch_take_over", json!({"sessionId": sid, "endsTerminal": ends(&other)}))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("does not run this codex conversation"), "{refused}");
+    assert!(other.try_wait().unwrap().is_none(), "a process that is not the agent was ended");
+    assert!(hub.resolve(&sid).unwrap().meta().watching.is_some());
+    other.kill().unwrap();
+    let _ = other.wait();
+
+    let mut codex = terminal("codex");
+    let taken = c
+        .request("_acpmux/watch_take_over", json!({"sessionId": sid, "endsTerminal": ends(&codex)}))
+        .await
+        .unwrap();
+    assert!(taken["watching"].is_null(), "{taken}");
+    assert!(codex.try_wait().unwrap().is_some(), "the terminal's agent still runs");
     let r = c.request(method::SESSION_PROMPT, prompt(&sid, "carry on", None)).await.unwrap();
     assert_eq!(r["stopReason"], "end_turn", "{r}");
     assert_eq!(prompts(&hub, &sid), ["earlier", "carry on"]);
@@ -464,6 +532,8 @@ async fn a_chat_released_mid_turn_finishes_its_turn_then_follows_the_terminal() 
     assert_eq!(released["session"]["watching"], "claude", "{released}");
     assert_eq!(released["resume"]["argv"], json!(["claude", "--resume", asid]), "{released}");
     assert_eq!(released["resume"]["cwd"], json!(project), "{released}");
+    // Claude Code's own start hook names its session: the resume reports nothing itself.
+    assert!(released["resume"].get("report").is_none(), "{released}");
     let k = kinds(&hub, &sid);
     assert!(!k.iter().any(|k| k == "turn_cancelled"), "the turn was not cut: {k:?}");
     // The terminal runs it now: what it appends shows in the same chat.
@@ -535,6 +605,9 @@ async fn an_idle_chat_is_released_at_once() {
     let released = c.request("_acpmux/release_to_watch", json!({"sessionId": sid})).await.unwrap();
     took.push(asked.elapsed());
     assert_eq!(released["session"]["watching"], "claude", "{released}");
+    // The hand-off stopped the chat's agent on purpose: its exit never reads as a crash.
+    let k = kinds(&hub, &sid);
+    assert!(k.iter().any(|k| k == "stopped") && !k.iter().any(|k| k == "exited"), "{k:?}");
     // Again: already watching, nothing holds it, so the same answer.
     let again = c.request("_acpmux/release_to_watch", json!({"sessionId": sid})).await.unwrap();
     assert_eq!(again["resume"], released["resume"]);

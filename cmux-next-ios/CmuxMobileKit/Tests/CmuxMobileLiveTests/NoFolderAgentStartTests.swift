@@ -34,7 +34,9 @@ import Testing
 
     /// `answers`: whether the Mac's phone lane answers `workspace.agent_start.get` (an older one
     /// refuses it as not available to a phone).
-    nonisolated static func daemon(_ seen: Seen, answers: Bool) -> MockMacLink {
+    /// `unanswered`: how many `workspace.agent_start.get` questions go without a reply first (a
+    /// slow Mac or a lost line).
+    nonisolated static func daemon(_ seen: Seen, answers: Bool, unanswered: Int = 0) -> MockMacLink {
         MockMacLink { _, data in
             data.split(separator: 0x0A).compactMap { request -> Data? in
                 guard let object = try? JSONSerialization.jsonObject(with: Data(request)) as? [String: Any],
@@ -42,6 +44,8 @@ import Testing
                 seen.daemon(object)
                 let line: String
                 if let operation = object["operation"] as? String {
+                    let asked = seen.daemonLines.filter { $0["operation"] as? String == "workspace.agent_start.get" }.count
+                    if operation == "workspace.agent_start.get", asked <= unanswered { return nil }
                     if operation == "workspace.agent_start.get", answers {
                         line = #"{"protocol":"cmux.protocol/2","type":"response","id":"\#(id)","ok":true,"result":{"kind":"agent_home","cwd":"\#(agentHome)","agent_home":"\#(agentHome)"}}"#
                     } else {
@@ -86,13 +90,13 @@ import Testing
     final class Hold: @unchecked Sendable { var hub: AcpmuxHub? }
     let hold = Hold()
 
-    func connected(_ seen: Seen, answers: Bool) async throws -> (LiveWorkspaceCreationBackend, Workspace) {
+    func connected(_ seen: Seen, answers: Bool, unanswered: Int = 0) async throws -> (LiveWorkspaceCreationBackend, Workspace) {
         let controller = LinkController(transport: .wireGuard, dialer: MockDialer(fail: false), accessToken: { _ in "t" })
         controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
         for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
-        await sync.bind(try await Self.daemon(seen, answers: answers).openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
+        await sync.bind(try await Self.daemon(seen, answers: answers, unanswered: unanswered).openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
         let hub = AcpmuxHub()
         await hub.bind(try await Self.acpmux(seen).openChannel(service: "acpmux", args: [:]))
         hold.hub = hub
@@ -132,6 +136,28 @@ import Testing
             #expect(!error.message.localizedCaseInsensitiveContains("terminal"))
         }
         #expect(!seen.acpmuxCalls.contains { $0.0 == "session/new" })
+    }
+
+    /// A current Mac that is slow to answer the folder question (it went unanswered in time): the
+    /// phone asks again and the chat starts in the Mac's folder, never "update cmux" (I17: a
+    /// timeout read as an older Mac refused the new chat).
+    @Test func aFolderQuestionTheMacLeftUnansweredIsAskedAgain() async throws {
+        let seen = Seen()
+        let (backend, workspace) = try await connected(seen, answers: true, unanswered: 1)
+        backend.startFolderDeadline = .milliseconds(300)
+        let tab = try await backend.createTab(.agent(AgentChatStart()), in: workspace)
+        #expect(tab.id == "s11")
+        #expect(seen.daemonLines.filter { $0["operation"] as? String == "workspace.agent_start.get" }.count == 2)
+        let new = try #require(seen.acpmuxCalls.first { $0.0 == "session/new" })
+        #expect(new.1["cwd"] as? String == Self.agentHome)
+    }
+
+    /// The older Mac's refusal is an answer: asked once, not again.
+    @Test func anOlderMacsRefusalIsAskedOnce() async throws {
+        let seen = Seen()
+        let (backend, workspace) = try await connected(seen, answers: false)
+        _ = try? await backend.createTab(.agent(AgentChatStart()), in: workspace)
+        #expect(seen.daemonLines.filter { $0["operation"] as? String == "workspace.agent_start.get" }.count == 1)
     }
 
     @Test func onlyAnAbsoluteFolderInTheAnswerIsUsed() {

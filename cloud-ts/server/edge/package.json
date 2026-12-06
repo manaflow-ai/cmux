@@ -1,0 +1,17 @@
+{
+  "name": "@cloud-ts/edge",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun scripts/dev.ts",
+    "build:web": "bun scripts/build-web.ts",
+    "check": "bun scripts/build-web.ts && wrangler deploy --dry-run --outdir dist/worker",
+    "deploy": "bun scripts/build-web.ts && wrangler deploy",
+    "deploy:staging": "bun scripts/build-web.ts && wrangler deploy --name cloud-ts-control-staging",
+    "test": "bun test test",
+    "bench": "bun scripts/bench.ts"
+  },
+  "devDependencies": {
+    "wrangler": "4.139.0"
+  }
+}

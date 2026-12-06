@@ -1,4 +1,4 @@
-# Leo, 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge". cmux#67167
+# Leo, 2026-11-29: "this is lint level stuff you would've seen block scompiles and thereforeshouldnt merge". cmux#67167
 # put a main-actor static in @Test(arguments:) and feat-cmux-next's CmuxNextAppTests did not compile for 3 h 45 min:
 # the only check that compiles a pull request's test targets (fleet test-compile) runs once at the ready-to-land
 # label, and the head that merged was pushed after it. This reads the source in seconds on every Swift test change and
