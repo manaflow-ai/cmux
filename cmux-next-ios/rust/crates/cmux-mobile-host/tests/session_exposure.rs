@@ -114,6 +114,7 @@ async fn fixture(initial: SessionExposure) -> Fixture {
         default_session: "main".into(),
         default_socket: None,
         file_roots: Vec::new(),
+        video_roots: Vec::new(),
         acpmux: AcpmuxTarget::Fixed { url: acpmux_url, token: Some("acp-token".into()) },
         pairing: None,
         agent_tab_host: None,
