@@ -53,7 +53,7 @@ public final class ChiefBenchRunner {
         Task {
             while let command = nextCommand() {
                 await run(command)
-                writeState(ack: command["id"] as? Int ?? consumed)
+                writeState(ack: command["id"] as? Int ?? consumed, head: await backend?.head())
             }
             working = false
         }
@@ -76,7 +76,8 @@ public final class ChiefBenchRunner {
             recorder.begin(command["name"] as? String ?? "phase", still: flag("still"), traced: flag("trace"))
         case "end":
             await drain()
-            guard let phase = recorder.end() else { return }
+            guard var phase = recorder.end() else { return }
+            if let head = await backend?.head(), let newest = phase.newestSeqEnd { phase.behindAtEnd = max(0, head - newest) }
             phases.append(phase)
             if let channel, !recorder.trace.isEmpty {
                 try? recorder.trace.joined(separator: "\n").write(toFile: "\(channel).\(phase.name).trace.jsonl", atomically: true, encoding: .utf8)
@@ -114,8 +115,9 @@ public final class ChiefBenchRunner {
         case "deep":
             await deep(pages: int("pages", 20), newer: flag("newer"))
         case "bottom":
+            // The newest message at once, as a send brings the reader there.
             recorder.scriptedScrollUntil = CACurrentMediaTime() + 0.1
-            controller?.benchScroll(byScreens: 1_000_000, animated: false)
+            controller?.benchJumpToNewest()
         case "type":
             // Typed in the app, a key at a time: XCTest's own typing snapshots the app between
             // keys, on the main thread the phase measures.
@@ -147,26 +149,31 @@ public final class ChiefBenchRunner {
     }
 
     /// Reads `pages` pages into history as fast as they land: to the loaded window's edge, wait
-    /// for the page, again. `newer`: back toward the newest message the same way.
+    /// until the transcript shows the page, again. `newer`: back toward the newest message the
+    /// same way. Ends early at the conversation's first or newest message.
     private func deep(pages: Int, newer: Bool) async {
         for _ in 0..<pages {
             guard let controller else { return }
             let before = controller.benchFrame()
-            recorder.scriptedScrollUntil = CACurrentMediaTime() + 0.05
-            controller.benchScroll(byScreens: newer ? 1_000_000 : -1_000_000, animated: false)
-            // The page lands when the window's edge moves; an edge that stays is the end.
+            if newer ? controller.benchIsAtNewest && before.gapToBottom < 1 : before.rowsOldestSeq == 1 { return }
+            // The page is in the store before its measured rows are applied, and a scroll made
+            // while they are measured asks for nothing: scroll to the edge until the rows move.
             let deadline = CACurrentMediaTime() + 3
             var moved = false
             while !moved, CACurrentMediaTime() < deadline {
+                recorder.scriptedScrollUntil = CACurrentMediaTime() + 0.05
+                controller.benchScroll(byScreens: newer ? 1_000_000 : -1_000_000, animated: false)
                 try? await Task.sleep(for: .milliseconds(16))
                 let now = controller.benchFrame()
-                moved = !now.olderLoading && (newer ? now.newestSeq != before.newestSeq : now.oldestSeq != before.oldestSeq)
+                moved = newer ? now.rowsNewestSeq != before.rowsNewestSeq : now.rowsOldestSeq != before.rowsOldestSeq
+                if newer, controller.benchIsAtNewest, now.gapToBottom < 1 { break }
             }
             if !moved { return }
         }
     }
 
-    private func writeState(ack: Int) {
+    /// `head`: the number of the bench Chief's newest message.
+    private func writeState(ack: Int, head: Int? = nil) {
         guard let channel else { return }
         let frame = controller?.benchFrame()
         var state: [String: Any] = ["ack": ack, "phases": phases.count, "recording": recorder.isRecording]
@@ -178,12 +185,14 @@ public final class ChiefBenchRunner {
             if let oldest = frame.oldestSeq { state["oldest"] = oldest }
             if let newest = frame.newestSeq { state["newest"] = newest }
         }
+        if let controller { state["atNewest"] = controller.benchIsAtNewest }
+        if let head { state["head"] = head }
         guard let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) else { return }
         try? data.write(to: URL(fileURLWithPath: channel + ".state"), options: .atomic)
     }
 
     private struct Result: Encodable {
-        var schema = 1
+        var schema = 2
         var config: [String: Int]
         var device: [String: String]
         var limits: [String: Int]
@@ -215,7 +224,19 @@ public final class ChiefBenchRunner {
     /// The caps the conversation promises, written beside the numbers so the summary can hold
     /// the run to them.
     static var limits: [String: Int] {
-        ["windowTrimThreshold": ConversationStore.windowTrimThreshold, "windowKeepCount": ConversationStore.windowKeepCount]
+        // The window: its trim threshold, plus the page that lands before the trim that follows it
+        // (and the same again for a page already on its way). The kept-history copies: the window,
+        // the newest messages kept beside it, the batch the cache lets go at a time, and the
+        // snapshot a relaunch shows.
+        let page = ChiefSession.shared.store.pageSize
+        return [
+            "windowTrimThreshold": ConversationStore.windowTrimThreshold,
+            "windowKeepCount": ConversationStore.windowKeepCount,
+            "windowCap": ConversationStore.windowTrimThreshold,
+            "windowSlack": 2 * page,
+            "keptCap": ConversationStore.windowTrimThreshold + 2 * page + 2 * 100
+                + 256 + ConversationTranscriptCache.limit,
+        ]
     }
 }
 #endif

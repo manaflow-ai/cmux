@@ -14,26 +14,7 @@ import XCTest
 ///
 /// No element query runs inside a measured phase (a query snapshots the app on its main thread):
 /// touches go to coordinates, and typing is the runner's.
-final class ChiefBenchUITests: XCTestCase {
-    /// The history every scenario opens on (`TEST_RUNNER_CMUX_CHIEF_BENCH_HISTORY` overrides).
-    private var history: Int { Int(ProcessInfo.processInfo.environment["CMUX_CHIEF_BENCH_HISTORY"] ?? "") ?? 20_000 }
-    /// The largest distance a row may move under a reader who is not scrolling (pt).
-    private let shiftBar = 0.5
-
-    /// The app under test; `launch` makes it (an `XCUIApplication` is the main actor's).
-    private var app: XCUIApplication!
-    private var channel = ""
-    private var nextID = 0
-
-    override func setUp() {
-        continueAfterFailure = true
-        XCUIDevice.shared.orientation = .portrait
-    }
-
-    override func tearDown() {
-        removeChannel()
-    }
-
+final class ChiefBenchUITests: ChiefBenchCase {
     // MARK: Scenarios
 
     /// Open: a first open on a long history, the same conversation opened again, and a relaunch
@@ -159,7 +140,7 @@ final class ChiefBenchUITests: XCTestCase {
         send("begin", ["name": "after-rest", "still": true])
         pause(2)
         send("end")
-        judge(try finish("streaming"), still: ["after-rest"])
+        judge(try finish("streaming"), still: ["after-rest"], following: ["stream-one", "stream-bulk"])
     }
 
     /// A reader in history while Chief streams and bursts: nothing on screen may move while they
@@ -239,7 +220,7 @@ final class ChiefBenchUITests: XCTestCase {
         pause(1.5)
         send("end")
         shot("keyboard-down")
-        judge(try finish("keyboard"), still: [])
+        judge(try finish("keyboard"), still: [], following: ["keyboard-stream"])
     }
 
     /// Every state, light and dark, for the report: empty, short, a long history, a streaming
@@ -292,13 +273,88 @@ final class ChiefBenchUITests: XCTestCase {
             removeChannel()
         }
     }
+}
+
+/// The flow `chief-conversation-window-bounded` (FlowSuite): a short run of the same rig that
+/// fails on what no host changes. A reader goes far enough up a long conversation for the newest
+/// side to leave memory, holds still while messages arrive and replies stream, comes back down
+/// through pages read from the phone's history, and returns to the newest message. The window
+/// and the kept-history copies stay within their caps throughout, no row moves under the still
+/// reader, and the conversation ends on its newest message.
+final class ChiefConversationBoundUITests: ChiefBenchCase {
+    @MainActor
+    func testAReaderFarUpStaysBoundedAndStill() throws {
+        defer { app?.terminate() }
+        try launch(fresh: true, history: 6_000)
+        send("open")
+        pause(2.5)
+        send("begin", ["name": "bound-older"])
+        send("deep", ["pages": 44], timeout: 120)
+        send("end")
+        // Off the window's edge, as a reader rests: nothing may move from here.
+        send("scroll", ["screens": 3, "times": 1])
+        pause(1.5)
+        let far = try XCTUnwrap(state(), "the runner's state")
+        XCTAssertEqual(far["atNewest"] as? Bool, false, "44 pages up, the newest side left memory (state \(far))")
+        send("begin", ["name": "bound-reading", "trace": true])
+        send("burst", ["count": 50, "times": 6, "gapMs": 100, "wait": true], timeout: 60)
+        send("stream", ["runs": 4, "words": 200, "wps": 400, "wait": true], timeout: 60)
+        pause(1)
+        send("end")
+        shot("bound-reading")
+        send("begin", ["name": "bound-newer"])
+        send("deep", ["pages": 80, "newer": true], timeout: 120)
+        pause(1)
+        send("end")
+        shot("bound-returned")
+        let back = try XCTUnwrap(state(), "the runner's state")
+        XCTAssertEqual(back["atNewest"] as? Bool, true, "back down, the window holds the newest message again (state \(back))")
+        XCTAssertEqual(back["newest"] as? Int, back["head"] as? Int, "the newest row is the conversation's newest message (state \(back))")
+        // A second trip up, then the jump a send or the scroll-to-bottom button makes.
+        send("deep", ["pages": 44], timeout: 120)
+        send("begin", ["name": "bound-jump"])
+        send("bottom")
+        pause(2)
+        send("end")
+        shot("bound-jumped")
+        let jumped = try XCTUnwrap(state(), "the runner's state")
+        XCTAssertEqual(jumped["atNewest"] as? Bool, true, "the jump shows the newest messages (state \(jumped))")
+        XCTAssertEqual(jumped["newest"] as? Int, jumped["head"] as? Int, "the jump ends on the conversation's newest message (state \(jumped))")
+        XCTAssertEqual(jumped["pinned"] as? Bool, true, "the jump leaves the reader following the newest message (state \(jumped))")
+        judge(try finish("bound"), still: [], reader: ["bound-reading"])
+    }
+}
+
+/// What the bench's test classes share: the channel to the app's runner, touches, captures and
+/// the judging of a result.
+class ChiefBenchCase: XCTestCase {
+    /// The history every scenario opens on (`TEST_RUNNER_CMUX_CHIEF_BENCH_HISTORY` overrides).
+    var history: Int { Int(ProcessInfo.processInfo.environment["CMUX_CHIEF_BENCH_HISTORY"] ?? "") ?? 20_000 }
+    /// The largest distance a row may move under a reader who is not scrolling (pt).
+    let shiftBar = 0.5
+
+    /// The app under test; `launch` makes it (an `XCUIApplication` is the main actor's).
+    var app: XCUIApplication!
+    var channel = ""
+    var nextID = 0
+
+    override func setUp() {
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    override func tearDown() {
+        removeChannel()
+    }
 
     // MARK: Judging
 
     /// Holds a scenario to what no host changes: `still` phases may not move a row at all,
-    /// `reader` phases may not move one under a reader who is not scrolling, and the window and
-    /// the kept-history copies stay within their caps in every phase.
-    private func judge(_ result: [String: Any], still: [String], reader: [String] = []) {
+    /// `reader` phases may not move one under a reader who is not scrolling, in `following`
+    /// phases (the reader rests on the newest message while a reply streams) the streaming
+    /// reply stays clear of the newest message, and the window and the kept-history copies stay
+    /// within their caps in every phase.
+    func judge(_ result: [String: Any], still: [String], reader: [String] = [], following: [String] = []) {
         let limits = result["limits"] as? [String: Int] ?? [:]
         let cap = limits["windowCap"] ?? limits["windowTrimThreshold"] ?? 1500
         // A page may land before the trim that follows it.
@@ -311,15 +367,25 @@ final class ChiefBenchUITests: XCTestCase {
                 XCTAssertLessThanOrEqual(number("readerShiftMax"), shiftBar, "\(name): an update moved a row \(number("readerShiftMax")) pt for a reader not at the bottom")
                 XCTAssertLessThanOrEqual(number("rigidShiftMax"), shiftBar, "\(name): rows moved \(number("rigidShiftMax")) pt against each other")
             }
+            if still.contains(name) {
+                XCTAssertEqual(number("behindAtEnd"), 0, "\(name): at rest the transcript was \(Int(number("behindAtEnd"))) messages behind what Chief had sent")
+            }
+            if following.contains(name) {
+                // The rows settle for a few frames as the reply lands; resting under the
+                // streaming reply (every frame of it, before the transcript kept room) fails.
+                XCTAssertGreaterThan(number("liveFrames"), 0, "\(name): the streaming reply showed")
+                XCTAssertLessThanOrEqual(number("liveCoverFrames") * 4, number("liveFrames"), "\(name): the streaming reply covered the newest message in \(Int(number("liveCoverFrames"))) of \(Int(number("liveFrames"))) frames (by up to \(number("liveCoverMax")) pt)")
+            }
             XCTAssertLessThanOrEqual(number("messagesMax"), Double(cap + slack), "\(name): the window held \(Int(number("messagesMax"))) messages (cap \(cap))")
-            XCTAssertLessThanOrEqual(number("keptMax"), Double(cap + slack), "\(name): the kept-history cache held \(Int(number("keptMax"))) messages in memory")
+            let keptCap = limits["keptCap"] ?? cap + slack
+            XCTAssertLessThanOrEqual(number("keptMax"), Double(keptCap), "\(name): the kept-history cache held \(Int(number("keptMax"))) messages in memory (cap \(keptCap))")
         }
     }
 
     // MARK: The channel to the app's runner
 
     @MainActor
-    private func launch(fresh: Bool, history count: Int? = nil, pageDelayMs: Int = 0, appearance: String = "light") throws {
+    func launch(fresh: Bool, history count: Int? = nil, pageDelayMs: Int = 0, appearance: String = "light") throws {
         channel = "/tmp/cmux-chief-bench-\(UUID().uuidString)"
         nextID = 0
         FileManager.default.createFile(atPath: channel + ".cmd", contents: Data())
@@ -339,7 +405,7 @@ final class ChiefBenchUITests: XCTestCase {
 
     /// Sends one command and waits until the runner has done it.
     @MainActor
-    private func send(_ op: String, _ fields: [String: Any] = [:], timeout: TimeInterval = 30) {
+    func send(_ op: String, _ fields: [String: Any] = [:], timeout: TimeInterval = 30) {
         nextID += 1
         var command = fields
         command["op"] = op
@@ -366,19 +432,19 @@ final class ChiefBenchUITests: XCTestCase {
         XCTFail("the runner did not finish `\(op)` in \(Int(timeout)) s (state \(state() ?? [:]))")
     }
 
-    private func post() {
+    func post() {
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                              CFNotificationName("dev.cmux.mobile.chief-bench.command" as CFString), nil, nil, true)
     }
 
-    private func state() -> [String: Any]? {
+    func state() -> [String: Any]? {
         guard let data = FileManager.default.contents(atPath: channel + ".state") else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
     /// Ends the scenario: the runner writes its phases, which are printed and attached.
     @MainActor
-    private func finish(_ scenario: String) throws -> [String: Any] {
+    func finish(_ scenario: String) throws -> [String: Any] {
         send("finish", timeout: 60)
         let data = try XCTUnwrap(FileManager.default.contents(atPath: channel + ".json"), "the bench result \(channel).json")
         var result = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -402,7 +468,7 @@ final class ChiefBenchUITests: XCTestCase {
         return result
     }
 
-    private func removeChannel() {
+    func removeChannel() {
         guard !channel.isEmpty else { return }
         let folder = (channel as NSString).deletingLastPathComponent
         let prefix = (channel as NSString).lastPathComponent + "."
@@ -414,26 +480,27 @@ final class ChiefBenchUITests: XCTestCase {
 
     // MARK: Touches and captures
 
-    private func pause(_ seconds: TimeInterval) {
+    func pause(_ seconds: TimeInterval) {
         _ = XCTWaiter().wait(for: [XCTestExpectation(description: "bench pause")], timeout: seconds)
     }
 
     /// A fast fling in the transcript: toward older messages the finger moves down.
     @MainActor
-    private func fling(towardOlder: Bool) {
+    func fling(towardOlder: Bool) {
         let (from, to): (CGFloat, CGFloat) = towardOlder ? (0.3, 0.72) : (0.72, 0.3)
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to))
-        start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+        // A hard flick (points a second): the coast covers screens, as a thumb's does.
+        start.press(forDuration: 0.01, thenDragTo: end, withVelocity: XCUIGestureVelocity(rawValue: 4500), thenHoldForDuration: 0)
     }
 
     @MainActor
-    private func tap(_ point: CGVector) {
+    func tap(_ point: CGVector) {
         app.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
     }
 
     @MainActor
-    private func shot(_ name: String) {
+    func shot(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways

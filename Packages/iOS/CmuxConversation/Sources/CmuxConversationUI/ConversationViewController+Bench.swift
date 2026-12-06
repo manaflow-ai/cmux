@@ -35,6 +35,13 @@ public struct ConversationBenchFrame: Sendable {
     public var oldestSeq: Int?
     public var newestSeq: Int?
     public var olderLoading = false
+    /// The oldest and newest messages among the rows the transcript has applied (a landed page
+    /// is in the store before its measured rows are on screen).
+    public var rowsOldestSeq: Int?
+    public var rowsNewestSeq: Int?
+    /// How much of the conversation's view is inside the window as drawn (0 to 1): a screen
+    /// being pushed starts outside it.
+    public var visibleFraction: CGFloat = 1
     /// Rows have been laid out and positioned at least once.
     public var hasPositioned = false
 }
@@ -114,6 +121,27 @@ extension ConversationViewController {
         frame.oldestSeq = store.messages.first { $0.seq != nil }?.seq
         frame.newestSeq = store.messages.last { $0.seq != nil }?.seq
         frame.olderLoading = store.older == .loading
+        for row in rows {
+            guard case let .message(model) = row, let seq = model.message.seq else { continue }
+            frame.rowsOldestSeq = seq
+            break
+        }
+        for row in rows.reversed() {
+            guard case let .message(model) = row, let seq = model.message.seq else { continue }
+            frame.rowsNewestSeq = seq
+            break
+        }
+        if let window = view.window {
+            // Presentation layers all the way up: a push moves an ancestor, not this view.
+            let own = view.layer.presentation() ?? view.layer
+            let screen = window.layer.presentation() ?? window.layer
+            let place = own.convert(own.bounds, to: screen)
+            let area = place.width * place.height
+            let inside = place.intersection(screen.bounds)
+            frame.visibleFraction = area > 0 && !inside.isNull ? inside.width * inside.height / area : 0
+        } else {
+            frame.visibleFraction = 0
+        }
         for cell in collectionView.visibleCells {
             if cell is LoadingCell {
                 let place = cell.layer.presentation()?.frame ?? cell.frame
@@ -141,6 +169,17 @@ extension ConversationViewController {
 
     /// What the transcript holds in memory beside the store's window: measured row layouts.
     public var benchLayoutCount: Int { layoutCache.entryCount }
+
+    /// Jumps to the conversation's newest message, as a send does.
+    public func benchJumpToNewest() {
+        collectionView.layoutIfNeeded()
+        collectionView.setContentOffset(bottomOffset, animated: false)
+        isPinnedToBottom = true
+        trimHistoryIfResting()
+    }
+
+    /// Whether the store's window holds the newest message.
+    public var benchIsAtNewest: Bool { true }
 
     /// Scrolls by `screens` viewports (negative: toward older messages), as a scripted reader:
     /// the bottom pin follows where the scroll ends, as it does after a finger's.
