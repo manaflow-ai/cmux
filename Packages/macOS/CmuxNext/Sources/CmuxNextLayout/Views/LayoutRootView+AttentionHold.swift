@@ -19,9 +19,9 @@ extension LayoutRootView {
 
     /// The window put this layout up. `shown` runs its body once the window shows it, and says false when it shows now.
     /// The rings draw after that frame committed, where a read one blinks out (cmux#56125).
-    public func releaseHeldAttention(after shown: (@escaping () -> Void) -> Bool) {
+    public func releaseHeldAttention(after shown: (@escaping @MainActor () -> Void) -> Bool) {
         let hold = model.attentionHold
-        let release = {
+        let release: @MainActor () -> Void = {
             AfterFrameCommit().run { [weak self] in
                 guard let self, model.attentionHold == hold, model.holdsAttentionUntilShown else { return }
                 model.holdsAttentionUntilShown = false

@@ -38,13 +38,9 @@ extension AppServices {
         }
     }
 
-    /// Closes a page tab. False for any other tab.
-    func closeLocalTab(_ key: String) -> Bool {
-        guard key.hasPrefix(LocalPageTab.prefix) else { return false }
-        pages.close(key)
-        cache.release(key)
-        return true
-    }
+    func detachLocalTab(_ key: String) -> Bool { guard key.hasPrefix(LocalPageTab.prefix) else { return false }; pages.detachFromPane(key); return true }
+    func finishClosingLocalTab(_ key: String) { pages.finishClosing(key); cache.release(key) }
+    func closeLocalTab(_ key: String) -> Bool { guard detachLocalTab(key) else { return false }; finishClosingLocalTab(key); return true }
 
     /// Closes the page tabs of panes `store` no longer lists.
     func closeGoneLocalTabs(in store: DaemonStore) {

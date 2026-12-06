@@ -25,6 +25,10 @@ public nonisolated struct BrowserTabRetirement: Sendable {
     }
 
     @MainActor private func close() {
+        if let chrome = state.chrome, chrome.boundState === state,
+           chrome.deferRelease?({ self.close() }) == true {
+            return
+        }
         state.loads.stop()
         if let chrome = state.chrome { BrowserChromeTabSwitch(chrome: chrome).release(state) }
         tab.close()

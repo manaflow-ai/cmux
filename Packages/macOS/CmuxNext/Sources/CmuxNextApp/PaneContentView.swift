@@ -16,7 +16,7 @@ import Observation
 import os
 
 /// One layout leaf: the pane's tab strip (`tabs.barPosition`, R109) and selected tab's content.
-final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, AgentRenderHome, PaneTabRowFieldPane {
+final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, AgentRenderHome, PaneTabRowFieldPane, PaintHoldHosting, PaneHoldReleaseHosting {
     let stripView: TabStripView
     private let stripScope = ThemeScope(level: .workspace)
     let paneScope = ThemeScope(level: .workspace)
@@ -62,16 +62,14 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     let launchReveal: LaunchReveal
     var parked: [ParkedContent] = []
     var keepsClosedPage: ((NSView) -> Bool)? // asked before a closed tab's page leaves the window; true: `NewTabSparePool.keepInWindow` moved it
+    var onHoldRelease: ((String, @escaping @MainActor () -> Void) -> Bool)?
     let browserChrome = BrowserPaneChrome(), rowField = PaneTabRowFieldRow() // the pane's browser tabs' one chrome; the shown view's address field in the tab row (`OmnibarPlacement`)
 
     init(stripModel: TabStripModel, reveal: LaunchReveal = .shared) {
-        stripView = TabStripView(model: stripModel)
-        launchReveal = reveal
+        stripView = TabStripView(model: stripModel); launchReveal = reveal
         super.init(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        barPosition = DesignSettings.shared.tabBarPosition
-        barOrder = DesignSettings.shared.tabBarOrder
-        toolbarPosition = DesignSettings.shared.browserToolbarPosition
-        wantsLayer = true
+        barPosition = DesignSettings.shared.tabBarPosition; barOrder = DesignSettings.shared.tabBarOrder; toolbarPosition = DesignSettings.shared.browserToolbarPosition
+        wantsLayer = true; contentHost.onWillRemoveSubview = { [weak self] in self?.paintHold.outgoingDidLeave($0) }
         addSubview(contentHost)
         addSubview(stripView)
         paneScope.root(self)
@@ -308,6 +306,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
             (previous as? AgentPaneView)?.onNativeToolOwnerChange = nil
             (previous as? AgentPaneView)?.onNativeToolMenuRequested = nil
         }
+        if let chrome = view as? BrowserChromeView { chrome.deferRelease = { [weak chrome] in chrome?.deferredPastPaintHold($0) ?? false } }
         if let agent = view as? AgentPaneView {
             let ownerModel = agent.model
             agent.onNativeToolOwnerChange = { [weak self, weak agent] in

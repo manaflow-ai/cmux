@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDaemon
@@ -284,7 +285,7 @@ final class InternalPageTabStore {
                 if requiresSurface {
                     self?.storeKeys[provisional.id] = nil
                     self?.storeTabStores[provisional.id] = nil
-                    self?.forget(key)
+                    self?.forget(key, tabID: provisional.id)
                 } else if !store.creations.wasCancelled(transaction) {
                     self?.keepAsLocalTab(provisional.id, key: key, page: page, in: paneKey, controller: pane, store: store, window: window,
                                         focus: fallbackIntent.map { pane?.workspace?.focus.state.generation == $0 } == true)
@@ -321,7 +322,7 @@ final class InternalPageTabStore {
         seenLive.remove(id)
         // The pane went meanwhile: nothing holds the page.
         guard store.liveTreeLists(pane: paneKey) != false else {
-            if !storeKeys.values.contains(key) { forget(key) }
+            if !storeKeys.values.contains(key) { forget(key, tabID: id) }
             return
         }
         let selected = pane?.stripModel.selectedID?.rawValue == id
@@ -341,7 +342,7 @@ final class InternalPageTabStore {
             } else if seenLive.contains(id) {
                 seenLive.remove(id)
                 storeTabStores[id] = nil
-                if let key = storeKeys.removeValue(forKey: id), !storeKeys.values.contains(key) { forget(key) }
+                if let key = storeKeys.removeValue(forKey: id), !storeKeys.values.contains(key) { forget(key, tabID: id) }
             }
         }
         forgetUnusedStores()
@@ -354,15 +355,13 @@ final class InternalPageTabStore {
         watch(store)
     }
 
-    /// The tab closed: drop its view and tell its provider.
-    func close(_ key: String) {
+    func detachFromPane(_ key: String) {
         for (pane, tabs) in tabsByPane.entries where tabs.contains(key) {
-            let rest = tabs.filter { $0 != key }
-            tabsByPane[pane] = rest.isEmpty ? nil : rest
+            let rest = tabs.filter { $0 != key }; tabsByPane[pane] = rest.isEmpty ? nil : rest
         }
-        forget(key)
-        forgetUnusedStores()
     }
+    func finishClosing(_ key: String) { forget(key); forgetUnusedStores() }
+    func close(_ key: String) { detachFromPane(key); finishClosing(key) }
 
     /// The pane closed: close every page tab it listed.
     func closePane(_ paneKey: String) {
@@ -378,7 +377,8 @@ final class InternalPageTabStore {
         for paneKey in gone { closePane(paneKey) }
     }
 
-    private func forget(_ key: String) {
+    private func forget(_ key: String, tabID: String? = nil) {
+        if let view = views[key], view.deferredPastPaneHold(for: tabID ?? key, { [weak self, weak view] in guard let self, let view, self.views[key] === view else { return }; self.forget(key, tabID: tabID) }) { return }
         views.removeValue(forKey: key)?.removeFromSuperviewDetachingSubviews() // never a page leaving its hierarchy in a dealloc
         windows[key] = nil
         pictures.forget(key)
