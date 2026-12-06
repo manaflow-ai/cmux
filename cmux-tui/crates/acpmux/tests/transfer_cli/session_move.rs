@@ -209,7 +209,13 @@ elif UNPACK in command and command.startswith(POSIX):
     data = sys.stdin.buffer.read()
     assert data.split(b'\n', 1)[0].decode().startswith(home + '/')
     sys.exit(subprocess.run(['/bin/sh', '-c', script], input=data).returncode)
+elif command.startswith(POSIX):
+    # Run acpmux's actual validation, readback and cleanup scripts as the destination shell
+    # would. Preserve stdin/stdout and exit status; no canned success can hide a bad copy.
+    os.environ['HOME'] = home
+    os.execv('/bin/sh', ['/bin/sh', '-c', command])
 else:
+    print('fake ssh: unsupported command: ' + command, file=sys.stderr)
     sys.exit(1)
 "#,
         home = serde_json::to_string(&target_home.to_string_lossy()).unwrap(),
