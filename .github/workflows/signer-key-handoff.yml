@@ -11,13 +11,17 @@ name: signer key handoff (one-shot)
 #
 # Dispatch only, and it refuses to run anywhere but nightly-next (environment release-next admits only that branch):
 #   gh workflow run signer-key-handoff.yml --repo manaflow-ai/cmux --ref nightly-next
-# It runs on the runner label in vars.SIGNER_HANDOFF_RUNNER (one signing Mac's own trusted runner). The drop must
+# It runs on ultra1's own nightly-only runner, named literally: a job holding secrets runs where no variable can move
+# it (tests/test_ci_fork_runner_routing.py). The drop must
 # exist first (signer-user.sh apply). Nothing is printed: the step writes five 0600 files with umask 077 and reports
 # only their count. Other signing Macs get the keys from this one over the LAN, never a second GitHub copy.
 on:
   workflow_dispatch:
 
 permissions: {}
+
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 concurrency:
   group: signer-key-handoff
@@ -26,9 +30,9 @@ concurrency:
 jobs:
   handoff:
     name: hand the signing keys to the signer
-    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && vars.SIGNER_HANDOFF_RUNNER != '' }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' }}
     environment: release-next
-    runs-on: ${{ vars.SIGNER_HANDOFF_RUNNER }}
+    runs-on: glaeda-runner-ultra1-nightly-only-xl-1
     timeout-minutes: 5
     permissions: {}
     steps:
