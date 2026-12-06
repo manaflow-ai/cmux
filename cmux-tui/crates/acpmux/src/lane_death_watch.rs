@@ -60,6 +60,47 @@ pub const KIND: &str = "lane_death";
 /// from a down route (see [`dead_why`]).
 pub const UNREACHABLE_WHY: &str =
     "this daemon has not heard from its machine (the machine or the route to it is down)";
+/// Why an `unreachable` row is told when no second route could be read (the probe did not run,
+/// timed out, or had no data): its state is unknown, which is not the same as no route answering.
+pub const UNKNOWN_WHY: &str = "this daemon has not heard from its machine and could not read it \
+over another route (no probe ran or none had data), so whether it is down is unknown";
+
+/// What a second route (a fresh ssh login) read of a machine this daemon's link lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecondRoute {
+    /// The machine answered: the link is down, not the machine (degraded). No death is told.
+    Answers,
+    /// The probe ran and the machine did not answer it: every route is silent, a dead machine.
+    Silent,
+    /// No probe ran, it timed out, or it had no data. Never read as `Silent`
+    /// (a probe with no data must not read as a valid zero).
+    Unknown,
+}
+
+/// `notices` after each `host_down` one's machine was read over a second route (`probe`):
+/// `Answers` drops the notice (its machine is up, degraded), `Silent` keeps it as a death, and
+/// `Unknown` keeps it told as unknown ([`UNKNOWN_WHY`]), never as a dead machine.
+pub fn second_route_verdict(
+    notices: Vec<Notice>,
+    mut probe: impl FnMut(&str) -> SecondRoute,
+) -> Vec<Notice> {
+    notices
+        .into_iter()
+        .filter_map(|mut n| {
+            if !n.dead.host_down {
+                return Some(n);
+            }
+            match probe(&n.host) {
+                SecondRoute::Answers => None,
+                SecondRoute::Silent => Some(n),
+                SecondRoute::Unknown => {
+                    n.dead.why = UNKNOWN_WHY;
+                    Some(n)
+                }
+            }
+        })
+        .collect()
+}
 
 /// Why an `unreachable` row's machine reads overloaded, not dead: its last health reading
 /// (`health` and `healthAt` of its peer or hub row) had the 1-minute load at or past its cores.
@@ -187,8 +228,13 @@ impl Notice {
         } else {
             format!(" ({} min ago)", now_ms.saturating_sub(self.dead.since_ms) / 60_000)
         };
+        let (tag, verb) = if self.dead.why == UNKNOWN_WHY {
+            ("[lane unknown]", "cannot be read")
+        } else {
+            ("[lane death]", "died")
+        };
         format!(
-            "[lane death] `{at}`, which you started, died: {}{ago}. Its work is yours until it \
+            "{tag} `{at}`, which you started, {verb}: {}{ago}. Its work is yours until it \
 is back. Recovery's next step: {}",
             self.why(),
             step_line(&self.route, &at),
