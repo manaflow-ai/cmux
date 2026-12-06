@@ -242,9 +242,14 @@ enum HomeMapping {
             return textParts(.text(piece), media: media, progress: progress, markdown: markdown, links: links)
         }
         // Its pictures alone on a line (the Chief's screenshots) are picture bubbles, between its text.
-        func text(_ piece: String) -> [Part] {
+        func pictured(_ piece: String) -> [Part] {
             if markdown, let split = pictureParts(piece, media: media, tabled) { return split }
             return tabled(piece)
+        }
+        // A dev build link alone on a line is an action card (HomeActionCards), between its text.
+        func text(_ piece: String) -> [Part] {
+            if markdown, let split = HomeActionCards.parts(piece, pictured) { return split }
+            return pictured(piece)
         }
         if case .text(let whole, let mentions) = p, mentions.isEmpty, let diagrams = HomeDiagramRowProvider.installed,
            let split = diagramParts(whole, diagrams: diagrams, text) {

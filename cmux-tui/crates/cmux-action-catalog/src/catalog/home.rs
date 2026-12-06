@@ -785,4 +785,17 @@ pub static ACTIONS: &[Action] = &[
         is_debug_only: true,
         ..Action::DEFAULT
     },
+    Action {
+        id: "home.actionCardGallery",
+        group: GROUP,
+        title: t("HomeActions", "action.home.actionCardGallery", "Action Card Gallery"),
+        keywords: &["home", "chief", "action", "card", "dev build", "open", "glass", "gallery", "playground", "variants", "debug"],
+        category: "window",
+        symbol: "rectangle.on.rectangle",
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("devOnly")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
+        arguments: &[args::VARIANT.optional(), args::DARK.optional()],
+        cli_name: "action home-action-card-gallery",
+        is_debug_only: true,
+        ..Action::DEFAULT
+    },
 ];

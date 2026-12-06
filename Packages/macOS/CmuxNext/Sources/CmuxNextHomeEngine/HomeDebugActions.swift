@@ -56,6 +56,11 @@ public struct HomeDebugActions {
                                          dark: invocation["dark"]?.boolValue)
             return .done
         })
+        // Debug > Action Card Gallery: the chat's dev build card, Card and Button, every state, light and dark.
+        registry.bindEffect("home.actionCardGallery", effect: { invocation in
+            HomeActionCardGallery().show(variant: invocation["variant"]?.intValue, dark: invocation["dark"]?.boolValue)
+            return .done
+        })
         // Debug > Chief Teleport Playground: the location chip variants in every state, light and dark.
         registry.bindEffect("home.chiefTeleportPlayground", effect: { invocation in
             ChiefTeleportPlayground.show(state: invocation["state"]?.intValue)
