@@ -57,7 +57,12 @@ public final class NetworkPathMonitor: @unchecked Sendable {
             // The next WireGuard dial picks its ultra mode with it (Rust `ultra_for_dial`).
             setCellularPath(cellular: path.usesInterfaceType(.cellular))
             #endif
-            if let event = state.filter.update(satisfied: path.status == .satisfied, signature: Self.signature(path)) {
+            var satisfied = path.status == .satisfied
+            #if DEBUG
+            // In-action states report: `CMUX_MOBILE_FAULTS=net=offline` reports no usable network.
+            if MockFaults.mode("net") == "offline" { satisfied = false }
+            #endif
+            if let event = state.filter.update(satisfied: satisfied, signature: Self.signature(path)) {
                 continuation.yield(event)
             }
         }

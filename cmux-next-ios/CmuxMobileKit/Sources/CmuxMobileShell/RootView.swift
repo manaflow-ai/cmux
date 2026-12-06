@@ -632,6 +632,11 @@ public struct RootView: View {
             store.activeTeamID = sample.activeTeamID
             store.workspaces = sample.workspaces
         }
+        // In-action states report: the mock account on the real live path, its outside faked (MockLive).
+        if auth.isMock, live == nil, let coordinator = MockLive.coordinator(store: store) {
+            live = coordinator
+            return
+        }
         #endif
         guard live == nil, !auth.isMock, let base = auth.apiBaseURL else { return }
         let coordinator = LiveCoordinator.forAccount(auth: auth, user: user, base: base, store: store, transport: settings.transport)
