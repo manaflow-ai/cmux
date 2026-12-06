@@ -53,7 +53,7 @@ public struct WorkspaceSymbolCatalog: Equatable, Sendable {
         default: break
         }
         #endif
-        await Task.detached(priority: .userInitiated) { read() }.value
+        return await Task.detached(priority: .userInitiated) { read() }.value
     }
 
     /// The catalog from the plists `file` finds by name.

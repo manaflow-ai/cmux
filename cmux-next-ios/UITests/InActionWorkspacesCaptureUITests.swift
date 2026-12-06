@@ -121,6 +121,14 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
                           },
                       ])
                   }, expect: "connect", timeout: 30),
+            Scene(id: "service-failures", args: ["-cmux-mobile-settings-page", "devices"], faults: "live=on,svc=delete-fail", reach: { app in
+                C.steps([
+                    { C.swipeLeft(C.any(app, "settings.pairedMacs.mac-studio"), "Mac Studio row") },
+                    { C.tap(app.buttons["Remove"].firstMatch, "Remove") },
+                    { C.tap(app.alerts.firstMatch.buttons["Remove"], "Remove confirm", timeout: 5) },
+                ])
+            }, expect: "isn't available", timeout: 15),
+            Scene(id: "banner-refresh-failed", args: ["-cmux-mobile-tab", "home"], faults: "live=on,chief=fail", expect: "Couldn't", timeout: 30),
         ])
     }
 

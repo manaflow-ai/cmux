@@ -16,7 +16,8 @@ import Foundation
 /// - `live=on`: launch from a kept snapshot (the Mac Studio and its rows); `live=fresh`: a first launch.
 /// - `link=hang|fail|drop|flap|slow:N`: the dial never answers / is refused / connects then drops
 ///   and every redial hangs / connects, drops, fails for a while and comes back / takes N seconds.
-/// - `svc=hang|fail`: the cmux service never answers / answers 503.
+/// - `svc=hang|fail|delete-fail`: the cmux service never answers / answers 503 (to everything, or to removals).
+/// - `chief=fail`: the Mac's Home list channel does not open.
 /// - `macs=offline|asleep|quit|teammate|none|two`: the Mac Studio is offline (with that reason), is a
 ///   teammate's, the team has no Macs, or the MacBook Pro is online too.
 /// - `daemon=mute|empty|starting|restoring`: the Mac's daemon answers nothing / lists no workspaces / is still starting.
@@ -100,7 +101,7 @@ final class MockLiveService: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let fault = MockFaults.mode("svc")
         if fault == "hang" { return }
-        if fault == "fail" {
+        if fault == "fail" || (fault == "delete-fail" && request.httpMethod == "DELETE") {
             reply(503, #"{"error":{"code":"unavailable","message":"The service is unavailable"}}"#)
             return
         }
@@ -113,7 +114,7 @@ final class MockLiveService: URLProtocol, @unchecked Sendable {
         case ("GET", let p) where p.hasSuffix("/macs"):
             reply(200, #"{"macs":\#(macs)}"#)
         case ("GET", let p) where p.hasSuffix("/me/devices"):
-            reply(200, #"{"devices":[]}"#)
+            reply(200, #"{"devices":[{"deviceId":"mac-studio","kind":"mac","name":"Mac Studio","teamId":"team-manaflow","online":true}]}"#)
         case ("GET", let p) where p.hasSuffix("/ice"):
             reply(200, #"{"turn":false}"#)
         default:
@@ -227,6 +228,9 @@ final class MockLiveLink: MacLink, @unchecked Sendable {
         case "auth":
             channel = MockLiveChannel(id: id) { _ in [] }
             MockLivePairing.run(on: channel)
+        case "chief" where MockFaults.mode("chief") == "fail":
+            // The Mac's Home list does not open (`chief=fail`).
+            throw LinkError(code: "closed", message: "The Mac closed the channel")
         default:
             channel = MockLiveChannel(id: id) { _ in [] }
         }
