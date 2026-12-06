@@ -174,6 +174,9 @@ public struct WorkspacesList: View {
         defer {
             ListApplyProbe.shared.count("ws.inbox.whole", inboxMemo.wholeBuilds - whole)
             ListApplyProbe.shared.count("ws.inbox.patch", inboxMemo.patches - patches)
+            let trial = inboxMemo.takeTrialChecks()
+            if trial.checked > 0 { ListApplyProbe.shared.count("ws.trial.checked", trial.checked) }
+            if trial.mismatched > 0 { ListApplyProbe.shared.count("ws.trial.mismatch", trial.mismatched) }
         }
         #endif
         let input = WorkspaceInbox.Memo.Input(scope: scope, macs: macs, workspaces: store.workspaces,

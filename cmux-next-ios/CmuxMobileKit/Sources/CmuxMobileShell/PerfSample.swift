@@ -88,6 +88,10 @@ struct PerfSample: Codable, Equatable, Sendable {
     var cells = 0
     var measures = 0
     var inboxWhole = 0
+    /// A change on trial (`PerfTrial`) checked against the code it replaces, and the checks whose
+    /// results differed.
+    var trialChecked = 0
+    var trialMismatch = 0
     var inboxPatch = 0
     var modelWhole = 0
     var modelPatch = 0
