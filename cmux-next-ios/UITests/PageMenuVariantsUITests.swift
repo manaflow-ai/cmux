@@ -5,9 +5,10 @@ import XCTest
 /// on the mock strip workspace's agent chat, terminal and web page, in light and dark: the menu a
 /// web page's ≡ opens (its bottom row), the same variant's menu on an agent chat and a terminal
 /// (which have no ≡ in this layout; the DEBUG hook `-tabs-kit-demo-page-menu` opens it from the top
-/// bar), B's More submenu and C's All Actions… (the command palette). Each state is a screenshot; a
+/// bar), B's More submenu and C's All Actions… (the command palette). Each variant and kind is its
+/// own launch, opened on that tab (`CMUX_MOBILE_MOCK_STRIP_ACTIVE_ID`). Each state is a screenshot; a
 /// `PAGEMENU_MARK` line gives each menu's opening time for the recording, and `PAGEMENU_ROWS` its
-/// rows (the attachment `pagemenu-log-<appearance>-<variant>.txt`, since the run keeps attachments):
+/// rows (the attachment `pagemenu-log-<appearance>-<variant>-<kind>.txt`: the run keeps attachments):
 ///
 ///     cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
 ///       --arg test --arg ui=PageMenuVariantsUITests --arg video --arg device=iPhone,17,Pro,Max \
@@ -19,27 +20,39 @@ final class PageMenuVariantsUITests: XCTestCase {
     }
 
     static let variants = ["full", "page", "submenu", "palette", "drawer"]
-    /// This walk's PAGEMENU_MARK and PAGEMENU_ROWS lines.
+    static let kinds = [("agent", "t-strip-wellbeing"), ("terminal", "t-strip-zsh"), ("browser", "t-strip-docs")]
+    /// This launch's PAGEMENU_MARK and PAGEMENU_ROWS lines.
     private var log: [String] = []
 
-    @MainActor func testVariantsLight() { for variant in Self.variants { walk(variant, "light") } }
-    @MainActor func testVariantsDark() { for variant in Self.variants { walk(variant, "dark") } }
+    @MainActor func testVariantsLight() { run("light") }
+    @MainActor func testVariantsDark() { run("dark") }
 
     @MainActor
-    private func walk(_ variant: String, _ appearance: String) {
-        let name = "\(appearance)-\(variant)"
+    private func run(_ appearance: String) {
         XCUIDevice.shared.appearance = appearance == "dark" ? .dark : .light
+        for variant in Self.variants {
+            for (kind, id) in Self.kinds { shoot(variant, kind, id, appearance) }
+        }
+    }
+
+    /// One launch on the tab `id`: its menu (an agent chat's and a terminal's from the DEBUG hook, a
+    /// web page's from its ≡), captured, then closed.
+    @MainActor
+    private func shoot(_ variant: String, _ kind: String, _ id: String, _ appearance: String) {
+        let name = "\(appearance)-\(variant)-\(kind)"
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP_ACTIVE_ID"] = id
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", appearance,
                                 "-AppleInterfaceStyle", appearance == "dark" ? "Dark" : "Light",
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-devswitch.shell.toolbarPlacement", "top",
-                                "-devswitch.tabs.pageMenu", variant,
-                                // Opens the active tab's page menu as each tab settles (TabsView).
-                                "-tabs-kit-demo-page-menu"]
+                                "-devswitch.tabs.pageMenu", variant]
+        // A terminal and an agent chat have no ≡ here: the hook opens their page menu as the tab
+        // settles (TabsView).
+        if kind != "browser" { app.launchArguments.append("-tabs-kit-demo-page-menu") }
         app.launch()
         log = []
         defer {
@@ -51,52 +64,26 @@ final class PageMenuVariantsUITests: XCTestCase {
         }
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]
-        XCTAssertTrue(row.waitForExistence(timeout: 30), "\(name): workspace row\n\(app.debugDescription)")
+        guard row.waitForExistence(timeout: 30) else { return XCTFail("\(name): workspace row\n\(app.debugDescription)") }
+        mark(name, "open")
         row.tap()
-        let strip = app.descendants(matching: .any)["tabs.strip"].firstMatch
-        XCTAssertTrue(strip.waitForExistence(timeout: 15), "\(name): strip\n\(app.debugDescription)")
-
-        // The agent chat: the first tab; the hook opens its menu.
-        mark(name, "agent")
-        if waitForMenu(app, variant, 8) {
-            capture(app, variant, "\(name)-agent")
-        } else {
-            XCTFail("\(name) agent: no menu\n\(app.debugDescription)")
+        let chip = app.buttons["tabs.strip.chip.\(id)"].firstMatch
+        guard waitFor(15, { chip.exists && chip.isSelected }) else {
+            return XCTFail("\(name): the workspace did not open on \(id)\n\(app.debugDescription)")
         }
-        close(app)
-
-        // The terminal: paged to it; the hook opens its menu.
-        if select(app, "t-strip-zsh", name) {
-            mark(name, "terminal")
-            if waitForMenu(app, variant, 8) {
-                capture(app, variant, "\(name)-terminal")
-            } else {
-                XCTFail("\(name) terminal: no menu\n\(app.debugDescription)")
-            }
-            close(app)
-        } else {
-            XCTFail("\(name): could not page to the terminal\n\(app.debugDescription)")
-        }
-
-        // The web page: the hook's menu goes away, then its own ≡ in the bottom row.
-        if select(app, "t-strip-docs", name) {
-            _ = waitForMenu(app, variant, 6)
-            close(app)
+        if kind == "browser" {
             let menuButton = app.buttons["browser.pageMenu"].firstMatch
-            XCTAssertTrue(menuButton.waitForExistence(timeout: 8), "\(name): the web page's ≡\n\(app.debugDescription)")
-            pause(0.6)
-            shot(app, "\(name)-browser-0-page")
-            mark(name, "browser")
+            guard menuButton.waitForExistence(timeout: 10) else { return XCTFail("\(name): the web page's ≡\n\(app.debugDescription)") }
+            pause(2)
+            shot(app, "\(name)-0-page")
+            mark(name, "menu")
             menuButton.tap()
-            if waitForMenu(app, variant, 6) {
-                capture(app, variant, "\(name)-browser")
-            } else {
-                XCTFail("\(name) browser: the ≡ opened no menu\n\(app.debugDescription)")
-            }
-            close(app)
         } else {
-            XCTFail("\(name): could not page to the web page\n\(app.debugDescription)")
+            mark(name, "menu")
         }
+        guard waitForMenu(app, variant, 8) else { return XCTFail("\(name): no menu\n\(app.debugDescription)") }
+        capture(app, variant, name)
+        close(app)
     }
 
     /// The open menu's screenshot, then B's More and C's All Actions….
@@ -160,33 +147,6 @@ final class PageMenuVariantsUITests: XCTestCase {
         }
         XCTAssertTrue(waitFor(3) { !self.menuIsOpen(app) }, "the menu closed\n\(app.debugDescription)")
         pause(0.5)
-    }
-
-    /// Makes `id` the active tab the way a person does: a tap on the chip next to the current one,
-    /// toward `id` (ChipTabMenuUITests). A menu the hook opened on a tab passed on the way is closed
-    /// first.
-    @MainActor
-    private func select(_ app: XCUIApplication, _ id: String, _ name: String) -> Bool {
-        let chip = app.buttons["tabs.strip.chip.\(id)"].firstMatch
-        let order = ["t-strip-wellbeing", "t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs", "t-strip-long"]
-        for _ in 0..<8 {
-            if menuIsOpen(app) { close(app) }
-            if chip.exists, chip.isSelected { return true }
-            let strip = app.descendants(matching: .any)["tabs.strip"].firstMatch
-            let active = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
-                .first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
-            guard let from = active.flatMap({ order.firstIndex(of: $0) }), let to = order.firstIndex(of: id) else { return false }
-            let next = app.buttons["tabs.strip.chip.\(order[from + (to > from ? 1 : -1)])"].firstMatch
-            guard next.exists else { return false }
-            let f = next.frame, s = strip.frame
-            let newTab = app.descendants(matching: .any)["tabs.strip.new"]
-            let end = min(f.maxX, s.maxX, newTab.exists ? newTab.frame.minX + 10 : .infinity)
-            let x = (max(f.minX, s.minX) + end) / 2
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: s.midY)).tap()
-            pause(0.7)
-            note("PAGEMENU_MARK \(name) page tap toward \(id): strip=\(strip.value as? String ?? "-")")
-        }
-        return chip.exists && chip.isSelected
     }
 
     /// The open menu's rows, for the log.
