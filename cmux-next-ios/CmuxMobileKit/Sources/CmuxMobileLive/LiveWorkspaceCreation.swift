@@ -470,6 +470,10 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// needs acpmux ready to start its session. One model-agnostic agent entry,
     /// as the Mac's New Agent Chat: the Mac's default agent, or one chosen from
     /// its catalog (`agentCatalog`).
+    ///
+    /// Only what the phone can open is listed: an older Mac that does not stream browser tabs
+    /// (its hostd does not say `browser-stream-v1`) gets no New Browser Tab row, rather than one
+    /// that looks like the others and answers a tap with a toast (redundant-UI workspaces-35).
     public func tabKinds(on macID: String) -> [NewTabKind] {
         guard canManage(on: macID) else { return [] }
         // Never taken away while the agents channel comes back (I62): opening the tab waits for it,
@@ -477,21 +481,6 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         let agents: [NewTabKind] = canStartAgents ? [.agentChat] : []
         return agents + [.terminal] + (Self.streamsBrowser(capabilities(macID)) ? [.browser] : [])
     }
-
-    /// What the phone shows but can't open yet, with why: an older Mac that does not stream
-    /// browser tabs. Never agents (I62, Aziz: no "Agents on <Mac> aren't connected" toast): a new
-    /// chat opens and starts once the Mac's agents channel is back.
-    public func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)] {
-        guard canManage(on: macID) else { return [] }
-        var out: [(kind: NewTabKind, reason: String)] = []
-        if !Self.streamsBrowser(capabilities(macID)) {
-            out.append((.browser, Self.browserUpdateReason))
-        }
-        return out
-    }
-
-    /// An older Mac (its hostd does not say `browser-stream-v1`).
-    public static let browserUpdateReason = "Update cmux on your Mac to open browser tabs from your phone."
 
     /// The Mac's agents now: `_acpmux/harnesses`, and `_acpmux/models` when it answers.
     public func agentCatalog(on macID: String) async throws -> AgentCatalog {

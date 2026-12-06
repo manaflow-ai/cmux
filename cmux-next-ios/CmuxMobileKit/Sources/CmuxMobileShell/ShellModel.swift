@@ -256,6 +256,9 @@ final class ShellModel {
         }
         // `-cmux-mobile-no-agents`: the Mac starts no agents from the phone (New Task is not offered).
         if CommandLine.arguments.contains("-cmux-mobile-no-agents") { mock.offersAgents = false }
+        // `-cmux-mobile-no-browser-stream`: an older Mac that does not stream browser tabs (New Tab
+        // lists no New Browser Tab, for its captures).
+        if CommandLine.arguments.contains("-cmux-mobile-no-browser-stream") { mock.kinds.removeAll { $0 == .browser } }
         // `-cmux-mobile-agent-chats`: the Mac also starts agent chats in its folders, as a live
         // Mac does (New Workspace's New Agent Chat ▸, for its captures).
         if CommandLine.arguments.contains("-cmux-mobile-agent-chats") { mock.offersAgentChats = true }

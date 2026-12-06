@@ -413,9 +413,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         }
     }
 
-    /// What the Mac can open in this workspace right now, then what it can't
-    /// yet with why (a tap says why instead of opening). Every option that
-    /// opens becomes a real tab on the Mac. Agent chats are one model-agnostic
+    /// What the Mac can open in this workspace right now, and only that: a kind
+    /// it can't open yet has no row (workspaces-35: no row answers a tap with a
+    /// toast). Every option becomes a real tab on the Mac. Agent chats are one model-agnostic
     /// entry, as on the Mac (New Agent Chat: its default agent), plus a chooser
     /// for another agent or model.
     public var newTabOptions: [TabsKitNewTabOption] {
@@ -431,12 +431,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
         // feature shows (UnfinishedFeature, hidden for v1).
         options += Self.teamsOptions(opensTerminals: kinds.contains(where: { if case .terminal = $0 { true } else { false } }),
                                      launchesTeams: chatsBackend != nil, defaults: featureDefaults)
-        for (kind, _) in creator.backend.unavailableTabKinds(on: workspace.macID)
-        where !kinds.contains(where: { $0.family == kind.family }) {
-            var option = Self.option(kind)
-            option.id = Self.unavailablePrefix + option.id
-            options.append(option)
-        }
         if offersScreenSharing { options.append(Self.screenSharingOption) }
         return options
     }
@@ -480,7 +474,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
     static let screenSharingOption = TabsKitNewTabOption(id: "screen-sharing", title: "Screen Sharing",
                                                          systemImage: "rectangle.on.rectangle", kind: .web)
 
-    static let unavailablePrefix = "unavailable:"
     /// The Mac's wording for an agent chat (`palette.newAgentChat`).
     static let newAgentChatTitle = "New Agent Chat"
     static let chooseAgentOption = TabsKitNewTabOption(id: "agent-choose", title: "New Agent Chat With…",
@@ -964,20 +957,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
         text.replacingOccurrences(of: "your Mac", with: macName).replacingOccurrences(of: "this Mac", with: macName)
     }
 
-    /// A kind the Mac can't open yet: say why, in the Mac's name.
-    private func showUnavailable(_ option: TabsKitNewTabOption) {
-        let kind = Self.kind(of: TabsKitNewTabOption(id: String(option.id.dropFirst(Self.unavailablePrefix.count)),
-                                                     title: option.title, systemImage: option.systemImage, kind: option.kind))
-        guard let workspace, let creator,
-              let reason = creator.backend.unavailableTabKinds(on: workspace.macID).first(where: { $0.kind.family == kind.family })?.reason
-        else {
-            show("\(option.title) isn't available on \(macName) right now.")
-            return
-        }
-        show(named(reason))
-        CmuxMobileTheme.standard.haptics.error()
-    }
-
     /// Opens the tab on the Mac and activates it once the Mac lists it (so a
     /// terminal attaches at once and a chat is bound to its session). A
     /// refusal shows as a notice; nothing phone-only is ever added.
@@ -1004,10 +983,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
             guard offersScreenSharing else { return nil }
             // Its tab already open: show it, never a second Screen Sharing over it.
             if isScreenSharingTabListed { openScreenSharingTab() } else { showingScreenSharing = true }
-            return nil
-        }
-        if option.id.hasPrefix(Self.unavailablePrefix) {
-            showUnavailable(option)
             return nil
         }
         if option.id.hasPrefix(Self.teamsPrefix),

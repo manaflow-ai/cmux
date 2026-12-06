@@ -430,9 +430,6 @@ public protocol WorkspaceCreationBackend: AnyObject {
     /// The tabs the phone may open in a workspace on `macID` now (none: the
     /// new-tab menu says why instead of making a tab the Mac never sees).
     func tabKinds(on macID: String) -> [NewTabKind]
-    /// Tab kinds the phone shows but can't open on `macID` now, each with why (an
-    /// older Mac without browser streaming, agents not connected yet).
-    func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)]
     /// The Mac's agents and models for a new agent chat, with what a phone can't start.
     func agentCatalog(on macID: String) async throws -> AgentCatalog
     /// Opens a tab on the Mac and returns it once the Mac lists it.
@@ -540,7 +537,6 @@ extension WorkspaceCreationBackend {
         throw WorkspaceCreationError("Duplicating isn't available on this Mac")
     }
     public func tabKinds(on macID: String) -> [NewTabKind] { [] }
-    public func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)] { [] }
     public func agentCatalog(on macID: String) async throws -> AgentCatalog {
         throw WorkspaceCreationError("Not connected to this Mac")
     }
@@ -1193,12 +1189,8 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     /// The kinds this mock Mac opens (all of them by default).
     public var kinds: [NewTabKind] = [.agentChat, .terminal, .browser]
-    /// The kinds it shows but can't open, with why (an older Mac, agents not up).
-    public var unavailable: [(kind: NewTabKind, reason: String)] = []
 
     public func tabKinds(on macID: String) -> [NewTabKind] { kinds }
-
-    public func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)] { unavailable }
 
     /// What `agentCatalog` answers: the catalog, none (`empty`), a refusal (`failed`), or the
     /// catalog after `catalogDelay` (`slow`, the loading state).

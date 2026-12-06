@@ -53,9 +53,6 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
         try await backend(workspace.macID).duplicate(workspace, browsers: browsers)
     }
     public func tabKinds(on macID: String) -> [NewTabKind] { on(macID)?.tabKinds(on: macID) ?? [] }
-    public func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)] {
-        on(macID)?.unavailableTabKinds(on: macID) ?? []
-    }
     public func agentCatalog(on macID: String) async throws -> AgentCatalog { try await backend(macID).agentCatalog(on: macID) }
     public func sendTask(_ task: AgentTask, in workspace: Workspace, failed: @escaping @MainActor (TaskDeliveryFailure) -> Void) throws {
         try backend(workspace.macID).sendTask(task, in: workspace, failed: failed)
