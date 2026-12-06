@@ -61,6 +61,12 @@ public final class LiveCoordinator {
     /// own link, workspace list, chats and Feed items, so two Macs work at
     /// once (PROTOCOL.md "One link per Mac").
     private(set) var sessions: [String: MacSession] = [:]
+    /// Bumped when any linked Mac's terminal surfaces change (``MacSession/tree``). The shell
+    /// offers placeholder terminal pages their live session on it: a page of a Mac that is not
+    /// the focused one, whose tree matched the rows restored at launch (no row change, so no
+    /// `workspacesRevision`), otherwise stayed on "Connecting…" for good.
+    public private(set) var terminalSurfacesRevision = 0
+    func noteTerminalSurfacesChanged() { terminalSurfacesRevision &+= 1 }
     /// The focused Mac: the one the person chose last (remembered per team),
     /// else the first online one. Its link drives the banner and Chief.
     public internal(set) var focusedMacID: String?
