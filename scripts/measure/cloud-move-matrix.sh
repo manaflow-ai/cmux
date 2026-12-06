@@ -184,7 +184,7 @@ if [[ -z "$install_fail" && "$ready" != 2 ]]; then
     python3 -I -c 'import subprocess,sys
 try: sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode)
 except subprocess.TimeoutExpired: print("doctor: no answer in", sys.argv[1], "s"); sys.exit(124)' \
-      240 "$cli" acp harness doctor "$id" --timeout 90 >"$out/doctor-$h.log" 2>&1 || doc_rc=$?
+      240 "$cli" acp harness doctor "$id" --timeout 90 </dev/null >"$out/doctor-$h.log" 2>&1 || doc_rc=$?
     while IFS= read -r line; do echo "CMM doctor $h: $line"; done < <(grep -v '^[[:space:]]*$' "$out/doctor-$h.log" | tail -n 12)
     if [[ "$doc_rc" != 0 ]]; then
       why="$(grep -E '^FAIL|^doctor: no answer' "$out/doctor-$h.log" | head -n 1 | tr -s ' ' | cut -c1-300)"
