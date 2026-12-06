@@ -252,6 +252,8 @@ case "$1" in
 esac
 FAKE
 echo 'let a = 1' >"$src/cmux-next-ios/A.swift"
+# has_live_code (#74190) also needs the app's live code watcher in the checkout, or the supervisor builds plain.
+mkdir -p "$src/cmux-next-ios/App"; echo 'enum LiveCodeRedraw {}' >"$src/cmux-next-ios/App/LiveCode.swift"
 git -C "$src" init -q && git -C "$src" add -A && git -C "$src" commit -qm base
 base="$(git -C "$src" rev-parse HEAD)"
 echo 'let a = 2' >"$src/cmux-next-ios/A.swift"
