@@ -3031,7 +3031,21 @@ jobs:
         env:
           GHOSTTY_ZIG_SOURCE: ghostty-next
           ZIG_TARBALL_CACHE_DIR: ${{ runner.temp }}/cmux-zig-tarballs
-        run: ./scripts/install-zig-ci.sh
+          USE_ZIG_TOOL_CACHE: ${{ runner.os == 'Linux' && runner.environment == 'self-hosted' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+        run: |
+          # Keep the verified, patched tree across jobs. The key includes the
+          # archive and std patch hashes, so jobs with different pins can overlap.
+          if [[ "$USE_ZIG_TOOL_CACHE" == true && -n "${RUNNER_TOOL_CACHE:-}" ]] && command -v flock >/dev/null; then
+            if key=$(ZIG_PRINT_TREE_KEY=1 ./scripts/install-zig-ci.sh) && [[ -n "$key" ]]; then
+              cache="$RUNNER_TOOL_CACHE/cmux-zig/$key"
+              if mkdir -p "$cache" && { exec 9>"$cache/.install.lock"; } && flock -w 5 9; then
+                ZIG_KEEP_DIR="$cache" ZIG_FORCE_LOCAL_INSTALL=1 ./scripts/install-zig-ci.sh
+                exit
+              fi
+              echo 'Zig tool cache unavailable; using the runner install path' >&2
+            fi
+          fi
+          ./scripts/install-zig-ci.sh
 
       - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
