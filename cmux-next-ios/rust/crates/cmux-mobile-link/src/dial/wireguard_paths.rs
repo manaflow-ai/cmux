@@ -25,7 +25,7 @@ use cmux_transport::{
     LocalNetwork, Medium, PathId, PathKind, PathState, ProbeOutcome, Selector, SelectorConfig,
     local_networks, medium_of,
 };
-use cmux_wg::{DueProbes, PathWatch, ProbeConfig};
+use cmux_wg::{DueProbes, PathWatch, ProbeConfig, silence_window};
 use std::collections::VecDeque;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -242,6 +242,20 @@ impl Paths {
     /// The chosen path went quiet: datagrams go on every route.
     pub fn suspect(&self) -> bool {
         self.selector.chosen().is_some() && self.selector.current().is_none()
+    }
+
+    /// Something authenticated arrived on the chosen route within its
+    /// silence window: suspect or not, it still delivers. A probe answered
+    /// late (behind a queue, or lost by itself) makes a route suspect while
+    /// the session's own datagrams keep coming back on it.
+    pub fn chosen_heard_lately(&self, now: Instant) -> bool {
+        let Some(id) = self.selector.chosen() else { return false };
+        let window = silence_window(self.selector.path(id).and_then(|view| view.rtt_us));
+        self.entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .and_then(|entry| entry.last_heard)
+            .is_some_and(|at| now.saturating_duration_since(at) < window)
     }
 
     /// The selector holds a path, alive or suspect: it decides the route,
