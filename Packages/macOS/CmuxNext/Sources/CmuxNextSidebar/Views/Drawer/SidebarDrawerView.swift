@@ -1,5 +1,5 @@
 public import AppKit
-import CmuxNextDesign
+public import CmuxNextDesign
 
 /// The swipe-in left sidebar drawer: a vertical mode rail on the leading edge beside the active
 /// mode's searchable detail panel.
