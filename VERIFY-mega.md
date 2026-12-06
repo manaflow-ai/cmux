@@ -99,7 +99,7 @@ see in the app.
 
 | PR | What changed | Steps | You should see | Smoke |
 |---|---|---|---|---|
-| [#74143](https://github.com/manaflow-ai/cmux/pull/74143) | Menu styles: Debug switch across 9 looks (draft, do not merge) | Debug menu > Menu Style; open right-click menus and submenus with each | Pick a style; macOS-like dismiss | not checked |
+| [#74143](https://github.com/manaflow-ai/cmux/pull/74143) | Menu styles: a Debug switch across 9 looks (a1444; in build, never merge) | Debug menu → Menu style: switch through the 9 looks, opening right-click menus and submenus with each | Each look applies; menus fade only on dismiss | not checked |
 | [#74148](https://github.com/manaflow-ai/cmux/pull/74148) | "Point at Element" is in no menu | Right-click a chat message, empty chat space, composer; open "…" menus | No "Point at Element" row | not checked |
 | [#74149](https://github.com/manaflow-ai/cmux/pull/74149) | One "Appearance ▸" row in the chat menu | Right-click empty chat space | One Appearance row: Change Background…, Follow Desktop Wallpaper, theme | not checked |
 | [#74271](https://github.com/manaflow-ai/cmux/pull/74271) | Menu bar menu drops "Message the Chief" and "Start Agent…" | Click the cmux menu bar icon | Neither row is there | not checked |

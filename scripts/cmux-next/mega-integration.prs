@@ -41,7 +41,7 @@
 
 # --- app shell, menus, palette
 74152  # Restart cmux UI
-74143  # menu styles Debug switch (draft)
+74143  # menu styles Debug switch across 9 looks (a1444, head 3cf9f862): in build, never merge (design pick)
 74148  # Point at Element removed from menus
 74149  # one Appearance row in chat menu
 74271  # menu bar menu drops Message the Chief / Start Agent
