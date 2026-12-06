@@ -210,6 +210,6 @@ pub(super) fn refresh_plain(host: &str, there: &str, pack: &[u8]) -> Result<Stri
     run_update(host, REFRESH_PLAIN_SCRIPT, &input)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "session_move_prestage_tests.rs"]
 mod tests;
