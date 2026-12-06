@@ -172,7 +172,7 @@ import Testing
                     palette: palette.contains(item.id) || item.id == WorkspaceTabsSource.paletteItemID,
                     onScreen: kind == "browser" && item.id == "Reload")
             }
-            #expect(rows.allSatisfy(\.drawer), "\(kind): today's ≡ lists a row the drawer does not")
+            #expect(rows.allSatisfy { $0.drawer }, "\(kind): today's ≡ lists a row the drawer does not")
             let json = try encoder.encode(Table(kind: kind, rows: rows))
             lines.append("PAGEMENU_DUP \(String(decoding: json, as: UTF8.self))")
         }
