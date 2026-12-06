@@ -193,6 +193,38 @@ final class ChiefTabUITests: XCTestCase {
         attach(app, "chief-new-message")
     }
 
+    /// The Mac's other Chiefs (subchiefs) and its other conversations stay reachable from the root:
+    /// the "…" menu lists the other Chiefs inline and a Conversations submenu, and a pick opens that
+    /// conversation over Chief (the Mac's list as New Message's demo seeds it: Builder, Reviewer,
+    /// Infra, Design).
+    @MainActor
+    func testMenuReachesOtherChiefsAndConversations() {
+        let app = launch(["-cmux-mobile-demo", "new-message-mac-only"])
+        defer { app.terminate() }
+        let more = app.buttons["conversation.header.trailing"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 30), "the header's … button\n\(app.debugDescription)")
+        pause(2)
+        more.tap()
+        XCTAssertTrue(app.buttons["Reviewer"].firstMatch.waitForExistence(timeout: 5),
+                      "the menu lists the Mac's other Chiefs (Reviewer)\n\(app.debugDescription)")
+        let conversations = app.buttons["Conversations"].firstMatch
+        XCTAssertTrue(conversations.exists, "the menu's Conversations submenu\n\(app.debugDescription)")
+        attach(app, "chief-menu-other-chiefs")
+        conversations.tap()
+        let design = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Design")).firstMatch
+        XCTAssertTrue(design.waitForExistence(timeout: 5), "Conversations lists the Mac's Design channel\n\(app.debugDescription)")
+        attach(app, "chief-menu-conversations")
+        design.tap()
+        // Design opens over the root: its own header (or its spinner while its channel opens).
+        let designHeader = app.buttons.matching(identifier: "conversation.header.name")
+            .matching(NSPredicate(format: "label == %@", "Design")).firstMatch
+        let loading = app.descendants(matching: .any)["home.conversation.loading"].firstMatch
+        let opened = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in designHeader.exists || loading.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [opened], timeout: 10), .completed, "Design opens over Chief\n\(app.debugDescription)")
+        pause(2)
+        attach(app, "chief-conversation-open")
+    }
+
     // MARK: Helpers
 
     /// The root's message box rests above the floating tab bar, not under its glass.
