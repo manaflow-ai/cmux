@@ -363,6 +363,11 @@ pub(super) fn named_checkout() -> Option<PathBuf> {
         .or_else(|| checkout(Path::new(".")))
 }
 
+/// The pull-request copy path's historical name, kept for the app-try path.
+pub(super) fn pull_checkout() -> Option<PathBuf> {
+    named_checkout()
+}
+
 /// The checkout around `path` that carries the engine.
 fn checkout(path: &Path) -> Option<PathBuf> {
     let output = Process::new("git")
