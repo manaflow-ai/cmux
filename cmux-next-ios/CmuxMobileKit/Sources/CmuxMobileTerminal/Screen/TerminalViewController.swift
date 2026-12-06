@@ -2522,9 +2522,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// mirror's columns (`termMirror`, Ghostty's own `termGhostty`), the phone's grid
     /// (`termPhone`), the Mac's grid drawn (`termHost`), the last size sent (`termSent`), the
     /// mirror's share of the page's width in percent (`termWidthPct`), a held still over the
-    /// screen (`termFreeze`) and the grid the screen's last frame says it was laid out at
-    /// (`termContent`, the mock Mac's "laid out at CxR" line). Read every 0.5 s while the
-    /// probe is on, so a reading is never older than that.
+    /// screen (`termFreeze`), the grid the screen's last frame says it was laid out at
+    /// (`termContent`, the mock Mac's "laid out at CxR" line) and the lengths of the rules on
+    /// the screen's rows (`termRules`: one, the mirror's width, when the screen is whole). Read
+    /// every 0.5 s while the probe is on, so a reading is never older than that.
     func probeGrids() {
         guard EdgeSwipeProbe.enabled else { return }
         if probeTimer == nil {
@@ -2533,9 +2534,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             }
         }
         guard view.window != nil, model.pageShown else { return }
-        if let text = surface.screenText(), let range = text.range(of: "laid out at ", options: .backwards) {
-            EdgeSwipeProbe.set("termContent", String(text[range.upperBound...].prefix { $0.isNumber || $0 == "x" }))
+        let rows = surface.debugActiveRows()
+        if let row = rows.last(where: { $0.contains("laid out at ") }), let range = row.range(of: "laid out at ") {
+            EdgeSwipeProbe.set("termContent", String(row[range.upperBound...].prefix { $0.isNumber || $0 == "x" }))
         }
+        // Each row's run of a full-screen app's rule (`─`): one length, the grid's, when the
+        // screen was drawn at the mirror's width; two (a rule wrapped) when it was not.
+        let rules = Set(rows.map { $0.filter { $0 == "─" }.count }.filter { $0 > 0 }).sorted()
+        EdgeSwipeProbe.set("termRules", rules.isEmpty ? "-" : rules.map(String.init).joined(separator: ","))
         EdgeSwipeProbe.set("termFreeze", freezeView == nil ? "0" : "1")
         let layout = hostLayout
         EdgeSwipeProbe.set("termMirror", "\(layout.columns)")

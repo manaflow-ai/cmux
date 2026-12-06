@@ -281,10 +281,10 @@ final class MockMacPane: @unchecked Sendable {
         }
     }
 
-    /// Leases and closed channels end their claims; the app redraws.
+    /// Leases and closed channels end their claims.
     private func heartbeat() {
         let now = Date()
-        let (changed, surfaces): ([Int], Set<Int>) = lock.withLock {
+        let changed: [Int] = lock.withLock {
             tick += 1
             var touched = Set<Int>()
             for (id, viewer) in viewers {
@@ -299,12 +299,11 @@ final class MockMacPane: @unchecked Sendable {
                 }
             }
             let changed = touched.filter { recompute($0) }
-            return (Array(changed), Set(viewers.values.flatMap(\.surfaces)))
+            return Array(changed)
         }
         for surface in changed { announce(surface) }
-        for surface in surfaces where !changed.contains(surface) {
-            later { [weak self] in self?.draw(surface, clear: false) }
-        }
+        // An idle agent draws nothing more until its grid changes (its spinner stopped):
+        // a frame drawn wrong stays wrong.
     }
 
     private func probe(_ surface: Int) {
@@ -320,7 +319,7 @@ final class MockMacPane: @unchecked Sendable {
 
     /// A full-screen agent's frame laid out at `grid`, as Claude Code draws it: the
     /// transcript's last lines, "Jump to bottom" centered, a rule, the prompt, a rule,
-    /// the mode line. Each row is placed absolutely and cleared to its end.
+    /// the mode line. A replay places each row; the app writes its lines one after another.
     static func frame(_ grid: Grid, tick: Int, replay: Bool, says: Grid? = nil) -> String {
         let width = grid.columns
         let words = ("I read the sizing code and found why the terminal on the phone drew a narrow grid "
@@ -352,12 +351,17 @@ final class MockMacPane: @unchecked Sendable {
         var rows = transcript + [""] + bottom
         if rows.count > grid.rows { rows = Array(rows.suffix(grid.rows)) }
         rows = Array(repeating: "", count: grid.rows - rows.count) + rows
-        var out = replay ? "\u{1B}[?1049h\u{1B}[H\u{1B}[2J" : ""
-        for (index, row) in rows.enumerated() {
-            out += "\u{1B}[\(index + 1);1H" + row + "\u{1B}[K"
+        if replay {
+            // The daemon's screen, row by row at fixed places.
+            var out = "\u{1B}[?1049h\u{1B}[H\u{1B}[2J"
+            for (index, row) in rows.enumerated() {
+                out += "\u{1B}[\(index + 1);1H" + row + "\u{1B}[K"
+            }
+            return out + "\u{1B}[\(grid.rows - 3);3H"
         }
-        out += "\u{1B}[\(grid.rows - 3);3H"
-        return out
+        // The app's own frame, as Claude Code writes it: from the top, line after line. A
+        // frame wider than the screen wraps and pushes the rows below it down.
+        return "\u{1B}[H\u{1B}[2J" + rows.joined(separator: "\r\n") + "\u{1B}[\(grid.rows - 3);3H"
     }
 
     /// The daemon's replay after a resize: the app's last frame (laid out at `layout`) in the

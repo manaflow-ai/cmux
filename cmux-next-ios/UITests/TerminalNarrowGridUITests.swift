@@ -101,7 +101,8 @@ final class TerminalNarrowGridUITests: XCTestCase {
 
     /// Within 10 s the page settles, and stays for 1.5 s, at one width: the Mac's PTY is the
     /// phone's own width (`columns`: another one), the mirror is that wide and fills the page,
-    /// the app's last frame was laid out at it, and no held still covers the screen.
+    /// the app's last frame was laid out at it and drawn whole (each rule one row that wide),
+    /// and no held still covers the screen.
     @MainActor
     private func check(_ app: XCUIApplication, _ step: String, columns: Int? = nil) {
         // A reading taken before the page was shown again is not this step's.
@@ -113,8 +114,11 @@ final class TerminalNarrowGridUITests: XCTestCase {
                   let content = probe["termContent"]?.split(separator: "x").first.flatMap({ Int($0) }),
                   let pct = Int(probe["termWidthPct"] ?? "") else { return false }
             let want = columns ?? phone
+            // Every rule on the screen is one row as wide as the grid: a frame laid out wider
+            // than the mirror it was fed to wraps its rules into two rows, which stay (the app
+            // is idle, and the alternate screen does not reflow).
             return pty == want && mirror == want && ghostty == want && content == want && probe["termFreeze"] == "0"
-                && (columns != nil || pct >= 95)
+                && probe["termRules"] == "\(want)" && (columns != nil || pct >= 95)
         }
         let deadline = Date().addingTimeInterval(10)
         var since: Date?
@@ -269,7 +273,7 @@ final class TerminalNarrowGridUITests: XCTestCase {
     }
 
     private func record(_ step: String, _ probe: [String: String], _ ok: Bool) {
-        let keys = ["termMirror", "termPhone", "termHost", "termSent", "termGhostty", "termContent", "termFreeze", "termWidthPct", "macPTY", "macScript"]
+        let keys = ["termMirror", "termPhone", "termHost", "termSent", "termGhostty", "termContent", "termRules", "termFreeze", "termWidthPct", "macPTY", "macScript"]
         print("CMUX_NARROW_GRID \(step) \(keys.map { "\($0)=\(probe[$0] ?? "-")" }.joined(separator: " ")): \(ok ? "ok" : "FAIL")")
     }
 

@@ -476,6 +476,25 @@ final class TerminalSurfaceView: UIView {
         return readRows(tag: GHOSTTY_POINT_ACTIVE, from: 0, through: grid.rows - 1)
     }
 
+    #if DEBUG
+    /// DEBUG: the active area one line per row (a rectangle read: soft wraps not joined).
+    func debugActiveRows() -> [String] {
+        guard let surface, grid.rows > 0, grid.columns > 0 else { return [] }
+        let selection = ghostty_selection_s(
+            top_left: ghostty_point_s(tag: GHOSTTY_POINT_ACTIVE, coord: GHOSTTY_POINT_COORD_EXACT, x: 0, y: 0),
+            bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_ACTIVE, coord: GHOSTTY_POINT_COORD_EXACT,
+                                          x: UInt32(grid.columns - 1), y: UInt32(grid.rows - 1)),
+            rectangle: true
+        )
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_text(surface, selection, &text) else { return [] }
+        defer { ghostty_surface_free_text(surface, &text) }
+        guard let pointer = text.text, text.text_len > 0 else { return [] }
+        return String(decoding: UnsafeRawBufferPointer(start: pointer, count: Int(text.text_len)), as: UTF8.self)
+            .components(separatedBy: "\n")
+    }
+    #endif
+
     /// The rows numbered the way the scrollbar counts them, at this moment
     /// (`TerminalRowSpace`): the scrollbar's total and the viewport's top.
     func rowReader(totalRows: Int, viewportTop: Int) -> TerminalRowReader {
