@@ -4,10 +4,14 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
+import { setChatDisplay } from "../chatDisplay";
 import { translate } from "../i18n";
 import { EnvironmentSection } from "../session-info/EnvironmentSection";
 import { placeOf, reserveOf, type PlaceReserve } from "../place/placeModel";
 import type { HybridPin } from "./hybridModel";
+
+// AutoCloud is behind its feature flag (`labs.autoCloud`, default off); these tests draw it on.
+setChatDisplay({ "labs.autoCloud": true });
 
 const OVER: PlaceReserve = { keep: 75, stops: [0, 25, 50, 75], index: 3, limit: 25, used: 38, over: true };
 
@@ -62,4 +66,18 @@ test("the app's place.reserve parses as Rust wrote it, and a malformed one is dr
   expect(reserveOf({ keep: "50" })).toBeUndefined();
   expect(reserveOf(undefined)).toBeUndefined();
   expect(placeOf({ mode: "auto", reserve: OVER })?.reserve).toEqual(OVER);
+});
+
+test("labs.autoCloud off: no AutoCloud row, Remote Control stands as on base; on: AutoCloud shows and Remote Control stays", () => {
+  setChatDisplay({ "labs.autoCloud": false });
+  try {
+    const off = environment("auto", OVER).body.textContent ?? "";
+    expect(off).not.toContain(translate("sessionInfo.autoCloud.name"));
+    expect(off).toContain(translate("sessionInfo.environment.remoteControl"));
+  } finally {
+    setChatDisplay({ "labs.autoCloud": true });
+  }
+  const on = environment("auto", OVER).body.textContent ?? "";
+  expect(on).toContain(translate("sessionInfo.autoCloud.name"));
+  expect(on).toContain(translate("sessionInfo.environment.remoteControl"));
 });
