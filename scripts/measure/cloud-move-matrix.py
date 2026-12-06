@@ -27,6 +27,7 @@ import argparse
 import json
 import os
 import plistlib
+import re
 import shutil
 import socket
 import subprocess
@@ -200,6 +201,9 @@ def make_folder(root: Path, name: str, kind: str) -> Path:
 
 
 # ---------------------------------------------------------------- steps
+
+# A start that failed on the agent's sign-in, not on the move: the harness's later rows can't start either.
+SIGNED_OUT = re.compile(r"authentication_error|not signed in|refused the agent's sign-in", re.I)
 
 # The harness id the claude rows start on (--claude-profile); empty: claude itself.
 CLAUDE_PROFILE = ""
@@ -640,6 +644,7 @@ def main() -> int:
             print(f"CMM machine {made} made in {receipt['new_machine_ms']} ms", flush=True)
         global CLAUDE_PROFILE
         CLAUDE_PROFILE = args.claude_profile
+        signed_out: dict[str, str] = {}  # harness -> the scenario whose start the model API refused
         for harness in args.harness.split(","):
             for name in names:
                 kind, only, fn, _ = SCENARIOS[name]
@@ -653,8 +658,15 @@ def main() -> int:
                 s = Scenario(cli, harness, name, folder, sdir, machine)
                 t0 = time.monotonic()
                 try:
-                    if s.start():
+                    if harness in signed_out:
+                        # The model API already refused this harness's sign-in this run: every later start would
+                        # wait out its retries (up to SEND_S each) and starve the other harness of the step's time.
+                        s.step("start here", False, 0, why=f"not started: {harness}'s sign-in was refused earlier "
+                               f"this run ({signed_out[harness]})")
+                    elif s.start():
                         fn(s)
+                    elif SIGNED_OUT.search(s.row.get("why", "")):
+                        signed_out[harness] = s.name
                 except Exception as exc:  # a scenario's own bug fails that scenario, not the run
                     s.step("scenario raised", False, why=f"{type(exc).__name__}: {exc}")
                 finally:
