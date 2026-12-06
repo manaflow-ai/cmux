@@ -1884,43 +1884,54 @@ struct WorkspaceRow: View {
 
     /// Line 1 at accessibility sizes. The name wraps only between words (T40: on an iPhone 16e at
     /// AX5, "cmux" broke as "cmu / x" and "ghostty" as "ghost- / ty" in the room its icon and time
-    /// left). Its icon is inline, so a name that does not fit after the icon starts on the next
-    /// line, with the row's whole width (the HIG's large-text layouts: stack, don't squeeze). The
-    /// first of these where every word fits on a line:
+    /// left). Its icon is inline, held to the name's first word while the two fit on a line, so a
+    /// longer name takes more lines and the row's whole width (the HIG's large-text layouts: stack,
+    /// don't squeeze). The first of these where every piece fits on a line:
     /// 1. the time trailing beside the name, the name in up to 2 lines (SPEC 11.1: the time takes
     ///    no line of its own, so more rows fit on the first screen);
     /// 2. the name across the row in up to 3 lines, the time under it;
-    /// 3. a word wider than the row: the name on one line, shrunk to fit (to half at most), else
+    /// 3. the same with the icon on a line of its own (its first word fits only without it);
+    /// 4. a word wider than the row: the name on one line, shrunk to fit (to half at most), else
     ///    truncated, the time under it.
     private var accessibleNameLine: some View {
-        let words = nameWords
+        let held = nameWords(holdingIcon: true)
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 16) {
-                WholeWordsText(nameText, words: words, lines: 2)
+                WholeWordsText(nameText(holdingIcon: true), words: held, lines: 2)
                 time
             }
             VStack(alignment: .leading, spacing: 3) {
-                WholeWordsText(nameText, words: words, lines: 3)
+                WholeWordsText(nameText(holdingIcon: true), words: held, lines: 3)
                 time
             }
             VStack(alignment: .leading, spacing: 3) {
-                nameText.lineLimit(1).minimumScaleFactor(0.5)
+                WholeWordsText(nameText(holdingIcon: false), words: nameWords(holdingIcon: false), lines: 3)
+                time
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                nameText(holdingIcon: true).lineLimit(1).minimumScaleFactor(0.5)
                 time
             }
         }
     }
 
-    /// The name as one text, its icon (an SF Symbol or an emoji) inline before it: the line breaker
-    /// may wrap between the two.
-    private var nameText: Text {
+    /// The name as one text, its icon (an SF Symbol or an emoji) inline before it. `holdingIcon`: a
+    /// no-break space joins the icon to the first word, so the line breaker never leaves the icon
+    /// alone on a line; else an ordinary space, where it may wrap.
+    private func nameText(holdingIcon: Bool) -> Text {
         let title = titleText(workspace.title)
         guard let icon = iconText else { return title }
-        return Text("\(icon) \(title)")
+        return holdingIcon ? Text("\(icon)\u{00A0}\(title)") : Text("\(icon) \(title)")
     }
 
-    /// The pieces `nameText` may wrap between, each drawn as it is there (``WholeWordsText``).
-    private var nameWords: [Text] {
-        (iconText.map { [$0] } ?? []) + Self.wrapWords(workspace.title).map(titleText)
+    /// The pieces `nameText(holdingIcon:)` may wrap between, each drawn as it is there
+    /// (``WholeWordsText``): held, the icon and the first word are one piece.
+    private func nameWords(holdingIcon: Bool) -> [Text] {
+        var words = Self.wrapWords(workspace.title).map(titleText)
+        guard let icon = iconText else { return words }
+        guard holdingIcon, let first = words.first else { return [icon] + words }
+        words[0] = Text("\(icon)\u{00A0}\(first)")
+        return words
     }
 
     private func titleText(_ string: String) -> Text {
