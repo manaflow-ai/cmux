@@ -16,6 +16,8 @@ use serde_json::Value;
 pub const CURSOR_CAP: &str = caps::CURSOR;
 /// `RemoteRdHello.fecBlocksCap`.
 pub const FEC_BLOCKS_CAP: &str = caps::FEC_BLOCKS;
+/// `RemoteRdHello.keysMacCap`.
+pub const KEYS_MAC_CAP: &str = caps::KEYS_MAC;
 /// `RemoteRdHello.videoScaledCap`.
 pub const VIDEO_SCALED_CAP: &str = caps::VIDEO_SCALED;
 /// `RemoteRdHello.clockCap`.
@@ -138,7 +140,13 @@ impl Hello {
         let install = install
             .map(str::to_owned)
             .unwrap_or_else(|| format!("cmux-next-{}", std::process::id()));
-        Self::new("cmux", &install, None, SERVICE_DESKTOP, &[CURSOR_CAP, FEC_BLOCKS_CAP])
+        Self::new(
+            "cmux",
+            &install,
+            None,
+            SERVICE_DESKTOP,
+            &[CURSOR_CAP, FEC_BLOCKS_CAP, KEYS_MAC_CAP],
+        )
     }
 
     /// `RemoteRdStreamTransport.remoteBrowser`: service `rb/1` with the

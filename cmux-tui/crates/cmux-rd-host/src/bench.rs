@@ -41,6 +41,8 @@ use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::os::fd::AsRawFd;
 
 const KEY_A: u32 = 0x0007_0004;
+/// Left Command (HID Left GUI): `--input cmd` presses Command+A, a Mac viewer's Select All.
+const KEY_LEFT_GUI: u32 = 0x0007_00e3;
 /// The bench's upstream stream id (any id the host does not use for a display).
 const UP_STREAM: u16 = 100;
 /// The most `--marker-log` entries kept (about 28 minutes at 60 fps).
@@ -1349,6 +1351,22 @@ pub fn run(opts: &Opts) -> Res<()> {
                 v.sender.push(InputEvent::Pointer { x: at_x, y: at_y });
                 let dy = if g2g.len() % 2 == 0 { -300 } else { 300 };
                 v.sender.push(InputEvent::Scroll { dx: 0, dy, precise: false })
+            }
+            // A trackpad swipe: 100 points down in 20 precise events of 5 (a short flick).
+            "swipe" => {
+                v.sender.push(InputEvent::Pointer { x: at_x, y: at_y });
+                let dy = if g2g.len() % 2 == 0 { -500 } else { 500 };
+                for _ in 0..19 {
+                    v.sender.push(InputEvent::Scroll { dx: 0, dy, precise: true });
+                }
+                v.sender.push(InputEvent::Scroll { dx: 0, dy, precise: true })
+            }
+            // Command+A: with cap `keys.mac` a Linux or Windows host injects Control+A.
+            "cmd" => {
+                v.sender.push(InputEvent::Key { usage: KEY_LEFT_GUI, down: true });
+                v.sender.push(InputEvent::Key { usage: KEY_A, down: true });
+                v.sender.push(InputEvent::Key { usage: KEY_A, down: false });
+                v.sender.push(InputEvent::Key { usage: KEY_LEFT_GUI, down: false })
             }
             _ => {
                 v.sender.push(InputEvent::Key { usage: KEY_A, down: true });

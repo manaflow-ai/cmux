@@ -515,7 +515,7 @@ fn control_input_reaches_the_remote_desktop_session() {
         InputEvent::Scroll { dx: 0, dy: -300, precise: false },
     ];
     for event in &events {
-        for call in input_calls(event, scale) {
+        for call in input_calls(event, scale, &mut Default::default()) {
             portal.notify(&started.session, started.stream.node_id, &call).unwrap();
         }
     }
@@ -526,5 +526,5 @@ fn control_input_reaches_the_remote_desktop_session() {
     }
     let mut got = mock.state.lock().unwrap().input.clone();
     got.sort();
-    assert_eq!(got, ["axis 0 -3", "button 272 1", "key 30 1", "motion 7 100 50"]);
+    assert_eq!(got, ["axis 0 3", "button 272 1", "key 30 1", "motion 7 100 50"]);
 }

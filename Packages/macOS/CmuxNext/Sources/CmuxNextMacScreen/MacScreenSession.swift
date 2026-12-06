@@ -88,6 +88,9 @@ public final class MacScreenSession {
     @ObservationIgnored public var displayMaximumFrameRate: Int?
     /// The pane's screen area in pixels, for Auto's stream width (read when a session offers).
     @ObservationIgnored public var paneWidthPixels: Int?
+    /// The pane's picture area as `WxH@S` (pixels and backing scale), for the offer: a Linux host
+    /// sizes its own virtual display to it, so the desktop fills the pane with no bars.
+    @ObservationIgnored public var paneViewSize: String?
     @ObservationIgnored public var relayOnly = false
     /// Settings > cmux Remote > Screen Sharing Profile (`remote.screenSharingProfile`): `ultra`
     /// asks the host for its ultra encode profile in the next offer; nil (Balanced) asks for nothing.
@@ -321,6 +324,7 @@ public final class MacScreenSession {
                 offer.display = wantedDisplay
                 offer.customize(preferences)
                 offer.encodeProfile = encodeProfile
+                offer.viewSize = paneViewSize
                 offer.displayID = wantedDisplay == nil ? linkedDisplay : nil
                 stats.targetFps = wish.maxFps
                 pendingAnswer = { [weak self] answer in self?.sendAnswer(answer, sessionID: sessionID, servers: servers, to: process) }
@@ -396,9 +400,11 @@ public final class MacScreenSession {
         // `video.sharp_text`: the person asked a Linux host for screen usage (`offersSharpText`).
         // `video.ltr`: the decode pipeline acknowledges each decoded frame (`noteDecoded(frame:)`),
         // so a host started with `--ltr 1` recovers a loss without a keyframe; others ignore it.
+        // `keys.mac`: a Linux or Windows host takes Command as Control (Cmd+C copies there).
         let hello = RemoteRdHello(user: "viewer", install: "mac-screen", maxDatagram: 1126, token: nil,
                                   caps: [RemoteRdHello.cursorCap, RemoteRdHello.videoScaledCap,
-                                         RemoteRdHello.clockCap, RemoteRdHello.ledgerCap, RemoteRdHello.ltrCap]
+                                         RemoteRdHello.clockCap, RemoteRdHello.ledgerCap, RemoteRdHello.ltrCap,
+                                         RemoteRdHello.keysMacCap]
                                       + (offersSharpText ? [RemoteRdHello.sharpTextCap] : []))
         guard let transport = RemoteRdStreamTransport(carrier: carrier, hello: hello, startKey: UUID().uuidString,
                                                       control: true, clipboard: offersClipboard, reports: sessionReports) else {
