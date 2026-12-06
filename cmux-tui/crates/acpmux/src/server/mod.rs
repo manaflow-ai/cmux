@@ -1899,7 +1899,7 @@ pub async fn serve_ws_gated(
             if browser_app.load(std::sync::atomic::Ordering::Relaxed) {
                 proof = ConnAuth::BrowserApp;
             } else if let Some(device) = &device {
-                (origin, proof) = pairing::origin_of(device);
+                (origin, proof) = pairing::origin_of(&hub.pairing, device);
             } else if peer_auth.as_ref().is_some_and(|a| a.is_peer(peer, &presented)) {
                 origin = Origin::Peer;
                 proof = ConnAuth::PeerToken;
@@ -1998,19 +1998,19 @@ pub async fn serve_ws_gated(
                 }
             });
             children.track(&reader);
-            // A rotation ends a Web or Peer connection, which presented the
-            // dashboard token; a revocation ends a paired machine's, which
-            // presented its own. Ending its read half closes `in_rx`, so
-            // `serve_connection_with` returns through its own cleanup
-            // (detach counts, fan-out task) before the writer sends Close.
-            // LocalApp also proved this launch's LocalApp token, so it stays.
+            // A rotation ends a Web or Peer connection, which presented the dashboard token; a
+            // revocation ends a paired machine's, which presented its own, and so does a change of
+            // a phone's Full access, which `origin` was read from (`pairing::origin_of`). Ending
+            // its read half closes `in_rx`, so `serve_connection_with` returns through its own
+            // cleanup before the writer sends Close. The app's own pane (LocalApp, no device)
+            // proved this launch's LocalApp token, so it stays.
             let _open = device.as_ref().map(|d| hub.pairing.opened(&d.id));
             let ends: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
                 match &device {
-                    Some(d) => Box::pin(hub.pairing.revoked(&d.id)),
+                    Some(d) => Box::pin(hub.pairing.ended(&d.id, origin == Origin::LocalApp)),
                     None => Box::pin(rotated),
                 };
-            let watcher = matches!(origin, Origin::Web | Origin::Peer).then(|| {
+            let watcher = (device.is_some() || origin.web_class()).then(|| {
                 let read_half = reader.abort_handle();
                 tokio::spawn(async move {
                     ends.await;
@@ -2032,13 +2032,8 @@ pub async fn serve_ws_gated(
             } else {
                 None
             };
-            let (origin, proof, device) = match device {
-                Some(device) => {
-                    let (origin, proof) = pairing::origin_of(&device);
-                    (origin, proof, Some(device.id))
-                }
-                None => (origin, proof, None),
-            };
+            // Served as `origin_of` read it once above, which the watcher's `ended` holds to.
+            let device = device.map(|d| d.id);
             serve_connection_from(
                 hub,
                 in_rx,
@@ -2205,7 +2200,7 @@ pub(crate) async fn serve_device_link(
     slot: Arc<crate::link_v2::Slot>,
     device: crate::pairing::DeviceAuth,
 ) {
-    let (origin, auth) = pairing::origin_of(&device);
+    let (origin, auth) = pairing::origin_of(&hub.pairing, &device);
     serve_connection_from(
         hub,
         inbound,
