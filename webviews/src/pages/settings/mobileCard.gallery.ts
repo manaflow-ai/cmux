@@ -34,12 +34,15 @@ const base: IPhoneHostState = {
   blocked_help: "",
 };
 const shown: PageFixtureStep = { selector: '[data-card="mobile"]', action: "wait" };
-const variant = (iphone: IPhoneHostState, note: string): SettingsPageVariant => ({
+const variant = (iphone: IPhoneHostState, note: string, height?: number): SettingsPageVariant => ({
   section: "mobile",
   host: { iphone },
   steps: [shown],
   note,
+  ...(height === undefined ? {} : { height }),
 });
+/** The standby and sleep lines sit at the bottom of the Connection card, below the entry's 960 px stage. */
+const STANDBY_STAGE_HEIGHT = 1400;
 
 export default settingsPageEntry({
   id: "pages.settings-mobile",
@@ -97,6 +100,7 @@ export default settingsPageEntry({
         },
       },
       "Let Your Phone Start cmux on (mobile.startFromPhone): the login item runs, and the last phone that started cmux is named. The sleep line says plainly that a phone cannot wake a sleeping Mac.",
+      STANDBY_STAGE_HEIGHT,
     ),
     "start-from-phone-needs-approval": variant(
       {
@@ -110,6 +114,7 @@ export default settingsPageEntry({
         },
       },
       "The setting is on but macOS has cmux's login item turned off: the line says where to allow it.",
+      STANDBY_STAGE_HEIGHT,
     ),
     "start-from-phone-not-working-yet": variant(
       {
@@ -123,6 +128,7 @@ export default settingsPageEntry({
         },
       },
       "Setting up failed for now (the service did not take the key, or macOS refused the login item): the app and hostd retry every 30 s on their own, so the line asks nothing of the person.",
+      STANDBY_STAGE_HEIGHT,
     ),
     "start-from-phone-refused": variant(
       {
@@ -137,6 +143,7 @@ export default settingsPageEntry({
         },
       },
       "A refused wake (an unpaired or stale request) is named, so the person sees who asked.",
+      STANDBY_STAGE_HEIGHT,
     ),
   },
 });
