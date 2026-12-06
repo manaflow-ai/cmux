@@ -162,7 +162,11 @@ final class SettingsPagesGalleryUITests: XCTestCase {
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "settings",
                                 "-cmuxMobile.settings.appearance", appearance]
         if let page { app.launchArguments += ["-cmux-mobile-settings-page", page] }
-        app.launchArguments += extra
+        // The v1-hidden features off unless this launch turns them on: a launch argument wins over
+        // what an earlier test stored, so the default pages never show the hidden rows.
+        let hiddenOff = Self.hiddenSwitches.isEmpty || extra.contains(Self.hiddenSwitches[0]) ? []
+            : Self.hiddenSwitches.enumerated().map { $0.offset % 2 == 1 ? "off" : $0.element }
+        app.launchArguments += hiddenOff + extra
         app.launch()
         app.passFirstRunSetup()
         return app
