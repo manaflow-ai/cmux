@@ -1925,6 +1925,9 @@ jobs:
     if: ${{ (!cancelled() && (github.event_name != 'pull_request' || vars.CI_TIMING_PR_READOUT == 'on') && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && needs.changes.outputs.next_line != 'true') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
+    env:
+      # gh_http gives up loudly before the job's timeout cancels it mid-wait.
+      GH_HTTP_DEADLINE_S: "240"
     continue-on-error: true
     permissions:
       actions: read
@@ -1936,6 +1939,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/ci_timing_readout.py
+            scripts/ci/gh_http.py
+            scripts/ci/deadline_http.py
             .gitmodules
           sparse-checkout-cone-mode: false
 

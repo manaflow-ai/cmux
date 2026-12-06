@@ -75,18 +75,18 @@ class IndexNowTests(unittest.TestCase):
 
     def test_permanent_http_errors_are_not_retried(self):
         error = urllib.error.HTTPError("https://example.test", 401, "Unauthorized", {}, io.BytesIO())
-        with patch.object(notify.urllib.request, "urlopen", side_effect=error) as request:
+        with patch.object(notify.deadline_http, "request", side_effect=error) as request:
             with self.assertRaises(urllib.error.HTTPError):
                 notify.request("https://example.test")
         self.assertEqual(request.call_count, 1)
 
     def test_transient_http_errors_are_bounded(self):
         error = urllib.error.HTTPError("https://example.test", 503, "Unavailable", {}, io.BytesIO())
-        with patch.object(notify.urllib.request, "urlopen", side_effect=error) as request, patch.object(notify.time, "sleep"):
+        with patch.object(notify.deadline_http, "request", side_effect=error) as request, patch.object(notify.time, "sleep"):
             with self.assertRaises(urllib.error.HTTPError):
                 notify.request("https://example.test")
         self.assertEqual(request.call_count, 3)
-        self.assertEqual(request.call_args.kwargs["timeout"], 30)
+        self.assertEqual(request.call_args.args[1], 30)
 
     def test_empty_sitemap_does_not_post(self):
         with patch.object(notify, "request", side_effect=[(200, KEY.encode()), (200, b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"/>')]) as request:

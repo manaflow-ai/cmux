@@ -774,6 +774,9 @@ jobs:
         shard: ${{ fromJSON(inputs.only == 'web-tests-1' && '["1/4"]' || inputs.only == 'web-tests-2' && '["2/4"]' || inputs.only == 'web-tests-3' && '["3/4"]' || inputs.only == 'web-tests-4' && '["4/4"]' || '["1/4","2/4","3/4","4/4"]') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
+    env:
+      # gh_http gives up loudly before the job's timeout cancels it mid-wait.
+      GH_HTTP_DEADLINE_S: "540"
     defaults:
       run:
         working-directory: web
