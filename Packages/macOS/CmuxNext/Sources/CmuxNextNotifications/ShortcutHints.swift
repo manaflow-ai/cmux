@@ -4,7 +4,8 @@ import CmuxNextDesign
 import Foundation
 
 /// The key after the act (CMUX-2255, ``ShortcutHintRecord``): after a person's run of an action that has a key,
-/// from a menu, a button or the palette, a short toast says the key. Pressing the key ends the hints for that
+/// from a menu, a native button or the palette, a short toast says the key. A click in a web page (its message
+/// comes after the click's dispatch) and a run inside another action's run show none. Pressing the key ends the hints for that
 /// action for good; the toast's Don't Show Again ends them all.
 @MainActor
 enum ShortcutHints {

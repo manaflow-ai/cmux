@@ -2798,8 +2798,9 @@ When the person leaves the Mac (or turns `always` on, or the Mac goes to sleep),
 The Worker keys an ask's collapse id by the first 59 characters of its id without `:ring`, so the ring replaces the
 quiet banner instead of adding a second one. An answer anywhere (the session's `permission_decision` or
 `permission_resolved` record, or a status other than `waiting`) ends the session's open asks, so none of them is
-rung. Only the acpmux asks hostd's watch classifies go out quiet; a Needs-you push carries no `alert` and rings, as
-before. A sealed push keeps `alert` in clear (a routing field). A Worker before 0.21.0 ignores `alert` and rings
+rung. A terminal agent's ask (its hooks, `notify_terminal`) goes out quiet at the Mac too, but its hooks never say
+when it is answered, so it is not rung again when the person leaves. A Needs-you push carries no `alert` and rings,
+as before. Only an ask with a `p-` id can be rung again, so only those are keyed by 59 characters. A sealed push keeps `alert` in clear (a routing field). A Worker before 0.21.0 ignores `alert` and rings
 every ask.
 
 ## Sealed pushes and the reply mailbox (API 0.14.0, `feat-cmux-next-ios-push-fallback`)

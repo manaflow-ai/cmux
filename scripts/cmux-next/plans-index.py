@@ -9,7 +9,7 @@ INDEX.md when it has one.
   scripts/cmux-next/plans-index.py write   # writes plans/cmux-next/INDEX.md (gitignored: made where it is read,
                                            # so it is never out of date and two branches never edit it)
 
-Tests: scripts/tests/test_plans_index.py.
+Tests: tests/test_plans_index.py.
 """
 from __future__ import annotations
 

@@ -471,7 +471,12 @@ async fn watch_once(
                 places.set(PlaceMap::from_workspaces(&reply));
             }
         }
-        let Some(push) = classifier.handle_at(&value, places, Instant::now()) else { continue };
+        let Some(mut push) = classifier.handle_at(&value, places, Instant::now()) else { continue };
+        // A terminal agent's ask is quiet while the person is at the Mac (CMUX-2252). Its hooks never say when it
+        // was answered, so it is not kept to ring when they leave (PROTOCOL.md, quiet asks).
+        if crate::presence::is_ask(&push.kind) {
+            push.alert = Some(crate::presence::sense().alert().into());
+        }
         if !reporter.wants(&push.kind) {
             continue;
         }

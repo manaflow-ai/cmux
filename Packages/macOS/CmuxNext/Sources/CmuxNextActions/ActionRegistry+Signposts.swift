@@ -21,11 +21,12 @@ extension ActionRegistry {
         return result
     }
 
-    /// Whether a key press ran it: the key dispatcher's run (it carries the key context) or the menu bar's key
-    /// equivalent (the action's own key). A click that passes a key context (a file's double-click) is no key.
+    /// Whether a key press ran it: the key dispatcher's run (it carries the key context; a menu row carries its
+    /// menu's facts there too, so it is no key) or the menu bar's key equivalent (the action's own key). A click
+    /// that passes a key context (a file's double-click) is no key.
     private func ranByKey(_ id: ActionID, _ invocation: ActionInvocation, _ event: NSEvent?) -> Bool {
         guard let event, event.type == .keyDown else { return false }
-        return invocation.keyContext != nil || effectiveShortcut(for: id)?.matches(event) == true
+        return (invocation.keyContext != nil && invocation.menuContext == nil) || effectiveShortcut(for: id)?.matches(event) == true
     }
 
     /// Hands an action to a gate (the confirmation presenter or the argument collector) inside an

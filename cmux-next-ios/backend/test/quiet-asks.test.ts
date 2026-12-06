@@ -51,5 +51,8 @@ describe("quiet asks", () => {
     const long = `p-${"x".repeat(62)}`
     const ringID = `${long.slice(0, 59)}:ring`
     expect(collapseId({ ...ask, eventId: ringID })).toBe(collapseId({ ...ask, eventId: long }))
+    // Other asks (a Needs-you item, `feed-<id>`) keep their whole id: two of them never share a banner.
+    const feed = `feed-${"y".repeat(54)}`
+    expect(collapseId({ ...ask, eventId: `${feed}a` })).not.toBe(collapseId({ ...ask, eventId: `${feed}b` }))
   })
 })
