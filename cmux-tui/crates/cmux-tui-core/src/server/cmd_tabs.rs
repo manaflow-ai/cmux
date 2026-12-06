@@ -109,6 +109,7 @@ pub(super) fn move_tab_to_split(
     pane: PaneId,
     edge: String,
     ratio: Option<f32>,
+    sizing: Option<crate::SplitSizingPolicy>,
     respawn: Option<SplitRespawnRequest>,
     keep_focus: bool,
     transaction: Option<String>,
@@ -116,8 +117,18 @@ pub(super) fn move_tab_to_split(
     validate_client_transaction(transaction.as_deref())?;
     get_surface(mux, surface)?;
     let edge = crate::TabDropEdge::parse(&edge)?;
-    let outcome =
-        split_tab(mux, client, surface, pane, edge, ratio, respawn, keep_focus, transaction)?;
+    let outcome = split_tab(
+        mux,
+        client,
+        surface,
+        pane,
+        edge,
+        ratio,
+        sizing,
+        respawn,
+        keep_focus,
+        transaction,
+    )?;
     Ok(tab_drag_outcome_json(&outcome))
 }
 
@@ -291,6 +302,7 @@ pub(super) fn move_tab_group(
     Ok(tab_group_outcome_json(&outcome))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn move_tab_group_to_split(
     mux: &Arc<Mux>,
     actor: Actor,
@@ -298,6 +310,7 @@ pub(super) fn move_tab_group_to_split(
     pane: PaneRef,
     edge: String,
     ratio: Option<f32>,
+    sizing: Option<crate::SplitSizingPolicy>,
     transaction: Option<String>,
 ) -> anyhow::Result<Value> {
     validate_client_transaction(transaction.as_deref())?;
@@ -312,7 +325,7 @@ pub(super) fn move_tab_group_to_split(
     let outcome = mux.move_tab_group_as(
         &actor,
         &group,
-        crate::TabGroupDestination::Split { pane, edge, ratio },
+        crate::TabGroupDestination::Split { pane, edge, ratio, sizing },
         transaction.as_deref(),
     )?;
     Ok(tab_group_outcome_json(&outcome))
@@ -380,14 +393,16 @@ pub(super) fn close_tab_group(
     actor: Actor,
     group: String,
     end_terminals: bool,
+    close_sizing: Option<crate::CloseSizingPolicy>,
 ) -> anyhow::Result<Value> {
     if !end_terminals {
-        let closed = mux.close_tab_group_as(&actor, &group)?;
+        let closed = mux.close_tab_group_with_sizing_as(&actor, &group, close_sizing)?;
         return Ok(json!({ "group": group, "closed": closed }));
     }
-    let outcome = mux.close_container_ending_terminals_as(
+    let outcome = mux.close_container_ending_terminals_with_sizing_as(
         &actor,
         crate::BatchCloseTarget::TabGroup(group.clone()),
+        close_sizing,
     )?;
     Ok(json!({
         "group": group,
@@ -470,6 +485,7 @@ pub(super) fn close_surface(
     mux: &Arc<Mux>,
     actor: Actor,
     surface: SurfaceId,
+    close_sizing: Option<crate::CloseSizingPolicy>,
 ) -> anyhow::Result<Value> {
     // A kept-layout tab (`end-terminals-keep-layout-v1`) has no
     // runtime surface after a restart but is still a placed tab.
@@ -477,12 +493,13 @@ pub(super) fn close_surface(
     {
         anyhow::bail!("unknown surface {surface}");
     }
-    if !mux.close_surface_as(&actor, surface)? {
+    if !mux.close_surface_with_sizing_as(&actor, surface, close_sizing)? {
         anyhow::bail!("unknown surface {surface}");
     }
     Ok(json!({}))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn close_tabs(
     mux: &Arc<Mux>,
     client: u64,
@@ -490,6 +507,7 @@ pub(super) fn close_tabs(
     end_terminals: bool,
     transaction: Option<String>,
     reason: Option<crate::mux::CloseReason>,
+    close_sizing: Option<crate::CloseSizingPolicy>,
     mutation: MutationRequest,
 ) -> anyhow::Result<Value> {
     {
@@ -500,6 +518,7 @@ pub(super) fn close_tabs(
             end_terminals,
             transaction,
             reason,
+            close_sizing,
             &mutation,
         )
     }
