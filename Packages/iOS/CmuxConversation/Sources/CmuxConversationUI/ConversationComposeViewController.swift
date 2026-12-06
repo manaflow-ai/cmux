@@ -117,6 +117,9 @@ public final class ConversationComposeViewController: UIViewController {
     public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = ConversationTheme.background
+        // As the Mac's New Message root (`MacComposeDraft`): its message box keeps the conversation's
+        // identifiers, and a conversation's own box may stay in the window under the sheet.
+        view.accessibilityIdentifier = "conversation.compose"
         let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })

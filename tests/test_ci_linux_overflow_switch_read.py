@@ -80,6 +80,7 @@ REMAINING: dict[str, int] = {
     "cloud-ops-served-by-platform.yml": 1,
     "cloud-probes.yml": 1,
     "cloud-prod-test-sweep.yml": 1,
+    "cloud-selftest.yml": 1,
     "cloud-staging-test-sweep.yml": 1,
     "cloud-vm-dogfood.yml": 1,
     "cloud-vm-guest-install.yml": 1,
