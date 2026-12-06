@@ -1693,7 +1693,7 @@ fn cloud_v2_agent_brand(model: &str) -> Option<&'static str> {
     ["claude", "codex"].into_iter().find(|known| *known == agent)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod cloud_v2_agent_icon_tests {
     use super::cloud_v2_agent_brand;
 
