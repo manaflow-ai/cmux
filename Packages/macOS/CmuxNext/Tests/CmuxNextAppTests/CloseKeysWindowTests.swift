@@ -59,4 +59,24 @@ struct CloseKeysWindowTests {
             try await PinnedPageTests.until({ !Self.isOpen(window, services) }, report: { "Shift-Cmd-W on the last workspace left the window open" })
         }
     }
+
+    /// A window holding only its Home's Chief (case 1, Lawrence's report): Cmd-W and Shift-Cmd-W close
+    /// the window. Before, Cmd-W on the Chief did nothing and Shift-Cmd-W was refused ("Home can't be
+    /// closed"). The window's other workspace goes by a daemon close, never a key.
+    @Test(arguments: ["closeTab", "closeWorkspace"] as [ActionID])
+    func aWindowHoldingOnlyItsChiefCloses(_ key: ActionID) async throws {
+        try await PasswordManagerRouteTests.withApp { services, connection in
+            let (window, home) = try await HomeSplitKeysTests.showHome(services, connection)
+            let others = services.windows.registry.members(of: window.state.id).filter { $0 != home.id }
+            for other in others {
+                try await connection.closeWorkspace(try #require(services.workspace(id: other)?.key), endTerminals: true)
+            }
+            try await PasswordManagerRouteTests.until({ services.windows.registry.members(of: window.state.id).allSatisfy { $0 == home.id } },
+                                                      report: { "the window still lists \(services.windows.registry.members(of: window.state.id))" })
+            #expect(Self.isOpen(window, services), "the window keeps its Home")
+            #expect(Self.press(key, services))
+            try await PasswordManagerRouteTests.until({ !Self.isOpen(window, services) },
+                                                      report: { "\(key.rawValue) in a window holding only its Chief left the window open" })
+        }
+    }
 }
