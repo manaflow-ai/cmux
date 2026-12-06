@@ -53,13 +53,16 @@ final class BackgroundTaskLineUITests: XCTestCase {
         let reply = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", Self.failureReply)).firstMatch
         var sawFailure = false, sawUnverified = false, sawReply = false, replyUnderLine: Bool?
         let chat = app.collectionViews.firstMatch
-        for step in 0..<10 {
+        // The top bar is translucent over the chat: a line partly under it is "hittable" yet a tap
+        // lands on the bar. Scroll until the whole line is below the bar's bottom edge.
+        let bar = app.windows.firstMatch.frame.minY + app.windows.firstMatch.frame.height * 0.16
+        for step in 0..<12 {
             sawUnverified = sawUnverified || unverified.exists
             sawFailure = sawFailure || failure.exists
             sawReply = sawReply || reply.exists
             if failure.exists, reply.exists, replyUnderLine == nil { replyUnderLine = failure.frame.minY < reply.frame.minY }
-            if finished.exists, finished.isHittable { break }
-            guard chat.exists, step < 9 else { break }
+            if finished.exists, finished.isHittable, finished.frame.minY > bar { break }
+            guard chat.exists, step < 11 else { break }
             chat.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
                 .press(forDuration: 0.05, thenDragTo: chat.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
             pause(0.6)
@@ -69,6 +72,7 @@ final class BackgroundTaskLineUITests: XCTestCase {
         XCTAssertTrue(sawReply, "\(look): the agent's answer to a failure draws under its line")
         XCTAssertNotEqual(replyUnderLine, false, "\(look): the line heads the answer")
         XCTAssertTrue(finished.exists, "\(look): an acknowledged end is its line\n\(app.debugDescription)")
+        XCTAssertGreaterThan(finished.frame.minY, bar, "\(look): the line is clear of the top bar before the tap")
         pause(0.6)
         shot(app, "bg-task-line-\(look)-2-top")
         // Its "Noted." is under the line, closed: one "Noted." shows nowhere until it opens.
