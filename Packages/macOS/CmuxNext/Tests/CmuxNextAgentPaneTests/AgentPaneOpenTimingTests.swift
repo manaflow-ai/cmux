@@ -26,7 +26,11 @@ struct AgentPaneOpenTimingTests {
         #expect(AgentPaneOpenTiming.lastStep(waits) == "none")
         waits.ran(.handshake)
         let line = AgentPaneOpenTiming(kind: .cold, launchMs: nil).notLoadedLine(waits: waits, handshake: true, documentDrew: nil, engine: "webkit", session: nil, seen: false)
-        #expect(line == "chat-open not loaded in 10s kind=cold last_step=handshake handshake=true document_drew=unknown engine=webkit session=none seen=false launch_ms=unknown")
+        #expect(line == "chat-open not loaded in 10s kind=cold last_step=handshake handshake=true document_drew=unknown engine=webkit session=none seen=false newtab_held=false launch_ms=unknown")
+        // A New Tab page that reported a frame before its lazy screen drew (stuck on the New Tab chunk).
+        waits.ran(.connected)
+        let held = AgentPaneOpenTiming(kind: .cold, launchMs: 6100).notLoadedLine(waits: waits, handshake: true, documentDrew: true, engine: "webkit", session: nil, seen: true, newTabHeld: true)
+        #expect(held.hasSuffix("last_step=connected handshake=true document_drew=true engine=webkit session=none seen=true newtab_held=true launch_ms=6100"))
     }
 
     @Test func aPaintAfterTheTenSecondLineIsMarkedLate() {

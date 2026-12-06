@@ -36,6 +36,9 @@ public final class AgentPaneModel {
     public internal(set) var paintedSettled = false
     /// The first reveal came from the page's after-render report, rather than the watchdog.
     @ObservationIgnored var pageReportedPaint = false
+    /// A New Tab page reported a frame before its lazy screen drew (`newTabDrawn == false`). The 10 s
+    /// "not loaded" line says so: a page stuck at `connected` with this set is waiting on its New Tab chunk.
+    @ObservationIgnored var newTabPaintHeld = false
     @ObservationIgnored var paintWaiters: [() -> Void] = []
     /// Told each paint report of a page reloading under its picture (``AgentPaneView/reloadUnderCover(_:)``),
     /// with whether that frame drew the chat as it stands (a kept tail or the settled view).
@@ -672,6 +675,7 @@ public final class AgentPaneModel {
         // The spare's start folder was no tab's; the chat's folder comes with its session.
         handshakeCwd = nil
         (hasPainted, paintedFromKeptTail, paintedSettled, pageReportedPaint) = (false, false, false, false)
+        newTabPaintHeld = false
         // The chat's open starts here: the page's own load and connection ran before any tab asked.
         openWaits = AgentPaneOpenWaits()
         return true
@@ -766,7 +770,10 @@ public final class AgentPaneModel {
         case .painted(let fromKeptTail, let settled, let copy, let live, let newTabDrawn):
             // A context arrives before the lazy screen. Never release or capture the preserved
             // composer on that empty frame; the page reports again after the screen mounts.
-            if newTab != nil, newTabDrawn == false { return AgentPaneReply.success() }
+            if newTab != nil, newTabDrawn == false {
+                newTabPaintHeld = true
+                return AgentPaneReply.success()
+            }
             AgentPaneLaunchTimings.shared.mark(newTab != nil ? "agent_pane.newtab_painted" : "agent_pane.painted")
             if newTab == nil { pageStamps.mark("first_frame") }
             if settled, newTab == nil { AgentPaneLaunchTimings.shared.mark("agent_pane.painted_settled") }
