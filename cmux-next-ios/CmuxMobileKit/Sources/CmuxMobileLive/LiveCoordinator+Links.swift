@@ -99,19 +99,60 @@ extension LiveCoordinator {
             self.apply(tree, session: session)
             self.updateDiagnostics(session)
         }
+        // A long list's first pages, while the rest are read: drawn only for a Mac the phone shows
+        // nothing of (no launch snapshot, no earlier list), so its list starts after one page and
+        // grows downward; a Mac with rows on screen keeps them until its whole list is read. Only
+        // the rows and the Mac's data state: the tree's other consumers (the Feed's open tabs,
+        // which a part of the tree would close, chats, browser tabs) wait for the whole tree.
+        // The line is still setting up when its setup's own pages come (`WorkspaceSync.firstList`).
+        session.workspaces.onFirstRows = { [weak self, weak session] part in
+            guard let self, let session, self.sessions[session.macID] === session, session.workspaces.daemon != nil,
+                  !part.workspaces.isEmpty else { return }
+            let macID = session.macID
+            let held = self.store.workspaces.reduce(0) { $1.macID == macID ? $0 + 1 : $0 }
+            if session.showsFirstRows {
+                // A read that failed midway starts again at its first page: the list never loses
+                // rows it shows to a shorter part.
+                guard part.workspaces.count > held else { return }
+            } else {
+                guard held == 0 else { return }
+                session.showsFirstRows = true
+            }
+            // The Mac's data is live from here: a line that goes says so (`closeSession`).
+            session.fedData = true
+            if session.workspacesRebind != nil, self.store.macData[macID]?.source != .live {
+                session.workspacesRebindHeldSince = self.instants.now()
+            }
+            session.daemonError = nil
+            self.store.replaceWorkspaces(macID: macID, with: part.workspaces)
+            self.store.handleMacData(.received(count: part.workspaces.count), macID: macID)
+            ConnectTimeline.shared.mark("workspaces_first_rows", detail: "\(part.workspaces.count) workspaces")
+        }
+        session.workspaces.movesFast = { [weak self] in
+            self?.store.listMotion.holdsTrees(now: ProcessInfo.processInfo.systemUptime) ?? false
+        }
         session.workspaces.onRows = { [weak self, weak session] tree, ids, agentChanged in
             guard let self, let session, self.sessions[session.macID] === session else { return }
             session.tree = tree
-            self.store.updateWorkspaces(macID: session.macID, rows: tree.workspaces.filter { ids.contains($0.id) })
-            // A tab closed inside a workspace: its Feed rows go.
-            self.feedStore.setOpenTabs(FeedOpenTabs(tree: tree), macID: session.macID)
+            let rows = session.workspaces.changedRows(in: tree, ids: ids)
+            self.store.updateWorkspaces(macID: session.macID, rows: rows, keepingPlaces: session.workspaces.rowsAheadOfTree)
+            // A tab closed inside a workspace: its Feed rows go. Only the changed rows' tabs are
+            // read (a busy Mac changes rows many times a second; the whole tree's tabs were built
+            // and compared each time). A changed row that is not among the listed ones (a home
+            // workspace), or a Mac whose tabs were never set, takes the whole tree's.
+            var tabs: [String: Set<String>] = [:]
+            for row in rows { tabs[row.id, default: []].formUnion(row.tabStubs.lazy.map(\.id)) }
+            if tabs.count != ids.count || !self.feedStore.updateOpenTabs(tabs, macID: session.macID) {
+                self.feedStore.setOpenTabs(FeedOpenTabs(tree: tree), macID: session.macID)
+            }
             if agentChanged {
                 session.terminalFeed.treeChanged(tree, macID: session.macID,
-                                                connection: session.workspaces.connectionSerial, changedWorkspaceIDs: ids)
+                                                connection: session.workspaces.connectionSerial, changedWorkspaceIDs: ids,
+                                                changedRows: session.workspaces.publishedRows?.all)
             } else {
                 session.terminalFeed.updateTreeMetadata(tree)
             }
-            self.scheduleSnapshotSave()
+            self.scheduleSnapshotSave(paced: true)
         }
         session.terminalFeed.send = { [weak session] surface, text, expectForeground, agentSession, connection in
             guard let agentSession else { throw LinkError(code: "no-session", message: "The agent session is not known") }
@@ -244,7 +285,8 @@ extension LiveCoordinator {
         do {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             ConnectTimeline.shared.mark("daemon_channel_open")
-            return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName)))
+            let pages = macID.map(WorkspaceSync.listsFirstPage) ?? false
+            return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: pages)))
         } catch {
             return PreparedLink(auth: auth, daemon: .failure(error as? LinkError ?? LinkError(code: "daemon", message: LinkController.reason(error))))
         }
@@ -969,10 +1011,21 @@ extension LiveCoordinator {
         sessions.values.filter { $0.link.target != nil }.map(\.macID)
     }
 
-    /// Pull to refresh on the Workspaces list: every linked Mac lists again.
+    /// Pull to refresh on the Workspaces list: every linked Mac lists again, all at once. Each Mac's
+    /// rows show as its list answers (`WorkspaceSync.onTree`), so a slow or asleep Mac never holds
+    /// another's back. A Mac whose list is already out joins it (`refresh(joining:)`). The pull waits
+    /// for each Mac at most ``workspacesPullWait``; a list still out then carries on and shows when it
+    /// answers. Before, the Macs listed one after another, each waiting for the last: a Mac that never
+    /// answered held the others' rows and the pull for its whole list deadline (2026-12-05).
     public func refreshWorkspaces() async {
-        for session in sessions.values where session.workspaces.daemon != nil {
-            await session.workspaces.refresh()
+        let syncs = sessions.values.map(\.workspaces).filter { $0.daemon != nil }
+        let wait = workspacesPullWait
+        let clock = clock
+        await withTaskGroup(of: Void.self) { group in
+            for sync in syncs {
+                // `race` stops waiting at `wait` without a group of its own; the list goes on.
+                group.addTask { _ = await LinkController.race(timeout: wait, clock: clock) { await sync.refresh(joining: true) } }
+            }
         }
     }
 
@@ -1267,16 +1320,21 @@ extension LiveCoordinator {
         // must not open them again (transport-verify-20261019.md defect 7).
         // This phone's pending workspaces keep theirs.
         let liveTabs = sessions.values.reduce(into: Set<String>()) { tabs, other in tabs.formUnion(other.tree?.surfaces.keys ?? [:].keys) }
-        StreamedBrowserDirectory.shared.retain(tabs: liveTabs.union(store.workspaces.flatMap { $0.tabs.map(\.id) }))
+        StreamedBrowserDirectory.shared.retain(tabs: liveTabs.union(store.workspaces.flatMap { $0.tabStubs.map(\.id) }))
         // New browser tabs of this Mac open on the phone or stream, as the person's rule says.
-        let browserTabs = tree.workspaces.flatMap { $0.tabs.filter { $0.kind == .browser } }
+        // Only a workspace with a browser tab has its tabs read (the rest may wait on disk).
+        let browserTabs = tree.workspaces.flatMap { workspace in
+            workspace.tabStubs.contains { $0.kind == .browser } ? workspace.tabs.filter { $0.kind == .browser } : []
+        }
         // Each tab's `tab_` resource id: a tab the Mac restored after a restart (a new
         // surface id) is the same tab, never a new one to place again.
         StreamedBrowserDirectory.shared.listed(
             macID: macID, browserTabs: browserTabs.map { (id: $0.id, url: $0.url) },
             resources: browserTabs.reduce(into: [:]) { ids, tab in ids[tab.id] = tab.linkIDs?.tab })
         ConnectTimeline.shared.mark("workspaces_live", detail: "\(tree.workspaces.count) workspaces")
-        scheduleSnapshotSave()
+        session.showsFirstRows = false
+        // Paced: a Mac whose workspaces come and go many times a second lists whole each time.
+        scheduleSnapshotSave(paced: true)
         // History items name their workspace and tab once the tree places their session.
         if session.acpmux.isReady { session.feed.hydrate(Array(session.acpmux.sessions.values)) }
         session.terminalFeed.treeChanged(tree, macID: macID, connection: session.workspaces.connectionSerial)

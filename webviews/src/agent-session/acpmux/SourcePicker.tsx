@@ -135,7 +135,7 @@ export function SourcePicker({
       id: "github",
       label: t("project.github"),
       // Its label alone; only a click the host refused says why (#46018).
-      status: github.state.connectError ?? githubRowStatus(github.state, t),
+      status: github.state.connectError ?? githubRowStatus(github.state, githubSource(github.state).status, t),
       icon: "github",
       onAction: () => goTo("github"),
     });

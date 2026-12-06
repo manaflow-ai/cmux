@@ -35,6 +35,23 @@ import Testing
         #expect(MacFilter(defaults: defaults).scope(in: other) == .mac("c"))
     }
 
+    /// The stress bench shows its own Mac alone for a run. The app killed mid-run (10,000 rows)
+    /// used to come back on All Macs with the person's own choice gone: the bench had stored its Mac.
+    @Test func aScopeShownForNowIsNeverRemembered() {
+        let filter = MacFilter(defaults: defaults)
+        filter.select(.mac("b"), in: "t1")
+        filter.show(.mac("a"), in: "t1")
+        #expect(filter.scope(in: team) == .mac("a"))
+        // A launch in the middle of it reads the person's own choice.
+        #expect(MacFilter(defaults: defaults).scope(in: team) == .mac("b"))
+        filter.show(nil, in: "t1")
+        #expect(filter.scope(in: team) == .mac("b"))
+        // The person's own choice meanwhile ends it.
+        filter.show(.mac("a"), in: "t1")
+        filter.select(.all, in: "t1")
+        #expect(filter.scope(in: team) == .all)
+    }
+
     @Test func aMacThatLeftTheTeamReadsAsAllMacs() {
         let filter = MacFilter(defaults: defaults)
         filter.select(.mac("b"), in: "t1")

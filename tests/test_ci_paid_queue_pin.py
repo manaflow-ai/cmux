@@ -59,6 +59,7 @@ PAID_ONLY_JOBS: dict[tuple[str, str], str] = {
     ("ios-app-store.yml", "upload-and-validate"): SIGNING,
     ("resume-nightly-notarization.yml", "resume"): SIGNING,
     ("ios-internal-nightly.yml", "upload"): SIGNING + " (App Store Connect key and iOS distribution certificate)",
+    ("ios-beta-testflight.yml", "upload"): SIGNING + " (App Store Connect key and iOS distribution certificate)",
     ("ios-cmux-testflight.yml", "upload"): SIGNING + " (App Store Connect key and iOS distribution certificate)",
 }
 
