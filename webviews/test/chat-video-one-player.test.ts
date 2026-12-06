@@ -32,7 +32,7 @@ function sources(dir: string): string[] {
 function drawsVideo(text: string): boolean {
   return text
     .split("\n")
-    .some((line) => !/^\s*(\/\/|\*|\/\*)/.test(line) && /<video[\s>/]/.test(line) && !/`[^`]*<video/.test(line));
+    .some((line) => !/^\s*(\/\/|\*|\/\*)/.test(line) && /<video(?:[\s>/]|$)/.test(line) && !/`[^`]*<video/.test(line));
 }
 
 test("only the shared player draws a video in a chat", () => {
