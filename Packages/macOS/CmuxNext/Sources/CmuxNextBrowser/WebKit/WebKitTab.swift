@@ -325,7 +325,7 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
 
     public func close() {
         guard !isClosed else { return }
-        isClosed = true
+        isClosed = true; engine?.clearPendingHTTPSUpgrade(for: self)
         agentFiles.withdraw()
         faviconTask?.cancel()
         titleTimer.cancel()

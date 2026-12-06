@@ -80,6 +80,8 @@
     case CMUX_SHIM_AUTH_PROMPT:
     case CMUX_SHIM_JS_DIALOG:
     case CMUX_SHIM_JS_DIALOG_DISMISSED:
+    case CMUX_SHIM_SAFE_BROWSING_CHECK:
+    case CMUX_SHIM_DOWNLOAD_SECURITY:
       return true;
   }
   return false;
@@ -359,7 +361,7 @@ class Client : public CefClient,
     return true;
   }
 
-  // MARK: Chrome Web Store, local file scope
+  // MARK: Chrome Web Store, local file scope, Safe Browsing
 
   CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                                                                  CefRefPtr<CefRequest> request, bool, bool,
@@ -381,7 +383,9 @@ class Client : public CefClient,
     // The page that asks: its top document (the Google bar's promo API gets the store's
     // headers only from a store page, webstore_headers.h).
     CefRefPtr<CefFrame> top = browser ? browser->GetMainFrame() : nullptr;
-    return WebStoreRequestHandler(url, top ? top->GetURL().ToString() : (frame ? frame->GetURL().ToString() : std::string()));
+    return SafeBrowsingRequestHandler(
+        browser, request,
+        WebStoreRequestHandler(url, top ? top->GetURL().ToString() : (frame ? frame->GetURL().ToString() : std::string())));
   }
 
   // MARK: Certificate errors
@@ -625,6 +629,7 @@ class Client : public CefClient,
     ForgetFileDialogRoute(id);
     TakeHostClose(id);
     ForgetNavigationGuard(id);
+    CancelSafeBrowsingHoldsForBrowser(id);
     ForgetCertificateState(id);
     registrations_.erase(id);
     ForgetDevToolsProtocol(id);

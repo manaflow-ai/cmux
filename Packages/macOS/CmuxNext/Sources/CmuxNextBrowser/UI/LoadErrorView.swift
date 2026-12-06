@@ -29,6 +29,7 @@ final class LoadErrorView: NSView {
     let detailsLabel = ChromeLabel(wrappingLabelWithString: "")
     private(set) var showsDetails = false
     private(set) var isCertificateInterstitial = false
+    private(set) var isSecurityInterstitial = false
     private let density = DensityBinding()
     private weak var followedWindow: NSWindow?
     private var reportedSight: Bool?
@@ -69,7 +70,20 @@ final class LoadErrorView: NSView {
     func show(_ error: BrowserLoadError) {
         let host = error.failingURL?.host()
         isCertificateInterstitial = error.isCertificateError && host != nil
-        if isCertificateInterstitial, let host {
+        let isSafeBrowsing = error.safeBrowsingThreat != nil && host != nil
+        let isHTTPSFirst = error.isHTTPSFirstWarning && host != nil
+        isSecurityInterstitial = isCertificateInterstitial || isSafeBrowsing || isHTTPSFirst
+        if let threat = error.safeBrowsingThreat, let host {
+            titleLabel.stringValue = Strings.safeBrowsingTitle(for: threat)
+            messageLabel.stringValue = Strings.safeBrowsingMessage(for: threat, host: host)
+            proceedButton.title = Strings.safeBrowsingProceed
+            detailsLabel.stringValue = Strings.safeBrowsingDetails(host: host)
+        } else if isHTTPSFirst, let host {
+            titleLabel.stringValue = Strings.httpsFirstTitle
+            messageLabel.stringValue = Strings.httpsFirstMessage(host: host)
+            proceedButton.title = Strings.httpsFirstProceed
+            detailsLabel.stringValue = Strings.httpsFirstDetails(host: host)
+        } else if isCertificateInterstitial, let host {
             titleLabel.stringValue = Strings.certificateTitle
             messageLabel.stringValue = Strings.certificateMessage(host: host)
             proceedButton.title = Strings.certificateProceed(host: host)
@@ -80,8 +94,8 @@ final class LoadErrorView: NSView {
         }
         // retry-prompt-ok: loading again would send a form or reload a form's result (BR-R1); every other failure
         // reloads by itself (a network failure) or is the toolbar Reload's.
-        retryButton.isHidden = isCertificateInterstitial || !error.sentForm
-        backButton.isHidden = !isCertificateInterstitial
+        retryButton.isHidden = isSecurityInterstitial || !error.sentForm
+        backButton.isHidden = !isSecurityInterstitial
         showsDetails = false
         applyDetails()
         isHidden = false
@@ -144,22 +158,22 @@ final class LoadErrorView: NSView {
         applyDetails()
     }
 
-    /// Proceed and the details show only on the interstitial, after Show Details.
+    /// Proceed and the details show only on a security interstitial, after Show Details.
     private func applyDetails() {
-        detailsButton.isHidden = !isCertificateInterstitial
+        detailsButton.isHidden = !isSecurityInterstitial
         detailsButton.title = showsDetails ? Strings.certificateHideDetails : Strings.certificateShowDetails
-        detailsLabel.isHidden = !(isCertificateInterstitial && showsDetails)
+        detailsLabel.isHidden = !(isSecurityInterstitial && showsDetails)
         proceedButton.isHidden = detailsLabel.isHidden
     }
 
     /// Return on the interstitial goes Back to Safety. A key handler on the
     /// page, not a button key equivalent: a window-wide Return equivalent
     /// would also catch Return typed in another pane.
-    override var acceptsFirstResponder: Bool { isCertificateInterstitial }
+    override var acceptsFirstResponder: Bool { isSecurityInterstitial }
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
-        if isCertificateInterstitial, modifiers.isEmpty, event.keyCode == 36 || event.keyCode == 76 {
+        if isSecurityInterstitial, modifiers.isEmpty, event.keyCode == 36 || event.keyCode == 76 {
             goBack()
         } else {
             super.keyDown(with: event)

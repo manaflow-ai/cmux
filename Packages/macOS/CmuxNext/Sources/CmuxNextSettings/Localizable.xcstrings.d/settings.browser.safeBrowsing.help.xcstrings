@@ -1,0 +1,137 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "settings.browser.safeBrowsing.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warns before dangerous sites, unsafe downloads, and disguised clipboard commands."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يحذر قبل المواقع الخطرة والتنزيلات غير الآمنة وأوامر الحافظة المقنّعة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upozorava prije opasnih stranica, nesigurnih preuzimanja i prikrivenih naredbi u međuspremniku."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Advarer før farlige websteder, usikre downloads og forklædte udklipsholderkommandoer."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warnt vor gefährlichen Websites, unsicheren Downloads und getarnten Zwischenablagebefehlen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Advierte antes de sitios peligrosos, descargas inseguras y comandos ocultos en el portapapeles."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avertit avant les sites dangereux, téléchargements non sécurisés et commandes dissimulées dans le presse-papiers."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avvisa prima di siti pericolosi, download non sicuri e comandi camuffati negli appunti."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "危険なサイト、安全でないダウンロード、偽装されたクリップボードコマンドの前に警告します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ព្រមានមុនពេលចូលគេហទំព័រគ្រោះថ្នាក់ ការទាញយកមិនសុវត្ថិភាព និងពាក្យបញ្ជាក្លែងបន្លំក្នុងក្ដារតម្បៀតខ្ទាស់។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "위험한 사이트, 안전하지 않은 다운로드 및 위장된 클립보드 명령 전에 경고합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Advarer før farlige nettsteder, usikre nedlastinger og forkledde utklippstavlekommandoer."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ostrzega przed niebezpiecznymi witrynami, niezabezpieczonymi pobraniami i ukrytymi poleceniami w schowku."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avisa antes de sites perigosos, downloads inseguros e comandos disfarçados na área de transferência."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Предупреждает об опасных сайтах, небезопасных загрузках и замаскированных командах в буфере обмена."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เตือนก่อนเข้าเว็บไซต์อันตราย การดาวน์โหลดที่ไม่ปลอดภัย และคำสั่งคลิปบอร์ดที่ปลอมแปลง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tehlikeli siteler, güvenli olmayan indirmeler ve gizlenmiş pano komutları öncesinde uyarır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Попереджає про небезпечні сайти, ненадійні завантаження та замасковані команди в буфері обміну."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cảnh báo trước các trang nguy hiểm, tệp tải xuống không an toàn và lệnh bị ngụy trang trong bảng nhớ tạm."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在访问危险网站、不安全下载以及伪装剪贴板命令前发出警告。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在造訪危險網站、不安全下載與偽裝剪貼簿指令前發出警告。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

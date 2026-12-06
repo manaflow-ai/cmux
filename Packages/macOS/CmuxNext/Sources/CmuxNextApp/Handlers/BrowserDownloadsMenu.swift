@@ -32,6 +32,10 @@ enum BrowserDownloadsMenu {
         for (id, title, symbol) in rows where offers(id, download) {
             submenu.addItem(closure(title, symbol) { [weak registry] in run(id, on: download, list: list, in: registry) })
         }
+        if download.canKeepOrDiscardWarning {
+            submenu.addItem(closure(BrowserHitStrings.downloadDiscard, "trash") { download.discardWarning() })
+            submenu.addItem(closure(BrowserHitStrings.downloadKeepAnyway, "exclamationmark.triangle") { download.keepAnyway() })
+        }
         return submenu.items.isEmpty ? nil : submenu
     }
 
@@ -42,7 +46,7 @@ enum BrowserDownloadsMenu {
         case "browser.download.open", "browser.download.reveal": file(of: download) != nil
         case "browser.download.togglePause": download.canPause
         case "browser.download.retry": download.canRetry
-        case "browser.download.cancel": download.status == .inProgress
+        case "browser.download.cancel": download.status == .inProgress && !download.canKeepOrDiscardWarning
         case "browser.download.copyLink": webLink(of: download) != nil
         default: false
         }
@@ -104,6 +108,13 @@ enum BrowserDownloadsMenu {
         let size = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
         switch download.status {
         case .inProgress:
+            if let warning = download.securityWarning {
+                switch warning {
+                case .insecureConnection, .mixedContent: return BrowserHitStrings.downloadInsecureShort
+                case .uncommonContent, .unwantedSoftware: return BrowserHitStrings.downloadUnwantedShort
+                case .dangerousFile, .maliciousURL, .maliciousContent: return BrowserHitStrings.downloadDangerousShort
+                }
+            }
             if download.isPaused { return BrowserHitStrings.downloadPaused }
             let received = size(download.receivedBytes)
             let done = download.totalBytes.map { "\(received) / \(size($0))" } ?? received

@@ -155,6 +155,11 @@ struct ForkApi {
   void (*geolocation_permission)(int) = nullptr;
   void (*geolocation_position)(double, double, double, double, double, double, double, double) = nullptr;
   void (*geolocation_error)(int, const char*) = nullptr;
+  // API 44 security (CMUX-2530): download danger type & insecure download validation.
+  int (*download_get_danger_type)(int, uint32_t) = nullptr;
+  int (*download_get_insecure_status)(int, uint32_t) = nullptr;
+  int (*download_validate_dangerous)(int, uint32_t) = nullptr;
+  int (*download_validate_insecure)(int, uint32_t) = nullptr;
 };
 
 // cef_cmux.h's cmux_external_capture_handler_t: the fork calls start on a Chromium device thread for
@@ -363,6 +368,18 @@ std::string DisplayTitle(CefRefPtr<CefBrowser> browser, const std::string& title
 // the Chrome Web Store's origin, or null for any other URL (shim_webstore.mm).
 CefRefPtr<CefResourceRequestHandler> WebStoreRequestHandler(const std::string& url, const std::string& page_url);
 bool IsWebStoreURL(const std::string& url);
+// Safe Browsing (shim_safe_browsing.mm): a tab's main-frame and subframe
+// requests to web addresses wait for the host's verdict while the host has
+// Safe Browsing on; `inner` (the Web Store's handler, or null) runs first.
+CefRefPtr<CefResourceRequestHandler> SafeBrowsingRequestHandler(CefRefPtr<CefBrowser> browser,
+                                                                CefRefPtr<CefRequest> request,
+                                                                CefRefPtr<CefResourceRequestHandler> inner);
+// Releases every request still waiting for a verdict (before CefShutdown),
+// or those belonging to a closing tab (OnBeforeClose).
+void ForgetSafeBrowsingHolds();
+void CancelSafeBrowsingHoldsForBrowser(int browser_id);
+// HTTPS-First's profile preferences from the host's setting (UI thread).
+void ApplyHttpsFirst(CefRefPtr<CefRequestContext> context);
 // The Web Store's CRX download URL (https://clients2.google.com/service/
 // update2/crx, any query): the URL Chromium's WebstoreInstaller downloads an
 // extension package from (extension_urls::IsWebstoreUpdateUrl).

@@ -91,10 +91,12 @@ extension CEFTab {
             runtime.extensionActionReads.refresh(self)
         case .loadError(_, let code, let text, let url, let chromiumInterstitial):
             clearTitleBeforeCommit()
-            let error = Self.loadError(code: code, text: text, url: url, chromiumInterstitial: chromiumInterstitial)
+            let threat = runtime.security.refusedThreat(code: code, url: url, browserID: browserID)
+            let error = Self.loadError(code: code, text: text, url: url, chromiumInterstitial: chromiumInterstitial, safeBrowsingThreat: threat)
             if !error.isBenignInterruption { (documentLoaded, committedIsErrorPage) = (true, true) } // an error page; an aborted load (replaced) is none
             if !hasDocument { host.lifecycleTrace.record(id, "cef-load-error code=\(code) page=\(!error.isBenignInterruption)") }
             documentMayTakeKeys()
+            if state.activeNavigation == nil, threat != nil { let id = makeNavigationID(); navigation = id; machine.apply(.started(id, url: URL(string: url))) }
             guard let navigation else { return }
             machine.apply(.failed(navigation, error))
             if !error.isBenignInterruption, let failing = error.failingURL, PageBackground.isRealPage(failing) {
@@ -113,8 +115,7 @@ extension CEFTab {
                 // paints, the very flash this stands in for.
                 if error.engineShowsPage { reachedFirstRealPage() }
             }
-        case .address(_, let url):
-            machine.apply(.urlChanged(URL(string: url)))
+        case .address(_, let url): machine.apply(.urlChanged(URL(string: url)))
         case .title(_, let title):
             offerTitle(title.isEmpty ? nil : title)
             if capturesTitleBeforeCommit, state.phase == .provisional { titleBeforeCommit = title.isEmpty ? nil : title }
@@ -129,14 +130,10 @@ extension CEFTab {
                 machine.apply(.faviconChanged(faviconURL))
                 loadFavicon(faviconURL)
             }
-        case .progress(_, let value):
-            machine.apply(.progress(value))
-        case .fullscreen(_, let entering):
-            machine.apply(.contentFullscreenChanged(entering))
-        case .findResult(_, let count, let active, let isFinal):
-            findRequests.result(count: count, active: active, isFinal: isFinal)
-        case .closeRequested:
-            emit(.close)
+        case .progress(_, let value): machine.apply(.progress(value))
+        case .fullscreen(_, let entering): machine.apply(.contentFullscreenChanged(entering))
+        case .findResult(_, let count, let active, let isFinal): findRequests.result(count: count, active: active, isFinal: isFinal)
+        case .closeRequested: emit(.close)
         case .navigationReroute(_, let url, _): if let url = URL(string: url) { emit(.rerouteStore(url)) }
         case .localFileHandoff(_, let url): if let url = URL(string: url) { emit(.openLocalFile(url)) }
         case .externalURL(_, let url, let userGesture): if let url = URL(string: url) { BrowserExternalApps.shared.open(url, from: committedURL, engine: engineKind, userGesture: userGesture, firstPage: firstCommittedURL ?? committedURL, requestedPage: firstRequestedURL, tab: ObjectIdentifier(self), close: { [weak self] in self?.closeAfterHandoff() }, ask: enqueuePrompt) }
@@ -181,13 +178,11 @@ extension CEFTab {
     /// page shows for a failure whose Chromium page is empty, and for a
     /// certificate error Chromium shows no interstitial for (the shim
     /// cancels it in an agent-driven tab, so only a person can Proceed).
-    static func loadError(code: Int, text: String, url: String, chromiumInterstitial: Bool = false) -> BrowserLoadError {
-        if code == -3 {
-            return BrowserLoadError(domain: NSURLErrorDomain, code: NSURLErrorCancelled, message: text, failingURL: URL(string: url))
-        }
+    static func loadError(code: Int, text: String, url: String, chromiumInterstitial: Bool = false, safeBrowsingThreat: SafeBrowsingThreat? = nil) -> BrowserLoadError {
+        if let safeBrowsingThreat { return BrowserLoadError.safeBrowsing(threat: safeBrowsingThreat, failingURL: URL(string: url)) }
+        if code == -3 { return BrowserLoadError(domain: NSURLErrorDomain, code: NSURLErrorCancelled, message: text, failingURL: URL(string: url)) }
         let cmuxPage = ChromiumNetError.certificateCodes.contains(code) || chromiumDrawsEmptyPage.contains(code)
-        let chromiumPage = chromiumInterstitial || !cmuxPage
-        return ChromiumNetError(code: code, text: text).loadError(failingURL: URL(string: url), engineShowsPage: chromiumPage)
+        return ChromiumNetError(code: code, text: text).loadError(failingURL: URL(string: url), engineShowsPage: chromiumInterstitial || !cmuxPage)
     }
 
     /// Net errors whose Chromium error page is empty (seen live, cx-zjcq):
