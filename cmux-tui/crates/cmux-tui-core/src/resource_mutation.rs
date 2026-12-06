@@ -75,6 +75,9 @@ pub(crate) struct ResourceMutationPlan {
     /// (`ResourceEffectProjection::restated`): the commit marks them whole in
     /// the registry's public fold.
     pub(crate) restated: Vec<crate::resource::WorkspacePublicId>,
+    /// The caller emits exact v1 tree deltas after commit, so `commit_resource_mutation_plan`
+    /// skips synthesizing fallback `TabMembership` / `TreeChanged` deltas.
+    pub(crate) emits_own_tree_deltas: bool,
     state_step: StateStep,
 }
 
@@ -97,6 +100,7 @@ impl ResourceMutationPlan {
             restates_all: false,
             prunes_stated: false,
             restated: Vec::new(),
+            emits_own_tree_deltas: false,
             state_step: StateStep::Apply(Box::new(apply)),
         }
     }
@@ -153,6 +157,12 @@ impl ResourceMutationPlan {
     /// ask-bdd706af47).
     pub(crate) fn keeping_dock_columns(mut self) -> Self {
         self.keeps_dock_columns = true;
+        self
+    }
+
+    /// Declare that the caller emits exact v1 tree deltas after commit.
+    pub(crate) fn with_own_tree_deltas(mut self) -> Self {
+        self.emits_own_tree_deltas = true;
         self
     }
 

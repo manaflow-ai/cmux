@@ -371,6 +371,7 @@ fn handle_request_uncounted(
         _ => None,
     };
     let shutdown_daemon = matches!(&cmd, Command::ShutdownDaemon { .. });
+    let needs_event_barrier = cmd.needs_event_barrier();
     // Its wire name, for the log line of a refused creation (creation_refusals.rs).
     let wire_name = cmd.wire_name();
     let (mut reason, mut retryable, mut details) = (None, None, None);
@@ -426,10 +427,22 @@ fn handle_request_uncounted(
     let (response, reason) = remote_relay::redact_response(mux, client, response, reason);
     let details = details.filter(|_| !mux.is_remote_client(client));
     let response_ok = response.ok;
+    let after_regular = if response_ok && needs_event_barrier && tree.is_none() {
+        writer.wait_event_barrier(Duration::from_millis(250))
+    } else {
+        None
+    };
     let sent = match &tree {
         // A tree reply is a success, which `redact_response` keeps as it is.
         Some(tree) if response.ok => responses::send_tree_reply(writer, response, tree),
-        _ => responses::send_response_with_details(writer, response, reason, retryable, details),
+        _ => responses::send_response_with_details_after(
+            writer,
+            response,
+            reason,
+            retryable,
+            details,
+            after_regular,
+        ),
     };
     // The reply is out; the request's registry commits (already in the WAL)
     // go to disk now, in one flush that none of them waited for.
