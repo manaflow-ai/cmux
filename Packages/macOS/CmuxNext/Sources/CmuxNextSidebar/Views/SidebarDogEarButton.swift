@@ -19,6 +19,8 @@ final class SidebarDogEarButton: NSButton {
     }
     /// The pointer is on the cut: the glyph in the primary text color.
     var isPointerOn = false { didSet { if isPointerOn != oldValue { needsDisplay = true } } }
+    /// The row menu is open. Keep the corner glyph lit after the pointer leaves for the menu.
+    var showsMenu = false { didSet { if showsMenu != oldValue { needsDisplay = true } } }
     /// The row's drawn fill in this view's coordinates (`WorkspaceRowView.layoutDogEar`); nil: none.
     var rowFill: CGPath?
     /// Where the pointer is in the window (bottom-left origin); tests stand in for the real pointer.
@@ -109,7 +111,7 @@ final class SidebarDogEarButton: NSButton {
     override func draw(_ dirtyRect: NSRect) {
         performWithTheme {
             guard let image else { return }
-            let tint = isPointerOn || isHighlighted ? Palette.textPrimary : Palette.textSecondary
+            let tint = isPointerOn || isHighlighted || showsMenu ? Palette.textPrimary : Palette.textSecondary
             let glyph = tintedGlyph.flatMap { $0.color == tint ? $0.image : nil } ?? image.tinted(tint)
             tintedGlyph = (tint, glyph)
             glyph.draw(in: glyphRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)

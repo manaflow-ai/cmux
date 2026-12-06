@@ -17,11 +17,13 @@ extension WorkspaceRowView {
         // leaves out, the cut's fillets past its square included.
         var shift = CGAffineTransform(translationX: -corner.minX, y: -corner.minY)
         let fill = SidebarCloseNotch.fillPath(in: full, side: side, radius: radius).copy(using: &shift)
-        for (ear, shown) in [(closeButton, showClose), (moreButton, showMenu)] {
-            ear.frame = corner
-            ear.rowFill = fill
-            setHoverShown(ear, shown, fades: fades)
-        }
+        closeSlot.frame = corner
+        moreSlot.frame = corner
+        setHoverShown(closeSlot, showClose, fades: fades)
+        setHoverShown(moreSlot, showMenu, fades: fades)
+        closeSlot.made?.rowFill = fill
+        moreSlot.made?.rowFill = fill
+        raiseControlsOverDogEar()
         let notch = showClose || showMenu ? look : nil
         if notch != closeNotch || notch != nil {
             closeNotch = notch
@@ -45,7 +47,7 @@ extension WorkspaceRowView {
     /// (`interactiveSubviews` hit-tests the corner's buttons last): what shows on top is what a
     /// click presses.
     func raiseControlsOverDogEar() {
-        for control in [disclosureButton, treeFoldButton, audioButton] {
+        for control in [pinSlot.made, treeFoldSlot.made, audioSlot.made, driveIndicator].compactMap({ $0 }) {
             control.layer?.zPosition = SidebarDogEarButton.zPosition + 1
         }
     }
