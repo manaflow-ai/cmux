@@ -8,11 +8,11 @@ import CmuxNextDesign
 /// (``HomeChiefSettingsView/row(_:_:fills:)``); a hidden row takes its hairline with it.
 @MainActor
 final class HomeChiefFormGroup: NSStackView {
-    static let corner: CGFloat = 10
+    static var corner: CGFloat { HomeChiefInfoPane.groupCorner }
     /// The rows' inset from the fill's sides.
-    static let padding: CGFloat = 10
+    static var padding: CGFloat { HomeChiefInfoPane.groupPadding }
     /// The space between two rows; the hairline runs through its middle.
-    static let rowGap: CGFloat = 12
+    static var rowGap: CGFloat { HomeChiefInfoPane.groupRowGap }
     private var hairlines: [CALayer] = []
 
     init() {
@@ -20,7 +20,8 @@ final class HomeChiefFormGroup: NSStackView {
         orientation = .vertical
         alignment = .leading
         spacing = Self.rowGap
-        edgeInsets = NSEdgeInsets(top: 8, left: Self.padding, bottom: 8, right: Self.padding)
+        let vertical = HomeChiefInfoPane.groupVerticalInset
+        edgeInsets = NSEdgeInsets(top: vertical, left: Self.padding, bottom: vertical, right: Self.padding)
         wantsLayer = true
         layer?.cornerRadius = Self.corner
         layer?.cornerCurve = .continuous
