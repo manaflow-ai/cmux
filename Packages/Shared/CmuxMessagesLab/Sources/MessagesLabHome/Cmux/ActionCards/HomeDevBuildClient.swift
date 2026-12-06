@@ -194,18 +194,20 @@ final class HomeDevBuildClient {
             onChange?()
         }
         let request = HomeDevBuildLink.openRequest(tag, base: base)
-        let session = session
-        // task-owner: one open request per click; it ends with its response.
-        Task { [weak self] in
-            do {
-                let (data, response) = try await session.data(for: request)
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                let outcome = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["outcome"] as? String
-                self?.openAnswered(tag, status: status, outcome: outcome, link: link)
-            } catch {
-                self?.openFailed(tag, reason: CmuxStrings.actionCardNoOpener)
+        // The request is made here, at once: ``stop()`` invalidates the session, and a request made on it after that
+        // raises (a click's task that had not run yet did, in a test). Invalidation cancels this one instead.
+        let task = session.dataTask(with: request) { data, response, error in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let outcome = data.flatMap { (try? JSONSerialization.jsonObject(with: $0) as? [String: Any])?["outcome"] as? String }
+            let failed = error != nil, cancelled = (error as? URLError)?.code == .cancelled
+            // task-owner: one hop per click's answer; it ends at once.
+            Task { @MainActor [weak self] in
+                if cancelled { return }
+                if failed { self?.openFailed(tag, reason: CmuxStrings.actionCardNoOpener) }
+                else { self?.openAnswered(tag, status: status, outcome: outcome, link: link) }
             }
         }
+        task.resume()
     }
 
     private func openAnswered(_ tag: String, status: Int, outcome: String?, link: URL) {
