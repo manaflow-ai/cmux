@@ -3,8 +3,9 @@ import XCTest
 /// New Message's list scrolls under the title, To: and the message bar into UIKit's own scroll
 /// edge effect (Aziz, 2026-12-04: "activate the top and bottom scroll edge effect via native apis",
 /// checked with a list of more than 20 Chiefs). The demo `new-message-many` (New Message from the
-/// Chief tab's "…" menu; the Chief root's own message box stays under the sheet) has the Mac's Chief,
-/// Builder, Reviewer, a second Builder and 26 more Chiefs. Real touches, light then dark: the list at
+/// Chief tab's "…" menu; the Chief root's own message box stays under the sheet) has the Cloud Chief
+/// Atlas (the main Chief, the root), the Mac's Chief, Builder, Reviewer, a second Builder and 26 more
+/// Chiefs. Real touches, light then dark: the list at
 /// rest, mid-scroll (rows under both bars), at the end and back at rest; typed matches (no message
 /// bar: the rows run to the keyboard); the refusal line under To:; a Chief's conversation under To:.
 final class NewMessageScrollEdgeUITests: XCTestCase {
@@ -95,15 +96,14 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
                 XCTFail("\(look): the message field\n\(app.debugDescription)")
             }
 
-            // A Chief picked: its conversation under To:, whose transcript takes the top edge. The first
-            // Chief on screen other than the Mac's own: with no Cloud Chief in this demo that one is the
-            // main Chief, the Chief tab's root under the sheet, and New Message keeps a blank page for it
-            // (no second copy of the root's conversation).
-            let chief = chiefs.allElementsBoundByIndex.first {
-                $0.exists && $0.isHittable && $0.identifier != "conversation.compose.suggestion.chief:mac"
-            }
-            XCTAssertNotNil(chief, "\(look): a Chief to pick")
-            if let chief {
+            // A Chief picked: its conversation under To:, whose transcript takes the top edge. The Mac's
+            // Chief, second under the demo's main Chief (Atlas, the Chief tab's root under the sheet, for
+            // which New Message keeps a blank page: no second copy of the root's conversation). The Mac's
+            // other Chiefs keep nothing in the demo, so theirs is blank too.
+            let chief = list.cells["conversation.compose.suggestion.chief:mac"]
+            let pickable = chief.waitForExistence(timeout: 5) && chief.isHittable
+            XCTAssertTrue(pickable, "\(look): the Mac's Chief to pick\n\(app.debugDescription)")
+            if pickable {
                 chief.tap()
                 XCTAssertTrue(app.otherElements["conversation.compose.existing"].waitForExistence(timeout: 10)
                               || app.descendants(matching: .any)["conversation.compose.existing"].waitForExistence(timeout: 5),

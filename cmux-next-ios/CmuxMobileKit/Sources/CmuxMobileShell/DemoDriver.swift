@@ -197,10 +197,12 @@ struct DemoDriver {
             await pause(0.8)
             _ = ChiefDemoHook.shared.lab("forward")
         case "new-message", "new-message-mac-only", "new-message-many":
-            // Home's New Message (verify/new-message): a Cloud Chief (unless Mac-only), the Mac's Chiefs and
-            // conversations, and the demo team; real touches open the sheet from the compose button.
+            // New Message (verify/new-message): a Cloud Chief (unless Mac-only), the Mac's Chiefs and
+            // conversations, and the demo team; real touches open the sheet from the Chief tab's "…" menu.
             // -many: 26 more Mac Chiefs, so the list scrolls under To: and the message bar.
-            if name == "new-message" { ChiefSources.shared.showDemoCloudChief(named: "Atlas", brains: true) }
+            // The Cloud Chief is the main Chief, the Chief tab's root under the sheet: the Mac's Chief is
+            // then another Chief, whose conversation shows under To: (the main Chief's keeps a blank page).
+            if name != "new-message-mac-only" { ChiefSources.shared.showDemoCloudChief(named: "Atlas", brains: true) }
             ChiefSources.shared.mac.macName = "Mac Studio"
             // The Mac Chief's row is its session's conversation, as on a real Mac's list.
             MacHomeFeed.shared.seedNewMessageRows(macID: "mac-studio", macChief: ChiefSources.shared.mac.conversationID,
