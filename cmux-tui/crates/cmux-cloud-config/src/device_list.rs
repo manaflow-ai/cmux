@@ -105,7 +105,8 @@ pub fn key(id: &str, name: &str, platform: Option<&str>) -> String {
 /// Whether `a` is the better record of one device to show and connect to.
 fn better(a: &Device, b: &Device) -> bool {
     let rank = |d: &Device| {
-        let reports_for_machine = d.reports_screen_share && machine_of(d.machine_id.as_deref()).is_some();
+        let reports_for_machine =
+            d.reports_screen_share && machine_of(d.machine_id.as_deref()).is_some();
         (reports_for_machine, d.online, d.mac_screen_shared)
     };
     if rank(a) != rank(b) {

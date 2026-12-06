@@ -86,14 +86,17 @@ fn provisioned_hosts_report_readiness_without_legacy_setup_fixes() {
         Machine { allows_requests: false, ..ready("denied", "needs_grant") },
         Machine { mac_screen_shared: false, ..ready("off", "needs_grant") },
     ]);
-    assert_eq!(states(&rows), [
-        ("available", State::View),
-        ("grant", State::NeedsGrant),
-        ("off", State::SharingOff),
-        ("denied", State::NotAllowed),
-        ("missing", State::NotInstalled),
-        ("offline", State::Offline),
-    ]);
+    assert_eq!(
+        states(&rows),
+        [
+            ("available", State::View),
+            ("grant", State::NeedsGrant),
+            ("off", State::SharingOff),
+            ("denied", State::NotAllowed),
+            ("missing", State::NotInstalled),
+            ("offline", State::Offline),
+        ]
+    );
     assert!(rows[0].opens);
     assert!(rows.iter().skip(1).all(|row| !row.opens && row.fix.is_none()));
 }
