@@ -1,0 +1,10 @@
+{
+  "app": "iphone",
+  "caption": "Browse Folders… asks once for each Mac, then lists the Mac's folders, with keys and settings folders locked.",
+  "launch_args": ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-reset-folder-access", "-cmux-mobile-folders-open", "-cmux-mobile-folders-autoanswer", "allow"],
+  "steps": [
+    {"title": "The iPhone asks before it sees the Mac's folders", "wait": 3},
+    {"title": "Allow: the Mac's home folder", "wait": 6, "clip": true}
+  ],
+  "crop": [0, 0.08, 1, 0.7]
+}

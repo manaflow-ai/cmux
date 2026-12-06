@@ -137,6 +137,12 @@ public final class AppStore {
     public var macData: [String: MacDataMachine] = [:]
     /// Live mode: this phone's connection to each Mac it dials.
     public var macConnection: [String: MacConnection] = [:]
+    /// Live mode: Macs still starting cmux while this phone waits for their list (``MacStarting``).
+    public internal(set) var macStarting: [String: MacStarting] = [:]
+    /// Live mode: which offline Macs this phone can start cmux on, and each start it asked for (``MacStarts``).
+    public var macStarts = MacStarts()
+    /// Asks a Mac to start cmux (the offline empty state's Start cmux); the live coordinator sets it.
+    @ObservationIgnored public var startMac: (@MainActor (String) -> Void)?
     /// What each Mac's host said it does (`version` service `capabilities`), for
     /// Macs this phone has linked to. Absent: unknown (older host, or never linked).
     public var macCapabilities: [String: Set<String>] = [:]
@@ -155,6 +161,10 @@ public final class AppStore {
     /// This phone's fold of each workspace group, kept apart from the Mac's: every row written to
     /// `workspaces` shows it (`WorkspaceGroupFolds`).
     @ObservationIgnored public let groupFolds: WorkspaceGroupFolds
+    /// Bumped by each fold this phone changes (`setGroupCollapsed`). A group with no row here (an
+    /// empty group's header) has no row to carry its fold, so what draws such a header reads this:
+    /// without it a tap on an empty group saved the fold and nothing redrew.
+    public private(set) var groupFoldsRevision = 0
     /// The clock group edits are confirmed against (tests set it).
     @ObservationIgnored public var now: () -> Date = Date.init
 
@@ -273,8 +283,9 @@ public final class AppStore {
     /// fold at once, and it is saved for the next launch. Nothing goes to the Mac, so nothing can
     /// fail, and the Mac's sidebar keeps its own fold.
     public func setGroupCollapsed(_ groupID: String, on macID: String, _ collapsed: Bool) {
-        groupFolds.set(macID: macID, groupID: groupID, collapsed: collapsed)
-        // The setter gives every row of the group the fold just saved.
+        if groupFolds.set(macID: macID, groupID: groupID, collapsed: collapsed) { groupFoldsRevision &+= 1 }
+        // The setter gives every row of the group the fold just saved (a group with no row
+        // changes no row: `groupFoldsRevision` tells its header).
         workspaces = workspaceStorage
     }
 
@@ -436,6 +447,31 @@ public final class AppStore {
         let workspaceID = resolvedWorkspaceID(workspaceID)
         guard requestedTabByWorkspace[workspaceID] != nil else { return }
         requestedTabByWorkspace[workspaceID] = nil
+    }
+
+    /// Tabs a link or a tapped notification shows on its workspace's screen that is already up,
+    /// per workspace, until that screen takes them (`takeShownTab`). Never saved.
+    public private(set) var shownTabByWorkspace: [String: String] = [:]
+
+    /// Shows `tabID` on `workspaceID`'s screen that is up now, in place: that screen selects it
+    /// (`WorkspaceTabsSource`), and no second screen of the workspace is built. Also a request
+    /// (`requestOpen`), so a screen not built yet opens on it.
+    public func showInPlace(tabID: String, in workspaceID: String) {
+        requestOpen(tabID: tabID, in: workspaceID)
+        let workspaceID = resolvedWorkspaceID(workspaceID)
+        if shownTabByWorkspace[workspaceID] != tabID { shownTabByWorkspace[workspaceID] = tabID }
+    }
+
+    /// The tab a link asked the workspace's screen that is up to show (`showInPlace`), if any.
+    public func shownTab(in workspaceID: String) -> String? {
+        shownTabByWorkspace[resolvedWorkspaceID(workspaceID)]
+    }
+
+    /// Consumes the in-place request once the screen shows the tab.
+    public func takeShownTab(_ workspaceID: String) {
+        let workspaceID = resolvedWorkspaceID(workspaceID)
+        guard shownTabByWorkspace[workspaceID] != nil else { return }
+        shownTabByWorkspace[workspaceID] = nil
     }
 
     /// When this device last opened each workspace (this session): "Done"

@@ -1742,6 +1742,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_archive_inputs.py
 
+      - name: Validate cmux's (com.cmux.app) TestFlight lane version, build number and hand-off
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_cmux_testflight.py
+
       - name: Validate the iPhone YOLO stack
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_internal_yolo.py
@@ -1921,6 +1925,10 @@ jobs:
       - name: Validate registered ios mobile core linux only
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_mobile_core_linux_only.py
+
+      - name: Validate registered ios only files stay guarded
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_only_files_stay_guarded.py
 
       - name: Validate registered mac tiers
         if: ${{ !cancelled() && matrix.group == 'ci' }}

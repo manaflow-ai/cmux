@@ -67,11 +67,13 @@ struct PagedTabStrip: View {
     /// The strip is heading to `entries[index]` on the swipe spring (a release or a tapped chip);
     /// the active page itself when a drag springs back.
     var onRelease: (Int) -> Void
-    /// The active chip was tapped and its native menu could not come up: the host's own menu.
-    var onActiveTap: () -> Void
-    /// The active tab's menu, opened natively from its chip by a tap (`ChipMenuAnchor`): the same
-    /// menu for every tab kind, never the address field (Aziz, 2026-12-03). Empty: `onActiveTap`.
-    var activeMenu: () -> [[TabsKitMenuItem]] = { [] }
+    /// The active chip was tapped: the tab's menu, the drawer that opens out of the chip
+    /// (`TabDrawer`), the same for every tab kind, never the address field (Aziz, 2026-12-03). The
+    /// rect is the chip's glass capsule in the screen's coordinates.
+    var onActiveTap: (CGRect) -> Void
+    /// The drawer is open: it draws the active chip's capsule and title itself, so the strip's own
+    /// are hidden under it.
+    var hidesActive = false
     /// A swipe reaches the New Tab chip (`TabsKitDevSwitch.newTabMenuKey`); else a swipe stops at
     /// the last tab and the New Tab chip only takes a tap.
     var newTabIsPage = false
@@ -104,8 +106,6 @@ struct PagedTabStrip: View {
     @GestureState private var dragLive = false
     /// When the last drag ended: a chip's tap that lands with a drag's release is the drag's.
     @State private var dragEnded = Date.distantPast
-    /// Bumped by each tap on the active chip: its menu anchor presents the tab's menu.
-    @State private var menuRequest = 0
     /// When the touch `chipTap` is following went down (nil: none).
     @State private var tapStart: Date?
     /// The chip that touch went down on, as the row stood then, and whether it was the current
@@ -139,8 +139,8 @@ struct PagedTabStrip: View {
     private var holdOpens: Bool { quickMode == .scrub || quickMode == .dock }
 
     init(entries: [StripEntry], activeID: String?, restToken: Int = 0, frame: CGRect, screenWidth: CGFloat,
-         onMove: @escaping (CGFloat) -> Void, onRelease: @escaping (Int) -> Void, onActiveTap: @escaping () -> Void,
-         activeMenu: @escaping () -> [[TabsKitMenuItem]] = { [] }, newTabIsPage: Bool = false, newTabMenu: [TabsKitNewTabOption]? = nil,
+         onMove: @escaping (CGFloat) -> Void, onRelease: @escaping (Int) -> Void, onActiveTap: @escaping (CGRect) -> Void,
+         hidesActive: Bool = false, newTabIsPage: Bool = false, newTabMenu: [TabsKitNewTabOption]? = nil,
          onNewTabPick: @escaping (TabsKitNewTabOption) -> Void = { _ in }, onNewTabMenuDismiss: @escaping () -> Void = {},
          quick: QuickSlideContext? = nil) {
         self.entries = entries
@@ -151,7 +151,7 @@ struct PagedTabStrip: View {
         self.onMove = onMove
         self.onRelease = onRelease
         self.onActiveTap = onActiveTap
-        self.activeMenu = activeMenu
+        self.hidesActive = hidesActive
         self.newTabIsPage = newTabIsPage
         self.newTabMenu = newTabMenu
         self.onNewTabPick = onNewTabPick
@@ -164,14 +164,18 @@ struct PagedTabStrip: View {
     /// stands in its middle).
     static let paneGap: CGFloat = 12
     /// How much of the New Tab chip shows at the strip's trailing edge while the row has not brought
-    /// it in (`StripPaging.heldLastStart`): its "+" whole and the start of its title, at rest on any
-    /// tab (Aziz, 2026-12-04: "ensure that a part of it is always visible").
+    /// it in (`StripPaging.heldLastStart`): its "+" whole, at rest on any tab (Aziz, 2026-12-04:
+    /// "ensure that a part of it is always visible"). Its title shows only once the strip's end no
+    /// longer cuts it (`StripPaging.lastTitleOpacity`).
     static let newTabPeek: CGFloat = 44
     /// The New Tab chip's own soft trailing edge: it is cut softly at the strip's end, as the
     /// terminal's key row cuts its last key, and its "+" stays whole.
     static let newTabEdge: CGFloat = 14
     /// The chips sliding under the held New Tab chip fade out over this many points before its "+".
     static let underNewTabFade: CGFloat = 16
+    /// The New Tab chip's title fades in over this many points of the row's travel once the strip's
+    /// soft trailing edge no longer reaches it (`StripPaging.lastTitleOpacity`).
+    static let newTabTitleRamp: CGFloat = 16
 
     /// The New Tab chip's place in `shown`: the last chip, when the workspace can make a tab.
     private var newTabIndex: Int? { shown.last?.isNewTab == true ? shown.count - 1 : nil }
@@ -244,7 +248,10 @@ struct PagedTabStrip: View {
                 // its place in the row; frame by frame, as the row springs (`NewTabHold`).
                 NewTabHold(part: .chip, paging: p, offset: x, peek: Self.newTabPeek, height: frame.height) {
                     chip(shown[newTab], index: newTab, width: p.widths[newTab],
-                         emphasis: max(0, 1 - abs(CGFloat(newTab) - at)))
+                         emphasis: max(0, 1 - abs(CGFloat(newTab) - at)),
+                         titleFade: NewTabTitleFade(paging: p, offset: x, peek: Self.newTabPeek,
+                                                    inset: theme.metrics.stripChipPadding, edge: Self.newTabEdge,
+                                                    ramp: Self.newTabTitleRamp))
                 }
                 .frame(width: frame.width, height: frame.height, alignment: .leading)
                 .mask(StripEdgeFade(width: frame.width, fade: fade, trailing: Self.newTabEdge))
@@ -261,6 +268,7 @@ struct PagedTabStrip: View {
                 .frame(width: p.highlightWidth(position: at), height: theme.metrics.stripChipHeight)
                 .glassEffect(.regular, in: .capsule)
                 .offset(x: p.anchor - p.highlightWidth(position: at) / 2)
+                .opacity(hidesActive ? 0 : 1)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -273,6 +281,12 @@ struct PagedTabStrip: View {
         .highPriorityGesture(drag, isEnabled: !holdOpens)
         // A tap that is neither is the chip's (`chipTap`), beside those, never behind them.
         .simultaneousGesture(chipTap)
+        #if DEBUG
+        // A recording's scripted tap on the active chip (`TabsKitDemo.tabMenu`).
+        .onReceive(NotificationCenter.default.publisher(for: TabsKitDemo.tabMenu)) { note in
+            if note.userInfo?[TabsKitDemo.openKey] as? Bool != false { onActiveTap(activeCapsule) }
+        }
+        #endif
         .onChange(of: scrubLive) { _, live in
             guard !live, let q = quick, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
             DispatchQueue.main.async {
@@ -418,7 +432,11 @@ struct PagedTabStrip: View {
                 // thread can hand the touch to the button first) and paged the row: the chip under the
                 // finger now is the next one over, and a tap on the neighbor paged two tabs (r12,
                 // iPhone 16e and 17 Pro, 2026-12-04: "tap 2 from 0" for a tap on chip 1).
-                guard lastChipTap < began else { return }
+                // Only a tap just taken can be this touch's. The touch's time is the event's clock and
+                // `lastChipTap` the wall's: were the two to stand apart, every tap after the first
+                // would be dropped here (Aziz's phone, 2026-12-04: the drawer opened once, then no
+                // tap on the chip did anything until the screen was left; cause not confirmed).
+                guard lastChipTap < began || Date().timeIntervalSince(lastChipTap) > Self.stripTouchHolds else { return }
                 guard held < (holdOpens ? Self.holdOpensAfter : Self.tapLongest) else {
                     trace = "tap ignored: held \(String(format: "%.2f", held)) s"
                     return
@@ -458,6 +476,13 @@ struct PagedTabStrip: View {
     /// `wasActive`: whether the chip was the current tab's when the touch went down (the strip's
     /// tap); a touch that began on a neighbor pages to it, never opens the menu of the tab it
     /// paged to.
+    /// The glass capsule under the chip in the middle, in the screen's coordinates.
+    private var activeCapsule: CGRect {
+        let p = paging
+        let width = p.highlightWidth(position: p.position(offset: x)), height = theme.metrics.stripChipHeight
+        return CGRect(x: frame.minX + p.anchor - width / 2, y: frame.midY - height / 2, width: width, height: height)
+    }
+
     private func tapChip(_ entry: StripEntry, index: Int, wasActive: Bool? = nil) {
         // The chip's button (`wasActive` nil) for a touch the strip's tap is handling.
         if wasActive == nil, Date().timeIntervalSince(stripTouchAt) < Self.stripTouchHolds { return }
@@ -465,7 +490,7 @@ struct PagedTabStrip: View {
               Date().timeIntervalSince(lastChipTap) > Self.tapDebounce else { return }
         lastChipTap = Date()
         if wasActive ?? (entry.id == activeID) {
-            if entry.isNewTab { go(to: index) } else { trace = "menu tap"; menuRequest += 1 }
+            if entry.isNewTab { go(to: index) } else { trace = "menu drawer"; onActiveTap(activeCapsule) }
         } else {
             trace = "tap \(index) from \(activeIndex)"
             go(to: index)
@@ -690,7 +715,10 @@ struct PagedTabStrip: View {
 
     // MARK: Chips
 
-    @ViewBuilder private func chip(_ entry: StripEntry, index: Int, width: CGFloat, emphasis: CGFloat) -> some View {
+    /// `titleFade`: the New Tab chip's title, shown only where the strip's end does not cut it
+    /// (`NewTabTitleFade`); the "+" keeps its place either way.
+    @ViewBuilder private func chip(_ entry: StripEntry, index: Int, width: CGFloat, emphasis: CGFloat,
+                                   titleFade: NewTabTitleFade = .shown) -> some View {
         let m = theme.metrics
         let isActive = entry.id == activeID
         Button {
@@ -712,6 +740,7 @@ struct PagedTabStrip: View {
                     Text("New Tab")
                         .font(.system(size: m.stripChipFont, weight: .medium))
                         .lineLimit(1)
+                        .modifier(titleFade)
                 }
             }
             .foregroundStyle(theme.colors.label)
@@ -725,7 +754,7 @@ struct PagedTabStrip: View {
         // chip always shows at the trailing edge, held there until the row brings it in (Aziz,
         // 2026-12-04: "the new tab chip is pretty unobvious to the user unless they scroll here"),
         // and never dimmed like a neighbor: a faint "+" read as a disabled control (2026-12-03).
-        .opacity(entry.isNewTab ? 0.85 + 0.15 * Double(emphasis) : 0.38 + 0.62 * Double(emphasis))
+        .opacity(isActive && hidesActive ? 0 : entry.isNewTab ? 0.85 + 0.15 * Double(emphasis) : 0.38 + 0.62 * Double(emphasis))
         .frame(width: width)
         .accessibilityIdentifier(entry.id == Self.newTabID ? Self.newTabID : "tabs.strip.chip.\(entry.id)")
         .accessibilityLabel(label(entry))
@@ -734,18 +763,6 @@ struct PagedTabStrip: View {
         // the frame of where the row first rested, so VoiceOver (and taps by frame) hit the wrong chip.
         .accessibilityValue(Text(position(of: index)))
         .accessibilityAddTraits(isActive ? .isSelected : [])
-        // After the chip's accessibility, which it would otherwise take as a second element.
-        .background {
-            if isActive, !entry.isNewTab {
-                // Under the chip; it takes no touch (the strip's tap asks it to present).
-                ChipMenuAnchor(request: menuRequest, groups: activeMenu) { native in
-                    trace = native ? "menu native" : "menu fallback"
-                    if !native { onActiveTap() }
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-        }
         .modifier(NewTabChipMenu(isNewTab: entry.isNewTab, options: entry.isNewTab && isActive ? newTabMenu : nil,
                                  onPick: onNewTabPick, onDismiss: onNewTabMenuDismiss))
     }
@@ -913,6 +930,32 @@ struct StripEdgeFade: View {
             .init(color: .black, location: 1 - trail),
             .init(color: .clear, location: 1),
         ], startPoint: .leading, endPoint: .trailing)
+    }
+}
+
+/// The New Tab chip's title, faded frame by frame from the row's animatable offset as `NewTabHold`
+/// places the chip (`StripPaging.lastTitleOpacity`): held or beside the current tab the chip is its
+/// "+" alone, and the title fades in as the row brings the whole chip in.
+/// Nonisolated: `Animatable` is a nonisolated protocol; only the body runs on the main actor.
+nonisolated struct NewTabTitleFade: ViewModifier, Animatable {
+    var paging: StripPaging
+    var offset: CGFloat
+    var peek: CGFloat
+    var inset: CGFloat
+    var edge: CGFloat
+    var ramp: CGFloat
+
+    /// Always shown (no row: `lastTitleOpacity` is 1).
+    static let shown = NewTabTitleFade(paging: StripPaging(widths: [], gap: 0, anchor: 0, viewport: 0), offset: 0,
+                                       peek: 0, inset: 0, edge: 0, ramp: 0)
+
+    var animatableData: CGFloat {
+        get { offset }
+        set { offset = newValue }
+    }
+
+    @MainActor func body(content: Content) -> some View {
+        content.opacity(paging.lastTitleOpacity(offset: offset, peek: peek, inset: inset, edge: edge, ramp: ramp))
     }
 }
 

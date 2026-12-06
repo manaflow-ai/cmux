@@ -234,6 +234,28 @@ extension AppStore {
                 WorkspaceLayout.Pane(id: 1, tabIDs: generated.map(\.id), activeTabID: generated[0].id, isFocused: true),
             ], root: .pane(1))])
         }
+        // CMUX_MOBILE_MOCK_STRIP_TITLES=KIND:TITLE|KIND:TITLE...: one pane of exactly those tabs instead
+        // (KIND terminal, agent or browser; "_" stands for a space), the titles agents set themselves
+        // ("bakery-site", "Claude Code"), for the top bar's captures (NewTabTitleFitUITests). The current
+        // tab is the last unless CMUX_MOBILE_MOCK_STRIP_ACTIVE=N (from 0) names another.
+        let environment = ProcessInfo.processInfo.environment
+        if let spec = environment["CMUX_MOBILE_MOCK_STRIP_TITLES"], !spec.isEmpty {
+            let tabs = spec.split(separator: "|").enumerated().map { i, entry in
+                let parts = entry.split(separator: ":", maxSplits: 1).map(String.init)
+                let kind = WorkspaceTab.Kind(rawValue: parts.first ?? "") ?? .terminal
+                let title = (parts.count > 1 ? parts[1] : parts[0]).replacingOccurrences(of: "_", with: " ")
+                return WorkspaceTab(id: "t-strip-n\(i)", kind: kind, title: title, subtitle: folder,
+                                    harness: kind == .agent ? "codex" : nil,
+                                    url: kind == .browser ? URL(string: "http://localhost:5173") : nil)
+            }
+            let active = environment["CMUX_MOBILE_MOCK_STRIP_ACTIVE"].flatMap(Int.init).map { min(max(0, $0), tabs.count - 1) }
+                ?? tabs.count - 1
+            workspace.tabs = tabs
+            workspace.activeTabID = tabs[active].id
+            workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
+                WorkspaceLayout.Pane(id: 1, tabIDs: tabs.map(\.id), activeTabID: tabs[active].id, isFocused: true),
+            ], root: .pane(1))])
+        }
         return workspace
     }
 
@@ -242,8 +264,19 @@ extension AppStore {
     /// order (their list order), so the Workspaces list shows them in runs under the headers.
     public static let mockShipGroup = MacWorkspaceGroup(id: "grp_mock_ship", name: "Ship", color: "green", index: 0)
     public static let mockDocsGroup = MacWorkspaceGroup(id: "grp_mock_docs", name: "Docs", color: "purple", isCollapsed: true, index: 1)
+    /// Two groups no workspace is in (`CMUX_MOBILE_MOCK_EMPTY_GROUPS=1`, EmptyGroupFoldUITests), drawn
+    /// after Docs and before "release 0.64" (the Mac Studio's eighth row): "Later" open, "Archive" folded.
+    public static let mockLaterGroup = MacWorkspaceGroup(id: "grp_mock_later", name: "Later", color: "orange", index: 2, topIndex: 7)
+    public static let mockArchiveGroup = MacWorkspaceGroup(id: "grp_mock_archive", name: "Archive", color: "cyan", isCollapsed: true,
+                                                           index: 3, topIndex: 7)
 
-    static func mockGroups(_ rows: [Workspace]) -> [Workspace] {
+    /// The groups the mock Mac Studio lists with `CMUX_MOBILE_MOCK_EMPTY_GROUPS=1` (and
+    /// `CMUX_MOBILE_MOCK_GROUPS=1`): Ship and Docs, which hold rows, then the two empty groups.
+    public static var mockListedGroups: [String: [MacWorkspaceGroup]] {
+        ["mac-studio": [mockShipGroup, mockDocsGroup, mockLaterGroup, mockArchiveGroup]]
+    }
+
+    public static func mockGroups(_ rows: [Workspace]) -> [Workspace] {
         let groups = ["ws-web": mockShipGroup, "ws-ios": mockShipGroup, "ws-infra": mockShipGroup,
                       "ws-design": mockDocsGroup, "ws-blog": mockDocsGroup]
         var place = 0
