@@ -64,6 +64,9 @@ final class CLISocketSentryTelemetry {
     private let noiseFilter: SentryNoiseFilter
     private let sentryPolicy: CLISocketSentryPolicy
     private let buildIdentityPolicy: SentryBuildIdentityPolicy
+    /// The app's own telemetry choice, managed policy and `DO_NOT_TRACK`
+    /// (``CLITelemetryConsent``). Read once per CLI process.
+    private let telemetryConsented: Bool
     private var pendingBreadcrumbs: [PendingBreadcrumb] = []
 
 #if canImport(Sentry)
@@ -144,10 +147,18 @@ final class CLISocketSentryTelemetry {
         // The cmux repo is public; rebranded forks have shipped with this
         // CLI's hardcoded DSN intact. Only a build that identifies as cmux
         // may report to it (Sentry issue CMUXTERM-MACOS-1RZF).
+        let appBundleIdentifier = Self.currentSentryBundleIdentifier(environment: processEnv)
         self.buildIdentityPolicy = SentryBuildIdentityPolicy(
-            bundleIdentifier: Self.currentSentryBundleIdentifier(environment: processEnv),
+            bundleIdentifier: appBundleIdentifier,
             trustedBaseBundleIdentifier: SocketPathMarkerFiles.stableBundleIdentifier
         )
+        // Turning "Send anonymous telemetry" off in the app stops the CLI's
+        // reports too; skip the preference read when nothing would be sent.
+        self.telemetryConsented = !disabledByEnv && buildIdentityPolicy.allowsTelemetry
+            && CLITelemetryConsent(
+                appBundleIdentifier: appBundleIdentifier,
+                environment: processEnv
+            ).allowsReports
     }
 
     /// `cmux hooks enqueue` fails open by design: every failure becomes the
@@ -257,7 +268,7 @@ final class CLISocketSentryTelemetry {
     }
 
     private var shouldEmit: Bool {
-        !disabledByEnv && buildIdentityPolicy.allowsTelemetry
+        !disabledByEnv && buildIdentityPolicy.allowsTelemetry && telemetryConsented
     }
 
     /// Returns whether a failure is expected and should skip telemetry work.

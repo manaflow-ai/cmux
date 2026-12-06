@@ -24,9 +24,11 @@ public struct CLITelemetryConsent: Sendable {
         policy: ManagedDevicePolicy,
         environment: [String: String]
     ) {
-        // Today's CLI behavior, before the fix: reports go out whatever the
-        // app's telemetry choice, managed policy or DO_NOT_TRACK say.
-        allowsReports = true
+        if policy.isEnforced(.disableTelemetry) || Self.doNotTrack(in: environment) {
+            allowsReports = false
+            return
+        }
+        allowsReports = AppCatalogSection().sendAnonymousTelemetry.value(in: appDefaults)
     }
 
     /// Resolves consent for the app with `bundleIdentifier`, reading that
