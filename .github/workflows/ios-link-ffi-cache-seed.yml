@@ -162,7 +162,7 @@ jobs:
     concurrency:
       group: ios-link-ffi-cache-seed-mac-${{ github.ref }}-${{ needs.key.outputs.key }}
       cancel-in-progress: false
-    runs-on: ${{ vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     # 60: a Mac with no warm cargo target compiles all three targets cold, about 16 min each (job
     # 141272505230 was cancelled at 45 min mid host build). The build below keeps a warm target on the
     # host, so only the first seed on a host pays that.
@@ -283,3 +283,12 @@ jobs:
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
           KEY: ${{ needs.key.outputs.key }}
         run: bash scripts/ci/r2-cache.sh save cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework "$KEY"
+
+  # GitHub holds the dependency until the copy finishes or skips on a hit. The caller and callee use the
+  # same push commit, so the Mac can take the exact FFI the copy job prepared.
+  derived-data:
+    needs: [key, r2]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && needs.key.outputs.key != '' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ios-fast-verdict-seed.yml

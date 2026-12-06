@@ -2,8 +2,8 @@
 
 Harness: scripts/ci/cmux-next-ios-sim.sh `test ui=PagedListStressUITests` on a fleet simulator Mac
 (cmux-next-ios/verify/paged-list.md, "Stress bench"). Each stress case (direction down/up x speed
-slow/medium/fast x load flood/edits/inserts, plus a busy main thread and a 100,000-row list held in a
-300-row window) prints one line
+slow/medium/fast x load flood/edits/inserts, plus a busy main thread, a 100,000-row list held in a
+300-row window, and the flood on a list of sections) prints one line
 
     PAGEDLIST STRESS-<direction>-<speed>-<load> {"direction":..,"speed":..,"load":..,"window":..,"hud":{..}}
 

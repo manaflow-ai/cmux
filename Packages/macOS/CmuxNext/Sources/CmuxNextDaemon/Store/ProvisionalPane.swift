@@ -47,6 +47,9 @@ public struct ProvisionalPane: Sendable, Hashable {
     /// Set when the pane opens before the target on the split axis (Split Left, Split Up; `split {before: true}`,
     /// `split-before-v1`): the split shows it as its first side, where the daemon's split puts it.
     public private(set) var before = false
+    /// Atomic split sizing policy (`split-sizing-policy-v1`): when `.even`, the optimistic split projection
+    /// equalizes the same-axis chain in the same tree mutation as inserting the provisional pane.
+    public private(set) var sizing: SplitSizingPolicy?
 
     /// This pane, its terminal opening in `cwd` (the create's own folder, ``cwd``).
     public func opening(in cwd: String?) -> ProvisionalPane {
@@ -66,6 +69,13 @@ public struct ProvisionalPane: Sendable, Hashable {
     public func placed(before: Bool) -> ProvisionalPane {
         var pane = self
         pane.before = before
+        return pane
+    }
+
+    /// This pane, with atomic split sizing policy `sizing` (``sizing``).
+    public func sized(_ sizing: SplitSizingPolicy?) -> ProvisionalPane {
+        var pane = self
+        pane.sizing = sizing
         return pane
     }
 

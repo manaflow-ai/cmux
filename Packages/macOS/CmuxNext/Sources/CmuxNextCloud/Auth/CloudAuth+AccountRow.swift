@@ -3,9 +3,9 @@ import Foundation
 // What cmux's own row of Settings > Accounts reads from Cloud auth
 // (CmuxNextAccounts.CmuxAccountSource; the App declares the conformance).
 extension CloudAuth {
-    /// The signed-in person's email; the row masks it.
+    /// The signed-in person's email address, shown in full on Settings > Accounts.
     public var accountEmail: String? { user?.primaryEmail }
-    /// The signed-in person's name, when there is no email to mask.
+    /// The signed-in person's display name, used when no email address is present.
     public var accountName: String? { user?.displayName }
     /// A sign-in is in progress (its popup or browser page is open).
     public var isSigningIn: Bool { browserSignIn.isPresentingSignIn }

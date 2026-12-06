@@ -31,11 +31,16 @@ Two engines run a turn (`OPTCHAT_CHIEF_ENGINE`):
 
 A message sent while a turn works is steered into it at once (user
 2026-10-21: "we need to immediately interrupt and steer"; it replaces the
-2026-10-09 "a message never stops a turn"). When a person's message cannot
-go in now (acpmux refuses the steer), or Claude Code has not read it within
-`OPTCHAT_STEER_DEADLINE_SECONDS` (default 3; 0 waits for the next tool
-boundary), the turn is stopped at once, even mid-tool; its end posts
-nothing and the next turn starts with the message. The host never posts a
+2026-10-09 "a message never stops a turn"). A message never kills a tool
+call that runs (issue 74440: a cut `gh issue create` had filed its issue
+and the next turn filed it again). When a person's message cannot go in now
+(acpmux refuses the steer), the turn is stopped once no tool call runs.
+When Claude Code has not read it within `OPTCHAT_STEER_DEADLINE_SECONDS`
+(default 3; 0 waits for the next tool boundary), the running call first
+moves to the background; when it cannot move, the message waits for the
+call's end, where Claude Code reads it and the same turn answers it, and a
+long think with no call running is stopped at once. A stopped turn's end
+posts nothing and the next turn starts with the message. The host never posts a
 message of its own about it (the old front desk receipt "Got it. The Chief
 is busy with a turn ..." is gone: "no fake messages"). On the acpmux engine the brain steers the message into the running
 session (`brain/steer.rs`): acpmux's Claude Code adapter writes it to
@@ -208,8 +213,14 @@ Claude harness, `chief spawn|tell|zoom|date` on any other).
   its acpmux session, one `i|kind: text` line per entry (its task and later
   prompts as `user`, replies `talk`, tool calls `tool`, results `echo`; never
   the view it got), in pages of 30,000 characters that say where to go on.
-  Every report ends with `Full chat: zoom("a<N>")`. Subagents may zoom a
-  subagent too.
+  Every report in the Chief log ends with `Full chat: zoom("a<N>")`.
+  Subagents may zoom a subagent too.
+- A finished result no Chief post told is posted by the host once its
+  batching window passes (`brain/outcome_ledger.rs`): one message, one line
+  per subagent, `a<N> (title): what happened`, from its report, else its
+  kept last report, else its plain state. It never shows the log's `zoom`
+  footer, never posts an empty line, and skips a subagent a Chief post
+  already told or that runs again.
 - Before it starts a subagent in its own subagent directory, the host
   records that folder as trusted in acpmux (`acp.trust.set`, level
   trusted), so the user's first message in the subagent's pane is not held

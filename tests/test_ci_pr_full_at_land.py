@@ -7,6 +7,10 @@ ios-runner, ios and mac again. CI_PR_LINUX_AT_LAND=1 already made linux run only
 label; CI_PR_FULL_AT_LAND=1 does it for the whole heavy set. Unset, nothing changes. Land-judge pulses ready-to-land at
 the head it lands (leo-workspace tools/land_judge/gh_label.py pulse_label_command), so the land head still runs every
 heavy job; forks and other bases keep running on every push.
+
+The `ios` job (the iPhone app build and its kit tests) and `ios-runner` (the job that picks its Mac) are not among them
+any more: since #72470 (2026-12-02) no pull request builds the iPhone app, at any event, label or base, so none picks a
+Mac for it either; a push of feat-cmux-next and a dispatch still do both.
 """
 
 from __future__ import annotations
@@ -20,7 +24,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github/workflows/pr-pipeline.yml"
-HEAVY = ("linux", "web-browser", "ios-runner", "ios", "mac")
+HEAVY = ("linux", "web-browser", "mac")
+# Jobs that never run on a pull request (#72470: a pull request does not build the iPhone app, nor pick its Mac).
+NEVER_ON_A_PULL_REQUEST = ("ios-runner", "ios")
 REPO = "manaflow-ai/cmux"
 
 
@@ -109,6 +115,16 @@ class FullAtLandTest(unittest.TestCase):
             for value in ("", "1"):
                 with self.subTest(job=job, value=value):
                     self.assertFalse(self.runs(job, push(labels=()), CI_PR_FULL_AT_LAND=value))
+
+    def test_no_pull_request_builds_the_iphone_app(self) -> None:
+        events = (push(), push(labels=()), labeled(), labeled("full-ci", ("full-ci",)), push(draft=True),
+                  push(head_repo="someone/cmux"), push(base="main"), push(labels=(), base="main"))
+        for job in NEVER_ON_A_PULL_REQUEST:
+            for ev in events:
+                for value in ("", "1"):
+                    with self.subTest(job=job, ev=ev, value=value):
+                        self.assertFalse(self.runs(job, ev, CI_PR_FULL_AT_LAND=value, CI_FULL_CI_ONE_SHOT="0",
+                                                   CI_DRAFT_CHEAP_TIER="0"))
 
     def test_full_ci_and_an_unrelated_label_are_unchanged(self) -> None:
         for job in HEAVY:

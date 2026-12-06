@@ -33,6 +33,17 @@ public enum TerminalCardContent: Equatable, Sendable {
         return hasSnapshot ? .savedFrame : .placeholder
     }
 
+    /// A frozen preview's choice (the quick slide's dock): the page's own frame wherever there is
+    /// one, over the Mac's screen as text; a started page that is connecting shows its frame too.
+    /// Without a frame, the same choice as the grid's.
+    public func preferringFrame(hasSnapshot: Bool, started: Bool) -> Self {
+        guard hasSnapshot else { return self }
+        switch self {
+        case .screenText, .connecting: return started ? .snapshot : .savedFrame
+        case .snapshot, .savedFrame, .placeholder: return self == .placeholder ? (started ? .snapshot : .savedFrame) : self
+        }
+    }
+
     /// Whether the card stands for the terminal's screen now.
     public var isCurrent: Bool {
         switch self {
@@ -247,6 +258,10 @@ public struct TerminalCardCrop: Equatable, Sendable {
     public var visibleHeight: CGFloat { width * Self.cardAspect }
     /// The image's top in the card view (0 or negative).
     public var imageTop: CGFloat { min(0, visibleHeight - (imageHeight - max(0, bottomTrim))) }
+
+    /// Where the page's frame goes: the grid card's crop (`imageTop`), or at the top as the page
+    /// shows it (`asPage`: the quick slide's frozen preview, laid out at the page's size).
+    public static func top(_ crop: TerminalCardCrop, asPage: Bool) -> CGFloat { asPage ? 0 : crop.imageTop }
 }
 
 /// When the page's frame is saved for the next cold launch after output is

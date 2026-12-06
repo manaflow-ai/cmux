@@ -122,6 +122,34 @@ def host_load(count: int):
             loop.wait()
 
 
+def _renderers(events, processes: dict, threads: dict, start: float, end: float, seconds: float) -> list:
+    """Each renderer process on its own, busiest first: its pid, its page (Chromium's `process_labels`), the URLs any
+    event of the whole trace named for it (its page loaded before the window), its tasks per second in the window and
+    its three busiest threads and posting places. The task rows merge every renderer under one name."""
+    pids = [pid for pid, name in processes.items() if str(name).endswith("Renderer")]
+    labels = {e.get("pid"): str((e.get("args") or {}).get("labels", "")) for e in events
+              if e.get("ph") == "M" and e.get("name") == "process_labels"}
+    rows = []
+    for pid in pids:
+        urls: dict = {}
+        counts: dict = {}
+        for e in events:
+            if e.get("pid") != pid:
+                continue
+            for url in _urls(e.get("args")):
+                urls[url] = urls.get(url, 0) + 1
+            if e.get("name") == "ThreadControllerImpl::RunTask" and start <= e.get("ts", -1) <= end:
+                key = (threads.get((pid, e.get("tid")), str(e.get("tid"))), _posted_from(e.get("args") or {}))
+                counts[key] = counts.get(key, 0) + 1
+        top = sorted(counts.items(), key=lambda i: (-i[1], i[0]))[:3]
+        rows.append({"pid": pid, "name": processes[pid], "labels": [labels[pid]] if labels.get(pid) else [],
+                     "urls": [u for u, _ in sorted(urls.items(), key=lambda i: (-i[1], i[0]))[:5]],
+                     "per_s": round(sum(counts.values()) / seconds, 2),
+                     "top": [{"thread": t, "posted_from": f, "per_s": round(n / seconds, 2)} for (t, f), n in top]})
+    rows.sort(key=lambda r: (-r["per_s"], str(r["pid"])))
+    return rows
+
+
 def cef_trace_switches(path: str, seconds: int) -> str:
     """The Chromium switches (colon-separated, as CMUX_NEXT_CEF_EXTRA_SWITCHES takes them) for a startup trace of
     `seconds` into `path`."""
@@ -213,7 +241,7 @@ def cef_trace_tasks(trace, skip_s: float = 30.0, top: int = 40, window=None) -> 
     url_rows = [{"process": p, "url": u, "count": c, "per_s": round(c / seconds, 2)} for (p, u), c in urls.items()]
     url_rows.sort(key=lambda r: (-r["count"], r["process"], r["url"]))
     got = {"seconds": round(seconds, 1), "tasks": rows[:top], "browser_tasks": browser_rows[:top],
-           "events": event_rows[:top], "urls": url_rows[:top]}
+           "events": event_rows[:top], "urls": url_rows[:top], "renderers": _renderers(events, processes, threads, start, end, seconds)}
     if which:
         got["window"] = which
         got["trace_span_s"] = [round(min(stamps) / 1e6, 1), round(max(stamps) / 1e6, 1)]
@@ -1032,7 +1060,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                              "new run's")
     parser.add_argument("--wake-trace", type=int, default=0,
                         help="after the windows: the app's own wakeup ledger over them (debug.wakeups), its main run "
-                             "loop timers, and a System Trace of this many seconds (1-15; capped in size and "
+                             "loop timers, and a System Trace of this many seconds (1-40; capped in size and "
                              "refused below 30 GiB free, thread_wakes.record) naming each app thread's wakeups")
     parser.add_argument("--wake-trace-target", default="app", choices=WAKE_TRACE_TARGETS,
                         help="with --wake-trace: whose threads the System Trace names: the app (default) or the "
@@ -1057,8 +1085,9 @@ def check_args(args: argparse.Namespace) -> None:
         parser.error("--host-load must be 0 to 64 loops")
     if args.cef_trace != 0 and not 30 <= args.cef_trace <= 600:
         parser.error("--cef-trace must be 0 (off) or 30 to 600 seconds")
-    if not 0 <= args.wake_trace <= 15:
-        parser.error("--wake-trace must be 0 (off) to 15 seconds")
+    import thread_wakes
+    if not 0 <= args.wake_trace <= thread_wakes.MAX_SECONDS:
+        parser.error(f"--wake-trace must be 0 (off) to {thread_wakes.MAX_SECONDS} seconds")
     if (args.windows < 1 or args.window <= 0 or args.minutes < 0 or args.chats < 0 or args.history < 0
             or not math.isfinite(args.writers) or not math.isfinite(args.window) or not math.isfinite(args.minutes)
             or args.writers < 0 or args.history_prompt_kb < 0 or (args.writers > 0 and args.history <= 0)):
@@ -1185,7 +1214,7 @@ def main(argv: list[str] | None = None) -> int:
             result["cef_trace"] = read_cef_trace(cef_trace_dir, window=(measured_from, measured_to))
             result["cef_trace"]["measured_s"] = [round(measured_from, 1), round(measured_to, 1)]
             log("IDLE-CPU-CEF-TRACE " + json.dumps({k: v for k, v in result["cef_trace"].items()
-                                                    if k not in ("events", "urls", "browser_tasks")})[:6000])
+                                                    if k not in ("events", "urls", "browser_tasks", "renderers")})[:6000])
             for row in result["cef_trace"].get("browser_tasks", [])[:25]:
                 log("IDLE-CPU-CEF-BROWSER-TASK " + json.dumps(row)[:600])
             # One line per event: its naming arguments make a row long, and a cut line hides the rest.
@@ -1193,6 +1222,8 @@ def main(argv: list[str] | None = None) -> int:
                 log("IDLE-CPU-CEF-EVENT " + json.dumps(row)[:1500])
             for row in result["cef_trace"].get("urls", [])[:25]:
                 log("IDLE-CPU-CEF-URL " + json.dumps(row)[:600])
+            for row in result["cef_trace"].get("renderers", [])[:12]:
+                log("IDLE-CPU-CEF-RENDERER " + json.dumps(row)[:800])
         result["app_threads"] = threads
         result["renderer_threads"] = [{str(pid): groups for pid, groups in window.items()} for window in renderer_threads]
         result["pages"] = page_activity(lambda method, params=None: client.call(method, params, timeout=30))

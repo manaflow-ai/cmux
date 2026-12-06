@@ -105,6 +105,7 @@ impl Command {
             Self::SetTerminalKeep { .. } => "set-terminal-keep",
             Self::SetTerminalTailPin { .. } => "set-terminal-tail-pin",
             Self::TerminalResumeCommand { .. } => "terminal-resume-command",
+            Self::ProgramResumeRecords { .. } => "program-resume-records",
             Self::TerminalLastCommand { .. } => "terminal-last-command",
             Self::TerminalCommandContext { .. } => "terminal-command-context",
             Self::NewTab { .. } => "new-tab",

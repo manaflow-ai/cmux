@@ -39,6 +39,17 @@ extension WorkspaceTabsSource {
         refreshTabs()
     }
 
+    /// Screen Sharing stopped being offered (its feature hidden, or signed out) while its tab
+    /// was the one on screen: the tab next to it shows instead, the Mac's last tab (it listed right
+    /// after it), never a blank page. The tab stays open for this run, and shows again once
+    /// Screen Sharing is offered again.
+    func screenSharingHidden() {
+        guard selectedTabID == Self.screenSharingTabID else { return }
+        let tabs = workspaceSnapshot?.tabs ?? []
+        selectedTabID = Self.neighbour(at: tabs.count - 1, in: tabs)?.id
+        if openedTab == Self.screenSharingTabID { openedTab = selectedTabID }
+    }
+
     /// Whether `id` is listed: one of the Mac's tabs, or the open Screen Sharing tab.
     func isListed(_ id: String?) -> Bool {
         guard let id else { return false }
@@ -81,7 +92,7 @@ struct ScreenSharingTabPage: View {
         Group {
             if let service = source.screenSharing {
                 ScreenSharingPage(service: service)
-                    .contentMargins(.top, context.chromeInsets.top, for: .scrollContent)
+                    .contentMargins(.top, context.safeAreaInsets.top, for: .scrollContent)
                     .contentMargins(.bottom, context.safeAreaInsets.bottom, for: .scrollContent)
             } else {
                 Text("Sign in to cmux to share your Mac's screen.")

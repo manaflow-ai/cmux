@@ -287,6 +287,30 @@ pub trait AgentPort: Send + Sync {
     ) -> Result<(), String>;
     /// The session's recorded events after `after`, oldest first.
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String>;
+    /// The daemon this port talks to (its socket), recorded with each
+    /// subagent: one Chief home can meet two daemons (the app's `~/.acpmux`
+    /// and the home's own), and a session missing from this one may run on
+    /// the other. None: the port cannot say (fakes, peers).
+    fn daemon(&self) -> Option<String> {
+        None
+    }
+    /// Session `id` on the acpmux daemon at socket `daemon`, another daemon
+    /// than this port's, on a connection of its own; it never starts that
+    /// daemon. `Ok(None)`: that daemon does not answer or holds no such
+    /// session (gone with it). `Err`: it could not be read now.
+    fn session_on(&self, daemon: &str, _id: &str) -> Result<Option<SessionSummary>, String> {
+        Err(format!("cannot read sessions on acpmux {daemon}"))
+    }
+    /// [`Self::events`] read from `daemon`, another daemon than this port's,
+    /// on a connection of its own; it never starts that daemon.
+    fn events_on(
+        &self,
+        daemon: &str,
+        _session: &str,
+        _after: u64,
+    ) -> Result<Vec<AcpmuxEvent>, String> {
+        Err(format!("cannot read sessions on acpmux {daemon}"))
+    }
     /// Stops routing the session's signals and removes the session.
     fn end_session(&self, session: &str) -> Result<(), String>;
     /// A session's id by name.
@@ -1126,6 +1150,17 @@ const NOT_FOUND: i64 = -32002;
 /// acpmux's code for bad params (`RpcError::invalid_params`), a key that names
 /// several sessions among them.
 const INVALID_PARAMS: i64 = -32602;
+/// One daemon's key: its socket path with links resolved, so two spellings
+/// of one socket (`$HOME/.acpmux/acpmux.sock`, a resolved home, a link) are
+/// one daemon. A socket that is not there keeps its spelling.
+pub fn same_daemon_key(socket: &str) -> String {
+    std::fs::canonicalize(socket)
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| socket.to_owned())
+}
+
+/// acpmux's `data.errorKind` for a request its stop cut (`recovery::kind`).
+pub const DAEMON_RESTARTING: &str = "daemon.restarting";
 
 /// What `_acpmux/info` resolves a key to.
 enum Resolved {
@@ -1160,6 +1195,7 @@ fn info(client: &RpcClient, key: &str) -> Result<Resolved, InfoError> {
         Err(RpcError::Remote {
             code: Some(INVALID_PARAMS),
             message,
+            ..
         }) if message.contains(" sessions; use the id") => Ok(Resolved::Several),
         Err(e @ RpcError::Remote { .. }) => Err(InfoError::Refused(format!("info: {e}"))),
         Err(e) => Err(InfoError::Unanswered(format!("info: {e}"))),
@@ -1470,6 +1506,15 @@ impl Acpmux {
             .spawn(move || {
                 let done = match answer.recv() {
                     Ok(Ok(value)) => TurnSignal::Done(Ok(value)),
+                    // The daemon's stop answers a prompt still running as
+                    // restarting (acpmux `shutdown_drain.rs`, #50947): the
+                    // turn is the session's and the next daemon continues
+                    // it, so this is the link's end, never the turn's answer.
+                    // As a failure it ended subagents acpmux went on running
+                    // (a1381-a1383, 2026-12-01 18:30).
+                    Ok(Err(RpcError::Remote {
+                        kind: Some(kind), ..
+                    })) if kind == DAEMON_RESTARTING => TurnSignal::Lost,
                     Ok(Err(RpcError::Remote { message, .. })) => TurnSignal::Done(Err(message)),
                     Ok(Err(RpcError::Closed | RpcError::Timeout(_) | RpcError::Stopped))
                     | Err(_) => TurnSignal::Lost,
@@ -1531,6 +1576,56 @@ impl AgentPort for Acpmux {
 
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         events(&*self.client()?, session, after)
+    }
+
+    fn daemon(&self) -> Option<String> {
+        Some(same_daemon_key(&self.socket.display().to_string()))
+    }
+
+    fn session_on(&self, daemon: &str, id: &str) -> Result<Option<SessionSummary>, String> {
+        let socket = std::path::Path::new(daemon);
+        if !crate::acpmux_daemon::reachable(socket) {
+            return Ok(None);
+        }
+        let client = crate::acpmux_peer::connect(socket, |_| {})
+            .map_err(|e| format!("connect {daemon}: {e}"))?;
+        let read = client
+            .request(
+                "initialize",
+                json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "optchat-chief", "version": env!("CARGO_PKG_VERSION")}}),
+            )
+            .map_err(|e| format!("initialize: {e}"))
+            .and_then(|_| match info(&client, id) {
+                Ok(Resolved::One(s)) => Ok(Some(*s)),
+                Ok(Resolved::None) => Ok(None),
+                Ok(Resolved::Several) => Err(format!("info: several sessions match {id}")),
+                Err(InfoError::Refused(e) | InfoError::Unanswered(e)) => Err(e),
+            });
+        client.close();
+        read
+    }
+
+    fn events_on(
+        &self,
+        daemon: &str,
+        session: &str,
+        after: u64,
+    ) -> Result<Vec<AcpmuxEvent>, String> {
+        let socket = std::path::Path::new(daemon);
+        if !crate::acpmux_daemon::reachable(socket) {
+            return Err(format!("acpmux {daemon} does not answer"));
+        }
+        let client = crate::acpmux_peer::connect(socket, |_| {})
+            .map_err(|e| format!("connect {daemon}: {e}"))?;
+        let read = client
+            .request(
+                "initialize",
+                json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "optchat-chief", "version": env!("CARGO_PKG_VERSION")}}),
+            )
+            .map_err(|e| format!("initialize: {e}"))
+            .and_then(|_| events(&client, session, after));
+        client.close();
+        read
     }
 
     fn end_session(&self, session: &str) -> Result<(), String> {

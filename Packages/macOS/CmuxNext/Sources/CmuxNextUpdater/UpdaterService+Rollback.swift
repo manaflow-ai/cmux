@@ -189,7 +189,12 @@ extension UpdaterService {
         let target = build ?? RollbackDecision.previous(kept: kept, running: identity.build)?.build
         if let index = kept.firstIndex(where: { $0.build == target }) {
             let picked = kept[index]
-            kept[index].teamID = (try? await work.run(.userVisible, mayBlock: .files) { store.checkedTeam(of: picked) }) ?? nil
+            let checked = try? await work.run(.userVisible, mayBlock: .files) { store.checkedVersion(picked) }
+            if let checked {
+                kept[index] = checked
+            } else {
+                kept[index].teamID = nil
+            }
             // Its CLI runs only once its signature is this app's team: a kept bundle changed on disk never
             // runs code as the app (``RollbackDecision`` refuses it on the team before any schema).
             if kept[index].storeSchemas == nil, let running, kept[index].teamID == running {

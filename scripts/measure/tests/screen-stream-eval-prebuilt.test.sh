@@ -14,7 +14,7 @@ fi
 
 tools_block=$(sed -n '/^if \[\[ "$tools_only" == 1 \]\]; then$/,/^  exit 0$/p' "$harness")
 # Either an explicit compile, or the tools loop that builds screen-eval-$tool from $tool.swift.
-tools_loop=$(grep -E '^  for tool in .* do$' <<<"$tools_block")
+tools_loop=$(grep -E '^  for tool in .* do$' < <(printf '%s\n' "$tools_block"))
 if ! [[ ( "$tools_block" == *'screen-eval-window-id'* && "$tools_block" == *'window-id.swift'* ) ||
         ( " $tools_loop " == *' window-id '* && "$tools_block" == *'screen-eval-$tool" "$here/$tool.swift"'* ) ]]; then
   echo "FAIL: tools-only does not compile screen-eval-window-id"
@@ -34,7 +34,7 @@ if ! grep -q 'screen-eval-window-id' "$root/screen-stream-eval/README.md" ||
 fi
 
 build_block=$(sed -n '/^  build)$/,/^    ;;$/p' "$apple")
-prebuilt_branch=$(sed -n '/^    if \[\[ -n "${EVAL_PREBUILT:-}" \]\]; then$/,/^    else$/p' <<<"$build_block")
+prebuilt_branch=$(sed -n '/^    if \[\[ -n "${EVAL_PREBUILT:-}" \]\]; then$/,/^    else$/p' < <(printf '%s\n' "$build_block"))
 if [[ "$prebuilt_branch" != *'helper="$EVAL_PREBUILT/screen-eval-window-id"'* ||
       "$prebuilt_branch" != *'[[ -x "$helper" ]]'* ||
       "$prebuilt_branch" != *'cp "$helper" "$EVAL_BIN/screen-eval-window-id"'* ]]; then

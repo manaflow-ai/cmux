@@ -38,7 +38,7 @@ workflow_blob() {
   curl -fsS --retry 2 --connect-timeout 10 --max-time 30 -H @- \
     -H 'Accept: application/vnd.github+json' \
     "${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/contents/$path?ref=$sha" \
-    <<<"Authorization: Bearer $GH_TOKEN" 2>/dev/null \
+    < <(printf '%s\n' "Authorization: Bearer $GH_TOKEN") 2>/dev/null \
     | python3 -I -c 'import json, re, sys; blob = str(json.load(sys.stdin).get("sha", "")); sys.exit(1) if not re.fullmatch("[0-9a-f]{40}", blob) else print(blob)'
 }
 
@@ -62,7 +62,7 @@ lookup_once() {
   fi
   recipe="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import nightly_release_product_reuse as r; print(r.RECIPE)' "$repo_root/scripts/ci")"
   while IFS= read -r name; do
-    var="NIGHTLY_PRODUCT_$(tr '[:lower:]' '[:upper:]' <<<"$name")"
+    var="NIGHTLY_PRODUCT_$(tr '[:lower:]' '[:upper:]' < <(printf '%s\n' "$name"))"
     flags+=(--extra "$name=${!var-}")
   done < <(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import job_input_fingerprint as f; print("\n".join(f.NIGHTLY_PRODUCT_FLAGS))' "$repo_root/scripts/ci")
   key="$(python3 -I "$repo_root/scripts/ci/job_input_fingerprint.py" nightly-release-product --root "$repo_root" \
@@ -86,12 +86,12 @@ lookup() {
   facts="$(python3 -I "$repo_root/scripts/ci/nightly_release_product_reuse.py" builder \
     --derived-data "$derived" --out "$work/builder.json")" || facts="recordable=false"
   result="$(lookup_once)" || status=$?
-  if (( status != 0 )) || ! grep -qx 'hit=true' <<<"$result"; then
+  if (( status != 0 )) || ! grep -qx 'hit=true' < <(printf '%s\n' "$result"); then
     rm -rf -- "$products"
-    grep -q '^hit=' <<<"$result" || result+=$'\nhit=false\nreason=the lookup failed (exit '"$status"')'
+    grep -q '^hit=' < <(printf '%s\n' "$result") || result+=$'\nhit=false\nreason=the lookup failed (exit '"$status"')'
   fi
   printf '%s\n' "$result"
-  if [[ -z "${SKIP_REASON:-}" ]] && grep -qx 'recordable=true' <<<"$facts" && grep -q '^key=.' <<<"$result"; then
+  if [[ -z "${SKIP_REASON:-}" ]] && grep -qx 'recordable=true' < <(printf '%s\n' "$facts") && grep -q '^key=.' < <(printf '%s\n' "$result"); then
     echo "record=true"
   else
     echo "record=false"
@@ -108,7 +108,7 @@ record() {
   fi
   packed="$(python3 -I "$repo_root/scripts/ci/nightly_release_product_reuse.py" pack --products "$products" --out "$archive")"
   printf '%s\n' "$packed" >&2
-  if ! grep -q '^archive=.' <<<"$packed"; then
+  if ! grep -q '^archive=.' < <(printf '%s\n' "$packed"); then
     echo "archive="; echo "manifest="; return 0
   fi
   if ! python3 -I "$repo_root/scripts/ci/nightly_release_product_reuse.py" record --key "$KEY" --sha "$BUILD_SHA" \

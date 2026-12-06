@@ -1,11 +1,7 @@
-#if canImport(CoreGraphics)
 import CoreGraphics
-#else
-import Foundation
-#endif
 
 /// Tab overview grid geometry (Mobile Safari, device-measured on an
-/// iPhone 17 Pro Max): two columns (more on a wider page, `columns`) with 16 pt insets and gutter, card
+/// iPhone 17 Pro Max): two columns with 16 pt insets and gutter, card
 /// aspect 1.408, 23 pt title row, 16 pt between rows, first row 60 pt below
 /// the safe area, 48 pt bottom bar 38 pt above the screen bottom.
 ///
@@ -19,9 +15,6 @@ struct OverviewLayout: Equatable, Sendable {
     /// The first `pinned` items are pinned: Safari shows them as capsules
     /// (177 x 30, two per row, 16 pt apart) above the grid.
     var pinned: Int = 0
-    /// Card columns: two on a phone; an unfolded foldable's wider page takes
-    /// more (the host's `tabsKitOverviewColumns`). At least two.
-    var columns: Int = 2
 
     static let pinnedHeight: CGFloat = 30
 
@@ -40,28 +33,11 @@ struct OverviewLayout: Equatable, Sendable {
     /// insets and title row, and "1 Tab" in the bar.
     var isLone: Bool { count - pinned == 1 }
 
-    /// The column count the layout uses (never fewer than two).
-    var columnCount: Int { max(2, columns) }
-    /// Card width: 177 pt on a 402 pt screen, 196 pt on 440 (two columns).
-    var columnWidth: CGFloat {
-        let n = CGFloat(columnCount)
-        return ((size.width - (n + 1) * Self.gridInset) / n).rounded(.down)
-    }
-    /// Left edge of column `col`: the first at the inset, the last at the
-    /// right inset, the rest evenly between (two columns: the measured
-    /// Safari positions exactly).
-    func columnX(_ col: Int, width: CGFloat) -> CGFloat {
-        let n = columnCount
-        let gap = (size.width - 2 * Self.gridInset - CGFloat(n) * width) / CGFloat(n - 1)
-        return Self.gridInset + CGFloat(col) * (width + gap)
-    }
-    /// The widest a lone tab's card grows: two thirds of a 440 pt phone is
-    /// 293, so every phone keeps Safari's measured lone card, and an unfolded
-    /// foldable's wide page shows a phone's lone card, not one 533 pt wide.
-    static let maxLoneCard: CGFloat = 300
-    /// The card width: two thirds of the screen for a lone tab (at most
-    /// ``maxLoneCard``), else the column width.
-    var cardWidth: CGFloat { isLone ? min((size.width * 2 / 3).rounded(), Self.maxLoneCard) : columnWidth }
+    /// Two-column card width: 177 pt on a 402 pt screen, 196 pt on 440.
+    var columnWidth: CGFloat { ((size.width - 3 * Self.gridInset) / 2).rounded(.down) }
+    /// The card width: two thirds of the screen for a lone tab, else the
+    /// column width.
+    var cardWidth: CGFloat { isLone ? (size.width * 2 / 3).rounded() : columnWidth }
     var cardHeight: CGFloat { cardWidth * Self.cardAspect }
     /// Page points (from the page's top) a card shows.
     var cardPageHeight: CGFloat { size.width * Self.cardAspect }
@@ -79,29 +55,29 @@ struct OverviewLayout: Equatable, Sendable {
     var top: CGFloat { pinnedTop + CGFloat(pinnedRows) * (Self.pinnedHeight + Self.rowGap) }
     /// The pinned area's first row (where the grid starts without pins).
     var pinnedTop: CGFloat { safeTop + 60 }
-    var pinnedRows: Int { (pinned + columnCount - 1) / columnCount }
+    var pinnedRows: Int { (pinned + 1) / 2 }
     var barRect: CGRect {
         let bottom = size.height - max(safeBottom, 20) - 4
         return CGRect(x: 0, y: bottom - Self.control, width: size.width, height: Self.control)
     }
     var bottomPadding: CGFloat { size.height - barRect.minY + 12 }
-    var rows: Int { (count - pinned + columnCount - 1) / columnCount }
+    var rows: Int { (count - pinned + 1) / 2 }
     var contentHeight: CGFloat { top + CGFloat(rows) * pitch - Self.rowGap + bottomPadding }
     var maxOffset: CGFloat { max(0, contentHeight - size.height) }
 
     /// Card frame in content coordinates.
     func card(_ index: Int) -> CGRect {
         if index < pinned {
-            let col = index % columnCount, row = index / columnCount
-            let x = columnX(col, width: columnWidth)
+            let col = index % 2, row = index / 2
+            let x = col == 0 ? Self.gridInset : size.width - Self.gridInset - columnWidth
             return CGRect(x: x, y: pinnedTop + CGFloat(row) * (Self.pinnedHeight + Self.rowGap), width: columnWidth, height: Self.pinnedHeight)
         }
         let index = index - pinned
         if isLone, index == 0 {
             return CGRect(x: (size.width - cardWidth) / 2, y: top, width: cardWidth, height: cardHeight)
         }
-        let col = index % columnCount, row = index / columnCount
-        let x = columnX(col, width: cardWidth)
+        let col = index % 2, row = index / 2
+        let x = col == 0 ? Self.gridInset : size.width - Self.gridInset - cardWidth
         return CGRect(x: x, y: top + CGFloat(row) * pitch, width: cardWidth, height: cardHeight)
     }
 
@@ -148,6 +124,43 @@ struct OverviewLayout: Equatable, Sendable {
                       width: rect.width * k, height: rect.height * k)
     }
 
+    // MARK: The bars' edges
+
+    /// The top band the grid scrolls under: the status bar and the top row (Back, the title,
+    /// More), down to where the first row starts. The grid's scroll view takes it as a bar
+    /// (`safeAreaBar`), so the system's scroll edge effect softens the cards under it, as
+    /// Safari's overview does; nothing is drawn there and nothing is cut at its edge.
+    var topEdgeBand: CGFloat { pinnedTop }
+    /// The bottom band: the bar ((+), the count, Done) from 12 pt above it to the screen's
+    /// bottom, where the last row stops.
+    var bottomEdgeBand: CGFloat { bottomPadding }
+
+    /// Points over which the live page (the active card on the grid, drawn above the grid)
+    /// fades into a band, as the scroll edge softens the cards drawn in the grid.
+    static let edgeFade: CGFloat = 20
+
+    /// How much of the live page shows at screen `y` with the grid `shown` (0 page, 1 grid):
+    /// all of it on the page; on the grid it fades out over `edgeFade` points into the top band
+    /// (gone under the top row) and into the bottom bar (gone under its controls), so a card
+    /// scrolled under a bar goes soft like its neighbours instead of being cut at a line.
+    func pageAlpha(atY y: CGFloat, shown: Double) -> CGFloat {
+        let s = CGFloat(min(1, max(0, shown)))
+        let topEnd = topEdgeBand, topStart = topEnd - Self.edgeFade
+        let bottomStart = size.height - bottomEdgeBand, bottomEnd = bottomStart + Self.edgeFade
+        let top = y >= topEnd ? 1 : y <= topStart ? 0 : (y - topStart) / Self.edgeFade
+        let bottom = y <= bottomStart ? 1 : y >= bottomEnd ? 0 : (bottomEnd - y) / Self.edgeFade
+        return 1 - s * (1 - min(top, bottom))
+    }
+
+    /// `pageAlpha` as gradient stops down the screen (locations 0...1), for a mask.
+    func pageFadeStops(shown: Double) -> [(location: CGFloat, alpha: CGFloat)] {
+        guard size.height > 0 else { return [(0, 1), (1, 1)] }
+        let topEnd = topEdgeBand, bottomStart = size.height - bottomEdgeBand
+        let ys = [0, topEnd - Self.edgeFade, topEnd, bottomStart, bottomStart + Self.edgeFade, size.height]
+            .map { min(size.height, max(0, $0)) }
+        return ys.map { (location: $0 / size.height, alpha: pageAlpha(atY: $0, shown: shown)) }
+    }
+
     /// Whether the card and its title row are fully on screen between the
     /// top controls and the bottom bar.
     func isFullyVisible(_ index: Int, offset: CGFloat) -> Bool {
@@ -167,23 +180,6 @@ struct OverviewLayout: Equatable, Sendable {
         let clamped = min(maxOffset, max(0, current))
         if isFullyVisible(index, offset: clamped) { return clamped }
         return min(maxOffset, max(0, card(index).minY - top))
-    }
-
-    /// The scroll offset in `resized` (this grid at a new size or column
-    /// count: a foldable folding or unfolding under a settled grid) that keeps
-    /// the grid's place: the first card, pinned or not, still showing below
-    /// the first row's line at `offset` sits as far from that line as it did,
-    /// clamped to the content. A grid at its top stays at its top. Positions
-    /// are read from the first row's line (`pinnedTop`), so a safe area that
-    /// changes with the fold moves nothing.
-    func offset(keepingPlace offset: CGFloat, in resized: OverviewLayout) -> CGFloat {
-        guard offset > 0 else { return 0 }
-        let height = { (i: Int) in i < self.pinned ? Self.pinnedHeight : self.card(i).height + Self.titleRow }
-        guard let first = (0..<count).first(where: { card($0).minY + height($0) - pinnedTop > offset }) else {
-            return resized.maxOffset
-        }
-        let below = card(first).minY - pinnedTop - offset
-        return min(resized.maxOffset, max(0, resized.card(first).minY - resized.pinnedTop - below))
     }
 }
 
@@ -231,17 +227,5 @@ struct CardResidencyPlan: Equatable, Sendable {
         }
         step.next = step.visible.first ?? best?.index
         return step
-    }
-}
-
-/// The grid's card size, for a host that draws a card's picture ahead (at the size the grid
-/// will show it, not a guess that drifts from the grid on a wider page or a lone card).
-public struct TabsKitOverviewGeometry {
-    public init() {}
-    /// The width in points of each card when the grid lists `cards` tabs (the first `pinned`
-    /// of them pinned) in a page `pageWidth` wide with `columns` columns.
-    public static func cardWidth(pageWidth: CGFloat, columns: Int, cards: Int, pinned: Int = 0) -> CGFloat {
-        OverviewLayout(size: CGSize(width: pageWidth, height: 1), safeTop: 0, safeBottom: 0, count: cards,
-                       pinned: pinned, columns: columns).cardWidth
     }
 }

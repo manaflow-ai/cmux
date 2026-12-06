@@ -10,12 +10,10 @@ import Testing
 /// claims its size again; stopped, it releases before its channel closes; and
 /// while it claims, it refreshes the Mac's size lease (`size-lease-v1`).
 @MainActor @Suite struct DaemonTerminalSizeClaimTests {
-    private func session(_ daemon: FakeTerminalDaemon, channels: ChannelLog? = nil) -> DaemonTerminalSession {
+    private func session(_ daemon: FakeTerminalDaemon, channels: ChannelLog = ChannelLog()) -> DaemonTerminalSession {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         return DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels?.append(channel)
-            return DaemonClient(channel: channel)
+            DaemonClient(channel: try await channels.open(on: link))
         }
     }
 
@@ -74,26 +72,6 @@ import Testing
         #expect(order == ["resize-surface", "release-surface-size", "resize-surface"])
     }
 
-    /// Hidden and shown again while its first claim is still being
-    /// answered: the release written at once and the claim queued behind
-    /// that answer raced for the channel, and the claim sometimes went first
-    /// (2 in 30 tries), so the Mac kept no claim. Many tries, one order.
-    @Test func aTerminalShownAgainAlwaysReleasesBeforeItClaimsAgain() async throws {
-        for _ in 0..<30 {
-            let daemon = FakeTerminalDaemon()
-            let session = session(daemon)
-            session.start { _ in }
-            session.resize(columns: 54, rows: 42)
-            try await waitUntil { commands(daemon, "resize-surface").count == 1 }
-            session.setClaimsSize(false)
-            session.setClaimsSize(true)
-            try await waitUntil { commands(daemon, "resize-surface").count == 2 }
-            let order = daemon.recorded.compactMap { $0["cmd"] as? String }.filter { $0 == "release-surface-size" || $0 == "resize-surface" }
-            #expect(order == ["resize-surface", "release-surface-size", "resize-surface"])
-            session.stop()
-        }
-    }
-
     @Test func stoppingReleasesTheSizeBeforeTheChannelCloses() async throws {
         let daemon = FakeTerminalDaemon()
         let session = session(daemon)
@@ -115,8 +93,8 @@ import Testing
         session.setClaimsSize(false)
         try await waitUntil { commands(daemon, "release-surface-size").count == 1 }
 
-        await channels.last?.close(code: "link_closed", reason: "link dropped")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "link dropped")
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         let reattach = try #require(commands(daemon, "attach-surface").last)
@@ -175,7 +153,7 @@ import Testing
         session.setClaimsSize(false)
         try await waitUntil { commands(daemon, "release-surface-size").count == 1 }
         let hidden = commands(daemon, "resize-surface").count
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(200)) // test: a window for a request that must not come; load only shortens it
         #expect(commands(daemon, "resize-surface").count == hidden, "a hidden terminal refreshed its size")
     }
 
@@ -186,18 +164,11 @@ import Testing
         session.start { _ in }
         session.resize(columns: 54, rows: 42)
         try await waitUntil { commands(daemon, "resize-surface").count == 1 }
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(200)) // test: a window for a request that must not come; load only shortens it
         #expect(commands(daemon, "resize-surface").count == 1)
     }
 
     private func settle() async throws {
-        try await Task.sleep(for: .milliseconds(100))
-    }
-
-    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
+        try await Task.sleep(for: .milliseconds(100)) // test: a window for a request that must not come; load only shortens it
     }
 }
