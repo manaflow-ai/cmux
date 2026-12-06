@@ -157,8 +157,8 @@ class VerifyJobTests(unittest.TestCase):
     def test_signing_still_uploads_what_verify_waits_for(self):
         uploads = [s["with"]["name"] for s in self.sign["steps"]
                    if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
-        self.assertIn("cmux-${{ (needs.decide-main.outputs.channel || needs.decide.outputs.channel) }}-signed-app-${{ matrix.variant }}-"
-                      "${{ (needs.decide-main.outputs.short_sha || needs.decide.outputs.short_sha) }}", uploads)
+        self.assertIn("cmux-${{ needs.decide.outputs.channel }}-signed-app-${{ matrix.variant }}-"
+                      "${{ needs.decide.outputs.short_sha }}", uploads)
         self.assertIn("cmux-nightly-variant-${{ matrix.variant }}", uploads)
         self.assertNotIn("name", self.sign)  # the check-run name is "build-sign-notarize-nightly (<variant>)"
 
