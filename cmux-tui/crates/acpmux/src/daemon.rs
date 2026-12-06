@@ -1141,8 +1141,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     #[cfg(unix)]
     if let Some(side) = taken_over.conns {
         let (hub, v2) = (hub.clone(), v2.clone());
-        listener_handover::receive_connections(side, move |stream| {
-            crate::server::serve_accepted(hub.clone(), stream, v2.clone());
+        listener_handover::receive_connections(side, move |stream, state| {
+            crate::server::serve_accepted_restored(hub.clone(), stream, v2.clone(), state);
         });
     }
     #[cfg(not(unix))]

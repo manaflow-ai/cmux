@@ -287,6 +287,7 @@ async fn take_over_holder(
     if let (Some(side), Some(map)) = (&side, params.as_object_mut()) {
         map.insert(listener_handover::PARAM.to_owned(), serde_json::json!(side.path()));
         map.insert(listener_handover::PARAM_CONNS.to_owned(), serde_json::json!(true));
+        map.insert(listener_handover::PARAM_INIT.to_owned(), serde_json::json!(true));
     }
     let answer = client.request(crate::rpc::method::MUX_SHUTDOWN, params).await;
     #[cfg(unix)]
