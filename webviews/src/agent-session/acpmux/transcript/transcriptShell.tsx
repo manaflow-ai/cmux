@@ -247,6 +247,8 @@ export function drawTranscriptShell({
                 scrollTop={renderScroll.top - origin}
                 scrolls={layout.totalHeight - height > 0.5}
                 change={rowsChange.current}
+                cutoverIndex={sinceRow?.since ? sinceIndex : undefined}
+                onCutover={onJumpToSince}
                 earlier={earlier}
                 later={canLoadNewer ? later : undefined}
                 promptCount={promptCount}
