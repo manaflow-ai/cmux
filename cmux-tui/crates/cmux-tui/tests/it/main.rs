@@ -28,6 +28,10 @@ mod carrier_support;
 #[path = "../fault_support/mod.rs"]
 mod fault_support;
 
+#[cfg(target_os = "linux")]
+#[path = "../move_rig/mod.rs"]
+mod move_rig;
+
 #[allow(dead_code)]
 #[path = "../support/private_state.rs"]
 mod private_state;
