@@ -160,6 +160,9 @@ import Testing
     /// Pane A's transcript band expands the message while pane B has its thread open: B's thread copy takes the
     /// expanded height (its rows are derived again).
     @Test func aTranscriptBandClickExpandsTheThreadCopyInAnotherPane() async throws {
+        let pin = MessagesLabHomeView.reduceMotionOverride
+        MessagesLabHomeView.reduceMotionOverride = true // no open flight: a fold change while it flies waits for its end
+        defer { MessagesLabHomeView.reduceMotionOverride = pin }
         let (r, text) = try await rig()
         defer { r.stop() }
         let b = Pane(r)
