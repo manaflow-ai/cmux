@@ -1340,6 +1340,7 @@ class GlaedaKeptLog(unittest.TestCase):
         "ios_kit_base_red.py": "not switched yet: follow-up to the glaeda job-log cache",
         "nightly_next_retry_exhausted.py": "not switched yet: follow-up to the glaeda job-log cache",
         "post_merge_batch.py": "not switched yet: follow-up to the glaeda job-log cache",
+        "nightly_status.py": "not switched yet: follow-up to the glaeda job-log cache",
     }
 
     def test_every_job_log_reader_asks_glaeda_gh_first(self):
@@ -20130,10 +20131,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # The Make cmux Yours intro walk (#60998), path-gated on the onboarding page: a red is that page's.
             "intro-walk-check.yml",
             # Measurements of a product build on pull requests, not gates: iOS first connect on a hosted runner
-            # (#57443) and the pause-policy A/B on staging (#54833).
-            "ios-launch-tti-hosted.yml", "pause-ab.yml",
-            # The acpmux turn bench on a staging Cloud VM (#47017): times a PR head's turns, nothing gates on it.
-            "agent-turn-cloud.yml"),
+            # (#57443), the pause-policy A/B on staging (#54833), and the agent turn overhead bench, whose
+            # Linux build and Cloud run read the measured product ref (#agent-turn-cloud).
+            "ios-launch-tti-hosted.yml", "pause-ab.yml"),
         "bots, labels, receipts, comments and policy reads of the pull request or GitHub, not of the tree": (
             "classic-frozen-guard.yml", "labels-sync.yml",
             "merge-freeze.yml", "pr-body-checks.yml", "cmux-next-pr-autofix-closed-cancel.yml", "cmux-next-pr-autofix.yml",
@@ -20157,7 +20157,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
             "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
             # The bundle-size budget (scripts/cmux-next/bundle-size-pr.py): reads the pull request's own diff and body.
-            "cmux-next-size-budget.yml"),
+            "cmux-next-size-budget.yml",
+            # The workflow start lint outside pr-router (scripts/ci/workflow_start_lint.py): red only on a finding the
+            # change adds over its base.
+            "workflow-file-lint.yml"),
     }
 
     @classmethod
