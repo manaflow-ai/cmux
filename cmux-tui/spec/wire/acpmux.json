@@ -205,6 +205,7 @@
     "method:_acpmux/dispatch",
     "method:_acpmux/export",
     "method:_acpmux/felt_snapshot",
+    "method:_acpmux/fork_merge",
     "method:_acpmux/forum/ack",
     "method:_acpmux/forum/announce",
     "method:_acpmux/forum/post",
@@ -493,6 +494,7 @@
     "param:_acpmux/draft_set#text",
     "param:_acpmux/events#afterSeq",
     "param:_acpmux/events#beforeSeq",
+    "param:_acpmux/events#cursor",
     "param:_acpmux/events#inOrder",
     "param:_acpmux/events#kinds",
     "param:_acpmux/events#limit",
@@ -501,6 +503,7 @@
     "param:_acpmux/events#sessionId",
     "param:_acpmux/events#sinceSeen",
     "param:_acpmux/events#subagent",
+    "param:_acpmux/events#turns",
     "param:_acpmux/follow#target",
     "param:_acpmux/handoff_discard#handoffId",
     "param:_acpmux/handoff_draft#capsule",
@@ -1394,6 +1397,9 @@
     ],
     "turn-shots-v1": [
       "method:_acpmux/turn_shots"
+    ],
+    "turn-window-v1": [
+      "method:_acpmux/events"
     ],
     "who-else-v1": [
       "method:_acpmux/who_else"
