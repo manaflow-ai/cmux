@@ -56,6 +56,8 @@ import {
   downstreamHeaders,
   includedBody,
   includedFetch,
+  includedVouch,
+  includedVouches,
   includedInProcess,
   includedModel,
   includedUpstream,
@@ -176,6 +178,18 @@ export function modelRoute(): ModelRouteFeature {
     if (t && t.expiresAt > Date.now()) return t.token;
     if (t) accounts.delete(personOf(userId));
     return undefined;
+  };
+  /** The machine a person's included call last came from: what the host vouches for when no account token is held. */
+  const machineOf = new Map<string, string>(); // person -> machineId
+  /**
+   * The credential an included call of this person is sent with: their cmux account token while one is held, else
+   * the host's word for the owner of the machine that asked (upstream.ts includedVouch), else undefined.
+   */
+  const includedCredential = async (userId: string | null | undefined): Promise<string | undefined> => {
+    const token = accountToken(userId);
+    if (token) return token;
+    const machineId = machineOf.get(personOf(userId));
+    return machineId ? includedVouch(machineId) : undefined;
   };
   /** Keep a person's cmux account token (only a JWT that has not expired; its signature is the router's to check). */
   const setAccountToken = (userId: string | null | undefined, token: unknown): AccountTokenResult => {
@@ -370,6 +384,9 @@ export function modelRoute(): ModelRouteFeature {
     if (family === "anthropic" && included()) {
       const token = accountToken(thread?.createdBy);
       if (token) return { cred: { family, kind: "included", secret: token }, source: "included" };
+      // No token held (this plane restarted, or the person's cmux is closed): the host's word for the machine's
+      // owner serves the call, asked for in the proxy (the secret is filled there).
+      if (includedVouches()) return { cred: { family, kind: "included", secret: "" }, source: "included" };
       if (!platform[family]) return { error: "This chat runs on the models your cmux plan includes. Open cmux and sign in to continue." };
     }
     const cred = platform[family];
@@ -457,7 +474,7 @@ export function modelRoute(): ModelRouteFeature {
     if (!base) return { reason: "not_configured" };
     const handed = req?.headers.get(MODEL_ROUTE_ACCOUNT_HEADER);
     if (handed) setAccountToken(userId, handed);
-    const token = accountToken(userId);
+    const token = await includedCredential(userId);
     if (!token) return { reason: "signed_out" };
     try {
       const res = await includedFetch(`${base}${path}`, {
@@ -625,7 +642,16 @@ export function modelRoute(): ModelRouteFeature {
         }
       }
       if ("error" in r) return routeError(family, 401, "authentication_error", r.error);
-      const { cred, source } = r;
+      let { cred } = r;
+      const { source } = r;
+      if (source === "included") {
+        if (thread?.createdBy !== undefined) machineOf.set(personOf(thread.createdBy), machine.id);
+        if (!cred.secret) {
+          const vouched = await includedVouch(machine.id);
+          if (!vouched) return routeError(family, 401, "authentication_error", "This chat runs on the models your cmux plan includes. Open cmux and sign in to continue.");
+          cred = { ...cred, secret: vouched };
+        }
+      }
       // A model call can be silent for longer than the server's idle timeout (thinking, a long tool-free answer).
       rc.setIdleTimeout?.(0);
 

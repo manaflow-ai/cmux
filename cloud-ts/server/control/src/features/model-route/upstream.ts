@@ -62,6 +62,27 @@ export const setIncludedFetch = (via: typeof fetch | undefined): void => {
 };
 /** `fetch` for a call to the included upstream. */
 export const includedFetch: typeof fetch = ((input: RequestInfo | URL, init?: RequestInit) => (includedVia ?? fetch)(input as never, init)) as typeof fetch;
+let vouchVia: ((machineId: string) => Promise<string | undefined>) | undefined;
+/**
+ * How a machine's included call is made as its owner where the host can say who that is: a control plane served
+ * inside the platform's Worker knows each machine's owner durably, and answers a short-lived credential for the
+ * included upstream. A chat then runs with no cmux account token held here: after this plane restarts, and while
+ * the person's own cmux is closed. Unset (a control plane of its own): only a handed account token serves a call.
+ */
+export const setIncludedVouch = (via: ((machineId: string) => Promise<string | undefined>) | undefined): void => {
+  vouchVia = via;
+};
+/** The host's credential for an included call of this machine's owner, or undefined (no host vouches, or it refused). */
+export const includedVouch = async (machineId: string): Promise<string | undefined> => {
+  if (!vouchVia) return undefined;
+  try {
+    return (await vouchVia(machineId)) || undefined;
+  } catch {
+    return undefined;
+  }
+};
+/** Whether a host vouches for machines' owners here. */
+export const includedVouches = (): boolean => vouchVia !== undefined;
 /** Whether the included upstream is called in process (no connection to open ahead of a call). */
 export const includedInProcess = (): boolean => includedVia !== undefined;
 

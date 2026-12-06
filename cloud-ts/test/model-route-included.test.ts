@@ -7,7 +7,7 @@ import { MODEL_ROUTE_ACCOUNT_TOKEN, MODEL_ROUTE_NS, MODEL_ROUTE_THREAD_HEADER } 
 import { CloudClient } from "@cloud-ts/client";
 import { accountAuth } from "../apps/cmux-bridge/src/auth.ts";
 import { RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
-import { includedBody, includedModel, includedUpstream, jwtExpiry } from "../server/control/src/features/model-route/upstream.ts";
+import { setIncludedVouch, includedBody, includedModel, includedUpstream, jwtExpiry } from "../server/control/src/features/model-route/upstream.ts";
 import { start } from "../server/control/src/main.ts";
 
 // The models a cmux plan includes, on Cloud v2 (Austin, 2026-12-05: included inference is on by
@@ -262,6 +262,47 @@ test("another person's call never carries this person's token, and a person with
     expect(seen.map((s) => s.auth)).toEqual([`Bearer ${token}`]);
   } finally {
     live.close();
+  }
+});
+
+test("a host that vouches for a machine's owner serves an included call with no account token held", async () => {
+  // The platform's Worker knows each machine's owner durably: a chat keeps running after this plane restarts and
+  // while the person's own cmux is closed, where a handed account token (memory only) is gone.
+  const token = await jwt({ sub: "cmux-pro-3", email: "three@example.com", email_verified: true });
+  const res = await fetch(`${app.url}/v1/threads`, {
+    method: "POST",
+    headers: { ...as(token), "content-type": "application/json" },
+    body: JSON.stringify({ agent: "echo", prompt: "vouched" }),
+  });
+  const { thread } = (await res.json()) as { thread: ThreadInfo };
+  const ready = await until(async () => {
+    const t = app.control.getThread(thread.id);
+    return t?.machineId && (t.marks.turn_end !== undefined || t.status === "error") ? t : null;
+  });
+  // No host vouches: the person is told to sign in.
+  expect((await fromMachine(ready, "claude-opus-5-5")).stdout).toContain("Open cmux and sign in to continue");
+  const word = await jwt({ sub: "host-vouched" });
+  const asked: string[] = [];
+  let refuse = false;
+  setIncludedVouch(async (machineId) => {
+    asked.push(machineId);
+    return refuse ? undefined : word;
+  });
+  try {
+    seen.length = 0;
+    const ok = await fromMachine(ready, "claude-opus-5-5");
+    expect(ok.stdout.trim().endsWith("200")).toBe(true);
+    // The call and the router read that names the model both went with the host's word, for this machine only.
+    expect(seen.map((s) => s.auth)).toEqual([`Bearer ${word}`]);
+    expect(new Set(asked)).toEqual(new Set([ready.machineId!]));
+    // A host that will not vouch (the owner left the team): the call is refused, and nothing is sent upstream.
+    refuse = true;
+    seen.length = 0;
+    const refused = await fromMachine(ready, "claude-opus-5-5");
+    expect(refused.stdout.trim().endsWith("401")).toBe(true);
+    expect(seen).toEqual([]);
+  } finally {
+    setIncludedVouch(undefined);
   }
 });
 
