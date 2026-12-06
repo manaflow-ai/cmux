@@ -40,8 +40,8 @@
     },
     "ci-controller-mac-grants": {
       "kind": "reconciler",
-      "serves": ["cmux-mac", "cmux-*-*-mac"],
-      "what": "The CI controller's Mac asker (CI v2 step 9, scripts/ci/mac_grants.py): a Mac with free capacity asks the controller and registers a one-job JIT runner carrying the granted job's labels, plain cmux-mac or the per-run cmux-<run_id>-<attempt>-mac, beside xcode-<version>.",
+      "serves": ["cmux-mac", "cmux-*-*-mac", "cmux-size-*c", "cmux-mem-*g", "cmux-sim-*", "cmux-disk-*g"],
+      "what": "The CI controller's Mac asker (CI v2 step 9, scripts/ci/mac_grants.py): a Mac with free capacity asks the controller and registers a one-job JIT runner carrying the granted job's labels, plain cmux-mac or the per-run cmux-<run_id>-<attempt>-mac, beside xcode-<version> and the job's size units (cmux-size-<N>c, cmux-mem-<N>g, cmux-sim-<N>, cmux-disk-<N>g: hq sched grant.go SizeOf).",
       "runs_on": ["owned Macs: the CI controller's asker on each Mac"]
     },
     "gha-runners": {
