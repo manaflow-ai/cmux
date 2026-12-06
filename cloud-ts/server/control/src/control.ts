@@ -717,6 +717,11 @@ export class Control {
         if (msg.op === "term.exit") this.termOwners.delete(msg.termId);
         return;
       }
+      case "term.have":
+        // A control plane that started again forgot who held a terminal, and a client that never came back
+        // (its tab closed meanwhile) will not close it: its shell would stay on the machine for good.
+        for (const termId of msg.termIds) if (!this.termOwners.has(termId)) link.send({ op: "term.close", termId });
+        return;
       case "exec.result":
         this.execWaiters.get(msg.reqId)?.(msg);
         this.execWaiters.delete(msg.reqId);
