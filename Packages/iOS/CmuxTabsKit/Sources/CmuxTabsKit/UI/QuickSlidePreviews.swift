@@ -215,10 +215,16 @@ import SwiftUI
     /// Draws the next stale still that is due; false when none is (a later one waits for its turn).
     private func step() -> Bool {
         let now = CACurrentMediaTime()
-        let due = { (id: TabsKitTab.ID) in now - (self.drawnAt[id] ?? 0) >= (self.intervals[id] ?? Self.minInterval) }
+        // The tab on screen whose page the dock copies waits, stale, until it is left (`sync` wakes
+        // the link then): whatever made it stale (its card, or its title or loading state with each
+        // turn of a streaming chat), a drawing now is 70 to 90 ms of the frames the reader scrolls
+        // (8 in a 200 s bench run), for a picture the dock replaces when it opens.
+        let due = { (id: TabsKitTab.ID) in
+            !self.followsScreen(id) && now - (self.drawnAt[id] ?? 0) >= (self.intervals[id] ?? Self.minInterval)
+        }
         guard !held, let next = order.first(where: { stale.contains($0) && due($0) }) else {
             stopLink()
-            if !held, !stale.isEmpty { wakeLater() }
+            if !held, stale.contains(where: { !followsScreen($0) }) { wakeLater() }
             return false
         }
         draw(next)
@@ -230,7 +236,8 @@ import SwiftUI
         retry?.cancel()
         // A redraw cadence for still pictures, not synchronization.
         let now = CACurrentMediaTime()
-        let soonest = stale.map { (drawnAt[$0] ?? 0) + (intervals[$0] ?? Self.minInterval) - now }.min() ?? Self.minInterval
+        let soonest = stale.filter { !followsScreen($0) }
+            .map { (drawnAt[$0] ?? 0) + (intervals[$0] ?? Self.minInterval) - now }.min() ?? Self.minInterval
         retry = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(Int(max(soonest, 0.05) * 1000)))
             guard !Task.isCancelled else { return }
