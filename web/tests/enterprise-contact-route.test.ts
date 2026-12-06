@@ -135,12 +135,17 @@ describe("enterprise contact route", () => {
     );
     expect(posthogBody).toMatchObject({
       event: "cmux_enterprise_contact_submitted",
-      distinct_id: "ada@good.test",
       properties: {
-        companyName: "Analytical Engines Inc.",
-        emailDomain: "good.test",
+        source: "enterprise_page",
+        $process_person_profile: false,
       },
     });
+    // The lead goes by email; PostHog gets no name, email, phone, or comments.
+    const sent = JSON.stringify(posthogBody);
+    expect(sent).not.toContain("ada@good.test");
+    for (const key of ["$set", "firstName", "lastName", "businessEmail", "phoneNumber", "jobTitle", "comments", "companyName", "country", "deploymentNeeds", "jobFunction", "emailDomain"]) {
+      expect(posthogBody.properties).not.toHaveProperty(key);
+    }
   });
 
   test("returns success with failed Slack status after the lead email is sent", async () => {

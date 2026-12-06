@@ -3140,3 +3140,16 @@ export const cliFeedbackReports = pgTable("cli_feedback_reports", {
 }, (table) => [
   index("cli_feedback_reports_created_at_idx").on(table.createdAt),
 ]);
+
+// Waitlist signups from cmux.com, kept here so the list of people to tell is
+// not in the analytics tool. Written only by /api/waitlist.
+export const waitlistSignups = pgTable("waitlist_signups", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  email: text("email").notNull(),
+  platforms: text("platforms").array().notNull(),
+  location: text("location").notNull(),
+}, (table) => [
+  index("waitlist_signups_created_at_idx").on(table.createdAt),
+  uniqueIndex("waitlist_signups_email_idx").on(table.email),
+]);

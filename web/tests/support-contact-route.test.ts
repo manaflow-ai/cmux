@@ -125,12 +125,19 @@ describe("support contact route", () => {
     );
     expect(posthogBody).toMatchObject({
       event: "cmux_support_request_submitted",
-      distinct_id: "ada@good.test",
       properties: {
-        topic: "Bug report",
-        emailDomain: "good.test",
+        source: "support_page",
+        $process_person_profile: false,
       },
     });
+    // PostHog learns that a request was sent, never who sent it or what it says.
+    const sent = JSON.stringify(posthogBody);
+    expect(sent).not.toContain("ada@good.test");
+    expect(sent).not.toContain("good.test");
+    expect(posthogBody.properties).not.toHaveProperty("$set");
+    expect(posthogBody.properties).not.toHaveProperty("message");
+    expect(posthogBody.properties).not.toHaveProperty("name");
+    expect(posthogBody.properties).not.toHaveProperty("topic");
   });
 
   test("does not ask the user to retry after a post-email Slack failure", async () => {
