@@ -1,4 +1,5 @@
 #if DEBUG && os(iOS)
+import CmuxMobileDesign
 import QuartzCore
 import UIKit
 
@@ -14,6 +15,9 @@ import UIKit
 /// SignInHandoffUITests judges the frames: T48 (Aziz, 2026-12-05, "code success to onboarding had no
 /// transition"): the email sheet went in one frame when its code signed in. A screenshot loop in the
 /// test read one frame in five, which cannot tell a sheet that vanished from one that slid away fast.
+///
+/// `events.txt`: what `ScreenHandoff` did in the run, one line per event (`t=<s> started`, `t=<s> still`,
+/// `t=<s> ran <name>`): when the change's motion started and ended, and when work waiting for it ran.
 ///
 /// It never changes the app's views: it adds a 1 pt probe label at the window's corner that takes no
 /// touches, whose value names the folder (`dir=`), the frames read and `done=1` when the run ended.
@@ -35,6 +39,7 @@ final class HandoffMeter: NSObject {
     private let start = CACurrentMediaTime()
     private var lastRead: CFTimeInterval?
     private var frames: [(t: CFTimeInterval, gap: Double, image: CGImage)] = []
+    private var events: [(t: CFTimeInterval, event: ScreenHandoff.Event)] = []
     private let width: Int
     private let height: Int
     private let probe: UILabel
@@ -73,6 +78,10 @@ final class HandoffMeter: NSObject {
         try? FileManager.default.removeItem(at: Self.directory)
         try? FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
         updateProbe(done: false)
+        ScreenHandoff.observer = { [weak self] event in
+            guard let self else { return }
+            events.append((CACurrentMediaTime() - start, event))
+        }
         read(at: start)
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
@@ -109,6 +118,16 @@ final class HandoffMeter: NSObject {
             index += String(format: "n=%d t=%.4f gap=%.1f\n", n, frame.t, frame.gap)
         }
         try? Data(index.utf8).write(to: Self.directory.appendingPathComponent("index.txt"))
+        ScreenHandoff.observer = nil
+        let lines = events.map { item in
+            let what = switch item.event {
+            case .started: "started"
+            case .still: "still"
+            case let .ran(name): "ran \(name)"
+            }
+            return String(format: "t=%.4f ", item.t) + what + "\n"
+        }
+        try? Data(lines.joined().utf8).write(to: Self.directory.appendingPathComponent("events.txt"))
         updateProbe(done: true)
         Self.current = nil
     }

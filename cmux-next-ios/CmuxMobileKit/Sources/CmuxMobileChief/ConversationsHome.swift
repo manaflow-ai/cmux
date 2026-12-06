@@ -579,9 +579,10 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         .task {
             sources.recheck()
             feed.refresh()
-            // After Home's first frames: New Message's views, so the compose tap only presents.
+            // After Home's first frames, and after the motion that brought Home in (sign-in, setup's
+            // end): New Message's views, so the compose tap only presents.
             await Task.yield()
-            HomeNewMessage.prewarm()
+            ScreenHandoff.whenStill("new-message") { HomeNewMessage.prewarm() }
         }
         // The system's own alert look (blue Create, white text): Home's neutral tint made the
         // prominent button's text dark.
