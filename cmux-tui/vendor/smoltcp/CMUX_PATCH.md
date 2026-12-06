@@ -87,9 +87,12 @@ instead of doubling: the losses were the blackout's. With nothing in flight it
 resends nothing.
 
 `Socket::route_changed()` is for a tunnel that moved the connection to another
-route (cmux-wg calls it when its underlay reports one: the multipath underlay
-leaving the path that carried the session, the peer roaming, the phone's link
-sending on every route because the one in use went quiet). It resends as
+route. cmux-wg calls it only when its underlay reports a change and says the
+change put the session on a route unlike the old one
+(`Underlay::moved_to_new_route`): the phone's link does, when it sends on
+every route because the one in use went quiet, or its route moves. Every
+other underlay's report (the multipath underlay leaving a path, a roaming
+peer) gets `path_changed()`. It resends as
 `path_changed()` does, and the route is a new one to the connection, as a new
 path is to QUIC (RFC 9000 section 9.4):
 

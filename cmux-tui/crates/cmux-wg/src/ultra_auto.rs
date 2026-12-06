@@ -438,6 +438,11 @@ impl AutoUltra {
         self
     }
 
+    /// The carrier under the tunnel was replaced.
+    pub(crate) fn set_reorders(&mut self, reorders: bool) {
+        self.holds_after_reordering = reorders;
+    }
+
     /// The mode this side asks for now, and whether its network is metered.
     pub(crate) fn wanted(&self) -> (UltraMode, bool) {
         let mode = if self.is_on() { UltraMode::SETTING } else { UltraMode::Off };

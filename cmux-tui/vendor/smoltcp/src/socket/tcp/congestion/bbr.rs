@@ -296,7 +296,14 @@ impl Controller for Bbr {
         self.min_rtt_ms = None;
         self.restart();
         self.saved_cwnd = None;
-        self.cwnd = self.cwnd.min(self.floor());
+        // The initial window, also when a timeout on the old route (the
+        // usual order: it went silent first) had already cut the window to
+        // one segment: kept, the new route started at one segment and spent
+        // three more round trips reaching what a new connection starts with.
+        self.cwnd = self.floor().min(self.rwnd);
+        // And timeouts before the change were the old route's: counted on,
+        // the next one on the new route read as the second in a row.
+        self.rtos = 0;
     }
 
     fn set_mss(&mut self, mss: usize) {
@@ -516,6 +523,25 @@ mod test {
         bbr.on_ack(now + Duration::from_millis(60), MSS, 0, &rtte(60));
         assert!(
             bbr.window() <= initial_window(MSS) + MSS,
+            "window {}",
+            bbr.window()
+        );
+    }
+
+    /// The order a dead route gives: a timeout on it, then the change, then
+    /// the resend the change forces (a timeout to the controller).
+    #[test]
+    fn a_timeout_before_the_path_change_does_not_leave_one_segment() {
+        let mut bbr = bbr();
+        let mut now = Instant::from_millis(0);
+        drive(&mut bbr, &mut now, 60, 6, 12_500_000, MSS);
+        bbr.on_rto(now, bbr.window());
+        bbr.on_path_change();
+        bbr.on_rto(now, bbr.window());
+        assert_eq!(bbr.window(), MSS, "one segment until the new route answers");
+        bbr.on_ack(now + Duration::from_millis(60), MSS, 0, &rtte(60));
+        assert!(
+            bbr.window() >= initial_window(MSS) && bbr.window() <= initial_window(MSS) + MSS,
             "window {}",
             bbr.window()
         );

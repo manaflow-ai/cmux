@@ -1386,8 +1386,8 @@ impl Underlay for UltraUnderlay {
         self.inner.take_path_change()
     }
 
-    fn restarts_on_route_change(&self) -> bool {
-        self.inner.restarts_on_route_change()
+    fn moved_to_new_route(&self) -> bool {
+        self.inner.moved_to_new_route()
     }
 
     fn reorders(&self) -> bool {

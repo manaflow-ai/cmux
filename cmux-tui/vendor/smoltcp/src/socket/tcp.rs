@@ -1249,6 +1249,11 @@ impl<'a> Socket<'a> {
         Duration::from_millis(self.rtte.initial_rto as u64)
     }
 
+    /// cmux patch: the retransmission timeout the next timer is armed with.
+    pub fn retransmission_timeout(&self) -> Duration {
+        Duration::from_millis(self.rtte.rto as u64)
+    }
+
     /// Return whether Nagle's Algorithm is enabled.
     ///
     /// See also the [set_nagle_enabled](#method.set_nagle_enabled) method.
@@ -1506,6 +1511,9 @@ impl<'a> Socket<'a> {
                     .map_or(send_max, |bound| bound.max(send_max)),
             );
         }
+        // Only a resend this change forces is the new route's: a flag left
+        // by an earlier change whose resend never went out is not.
+        self.path_change_retransmit = false;
         self.path_changed();
         self.route_change_retransmit = self.path_change_retransmit;
     }
@@ -2086,10 +2094,17 @@ impl<'a> Socket<'a> {
     /// retransmit timer has not backed off.
     pub fn set_initial_rto(&mut self, duration: Duration) {
         let initial_rto = rto_millis(duration);
-        if !self.rtte.have_measurement && self.rtte.rto == self.rtte.initial_rto {
-            self.rtte.rto = initial_rto;
-        }
+        let follows = !self.rtte.have_measurement && self.rtte.rto == self.rtte.initial_rto;
         self.rtte.initial_rto = initial_rto;
+        if follows {
+            // cmux patch: on a route not measured yet the floor stays
+            // ([route_changed](#method.route_changed)).
+            self.rtte.rto = if self.rtte.unknown_route {
+                self.rtte.unknown_route_rto()
+            } else {
+                initial_rto
+            };
+        }
     }
 
     /// Enable or disable Nagle's Algorithm.
@@ -3689,11 +3704,26 @@ impl<'a> Socket<'a> {
         match self.timer {
             Timer::Retransmit { .. } | Timer::FastRetransmit | Timer::TailLossProbe { .. } => {
                 if ack_all {
+                    // cmux patch: nothing is left of what a route change was
+                    // to resend, so the next timeout is an ordinary one.
+                    if core::mem::take(&mut self.route_change_retransmit) {
+                        self.path_change_retransmit = false;
+                    }
                     // RFC 6298: (5.2) ACK of all outstanding data turn off the retransmit timer.
                     self.timer.set_for_idle(cx.now(), self.keep_alive);
                 } else if ack_len > 0 {
-                    // (5.3) ACK of new data in ESTABLISHED state restart the retransmit timer.
-                    self.arm_retransmit_timer(cx.now());
+                    if self.route_change_retransmit {
+                        // cmux patch: an ACK that was already waiting when the
+                        // route changed leaves the rest still to resend at
+                        // this poll. Re-arming here put it a whole unknown-route
+                        // timeout (a second) away, with no probe before it.
+                        self.timer = Timer::Retransmit {
+                            expires_at: Instant::from_micros(0),
+                        };
+                    } else {
+                        // (5.3) ACK of new data in ESTABLISHED state restart the retransmit timer.
+                        self.arm_retransmit_timer(cx.now());
+                    }
                 }
             }
             Timer::Idle { keep_alive_at } => {
@@ -12468,6 +12498,88 @@ mod test {
         s.rtte.sample(300);
         assert!(!s.rtte.unknown_route);
         assert!(s.rtte.retransmission_timeout() >= Duration::from_millis(600));
+    }
+
+    /// An initial RTO of a second or more is itself the unknown route's
+    /// timeout, so the caller lowering it later (the tunnel does at every
+    /// pass, from the old route's round trip) must not drag the timeout
+    /// under the floor.
+    #[test]
+    fn test_route_changed_keeps_its_floor_under_a_long_initial_rto() {
+        let mut s = socket_established();
+        s.set_initial_rto(Duration::from_millis(1500));
+        s.rtte.sample(40);
+        s.send_slice(b"abcdef").unwrap();
+        let segment = TcpRepr {
+            control: TcpControl::Psh,
+            seq_number: LOCAL_SEQ + 1,
+            ack_number: Some(REMOTE_SEQ + 1),
+            payload: &b"abcdef"[..],
+            ..RECV_TEMPL
+        };
+        recv!(s, time 0, Ok(segment), exact);
+        s.route_changed();
+        recv!(s, time 50, Ok(segment), exact);
+        assert_eq!(s.retransmission_timeout(), Duration::from_millis(1500));
+        s.set_initial_rto(Duration::from_millis(300));
+        assert_eq!(s.retransmission_timeout(), Duration::from_millis(1000));
+        // Without a route change a caller's shorter initial RTO is taken.
+        let mut plain = socket_established();
+        plain.set_initial_rto(Duration::from_millis(1500));
+        plain.set_initial_rto(Duration::from_millis(300));
+        assert_eq!(plain.retransmission_timeout(), Duration::from_millis(300));
+    }
+
+    /// An ACK already waiting when the route changes is read before the
+    /// resend goes out. It must not put the resend a whole timeout away,
+    /// nor leave the change's mark for a later, unrelated timeout.
+    #[test]
+    fn test_route_changed_resend_survives_an_ack_that_was_waiting() {
+        let mut s = socket_established();
+        s.set_nagle_enabled(false);
+        s.rtte.sample(6);
+        s.send_slice(b"abcdef").unwrap();
+        recv!(s, time 0, Ok(TcpRepr {
+            control: TcpControl::Psh,
+            seq_number: LOCAL_SEQ + 1,
+            ack_number: Some(REMOTE_SEQ + 1),
+            payload: &b"abcdef"[..],
+            ..RECV_TEMPL
+        }), exact);
+        s.send_slice(b"ghijkl").unwrap();
+        let second = TcpRepr {
+            control: TcpControl::Psh,
+            seq_number: LOCAL_SEQ + 1 + 6,
+            ack_number: Some(REMOTE_SEQ + 1),
+            payload: &b"ghijkl"[..],
+            ..RECV_TEMPL
+        };
+        recv!(s, time 1, Ok(second), exact);
+        s.route_changed();
+        assert!(s.route_change_retransmit);
+        // The ACK of the first segment was in the queue: it is read first.
+        send!(s, time 2, TcpRepr {
+            seq_number: REMOTE_SEQ + 1,
+            ack_number: Some(LOCAL_SEQ + 1 + 6),
+            ..SEND_TEMPL
+        });
+        // The rest is still resent at this poll, not a second later.
+        recv!(s, time 2, Ok(second), exact);
+        assert!(!s.route_change_retransmit && !s.path_change_retransmit);
+
+        // And an ACK of everything leaves no mark behind.
+        s.route_changed();
+        assert!(s.route_change_retransmit);
+        send!(s, time 3, TcpRepr {
+            seq_number: REMOTE_SEQ + 1,
+            ack_number: Some(LOCAL_SEQ + 1 + 12),
+            ..SEND_TEMPL
+        });
+        assert!(!s.route_change_retransmit && !s.path_change_retransmit);
+        // A change with nothing in flight marks nothing either.
+        s.path_change_retransmit = true;
+        s.route_changed();
+        assert!(!s.route_change_retransmit && !s.path_change_retransmit);
     }
 
     #[test]

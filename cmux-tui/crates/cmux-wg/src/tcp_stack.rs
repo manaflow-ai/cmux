@@ -406,6 +406,13 @@ impl TcpStack {
         self.iface.poll(now, &mut self.device, &mut self.sockets);
     }
 
+    /// Test support: the retransmission timeout of the first connection.
+    #[cfg(test)]
+    pub(crate) fn first_rto_for_test(&self) -> Option<Duration> {
+        let socket = self.sockets.get::<tcp::Socket>(self.conns.first()?.handle);
+        Some(Duration::from_millis(socket.retransmission_timeout().total_millis()))
+    }
+
     /// The path carries traffic again after a silence, or (`route`) the
     /// tunnel moved to another route: every connection with data in flight
     /// resends it at once, with its RTO back at the RTT estimate. On another

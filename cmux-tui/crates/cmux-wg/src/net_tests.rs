@@ -313,7 +313,7 @@ impl<U: Underlay> Underlay for Roams<U> {
     fn take_path_change(&mut self) -> bool {
         self.roamed.swap(false, Ordering::Relaxed)
     }
-    fn restarts_on_route_change(&self) -> bool {
+    fn moved_to_new_route(&self) -> bool {
         self.restarts
     }
 }
@@ -336,7 +336,7 @@ fn segment(from: u16, to: u16, seq: u32, ack: Option<u32>, payload: usize) -> Ve
 }
 
 /// A reported route change starts the tunnel's windows over only for a
-/// carrier that asks ([`Underlay::restarts_on_route_change`]): the iPhone
+/// carrier that asks ([`Underlay::moved_to_new_route`]): the iPhone
 /// link's does, where a LAN is left for a relay. Every other carrier that
 /// reports one (a multipath link between two Macs, a roaming peer on one
 /// socket) keeps what its route taught, as before the restart existed.
@@ -364,11 +364,7 @@ async fn a_route_change_starts_the_windows_over_only_for_a_carrier_that_asks() {
             Arc::new(Notify::new()),
         )
         .unwrap();
-        assert_eq!(
-            driver.underlay.restarts_on_route_change(),
-            restarts,
-            "the wrapper passes it on"
-        );
+        assert_eq!(driver.underlay.moved_to_new_route(), restarts, "the wrapper passes it on");
         // One segment out and acknowledged 2 ms later: the route's base delay.
         let (local, remote, size) = (1000, 2000, 1200);
         let mut now = Instant::now();
@@ -379,6 +375,16 @@ async fn a_route_change_starts_the_windows_over_only_for_a_carrier_that_asks() {
         driver.pacer.received(&segment(remote, local, 1, Some(size as u32), 0), now);
         let base = Some(Duration::from_millis(2));
         assert_eq!(driver.pacer.delay_base(local, remote), base);
+        // A dial in flight (its SYN unanswered) on a tunnel whose round trip
+        // is known: a connection for the stack to resend, and to start over
+        // on another route or not.
+        driver.handshake_rtt = Some(Duration::from_millis(20));
+        driver.service();
+        let (reply, _pending) = oneshot::channel();
+        driver.connect_now(SocketAddr::new(pair.server_v6, 1337), reply);
+        driver.service();
+        let rto_before = driver.stack.first_rto_for_test().unwrap();
+        assert!(rto_before < Duration::from_secs(1), "a dial's first timer: {rto_before:?}");
         // A pass with nothing reported changes nothing.
         driver.service();
         assert_eq!(driver.pacer.delay_base(local, remote), base);
@@ -390,6 +396,14 @@ async fn a_route_change_starts_the_windows_over_only_for_a_carrier_that_asks() {
             if restarts { None } else { base },
             "restarts: {restarts}"
         );
+        // The stack was told the same: on another route a connection's
+        // timer starts over at a second or more; otherwise it keeps its own.
+        let rto_after = driver.stack.first_rto_for_test().unwrap();
+        if restarts {
+            assert!(rto_after >= Duration::from_secs(1), "started over: {rto_after:?}");
+        } else {
+            assert_eq!(rto_after, rto_before, "kept");
+        }
     }
 }
 
@@ -398,9 +412,9 @@ async fn a_route_change_starts_the_windows_over_only_for_a_carrier_that_asks() {
 async fn the_socket_and_multipath_carriers_do_not_ask_for_the_route_restart() {
     let pair = crate::testing::loopback_pair().await.unwrap();
     let path = SocketPath::new(pair.client_socket, Some(pair.server_socket.local_addr().unwrap()));
-    assert!(!path.restarts_on_route_change());
+    assert!(!path.moved_to_new_route());
     assert!(!path.reorders());
     let (multipath, _control) = crate::Multipath::new(crate::SelectorConfig::default());
-    assert!(!multipath.restarts_on_route_change());
+    assert!(!multipath.moved_to_new_route());
     assert!(!multipath.reorders());
 }

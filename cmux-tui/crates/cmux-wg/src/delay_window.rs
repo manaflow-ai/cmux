@@ -295,8 +295,8 @@ impl DelayWindow {
         *self = Self { base, ..Self::default() };
     }
 
-    /// The tunnel moved to another route (or a silence ended): the base
-    /// delay was the old route's. Kept, a move from a short route to a longer
+    /// The tunnel moved to another route: the base delay was the old
+    /// route's. Kept, a move from a short route to a longer
     /// one (Wi-Fi to a relay or a cell network: 2 ms to 40 ms) read every
     /// sample as a standing queue of the difference, and the window sat at
     /// [`MIN_WINDOW`] until the history forgot the short route, minutes

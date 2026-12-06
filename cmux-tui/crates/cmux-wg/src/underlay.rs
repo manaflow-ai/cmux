@@ -201,14 +201,15 @@ pub trait Underlay: Send + 'static {
         false
     }
 
-    /// Whether a route change this carrier reports
-    /// ([`Underlay::take_path_change`]) is a move to a route unlike the old
-    /// one (a LAN left for a relay), so the tunnel's TCP also forgets what
-    /// the old route taught it: its round trip, its congestion model and its
-    /// delay window start over as a new connection's do. A carrier that does
-    /// not ask keeps them, and its report only has TCP resend at once. The
-    /// iPhone link's carrier asks; no other carrier does.
-    fn restarts_on_route_change(&self) -> bool {
+    /// Asked right after [`Underlay::take_path_change`] answered true:
+    /// whether that change put the session on a route unlike the old one (a
+    /// LAN left for a relay), so the tunnel's TCP also forgets what the old
+    /// route taught it: its round trip, its congestion model and its delay
+    /// window start over as a new connection's do. False keeps them, and the
+    /// report only has TCP resend at once: the answer for a silence that
+    /// ended on the same route, and for every carrier that does not say.
+    /// The iPhone link's carrier says; no other carrier does.
+    fn moved_to_new_route(&self) -> bool {
         false
     }
 

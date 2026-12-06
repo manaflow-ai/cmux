@@ -947,6 +947,14 @@ struct HybridUnderlay {
     /// it, typing stalled about five seconds after Wi-Fi dropped mid-stream
     /// although the relayed route carried datagrams within milliseconds.
     path_changed: bool,
+    /// The change owed to the tunnel put datagrams on another route (the
+    /// route went silent and they go on every route, the route moved, a
+    /// network changed), and `told_moved`: so did the one it was last told.
+    /// A silence that ended on the same route and a relay that joined are
+    /// changes too (the tunnel resends), but the route is the one its TCP
+    /// already knows ([`Underlay::moved_to_new_route`]).
+    route_moved: bool,
+    told_moved: bool,
     /// Test support (`DialOptions::impair_inbound`): received datagrams
     /// held until their delivery time, and the timer for the first.
     delayed: std::collections::VecDeque<(Instant, Vec<u8>, Origin)>,
@@ -1036,6 +1044,8 @@ impl HybridUnderlay {
             suspect_replayed: false,
             suspect_told: false,
             path_changed: false,
+            route_moved: false,
+            told_moved: false,
             delayed: std::collections::VecDeque::new(),
             delay_timer: None,
         };
@@ -1171,6 +1181,7 @@ impl HybridUnderlay {
                 self.reflexive = Some(reflexive);
                 self.roam = Some(timeline);
                 self.publish_path();
+                self.route_moved = true;
                 self.replay_recent(true);
                 self.wake_receiver();
             }
@@ -1233,6 +1244,7 @@ impl HybridUnderlay {
                 self.next_spray = None;
                 self.last_marker = None;
                 // What we sent toward its old network may be lost.
+                self.route_moved = true;
                 self.replay_recent(true);
             }
             Control::Reached { from, via_turn } => self.reached(from, via_turn),
@@ -1389,6 +1401,7 @@ impl HybridUnderlay {
                 self.pinned_until = Some(now + REACH_PIN);
                 self.confirmed = true;
                 self.last_fit = Some(now);
+                self.route_moved = true;
                 self.replay_recent(false);
             }
         }
@@ -1808,6 +1821,7 @@ impl HybridUnderlay {
         if self.suspect_silence_due(now).is_some_and(|at| now >= at) {
             self.suspect_told = true;
             self.path_changed = true;
+            self.route_moved = true;
         }
     }
 
@@ -1846,6 +1860,7 @@ impl HybridUnderlay {
         if held && !self.selector_held {
             // Every path died: the route it held may be dead too.
             self.path_changed = true;
+            self.route_moved = true;
             self.demote("the path selector lost every route");
         }
         self.note_suspect_end();
@@ -1860,6 +1875,7 @@ impl HybridUnderlay {
                 self.last_fit = Some(now);
                 // What went into the old route (and was lost if it went
                 // quiet) goes again on the new one, at most every REPLAY_GAP.
+                self.route_moved = true;
                 self.replay_recent(false);
             }
             if !self.confirmed {
@@ -2193,12 +2209,14 @@ impl Underlay for HybridUnderlay {
                 self.route_since = now;
                 self.last_on_route = Some(now);
                 let forced = self.replay_pending;
+                self.route_moved = true;
                 self.replay_recent(forced);
             } else {
                 self.direct = Some(route);
                 self.route_since = now;
                 self.last_on_route = Some(now);
                 if self.replay_pending {
+                    self.route_moved = true;
                     self.replay_recent(true);
                 }
             }
@@ -2239,17 +2257,23 @@ impl Underlay for HybridUnderlay {
         self.note_suspect_end();
         self.note_suspect_silence(Instant::now());
         let changed = std::mem::take(&mut self.path_changed);
+        let moved = std::mem::take(&mut self.route_moved);
         if changed {
-            tracing::debug!(route = ?self.direct, "WireGuard tells the tunnel its route changed");
+            self.told_moved = moved;
+            tracing::debug!(route = ?self.direct, moved, "WireGuard tells the tunnel its route changed");
         }
         changed
     }
 
     /// This link's routes are unlike one another (a LAN, a TURN allocation,
-    /// cmux's relay), so on a reported change the tunnel's TCP starts over on
-    /// the new one instead of keeping the old route's round trip and window.
-    fn restarts_on_route_change(&self) -> bool {
-        true
+    /// cmux's relay), so when a change put datagrams on another route the
+    /// tunnel's TCP starts over there instead of keeping the old route's
+    /// round trip and window. A change that did not (the quiet route answers
+    /// again, a relay joined) keeps them: starting over twice for one blip,
+    /// the second time on the route TCP already knew, cost a second's
+    /// timeout and the window for nothing.
+    fn moved_to_new_route(&self) -> bool {
+        self.told_moved
     }
 
     /// Small datagrams overtake queued large ones on the relayed routes
@@ -3272,22 +3296,37 @@ mod tests {
         assert!(!underlay.take_path_change(), "a millisecond short of the window is not silence yet");
         tokio::time::advance(Duration::from_millis(1)).await;
         assert!(underlay.take_path_change(), "the suspect route fell silent");
+        assert!(underlay.moved_to_new_route(), "datagrams now go on every route");
         assert!(!underlay.take_path_change(), "told once per change");
         underlay.on_pong(path, probe, Instant::now());
         assert_eq!(underlay.paths.current(), Some(route), "the route is back");
         assert!(underlay.take_path_change(), "told of the silence, so told of its end");
+        assert!(!underlay.moved_to_new_route(), "the same route answers again: resend, keep the rest");
         assert!(!underlay.take_path_change(), "told once per change");
     }
 
-    /// Both tunnel behaviours that only this link's carrier asks of the
-    /// shared tunnel: without them a route change here stalls for seconds
-    /// and an upload on a relayed route collapses (the tunnel's own tests
-    /// pin that a carrier that does not ask gets neither).
+    /// What only this link's carrier asks of the shared tunnel: repair that
+    /// does not read every gap as a loss (small datagrams overtake large
+    /// ones on its relayed routes), and, change by change, the restart on
+    /// another route. The tunnel's own tests pin that a carrier that does
+    /// not ask gets neither.
     #[tokio::test]
-    async fn this_carrier_asks_the_tunnel_for_the_route_restart_and_the_reorder_hold() {
-        let (underlay, _reaches, _control) = told_underlay("127.0.0.1:9".parse().unwrap()).await;
-        assert!(underlay.restarts_on_route_change());
+    async fn this_carrier_asks_the_tunnel_for_the_reorder_hold_and_names_real_moves() {
+        let (mut underlay, _reaches, _control) = told_underlay("127.0.0.1:9".parse().unwrap()).await;
         assert!(underlay.reorders());
+        let _ = underlay.take_path_change();
+        // The peer's network changed: its datagrams come another way.
+        underlay.apply(Control::PeerEndpoints {
+            endpoints: Vec::new(),
+            relayed: Vec::new(),
+            relayed_tls: Vec::new(),
+        });
+        assert!(underlay.take_path_change());
+        assert!(underlay.moved_to_new_route());
+        // A report with no move leaves the next answer false.
+        underlay.path_changed = true;
+        assert!(underlay.take_path_change());
+        assert!(!underlay.moved_to_new_route());
     }
 
     /// The selector leaves a relayed route that works for a direct one that
