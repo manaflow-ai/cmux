@@ -167,20 +167,17 @@ fn notice(text: &str) {
             shipped.is_file().then(|| shipped.to_path_buf())
         })
         .unwrap_or_else(|| "acpmux".into());
-    let child = std::process::Command::new(acpmux)
+    // A `cmux_process` child: one that outlives the bound is killed and reaped here, and the
+    // handle's drop ends it on any other way out.
+    let child = cmux_process::Command::new(acpmux)
         .args(["host", "notice", "--text", text])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdin(cmux_process::Stdio::null())
+        .stdout(cmux_process::Stdio::null())
+        .stderr(cmux_process::Stdio::null())
         .spawn();
-    if let Ok(mut child) = child {
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while std::time::Instant::now() < deadline {
-            if !matches!(child.try_wait(), Ok(None)) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+    if let Ok(mut child) = child
+        && matches!(child.wait_timeout(Duration::from_secs(10)), Ok(None))
+    {
         let _ = child.kill();
         let _ = child.wait();
     }
