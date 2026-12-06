@@ -166,6 +166,7 @@ impl ConversationTabSplitParams {
             split_id: self.split_id,
             ratio: None,
             around: self.around,
+            reopen_chain: None,
         })
     }
 }

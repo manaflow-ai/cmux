@@ -2,8 +2,8 @@
 // Every transcript meta row (a tool row, a sent message, a received message, an inbox notice, a
 // background task, a sub-session card) puts its icon in one column and its words in one column:
 // each icon's left edge and each label's first glyph within 0.5px of the others (Leo, 2026-10-31,
-// on a sent row over an inbox row: "WHY IS THIS ONCE AGAIN FUCKING MISALIGNED" / "YOU GUYS CANNOT
-// FUCKIGN MISALIGN THINGS"). Real components (test/browser/transcript-meta-columns.harness.tsx).
+// on a sent row over an inbox row: "Why is this once again misaligned" / "You guys cannot
+// MISALIGN THINGS"). Real components (test/browser/transcript-meta-columns.harness.tsx).
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";

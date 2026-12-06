@@ -61,7 +61,11 @@ jobs:
     # (scripts/ci/ui_proof_verdict.py FIX_TITLE) reads the title, and before this a retitle never reached it
     # (cmux#66469, 2026-11-29). startsWith is case-insensitive in Actions expressions.
     if: ${{ (github.event.action != 'edited' || github.event.changes.base || github.event.changes.title && (startsWith(github.event.pull_request.title, 'fix') || startsWith(github.event.changes.title.from, 'fix') || startsWith(github.event.pull_request.title, 'hotfix') || startsWith(github.event.changes.title.from, 'hotfix') || startsWith(github.event.pull_request.title, 'bugfix') || startsWith(github.event.changes.title.from, 'bugfix')) || (github.event.changes.body && (contains(github.event.pull_request.body, 'size:') || contains(github.event.changes.body.from, 'size:') || contains(github.event.pull_request.body, 'Classic API change:') || contains(github.event.changes.body.from, 'Classic API change:') || contains(github.event.pull_request.body, 'Swift-growth:') || contains(github.event.changes.body.from, 'Swift-growth:') || contains(github.event.pull_request.body, 'Visual:') || contains(github.event.changes.body.from, 'Visual:') || contains(github.event.pull_request.body, 'Visible-UI:') || contains(github.event.changes.body.from, 'Visible-UI:') || contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # The land queue waits on what this job posts (cmux/land-tier, cmux/ios-fast, cmux/ui-proof), so it runs on the
+    # reserved gate label, which the owned scaler starts ahead of the bulk queue, never on cmux-linux: on 2026-12-05
+    # 06:54Z..07:57Z cmux#74890's router run sat queued behind cmux-linux's ~1,200-job backlog, 151 router runs with
+    # it, and land-judge cycled ready-to-land on a cmux/land-tier pending that nothing posted (land_tier_cycle).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
@@ -547,7 +551,7 @@ jobs:
     name: land tier status post
     needs: [route]
     if: ${{ needs.route.outputs.land_status_unposted == 'true' }}
-    runs-on: cmux-linux
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}  # the route's gate label: land waits on it
     timeout-minutes: 14
     permissions:
       statuses: write
@@ -781,6 +785,29 @@ jobs:
     permissions:
       contents: read
 
+  cmux-next-guards:
+    name: cmux-next guards
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-guards.yml') }}
+    uses: ./.github/workflows/cmux-next-guards.yml
+    # By name, never `secrets: inherit` (tests/test_ci_pull_request_caches_are_read_only.py): the pinned asset
+    # store check, the base-red tooling check's pool tokens and app keys.
+    secrets:
+      CMUX_CEF_R2_ACCOUNT_ID: ${{ secrets.CMUX_CEF_R2_ACCOUNT_ID }}
+      CMUX_CEF_R2_ACCESS_KEY_ID: ${{ secrets.CMUX_CEF_R2_ACCESS_KEY_ID }}
+      CMUX_CEF_R2_SECRET_ACCESS_KEY: ${{ secrets.CMUX_CEF_R2_SECRET_ACCESS_KEY }}
+      CI_POOL_TOKEN_1: ${{ secrets.CI_POOL_TOKEN_1 }}
+      CI_POOL_TOKEN_2: ${{ secrets.CI_POOL_TOKEN_2 }}
+      CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
+      GLAEDA_ROUTE_APP_KEY: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+      BASE_RED_READ_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN }}
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: write
+      statuses: read
+
   swift-linux-packages:
     name: Swift packages on Linux
     # Cheap gate: starts after fast gates and not when they failed (fast-gates-fail-fast never cancels this run).
@@ -845,6 +872,7 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-fast-gates.yml') }}
     uses: ./.github/workflows/cmux-next-fast-gates.yml
+    with:
     # Reusable workflows do not receive repository secrets implicitly (including status-post fallbacks).
     secrets:
       CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
@@ -922,7 +950,7 @@ jobs:
     # A head whose runner the route skipped (ios_fast_skip: CI_IOS_FAST_AT_LAND defers it to land's label) keeps the
     # route's pending, which names that label: this job would post `error` for a verdict that was never to run.
     if: ${{ !cancelled() && needs.route.outputs.ios_status == 'pending' && needs.route.outputs.ios_fast_skip != 'true' && (needs.pipeline.result != 'skipped' || contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml')) && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}  # the route's gate label: land waits on it
     # Long enough to wait out an hourly budget window: a post refused for every token's rate limit waits for the
     # soonest reset (scripts/ci/ios_fast_verdict.py post_status) instead of going red at 240 s while the reset is
     # 5-25 min out (8 false reds in the 24 h to 2026-11-30 11Z; jobs 141764218409, 141701361944, 141697724686).
@@ -1030,7 +1058,7 @@ jobs:
     name: ui proof status
     needs: route
     if: ${{ !cancelled() && needs.route.outputs.ui_status == 'pending' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}  # the route's gate label: land waits on it
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
@@ -1069,7 +1097,11 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
-      - name: Mint the status token (routing App)
+      # The routing App is granted statuses: read only: asking it for statuses: write was refused with HTTP 422
+      # ("The level of access for permissions requested are not granted to this installation") on every visual
+      # head (cmux#44292, #62655, #73636), and that error led each job log. Its token is a read token here: the
+      # gate's reads use its hour, and the status post moves past its 403 to the next token.
+      - name: Mint the read token (routing App)
         id: route-token
         if: ${{ vars.GLAEDA_ROUTE_APP_ID != '' }}
         continue-on-error: true
@@ -1080,7 +1112,10 @@ jobs:
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
-          permission-statuses: write
+          permission-contents: read
+          permission-issues: read
+          permission-pull-requests: read
+          permission-statuses: read
       - name: Post the verdict
         env:
           T_BOT: ${{ steps.bot-token.outputs.token }}

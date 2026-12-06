@@ -710,15 +710,17 @@ test("a press released off the rail ends there: a later hover does not scrub", a
   const view = await mount(12);
   try {
     const list = document.querySelector<HTMLElement>(".acpmux-minimap__list")!;
-    const before = view.scroller.scrollTop;
     await pointer("pointerdown", tick(1), { clientY: 15 });
+    // The press itself lands its row, before any release.
+    await view.scrolled();
+    expect(viewOffset(view.scroller)).toBe(landing(1));
     // Slid sideways off the rail and released over the transcript.
     await pointer("pointerup", document.body, { clientY: 15 });
     await pointer("pointermove", list, { clientY: 45 });
     await pointer("pointermove", list, { clientY: 75 });
     await view.scrolled();
     expect(list.closest("nav")!.hasAttribute("data-scrubbing")).toBe(false);
-    expect(view.scroller.scrollTop).toBe(before);
+    expect(viewOffset(view.scroller)).toBe(landing(1));
   } finally {
     await view.unmount();
   }
@@ -732,8 +734,10 @@ for (const missed of ["the window's blur", "a move with no button down"] as cons
     const view = await mount(12);
     try {
       const list = document.querySelector<HTMLElement>(".acpmux-minimap__list")!;
-      const before = view.scroller.scrollTop;
       await pointer("pointerdown", tick(1), { clientY: 15 });
+      // The press itself lands its row.
+      await view.scrolled();
+      expect(viewOffset(view.scroller)).toBe(landing(1));
       if (missed === "the window's blur") {
         await act(async () => void dom.window.dispatchEvent(new dom.window.FocusEvent("blur")));
         // A move with a button down: only the blur can have ended the press.
@@ -742,7 +746,7 @@ for (const missed of ["the window's blur", "a move with no button down"] as cons
       await pointer("pointermove", list, { clientY: 75, buttons: 1 });
       await view.scrolled();
       expect(list.closest("nav")!.hasAttribute("data-scrubbing")).toBe(false);
-      expect(view.scroller.scrollTop).toBe(before);
+      expect(viewOffset(view.scroller)).toBe(landing(1));
     } finally {
       await view.unmount();
     }

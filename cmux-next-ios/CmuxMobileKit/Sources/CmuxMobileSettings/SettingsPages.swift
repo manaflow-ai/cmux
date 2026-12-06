@@ -502,9 +502,15 @@ struct NotificationsPage: View {
     }
 }
 
-/// Settings → Transport: the path each connected Mac's link rides now (``LinkReportSection``), and how
-/// this iPhone reaches your Macs. DEBUG and Demo builds add the Relay only developer switch.
+/// Settings → Connection: how this iPhone reaches your Macs first, then the connection's settings, and
+/// last the path each connected Mac's link rides now (``LinkReportSection``). DEBUG and Demo builds add
+/// the Relay only developer switch.
 struct TransportPage: View {
+    /// The page's title and its Settings row's: "Connection" (TransportKind's note on the words).
+    static var title: String {
+        String(localized: "mobile.settings.connection", defaultValue: "Connection", bundle: .module)
+    }
+
     let settings: SettingsStore
     let store: AppStore
     /// Whether the service has a relay (nil: not known yet).
@@ -525,8 +531,6 @@ struct TransportPage: View {
     var body: some View {
         @Bindable var settings = settings
         List {
-            // Each connected Mac's path, round trip and keystroke echo; absent with no Mac linked.
-            LinkReportSection(store: store)
             Section {
                 // No WebRTC while it is hidden for v1 (UnfinishedFeature.webrtcTransport).
                 ForEach(TransportKind.offered()) { kind in
@@ -636,8 +640,12 @@ struct TransportPage: View {
                 Text("Developer")
             }
             #endif
+            // Last, below every setting (Aziz, 2026-12-05: "This status section should go at the very last
+            // row. mode selection should be first."): each connected Mac's path, round trip and keystroke
+            // echo; absent with no Mac linked.
+            LinkReportSection(store: store)
         }
-        .settingsPage("Transport")
+        .settingsPage(LocalizedStringKey(Self.title))
         // The link reports the Connection section shows, read once a second only while this page shows.
         .task { await store.followLinkReports() }
         .task(id: settings.transport) {
@@ -686,16 +694,20 @@ struct TransportPage: View {
                 .accessibilityIdentifier("settings.transport.tailscale.open")
             }
             Toggle(isOn: fallback) {
-                Text("Fall back to WireGuard")
+                Text(verbatim: String(localized: "mobile.transport.tailscale.fallback", defaultValue: "Fall back to built-in", bundle: .module))
             }
             .accessibilityIdentifier("settings.transport.tailscale.fallback")
         } header: {
             Text("Tailscale")
         } footer: {
             if tailscaleUp {
-                Text("Your Macs are reached at their tailnet addresses. Tailscale must also be running on each Mac. With Fall back to WireGuard on, a Mac that isn't on your tailnet is reached the built-in way instead.")
+                Text(verbatim: String(localized: "mobile.transport.tailscale.footerUp",
+                                      defaultValue: "Your Macs are reached at their tailnet addresses. Tailscale must also be running on each Mac. With Fall back to built-in on, a Mac that isn't on your tailnet is reached the built-in way instead.",
+                                      bundle: .module))
             } else {
-                Text("Connect Tailscale on this iPhone to reach your Macs. Until then they show as offline, unless Fall back to WireGuard is on.")
+                Text(verbatim: String(localized: "mobile.transport.tailscale.footerDown",
+                                      defaultValue: "Connect Tailscale on this iPhone to reach your Macs. Until then they show as offline, unless Fall back to built-in is on.",
+                                      bundle: .module))
             }
         }
     }
@@ -808,17 +820,19 @@ struct Acknowledgement: Sendable {
         Group(title: "Terminal", items: [
             Acknowledgement("Ghostty", "MIT", "Terminal emulation and rendering", "https://github.com/ghostty-org/ghostty"),
         ]),
+        // Uses say what each library does for the built-in connection, in the words the Connection
+        // page uses, never WireGuard/tunnel/VPN (App Review, 2026-12-05: TransportKind's note).
         Group(title: "Connection", items: [
             Acknowledgement("webrtc-rs", "MIT or Apache 2.0", "WebRTC data channels to your Mac", "https://github.com/webrtc-rs/webrtc"),
-            Acknowledgement("BoringTun", "BSD 3-Clause", "WireGuard® protocol", "https://github.com/cloudflare/boringtun"),
-            Acknowledgement("smoltcp", "0BSD", "TCP/IP inside the WireGuard tunnel", "https://github.com/smoltcp-rs/smoltcp"),
+            Acknowledgement("BoringTun", "BSD 3-Clause", "Built-in connection protocol", "https://github.com/cloudflare/boringtun"),
+            Acknowledgement("smoltcp", "0BSD", "TCP/IP for the built-in connection", "https://github.com/smoltcp-rs/smoltcp"),
             Acknowledgement("x25519-dalek", "BSD 3-Clause", "Key exchange", "https://github.com/dalek-cryptography/curve25519-dalek"),
             Acknowledgement("rustls", "Apache 2.0, ISC or MIT", "TLS", "https://github.com/rustls/rustls"),
             Acknowledgement("ring", "Apache 2.0 and ISC", "Cryptography", "https://github.com/briansmith/ring"),
             Acknowledgement("Tokio", "MIT", "Asynchronous runtime", "https://github.com/tokio-rs/tokio"),
             Acknowledgement("reqwest", "MIT or Apache 2.0", "HTTP client", "https://github.com/seanmonstar/reqwest"),
             Acknowledgement("tokio-tungstenite", "MIT", "WebSockets", "https://github.com/snapview/tokio-tungstenite"),
-            Acknowledgement("ip_network", "BSD 2-Clause", "Tunnel addressing", "https://github.com/JakubOnderka/ip_network"),
+            Acknowledgement("ip_network", "BSD 2-Clause", "Network addressing", "https://github.com/JakubOnderka/ip_network"),
             Acknowledgement("Serde", "MIT or Apache 2.0", "Serialization", "https://github.com/serde-rs/serde"),
             Acknowledgement("UniFFI", "MPL 2.0", "Swift bindings for the connection library", "https://github.com/mozilla/uniffi-rs"),
         ]),

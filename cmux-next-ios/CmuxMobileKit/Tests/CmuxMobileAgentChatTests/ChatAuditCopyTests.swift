@@ -56,8 +56,11 @@ import Testing
         let diff: [ACPToolCall.Content] = [.diff(path: "dial.rs", oldText: "a", newText: "b")]
         let failed = ACPToolCall(id: "e1", title: "Edit dial.rs", kind: .edit, status: .failed, content: diff)
         let done = ACPToolCall(id: "e2", title: "Edit dial.rs", kind: .edit, status: .completed, content: diff)
+        let lone = TurnRowBuilder.rows([.tool(failed)], hidden: [], permissionTools: []).rows
+        #expect(lone.map(\.id) == ["c-e1"], "a lone failed edit is a tool row, not a diff: \(lone.map(\.id))")
+        // Two edits in a row are one group, failed or not, as the Mac's `toolGroups` gathers them (I55).
         let rows = TurnRowBuilder.rows([.tool(failed), .tool(done)], hidden: [], permissionTools: []).rows
-        #expect(rows.map(\.id) == ["c-e1", "e-e2"], "the failed edit is a tool row, the done one a diff: \(rows.map(\.id))")
+        #expect(rows.map(\.id) == ["c-e1"], "the two edits are one group: \(rows.map(\.id))")
         let read = ACPToolCall(id: "r1", title: "Read a.swift", kind: .read, status: .completed)
         #expect(ToolWording().summary([read, failed]) == ToolWording().summary([read, ACPToolCall(id: "t1", title: "x", kind: .other, status: .completed)]))
         #expect(!ToolWording().summary([read, failed]).localizedCaseInsensitiveContains("edit"))

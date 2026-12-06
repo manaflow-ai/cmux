@@ -101,7 +101,7 @@
      there's sometimes too much spacing between tool calls"). */
   /* The air every one-line row gets over its 22 line of words, half above and half below (transcriptGrid.ts
      ROW_AIR_LOOKS, which model.ts places the rows with): one token, so every activity, tool, notice and message
-     row moves together. Leo, 2026-11-22 10:55Z, beside the newer ChatGPT's tool list: "it's just too much fucking
+     row moves together. Leo, 2026-11-22 10:55Z, beside the newer ChatGPT's tool list: "it's just too much
      text crammed together ... just add some more. our is too much of a dense eyesore right now." 22 + 10 = 32 apart
      (ChatGPT about 33 at our size); gallery agent-pane.row-air compares 0, 6, 10 and 12. */
   --cv-row-air: 10px;
@@ -196,7 +196,7 @@
   --cv-note-gap: var(--grid-gap-run);
   --cv-status-reply-tail: 0px;
   --cv-tool-gap: var(--grid-gap);
-  /* One icon column for every transcript meta row (Leo, 2026-10-31: "YOU GUYS CANNOT FUCKIGN
+  /* One icon column for every transcript meta row (Leo, 2026-10-31: "You guys cannot
      MISALIGN THINGS"; test/transcript-meta-columns-browser.test.ts): the 16 box on col-left, the
      words one grid gap after it (col-left + 24). */
   --cv-row-icon: var(--cv-glyph-slot);
@@ -639,7 +639,7 @@ img.cv-user__image {
   max-width: 100%;
 }
 /* A sent tile paints inside its own rounded box: a player's loading state, its name or a fallback's
-   words never spill or show clipped beside the tile (Leo, 2026-11-22: "WHAT THE FUCK IS THIS
+   words never spill or show clipped beside the tile (Leo, 2026-11-22: "What is this
    SITUATION MAN WITH THESE ATTACHMENTS!?", a row of spinning squares with cut-off words behind them). */
 .cv-user__video,
 .cv-user__video-player {
@@ -2465,7 +2465,7 @@ pre.cv-math-source {
   --agent-motion-arrive: var(--cmux-motion-arrive, var(--agent-motion-move, var(--cmux-motion-standard, 180ms))); /* motion-allow: a look's own arrive step, falling back to the scale */
   /* Never a size container (nor .acpmux-stage above it): WebKit re-resolves a size container's whole
      subtree on every width change, so a pane drag restyled every mounted row each step (23 ms a step at
-     2000 turns, 2 ms without; Leo, 2026-11-29: "we don't fucking adjust fast like Claude Code does when
+     2000 turns, 2 ms without; Leo, 2026-11-29: "we don't adjust fast like Claude Code does when
      the, you know, the pane is resized"). #60500 removed the last 100cqw read here; a block that needs
      its width declares its own container (cv-fit, MessageGroupHead). test/css-invalidation-scope.test.ts. */
 }
@@ -5059,7 +5059,7 @@ button.cv-video-frames__frame:focus-visible {
    run first in full, then a row per step. By default each step is a normal tool row in the
    transcript's one column: its glyph in the header's glyph column, its words at the header's text
    start, its mark at the right edge, with no card or inset (Leo, 2026-10-31:
-   "WHY IS IT ALGINED SO [...] SHIT" and "why are these indented for no reason"). A line under a
+   "Why is it algined so [...] BADLY" and "why are these indented for no reason"). A line under a
    step (a thought's text, a failure's cause) starts at the same text column.
    Leo, 2026-10-29, asked for the capability of Claude Code desktop's organization ("we want to have
    that capabilitiy of rendering like claude code desktop has stuff organized"): it stays as the
@@ -6576,7 +6576,7 @@ a.cv-sha:focus-visible {
   letter-spacing: var(--text-caption--letter-spacing);
 }
 /* The row's first glyph starts where the reply's text does, as Codex's and Claude's copy glyph does
-   (Leo, 2026-10-30: "WE NEED TO LINE OUR SHIT UP LIKE THEIRS"; design/grid.md 5.5, the action row's
+   (Leo, 2026-10-30: "We need to line our stuff up like theirs"; design/grid.md 5.5, the action row's
    first glyph on col-left): its button overhangs the column by the glyph's inset, and the row itself
    starts on the column (inset-inline below), so the ink lands on it exactly. Nothing comes before the
    buttons (Leo, 2026-11-02: "those buttons should always just be there left aligned"). */
@@ -8252,7 +8252,7 @@ a.cv-sha:focus-visible {
    Reduce Transparency makes it opaque. Its
    arrow stays static while a reply streams below. It fades in and out with the pane's motion tokens,
    in place: it never slides, so the frames of its fade all draw it on the same pixels (Leo
-   2026-10-28: "I don't want to see that fucking, like, jump to bottom button be jumping around").
+   2026-10-28: "I don't want to see that like, jump to bottom button be jumping around").
    The 6px rise it once faded in with moved its box on each of the fade's frames, read as a jump the
    moment the reader scrolled up.
    It stands on the composer's center line, not the stage's middle (Leo, 2026-11-07: "the jump to
@@ -8870,7 +8870,7 @@ article.acpmux-row:not(:has(> :not(.acpmux-row__gap))) {
 }
 /* A waiting steer's Send now and X are drawn while it waits, with no hover fade and no dimming while
    one is asked: they never blink as the turn runs or as the X's take-back is answered (Leo,
-   2026-10-29: "it fucking blinks with the fucking send now text"). */
+   2026-10-29: "it blinks with the send now text"). */
 .cv-user__actions:has(.cv-user__pending) {
   opacity: 1;
   transition: none;

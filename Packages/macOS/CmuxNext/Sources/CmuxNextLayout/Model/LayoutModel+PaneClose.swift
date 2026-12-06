@@ -16,7 +16,7 @@ extension LayoutModel {
     /// Hides `pane` from the shown screens with its chain's close sizing, in this turn.
     ///
     /// A pane with a sibling in its split tree closes this way, and so does a column's only pane
-    /// when another column stays (Leo 2026-10-25: "we should never block shit on the tab
+    /// when another column stays (Leo 2026-10-25: "we should never block stuff on the tab
     /// animation"; the column used to wait for the daemon's tree while its emptied strip played the
     /// tab's close), and so does a pane in a column with rows (its row's tree loses it; a row it
     /// empties leaves the column). The screen's last pane leaves with
@@ -26,6 +26,14 @@ extension LayoutModel {
     /// - Returns: The pending close, for ``settlePaneClose(_:)`` or ``cancelPaneClose(_:)``; nil when
     ///   the pane is not shown, is zoomed, or nothing stays to take its space.
     public func showPaneClose(_ pane: PaneID) -> PendingPaneClose? {
+        if let existing = paneCloses[pane], existing.handedOff {
+            let close = PendingPaneClose(pane: pane, successor: nil, transaction: .make())
+            paneCloses[pane]?.transaction = close.transaction
+            paneCloses[pane]?.settled = false
+            paneCloses[pane]?.handedOff = false
+            closeFocus.rekeyClosed(from: existing.transaction, to: close)
+            return close
+        }
         struct Request: Encodable { var pane: PaneID, layout: ScreenLayout, sizing: PaneCloseReply.Sizing }
         guard let screen = closableScreen(pane),
               let shown = PaneCloseReply.call("pane_close_show", Request(pane: pane, layout: screen.layout, sizing: closeSizing))?.shown
@@ -62,6 +70,7 @@ extension LayoutModel {
     /// The daemon accepted the close: the next snapshot says what is true (it was asked after the
     /// close committed), with the pane or without it.
     public func settlePaneClose(_ close: PendingPaneClose) {
+        guard paneCloses[close.pane]?.transaction == close.transaction else { return }
         paneCloses[close.pane]?.settled = true
     }
 
@@ -72,6 +81,19 @@ extension LayoutModel {
         paneCloses[close.pane] = nil
         showOverlaid()
         flushLandedCloseSizes()
+    }
+
+    /// Marks `pane`'s pending close for immediate adoption by the next ``showPaneClose(_:)`` call without
+    /// restoring the pane or triggering a second layout commit (used when `TabCloseGuard` proceeds with close).
+    public func handOffPaneClose(_ pane: PaneID) {
+        paneCloses[pane]?.handedOff = true
+    }
+
+    /// Withdraws `pane`'s pending close only if ``handOffPaneClose(_:)`` was called and nothing adopted it.
+    @discardableResult
+    public func withdrawUnadoptedPaneClose(_ pane: PaneID) -> Bool {
+        guard paneCloses[pane]?.handedOff == true else { return false }
+        return withdrawPaneClose(pane)
     }
 
     /// Takes back `pane`'s pending close, whoever showed it, as a refusal does: the caller shows the pane
@@ -89,7 +111,7 @@ extension LayoutModel {
 
     /// The holds a daemon snapshot ends: the pane left its tree (the close landed; its sizes are
     /// the landed close sizes, `noteLandedCloses`), or the close was settled and this snapshot is
-    /// the truth.
+    /// the truth (pre-settlement intermediate snapshots keep the hold alive).
     func resolvePaneCloses(in screens: [LayoutScreen]) {
         for (pane, hold) in paneCloses where hold.settled || !screens.contains(where: { $0.layout.contains(pane) }) {
             paneCloses[pane] = nil
@@ -112,15 +134,16 @@ extension LayoutModel {
         return PaneCloseReply.call("pane_close_overlay", request)?.layout ?? layout
     }
 
-    /// Shown closes that landed (`landed` left the daemon's tree between `old` and `new`): the sizes
-    /// each screen's change leaves, against the landed sizes, join them (even ratios of each landed
-    /// pane's chain, and under fit-screen the column widths), one by one in show order.
+    /// Shown closes that landed on screens that did not simultaneously gain panes (coalesced close+reopen).
     func noteLandedCloses(from old: [LayoutScreen], to new: [LayoutScreen], landed: Set<PaneID>) {
         struct Request: Encodable {
             var old, new: [PaneCloseReply.Screen], closes: [PaneID], landedPanes: [PaneID], landed: LandedCloseSizes
             var sizing: PaneCloseReply.Sizing
         }
-        let old = old.filter { screen in landed.contains(where: screen.layout.contains) }
+        let old = old.filter { screen in
+            landed.contains(where: screen.layout.contains)
+                && new.first { $0.id == screen.id }.map { Set($0.layout.panes).isSubset(of: screen.layout.panes) } ?? false
+        }
         guard !old.isEmpty else { return }
         let new = new.filter { screen in old.contains { $0.id == screen.id } }
         let request = Request(old: old.map(PaneCloseReply.Screen.init), new: new.map(PaneCloseReply.Screen.init), closes: orderedPaneCloses,
@@ -128,41 +151,40 @@ extension LayoutModel {
         if let sizes = PaneCloseReply.call("pane_close_note_landed", request)?.landed { landedCloseSizes = sizes }
     }
 
-    /// Sends the landed close sizes of every screen with no close pending, once: the daemon then has
-    /// what the screen shows. A size the daemon already has, or of a split or column gone, is dropped.
+    /// True while synchronously emitting close-equalization intents (re-entrancy safe).
+    public var isEmittingCloseSizing: Bool { closeSizingDepth > 0 }
+    /// Drops unsent close-equalization sizes before a reopen sends `closed.reopen`.
+    public func discardLandedCloseSizes() { landedCloseSizes = LandedCloseSizes() }
+
+    /// Sends landed close sizes of screens with no close pending, once; drops matching or gone splits/columns.
     func flushLandedCloseSizes() {
         struct Request: Encodable { var screens: [ScreenLayout], closing: [PaneID], landed: LandedCloseSizes }
         guard !landedCloseSizes.isEmpty else { return }
         let request = Request(screens: daemonScreens.map(\.layout), closing: Array(paneCloses.keys), landed: landedCloseSizes)
         guard let flush = PaneCloseReply.call("pane_close_flush", request) else { return }
         landedCloseSizes = flush.landed ?? LandedCloseSizes()
+        closeSizingDepth += 1; defer { closeSizingDepth -= 1 }
         for change in flush.ratios ?? [] { setSplitRatio(change.split, ratio: change.ratio, transaction: .make(), phase: .ended) }
         for resize in flush.widths ?? [] { setColumnWidth(resize.column, width: resize.width, transaction: .make(), phase: .ended) }
     }
 
-    /// Sends the sizing intents for the panes and columns that left between two daemon trees
-    /// (Lawrence 2026-10-16, "panes should always equalize when we create and close them"): under
-    /// even sizing the closed pane's same-axis chain shares its space equally again; under fit-screen
-    /// the scrolling columns that fit the viewport share it after a column closes. `landed`: panes
-    /// whose close this window showed; their sizes are the landed close sizes (`noteLandedCloses`).
-    /// No call unless a sizing is on and a screen lost a pane.
+    /// Sends even/fit-screen close sizing intents for un-shown pure closes (no panes added on that screen).
     func applyCloseSizing(from old: [LayoutScreen], to new: [LayoutScreen], landed: Set<PaneID> = []) {
         struct Request: Encodable { var old, new: [PaneCloseReply.Screen], landed: [PaneID], sizing: PaneCloseReply.Sizing }
         let sizing = closeSizing
         let new = new.filter { screen in
-            old.first { $0.id == screen.id }.map { !Set($0.layout.panes).isSubset(of: screen.layout.panes) } ?? false
+            old.first { $0.id == screen.id }.map { Set(screen.layout.panes).isStrictSubset(of: Set($0.layout.panes)) } ?? false
         }
         guard sizing.even || sizing.fits, !new.isEmpty else { return }
         let old = old.filter { screen in new.contains { $0.id == screen.id } }
         let request = Request(old: old.map(PaneCloseReply.Screen.init), new: new.map(PaneCloseReply.Screen.init), landed: Array(landed), sizing: sizing)
         guard let sizes = PaneCloseReply.call("pane_close_sizing", request) else { return }
+        closeSizingDepth += 1; defer { closeSizingDepth -= 1 }
         applySplitSizing(sizes.ratios ?? [])
         for resize in sizes.widths ?? [] { setColumnWidth(resize.column, width: resize.width, transaction: .make(), phase: .ended) }
     }
 
-    /// `layout` without `pane`: its sibling in its place, or, for a column's only pane, without its
-    /// column, or, in a column with rows, out of its row (as cmux-tui's tree shows it after the close).
-    /// Nil when `pane` is the screen's last pane.
+    /// `layout` without `pane`, or nil when `pane` is the screen's last pane.
     nonisolated static func removingSplitPane(_ pane: PaneID, from layout: ScreenLayout) -> ScreenLayout? {
         struct Request: Encodable { var pane: PaneID, layout: ScreenLayout }
         return PaneCloseReply.call("pane_close_remove", Request(pane: pane, layout: layout))?.layout
@@ -174,6 +196,8 @@ struct PaneCloseHold {
     var transaction: LayoutTransactionID
     /// The order it was shown in: a later close's sizing is taken after an earlier one's.
     var sequence: Int
-    /// The daemon accepted the close: the next snapshot wins.
+    /// The daemon accepted the close: the next snapshot wins (pre-settlement snapshots keep the hold).
     var settled = false
+    /// Handed off by `TabCloseGuard` to the proceeding `showPaneClose(_:)` call without restoring the pane.
+    var handedOff = false
 }
