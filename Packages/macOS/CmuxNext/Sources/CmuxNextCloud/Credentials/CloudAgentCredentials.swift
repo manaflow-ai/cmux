@@ -594,13 +594,15 @@ public final class CloudAgentCredentials {
         guard credential.endpoint == nil, credential.env.count == 1, let name = credential.env.keys.first else {
             throw Failure.refused(reason: "connections.move_unsupported")
         }
-        // The move carries the connection's binding with a setup token or an API key, so a later opt-out
-        // or Disconnect reaches the moved chat. A connection with no binding cannot be withdrawn: refuse.
+        // Subscription and setup-token logins stay on the owner machine. Only an explicitly saved API-key
+        // connection crosses a move, and its binding lets a later opt-out or Disconnect reach the moved chat.
         switch name {
-        case "CMUX_CHATGPT_ACCESS_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN":
-            return credential
-        case "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_AUTH_TOKEN":
-            guard credentialBinding(credential) != nil else { throw Failure.unavailable(connection: credential.connectionID, source: Failure.Source.noBinding) }
+        case "CMUX_CHATGPT_ACCESS_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN":
+            return nil
+        case "ANTHROPIC_API_KEY", "OPENAI_API_KEY":
+            guard credential.kind == "api-key", credentialBinding(credential) != nil else {
+                throw Failure.unavailable(connection: credential.connectionID, source: Failure.Source.noBinding)
+            }
             return credential
         default:
             throw Failure.refused(reason: "connections.move_unsupported")
