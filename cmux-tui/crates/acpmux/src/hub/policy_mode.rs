@@ -332,20 +332,22 @@ impl Hub {
         for s in &held {
             tracing::warn!(session = %s.id, "a machine's Full access ended: the chat goes back to its policy's mode");
             self.append(s, "mux", "full_access_ended", json!({}));
-            // First: a Web turn past its dispatch check sends no prompt now (`remote_floor_breach`),
-            // and one whose prompt went out is cancelled.
-            if s.turn().is_some_and(|t| t.control == Control::Web) {
+            // First: a Web turn, or the phone's own (`TurnInfo::device`), past its dispatch check
+            // sends no prompt now (`remote_floor_breach`), and one whose prompt went out is
+            // cancelled.
+            if s.turn().is_some_and(|t| t.control == Control::Web || t.device.is_some()) {
                 self.remote_floor_cancel(s, "remote.full_access_ended");
             }
         }
-        // A Web turn the owner's phone drove in a mode that does not ask, in a chat no policy
-        // holds (a chat started on this machine): with the phone removed or its setting off, the
-        // floor no longer lets it go on (`remote_floor_breach`). It ends now, as the held ones do.
+        // A turn the owner's phone drove in a mode that does not ask, in a chat no policy holds (a
+        // chat started on this machine): a Web turn, or the Local turn of the phone served as the
+        // app's pane (T45). With the phone removed or its setting off, the floor no longer lets
+        // it go on (`remote_floor_breach`). It ends now, as the held ones do.
         let floored: Vec<Arc<Session>> = self
             .sessions()
             .into_iter()
             .filter(|s| !held.iter().any(|h| Arc::ptr_eq(h, s)))
-            .filter(|s| s.turn().is_some_and(|t| t.control == Control::Web))
+            .filter(|s| s.turn().is_some_and(|t| t.control == Control::Web || t.device.is_some()))
             .filter(|s| self.remote_floor_breach(s).is_some())
             .collect();
         for s in &floored {

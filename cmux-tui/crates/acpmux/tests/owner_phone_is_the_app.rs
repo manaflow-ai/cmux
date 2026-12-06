@@ -694,6 +694,40 @@ async fn turning_full_access_off_holds_the_connected_phones_next_request() {
     let _ = std::fs::remove_dir_all(&f.d);
 }
 
+/// A turn the phone started with Full access on, in a mode that does not ask, ends when the person
+/// turns its Full access off or removes the phone, as the phone's Web turn did before #75573: its
+/// Local turn carries the phone (`TurnInfo::device`), which `Hub::hold_policies_again` reads.
+#[tokio::test]
+async fn turning_full_access_off_or_removing_the_phone_ends_its_running_turn() {
+    for (tag, removed) in [("turn-off", false), ("turn-removed", true)] {
+        let mut f = fixture(tag).await;
+        let s = f.phone.started(&f.d, "claude").await;
+        let bypass = json!({"sessionId": s, "modeId": "bypassPermissions"});
+        let r = f.phone.call(method::SESSION_SET_MODE, bypass).await;
+        assert!(r.get("error").is_none(), "{tag}: {r}");
+        let turn = f.phone.send(method::SESSION_PROMPT, prompt(&s, "long-step")).await;
+        while f.person.call(method::MUX_INFO, json!({"sessionId": s})).await["result"]["turn"]
+            .is_null()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let r = if removed {
+            f.person.call(method::MUX_PAIR_REVOKE, json!({"id": f.phone_id})).await
+        } else {
+            f.person
+                .call(method::MUX_PAIR_SET, json!({"id": f.phone_id, "fullAccess": false}))
+                .await
+        };
+        assert!(r.get("error").is_none(), "{tag}: {r}");
+        let r = tokio::time::timeout(Duration::from_secs(10), f.phone.reply(turn))
+            .await
+            .unwrap_or_else(|_| panic!("{tag}: the phone's turn still runs"));
+        assert_eq!(r["result"]["stopReason"], "cancelled", "{tag}: {r}");
+        f.hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&f.d);
+    }
+}
+
 /// MDM (or the team policy) turning `sessions.allowFullAccess` off holds the owner's phone as it
 /// holds the Mac app: no switch into a mode that skips approvals, no approve-all start.
 #[tokio::test]
