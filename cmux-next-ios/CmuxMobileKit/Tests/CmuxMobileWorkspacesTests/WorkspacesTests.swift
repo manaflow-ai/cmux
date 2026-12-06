@@ -185,7 +185,10 @@ import SwiftUI
         #expect(source.tabs.count == count)
         let catalog = try? await source.agentCatalog()
         #expect(catalog?.defaultChoice?.id == "claude")
-        #expect(catalog?.harness("codex")?.unavailableReason == AgentCatalog.refusedReason)
+        // T45: Codex starts from the phone too, with every mode it reports.
+        #expect(catalog?.harness("codex")?.canStart == true)
+        #expect(catalog?.harness("codex")?.modes.map(\.id).contains("agent-full-access") == true)
+        #expect(catalog?.harness("claude")?.modes.map(\.id).contains("bypassPermissions") == true)
         // Start Chat with another model: one chat, its harness and model in the request.
         let start = AgentChatStart(harness: "claude", model: "sonnet")
         #expect(WorkspaceTabsSource.kind(of: WorkspaceTabsSource.option(.agent(start))) == .agent(start))

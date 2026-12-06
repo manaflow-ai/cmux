@@ -163,7 +163,11 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
     };
     let (command, args) = argv.split_first()?;
     let program = match agent {
-        Agent::Codex => env.get("CODEX_PATH").filter(|p| !p.is_empty()).cloned(),
+        // A gateway launcher (`sr2 codex app-server`) runs its own codex.
+        Agent::Codex => env
+            .get("CODEX_PATH")
+            .filter(|p| !p.is_empty() && !crate::codex_app_server::is_profile_launcher(&argv))
+            .cloned(),
         Agent::Claude
         | Agent::Gemini
         | Agent::Antigravity
