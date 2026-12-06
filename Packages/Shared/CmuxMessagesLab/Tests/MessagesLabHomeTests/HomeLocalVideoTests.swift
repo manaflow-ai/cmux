@@ -110,7 +110,8 @@ import Testing
         let path = try Self.recording()
         let parts = Self.parts("I saved the recording to \(path) for you.\n\nWant another take?", Self.videos(Network()))
         #expect(Self.shown(parts).count == 3, "\(Self.shown(parts))")
-        #expect(Self.shown(parts).first == "text:I saved the recording to \(path) for you.", "the sentence keeps its path")
+        // The sentence keeps its words and its path, which shows as the file's name chip (HomeAutoLinks).
+        #expect(Self.shown(parts).first == "text:I saved the recording to run.mp4 for you.", "\(Self.shown(parts))")
         #expect(Self.videoParts(parts).count == 1)
         #expect(Self.shown(parts).last == "text:Want another take?")
     }
