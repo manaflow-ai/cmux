@@ -115,8 +115,16 @@ extension CmuxSettingsFileStore {
     }
 
     /// Creates the process store wired to the host's shared reload coordinator.
+    /// An app-host test process reads its own empty settings file instead of
+    /// the user's (see ``TestProcessDefaults/isolatedSettingsFilePath(domainName:temporaryDirectory:)``).
     static var appLive: CmuxSettingsFileStore {
-        CmuxSettingsFileStore(
+        let testProcessPath = TestProcessDefaults.isolatedSettingsFilePath()
+        return CmuxSettingsFileStore(
+            primaryPath: testProcessPath ?? defaultPrimaryPath,
+            fallbackPath: testProcessPath == nil ? defaultFallbackPath : nil,
+            additionalFallbackPaths: testProcessPath == nil
+                ? [defaultApplicationSupportFallbackPath].compactMap { $0 }
+                : [],
             languageSettingsStore: LanguageSettingsStore(defaults: .standard, domainName: ProcessDefaultsDomain.name),
             onWatchedFileReload: { source in
                 AppDelegate.shared?.reloadCmuxConfigStores(source: source)
