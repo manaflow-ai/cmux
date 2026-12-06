@@ -4765,16 +4765,16 @@ def format_red_hid_steps(name: str, job: dict) -> str | None:
     build or compile step (FORMAT_STEP, CHECKING_STEP); None for any other job."""
     if job.get("conclusion") != "failure":
         return None
-    steps = [step for step in job.get("steps") or [] if not RUNNER_OWN_STEP.match(step.get("name") or "")]
+    steps = [step for step in job.get("steps") or [] if not RUNNER_OWN_STEP.match(step.get("name") or "")]  # step-name: classify
     first = next((index for index, step in enumerate(steps) if step.get("conclusion") == "failure"), None)
-    if first is None or not FORMAT_STEP.search(steps[first].get("name") or ""):
+    if first is None or not FORMAT_STEP.search(steps[first].get("name") or ""):  # step-name: classify
         return None
-    hidden = [step.get("name") or "" for step in steps[first + 1:]
-              if step.get("conclusion") == "skipped" and CHECKING_STEP.search(step.get("name") or "")]
+    hidden = [step.get("name") or "" for step in steps[first + 1:]  # step-name: display
+              if step.get("conclusion") == "skipped" and CHECKING_STEP.search(step.get("name") or "")]  # step-name: classify
     if not hidden:
         return None
     where = f" (run {job['run_id']})" if job.get("run_id") else ""
-    return (f"'{name}'{where}: its red step '{steps[first].get('name')}' skipped {len(hidden)} later step(s) "
+    return (f"'{name}'{where}: its red step '{steps[first].get('name')}' skipped {len(hidden)} later step(s) "  # step-name: display
             f"({'; '.join(hidden)[:400]}), so they never checked this head: a red they would show is never compared "
             "with the base. Fix the base's format red first (then update this branch), or make the format step "
             "continue on error so the rest run")
