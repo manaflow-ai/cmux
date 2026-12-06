@@ -1133,10 +1133,11 @@ fn a_registry_file_on_another_machine_stays_there_unread() {
         src.path(),
         "printf 'registry=https://example.test/\\n' > .npmrc && printf 'x\\n' > notes.md",
     );
-    // Here its content is read: no token, so it goes.
+    // Here its content is read and holds no token, and it stays all the same: a registry file is
+    // a credential file by name on every move, as in a plain folder's copy.
     let local = snapshot(&here, src.path(), true).unwrap();
-    assert!(local.left_out.is_empty(), "{:?}", local.left_out);
-    assert_eq!(local.files, 2);
+    assert_eq!(local.left_out.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), [".npmrc"]);
+    assert_eq!(local.files, 1);
     // From another machine it is not read, so it stays.
     let remote = snapshot(&here, src.path(), false).unwrap();
     assert_eq!(remote.left_out.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), [".npmrc"]);
@@ -1285,4 +1286,48 @@ fn an_edit_of_the_same_size_in_the_second_the_file_was_indexed_is_carried() {
     let carry = snapshot(&here, src.path(), true).unwrap();
     assert_eq!(carry.files, 1, "the edit is carried");
     assert!(String::from_utf8_lossy(&carry.patch).contains("+two"));
+}
+
+/// The credential folders and files a plain folder's copy leaves out stay behind in a git
+/// checkout's carry too, while a tracked file by one of those names moves as it is.
+#[test]
+fn untracked_credential_folders_and_files_stay_and_tracked_ones_move() {
+    let src = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    repo(src.path());
+    sh(
+        src.path(),
+        "printf 'registry=https://r.example.invalid\\n' > .npmrc && git add -f .npmrc \
+         && git commit -qm npmrc && printf 'save-exact=true\\n' >> .npmrc \
+         && mkdir -p .aws .config/gh sub/.ssh .config && printf 'k\\n' > .aws/credentials \
+         && printf 't\\n' > .config/gh/hosts.yml && printf 'c\\n' > sub/.ssh/config \
+         && printf 'h\\n' > .config/hub && printf 'g\\n' > .git-credentials \
+         && printf 'p\\n' > .pgpass && printf 'n\\n' > sub/.npmrc && printf 'ok\\n' > ok.txt",
+    );
+    let carry = snapshot(&here, src.path(), true).unwrap();
+    let mut left: Vec<&str> = carry.left_out.iter().map(|l| l.0.as_str()).collect();
+    left.sort_unstable();
+    assert_eq!(
+        left,
+        [
+            ".aws/credentials",
+            ".config/gh/hosts.yml",
+            ".config/hub",
+            ".git-credentials",
+            ".pgpass",
+            "sub/.npmrc",
+            "sub/.ssh/config"
+        ]
+    );
+    sh(dst.path(), &format!("git clone -q --branch lane/t {} .", src.path().display()));
+    let out = apply(dst.path(), &carry);
+    assert!(out.ok, "{}", out.stderr);
+    for path in left {
+        assert!(!dst.path().join(path).exists(), "{path} stays behind");
+    }
+    assert_eq!(std::fs::read_to_string(dst.path().join("ok.txt")).unwrap(), "ok\n");
+    assert!(
+        std::fs::read_to_string(dst.path().join(".npmrc")).unwrap().contains("save-exact=true"),
+        "a tracked file's change moves as it is"
+    );
 }

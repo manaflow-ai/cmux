@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use cmux_git::secrets::{CREDENTIAL_FOLDERS, Credential, path_ends_with as ends_with};
 use serde_json::{Value, json};
 
 /// Most skipped paths a summary lists; the counts cover the rest.
@@ -233,62 +234,17 @@ pub(super) fn secret_at(top: &Path, relative: &str) -> Option<Why> {
     cmux_tui_core::git_seed::secrets::reason(top, relative.as_bytes()).map(|_| Why::CredentialFile)
 }
 
-/// Folders of keys and logins, as paths of one or more names, left out at
-/// any depth (by case too). The same list, in the same order, as the App's
-/// `AgentPaneCloudFolderRefusal.secretFolders`, which refuses home's as a
-/// selected folder (a test reads that list and compares): one list for both.
-/// A project's own `.cargo/` and `.docker/` stay here too.
-const CREDENTIAL_FOLDERS: &[&str] = &[
-    ".ssh",
-    ".aws",
-    ".gnupg",
-    ".config/gcloud",
-    ".config/gh",
-    ".kube",
-    ".docker",
-    ".secrets",
-    ".azure",
-    ".cargo",
-    ".gem",
-    ".terraform.d",
-    ".password-store",
-    "Library/Keychains",
-];
-
-/// Files of tokens or passwords by name, anywhere. Home's own sit in home,
-/// which the App refuses as a whole, so only a copy needs them by name.
-const CREDENTIAL_NAMES: &[&str] =
-    &[".netrc", "_netrc", ".npmrc", ".pypirc", ".git-credentials", ".pgpass"];
-
-/// Files of tokens by path (`.config/hub`: hub's GitHub token).
-const CREDENTIAL_FILES: &[&str] = &[".config/hub"];
-
-/// Whether the names of `names` that end at `end` (exclusive) are `path`.
-fn ends_with(names: &[String], end: usize, path: &str) -> bool {
-    let parts: Vec<String> = path.split('/').map(str::to_ascii_lowercase).collect();
-    end.checked_sub(parts.len())
-        .and_then(|start| names.get(start..end))
-        .is_some_and(|tail| tail == parts.as_slice())
-}
-
 /// Whether `relative` (a folder when `folder`) is, or is in, a folder of
 /// keys and logins, or is a file of tokens or passwords: never copied
-/// (gh's `hosts.yml`, Cargo's `credentials.toml`, `.netrc`, ...).
+/// (gh's `hosts.yml`, Cargo's `credentials.toml`, `.netrc`, ...). The lists
+/// are `cmux_git::secrets`' ([`CREDENTIAL_FOLDERS`], the same list as the
+/// App's `AgentPaneCloudFolderRefusal.secretFolders`): one rule for a copy,
+/// a seed and a carry.
 pub(super) fn credential(relative: &str, folder: bool) -> Option<Why> {
-    let names: Vec<String> = relative.split('/').map(str::to_ascii_lowercase).collect();
-    let folders = if folder { names.len() } else { names.len().saturating_sub(1) };
-    for end in 1..=folders {
-        if CREDENTIAL_FOLDERS.iter().any(|path| ends_with(&names, end, path)) {
-            return Some(Why::CredentialFolder);
-        }
-    }
-    if folder {
-        return None;
-    }
-    let last = names.last().map_or("", String::as_str);
-    (CREDENTIAL_NAMES.contains(&last)
-        || CREDENTIAL_FILES.iter().any(|path| ends_with(&names, names.len(), path)))
-    .then_some(Why::CredentialFile)
+    cmux_git::secrets::credential(relative, folder).map(|found| match found {
+        Credential::Folder => Why::CredentialFolder,
+        Credential::File => Why::CredentialFile,
+    })
 }
 
 /// The first of [`CREDENTIAL_FOLDERS`] that the canonical `folder` is in anywhere on this Mac
