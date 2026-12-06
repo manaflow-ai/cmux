@@ -141,13 +141,23 @@ SECRET_ANCHORS = {'decide', 'build-sign-notarize-nightly', 'publish-nightly', 'p
 CONTROL_ANCHORS = {'decide', 'route-visual-gate-nightly', 'attest-nightly-remote-daemon'}
 
 
+def runs_on_cells_or_audited(job, name=''):
+    """runs_on_cells, except for a job whose matrix workflow_jobs.UNRESOLVED_MATRICES audits (#73944's macOS VM legs,
+    routed per leg by runner-preflight): its runs-on and matrix as written, as one cell, so a variable, pick or label
+    either one names is still read. Any other matrix runner nothing resolves fails the caller."""
+    cells = workflow_jobs.runs_on_cells(job)
+    if cells is not None:
+        return cells
+    if not (name and workflow_jobs.audited_matrix('nightly.yml', name)):
+        raise AssertionError(f'{name or job}: runs-on has a matrix value nothing resolves')
+    strategy = job.get('strategy')
+    return [workflow_jobs.runs_on(job) + '\n' + str(strategy.get('matrix', '') if isinstance(strategy, dict) else strategy)]
+
+
 def runs_on_text(job, name=''):
     """A job's runs-on as written, one line per matrix cell (workflow_jobs.runs_on_cells; '' when it has none). A
-    matrix runner nothing resolves fails the caller: it is never read as the raw string."""
-    cells = workflow_jobs.runs_on_cells(job)
-    if cells is None:
-        raise AssertionError(f'{name or job}: runs-on has a matrix value nothing resolves')
-    return '\n'.join(cells)
+    matrix runner nothing resolves fails the caller unless UNRESOLVED_MATRICES audits it (runs_on_cells_or_audited)."""
+    return '\n'.join(runs_on_cells_or_audited(job, name))
 
 
 def holds_credential(job):
@@ -169,12 +179,10 @@ def unclassified_secret_jobs(doc):
 
 def linux_routes(doc):
     """(job, its body, one matrix cell's runs-on) for each cell whose route can name Ubuntu and no macOS label
-    (workflow_jobs.runs_on_cells). A job whose matrix runner nothing resolves fails here: it may be either."""
+    (workflow_jobs.runs_on_cells). A job whose matrix runner nothing resolves fails here, as it may be either, unless
+    UNRESOLVED_MATRICES audits it: then its text as written is the one cell, so an Ubuntu label in it is still checked."""
     for name, job in workflow_jobs.jobs(doc).items():
-        cells = workflow_jobs.runs_on_cells(job)
-        if cells is None:
-            raise AssertionError(f'{name}: runs-on has a matrix value nothing resolves')
-        for cell in cells:
+        for cell in runs_on_cells_or_audited(job, name):
             if 'ubuntu' in cell and 'macos' not in cell:
                 yield name, job, cell
 
@@ -1297,6 +1305,60 @@ class CredentialedControls(unittest.TestCase):
                 if job not in HOSTED_SECRET_JOBS:
                     self.assertIn(job, CREDENTIALED_CONTROL_JOBS)
                 self.assertEqual(DOC['jobs'][job][field], expected)
+
+
+class AuditedMatrixLegs(unittest.TestCase):
+    """#73944 gave the macOS VM legs a runs-on nothing here can resolve: a fromJSON matrix of runner-preflight's
+    routes, each leg's label read from that job's outputs by its index. workflow_jobs.UNRESOLVED_MATRICES audits both
+    jobs (the preflight and retry-route tests check those routes), and every other guard that meets them reads them
+    as written (workflow_jobs.audited_matrix). This file's readers raised on them instead, so every test that reads
+    all of nightly.yml's routes failed. An audited job is read as written; any other unresolved matrix still fails."""
+
+    VM_LEGS = ('macos-matrix-vm', 'macos-matrix-vm-fallback')
+    FIXTURE_RUNS_ON = '${{ matrix.i == 0 && needs.runner-preflight.outputs.vm_host_0 }}'
+    FIXTURE_STRATEGY = {'matrix': {'include': '${{ fromJSON(needs.runner-preflight.outputs.vm_route) }}'}}
+
+    def test_the_vm_legs_are_audited_and_read_as_written(self):
+        for name in self.VM_LEGS:
+            with self.subTest(job=name):
+                job = DOC['jobs'][name]
+                self.assertIsNone(workflow_jobs.runs_on_cells(job))
+                self.assertTrue(workflow_jobs.audited_matrix('nightly.yml', name))
+                text = runs_on_text(job, name)
+                self.assertIn(workflow_jobs.runs_on(job), text)
+                self.assertIn('fromJSON(needs.', text)
+                self.assertNotIn(name, {route for route, _, _ in linux_routes(DOC)})
+
+    def test_an_unaudited_matrix_runner_nothing_resolves_still_fails(self):
+        doc = copy.deepcopy(DOC)
+        name = 'vm-leg-fixture-nightly'
+        doc['jobs'][name] = {'runs-on': self.FIXTURE_RUNS_ON, 'strategy': self.FIXTURE_STRATEGY,
+                             'steps': [{'run': 'true'}]}
+        self.assertIsNone(workflow_jobs.audited_matrix('nightly.yml', name))
+        with self.assertRaisesRegex(AssertionError, f'{name}: runs-on has a matrix value nothing resolves'):
+            runs_on_text(doc['jobs'][name], name)
+        with self.assertRaisesRegex(AssertionError, f'{name}: runs-on has a matrix value nothing resolves'):
+            list(linux_routes(doc))
+        # Without the job's name the reader cannot look the audit up, so an audited job fails closed too.
+        with self.assertRaisesRegex(AssertionError, 'runs-on has a matrix value nothing resolves'):
+            runs_on_text(DOC['jobs']['macos-matrix-vm'])
+
+    def test_an_audited_leg_that_names_ubuntu_is_still_a_linux_route(self):
+        doc = copy.deepcopy(DOC)
+        doc['jobs']['macos-matrix-vm'] = workflow_jobs.copy_job(DOC['jobs']['macos-matrix-vm'], {
+            'runs-on': "${{ matrix.i == 0 && needs.runner-preflight.outputs.vm_host_0 || 'ubuntu-24.04' }}"})
+        self.assertIn('macos-matrix-vm', {route for route, _, _ in linux_routes(doc)})
+
+    def test_an_audited_leg_that_reads_an_owned_runner_variable_is_still_seen(self):
+        for changes in ({'runs-on': '${{ matrix.i == 0 && needs.runner-preflight.outputs.vm_host_0 '
+                                    '|| vars.CI_NIGHTLY_NEXT_BUILD_RUNNER }}'},
+                        {'strategy': {'matrix': {'include': '${{ fromJSON(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER) }}'}}},
+                        {'strategy': {'matrix': {'include': '${{ fromJSON(needs.decide.outputs.light_mini) }}'}}}):
+            with self.subTest(changes=changes):
+                job = workflow_jobs.copy_job(DOC['jobs']['macos-matrix-vm'], changes)
+                self.assertIsNone(workflow_jobs.runs_on_cells(job))
+                text = runs_on_text(job, 'macos-matrix-vm')
+                self.assertTrue('CI_NIGHTLY_NEXT_BUILD_RUNNER' in text or 'light_mini' in text, text)
 
 
 if __name__ == '__main__':
