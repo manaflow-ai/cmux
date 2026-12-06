@@ -1,9 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
-#if canImport(CmuxMobileLinkFFI)
 import CmuxMobileLinkFFI
-#endif
 import SwiftUI
 import UIKit
 
@@ -25,9 +23,13 @@ extension WorkspaceTabsSource {
     /// the list must not change under it (an empty list makes the kit open a new tab on the Mac).
     func landIfClosed(_ published: Workspace?, linked: Bool) -> Bool {
         if leavingClosed { return false }
+        // Before the screen appeared nobody was using it: a tab closed before then is just not
+        // listed (the screen opens on a listed one), and `init` must not write (it runs in a view update).
+        guard hasAppearedOnScreen else { return true }
         guard let shown = workspaceSnapshot ?? published else { return true }
         let macID = shown.macID
-        if let cause = store.closedWorkspace(workspaceID, macID: macID) {
+        // (A workspace this phone created goes by the Mac's id once it has one.)
+        if let cause = store.closedWorkspace(store.resolvedWorkspaceID(workspaceID), macID: macID) {
             leave(.workspace, title: shown.title, reason: .closed(cause), shown: shown)
             return false
         }
@@ -48,7 +50,7 @@ extension WorkspaceTabsSource {
                                       draft: tabGone(held.tab.id, kind: held.tab.kind, macID: macID)), shown: shown)
             return false
         }
-        guard let id = selectedTabID, id != Self.screenSharingTabID, !removedHere.contains(id),
+        guard let id = selectedTabID, id != Self.screenSharingTabID, !removedHere.contains(id), !closingHere.contains(id),
               !published.tabs.contains(where: { $0.id == id }),
               let cause = store.closedTab(id, macID: macID), !listedElsewhere(id, macID: macID) else { return true }
         let closed = shown.tabs.first { $0.id == id } ?? heldTab?.tab
@@ -73,15 +75,9 @@ extension WorkspaceTabsSource {
     /// The tab the Mac's own close lands on (`closeLandingTab`, Rust): the next tab of the closed
     /// tab's pane, else the one before it, else the workspace's neighbour; nil when none is left.
     static func closeLanding(closed: String, before: Workspace, after: Workspace) -> String? {
-        #if canImport(CmuxMobileLinkFFI)
-        return closeLandingTab(closed: closed, before: places(before), after: places(after))
-        #else
-        let index = before.tabs.firstIndex { $0.id == closed } ?? 0
-        return neighbour(at: index, in: after.tabs)?.id
-        #endif
+        closeLandingTab(closed: closed, before: places(before), after: places(after))
     }
 
-    #if canImport(CmuxMobileLinkFFI)
     private static func places(_ workspace: Workspace) -> [ClosedTabPlace] {
         var panes: [String: String] = [:]
         for screen in workspace.layout?.screens ?? [] {
@@ -89,22 +85,26 @@ extension WorkspaceTabsSource {
         }
         return workspace.tabs.map { ClosedTabPlace(id: $0.id, pane: panes[$0.id]) }
     }
-    #endif
 
     /// A tab id the Mac lists in another of its workspaces moved there; it did not close.
     private func listedElsewhere(_ id: String, macID: String) -> Bool {
-        store.workspaces.contains { $0.macID == macID && $0.id != workspaceID && $0.tabStubs.contains { $0.id == id } }
+        let own = store.resolvedWorkspaceID(workspaceID)
+        return store.workspaces.contains { $0.macID == macID && $0.id != own && $0.tabStubs.contains { $0.id == id } }
     }
 
     /// The page moves to `id`: as a tab the person picked (the kit pages to it and lets the
     /// closed page's keyboard go), with no motion in the background or with Reduce Motion.
     private func land(on id: String) {
+        // The closed page's keyboard goes with it; the page landed on raises none of its own.
+        dismissKeyboard()
         if sceneActive, !UIAccessibility.isReduceMotionEnabled {
             withAnimation(.snappy) { selectedTabID = id }
         } else {
             selectedTabID = id
         }
-        if hasAppearedOnScreen { store.noteOpened(tabID: id, in: workspaceID) }
+        store.noteOpened(tabID: id, in: workspaceID)
+        // VoiceOver reads the page now on screen (the notice is announced as it shows).
+        UIAccessibility.post(notification: .layoutChanged, argument: nil)
     }
 
     /// A closed tab's page goes with what it held: its terminal's host (attach, size claim,
@@ -138,11 +138,14 @@ extension WorkspaceTabsSource {
     }
 
     private func leave(notice: CloseNotice, shown: Workspace) {
+        var notice = notice
+        // A tab that closed a moment before (its notice still up) keeps its unsent text.
+        if notice.draft == nil, let kept = closeNotice?.draft { notice.draft = kept }
         leavingClosed = true
         missingWorkspaceTask?.cancel()
         missingWorkspaceTask = nil
         closeCovers()
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        dismissKeyboard()
         let others = shown.tabs.map(\.id).filter { $0 != selectedTabID }
         Task { @MainActor [terminal] in for id in others { terminal.tabClosed(id) } }
         closedLog(selectedTabID ?? "-", landing: nil)
@@ -161,7 +164,7 @@ extension WorkspaceTabsSource {
         missingWorkspaceTask = Task { @MainActor [weak self] in
             do { try await clock.sleep(for: Self.reconnectGrace) } catch { return }
             guard let self, !Task.isCancelled, !self.leavingClosed, self.store.workspace(id: self.workspaceID) == nil,
-                  self.macLinkUp(shown.macID) else { return }
+                  self.linkUp(shown.macID) else { return }
             // A workspace this phone was still creating that went says so itself.
             if shown.tabs.contains(where: \.isProvisional) {
                 self.leavingClosed = true
@@ -172,7 +175,7 @@ extension WorkspaceTabsSource {
         }
     }
 
-    private func macLinkUp(_ macID: String) -> Bool {
+    private func linkUp(_ macID: String) -> Bool {
         store.macConnection[macID].map { $0 == .connected } ?? true
     }
 
@@ -214,9 +217,9 @@ extension WorkspaceTabsSource {
     /// The screen left: a closed workspace's held row goes from the list now that the list
     /// shows (after the pop, so the person sees it go; at once in the background).
     func closedScreenGone() {
-        if store.workspaceOnScreen == workspaceID { store.workspaceOnScreen = nil }
-        guard store.heldClosedRows.contains(workspaceID) else { return }
-        let id = workspaceID
+        let id = store.resolvedWorkspaceID(workspaceID)
+        if store.workspaceOnScreen == id { store.workspaceOnScreen = nil }
+        guard store.heldClosedRows.contains(id) else { return }
         guard sceneActive else { return store.releaseClosedRow(id) }
         Task { @MainActor [store] in
             try? await Task.sleep(for: .milliseconds(450))

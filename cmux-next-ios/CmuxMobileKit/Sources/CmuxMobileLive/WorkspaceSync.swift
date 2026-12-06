@@ -705,6 +705,13 @@ public final class WorkspaceSync {
 
     func handle(_ event: DaemonEvent) { enqueue(event, sequence: nil) }
 
+    /// One line of the daemon's event stream, read as the line's task reads it (tests).
+    func receiveLine(_ line: Data) {
+        let event = DaemonEvent.parse(line)
+        if event == .treeChanged, let exited = DaemonEvent.exitedSurface(line) { exitedSurfaces[exited] = Date() }
+        enqueue(event, sequence: nil)
+    }
+
     /// Returns once every queued event has been applied to the projection (tests).
     func waitForUpdates() async {
         await lineWork?.value

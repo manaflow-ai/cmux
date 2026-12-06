@@ -169,7 +169,7 @@ struct ShellView: View {
             guard shell.tab != .workspaces, let notice = shell.store.closeNotice else { return }
             shell.store.closeNotice = nil
             shell.toast = CmuxMobileToast(symbol: notice.symbol, text: notice.text, detail: notice.detail,
-                                          action: notice.actionTitle.map { title in .init(title) { notice.copyDraft() } },
+                                          action: notice.actionTitle.map { title in CmuxMobileToast.Action(title) { notice.copyDraft() } },
                                           staysUntilDismissed: notice.lifetime == nil)
         }
         // Notification taps: open now, or once the Mac's tree places the tab.

@@ -2,6 +2,7 @@
 import CmuxMobileModel
 import CmuxSpinner
 import SwiftUI
+import UIKit
 
 /// Owns one `AgentChatStore` per agent tab so the chat, Home and Feed share
 /// session state (answering in the Feed updates the open chat). Live data

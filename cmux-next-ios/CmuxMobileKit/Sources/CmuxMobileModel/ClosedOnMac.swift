@@ -110,33 +110,43 @@ public struct CloseNotice: Equatable, Sendable, Identifiable {
         self.draft = trimmed.isEmpty ? nil : draft
     }
 
-    /// The tab's or workspace's name, quoted; a nameless one reads by its kind.
-    var quoted: String {
-        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if name.isEmpty { return subject == .tab ? String(localized: "A tab") : String(localized: "A workspace") }
-        return "“\(name)”"
-    }
-
-    /// The one line: where it closed and, when the Mac said, why.
+    /// The one line: where it closed and, when the Mac said, why. A nameless one reads by its kind.
     public var text: String {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mac = macName
+        if name.isEmpty {
+            let workspace = subject == .workspace
+            switch reason {
+            case .closed(.closed):
+                return workspace
+                    ? String(localized: "mobile.closed.workspace.unnamed", defaultValue: "A workspace was closed on \(mac)", bundle: .module)
+                    : String(localized: "mobile.closed.tab.unnamed", defaultValue: "A tab was closed on \(mac)", bundle: .module)
+            case .closed(.processExited):
+                return String(localized: "mobile.closed.exited.unnamed", defaultValue: "A tab closed when its process exited", bundle: .module)
+            case .gone:
+                return workspace
+                    ? String(localized: "mobile.closed.workspace.gone.unnamed", defaultValue: "A workspace is no longer on \(mac)", bundle: .module)
+                    : String(localized: "mobile.closed.tab.gone.unnamed", defaultValue: "A tab is no longer on \(mac)", bundle: .module)
+            }
+        }
         switch reason {
         case .closed(.closed):
-            return String(localized: "\(quoted) was closed on \(macName)")
+            return String(localized: "mobile.closed.onMac", defaultValue: "“\(name)” was closed on \(mac)", bundle: .module)
         case .closed(.processExited):
-            return String(localized: "\(quoted) closed when its process exited")
+            return String(localized: "mobile.closed.exited", defaultValue: "“\(name)” closed when its process exited", bundle: .module)
         case .gone:
-            return String(localized: "\(quoted) is no longer on \(macName)")
+            return String(localized: "mobile.closed.gone", defaultValue: "“\(name)” is no longer on \(mac)", bundle: .module)
         }
     }
 
     /// The draft's line under the text, when there is one.
     public var detail: String? {
-        draft == nil ? nil : String(localized: "Your unsent text is kept until you dismiss this.")
+        draft == nil ? nil : String(localized: "mobile.closed.draftKept", defaultValue: "Your unsent text is kept until you dismiss this.", bundle: .module)
     }
 
     /// The button's title (nil: no draft, no button).
     public var actionTitle: String? {
-        draft == nil ? nil : String(localized: "Copy Text")
+        draft == nil ? nil : String(localized: "mobile.closed.copyText", defaultValue: "Copy Text", bundle: .module)
     }
 
     /// How long it stays: a line with nothing to keep goes on its own; one that holds the

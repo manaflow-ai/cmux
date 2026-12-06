@@ -53,6 +53,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
     var closeNotice: CloseNotice?
     /// The workspace closed (or nothing of it is left): the screen is going back to Workspaces.
     @ObservationIgnored var leavingClosed = false
+    /// Tabs this phone asked the Mac to close, until it answers: their close events are this
+    /// phone's own, said nothing about (the Mac's events can come before its answer).
+    @ObservationIgnored var closingHere: Set<String> = []
+    /// Lets the keyboard go (the closed page's field); kit tests have no app to ask.
+    @ObservationIgnored var dismissKeyboard: @MainActor () -> Void = {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
     /// The workspace missing from a linked Mac's list without a close: its grace (+ClosedUnderYou).
     @ObservationIgnored var missingWorkspaceTask: Task<Void, Never>?
     /// New tabs opened here before their Mac made them (WorkspaceTabsSource+NewTabNow.swift), by
@@ -188,7 +195,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if let selectedTabID, selectedTabID != Self.screenSharingTabID, isListed(selectedTabID) {
             store.noteOpened(tabID: selectedTabID, in: workspaceID)
         }
-        store.workspaceOnScreen = workspaceID
+        store.workspaceOnScreen = store.resolvedWorkspaceID(workspaceID)
         // `init` already opened on the requested tab: the next open starts where this screen is left.
         store.takeRequestedTab(workspaceID)
         _ = store.takeFocusOnOpen(workspaceID)
@@ -313,9 +320,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
             let workspace = store.workspace(id: workspaceID)
             // A close the Mac said (`AppStore.noteClosed`) lands what shows at once.
             _ = store.closedRevision
-            // The link is read too: the held tab (`holdSelectedTab`) is let go only while it is up.
+            // The link is read too: the held tab (`holdSelectedTab`) is let go only while it is up,
+            // and a missing workspace (+ClosedUnderYou) only once its Mac is linked.
+            let macID = workspace?.macID ?? workspaceSnapshot?.macID
             return (workspace, workspace.flatMap { store.openingTab(for: $0)?.id },
-                    workspace.map { store.macConnection[$0.macID] == .connected } ?? false)
+                    macID.map { store.macConnection[$0] == .connected } ?? false)
         } onChange: { [weak self] in
             // The store is main-actor isolated: its changes, and so this call, run on main.
             MainActor.assumeIsolated {
@@ -760,6 +769,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     private func closeConfirmed(_ tab: WorkspaceTab, in workspace: Workspace) async -> Bool {
         let id = tab.id
+        closingHere.insert(id)
+        defer { closingHere.remove(id) }
         guard let creator else {
             show("Connect to \(macName) first.")
             CmuxMobileTheme.standard.haptics.error()

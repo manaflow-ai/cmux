@@ -23,27 +23,28 @@ extension DaemonTree {
     public func closes(of delta: DaemonTreeDelta) -> DaemonCloses {
         guard delta.kind.isClose else { return DaemonCloses() }
         let surfaceTab = delta.surface.map { Self.tabID(surface: $0) }
-        let workspace = workspace(handle: delta.workspace, key: delta.workspaceKey)
+        let found = workspace(handle: delta.workspace, key: delta.workspaceKey)
             ?? surfaceTab.flatMap { tab in (workspaces + homeWorkspaces).first { $0.tabStubs.contains { $0.id == tab } } }
-        guard let workspace else { return DaemonCloses() }
+        guard let owner = found else { return DaemonCloses() }
         var closes = DaemonCloses()
         let tabs: [String]
         switch delta.kind {
         case .workspaceClosed:
-            closes.workspaces.insert(workspace.id)
-            tabs = workspace.tabStubs.map(\.id)
+            closes.workspaces.insert(owner.id)
+            tabs = owner.tabStubs.map(\.id)
         case .tabClosed:
-            tabs = surfaceTab.map { [$0] } ?? []
+            // Only a tab this tree lists: a replayed close says nothing twice.
+            tabs = surfaceTab.map { tab in owner.tabStubs.contains { $0.id == tab } ? [tab] : [] } ?? []
         case .paneClosed:
             guard let pane = delta.pane else { return closes }
-            tabs = workspace.tabStubs.map(\.id).filter { tabPlaces[$0]?.pane == pane }
+            tabs = owner.tabStubs.map(\.id).filter { tabPlaces[$0]?.pane == pane }
         case .screenClosed:
             guard let screen = delta.screen else { return closes }
-            tabs = workspace.layout?.screens.first { $0.id == screen }?.panes.flatMap(\.tabIDs) ?? []
+            tabs = owner.layout?.screens.first { $0.id == screen }?.panes.flatMap(\.tabIDs) ?? []
         default:
             tabs = []
         }
-        for tab in tabs { closes.tabs[tab] = workspace.id }
+        for tab in tabs { closes.tabs[tab] = owner.id }
         return closes
     }
 

@@ -178,8 +178,9 @@ final class ClosedUnderYouUITests: XCTestCase {
         app.descendants(matching: .any)["closed.notice"].firstMatch
     }
 
+    /// A line on screen: a static text, or the toast that combines its lines into one element.
     private func text(_ app: XCUIApplication, _ text: String) -> XCUIElement {
-        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
     /// The strip's selected chip's tab id.
