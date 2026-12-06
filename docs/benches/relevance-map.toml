@@ -2860,6 +2860,14 @@ name = "swift:UiBrowserHost"
 paths = ["Prototypes/UiLayerHost/Sources/UiBrowserHost/**"]
 
 [[unit]]
+name = "swift:UiPaletteHost"
+paths = ["Prototypes/UiLayerHost/Sources/UiPaletteHost/**"]
+
+[[unit]]
+name = "swift:UiUpdaterHost"
+paths = ["Prototypes/UiLayerHost/Sources/UiUpdaterHost/**"]
+
+[[unit]]
 name = "swift:UiCloudHost"
 paths = ["Prototypes/UiLayerHost/Sources/UiCloudHost/**"]
 

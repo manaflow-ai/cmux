@@ -265,6 +265,10 @@ let uiLayerPreviewProducts: [Product] = [
     .library(name: "CmuxNextUiActionsModules", targets: ["CmuxNextActions"]),
     // The Accounts section host (cmux-ui-accounts --shoot): AccountsSectionView over MockAccountsServices.
     .library(name: "CmuxNextUiAccountsModules", targets: ["CmuxNextAccounts"]),
+    // The command palette host (cmux-ui-palette --shoot): the Cmd-Shift-P palette over the full action catalog.
+    .library(name: "CmuxNextUiPaletteModules", targets: ["CmuxNextPalette"]),
+    // The update sheet host (cmux-ui-updater --shoot): the real UpdateSheetController over a fixed state per variant.
+    .library(name: "CmuxNextUiUpdaterModules", targets: ["CmuxNextUpdater"]),
 ]
 
 // Debug-only: the preview leaf and its tests share this one condition.

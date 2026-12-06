@@ -83,6 +83,24 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiActionsHost/UiActionsHostMain.swift"])["swift"],
                          ["action-menus", "menu-bar"])
 
+    def test_the_palette_module_shoots_its_commands_host(self):
+        for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextPalette/PaletteListView.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextPalette/Localizable.xcstrings"):
+            p = w.plan([f])
+            self.assertEqual((p["swift"], p["needs_build"]), (["palette-commands"], []), f)
+        self.assertEqual(w.HEAVY_SCENES["palette-commands"], "cmux-ui-palette")
+        self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiPaletteHost/UiPaletteHostMain.swift"])["swift"],
+                         ["palette-commands"])
+
+    def test_the_updater_module_shoots_its_update_sheet_host(self):
+        for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdateSheetView.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdaterStrings.swift"):
+            p = w.plan([f])
+            self.assertEqual((p["swift"], p["needs_build"]), (["update-sheet"], []), f)
+        self.assertEqual(w.HEAVY_SCENES["update-sheet"], "cmux-ui-updater")
+        self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiUpdaterHost/UiUpdaterHostMain.swift"])["swift"],
+                         ["update-sheet"])
+
     def test_the_accounts_module_shoots_its_section_host(self):
         for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/Views/AccountRowView.swift",
                   "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/AccountsStrings.swift",
