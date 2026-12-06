@@ -273,20 +273,22 @@ if [[ $submittable == 1 ]]; then
   floor_kind="the last approved App Store version of" floor_op=gt floor_fail="is not above"
   max_marketing=$(asc_ versions list --app "$app_id" --platform IOS --paginate --output json | json '
 import json,sys
-d=json.JSONDecoder().raw_decode(sys.stdin.read())[0]["data"]
+d=json.JSONDecoder().raw_decode(sys.stdin.read())[0].get("data") or []  # an empty list may come back as null
 approved={"ACCEPTED","PENDING_APPLE_RELEASE","PENDING_DEVELOPER_RELEASE","PROCESSING_FOR_APP_STORE",
           "PROCESSING_FOR_DISTRIBUTION","READY_FOR_DISTRIBUTION","READY_FOR_SALE","PREORDER_READY_FOR_SALE",
           "REPLACED_WITH_NEW_VERSION","REMOVED_FROM_SALE","DEVELOPER_REMOVED_FROM_SALE"}
 def state(a): return a.get("appVersionState") or a.get("appStoreState") or ""
 v=[tuple(map(int,x["attributes"]["versionString"].split("."))) for x in d if state(x["attributes"]) in approved]
-print(".".join(map(str,max(v))) if v else "0")')
+print(".".join(map(str,max(v))) if v else "0")') \
+    || die "could not read $app_name's App Store versions from App Store Connect"
 else
   floor_kind="the highest version in" floor_op=ge floor_fail="is below"
   max_marketing=$(asc_ testflight pre-release list --app "$app_id" --paginate --output json | json '
 import json,sys
-d=json.JSONDecoder().raw_decode(sys.stdin.read())[0]
-v=[tuple(map(int,x["attributes"]["version"].split("."))) for x in d["data"]]
-print(".".join(map(str,max(v))) if v else "0")')
+d=json.JSONDecoder().raw_decode(sys.stdin.read())[0].get("data") or []  # a record with no train: null
+v=[tuple(map(int,x["attributes"]["version"].split("."))) for x in d]
+print(".".join(map(str,max(v))) if v else "0")') \
+    || die "could not read $app_name's TestFlight versions from App Store Connect"
 fi
 [[ -n "$marketing" ]] || marketing=$(config_setting MARKETING_VERSION)
 [[ -n "$marketing" ]] || marketing=$(awk '/^    MARKETING_VERSION:/{print $2; exit}' <<<"$project_yml")
@@ -303,16 +305,18 @@ if [[ "$build_number" == *.* ]]; then
   build_scope="$app_name build of version $marketing"
   max_build=$(asc_ builds list --app "$app_id" --version "$marketing" --processing-state all --paginate --output json | json '
 import json,re,sys
-d=json.JSONDecoder().raw_decode(sys.stdin.read())[0]["data"]
+d=json.JSONDecoder().raw_decode(sys.stdin.read())[0].get("data") or []
 v=[tuple(map(int,x["attributes"]["version"].split("."))) for x in d if re.fullmatch(r"[0-9]+(\.[0-9]+)*",x["attributes"]["version"])]
-print(".".join(map(str,max(v))) if v else 0)')
+print(".".join(map(str,max(v))) if v else 0)') \
+    || die "could not read the builds of $app_name $marketing from App Store Connect"
 else
   build_scope="$app_name build"
   max_build=$(asc_ builds list --app "$app_id" --paginate --output json | json '
 import json,sys
-d=json.JSONDecoder().raw_decode(sys.stdin.read())[0]["data"]
+d=json.JSONDecoder().raw_decode(sys.stdin.read())[0].get("data") or []
 v=[int(x["attributes"]["version"]) for x in d if x["attributes"]["version"].isdigit()]
-print(max(v) if v else 0)')
+print(max(v) if v else 0)') \
+    || die "could not read $app_name's builds from App Store Connect"
 fi
 # Compared part by part, as TestFlight orders them: 20261205031500.1 is above 20261205031500.
 python3 -I -c 'import sys; v=lambda s: tuple(map(int, s.split("."))); sys.exit(0 if v(sys.argv[1])>v(sys.argv[2]) else 1)' "$build_number" "$max_build" \
