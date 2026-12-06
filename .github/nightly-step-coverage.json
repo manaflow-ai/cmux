@@ -883,6 +883,7 @@
         "Wait through GitHub API rate limits in this job's gh calls": {"pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"},
         "Start the span at the newest published notes": {"pr": "ci-guards.yml:workflow-guard-tests:Test What's New highlights and release notes"},
         "Fetch the commits since the newest published notes": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next release notes fetch (published span only)"},
+        "OpenSSL with ML-DSA-87 (signed update envelopes)": {"pr": "cmux-next.yml:checks:OpenSSL with ML-DSA-87 (signed update envelopes)", "note": "scripts/ci/ensure-openssl-pq.sh also runs on pull requests in cmux-next.yml checks; tests/test_ensure_openssl_pq.py pins its release SHA-256 and checks every envelope job runs it first"},
         "Build and sign the release notes": {"nightly_only": "signs notes with content key"}},
       "publish-release-notes": {
         "Bring the mirror-checkout action from the host's git mirror": {"plumbing": true},

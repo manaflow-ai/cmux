@@ -6462,6 +6462,9 @@ jobs:
         # published late (more than 40 commits behind the tip by then) is marked by the next run.
         run: scripts/cmux-next/tree-commit-marker.sh write --window 40 --tip-branch feat-cmux-next --unpromoted-from nightly-next
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        continue-on-error: true
+        run: bash scripts/ci/ensure-openssl-pq.sh
       # Commits that share a published tree and built nothing (their run adopted an earlier commit's tree)
       # get a signed cmux-tui/<sha>/release.json: an alias of tree/<key>/release.json, which the run that
       # published the tree signed (point-machine-channel). The only step given the signing key here; this
@@ -6755,6 +6758,10 @@ jobs:
         with:
           pattern: cmux-tui-*-unknown-linux-musl
           path: ${{ runner.temp }}/linux-release-artifacts
+
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        continue-on-error: true
+        run: bash scripts/ci/ensure-openssl-pq.sh
 
       - name: Sign and upload the Linux release file
         continue-on-error: true

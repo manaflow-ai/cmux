@@ -15,11 +15,28 @@ import yaml
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 NEEDS = re.compile(
-    r"(?<![\w-])(?:web-ota-pointer\.py|cmux-machine-channel\.py|cmux-config-ring\.py|cmux-patch-bundle\.py"
+    r"(?<![\w-])(?:web-ota-pointer\.py|web-pieces-file\.py|web-pieces-publish\.sh"
+    r"|cmux-machine-channel\.py|cmux-machine-channel-point\.sh|cmux-linux-release-aliases\.sh"
+    r"|cmux-linux-nightly-follow\.sh|linux-release-sign\.sh"
+    r"|cmux-config-ring\.py|cmux-patch-bundle\.py"
     r"|checks-web-update-pointer\.sh|cmux-tui-point-channel\.sh|cmux_tui_channel_keeper\.py"
     r"|release-notes-sign\.sh)"
 )
+PQ_SECRET_REF = re.compile(r"(?:CMUX_PQ_SIGNING_KEY|CMUX_WEB_OTA_PQ_SIGNING_KEY|CONTENT_SIGNING_PQ_PEM)")
 ENSURE = "scripts/ci/ensure-openssl-pq.sh"
+
+
+def _step_needs_openssl_pq(step):
+    if not isinstance(step, dict):
+        return False
+    if NEEDS.search(str(step.get("run", ""))):
+        return True
+    env = step.get("env")
+    if isinstance(env, dict):
+        for k, v in env.items():
+            if PQ_SECRET_REF.search(str(k)) or PQ_SECRET_REF.search(str(v)):
+                return True
+    return False
 
 
 def jobs_missing_the_step(root=ROOT):
@@ -28,8 +45,10 @@ def jobs_missing_the_step(root=ROOT):
         with open(path) as handle:
             doc = yaml.safe_load(handle) or {}
         for name, job in (doc.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
             steps = job.get("steps") or []
-            first_need = next((i for i, step in enumerate(steps) if NEEDS.search(str(step.get("run", "")))), None)
+            first_need = next((i for i, step in enumerate(steps) if _step_needs_openssl_pq(step)), None)
             if first_need is None:
                 continue
             if not any(ENSURE in str(step.get("run", "")) for step in steps[:first_need]):
@@ -43,7 +62,8 @@ class EnsureOpensslPqTest(unittest.TestCase):
                          f"run {ENSURE} in a step before the first that signs or checks an envelope")
 
     def test_the_script_pins_a_release_by_sha256(self):
-        text = open(os.path.join(ROOT, ENSURE)).read()
+        with open(os.path.join(ROOT, ENSURE)) as handle:
+            text = handle.read()
         self.assertRegex(text, r"\nOPENSSL_VERSION=3\.(5|[6-9])\.\d+\n")
         self.assertRegex(text, r"\nOPENSSL_SHA256=[0-9a-f]{64}\n")
 

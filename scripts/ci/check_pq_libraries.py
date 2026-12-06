@@ -28,6 +28,9 @@ import sys
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deadline_http  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 USER_AGENT = "cmux-pq-library-check (https://github.com/manaflow-ai/cmux)"
 
@@ -79,8 +82,11 @@ def latest(ecosystem: str, name: str, pin: str = "0") -> tuple[str, dt.date] | N
     try:
         if ecosystem == "crates":
             url = f"https://crates.io/api/v1/crates/{name}/versions"
-            data = json.load(urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}),
-                                                    timeout=30))
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            status, body, _ = deadline_http.request(req, 30, max_bytes=8 * 1024 * 1024)
+            if status != 200:
+                return None
+            data = json.loads(body.decode("utf-8"))
             stable = [(v["num"], dt.date.fromisoformat(v["created_at"][:10])) for v in data["versions"]
                       if not v["yanked"] and not re.search(r"-", v["num"].split("+")[0])]
             newer = [(n, d) for n, d in stable if version_tuple(n) > version_tuple(pin)]

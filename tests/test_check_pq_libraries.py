@@ -55,6 +55,36 @@ class PqLibrariesTest(unittest.TestCase):
         self.assertEqual(rc, 1, "--online must fail closed if no registry answered")
         self.assertIn("did not answer", buf.getvalue())
 
+    def test_crates_lookup_uses_deadline_http_not_bare_urlopen(self) -> None:
+        payload = (
+            b'{"versions": ['
+            b'{"num": "1.18.0", "created_at": "2026-01-01T00:00:00Z", "yanked": false},'
+            b'{"num": "1.19.0", "created_at": "2026-02-01T00:00:00Z", "yanked": false},'
+            b'{"num": "1.20.0-alpha.1", "created_at": "2026-03-01T00:00:00Z", "yanked": false},'
+            b'{"num": "1.20.0", "created_at": "2026-03-05T00:00:00Z", "yanked": true}'
+            b']}'
+        )
+        calls = []
+
+        def fake_request(req, seconds=None, **kwargs):
+            calls.append((req.full_url, seconds, kwargs))
+            return 200, payload, {}
+
+        def forbid_urlopen(*_args, **_kwargs):
+            raise AssertionError("scripts/ci/check_pq_libraries.py must use deadline_http.request(), not bare urlopen")
+
+        self.assertTrue(hasattr(check, "deadline_http"), "check_pq_libraries must import deadline_http")
+        with mock.patch.object(check.deadline_http, "request", side_effect=fake_request), \
+                mock.patch.object(check.urllib.request, "urlopen", side_effect=forbid_urlopen):
+            got = check.latest("crates", "aws-lc-rs", "1.18.0")
+        self.assertEqual(got, ("1.19.0", check.dt.date(2026, 2, 1)))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], "https://crates.io/api/v1/crates/aws-lc-rs/versions")
+        self.assertEqual(calls[0][1], 30)
+
+        with mock.patch.object(check.deadline_http, "request", return_value=(503, b"unavailable", {})):
+            self.assertIsNone(check.latest("crates", "aws-lc-rs", "1.18.0"))
+
     def test_the_tree_passes_offline(self) -> None:
         result = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
