@@ -83,6 +83,28 @@ import UIKit
         #expect(heard == ["ABCDEFGH"])
     }
 
+    /// The keyboard's `.oneTimeCode` suggestion arrives as one insertion: it goes in as a
+    /// paste, so the autofilled code replaces a character typed before it (it made
+    /// AFWT88 before) and verifies. A single key still goes in as typed.
+    @Test func autofillReplacesWhatWasTyped() throws {
+        let view = try field(pasting: nil)
+        var heard: [String] = []
+        view.onChange = { heard.append($0) }
+        view.show("A")
+        let end = NSRange(location: 1, length: 0)
+        #expect(view.textField(view.field, shouldChangeCharactersIn: end, replacementString: "B"))
+        #expect(!view.textField(view.field, shouldChangeCharactersIn: end, replacementString: "FWT88N"))
+        #expect(view.code == "FWT88N")
+        #expect(view.field.text == "FWT88N")
+        #expect(heard == ["FWT88N"])
+    }
+
+    /// A hold shows the menu only when Paste would paste.
+    @Test func noMenuWithNothingToPaste() throws {
+        #expect(try !field(pasting: nil).canPaste)
+        #expect(try field(pasting: "FWT88N").canPaste)
+    }
+
     /// While the code verifies (the boxes disabled) nothing pastes.
     @Test func noPasteWhileVerifying() throws {
         let view = try field(pasting: "FWT88N")
@@ -90,6 +112,7 @@ import UIKit
         #expect(!view.field.canPerformAction(Self.paste, withSender: nil))
         view.field.paste(nil)
         #expect(view.code.isEmpty)
+        #expect(!view.textField(view.field, shouldChangeCharactersIn: NSRange(location: 0, length: 0), replacementString: "F"))
     }
 
     /// VoiceOver reads the field as "Code", its value the code the boxes show.

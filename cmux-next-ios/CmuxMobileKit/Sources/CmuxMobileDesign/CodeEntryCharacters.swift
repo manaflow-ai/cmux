@@ -26,9 +26,11 @@ public enum CodeEntryCharacters: Sendable, Equatable {
     ///
     /// Characters outside the set (spaces, dashes, non-ASCII letters) drop out
     /// before letters are uppercased, so `ß` never turns into `SS`. When the text
-    /// holds more accepted characters than fit (a pasted "Your code is FWT88N"),
-    /// the last whitespace-separated word with exactly `length` accepted
-    /// characters wins; otherwise the text is cut to `length`.
+    /// holds more accepted characters than fit (a pasted "Your code is FWT88N.
+    /// If you didn't ask for it, ignore this email."), the code is the last
+    /// whitespace-separated word with exactly `length` accepted characters that
+    /// is written like a code (it has a digit, or no lowercase letter), else the
+    /// last such word of any kind; with none, the text is cut to `length`.
     /// - Parameters:
     ///   - raw: The field text after an edit, paste or autofill.
     ///   - length: The number of boxes.
@@ -36,9 +38,12 @@ public enum CodeEntryCharacters: Sendable, Equatable {
     public func normalized(_ raw: String, length: Int) -> String {
         let all = accepted(raw)
         guard all.count > length else { return all }
-        let words = raw.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
-        if let word = words.reversed().map({ accepted(String($0)) }).first(where: { $0.count == length }) {
-            return word
+        let fitting = raw.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+            .reversed()
+            .filter { accepted(String($0)).count == length }
+        // "ignore" fits six boxes too; the email writes its code in capitals.
+        if let word = fitting.first(where: Self.isWrittenLikeACode) ?? fitting.first {
+            return accepted(String(word))
         }
         return String(all.prefix(length))
     }
@@ -68,6 +73,12 @@ public enum CodeEntryCharacters: Sendable, Equatable {
     /// for letters and digits.
     public var keyboard: UIKeyboardType { hasLetters ? .asciiCapable : .numberPad }
     #endif
+
+    /// A word written like a code: it has an ASCII digit, or no lowercase ASCII letter.
+    private static func isWrittenLikeACode(_ word: Substring) -> Bool {
+        word.unicodeScalars.contains { (48...57).contains($0.value) }
+            || !word.unicodeScalars.contains { (97...122).contains($0.value) }
+    }
 
     private func accepted(_ raw: String) -> String {
         var result = String.UnicodeScalarView()

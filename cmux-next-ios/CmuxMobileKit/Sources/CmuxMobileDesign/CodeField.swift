@@ -62,7 +62,7 @@ final class CodeFieldView: UIView {
         super.init(frame: .zero)
         backgroundColor = .clear
         field.keyboardType = characters.keyboard
-        field.onPaste = { [weak self] pasted in self?.paste(pasted) }
+        field.onPaste = { [weak self] pasted in self?.insertPasted(pasted) }
         field.frame = bounds
         field.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         field.delegate = self
@@ -90,7 +90,7 @@ final class CodeFieldView: UIView {
         super.didMoveToWindow()
         guard window != nil else { return }
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.window != nil, !self.field.isFirstResponder else { return }
+            guard let self, self.window != nil, self.isEnabled, !self.field.isFirstResponder else { return }
             self.field.becomeFirstResponder()
         }
     }
@@ -102,19 +102,28 @@ final class CodeFieldView: UIView {
     }
 
     /// A paste: a whole pasted code replaces the boxes, a part goes after them.
-    func paste(_ pasted: String) {
+    func insertPasted(_ pasted: String) {
         change(to: characters.pasted(pasted, into: code, length: length))
     }
 
     /// The field shows the normalized code at once (a seventh key on a full
-    /// code leaves the binding as it was, so SwiftUI draws no update).
+    /// code leaves the binding as it was, so SwiftUI draws no update). A key
+    /// or a paste puts the edit menu away.
     private func change(to newCode: String) {
+        menu.dismissMenu()
         show(newCode)
         onChange?(newCode)
     }
 
+    /// Whether the field's Paste would paste now (text on the pasteboard,
+    /// not verifying). It reads nothing from the pasteboard.
+    var canPaste: Bool {
+        field.canPerformAction(#selector(UIResponderStandardEditActions.paste(_:)), withSender: nil)
+    }
+
     /// Shows the edit menu at `point` (in `field`), when the field can paste.
     func showMenu(at point: CGPoint) {
+        guard canPaste else { return }
         menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
     }
 
@@ -146,13 +155,20 @@ extension CodeFieldView: @MainActor UITextFieldDelegate {
         onFocus?(false)
     }
 
+    /// A key goes in as typed. Text that arrives at once (the keyboard's
+    /// `.oneTimeCode` suggestion from Mail or Messages, dictation) goes in as a
+    /// paste, so a whole code replaces the characters typed before it.
     func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
-        isEnabled
+        guard isEnabled else { return false }
+        guard string.count > 1, textField.markedTextRange == nil else { return true }
+        insertPasted(string)
+        return false
     }
 
     /// The caret stays at the end (a hardware keyboard's arrows move it), so a
     /// typed character always goes in the next box.
     func textFieldDidChangeSelection(_ textField: UITextField) {
+        guard textField.markedTextRange == nil else { return }
         let end = textField.endOfDocument
         guard let range = textField.selectedTextRange,
               !range.isEmpty || textField.offset(from: range.start, to: end) != 0 else { return }

@@ -35,30 +35,38 @@ import Testing
     }
 
     /// Aziz, 2026-12-05: a copied code could not be pasted into the boxes. A
-    /// paste goes through ``EmailCodeEntry/pasted(_:into:)``: a whole code in
-    /// the pasted text fills the boxes, whatever was typed before.
+    /// paste goes through ``CodeEntryCharacters/pasted(_:into:length:)``: a
+    /// whole code in the pasted text fills the boxes, whatever was typed before.
     @Test(arguments: [
         ("Your code is fwt-88n", "", "FWT88N"), // the email's line, copied whole
         ("FWT88N", "AB", "FWT88N"),             // a whole code replaces what was typed
         ("88n", "FWT", "FWT88N"),               // part of a code goes after it
         ("fwt", "", "FWT"),                     // part of a code into empty boxes
         ("!!", "FWT", "FWT"),                   // nothing to paste keeps the boxes
+        // More of the email than the code: "ignore" fits six boxes too, but the
+        // code is the word written like one.
+        ("Your code is FWT88N. If you didn't ask for it, you can safely ignore this email.", "", "FWT88N"),
+        ("Your sign-in code\n\nFWTXQN\n\nIt expires in 10 minutes. Please ignore it otherwise.", "", "FWTXQN"),
     ])
-    func pastesFillTheBoxes(pasted: String, current: String, expected: String) {
-        #expect(entry.pasted(pasted, into: current) == expected)
+    func pastesFillTheBoxes(text: String, current: String, expected: String) {
+        #expect(pasted(text, into: current) == expected)
+    }
+
+    private func pasted(_ text: String, into current: String) -> String {
+        entry.characters.pasted(text, into: current, length: entry.length)
     }
 
     /// The step verifies when the code is complete, so a pasted code verifies
     /// at once, as the sixth typed character does.
     @Test func aPastedCodeVerifiesAtOnce() {
-        #expect(entry.isComplete(entry.pasted("Your code is fwt-88n", into: "")))
-        #expect(!entry.isComplete(entry.pasted("fwt", into: "")))
+        #expect(entry.isComplete(pasted("Your code is fwt-88n", into: "")))
+        #expect(!entry.isComplete(pasted("fwt", into: "")))
     }
 
     /// The Mac pairing layout (4 + 4 boxes) takes its code with or without the dash.
     @Test(arguments: [("ABCD-EFGH", "ABCDEFGH"), ("abcd efgh", "ABCDEFGH"), ("Pairing code: ABCD-EFGH", "ABCDEFGH")])
-    func pairingCodesPaste(pasted: String, expected: String) {
-        #expect(CodeEntryCharacters.alphanumeric.pasted(pasted, into: "", length: 8) == expected)
+    func pairingCodesPaste(text: String, expected: String) {
+        #expect(CodeEntryCharacters.alphanumeric.pasted(text, into: "", length: 8) == expected)
     }
 
     @Test func digitOnlyCodesStillWork() {
