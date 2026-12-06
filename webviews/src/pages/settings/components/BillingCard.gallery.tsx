@@ -21,6 +21,8 @@ async function load() {
           onRetry={noop}
           onUpgrade={noop}
           onManageBilling={noop}
+          onBuyCredits={noop}
+          onSharedData={noop}
         />
       </section>
     );
@@ -33,7 +35,11 @@ export default componentEntry<Props>({
   area: "Settings",
   height: 640,
   widths: { narrow: 520, normal: 760 },
-  covers: ["pages/settings/components/BillingCard.tsx", "pages/settings/mockBilling.ts"],
+  covers: [
+    "pages/settings/components/BillingCard.tsx",
+    "pages/settings/components/BillingInference.tsx",
+    "pages/settings/mockBilling.ts",
+  ],
   keywords: ["billing", "plan", "usage", "meters", "payment", "cloud"],
   load,
   styles: () => Promise.all([import("../page.css"), import("../tailwind.css")]),
@@ -55,6 +61,10 @@ export default componentEntry<Props>({
     "at-cap": {
       note: "NEXT Max at capacity: hours and machines at their limit, spend past plan near cap, one read missing.",
       props: { state: "overLimit" },
+    },
+    "inference-credits": {
+      note: "NEXT Plus with Inference & Credits: quotas as a share used, the shared-data multiple, wallets, packs.",
+      props: { state: "inferenceCredits" },
     },
     "signed-out": { note: "No one is signed in: one plain line, no buttons.", props: { state: "signedOut" } },
     loading: { note: "The first read in flight.", props: { state: "loading" } },
