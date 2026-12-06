@@ -29,7 +29,8 @@ struct MobileSiteDataExporterTests {
         return try MobileSiteDataExporter(model: model, currentModel: { isCurrent() ? model : nil },
             page: { _ in page }, identity: { $0 },
             snapshot: { _, page in .init(profileID: BrowserProfileRecord.wireID(for: page.profileID), incognito: incognito, agentsProfile: agentsProfile,
-                url: page.state.url?.absoluteString, navigation: page.state.activeNavigation?.rawValue, isLoading: page.state.isLoading) },
+                url: page.state.url?.absoluteString, navigation: page.state.activeNavigation?.rawValue,
+                documents: page.state.commits, isLoading: page.state.isLoading) },
             readCookies: { _ in try await readCookies() },
             evaluate: { page, script, world, gesture in
                 #expect(world == .isolated)
@@ -71,7 +72,8 @@ struct MobileSiteDataExporterTests {
         let exporter = try MobileSiteDataExporter(model: model, currentModel: { model },
             page: { _ in currentPage }, identity: { $0 },
             snapshot: { _, page in .init(profileID: BrowserProfileRecord.wireID(for: page.profileID), incognito: false, agentsProfile: false,
-                url: page.state.url?.absoluteString, navigation: page.state.activeNavigation?.rawValue, isLoading: page.state.isLoading) },
+                url: page.state.url?.absoluteString, navigation: page.state.activeNavigation?.rawValue,
+                documents: page.state.commits, isLoading: page.state.isLoading) },
             readCookies: { _ in currentPage = self.page(); return [] },
             evaluate: { try await $0.evaluate($1, world: $2, gesture: $3) })
         await #expect(throws: MobileSiteDataExportError.pageChanged) { try await exporter.read(request) }
@@ -95,7 +97,8 @@ struct MobileSiteDataExporterTests {
             snapshot: { _, page in
                 looked()
                 return .init(profileID: BrowserProfileRecord.wireID(for: page.profileID), incognito: false, agentsProfile: false,
-                    url: page.state.url?.absoluteString, navigation: page.state.activeNavigation?.rawValue, isLoading: page.state.isLoading)
+                    url: page.state.url?.absoluteString, navigation: page.state.activeNavigation?.rawValue,
+                    documents: page.state.commits, isLoading: page.state.isLoading)
             },
             readCookies: { _ in try await readCookies() },
             evaluate: { try await $0.evaluate($1, world: $2, gesture: $3) },
