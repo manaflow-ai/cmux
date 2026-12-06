@@ -184,7 +184,7 @@ export const SUBAGENT_NAMES_SESSION = "mock-subagent-names";
 export const SUBAGENT_NAMES_AGENT_ID = "a6ab68f9e2c41d07b";
 export const SUBAGENT_NAMES_TASK = "Watch CI for #33005";
 /// Four background agents in mixed states (Leo, 2026-11-03, watching Claude Code Desktop run agents in
-/// parallel: "yo wtf i want this kind of feature in cmux-next too", then "Tray only, richer").
+/// parallel: "yo i want this kind of feature in cmux-next too", then "Tray only, richer").
 export const PARALLEL_AGENTS_SESSION = "mock-parallel-agents";
 
 export const mockSessions: MockSession[] = [

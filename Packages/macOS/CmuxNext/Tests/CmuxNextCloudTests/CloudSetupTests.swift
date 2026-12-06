@@ -59,6 +59,13 @@ struct CloudSetupTests {
         #expect(await setup.refusal(harness: "claude", model: nil)?.family == "claude")
     }
 
+    /// A Codex login that serves only this Mac is named in the refusal, so a Codex move's sign-in opens Settings > Cloud
+    /// models to turn it on for Cloud rather than starting a second sign-in (2026-12-05).
+    @Test func aCodexLoginThatServesOnlyThisMacIsNamed() async {
+        let setup = CloudSetup(read: { .init(personal: [.init(id: "chatgpt-local", families: ["codex"], servesCloud: false, kind: "chatgpt")], organization: nil) })
+        #expect(await setup.refusal(harness: "codex", model: nil)?.localLogin == true)
+    }
+
     /// A Cloud Claude start goes on the machine's own login (`.claudeMachineLogin`, the app's `.own` start) only when that
     /// machine's live sign-in check passed: no live login, no `.own`, so no launch without a model route (2026-11-29).
     @Test func onlyALiveClaudeLoginChoosesTheMachineLogin() async {

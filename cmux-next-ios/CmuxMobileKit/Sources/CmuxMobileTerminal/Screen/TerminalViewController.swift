@@ -52,8 +52,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// Stack bottom <= the chrome's resting line (safe area or toolbar).
     private var stackRestingLimit: NSLayoutConstraint!
     private var tuiTop: NSLayoutConstraint!
-    /// Embedded: the status bar strip, registered as the top scroll edge container.
-    private let topShelf = UIView()
+    /// Embedded: the strip under TabsKit's top bar, the top scroll edge's container, which shapes the
+    /// system's edge to the bar (`TopBarEdgeShelf`).
+    private let topShelf = TopBarEdgeShelf()
     /// Embedded on iOS 26: the system draws no top scroll edge effect for a
     /// bare container (iOS 27 does), so a gradient fades the scrollback
     /// under the status bar instead.
@@ -448,10 +449,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
         scrollView.delegate = self
         scrollView.contentInsetAdjustmentBehavior = .never
+        // The indicator's insets are the whole of its track (`layoutTerminal`): no safe area on top.
+        scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         scrollView.keyboardDismissMode = .interactive
         scrollView.alwaysBounceVertical = true
         scrollView.indicatorStyle = .white
         scrollView.backgroundColor = .clear
+        // Under TabsKit's bar (`.embedded`) on iOS 27, `topShelf` makes the top one `.automatic`.
         scrollView.topEdgeEffect.style = .soft
         scrollView.bottomEdgeEffect.style = .soft
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -564,6 +568,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         bottomFade.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bottomFade)
         view.addSubview(bottomStack)
+        #if DEBUG
+        // UI tests read every page's dock as it is laid out (`-cmux-dock-probe`, TerminalTabDockUITests).
+        TerminalDockProbe.register(self)
+        #endif
         // The bottom soft edge follows the composer like a system toolbar.
         let edge = UIScrollEdgeElementContainerInteraction()
         edge.scrollView = scrollView
@@ -622,13 +630,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         case .embedded:
             stackRestingLimit = bottomStack.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor)
             tuiTop = tuiClip.topAnchor.constraint(equalTo: view.topAnchor)
-            topShelf.isUserInteractionEnabled = false
+            topShelf.scrollView = scrollView
             topShelf.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(topShelf)
-            let topEdge = UIScrollEdgeElementContainerInteraction()
-            topEdge.scrollView = scrollView
-            topEdge.edge = .top
-            topShelf.addInteraction(topEdge)
             if #unavailable(iOS 27) {
                 statusScrim.isUserInteractionEnabled = false
                 statusScrim.translatesAutoresizingMaskIntoConstraints = false
@@ -899,6 +903,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         registerEdgeEffectScrollView()
         #if DEBUG
         frameLog.start()
+        TerminalDockProbe.install(in: view.window)
         #endif
         startBlankWatch()
         // Back on screen (a tab switch, the grid): output that arrived while
@@ -1459,6 +1464,40 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         if let full = surface.screenText() { parts.append("screenText.lines=\(full.split(separator: "\n", omittingEmptySubsequences: false).count)") }
         return parts.joined(separator: " | ")
+    }
+
+    /// DEBUG: the dock as the page lays it out (`terminal.dock.probe`): its frames, what hides
+    /// it, the views above it that cover it, and what a finger at the key row's and the composer's
+    /// centres would touch (`dock` when it is this page's dock, `offscreen` outside the window, or
+    /// the view that takes the touch instead).
+    var dockProbeLine: String {
+        func r(_ rect: CGRect) -> String { "\(Int(rect.minX)),\(Int(rect.minY)),\(Int(rect.width))x\(Int(rect.height))" }
+        func touch(_ target: UIView) -> String {
+            guard let window = view.window, !target.isHidden else { return "none" }
+            let point = target.convert(CGPoint(x: target.bounds.midX, y: target.bounds.midY), to: window)
+            guard window.bounds.contains(point) else { return "offscreen" }
+            guard let hit = window.hitTest(point, with: nil) else { return "nothing" }
+            return hit.isDescendant(of: bottomStack) ? "dock" : "\(type(of: hit))"
+        }
+        var hidden: [String] = []
+        var node: UIView? = bottomStack
+        while let current = node {
+            if current.isHidden || current.alpha < 0.01 { hidden.append("\(type(of: current))(hidden \(current.isHidden) alpha \(current.alpha))") }
+            node = current.superview
+        }
+        let above = view.subviews.drop { $0 !== bottomStack }.dropFirst()
+            .filter { !$0.isHidden && $0.alpha > 0.01 && $0.frame.intersects(bottomStack.frame) && $0.bounds.width > 2 }
+            .map { "\(type(of: $0))" }
+        return "page=\(model.title) interactive=\(view.isUserInteractionEnabled) axHidden=\(view.accessibilityElementsHidden) "
+            + "stack=\(r(bottomStack.frame)) stackInWindow=\(r(bottomStack.convert(bottomStack.bounds, to: nil))) "
+            + "keyRow=\(r(keyBarClip.frame)) keyRowHidden=\(keyBarClip.isHidden) keyRowAlpha=\(keyBarClip.alpha) "
+            + "composer=\(r(composerHost.view.frame)) composerHidden=\(composerHost.view.isHidden) "
+            + "guide=\(r(keyboardDock.guide.layoutFrame)) view=\(r(view.bounds)) viewInWindow=\(r(view.convert(view.bounds, to: nil))) "
+            + "window=\(view.window != nil) insets=\(Int(embeddedInsets.top)),\(Int(embeddedInsets.bottom)) "
+            + "chromeHidden=\(model.chromeHidden) composerPresented=\(model.composerPresented) coldFrame=\(model.coldFrame != nil) "
+            + "link=\(model.connectionState) tui=\(model.isTUI) keyboardShown=\(keyboardTracker.isShown) "
+            + "touchKeyRow=\(touch(keyBarClip)) touchComposer=\(touch(composerHost.view)) "
+            + "hidden=[\(hidden.joined(separator: " "))] above=[\(above.joined(separator: " "))]"
     }
 
     /// DEBUG diagnostics for the demo timeline.
@@ -2435,10 +2474,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             updateDocument()
         }
         let insets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
+        // The scroll indicator runs from the toolbar's bottom edge to the composer stack's top edge
+        // (`ScrollIndicatorEdges`, T28): a pinned grid's letterbox is the content's own. Every pass.
+        scrollView.runVerticalIndicator(chromeBottom: chromeTop, composerTop: bottomStack.frame.minY)
         if scrollView.contentInset != insets {
             let previousOffset = scrollView.contentOffset.y
             scrollView.contentInset = insets
-            scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
             if following || dragPinsToComposer, !model.isTUI {
                 // Rides the keyboard: the offset changes inside the keyboard's
                 // animation; the surface covers both ends of it.
@@ -3367,12 +3408,53 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         copyMode.exit()
         selection.clear()
         tuiSelection.clear()
-        finder.present(terminalHadFocus: surface.isFirstResponder)
+        if !finder.isActive {
+            findRestore = (composerPresented: model.composerPresented, terminalHadFocus: surface.isFirstResponder)
+            finder.begin()
+            model.findActive = true
+            // The bar stands where the composer stands: a hidden toolbar or a closed composer opens.
+            model.setChromeHidden(false)
+            model.composerPresented = true
+            dockChanged()
+            // The last query, as the Mac's bar keeps it.
+            if !model.findQuery.isEmpty { finder.search(model.findQuery) }
+        }
+        model.findFocusRequest += 1
+    }
+
+    /// What Find took over, to give back when it ends.
+    private var findRestore: (composerPresented: Bool, terminalHadFocus: Bool)?
+
+    /// Hide Find Bar (the bar's close button, Escape): the composer is back in its place, and a
+    /// keyboard the bar's field held goes back to what had it.
+    func dismissFind() {
+        guard finder.isActive else { return }
+        let restore = findRestore
+        findRestore = nil
+        let fieldHadKeyboard = model.findFocused
+        let toTerminal = restore?.terminalHadFocus == true || restore?.composerPresented == false
+        // The terminal takes the keyboard before the field goes: it never dips.
+        if fieldHadKeyboard, toTerminal { focusTerminal() }
+        finder.end()
+        model.findActive = false
+        model.findFocused = false
+        if restore?.composerPresented == false { model.composerPresented = false }
+        dockChanged()
+        if fieldHadKeyboard, !toTerminal { model.focusComposer() }
+    }
+
+    /// Find Next / Find Previous: opens the bar first when it is closed.
+    func findStep(forward: Bool) {
+        guard finder.isActive else { return presentFind() }
+        finder.step(forward: forward)
+    }
+
+    func findQueryChanged(_ query: String) {
+        guard finder.isActive else { return }
+        finder.search(query)
     }
 
     private func installFind() {
-        // On the surface: the find bar's interaction needs a view that can take the keyboard.
-        finder.install(in: surface)
         finder.readRows = { [weak self] in
             guard let self, cell.height > 0 else { return nil }
             let columns = max(1, surface.grid.columns)
@@ -3399,8 +3481,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             return model.isTUI ? tuiHost : scrollView
         }
         finder.reveal = { [weak self] match in self?.revealFindMatch(match) }
-        finder.ended = { [weak self] restoreFocus in
-            if restoreFocus { self?.focusTerminal() }
+        finder.changed = { [weak self] in
+            guard let self else { return }
+            model.findCount = finder.results.matches.count
+            model.findSelected = finder.results.matches.isEmpty ? nil : finder.results.selected
         }
     }
 
@@ -3468,7 +3552,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     /// Select Text… (the page menu): Copy Mode with the cursor's row selected.
     func presentCopyMode() {
-        finder.dismiss()
+        dismissFind()
         tuiSelection.clear()
         copyMode.enter(selectLine: true, terminalHadFocus: surface.isFirstResponder)
     }
@@ -3476,7 +3560,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// The Mac's Toggle Copy Mode (Shift-Cmd-M).
     @objc func toggleCopyMode() {
         guard !copyMode.isActive else { return copyMode.exit() }
-        finder.dismiss()
+        dismissFind()
         tuiSelection.clear()
         copyMode.enter(selectLine: false, terminalHadFocus: surface.isFirstResponder)
     }
@@ -3534,8 +3618,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     // standard responder actions, so the system's own key commands reach the terminal
     // from the surface or the composer.
     override func find(_ sender: Any?) { presentFind() }
-    override func findNext(_ sender: Any?) { finder.step(forward: true, terminalHadFocus: surface.isFirstResponder) }
-    override func findPrevious(_ sender: Any?) { finder.step(forward: false, terminalHadFocus: surface.isFirstResponder) }
+    override func findNext(_ sender: Any?) { findStep(forward: true) }
+    override func findPrevious(_ sender: Any?) { findStep(forward: false) }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(find(_:)) || action == #selector(findNext(_:)) || action == #selector(findPrevious(_:)) {
@@ -3919,6 +4003,34 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 }
 
 #if DEBUG
+/// DEBUG (`-cmux-dock-probe`): one accessibility element in the window whose value is every
+/// terminal page's dock as laid out now (`TerminalViewController.dockProbeLine`), the pages off
+/// screen and out of accessibility too, read by UI tests (TerminalTabDockUITests).
+final class TerminalDockProbe: UIView {
+    static let enabled = CommandLine.arguments.contains("-cmux-dock-probe")
+    private static let pages = NSHashTable<TerminalViewController>.weakObjects()
+
+    static func register(_ page: TerminalViewController) {
+        if enabled { pages.add(page) }
+    }
+
+    static func install(in window: UIWindow?) {
+        guard enabled, let window, !window.subviews.contains(where: { $0 is TerminalDockProbe }) else { return }
+        let probe = TerminalDockProbe(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        probe.isAccessibilityElement = true
+        probe.accessibilityIdentifier = "terminal.dock.probe"
+        probe.accessibilityLabel = "Dock probe"
+        probe.accessibilityTraits = .staticText
+        probe.isUserInteractionEnabled = false
+        window.addSubview(probe)
+    }
+
+    override var accessibilityValue: String? {
+        get { Self.pages.allObjects.map(\.dockProbeLine).joined(separator: " || ") }
+        set {}
+    }
+}
+
 /// DEBUG: how long a terminal page's leave held the main thread for its card
 /// (`viewWillDisappear`), appended as `{"t":SECONDS,"leave_ms":MS}` to `CMUX_MOBILE_PING_LOG`
 /// when set (TerminalLeaveHangUITests reads it beside the main-queue pings).
@@ -4264,6 +4376,9 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         case .changed, .ended:
             tuiPanX = hostLayout.clampPan(tuiPanStartX - pan.translation(in: tuiClip).x)
             applyTUIPlacement()
+            #if DEBUG
+            EdgeSwipeProbe.set("tuiPanX", "\(Int(tuiPanX.rounded()))")
+            #endif
         default:
             break
         }
@@ -4447,6 +4562,18 @@ final class FlingAnimator {
         }
         scrollView.contentOffset.y = y
         if abs(velocity) < 8 { stop() }
+    }
+}
+
+/// What the DEBUG scroll indicator probe measures the thumb against: the toolbar's bottom edge and
+/// the composer stack's top edge as drawn (`ScrollIndicatorEdges`).
+extension TerminalViewController: ScrollIndicatorEdgesSource {
+    var indicatorScrollView: UIScrollView? { scrollView }
+
+    func indicatorEdges(in window: UIWindow) -> (chromeBottom: CGFloat, composerTop: CGFloat)? {
+        guard view.window === window, bottomStack.window === window, !bottomStack.isHidden else { return nil }
+        let probe = MobileKeyboardProbe()
+        return (probe.onScreen(view, in: window).minY + chromeTop, probe.onScreen(bottomStack, in: window).minY)
     }
 }
 #endif

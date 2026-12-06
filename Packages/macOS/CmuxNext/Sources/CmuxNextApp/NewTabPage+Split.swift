@@ -1,3 +1,4 @@
+import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextCompat
@@ -76,8 +77,12 @@ extension NewTabPage {
         page.inputToken = keys
         if let keys { input.attachIncoming(keys) }
         // The page moves to the new pane: its choices act in the pane that shows it now.
+        // A split from a Cloud tab (a Cloud chat, or a machine terminal or machine browser of one): the page's Terminal
+        // and Browser picks open on that machine, in the page's pane, as a New Tab page opened there does (cmux#57249).
+        let cloud = CloudFrontedChats.cloudChat(shownBy: source.selectedTab, services: services)
         var handler = Self.handler(services, cwd: cwd) { [weak services] key, request in
             guard let services, let pane = Self.hosting(key, services, onMachine: machineID) else { return }
+            if let cloud, Self.opensOnCloud(request, chat: cloud, in: pane, services: services, close: closingPage(key, in: pane)) { return }
             Self.replace(key, with: request, cwd: request.cwd ?? cwd, in: pane)
         }
         handler.inputReady = { [weak input] key, token in input?.pageReady(token, key: key) }
@@ -86,19 +91,17 @@ extension NewTabPage {
         // Read the target before showing the split's ratio overrides. Its cached cover was rendered at this size.
         let targetSize = insertion.flatMap { NewTabSparePool.dividerContentSize(in: source, insertion: $0) } ?? split.flatMap { NewTabSparePool.splitContentSize(in: source, zone: $0 == .right ? .right : .bottom) }
         let spare = split != nil && source.daemon.isLocal ? services.newTabSpares.take(for: source.view.window, size: targetSize)?.view : nil
-        // Even split sizing, as a terminal split (PaneHandlers.split), once the store's pane is placed.
-        let sizing = split.flatMap { insertion?.sizing ?? source.workspace?.layoutModel.splitSizingChanges(splitting: source.layoutPaneID, axis: $0 == .right ? .horizontal : .vertical) } ?? []
-        // Shown with the split, in this frame (one spring for the whole chain); sent once the page is placed.
-        let layoutModel = source.workspace?.layoutModel
-        let shownSizing = split == nil ? nil : layoutModel?.showSplitSizing(sizing)
+        let layoutModel = source.workspace?.layoutModel, sizingPolicy = split != nil && insertion == nil ? LayoutSizingCoordinator.splitPolicy(daemon: source.daemon, layoutModel: layoutModel) : nil
+        let sizing = sizingPolicy != nil ? [] : (split.flatMap { insertion?.sizing ?? layoutModel?.splitSizingChanges(splitting: source.layoutPaneID, axis: $0 == .right ? .horizontal : .vertical) } ?? [])
+        let shownSizing = split == nil || sizing.isEmpty ? nil : layoutModel?.showSplitSizing(sizing)
         // A refused or cancelled page: the split's sizing goes, and the held keys go now, not at the hold's own limit.
         let release = { [weak input] in
             if let shownSizing { layoutModel?.cancelSplitSizing(shownSizing) }
             input?.endIncoming(keys, pageMade: false)
         }
         let started = services.agentTabs.openTab(in: source, newTab: (page, handler), spare: spare, select: false, hidden: split == nil, split: split,
-                                                 around: split == nil ? nil : insertion?.around, focuses: focusesPage) { [weak source] key in
-            guard let source else { return }
+                                                 around: split == nil ? nil : insertion?.around, sizing: sizingPolicy, focuses: focusesPage) { [weak source] key in
+            guard let source else { release(); return }
             if let placed {
                 placed(key)
                 input.flushAll()
@@ -133,13 +136,13 @@ extension NewTabPage {
     /// Moves the hidden page `key` to a new pane on `edge` of its pane once the store lists it,
     /// then shows it there and focuses it. A failed move shows it where it is.
     private static func moveToSplit(_ key: String, from source: PaneController, edge: PaneEdge, keys: String?, focuses: Bool) {
-        let services = source.services
-        let machineID = source.daemon.machineID
-        services.registry.track(Task { @MainActor [weak source] in
-            if services.locateTab(key, onMachine: machineID) == nil {
-                for await located in ObservationStream({ services.locateTab(key, onMachine: machineID) != nil }) where located { break }
+        let services = source.services, machineID = source.daemon.machineID, content = source.workspace, previous = content?.pendingCreate
+        let work: ActionWork = Task { @MainActor [weak source] in
+            _ = await previous?.value
+            guard !Task.isCancelled, source != nil, await LayoutSizingCoordinator.waitUntil(timeout: .seconds(15), owner: "NewTabPage.moveToSplit", { source == nil || services.locateTab(key, onMachine: machineID) != nil }),
+                  source != nil, case let (tab, pane)? = services.locateTab(key, onMachine: machineID) else {
+                services.keyRouter.newTabInputCoordinator.endIncoming(keys, pageMade: false); return nil
             }
-            guard case let (tab, pane)? = services.locateTab(key, onMachine: machineID) else { return nil }
             TabMoves.toNewSplit(tab, pane: pane, edge: edge, services: services, keepFocus: !focuses) { moved in
                 let input = services.keyRouter.newTabInputCoordinator
                 // A failed move leaves the page unselected in its pane: the held keys go on now.
@@ -151,6 +154,6 @@ extension NewTabPage {
                 input.flushAll()
             }
             return nil
-        })
+        }; content?.pendingCreate = work; services.registry.track(work)
     }
 }
