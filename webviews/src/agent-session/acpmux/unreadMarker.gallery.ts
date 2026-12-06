@@ -226,16 +226,21 @@ const barArm = (arm: UnreadBarArm) => ({
   experiments: { [unreadBarLook.id]: arm },
 });
 
-/// Messages arrive while the reader is up at the bar: each reply goes through the pane's real
+/// Messages arrive while the reader is up in history: each reply goes through the pane's real
 /// `receive`, as the app's transport sends it. The view never moves (the bar keeps its top within a
-/// pixel), and Jump to latest counts what came ("3 new messages"). The pause between replies paces the
-/// fixture as an agent would; nothing waits on it.
+/// pixel), and Jump to latest counts what came ("3 new messages"). The reader scrolls up first: a
+/// reader who sees the latest message follows new replies in every scroller, by design. The pause
+/// between replies paces the fixture as an agent would; nothing waits on it.
 const ARRIVALS = 3;
 const arrivals: Play = async (ctx) => {
   await landed(ctx);
   const view = ctx.document.defaultView!;
   const bridge = (view as unknown as { cmuxAcpmuxBridge?: { receive(snapshot: unknown): void } }).cmuxAcpmuxBridge;
   if (!bridge) throw new Error("the pane has no bridge");
+  const scroller = ctx.document.querySelector<HTMLElement>(".acpmux-scroll");
+  if (!scroller) throw new Error("no transcript scroller");
+  scroller.scrollTop = Math.max(0, scroller.scrollTop - 160);
+  await ctx.waitFor(() => ctx.document.querySelector(JUMP_LATEST_SHOWN));
   const bar = () => ctx.document.querySelector(".cv-since")?.getBoundingClientRect().top;
   const before = bar();
   let rows = [...fewNew.rows];
