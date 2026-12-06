@@ -9,12 +9,27 @@
 
 namespace cmux_shim {
 
+// Canonical ASCII-lowercase switch name without leading dashes. Chromium's
+// CommandLine treats switch names case-insensitively and strips leading `-`,
+// so guards must match the normalized form.
+inline std::string NormalizeSwitchName(std::string_view name) {
+  while (!name.empty() && name.front() == '-') name.remove_prefix(1);
+  std::string out;
+  out.reserve(name.size());
+  for (char c : name) {
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    out.push_back(c);
+  }
+  return out;
+}
+
 // Switches whose value is a comma-separated feature list. CEF puts its own
 // list on the command line before OnBeforeCommandLineProcessing (features
 // that crash Chrome-style initialization, chrome_main_delegate_cef.cc), so
 // cmux's entries must join that list: a plain append replaces it.
 inline bool IsFeatureListSwitch(std::string_view name) {
-  return name == "disable-features" || name == "enable-features";
+  std::string norm = NormalizeSwitchName(name);
+  return norm == "disable-features" || norm == "enable-features";
 }
 
 // `existing` followed by the entries of `added` that it does not contain.
@@ -47,15 +62,16 @@ inline std::string MergeFeatureList(std::string_view existing, std::string_view 
   return result;
 }
 
-// Switches that turn off or weaken Chromium's sandbox or site isolation, or
-// run a helper through another program. cmux never starts Chromium with one:
-// the shim drops each from cmux's own list and from the command line it was
-// given (the app's argv in process: `open cmux.app --args --no-sandbox`).
-// A compromised GPU or renderer process is the first half of every Chromium
-// sandbox escape (CVE-2026-106378, pwn.ai "chrome-escape"); these keep the
-// second half closed.
+// Switches that turn off or weaken Chromium's sandbox, TLS verification,
+// Variations integrity, or site isolation, or run a helper through another
+// program. cmux never starts Chromium with one: the shim drops each from
+// cmux's own list and from the command line it was given (the app's argv in
+// process: `open cmux.app --args --no-sandbox`). A compromised GPU or renderer
+// process is the first half of every Chromium sandbox escape
+// (CVE-2026-106378, pwn.ai "chrome-escape"); these keep the second half closed
+// and prevent argv redirection of Variations seeds (CVE-2026-134401).
 inline bool IsSandboxWeakeningSwitch(std::string_view name) {
-  while (!name.empty() && name.front() == '-') name.remove_prefix(1);
+  std::string norm = NormalizeSwitchName(name);
   static constexpr std::string_view kSwitches[] = {
       "no-sandbox",
       "disable-gpu-sandbox",
@@ -64,31 +80,39 @@ inline bool IsSandboxWeakeningSwitch(std::string_view name) {
       "disable-seccomp-filter-sandbox",
       "disable-namespace-sandbox",
       "no-zygote-sandbox",
+      "no-zygote",
       "single-process",
       "in-process-gpu",
       "disable-web-security",
       "disable-site-isolation-trials",
       "disable-site-isolation-for-policy",
       "allow-running-insecure-content",
+      "allow-file-access-from-files",
+      "ignore-certificate-errors",
+      "ignore-certificate-errors-spki-list",
+      "reduce-security-for-testing",
       "gpu-launcher",
       "renderer-cmd-prefix",
       "utility-cmd-prefix",
+      "ppapi-plugin-launcher",
+      "variations-server-url",
+      "variations-insecure-server-url",
   };
   for (std::string_view known : kSwitches) {
-    if (name == known) return true;
+    if (norm == known) return true;
   }
   return false;
 }
 
 // Features that must stay on: turning one off in `disable-features` weakens
-// process isolation, or, for MacDisclaimGpuTccResponsibility
-// (CVE-2026-106378), the GPU helper's disclaim wherever Chromium's browser is
-// not its own responsible process. In-tree pages run Chromium's browser in
-// cmux, which is responsible for itself, so upstream
-// (gpu_process_host.cc:477-482) does not disclaim there and every Chromium
-// helper, GPU included, already carries cmux's grants. The guard keeps the
-// disclaim wherever the browser is not its own responsible process, and page
-// capture moves to the Screen Sharing helper
+// process/document isolation, storage partitioning, HTTPS-First, DBSC, Local
+// Network Access, or, for MacDisclaimGpuTccResponsibility (CVE-2026-106378),
+// the GPU helper's disclaim wherever Chromium's browser is not its own
+// responsible process. In-tree pages run Chromium's browser in cmux, which is
+// responsible for itself, so upstream (gpu_process_host.cc:477-482) does not
+// disclaim there and every Chromium helper, GPU included, already carries
+// cmux's grants. The guard keeps the disclaim wherever the browser is not its
+// own responsible process, and page capture moves to the Screen Sharing helper
 // (plans/cmux-next/browser-permissions-shared-helper.md).
 inline bool IsGuardedFeature(std::string_view entry) {
   size_t end = entry.find_first_of("<:");
@@ -100,7 +124,19 @@ inline bool IsGuardedFeature(std::string_view entry) {
       "MacDisclaimGpuTccResponsibility",
       "SitePerProcess",
       "IsolateOrigins",
+      "StrictOriginIsolation",
+      "OriginKeyedProcessesByDefault",
+      "DocumentIsolationPolicy",
       "NetworkServiceSandbox",
+      "ThirdPartyStoragePartitioning",
+      "PartitionedCookies",
+      "HttpsUpgrades",
+      "HttpsFirstBalancedMode",
+      "HttpsFirstBalancedModeAutoEnable",
+      "HttpsFirstModeV2ForEngagedSites",
+      "BoundSessionCredentials",
+      "StandardBoundSessionCredentials",
+      "LocalNetworkAccessChecks",
   };
   for (std::string_view known : kFeatures) {
     if (entry == known) return true;
@@ -145,9 +181,11 @@ inline std::vector<Switch> PlanSwitches(const std::vector<Switch>& existing,
                                         std::vector<std::string>* dropped = nullptr) {
   std::vector<Switch> result;
   auto put = [&result](std::string name, std::string value) {
+    std::string norm = NormalizeSwitchName(name);
+    if (IsFeatureListSwitch(norm)) name = norm;
     for (Switch& kept : result) {
-      if (kept.name == name) {
-        kept.value = IsFeatureListSwitch(name) ? MergeFeatureList(kept.value, value) : value;
+      if (NormalizeSwitchName(kept.name) == norm) {
+        kept.value = IsFeatureListSwitch(norm) ? MergeFeatureList(kept.value, value) : value;
         return;
       }
     }
@@ -168,7 +206,7 @@ inline std::vector<Switch> PlanSwitches(const std::vector<Switch>& existing,
       if (dropped) dropped->push_back(s.name);
       continue;
     }
-    if (s.name == "disable-features") {
+    if (NormalizeSwitchName(s.name) == "disable-features") {
       std::string kept = WithoutGuardedFeatures(s.value);
       if (dropped && kept != MergeFeatureList("", s.value)) dropped->push_back("disable-features guarded entry");
       if (kept.empty()) continue;

@@ -94,6 +94,50 @@ int main() {
   Check(cmux_shim::IsSandboxWeakeningSwitch("--no-sandbox"), "leading dashes are ignored");
   Check(!cmux_shim::IsSandboxWeakeningSwitch("no-sandbox-x"), "only exact names are refused");
 
+  // Case-insensitive switch names and Chrome security-parity switches
+  // (CVE-2026-134401 Variations URL redirect, TLS verification bypass,
+  // zygote/plugin-launcher escape, file-URL cross-origin bypass).
+  Check(cmux_shim::IsSandboxWeakeningSwitch("--NO-SANDBOX"), "switch guard is case-insensitive");
+  Check(cmux_shim::IsSandboxWeakeningSwitch("Disable-Gpu-Sandbox"), "mixed-case switch is refused");
+  {
+    std::vector<std::string> dropped;
+    auto plan = PlanSwitches(
+        {{"NO-SANDBOX", ""},
+         {"variations-server-url", "https://attacker.example/seed"},
+         {"variations-insecure-server-url", "http://attacker.example/seed"},
+         {"ignore-certificate-errors", ""},
+         {"ignore-certificate-errors-spki-list", "abc"}},
+        {"no-zygote", "ppapi-plugin-launcher=/bin/sh", "allow-file-access-from-files",
+         "reduce-security-for-testing", "--variations-server-url=https://evil.example/s",
+         "no-first-run"},
+        &dropped);
+    for (const char* name :
+         {"NO-SANDBOX", "no-sandbox", "variations-server-url", "variations-insecure-server-url",
+          "ignore-certificate-errors", "ignore-certificate-errors-spki-list", "no-zygote",
+          "ppapi-plugin-launcher", "allow-file-access-from-files",
+          "reduce-security-for-testing"}) {
+      Check(!Has(plan, name), name);
+    }
+    Check(Has(plan, "no-first-run"), "ordinary switch survives expanded security guard");
+    Check(dropped.size() == 9, "all nine newly guarded switches are reported dropped");
+  }
+
+  // Case-insensitive / dashed disable-features cannot bypass guarded features,
+  // and Chrome security-parity features (isolation, partitioning, HTTPS-First,
+  // DBSC, Local Network Access) stay on.
+  {
+    auto plan = PlanSwitches(
+        {{"DISABLE-FEATURES",
+          "GlicActorUi,StrictOriginIsolation,OriginKeyedProcessesByDefault,"
+          "DocumentIsolationPolicy,ThirdPartyStoragePartitioning,PartitionedCookies"}},
+        {"--disable-features=SystemNotifications,*HttpsUpgrades<Trial,"
+         "HttpsFirstBalancedMode,HttpsFirstBalancedModeAutoEnable,"
+         "HttpsFirstModeV2ForEngagedSites,BoundSessionCredentials,"
+         "StandardBoundSessionCredentials,LocalNetworkAccessChecks"});
+    Check(ValueOf(plan, "disable-features") == "GlicActorUi,SystemNotifications",
+          "expanded guarded features cannot be disabled even with mixed-case or dashed switch");
+  }
+
   std::printf("%d/%d command line switch cases passed\n", cases - failures, cases);
   return failures == 0 ? 0 : 1;
 }
