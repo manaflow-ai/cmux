@@ -6117,6 +6117,8 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
           KEY: ${{ needs.tree-preflight.outputs.key }}
         run: |
@@ -6254,6 +6256,8 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/cmux_tui_channel_keeper.py drive --point-only --limit 300
 
@@ -6309,6 +6313,8 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
           KEY: ${{ needs.tree-preflight.outputs.key }}
         run: scripts/ci/cmux-tui-point-channel.sh feat-cmux-next "$KEY"
@@ -6325,6 +6331,8 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/cmux_tui_channel_keeper.py drive --point-only --limit 300
 
@@ -6376,6 +6384,8 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
           KEY: ${{ needs.tree-preflight.outputs.key }}
         run: scripts/ci/cmux-tui-point-channel.sh windows-feat-cmux-next "$KEY"

@@ -17,6 +17,7 @@ pub mod config_ring;
 pub mod hybrid;
 pub mod linux_release;
 pub mod patch_bundle;
+pub mod upgrade_ratchet;
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -59,6 +60,11 @@ struct Signature {
 /// Constant-time equality over byte strings (key ids and digests).
 pub fn ct_eq(left: &str, right: &str) -> bool {
     verify_slices_are_equal(left.as_bytes(), right.as_bytes()).is_ok()
+}
+
+/// Constant-time equality over raw byte slices (e.g. 32-byte digests).
+pub fn ct_eq_bytes(left: &[u8], right: &[u8]) -> bool {
+    verify_slices_are_equal(left, right).is_ok()
 }
 
 /// The exact payload bytes of the envelope `body` when a `keys` signature covers them; else
