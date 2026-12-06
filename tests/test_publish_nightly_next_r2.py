@@ -904,6 +904,23 @@ class ReadbackTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "serves"):
             self.upload_storing(b"the built dmg", public=3)
 
+    def test_a_transient_readback_failure_is_retried(self) -> None:
+        calls = 0
+
+        def fake_run(args, *rest, **kwargs):
+            nonlocal calls
+            if "--download-to" in args:
+                calls += 1
+                if calls == 1:
+                    raise subprocess.CalledProcessError(1, args)
+                Path(args[args.index("--download-to") + 1]).write_bytes(b"the built dmg")
+            return subprocess.CompletedProcess(args, 0)
+
+        with mock.patch.object(r2.subprocess, "run", fake_run), \
+                mock.patch.dict(os.environ, {"CMUX_R2_VERIFICATION_RETRY_DELAY": "0"}):
+            self.assertIn("SHA-256", r2.upload_one(self.path))
+        self.assertEqual(calls, 2)
+
     def test_a_failed_readback_fails(self) -> None:
         def fake_run(args, *rest, **kwargs):
             if "--download-to" in args:
