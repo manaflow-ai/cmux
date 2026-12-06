@@ -163,7 +163,7 @@ extension CMUXCLI {
                 ),
                 reason
             )
-            FileHandle.standardError.write(Data((warning + "\n").utf8))
+            cliWriteStderr(warning + "\n")
         }
         printV2Payload(
             payload,
@@ -408,7 +408,7 @@ extension CMUXCLI {
             localized: "cli.send.hint.usePaste",
             defaultValue: "hint: each newline was typed as Enter; for large multi-line text use cmux send --paste or cmux paste to deliver it as one paste"
         )
-        FileHandle.standardError.write(Data((hint + "\n").utf8))
+        cliWriteStderr(hint + "\n")
     }
 
     static var sendHelp: String {
