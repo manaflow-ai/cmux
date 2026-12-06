@@ -16,19 +16,31 @@ use tokio::runtime::Runtime;
 
 mod browser;
 mod classic_leftovers;
+mod close_landing;
 mod link_side;
+mod send_outbox;
 mod terminal_chat;
 mod terminal_prediction;
 mod vnc;
+mod workspaces_list;
 
 pub use browser::{BrowserFrame, BrowserObserver, BrowserStats, BrowserStream};
 pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover};
+pub use close_landing::{ClosedTabPlace, close_landing_tab};
 pub use link_side::{LinkOpenSide, link_open_side};
+pub use send_outbox::{
+    OutboxChange, OutboxPlan, OutboxRow, SendFailure, SendFailureKind, SendOutbox, WAIT_LIMIT_MS,
+};
 pub use terminal_chat::{
     TabFace, TerminalChatCandidate, TerminalChatFaces, TerminalChatFacts, TerminalChatSwap,
 };
 pub use terminal_prediction::{PredictedGlyph, PredictionLayout, TerminalPrediction};
 pub use vnc::{VncJsonError, vnc_json};
+pub use workspaces_list::{
+    ListDocReply, ListFrame, ListIndexPath, ListItemMove, ListMac, ListMacState, ListRow, ListRowInput,
+    ListRowKind, ListRowValue, ListSection, ListSectionKind, ListSectionMove, ListStructure, ListValueChange,
+    ListView, WorkspacesListError, WorkspacesListStore,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -115,6 +127,104 @@ impl From<cmux_mobile_link::LinkPath> for LinkPath {
             cmux_mobile_link::LinkPath::TurnTls => Self::TurnTls,
             cmux_mobile_link::LinkPath::HttpsRelay => Self::HttpsRelay,
             cmux_mobile_link::LinkPath::NoPath => Self::NoPath,
+        }
+    }
+}
+
+/// The path as a person names it (`cmux_mobile_link::link_report::PathLabel`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LinkPathLabel {
+    /// Peer to peer on this network.
+    DirectLan,
+    /// Peer to peer across the internet.
+    DirectInternet,
+    /// Peer to peer over a tailnet address.
+    DirectTailnet,
+    Turn,
+    TurnTls,
+    HttpsRelay,
+    NoPath,
+}
+
+impl From<cmux_mobile_link::link_report::PathLabel> for LinkPathLabel {
+    fn from(value: cmux_mobile_link::link_report::PathLabel) -> Self {
+        use cmux_mobile_link::link_report::PathLabel;
+        match value {
+            PathLabel::DirectLan => Self::DirectLan,
+            PathLabel::DirectInternet => Self::DirectInternet,
+            PathLabel::DirectTailnet => Self::DirectTailnet,
+            PathLabel::Turn => Self::Turn,
+            PathLabel::TurnTls => Self::TurnTls,
+            PathLabel::HttpsRelay => Self::HttpsRelay,
+            PathLabel::None => Self::NoPath,
+        }
+    }
+}
+
+/// The kind of address at one end of the route, in ICE's terms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LinkCandidateKind {
+    Host,
+    ServerReflexive,
+    PeerReflexive,
+    Relay,
+    Tailnet,
+}
+
+impl From<cmux_mobile_link::link_report::CandidateKind> for LinkCandidateKind {
+    fn from(value: cmux_mobile_link::link_report::CandidateKind) -> Self {
+        use cmux_mobile_link::link_report::CandidateKind;
+        match value {
+            CandidateKind::Host => Self::Host,
+            CandidateKind::ServerReflexive => Self::ServerReflexive,
+            CandidateKind::PeerReflexive => Self::PeerReflexive,
+            CandidateKind::Relay => Self::Relay,
+            CandidateKind::Tailnet => Self::Tailnet,
+        }
+    }
+}
+
+/// One snapshot of a link (`LinkHandle::report`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinkReport {
+    pub transport: Transport,
+    pub path: LinkPathLabel,
+    pub local_candidate: Option<LinkCandidateKind>,
+    pub remote_candidate: Option<LinkCandidateKind>,
+    pub rtt_millis: Option<u32>,
+    pub rtt_p50_millis: Option<u32>,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+    /// Bytes per second over the last five whole seconds.
+    pub send_bytes_per_second: u64,
+    pub receive_bytes_per_second: u64,
+    /// Keystroke to its echo: the latest, the median of the last 32, and how many were timed.
+    pub echo_millis: Option<u32>,
+    pub echo_p50_millis: Option<u32>,
+    pub echo_samples: u64,
+}
+
+impl From<cmux_mobile_link::link_report::LinkReport> for LinkReport {
+    fn from(report: cmux_mobile_link::link_report::LinkReport) -> Self {
+        let transport = match report.transport {
+            "webrtc" => Transport::WebRtc,
+            "tailnet" => Transport::Tailnet,
+            _ => Transport::WireGuard,
+        };
+        Self {
+            transport,
+            path: report.path.into(),
+            local_candidate: report.candidates.local.map(Into::into),
+            remote_candidate: report.candidates.remote.map(Into::into),
+            rtt_millis: report.rtt_ms,
+            rtt_p50_millis: report.rtt_p50_ms,
+            bytes_sent: report.bytes_sent,
+            bytes_received: report.bytes_received,
+            send_bytes_per_second: report.send_bps,
+            receive_bytes_per_second: report.receive_bps,
+            echo_millis: report.echo_ms,
+            echo_p50_millis: report.echo_p50_ms,
+            echo_samples: report.echo_samples,
         }
     }
 }
@@ -287,6 +397,8 @@ pub struct LinkHandle {
     path: tokio::sync::watch::Receiver<cmux_mobile_link::LinkPath>,
     /// A direct path's peer address (`peer_scope`).
     peer: cmux_mobile_link::dial::PeerAddr,
+    /// The route's candidate types (`report`).
+    route: cmux_mobile_link::link_report::RouteWatch,
     watcher: Mutex<Option<tokio::task::JoinHandle<()>>>,
     timeline: Timeline,
     session_id: String,
@@ -500,6 +612,20 @@ impl LinkHandle {
 
     pub fn is_closed(&self) -> bool {
         self.link.is_closed()
+    }
+
+    /// What the link travels on right now, for Settings → Connection and the terminal's debug
+    /// overlay: the path as a person names it, the candidate types at each end, the round trip,
+    /// recent throughput and keystroke-to-echo latency (`cmux_mobile_link::link_report`). Cheap:
+    /// poll it once a second while it is on screen.
+    pub fn report(&self) -> LinkReport {
+        let report = self.link.report(
+            self.transport.into(),
+            *self.path.borrow(),
+            *self.peer.borrow(),
+            *self.route.borrow(),
+        );
+        report.into()
     }
 
     /// Milliseconds since the link last received any frame from the Mac.
@@ -928,6 +1054,7 @@ async fn connect_on(
         transport,
         path: connected.path,
         peer: connected.peer,
+        route: connected.route,
         watcher: Mutex::new(Some(watcher)),
         timeline,
         session_id: connected.session_id,

@@ -207,6 +207,8 @@ export function handleCmuxCommand(
       note: fresh ? undefined : (text) => directClient.current?.notice(text),
       t: (key, values) => t(key, values),
     });
+  // `/try …` likewise: the agent runs `cmux app try …` on this Mac (appTryCommand.ts).
+  if (command.action === "appTry") return CMUX_PASS_THROUGH;
   // GUI-native commands are available even when a harness does not advertise an ACP command.
   // Arguments keep the harness form useful (`/model opus`, `/plan explain`). New Tab has no chat
   // to act on yet, so there they go to the harness as typed.
@@ -311,7 +313,7 @@ export function handleCmuxCommand(
     if (!target) return t("composer.cmuxContinueUnknown");
     setContinuing(false);
     // Forks in place where the chat can (`chat.switchModel`, Leo 2026-11-11: "stop asking so much
-    // bullshit"); Continue In…'s review only where it cannot.
+    // nonsense"); Continue In…'s review only where it cannot.
     ignoreFailure(
       callNative(switchForks(snapshot) ? "chat.switchModel" : "chat.handoff.prepare", { harness: target.id }),
     );

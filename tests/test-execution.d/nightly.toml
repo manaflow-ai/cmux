@@ -2,10 +2,6 @@
 # scripts/ci/test_execution_registry.py says how the registry is split and read.
 
 [[test]]
-path = "tests/test_nightly_admission_receipt.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_nightly_artifact_alias.py"
 lane = "linux-guard"
 
@@ -128,10 +124,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_lint_fix_forward.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_linux_admission.py"
 lane = "linux-guard"
 
 [[test]]
@@ -468,6 +460,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_stop_if_publish_doomed.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_tree_marker_cutoff.py"
 lane = "linux-guard"
 
 [[test]]

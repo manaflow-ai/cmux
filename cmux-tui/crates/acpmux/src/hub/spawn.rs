@@ -99,6 +99,8 @@ impl Hub {
         }
         if let Some(id) = session_id {
             params.set("sessionId", json!(id));
+        } else if let Some(rules) = crate::context_inventory::new_session_rules(meta, profile) {
+            crate::context_inventory::send_session_rules(&mut params, rules);
         }
         params
     }
@@ -306,10 +308,7 @@ impl Hub {
         }
         // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
         // here from who created it, after the session env: never a profile's or request's.
-        crate::sr2_priority::mark(
-            &mut p.env,
-            meta.created_by.as_ref().is_some_and(|c| c.kind == crate::store::CreatorKind::Person),
-        );
+        crate::sr2_priority::mark(&mut p.env, super::host_level::sr2_person(meta));
         // A remote-origin chat with no answer of its own (a phone or Web client started it; one
         // another Mac's daemon started carries that Mac's, `cmux_tools_answer.rs`) gets none of
         // cmux's servers (`agent_tools::left_out`), and its person's own `cmux` entry gets `off`.
@@ -459,9 +458,11 @@ impl Hub {
             self.apply_route(meta, forking, profile, &mut p.env).await?
         };
         // Codex on a cmux Cloud machine: the image's own-or-team rule, as its launcher applies it
-        // (codex_cloud_auth.rs). A bound route or the owner's credential owns the provider instead.
+        // (codex_cloud_auth.rs). A bound route or the owner's credential owns the provider instead,
+        // and so does a gateway launcher (`sr2 codex app-server`): it signs in and routes itself.
         if !direct
             && crate::codex_app_server::is_profile_launch(&p.argv)
+            && !crate::codex_app_server::is_profile_launcher(&p.argv)
             && !p.env.contains_key(crate::routes::NAME_KEY)
         {
             let env = p.env.clone();
@@ -875,7 +876,10 @@ impl Hub {
             // Validate every executable after expansion and launcher
             // substitution. The Codex bridge replaces argv0 with CODEX_PATH
             // inside `harness_command`, so freeze that final program too.
-            if crate::codex_app_server::is_profile_launch(&p.argv) {
+            // A gateway launcher (`sr2 codex app-server`) runs as itself: `CODEX_PATH` is unused.
+            if crate::codex_app_server::is_profile_launch(&p.argv)
+                && !crate::codex_app_server::is_profile_launcher(&p.argv)
+            {
                 if let Some(program) = p.env.get_mut("CODEX_PATH").filter(|p| !p.is_empty()) {
                     *program = super::resolve::remote_executable(program)?;
                     super::resolve::refuse_remote_cwd_executable(program, &meta.cwd)?;

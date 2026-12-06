@@ -6,6 +6,7 @@ scripts/cmux-next checks and a small CmuxNext package, then pushes to a bare
 `origin` through the real `git push`, so the installed trusted hook copy is what
 runs. The base already carries a `try!` (base debt): only what a push adds counts.
 """
+import codecs
 import contextlib
 import importlib.util
 import io
@@ -262,6 +263,9 @@ class PrePushGateTests(unittest.TestCase):
             "scripts/normalize-pbxproj.py",
             "scripts/webviews_bun_version.py",
             "scripts/swift_source_mask.py",
+            # The profanity phase's check and its word list (checks-copy-inputs).
+            "scripts/check-profanity.py",
+            "scripts/profanity",
             # The What's New validator the highlights layer runs (origin/feat-cmux-next's copy for the hook).
             "scripts/whats-new/digest.py",
             "scripts/whats-new/validate.py",
@@ -331,6 +335,18 @@ class PrePushGateTests(unittest.TestCase):
         self.assertIn("python3 -I -m unittest discover -s scripts/cmux-next/tests -p 'test_perf_cron*.py'",
                       result.stderr, "must say how to run them")
 
+    def test_the_hook_refuses_a_profane_line_in_its_own_phase(self):
+        # CLAUDE.md: no profanity in code, comments or commit messages. The checks copy's check-profanity.py judges the
+        # push's net added lines; the word is ROT13 here so this file passes the check.
+        self.write("docs/notes.md", "this is " + codecs.decode("fuvg", "rot13") + "\n")
+        self.commit("notes")
+
+        result = self.push()
+
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("pre-push: refused in profanity", result.stderr)
+        self.assertIn("docs/notes.md:1:", result.stdout + result.stderr)
+
     def test_the_hook_names_each_phase_time_and_what_to_do_next(self):
         # 2026-11-09 (push-reliability): pushes took 34-98 s, and an agent could not tell a slow hook from a slow
         # git or GitHub. The hook prints each phase's time and its total, then says what a failure after it means.
@@ -342,7 +358,7 @@ class PrePushGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         times = [line for line in result.stderr.splitlines() if line.startswith("pre-push: hook times: ")]
         self.assertEqual(len(times), 1, result.stderr)
-        for phase in ("fast-tier", "web-lint", "cmux-next-gate", "base-merge-warning", "total"):
+        for phase in ("fast-tier", "profanity", "web-lint", "cmux-next-gate", "base-merge-warning", "total"):
             self.assertIn(phase, times[0])
         self.assertIn("a failure after this line is git or GitHub", result.stderr)
         self.assertIn("Retry a failed push", result.stderr)
@@ -3689,6 +3705,49 @@ class DeferredCiLayersTests(unittest.TestCase):
                 found = gate.gate(repo, base, head, {"scanners", "ast-grep", "swiftlint"}, False)
             self.assertEqual(found, [])
             built.assert_not_called()  # a run whose every tree check is deferred builds no tree
+
+
+class ScratchTreeIndexTests(unittest.TestCase):
+    def test_the_scratch_index_reuses_blobs_from_each_requested_revision(self):
+        gate = load_gate_tools()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            git_fixture_env.init_repo(repo)
+            env = git_fixture_env.fixture_env()
+
+            def git(tree, *args):
+                return subprocess.run(["git", "-C", str(tree), *args], env=env, check=True,
+                                      capture_output=True).stdout
+
+            (repo / ".gitignore").write_text("/ignored.txt\n")
+            (repo / "check script.sh").write_text("base script\n")
+            (repo / "deleted.swift").write_text("base source\n")
+            git(repo, "add", "-A")
+            git(repo, "-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture",
+                "commit", "--quiet", "-m", "base")
+            base = git(repo, "rev-parse", "HEAD").decode().strip()
+            (repo / "check script.sh").write_text("new script\n")
+            (repo / "deleted.swift").unlink()
+            (repo / "new\tsource.swift").write_text("new source\n")
+            (repo / "ignored.txt").write_text("present but excluded from the scratch index\n")
+            git(repo, "add", "-A")
+            git(repo, "add", "-f", "ignored.txt")
+            git(repo, "-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture",
+                "commit", "--quiet", "-m", "head")
+            head = git(repo, "rev-parse", "HEAD").decode().strip()
+
+            tree = root / "scan"
+            gate.write_tree(repo, tree, {".gitignore": base, "check script.sh": base, "deleted.swift": head,
+                                         "new\tsource.swift": head, "ignored.txt": head})
+
+            self.assertEqual(git(tree, "ls-files", "-z"), b".gitignore\0check script.sh\0new\tsource.swift\0")
+            self.assertEqual(git(tree, "show", ":check script.sh"), b"base script\n")
+            self.assertEqual(git(tree, "show", ":new\tsource.swift"), b"new source\n")
+            self.assertEqual(git(tree, "ls-files", "--stage", "--", "check script.sh").split()[0], b"100755")
+            self.assertFalse((tree / "deleted.swift").exists())
+            self.assertTrue((tree / "ignored.txt").is_file())
+            self.assertIn(b"count: 0\n", git(tree, "count-objects", "-v"))
 
 
 class StaleInstallTests(unittest.TestCase):

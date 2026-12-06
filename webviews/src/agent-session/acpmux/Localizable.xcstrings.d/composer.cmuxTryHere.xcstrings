@@ -2,133 +2,133 @@
   "sourceLanguage" : "en",
   "strings" : {
     "composer.cmuxTryHere" : {
-      "comment" : "Agent pane: inline refusal for /try in a Cloud chat or a New Tab that starts in the Cloud: `cmux try` runs on this Mac",
+      "comment" : "Agent pane: why /try is refused in a chat that runs on a Cloud machine or another computer: `cmux app try` changes the cmux app on this Mac",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يعمل /try على هذا الـ Mac: استخدمه في محادثة على هذا الـ Mac، أو شغّل cmux try في طرفية هنا"
+            "value" : "‏/try يغيّر cmux على هذا الحاسوب. استخدمه في محادثة تعمل هنا."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try radi na ovom Macu: koristite ga u razgovoru na ovom Macu ili pokrenite cmux try u terminalu ovdje"
+            "value" : "/try mijenja cmux na ovom računaru. Koristite ga u chatu koji radi ovdje."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try kører på denne Mac: brug den i en chat på denne Mac, eller kør cmux try i en terminal her"
+            "value" : "/try ændrer cmux på denne computer. Brug den i en chat, der kører her."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try läuft auf diesem Mac: nutze es in einem Chat auf diesem Mac oder führe cmux try hier in einem Terminal aus"
+            "value" : "/try ändert cmux auf diesem Computer. Nutze es in einem Chat, der hier läuft."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try runs on this Mac: use it in a chat on this Mac, or run cmux try in a terminal here"
+            "value" : "/try changes cmux on this computer. Use it in a chat that runs here."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try se ejecuta en este Mac: úsalo en un chat de este Mac o ejecuta cmux try en una terminal aquí"
+            "value" : "/try cambia cmux en este ordenador. Úsalo en un chat que se ejecute aquí."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try s'exécute sur ce Mac : utilisez-le dans une discussion sur ce Mac, ou lancez cmux try dans un terminal ici"
+            "value" : "/try modifie cmux sur cet ordinateur. Utilisez-le dans une discussion qui s'exécute ici."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try funziona su questo Mac: usalo in una chat su questo Mac o esegui cmux try in un terminale qui"
+            "value" : "/try modifica cmux su questo computer. Usalo in una chat che gira qui."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try はこの Mac で実行されます: この Mac のチャットで使うか、ここのターミナルで cmux try を実行してください"
+            "value" : "/try はこのコンピュータの cmux を変更します。ここで動いているチャットで使ってください。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try ដំណើរការលើ Mac នេះ៖ ប្រើវាក្នុងការជជែកលើ Mac នេះ ឬដំណើរការ cmux try ក្នុង terminal នៅទីនេះ"
+            "value" : "/try ផ្លាស់ប្ដូរ cmux នៅលើកុំព្យូទ័រនេះ។ ប្រើវានៅក្នុងការជជែកដែលដំណើរការនៅទីនេះ។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try는 이 Mac에서 실행됩니다: 이 Mac의 채팅에서 사용하거나 여기 터미널에서 cmux try를 실행하세요"
+            "value" : "/try는 이 컴퓨터의 cmux를 바꿉니다. 여기서 실행되는 채팅에서 사용하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try kjører på denne Macen: bruk den i en chat på denne Macen, eller kjør cmux try i en terminal her"
+            "value" : "/try endrer cmux på denne datamaskinen. Bruk den i en chat som kjører her."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try działa na tym Macu: użyj go w czacie na tym Macu albo uruchom cmux try w terminalu tutaj"
+            "value" : "/try zmienia cmux na tym komputerze. Użyj go w czacie działającym tutaj."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try roda neste Mac: use-o em um chat neste Mac ou execute cmux try em um terminal aqui"
+            "value" : "/try altera o cmux neste computador. Use-o em um chat que roda aqui."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try работает на этом Mac: используйте его в чате на этом Mac или выполните cmux try в терминале здесь"
+            "value" : "/try меняет cmux на этом компьютере. Используйте его в чате, который работает здесь."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try ทำงานบน Mac เครื่องนี้: ใช้ในแชทบน Mac เครื่องนี้ หรือรัน cmux try ในเทอร์มินัลที่นี่"
+            "value" : "/try เปลี่ยน cmux บนคอมพิวเตอร์เครื่องนี้ ใช้ในแชตที่ทำงานอยู่ที่นี่"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try bu Mac'te çalışır: bu Mac'teki bir sohbette kullan ya da burada bir terminalde cmux try çalıştır"
+            "value" : "/try bu bilgisayardaki cmux'u değiştirir. Burada çalışan bir sohbette kullanın."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try працює на цьому Mac: використовуйте його в чаті на цьому Mac або виконайте cmux try у терміналі тут"
+            "value" : "/try змінює cmux на цьому комп'ютері. Використовуйте його в чаті, що працює тут."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try chạy trên Mac này: dùng nó trong một cuộc trò chuyện trên Mac này, hoặc chạy cmux try trong terminal ở đây"
+            "value" : "/try thay đổi cmux trên máy tính này. Hãy dùng nó trong cuộc trò chuyện chạy tại đây."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try 在这台 Mac 上运行：请在这台 Mac 上的聊天中使用，或在这里的终端运行 cmux try"
+            "value" : "/try 会更改这台电脑上的 cmux。请在运行于此处的聊天中使用。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/try 在這台 Mac 上執行：請在這台 Mac 上的聊天中使用，或在這裡的終端機執行 cmux try"
+            "value" : "/try 會變更這台電腦上的 cmux。請在於此處執行的聊天中使用。"
           }
         }
       }

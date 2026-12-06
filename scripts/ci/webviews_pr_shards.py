@@ -9,7 +9,7 @@ touches. A feat-cmux-next push runs every shard (ci-web.yml calls this only on a
 
 Prints the shard matrix as JSON (`[{"shard": 1, "shard_count": N}, ...]`) on stdout, and why on stderr.
 
-Leo, 2026-11-21: "id rather we simply cut shit now and revisit later." Over 11-13..19 (16,970 pull request heads,
+Leo, 2026-11-21: "id rather we simply cut stuff now and revisit later." Over 11-13..19 (16,970 pull request heads,
 cmuxterm-hq docs/ci/bottleneck-and-skip-candidates-2026-11-21.md), shards 2 to 12 were 20.5% of pull request
 runner-minutes and never caught a red that no other check caught (0 of 3,078 heads); shard 1 caught 9 of its own. So
 a pull request runs:

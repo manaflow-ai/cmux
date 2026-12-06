@@ -107,6 +107,9 @@
   "cmux_tui::carrier::answer": {
    "test": "cmux-tui/crates/cmux-tui/src/carrier/tunnel_tests.rs::the_carrier_source_sends_its_bearer_and_team_only_in_their_headers"
   },
+  "cmux_tui::carrier::git_login": {
+   "test": "cmux-tui/crates/cmux-tui/src/carrier/git_login_tests.rs::the_git_token_rides_only_in_authorization_to_github"
+  },
   "cmux_tui::carrier::tunnel": {
    "test": "cmux-tui/crates/cmux-tui/src/carrier/tunnel_tests.rs::the_tunnel_read_carries_only_its_signed_proof"
   },
