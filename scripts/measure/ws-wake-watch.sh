@@ -22,6 +22,11 @@ echo $P > "$D/pid"; echo launched > "$D/state"; sleep 240
 ps -axo pid,ppid,comm > "$D/ps.txt"
 lsof -nP -p $P > "$D/lsof-app.txt" 2>&1
 for q in $(pgrep -f 'acpmux|cmux-tui'); do echo "== $q $(ps -o comm= -p $q)"; lsof -nP -a -p $q -i -U 2>/dev/null; done > "$D/lsof-daemons.txt"
+# The peer of each of the app's loopback TCP connections: every listener and every local TCP connection, with
+# its process (the app's WebSocket peers are local servers).
+lsof -nP -iTCP -sTCP:LISTEN > "$D/lsof-listen.txt" 2>&1
+lsof -nP -iTCP@127.0.0.1 > "$D/lsof-loopback.txt" 2>&1
+ps -axo pid,ppid,args > "$D/ps-args.txt"
 xcrun xctrace record --template 'System Trace' --all-processes --time-limit 20s --no-prompt --output "$D/t.trace" > "$D/rec.log" 2>&1
 xcrun xctrace export --input "$D/t.trace" --output "$D/sys.xml" \
   --xpath '/trace-toc/run[@number="1"]/data/table[@schema="syscall"]' > "$D/exp.log" 2>&1
