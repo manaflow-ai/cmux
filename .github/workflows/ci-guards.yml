@@ -1947,6 +1947,14 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_only_files_stay_guarded.py
 
+      - name: Validate registered ios kit live test sleeps
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_kit_live_test_sleeps.py
+
+      - name: Validate registered kit sessions patient liveness
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_kit_sessions_patient_liveness.py
+
       - name: Validate registered mac tiers
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_mac_tiers.py
