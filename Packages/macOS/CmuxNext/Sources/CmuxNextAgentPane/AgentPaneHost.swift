@@ -654,8 +654,11 @@ public actor AcpmuxHost: AgentPaneHostProviding {
     /// that missed its time is only asked again, never read as a daemon to stop or start, and the
     /// last call waits as long as the daemon takes.
     /// `deadline`: the lookup's; the last call waits until it, then ``AgentPaneDeadlineExceeded``.
+    /// `unanswered`: run once, when the first call heard nothing (``standWaiter(_:adoption:)``).
     static func lookupStatus(socketPath: String, attempts: [Duration] = lookupStatusAttempts,
-                             until deadline: ContinuousClock.Instant = .now + lookupDeadline) async throws -> AcpmuxStatus {
+                             until deadline: ContinuousClock.Instant = .now + lookupDeadline,
+                             unanswered: (@Sendable () -> Void)? = nil) async throws -> AcpmuxStatus {
+        var unanswered = unanswered
         for attempt in attempts {
             let left = deadline - .now
             guard left > .zero else { break }
@@ -664,11 +667,35 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             } catch is AgentPaneDeadlineExceeded {
                 try Task.checkCancellation()
                 logger.info("acpmux status unanswered after \(attempt.components.seconds, privacy: .public)s; asking again")
+                unanswered?()
+                unanswered = nil
             }
         }
         let left = deadline - .now
         guard left > .zero else { throw AgentPaneDeadlineExceeded(label: "acpmux _acpmux/status") }
         return try await AcpmuxStatusClient.status(socketPath: socketPath, deadline: left)
+    }
+
+    /// A daemon that holds its lock and socket and answers nothing (hung, or stopped) is acpmux's
+    /// own to judge, not this app's (rule R5: no timer here decides). So a lookup whose first
+    /// status call heard nothing starts the daemon the ordinary way: that start loses the lock and
+    /// stands as the home's one waiter, which replaces the holder only when its own probes fail
+    /// and the holder's progress beat is stale past acpmux's bound (`daemon/hung_holder.rs`); a
+    /// slow daemon that still beats is never touched, and a second start behind a standing waiter
+    /// exits at once. Before this nothing started that waiter, so a hung daemon of the app's own
+    /// kept every chat disconnected until the person restarted it (cmux#69364). The lookup's own
+    /// calls go on: the replaced holder's exit closes them, and the pane's next ask finds the new one.
+    private nonisolated static func standWaiter(_ environment: AcpmuxEnvironment, adoption: AcpmuxAdoptionGate) {
+        logger.info("acpmux status unanswered: starting a waiter for socket=\(environment.socketPath, privacy: .public)")
+        // task-owner: ends at the waiter's ready line, at its exit, or after the launch's stall time with no log write
+        Task.detached(priority: .utility) {
+            do {
+                let launched = try await AcpmuxDaemonLauncher.launchReporting(environment, adoption: adoption)
+                logger.info("acpmux waiter ended: a daemon answers startedHere=\(launched.startedHere, privacy: .public)")
+            } catch {
+                logger.info("acpmux waiter ended: \(String(describing: error), privacy: .public)")
+            }
+        }
     }
 
     /// `_acpmux/status` of a daemon that just started, or won the start: waits up to 3 s while
@@ -738,7 +765,9 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         var handedOff = false
         defer { if handedOff { daemons.mark(home: environment.home, restarting: false) } }
         do {
-            let status = try await Self.lookupStatus(socketPath: environment.socketPath, until: deadline)
+            let waiter: (@Sendable () -> Void)? = owned && !environment.isAttached
+                ? { @Sendable in Self.standWaiter(environment, adoption: adoption) } : nil
+            let status = try await Self.lookupStatus(socketPath: environment.socketPath, until: deadline, unanswered: waiter)
             Self.markLookup("status_answered", owned: owned)
             // A daemon of another acpmux home answers on this socket: it is another app's or
             // tag's. Never hand it off, stop it or use it.
