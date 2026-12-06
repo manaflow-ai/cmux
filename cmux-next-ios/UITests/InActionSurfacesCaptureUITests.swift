@@ -37,7 +37,15 @@ final class InActionSurfacesCaptureUITests: InActionCaptureCase {
     @MainActor
     static func pageMenu(_ app: XCUIApplication, _ item: String) -> String? {
         C.steps([
-            { C.tap(app.buttons["Page Menu"].firstMatch, "Page Menu") },
+            {
+                // Web pages have a Page Menu glyph; a terminal's or agent's page opens its menu from the
+                // toolbar's title pill (Toolbar.titleLabel: label "title" or "title, subtitle").
+                let glyph = app.buttons["Page Menu"].firstMatch
+                if glyph.waitForExistence(timeout: 3), glyph.isHittable { glyph.tap(); return nil }
+                let titles = ["xcodebuild", "Claude", "zsh", "Codex"]
+                let pill = app.buttons.matching(NSPredicate(format: "label IN %@ OR label BEGINSWITH 'Claude, ' OR label BEGINSWITH 'xcodebuild, ' OR label BEGINSWITH 'Codex, ' OR label BEGINSWITH 'zsh, '", titles)).firstMatch
+                return C.tap(pill, "page title pill")
+            },
             { C.pause(0.8); return C.tap(C.label(app, contains: item), item) },
         ])
     }
