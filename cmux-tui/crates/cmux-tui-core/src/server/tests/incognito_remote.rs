@@ -826,6 +826,109 @@ fn a_remote_devices_open_streams_never_carry_a_workspace_that_turns_incognito() 
     mux.shutdown();
 }
 
+/// A stream reads its pages on its own reader, without the registry lock, so it can read a
+/// new incognito workspace's rows after the create committed and before the workspace reached
+/// the tree (its tree revision has not moved yet). The create noted the workspace first, so
+/// the stream's filter reads its hidden set again, and that read waits for the creator.
+#[test]
+fn a_stream_that_reads_a_new_incognito_workspace_before_its_tree_event_leaves_it_out() {
+    let root = std::env::temp_dir()
+        .join(format!("cmux-incognito-race-{}", crate::workspace_registry::new_uuid_v4()));
+    let registry =
+        crate::workspace_registry::WorkspaceRegistry::open(&root, "incognito-race").unwrap();
+    let mux = Mux::from_workspace_registry(
+        "incognito-race".to_owned(),
+        SurfaceOptions::default(),
+        registry,
+        crate::mux::ProviderWorkspaceState::default(),
+        true,
+    )
+    .unwrap();
+    let app = app(&mux);
+    create(&mux, &app, "normal-space", false);
+    let phone = phone(&mux);
+    let mut filter = crate::server::incognito_remote::StreamFilter::start(&mux, phone.0);
+    assert!(filter.remote());
+    // The filter read its view while no workspace was incognito.
+    filter.prune(&mux, &mut json!({}));
+    let (reader, generation) = mux.resource_event_reader().unwrap().expect("an on-disk reader");
+    let (read_tx, read_rx) = std::sync::mpsc::channel::<bool>();
+    let (item_tx, item_rx) = std::sync::mpsc::channel::<Value>();
+    let item_rx = Arc::new(Mutex::new(item_rx));
+    // What the hook saw: the page carried the new workspace, and an item that came before the
+    // tree event.
+    let seen = Arc::new(Mutex::new(None::<(bool, Option<Value>)>));
+    let worker_mux = mux.clone();
+    let (hook_rx, hook_seen) = (item_rx.clone(), seen.clone());
+    mux.set_workspace_committed_hook_for_test(move || {
+        std::thread::spawn(move || {
+            let page = reader.resource_events_after(&generation, 0).unwrap();
+            let changes = page.batches.iter().flat_map(|batch| {
+                batch.changes.as_array().cloned().unwrap_or_default().into_iter()
+            });
+            let mut item = json!({"kind": "delta", "changes": changes.collect::<Vec<_>>()});
+            let _ = read_tx.send(item.to_string().contains("private-space"));
+            filter.prune(&worker_mux, &mut item);
+            let _ = item_tx.send(item);
+        });
+        // The rows were read while this creator holds the registry lock. The filter waits for
+        // it, so no item comes before the tree event.
+        let carried = read_rx.recv().unwrap_or(false);
+        let early = hook_rx.lock().unwrap().recv_timeout(Duration::from_millis(300)).ok();
+        *hook_seen.lock().unwrap() = Some((carried, early));
+    });
+    let private = create(&mux, &app, "private-space", true);
+    let (carried, early) = seen.lock().unwrap().take().expect("the hook did not run");
+    assert!(carried, "the page read before the tree event did not carry the new workspace");
+    assert!(early.is_none(), "the filter answered before the create's tree event: {early:?}");
+    let item = item_rx.lock().unwrap().recv_timeout(Duration::from_secs(10)).expect("the item");
+    let text = item.to_string();
+    assert!(!text.contains(&private), "the item named the incognito workspace: {text}");
+    assert!(!text.contains("private-space"), "the item named the incognito workspace: {text}");
+    assert!(text.contains("normal-space"), "the item lost the normal workspace: {text}");
+    mux.shutdown();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// With no live workspace hidden, a moved tree (a rename, a title, a new tab) costs a remote
+/// device's stream no read of the hidden set, even once a saved group was noted incognito
+/// (kept for the life of the process): only a new note can hide something more.
+#[test]
+fn a_remote_devices_stream_reads_nothing_when_the_tree_moves_and_no_workspace_is_hidden() {
+    let mux = test_mux();
+    let app = app(&mux);
+    let normal = create(&mux, &app, "normal-space", false);
+    crate::state::store::note_incognito_saved(&format!(
+        "saved-{}",
+        crate::workspace_registry::new_uuid_v4()
+    ));
+    let phone = phone(&mux);
+    let mut filter = crate::server::incognito_remote::StreamFilter::start(&mux, phone.0);
+    // Other tests note workspaces in this process too: a round counts only when nothing was
+    // noted meanwhile.
+    for round in 0..20 {
+        filter.prune(&mux, &mut json!({}));
+        assert!(!filter.hides_a_workspace(&mux));
+        let (generation, reads) =
+            (crate::state::store::incognito_generation(), filter.reads_for_test());
+        let renamed = v2(
+            &mux,
+            &app,
+            "workspace.rename",
+            json!({"workspace": normal, "name": format!("renamed-{round}")}),
+            &format!("rename-{round}"),
+        );
+        assert_eq!(renamed["ok"], true, "{renamed}");
+        filter.prune(&mux, &mut json!({}));
+        if crate::state::store::incognito_generation() == generation {
+            assert_eq!(filter.reads_for_test(), reads, "a moved tree read the hidden set");
+            mux.shutdown();
+            return;
+        }
+    }
+    panic!("other tests kept noting workspaces");
+}
+
 #[test]
 fn a_remote_device_never_lists_an_incognito_workspaces_notification_or_pins_it() {
     let mux = test_mux();
