@@ -282,7 +282,10 @@ struct GridPalette: View {
                         .glassEffect(.regular, in: .rect(cornerRadius: 26))
                         .padding(.horizontal, 10)
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 74, maximum: 96), spacing: 6)], spacing: 16) {
+                    // Top-aligned cells: every square on one line and every name starting under it, whether
+                    // the name takes one line or two (centered cells dropped a one-line tile's square).
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 74, maximum: 96), spacing: 6, alignment: .top)],
+                              alignment: .center, spacing: 16) {
                         ForEach(source.paletteSuggestions(limit: 8)) { command in
                             PaletteTile(command: command) { source.pick(command) }
                         }
@@ -650,9 +653,11 @@ private struct PaletteTile: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(theme.colors.label.color)
                     .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity)
+                    // Two lines kept for every name, so each tile is the same height.
+                    .lineLimit(2, reservesSpace: true)
+                    .frame(maxWidth: .infinity, alignment: .top)
             }
+            .frame(maxWidth: .infinity, alignment: .top)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("palette.tile.\(command.id)")
