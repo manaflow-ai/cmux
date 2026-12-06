@@ -144,6 +144,9 @@ export type ListInput = {
   /// owner says no for history that holds no older turn (records that draw nothing): that chat is
   /// whole, and starts at the top.
   restsAtFoot?: boolean;
+  /// Older turns are left to load above the rows (`olderTurnsLeft`): rows once drawn at the foot stay
+  /// there only while some are. Not given: as `loadsOlder`.
+  olderLeft?: boolean;
   /// The chat goes on past the last row: a reader far up holds a window of it (the client let the
   /// newest records go). The rows that left stay as room under the last row, and the end is not the latest.
   loadsNewer?: boolean;
@@ -430,8 +433,9 @@ export class ListEngine {
   /// The chat has drawn rows: its opening place (`ListInput.openAt`) is taken, or was not loaded.
   /// A first frame with no rows (the chat still reads) opens nothing.
   private opened = false;
-  /// The chat's rows were drawn at the view's foot: they stay there while it is shown, also once
-  /// nothing older is left to load, so the last page's answer moves no row.
+  /// The chat's rows were drawn at the view's foot: they stay there while older turns load, so a page
+  /// landing above moves no row in view. Once no older turn is left (`ListInput.olderLeft`), a chat
+  /// shorter than the view rests at the top: the foot only held room for history (manaflow-ai/cmux#74391).
   private footed = false;
   private sweepAt = SWEEP_MIN;
   /// The mounted window took its step for this frame: it grows again in the next one (`growFrame`).
@@ -1366,7 +1370,8 @@ export class ListEngine {
 
   private frameFor(input: ListInput, placement: Placement, known: boolean): ListFrame {
     const bare = roomAround(placement.layout, input);
-    const atFoot = (input.restsAtFoot ?? input.loadsOlder) || (known && this.footed);
+    const atFoot =
+      (input.restsAtFoot ?? input.loadsOlder) || (known && this.footed && (input.olderLeft ?? input.loadsOlder));
     // What a running turn's rows gave back stays as room under them: a short chat keeps its seat too.
     const tail = known && this.opened ? this.tailFor(input, placement) : undefined;
     // What of the stack lies over the rows' foot is no room, and a part of it that left keeps its room.
