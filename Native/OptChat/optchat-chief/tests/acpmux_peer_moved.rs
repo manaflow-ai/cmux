@@ -375,14 +375,17 @@ fn moved_peer_the_kernel_signature_of_a_peer_whose_executable_is_gone_is_read_an
     // OU, and with no secure timestamp. While that leaf is valid, the CMS
     // chain to Apple Root CA verifies and the OU rule refuses; once it has
     // expired, the chain is refused at the current time (the fleet's Xcode:
-    // "Software Signing", valid to 2026-10-24). Either way it is the
+    // "Software Signing", valid to 2026-10-24). Xcode 27.2's clang leaf has no
+    // OU at all, which the OU rule refuses too. Every way it is the
     // signature rule that refuses, never a pass.
     let apple = Signer {
         team: "59GAB85EFG".into(),
         identifier: "com.apple.clang".into(),
     };
     let signature_rule = |err: &str| {
-        err.contains("signing certificate's team (OU)") || err.contains("no secure timestamp")
+        err.contains("signing certificate's team (OU)")
+            || err.contains("signing certificate has no OU")
+            || err.contains("no secure timestamp")
     };
     let err = code_signature::verify(&running, &apple).unwrap_err();
     assert!(signature_rule(&err), "{err}");

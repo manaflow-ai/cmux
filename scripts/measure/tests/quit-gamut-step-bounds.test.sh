@@ -65,7 +65,7 @@ run_case() {
   set -e
   [[ "$rc" == "$expected" ]] || fail "$CASE/$CI_TIMEOUT_IMPL status $rc, want $expected: $output"
   (( SECONDS - started < 8 )) || fail "$CASE left a pipe/child open: $output"
-  grep -q 'fetch progress' <<< "$output" || fail 'fetch progress missing'
+  grep -q 'fetch progress' < <(printf '%s\n' "$output") || fail 'fetch progress missing'
   grep -q 'fetch progress' "$tmp/repo/.build/quit-gamut/fetch-bbbbbbbbbbbb.log" || fail 'fetch log missing'
   if [[ "$SHALLOW" == true ]]; then
     grep -q -- '--depth=1' "$TRACE" || fail 'shallow fetch lost depth'
@@ -76,14 +76,14 @@ run_case() {
     fetch_*)
       local fetch_rc=9
       [[ "$CASE" == fetch_timeout ]] && fetch_rc=124
-      grep -q "finished rc=$fetch_rc" <<< "$output" || fail 'fetch status missing'
+      grep -q "finished rc=$fetch_rc" < <(printf '%s\n' "$output") || fail 'fetch status missing'
       if grep -q ' checkout ' "$TRACE"; then fail 'checkout after failed fetch'; fi ;;
     *)
       grep -q 'checkout --quiet --detach aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$TRACE" || fail 'carrier checkout not restored'
-      grep -q 'build detail base' <<< "$output" || fail 'build tail missing'
-      grep -q "finished rc=$expected" <<< "$output" || fail 'build status missing'
+      grep -q 'build detail base' < <(printf '%s\n' "$output") || fail 'build tail missing'
+      grep -q "finished rc=$expected" < <(printf '%s\n' "$output") || fail 'build status missing'
       if [[ "$CASE" == second_side ]]; then
-        grep -q 'build detail head' <<< "$output" || fail 'head build did not run'
+        grep -q 'build detail head' < <(printf '%s\n' "$output") || fail 'head build did not run'
       fi ;;
   esac
   echo "ok $CASE shallow=$SHALLOW timeout=$CI_TIMEOUT_IMPL"

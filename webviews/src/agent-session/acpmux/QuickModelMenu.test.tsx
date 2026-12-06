@@ -484,14 +484,14 @@ test("inline effort picks a different model and its level together; model names 
     name!.click();
   });
   expect(picks.at(-1)?.id).toBe("b");
-  expect(picks.at(-1)?.effort).toBeUndefined();
+  expect(picks.at(-1)?.effort).toBe("low");
   await settle();
   await open();
   await act(async () => (await effortLevel(document, "Model A · Low"))!.click());
   expect(effortPicks).toEqual(["ultracode", "low"]);
   expect(picks.at(-1)?.id).toBe("b");
   expect(picks).toHaveLength(2);
-  expect(picks.at(-1)?.effort).toBeUndefined();
+  expect(picks.at(-1)?.effort).toBe("low");
   await settle();
   await act(async () => root!.render(<InlineHarness combined={false} />));
   await open();
@@ -979,7 +979,7 @@ test("every model row with levels names one at rest, on the chat's own tab too",
   expect(sonnet.querySelector(".acpmux-quick-effort-now")?.textContent).toContain("Medium");
 });
 
-// Leo 2026-10-31: "WHY THE FUCK IS THERE NO FUCKING FAST MODE FOR FUCKIGN CODEX". Another tab's
+// Leo 2026-10-31: "Why is there no fast mode for codex". Another tab's
 // models get the same Fast mode row and effort column as the chat's own: the row holds the choice
 // (off as the menu opens) and a model picked there lands with it.
 test("another tab whose models honor Fast mode draws the Fast row and lands its pick with it", async () => {
@@ -1062,8 +1062,8 @@ test("another tab whose models honor Fast mode draws the Fast row and lands its 
   expect(picks.map(({ id, fast }) => ({ id, fast }))).toEqual([{ id: "sol", fast: true }]);
 });
 
-// Leo 2026-10-31: "FUCKING HELL WHY DO YOU GUYS STILLLLLLLLLLLLLLLLLLLLLL SHOW THESE AS SEPARATE
-// HARNESSES" / "THE FUCKING APP SERVER THE FUCKING SR" / "WHERE IS THE FUCKING ACCOUNTS". The
+// Leo 2026-10-31: "Hell why do you guys stillllllllllllllllllllll show these as separate
+// HARNESSES" / "The app server the sr" / "Where is the accounts". The
 // symbols row has one tab per model family; a family's routes (direct CLI, the SR route, the app
 // server, a work login) are an Account choice in the menu, never tabs.
 const route = (id: string, name: string, group: string, extra: Partial<QuickFamily> = {}): QuickFamily => ({
@@ -1365,3 +1365,86 @@ for (const [why, routes, signIn, shown] of [
     if (shown !== "CLI login") expect(account.textContent).not.toContain("CLI login");
   });
 }
+
+test("picking a new model in the compact menu clamps thinking to the new model's nearest supported level", async () => {
+  await loadQuickModelMenu();
+  const container = installDom();
+  const picked: QuickModel[] = [];
+  function App() {
+    const [open, setOpen] = useState(false);
+    const trigger = useRef<HTMLButtonElement | null>(null);
+    return (
+      <QuickModelMenu
+        open={open}
+        onOpenChange={setOpen}
+        trigger={trigger}
+        chip={{ "data-menu": "model", label: "Model", title: "Model" }}
+        onMore={() => {}}
+        menu={{
+          models: [],
+          current: "gemini-4-neon",
+          onModel: () => {},
+          effort: {
+            levels: [
+              { id: "low", name: "Low" },
+              { id: "medium", name: "Medium" },
+              { id: "high", name: "High" },
+              { id: "xhigh", name: "Extra" },
+            ],
+            current: "xhigh",
+            onPick: () => {},
+          },
+          families: {
+            list: [
+              {
+                id: "antigravity",
+                name: "Antigravity",
+                models: [
+                  {
+                    id: "gemini-4-neon",
+                    name: "Gemini 4 Neon",
+                    family: "antigravity",
+                    efforts: ["low", "medium", "high", "xhigh"],
+                    defaultEffort: "medium",
+                  },
+                  {
+                    id: "gemini-4-carbon",
+                    name: "Gemini 4 Carbon",
+                    family: "antigravity",
+                    efforts: ["low", "medium", "high"],
+                    defaultEffort: "medium",
+                  },
+                ],
+                more: [],
+              },
+            ],
+            current: "antigravity",
+            onPick: (row) => {
+              picked.push(row);
+            },
+          },
+        }}
+      >
+        Model
+      </QuickModelMenu>
+    );
+  }
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(<App />);
+  });
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>("button[data-menu='model']")!.click();
+  });
+  await settle();
+  const rows = Array.from(document.querySelectorAll<HTMLElement>(".acpmux-quick-item"));
+  const carbon = rows.find((el) => el.textContent?.includes("Gemini 4 Carbon"));
+  expect(carbon).toBeTruthy();
+  await act(async () => {
+    carbon!.click();
+  });
+  await settle();
+  expect(picked).toHaveLength(1);
+  expect(picked[0]?.id).toBe("gemini-4-carbon");
+  expect(picked[0]?.effort).toBe("high");
+});

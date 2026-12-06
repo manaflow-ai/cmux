@@ -93,6 +93,7 @@ const NOTICE_TEXT: &[&str] = &["text", "error", "reason", "detail"];
 pub(super) const TURN_END: &[Field] = &[
     f("status", "status", Ty::Str(64)),
     f("errorCode", "errorCode", Ty::Str(64)),
+    f("harness", "harness", Ty::Str(64)),
     f("cancelForced", "stopForced", Ty::True),
 ];
 
@@ -144,8 +145,8 @@ pub(super) const MUX: &[Kind] = &[
     page("bookmarks"),
     not("bridge_delivered", UNREAD),
     not("claim_checks", "a reply's claims, which the chat view does not draw"),
-    code("coach", PATCHES),
-    card("coach_offer", "promptCoach", &[("coach", "coachId")]),
+    not("coach", "an old log's prompt coach rewrite: cmux shows no prompt coach"),
+    not("coach_offer", "an old log's prompt coach offer: cmux shows no prompt coach"),
     not("composer", UNREAD),
     not("config", UNREAD),
     not("created", UNREAD),
