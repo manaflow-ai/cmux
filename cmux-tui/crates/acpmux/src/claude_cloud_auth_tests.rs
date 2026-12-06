@@ -327,10 +327,22 @@ fn team_mode_keeps_the_spawn_priority_line() {
         &mut argv,
         None,
         team_pair_value(),
+        "x-personal: 1\nX-Subrouter-Priority: batch",
+        false,
+    );
+    assert_eq!(env[HEADERS], "X-Subrouter-Priority: batch");
+    // Except a background one: it never goes (`subrouter_priority::is_background`).
+    let mut env = BTreeMap::new();
+    let mut argv = vec!["claude".to_owned()];
+    apply_team(
+        &mut env,
+        &mut argv,
+        None,
+        team_pair_value(),
         "x-personal: 1\nX-Subrouter-Priority: background",
         false,
     );
-    assert_eq!(env[HEADERS], "X-Subrouter-Priority: background");
+    assert_eq!(env.get(HEADERS), None, "{env:?}");
 }
 
 #[test]
