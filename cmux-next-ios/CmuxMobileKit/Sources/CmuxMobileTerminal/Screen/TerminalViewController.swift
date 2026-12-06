@@ -577,11 +577,19 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // UI tests read every page's dock as it is laid out (`-cmux-dock-probe`, TerminalTabDockUITests).
         TerminalDockProbe.register(self)
         #endif
-        // The bottom soft edge follows the composer like a system toolbar.
-        let edge = UIScrollEdgeElementContainerInteraction()
-        edge.scrollView = scrollView
-        edge.edge = .bottom
-        bottomStack.addInteraction(edge)
+        // The bottom soft edge follows the dock like a system toolbar. Its elements are the key row
+        // and the Jump to bottom row, which sit above the composer, never the composer: glass in a
+        // scroll edge container takes the edge's own glass style, and on iOS 26 that style turns a
+        // shape taller than about 70 pt into a lighter material with a bright rim on every side
+        // (Aziz, 2026-12-05: "the border is still drawn around the composer bar edges when the text
+        // is long enough"; ComposerTallRimUITests). Out of it the field and its circles keep the
+        // regular glass, the agent chat card's.
+        for element in [keyBarClip, jumpRow.view as UIView] {
+            let edge = UIScrollEdgeElementContainerInteraction()
+            edge.scrollView = scrollView
+            edge.edge = .bottom
+            element.addInteraction(edge)
+        }
 
         // The joystick's thumb while dragged, above the key bar's clip.
         let thumb = UIHostingController(rootView: JoystickThumbOverlay(engine: model.joystickEngine))

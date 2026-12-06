@@ -332,10 +332,7 @@ public final class ConversationComposeViewController: UIViewController {
     /// for its transcript.
     private func installEdgeEffects() {
         if #available(iOS 26.0, *) {
-            let bottom = UIScrollEdgeElementContainerInteraction()
-            bottom.scrollView = suggestionsTable
-            bottom.edge = .bottom
-            composerContainer.addInteraction(bottom)
+            composer.addBottomEdgeElements(for: suggestionsTable)
         }
         updateEdgeEffects()
     }

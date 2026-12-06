@@ -219,6 +219,22 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         set { plusGlass.isHidden = newValue }
     }
 
+    /// Makes the send and mic controls `scrollView`'s bottom scroll edge elements, so its soft
+    /// edge follows the composer like a system toolbar's. Never the composer or a view holding it:
+    /// glass in a scroll edge container takes the edge's own glass style, and on iOS 26 that style
+    /// turns a field taller than about 70 pt into a lighter material with a bright rim on every
+    /// side (ComposerTallRimUITests). Out of it the field and the plus circle keep the regular
+    /// glass at every height, the agent chat card's.
+    @available(iOS 26.0, *)
+    func addBottomEdgeElements(for scrollView: UIScrollView) {
+        for control in [sendButton, micButton] as [UIView] {
+            let edge = UIScrollEdgeElementContainerInteraction()
+            edge.scrollView = scrollView
+            edge.edge = .bottom
+            control.addInteraction(edge)
+        }
+    }
+
     var hasContent: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
     }
