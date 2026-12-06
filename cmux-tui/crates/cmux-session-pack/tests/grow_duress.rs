@@ -3,7 +3,7 @@
 //! have too much cpu too many threads right now we're starved again let's downsize".
 //!
 //! `cargo test -p cmux-session-pack --release --test grow_duress -- --ignored --nocapture`
-//! (`GROW_DURESS_SEGMENTS`, default 2,000: a 2,230-segment chat was the one on cosmic-gray).
+//! (`GROW_DURESS_SEGMENTS`, default 2,000: a 2,230-segment chat was the longest one measured).
 //! Prints the median and the slowest of 20 extends; with the blob index kept between packs the
 //! extend's cost is its segment, whatever the log's length.
 

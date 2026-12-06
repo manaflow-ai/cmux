@@ -70,9 +70,9 @@ type LaunchEnv = Option<(bool, BTreeMap<String, String>)>;
 
 /// The Claude Code autocompact window the settings name
 /// ([`crate::harness_limits::claude_autocompact_window`]), read once a pass. Each chat's source
-/// read it, so a pass read and parsed the settings file once per Claude chat it read: on
-/// cosmic-gray most of a pass's CPU (992 of the 1,388 samples `refresh_usage_stats` held in a
-/// 30 s sample of its daemon, 2026-12-06). Leo, 2026-12-06: "how can we optimize those random
+/// read it, so a pass read and parsed the settings file once per Claude chat it read: on a
+/// heavy daemon host most of a pass's CPU (992 of the 1,388 samples `refresh_usage_stats` held
+/// in a 30 s sample of its daemon, 2026-12-06). Leo, 2026-12-06: "how can we optimize those random
 /// errant processes? let's examine them".
 struct AutocompactWindow(Option<(&'static str, String)>);
 

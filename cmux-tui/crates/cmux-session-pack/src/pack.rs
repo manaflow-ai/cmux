@@ -354,8 +354,8 @@ fn encode_after(
 /// downsize". A pack numbers a segment's blobs from the index of every blob the kept segments
 /// hold, and it built that index again on every pack: each kept segment's blob table read from
 /// the store, decompressed and put in a map. A daemon packs a growing chat each time its log
-/// passes another 4 MiB, so the chat's 4 MiB seal read the whole history's tables: on
-/// cosmic-gray a 9.6 GB chat's 2,230 tables and 518,699 blobs, the `acpmux-pack-grow` thread
+/// passes another 4 MiB, so the chat's 4 MiB seal read the whole history's tables: on a heavy
+/// daemon host a 9.6 GB chat's 2,230 tables and 518,699 blobs, the `acpmux-pack-grow` thread
 /// busy for the whole of a 30 s sample in `HashMap::insert`. Its cost was the chat's length; with
 /// the index kept it is the 4 MiB that filled.
 ///
