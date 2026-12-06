@@ -33,14 +33,14 @@ public final class SidebarDrawerFeed {
         public var openAgentSession: @MainActor (String) -> Void
         public var openTerminal: @MainActor (_ tabID: String, _ machineID: String?) -> Void
         public var markTerminalRead: @MainActor (_ tabID: String, _ machineID: String?) -> Void
-        public var selectWorkspace: @MainActor (SidebarWorkspaceID) -> Void
+        public var selectWorkspace: @MainActor (CmuxNextSidebar.WorkspaceID) -> Void
 
         public init(localStore: @escaping @MainActor () -> DaemonStore?,
                     openAgent: @escaping @MainActor (AgentActivityLane) -> Void,
                     openAgentSession: @escaping @MainActor (String) -> Void,
                     openTerminal: @escaping @MainActor (_ tabID: String, _ machineID: String?) -> Void,
                     markTerminalRead: @escaping @MainActor (_ tabID: String, _ machineID: String?) -> Void,
-                    selectWorkspace: @escaping @MainActor (SidebarWorkspaceID) -> Void) {
+                    selectWorkspace: @escaping @MainActor (CmuxNextSidebar.WorkspaceID) -> Void) {
             self.localStore = localStore
             self.openAgent = openAgent
             self.openAgentSession = openAgentSession
@@ -51,7 +51,7 @@ public final class SidebarDrawerFeed {
     }
 
     @Observable @MainActor
-    private final class PatchRevision {
+    final class PatchRevision {
         var count: UInt64 = 0
     }
 
@@ -258,7 +258,7 @@ public final class SidebarDrawerFeed {
             case .terminal:
                 hooks.openTerminal(item.targetID, item.machineID)
             case .workspace:
-                hooks.selectWorkspace(SidebarWorkspaceID(item.targetID))
+                hooks.selectWorkspace(CmuxNextSidebar.WorkspaceID(item.targetID))
             case .archivedChat:
                 if let lane = chats.lane(item.targetID) { hooks.openAgent(lane) } else { hooks.openAgentSession(item.targetID) }
             }
