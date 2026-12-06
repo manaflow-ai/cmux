@@ -90,8 +90,6 @@ final class WorkspacesScrollKnob: NSObject {
     /// The rows before the pages held, in them and after them, and the pages (nil: every row).
     var rows = (before: 0, held: 0, after: 0)
     var pageWindow: Range<Int>?
-    /// Room at the track's end for what floats over the list's bottom.
-    var bottomRoom: CGFloat = 0
     /// The page a row of the whole list is on, and a request for other pages (the list's owner).
     var pageOfRow: ((Int) -> Int)?
     var ask: ((Range<Int>) -> Void)?
@@ -180,10 +178,15 @@ final class WorkspacesScrollKnob: NSObject {
         if rows.held > 0 { (geometry.before, geometry.held, geometry.after) = rows }
         geometry.content = list.contentSize.height
         geometry.visible = list.bounds.height - insets.top - insets.bottom
-        geometry.track = list.bounds.height - safe.top - safe.bottom - bottomRoom
+        // The system indicator's own track: between the bars, less the list's indicator insets (the
+        // room for what floats over its bottom, and the connection banner's over its top).
+        geometry.track = list.bounds.height - safe.top - safe.bottom - list.verticalScrollIndicatorInsets.top - list.verticalScrollIndicatorInsets.bottom
         geometry.scrolled = list.contentOffset.y + insets.top
         return geometry
     }
+
+    /// Where the track starts, from the top of the list's bounds.
+    private func trackStart(_ list: UIScrollView) -> CGFloat { list.safeAreaInsets.top + list.verticalScrollIndicatorInsets.top }
 
     /// After each layout pass of the list: the indicator at its place on screen, in the list's
     /// own (scrolling) space. Nothing while it is not shown.
@@ -195,7 +198,7 @@ final class WorkspacesScrollKnob: NSObject {
         let safe = list.safeAreaInsets, bounds = list.bounds
         let leftToRight = list.effectiveUserInterfaceLayoutDirection == .leftToRight
         let x = leftToRight ? bounds.maxX - safe.right - Self.reach.width : bounds.minX + safe.left
-        let frame = CGRect(x: x, y: bounds.minY + safe.top + top - Self.reach.height, width: Self.reach.width,
+        let frame = CGRect(x: x, y: bounds.minY + trackStart(list) + top - Self.reach.height, width: Self.reach.width,
                            height: length + Self.reach.height * 2)
         if view.frame != frame { view.frame = frame }
         let wide = drag == nil ? Self.width : Self.heldWidth
@@ -276,7 +279,7 @@ final class WorkspacesScrollKnob: NSObject {
     @objc private func pressed(_ press: UILongPressGestureRecognizer) {
         guard isOn, let list, let geometry = geometry() else { return }
         // On the track: the finger in the list's space, less how far the list is scrolled.
-        let y = press.location(in: list).y - list.bounds.minY - list.safeAreaInsets.top
+        let y = press.location(in: list).y - list.bounds.minY - trackStart(list)
         switch press.state {
         case .began:
             let (top, length) = geometry.bar

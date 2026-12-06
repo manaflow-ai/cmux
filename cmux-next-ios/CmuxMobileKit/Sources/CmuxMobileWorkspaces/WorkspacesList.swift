@@ -1285,9 +1285,10 @@ public struct WorkspacesList: View {
     }
 
     /// The all-offline note over the offline Macs' kept rows (`WorkspaceInbox.asleepNote`
-    /// `.overRows`): the list's first item. It keeps the floating banner's band clear above its symbol
-    /// (`ClearOfFloatingBanner`): with every Mac offline that banner is the moon "Offline · Retry" pill,
-    /// which covered the moon (Aziz, TestFlight, 2026-12-04).
+    /// `.overRows`): the list's first item. With every Mac offline the banner over the list is the
+    /// moon "Offline · Retry" pill, which covered the note's moon while it floated over the list (Aziz,
+    /// TestFlight, 2026-12-04); the list now starts under the banner's slot (`BannerContentInset`),
+    /// so the note keeps only some air above its moon.
     private func asleepNote(_ note: AllOfflineNote) -> some View {
         VStack(spacing: 16) {
             VStack(spacing: 8) {
@@ -1310,7 +1311,7 @@ public struct WorkspacesList: View {
             if let mac = startableMac { MacStartLine(store: store, macID: mac.id, macName: displayName(mac)) }
         }
         .frame(maxWidth: .infinity)
-        .modifier(ClearOfFloatingBanner())
+        .padding(.top, 20)
         .padding(.bottom, 28)
     }
 
@@ -1432,19 +1433,6 @@ public struct WorkspacesList: View {
 
     func retry() async {
         await retryLoad?()
-    }
-}
-
-/// Room for the connection banner over the list's top. The banner floats over the list (SPEC 7.4;
-/// the rows stay put when it comes and goes, WorkspacesBannerReaderTests), so the list's first item
-/// keeps the banner's band clear at every text size. The band is always kept, banner or not, so
-/// nothing moves when it comes or goes.
-struct ClearOfFloatingBanner: ViewModifier {
-    /// The banner's band from the list's top: 8 pt above the 36 pt capsule and 8 below it, plus 12 of air.
-    @ScaledMetric(relativeTo: .footnote) private var bannerBand: CGFloat = 64
-
-    func body(content: Content) -> some View {
-        content.padding(.top, bannerBand)
     }
 }
 
@@ -1998,12 +1986,15 @@ struct WorkspaceRow: View {
                 .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + needsYouDisc / 2 }
                 .animation(theme.motion.snap.animation.unlessReduceMotion, value: status)
             VStack(alignment: .leading, spacing: 3) {
-                // The time stays trailing on line 1, beside a name that wraps
-                // to two lines at accessibility sizes (no line of its own).
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    name.lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                    Spacer(minLength: 8)
-                    time
+                if typeSize.isAccessibilitySize {
+                    accessibleNameLine
+                } else {
+                    // One line: a long name truncates, the time trailing.
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        name.lineLimit(1)
+                        Spacer(minLength: 8)
+                        time
+                    }
                 }
                 if showsStatusLine {
                     StatusLine(workspace: workspace, status: status, macName: macName)
@@ -2019,6 +2010,92 @@ struct WorkspaceRow: View {
         .accessibilityLabel(spoken)
         .accessibilityHint(offlineMacName.map { "\($0) is offline" } ?? "")
         .accessibilityAddTraits(.isButton)
+    }
+
+    /// Line 1 at accessibility sizes. The name wraps only between words (T40: on an iPhone 16e at
+    /// AX5, "cmux" broke as "cmu / x" and "ghostty" as "ghost- / ty" in the room its icon and time
+    /// left). Its icon is inline, held to the name's first word while the two fit on a line, so a
+    /// longer name takes more lines and the row's whole width (the HIG's large-text layouts: stack,
+    /// don't squeeze). The first of these where every piece fits on a line:
+    /// 1. the time trailing beside the name, the name in up to 2 lines (SPEC 11.1: the time takes
+    ///    no line of its own, so more rows fit on the first screen);
+    /// 2. the name across the row in up to 3 lines, the time under it;
+    /// 3. the same with the icon on a line of its own (its first word fits only without it);
+    /// 4. a word wider than the row: the name on one line, shrunk to fit (to half at most), else
+    ///    truncated, the time under it.
+    private var accessibleNameLine: some View {
+        let held = nameWords(holdingIcon: true)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                WholeWordsText(nameText(holdingIcon: true), words: held, lines: 2)
+                time
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                WholeWordsText(nameText(holdingIcon: true), words: held, lines: 3)
+                time
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                WholeWordsText(nameText(holdingIcon: false), words: nameWords(holdingIcon: false), lines: 3)
+                time
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                nameText(holdingIcon: true).lineLimit(1).minimumScaleFactor(0.5)
+                time
+            }
+        }
+    }
+
+    /// The name as one text, its icon (an SF Symbol or an emoji) inline before it. `holdingIcon`: a
+    /// no-break space joins the icon to the first word, so the line breaker never leaves the icon
+    /// alone on a line; else an ordinary space, where it may wrap.
+    private func nameText(holdingIcon: Bool) -> Text {
+        let title = titleText(workspace.title)
+        guard let icon = iconText else { return title }
+        return holdingIcon ? Text("\(icon)\u{00A0}\(title)") : Text("\(icon) \(title)")
+    }
+
+    /// The pieces `nameText(holdingIcon:)` may wrap between, each drawn as it is there
+    /// (``WholeWordsText``): held, the icon and the first word are one piece.
+    private func nameWords(holdingIcon: Bool) -> [Text] {
+        var words = Self.wrapWords(workspace.title).map(titleText)
+        guard let icon = iconText else { return words }
+        guard holdingIcon, let first = words.first else { return [icon] + words }
+        words[0] = Text("\(icon)\u{00A0}\(first)")
+        return words
+    }
+
+    private func titleText(_ string: String) -> Text {
+        Text(verbatim: string)
+            .font(theme.type.rowTitle.weight(.semibold))
+            .foregroundStyle(status == .offline ? theme.colors.label3 : theme.colors.label)
+    }
+
+    /// The Mac's workspace icon as text: an SF Symbol the phone draws, else an emoji.
+    private var iconText: Text? {
+        guard let icon = workspace.icon, !icon.isEmpty else { return nil }
+        if WorkspaceSwatch.isSymbol(icon) {
+            return Text(Image(systemName: icon)).font(theme.type.rowTitle).foregroundStyle(theme.colors.label2)
+        }
+        return WorkspaceIcon.emoji(icon) != nil ? Text(verbatim: icon).font(theme.type.rowTitle) : nil
+    }
+
+    /// Where a name may wrap (Unicode line breaking, UAX #14): at spaces, and after a hyphen that a
+    /// letter follows ("cmux-next-ios": "cmux-", "next-", "ios"). Each piece must fit on a line whole.
+    static func wrapWords(_ title: String) -> [String] {
+        var words: [String] = []
+        for word in title.split(whereSeparator: \.isWhitespace) {
+            let characters = Array(word)
+            var piece = ""
+            for (index, character) in characters.enumerated() {
+                piece.append(character)
+                if character == "-", piece.count > 1, index + 1 < characters.count, characters[index + 1].isLetter {
+                    words.append(piece)
+                    piece = ""
+                }
+            }
+            if !piece.isEmpty { words.append(piece) }
+        }
+        return words
     }
 
     private var name: some View {
@@ -2082,6 +2159,32 @@ struct WorkspaceRow: View {
             parts.append(RelativeStamp(now: MinuteClock.shared.now).spoken(for: workspace.lastActivityAt))
         }
         return parts.joined(separator: ", ")
+    }
+}
+
+/// A text that wraps only between words, for a `ViewThatFits` choice: its ideal width is its widest
+/// word's (a hidden copy of each word sets it), not its one-line width, so a layout holding it fits
+/// only where every word fits on a line and the line breaker never has to split one (T40).
+struct WholeWordsText: View {
+    let text: Text
+    let words: [Text]
+    let lines: Int
+
+    init(_ text: Text, words: [Text], lines: Int) {
+        self.text = text
+        self.words = words
+        self.lines = lines
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            // visible-only: one row's name, a handful of words, all of which set its width.
+            ForEach(words.indices, id: \.self) { index in
+                words[index].lineLimit(1).fixedSize().hidden()
+            }
+            text.lineLimit(lines)
+                .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
