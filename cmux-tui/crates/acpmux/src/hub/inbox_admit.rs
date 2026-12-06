@@ -84,7 +84,7 @@ impl Hub {
         // the inbox of a chat that will not wake. A review box has no inbox, nor a chat whose
         // agent cannot read one (module docs).
         if !plain
-            || !plain_kind(provenance)
+            || !(plain_kind(provenance) || quiet_report(provenance, class))
             || super::super::queue::closing(session)
             || review_box(session)
             || !reads_inbox(session)

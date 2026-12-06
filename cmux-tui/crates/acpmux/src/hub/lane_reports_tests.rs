@@ -14,6 +14,7 @@ fn report(turn: u64, prs: &[&str]) -> Report {
         interim: false,
         quiet_turns: 0,
         released: false,
+        pending: false,
     }
 }
 
@@ -1051,4 +1052,50 @@ fn a_report_of_one_sentence_says_it_once() {
         more.text(),
         "[lane] Fixed the crash. · turn 4, idle\nFixed the crash. The retry now waits for the socket."
     );
+}
+
+/// A report `state` with `reply`, its lane having its own wake to come (`pending`) or not.
+fn ended(state: &str, reply: &str, pending: bool) -> Report {
+    Report { state: state.into(), reply: reply.into(), pending, ..report(1, &[]) }
+}
+
+#[test]
+fn a_report_that_says_nothing_goes_quietly_and_an_idle_end_with_nothing_to_come_still_wakes() {
+    // Said nothing: quiet, idle or still working.
+    assert!(quiet(&ended("idle", NO_REPLY, false), false));
+    assert!(quiet(&ended(WORKING, NO_REPLY, false), false));
+    // Idle with nothing to come: the parent learns its lane stopped.
+    assert!(!quiet(&ended("idle", "Pushed the branch.", false), false));
+    // Idle with its own background task or watch to wake it: quiet.
+    assert!(quiet(&ended("idle", "The run started; a follow watches it.", true), false));
+    // Already on its next prompt: quiet.
+    assert!(quiet(&ended(WORKING, "Step one done.", false), false));
+}
+
+#[test]
+fn a_report_with_news_still_wakes_its_parent() {
+    let pr = "https://github.com/o/r/pull/1";
+    // A pull request it names.
+    let mut r = ended("idle", NO_REPLY, true);
+    r.prs = vec![pr.into()];
+    assert!(!quiet(&r, false));
+    // A question it asks.
+    assert!(!quiet(&ended("idle", "Done.\nShould I merge it?", true), false));
+    assert!(!quiet(&ended(WORKING, "Which base, **main or next?**", false), false));
+    // An errored, blocked, paused or waiting end, whatever it says.
+    for state in [
+        "blocked: the agent showed no sign of work for 11m; acpmux ended the turn (stalledTurnEndMs)",
+        "blocked: the turn failed",
+        "waiting on a permission",
+        "waiting on a question: which base?",
+        "waiting on a secret",
+    ] {
+        assert!(!quiet(&ended(state, NO_REPLY, true), false), "{state}");
+    }
+    // The parent watches the lane.
+    assert!(!quiet(&ended("idle", NO_REPLY, true), true));
+    // A subagent's report whose subagent ended goes to the parent as before.
+    let mut r = ended("idle", NO_REPLY, false);
+    r.subagent_ended = true;
+    assert!(!quiet(&r, false));
 }
