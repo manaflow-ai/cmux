@@ -1,5 +1,10 @@
 {
   "title": "Chief pane: a PR clip shows its first frame and length; a video elsewhere is a Load Video card",
+  "settings": {
+    "appearance": {
+      "theme": "light:Soft Blue Light,dark:Soft Blue"
+    }
+  },
   "steps": [
     {
       "title": "Launch",
