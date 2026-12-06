@@ -716,7 +716,7 @@ impl LocalStore {
                         super::cold_segments::SegmentFile::Cold(cold) => {
                             cold.offset_of_seq(before)?
                         }
-                        local => offset_of_seq(local, before)?,
+                        local => self.seek_back(id, index, stamp, local, before)?,
                     };
                     // Read from its end: every line is seen, unless the page ends first.
                     let whole = stamp.filter(|stamp| end >= stamp.len);

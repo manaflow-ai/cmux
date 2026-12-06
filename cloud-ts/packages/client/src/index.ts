@@ -20,8 +20,23 @@ export type ClientOpts = {
   token?: string;
   /** The team to act in (id or the provider's id), for a credential that is not bound to one. */
   team?: string;
+  /** A tagged dev build's data space (`dev:<slug>`): sent as `x-cmux-build-space`, and `?space=` on a socket. */
+  space?: string;
   fetch?: typeof fetch;
 };
+
+/**
+ * The socket URL of `path` with who asks in its query, as a browser cannot set headers on an
+ * upgrade: `?token=`, `?team=` and `?space=` (the hosted backend reads exactly these).
+ */
+export function liveUrl(o: Pick<ClientOpts, "baseUrl" | "token" | "team" | "space">, path = "/v1/live"): URL {
+  // Appended, never resolved: the base may be an origin with a path before `/v1` (the hosted backend's mount).
+  const u = new URL(`${o.baseUrl.replace(/\/+$/, "").replace(/^http/, "ws")}${path}`);
+  if (o.token) u.searchParams.set("token", o.token);
+  if (o.team) u.searchParams.set("team", o.team);
+  if (o.space) u.searchParams.set("space", o.space);
+  return u;
+}
 
 export class CloudClient {
   constructor(readonly o: ClientOpts) {}
@@ -30,20 +45,21 @@ export class CloudClient {
     const h: Record<string, string> = { "content-type": "application/json" };
     if (this.o.token) h.authorization = `Bearer ${this.o.token}`;
     if (this.o.team) h["x-cmux-team"] = this.o.team;
+    if (this.o.space) h["x-cmux-build-space"] = this.o.space;
     return h;
   }
 
-  /** Any HTTP route: `call("POST", "/v1/machines/m_1/pause")`. Throws on a non-2xx answer. */
-  async call<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+  /** Any HTTP route: `call("POST", "/v1/machines/m_1/pause")`. `extra`: headers for this call only. Throws on a non-2xx answer. */
+  async call<T = unknown>(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
     const r = await (this.o.fetch ?? fetch)(`${this.o.baseUrl}${path}`, {
       method,
-      headers: this.headers(),
+      headers: extra ? { ...this.headers(), ...extra } : this.headers(),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    const j = (await r.json().catch(() => null)) as (T & { error?: string }) | null;
+    const j = (await r.json().catch(() => null)) as (T & { error?: string; code?: unknown; details?: unknown }) | null;
     // The server answers a route it has with JSON, also when a record is missing; only a path it
     // does not know answers 404 with plain text.
-    if (!r.ok) throw new CloudError(r.status, j?.error ?? r.statusText, (r.status === 404 || r.status === 405) && j === null);
+    if (!r.ok) throw new CloudError(r.status, j?.error ?? r.statusText, (r.status === 404 || r.status === 405) && j === null, refusalOf(j));
     return (j ?? {}) as T;
   }
 
@@ -52,10 +68,11 @@ export class CloudClient {
     const h: Record<string, string> = {};
     if (this.o.token) h.authorization = `Bearer ${this.o.token}`;
     if (this.o.team) h["x-cmux-team"] = this.o.team;
+    if (this.o.space) h["x-cmux-build-space"] = this.o.space;
     const r = await (this.o.fetch ?? fetch)(`${this.o.baseUrl}${path}`, { method, headers: h, body: body as BodyInit | undefined });
     if (r.ok) return r;
-    const j = (await r.json().catch(() => null)) as { error?: string } | null;
-    throw new CloudError(r.status, j?.error ?? r.statusText, (r.status === 404 || r.status === 405) && j === null);
+    const j = (await r.json().catch(() => null)) as { error?: string; code?: unknown; details?: unknown } | null;
+    throw new CloudError(r.status, j?.error ?? r.statusText, (r.status === 404 || r.status === 405) && j === null, refusalOf(j));
   }
 
   machines() {
@@ -89,6 +106,14 @@ export class CloudClient {
   cancel(id: string) {
     return this.call("POST", `/v1/threads/${id}/cancel`);
   }
+  /** The person is writing this chat's next prompt: a sleeping machine is woken now. Answers at once. */
+  wake(id: string) {
+    return this.call<{ machineId?: string; asked: boolean }>("POST", `/v1/threads/${id}/wake`);
+  }
+  /** Removes a chat and its log for good (its machine stays). Refused while it starts or runs. */
+  deleteThread(id: string) {
+    return this.call("DELETE", `/v1/threads/${id}`);
+  }
   /** Every harness with its pickers (models, efforts, modes) and slash commands, as machines report them. */
   harnesses(machineId?: string) {
     return this.call<{ harnesses: HarnessInfo[] }>("GET", `/v1/harnesses${machineId ? `?machineId=${machineId}` : ""}`).then((r) => r.harnesses);
@@ -108,8 +133,8 @@ export class CloudClient {
   }
 
   /** One live socket; reconnects and re-subscribes with `since` so nothing is lost. */
-  live(onMessage: (m: FromControl) => void): LiveSocket {
-    return new LiveSocket(this.o, onMessage);
+  live(onMessage: (m: FromControl) => void, onState?: (state: "open" | "closed") => void): LiveSocket {
+    return new LiveSocket(this.o, onMessage, onState);
   }
 }
 
@@ -119,9 +144,18 @@ export class CloudError extends Error {
     message: string,
     /** True when the server has no such route at all (a feature it lacks), not a missing record. */
     readonly noRoute = false,
+    /** The refusal's code and details when the server named one (a plan gate; protocol ext/plan.ts). */
+    readonly refusal?: { code: string; details?: Record<string, unknown> },
   ) {
     super(message);
   }
+}
+
+/** The code and details of an error body that names a refusal, else nothing. */
+function refusalOf(j: { code?: unknown; details?: unknown } | null): { code: string; details?: Record<string, unknown> } | undefined {
+  if (!j || typeof j.code !== "string" || !j.code) return undefined;
+  const d = j.details;
+  return { code: j.code, ...(d && typeof d === "object" && !Array.isArray(d) ? { details: d as Record<string, unknown> } : {}) };
 }
 
 export class LiveSocket {
@@ -134,19 +168,20 @@ export class LiveSocket {
   constructor(
     private readonly o: ClientOpts,
     private readonly onMessage: (m: FromControl) => void,
+    /** Told each time the socket opens and each time it closes without `close()`: what rode on it alone (a terminal) is gone. */
+    private readonly onState?: (state: "open" | "closed") => void,
   ) {
     this.open();
   }
 
   private open() {
-    const u = new URL("/v1/live", this.o.baseUrl.replace(/^http/, "ws"));
-    if (this.o.token) u.searchParams.set("token", this.o.token);
-    if (this.o.team) u.searchParams.set("team", this.o.team);
+    const u = liveUrl(this.o);
     const ws = new WebSocket(u);
     this.ws = ws;
     ws.onopen = () => {
       for (const [threadId, since] of this.subs) ws.send(JSON.stringify({ op: "sub", threadId, since } satisfies ToControl));
       for (const q of this.queue.splice(0)) ws.send(q);
+      this.onState?.("open");
     };
     ws.onmessage = (e) => {
       const m = JSON.parse(String(e.data)) as FromControl;
@@ -160,7 +195,9 @@ export class LiveSocket {
       this.onMessage(m);
     };
     ws.onclose = () => {
-      if (!this.closed) setTimeout(() => this.open(), 300);
+      if (this.closed) return;
+      this.onState?.("closed");
+      setTimeout(() => this.open(), 300);
     };
   }
 
