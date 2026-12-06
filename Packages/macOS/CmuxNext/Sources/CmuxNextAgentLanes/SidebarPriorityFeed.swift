@@ -103,7 +103,7 @@ public final class SidebarPriorityFeed {
         self.approvals = approvals
         let feed = observe(view)
         guard let approvals else { return feed }
-        return feed.cancelling(approvals.followLanes())
+        return feed.cancelling(approvals.followLanes(also: { [weak view] in view?.priorityPageInUse ?? false }))
             .cancelling(approvals.followTray(view) { SidebarSessionTreeFeed.shared.workspaces(showing: $0) })
     }
 
@@ -112,8 +112,9 @@ public final class SidebarPriorityFeed {
         // task-owner: the sidebar bridge (cancelled in teardown); event-driven (Observation)
         // The task holds the feed: it lives as long as the window's sidebar shows it.
         return Task { [self, weak view] in
-            for await panel in ObservationStream({ self.panel() }) {
-                view?.showPriority(panel)
+            for await panels in ObservationStream({ [weak view] in self.panels(paged: view?.priorityPageInUse ?? false) }) {
+                view?.showPriority(panels.view)
+                view?.showPriorityPage(panels.page)
                 // The chats the rows were built from (`panel`), else (the view not installed) built now.
                 let built = self.built ?? chats.snapshot()
                 self.built = nil
@@ -132,8 +133,21 @@ public final class SidebarPriorityFeed {
     /// What the sidebar shows now; nil while the view is not installed. Read inside an observation
     /// scope. With the bell off only the rows that need the person are kept (for the bell's dot), so
     /// a working chat's progress redraws nothing.
-    func panel() -> SidebarPriorityPanel? {
-        guard settings.enabled() else { return nil }
+    func panel() -> SidebarPriorityPanel? { panels().view }
+
+    /// The Priority view and the Priority page, from one read of the chats.
+    struct Panels: Equatable, Sendable {
+        /// The view at the top of the sidebar; nil while it is not installed.
+        var view: SidebarPriorityPanel?
+        /// The page before the first space (`SidebarPriorityPage`); nil until the window's sidebar has shown it.
+        var page: SidebarPriorityPanel?
+    }
+
+    /// Both, read inside an observation scope. The page lists what the view lists with the bell on, always with
+    /// its chips, never folded.
+    func panels(paged: Bool = false) -> Panels {
+        let installed = settings.enabled()
+        guard installed || paged else { return Panels() }
         let shown = settings.shown(), state = marks.state
         _ = clock.ticks
         let built = chats.snapshot()
@@ -155,11 +169,16 @@ public final class SidebarPriorityFeed {
             return entry
         }
         listed = entries
-        let filters = settings.filters() ? SidebarPriorityFilterBar(selected: state.filter, all: entries) : nil
+        let bar = SidebarPriorityFilterBar(selected: state.filter, all: entries)
+        let filters = settings.filters() ? bar : nil
         let rows = shown ? entries.filter { filters?.selected.includes($0) ?? true } : entries.filter(\.needsAttention)
-        return SidebarPriorityPanel(entries: rows, shown: shown, collapsed: state.collapsed, shortcut: hooks.shortcut(),
-                                    filters: filters, statusWords: settings.statusWords(),
-                                    archived: shown ? archived(open: state.archivedOpen) : SidebarArchivedChats())
+        let view = !installed ? nil : SidebarPriorityPanel(
+            entries: rows, shown: shown, collapsed: state.collapsed, shortcut: hooks.shortcut(), filters: filters,
+            statusWords: settings.statusWords(), archived: shown ? archived(open: state.archivedOpen) : SidebarArchivedChats())
+        let page = !paged ? nil : SidebarPriorityPanel(
+            entries: entries.filter(bar.selected.includes), filters: bar, statusWords: settings.statusWords(),
+            archived: archived(open: state.archivedOpen))
+        return Panels(view: view, page: page)
     }
 
     /// Every row the last `panel` listed, in rank order, before a filter picked some: Mark All as

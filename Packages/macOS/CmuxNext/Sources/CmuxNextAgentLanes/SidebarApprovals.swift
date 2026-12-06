@@ -59,13 +59,13 @@ public final class SidebarApprovals {
     }
 
     /// Follows this Mac's waiting chats until the task is cancelled.
-    func followLanes(_ store: AgentLaneStore = .shared) -> Task<Void, Never> {
+    func followLanes(_ store: AgentLaneStore = .shared, also wanted: @escaping @MainActor () -> Bool = { false }) -> Task<Void, Never> {
         guard answerer != nil else { return Task {} }
         // task-owner: the window's sidebar bridge (cancelled with the Priority feed); event-driven (Observation)
         return Task { [weak self] in
             for await waiting in ObservationStream({ () -> [String: Wait] in
                 let sections = DesignSettings.shared.sidebarSections
-                return Self.waitingChats(in: store, enabled: sections.sessionTree || sections.priorityViewEnabled)
+                return Self.waitingChats(in: store, enabled: sections.sessionTree || sections.priorityViewEnabled || wanted())
             }) {
                 self?.sync(waiting)
             }

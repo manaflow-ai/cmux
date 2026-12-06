@@ -259,9 +259,16 @@ extension SidebarViewComponents {
             return "super=\(view.superview.map { String(describing: type(of: $0)) } ?? "nil") frame=\(view.frame) tx=\(tx) hidden=\(view.isHiddenOrHasHiddenAncestor) alpha=\(view.alphaValue)"
         }
         info["page"] = describe(scrollView)
+        info["priority_page"] = showsPriorityPage ? "shown" : "hidden"
+        if let content = spacePaging.priorityPage.content {
+            info["priority_view"] = describe(content.view)
+            info["priority_rows"] = "\(content.panel.rows.count)"
+        }
         if let neighbor = spacePaging.neighbor {
             info["neighbor"] = describe(neighbor.view)
-            info["neighbor_rows"] = "\(neighbor.list.displayed.rows.count) views=\(neighbor.list.rowViews.count) frame=\(neighbor.list.frame)"
+            if let list = neighbor.list {
+                info["neighbor_rows"] = "\(list.displayed.rows.count) views=\(list.rowViews.count) frame=\(list.frame)"
+            }
         }
         return info
     }

@@ -16,14 +16,14 @@ final class SidebarPriorityPanelView: NSView {
     /// The panel's height changed (rows came or went, it folded): the sidebar lays out again.
     var onHeightChange: (() -> Void)?
 
-    private let header = SidebarSectionHeaderView()
+    let header = SidebarSectionHeaderView()
     private let count = ChromeLabel(labelWithString: "")
     private let empty = ChromeLabel(labelWithString: Strings.priorityEmpty)
     /// The filter chips under the header while `panel.filters` is set (`sidebar.priorityView.filters`).
     let filterBar = SidebarPriorityFilterBarView()
     /// Mark All as Read at the header's trailing edge while the chips show and a row can be marked.
     let markAllRead = SidebarIconButton(symbol: "checkmark.circle", label: Strings.priorityMarkAllRead)
-    private let scroll = OverlayScrollView()
+    let scroll = SidebarScrollView() // the sidebar's own kind: over the Priority page a sideways swipe pages
     let clip = ScrollReportingClipView()
     private lazy var fade = ScrollEdgeFadeView(scrollView: scroll)
     let document = FlippedDocument()

@@ -497,7 +497,7 @@ public final class SidebarView: NSView {
         SidebarHiddenState.apply(noFade, to: searchButton)
         SidebarHiddenState.apply(noFade || !design.sidebarSections.showLiveToggle, to: liveButton)
         if let liveModeBadge { SidebarHiddenState.apply(noFade, to: liveModeBadge) }
-        for fade in [edgeFade, aboveFade, belowFade] { fade.fades = !noFade }
+        for fade in [edgeFade, aboveFade, belowFade] { fade.fades = !noFade && !(fade === edgeFade && showsPriorityPage) } // the page fades its own rows
         // R109: the dots under the titlebar row, or in the footer.
         let spacesHeight: CGFloat = spacesPosition == .top && showsProfiles ? SidebarStyle.footerHeight : 0
         // Amendment 3: at the bottom the dots share the footer band's row

@@ -1,0 +1,11 @@
+{
+  "caption": "Swipe right over the workspace list for every agent chat ranked by what needs you, and left to go back.",
+  "frameInterval": 0.1,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A two-finger swipe to the right over the list", "rpc": {"method": "debug.sidebar_wheel", "params": {"x": 110, "y": 320, "dx": 14, "count": 12, "trackpad": true}}, "wait": 1.5, "clip": true},
+    {"title": "And to the left, back to the workspaces", "rpc": {"method": "debug.sidebar_wheel", "params": {"x": 110, "y": 320, "dx": -14, "count": 12, "trackpad": true}}, "wait": 1.5, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0, 0, 0.22, 1]
+}
