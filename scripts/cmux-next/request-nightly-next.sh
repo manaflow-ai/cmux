@@ -874,6 +874,13 @@ backfill() { # <reason>
   fi
 }
 
+# 0. The golden commit's tree, once per tick (the tip is the walk's first request): the tick needs one commit with
+# both a published tree and a green golden compile, and a busy branch built them for different commits
+# (ask-golden-tree.sh). Never changes this request's answer.
+if [[ -n "$origin_tip" && "$origin_tip" == "$sha" && -z "${NIGHTLY_NEXT_ASK_GOLDEN_TREE_OFF:-}" ]]; then
+  bash "$script_dir/ask-golden-tree.sh" --repo "$repo" --promoted "$promoted" || true
+fi
+
 # 1. The tree, exactly as the nightly will resolve it. Never dispatches a
 # publisher here: cmux-tui-artifacts.yml publishes every feat-cmux-next push.
 if ! resolved="$(env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY CMUX_TUI_TREE_DISPATCH=0 \

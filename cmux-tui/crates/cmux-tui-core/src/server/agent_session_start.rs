@@ -163,7 +163,7 @@ pub(in crate::server) const CLAUDE_TEAM_ROUTE_CAPABILITY: &str =
     "agent-session-start-claude-team-route-v1";
 
 #[path = "agent_session_start_app_tab.rs"]
-mod app_tab;
+pub(in crate::server) mod app_tab;
 use app_tab::{app_host_valid, start_app_tab};
 #[cfg(test)]
 pub(crate) use app_tab::{make_agent_home, surface_agent_start};
