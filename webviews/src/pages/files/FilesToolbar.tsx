@@ -381,7 +381,11 @@ export function FilesToolbar({
               setMenuOpen(open);
             }}
           >
-            <MenuButton className={`fv-icon-btn${menuOpen ? " is-active" : ""}`} label="More options">
+            <MenuButton
+              className={`fv-icon-btn${menuOpen ? " is-active" : ""}`}
+              label="More options"
+              aria-haspopup="menu"
+            >
               <DotsIcon />
             </MenuButton>
             {/* Under More, its trailing edge on More's, 6 px down, as before; the rows are the popup's own children. */}

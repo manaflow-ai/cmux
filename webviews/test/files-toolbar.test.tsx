@@ -420,7 +420,7 @@ test("More's menu (ui/Menu) is a menu button whose rows take the arrow keys; Ret
   expect(menu(doc)).toBeNull();
 });
 
-test("the Markdown view's tabs (ui/Tabs) take the arrow keys; only the picked tab is in the tab order", async () => {
+test("the Markdown view's tabs (ui/Tabs) take the arrow keys; only the focused tab is in the tab order", async () => {
   const ran: Ran = [];
   const doc = await render(ran, file("docs/guide.md"), { mdMode: "preview" });
   const tabs = [...doc.querySelectorAll<HTMLElement>('[role="tab"]')];
@@ -428,8 +428,13 @@ test("the Markdown view's tabs (ui/Tabs) take the arrow keys; only the picked ta
   act(() => tabs[0]!.focus());
   await key(doc, "ArrowRight");
   expect(doc.activeElement).toBe(tabs[1]!);
-  await key(doc, "Enter");
+  expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0]);
+  // An arrow moves focus only; Space picks the focused tab (Return is the browser's own button
+  // activation, which jsdom does not synthesize).
+  expect(ran).toEqual([]);
+  await key(doc, " ");
   expect(ran).toEqual(["mode:source"]);
+  expect(tabs.map((tab) => tab.getAttribute("aria-selected"))).toEqual(["false", "true"]);
 });
 
 test("the file's path shows in a ui/Tooltip over its name, not a title attribute", async () => {
