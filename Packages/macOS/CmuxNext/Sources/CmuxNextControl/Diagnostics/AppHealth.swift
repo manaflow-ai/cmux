@@ -484,9 +484,11 @@ private final class Model {
     func call(_ op: String, _ request: Data) -> Data? {
         guard let handle else { return nil }
         var out = CmuxHealthBytes(ptr: nil, len: 0)
-        let code: Int32 = request.withUnsafeBytes { raw in
-            op.withCString { name in
-                cmux_health_call(handle, name, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
+        let code: Int32 = bridgeCall("health." + op) {
+            request.withUnsafeBytes { raw in
+                op.withCString { name in
+                    cmux_health_call(handle, name, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
+                }
             }
         }
         defer { cmux_health_bytes_free(out) }

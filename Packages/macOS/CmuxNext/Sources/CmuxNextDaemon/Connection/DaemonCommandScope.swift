@@ -1,6 +1,6 @@
 internal import CCmuxDaemonConnFFI
-public import Foundation
 import CmuxNextCompat
+public import Foundation
 
 /// Everything one app action sent to its daemons (plans/cmux-next/state-ownership.md 4).
 ///
@@ -84,9 +84,11 @@ public final class DaemonCommandScope: Sendable {
     private static func call(_ op: String, _ data: Data, on handle: Handle?) -> [String: Any] {
         guard let handle = handle?.raw else { return [:] }
         var out = CmuxDaemonConnBytes(ptr: nil, len: 0)
-        let code: Int32 = data.withUnsafeBytes { raw in
-            op.withCString { name in
-                cmux_daemon_scope_call(handle, name, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
+        let code: Int32 = bridgeCall("daemon_scope." + op) {
+            data.withUnsafeBytes { raw in
+                op.withCString { name in
+                    cmux_daemon_scope_call(handle, name, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
+                }
             }
         }
         defer { cmux_daemon_conn_bytes_free(out) }

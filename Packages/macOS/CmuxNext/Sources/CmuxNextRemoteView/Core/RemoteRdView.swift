@@ -1,4 +1,5 @@
 import CCmuxRdFFI
+import CmuxNextCompat
 import Foundation
 
 /// The viewer rules Rust answers (crate cmux-rd-ffi, `cmux_rd_ffi::view`, through
@@ -14,8 +15,10 @@ nonisolated enum RemoteRdView {
         defer { cmux_rd_view_free(view) }
         var out: UnsafePointer<UInt8>?
         var length = 0
-        let status = body.withUnsafeBytes { raw in
-            cmux_rd_view_call(view, raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count, &out, &length)
+        let status = bridgeCall("rd_view." + ((request["op"] as? String) ?? "?")) {
+            body.withUnsafeBytes { raw in
+                cmux_rd_view_call(view, raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count, &out, &length)
+            }
         }
         guard status == CMUX_RD_OK, let out else { return nil }
         let reply = Data(bytes: out, count: length)
