@@ -401,7 +401,8 @@
 
 /* A search category not drawn yet (GroupList's SearchCategory): one box under its title, about as
    tall as its matching groups would be (each a box as below, its card's border and spacing, and a
-   title line for the titled ones). */
+   title line for the titled ones). A card's border is its 1px top and bottom edges: 2px, the
+   half-step token. */
 .search-results {
   /* A group's spacing below its card, and a titled group's title line and its spacing, as the look
      draws them (look.css sets the refined look's). */
@@ -410,7 +411,7 @@
 }
 .category-sketch {
   height: calc(
-    var(--sketch-groups, 1) * (2px + var(--sketch-group-gap)) +
+    var(--sketch-groups, 1) * (var(--grid-half-step) + var(--sketch-group-gap)) +
       var(--sketch-titled, 0) * var(--sketch-title) +
       var(--sketch-rows, 1) *
       max(
