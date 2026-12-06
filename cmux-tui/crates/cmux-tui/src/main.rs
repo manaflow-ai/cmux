@@ -1361,18 +1361,20 @@ const TAKE_OVER_RELEASE_WITHIN: std::time::Duration = std::time::Duration::from_
 
 /// Bind the session socket, or take it over from the owner named by
 /// `--take-over-from` so it never goes missing (RFD 0082 path 4).
-fn bind_or_take_over(args: &Args) -> anyhow::Result<cmux_tui_core::server::BoundSocket> {
+fn bind_or_take_over(
+    session: &str,
+    socket: Option<std::path::PathBuf>,
+    take_over_from: Option<&str>,
+) -> anyhow::Result<cmux_tui_core::server::BoundSocket> {
+    #[cfg(not(unix))]
+    let _ = take_over_from;
     #[cfg(unix)]
-    if let Some(from) = &args.take_over_from {
+    if let Some(from) = take_over_from {
         let from: cmux_tui_core::server::TakeOver =
             from.parse().map_err(|error: String| anyhow::anyhow!(error))?;
-        return cmux_tui_core::server::take_over_session_socket(
-            &args.session,
-            args.socket.clone(),
-            &from,
-        );
+        return cmux_tui_core::server::take_over_session_socket(session, socket, &from);
     }
-    cmux_tui_core::server::bind_session_socket(&args.session, args.socket.clone())
+    cmux_tui_core::server::bind_session_socket(session, socket)
 }
 
 fn workspace_schema_startup_error(
@@ -2816,7 +2818,9 @@ fn run_server(
     {
         return Err(workspace_schema_startup_error(error, &args.session, &socket_path, Some(root)));
     }
-    let restoring_server = bind_or_take_over(&args)?.serve_restoring()?;
+    let restoring_server =
+        bind_or_take_over(&args.session, args.socket.clone(), args.take_over_from.as_deref())?
+            .serve_restoring()?;
     startup_timings.lap("socket.bind");
     // Taken over: the former owner still holds the session lease until it
     // has saved and released the session; it says so on the side socket.
