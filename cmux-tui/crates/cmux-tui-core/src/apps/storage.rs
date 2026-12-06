@@ -112,7 +112,24 @@ impl Storage {
             None => Connection::open_in_memory(),
         }
         .map_err(failed)?;
-        db.pragma_update(None, "journal_mode", "WAL").ok();
+        // The registry's open recipe (workspace_registry/wal_durability.rs):
+        // a second opener (a CLI, a test daemon on the same state dir) waits
+        // instead of failing at once; a failed switch to WAL fails the open
+        // instead of leaving rollback mode, where readers block the writer;
+        // NORMAL skips the per-commit fsync (a daemon crash keeps commits);
+        // the size limit cuts the WAL back after a checkpoint, so a pinned
+        // reader cannot grow it without bound.
+        db.busy_timeout(std::time::Duration::from_secs(5)).map_err(failed)?;
+        let mode: String = db
+            .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))
+            .map_err(failed)?;
+        if !mode.eq_ignore_ascii_case("wal")
+            && !(path.is_none() && mode.eq_ignore_ascii_case("memory"))
+        {
+            return Err(failed(format!("apps storage: journal_mode stayed {mode}")));
+        }
+        db.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=67108864;")
+            .map_err(failed)?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS appkv_outbox (app TEXT NOT NULL, key TEXT NOT NULL, value TEXT, idem TEXT NOT NULL, PRIMARY KEY (app, key));
              CREATE TABLE IF NOT EXISTS appkv_rows (row_key TEXT PRIMARY KEY NOT NULL, app TEXT NOT NULL, key TEXT NOT NULL);
