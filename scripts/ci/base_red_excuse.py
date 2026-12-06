@@ -6975,7 +6975,11 @@ PACKAGE_JOBS = {
                   "schemas/window-registry-store/vectors.json", "schemas/window-registry/vectors.json",
                   # acpmux's one protected-folder list (1b810efc44), which a crate the kit reaches now
                   # include_str!s (2026-12-06: test_the_declared_reads_cover_the_tree failed on it at feat-cmux-next)
-                  "cmux-tui/crates/acpmux/data/protected-folders.json")
+                  "cmux-tui/crates/acpmux/data/protected-folders.json",
+                  # a crate the kit's manifests now reach, and the vectors its tests include_str! (2026-12-06:
+                  # test_the_declared_reads_cover_the_tree failed on these at feat-cmux-next)
+                  "cmux-tui/crates/cmux-focus-core/", "schemas/agent-cursor-visibility/vectors.json",
+                  "schemas/focus-state-rules/vectors.json")
     },
 }
 SWIFT_PATH_PACKAGE = re.compile(r'\.package\s*\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:\s*"([^"]+)"')
