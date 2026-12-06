@@ -16,7 +16,7 @@ mod lock;
 #[cfg(unix)]
 mod log_cap;
 #[cfg(unix)]
-mod open_file_limit;
+pub(crate) mod open_file_limit;
 #[cfg(unix)]
 pub(crate) use lock::live_holder_pid;
 #[cfg(unix)]
