@@ -48,6 +48,19 @@ nonisolated struct ChromiumPageHostWire {
     /// What the bridge asks a context to learn who sent its messages (``Sender``).
     static let senderExpression = "[location.href, window === window.top]"
 
+    /// What the bridge asks the main frame for its first paint (``PagePaintProbe`` marks `<html>` before it posts):
+    /// the mark's page time, or null before the first frame.
+    static let paintedExpression = "(() => { const t = document.documentElement && document.documentElement.dataset.cmuxPainted; return t == null ? null : Number(t); })()"
+
+    /// The page time of `json`, a `Runtime.evaluate` result of ``paintedExpression``; nil when the main frame has
+    /// not painted (or the answer is an error).
+    static func painted(evaluation json: String) -> Int? {
+        guard let object = object(json), object["exceptionDetails"] == nil,
+              let result = object["result"] as? [String: Any], let value = result["value"] as? NSNumber,
+              CFGetTypeID(value) != CFBooleanGetTypeID(), value.doubleValue.isFinite else { return nil }
+        return value.intValue
+    }
+
     /// The `Runtime.evaluate` result of `[location.href, window === window.top]`.
     struct Sender: Equatable {
         var url: URL?
