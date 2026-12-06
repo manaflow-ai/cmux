@@ -257,7 +257,7 @@ remake_locks() {
   }
   untracked="$(git -C "$top" -c core.quotePath=false ls-files --others --exclude-standard | LC_ALL=C sort)"
   out="$(
-    unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+    unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN COMPILE_GATE_PUSH_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
     for auth_var in "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"; do
       [[ -z "$auth_var" ]] || unset "$auth_var"
     done
@@ -285,7 +285,7 @@ held_everything() {
 }
 action_parity() { # <dir>
   (
-    unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+    unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN COMPILE_GATE_PUSH_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
     for auth_var in "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"; do
       [[ -z "$auth_var" ]] || unset "$auth_var"
     done
