@@ -260,6 +260,9 @@ extension SidebarViewComponents {
         }
         info["page"] = describe(scrollView)
         info["priority_page"] = showsPriorityPage ? "shown" : "hidden"
+        // The tray button's center, as `debug.mouse` takes a point (from the content view's top left).
+        let button = spacePaging.priorityPage.button, center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+        if let height = window?.contentView?.bounds.height, !button.isHidden { info["priority_button"] = "\(center.x),\(height - center.y)" }
         if let content = spacePaging.priorityPage.content {
             info["priority_view"] = describe(content.view)
             info["priority_rows"] = "\(content.panel.rows.count)"

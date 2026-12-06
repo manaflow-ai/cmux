@@ -43,8 +43,8 @@ import CmuxNextSettings
             event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
             event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.windowNumber))
             if trackpad {
-                // kCGScrollPhaseBegan 1, Changed 2, Ended 4; `phase` (1, 2 or 4) gives every event that one: a gesture paced over calls.
-                let phase = Int64(params["phase"]?.intValue ?? (index == 0 ? 1 : (index == count - 1 && count > 1 ? 4 : 2)))
+                // kCGScrollPhaseBegan 1, Changed 2, Ended 4.
+                let phase: Int64 = index == 0 ? 1 : (index == count - 1 && count > 1 ? 4 : 2)
                 event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
                 event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
             }
