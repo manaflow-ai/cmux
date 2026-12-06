@@ -42,8 +42,8 @@ extension WorkspaceRowView {
             // A row that runs into the content card (flush-goo) reads as part of the card: no wash, no hairline across
             // the join, as its fill gives way to the card's.
             wash.isHidden = runsIntoCard
-            GroupColor.paintGlass(wash, color: rowColor.color.glassColor, alpha: glassAlpha(emphasized: emphasized, hovered: hovered),
-                                  top: wash.contentsAreFlipped() ? 0 : 1)
+            GlassTint.paint(wash, color: rowColor.color.glassColor, alpha: glassAlpha(emphasized: emphasized, hovered: hovered),
+                            top: wash.contentsAreFlipped() ? 0 : 1)
             return nil // the gray steps stay under the wash, so selection reads as it does on every row
         }
         guard rowColor.style == .fill else {
@@ -83,8 +83,8 @@ extension WorkspaceRowView {
 
     /// The glass wash's strength for the row's state, dimmed when archived.
     private func glassAlpha(emphasized: Bool, hovered: Bool) -> CGFloat {
-        let step = GroupColor.glassStep(selected: emphasized, softSelected: isSecondarySelected || isOnScreen, hovered: hovered)
-        return GroupColor.glassAlpha * step * (isArchived ? SidebarStyle.archivedAlpha : 1)
+        GlassTint.alpha(selected: emphasized, softSelected: isSecondarySelected || isOnScreen, hovered: hovered,
+                        dim: isArchived ? SidebarStyle.archivedAlpha : 1)
     }
 
     /// What the badge's cutout ring sits on (`updateLayer`, theme-scoped): the row's fill, and on a glass row the wash
@@ -94,18 +94,12 @@ extension WorkspaceRowView {
         guard let rowColor, rowColor.style == .glass, !runsIntoCard, let ground = NSColor(cgColor: base) else { return base }
         let emphasized = isDropTarget || isSelected
         let hovered = isHovered && !isPlaceholderRow && DesignSettings.shared.showsHoverFills
-        // The wash's stops run 1.35x at the top to 0.75x at the bottom: about 1.05x across the middle, where the badge is.
-        let fraction = min(1, glassAlpha(emphasized: emphasized, hovered: hovered) * 1.05)
-        let tint = rowColor.color.glassColor.usingColorSpace(.sRGB) ?? rowColor.color.glassColor
-        return (ground.usingColorSpace(.sRGB)?.blended(withFraction: fraction, of: tint) ?? ground).cgColor
+        return GlassTint.middle(over: ground, color: rowColor.color.glassColor,
+                                alpha: glassAlpha(emphasized: emphasized, hovered: hovered)).cgColor
     }
 
     private func makeGlass() -> CAGradientLayer {
-        let wash = CAGradientLayer()
-        wash.actions = ["colors": NSNull(), "locations": NSNull(), "borderColor": NSNull(), "borderWidth": NSNull(), "bounds": NSNull(),
-                        "position": NSNull(), "startPoint": NSNull(), "endPoint": NSNull(), "cornerRadius": NSNull(),
-                        "maskedCorners": NSNull(), "hidden": NSNull()]
-        wash.cornerCurve = Metrics.tabCornerCurve
+        let wash = GlassTint.makeLayer()
         wash.masksToBounds = true
         wantsLayer = true
         layer?.insertSublayer(wash, at: 0) // over the row's own fill, under its content
