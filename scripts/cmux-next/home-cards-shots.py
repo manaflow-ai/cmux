@@ -137,6 +137,8 @@ def open_fixture():
 
 def post(text):
     rpc("debug.home.drive", {"action": "stream", "text": text, "done": True})
+    lead = text.split("\n", 1)[0]
+    wait(lambda: any(lead in t for t in (rpc("debug.home.drive", {"action": "texts"}) or {}).get("texts") or []), 20)
 
 
 def cards():
@@ -191,6 +193,7 @@ try:
     if not wait(up, 120):
         sys.exit("the app did not come up (sockets %s)" % SOCKETS)
     print("socket", SOCKET, flush=True)
+    open_fixture()  # the first fixture tab takes longest to show; warm it up before any shot
     modes = opts.modes.split(",")
     screen_shots = {}
     for mode in modes:
@@ -233,9 +236,11 @@ try:
         lead, card, fallback = cards_text("compare", {m: screen_shots.get(m, screen_shots[mode]) for m in ("light", "dark")})
         open_fixture()
         post(lead + "\n\n" + fallback)
+        time.sleep(4)  # sleep-ok: as below
         report["shots"].append(snapshot(f"before-compare-{mode}.png"))
         open_fixture()
         post(lead + "\n\n" + fence(card))
+        time.sleep(4)  # sleep-ok: the pictures decode off the main thread; the shimmer has no signal to wait on
         report["shots"].append(snapshot(f"after-compare-{mode}.png"))
     if opts.clips:
         rpc("debug.appearance", {"mode": "light"})
