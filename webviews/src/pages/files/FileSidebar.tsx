@@ -4,7 +4,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { FileIcon } from "../../file-icons";
+import { Button } from "../../ui/Button";
 import { focusRoute } from "../../ui/focusRoute";
+import { Tooltip } from "../../ui/Tooltip";
 import { ChevronIcon, FilePlusIcon, FolderIcon, FolderPlusIcon, RefreshIcon } from "./FilesIcons";
 import { parentPath, type FolderState, type Row } from "./store";
 import type { RootInfo } from "./types";
@@ -69,30 +71,32 @@ const FileTreeRow = memo(function FileTreeRow({
       <span className="fv-tree-name">{row.name}</span>
       {isDir ? (
         <span className="fv-row-actions">
-          <button
-            type="button"
-            className="fv-sb-btn"
-            aria-label={`New file in ${row.name}`}
-            title="New File"
-            onClick={(event) => {
-              event.stopPropagation();
-              onStartCreate(row.path, "file");
-            }}
-          >
-            <FilePlusIcon size={14} />
-          </button>
-          <button
-            type="button"
-            className="fv-sb-btn"
-            aria-label={`New folder in ${row.name}`}
-            title="New Folder"
-            onClick={(event) => {
-              event.stopPropagation();
-              onStartCreate(row.path, "folder");
-            }}
-          >
-            <FolderPlusIcon size={14} />
-          </button>
+          <Tooltip label="New File">
+            <Button
+              bare
+              className="fv-sb-btn"
+              aria-label={`New file in ${row.name}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onStartCreate(row.path, "file");
+              }}
+            >
+              <FilePlusIcon size={14} />
+            </Button>
+          </Tooltip>
+          <Tooltip label="New Folder">
+            <Button
+              bare
+              className="fv-sb-btn"
+              aria-label={`New folder in ${row.name}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onStartCreate(row.path, "folder");
+              }}
+            >
+              <FolderPlusIcon size={14} />
+            </Button>
+          </Tooltip>
         </span>
       ) : row.git ? (
         <span className={`fv-git-badge is-${row.git.toLowerCase()}`}>{row.git}</span>
@@ -355,31 +359,25 @@ export const FileSidebar = memo(function FileSidebar({
     <aside className="fv-sidebar" style={{ width: `${width}px` }} aria-label="File explorer">
       <div className="fv-sb-resize" onPointerDown={startResize} aria-hidden="true" />
       <div className="fv-sb-head">
-        <span className="fv-sb-root" title={root.folder}>
-          {root.name}
-        </span>
+        <Tooltip label={root.folder}>
+          <span className="fv-sb-root">{root.name}</span>
+        </Tooltip>
         <div className="fv-sb-actions">
-          <button type="button" className="fv-sb-btn" aria-label="Refresh files" title="Refresh" onClick={onRefresh}>
-            <RefreshIcon />
-          </button>
-          <button
-            type="button"
-            className="fv-sb-btn"
-            aria-label="New file"
-            title="New File"
-            onClick={() => onStartCreate("", "file")}
-          >
-            <FilePlusIcon size={14} />
-          </button>
-          <button
-            type="button"
-            className="fv-sb-btn"
-            aria-label="New folder"
-            title="New Folder"
-            onClick={() => onStartCreate("", "folder")}
-          >
-            <FolderPlusIcon size={14} />
-          </button>
+          <Tooltip label="Refresh">
+            <Button bare className="fv-sb-btn" aria-label="Refresh files" onClick={onRefresh}>
+              <RefreshIcon />
+            </Button>
+          </Tooltip>
+          <Tooltip label="New File">
+            <Button bare className="fv-sb-btn" aria-label="New file" onClick={() => onStartCreate("", "file")}>
+              <FilePlusIcon size={14} />
+            </Button>
+          </Tooltip>
+          <Tooltip label="New Folder">
+            <Button bare className="fv-sb-btn" aria-label="New folder" onClick={() => onStartCreate("", "folder")}>
+              <FolderPlusIcon size={14} />
+            </Button>
+          </Tooltip>
         </div>
       </div>
 
