@@ -1,6 +1,7 @@
 #if os(iOS) && DEBUG
 import CmuxMobileAgentChat
 import CmuxMobileModel
+import CmuxMobileTerminal
 import CmuxMobileWorkspaces
 import Foundation
 import UIKit

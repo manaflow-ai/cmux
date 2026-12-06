@@ -5,6 +5,7 @@ import Testing
 
 #if os(iOS)
 import CmuxMobileAgentChat
+import CmuxTabsKit
 import SwiftUI
 
 /// T50 (Aziz, 2026-12-05): "when a tab I'm using or workspace I'm using closes while I'm using it on
@@ -22,6 +23,21 @@ import SwiftUI
         func tabClosed(_ tabID: String) { closed.append(tabID) }
     }
 
+    /// The Mac's side of New Tab: records every tab this phone asks the Mac to make.
+    @MainActor final class RecordingBackend: WorkspaceCreationBackend {
+        var tabRequests: [String] = []
+        func canCreate(on macID: String) -> Bool { true }
+        func options(on macID: String) -> WorkspaceCreationOptions { .basic }
+        func create(_ request: NewWorkspaceRequest, placeholder: Workspace) async throws -> Workspace { placeholder }
+        func closeTab(_ tab: WorkspaceTab, in workspace: Workspace) async throws {}
+        func runningPrograms(of tabs: [WorkspaceTab], in workspace: Workspace) async -> [String] { [] }
+        func tabKinds(on macID: String) -> [NewTabKind] { [.terminal] }
+        func createTab(_ kind: NewTabKind, in workspace: Workspace) async throws -> WorkspaceTab {
+            tabRequests.append(workspace.id)
+            return WorkspaceTab(id: "t-made-\(tabRequests.count)", kind: .terminal, title: "zsh")
+        }
+    }
+
     struct Rig {
         let store: AppStore
         let source: WorkspaceTabsSource
@@ -32,7 +48,8 @@ import SwiftUI
 
     final class Box { var count = 0 }
 
-    static func rig(_ workspaceID: String = "ws-cmux", on tab: String = "t-zsh", layout: WorkspaceLayout? = nil) -> Rig {
+    static func rig(_ workspaceID: String = "ws-cmux", on tab: String = "t-zsh", layout: WorkspaceLayout? = nil,
+                    backend: RecordingBackend? = nil) -> Rig {
         let store = AppStore.mock(tabMemory: .inMemory([:]))
         store.macConnection[mac] = .connected
         if let layout, let index = store.workspaces.firstIndex(where: { $0.id == workspaceID }) {
@@ -41,7 +58,8 @@ import SwiftUI
         let clock = GridTestClock()
         let terminal = Terminal()
         let source = WorkspaceTabsSource(store: store, workspaceID: workspaceID, terminal: terminal,
-                                         sessions: AgentSessionDirectory(), clock: clock)
+                                         sessions: AgentSessionDirectory(),
+                                         creator: backend.map { WorkspaceCreator(store: store, backend: $0) }, clock: clock)
         source.drafts = nil
         source.dismissKeyboard = {}
         let exits = Box()
@@ -66,6 +84,15 @@ import SwiftUI
 
     static func settle() async {
         for _ in 0..<20 { await Task.yield() }
+    }
+
+    /// TabsKit's own rule for an emptied list (`TabsView`, `onChange(of: tabs.isEmpty)`: "Closing
+    /// the last tab opens a fresh one, as Safari does"): it asks the Mac for a new tab. Run after
+    /// each list the screen takes, as the view would.
+    static func tabsViewEmptyListRule(_ source: WorkspaceTabsSource) async {
+        guard source.tabs.isEmpty, let option = source.newTabOptions.first else { return }
+        _ = await source.createTab(option)
+        for _ in 0..<100 { await Task.yield() }
     }
 
     @Test func aTabTheMacClosesLandsAtOnceAndSaysSo() async {
@@ -220,6 +247,59 @@ import SwiftUI
         Self.publish(rig.store, without: ["t-zsh"])
         rig.source.refreshTabs()
         #expect(rig.source.activeTabID == "t-claude", "the one before it in its pane, as the Mac's close lands")
+    }
+
+    /// The worst of the audit: a workspace closed on the Mac emptied the page, and TabsKit's
+    /// empty-list rule then asked the Mac for a new tab, in the workspace the person just closed
+    /// there. No close may ever send a create request.
+    @Test func aClosedWorkspaceNeverAsksTheMacForANewTab() async {
+        for newTabNow in [true, false] {
+            let backend = RecordingBackend()
+            let rig = Self.rig(backend: backend)
+            rig.source.newTabNowOn = { newTabNow }
+            #expect(!rig.source.newTabOptions.isEmpty, "the rule has a tab to ask for: it would fire on an empty list")
+            let tabs = Dictionary(uniqueKeysWithValues: (rig.store.workspace(id: "ws-cmux")?.tabs ?? []).map { ($0.id, "ws-cmux") })
+            rig.store.noteClosed(macID: Self.mac, tabs: tabs, workspaces: ["ws-cmux"])
+            Self.publish(rig.store, dropping: true)
+            rig.source.refreshTabs()
+            await Self.tabsViewEmptyListRule(rig.source)
+            rig.source.refreshTabs()
+            await Self.tabsViewEmptyListRule(rig.source)
+            #expect(rig.exits.count == 1)
+            #expect(backend.tabRequests.isEmpty, "new tab now \(newTabNow): no tab was asked of the Mac: \(backend.tabRequests)")
+            #expect(rig.source.pendingTabTitle == nil)
+            #expect(!rig.source.tabs.contains { WorkspaceTab.isProvisional($0.id) }, "no tab was opened here either")
+        }
+    }
+
+    /// The same for the workspace's last tab (on a Mac that keeps the emptied workspace, and on one
+    /// that closes it with its tab), and for a workspace only missing past the grace.
+    @Test func noLastTabCloseOrMissingWorkspaceAsksTheMacForANewTab() async {
+        for scene in ["last-tab-kept", "last-tab-and-workspace", "missing"] {
+            let backend = RecordingBackend()
+            let rig = Self.rig("ws-design", on: "t-design", backend: backend)
+            #expect(!rig.source.newTabOptions.isEmpty)
+            switch scene {
+            case "last-tab-kept":
+                rig.store.noteClosed(macID: Self.mac, tabs: ["t-design": "ws-design"], workspaces: [])
+                Self.publish(rig.store, without: ["t-design"], in: "ws-design")
+            case "last-tab-and-workspace":
+                rig.store.noteClosed(macID: Self.mac, tabs: ["t-design": "ws-design"], workspaces: ["ws-design"])
+                Self.publish(rig.store, in: "ws-design", dropping: true)
+            default:
+                Self.publish(rig.store, in: "ws-design", dropping: true)
+            }
+            rig.source.refreshTabs()
+            await Self.tabsViewEmptyListRule(rig.source)
+            await Self.settle()
+            rig.clock.advance(by: WorkspaceTabsSource.reconnectGrace)
+            await Self.settle()
+            rig.source.refreshTabs()
+            await Self.tabsViewEmptyListRule(rig.source)
+            #expect(rig.exits.count == 1, "\(scene): back to Workspaces")
+            #expect(backend.tabRequests.isEmpty, "\(scene): no tab was asked of the Mac: \(backend.tabRequests)")
+            #expect(!rig.source.tabs.isEmpty, "\(scene): never an empty list")
+        }
     }
 }
 #endif
