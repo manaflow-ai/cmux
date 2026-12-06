@@ -215,15 +215,15 @@ test("scrolled up, a static button above the composer jumps to the latest messag
     });
     expect(button()?.dataset.shown).toBe("");
     expect(button()?.getAttribute("aria-label")).toBe("Jump to latest");
-    // The arrow alone does not say what it does: hovering it names it.
-    expect(button()?.title).toBe("Jump to latest");
+    // Named via ui/Tooltip rather than a native title attribute (check:surface-bypass).
+    expect(button()?.hasAttribute("title")).toBe(false);
     expect(button()?.dataset.working).toBeUndefined();
 
     // A reply streams below the viewport: the control stays static and only its accessible label changes.
     await act(async () => render(true));
     expect(button()?.dataset.working).toBeUndefined();
     expect(button()?.getAttribute("aria-label")).toBe("Jump to latest, still replying");
-    expect(button()?.title).toBe("Jump to latest, still replying");
+    expect(button()?.hasAttribute("title")).toBe(false);
 
     // A click goes to the latest message, and the button hides there.
     jumps.length = 0;
