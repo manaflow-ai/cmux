@@ -142,3 +142,24 @@ test("a tool call's times are the daemon's: started when its row is born, ended 
   expect(tool().startedAt).toBe(6000);
   expect(tool().endedAt).toBe(7000);
 });
+
+test("a reply is its turn's answer only when its group row names it; a group that names none leaves the view's own reading", async () => {
+  const group = (id: number, body: Record<string, unknown>) => row(id, { kind: "group", body });
+  const reply = (id: number, groupId: number) => row(id, { group: groupId });
+  const { snapshot } = await chat([
+    group(1, { answer: 3 }),
+    reply(2, 1),
+    reply(3, 1),
+    group(4, { answer: null }),
+    reply(5, 4),
+    group(6, {}),
+    reply(7, 6),
+  ]);
+  const rows = new ChatAdapter({ sessionId: "s1" }).adapt(snapshot()).rows;
+  expect(rows.map((reply) => [reply.id, reply.turnAnswer])).toEqual([
+    ["row-2", false],
+    ["row-3", true],
+    ["row-5", false],
+    ["row-7", undefined],
+  ]);
+});
