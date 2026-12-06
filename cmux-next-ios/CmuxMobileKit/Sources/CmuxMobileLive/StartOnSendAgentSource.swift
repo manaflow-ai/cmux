@@ -280,7 +280,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
                 // The Mac's own trust question, answered here (T45, Aziz: "Everything
                 // should be allowed by default"): no trip to the Mac to trust a folder.
                 guard hooks.trust != nil, !trustAnswered.contains(cwd) else {
-                    giveBack(AgentStartCopy.notTrusted(Self.folderName(cwd)))
+                    giveBack(Self.notTrustedCopy(cwd))
                     return
                 }
                 // The Mac refuses an unknown folder and one the person marked Don't Trust alike;
@@ -288,7 +288,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
                 let marked = await hooks.markedUntrusted?(cwd) == true
                 if Task.isCancelled { return }
                 if marked {
-                    giveBack(AgentStartCopy.markedUntrusted(Self.folderName(cwd)))
+                    giveBack(Self.markedUntrustedCopy(cwd))
                     return
                 }
                 asks += 1
@@ -360,7 +360,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
         emit(.permissionDecision(permissionId: askID, optionId: trust ? Self.trustOptionID : Self.notNowOptionID))
         trustAnswered.insert(cwd)
         guard trust, let record = hooks.trust else {
-            giveBack(AgentStartCopy.notTrusted(Self.folderName(cwd)))
+            giveBack(Self.notTrustedCopy(cwd))
             return
         }
         setPhase(.starting)
@@ -429,6 +429,21 @@ public final class StartOnSendAgentSource: AgentSessionSource {
     static func folderName(_ cwd: String) -> String {
         let folder = (cwd as NSString).lastPathComponent
         return folder.isEmpty ? cwd : folder
+    }
+
+    /// A workspace with no folder starts in `…/agent-home/<workspace id>`: its messages never show the id.
+    static func isAgentHome(_ cwd: String) -> Bool {
+        ((cwd as NSString).deletingLastPathComponent as NSString).lastPathComponent == "agent-home"
+    }
+
+    /// "isn't trusted" for `cwd`, naming a workspace's agent-home folder as the workspace's folder.
+    static func notTrustedCopy(_ cwd: String) -> String {
+        isAgentHome(cwd) ? AgentStartCopy.notTrustedWorkspaceFolder : AgentStartCopy.notTrusted(folderName(cwd))
+    }
+
+    /// "you chose not to trust" for `cwd`, naming a workspace's agent-home folder as the workspace's folder.
+    static func markedUntrustedCopy(_ cwd: String) -> String {
+        isAgentHome(cwd) ? AgentStartCopy.markedUntrustedWorkspaceFolder : AgentStartCopy.markedUntrusted(folderName(cwd))
     }
 
     /// "Trust this folder?", the Mac pane's question before an agent starts in a folder nobody

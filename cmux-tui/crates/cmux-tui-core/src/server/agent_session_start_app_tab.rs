@@ -63,7 +63,7 @@ pub(crate) fn surface_agent_start(
 
 /// The folder an app tab's chat starts in, as the Mac's pane picks it: the caller's `cwd` (the
 /// home folder only when the person confirmed it), else the store's answer for the tab's
-/// workspace. An agent-home answer is made here (0700), as the app makes it.
+/// workspace. An agent-home answer is made here (0700, marked as made by cmux), as the app makes it.
 pub(super) fn app_tab_folder(
     mux: &Mux,
     surface: SurfaceId,
@@ -105,23 +105,61 @@ pub(super) fn app_tab_folder(
     let answer = surface_agent_start(mux, surface, None).ok_or((Refusal::BadRequest, None))?;
     let folder = answer["cwd"].as_str().ok_or((Refusal::BadRequest, None))?.to_owned();
     if answer["kind"] == "agent_home" {
-        make_private_dir(Path::new(&folder))
+        make_agent_home(Path::new(&folder))
             .map_err(|_| (Refusal::BadRequest, Some(json!({"field": "cwd", "cwd": folder}))))?;
     }
     Ok(folder)
 }
 
-/// `path` and its missing parents, the last one owner-only, as the app makes an agent-home folder.
-fn make_private_dir(path: &Path) -> std::io::Result<()> {
-    if path.is_dir() {
-        return Ok(());
+/// The made-by-cmux marker of an agent-home folder: acpmux trusts the folder by construction when
+/// it holds this as a regular file (acpmux `trust::AGENT_HOME_MARKER`, `made_by_cmux`; the app's
+/// `AgentHome.marker`).
+const AGENT_HOME_MARKER: &str = ".cmux-agent-home";
+
+/// An agent-home folder as the app makes it (`AgentHome.made`): `path` and its missing parents,
+/// the last one owner-only, marked as made by cmux. The marker is written on every start, for a
+/// folder already there too (the app marks on every start as well), so acpmux trusts it as it
+/// trusts the app's; without it the phone's first prompt in a workspace with no folder was refused
+/// as an untrusted folder (`agent_session.untrusted_folder`).
+pub(crate) fn make_agent_home(path: &Path) -> std::io::Result<()> {
+    if !path.is_dir() {
+        std::fs::create_dir_all(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+        }
     }
-    std::fs::create_dir_all(path)?;
-    #[cfg(unix)]
+    // A folder that cannot take the marker still starts; acpmux then asks about it as any folder.
+    let _ = mark_made_by_cmux(path);
+    Ok(())
+}
+
+/// Writes [`AGENT_HOME_MARKER`] in `folder` when it is missing, as the app's `AgentHome.mark`
+/// does: never through a symlink (neither `folder` nor the marker may be one), owner-only (0600),
+/// and an existing marker is kept as it is.
+#[cfg(unix)]
+fn mark_made_by_cmux(folder: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    if !std::fs::symlink_metadata(folder)?.file_type().is_dir() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(folder.join(AGENT_HOME_MARKER))
     {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
     }
+}
+
+/// No marker off Unix: acpmux asks about the folder as any folder.
+#[cfg(not(unix))]
+fn mark_made_by_cmux(_folder: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
