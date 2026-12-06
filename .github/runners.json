@@ -568,10 +568,6 @@
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "nightly.yml#republish-nightly-deltas": {
-      "class": "apple-signing-release",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "nightly.yml#promote-nightly-next-acked": {
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
@@ -625,9 +621,9 @@
       "class": "macos-runtime-tests",
       "placement_followup": "Kept in the maintainers' notes."
     },
-    "stable-next.yml#perf-budgets": {
+    "stable-next.yml#perf-budgets-fleet": {
       "class": "apple-gui",
-      "placement_followup": "Kept in the maintainers' notes."
+      "picker_followup": "Kept in the maintainers' notes."
     },
     "stable-next.yml#sign": {
       "class": "apple-signing-release",

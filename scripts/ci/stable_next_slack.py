@@ -223,6 +223,9 @@ def main(argv: list[str]) -> int:
     lane.add_argument("--lane", required=True)
     lane.add_argument("--result", required=True)
     lane.add_argument("--detail", default="")
+    # The gate's job as the run's job list names it, when that is not the lane: stable-next.yml's perf gate is the
+    # job perf-budgets-fleet (the gateway hook takes only -fleet ids) in the lane perf-budgets.
+    lane.add_argument("--job", default="")
     final = sub.add_parser("final")
     final.add_argument("--results", action="append", default=[])
     final.add_argument("--detail", action="append", default=[])
@@ -244,9 +247,9 @@ def main(argv: list[str]) -> int:
                 return 0
             detail = args.detail
             if not detail and args.result == "failure":
-                detail = job_reasons(args.lane)
+                detail = job_reasons(args.job or args.lane)
             elif not detail and args.result == "success":
-                detail = job_reasons(args.lane, "warning")
+                detail = job_reasons(args.job or args.lane, "warning")
             body = lane_message(args.lane, args.result, detail, env)
             call("chat.postMessage", token, {"channel": env.get("CHANNEL_ID") or channel, "thread_ts": ts,
                                              "unfurl_links": False, **body})

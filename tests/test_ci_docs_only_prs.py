@@ -543,14 +543,14 @@ class Fallback(unittest.TestCase):
             git("init", "-q", "-b", "base")
             (root / "README.md").write_text("a\n")
             git("add", "."); git("commit", "-qm", "base")
-            git("checkout", "-qb", "head")
+            git("checkout", "-qb", "topic")  # not "head": it is HEAD on a case-insensitive disk (macOS)
             (root / "app.py").write_text("x\n")
             git("add", "."); git("commit", "-qm", "head")
             head = git("rev-parse", "HEAD")
             git("checkout", "-q", "base")
             (root / "docs.md").write_text("only the base changed this\n")
             git("add", "."); git("commit", "-qm", "base moved")
-            git("merge", "-q", "--no-ff", "--no-edit", "head")
+            git("merge", "-q", "--no-ff", "--no-edit", "topic")
             self.assertEqual(docs.merge_files(head, root), ["app.py"])
             self.assertFalse(docs.docs_only(docs.merge_files(head, root)))
             self.assertIsNone(docs.merge_files("0" * 40, root), "a merge of another head proves nothing")
@@ -592,12 +592,13 @@ class ZeroJobSibling(unittest.TestCase):
         for conclusion in docs.NEVER_STARTED:
             runs = self.siblings(conclusion=conclusion, jobs=0)
             self.assertEqual(self.plan(runs), ["ci.yml"], conclusion)
-        # #56364 replayed: three zero-job runs; the two callable ones are called, pr-router.yml is named.
+        # #56364 replayed: three zero-job runs; ci.yml is called, cmux-next-guards.yml (now called by pr-router.yml,
+        # no pull_request trigger of its own) and pr-router.yml are named.
         runs = self.siblings(conclusion="failure", jobs=0)
         runs[1] = self.sibling("cmux-next-guards.yml", conclusion="failure", jobs=0, ident=2)
         runs[5] = self.sibling("pr-router.yml", conclusion="failure", jobs=0, ident=3)
         missing = self.plan(runs)
-        self.assertEqual(missing, ["ci.yml", "cmux-next-guards.yml"])
+        self.assertEqual(missing, ["ci.yml"])
         report = docs.zero_job_report(runs, self.since, missing)
         self.assertEqual(len(report), 3, report)
         self.assertIn("ci.yml run 1 ended failure with zero jobs, never started; called here", report)
@@ -636,8 +637,8 @@ class ZeroJobSibling(unittest.TestCase):
         event = pull_request_event("synchronize", changed=len(files))
         runs = [{"path": f".github/workflows/{n}", "created": 1000.0, "status": "completed", "conclusion": "success",
                  "jobs": 4} for n in self.calls]
-        runs[0] = dict(runs[0], conclusion="startup_failure", jobs=0)
-        self.assertEqual(runs[0]["path"], ".github/workflows/ci.yml")
+        ci = [r["path"] for r in runs].index(".github/workflows/ci.yml")
+        runs[ci] = dict(runs[ci], conclusion="startup_failure", jobs=0)
         self.assertEqual(docs.plan_fallback(event, self.calls, files, runs, self.since), ["ci.yml"])
 
     def test_read_runs_reads_jobs_only_where_they_decide(self):

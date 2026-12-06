@@ -178,6 +178,36 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.run_cli("lane", "--lane", "soak", "--result", "success")[0], 0)
         self.assertEqual(FakeSlack.calls, [])
 
+    def test_a_lane_reads_its_gates_job_by_the_jobs_own_name(self):
+        """The perf gate's job is perf-budgets-fleet in the lane perf-budgets: its reasons come from that job."""
+        with mock.patch.object(slack, "job_reasons", return_value="row p95 over budget") as reasons:
+            self.run_cli("lane", "--lane", "perf-budgets", "--job", "perf-budgets-fleet", "--result", "failure",
+                         TS="1700000000.000100", CHANNEL_ID="C0STABLE")
+            self.run_cli("lane", "--lane", "sign", "--job", "", "--result", "success",
+                         TS="1700000000.000100", CHANNEL_ID="C0STABLE")
+        self.assertEqual(reasons.call_args_list, [mock.call("perf-budgets-fleet"), mock.call("sign", "warning")])
+        self.assertIn("row p95 over budget", text(FakeSlack.calls[0][2]))
+
+
+class Workflow(unittest.TestCase):
+    def test_every_slack_lane_job_reads_a_job_of_the_run(self):
+        """A lane's reasons are the annotations of the job its JOB (else its LANE) names: a renamed gate job whose
+        lane kept its name (perf-budgets-fleet, cmux#75595) would otherwise post no reason at all."""
+        import yaml  # noqa: PLC0415 - only this test reads the workflow
+
+        jobs = yaml.safe_load((ROOT / ".github/workflows/stable-next.yml").read_text())["jobs"]
+        lanes = {job_id: job for job_id, job in jobs.items() if (job.get("env") or {}).get("LANE")}
+        self.assertTrue(lanes)
+        for job_id, job in lanes.items():
+            env = job["env"]
+            with self.subTest(job=job_id):
+                self.assertIn(env["LANE"], slack.NAMES, "a lane Slack names")
+                gate = env.get("JOB") or env["LANE"]
+                self.assertIn(gate, jobs, "JOB (else LANE) must be a job of stable-next.yml")
+                self.assertIn(gate, job.get("needs") or [], "the lane job waits for the gate it reports")
+                runs = [step.get("run", "") for step in job.get("steps") or []]
+                self.assertTrue(any('--job "${JOB:-$LANE}"' in run for run in runs), "the step passes the job")
+
 
 if __name__ == "__main__":
     unittest.main()
