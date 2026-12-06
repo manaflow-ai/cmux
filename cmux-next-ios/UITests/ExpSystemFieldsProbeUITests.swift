@@ -67,6 +67,12 @@ final class ExpSystemFieldsProbeUITests: XCTestCase {
     func testChatComposer() throws { try chat(prefix: "chat", extra: [], looks: [("dark", .dark), ("light", .light)]) }
 
     @MainActor
+    func testChatComposerEdgeShown() throws { try chat(prefix: "chatedge", extra: ["-cmuxExpChatGlass", "2"], looks: [("dark", .dark)]) }
+
+    @MainActor
+    func testChiefComposerEdgeHidden() throws { try chief(prefix: "chiefnoedge", extra: ["-cmuxExpChiefEdge", "1"], looks: [("dark", .dark)]) }
+
+    @MainActor
     func testChatComposerUIKitGlass() throws { try chat(prefix: "chatuikit", extra: ["-cmuxExpChatGlass", "1"], looks: [("dark", .dark)]) }
 
     @MainActor
@@ -100,12 +106,15 @@ final class ExpSystemFieldsProbeUITests: XCTestCase {
     }
 
     @MainActor
-    func testChiefComposer() throws {
-        for (look, appearance) in [("dark", XCUIDevice.Appearance.dark), ("light", .light)] {
+    func testChiefComposer() throws { try chief(prefix: "chief", extra: [], looks: [("dark", .dark), ("light", .light)]) }
+
+    @MainActor
+    private func chief(prefix: String, extra: [String], looks: [(String, XCUIDevice.Appearance)]) throws {
+        for (look, appearance) in looks {
             XCUIDevice.shared.appearance = appearance
             let app = XCUIApplication()
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-            app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open"]
+            app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open"] + extra
             app.launch()
             let field = app.textViews["conversation.composer.text"]
             XCTAssertTrue(field.waitForExistence(timeout: 30))
@@ -114,16 +123,16 @@ final class ExpSystemFieldsProbeUITests: XCTestCase {
             _ = app.keyboards.firstMatch.waitForExistence(timeout: 10)
             field.typeText("one")
             Thread.sleep(forTimeInterval: 1.5)
-            snap(app, "chief-\(look)-1", field: field)
+            snap(app, "\(prefix)-\(look)-1", field: field)
             field.typeText("\ntwo\nthree")
             Thread.sleep(forTimeInterval: 1.5)
-            snap(app, "chief-\(look)-3", field: field)
+            snap(app, "\(prefix)-\(look)-3", field: field)
             field.typeText((4...14).map { "\nline \($0)" }.joined())
             Thread.sleep(forTimeInterval: 1.5)
-            snap(app, "chief-\(look)-max", field: field)
+            snap(app, "\(prefix)-\(look)-max", field: field)
             field.swipeDown(velocity: .slow)
             Thread.sleep(forTimeInterval: 2)
-            snap(app, "chief-\(look)-max-scrolled", field: field)
+            snap(app, "\(prefix)-\(look)-max-scrolled", field: field)
             app.terminate()
         }
     }

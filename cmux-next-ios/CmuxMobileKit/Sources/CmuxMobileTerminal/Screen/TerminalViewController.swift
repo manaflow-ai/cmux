@@ -453,6 +453,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         scrollView.keyboardDismissMode = .interactive
         scrollView.alwaysBounceVertical = true
+        if UserDefaults.standard.integer(forKey: "cmuxExpGlass") == 50 { scrollView.bottomEdgeEffect.isHidden = true } // EXPERIMENT ONLY
         scrollView.indicatorStyle = .white
         scrollView.backgroundColor = .clear
         // Under TabsKit's bar (`.embedded`) on iOS 27, `topShelf` makes the top one `.automatic`.

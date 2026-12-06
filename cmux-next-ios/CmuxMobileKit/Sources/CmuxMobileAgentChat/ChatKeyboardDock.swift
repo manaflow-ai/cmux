@@ -344,7 +344,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
         // Under the stack, above the rows; the stack's own views (and TabsKit's) draw over it.
         // The system's bottom edge stays off, so it never stacks on the fade.
-        scrollView.bottomEdgeEffect.isHidden = true
+        scrollView.bottomEdgeEffect.isHidden = UserDefaults.standard.integer(forKey: "cmuxExpChatGlass") != 2 // EXPERIMENT ONLY
         bottomFade.isUserInteractionEnabled = false
         bottomFade.isAccessibilityElement = false
         bottomFade.alpha = 0

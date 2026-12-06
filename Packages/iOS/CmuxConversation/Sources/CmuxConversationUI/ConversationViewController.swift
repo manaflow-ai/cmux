@@ -402,10 +402,14 @@ public final class ConversationViewController: UIViewController {
             top.edge = .top
             header.addInteraction(top)
             collectionView.bottomEdgeEffect.style = .soft
+            if UserDefaults.standard.integer(forKey: "cmuxExpChiefEdge") == 1 { // EXPERIMENT ONLY
+                collectionView.bottomEdgeEffect.isHidden = true
+            } else {
             let bottom = UIScrollEdgeElementContainerInteraction()
             bottom.scrollView = collectionView
             bottom.edge = .bottom
             composerContainer.addInteraction(bottom)
+            }
         }
 
         installGestures()
