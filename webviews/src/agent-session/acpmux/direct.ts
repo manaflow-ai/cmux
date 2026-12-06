@@ -166,7 +166,7 @@ import { deliverQuestionKeyRequest, isQuestionKeyRequest } from "./question/keyR
 import { DECISION_TEXT, PERMISSION_RECORD, permissionDecision } from "./permissions/record";
 import { isNotification, typedRequest } from "./protocol/client";
 import type { AcpmuxRequestName, AcpmuxRequests } from "./protocol/generated/methods";
-import type { SessionChanged, SessionSummary } from "./protocol/generated/types";
+import type { LastReturn, SessionChanged, SessionSummary } from "./protocol/generated/types";
 import { supportsPermissionGroups, type PermissionDecision } from "./permissions/protocol";
 import { AcpmuxRpcError, supportsHandoff } from "./handoff/protocol";
 import { sessionEnforcement } from "./handoff/review";
@@ -400,6 +400,7 @@ import { OrderedRows } from "./direct/orderedRows";
 import { type SubagentListing, subagentListing } from "./backgroundTasks/listedSubagents";
 import { isTrustRefusal, type TrustRefusal, type TrustRoute, trustRefusal } from "./direct/refusals";
 import { normalizeFolderProfiles } from "./direct/catalog";
+import { modelSwitchNames } from "./modelSwitch";
 import {
   COMPACTION_REPEAT_WINDOW,
   stillRunning,
@@ -727,7 +728,7 @@ export function firstPageCut(page: readonly { msg?: unknown }[]): boolean {
   return false;
 }
 /// Max wait for idle before backfill.
-const BACKFILL_IDLE_MS = 80;
+const BACKFILL_IDLE_MS = 80; // motion-allow: a requestIdleCallback timeout for paging, not motion
 const OLDER_PAGE_BYTES = 2 * 1024 * 1024;
 /// Non-scrolling older ask (`loadOlder` `rising` false) reads a full 1 MiB page so background
 /// backfill brings complete older turns in one round trip.
@@ -1921,6 +1922,8 @@ export class AcpmuxDirectClient {
   private forkPendingSince?: number;
   /// Chat showing fork pending/Cancel.
   private forkPendingFrom?: string;
+  /// The pending fork is a model switch (`forkTo`); `forkPending.switching`.
+  private forkPendingSwitch = false;
   /// Fork's Cancel name (hub/fork_cancel.rs).
   private forkCancelToken?: string;
   private streamingAssistant?: string;
@@ -5299,6 +5302,8 @@ export class AcpmuxDirectClient {
     const seenSeq = onScreen && onScreen.sessionId === this.selectedSessionId ? onScreen.seq : undefined;
     const line = this.since;
     const cutoverSeq = visible && attending && line?.sessionId === this.selectedSessionId ? line?.seq : undefined;
+    // What the person had read when this view was asked, before a frozen page's missed rows land.
+    const readTo = selected ? this.readThrough(selected) : undefined;
     this.viewSync = this.viewSync.then(async () => {
       await this.attaching;
       const sessionId = this.selectedSessionId;
@@ -5318,6 +5323,8 @@ export class AcpmuxDirectClient {
           this.quietHiddenHole = undefined;
         return;
       }
+      // Whether the page stayed shown since the last view it told acpmux: a return to it is in place.
+      const stayed = this.shownToAcpmux.visible;
       await this.typed("_acpmux/view", {
         sessionId,
         visible,
@@ -5325,9 +5332,12 @@ export class AcpmuxDirectClient {
         ...(cutoverSeq === undefined ? {} : { cutoverSeq }),
         ...(attending ? {} : seenSeq === undefined ? {} : { seenSeq }),
       }).then(
-        () => {
+        (done) => {
           if (generation === this.selectionGeneration && this.selectedSessionId === sessionId) {
             this.shownToAcpmux = { sessionId, visible, attending, cutoverSeq };
+            // A chat picked while hidden has no cursor until its attach: read it now, from the attach.
+            if (visible && attending)
+              this.takeReturn(sessionId, done?.lastReturn, stayed, readTo ?? this.readThrough(sessionId));
             // `_acpmux/lagged {reason: "hidden"}` is queued before this reply (server/view.rs), so
             // any missed events are already tracked by `gapReads` / `lagRead`.
             if (visible) {
@@ -5341,6 +5351,27 @@ export class AcpmuxDirectClient {
         () => undefined,
       );
     });
+  }
+
+  /// acpmux's answer to the person's return (`_acpmux/view` `lastReturn`, hub/seen.rs): turns ended after
+  /// `since` while they were away. The page places the line from its own rows when it shows (`markSeen`),
+  /// but a page Chromium froze while hidden has not read those turns yet at that moment, found nothing
+  /// after its cursor, and then marked them seen as they arrived: no line. acpmux's count is the one the
+  /// daemon kept while the page could not run, so a return the page drew no line for takes it. acpmux
+  /// keeps a return while anyone attends the chat: one from before what the page read (`readTo`) is old,
+  /// and a chat never read (no cursor) draws no line, as in `markSeen`.
+  private takeReturn(
+    sessionId: string,
+    back: LastReturn | null | undefined,
+    stayed: boolean,
+    readTo: number | null | undefined,
+  ): void {
+    if (!back || back.turns <= 0 || this.since?.sessionId === sessionId || !pageShown()) return;
+    if (typeof readTo !== "number" || back.since < readTo) return;
+    const { since: seq, turns } = back;
+    this.since = { sessionId, seq, turns, ...(stayed ? { inPlace: true as const } : { lands: true as const }) };
+    this.placeSince();
+    this.syncView();
   }
 
   /// Records rows truly on screen, after layout changes (not per scroll); gated on page and attention.
@@ -5408,10 +5439,15 @@ export class AcpmuxDirectClient {
   }
 
   /// Cutover = persisted cursor + rows after it. No cursor: never focused, no line.
-  private markSeen(sessionId: string, inPlace = false): void {
+  /// The seq the person read the chat through: acpmux's cursor, or past it what the page sent as seen.
+  private readThrough(sessionId: string): number | null | undefined {
     const kept = this.cursor?.sessionId === sessionId ? this.cursor.seq : undefined;
     const sent = this.sentSeen?.sessionId === sessionId ? this.sentSeen.seq : undefined;
-    const cursor = typeof kept === "number" && sent !== undefined ? Math.max(kept, sent) : kept;
+    return typeof kept === "number" && sent !== undefined ? Math.max(kept, sent) : kept;
+  }
+
+  private markSeen(sessionId: string, inPlace = false): void {
+    const cursor = this.readThrough(sessionId);
     const previousCutover = this.since?.sessionId === sessionId ? this.since.seq : undefined;
     const turns = typeof cursor === "number" ? this.rows.turnsAfter(cursor) : 0;
     if (typeof cursor === "number" && turns > 0) {
@@ -10395,34 +10431,60 @@ export class AcpmuxDirectClient {
           undefined;
         // A fork of a subagent (Fork with <model>… on its chips) names the subagent and its chat.
         const subagent = forkedSubagentName(msg);
-        this.rows.set(`forked-from-${event.seq}`, {
-          id: `forked-from-${event.seq}`,
-          version: 1,
-          at: event.at,
-          kind: "notice",
-          text: subagent
-            ? parent
-              ? translate("notice.forkedFromSubagent", { subagent, chat })
-              : translate("notice.forkedFromSubagentGone", { subagent })
-            : parent
-              ? translate("notice.forkedFrom", { chat })
-              : translate("notice.forkedFromGone"),
-          // The chat's name links back (conversation/ForkedFromLine.tsx, #50086).
-          ...(parent ? { forkedFrom: { parentId: parent.sessionId, chat } } : {}),
-          ...(fromHarness ? { forkFromHarness: fromHarness } : {}),
-        });
-        // An agent that couldn't fork the chat reads its transcript instead; one line says so
-        // (acpmux `hub/fork.rs`).
-        if (msg.from === "transcript") {
-          const id = `fork-note-${event.seq}`;
-          const harness = typeof msg.harness === "string" ? msg.harness : "";
-          this.rows.set(id, {
-            id,
+        // The person's switch onto another harness's model (the model menu, `/continue`; acpmux marks it
+        // `switch`): one line from which model to which (conversation/ModelSwitchLine.tsx), not "Forked
+        // from" and the transcript note: the person switched models in their chat, not forked it. An
+        // agent's fork onto another harness is a separate chat and keeps Forked from. The models are the
+        // record's own: a chat's model now may be a later pick.
+        const toHarness = typeof msg.harness === "string" && msg.harness.trim() ? msg.harness.trim() : undefined;
+        if (!subagent && msg.switch === true && toHarness && fromHarness && toHarness !== fromHarness) {
+          const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+          const fromModel = text(msg.fromModel);
+          const toModel = text(msg.model);
+          const modelSwitch = {
+            from: { harness: fromHarness, ...(fromModel ? { model: fromModel } : {}) },
+            to: { harness: toHarness, ...(toModel ? { model: toModel } : {}) },
+          };
+          const names = modelSwitchNames(modelSwitch);
+          this.rows.set(`forked-from-${event.seq}`, {
+            id: `forked-from-${event.seq}`,
             version: 1,
             at: event.at,
             kind: "notice",
-            text: translate("notice.forkFromTranscript", { harness }),
+            text: translate("notice.switchedModelsFromTo", names),
+            modelSwitch,
+            forkFromHarness: fromHarness,
           });
+        } else {
+          this.rows.set(`forked-from-${event.seq}`, {
+            id: `forked-from-${event.seq}`,
+            version: 1,
+            at: event.at,
+            kind: "notice",
+            text: subagent
+              ? parent
+                ? translate("notice.forkedFromSubagent", { subagent, chat })
+                : translate("notice.forkedFromSubagentGone", { subagent })
+              : parent
+                ? translate("notice.forkedFrom", { chat })
+                : translate("notice.forkedFromGone"),
+            // The chat's name links back (conversation/ForkedFromLine.tsx, #50086).
+            ...(parent ? { forkedFrom: { parentId: parent.sessionId, chat } } : {}),
+            ...(fromHarness ? { forkFromHarness: fromHarness } : {}),
+          });
+          // An agent that couldn't fork the chat reads its transcript instead; one line says so
+          // (acpmux `hub/fork.rs`).
+          if (msg.from === "transcript") {
+            const id = `fork-note-${event.seq}`;
+            const harness = typeof msg.harness === "string" ? msg.harness : "";
+            this.rows.set(id, {
+              id,
+              version: 1,
+              at: event.at,
+              kind: "notice",
+              text: translate("notice.forkFromTranscript", { harness }),
+            });
+          }
         }
       } else if (event.kind === "fork_start_failed") {
         // The fork's agent didn't start after the fork answered (acpmux `hub/fork.rs`); the first
@@ -12330,7 +12392,12 @@ export class AcpmuxDirectClient {
       connection,
       ...(this.daemonWaitingSince !== undefined ? { daemonWaitingSince: this.daemonWaitingSince } : {}),
       ...(this.forkPendingSince !== undefined && this.forkPendingFrom === this.actingSessionId
-        ? { forkPending: { since: this.forkPendingSince } }
+        ? {
+            forkPending: {
+              since: this.forkPendingSince,
+              ...(this.forkPendingSwitch ? { switching: true as const } : {}),
+            },
+          }
         : {}),
       origin: this.origin,
       ...(this.listedSessions ? { listedSessions: true as const } : {}),
@@ -16792,6 +16859,7 @@ export class AcpmuxDirectClient {
     const generation = this.selectionGeneration;
     const cancelToken = crypto.randomUUID();
     this.forkPendingSince = Date.now();
+    this.forkPendingSwitch = true;
     this.forkPendingFrom = sessionId;
     this.forkCancelToken = cancelToken;
     this.emit();
@@ -16828,6 +16896,7 @@ export class AcpmuxDirectClient {
     } finally {
       this.forking = false;
       this.forkCancelled = false;
+      this.forkPendingSwitch = false;
       this.forkPendingFrom = undefined;
       this.forkCancelToken = undefined;
       if (this.forkPendingSince !== undefined) {
