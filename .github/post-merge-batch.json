@@ -156,7 +156,7 @@
       "leg_probes": ["web-tests"]
     },
     "fast-tier": {
-      "workflow": "cmux-next-fast-tier-batch.yml",
+      "workflow": "cmux-next-post-merge.yml",
       "paths": [
         "cmux-tui/**",
         "ghostty-next",
@@ -173,8 +173,7 @@
         "scripts/ci/cmux_next_route.py",
         "scripts/ci/fast_tier_cargo_route.py",
         "scripts/ci/fleet_fast_tier_result.py",
-        ".github/actions/setup-cmux-tui-rust/**",
-        ".github/workflows/cmux-next-fast-tier-batch.yml"
+        ".github/actions/setup-cmux-tui-rust/**"
       ],
       "jobs": {
         "cargo": "fast tier (cargo and script entries)",
@@ -182,18 +181,18 @@
       }
     },
     "tooling-tests": {
-      "workflow": "cmux-next-tooling-tests-batch.yml",
+      "workflow": "cmux-next-post-merge.yml",
       "paths": [],
       "jobs": {"tooling-tests": "tooling-tests"}
     },
     "pr-pipeline-linux": {
-      "workflow": "cmux-next-pr-pipeline-linux-batch.yml",
+      "workflow": "cmux-next-post-merge.yml",
       "paths": [],
       "jobs": {"linux": "linux"},
       "leg_probes": ["linux"]
     },
     "pr-pipeline-mac": {
-      "workflow": "cmux-next-pr-pipeline-mac-batch.yml",
+      "workflow": "cmux-next-post-merge.yml",
       "paths": [
         "Packages/**",
         "vendor/stack-auth-swift-sdk-prerelease/**",
@@ -239,7 +238,6 @@
         "ci/run",
         "scripts/ci/ci_steps.py",
         ".github/workflows/pr-pipeline.yml",
-        ".github/workflows/cmux-next-pr-pipeline-mac-batch.yml",
         "ci/steps.d/lifecycle-accounts-walk.toml",
         "scripts/lifecycle/accounts-walk.*",
         "ci/steps.d/head-compile-verdicts-macos.toml",
@@ -250,7 +248,7 @@
       "jobs": {"mac": "mac"}
     },
     "pr-pipeline-ios": {
-      "workflow": "cmux-next-pr-pipeline-ios-batch.yml",
+      "workflow": "cmux-next-post-merge.yml",
       "paths": [
         "cmux-next-ios/**",
         "Packages/Shared/CMUXAuthCore/**",
@@ -309,7 +307,6 @@
         "ci/run",
         "scripts/ci/ci_steps.py",
         ".github/workflows/pr-pipeline.yml",
-        ".github/workflows/cmux-next-pr-pipeline-ios-batch.yml",
         "cmux-tui/Cargo.lock",
         "cmux-tui/Cargo.toml",
         "cmux-tui/crates/cmux-agent-pane-policy/**",

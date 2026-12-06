@@ -89,7 +89,7 @@ class BaseRedSkip(unittest.TestCase):
     def test_workflows_pass_a_fallback_token(self):
         # name: (decide sites, of which mint the routing App as the 403 fallback while BASE_RED_READ_TOKEN is unset)
         sites = {"cmux-next-guards.yml": (1, 1), "cloud-journey-pr.yml": (1, 1), "cmux-next.yml": (2, 2),
-                 "pr-pipeline.yml": (1, 0), "cmux-next-pr-pipeline-linux-batch.yml": (1, 0)}
+                 "pr-pipeline.yml": (1, 0), "cmux-next-post-merge.yml": (1, 0)}
         for name, (count, mints) in sites.items():
             with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
                 text = fh.read()
@@ -108,7 +108,7 @@ class BaseRedSkip(unittest.TestCase):
         """A reusable workflow reads only the secrets it declares and its caller passes (actionlint refuses the rest)."""
         with open(os.path.join(WORKFLOWS, "pr-pipeline.yml"), encoding="utf-8") as fh:
             self.assertIn("      BASE_RED_READ_TOKEN:\n        required: false", fh.read())
-        for name, callers in (("pr-router.yml", 2), ("ios-fast-verdict-dispatch.yml", 1)):
+        for name, callers in (("pr-router.yml", 3), ("ios-fast-verdict-dispatch.yml", 1)):
             with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
                 self.assertEqual(fh.read().count("BASE_RED_READ_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN }}"), callers, name)
 
@@ -373,7 +373,7 @@ class BaseRedSkip(unittest.TestCase):
         self.assertIn("base_red_skip.py record --workflow cmux-next-guards.yml --job tooling-tests", guards)
         self.assertIn("key: base-red-v1-cmux-next-guards-tooling-tests-${{ github.run_id }}-${{ github.run_attempt }}",
                       guards)
-        for name in ("cmux-next-guards.yml", "pr-pipeline.yml", "cmux-next-pr-pipeline-linux-batch.yml"):
+        for name in ("cmux-next-guards.yml", "pr-pipeline.yml", "cmux-next-post-merge.yml"):
             with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
                 text = fh.read()
             self.assertIn("restore-keys: base-red-v1-cmux-next-guards-tooling-tests-", text, name)

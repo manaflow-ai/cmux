@@ -462,7 +462,7 @@
     },
     "ios-reliability-matrix.yml#ios": "apple-ios",
     "pr-pipeline.yml#ios": "apple-ios",
-    "cmux-next-pr-pipeline-ios-batch.yml#ios": "apple-ios",
+    "cmux-next-post-merge.yml#pr-pipeline-ios": "apple-ios",
     "ios-screenshots.yml#screenshots": "apple-ios",
     "ios-streamed-validate.yml#validate": {
       "class": "apple-ios",
@@ -658,11 +658,11 @@
       "class": "apple-gui",
       "placement_followup": "Kept in the maintainers' notes."
     },
-    "cmux-next-pr-pipeline-mac-batch.yml#mac": {
+    "cmux-next-post-merge.yml#pr-pipeline-mac": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "cmux-next-pr-pipeline-ios-batch.yml#ios-macos": {
+    "cmux-next-post-merge.yml#pr-pipeline-ios-macos": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
@@ -761,7 +761,7 @@
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "cmux-next-fast-tier-batch.yml#swift-fleet": {
+    "cmux-next-post-merge.yml#fast-tier-swift-fleet": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },

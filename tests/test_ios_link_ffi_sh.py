@@ -347,10 +347,10 @@ class SimulatorOnlyTest(FleetRepo):
         self.assertNotIn("ios_link_ffi.sh 4 --simulator-only", steps)
 
     def batch_save_key(self, mark):
-        """cmux-next-pr-pipeline-ios-batch.yml's save gate, run as the workflow runs it: the cache key it would save
+        """cmux-next-post-merge.yml's pr-pipeline-ios job save gate, run as the workflow runs it: the cache key it would save
         the job's framework under, or '' for none."""
-        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-pr-pipeline-ios-batch.yml").read_text())
-        step = next(s for s in wf["jobs"]["ios"]["steps"] if s.get("id") == "xcf-key")
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-post-merge.yml").read_text())
+        step = next(s for s in wf["jobs"]["pr-pipeline-ios"]["steps"] if s.get("id") == "xcf-key")
         bin_dir = self.dir / "stub-bin"
         bin_dir.mkdir(exist_ok=True)
         (bin_dir / "xcodebuild").write_text("#!/usr/bin/env bash\necho 'Xcode 26.2'\necho 'Build version 17C52'\n")

@@ -128,8 +128,6 @@ REMAINING: dict[str, int] = {
     "cmux-next-perf-budgets.yml": 2,
     "cmux-next-post-merge.yml": 5,
     "cmux-next-pr-autofix.yml": 5,
-    "cmux-next-pr-pipeline-ios-batch.yml": 1,
-    "cmux-next-pr-pipeline-linux-batch.yml": 1,
     "cmux-next-quality-report.yml": 1,
     "cmux-next-react-doctor.yml": 1,
     "cmux-next-remote-daemon.yml": 1,

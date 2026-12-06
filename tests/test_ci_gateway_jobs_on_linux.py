@@ -26,7 +26,7 @@ ACTION = ROOT / ".github" / "actions" / "fleet-client" / "action.yml"
 LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
 
 GATEWAY_MAC = frozenset({
-    "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
+    "cmux-next-post-merge.yml#fast-tier-swift-fleet",  # private fallback only
     "cmux-next-head-compile.yml#compile-fleet",
     # linux-pickers-gone froze these to the label, as release-compile-fleet below (#68646: they took the gateway by
     # vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'); each submits one ledger-admitted fleet Mac step and waits.
@@ -235,20 +235,20 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
 
     def test_batch_swift_reads_public_results_before_using_a_private_gateway(self) -> None:
         found = dict(jobs())
-        read = found["cmux-next-fast-tier-batch.yml#swift-results"]
+        read = found["cmux-next-post-merge.yml#fast-tier-swift-results"]
         self.assertEqual(read["runs-on"], LINUX)
         self.assertNotIn("./.github/actions/fleet-client", yaml.safe_dump(read["steps"]))
         self.assertIn("--registry scripts/cmux-next/fast-tier.json", read["steps"][-1]["run"])
-        report = found["cmux-next-fast-tier-batch.yml#swift-fleet"]
-        self.assertEqual(report["needs"], "swift-results")
+        report = found["cmux-next-post-merge.yml#fast-tier-swift-fleet"]
+        self.assertEqual(report["needs"], ["plan", "fast-tier-swift-results"])
         self.assertIn("!cancelled()", report["if"])
-        self.assertIn("needs.swift-results.result != 'skipped'", report["if"])
+        self.assertIn("needs.fast-tier-swift-results.result != 'skipped'", report["if"])
         fallback = report["steps"][-2]["with"]["sparse-checkout"].splitlines()
         self.assertIn("Packages/**/Tests/**/*.swift", fallback)
         self.assertIn("scripts/ci/display-suites.txt", fallback)
-        self.assertEqual(report["runs-on"], "${{ needs.swift-results.outputs.verdict == 'unavailable' "
-                         "&& 'mac-gateway' || 'cmux-linux' }}")
-        self.assertEqual(report["steps"][-1]["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
+        self.assertEqual(report["runs-on"], "${{ needs.fast-tier-swift-results.outputs.verdict == 'unavailable' "
+                         "&& 'mac-gateway' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
+        self.assertEqual(report["steps"][-1]["if"], "needs.fast-tier-swift-results.outputs.verdict == 'unavailable'")
 
     def test_the_action_checks_every_file_and_exports_the_client_only_when_whole(self) -> None:
         text = ACTION.read_text(encoding="utf-8")
