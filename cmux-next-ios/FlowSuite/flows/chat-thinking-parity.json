@@ -1,0 +1,20 @@
+{
+  "id": "chat-thinking-parity",
+  "title": "An agent chat draws its thinking as the Mac's Normal level does: no thought rows, a \"Thinking\" live line, and no <think> reasoning in the reply or its Copy",
+  "source": [
+    "issue:74479"
+  ],
+  "kit": [
+    "CmuxMobileAgentChatTests/ChatThinkingParityTests",
+    "CmuxMobileAgentChatTests/ChatRowsGoldenTests",
+    "CmuxMobileAgentChatTests/SubagentListsCoalesceTests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/TurnDisplay.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/InlineThoughts.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptRows.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/MacTurnFold.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/Subagents.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileAgentChatTests/ChatThinkingParityTests.swift"
+  ]
+}
