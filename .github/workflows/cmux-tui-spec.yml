@@ -2278,12 +2278,19 @@ jobs:
         continue-on-error: true
         env:
           POOL_DISK: ${{ steps.pool-warm.outputs.disk }}
+          POOL_WARM_HIT: ${{ steps.pool-warm.outputs.hit }}
         run: |
           set -euo pipefail
           start=$(date +%s)
           bash scripts/ci/machine-channel-warm-target.sh restore "$POOL_DISK" clippy-x86_64-unknown-linux-gnu
           if [[ "$(readlink cmux-tui/target 2>/dev/null || true)" == "$POOL_DISK/target" ]]; then
             echo "linked=true" >> "$GITHUB_OUTPUT"
+            # A first-use slot can link the dependency-only R2 restore while seeding its
+            # pool tree. Only a probe hit proves the linked tree was recorded before this
+            # job, so it is the only case allowed to skip the base clippy seed below.
+            if [[ "$POOL_WARM_HIT" == true ]]; then
+              echo "reused=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
           echo "pool warm clippy target: restore took $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -2298,7 +2305,7 @@ jobs:
       # Leo, 2026-11-21: "whatever we need to cut, we cut. whatever we can reuse, we reuse."
       - name: Seed the clippy target from the base's clippy build
         id: clippy-seed
-        if: ${{ github.event_name == 'pull_request' && steps.warm.outputs.linked != 'true' && steps.pool-link.outputs.linked != 'true' }}
+        if: ${{ github.event_name == 'pull_request' && steps.warm.outputs.linked != 'true' && steps.pool-link.outputs.reused != 'true' }}
         timeout-minutes: 6
         continue-on-error: true
         run: |
