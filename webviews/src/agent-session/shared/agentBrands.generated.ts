@@ -24,6 +24,15 @@ export type BrandGradient = {
   stops: readonly (readonly [offset: number, color: string, opacity: number])[];
 };
 
+export type BrandGlow = {
+  d: string;
+  color: string;
+  /** Gaussian standard deviation, view-box units. */
+  blur: number;
+  /** The owner's filter region [x, y, width, height], view-box units. */
+  region: readonly [number, number, number, number];
+};
+
 export type AgentBrandSpec = {
   name: string;
   wordmark?: boolean;
@@ -35,8 +44,10 @@ export type AgentBrandSpec = {
   tile?: { viewBox: readonly [number, number, number, number]; radius: number; tone: BrandTone };
   /** Simpler art drawn at AGENT_BRAND_SMALL_POINT_SIZE px or smaller. */
   small?: { viewBox: readonly [number, number, number, number]; paths: readonly BrandPath[] };
-  /** Brand style only: gradients laid over the whole mark. */
+  /** Brand style only: gradients laid over the paths without their own tone. */
   overlays?: readonly BrandGradient[];
+  /** Brand style only: the owner's blurred color shapes, laid over the mark and clipped to it. */
+  glows?: readonly BrandGlow[];
 };
 
 export const AGENT_BRANDS = {
@@ -85,7 +96,7 @@ export const AGENT_BRANDS = {
   },
   "omp": {
     name: "oh-my-pi",
-    viewBox: [0, 0, 120, 90],
+    viewBox: [10, 8, 100, 74],
     tone: ["#FAFAFA", "#0D0D0D"],
     paths: [
       { d: "M12 8h96q2 0 2 2v8q0 2-2 2H12q-2 0-2-2v-8q0-2 2-2m15 12h8q2 0 2 2v58q0 2-2 2h-8q-2 0-2-2V22q0-2 2-2m50 0h8q2 0 2 2v41q0 2-2 2h-8q-2 0-2-2V22q0-2 2-2" },
@@ -103,6 +114,21 @@ export const AGENT_BRANDS = {
     small: { viewBox: [-19.7, 0, 78.5, 78.5], paths: [
       { d: "M37.2 0 33 7.8l-4.1 5.6-8.2 9L6.9 35.6l-3.8 5-2.2 4.3-.9 2.9v3.4L3.4 53l1.4 2.5.8 3.9v4l-.9 3.7-3.1 3.4 2.9 3.9 1.1 4.2 1.2-1.9V73l.7-1.7 3.4-4.1.3-1.2 2-1.5.6-1.3-.1-1.7 2-1.5.7-1.3-.2-2.7 1.3-.6 2-2.6.3-2.3-1-1.4 1.9-2.4 5.5-2.6 4.7-3.4 2.6-2.6 2.4-3.8 1-2.7.1-2.6-8 5.1 4.2-4.2 4.1-6.3 1.2-3.6.3-5.1-1 .5-6.4 7.3-3.9 3.3 5.9-7.4 3.5-7.4 1-4.8V1.5L37.4 0Zm-8.1 34.2-.3.1Z", evenOdd: true },
     ] },
+  },
+  "openclaw": {
+    name: "OpenClaw",
+    viewBox: [3.1, 1, 113.8, 113.8],
+    tone: "#FF4D4D",
+    paths: [
+      { d: "M60 10c-30 0-45 25-45 45s15 40 30 45v10h10v-10s5 2 10 0v10h10v-10c15-5 30-25 30-45S90 10 60 10M39 35a6 6 0 1 0 12 0 6 6 0 1 0-12 0m30 0a6 6 0 1 0 12 0 6 6 0 1 0-12 0", evenOdd: true },
+      { d: "M20 45C5 40 0 50 5 60s15 5 20-5c3-7 0-10-5-10m80 0c15-5 20 5 15 15s-15 5-20-5c-3-7 0-10 5-10" },
+      { d: "M45 15Q35 5 30 8m45 7Q85 5 90 8", strokeWidth: 3 },
+      { d: "M39 35a6 6 0 1 0 12 0 6 6 0 1 0-12 0m30 0a6 6 0 1 0 12 0 6 6 0 1 0-12 0", tone: "#181A1F", monoOpacity: 0 },
+      { d: "M43.5 34a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0m30 0a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0", tone: "#DDE2E9", monoOpacity: 0 },
+    ],
+    overlays: [
+      { x1: 15, y1: 10, x2: 105, y2: 110, stops: [[0, "#FF4D4D", 1], [1, "#991B1B", 1]] },
+    ],
   },
   "deepseek": {
     name: "DeepSeek",
@@ -123,6 +149,27 @@ export const AGENT_BRANDS = {
       { x1: 7, y1: 15.5, x2: 11, y2: 12, stops: [[0, "#08B962", 1], [1, "#08B962", 0]] },
       { x1: 8, y1: 5.5, x2: 11.5, y2: 11, stops: [[0, "#F94543", 1], [1, "#F94543", 0]] },
       { x1: 3.5, y1: 13.5, x2: 17.5, y2: 12, stops: [[0, "#FABC12", 1], [0.46, "#FABC12", 0]] },
+    ],
+  },
+  "antigravity": {
+    name: "Antigravity",
+    viewBox: [22.5, 22.8, 134.3, 134.3],
+    tone: "#3186FF",
+    paths: [
+      { d: "M144.25 149.06c7.5 5.63 18.75 1.88 8.44-8.44-30.94-30-24.38-112.5-62.82-112.5S58 110.63 27.06 140.63c-11.25 11.25.94 14.07 8.44 8.44 29.06-19.7 27.19-54.37 54.37-54.37 27.19 0 25.32 34.69 54.38 54.37" },
+    ],
+    glows: [
+      { d: "M55.48 41.43C31.84 38.75 14.52 20.28 16.8 0.19C19.08 -19.91 40.1 -34.03 63.74 -31.34C87.39 -28.66 104.71 -10.19 102.43 9.9C100.15 30 79.13 44.12 55.48 41.43Z", color: "#FFE432", blur: 6.25, region: [4.1, -44.18, 111.04, 98.44] },
+      { d: "M165.89 101.11C139.82 107.17 113.89 91.4 107.97 65.89C102.04 40.39 118.37 14.8 144.44 8.75C170.5 2.69 196.44 18.46 202.36 43.97C208.28 69.47 191.96 95.06 165.89 101.11Z", color: "#FC413D", blur: 30.23, region: [46.3, -53, 217.73, 215.86] },
+      { d: "M28.15 113.1C-5.95 122.8 -39.66 109.32 -47.14 83C-54.63 56.68 -33.05 27.48 1.05 17.78C35.15 8.08 68.86 21.56 76.34 47.88C83.83 74.21 62.25 103.41 28.15 113.1Z", color: "#00B95C", blur: 25.7, region: [-100.02, -36.76, 229.24, 204.4] },
+      { d: "M28.15 113.1C-5.95 122.8 -39.66 109.32 -47.14 83C-54.63 56.68 -33.05 27.48 1.05 17.78C35.15 8.08 68.86 21.56 76.34 47.88C83.83 74.21 62.25 103.41 28.15 113.1Z", color: "#00B95C", blur: 25.7, region: [-100.02, -36.76, 229.24, 204.4] },
+      { d: "M52.1 102.12C31 122.78 -1.32 123.99 -20.08 104.82C-38.85 85.65 -36.96 53.37 -15.85 32.71C5.25 12.05 37.56 10.84 56.33 30.01C75.09 49.17 73.2 81.46 52.1 102.12Z", color: "#00B95C", blur: 25.7, region: [-84.4, -35, 205.04, 204.83] },
+      { d: "M132.39 212.37C108.23 217.98 83.92 202.19 78.09 177.1C72.27 152.02 87.13 127.13 111.29 121.52C135.45 115.91 159.75 131.7 165.58 156.79C171.41 181.87 156.55 206.76 132.39 212.37Z", color: "#3186FF", blur: 24.42, region: [27.99, 71.55, 187.69, 190.79] },
+      { d: "M66.72 49.23C38.05 36.36 24.7 3.89 36.9 -23.29C49.1 -50.47 82.23 -62.07 110.9 -49.2C139.57 -36.33 152.92 -3.86 140.72 23.32C128.52 50.5 95.38 62.1 66.72 49.23Z", color: "#FBBC04", blur: 22.13, region: [-11.88, -98.71, 201.38, 197.45] },
+      { d: "M4.22 239.06C-25.32 227.47 25.16 132.06 37.71 100.08C50.26 68.11 84.39 51.59 113.92 63.18C143.46 74.78 178.47 138.65 165.92 170.63C153.37 202.6 33.75 250.66 4.22 239.06Z", color: "#3186FF", blur: 19.76, region: [-44.44, 19.95, 252.51, 260.4] },
+      { d: "M183.2 120.31C175.29 129.54 154.65 124.84 137.1 109.8C119.55 94.77 111.74 75.1 119.65 65.87C127.55 56.64 148.19 61.34 165.74 76.38C183.29 91.41 191.1 111.08 183.2 120.31Z", color: "#749BFF", blur: 17.68, region: [81.19, 25.77, 140.46, 134.64] },
+      { d: "M207.82 76.56C194.14 96.78 156.69 95.34 124.16 73.33C91.64 51.33 76.36 17.11 90.03 -3.11C103.71 -23.33 141.17 -21.89 173.69 0.12C206.22 22.12 221.5 56.34 207.82 76.56Z", color: "#FC413D", blur: 14.94, region: [55.15, -47.25, 187.56, 167.96] },
+      { d: "M23.26 81.23C11.95 76.54 9.32 56.99 17.38 37.55C25.44 18.11 41.13 6.15 52.44 10.84C63.74 15.52 66.37 35.08 58.32 54.52C50.26 73.96 34.56 85.92 23.26 81.23Z", color: "#FFEE48", blur: 18.49, region: [-24.26, -27.15, 124.22, 146.37] },
     ],
   },
   "cursor": {
@@ -421,12 +468,13 @@ export const AGENT_BRAND_SMALL_POINT_SIZE = 16;
 /// Agent, alias, provider and brand ids, lowercased, to a brand; null means known but without a mark.
 export const AGENT_BRAND_LOOKUP: Readonly<Record<string, AgentBrandId | null>> = {
   "acli": "rovodev",
-  "agy": "gemini",
+  "agy": "antigravity",
   "aider": "aider",
   "amazon-bedrock": "bedrock",
   "amp": "amp",
   "anthropic": "anthropic",
-  "antigravity": "gemini",
+  "antigravity": "antigravity",
+  "antigravity-acp": "antigravity",
   "azure": "azure",
   "baseten": "baseten",
   "bedrock": "bedrock",
@@ -439,6 +487,7 @@ export const AGENT_BRAND_LOOKUP: Readonly<Record<string, AgentBrandId | null>> =
   "claude_code": "claude",
   "claudecode": "claude",
   "cloudflare": "cloudflare",
+  "cmux-harness": "pi",
   "codebuddy": "codebuddy",
   "codex": "openai",
   "codex-acp": "openai",
@@ -479,12 +528,14 @@ export const AGENT_BRAND_LOOKUP: Readonly<Record<string, AgentBrandId | null>> =
   "morph": "morph",
   "muse": "meta",
   "muse-code": "meta",
+  "muse-terminal": "meta",
   "mux": null,
   "nvidia": "nvidia",
   "oh-my-pi": "omp",
   "ollama": "ollama",
   "omp": "omp",
   "openai": "openai",
+  "openclaw": "openclaw",
   "opencode": "opencode",
   "opencode-go": "opencode",
   "opencode-v2": "opencode",
@@ -502,6 +553,8 @@ export const AGENT_BRAND_LOOKUP: Readonly<Record<string, AgentBrandId | null>> =
   "rovo-dev": "rovodev",
   "rovodev": "rovodev",
   "together": "together",
+  "unii": null,
+  "uniichat": null,
   "vercel": "vercel",
   "vercel-ai-gateway": "vercel",
   "vertex": null,
@@ -517,8 +570,10 @@ export const SUPPORTED_AGENTS: readonly { id: string; name: string; brand: Agent
   { id: "chatgpt", name: "ChatGPT", brand: "openai" },
   { id: "opencode", name: "OpenCode", brand: "opencode" },
   { id: "pi", name: "Pi", brand: "pi" },
+  { id: "cmux-harness", name: "cmux Harness (Pi)", brand: "pi" },
   { id: "omp", name: "oh-my-pi", brand: "omp" },
   { id: "hermes-agent", name: "Hermes Agent", brand: "hermes" },
+  { id: "openclaw", name: "OpenClaw", brand: "openclaw" },
   { id: "deepseek", name: "DeepSeek", brand: "deepseek" },
   { id: "gemini", name: "Antigravity", brand: "gemini" },
   { id: "cursor", name: "Cursor", brand: "cursor" },
@@ -526,7 +581,7 @@ export const SUPPORTED_AGENTS: readonly { id: string; name: string; brand: Agent
   { id: "copilot", name: "GitHub Copilot", brand: "copilot" },
   { id: "grok", name: "Grok", brand: "grok" },
   { id: "kiro", name: "Kiro", brand: "kiro" },
-  { id: "antigravity", name: "Antigravity", brand: "gemini" },
+  { id: "antigravity", name: "Antigravity", brand: "antigravity" },
   { id: "factory", name: "Factory Droid", brand: "factory" },
   { id: "qoder", name: "Qoder", brand: "qoder" },
   { id: "kimi", name: "Kimi", brand: "kimi" },
@@ -539,6 +594,7 @@ export const SUPPORTED_AGENTS: readonly { id: string; name: string; brand: Agent
   { id: "campfire", name: "Campfire", brand: null },
   { id: "prime", name: "Prime Intellect", brand: "prime" },
   { id: "vercel-ai-gateway", name: "Vercel AI Gateway", brand: "vercel" },
+  { id: "unii", name: "UniiChat", brand: null },
   { id: "mux", name: "mux", brand: null },
 ];
 
@@ -565,8 +621,9 @@ export const AGENT_BRAND_RESOLUTION_CASES: readonly (readonly [input: string, br
   ["grok-build", "grok"],
   ["factory-droid", "factory"],
   ["qwen-code", "qwen"],
-  ["antigravity-acp", "gemini"],
-  ["agy", "gemini"],
+  ["antigravity-acp", "antigravity"],
+  ["agy", "antigravity"],
+  ["Antigravity", "antigravity"],
   ["amp-acp", "amp"],
   ["codebuddy-code", "codebuddy"],
   ["prime-agent", "prime"],

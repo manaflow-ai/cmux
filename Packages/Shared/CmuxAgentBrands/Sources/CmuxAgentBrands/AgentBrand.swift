@@ -75,7 +75,22 @@ public struct AgentBrandGradientStop: Hashable, Sendable {
     }
 }
 
-/// A linear gradient the brand style lays over the whole mark (Gemini's highlights).
+/// One of the owner's blurred color shapes the brand style lays over the mark, clipped to it
+/// (Antigravity's full-color arch: design/agent-icons/glows). `d` holds only absolute M, L, C and Z.
+public struct AgentBrandGlow: Hashable, Sendable {
+    public let d: String
+    public let color: UInt32
+    /// The Gaussian blur's standard deviation, in view-box units.
+    public let blur: Double
+    public init(d: String, color: UInt32, blur: Double) {
+        self.d = d
+        self.color = color
+        self.blur = blur
+    }
+}
+
+/// A linear gradient the brand style lays over the mark's paths that have no tone of their own
+/// (Gemini's highlights, OpenClaw's body).
 public struct AgentBrandGradient: Hashable, Sendable {
     public let x1: Double
     public let y1: Double
@@ -113,6 +128,8 @@ public struct AgentBrandSpec: Hashable, Sendable {
     /// Simpler art for small sizes; nil when the mark itself reads at 16 pt.
     public let small: AgentBrandArt?
     public let tile: AgentBrandTile?
+    /// The owner's blurred color shapes, painted over the mark in the brand style.
+    public let glows: [AgentBrandGlow]
     public let overlays: [AgentBrandGradient]
 
     /// The mark to draw at `pointSize`: the `small` art at `AgentBrandCatalog.smallPointSize`
@@ -120,7 +137,7 @@ public struct AgentBrandSpec: Hashable, Sendable {
     public func variant(forPointSize pointSize: Double) -> AgentBrandSpec {
         guard let small, pointSize <= AgentBrandCatalog.smallPointSize else { return self }
         return AgentBrandSpec(name: name, isWordmark: isWordmark, viewBox: small.viewBox, tone: tone,
-                              paths: small.paths, small: nil, tile: tile, overlays: [])
+                              paths: small.paths, small: nil, tile: tile, glows: [], overlays: [])
     }
 }
 
