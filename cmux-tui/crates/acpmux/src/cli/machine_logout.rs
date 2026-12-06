@@ -1,7 +1,7 @@
-//! `acpmux machine-logout [--provider claude|codex|gemini|antigravity|opencode|all]`: break glass on the person's agent
-//! VM (the Mac's `cmux vm logout --machine vm_…` runs it there): sign this machine out of each
-//! provider with the CLI's own logout, take its login files off, and read back that none stays
-//! (`agent_login/machine_sign_out.rs`).
+//! `acpmux machine-logout [--provider claude|codex|gemini|antigravity|opencode|pi|all]`: break
+//! glass on the person's agent VM (the Mac's `cmux vm logout --machine vm_…` runs it there): sign
+//! this machine out of each provider with the CLI's own logout, take its login files off, and read
+//! back that none stays (`agent_login/machine_sign_out.rs`).
 //!
 //! With the daemon running it asks `_acpmux/agent_login/logout`, so every chat on the login reads
 //! its sign-in again and its card says signed out. With no daemon it signs out here, the same
@@ -48,7 +48,9 @@ pub fn agents(word: Option<&str>) -> Result<Vec<Agent>, String> {
     match word {
         None => Ok(PROVIDERS.to_vec()),
         Some(word) => machine_sign_out::providers(word).ok_or_else(|| {
-            format!("--provider {word:?}: one of claude, codex, gemini, antigravity, opencode, all")
+            format!(
+                "--provider {word:?}: one of claude, codex, gemini, antigravity, opencode, pi, all"
+            )
         }),
     }
 }
@@ -86,9 +88,9 @@ mod tests {
 
     #[test]
     fn provider_flag_and_lines() {
-        // Every provider sign-out knows (#70583 added Antigravity and OpenCode to the 3).
+        // Every provider sign-out knows (#70583 added Antigravity and OpenCode to the 3, then Pi).
         assert_eq!(agents(None).unwrap(), PROVIDERS.to_vec());
-        assert_eq!(agents(Some("all")).unwrap().len(), 5);
+        assert_eq!(agents(Some("all")).unwrap().len(), 6);
         assert_eq!(agents(Some("codex")).unwrap(), vec![Agent::Codex]);
         assert!(agents(Some("grok")).is_err());
         let report = json!({"ok": false, "providers": [

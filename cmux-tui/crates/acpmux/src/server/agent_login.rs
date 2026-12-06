@@ -143,6 +143,8 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
         Agent::Cursor => p.kind == HarnessKind::Acp && cursor_launch(&p.argv),
         // `opencode acp`: its env (XDG_DATA_HOME) says where its `auth.json` is.
         Agent::OpenCode => p.kind == HarnessKind::Acp && opencode_launch(&p.argv),
+        // `pi-acp` (or `pi`): its env (PI_CODING_AGENT_DIR) says where its `auth.json` is.
+        Agent::Pi => p.kind == HarnessKind::Acp && pi_launch(&p.argv),
         // gh is no harness: always `gh` on the login PATH.
         Agent::Github => false,
     };
@@ -170,7 +172,8 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
         | Agent::Grok
         | Agent::Cursor
         | Agent::Github
-        | Agent::OpenCode => None,
+        | Agent::OpenCode
+        | Agent::Pi => None,
     }
     .unwrap_or_else(|| command.clone());
     let globals = match agent {
@@ -181,7 +184,8 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
         | Agent::Grok
         | Agent::Cursor
         | Agent::Github
-        | Agent::OpenCode => Vec::new(),
+        | Agent::OpenCode
+        | Agent::Pi => Vec::new(),
     };
     Some(Cli { program, globals, env })
 }
@@ -191,6 +195,12 @@ fn cursor_launch(argv: &[String]) -> bool {
     let program = argv.first().and_then(|p| std::path::Path::new(p).file_name());
     matches!(program.and_then(|p| p.to_str()), Some("cursor-agent" | "agent"))
         && argv.get(1).is_some_and(|a| a == "acp")
+}
+
+/// Whether `argv` runs Pi: `pi-acp` (which starts `pi --mode rpc`) or `pi` itself.
+fn pi_launch(argv: &[String]) -> bool {
+    let program = argv.first().and_then(|p| std::path::Path::new(p).file_name());
+    matches!(program.and_then(|p| p.to_str()), Some("pi-acp" | "pi"))
 }
 
 /// Whether `argv` runs OpenCode's CLI: `opencode`, then `acp`.
