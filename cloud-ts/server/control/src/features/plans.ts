@@ -1,5 +1,6 @@
 import { type MachineInfo, type MachineSize, type Principal, SIZES } from "@cloud-ts/protocol";
 import type { AdmitRequest, PlanLimits, PlanResponse, SetPlanRequest } from "@cloud-ts/protocol/ext/plan";
+import { PLAN_PRICING, type LimitDetails, type PricedPlanId } from "@cloud-ts/protocol/ext/pricing";
 import { Refused, refusalFields } from "../refusal.ts";
 import type { Feature, FeatureCtx, MachineAdmission, RouteHandler, Routes } from "./types.ts";
 
@@ -21,6 +22,10 @@ import type { Feature, FeatureCtx, MachineAdmission, RouteHandler, Routes } from
 //                               operator's pin (`PUT /v1/teams/:teamId/plan`) and the default apply.
 //   CLOUD_TS_PLAN_REFUSED_FRESH_MS  how soon a refused team's plan is read again (15000).
 //   CLOUD_TS_PLAN_SWEEP_MS      how often running machines' time is added to the month's hours (60000).
+//   CLOUD_TS_PLAN_PRICING       "proposed": the cmux NEXT plans take their machine limits from the pricing proposal
+//                               (protocol ext/pricing.ts PLAN_PRICING): machine time becomes a number, counted in
+//                               minutes weighted by size, and machine-minute credits extend it. Development only;
+//                               anything else leaves PLAN_LIMITS as they are.
 
 export const PLAN_FRESH_MS = 10 * 60_000;
 /** After a plan refusal the team's copy is read again this soon, for PLAN_FRESH_MS: a person who just subscribed or upgraded is let in on the retry. */
@@ -168,6 +173,8 @@ export type PlansOpts = { source?: PlanSource | null; now?: () => number };
 export type Plans = Feature & {
   /** One pass of the hours meter (the timer calls it too). */
   meter(now?: number): void;
+  /** Weighted machine minutes bought with credits, added to the team's month. */
+  addMinutes(teamId: string, minutes: number): void;
 };
 
 export function createPlans(o: PlansOpts = {}): Plans {
@@ -185,11 +192,28 @@ export function createPlans(o: PlansOpts = {}): Plans {
     !teamId || teamId === SPARE_TEAM || teamId === "local" || p?.kind === "service" || p?.kind === "machine";
 
   const isRunning = (m: MachineInfo) => m.state !== "paused" && m.state !== "pausing" && m.state !== "error" && m.state !== "deleted";
+  const proposed = () => ctx.env.CLOUD_TS_PLAN_PRICING === "proposed";
+  /** A plan's limits: under the pricing proposal a cmux NEXT plan's machines are PLAN_PRICING's, and its time a number. */
+  const limits = (key: string | null): PlanLimits | null => {
+    const plan = limitsOf(key);
+    if (!plan || !proposed() || !Object.hasOwn(PLAN_PRICING, plan.planId)) return plan;
+    const m = PLAN_PRICING[plan.planId as PricedPlanId].machines;
+    return { ...plan, maxActive: m.max_active, maxSaved: m.max_saved, sizes: [...m.sizes], hoursIncluded: m.minutes_included / 60 };
+  };
   const usage = (teamId: string) => {
     const mine = ctx.control.listMachines(null).filter((m) => m.teamId === teamId && !m.pooled);
-    const row = ctx.sql.get<{ ms: number }>("SELECT ms FROM plans_hours WHERE team_id = ? AND period = ?", teamId, periodOf(now()));
-    return { active: mine.filter(isRunning).length, saved: mine.length, hoursUsed: (row?.ms ?? 0) / 3_600_000, periodEnd: periodEnd(now()) };
+    const row = ctx.sql.get<{ ms: number; weighted_ms: number | null; extra_minutes: number | null }>("SELECT ms, weighted_ms, extra_minutes FROM plans_hours WHERE team_id = ? AND period = ?", teamId, periodOf(now()));
+    // Under the proposal an hour is 60 vCPU-minutes, and bought minutes are taken off what is used.
+    const hoursUsed = proposed() ? Math.max(0, (row?.weighted_ms ?? 0) / 3_600_000 - (row?.extra_minutes ?? 0) / 60) : (row?.ms ?? 0) / 3_600_000;
+    return { active: mine.filter(isRunning).length, saved: mine.length, hoursUsed, periodEnd: periodEnd(now()) };
   };
+  /** `details.limit` of a plan refusal (pricing.ts LimitDetails): what ran out and the plan that lifts it. */
+  const limitDetails = (plan: PlanLimits, l: Pick<LimitDetails, "kind" | "unit" | "used" | "limit" | "resets_at" | "credits">): LimitDetails => ({
+    ...l,
+    scope: "team",
+    plan: plan.planId,
+    ...(plan.upgradePlan && Object.hasOwn(PLAN_PRICING, plan.upgradePlan) ? { upgrade_to: plan.upgradePlan as PricedPlanId } : {}),
+  });
 
   /** Who the sign-in service knows this team as, with the company grant of a personal team's owner. Read from the accounts feature's tables. */
   const subjectOf = (teamId: string): { subject: PlanSubject | null; company: boolean } => {
@@ -259,7 +283,7 @@ export function createPlans(o: PlansOpts = {}): Plans {
 
   /** Throws the refusal for one more machine of `size` under `key`, or returns when it is let in. */
   const check = (teamId: string, key: string | null, a: { action: "create" | "resume"; size: MachineSize; pooled?: boolean }) => {
-    const plan = key === RESTRICTED ? null : limitsOf(key);
+    const plan = key === RESTRICTED ? null : limits(key);
     // What a new plan would lift is read again soon (keyFresh).
     if (!plan || !plan.sizes.includes(a.size)) {
       if (refusedAt.size >= 5000) refusedAt.clear();
@@ -267,18 +291,25 @@ export function createPlans(o: PlansOpts = {}): Plans {
     }
     if (!plan) throw new Refused("cloud_plan_required", "This account has no plan with Cloud machines.", { team: teamId, plans: [...OFFERED_PLANS], upgrade_plan: OFFERED_PLANS[0] });
     if (!plan.sizes.includes(a.size))
-      throw new Refused("cloud_size_locked", `This plan does not include a ${SIZES[a.size].vcpu} vCPU machine.`, { needed: a.size, allowed: largest(plan), upgrade_plan: plan.upgradePlan, plan: plan.planId });
+      throw new Refused("cloud_size_locked", `This plan does not include a ${SIZES[a.size].vcpu} vCPU machine.`, { needed: a.size, allowed: largest(plan), upgrade_plan: plan.upgradePlan, plan: plan.planId, limit: limitDetails(plan, { kind: "size", unit: "size" }) });
     const u = usage(teamId);
     if (plan.hoursIncluded !== null && u.hoursUsed >= plan.hoursIncluded)
-      throw new Refused("cloud_hours_exhausted", `This plan's ${plan.hoursIncluded} machine hours for this month are used.`, { used: u.hoursUsed, included: plan.hoursIncluded, period_end: u.periodEnd, upgrade_plan: plan.upgradePlan });
+      throw new Refused("cloud_hours_exhausted", `This plan's ${plan.hoursIncluded} machine hours for this month are used.`, {
+        used: u.hoursUsed,
+        included: plan.hoursIncluded,
+        period_end: u.periodEnd,
+        upgrade_plan: plan.upgradePlan,
+        // The balance is the model router's to say (`GET /v1/model-route/credits`); here only that credits lift this.
+        limit: limitDetails(plan, { kind: "machine_minutes", unit: "minutes", used: Math.round(u.hoursUsed * 60), limit: Math.round(plan.hoursIncluded * 60), resets_at: u.periodEnd, ...(proposed() ? { credits: { balance: 0, can_buy: true } } : {}) }),
+      });
     if (u.active >= plan.maxActive)
-      throw new Refused("cloud_machine_limit", `This plan runs ${plan.maxActive} Cloud ${plan.maxActive === 1 ? "machine" : "machines"} at once and ${u.active} ${u.active === 1 ? "is" : "are"} running. Pause or delete one first.`, { active: u.active, max_active: plan.maxActive, upgrade_plan: plan.upgradePlan }, 409);
+      throw new Refused("cloud_machine_limit", `This plan runs ${plan.maxActive} Cloud ${plan.maxActive === 1 ? "machine" : "machines"} at once and ${u.active} ${u.active === 1 ? "is" : "are"} running. Pause or delete one first.`, { active: u.active, max_active: plan.maxActive, upgrade_plan: plan.upgradePlan, limit: limitDetails(plan, { kind: "machines", unit: "machines", used: u.active, limit: plan.maxActive }) }, 409);
     if (a.action === "create" && u.saved >= plan.maxSaved)
-      throw new Refused("cloud_saved_limit", `This plan keeps ${plan.maxSaved} Cloud machines and ${u.saved} exist. Delete one first.`, { saved: u.saved, max_saved: plan.maxSaved, upgrade_plan: plan.upgradePlan }, 409);
+      throw new Refused("cloud_saved_limit", `This plan keeps ${plan.maxSaved} Cloud machines and ${u.saved} exist. Delete one first.`, { saved: u.saved, max_saved: plan.maxSaved, upgrade_plan: plan.upgradePlan, limit: limitDetails(plan, { kind: "saved_machines", unit: "machines", used: u.saved, limit: plan.maxSaved }) }, 409);
   };
 
   const view = (teamId: string | null, key: string | null): PlanResponse => {
-    const plan = key === RESTRICTED ? null : limitsOf(key);
+    const plan = key === RESTRICTED ? null : limits(key);
     const u = teamId ? usage(teamId) : { active: 0, saved: 0, hoursUsed: 0, periodEnd: periodEnd(now()) };
     return {
       teamId,
@@ -304,22 +335,51 @@ export function createPlans(o: PlansOpts = {}): Plans {
     const elapsed = lastMeter ? Math.min(at - lastMeter, 10 * 60_000) : 0; // a long gap (a sleep) is not billed as running
     lastMeter = at;
     if (elapsed <= 0) return;
-    const teams = new Map<string, number>();
-    for (const m of ctx.control.listMachines(null)) if (m.teamId && !m.pooled && m.teamId !== SPARE_TEAM && isRunning(m)) teams.set(m.teamId, (teams.get(m.teamId) ?? 0) + elapsed);
+    // Wall time, and the same in vCPU time (a minute of a machine counts its vCPUs: the real plans' unit).
+    const teams = new Map<string, { ms: number; weighted: number }>();
+    for (const m of ctx.control.listMachines(null))
+      if (m.teamId && !m.pooled && m.teamId !== SPARE_TEAM && isRunning(m)) {
+        const t = teams.get(m.teamId) ?? { ms: 0, weighted: 0 };
+        t.ms += elapsed;
+        t.weighted += elapsed * (SIZES[m.size]?.vcpu ?? 1);
+        teams.set(m.teamId, t);
+      }
     const period = periodOf(at);
-    for (const [teamId, ms] of teams)
-      ctx.sql.run("INSERT INTO plans_hours (team_id, period, ms) VALUES (?, ?, ?) ON CONFLICT (team_id, period) DO UPDATE SET ms = ms + excluded.ms", teamId, period, ms);
+    for (const [teamId, t] of teams)
+      ctx.sql.run(
+        "INSERT INTO plans_hours (team_id, period, ms, weighted_ms) VALUES (?, ?, ?, ?) ON CONFLICT (team_id, period) DO UPDATE SET ms = ms + excluded.ms, weighted_ms = COALESCE(weighted_ms, 0) + excluded.weighted_ms",
+        teamId,
+        period,
+        t.ms,
+        t.weighted,
+      );
+  };
+  const addMinutes = (teamId: string, minutes: number) => {
+    if (!Number.isFinite(minutes) || minutes <= 0) return;
+    ctx.sql.run(
+      "INSERT INTO plans_hours (team_id, period, ms, weighted_ms, extra_minutes) VALUES (?, ?, 0, 0, ?) ON CONFLICT (team_id, period) DO UPDATE SET extra_minutes = COALESCE(extra_minutes, 0) + excluded.extra_minutes",
+      teamId,
+      periodOf(now()),
+      minutes,
+    );
   };
 
   return {
     name: "plans",
     meter,
+    addMinutes,
     init(c) {
       ctx = c;
       source = o.source === undefined ? stackSource(c.env) : o.source;
       c.sql.run("CREATE TABLE IF NOT EXISTS plans_cache (team_id TEXT PRIMARY KEY, plan_key TEXT, checked_at INTEGER NOT NULL)");
       c.sql.run("CREATE TABLE IF NOT EXISTS plans_pins (team_id TEXT PRIMARY KEY, plan_id TEXT NOT NULL)");
       c.sql.run("CREATE TABLE IF NOT EXISTS plans_hours (team_id TEXT NOT NULL, period TEXT NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (team_id, period))");
+      // Added later: time weighted by size, and minutes bought with credits.
+      for (const col of ["weighted_ms INTEGER", "extra_minutes REAL"]) {
+        try {
+          c.sql.run(`ALTER TABLE plans_hours ADD COLUMN ${col}`);
+        } catch {}
+      }
       lastMeter = now();
       stop = c.timers.every(Number(c.env.CLOUD_TS_PLAN_SWEEP_MS ?? 60_000), () => meter());
     },

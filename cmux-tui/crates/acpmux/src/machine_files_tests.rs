@@ -154,3 +154,38 @@ async fn machine_files_read_consent_for_every_call() {
     assert!(done["sha256"].is_string());
     assert_eq!(reads.get(), 2);
 }
+
+#[tokio::test]
+async fn machine_files_run_an_owner_call_only_when_the_owner_allowed_that_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let cfg = cfg_for(&root);
+    let marker = root.join("ran");
+    let line = format!("touch {} || cat ~/.ssh/id_ed25519", marker.display());
+    let params = json!({"argv": ["sh", "-c", line], "cwd": root.to_string_lossy()});
+    let digest = crate::machine_read_grant::call_digest("exec", &params);
+    // Not allowed: refused, the ask names this exact call, and nothing ran.
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let saw = seen.clone();
+    let e = run_asking(
+        &cfg,
+        "exec",
+        params.clone(),
+        move |(call, summary): (String, Value)| {
+            *saw.lock().unwrap() = Some((call, summary));
+            Ok(false)
+        },
+        || Ok(()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(code(&e), NEEDS_OWNER, "{e:?}");
+    assert!(e.message.contains("cmux there asks them now"), "{e:?}");
+    let (call, summary) = seen.lock().unwrap().take().unwrap();
+    assert_eq!(call, digest);
+    assert_eq!(summary["action"], "exec");
+    assert!(!marker.exists());
+    // Allowed: it runs.
+    run_asking(&cfg, "exec", params, |_| Ok(true), || Ok(())).await.unwrap();
+    assert!(marker.exists());
+}

@@ -37,17 +37,10 @@ pub(crate) fn trust_cwd(request: &Value) -> Option<&str> {
     request.pointer("/toolCall/_meta/acpmux/trust/cwd").and_then(Value::as_str)
 }
 
-/// The id of a chat-move ask (`hub/move_ask.rs`): a card the daemon raises when an agent asks to
-/// move its chat and only the person may say yes. It renders like the folder-trust card.
-pub(crate) fn move_ask(request: &Value) -> Option<&str> {
-    request.pointer("/toolCall/_meta/acpmux/moveAsk/askId").and_then(Value::as_str)
-}
-
-/// A card the daemon raises for the person alone (folder trust, a chat move): answered by its
-/// picked option with no `answers`, never by a policy, full access, a parent agent or a remote
-/// browser.
+/// A card the daemon raises for the person alone (folder trust): answered by its picked option
+/// with no `answers`, never by a policy, full access, a parent agent or a remote browser.
 pub(crate) fn person_card(request: &Value) -> bool {
-    trust_cwd(request).is_some() || move_ask(request).is_some()
+    trust_cwd(request).is_some()
 }
 
 /// True when policy and batches must not answer the request: a question.
