@@ -8,6 +8,7 @@ import type { SetupPick } from "./harnessSetup";
 import type { PickerProfile } from "./pickerProfiles";
 import type { SessionAuth } from "./sessionAuth";
 import type { ClaudeConnectRowProps } from "./claudeConnect";
+import type { SearchWords } from "./modelQuery";
 
 /// From ComposerPickers. Picks go through `onLand` (model, then effort once the agent reports it) and `onEffort`.
 export type ModelPickerProps = {
@@ -38,6 +39,12 @@ export type ModelPickerProps = {
   effort?: string;
   /// The viewer's recent combos, newest first (any harness; the picker keeps this harness's).
   recents: Combo[];
+  /// The delivered catalog's search words (modelQuery.ts `SearchWords`): other spellings of efforts and
+  /// modes, and models' other names, added to the built-in ones.
+  searchWords?: SearchWords;
+  /// False where a pick cannot land Claude Code's Ultracode: a chat with no session yet (a New Tab),
+  /// whose start keeps only the levels the model lists. The menu then neither shows nor finds it.
+  ultracode?: boolean;
   onLand(model: string, effort?: string): void;
   onEffort(value: string): void;
   fastMode?: {

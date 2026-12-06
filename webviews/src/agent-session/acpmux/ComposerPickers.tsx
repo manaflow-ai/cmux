@@ -468,7 +468,10 @@ export function ComposerPickers({
     t,
   );
   // Claude Code's Ultracode: a switch beside the levels, offered where the model runs Extra High. It rides the free effort option (ultracode on, Extra High off): acpmux's own `ultracode` id is a mode switch the app would confirm with a sheet.
-  const ultracodeOption = summary?.configOptions?.find((option) => option.id === "ultracode");
+  // Only a session takes it: before one (a New Tab) the start keeps only the model's listed levels.
+  const ultracodeOption = summary?.sessionId
+    ? summary.configOptions?.find((option) => option.id === "ultracode")
+    : undefined;
   const ultracode: SpeedSection | undefined =
     ultracodeOption && efforts.some((choice) => choice.id === "xhigh")
       ? {
@@ -726,15 +729,23 @@ export function ComposerPickers({
       return;
     }
     land(picked.model, picked.effort);
+    // Before a session the switch holds the chat's Fast: the combo holds the Fast its row showed, on, or
+    // off where its row showed the switch off (a menu pick names it), as the option drawn now names it
+    // (a catalog's priority tier, pendingSpeed.ts), else plain on or off; the switch maps either onto the
+    // session's names. On is held whatever is drawn (a typed Fast on a New Tab was lost, 2026-12-06).
+    if (presession) {
+      // No pick to hold: Fast not named, an option with no plain fast tier, or off where it is off.
+      if (picked.fast === undefined || (picked.fast && fastOption && !comboFast)) return;
+      if (!picked.fast && !(fastMode && fastModeIsOn(fastMode))) return;
+      const value = picked.fast ? (comboFast?.value ?? HELD_FAST_ON) : (fastMode?.offValue ?? "off");
+      sendOption(comboFast?.configId ?? fastOption?.id ?? HELD_FAST_ID, value);
+      return;
+    }
     if (!picked.fast) return;
     // The model already runs: change fast mode now; else once the agent reports the model.
     if (picked.model === current && fastMode) {
       if (comboFast && fastMode.currentValue !== comboFast.value) sendOption(comboFast.configId, comboFast.value);
-    } else if (presession)
-      // Held as the option drawn now (a catalog's priority tier, pendingSpeed.ts), else plain on; the
-      // switch maps either onto the session's names.
-      sendOption(comboFast?.configId ?? fastOption?.id ?? HELD_FAST_ID, comboFast?.value ?? HELD_FAST_ON);
-    else fastWanted.current = { sessionId: summary?.sessionId, model: picked.model };
+    } else fastWanted.current = { sessionId: summary?.sessionId, model: picked.model };
   };
   // A pick whose harness this Mac cannot run yet (Lawrence 2026-11-07: "search for any
   // model ... it needs to 'just work' aka download the relevant harness"): its CLI installs in
@@ -820,7 +831,9 @@ export function ComposerPickers({
     // acpmux whose attach named no options): now if the agent runs that model, else once it reports it.
     pending.current = undefined;
     if (wanted.effort && current === wanted.model) {
-      if (effort && wanted.effort !== currentEffort && efforts.some((choice) => choice.id === wanted.effort))
+      // Ultracode is no level row but rides the effort option where the session offers its switch.
+      const offered = efforts.map((choice) => choice.id);
+      if (effort && wanted.effort !== currentEffort && effortTakes(wanted.effort, offered, hasUltracode))
         onEffort(effort.id, wanted.effort);
     } else if (wanted.effort)
       pending.current = { sessionId: summary.sessionId, from: current, model: wanted.model, effort: wanted.effort };
@@ -1625,6 +1638,10 @@ export function ComposerPickers({
       {picksModel ? (
         <ModelPicker
           catalog={pickerEntries}
+          {...(pickerCatalog?.searchWords ? { searchWords: pickerCatalog.searchWords } : {})}
+          // Before a session (a New Tab) the start keeps only the levels a model lists, so a held Ultracode
+          // was lost (2026-12-06): the menu does not offer it there, and shows what lands.
+          {...(summary?.sessionId ? {} : { ultracode: false })}
           harness={harness}
           model={shown}
           {...(predictedModel ? { predictedModel } : {})}

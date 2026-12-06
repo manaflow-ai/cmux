@@ -1,4 +1,4 @@
-import { HARNESS_OVERRIDES, METADATA_PROVIDERS, type HarnessOverride, type HarnessSource } from "./overrides";
+import { HARNESS_OVERRIDES, METADATA_PROVIDERS, SEARCH_WORDS, type HarnessOverride, type HarnessSource } from "./overrides";
 import type {
   CatalogHarness,
   EffortValue,
@@ -41,7 +41,15 @@ export function projectCatalog(
     names[providerId] = { name: provider.name };
     for (const model of provider.models) models[`${providerId}/${model.id}`] = modelInfo(model);
   }
-  return { schemaVersion: 1, generatedAt: now.toISOString(), source, harnesses, models, providers: names };
+  return {
+    schemaVersion: 1,
+    generatedAt: now.toISOString(),
+    source,
+    harnesses,
+    models,
+    providers: names,
+    searchWords: SEARCH_WORDS,
+  };
 }
 
 function readFeed(feed: unknown): Map<string, FeedProvider> {

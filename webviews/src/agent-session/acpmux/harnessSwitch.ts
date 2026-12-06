@@ -6,7 +6,7 @@ import { isDefaultChoice } from "./defaultChoice";
 import { harnessProfiles, type HarnessProfiles } from "./harnessProfiles";
 import { lastModel } from "./lastPick";
 import { harnessFamilyMenu } from "./harnessModes";
-import { heldOptionPick, isEffortOption } from "./heldOptions";
+import { heldOptionPick, isEffortOption, isFastModeOption } from "./heldOptions";
 import { isTrustRefusal } from "./trustRefusal";
 // Outside render: the store reads the pane language when building a string.
 import { translate as t } from "./i18n";
@@ -1355,7 +1355,7 @@ export function applySwitch(
   // levels, so the chip keeps the picked level, not acpmux's start level.
   const heldEffort = Object.entries(config.options).find(([id]) => isEffortOption({ id }));
   const levels = entry?.models.find((choice) => choice.id === predicted)?.efforts ?? [];
-  const configOptions =
+  const withEffort =
     heldEffort && levels.length > 1 && !reported?.some(isEffortOption)
       ? [
           ...(reported ?? []),
@@ -1367,6 +1367,22 @@ export function applySwitch(
           },
         ]
       : reported;
+  // A held Fast with no Fast option (a harness whose last session this page did not see) is drawn on
+  // one too: the chip and menu show it held, not the start's off (2026-12-06: a typed Fast on a New
+  // Tab showed off after a reopen).
+  const heldFast = Object.entries(config.options).find(([id]) => isFastModeOption({ id }));
+  const configOptions =
+    heldFast && !withEffort?.some(isFastModeOption)
+      ? [
+          ...(withEffort ?? []),
+          {
+            id: heldFast[0],
+            category: "model_config",
+            currentValue: heldFast[1],
+            options: [{ value: "off" }, ...(heldFast[1] === "off" ? [{ value: "on" }] : [{ value: heldFast[1] }])],
+          },
+        ]
+      : withEffort;
   const held = { ...config.options };
   for (const [configId, value] of Object.entries(config.options)) {
     // A session lists its model's levels; a held effort is one the composer offered for the picked model.
