@@ -200,6 +200,11 @@ impl DocRoom {
             .collect()
     }
 
+    /// Who holds connection `conn_id`.
+    pub fn conn_principal(&self, conn_id: &str) -> Option<&str> {
+        self.conns.get(conn_id).map(|c| c.principal.id.as_str())
+    }
+
     pub fn pending_requests(&self) -> Vec<&AccessRequest> {
         self.requests.values().collect()
     }
