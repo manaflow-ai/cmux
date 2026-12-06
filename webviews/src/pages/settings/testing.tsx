@@ -55,6 +55,8 @@ export async function renderPage(
     closedMore?: boolean;
     /** Draw the page while the store still starts, as the app does: a read the mock holds stays pending. */
     drawBeforeStart?: boolean;
+    /** Wraps the page (a React Profiler that counts its commits). */
+    wrap?: (page: ReactNode) => ReactNode;
     /** The store's Models re-reads (default: the app's). */
     modelsRetry?: ModelsRetry;
     /** Wraps the page (a React Profiler that counts its commits). */
