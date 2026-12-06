@@ -4,6 +4,7 @@ import CmuxMobileArtifacts
 import CmuxConversationUI
 import CmuxMobileDesign
 import CmuxMobileModel
+import Observation
 import CmuxMobileSupport
 import SwiftUI
 import UIKit
@@ -46,13 +47,20 @@ public struct ChiefConversationScreen: View {
     let focusesComposer: Bool
     /// A Chief's look (header menu, "Message Chief"), or a conversation with people's.
     let options: ConversationPresentationOptions
+    /// The Chief tab's root (``ChiefHome``): Teams in Back's place, the tab's items in the "…"
+    /// menu and its top toast. Nil for a conversation pushed on a stack.
+    let root: ChiefRootChrome?
     @Environment(\.dismiss) private var dismiss
     @State private var showsInfo = false
     @State private var link = ChiefScreenLink()
 
     public init(session: ChiefSession = .shared, compose: ChiefComposer? = nil, focusesComposer: Bool = false,
-                options: ConversationPresentationOptions = .chief) {
+                options: ConversationPresentationOptions = .chief, root: ChiefRootChrome? = nil) {
+        var options = options
+        // Nothing to go back to: the leading circle opens the team drawer, as every tab root's does.
+        if root != nil { options.header.leading = ChiefRootChrome.teamsButton }
         self.options = options
+        self.root = root
         #if DEBUG
         if DeveloperOptions.mockContentEnabled, CommandLine.arguments.contains("-cmux-mobile-chief-stale-demo") {
             self.session = Self.staleDemo
@@ -78,7 +86,7 @@ public struct ChiefConversationScreen: View {
 
     public var body: some View {
         ChiefConversationController(session: session, compose: compose, focusesComposer: focusesComposer, options: options, link: link,
-                                    back: { dismiss() }, openInfo: { showsInfo = true })
+                                    root: root, back: { if let root { root.openTeams() } else { dismiss() } }, openInfo: { showsInfo = true })
             // The conversation draws one store; a new backend (Try Again, a new link) makes a
             // new store, so the open screen is rebuilt on it instead of waiting on the old one.
             .id(ObjectIdentifier(session.store))
@@ -86,6 +94,17 @@ public struct ChiefConversationScreen: View {
             // showed leaves none for the next visit (its text stays).
             .onDisappear { session.dropCarriedComposerFocus() }
             .ignoresSafeArea()
+            // The root's top toast (the link to the Mac, Chief not there, no Mac yet) just under
+            // the header and any bar under it: it covers neither the header's buttons nor the
+            // composer, as a workspace page's toast sits under its top bar.
+            .overlay(alignment: .top) {
+                if let root {
+                    ChiefRootToast(notice: root.notice)
+                        .padding(.top, link.toastTop)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .ignoresSafeArea(edges: .top)
+                }
+            }
             .navigationBarOwned(.hidden)
             .navigationBarBackButtonHidden()
             .navigationDestination(isPresented: $showsInfo) {
@@ -99,11 +118,50 @@ public struct ChiefConversationScreen: View {
 }
 
 /// The conversation screen's UIKit container, for the info page's Message
-/// button (it focuses the composer once the pop settles).
-@MainActor final class ChiefScreenLink {
-    weak var container: ChiefConversationContainer?
+/// button (it focuses the composer once the pop settles), and where the root's
+/// top toast goes (under the header and the bar under it).
+@MainActor @Observable final class ChiefScreenLink {
+    @ObservationIgnored weak var container: ChiefConversationContainer?
     /// The route's composer focus was handed to a container already.
-    var focusedComposer = false
+    @ObservationIgnored var focusedComposer = false
+    /// The top toast's top edge in the screen: 4 pt under the header, or under Chief's bar while one shows.
+    var toastTop: CGFloat = 0
+}
+
+/// What the Chief tab's root conversation has that a pushed one has not (``ChiefHome``): its
+/// leading circle opens the team drawer (there is nothing to go back to), the tab's own items lead
+/// the header's "…" menu (New Message, Chief on another Mac, the Mac's other Chiefs), and its top
+/// toast says what stands between the person and Chief (the link, no Mac, Chief not started).
+public struct ChiefRootChrome {
+    /// The leading circle: Teams.
+    public var openTeams: () -> Void
+    /// The tab's items at the top of the "…" menu, built each time it opens.
+    public var menu: @MainActor () -> [UIMenuElement]
+    /// The top toast now (read in a view body, so a change redraws it).
+    public var notice: @MainActor () -> PageNotice?
+
+    public init(openTeams: @escaping () -> Void, menu: @escaping @MainActor () -> [UIMenuElement],
+                notice: @escaping @MainActor () -> PageNotice?) {
+        self.openTeams = openTeams
+        self.menu = menu
+        self.notice = notice
+    }
+
+    /// Every tab root's leading button (`SidebarToolbarItem`), in the conversation header's circle.
+    static var teamsButton: ConversationHeaderPresentation.Leading {
+        ConversationHeaderPresentation.Leading(symbol: "line.3.horizontal", accessibilityLabel: String(localized: "Teams"),
+                                               accessibilityIdentifier: "chief.teams")
+    }
+}
+
+/// The root's top toast (``ChiefRootChrome/notice``): its own view, so a notice that comes or goes
+/// redraws only it.
+struct ChiefRootToast: View {
+    let notice: @MainActor () -> PageNotice?
+
+    var body: some View {
+        ConnectionToast(notice())
+    }
 }
 
 /// Chief's service line in the transcript's start header, replacing
@@ -138,6 +196,7 @@ struct ChiefConversationController: UIViewControllerRepresentable {
     let focusesComposer: Bool
     let options: ConversationPresentationOptions
     let link: ChiefScreenLink
+    let root: ChiefRootChrome?
     let back: () -> Void
     let openInfo: () -> Void
 
@@ -156,6 +215,8 @@ struct ChiefConversationController: UIViewControllerRepresentable {
         container.focusesComposerOnAppear = focusesComposer && !link.focusedComposer
         link.focusedComposer = true
         container.openInfo = openInfo
+        container.root = root
+        container.screenLink = link
         link.container = container
         configure(conversation)
         #if DEBUG
@@ -166,6 +227,8 @@ struct ChiefConversationController: UIViewControllerRepresentable {
 
     func updateUIViewController(_ container: ChiefConversationContainer, context: Context) {
         container.openInfo = openInfo
+        container.root = root
+        container.screenLink = link
         link.container = container
         configure(container.conversation)
     }
@@ -207,6 +270,10 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     let session: ChiefSession
     /// Sends ask ``ChiefAIConsent`` first until the person agrees (a conversation with Chief).
     var asksAIConsent = false
+    /// The Chief tab's root (``ChiefRootChrome``): its items lead the "…" menu.
+    var root: ChiefRootChrome?
+    /// Where the root's top toast goes (``ChiefScreenLink/toastTop``).
+    weak var screenLink: ChiefScreenLink?
     private var popRecognizers: [UIGestureRecognizer] = []
     private var previousPopDelegates: [ObjectIdentifier: WeakDelegate] = [:]
     private struct WeakDelegate { weak var value: (any UIGestureRecognizerDelegate)? }
@@ -470,6 +537,15 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         }
     }
 
+    /// The root's top toast sits 4 pt under the header, or under Chief's bar while one shows
+    /// (``ChiefScreenLink/toastTop``), so it covers neither.
+    private func placeRootToast() {
+        guard root != nil, let screenLink else { return }
+        let bar = slashCeilingBelowQuestionBar
+        let top = (bar > 0 ? bar : conversation.view.convert(CGPoint(x: 0, y: conversation.headerMaxY), to: view).y) + 4
+        if abs(screenLink.toastTop - top) > 0.5 { screenLink.toastTop = top }
+    }
+
     /// The bottom of Chief's question bar while it shows, else 0: the `/` list stays below it.
     var slashCeilingBelowQuestionBar: CGFloat {
         let bar = questionBar.view.frame
@@ -670,7 +746,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     /// On screen, in front, with nothing presented over it (here or by an
     /// ancestor, such as a sheet from Home).
-    private var canFocusComposer: Bool {
+    var canFocusComposer: Bool {
         guard let window = view.window, !isCovered, !handedOffComposer,
               presentedViewController == nil, conversation.presentedViewController == nil else { return false }
         var top = window.rootViewController
@@ -683,6 +759,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         super.viewDidLayoutSubviews()
         if view.window != nil, !isCovered { enableEdgePop() }
         layoutQuestionBar()
+        placeRootToast()
         anchorLiveBubble()
         // The keyboard moved the field: the list follows it.
         if !slashSuggestions.isHidden { updateSlashSuggestions() }
@@ -736,7 +813,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// The package's composer field, found by its accessibility marker
     /// (CmuxConversation has no public focus call). A later package that
     /// renames it opens without the keyboard, never wrongly.
-    private func focusComposer() {
+    func focusComposer() {
         let field = conversation.view.firstSubview { $0.accessibilityIdentifier == "conversation.composer.text" }
         field?.becomeFirstResponder()
     }
@@ -922,6 +999,14 @@ extension ChiefConversationContainer: ChiefUnsentTextSink {
         field.text = field.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? text : field.text + "\n" + text
         // The composer follows its field through the delegate (send button, height).
         field.delegate?.textViewDidChange?(field)
+    }
+
+    /// Message Chief while this screen is up (the Chief tab's root): the text into the field and the keyboard up.
+    public func takeComposer(_ text: String) -> Bool {
+        guard canFocusComposer, let field = composerTextView else { return false }
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { showUnsent(text) }
+        if !field.isFirstResponder { focusComposer() }
+        return true
     }
 }
 #endif

@@ -33,42 +33,28 @@ struct ScreenTitle: ToolbarContent {
     }
 }
 
-struct HomeScreen: View {
+/// The first tab: the conversation with the main Chief, the tab's root (``ChiefHome``).
+struct ChiefScreen: View {
+    /// The tab's glyph. The tab bar draws its fill, the Mac's Chief panel's `bubble.left.fill`.
+    static let tabSymbol = "bubble.left"
     let shell: ShellModel
 
     var body: some View {
         @Bindable var shell = shell
-        NavigationStack(path: $shell.homePath) {
-            ConversationsHome(store: shell.store, macFilter: shell.macFilter,
-                              reconnect: shell.live.map { live in { macID in await live.reconnectFeed(macID: macID) } },
-                              selectMac: shell.live.map { live in { live.select(macID: $0) } },
-                              inviteToTeam: { email in
-                                  guard let team = shell.store.activeTeam else { return }
-                                  shell.sendInvite(email: email, to: team)
-                              }, open: { route in
-                if let chief = route.chiefRoute {
-                    shell.homePath.append(chief)
-                } else if case let .agent(destination) = route {
-                    shell.homePath.append(destination)
-                } else if case let .mac(conversation) = route {
-                    shell.homePath.append(conversation)
-                } else if case let .cloud(conversation) = route, CloudGate.enabled {
-                    shell.homePath.append(conversation)
-                }
-            }) {
-                SidebarToolbarItem(sidebar: shell.sidebar)
-                // Cloud chats: none on the iPhone for now (CloudGate).
-                if CloudGate.enabled {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Cloud chats", systemImage: "cloud") {
-                            shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil)
-                        }
-                    }
-                }
-            }
-            .agentChatDestinations()
-            // Home's own bar, back after a page that hides it (Chief's conversation), however it opened.
-            .navigationBarOwned(.visible)
+        NavigationStack(path: $shell.chiefPath) {
+            ChiefHome(store: shell.store, macFilter: shell.macFilter,
+                      reconnect: shell.live.map { live in { macID in await live.reconnectFeed(macID: macID) } },
+                      selectMac: shell.live.map { live in { live.select(macID: $0) } },
+                      inviteToTeam: { email in
+                          guard let team = shell.store.activeTeam else { return }
+                          shell.sendInvite(email: email, to: team)
+                      },
+                      // The app's connection toast, as Workspaces shows it ("Reconnecting…", "Offline", pairing).
+                      linkNotice: { shell.banner.map { PageNotice($0, action: shell.bannerHasAction ? { shell.bannerAction() } : nil) } },
+                      openTeams: { shell.sidebar.open() },
+                      openSetUp: { shell.navigate([.tab(.workspaces), .workspaces([], rebuild: false)]) },
+                      open: { shell.openInChief($0) })
+                .agentChatDestinations()
         }
     }
 }
