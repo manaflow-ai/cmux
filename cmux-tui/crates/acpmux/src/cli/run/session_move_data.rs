@@ -397,10 +397,11 @@ fn endpoint(ssh: Option<&str>, path: &str, sender: bool) -> Result<Endpoint> {
         // --blocking-io. Restore blocking mode on the child's socket endpoint
         // before BSD cat reads it; the rsync parent's socket is independent.
         let relay_body = r#"exec 5<&0; cat <&5 > "$ACPMUX_MOVE_RSYNC_BRIDGE/to-source" & pump=$!; exec 5<&-; cat < "$ACPMUX_MOVE_RSYNC_BRIDGE/from-source"; rc=$?; kill "$pump" 2>/dev/null || :; wait "$pump" 2>/dev/null || :; exit "$rc""#;
+        // rsync parses -e itself: avoid POSIX apostrophe escapes in both fixed args.
         let relay = format!(
             "python3 -c {} {}",
             quote(
-                "import os,sys; os.set_blocking(0,True); os.set_blocking(1,True); os.execvp('sh',['sh','-c',sys.argv[1],'sh'])"
+                r#"import os,sys; os.set_blocking(0,True); os.set_blocking(1,True); os.execvp("sh",["sh","-c",sys.argv[1],"sh"])"#
             ),
             quote(relay_body)
         );
