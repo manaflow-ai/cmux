@@ -105,7 +105,8 @@ public final class CEFSecurityController {
 
 /// Process-wide access to Chromium's security controller without adding methods to `CEFEngine`.
 @MainActor
-public enum CEFSecurity {
+public struct CEFSecurity {
+    public init() {}
     public static func configureSafeBrowsing(_ service: SafeBrowsingService) {
         CEFRuntime.shared.security.configureSafeBrowsing(service)
     }
