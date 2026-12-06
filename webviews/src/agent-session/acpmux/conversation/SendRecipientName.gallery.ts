@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures (sample messages between agents), not shipped UI.
 // Who a SendMessage went to, after a reload. Leo, 2026-11-22 (ask-908613f3b2), on the row
-// "Sent to a6c31b7e": "some bullshit line about like... cmux... did something" (paraphrased). The
+// "Sent to a6c31b7e": "some nonsense line about like... cmux... did something" (paraphrased). The
 // page loads only the chat's tail. A helper whose Agent call came before that tail had nothing on
 // the page to name it, so the row showed the first eight characters of its agent id. acpmux now
 // names the subagent on the SendMessage itself (`_meta.acpmux.recipient`, subagents.rs

@@ -1174,7 +1174,7 @@ export default componentEntry<ComponentProps<typeof ComposerContext>>({
     "environment-picker-cloud-chat": {
       // The whole list, down to the Cloud section, past the entry's 180px stage.
       height: 420,
-      note: "Preview: a chat seeded onto a Cloud machine (kind-aqua-sandpiper). This Mac's row stays This Mac (its own name, office-mac, the host's `localMachineName`, is the row's tooltip) and the Cloud machine is the one other row, checked, between This Mac and Cloud, never This Mac's row (Leo, 2026-10-30: \"the ui is so ass in general for this tho\"). gpu-box is not listed: it is in Machines….",
+      note: "Preview: a chat seeded onto a Cloud machine (kind-aqua-sandpiper). This Mac's row stays This Mac (its own name, office-mac, the host's `localMachineName`, is the row's tooltip) and the Cloud machine is the one other row, checked, between This Mac and Cloud, never This Mac's row (Leo, 2026-10-30: \"the ui is so bad in general for this tho\"). gpu-box is not listed: it is in Machines….",
       props: {
         ...baseProps,
         environments: true,

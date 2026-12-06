@@ -1,6 +1,6 @@
 //! The chase: a thread the agent took and never answered goes back to it, so
 //! no person has to relay it (Leo, 2026-11-22: "there's no point of me simply
-//! being a fucking relay.").
+//! being a relay.").
 //!
 //! A threaded send marks each thread it carried as awaiting the agent that
 //! took it: `sentTo` (the acpmux session), `sentAtMs`, and

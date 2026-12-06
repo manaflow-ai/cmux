@@ -109,9 +109,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             return Some(0);
         }
         // labs.autoCloud gate (AutoCloud not ready for launch); the daemon refuses it too.
-        Ok(Parsed::Run { on, .. })
-            if is_auto(&on) && !acpmux::placement::labs_auto_cloud_on() =>
-        {
+        Ok(Parsed::Run { on, .. }) if is_auto(&on) && !acpmux::placement::labs_auto_cloud_on() => {
             return Some(super::app::failure(
                 "autocloud.unavailable",
                 &format!("cmux: {}", acpmux::placement::LABS_AUTO_CLOUD_OFF),
@@ -129,6 +127,19 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             ));
         }
     };
+    Some(run_place(&global, session, on, reason, wait))
+}
+
+/// Moves `session` to `on` (`local`, `cloud`, `auto`) through `acpmux session place`, and prints
+/// its answer: this command's run, and `cmux move --to cloud|here` on the handoff
+/// ([`super::agent_move_handoff`]).
+pub(super) fn run_place(
+    global: &super::GlobalArgs,
+    session: String,
+    on: String,
+    reason: Option<String>,
+    wait: bool,
+) -> i32 {
     let to_cloud = goes_off_the_mac(&on);
     let mut words = vec!["session".to_owned(), "place".to_owned(), session, "--on".to_owned(), on];
     if let Some(reason) = reason {
@@ -142,14 +153,14 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let executable = match std::env::current_exe() {
         Ok(executable) => executable,
         Err(error) => {
-            return Some(wire::print_local_error(
+            return wire::print_local_error(
                 &serde_json::json!({"code":"acpmux.unreachable","message":format!("cannot find cmux: {error}"),"details":{},"retryable":true}),
                 global.output,
                 3,
-            ));
+            );
         }
     };
-    let socket = super::agents::chat::app_acpmux(&global);
+    let socket = super::agents::chat::app_acpmux(global);
     let place = || {
         let mut command = Command::new(&executable);
         command.arg0("cmux");
@@ -164,7 +175,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let missing = matches!(&result, Err(error) if no_machine(error));
     if to_cloud && missing && acpmux::placement::auto_cloud_on() {
         let first = result.as_ref().err().cloned().unwrap_or_default();
-        result = match super::setup::cloud_machine_report(&global) {
+        result = match super::setup::cloud_machine_report(global) {
             Ok(report) if machine_ready(&report) => {
                 let mut again = place();
                 for _ in 1..MACHINE_TRIES {
@@ -189,10 +200,10 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             if value["status"] == "asked" && matches!(global.output, super::OutputMode::Human) =>
         {
             println!("{}", value["message"].as_str().unwrap_or("asked; approve in cmux"));
-            Some(0)
+            0
         }
-        Ok(value) => Some(wire::print_local_success(&value, global.output)),
-        Err(error) => Some(wire::print_local_error(&error, global.output, 1)),
+        Ok(value) => wire::print_local_success(&value, global.output),
+        Err(error) => wire::print_local_error(&error, global.output, 1),
     }
 }
 

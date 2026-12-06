@@ -317,8 +317,28 @@ class PoolDecisionsTest(unittest.TestCase):
         self.assertEqual(gate.aggregate(self.MAJORS, none)[0], "none")
 
     def test_legs_that_checked_different_builds_are_not_a_pass(self) -> None:
-        legs = [self.leg(m, "pass") for m in self.MAJORS[1:]] + [self.leg(self.MAJORS[0], "pass", checked="recovered")]
+        legs = [self.leg(m, "pass") for m in self.MAJORS[:-1]] + [self.leg(self.MAJORS[-1], "pass", checked="recovered")]
         self.assertEqual(gate.aggregate(self.MAJORS, legs)[:2], ("cannot-run", "-"))
+
+    def test_macos_14_and_intel_never_hold_the_nightly(self) -> None:
+        """Leo, 2026-12-05: the publish gate's blocking set is current macOS on Apple Silicon only."""
+        self.assertFalse(any(gate.blocks_publish(m) for m in ("14", "14.0", "13", "12.7")))
+        self.assertTrue(all(gate.blocks_publish(m) for m in ("15", "26", "27")))
+        self.assertFalse(any(gate.blocks_publish("26", arch) for arch in ("x86_64", "intel", "amd64", "x64")))
+        self.assertTrue(gate.blocks_publish("26", "arm64"))
+        blocking = [m for m in self.MAJORS if gate.blocks_publish(m)]
+        self.assertTrue(blocking and all(int(m.split(".")[0]) >= 15 for m in blocking), blocking)
+        legs = [self.leg(m, "pass" if gate.blocks_publish(m) else "fail") for m in self.MAJORS]
+        verdict, checked, rows = gate.aggregate(self.MAJORS, legs)
+        self.assertEqual((verdict, checked), ("pass", "own"))
+        self.assertTrue(all(r.get("report_only") for r in rows if not gate.blocks_publish(r["major"])))
+        self.assertIn("report-only", gate.aggregate_summary(verdict, rows))
+        intel = [self.leg(m, "pass") for m in self.MAJORS] + [self.leg("26-intel", "fail")]
+        self.assertEqual(gate.aggregate(self.MAJORS + ["26-intel"], intel, {"26-intel": "x86_64"})[0], "pass")
+        legs = [self.leg(m, "pass") for m in self.MAJORS if gate.blocks_publish(m)]
+        self.assertEqual(gate.aggregate(self.MAJORS, legs)[0], "pass")
+        legs = [self.leg(m, "fail" if m == "15" else "pass") for m in self.MAJORS]
+        self.assertEqual(gate.aggregate(self.MAJORS, legs)[0], "fail")
 
     def test_the_cli_reads_the_downloaded_legs(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -332,7 +352,7 @@ class PoolDecisionsTest(unittest.TestCase):
             out, summary = Path(d) / "out", Path(d) / "summary.md"
             self.assertEqual(tool("aggregate", "--images", str(IMAGES), "--legs", d, "--summary", str(summary),
                                   "--github-output", str(out)), "pass own")
-            self.assertEqual(out.read_text(), "verdict=pass\nchecked=own\n")
+            self.assertEqual(out.read_text(), "verdict=pass\nchecked=own\nreport_only_failed=\n")
             self.assertIn("| 27 |", summary.read_text())
             (Path(d) / "macos-matrix-leg-1-27-primary/leg.json").write_text(json.dumps(self.leg("27", "fail")))
             run = subprocess.run([sys.executable, "-I", str(TOOL), "aggregate", "--images", str(IMAGES), "--legs", d,

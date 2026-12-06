@@ -158,8 +158,8 @@ public final class TerminalSession {
     public var closeCancels: [Task<Void, Never>] = []
     /// Latest `.resize` grid, re-applied to a swapped-in surface.
     var canonicalGrid: TerminalGridSize?
-    /// The current link's last "Sized for" notice (nil: it fits, or the link said nothing yet).
-    private var linkSizedFor: TerminalSizedFor?
+    /// Who sizes the grid, from the current link: the dimensions chip and Connected Devices.
+    public let sizing = TerminalLinkSizing()
     /// True once the current surface received a replay or output; a later
     /// replay then needs a fresh surface.
     private(set) var surfaceHasContent = false
@@ -570,23 +570,19 @@ public final class TerminalSession {
             model.hasExited = status == .exited
             surfaceView.updateReflowPreview()
             view.showStatus(status)
-            // A disconnected or exited view no longer knows who sets the grid; the next link says
-            // again. A connected one shows what its link said while it attached.
-            if status != .connected { linkSizedFor = nil }
-            view.showSizedFor(status == .connected ? linkSizedFor : nil)
+            view.showSizedFor(sizing.linkChanged(connected: status == .connected))
         case .screenDigest(let digest):
             await digestRepair.check(digest, in: self)
         case .sizedFor(let sizedFor):
-            // Kept even before the link is connected: a restored tab or a re-attach can get its size
-            // state before the replay connects it, and the daemon sends it again only when it changes.
-            linkSizedFor = sizedFor
-            view.showSizedFor(model.connection == .connected ? sizedFor : nil)
+            view.showSizedFor(sizing.noticed(sizedFor, connected: model.connection == .connected))
+        case .sizeSharing(let sharing):
+            sizing.shared(sharing, connected: model.connection == .connected)
         }
     }
 
     /// Take over ("Sized for" chip): this view sets the grid, always with a new claim; under a
     /// policy that picks by size the terminal becomes last active first.
-    func takeOverSize(setLatest: Bool) {
+    public func takeOverSize(setLatest: Bool) {
         input.takeOverSize(setLatest: setLatest)
     }
 
