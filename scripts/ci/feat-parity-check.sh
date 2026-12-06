@@ -437,7 +437,23 @@ if [[ "$mode" == clippy-changed ]]; then
   if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi
   # The clippy step writes this when every error it found is in a file the change does not touch (a base red).
   export CMUX_CLIPPY_BASE_RED_FILE="$tools/clippy-base-red"
-  step "cargo clippy --all-targets on changed cmux-tui packages" python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base"
+  # A compiler the kernel killed (out of memory: cmux#75477's acpmux (lib test) on a 4 vCPU runner, step 27a1a720,
+  # 2026-12-06) is no verdict: the rest runs again at -j1, where cargo finds every unit the first pass finished fresh,
+  # as compile_rust_pass below and cmux-next-fast-gates.yml do. The seed marker stays for that rerun (removed here).
+  # Killed again, the script exits 137, which the fleet reads as a runner fault and retries, never a red on the inputs.
+  clippy_changed_pass() {
+    local log rc=0
+    log="$(mktemp)"
+    CMUX_CLIPPY_SEED_MARKER_KEEP=1 python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
+    if [[ "$rc" -ne 0 && "${CARGO_BUILD_JOBS:-2}" -gt 1 ]] && grep -q "the compiler was killed" "$log"; then
+      echo "clippy-changed: a rustc was killed (out of memory); linting the remaining units at -j1"
+      rc=0
+      CMUX_CLIPPY_SEED_MARKER_KEEP=1 CARGO_BUILD_JOBS=1 python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" || rc=$?
+    fi
+    rm -f -- "$CARGO_TARGET_DIR/.cmux-clippy-workspace-seed" "$log"
+    return "$rc"
+  }
+  step "cargo clippy --all-targets on changed cmux-tui packages" clippy_changed_pass
   clippy_rc=$last_rc
   unset CMUX_CLIPPY_BASE_RED_FILE
   host_identity() {
