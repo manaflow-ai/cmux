@@ -935,6 +935,20 @@ impl Hub {
         }
         // A fork keeps the name its chat showed, which no first prompt or harness title replaces (`titles.rs`).
         let (title, title_source) = super::titles::fork_title(&parent_meta);
+        // A plain fork opens next to its chat: it shows a name of its own. A model change forks the
+        // chat in its tab, which keeps the chat's name.
+        let title = if target.is_none() && own_model.is_none() {
+            let taken: Vec<String> = self
+                .sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .values()
+                .filter_map(|s| s.read_meta(super::titles::shown_name))
+                .collect();
+            super::titles::distinct_fork_title(title, &taken)
+        } else {
+            title
+        };
         // Its parent's namespace while it works in the same folder (`session_manifest.rs`).
         let fork_manifest = crate::session_manifest::for_fork(parent_meta.manifest.as_ref(), &cwd);
         // Its parent still runs helpers and background tasks that the copied conversation shows:
