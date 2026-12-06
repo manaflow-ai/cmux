@@ -433,6 +433,9 @@ final class PerfAutoScroller: NSObject {
         }
         defer { last = now }
         guard let last, now >= parkedUntil else { return }
+        // A scroll from code shows no scroll indicator, and a finger's does: twice a second the
+        // list shows its own, so a recording of a run has where it stood.
+        if Int(now * 2) != Int(last * 2) { list.flashScrollIndicators() }
         let top = -list.adjustedContentInset.top
         let bottom = max(top, list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
         let step = CGFloat(min(now - last, 0.05))
