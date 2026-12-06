@@ -3,6 +3,7 @@ import CmuxAgentBrands
 public import CmuxNextActions
 public import CmuxNextAgentActivity
 public import CmuxNextBridge
+public import CmuxNextDaemon
 public import CmuxNextDesign
 public import CmuxNextSidebar
 public import Foundation
@@ -181,9 +182,22 @@ public final class AgentPriorityChats {
         AgentPriorityRanking.running(indexed(\.working), marks: marks.state, now: now)
     }
 
-    /// ``unread(now:)`` and ``running(now:)`` as the menu bar's rows: the sidebar's title and harness.
-    public func menuBarChats(running: Bool) -> [MenuBarMenuState.Chat] {
-        (running ? self.running() : unread()).map { MenuBarMenuState.Chat(id: $0.id, title: $0.title, harness: $0.harness) }
+    /// ``unread(now:)`` and ``running(now:)`` as the menu bar's rows: the sidebar's title and
+    /// harness, the chat's workspace by name (`workspaceName`, by workspace id) and its folder.
+    public func menuBarChats(running: Bool, workspaceName: (String) -> String? = { _ in nil }) -> [MenuBarMenuState.Chat] {
+        (running ? self.running() : unread()).map { menuBarChat($0, workspaceName: workspaceName) }
+    }
+
+    /// ``menuBarChats(running:workspaceName:)`` with each chat's workspace named as `store`'s
+    /// sidebar names it (none for Home).
+    public func menuBarChats(running: Bool, store: DaemonStore) -> [MenuBarMenuState.Chat] {
+        menuBarChats(running: running) { AgentChatTabTitle.workspaceName(store.workspace(id: $0)) }
+    }
+
+    /// One lane as a menu bar chat (``menuBarChats(running:workspaceName:)``).
+    public func menuBarChat(_ lane: AgentActivityLane, workspaceName: (String) -> String?) -> MenuBarMenuState.Chat {
+        MenuBarMenuState.Chat(id: lane.id, title: lane.title, harness: lane.harness,
+                              workspace: lane.workspaceID.flatMap(workspaceName), project: lane.project)
     }
 
     /// A menu bar chat row's harness mark (the sidebar's), the sidebar's person mark for an unknown harness.

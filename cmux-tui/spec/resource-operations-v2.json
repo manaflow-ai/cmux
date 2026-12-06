@@ -3056,6 +3056,14 @@
           },
           "description": "Coalesced PTY output revision. It is absent when no live PTY is available and may be absent from older servers."
         },
+        "output_end_offset": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "decimal"
+          },
+          "description": "terminal.get only: the terminal.output stream's end offset, where terminal.output_read with after \"end\" starts. Absent when the daemon holds no output stream for the terminal (nothing printed since it started or adopted it). Lists and change events leave it out (it moves with every byte of output)."
+        },
         "exit": {
           "required": false,
           "type": {
@@ -5452,7 +5460,24 @@
           "type": {
             "kind": "primitive",
             "name": "boolean"
-          }
+          },
+          "description": "True when this window holds every byte from start_offset to the stream's end as the read ran, with no known gap: there is nothing more to read now. It never means the terminal ended (terminal.get's lifecycle says that); a live terminal keeps printing, so read again from next_offset. False when max_bytes, retention or exit-snapshot coverage cut the window, or when gap is true."
+        },
+        "end_offset": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "decimal"
+          },
+          "description": "The stream's end offset as the read finished: next_offset equal to end_offset means this read caught up. It can pass next_offset when output arrived after the window was cut. Absent from older servers."
+        },
+        "gap": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "boolean"
+          },
+          "description": "True after a host reconnect lost bytes before this window. complete stays false while the reader has not opted in to recovery, so a reader without recovery stops at next_offset = end_offset, not at complete."
         },
         "snapshot": {
           "required": false,
@@ -5472,6 +5497,7 @@
       "extra": false,
       "constraints": [
         "Offsets are terminal.output stream byte offsets. Numeric reads resume at next_offset. Opt-in recovery readers also echo recovery after applying the result. A snapshot:true result replaces held text and may reset next_offset below the requested cursor after daemon adoption.",
+        "A window too large to project whole (many short lines fill the projection's bounded history) is answered shorter than max_bytes with complete false: read again from next_offset. max_bytes above 4194304 is refused as validation.invalid (the CLI: usage.invalid naming the limit).",
         "complete is false when this window was truncated by max_bytes, retention, exit-snapshot coverage, or a known reconnect gap without recovery opt-in."
       ]
     },
@@ -17635,6 +17661,7 @@
       },
       "errors": [
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -17739,6 +17766,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "resource.not_found",
         "revision.conflict",
         "selector.ambiguous",
@@ -17818,6 +17846,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "resource.not_found",
         "revision.conflict",
         "selector.ambiguous",
@@ -17934,6 +17963,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "resource.not_found",
         "revision.conflict",
         "selector.ambiguous",
@@ -18006,6 +18036,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "resource.not_found",
         "revision.conflict",
         "selector.ambiguous",
@@ -21981,6 +22012,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "resource.not_found",
         "revision.conflict",
         "selector.ambiguous",
@@ -30859,6 +30891,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31300,6 +31333,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31409,6 +31443,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31554,6 +31589,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31664,6 +31700,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31741,6 +31778,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31806,6 +31844,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -43900,10 +43939,21 @@
           "after": {
             "required": false,
             "type": {
-              "kind": "primitive",
-              "name": "decimal"
+              "kind": "union",
+              "variants": [
+                {
+                  "kind": "primitive",
+                  "name": "decimal"
+                },
+                {
+                  "kind": "enum",
+                  "values": [
+                    "end"
+                  ]
+                }
+              ]
             },
-            "description": "Resume cursor: the terminal.output stream byte offset a previous read returned as next_offset. Absent reads from the earliest still-retained byte."
+            "description": "Resume cursor: the terminal.output stream byte offset a previous read returned as next_offset. \"end\" answers an empty window at the stream's end (start_offset = next_offset = end_offset), so a reader that wants only new output starts there; it cannot be combined with recovery. Absent reads from the earliest still-retained byte, which is offset 0 when the terminal's whole stream is kept and near the end when only its in-memory tail is (terminal.persistence.mode), so a reader that needs a known start passes after."
           },
           "max_bytes": {
             "required": false,
@@ -43942,6 +43992,7 @@
       ],
       "constraints": [
         "Text is the plain-text projection of the selected stream window replayed through a fresh terminal emulator; escape sequences never appear in it.",
+        "complete means nothing more to read now, never that the terminal ended: a live terminal answers complete true at its end and false again after it prints. Follow output by reading from next_offset; next_offset = end_offset is caught up. A short page is not the end unless complete is true.",
         "Works on live terminals and on exited ones, including exited terminals whose views were detached: the selector resolves the durable exit receipt exactly like terminal.wait_exit.",
         "start_offset may exceed the requested cursor when earlier bytes are no longer retained, and a cursor that lands mid-record starts the window at that record's boundary (start_offset below the cursor).",
         "A cursor before the terminal's exit-snapshot coverage returns the snapshot's screen projection instead of raw records: start_offset is 0 and next_offset is the snapshot coverage end.",

@@ -7,6 +7,9 @@
 #     Contents/MacOS/cmux-screen-sharing
 #     Contents/Info.plist   <app bundle id>.screen-sharing (every DEV build: com.cmuxterm.app.debug.screen-sharing),
 #                           LSUIElement, named "<app name> Helper"
+#     Contents/Resources/<lang>.lproj/InfoPlist.strings
+#                           the helper's usage strings (macOS's Location Services prompt for pages' location) in
+#                           every language cmux ships, from Resources/ScreenSharingHelper/InfoPlist.xcstrings
 #     Contents/Resources/AppIcon.icns   Computer Use's tile (Lucas's midnight cursor, ComputerUseIcon.icns from
 #                           generate-computer-use-icon.sh), else the app's own (its CFBundleIconFile), so onboarding's
 #                           drag row and System Settings show the same tile, not the generic blank app
@@ -28,7 +31,7 @@
 # missing binary into an error.
 #
 # Signing: with the build's identity (EXPANDED_CODE_SIGN_IDENTITY; ad hoc when empty, hardened
-# runtime with a real one). Release signing re-signs it with Developer ID
+# runtime and screen-sharing-helper.entitlements with a real one). Release signing re-signs it with Developer ID
 # (sign-cmux-bundle.sh), after `--stamp <app>` renames it for the app's final bundle id and name
 # (nightly and RC rename the app after the build).
 #
@@ -94,6 +97,32 @@ copy_icon() {
   echo "$HELPER_ICON"
 }
 
+# The helper's usage strings (plans/cmux-next/browser-permissions-shared-helper.md §7.2): the helper, not cmux, runs
+# CoreLocation for web pages the person allowed, so macOS's Location Services prompt shows this text under the
+# helper's name. English here (the Info.plist; a --stamp on the Linux release signer needs no catalog), every other
+# language from the catalog, whose English scripts/cmux-next/tests/bundle-screen-sharing-helper.test.sh holds to this one.
+LOCATION_USAGE="Web pages you allow in cmux can use your location."
+USAGE_CATALOG="${CMUX_NEXT_SCREEN_HELPER_USAGE_CATALOG:-$repo_root/Resources/ScreenSharingHelper/InfoPlist.xcstrings}"
+
+# Writes <helper>/Contents/Resources/<lang>.lproj/InfoPlist.strings for each language of the catalog but English.
+write_usage_strings() {
+  [[ -f "$USAGE_CATALOG" ]] || { echo "error: Screen Sharing helper: no usage string catalog at $USAGE_CATALOG" >&2; exit 1; }
+  python3 -I -c '
+import json, os, plistlib, sys
+strings = json.load(open(sys.argv[1], encoding="utf-8"))["strings"]
+languages = {}
+for key, entry in strings.items():
+    for language, localization in entry.get("localizations", {}).items():
+        if language != "en":
+            languages.setdefault(language, {})[key] = localization["stringUnit"]["value"]
+for language, values in sorted(languages.items()):
+    folder = os.path.join(sys.argv[2], language + ".lproj")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "InfoPlist.strings"), "wb") as handle:
+        plistlib.dump(values, handle)
+' "$USAGE_CATALOG" "$1/Contents/Resources"
+}
+
 # The helper's Info.plist: <path> <bundle id> <name> <version> <minimum macOS> [icon file].
 write_plist() {
   local path="$1" id="$2" name="$3" version="$4" minimum="$5" icon="${6:-}" icon_key=""
@@ -116,6 +145,8 @@ write_plist() {
   <key>LSMinimumSystemVersion</key><string>$minimum</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocationUsageDescription</key><string>$LOCATION_USAGE</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>$LOCATION_USAGE</string>
 </dict>
 </plist>
 PLIST
@@ -272,13 +303,15 @@ chmod 755 "$staged/Contents/MacOS/$EXECUTABLE"
 helper_id="$(helper_id_for "$id")"
 icon="$(copy_icon "$app" "$staged" "${ASSETCATALOG_COMPILER_APPICON_NAME:-}")"
 write_plist "$staged/Contents/Info.plist" "$helper_id" "$name$SUFFIX" "$version" "$minimum" "$icon"
+write_usage_strings "$staged"
 printf 'APPL????' > "$staged/Contents/PkgInfo"
 
 identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
 [[ -n "$identity" ]] || identity="-"
 flags=(--force --sign "$identity")
 if [[ "$identity" != "-" ]]; then
-  flags+=(--options runtime)
+  # The hardened runtime, with the resource access pages' location needs (an ad hoc signature has no runtime to refuse it).
+  flags+=(--options runtime --entitlements "$repo_root/scripts/cmux-next/screen-sharing-helper.entitlements")
   if [[ "${CMUX_TIMESTAMP:-}" == "none" ]]; then flags+=(--timestamp=none); else flags+=(--timestamp); fi
 fi
 "$repo_root/scripts/codesign-retry.sh" "${flags[@]}" "$staged"

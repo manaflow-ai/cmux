@@ -41,7 +41,7 @@ extension WindowController {
     var prewarmHooks: WorkspacePrewarmer<WorkspaceContentController>.Hooks {
         .init(shown: { [weak self] in self?.state.workspaceID }, parked: { [weak self] in self?.parked[$0] },
               order: { [weak self] in self?.sidebar.container.sidebarView.workspaceListOrder.map(\.rawValue) ?? [] },
-              budget: { [weak self] in WorkspacePrewarmBudget(pressure: self?.services.cache.hibernation?.pressure ?? .normal, lowPower: LowPowerMode.system.isEnabled, physicalBytes: ProcessInfo.processInfo.physicalMemory) },
+              budget: { [weak self] in .live(pressure: self?.services.memoryPressure.levelForWarming() ?? .normal, lowPower: LowPowerMode.system.isEnabled) }, // the app's level, read again while not normal
               build: { [weak self] id in
                   guard let self, let (workspace, daemon) = services.machines.workspace(id: id) else { return nil }
                   let view = WorkspaceContentController(workspace: workspace, daemon: daemon, services: services, state: state, parked: true, parentThemeScope: themeScope)
@@ -57,19 +57,13 @@ extension WindowController {
                       pane.stripModel.selectedID.map { id -> @MainActor () -> Void in { [weak pane] in _ = pane?.warmAhead(id.rawValue) } }
                   }
               },
-              attachWorkspace: { [weak self] id, limit in self.flatMap { window in window.services.machines.workspace(id: id).map { window.attachAhead(window.shownTabsIfSelected(id), of: $0.0.screens.flatMap(\.panes), on: $0.1, limit: limit) } } ?? [] },
-              attachScreen: { [weak self] screen, limit in
+              workspaceTabs: { [weak self] id in self?.shownTabsIfSelected(id) ?? [] },
+              screenTabs: { [weak self] screen in
                   guard let self, let content, let model = content.workspace.screens.first(where: { $0.id == screen }), !model.isActive else { return [] }
-                  let shown = model.panes.compactMap { pane in state.selection.selection(in: pane.id) ?? (pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex].id : pane.tabs.first?.id) }
-                  return attachAhead(shown, of: model.panes, on: content.daemon, limit: limit)
+                  return model.panes.compactMap { pane in state.selection.selection(in: pane.id) ?? (pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex].id : pane.tabs.first?.id) }
               },
-              dropAttach: { [weak self] key in self?.services.cache.attachAhead.drop(key) })
-    }
-
-    /// Starts hidden attachments of the terminal tabs `keys` of `panes` (no surface), at most `limit`; the keys started.
-    private func attachAhead(_ keys: [String], of panes: [PaneModel], on daemon: DaemonService, limit: Int) -> [String] {
-        let tabs = panes.flatMap(\.tabs)
-        return Array(keys.filter { key in tabs.first { $0.id == key }.map { services.cache.attachAhead($0, daemon: daemon, visible: false) } ?? false }.prefix(limit))
+              dropAttach: { [weak self] key in self?.services.cache.attachAhead.drop(key) ?? false },
+              attachTab: { [weak self] key in self.flatMap { w in (w.services.machines.local.store.tab(id: key) != nil ? w.services.machines.local : w.services.machines.firstRemote { $0.store.tab(id: key) != nil }).flatMap { d in d.store.tab(id: key).map { w.services.cache.attachAhead($0, daemon: d, visible: false) } } } ?? false })
     }
 
     /// Whether premounted `view` still shows `workspace` on `daemon` as this window would build it (guest or own).

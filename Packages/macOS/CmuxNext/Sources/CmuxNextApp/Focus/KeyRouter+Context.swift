@@ -147,7 +147,6 @@ extension KeyRouter {
                      pageEditableFocused: focusedReadiness(in: controller)?.isEditableFocused == true,
                      omnibarListOpen: focusedAddressBar(in: controller)?.isShowingSuggestions == true,
                      internalPage: focusedInternalPage(in: controller),
-                     showsPageHistory: services?.locationTrail.pageHistory(in: controller) != nil,
                      topPage: controller.shownTopPage == .home ? "home" : nil,
                      pageKeySequencePending: editor.map { services?.viewers.editorPages.keySequencePending(on: $0) ?? false } ?? false,
                      textBoxFocused: window.firstResponder is TextBoxTextView,

@@ -54,6 +54,7 @@ extension CloudStartChat {
     /// Connects the send's pinned machine or creates and pins one sized for the chat.
     func machine(for start: AgentPaneCloudStart, from origin: Origin, cli: CloudMoveCLI, invocation: ActionInvocation,
                  direct: Bool = true, unreachable: [String] = [], goneAttempt: Int = 1, pick: () async -> CloudWorkPick?) async throws -> (CloudMachineSession, CloudMoveCLI.StartChatPlan, AgentSessionAttachClient.ClaudeAuth?) {
+        try CloudService.refuseV1Chat() // Cloud v1 is off: Cloud is cloud-ts (2026-12-04): no snapshot restore, wake or create for a chat
         let (machines, cloud, account, workspace, connection) = (services.machines, services.cloud, origin.account, origin.workspace, origin.connection)
         if start.snapshot != nil, start.machine == nil { return try await machine(for: try await CloudStartOptions.restored(start, restore: { try await cloud.machineChange("cloud.snapshot.restore", $0, answers: "machine", key: $1, allow: { true }) }, refresh: { _ = await cloud.refresh() }), from: origin, cli: cli, invocation: invocation, direct: direct, unreachable: unreachable, goneAttempt: goneAttempt, pick: pick) } // the Cloud options' snapshot (CloudStartOptions)
         await CloudWait.firstList(loaded: { cloud.hasLoadedCurrentMachines }, signedIn: { cloud.isSignedIn }) { _ = await cloud.refresh() } // Rust's `list_wait`; the card shows the machine step meanwhile
@@ -90,7 +91,7 @@ extension CloudStartChat {
             if !plan.createSent {
                 _ = try Self.checked(await cli.startChatCreateBegin(key: start.key, account: CloudStartCore().accountText(account), name: plan.newName ?? "cloud-chats", createKey: plan.createKey))
             }
-            let request = CloudMachineRequest(startChatKey: plan.createKey, sizedFor: await pick(), team: plan.createTeam ?? (account.last ?? nil), size: start.size, diskMb: start.grownDiskMb, planMax: start.planMax, bytes: start.folderBytes, plan: plan, environment: start.environment)
+            let request = CloudMachineRequest(startChatKey: plan.createKey, sizedFor: await pick(), team: plan.createTeam ?? (account.last ?? nil), size: start.size, diskMb: start.grownDiskMb, planMax: start.planMax, bytes: start.folderBytes, plan: plan, environment: start.environment, footprint: start.footprint, pick: start.requestedSize)
             try Self.checkAccount(account, now: cloud.account, listCurrent: cloud.hasLoadedCurrentMachines)
             // The account is checked again once the server answered, before the machine joins the list. The Send is the person's own gesture
             // (the pane took it, `AgentPaneHandOff`), so a fresh key goes as them, with no approval to hold and answer; its route is kept with the key.

@@ -137,7 +137,7 @@ final class BookmarkStarButton: NSView, PointerHoverReporting {
         performWithTheme {
             // One ink, hollow or filled: the shape says bookmarked, not the color. The hollow star drew the secondary
             // tone and the filled one the primary, so a click turned a dim star white (issue 50986).
-            image.contentTintColor = OmnibarStyle.actionIconInk
+            image.contentTintColor = OmnibarStyle.iconInk
         }
     }
 

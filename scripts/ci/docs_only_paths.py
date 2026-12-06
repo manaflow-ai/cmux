@@ -82,6 +82,9 @@ DOCS_ONLY_PATHS: tuple[str, ...] = (
     "docs/privacy.md",  # tests/test_outbound_hosts.py
     "docs/network-requirements.md",  # tests/test_network_allowlist.py
     "docs/ci/cmux-next-workflow-notes.md",  # tests/test_cmux_next_checks_workflow.py (note-553)
+    "docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md",  # tests/test_nightly_next_pkg_in_one.py
+    # tests/test_nightly_next_republish_off_signer.py
+    "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md",
     "docs/benches/coverage-map.md",  # tests/test_bench_coverage_map.py
     "README.md",  # tests/test_ci_linux_guard_routing.py
     "README.ja.md",  # tests/test_ci_linux_guard_routing.py
@@ -111,8 +114,8 @@ DOCS_ONLY_PATHS: tuple[str, ...] = (
 # never starts stays "Expected" and blocks the merge (main: CLA Assistant, CLA policy guard, backend migrations
 # applied; feat-cmux-next: cmux-tui-spec's clippy, React Doctor).
 WORKFLOWS: tuple[str, ...] = (
+    ".github/workflows/changed-tests.yml",
     ".github/workflows/ci.yml",
-    ".github/workflows/cmux-next-guards.yml",
     ".github/workflows/cmux-next-pr-autofix.yml",
     ".github/workflows/pr-checks.yml",
     ".github/workflows/rust-workspaces.yml",
@@ -242,7 +245,8 @@ def gate_condition() -> str:
     of one over the 300-file limit; any other label event skips with no runner."""
     labels = json.dumps(list(LABEL_OPT_INS), separators=(",", ":"))
     over = f"github.event.pull_request.changed_files > {PATHS_FILTER_LIMIT}"
-    return ("${{ ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || "
+    return ("${{ (((github.event.action != 'labeled' && github.event.action != 'unlabeled') && "
+            f"(vars.CI_CONTROLLER_DOCS_FALLBACK_GATE != '1' || {over})) || "
             f"(contains(fromJSON('{labels}'), github.event.label.name) && (github.event.action == 'labeled' || "
             + over + "))) && " + label_guard() + " }}")
 

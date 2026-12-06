@@ -99,10 +99,7 @@ struct OmnibarInkTests {
         settle(window)
         let filled = f.bar.starButton.shownTint
         #expect(try same(hollow, filled), "the star changes color when bookmarked: \(String(describing: hollow)) then \(String(describing: filled))")
-        // Chrome draws the star in kColorOmniboxActionIcon and the site-info icon in kColorOmniboxText (lane B, Chrome
-        // parity): with Chrome's colours the star matches the action ink; with the theme's ink both share one ink.
-        let starInk = f.bar.performWithTheme { OmnibarStyle.drawsChromeMaterial ? OmnibarStyle.actionIconInk : nil }
-        #expect(try same(hollow, starInk ?? chipIcon(f.bar)), "the star is not the bar's star ink")
+        #expect(try same(hollow, chipIcon(f.bar)), "the star and the site-info icon differ")
     }
 
     /// Every mark reads at 4.5:1 on each ground the bar shows (rest, hover, editing card), in a theme whose own
@@ -153,7 +150,7 @@ struct OmnibarInkTests {
         let outside = f.bar.starButton.shownTint
         f.content.addSubview(f.chrome)
         settle(window)
-        let inside = f.bar.performWithTheme { OmnibarStyle.actionIconInk }
+        let inside = f.bar.performWithTheme { OmnibarStyle.iconInk }
         #expect(try !same(outside, inside), "the app's ink is not another color than the workspace's")
         #expect(try same(f.bar.starButton.shownTint, inside), "the star keeps the app theme's ink in the dark workspace")
     }

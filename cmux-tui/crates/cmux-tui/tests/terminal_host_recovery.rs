@@ -61,6 +61,8 @@ struct RecoveryHarness {
     /// `false` launches shells without Ghostty shell integration, so they
     /// emit no OSC 7 or OSC 133 reports that commit registry revisions.
     shell_integration: bool,
+    /// Where the daemon's stderr goes (none: discarded).
+    stderr_path: Option<PathBuf>,
     /// Daemon binary other than this build's (an earlier build, to test an
     /// upgrade); `None` runs this build.
     binary: Option<PathBuf>,
@@ -89,6 +91,7 @@ impl RecoveryHarness {
             extra_args: Vec::new(),
             extra_env: Vec::new(),
             shell_integration: true,
+            stderr_path: None,
             binary: None,
             respawn: true,
             dir,
@@ -170,6 +173,7 @@ impl RecoveryHarness {
             extra_args: Vec::new(),
             extra_env: Vec::new(),
             shell_integration: true,
+            stderr_path: None,
             binary: None,
             respawn: true,
             dir,
@@ -204,7 +208,14 @@ impl RecoveryHarness {
         private_state::use_private_state(&mut command, &self.dir)
             .envs(self.extra_env.iter().map(|(key, value)| (key.as_str(), value.as_str())))
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(
+                self.stderr_path
+                    .as_ref()
+                    .and_then(|path| {
+                        fs::OpenOptions::new().create(true).append(true).open(path).ok()
+                    })
+                    .map_or_else(Stdio::null, Stdio::from),
+            )
             // Host copies stay in the test directory, not the user's home.
             .env("CMUX_TUI_HOST_EXE_DIR", self.dir.join("host-exe"));
         if let Some(delay_ms) = self.host_ready_delay_ms {

@@ -1,19 +1,27 @@
-//! `site-data` (`site-data-handoff-v1`): on Open on iPhone, the Mac hands the
-//! phone the tab's cookies and local storage for the tab's own site, so the
-//! page loads signed in (hq RFD 0089 "Shared sessions"; RFD 0125 D7 and D8).
+//! `site-data` (`site-data-handoff-v1`): when the person opens a Mac browser
+//! tab on their iPhone, the Mac hands the phone the tab's cookies and local
+//! storage for the tab's own site, so the page loads signed in (hq RFD 0089
+//! "Shared sessions"; RFD 0125 D7 and D8).
 //!
 //! This is a lent tab, not a synced jar. The rules, each enforced here:
 //!
 //! - **Off until the person turns it on.** The app says
 //!   `{"type":"site_data_handoff","enabled":bool}`; before that line, and
 //!   after `false`, the service refuses `off` and `version` does not list
-//!   the capability.
-//! - **Only a person's Open on iPhone.** The phone opens the channel with
-//!   `{"surface", "url", "trigger":"open_on_iphone"}` from that menu item
-//!   only; anything else is refused `no_person_action`. Machines (a Mac or a
-//!   Cloud VM paired as a machine) are never offered the service
-//!   (`peer::allows`), and no agent path (`acpmux`, `daemon`, the browser
-//!   REPL) reaches it: a VM never holds the person's cookies (RFD 0125 D7.6).
+//!   `site-data-handoff-v1`. Once the app sent that line at all (on or off),
+//!   `version` lists `site-data-switch-v1`: a phone that sees it without
+//!   `site-data-handoff-v1` knows the Mac's switch is off (and can tell the
+//!   person where to turn it on), not that the Mac is too old.
+//! - **Only a person's action.** The phone opens the channel with
+//!   `{"surface", "url", "trigger"}`, where `trigger` is `open_on_iphone`
+//!   (the person chose Open on iPhone) or `allowed_on_iphone` (the person
+//!   allowed this Mac's sign-ins on the phone, by Allow in the phone's alert
+//!   or their Always Allow for this Mac, and the page opened on the phone by
+//!   its Open New Pages rule); anything else is refused `no_person_action`.
+//!   Machines (a Mac or a Cloud VM paired as a machine) are never offered the
+//!   service (`peer::allows`), and no agent path (`acpmux`, `daemon`, the
+//!   browser REPL) reaches it: a VM never holds the person's cookies (RFD
+//!   0125 D7.6).
 //! - **One site.** The tab must be a browser tab the daemon lists now, at an
 //!   http(s) address whose site (registrable domain) is the one asked for.
 //!   Only cookies whose Domain is that site or a subdomain of it, and only
@@ -24,8 +32,8 @@
 //!   are not even listed.
 //! - **Short-lived.** A cookie keeps its own expiry, capped at 24 hours from
 //!   the hand-off ([`MAX_LIFETIME_MS`]); a session cookie stays a session
-//!   cookie; an expired one is left out. Tapping Open on iPhone again hands
-//!   the current ones over again.
+//!   cookie; an expired one is left out. Opening the tab on the phone again
+//!   hands the current ones over again.
 //! - **One way.** The phone's later changes do not come back to the Mac (v1).
 //!
 //! The engine read is the app's (WebKit's or CEF's cookie store, the page's
@@ -53,8 +61,24 @@ use crate::services::Refusal;
 /// The service name.
 pub const SERVICE: &str = "site-data";
 
-/// The only trigger the service answers: the person chose Open on iPhone.
-pub const TRIGGER: &str = "open_on_iphone";
+/// The `version` capability while the person's switch is on: the Mac serves `site-data`.
+pub const CAPABILITY: &str = "site-data-handoff-v1";
+
+/// The `version` capability once the app reported the switch, on or off: without
+/// [`CAPABILITY`] beside it, the switch is off on this Mac. A Mac that lists it
+/// also takes [`ALLOWED_ON_IPHONE`].
+pub const SWITCH_CAPABILITY: &str = "site-data-switch-v1";
+
+/// A trigger: the person chose Open on iPhone for the tab.
+pub const OPEN_ON_IPHONE: &str = "open_on_iphone";
+
+/// A trigger: the person allowed this Mac's sign-ins on the phone (Allow in the
+/// phone's alert, or their Always Allow for this Mac), and the phone sends it for
+/// a page that opened on the phone by its Open New Pages rule, after that consent.
+pub const ALLOWED_ON_IPHONE: &str = "allowed_on_iphone";
+
+/// The triggers the service answers; any other is not the person's action.
+pub const TRIGGERS: [&str; 2] = [OPEN_ON_IPHONE, ALLOWED_ON_IPHONE];
 
 /// The longest a handed-over cookie lives on the phone: 24 hours.
 pub const MAX_LIFETIME_MS: i64 = 24 * 60 * 60 * 1000;
@@ -74,15 +98,44 @@ const APP_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_PENDING: usize = 8;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
+/// Whether the app sent any `site_data_handoff` line in this hostd's life.
+static REPORTED: AtomicBool = AtomicBool::new(false);
 
 /// Whether the person turned the hand-off on (the app's `site_data_handoff`).
 pub fn enabled() -> bool {
     ENABLED.load(Ordering::SeqCst)
 }
 
+/// Whether the app reported the person's switch, on or off, since hostd started.
+pub fn reported() -> bool {
+    REPORTED.load(Ordering::SeqCst)
+}
+
 /// The app's `site_data_handoff` line.
 pub fn set_enabled(on: bool) {
     ENABLED.store(on, Ordering::SeqCst);
+    REPORTED.store(true, Ordering::SeqCst);
+}
+
+/// What `version` lists for the hand-off now ([`capabilities_for`]), from this
+/// hostd's switch and whether an app supervises it (only the app reads the store).
+pub fn capabilities() -> &'static [&'static str] {
+    capabilities_for(reported(), enabled(), crate::control::enabled())
+}
+
+/// What `version` lists for the hand-off: nothing unsupervised or before the
+/// app's first `site_data_handoff` line; [`SWITCH_CAPABILITY`] once that line
+/// came; and [`CAPABILITY`] with it while the switch is on.
+pub fn capabilities_for(reported: bool, enabled: bool, supervised: bool) -> &'static [&'static str] {
+    if !supervised {
+        &[]
+    } else if enabled {
+        &[CAPABILITY, SWITCH_CAPABILITY]
+    } else if reported {
+        &[SWITCH_CAPABILITY]
+    } else {
+        &[]
+    }
 }
 
 /// One cookie, as the app reads it from the engine and as the phone sets it.
@@ -157,6 +210,8 @@ pub struct Ask {
     pub surface: u64,
     pub url: String,
     pub site: String,
+    /// One of [`TRIGGERS`]: which action of the person's the phone acts on.
+    pub trigger: &'static str,
 }
 
 /// What the phone gets: one data frame, then `eof`.
@@ -170,12 +225,17 @@ pub struct Package {
     pub local_storage: Vec<StorageArea>,
 }
 
-/// Checks the channel's args: `{"surface", "url", "trigger":"open_on_iphone"}`;
-/// `surface` is a number, its decimal string or the tab key `s<surface>`.
+/// Checks the channel's args: `{"surface", "url", "trigger"}` with `trigger` one
+/// of [`TRIGGERS`]; `surface` is a number, its decimal string or the tab key
+/// `s<surface>`.
 pub fn parse_ask(args: &Value) -> Result<Ask, Refusal> {
-    if args.get("trigger").and_then(Value::as_str) != Some(TRIGGER) {
-        return Err(Refusal::new("no_person_action", "site data goes only on the person's Open on iPhone"));
-    }
+    let trigger = args.get("trigger").and_then(Value::as_str);
+    let Some(trigger) = TRIGGERS.into_iter().find(|known| Some(*known) == trigger) else {
+        return Err(Refusal::new(
+            "no_person_action",
+            "site data goes only on the person's Open on iPhone or their consent on the phone",
+        ));
+    };
     // A number, or the phone's tab key `s<surface>` / its digits (link args are strings).
     let surface = match args.get("surface") {
         Some(Value::Number(n)) => n.as_u64(),
@@ -189,7 +249,7 @@ pub fn parse_ask(args: &Value) -> Result<Ask, Refusal> {
         .ok_or_else(|| Refusal::new("bad_request", "site-data needs the tab's url"))?;
     let site =
         web_site(url).ok_or_else(|| Refusal::new("bad_request", "only an http(s) page has site data"))?;
-    Ok(Ask { surface, url: url.to_owned(), site })
+    Ok(Ask { surface, url: url.to_owned(), site, trigger })
 }
 
 /// The site of an http(s) address, else `None`.
@@ -436,7 +496,8 @@ pub fn tabs_query() -> String {
             "kind": "cli",
             "remote": true,
             "device_id": "cmux-mobile-host-site-data",
-            "capabilities": [cmux_mobile_link::names::CONVERSATION_TABS, cmux_mobile_link::names::PAGE_TABS],
+            // As hostd's surface query: page tabs read as their own kind, so `browser` is a browser tab.
+            "capabilities": ["conversation-tabs-v1", "page-tabs-v1"],
         })
     )
 }
@@ -463,6 +524,7 @@ pub async fn serve(
     tracing::info!(
         surface = ask.surface,
         site = ask.site,
+        trigger = ask.trigger,
         cookies = package.cookies.len(),
         origins = package.local_storage.len(),
         "site data handed to the phone"

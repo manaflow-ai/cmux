@@ -8,7 +8,7 @@ import Testing
 /// are plain views on top of its content view, not an `OverlayHostPanel`. A click goes by the window's own hit test,
 /// from its frame view down, the way AppKit sends it; nothing is taken from below and no panel orders in. With the mode
 /// off the same presenters use the panel, as before.
-@MainActor @Suite(.closesItsWindows, .serialized) struct InTreeOverlayTests {
+@MainActor @Suite(.closesItsWindows, .serialized, .inTreePagesHeld) struct InTreeOverlayTests {
     private static func window() -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 900, height: 600), styleMask: [.titled],
                               backing: .buffered, defer: false)
@@ -22,7 +22,8 @@ import Testing
         return window
     }
 
-    /// Runs `body` with in-tree pages on (an engine with the calls), and turns the mode back off after it.
+    /// Runs `body` with in-tree pages on (an engine with the calls) or off, and gives the mode back unlatched (the
+    /// process default) after it.
     private static func inTree<T>(_ on: Bool = true, _ body: () throws -> T) rethrows -> T {
         InTreePages.shared.setForTesting(requested: on, engine: on ? .supported : .unknown)
         defer { InTreePages.shared.setForTesting(requested: nil) }
@@ -136,6 +137,22 @@ import Testing
         }
     }
 
+    /// `debug.toast` reports the toasts drawn over a window from the overlay root, wherever it is: on the window with the
+    /// mode on (the panel then keeps an empty content view, and the report was empty), in the panel with it off.
+    @Test(arguments: [true, false]) func theToastReportFindsTheToastInEitherMode(inTree on: Bool) throws {
+        try Self.inTree(on) {
+            let window = Self.window()
+            defer { window.close() }
+            let host = WindowOverlayHost.host(for: window)
+            let toast = CmuxToastView(toast: CmuxToast(id: "t", message: "Saved"))
+            toast.frame = NSRect(x: 0, y: 0, width: 200, height: 60)
+            let handle = host.present(toast, options: OverlayOptions(kind: .toast, anchor: NSRect(x: 600, y: 400, width: 1, height: 1)))
+            defer { handle.dismiss() }
+            #expect(host.isRootInWindow == on)
+            #expect(CmuxToastOverlayHost.drawnToastFrames(in: window) == [toast.convert(toast.bounds, to: nil)])
+        }
+    }
+
     /// Nothing is taken from below in the mode: the window's own dispatch is the only route.
     @Test func noEventIsTakenFromBelow() throws {
         try Self.inTree {
@@ -241,6 +258,48 @@ import Testing
     /// Waits for the main run loop's next frame commit and the work queued after it (`AfterFrameCommit`).
     private static func afterFrameCommit() async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in AfterFrameCommit().run { done.resume() } }
+    }
+
+    /// `debug.window_snapshot` paints Chromium's image of each page over the page's area, and with the mode on the
+    /// overlays are views of the window under that paint: the App Store's install card
+    /// (`cmux.dialog.pageConfirmation`) was missing from every shot of a page it showed over. The host names where
+    /// its in-window overlays show, so the snapshot leaves them uncovered: the card, never the whole window.
+    @Test func theInWindowOverlaysNameWhereTheyShowForAWindowImage() throws {
+        try Self.inTree {
+            let window = Self.window()
+            defer { window.close() }
+            let center = CmuxDialogCenter(host: CmuxDialogOverlayHost(activate: {}, isAppActive: { true }))
+            let install = CmuxDialogSpec(title: "Install Weather?", lines: ["Reaches api.open-meteo.com."],
+                                         buttons: [.cancel("Cancel"), CmuxDialogButton(id: "confirm", title: "Install")],
+                                         identifier: "cmux.dialog.pageConfirmation")
+            let id = center.present(install, in: .window(window)) { _ in }
+            defer { center.dismiss(id) }
+            let region = try #require(center.dialog(id)?.view)
+            region.layoutSubtreeIfNeeded()
+            let host = try #require(WindowOverlayHost.existingHost(for: window))
+            // A window change (the app's launch places the window) makes the dimmed region fill the window, as in
+            // the app's shots (the whole page went unpainted: base red after the first fix).
+            for handle in host.presentedHandles { handle.onWindowGeometryChange?() }
+            let card = try #require(center.dialog(id)?.cardRect.map { region.convert($0, to: nil) })
+            let rects = WindowOverlayHost.inWindowOverlayRects(of: window)
+            #expect(rects.contains { $0.contains(NSPoint(x: card.midX, y: card.midY)) }, "the card is under the page's paint: \(rects)")
+            // Points of the page beside the card, past the overlay's 8 pt inset.
+            for beside in [NSPoint(x: 40, y: 40), NSPoint(x: 860, y: 560), NSPoint(x: card.midX, y: card.maxY + 30)] {
+                #expect(!rects.contains { $0.contains(beside) }, "the page at \(beside) keeps its paint: \(rects)")
+            }
+        }
+    }
+
+    /// With the mode off the overlays are in the panel, which a window image composites over the pages already.
+    @Test func withTheModeOffNoOverlayIsUnderAPagesPaint() throws {
+        try Self.inTree(false) {
+            let window = Self.window()
+            defer { window.close() }
+            let center = CmuxDialogCenter(host: CmuxDialogOverlayHost(activate: {}, isAppActive: { true }))
+            let id = center.present(Self.spec, in: .window(window)) { _ in }
+            defer { center.dismiss(id) }
+            #expect(WindowOverlayHost.inWindowOverlayRects(of: window).isEmpty)
+        }
     }
 
     /// With the mode off the dialog shows in the overlay panel, as today.

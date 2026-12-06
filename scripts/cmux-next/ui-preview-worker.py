@@ -145,21 +145,25 @@ HEAVY_SCENES = {
     "agentpane-native": "cmux-ui-agentpane",  # CmuxNextAgentPane: AgentPaneUiScene
     "mac-screen-home": "cmux-ui-screen",  # CmuxNextMacScreen: MacScreenUiScene
     "browser-chrome": "cmux-ui-browser",  # CmuxNextBrowser: BrowserUiScene
+    "screen-share-picker": "cmux-ui-browser",  # CmuxNextBrowser: ScreenShareUiScene
+    "screen-share-grant": "cmux-ui-browser",
+    "page-location": "cmux-ui-browser",
     "layout-columns": "cmux-ui-layout",  # CmuxNextLayout: LayoutUiScene
     "density-overlay": "cmux-ui-settings",  # CmuxNextSettingsWindow: DensityOverlayPlaygroundWindow
     "env-secrets": "cmux-ui-cloud",  # CmuxNextCloudUI: EnvSecretsPlayground
     "action-menus": "cmux-ui-actions",  # CmuxNextActions: ActionsUiScene
+    "menu-bar": "cmux-ui-actions",  # CmuxNextActions: MenuBarUiScene
     "accounts-section": "cmux-ui-accounts",  # CmuxNextAccounts: AccountsUiScene
 }
 HEAVY_HOST_SOURCES = {
     "UiHomeHost": ("chief-teleport",),
     "UiAgentPaneHost": ("agentpane-native",),
     "UiScreenHost": ("mac-screen-home",),
-    "UiBrowserHost": ("browser-chrome",),
+    "UiBrowserHost": ("browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"),
     "UiLayoutHost": ("layout-columns",),
     "UiSettingsHost": ("density-overlay",),
     "UiCloudHost": ("env-secrets",),
-    "UiActionsHost": ("action-menus",),
+    "UiActionsHost": ("action-menus", "menu-bar"),
     "UiAccountsHost": ("accounts-section",),
 }
 ALL_SWIFT_SCENES = SHELL_SCENES + tuple(HEAVY_SCENES)
@@ -172,11 +176,11 @@ SWIFT_SCENES = {
     "CmuxNextHomeEngine": ("chief-teleport",),
     "CmuxNextAgentPane": ("agentpane-native",),
     "CmuxNextMacScreen": ("mac-screen-home",),
-    "CmuxNextBrowser": ("browser-chrome",),
+    "CmuxNextBrowser": ("browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"),
     "CmuxNextLayout": ("layout-columns",),
     "CmuxNextSettingsWindow": ("density-overlay",),
     "CmuxNextCloudUI": ("env-secrets",),
-    "CmuxNextActions": ("action-menus",),
+    "CmuxNextActions": ("action-menus", "menu-bar"),
     "CmuxNextAccounts": ("accounts-section",),
 }
 # A Swift module whose screen is a bundled web page (build-web-bundles.sh copies webviews/ into its Resources): the

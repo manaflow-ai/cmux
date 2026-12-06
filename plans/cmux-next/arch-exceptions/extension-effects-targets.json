@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-03",
+  "row": "app_lines",
+  "allow": 17,
+  "why": "Extension effects (effect.sparks, effect.shake): the targeting, rate limits and rendering live in CmuxNextApps (EffectAppOps, EffectShownTerminal) and CmuxNextDesign (MotionGate.shakeAnimation). The App keeps only the registration and effectShownTerminals in AppsService.swift, which needs App-only types (SurfaceDiagnosticsReport, PaneController, locateTab) to list the terminals the windows show.",
+  "author": "claude session for lawrencecchen (extension input, focus, overlay APIs)",
+  "owner": "lawrencecchen (moves effectShownTerminals when the surface diagnostics leave CmuxNextApp)",
+  "receipt": "Review (claude -p read-only subagent, not the author): SHIP at 26d355c2c842d7df9e2657207792065aed3ac317",
+  "expiry": "2027-03-03"
+}

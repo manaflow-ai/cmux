@@ -1021,6 +1021,11 @@ public abstract class GeneratedCmuxClient {
         return ProcessInfoResult.fromWire(result);
     }
 
+    public final ProgramResumeRecordsResult programResumeRecords(ProgramResumeRecordsRequest request) throws CmuxException {
+        Object result = execute(Commands.PROGRAM_RESUME_RECORDS, request.toWire());
+        return ProgramResumeRecordsResult.fromWire(result);
+    }
+
     public final Object putBlob(PutBlobRequest request) throws CmuxException {
         Object result = execute(Commands.PUT_BLOB, request.toWire());
         return Wire.immutableJson(result);

@@ -18,7 +18,7 @@ final class OmniboxSuggestionPanel {
     /// Pointer over row (nil: left the rows), in screen points.
     var onHover: ((Int?, CGPoint) -> Void)?
 
-    private let content = SuggestionCardView()
+    private lazy var content = SuggestionCardView()
     private var rows: [SuggestionRowView] = []
     private(set) var overlay: OverlayHandle?
     /// The bar's window rect the card was last placed at, and on which side,
@@ -111,10 +111,9 @@ final class OmniboxSuggestionPanel {
             let top = cardHeight - OmnibarStyle.rowGap - CGFloat(index) * rowStep
             row.frame = NSRect(x: OmnibarStyle.rowSideInset, y: top - OmnibarStyle.rowHeight,
                                width: cardWidth - 2 * OmnibarStyle.rowSideInset, height: OmnibarStyle.rowHeight)
-            // Icon and text line up with the bar's chip and text while the card is open (Chrome indents the bar's to the
-            // rows' columns: `OmnibarStyle.popupChipLeading`, lane B).
-            row.leadingIconCenter = outset + OmnibarStyle.popupChipLeading + OmnibarStyle.chipSize / 2 - OmnibarStyle.rowSideInset
-            row.textLeading = outset + OmnibarStyle.popupChipLeading + OmnibarStyle.chipSize + OmnibarStyle.popupTextLeading - OmnibarStyle.rowSideInset - OmnibarStyle.rowLabelTextInset
+            // Icon and text line up with the bar's chip and text.
+            row.leadingIconCenter = outset + OmnibarStyle.chipLeading + OmnibarStyle.chipSize / 2 - OmnibarStyle.rowSideInset
+            row.textLeading = outset + OmnibarStyle.chipLeading + OmnibarStyle.chipSize + OmnibarStyle.textLeading - OmnibarStyle.rowSideInset - OmnibarStyle.rowLabelTextInset
         }
         content.needsLayout = true
         // The card takes the omnibar's theme scope (its room or workspace).
@@ -127,7 +126,8 @@ final class OmniboxSuggestionPanel {
         if ring { clip.size.height = max(clip.height, origin.maxY - clip.minY) }
         // Only the rows take the pointer: the ring and its cut-out leave clicks to the bar and the tabs.
         let mouseRect = content.cardFrame
-        if let overlay, !overlay.isDismissed, content.window?.parent === window {
+        // Open over this window (in-window or in the overlay panel): moved in place, never faded in again per key.
+        if let overlay, overlay.isShown(over: window) {
             overlay.update(paneClip: clip)
             overlay.update(anchor: origin, modalRegion: nil, mouseRect: mouseRect)
             return

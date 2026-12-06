@@ -6,7 +6,7 @@ import { autoUnsupported } from "../autoSession/autoSession";
 import type { useCheckpoints } from "../checkpoints/controller";
 import type { CheckpointStrings } from "../checkpoints/strings";
 import { cloudMachineRows, type StopWaiter, type chatCloudMachine } from "../cloudMachineMenu";
-import { readUntilMoved } from "../cloudMachines";
+import { cloudMachinesHost, readUntilMoved } from "../cloudMachines";
 import type { HarnessTarget } from "../cmuxCommands";
 import type { SaveDocument } from "../conversation/ArtifactPanel";
 import { copyText } from "../conversation/clipboard";
@@ -158,7 +158,8 @@ export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
         chatMachine,
         snapshot.isWorking,
         t,
-        (method, params) => callNative(method, params),
+        (method, params) =>
+          method.startsWith("cloudMachine.") ? cloudMachinesHost(method, params) : callNative(method, params),
         (picked) => void readUntilMoved(picked),
         () => {
           const client = directClient.current;

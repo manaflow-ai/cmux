@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { type AnyRouter, createLink } from "@tanstack/react-router";
 import { useSettingsState } from "../context";
 import { categoryRows, shownSidebarSections, type Category, type SidebarSection } from "../categories";
@@ -61,7 +61,13 @@ const SectionLink = createLink(function SectionAnchor({
  * so it never marks a section the page is not showing. The last section, More, starts closed (one
  * settings area, David Beyer 2026-11-20: Settings felt overwhelming), so the top level stays short;
  * it opens on a click, and while one of its categories is shown. */
-export function SectionList({ current, onSelect }: { current: string | null; onSelect: (section: string) => void }) {
+export const SectionList = memo(function SectionList({
+  current,
+  onSelect,
+}: {
+  current: string | null;
+  onSelect: (section: string) => void;
+}) {
   const state = useSettingsState();
   const betaChips = useBetaChips();
   // A narrow pane's strip (sectionStrip.ts): its edges fade where categories are past them, a wheel
@@ -91,32 +97,21 @@ export function SectionList({ current, onSelect }: { current: string | null; onS
   const link = (category: Category) => {
     const mark = badge(state, category.id);
     return (
-      <SectionLink<AnyRouter, string, string>
+      <SectionEntry
         key={category.id}
-        to="/settings/$section"
-        params={{ section: category.id }}
-        activeOptions={{ exact: true }}
-        activeProps={{}}
-        className="section-link"
-        draggable={false}
-        data-section-link={category.id}
+        category={category}
         currentPage={category.id === current}
-        onClick={() => onSelect(category.id)}
-      >
-        <span className="section-icon" data-category={category.id}>
-          <CategoryIcon categoryId={category.id} symbol={category.symbol} />
-        </span>
-        <span className="section-name">{text(category.title)}</span>
-        {betaChips && isExperimentalCategory(category.id) && <BetaChip />}
-        {mark && (
-          <span className={`badge badge-${mark}`} data-badge={mark}>
-            <Icon name={mark} />
-            <span className="visually-hidden">
-              {mark === "warning" ? t("settingsPage.problems", settingsFileName(state.host)) : t(BADGE_TEXT[mark])}
-            </span>
-          </span>
-        )}
-      </SectionLink>
+        beta={betaChips && isExperimentalCategory(category.id)}
+        mark={mark}
+        markLabel={
+          mark === "warning"
+            ? t("settingsPage.problems", settingsFileName(state.host))
+            : mark
+              ? t(BADGE_TEXT[mark])
+              : ""
+        }
+        onSelect={onSelect}
+      />
     );
   };
   // Each run of categories sits under its small header (Look and Feel, AI, ...), the layout the
@@ -152,7 +147,52 @@ export function SectionList({ current, onSelect }: { current: string | null; onS
       )}
     </nav>
   );
-}
+});
+
+/** One category's link. A memo: a search's first key (and the key that ends it) unmarks the shown
+ * category, which drew all ~30 router links again for the one whose mark changed (each builds its
+ * location: Chromium profile, 2026-12-03). */
+const SectionEntry = memo(function SectionEntry({
+  category,
+  currentPage,
+  beta,
+  mark,
+  markLabel,
+  onSelect,
+}: {
+  category: Category;
+  currentPage: boolean;
+  beta: boolean;
+  mark: "warning" | "lock" | null;
+  markLabel: string;
+  onSelect: (section: string) => void;
+}) {
+  return (
+    <SectionLink<AnyRouter, string, string>
+      to="/settings/$section"
+      params={{ section: category.id }}
+      activeOptions={{ exact: true }}
+      activeProps={{}}
+      className="section-link"
+      draggable={false}
+      data-section-link={category.id}
+      currentPage={currentPage}
+      onClick={() => onSelect(category.id)}
+    >
+      <span className="section-icon" data-category={category.id}>
+        <CategoryIcon categoryId={category.id} symbol={category.symbol} />
+      </span>
+      <span className="section-name">{text(category.title)}</span>
+      {beta && <BetaChip />}
+      {mark && (
+        <span className={`badge badge-${mark}`} data-badge={mark}>
+          <Icon name={mark} />
+          <span className="visually-hidden">{markLabel}</span>
+        </span>
+      )}
+    </SectionLink>
+  );
+});
 
 /**
  * A section drawn closed (More): its header is a button with the count of its categories and a
