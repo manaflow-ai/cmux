@@ -13,6 +13,7 @@ pub(crate) mod agent_files;
 pub mod auto;
 pub mod channel;
 mod codex_provider;
+pub mod install_route;
 mod codex_releases;
 pub(crate) mod inventory;
 pub(crate) mod inventory_feed;
