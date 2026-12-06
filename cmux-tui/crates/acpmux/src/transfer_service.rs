@@ -79,6 +79,10 @@ pub async fn serve_pages<S: AsyncRead + AsyncWrite + Unpin>(hub: &Arc<Hub>, from
                 took
             }
             "listed" => transfer_park::note_listed(from, moved_id.as_deref(), &params),
+            // The return move's ask, over the circuit the move that went out warmed.
+            crate::hub::transfer_move_out::MOVE_OUT_METHOD => {
+                crate::hub::transfer_move_out::answer(hub, from, params).await
+            }
             _ => hub.transfer_source_page(from, method, &params).await,
         };
         let answer = match answered {
@@ -213,6 +217,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> PageSource for CircuitPages<S> {
         method: &'a str,
         params: Value,
     ) -> BoxFuture<'a, Result<Value, RpcError>> {
+        self.call_within(method, params, CALL_WAIT)
+    }
+
+    fn call_within<'a>(
+        &'a mut self,
+        method: &'a str,
+        params: Value,
+        wait: Duration,
+    ) -> BoxFuture<'a, Result<Value, RpcError>> {
         Box::pin(async move {
             self.next += 1;
             let id = self.next;
@@ -220,7 +233,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> PageSource for CircuitPages<S> {
                 || RpcError::new(-32000, "transfer.unreachable: the source's circuit closed");
             let request = json!({"id": id, "method": method, "params": params});
             write_frame(&mut self.io, &request).await.map_err(|_| lost())?;
-            let answer = tokio::time::timeout(CALL_WAIT, read_frame(&mut self.io))
+            let answer = tokio::time::timeout(wait, read_frame(&mut self.io))
                 .await
                 .map_err(|_| {
                     RpcError::new(-32000, "transfer.unreachable: the source did not answer in time")
