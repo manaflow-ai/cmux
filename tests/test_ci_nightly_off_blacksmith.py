@@ -28,7 +28,7 @@ OVERFLOW_RECORD = '{"probe":"blacksmith-4vcpu-ubuntu-2404"}'
 SWITCH_OFF = {"CI_CLOUD_OVERFLOW_SAVED": []}
 # The probe's runs-on reads the record's .probe, which the resolver does not model;
 # the test still checks it names no macOS label.
-OVERFLOW_UNREAD = ("ci-cloud-overflow-probe.yml#probe",)
+OVERFLOW_UNREAD: tuple[str, ...] = ()
 # A Blacksmith Linux route: a literal label, or a read of one of its per-size pools (.github/runners.json `pools`).
 BLACKSMITH_LINUX = re.compile(r"blacksmith-\d+vcpu-ubuntu|fromJSON\(vars\.RUNNER_POOLS\)\.linux_\d+")
 LINUX_LABEL = re.compile(r"blacksmith-\d+vcpu-ubuntu-\d{4}|ubuntu-24\.04")
