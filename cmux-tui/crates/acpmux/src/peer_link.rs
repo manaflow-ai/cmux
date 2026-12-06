@@ -497,6 +497,24 @@ impl Backoff {
         step + step.mul_f64(jitter.clamp(0.0, 1.0) / 5.0)
     }
 
+    /// The first wait after the machine answered ssh but no acpmux daemon listened there.
+    pub const NO_DAEMON_BASE: Duration = Duration::from_secs(60);
+    /// The longest wait between such attempts.
+    pub const NO_DAEMON_CAP: Duration = Duration::from_secs(30 * 60);
+
+    /// The wait after the `misses`-th attempt in a row (1 for the first) that logged in and found
+    /// no daemon at the forwarded port: doubling from `NO_DAEMON_BASE` to `NO_DAEMON_CAP`, each
+    /// drawn from the upper fifth of its step with `jitter` (in `0.0..1.0`), so it never exceeds
+    /// the cap. A machine whose daemon is stopped on purpose stays that way for hours, and each
+    /// attempt is an ssh login: 80 saved lane machines in that state were 2,610 link opens in two
+    /// hours and half a core of this Mac's daemon (cosmic-gray, 2026-12-02). A daemon that comes
+    /// back is found at the next attempt, or at once by an explicit reconnect.
+    pub fn no_daemon(misses: u32, jitter: f64) -> Duration {
+        let doublings = misses.saturating_sub(1).min(16);
+        let step = Self::NO_DAEMON_BASE.saturating_mul(1u32 << doublings).min(Self::NO_DAEMON_CAP);
+        step.mul_f64(0.8 + jitter.clamp(0.0, 1.0) / 5.0)
+    }
+
     /// Steps drawn since the last `reset`.
     pub fn failures(&self) -> u32 {
         self.failures

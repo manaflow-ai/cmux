@@ -244,6 +244,7 @@ async fn a_peer_daemons_host_health_reply_names_the_link_and_finds_the_overlay()
 async fn a_configured_wireguard_peer_gets_no_overlay_found_or_recalled() {
     let dir = paired_link_dir();
     let configured = crate::config::PeerConfig {
+        paused: false,
         url: SSH_DOWN.into(),
         wireguard: Some(crate::wireguard::StaticPeer {
             public_key: KEY_OTHER.into(),

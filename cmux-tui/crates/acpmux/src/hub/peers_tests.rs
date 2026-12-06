@@ -13,6 +13,7 @@ async fn a_reload_lends_only_to_the_machine_and_the_add_it_read() {
     let hub = Hub::new(cfg, store);
     let url = "ws://127.0.0.1:9/m";
     let lent = |url: &str| PeerConfig {
+        paused: false,
         link_host: None,
         wireguard: None,
         url: url.into(),
@@ -380,6 +381,7 @@ async fn an_old_grace_timer_cannot_mark_replacement_rows_unreachable() {
     );
     let fence = old.remote_rows_epoch.load(std::sync::atomic::Ordering::Acquire);
     let pc = crate::config::PeerConfig {
+        paused: false,
         link_host: None,
         wireguard: None,
         url: "ws://127.0.0.1:9".into(),

@@ -16,6 +16,7 @@ fn v1_hub() -> Arc<Hub> {
     config.peers.insert(
         SSH.into(),
         crate::config::PeerConfig {
+            paused: false,
             link_host: None,
             wireguard: None,
             url: "ws://127.0.0.1:9/ssh-box".into(),
