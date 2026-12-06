@@ -1,4 +1,5 @@
 import CmuxNextCompat
+import CmuxNextDaemon
 import Foundation
 import os
 
@@ -82,6 +83,8 @@ public nonisolated final class AcpmuxLocalDaemons: Sendable {
 
     /// A lookup of this app's acpmux answered: tells every listener (``answers()``).
     func noteAnswered() {
+        // A daemon serves again (it came up by itself, or another client started it): no launch waits a backoff.
+        for gate in gates.withLock({ Array($0.values) }) { gate.served() }
         for continuation in answerListeners.withLock({ Array($0.values) }) { continuation.yield() }
     }
 
@@ -126,6 +129,57 @@ public nonisolated final class AcpmuxLocalDaemons: Sendable {
     /// nothing; one whose daemon exited before it was ready counts, as a daemon that keeps crashing does.
     func launch(_ environment: AcpmuxEnvironment, adoption: AcpmuxAdoptionGate,
                 at now: ContinuousClock.Instant = .now) async throws -> AcpmuxDaemonLauncher.Launched {
+        // One launch per socket at a time, a backoff after a failure, and an untrusted executable
+        // never tried again until its file changes (``LaunchGate``, RFD 0112): panes that ask again
+        // on every event never make a burst of launches or of signature checks.
+        do {
+            return try await gate(socket: environment.socketPath).run(
+                executable: environment.executable, waits: false, classify: Self.launchFailure
+            ) {
+                try await launchCounted(environment, adoption: adoption, at: now)
+            }
+        } catch let blocked as LaunchGate.Blocked {
+            // The same refusal as the launch that checked the file; the pane says it as before.
+            throw AcpmuxDaemonLauncher.Failure.untrustedExecutable(blocked.executable)
+        } catch is LaunchGate.Held {
+            // Inside the backoff: the pane stays quiet and asks again (its own backoff), as while a daemon restarts.
+            throw AgentPaneHostError.daemonRestarting
+        }
+    }
+
+    /// The launch gate of each socket path (``launch(_:adoption:at:)``).
+    private let gates = Mutex<[String: LaunchGate]>([:])
+
+    /// The launch gate of the daemon on `socket`.
+    func gate(socket: String) -> LaunchGate {
+        gates.withLock { gates in
+            if let gate = gates[socket] { return gate }
+            let gate = LaunchGate()
+            gates[socket] = gate
+            return gate
+        }
+    }
+
+    /// The gate's class of a launch failure; nil for one that says nothing about the daemon.
+    @Sendable private static func launchFailure(_ error: any Error) -> LaunchGate.Failure? {
+        switch error {
+        case let failure as AcpmuxDaemonLauncher.Failure:
+            switch failure {
+            case .untrustedExecutable: LaunchGate.classify(acpmux: "untrustedExecutable")
+            case .exited: LaunchGate.classify(acpmux: "exited")
+            case .noWebSocket: LaunchGate.classify(acpmux: "noWebSocket")
+            case .spawnFailed: LaunchGate.classify(acpmux: "spawnFailed")
+            case .refused: LaunchGate.classify(acpmux: "refused")
+            }
+        case is AgentPaneDeadlineExceeded: LaunchGate.classify(acpmux: "timedOut")
+        case is CancellationError: nil
+        default: LaunchGate.classify(acpmux: "other")
+        }
+    }
+
+    /// ``launch(_:adoption:at:)`` once the gate let it through: the start cap, then the launch.
+    private func launchCounted(_ environment: AcpmuxEnvironment, adoption: AcpmuxAdoptionGate,
+                               at now: ContinuousClock.Instant) async throws -> AcpmuxDaemonLauncher.Launched {
         let home = environment.home
         let byPerson = takePersonStart(home: home, at: now)
         guard byPerson || claimTime(in: starts, home: home, limit: Self.startLimit, at: now) else {
