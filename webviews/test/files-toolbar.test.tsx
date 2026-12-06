@@ -9,6 +9,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { settleReact } from "./support/domTeardown";
+import { until } from "./support/until";
 import type { ReadingPrefs } from "../src/pages/files/MarkdownFilePane";
 import type { ActiveFileState } from "../src/pages/files/store";
 import type { MarkdownViewMode } from "../src/pages/files/types";
@@ -172,9 +173,9 @@ afterEach(async () => {
 });
 
 /** One macrotask, inside act: React commits what the last event set. */
-const tick = (ms = 0) =>
+const tick = () =>
   act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 
 /** A mouse pointer event as WebKit sends it (jsdom has no PointerEvent). */
@@ -443,7 +444,7 @@ test("the file's path shows in a ui/Tooltip over its name, not a title attribute
       title.dispatchEvent(event);
     });
   }
-  // The app's hover delay (ui/hoverIntent.ts tooltipDelay, 250 ms), then it shows.
-  await tick(400);
+  // It shows after the app's hover delay (ui/hoverIntent.ts tooltipDelay): wait for it, not the clock.
+  await until(() => doc.querySelector('[role="tooltip"]') !== null, tick);
   expect(doc.querySelector('[role="tooltip"]')?.textContent).toBe("src/main.ts");
 });
