@@ -2745,7 +2745,27 @@ pub fn reset(snapshot: &Snapshot) {
             "process-scan-baseline.tsv", "state-roots-baseline.tsv", "raw-spawn-baseline.tsv",
             "raw-flock-baseline.tsv", "spawn-owner-baseline.tsv", "app-id-special-cases-baseline.tsv",
             "swift-type-scale-baseline.tsv", "focus-routes-baseline.tsv", "visible-only-baseline.tsv",
-            "keychain-no-prompt-baseline.tsv", "classic-ids-baseline.tsv"})
+            "keychain-no-prompt-baseline.tsv", "classic-ids-baseline.tsv", "native-scroll-edges-baseline.tsv"})
+
+    def test_a_native_scroll_edges_row_the_push_lowers_is_taken(self):
+        # check-native-scroll-edges.py's baseline (path, rule, hits, why): a push that removes a listed hand-drawn
+        # edge and lowers or deletes its row must read its own lower row, not the installed one ("lower the row").
+        spec = importlib.util.spec_from_file_location("prepush_gate_native_scroll_edges", SOURCE / GATE)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        name = "native-scroll-edges-baseline.tsv"
+        self.write(f"scripts/cmux-next/{name}", "# path\trule\thits\twhy\nA.swift\tfade-type\t1\ttab strip\n")
+        self.commit("pushed: A.swift's row lowered, B.swift's deleted")
+        installed = self.root / "installed"
+        installed.mkdir()
+        (installed / name).write_text("# path\trule\thits\twhy\nA.swift\tfade-type\t2\ttab strip\n"
+                                      "B.swift\tscroll-gradient\t1\tkey row\n")
+
+        taken = gate.lower_ratchet_baselines(self.repo, "HEAD", installed)
+
+        self.assertEqual((installed / name).read_text(), "# path\trule\thits\twhy\nA.swift\tfade-type\t1\ttab strip\n")
+        self.assertEqual(sorted(taken), [f"{name}: A.swift fade-type 2 -> 1",
+                                         f"{name}: B.swift scroll-gradient 1 -> 0 (row deleted)"])
 
     def test_classic_ids_entry_files_are_rows_of_the_baseline(self):
         # RFD 0212: a row lives in classic-ids-baseline.d/<path, / as %2F>.tsv. The installed copy's entry files fold
