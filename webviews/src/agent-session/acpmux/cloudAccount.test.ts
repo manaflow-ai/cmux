@@ -6,7 +6,7 @@ import {
   currentCloudTeam,
   followCloudTeamChange,
   refreshCloudMachines,
-  reloadKeptCloudAccountForTest,
+  reloadCloudAccountForTest,
   setCloudMachinesForTest,
 } from "./cloudMachines";
 
@@ -43,7 +43,7 @@ test("a new page never treats persisted account state as a current sign-in verdi
   try {
     for (const previous of ["false", "true"]) {
       kept.set(key, previous);
-      reloadKeptCloudAccountForTest();
+      reloadCloudAccountForTest();
       expect(cloudSignedInForDebug()).toBeUndefined();
       const answer = deferred();
       const reading = refreshCloudMachines(() => answer.promise);
