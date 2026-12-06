@@ -79,14 +79,25 @@ impl DaemonServer {
     }
 
     /// Accept and dispatch local IPC connections until `shutdown` transitions to `true`.
-    pub async fn run_until_shutdown(
+    pub async fn run_until_shutdown(self, shutdown: watch::Receiver<bool>) -> std::io::Result<()> {
+        self.run_until_shutdown_with_noise_notify(shutdown, None)
+            .await
+    }
+
+    /// Same as `run_until_shutdown`, optionally reporting the bound Noise XX TCP address once ready.
+    pub async fn run_until_shutdown_with_noise_notify(
         self,
         mut shutdown: watch::Receiver<bool>,
+        noise_addr_tx: Option<tokio::sync::oneshot::Sender<std::net::SocketAddr>>,
     ) -> std::io::Result<()> {
         let (local_tx, mut local_rx) = watch::channel(false);
         let noise_task = if let Some(ncfg) = self.noise_cfg {
             let bound = BoundNoiseListener::bind(ncfg).await?;
-            eprintln!("cmuxd noise-xx listening on {}", bound.local_addr());
+            let addr = bound.local_addr();
+            eprintln!("cmuxd noise-xx listening on {addr}");
+            if let Some(tx) = noise_addr_tx {
+                let _ = tx.send(addr);
+            }
             let rt_n = Arc::clone(&self.runtime);
             let router_n = Arc::clone(&self.router);
             let rx_n = local_rx.clone();

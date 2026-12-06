@@ -1,10 +1,19 @@
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
+/// Remote Noise XX encrypted target for `cmuxd-cli --remote`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemoteTarget {
+    pub addr: String,
+    pub noise_key: PathBuf,
+    pub server_pub: String,
+}
+
 /// Parsed top-level CLI invocation produced by the zero-`clap` parser.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedInvocation {
     pub socket_path: PathBuf,
+    pub remote: Option<RemoteTarget>,
     pub json_output: bool,
     pub action: CliAction,
 }
@@ -13,6 +22,8 @@ pub struct ParsedInvocation {
 pub enum CliAction {
     Help,
     Version,
+    Keygen { out: Option<PathBuf> },
+    Resume { after_seq: u64 },
     Rpc { method: String, params: Value },
     Bench { iters: usize },
 }
@@ -24,6 +35,9 @@ pub fn default_socket_path() -> PathBuf {
 /// Parse CLI arguments into an RPC dispatch command without heavy proc-macro derives.
 pub fn parse_args(raw: &[String]) -> Result<ParsedInvocation, String> {
     let mut socket_path = default_socket_path();
+    let mut remote_addr: Option<String> = None;
+    let mut noise_key: Option<PathBuf> = None;
+    let mut server_pub: Option<String> = None;
     let mut json_output = false;
     let mut positional: Vec<String> = Vec::new();
 
@@ -35,10 +49,28 @@ pub fn parse_args(raw: &[String]) -> Result<ParsedInvocation, String> {
                 let val = raw.get(i).ok_or("--socket requires a path")?;
                 socket_path = PathBuf::from(val);
             }
+            "--remote" | "-r" => {
+                i += 1;
+                let val = raw.get(i).ok_or("--remote requires host:port")?;
+                remote_addr = Some(val.clone());
+            }
+            "--noise-key" => {
+                i += 1;
+                let val = raw.get(i).ok_or("--noise-key requires a path")?;
+                noise_key = Some(PathBuf::from(val));
+            }
+            "--server-pub" => {
+                i += 1;
+                let val = raw
+                    .get(i)
+                    .ok_or("--server-pub requires a base64 public key")?;
+                server_pub = Some(val.clone());
+            }
             "--json" => json_output = true,
             "--help" | "-h" if positional.is_empty() => {
                 return Ok(ParsedInvocation {
                     socket_path,
+                    remote: None,
                     json_output,
                     action: CliAction::Help,
                 });
@@ -46,6 +78,7 @@ pub fn parse_args(raw: &[String]) -> Result<ParsedInvocation, String> {
             "--version" | "-V" if positional.is_empty() => {
                 return Ok(ParsedInvocation {
                     socket_path,
+                    remote: None,
                     json_output,
                     action: CliAction::Version,
                 });
@@ -55,15 +88,27 @@ pub fn parse_args(raw: &[String]) -> Result<ParsedInvocation, String> {
         i += 1;
     }
 
+    let remote = match remote_addr {
+        Some(addr) => Some(RemoteTarget {
+            addr,
+            noise_key: noise_key.ok_or("--remote requires --noise-key <path>")?,
+            server_pub: server_pub.ok_or("--remote requires --server-pub <base64>")?,
+        }),
+        None => None,
+    };
+
     if positional.is_empty() {
         return Ok(ParsedInvocation {
             socket_path,
+            remote,
             json_output,
             action: CliAction::Help,
         });
     }
 
     let action = match positional[0].as_str() {
+        "keygen" => parse_keygen(&positional[1..])?,
+        "resume" => parse_resume(&positional[1..])?,
         "ping" => rpc("ping", json!({})),
         "identify" => rpc("identify", json!({})),
         "status" => rpc("daemon.stats", json!({})),
@@ -90,9 +135,38 @@ pub fn parse_args(raw: &[String]) -> Result<ParsedInvocation, String> {
 
     Ok(ParsedInvocation {
         socket_path,
+        remote,
         json_output,
         action,
     })
+}
+
+fn parse_keygen(args: &[String]) -> Result<CliAction, String> {
+    let mut out: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--out" || args[i] == "-o" {
+            i += 1;
+            let val = args.get(i).ok_or("--out requires a path")?;
+            out = Some(PathBuf::from(val));
+        }
+        i += 1;
+    }
+    Ok(CliAction::Keygen { out })
+}
+
+fn parse_resume(args: &[String]) -> Result<CliAction, String> {
+    let mut after_seq = 0u64;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--after-seq" {
+            i += 1;
+            let raw = args.get(i).ok_or("--after-seq requires an integer")?;
+            after_seq = raw.parse().map_err(|_| "invalid --after-seq value")?;
+        }
+        i += 1;
+    }
+    Ok(CliAction::Resume { after_seq })
 }
 
 fn rpc(method: &str, params: Value) -> CliAction {
@@ -302,10 +376,15 @@ pub fn help_text() -> &'static str {
     "cmuxd-cli — thin schema-driven CLI for cmuxd v2\n\n\
      GLOBAL FLAGS:\n\
        --socket, -s <path>   Unix socket path (default: $CMUXD_SOCKET_PATH)\n\
+       --remote, -r <addr>   Remote Noise XX TCP address (host:port)\n\
+       --noise-key <path>    Client X25519 static key file for --remote\n\
+       --server-pub <b64>    Expected remote daemon X25519 public key (base64)\n\
        --json                Emit compact JSON output\n\
        --help, -h            Show this help\n\
        --version, -V         Show version\n\n\
      COMMANDS:\n\
+       keygen [--out <path>]\n\
+       resume [--after-seq N]\n\
        ping | identify | status | methods\n\
        call <method> [json-params]\n\
        workspace [list|create|focus|close]\n\
