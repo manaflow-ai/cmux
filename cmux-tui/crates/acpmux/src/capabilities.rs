@@ -665,8 +665,6 @@ pub const CAPABILITIES: &[Capability] = &[
         id: "agent-home-v1",
         wire: &[method::MUX_AGENT_HOME, method::MUX_AGENT_HOME_RESOLVE],
     },
-    // The rewrite a chat that took several corrections offers (`server/prompt_coach.rs`).
-    Capability { id: "prompt-coach-v1", wire: &[method::MUX_PROMPT_COACH] },
     // Pre-copy for a chat move (`hub/transfer_precopy.rs`): `transfer_prepare` exports the log
     // without a freeze, a target stages it (`transfer_stage`, `transfer_stage_finish`), and
     // `transfer_begin {prepareId, afterSeq}` freezes the chat for only what followed. A client

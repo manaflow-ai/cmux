@@ -44,17 +44,20 @@ WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 
 # file -> Linux runs-on values that still read a variable on this branch. Only shrinks.
 REMAINING: dict[str, int] = {
-    # probe: the Blacksmith probe asks for the label overflow uses (CI_CLOUD_OVERFLOW_SAVED, LINUX_RUNNER); a
-    # literal is a single-size pin (tests/test_ci_no_single_size_pins.py) and main's matrix form is its own change.
-    "ci-cloud-overflow-probe.yml": 1,
     # swift-canary and fast-tier: Mac pickers whose skip arm names cmux-linux; fast-tier-fleet-mac: the
     # CI_FAST_TIER_FLEET_MAC_ON_LINUX switch.
     "cmux-next.yml": 3,
+    # perf-cron: CMUX_NEXT_PERF_CRON_LINUX_RUNNER picks the bench VM, which needs its host to itself (owned-pool-unfit).
+    "cmux-next-perf-budgets.yml": 1,
     # A pull_request_target control-plane job that needs a VM destroyed after one job: main's literal Blacksmith
     # label fails tests/test_ci_same_repo_linux_owned_first.py here, and cmux-linux is persistent.
     "language-boundaries.yml": 1,
     # Operator switches (CI_NIGHTLY_MINI, CI_NIGHTLY_MINI_PUBLISHER) on credentialed nightly jobs.
-    "nightly.yml": 4,
+    "nightly.yml": 3,
+    # compile: CI_SIDE_LANE_RUNNER names the side-lane runner the golden compile runs on.
+    "nightly-golden-compile.yml": 1,
+    # handoff: SIGNER_HANDOFF_RUNNER names the signer that receives the NIGHTLY signing keys (RFD 0265).
+    "signer-key-handoff.yml": 1,
 }
 
 
