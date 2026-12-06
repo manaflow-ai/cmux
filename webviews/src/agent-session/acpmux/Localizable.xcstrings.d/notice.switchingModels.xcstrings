@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "promptCoach.dismiss" : {
-      "comment" : "Agent pane: tooltip and accessibility label of the × that hides the prompt coach card; that chat never shows one again on this device",
+    "notice.switchingModels" : {
+      "comment" : "Agent pane: the line above the composer while a chat switches to another harness's model and acpmux has not answered yet (its name is unknown)",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "تجاهل"
+            "value" : "جارٍ تبديل النموذج…"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Odbaci"
+            "value" : "Prebacivanje modela…"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Luk"
+            "value" : "Skifter model…"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Ausblenden"
+            "value" : "Modell wird gewechselt…"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dismiss"
+            "value" : "Switching models…"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Descartar"
+            "value" : "Cambiando de modelo…"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Masquer"
+            "value" : "Changement de modèle…"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Chiudi"
+            "value" : "Cambio di modello…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "閉じる"
+            "value" : "モデルを切り替え中…"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "បិទ"
+            "value" : "កំពុងប្ដូរម៉ូដែល…"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "닫기"
+            "value" : "모델 전환 중…"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Lukk"
+            "value" : "Bytter modell…"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Zamknij"
+            "value" : "Przełączanie modelu…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Dispensar"
+            "value" : "Trocando de modelo…"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Скрыть"
+            "value" : "Переключение модели…"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ปิด"
+            "value" : "กำลังสลับโมเดล…"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kapat"
+            "value" : "Model değiştiriliyor…"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Сховати"
+            "value" : "Перемикання моделі…"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Đóng"
+            "value" : "Đang chuyển mô hình…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "关闭"
+            "value" : "正在切换模型…"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "關閉"
+            "value" : "正在切換模型…"
           }
         }
       }

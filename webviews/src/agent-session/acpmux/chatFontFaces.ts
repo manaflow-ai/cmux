@@ -95,9 +95,8 @@ const loaded = new Set<string>();
 let appliedCss = "";
 let generation = 0;
 /// Counts every change to what the pack's families draw as (a new map, a load). The estimator's
-/// caches (pretext's own included) are keyed by the canvas font string, and a map replaced or
-/// emptied can bring a family's string back to one measured under another face: the epoch, a family
-/// no canvas has, keeps each face's measurements apart (measurableStack).
+/// caches are keyed by the font string, and a map replaced or emptied can bring a family's string
+/// back to one measured under another face: the epoch keeps each face's estimates apart (`measurableStack`).
 let epoch = 0;
 
 /// Declares `faces` in this document, replacing the pack's previous ones, and calls `ready` once

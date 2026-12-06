@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "promptCoach.copy" : {
-      "comment" : "Agent pane: tooltip and accessibility label of the prompt coach card's copy button, which copies the rewritten prompt",
+    "notice.switchedModelsFromTo" : {
+      "comment" : "Agent pane: the words of the line in a chat's transcript where it switched to another harness's model (Find, Copy, assistive tech); {from} and {to} are the models' names",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "نسخ الطلب"
+            "value" : "تم تبديل النموذج من {from} إلى {to}."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kopiraj upit"
+            "value" : "Model promijenjen s {from} na {to}."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kopiér prompt"
+            "value" : "Model skiftet fra {from} til {to}."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Prompt kopieren"
+            "value" : "Modell von {from} zu {to} gewechselt."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copy prompt"
+            "value" : "Switched models from {from} to {to}."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Copiar prompt"
+            "value" : "Modelo cambiado de {from} a {to}."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Copier le prompt"
+            "value" : "Modèle changé de {from} à {to}."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Copia prompt"
+            "value" : "Modello cambiato da {from} a {to}."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "プロンプトをコピー"
+            "value" : "モデルを {from} から {to} に切り替えました。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ចម្លងប្រអប់បញ្ចូល"
+            "value" : "បានប្ដូរម៉ូដែលពី {from} ទៅ {to}។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "프롬프트 복사"
+            "value" : "모델을 {from}에서 {to}(으)로 전환했습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kopier ledetekst"
+            "value" : "Byttet modell fra {from} til {to}."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kopiuj prompt"
+            "value" : "Zmieniono model z {from} na {to}."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Copiar prompt"
+            "value" : "Modelo trocado de {from} para {to}."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Скопировать запрос"
+            "value" : "Модель переключена с {from} на {to}."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "คัดลอกพรอมต์"
+            "value" : "สลับโมเดลจาก {from} เป็น {to} แล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "İstemi kopyala"
+            "value" : "Model {from} modelinden {to} modeline değiştirildi."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Скопіювати запит"
+            "value" : "Модель перемкнено з {from} на {to}."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Sao chép lời nhắc"
+            "value" : "Đã chuyển mô hình từ {from} sang {to}."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "复制提示词"
+            "value" : "已将模型从 {from} 切换到 {to}。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "複製提示詞"
+            "value" : "已將模型從 {from} 切換到 {to}。"
           }
         }
       }
