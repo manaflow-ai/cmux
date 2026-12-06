@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/ci/paths_tree_key.py: the input-tree key of a job whose inputs are its workflow's pull_request.paths."""
+"""scripts/ci/paths_tree_key.py: the input-tree key of a job (its workflow's pull_request.paths, an also-file, a Vitest shard)."""
 from __future__ import annotations
 
 import subprocess
