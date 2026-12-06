@@ -211,8 +211,7 @@ test("saved approvals change between Always Allow and Never, and Forget runs its
   const element = card(page.container)!;
   const safari = element.querySelector<HTMLElement>('[data-approval="com.apple.Safari"]')!;
   expect(safari.textContent).toContain("Always Allow");
-  const never = [...safari.querySelectorAll<HTMLElement>('[role="radio"]')].find((segment) => segment.textContent === "Never")!;
-  await act(async () => never.click());
+  await act(async () => safari.querySelector<HTMLInputElement>('input[value="never"]')!.click());
   await settle();
   expect(ran(page.provider.log, "computerUse.approval.set", { app_id: "com.apple.Safari", decision: "never" })).toBe(
     true,

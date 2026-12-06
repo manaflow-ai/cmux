@@ -3,7 +3,7 @@
 // in a window-shaped frame, dragged into place with the pointer or the arrow keys, and a Fill / Fit
 // control. It draws with the same math the app does (../backgroundPlacement, Rust's mirror) and
 // hands one placement on per gesture: on pointer up, a key, a segment or Reset.
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import {
   CENTERED_FILL,
@@ -15,7 +15,6 @@ import {
   type Size,
 } from "../backgroundPlacement";
 import { t } from "../strings";
-import { GlisseSegmented } from "../glisseControls";
 
 /** The frame's own size in the math's units: a window's usual 16:10. */
 export const PREVIEW_VIEW: Size = { width: 1600, height: 1000 };
@@ -37,6 +36,7 @@ type Props = {
 const percent = (part: number, whole: number) => `${(part / whole) * 100}%`;
 
 export function BackgroundPlacementPreview({ src, value, imageSize = null, disabled = false, onPlace }: Props) {
+  const name = useId();
   const frame = useRef<HTMLDivElement | null>(null);
   const [loaded, setLoaded] = useState<Size | null>(null);
   // The placement under the pointer while a drag runs; the saved one otherwise.
@@ -130,16 +130,24 @@ export function BackgroundPlacementPreview({ src, value, imageSize = null, disab
         )}
       </div>
       <div className="placement-controls">
-        <GlisseSegmented
-          name={t("settingsWindow.backdropPlacement.mode")}
-          disabled={disabled}
-          choices={(["fill", "fit"] as const).map((mode) => ({
-            value: mode,
-            label: t(mode === "fill" ? "settingsWindow.backdropPlacement.fill" : "settingsWindow.backdropPlacement.fit"),
-          }))}
-          value={value.mode}
-          onChange={(mode) => pickMode(mode as "fill" | "fit")}
-        />
+        <fieldset className="segmented" aria-label={t("settingsWindow.backdropPlacement.mode")} disabled={disabled}>
+          {(["fill", "fit"] as const).map((mode) => (
+            <label key={mode} className="segment" data-checked={value.mode === mode ? "" : undefined}>
+              {/* oxlint-disable-next-line jsx-a11y/control-has-associated-label -- its label wraps it and its words. */}
+              <input
+                type="radio"
+                name={name}
+                value={mode}
+                checked={value.mode === mode}
+                onChange={() => pickMode(mode)}
+                aria-label={t(
+                  mode === "fill" ? "settingsWindow.backdropPlacement.fill" : "settingsWindow.backdropPlacement.fit",
+                )}
+              />
+              {t(mode === "fill" ? "settingsWindow.backdropPlacement.fill" : "settingsWindow.backdropPlacement.fit")}
+            </label>
+          ))}
+        </fieldset>
         {!isCenteredFill(value) && (
           <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => onPlace(CENTERED_FILL)}>
             {t("settingsWindow.backdropPlacement.reset")}

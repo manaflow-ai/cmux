@@ -9,11 +9,7 @@ import { useStore } from "../context";
 import type { SchemaRow } from "../schema";
 import { menuChoices, pickMenuChoice } from "./MenuEditor";
 
-/**
- * The page's switch (ToggleEditor, Glisse's Switch) as it draws at rest: its button, track, fill
- * and knob, with none of its springs, lens or listeners. glisse's sheet places the knob and shows
- * the fill from `aria-checked` alone, so the face and the live switch draw the same pixels.
- */
+/** The page's switch (ToggleEditor, ui/Switch over Base UI) as it draws: one button and its thumb. */
 export function SwitchFace({
   row,
   checked,
@@ -26,25 +22,22 @@ export function SwitchFace({
   labelId: string;
 }) {
   const store = useStore();
+  const state = checked ? { "data-checked": "" } : { "data-unchecked": "" };
   return (
     <button
       type="button"
       role="switch"
-      className="lg-switch glisse-switch"
+      className="ui-switch"
+      data-size="sm"
       data-face=""
       aria-checked={checked}
       aria-labelledby={labelId}
       disabled={disabled}
+      data-disabled={disabled ? "" : undefined}
+      {...state}
       onClick={() => void store.set(row.key, !checked)}
     >
-      <span className="lg-switch-bed" aria-hidden="true">
-        <span className="lg-switch-track">
-          <span className="lg-switch-fill" />
-        </span>
-      </span>
-      <span className="lg-switch-thumb" aria-hidden="true">
-        <span className="lg-thumb-face" />
-      </span>
+      <span className="ui-switch-thumb" {...state} />
     </button>
   );
 }
@@ -70,7 +63,7 @@ export function MenuFace({
   const { selected, options } = menuChoices(row, value);
   const valueId = `${labelId}-value`;
   return (
-    <span className="select glisse-select" data-face="">
+    <span className="select" data-face="">
       <select
         className="field ui-select-native"
         value={selected}

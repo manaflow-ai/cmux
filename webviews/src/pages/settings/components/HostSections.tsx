@@ -778,7 +778,6 @@ function ClearBrowsingData({ target }: { target: string }) {
         <label key={kind} className="row-help">
           <input
             type="checkbox"
-            className="lg-checkbox"
             name={kind}
             aria-label={t(`argument.browsingData.${kind}`)}
             checked={kinds[kind]}

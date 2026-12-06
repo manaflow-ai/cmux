@@ -151,7 +151,6 @@ function ScopeChecks({ scopes, onChange }: { scopes: TokenScope[]; onChange: (sc
             <input
               id={inputId}
               type="checkbox"
-              className="lg-checkbox"
               aria-label={label}
               checked={scopes.includes(scope)}
               data-tokens-scope-check={scope}

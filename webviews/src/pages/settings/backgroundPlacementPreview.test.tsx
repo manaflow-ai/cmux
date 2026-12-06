@@ -7,7 +7,7 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, segment, settle } = await import("./testing");
+const { renderCard, settle } = await import("./testing");
 const { Backdrops } = await import("./components/HostCards");
 
 const writes = (page: Awaited<ReturnType<typeof renderCard>>, op: string) =>
@@ -18,11 +18,6 @@ const writes = (page: Awaited<ReturnType<typeof renderCard>>, op: string) =>
 
 const preview = (page: Awaited<ReturnType<typeof renderCard>>) =>
   page.container.querySelector<HTMLElement>('[data-card="backdrop"] .placement-preview');
-
-/** The preview's one plain button, Reset (its Fill and Fit segments are radio buttons). */
-function resetButton(shown: ParentNode): HTMLButtonElement | null {
-  return shown.querySelector<HTMLButtonElement>('button:not([role="radio"])');
-}
 
 test("a picture shows the preview; a shuffle or No wallpaper does not", async () => {
   const shuffle = await renderCard(<Backdrops />, {
@@ -42,8 +37,8 @@ test("a picture shows the preview; a shuffle or No wallpaper does not", async ()
   expect(shown).not.toBeNull();
   expect(shown.querySelector("img")!.getAttribute("src")).toBe("backdrop/starryNight");
   // Unset is a centered fill: Fill is chosen and there is nothing to reset.
-  expect(segment(shown, "Fill")!.getAttribute("aria-checked")).toBe("true");
-  expect(resetButton(shown)).toBeNull();
+  expect(shown.querySelector<HTMLInputElement>('input[value="fill"]')!.checked).toBe(true);
+  expect(shown.querySelector("button")).toBeNull();
   page.unmount?.();
 });
 
@@ -51,10 +46,10 @@ test("Fit writes the picture's entry; Reset removes the key", async () => {
   const page = await renderCard(<Backdrops />, {
     mock: { values: { "appearance.background": "starryNight" } },
   });
-  await act(async () => segment(preview(page)!, "Fit")!.click());
+  await act(async () => preview(page)!.querySelector<HTMLInputElement>('input[value="fit"]')!.click());
   await settle();
   expect(writes(page, "cmux.settings.set").at(-1)).toMatchObject({ value: { starryNight: "fit" } });
-  const reset = resetButton(preview(page)!)!;
+  const reset = preview(page)!.querySelector<HTMLButtonElement>("button")!;
   expect(reset.textContent).toBe("Reset");
   await act(async () => reset.click());
   await settle();
@@ -112,7 +107,7 @@ test("Light & Dark previews and places the side the window shows now, as the app
   const shown = preview(page)!;
   expect(shown).not.toBeNull();
   expect(shown.querySelector("img")!.getAttribute("src")).toBe("backdrop/starryNight");
-  await act(async () => segment(shown, "Fit")!.click());
+  await act(async () => shown.querySelector<HTMLInputElement>('input[value="fit"]')!.click());
   await settle();
   // Keyed by the picture drawn, never by the mode.
   expect(writes(page, "cmux.settings.set").at(-1)).toMatchObject({ value: { starryNight: "fit" } });
