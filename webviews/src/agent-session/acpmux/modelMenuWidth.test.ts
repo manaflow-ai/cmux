@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
+import routers from "../../../test/fixtures/lawrence-router-models.json";
+import { namesKeyOf } from "./quickModelMenuModel";
 import {
   sizeStore,
   fitEffortWidth,
@@ -7,6 +9,8 @@ import {
   MODEL_MENU_MIN_WIDTH,
   modelMenuHeight,
   modelMenuWidth,
+  nameLineWidth,
+  naturalMenuWidth,
   setModelMenuHeight,
   setModelMenuWidth,
 } from "./modelMenuWidth";
@@ -94,4 +98,123 @@ test("a size kept under a retired key is dropped once; the new key keeps the nex
     if (saved) Object.defineProperty(globalThis, "localStorage", saved);
     else delete (globalThis as { localStorage?: unknown }).localStorage;
   }
+});
+
+// The menu's default width fits its widest model name (QuickModelColumns menuSizeNames: every name of
+// every tab). Blink keeps every text a canvas measured until the canvas goes (measureContext.ts), so a
+// measure of each of a router's thousands of names held 6 MB of the page, and its first collection
+// came on a key of the search (cmux#74194, the catalog ten times over). The widest is found measuring a
+// few: the same width, from about a hundred measures, not one per name.
+test("the default width fits the widest of thousands of names, measuring a few of them", () => {
+  // A proportional font: each character its own width, a few pairs drawn closer (kerning).
+  const advance = (char: string) =>
+    /[mwMW@]/u.test(char)
+      ? 11
+      : /[A-Z]/u.test(char)
+        ? 9
+        : /[ilj.,:;'|!/-]/u.test(char)
+          ? 3
+          : /\d/u.test(char)
+            ? 7
+            : 6.5;
+  let measures = 0;
+  const context = {
+    font: "",
+    measureText(text: string) {
+      measures += 1;
+      let width = 0;
+      for (let at = 0; at < text.length; at++) {
+        width += advance(text[at]!);
+        if (/^(?:AV|To|Wa|ry)$/u.test(text.slice(at - 1, at + 1))) width -= 1.5;
+      }
+      return { width };
+    },
+  };
+  const box = (width: number) => ({ width, height: 20, top: 0, left: 0, right: width, bottom: 20 });
+  const styles = new Map<object, Record<string, string>>();
+  const view = {
+    getComputedStyle: (element: object) =>
+      styles.get(element) ?? { fontStyle: "normal", fontWeight: "400", fontSize: "13px", fontFamily: "system-ui" },
+  };
+  const doc = { defaultView: view, createElement: () => ({ getContext: () => context }) };
+  const name = {
+    ownerDocument: doc,
+    closest: () => undefined,
+    children: [],
+    clientWidth: 200,
+    getBoundingClientRect: () => box(200),
+  };
+  styles.set(name, {
+    fontStyle: "normal",
+    fontWeight: "400",
+    fontSize: "13px",
+    fontFamily: "system-ui",
+    paddingLeft: "8px",
+    paddingRight: "8px",
+    columnGap: "6px",
+  });
+  const list = {
+    ownerDocument: doc,
+    querySelector: () => name,
+    getBoundingClientRect: () => box(260),
+    parentElement: { parentElement: {} as object },
+  };
+  styles.set(list.parentElement, { gridTemplateColumns: "48px 260px" });
+  styles.set(list.parentElement.parentElement, { gridTemplateColumns: "308px 200px" });
+  const names = Array.from({ length: 10 }, (_, copy) =>
+    [...routers.opencode, ...routers.pi].map((id) => (copy === 0 ? id : `${id}-copy${copy}`)),
+  ).flat();
+  expect(names.length).toBeGreaterThan(4000);
+  const width = naturalMenuWidth(names, list as unknown as HTMLElement);
+  const used = measures;
+  // Every name measured: the width the menu had.
+  let longest = "";
+  for (const each of names) if (context.measureText(each).width > context.measureText(longest).width) longest = each;
+  expect(width).toBeGreaterThan(0);
+  expect(naturalMenuWidth([longest], list as unknown as HTMLElement)).toBe(width!);
+  expect(used, "texts measured for the menu's default width").toBeLessThanOrEqual(150);
+});
+
+// The menu measures its default width again when its names change (QuickModelColumns `namesKey`). That key
+// joined every name into one string on each render, about 0.1 MB over a router's 11,000 models, and the
+// menu's closures and effects kept several (cmux#74194, the catalog ten times over): a short key of their
+// content tells the same.
+test("the names' size key is short whatever the count, and tells their content apart", () => {
+  const names = [
+    ...routers.pi,
+    ...Array.from({ length: 9 }, (_, copy) => routers.pi.map((id) => `${id}-copy${copy}`)).flat(),
+  ]
+    .slice()
+    .sort();
+  expect(names.length).toBeGreaterThan(4_000);
+  const key = namesKeyOf(names);
+  expect(key.length).toBeLessThan(32);
+  expect(namesKeyOf([...names])).toBe(key);
+  const renamed = [...names];
+  renamed[names.length >> 1] += "x";
+  expect(namesKeyOf(renamed)).not.toBe(key);
+  expect(namesKeyOf(names.slice(1))).not.toBe(key);
+  expect(namesKeyOf(["ab", "c"])).not.toBe(namesKeyOf(["a", "bc"]));
+  expect(namesKeyOf([])).not.toBe(namesKeyOf([""]));
+});
+
+// A name's one-line width (the star check of each drawn row) and the menu's other measures share the
+// document's one canvas. The width cache set its font only when it was not the last one it set itself, so a
+// measure in another font between two of its misses (the effort column's heading) measured names in that font.
+test("a name's one-line width is read in the name's font, whatever font the canvas was left in", () => {
+  const context = {
+    font: "",
+    measureText(text: string) {
+      return { width: text.length * (this.font.includes("13px") ? 7 : 5) };
+    },
+  };
+  const view = {
+    getComputedStyle: () => ({ fontStyle: "normal", fontWeight: "400", fontSize: "13px", fontFamily: "system-ui" }),
+  };
+  const doc = { defaultView: view, createElement: () => ({ getContext: () => context }) };
+  const name = (text: string) => ({ ownerDocument: doc, scrollWidth: 0, textContent: text }) as unknown as HTMLElement;
+  expect(nameLineWidth(name("Opus 5.5"))).toBe(56);
+  // Another measure leaves the canvas in its own font.
+  context.font = "normal 600 11px system-ui";
+  expect(nameLineWidth(name("Fable 5.2 Pro"))).toBe(13 * 7);
 });

@@ -77,10 +77,15 @@ export type QuickMenu = {
   /// in `update`'s place as Harness updates available.
   updates?: HarnessUpdates;
   /// Search (Lawrence 2026-10-22: "spacing + needs search"): the models a typed query finds, with
-  /// the full picker's matching (ModelPicker's `searchModels`), and the pick of one, which lands
-  /// the effort and fast mode the query named. Without it typing opens the full picker.
+  /// the full picker's matching (ModelPicker's `quickSearch`), and the pick of one, which lands
+  /// the effort and fast mode the query named. Without it typing opens the full picker. `find` gives
+  /// the same array for the same query while the catalog holds, so the menu reads a query's matches once.
+  /// Each harness's matches come in the picker's order (modelRank.ts newestFirst, stronger matches first).
   search?: {
-    find(query: string): QuickModel[];
+    find: (query: string) => QuickModel[];
+    /// `find`'s matches by harness, each harness's rows made only when read (QuickSearchSection): the
+    /// columns menu reads these when given. The same array for the same query, as `find`.
+    sections?: (query: string) => readonly QuickSearchSection[];
     /// Lands `model`; true when the pick instead sets its harness up (installs it or signs it in), whose
     /// progress the columns menu shows, so it stays open (QuickModelColumns.tsx).
     pick(model: QuickModel): boolean | void;
@@ -311,11 +316,11 @@ function geminiUnderCodex(tabs: QuickTab[]): QuickTab[] {
 /// else the route the tab is named for while the chat's own is missing here (Antigravity in the
 /// Antigravity tab when neither it nor Gemini CLI is installed), else the chat's own, else the first.
 export function leadRoute(tab: QuickTab, running: string | undefined): QuickFamily {
+  // Read in place: a router's route lists thousands of models, and a copy of them on each render of the
+  // rail (each tab's lead route) was most of what a key of a search allocated (cmux#74194).
+  const enabled = (model: { disabled?: boolean }) => !model.disabled;
   const listsModels = (route: QuickFamily) =>
-    !route.launch &&
-    !route.note &&
-    !route.unavailable &&
-    [...route.models, ...route.more].some((model) => !model.disabled);
+    !route.launch && !route.note && !route.unavailable && (route.models.some(enabled) || route.more.some(enabled));
   // A tab that lists nothing says "<tab name> not installed" over its shown route's Install…, so that
   // route is the one the tab names: the Antigravity tab installed Gemini CLI, its first route (Leo
   // 2026-11-30: "it says gemini cli instead of antigravity cli").
@@ -404,6 +409,26 @@ export function menuSizeNames(list: readonly QuickFamily[]): string[] {
   return [...new Set(names)].sort();
 }
 
+/// A short key for `names`' content (menuSizeNames): equal lists give one key, a changed name another. The
+/// menu measures its default width again only when the key changes; it read every name joined into one
+/// string on each render, about 0.1 MB a copy over a router's 11,000 models, and kept several (cmux#74194).
+/// Two 32-bit hashes and the count: lists that differ share a key about once in 2^64.
+export function namesKeyOf(names: readonly string[]): string {
+  let a = 0x811c9dc5;
+  let b = 0x9e3779b9;
+  for (const name of names) {
+    for (let at = 0; at < name.length; at++) {
+      const code = name.charCodeAt(at);
+      a = Math.imul(a ^ code, 0x01000193);
+      b = Math.imul(b ^ code, 0x5bd1e995) ^ (b >>> 15);
+    }
+    // A separator, so ["ab", "c"] and ["a", "bc"] differ.
+    a = Math.imul(a ^ 0x1f, 0x01000193);
+    b = Math.imul(b ^ 0x1f, 0x5bd1e995) ^ (b >>> 15);
+  }
+  return `${names.length}.${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
+}
+
 /// The tab a held pick of another harness opens the menu on, when the rail lists it.
 export function heldTab(families: QuickFamilies | undefined): string | undefined {
   const held = families?.held;
@@ -450,14 +475,17 @@ export function searchGroups(
     .filter((group) => group.rows.length > 0)
     .map(({ id, name, rows }) => {
       const note = rows.find((row) => row.setupNote)?.setupNote;
-      // A tab's routes' matches merged: ordered as one harness's are (modelRank.ts).
-      const ordered = [
-        ...newestFirst(
-          rows,
-          (row) => row.name,
-          (row) => row.match ?? 0,
-        ),
-      ];
+      // A tab's routes' matches merged: ordered as one harness's are (modelRank.ts). One route's
+      // matches came ordered (QuickMenu `search.find`), so a group of one route keeps their order.
+      const ordered = rows.some((row) => row.family !== rows[0]!.family)
+        ? [
+            ...newestFirst(
+              rows,
+              (row) => row.name,
+              (row) => row.match ?? 0,
+            ),
+          ]
+        : rows;
       return { id, name, ...(note ? { note } : {}), rows: ordered };
     })
     .map((group, index) => ({ group, index, rank: rank(group) }))
@@ -472,7 +500,7 @@ export function twinRows(groups: readonly QuickSearchGroup[]): Set<QuickModel> {
   for (const group of groups) {
     const seen = new Map<string, QuickModel>();
     for (const row of group.rows) {
-      const key = [row.name, row.harness ?? row.family, row.hint ?? row.provider ?? ""].join("\u0000");
+      const key = `${row.name}\u0000${row.harness ?? row.family}\u0000${row.hint ?? row.provider ?? ""}`;
       const first = seen.get(key);
       if (first) twins.add(first).add(row);
       else seen.set(key, row);
@@ -480,6 +508,373 @@ export function twinRows(groups: readonly QuickSearchGroup[]): Set<QuickModel> {
   }
   return twins;
 }
+/// One harness's search matches, as the compact menu lists them: what they are is known at once (`ids`, one per
+/// row, in catalog order), and their rows are made and ordered (modelRank.ts newestFirst) only when `rows` is
+/// first read. "o" matches most of a router's catalog, about a thousand models, and the menu draws a dozen
+/// (ListWindow): a key makes the rows of the harnesses the menu draws, not every match.
+export type QuickSearchSection = {
+  /** The route the rows land on (QuickModel `family`). */
+  family: string;
+  /** Its name, the heading of a family the rail does not list. */
+  harness: string;
+  rank?: number;
+  setupNote?: string;
+  /** How many rows it lists. */
+  size: number;
+  ids: readonly string[];
+  /** No two of its rows share an id (a harness whose models' ids are all its own). */
+  uniqueIds?: boolean;
+  /** The rows, made and ordered on the first read, then the same array. */
+  rows(): readonly QuickModel[];
+  /** The row at `index` in `rows`' order, made when first read: a window of a router's thousands of
+   * matches makes the dozen it draws (cmux#74194). */
+  row(index: number): QuickModel;
+  /** The row at `index` when made already, else undefined (nothing is made). */
+  made(index: number): QuickModel | undefined;
+  /** Optional: the indices of the rows made so far, in order. */
+  madeIndices?(): readonly number[];
+  /** Optional: whether a model it lists passes `test`, read from its models (no row made). */
+  holds?(test: (model: ModelProbe) => boolean): boolean;
+  /** Whether the row at `index` reads the same as another of its rows (`twinRows`), told without making
+   * rows. */
+  twin(index: number): boolean;
+};
+
+/// What a row's model is, read without making the row: its id, and its providers' ids (a row's `id` and
+/// `offers`).
+export type ModelProbe = { id: string; offers?: readonly { id: string }[] };
+
+/// Sections of rows already made (a `search.find` without `sections`): each run of one family's rows.
+const sectionsKept = new WeakMap<readonly QuickModel[], QuickSearchSection[]>();
+export function sectionsOfRows(found: readonly QuickModel[]): QuickSearchSection[] {
+  const kept = sectionsKept.get(found);
+  if (kept) return kept;
+  const sections: QuickSearchSection[] = [];
+  for (let start = 0; start < found.length;) {
+    const first = found[start]!;
+    let end = start + 1;
+    while (end < found.length && found[end]!.family === first.family) end += 1;
+    const run = found.slice(start, end);
+    const rank = Math.min(...run.map((row) => row.rank ?? 0));
+    const setupNote = run.find((row) => row.setupNote)?.setupNote;
+    let twins: Set<QuickModel> | undefined;
+    sections.push({
+      family: first.family,
+      harness: first.harness ?? first.family,
+      ...(rank ? { rank } : {}),
+      ...(setupNote ? { setupNote } : {}),
+      size: run.length,
+      ids: run.map((row) => row.id),
+      rows: () => run,
+      row: (index) => run[index]!,
+      made: (index) => run[index],
+      twin: (index) => (twins ??= twinRows([{ id: "", name: "", rows: run }])).has(run[index]!),
+    });
+    start = end;
+  }
+  sectionsKept.set(found, sections);
+  return sections;
+}
+
+/// One tab's search matches under its heading (`searchGroups`, from sections): its size and heading
+/// are known at once, its rows are made on the first read of `rows`.
+export type QuickSearchListGroup = {
+  id: string;
+  name: string;
+  note?: string;
+  /** The routes whose rows it lists. */
+  families: ReadonlySet<string>;
+  size: number;
+  rows(): readonly QuickModel[];
+  /** The row at `index` in `rows`' order: a group of one harness makes that row alone. */
+  row(index: number): QuickModel;
+  /** The row at `index` when made already, else undefined (nothing is made). */
+  made(index: number): QuickModel | undefined;
+  /** Optional: the indices of the rows made so far, in order. */
+  madeIndices?(): readonly number[];
+  /** Optional: whether a row it lists is of a model `test` passes (QuickSearchSection `holds`). */
+  holds?(test: (model: ModelProbe) => boolean): boolean;
+  /** Whether the row at `index` reads the same as another row of the group (`twinRows`). */
+  twin(index: number): boolean;
+};
+
+/// A rail's tabs, each route's tab, and each tab's lead route, by rail and running route: read the same on
+/// every key of a search (cmux#74194: a lead route read every route's models again, thousands of a router's).
+const railTabsKept = new WeakMap<
+  readonly QuickFamily[],
+  Map<string | undefined, { tabs: QuickTab[]; tabOf: Map<string, QuickTab>; leads: Map<string, string> }>
+>();
+function railTabs(rail: readonly QuickFamily[], running: string | undefined) {
+  let byRunning = railTabsKept.get(rail);
+  if (!byRunning) railTabsKept.set(rail, (byRunning = new Map()));
+  let kept = byRunning.get(running);
+  if (!kept) {
+    const tabs = familyTabs(rail.filter((family) => !family.starred));
+    kept = {
+      tabs,
+      tabOf: new Map(tabs.flatMap((tab) => tab.routes.map((route) => [route.id, tab] as const))),
+      leads: new Map(tabs.map((tab) => [tab.key, leadRoute(tab, running).id])),
+    };
+    byRunning.set(running, kept);
+  }
+  return kept;
+}
+
+/// `searchGroups` over sections: the same groups, headings, sizes and order, with each group's rows
+/// made only when read.
+export function searchSectionGroups(
+  sections: readonly QuickSearchSection[],
+  rail: readonly QuickFamily[],
+  running?: string,
+): QuickSearchListGroup[] {
+  const { tabs, tabOf, leads } = railTabs(rail, running);
+  type Building = { id: string; name: string; lead?: string; sections: QuickSearchSection[] };
+  const building = new Map<string, Building>();
+  for (const tab of tabs)
+    building.set(tab.key, { id: tab.key, name: tab.name, lead: leads.get(tab.key), sections: [] });
+  for (const section of sections) {
+    if (section.size === 0) continue;
+    const key = tabOf.get(section.family)?.key ?? section.family;
+    let group = building.get(key);
+    if (!group) building.set(key, (group = { id: key, name: section.harness, sections: [] }));
+    group.sections.push(section);
+  }
+  const groups = [...building.values()]
+    .filter((group) => group.sections.length > 0)
+    .map(({ id, name, lead, sections: listed }) => {
+      // One harness whose rows' ids are its own: the group is that harness's rows, each made when read
+      // (cmux#74194: listing every match's id again took 1 ms of a key over 10,000 router models).
+      const only = listed.length === 1 && listed[0]!.uniqueIds ? listed[0]! : undefined;
+      if (only) {
+        const group: QuickSearchListGroup = {
+          id,
+          name,
+          ...(only.setupNote ? { note: only.setupNote } : {}),
+          families: new Set([only.family]),
+          size: only.size,
+          rows: () => only.rows(),
+          row: (index) => only.row(index),
+          made: (index) => only.made(index),
+          ...(only.madeIndices ? { madeIndices: only.madeIndices } : {}),
+          ...(only.holds ? { holds: only.holds } : {}),
+          twin: (index) => only.twin(index),
+        };
+        return { group, rank: only.rank ?? 0 };
+      }
+      // Each row's section, as `searchGroups` keeps them: one row per id, the tab's lead route's
+      // where it lists the id too, in the place the id was first listed.
+      const holder = new Map<string, QuickSearchSection>();
+      for (const section of listed)
+        for (const rowId of section.ids) {
+          const held = holder.get(rowId);
+          if (!held || (section.family === lead && held.family !== lead)) holder.set(rowId, section);
+        }
+      const holders = [...holder.values()];
+      const note = holders.find((section) => section.setupNote)?.setupNote;
+      const rank = Math.min(...holders.map((section) => section.rank ?? 0));
+      let made: readonly QuickModel[] | undefined;
+      let twins: Set<QuickModel> | undefined;
+      const group: QuickSearchListGroup = {
+        id,
+        name,
+        ...(note ? { note } : {}),
+        families: new Set(holders.map((section) => section.family)),
+        size: holder.size,
+        made: (index) => made?.[index],
+        // Its rows are made all at once, on the first read.
+        madeIndices: () => (made ? Array.from({ length: made.length }, (_, index) => index) : []),
+        row: (index) => group.rows()[index]!,
+        twin: (index) => (twins ??= twinRows([{ id, name, rows: [...group.rows()] }])).has(group.rows()[index]!),
+        rows() {
+          if (made) return made;
+          const rows: QuickModel[] = [];
+          const seen = new Map<string, number>();
+          for (const section of listed)
+            for (const row of section.rows()) {
+              const at = seen.get(row.id);
+              if (at === undefined) {
+                seen.set(row.id, rows.length);
+                rows.push(row);
+              } else if (row.family === lead && rows[at]!.family !== lead) rows[at] = row;
+            }
+          // A tab's routes' matches merged: ordered as one harness's are (modelRank.ts). One route's
+          // matches came ordered, so a group of one route keeps their order.
+          made = rows.some((row) => row.family !== rows[0]!.family)
+            ? [
+                ...newestFirst(
+                  rows,
+                  (row) => row.name,
+                  (row) => row.match ?? 0,
+                ),
+              ]
+            : rows;
+          return made;
+        },
+      };
+      return { group, rank };
+    });
+  return groups
+    .map((entry, index) => ({ ...entry, index }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(({ group }) => group);
+}
+
+/// A models column's entries: a search's headings and their rows, else a tab's rows. Each entry and
+/// row is read by its place; a search group's rows are made only when one of them is read (`entry`,
+/// `key`, `row`, `findRow`), never by `count`, `heading` or `known`.
+export type ModelListEntry = { group: QuickSearchListGroup } | { model: QuickModel; row: number };
+export type ModelList = {
+  /** Headings and rows. */
+  count: number;
+  rowCount: number;
+  heading(index: number): boolean;
+  entry(index: number): ModelListEntry;
+  key(index: number): string;
+  /** The entry's key when its rows were made, else undefined: nothing is made. */
+  known(index: number): string | undefined;
+  /** Every entry `known` gives a key for, in order (ListWindow `knownIndices`). */
+  knownIndices(): readonly number[];
+  /** Where an entry's kind can change (ListWindow `estimateBreaks`): each heading and the row after it. */
+  estimateBreaks(): readonly number[];
+  row(row: number): QuickModel | undefined;
+  entryOfRow(row: number): number;
+  /** The first row `test` passes; with `family`, only groups that list that route are read. With `holds` (true
+   * for every model of a row `test` passes), a group that lists no such model is passed by with no row made. */
+  findRow(test: (row: QuickModel) => boolean, family?: string, holds?: (model: ModelProbe) => boolean): number;
+  /** Whether row `row` reads the same as another row of its group (`twinRows`): it shows its model id. */
+  twin(row: number): boolean;
+};
+
+const rowKey = (model: QuickModel) => `${model.family}\u0000${model.id}`;
+
+/// A models-column entry's height before it is drawn and measured (px), by kind (ListWindow `estimate`). The
+/// list's first heading is its own kind (quickModelColumns.css `.acpmux-cols-group:first-child` pads it
+/// less): counted as the first heading measured, each later heading was taller than counted and drew the
+/// list again on the key that showed it (cmux#74194).
+export const MODEL_LIST_ESTIMATES = { firstHeading: 23, heading: 27, row: 28 } as const;
+
+/// A tab's rows: one kind, from the first.
+const ONE_KIND: readonly number[] = [0];
+
+/// A tab's rows, made already.
+export function plainModelList(rows: readonly QuickModel[]): ModelList {
+  let twins: Set<QuickModel> | undefined;
+  let all: number[] | undefined;
+  return {
+    count: rows.length,
+    rowCount: rows.length,
+    heading: () => false,
+    entry: (index) => ({ model: rows[index]!, row: index }),
+    key: (index) => rowKey(rows[index]!),
+    known: (index) => rowKey(rows[index]!),
+    knownIndices: () => (all ??= Array.from({ length: rows.length }, (_, index) => index)),
+    estimateBreaks: () => ONE_KIND,
+    row: (row) => rows[row],
+    entryOfRow: (row) => row,
+    findRow: (test) => rows.findIndex(test),
+    twin(row) {
+      if (!twins) twins = twinRows([{ id: "", name: "", rows: [...rows] }]);
+      return twins.has(rows[row]!);
+    },
+  };
+}
+
+/// A search's groups, each made when one of its entries is read.
+export function searchModelList(groups: readonly QuickSearchListGroup[]): ModelList {
+  // Where each group's heading is among the entries, and its first row among the rows.
+  const headingAt: number[] = [];
+  const rowStart: number[] = [];
+  let entries = 0;
+  let rowCount = 0;
+  for (const group of groups) {
+    headingAt.push(entries);
+    rowStart.push(rowCount);
+    entries += 1 + group.size;
+    rowCount += group.size;
+  }
+  // The group an entry or row is in, searched from the last one found: a list reads its entries in order
+  // (ListWindow places every entry on each key), so most reads are of the same group.
+  let lastEntryGroup = 0;
+  const groupAtEntry = (index: number) => {
+    let at = headingAt[lastEntryGroup]! <= index ? lastEntryGroup : 0;
+    while (at < groups.length - 1 && headingAt[at + 1]! <= index) at += 1;
+    lastEntryGroup = at;
+    return at;
+  };
+  let lastRowGroup = 0;
+  const groupAtRow = (row: number) => {
+    let at = rowStart[lastRowGroup]! <= row ? lastRowGroup : 0;
+    while (at < groups.length - 1 && rowStart[at + 1]! <= row) at += 1;
+    lastRowGroup = at;
+    return at;
+  };
+  const entry = (index: number): ModelListEntry => {
+    const at = groupAtEntry(index);
+    const group = groups[at]!;
+    if (index === headingAt[at]) return { group };
+    const inGroup = index - headingAt[at]! - 1;
+    return { model: group.row(inGroup), row: rowStart[at]! + inGroup };
+  };
+  const headingKey = (group: QuickSearchListGroup) => `group\u0000${group.id}`;
+  let breaks: number[] | undefined;
+  return {
+    count: entries,
+    rowCount,
+    heading: (index) => headingAt[groupAtEntry(index)] === index,
+    entry,
+    key(index) {
+      const at = entry(index);
+      return "group" in at ? headingKey(at.group) : rowKey(at.model);
+    },
+    known(index) {
+      const at = groupAtEntry(index);
+      if (headingAt[at] === index) return headingKey(groups[at]!);
+      const model = groups[at]!.made(index - headingAt[at]! - 1);
+      return model && rowKey(model);
+    },
+    estimateBreaks: () => (breaks ??= headingAt.flatMap((heading) => [heading, heading + 1])),
+    knownIndices() {
+      // Each heading, and each group's rows made so far (a group without `madeIndices` is read row by row).
+      const out: number[] = [];
+      for (let at = 0; at < groups.length; at++) {
+        const group = groups[at]!;
+        const heading = headingAt[at]!;
+        out.push(heading);
+        const made = group.madeIndices?.();
+        if (made) for (const index of made) out.push(heading + 1 + index);
+        else for (let index = 0; index < group.size; index++) if (group.made(index)) out.push(heading + 1 + index);
+      }
+      return out;
+    },
+    row(row) {
+      if (row < 0 || row >= rowCount) return undefined;
+      const at = groupAtRow(row);
+      return groups[at]!.row(row - rowStart[at]!);
+    },
+    entryOfRow(row) {
+      if (row < 0 || row >= rowCount) return -1;
+      const at = groupAtRow(row);
+      return headingAt[at]! + 1 + row - rowStart[at]!;
+    },
+    findRow(test, family, holds) {
+      for (let at = 0; at < groups.length; at++) {
+        const group = groups[at]!;
+        if (family !== undefined && !group.families.has(family)) continue;
+        // A router's thousands of matches are not made to learn that none is the running model.
+        if (holds && group.holds && !group.holds(holds)) continue;
+        // One row at a time: the first row that passes ends the search, and the rows after it are not made.
+        for (let index = 0; index < group.size; index++) if (test(group.row(index))) return rowStart[at]! + index;
+      }
+      return -1;
+    },
+    twin(row) {
+      if (row < 0 || row >= rowCount) return false;
+      const at = groupAtRow(row);
+      return groups[at]!.twin(row - rowStart[at]!);
+    },
+  };
+}
+
 /// The running model's row when several providers serve it: the running offer may be another
 /// provider's than the row lands, when the running one is unavailable.
 export const runsOffers = (model: Pick<QuickModel, "id" | "offers">, current: string | undefined) =>

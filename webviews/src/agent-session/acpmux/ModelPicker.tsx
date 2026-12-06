@@ -28,7 +28,7 @@ import { WaitSpinner } from "./conversation/WaitSpinner";
 import { FORK_ICON } from "./icons/forkIcon";
 import { Icon } from "./icons/Icon";
 import { usePromptFocus } from "./promptFocus";
-import { currentLanguage, translate, usePaneLanguage, useT } from "./i18n";
+import { currentLanguage, translate, usePaneLanguage, useT, type Translate } from "./i18n";
 import { BoltIcon } from "./BoltIcon";
 import { setModelChipIcon, useModelChipIcon } from "./modelChipIcon";
 import { useModelPickerStyle } from "./chatDisplay";
@@ -41,17 +41,19 @@ import { CHAT_COLUMN, MODEL_PICKER_MIN_HEIGHT, type ModelPickerProps } from "./m
 import { curatedSections, modelSections } from "./modelSections";
 import { ModelSearchIndex } from "./modelSearch";
 import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
+import { effortWords, modelEffort, parseQuery, type ParsedQuery } from "./modelQuery";
+import { newestFirst, newestFirstInPlaces } from "./modelRank";
 import {
-  effortWords,
-  fitsQuery,
-  matchingModels,
-  modelEffort,
-  parseQuery,
-  settledWords,
-  type ParsedQuery,
-} from "./modelQuery";
-import { matchStrength, newestFirst, newestFirstBySection, newestFirstInPlaces } from "./modelRank";
-import { groupVariants } from "./modelVariants";
+  choiceClasses,
+  groupChoices,
+  groupedChoices,
+  quickRow,
+  quickSearchRows,
+  quickSearchSections,
+  type GroupedChoices,
+  type ModelChoice,
+  type QuickRowReads,
+} from "./quickSearch";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 import { relevantModelSections } from "./relevantModels";
@@ -86,48 +88,6 @@ import { pickerHeightBounds, cloudPickerFloor, rememberLocalPickerHeight } from 
 import { focusRoute } from "../../ui/focusRoute";
 import { intl } from "../../ui/intl";
 import { Button } from "../../ui/Button";
-type ModelChoice = {
-  id: string;
-  name: string;
-  family?: string;
-  unavailable?: string;
-  codexUpdateVersion?: string;
-  efforts?: string[];
-  effortsDeclared?: boolean;
-  /** The catalog's recommended level; a pick with no effort lands it. */
-  defaultEffort?: string;
-  fast?: boolean;
-  /** The catalog release an alias row stands for, named by the curated list. */
-  release?: string;
-  /** The plan's included model on Cloud: its note ("Included with your plan · zero data retention"); it leads. */
-  included?: string;
-  /** Compact menu's one row for a model several providers serve: each provider's row. */
-  offers?: (ModelChoice & { provider: string })[];
-  /** The provider the row lands ("OpenRouter"), for a harness routing to several. */
-  provider?: string;
-  /** A bracketed note the model's name carried ("New"). */
-  tag?: string;
-  /** Prime Agent has no ACP model API; its default entry is informational only. */
-  defaultChoice?: boolean;
-};
-
-/// `choices` as one row per model (modelVariants.ts). A model several providers serve lands the
-/// running provider's row (`model`) if available, else the first available; `offers` holds all.
-/// Lists with no Provider row (search, Starred) need this, or an unavailable running provider
-/// would be the only way in. The name drops the provider; a bracketed note becomes `tag`.
-function groupChoices(choices: readonly ModelChoice[], model: string | undefined): ModelChoice[] {
-  return groupVariants(choices, model).map(({ model: grouped, name, tag, offers }): ModelChoice => {
-    const choice = grouped.unavailable ? (offers.find((offer) => !offer.model.unavailable)?.model ?? grouped) : grouped;
-    const provider = offers.find((offer) => offer.model === choice)?.provider;
-    return {
-      ...choice,
-      name,
-      ...(tag ? { tag } : {}),
-      ...(provider ? { provider } : {}),
-      ...(offers.length > 1 ? { offers: offers.map((offer) => ({ ...offer.model, provider: offer.provider })) } : {}),
-    };
-  });
-}
 
 function quickSections(
   entry: HarnessChoice | undefined,
@@ -135,8 +95,7 @@ function quickSections(
   usable: (choice: ModelChoice) => boolean = () => true,
   lang?: string,
 ): { shown: ModelChoice[]; more: ModelChoice[] } {
-  const { latest, older } = sectionsFor(entry, lang);
-  const all = groupChoices([...latest, ...older], model).filter(usable);
+  const all = groupedFor(entry, model, lang).groups.filter(usable);
   // The harness's lines in its order, each line's bigger version first (relevantModels.ts).
   const sections = relevantModelSections(all, entry?.top, model);
   const led = includedFirst(sections.shown, sections.more);
@@ -169,37 +128,39 @@ function sectionsFor(
   const cached = choiceCache.get(entry);
   if (cached?.lang === lang) return cached.sections;
   const seen = new Set<string>();
-  const choices = entry.models.flatMap((model): ModelChoice[] => {
+  const choices: ModelChoice[] = [];
+  const named: Translate = (key, vars) => translate(key, vars, lang);
+  for (const model of entry.models) {
     const defaultChoice = entry.family === "prime" && isDefaultChoice(model);
-    if (isDefaultChoice(model) && !defaultChoice) return [];
-    if (seen.has(model.id)) return [];
+    if (isDefaultChoice(model) && !defaultChoice) continue;
+    if (seen.has(model.id)) continue;
     seen.add(model.id);
     const rawName = readableShortName(model.shortName) || model.name || model.id;
     const name = defaultChoice
       ? translate("picker.default", {}, lang)
       : rawName === model.id
-        ? modelIdName(model.id, (key, vars) => translate(key, vars, lang))
+        ? modelIdName(model.id, named)
         : rawName;
-    return [
-      {
-        id: model.id,
-        name,
-        ...(defaultChoice ? { defaultChoice: true } : {}),
-        ...(model.family ? { family: model.family } : {}),
-        ...(model.unavailable ? { unavailable: model.unavailable, codexUpdateVersion: model.codexUpdateVersion } : {}),
-        // Catalog normalization turns omitted capabilities into [] marked false; direct entries without
-        // provenance keep their explicit empty declaration.
-        ...((model.efforts?.length ?? 0) > 0 || (model.effortsDeclared !== false && model.efforts !== undefined)
-          ? { efforts: model.efforts }
-          : {}),
-        ...(model.effortsDeclared !== undefined ? { effortsDeclared: model.effortsDeclared } : {}),
-        ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
-        ...(model.fast !== undefined ? { fast: model.fast } : {}),
-        ...(model.release ? { release: model.release } : {}),
-        ...(model.included ? { included: model.included } : {}),
-      },
-    ];
-  });
+    // Each field set only when it holds, in this order: no empty object made for each one a model
+    // lacks (cmux#74194: a router's thousands of models).
+    const choice: ModelChoice = { id: model.id, name };
+    if (defaultChoice) choice.defaultChoice = true;
+    if (model.family) choice.family = model.family;
+    if (model.unavailable) {
+      choice.unavailable = model.unavailable;
+      choice.codexUpdateVersion = model.codexUpdateVersion;
+    }
+    // Catalog normalization turns omitted capabilities into [] marked false; direct entries without
+    // provenance keep their explicit empty declaration.
+    if ((model.efforts?.length ?? 0) > 0 || (model.effortsDeclared !== false && model.efforts !== undefined))
+      choice.efforts = model.efforts;
+    if (model.effortsDeclared !== undefined) choice.effortsDeclared = model.effortsDeclared;
+    if (model.defaultEffort) choice.defaultEffort = model.defaultEffort;
+    if (model.fast !== undefined) choice.fast = model.fast;
+    if (model.release) choice.release = model.release;
+    if (model.included) choice.included = model.included;
+    choices.push(choice);
+  }
   const curated = curatedSections(modelSections(choices, entry.name), entry.top);
   // Each line's bigger version first, in the place the list gave the line (modelRank.ts).
   const placed = newestFirstInPlaces(curated.latest, curated.older, choiceName, {
@@ -234,40 +195,24 @@ function choicesFor(entry: HarnessChoice | undefined, lang?: string): ModelChoic
   return [...latest, ...older];
 }
 
-/// Models matching a typed query among `entries`, each with its harness, in rail order; used by
-/// the full picker's and the compact menu's search.
-function searchModels(
-  entries: readonly HarnessChoice[],
-  query: ParsedQuery,
-  lang?: string,
-): { model: ModelChoice; entry: HarnessChoice }[] {
-  const choices = entries.flatMap((entry) => choicesFor(entry, lang).map((model) => ({ model, entry })));
-  return matchingModels(choices, query, ({ model, entry }, parsed) => fitsQuery(model, entry.name, parsed));
-}
-
-/// A model as a row of compact-menu tab `family`, with its providers' rows if several.
-function quickRow(family: string, model: ModelChoice): QuickModel {
-  return {
-    id: model.id,
-    name: model.name,
-    family,
-    ...((model.efforts?.length ?? 0) > 0 || (model.effortsDeclared !== false && model.efforts !== undefined)
-      ? { efforts: model.efforts }
-      : {}),
-    ...(model.unavailable || model.defaultChoice ? { disabled: true } : {}),
-    ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
-    ...(model.fast ? { canFast: true } : {}),
-    ...(model.tag ? { tag: model.tag } : {}),
-    ...(model.provider ? { provider: model.provider } : {}),
-    ...(model.offers
-      ? {
-          offers: model.offers.map((offer) => ({
-            ...quickRow(family, offer),
-            provider: offer.provider,
-          })),
-        }
-      : {}),
-  };
+/// A harness's models grouped (quickSearch.ts `groupedChoices`) once per running model and its sections: the
+/// compact menu's tab lists the groups and its search's classes read them (cmux#74194: each grouped a
+/// router's thousands of models again). A few running models kept per harness.
+const groupedKept = new WeakMap<
+  HarnessChoice,
+  Map<string, { sections: { latest: ModelChoice[]; older: ModelChoice[] }; grouped: GroupedChoices }>
+>();
+function groupedFor(entry: HarnessChoice | undefined, running: string | undefined, lang?: string): GroupedChoices {
+  if (!entry) return { groups: [], groupOf: new Map() };
+  const sections = sectionsFor(entry, lang);
+  let byRunning = groupedKept.get(entry);
+  if (!byRunning) groupedKept.set(entry, (byRunning = new Map()));
+  const kept = byRunning.get(running ?? "");
+  if (kept?.sections === sections) return kept.grouped;
+  const grouped = groupedChoices([...sections.latest, ...sections.older], running);
+  if (byRunning.size >= 4) byRunning.clear();
+  byRunning.set(running ?? "", { sections, grouped });
+  return grouped;
 }
 
 /// The rail's Starred tab (never a harness id).
@@ -838,6 +783,10 @@ export function ModelPicker(props: ModelPickerProps) {
     if (shown) refreshCloudServedRef.current?.();
   }, [shown]);
   if (modelsNeeded && !hasOpened) setHasOpened(true);
+  // The full picker's own search index waits for the full picker: the compact menu searches with its own
+  // (`quickIndex`), and a router's thousands of rows were made twice at its open (cmux#74194).
+  const [fullOpened, setFullOpened] = useState(false);
+  if (open && !fullOpened) setFullOpened(true);
   const [openHeight, setOpenHeight] = useState<number>();
   const [selectedHarness, setSelectedHarness] = useState(harness);
   const [activeHarness, setActiveHarness] = useState(0);
@@ -959,7 +908,7 @@ export function ModelPicker(props: ModelPickerProps) {
   // them, typing on filters the last matches (modelSearch.ts).
   const searchIndex = useMemo(
     () =>
-      modelsNeeded
+      fullOpened
         ? new ModelSearchIndex(
             // A harness that isn't installed lists no models, in search too (Lucas 2026-11-25).
             harnesses.filter(
@@ -969,7 +918,7 @@ export function ModelPicker(props: ModelPickerProps) {
             (entry) => entry.name,
           )
         : undefined,
-    [modelsNeeded, harnesses, missingHere, offered, lang],
+    [fullOpened, harnesses, missingHere, offered, lang],
   );
   const owners = useMemo(() => {
     const owner = new Map<ModelChoice, HarnessChoice>();
@@ -1319,75 +1268,92 @@ export function ModelPicker(props: ModelPickerProps) {
     onLand(model.id);
     close();
   };
+  // The compact menu's searchable harnesses: the chat's own harness once started, else every one
+  // the rail offers.
+  const quickSearchable = useMemo(
+    () =>
+      harnesses.filter(
+        (entry) =>
+          entry.pickable &&
+          !blockedProfile(entry) &&
+          entry.folder?.state !== "needs-enable" &&
+          // An uninstalled harness lists no models, also in search (Lucas 2026-11-25: "we
+          // should not display their models if they are not installed"). Its tab offers Install.
+          !missingHere(entry) &&
+          offered(entry) &&
+          // A harness whose probe failed has stale rows: search skips them unless it runs the chat.
+          (!staleHere(entry) || entry.ids.includes(harness ?? "")),
+      ),
+    [harnesses, missingHere, offered, staleHere, harness],
+  );
+  // The compact menu's search keys, made once per catalog (and pane language) while the menu is
+  // needed, as the full picker's (`searchIndex`): a key filters with them, typing on filters the
+  // last matches, a deleted letter reads the result again (modelSearch.ts). Lawrence 2026-12-03:
+  // each key made every model's keys again and filtered the whole catalog ("our search is super
+  // slow here").
+  const quickIndex = useMemo(
+    () =>
+      modelsNeeded
+        ? new ModelSearchIndex(
+            quickSearchable,
+            (entry) => choicesFor(entry, lang),
+            (entry) => entry.name,
+          )
+        : undefined,
+    [modelsNeeded, quickSearchable, lang],
+  );
   /// The compact menu's search: the full picker's search over the menu's harnesses. Rows name their
   /// harness when the menu has a rail, and carry the typed effort and fast mode ("gpt high fast") into the pick.
-  const quickSearch = (text: string, typed = parseQuery(text, vocabulary)): QuickModel[] => {
-    // The chat's own harness once started, else every one the rail offers.
-    const searchable = harnesses.filter(
-      (entry) =>
-        entry.pickable &&
-        !blockedProfile(entry) &&
-        entry.folder?.state !== "needs-enable" &&
-        // An uninstalled harness lists no models, also in search (Lucas 2026-11-25: "we
-        // should not display their models if they are not installed"). Its tab offers Install.
-        !missingHere(entry) &&
-        offered(entry) &&
-        // A harness whose probe failed has stale rows: search skips them unless it runs the chat.
-        (!staleHere(entry) || entry.ids.includes(harness ?? "")),
-    );
-    // Harnesses set up here first, then those a pick signs in first.
-    const rank = (entry: HarnessChoice) => (needsSetup(entry) ? 1 : 0);
-    const found = searchModels(searchable, typed, lang);
-    // The words the matches were found by: all of them, unless none fit and an effort still being
-    // typed waited (matchingModels).
-    const words =
-      typed.typing && found[0] && !fitsQuery(found[0].model, found[0].entry.name, typed)
-        ? settledWords(typed)
-        : typed.words;
-    // A model several providers serve is one match, at its best-ranked provider's row.
-    const groupOf = new Map<ModelChoice, ModelChoice>();
-    for (const entry of new Set(found.map((match) => match.entry))) {
-      const matches = found.filter((match) => match.entry === entry).map((match) => match.model);
-      for (const group of groupChoices(matches, entry.ids.includes(harness ?? "") ? props.model : undefined))
-        for (const member of group.offers ?? [group])
-          groupOf.set(
-            matches.find((match) => match.id === member.id)!,
-            group,
-          );
-    }
-    const seen = new Set<ModelChoice>();
-    const rows = found.flatMap(({ model: match, entry }) => {
-      const model = groupOf.get(match) ?? match;
-      if (seen.has(model)) return [];
-      seen.add(model);
-      const effort = modelEffort(model, typed.effort);
-      // The menu heads each harness's matches with its name; one a pick signs in first says so.
-      const setup = signInNoteFor(entry);
-      const hint = [model.provider, effort, typed.fast ? fastText : undefined, setup].filter(Boolean).join(" · ");
-      const row = quickRow(entry.id, model);
-      return [
-        {
-          ...row,
-          ...(!harnessFixed ? { harness: entry.name } : {}),
-          ...(hint ? { hint } : {}),
-          ...(rank(entry) > 0 ? { rank: rank(entry) } : {}),
-          ...(setup ? { setupNote: setup } : {}),
-          ...(effort ? { effort } : {}),
-          ...(typed.fast ? { fast: true } : {}),
-          match: matchStrength(model.name, words),
-        },
-      ];
-    });
-    // Each harness's stronger matches first, then a line's higher versions (modelRank.ts).
-    return [
-      ...newestFirstBySection(
-        rows,
-        (row) => row.family,
-        choiceName,
-        (row) => row.match,
-      ),
-    ];
-  };
+  // What a search row reads besides the match: a new search (and a new set of kept rows) when one changes.
+  // Each harness's models grouped once (choiceClasses) with the index, so a key groups only the
+  // classes it lists part of.
+  const quickClasses = useMemo(
+    () =>
+      modelsNeeded
+        ? new Map(
+            quickSearchable.map((entry) => [
+              entry,
+              choiceClasses(
+                choicesFor(entry, lang),
+                entry.ids.includes(harness ?? "") ? props.model : undefined,
+                groupedFor(entry, entry.ids.includes(harness ?? "") ? props.model : undefined, lang),
+              ),
+            ]),
+          )
+        : undefined,
+    [modelsNeeded, quickSearchable, lang, harness, props.model],
+  );
+  const quickRowReads = useMemo<QuickRowReads>(
+    () => ({ harness, model: props.model, harnessFixed, fastText, signInNoteFor, needsSetup, classes: quickClasses }),
+    [harness, props.model, harnessFixed, fastText, signInNoteFor, needsSetup, quickClasses],
+  );
+  const quickMatches = useCallback(
+    (typed: ParsedQuery) =>
+      // A command typed before the menu first opened has no index yet: it makes one for itself.
+      (
+        quickIndex ??
+        new ModelSearchIndex(
+          quickSearchable,
+          (entry) => choicesFor(entry, lang),
+          (entry) => entry.name,
+        )
+      ).matches(typed),
+    [quickIndex, quickSearchable, lang],
+  );
+  const quickSearch = useCallback(
+    // In catalog order: the rows are grouped by provider, then ordered once (quickSearchRows).
+    (text: string, typed = parseQuery(text, vocabulary)): QuickModel[] =>
+      quickSearchRows(quickMatches(typed), typed, quickRowReads),
+    [quickMatches, vocabulary, quickRowReads],
+  );
+  // The columns menu's search: each harness's rows made only when the menu reads them.
+  const quickSearchSectionsOf = useCallback(
+    (text: string) => {
+      const typed = parseQuery(text, vocabulary);
+      return quickSearchSections(quickMatches(typed), typed, quickRowReads);
+    },
+    [quickMatches, vocabulary, quickRowReads],
+  );
   // The compact menu's rail (Leo 2026-10-18): Starred if any model is starred, then each startable
   // harness with numbered top models and the rest under More models.
   const pickerStyle = useModelPickerStyle();
@@ -2094,7 +2060,7 @@ export function ModelPicker(props: ModelPickerProps) {
                 onModelEffort: (id, effort) => {
                   if (chipEntry) pickQuickToPrompt({ id, name: id, family: chipEntry.id, effort });
                 },
-                search: { find: quickSearch, pick: pickQuickToPrompt },
+                search: { find: quickSearch, sections: quickSearchSectionsOf, pick: pickQuickToPrompt },
                 ...(quickFamilies
                   ? {
                       families: {

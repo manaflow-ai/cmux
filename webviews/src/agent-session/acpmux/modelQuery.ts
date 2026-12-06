@@ -4,6 +4,8 @@
 // match a model by its name, its id or its harness name, punctuation and spaces aside. Typing searches every harness at once; a pick lands the model with the effort and the fast
 // mode the query named.
 
+import { nameForms } from "./modelRank";
+
 /// The efforts a word may name, in the order the agents list them. A catalog's own effort ids
 /// join these (`effortWords`), so a harness with other names still matches.
 const KNOWN_EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
@@ -23,8 +25,12 @@ const EFFORT_ALIASES: Readonly<Record<string, string>> = {
   maximum: "max",
 };
 
-/// A word or name with only its letters and digits ("Opus 5.5" and "claude-opus-5-5" read "opus55").
-const compact = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+/// A word or name with only its letters and digits ("Opus 5.5" and "claude-opus-5-5" read "opus55"), as one
+/// string: a `replace` of what is not a letter or digit joins the pieces it keeps as a chain of strings, one
+/// link a piece, which a kept search key holds as it is (cmux#74194: a router's thousands of keys held more
+/// links than letters).
+const LETTERS_AND_DIGITS = /[\p{L}\p{N}]+/gu;
+const compact = (text: string) => (text.toLowerCase().match(LETTERS_AND_DIGITS) ?? []).join("");
 
 export type ParsedQuery = {
   /// The words a model must match (name, id or harness name), lowercased.
@@ -46,7 +52,18 @@ export function effortWords(models: Iterable<{ efforts?: string[] }>): Set<strin
   return words;
 }
 
+/// The last query parsed, by its text and efforts: a key parses its text in several places (the menu's
+/// search, its sections, the list), and the same text gives the same words (read, never changed).
+let lastParsed: { query: string; efforts: ReadonlySet<string>; parsed: ParsedQuery } | undefined;
+
 export function parseQuery(query: string, efforts: ReadonlySet<string>): ParsedQuery {
+  if (lastParsed?.query === query && lastParsed.efforts === efforts) return lastParsed.parsed;
+  const parsed = parseQueryNow(query, efforts);
+  lastParsed = { query, efforts, parsed };
+  return parsed;
+}
+
+function parseQueryNow(query: string, efforts: ReadonlySet<string>): ParsedQuery {
   const parsed: ParsedQuery = { words: [] };
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const typing = typingWords(query, words, efforts);
@@ -107,15 +124,29 @@ export function matchingModels<Model>(
 
 export type QueryModel = { id: string; name: string; efforts?: string[]; fast?: boolean };
 
-/// What a query matches a model against: its name, id and harness name, lowercased (`text`) and
-/// with only their letters and digits (`flat`). A search index (modelSearch.ts) makes these once per
-/// catalog, so a typed key reads them rather than making them again for every model.
-export type SearchKeys = { text: string; flat: string };
+/// What a query matches a model against: its name and id, lowercased (`text`) and with only their letters
+/// and digits (`flat`), and its harness's name the same two ways (`harness`, one object a harness's models
+/// share). A search index (modelSearch.ts) makes these once per catalog, so a typed key reads them rather
+/// than making them again for every model. A query word holds no space, so it matches inside one of these
+/// or none: the name and id are one text, the id left out when it is the name (a router's models), and the
+/// harness name is read from its own (cmux#74194: three names in one string for each of a router's
+/// thousands of models held more of the page's memory than the models, and brought a collection on a key).
+export type SearchKeys = { text: string; flat: string; harness: HarnessKeys };
+export type HarnessKeys = { text: string; flat: string };
 
-export function searchKeys(model: QueryModel, harnessName: string): SearchKeys {
+export function harnessKeys(harnessName: string): HarnessKeys {
+  return { text: harnessName.toLowerCase(), flat: compact(harnessName) };
+}
+
+export function searchKeys(model: QueryModel, harness: HarnessKeys): SearchKeys {
+  // The name's two forms are the ones the picker ranks it by (modelRank.ts), held once per name.
+  const { text: name, flatName } = nameForms(model.name);
+  const id = model.id.toLowerCase();
+  const flatId = id === name ? flatName : compact(model.id);
   return {
-    text: `${model.name} ${model.id} ${harnessName}`.toLowerCase(),
-    flat: `${compact(model.name)} ${compact(model.id)} ${compact(harnessName)}`,
+    text: id === name ? name : `${name} ${id}`,
+    flat: flatId === flatName ? flatName : `${flatName} ${flatId}`,
+    harness,
   };
 }
 
@@ -144,7 +175,8 @@ export function fitsKeys(
   for (let index = 0; index < query.words.length; index += 1) {
     const word = query.words[index]!;
     const flatWord = flatWords[index]!;
-    if (keys.text.includes(word) || (flatWord !== "" && keys.flat.includes(flatWord))) continue;
+    if (keys.text.includes(word) || keys.harness.text.includes(word)) continue;
+    if (flatWord !== "" && (keys.flat.includes(flatWord) || keys.harness.flat.includes(flatWord))) continue;
     // A family followed by a version ("astra-6.2") also names "gpt-6.2-astra".
     const reversed = FAMILY_VERSION.exec(word);
     if (!reversed) return false;
@@ -160,7 +192,7 @@ export function fitsKeys(
 /// Whether `model` of `harnessName` fits the query: every word in its name, id or harness name;
 /// the named effort among its efforts and fast mode among its options, when the catalog lists them.
 export function fitsQuery(model: QueryModel, harnessName: string, query: ParsedQuery): boolean {
-  return fitsKeys(searchKeys(model, harnessName), model, query, queryFlatWords(query));
+  return fitsKeys(searchKeys(model, harnessKeys(harnessName)), model, query, queryFlatWords(query));
 }
 
 /// Whether every model `next` fits also fits `previous`, so `next`'s matches are among

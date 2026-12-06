@@ -1234,6 +1234,40 @@ test("searchGroups: a family's routes share one heading and list a model once", 
   ]);
 });
 
+// cmux#74194: the compact menu makes a group's rows only when it draws them (searchSectionGroups,
+// searchModelList). Read whole, its groups are searchGroups': the same headings, sizes, rows and order.
+test("search groups made on read list what searchGroups lists", async () => {
+  const { searchGroups, searchSectionGroups, searchModelList, sectionsOfRows } = await import("./quickModelMenuModel");
+  const found: QuickModel[] = [
+    { id: "opus", name: "Opus 4", family: "claude-sr2", match: 2 },
+    { id: "opus-5", name: "Opus 5", family: "claude-sr2", match: 2 },
+    { id: "opus", name: "Opus 4", family: "claude", match: 2 },
+    { id: "haiku", name: "Haiku 4", family: "claude", match: 1 },
+    { id: "sol", name: "Sol", family: "codex-app-server", rank: 1, setupNote: "Sign in" },
+    { id: "pro", name: "Pro", family: "gemini", harness: "Gemini" },
+  ];
+  const eager = searchGroups(found, familyRail, "claude");
+  const lazy = searchSectionGroups(sectionsOfRows(found), familyRail, "claude");
+  const read = (groups: readonly { id: string; name: string; note?: string; rows: readonly QuickModel[] }[]) =>
+    groups.map((group) => [group.id, group.name, group.note, group.rows.map((row) => `${row.family}/${row.id}`)]);
+  expect(lazy.map((group) => group.made(0))).toEqual(lazy.map(() => undefined));
+  expect(lazy.map((group) => group.size)).toEqual(eager.map((group) => group.rows.length));
+  expect(read(lazy.map((group) => ({ ...group, rows: group.rows() })))).toEqual(read(eager));
+  // The list reads a group's rows only for an entry of it: the headings and the count read none.
+  const groups = searchSectionGroups(sectionsOfRows([...found]), familyRail, "claude");
+  const list = searchModelList(groups);
+  expect(list.count).toBe(eager.length + found.length - 1);
+  expect([...Array(list.count).keys()].filter((index) => list.heading(index)).length).toBe(eager.length);
+  // An entry's kind changes only at a break (ListWindow `estimateBreaks`): a heading and the row after it.
+  const breaks = new Set(list.estimateBreaks());
+  for (let index = 1; index < list.count; index++)
+    if (list.heading(index) !== list.heading(index - 1)) expect(breaks.has(index), `entry ${index}`).toBe(true);
+  expect(groups.map((group) => group.made(0))).toEqual(groups.map(() => undefined));
+  const first = eager[0]!.rows[0]!;
+  expect(list.key(1)).toBe(`${first.family}\u0000${first.id}`);
+  expect(groups.map((group) => group.made(0) !== undefined)).toEqual(groups.map((_, at) => at === 0));
+});
+
 test("the symbols row draws one tab per family and the Account row switches its route", async () => {
   const container = installDom();
   await loadQuickModelMenu();

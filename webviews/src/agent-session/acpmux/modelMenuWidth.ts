@@ -112,16 +112,50 @@ export function menuNameFont(list: HTMLElement | null): string {
 /// the row's star check (QuickModelColumns markStarRooms) reads this. The box's own width without a canvas.
 export function nameLineWidth(name: HTMLElement): number {
   const style = name.ownerDocument.defaultView?.getComputedStyle(name);
-  const canvas = canvasOf(name.ownerDocument);
+  const measure = textMeasureOf(name.ownerDocument);
+  if (!measure || !style) return name.scrollWidth;
+  const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  return Math.max(name.scrollWidth, measure.width(font, name.textContent ?? ""));
+}
+
+/// Text widths by font and text, from one document's canvas: each key draws other rows, and their names
+/// were measured before (a font set and a text measured per row took a key's millisecond). A font that
+/// finishes loading changes widths, so the widths start over then.
+type TextMeasure = { width(font: string, text: string): number };
+const WIDTHS_KEPT = 5_000;
+const textMeasures = new WeakMap<Document, TextMeasure | null>();
+function textMeasureOf(doc: Document): TextMeasure | null {
+  const known = textMeasures.get(doc);
+  if (known !== undefined) return known;
   let context: CanvasRenderingContext2D | null = null;
   try {
-    context = canvas.getContext("2d");
+    context = canvasOf(doc).getContext("2d");
   } catch {
     context = null;
   }
-  if (!context || !style) return name.scrollWidth;
-  context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-  return Math.max(name.scrollWidth, Math.ceil(context.measureText(name.textContent ?? "").width));
+  if (!context) {
+    textMeasures.set(doc, null);
+    return null;
+  }
+  const widths = new Map<string, number>();
+  doc.fonts?.addEventListener?.("loadingdone", () => widths.clear());
+  const measure: TextMeasure = {
+    width(font, text) {
+      const key = `${font}\u0000${text}`;
+      let width = widths.get(key);
+      if (width === undefined) {
+        // The canvas is the document's one (canvasOf), and the menu's other measures set its font too:
+        // set on every miss, never assumed from the last one set here.
+        context.font = font;
+        width = Math.ceil(context.measureText(text).width);
+        if (widths.size >= WIDTHS_KEPT) widths.clear();
+        widths.set(key, width);
+      }
+      return width;
+    },
+  };
+  textMeasures.set(doc, measure);
+  return measure;
 }
 
 /// One row the effort column can show: its label and the mark after it (a level's or provider's check,
@@ -268,6 +302,53 @@ export function tuneMetrics(tune: HTMLElement | null | undefined): TuneMetrics |
   };
 }
 
+/// The widest of `texts` on `context`'s font, in px, measuring only the texts that could be it. A text is
+/// at most as wide as its characters measured apart, added (kerning and ligatures draw letters closer; a
+/// little room is left for a font that draws a pair apart): texts are measured widest bound first, until
+/// the next bound is under the widest measured. Blink keeps every text a canvas that never draws measured
+/// (measureContext.ts), so measuring every model name of a router's thousands held 6 MB of the page and
+/// brought a collection on a key of the search (cmux#74194); the widest is among the first few measured.
+export function widestText(
+  context: { measureText(text: string): { width: number } },
+  texts: readonly string[],
+): number {
+  const ascii = new Float64Array(128).fill(-1);
+  const other = new Map<number, number>();
+  const charWidth = (code: number) => {
+    let width = code < 128 ? ascii[code]! : (other.get(code) ?? -1);
+    if (width < 0) {
+      width = context.measureText(String.fromCharCode(code)).width;
+      if (code < 128) ascii[code] = width;
+      else other.set(code, width);
+    }
+    return width;
+  };
+  const bounds = new Float64Array(texts.length);
+  for (let index = 0; index < texts.length; index++) {
+    const text = texts[index]!;
+    let sum = 0;
+    let plain = true;
+    for (let at = 0; at < text.length; at++) {
+      const code = text.charCodeAt(at);
+      // Past Latin and Greek (combining marks, other scripts, surrogate pairs), a character's own width
+      // bounds no shaped text: such a name is measured whole.
+      if (code >= 0x0300) {
+        plain = false;
+        break;
+      }
+      sum += charWidth(code);
+    }
+    bounds[index] = plain ? sum * 1.02 + 2 : Number.POSITIVE_INFINITY;
+  }
+  const order = Array.from({ length: texts.length }, (_, index) => index).sort((a, b) => bounds[b]! - bounds[a]!);
+  let longest = 0;
+  for (const index of order) {
+    if (bounds[index]! <= longest) break;
+    longest = Math.max(longest, context.measureText(texts[index]!).width);
+  }
+  return longest;
+}
+
 /// The menu's default width, in px: the rail, a models column that fits the longest of `names` on
 /// one line, then the effort column at `settings` (effortColumnWidth), else at its drawn width.
 /// `list` is a rendered models column with a
@@ -295,8 +376,7 @@ export function naturalMenuWidth(
   const font = menuNameFont(list);
   if (!font) return undefined;
   context.font = font;
-  let longest = 0;
-  for (const each of names) longest = Math.max(longest, context.measureText(each).width);
+  const longest = widestText(context, names);
   const view = doc.defaultView;
   const columns = (view?.getComputedStyle(lists).gridTemplateColumns ?? "").split(" ");
   const sides = (view?.getComputedStyle(body).gridTemplateColumns ?? "").split(" ");

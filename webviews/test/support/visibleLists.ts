@@ -27,6 +27,18 @@ export interface StepNumbers {
   steps: number;
 }
 
+export interface KeyNumbers {
+  /** Main-thread milliseconds per key, in the order typed. */
+  ms: number[];
+  p50: number;
+  p95: number;
+  max: number;
+  /** Keys after which the field's text was not what the keys so far typed (a dropped or reordered letter). */
+  wrongText: { key: number; want: string; got: string }[];
+  /** Each key's milliseconds of script, style and layout (of `ms`), so a slow key names its cost. */
+  parts: { script: number; style: number; layout: number }[];
+}
+
 /** Row renders from mounting a case through two frames after: in all, and in the one commit with
  * the most (a list that mounted every row for one commit before windowing them shows it here). */
 export interface MountCounts {
@@ -42,6 +54,9 @@ export interface VisibleListOpen {
   /** Mounted rows and the DOM nodes under the list. */
   counts(): Promise<{ rows: number; domNodes: number }>;
   measure(step: VisibleStep, steps?: number): Promise<StepNumbers>;
+  /** Each key of the case's typing step in turn: its main-thread milliseconds (the key and the two
+   * frames after it) and the field's text after it, against the text the keys so far make. */
+  measureKeys(steps?: number): Promise<KeyNumbers>;
   close(): Promise<void>;
 }
 
@@ -92,16 +107,22 @@ export async function startVisibleLists(): Promise<VisibleListsServer> {
       // The page's chunks are relative to it (`./chunks/...`): it is served at the root.
       await page.goto(`http://127.0.0.1:${statics.port}/?case=${caseName}&n=${n}`);
       await page.waitForFunction(() => "__visibleList" in window);
-      const { rowSelector, rowComponents, mountCounts } = await page.evaluate(
+      const { rowSelector, rowComponents, keys, mountCounts } = await page.evaluate(
         () =>
           (
             window as unknown as {
               __visibleList: {
-                ready: Promise<{ rowSelector: string; rowComponents: string[]; mountCounts: MountCounts }>;
+                ready: Promise<{
+                  rowSelector: string;
+                  rowComponents: string[];
+                  keys?: string[];
+                  mountCounts: MountCounts;
+                }>;
               };
             }
           ).__visibleList.ready,
       );
+      const typed = keys ?? [...TYPED.split(""), ...TYPED.split("").map(() => "Backspace")];
       if (errors.length) throw new Error(errors.join("\n"));
       await frames(page);
       const cdp = await page.context().newCDPSession(page);
@@ -114,9 +135,13 @@ export async function startVisibleLists(): Promise<VisibleListsServer> {
             const controls = (window as unknown as { __visibleListControls: { list(): HTMLElement } })
               .__visibleListControls;
             const list = controls.list();
-            return { rows: list.querySelectorAll(selector).length, domNodes: list.querySelectorAll("*").length };
+            return {
+              rows: list.querySelectorAll(selector).length,
+              domNodes: list.querySelectorAll("*").length,
+            };
           }, rowSelector),
-        measure: (step, steps = 20) => measure(page, cdp, step, steps, rowSelector, rowComponents),
+        measure: (step, steps = 20) => measure(page, cdp, step, steps, rowSelector, rowComponents, typed),
+        measureKeys: (steps = 24) => measureKeys(page, cdp, steps, typed),
         close: () => page.close(),
       };
     },
@@ -133,19 +158,29 @@ export const frames = (page: Page) =>
   page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
 async function taskSeconds(cdp: CDPSession): Promise<number> {
+  return (await mainThread(cdp)).task;
+}
+
+/** The renderer's main-thread seconds so far: in all, and its script, style and layout. */
+async function mainThread(cdp: CDPSession) {
   const { metrics } = await cdp.send("Performance.getMetrics");
-  return metrics.find((metric) => metric.name === "TaskDuration")?.value ?? 0;
+  const read = (name: string) => metrics.find((metric) => metric.name === name)?.value ?? 0;
+  return {
+    task: read("TaskDuration"),
+    script: read("ScriptDuration"),
+    style: read("RecalcStyleDuration"),
+    layout: read("LayoutDuration"),
+  };
 }
 
 const TYPED = "item 0123";
 
-async function doStep(page: Page, step: VisibleStep, index: number, rowSelector: string) {
+async function doStep(page: Page, step: VisibleStep, index: number, rowSelector: string, keys: readonly string[]) {
   switch (step) {
     case "type": {
       // Type the query, then take it back: every step is one key. Steps count from 1, so the first
       // step types the query's first key.
-      const forward = (index - 1) % (TYPED.length * 2);
-      await page.keyboard.press(forward < TYPED.length ? TYPED[forward]! : "Backspace");
+      await page.keyboard.press(keys[(index - 1) % keys.length]!);
       return;
     }
     case "scroll":
@@ -200,6 +235,7 @@ async function measure(
   steps: number,
   rowSelector: string,
   rowComponents: readonly string[],
+  keys: readonly string[],
 ): Promise<StepNumbers> {
   if (step === "type")
     await page.evaluate(() =>
@@ -208,7 +244,7 @@ async function measure(
         .focus(),
     );
   // A step that only places the pointer first, so hover steps move from row to row.
-  if (step === "hover") await doStep(page, step, 0, rowSelector);
+  if (step === "hover") await doStep(page, step, 0, rowSelector, keys);
   await frames(page);
   // Counting pass.
   const renders: number[] = [];
@@ -216,13 +252,15 @@ async function measure(
     await page.evaluate(() =>
       (window as unknown as { __visibleList: { renderCounts: { start(): void } } }).__visibleList.renderCounts.start(),
     );
-    await doStep(page, step, index, rowSelector);
+    await doStep(page, step, index, rowSelector, keys);
     await frames(page);
     renders.push(
       await page.evaluate((names) => {
         const counts = (
           window as unknown as {
-            __visibleList: { renderCounts: { stop(): void; read(names: readonly string[]): { renders: number } } };
+            __visibleList: {
+              renderCounts: { stop(): void; read(names: readonly string[]): { renders: number } };
+            };
           }
         ).__visibleList.renderCounts;
         counts.stop();
@@ -234,7 +272,7 @@ async function measure(
   const times: number[] = [];
   for (let index = steps + 1; index <= steps * 2; index++) {
     const before = await taskSeconds(cdp);
-    await doStep(page, step, index, rowSelector);
+    await doStep(page, step, index, rowSelector, keys);
     await frames(page);
     times.push((await taskSeconds(cdp)) - before);
   }
@@ -250,3 +288,54 @@ async function measure(
 }
 
 const round = (value: number) => Math.round(value * 10) / 10;
+
+/** The text `keys` leave in an empty field: letters append, Backspace removes the last. */
+function textAfter(keys: readonly string[]): string {
+  let text = "";
+  for (const key of keys) text = key === "Backspace" ? text.slice(0, -1) : key.length === 1 ? text + key : text;
+  return text;
+}
+
+async function measureKeys(page: Page, cdp: CDPSession, steps: number, keys: readonly string[]): Promise<KeyNumbers> {
+  const field = () =>
+    page.evaluate(() => {
+      const input = (
+        window as unknown as { __visibleListControls: { filter?(): HTMLElement } }
+      ).__visibleListControls.filter?.() as HTMLInputElement | undefined;
+      input?.focus();
+      return input?.value ?? "";
+    });
+  await field();
+  await frames(page);
+  const ms: number[] = [];
+  const wrongText: KeyNumbers["wrongText"] = [];
+  const parts: KeyNumbers["parts"] = [];
+  const pressed: string[] = [];
+  for (let index = 0; index < steps; index++) {
+    const key = keys[index % keys.length]!;
+    const before = await mainThread(cdp);
+    await page.keyboard.press(key);
+    await frames(page);
+    const after = await mainThread(cdp);
+    ms.push((after.task - before.task) * 1000);
+    parts.push({
+      script: round((after.script - before.script) * 1000),
+      style: round((after.style - before.style) * 1000),
+      layout: round((after.layout - before.layout) * 1000),
+    });
+    pressed.push(key);
+    const want = textAfter(pressed);
+    const got = await field();
+    if (got !== want) wrongText.push({ key: index, want, got });
+  }
+  const sorted = [...ms].sort((a, b) => a - b);
+  const at = (quantile: number) => sorted[Math.min(sorted.length - 1, Math.ceil(quantile * sorted.length) - 1)] ?? 0;
+  return {
+    ms: ms.map(round),
+    p50: round(at(0.5)),
+    p95: round(at(0.95)),
+    max: round(sorted.at(-1) ?? 0),
+    wrongText,
+    parts,
+  };
+}
