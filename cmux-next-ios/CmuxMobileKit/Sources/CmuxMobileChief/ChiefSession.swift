@@ -190,7 +190,10 @@ public final class ChiefSession {
         backgroundObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.store.saveTranscript() }
+            MainActor.assumeIsolated {
+                self?.store.saveTranscript()
+                self?.keepSeen()
+            }
         }
         #endif
     }
@@ -256,6 +259,7 @@ public final class ChiefSession {
         store.sendOutbox = nil
         // What the old store shows now is what a later store shows first.
         store.saveTranscript()
+        keepSeen()
         store.stop()
         if let identity, identity != self.identity {
             self.identity = identity
@@ -637,7 +641,11 @@ public final class ChiefSession {
     /// never marks the Cloud Chief's messages seen, nor the reverse.
     @ObservationIgnored public var isVisible = false {
         // The list is on screen again: it shows the newest message now.
-        didSet { if !isVisible, oldValue { publishList() } }
+        didSet {
+            guard !isVisible, oldValue else { return }
+            keepSeen()
+            publishList()
+        }
     }
 
     // MARK: What the conversations list shows
@@ -647,6 +655,10 @@ public final class ChiefSession {
     /// The newest message seen in the open conversation, now; `seenMessageID` follows it.
     @ObservationIgnored private var seenNow: String?
     @ObservationIgnored private var listPublishTask: Task<Void, Never>?
+    @ObservationIgnored private var keepSeenTask: Task<Void, Never>?
+    /// How long after the newest message seen in the open conversation it is written down for
+    /// the next launch (``keepSeenSoon()``).
+    @ObservationIgnored var keepSeenDelay: Duration = .seconds(1)
     @ObservationIgnored private var listPublishedAt: ContinuousClock.Instant?
     /// While the conversation is on screen, the list hears of a new message this long after it
     /// arrived, so the list's update is not in the frame that shows the message.
@@ -675,6 +687,32 @@ public final class ChiefSession {
             self.listPublishTask = nil
             self.publishList()
         }
+    }
+
+    /// Writes the newest message seen in the open conversation down for the next launch, once
+    /// messages have stopped arriving for ``keepSeenDelay``; at once when the conversation leaves
+    /// the screen or the app the foreground (``keepSeen()``).
+    ///
+    /// It was written for every arriving message. A write to UserDefaults tells everything that
+    /// follows the defaults: the settings store and each `@AppStorage` under a dotted key (the
+    /// developer switches the root views read), so SwiftUI drew the whole app again under the
+    /// open conversation, about 18 ms of main thread for each burst of messages: 50 to 70% of the
+    /// busy time of every phase of the Chief bench in which messages arrive.
+    private func keepSeenSoon() {
+        keepSeenTask?.cancel()
+        let wait = keepSeenDelay
+        keepSeenTask = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard let self, !Task.isCancelled else { return }
+            self.keepSeen()
+        }
+    }
+
+    private func keepSeen() {
+        keepSeenTask?.cancel()
+        keepSeenTask = nil
+        guard let seen = seenNow, let id = conversationID, preferences.seenMessageID(id) != seen else { return }
+        preferences.setSeenMessageID(seen, id)
     }
 
     private func publishList() {
@@ -805,9 +843,7 @@ public final class ChiefSession {
         // list again for every message, and for a moment call the message before it unseen.
         if isVisible, seenNow != newest?.id {
             seenNow = newest?.id
-            if let seen = seenNow, let id = conversationID, preferences.seenMessageID(id) != seen {
-                preferences.setSeenMessageID(seen, id)
-            }
+            keepSeenSoon()
         }
         publishListSoon()
         let typing = store.typingParticipantIDs.contains(identity.chiefID)
