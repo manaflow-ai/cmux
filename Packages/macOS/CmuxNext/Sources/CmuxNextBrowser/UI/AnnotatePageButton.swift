@@ -24,8 +24,19 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
 
     private let density = DensityBinding()
 
-    private func applyImage(size: CGFloat = OmnibarStyle.starIconSize) {
-        image.glyph = NSImage.icon(.computeruseClick, size: size)
+    /// The pointer's ink over its drawing side, measured in the app at 2x (2026-12-05): 16 pt of ink beside a star
+    /// of 15 pt, at 0.83 of the star's side.
+    static let inkRatio: CGFloat = 17.5 / 24
+    /// The pointer's share of the star's drawing side. Drawn at the star's side the pointer stood about 2 px taller
+    /// than the star beside it (Lucas 2026-12-05: "make this click icon a bit smaller"): the star's ink is
+    /// `OmnibarMetrics.starInkRatio` of its side. At this share the two inks are one height.
+    static let sideShare: CGFloat = OmnibarMetrics.starInkRatio / inkRatio
+
+    /// The pointer's drawing side for a star of `star`, on half points.
+    static func side(star: CGFloat) -> CGFloat { (star * sideShare * 2).rounded() / 2 }
+
+    private func applyImage(star: CGFloat = OmnibarStyle.starIconSize) {
+        image.glyph = NSImage.icon(.computeruseClick, size: Self.side(star: star))
     }
 
     override init(frame: NSRect) {
@@ -46,7 +57,7 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
         setAccessibilityIdentifier("cmux.browser.annotatePage")
         toolTip = Strings.toolbarDesignMode
         hover = PointerHover(self) { [weak self] _ in self?.paintFill(animated: true) }
-        density.update { [weak self] in self?.applyImage(size: OmnibarStyle.starIconSize) }
+        density.update { [weak self] in self?.applyImage(star: OmnibarStyle.starIconSize) }
         density.start()
     }
 

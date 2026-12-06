@@ -45883,6 +45883,93 @@
     },
     {
       "arguments" : [
+
+      ],
+      "category" : "terminal",
+      "cliName" : "action terminal-connected-devices",
+      "computed" : {
+        "canonical_action_id" : "terminal.connectedDevices",
+        "cli" : false,
+        "default_aliases" : [
+
+        ],
+        "is_palette_visible" : true,
+        "palette_family" : null,
+        "palette_suggestion_rank" : null,
+        "palette_tier" : "standard"
+      },
+      "defaultChord" : null,
+      "defaultShortcut" : null,
+      "description" : null,
+      "focuses" : false,
+      "group" : "TerminalActionCatalog",
+      "hint" : null,
+      "id" : "terminal.connectedDevices",
+      "isDebugOnly" : false,
+      "isDestructive" : false,
+      "isGlobalHotKey" : false,
+      "isPersonOnly" : false,
+      "keywords" : [
+        "iphone",
+        "phone",
+        "ipad",
+        "device",
+        "devices",
+        "connected",
+        "shared",
+        "size",
+        "sizing",
+        "resize",
+        "dimensions",
+        "columns",
+        "rows",
+        "grid",
+        "take over"
+      ],
+      "mainMenu" : null,
+      "opensWorkspaceContent" : false,
+      "paletteTarget" : null,
+      "paletteTargetSource" : null,
+      "requires" : [
+
+      ],
+      "shortcutFamily" : null,
+      "shortcutLabel" : null,
+      "startsTerminal" : false,
+      "surfacePlan" : {
+        "cli" : {
+          "exempt" : "guiOnly"
+        },
+        "contextMenuExemption" : null,
+        "contextMenus" : [
+          {
+            "context" : "tab",
+            "folder" : null,
+            "group" : "identity",
+            "label" : null,
+            "parent" : null,
+            "rank" : 592,
+            "style" : "item"
+          }
+        ],
+        "mcpExemption" : null,
+        "palette" : "offered"
+      },
+      "surfaces" : [
+        "palette",
+        "contextMenu"
+      ],
+      "symbol" : "iphone",
+      "targets" : [
+        "tab"
+      ],
+      "title" : "Connected Devices…",
+      "waitsForKeyedCreate" : false,
+      "waitsForPerson" : false,
+      "waitsForResult" : false
+    },
+    {
+      "arguments" : [
         {
           "isAskedInPalette" : false,
           "isRequired" : false,
@@ -49225,82 +49312,6 @@
         "pane"
       ],
       "title" : "Toggle Browser Design Mode",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "browser",
-      "cliName" : "browser toggle-react-grab",
-      "computed" : {
-        "canonical_action_id" : "toggleReactGrab",
-        "cli" : false,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "niche"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "BrowserActionCatalog",
-      "hint" : null,
-      "id" : "toggleReactGrab",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "browser",
-        "react",
-        "inspect"
-      ],
-      "mainMenu" : "view",
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-        "browserFocused"
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : {
-          "exempt" : "guiOnly"
-        },
-        "contextMenuExemption" : null,
-        "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : "options",
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 2,
-            "style" : "item"
-          }
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette",
-        "keyboard",
-        "menu"
-      ],
-      "symbol" : "hand.point.up.left",
-      "targets" : [
-        "pane"
-      ],
-      "title" : "Toggle React Grab",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -132936,7 +132947,6 @@
       "tabs.overflow.scroll",
       "tabs.overflow.shrink",
       "taskManager.killProcess",
-      "toggleReactGrab",
       "updates.installEarlierBuild",
       "updates.rollback",
       "workspace.importClassic",

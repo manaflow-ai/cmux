@@ -128,7 +128,10 @@ done
 # run on plain claude and the refusal is in the report.
 claude_profile=()
 if [[ ",$harness," == *",claude,"* ]]; then
+  # The add needs a model (run 47558204361: "cmux acp: model is required"); the three fill Claude Code's
+  # Opus, Sonnet and Haiku slots, Opus the default.
   if "$cli" acp harness add cmm-claude --example anthropic-endpoint --base-url https://cmux.com/v1/inference \
+      --model claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5 \
       --name "Claude (cmux models)" >"$out/claude-cmux-models.log" 2>&1; then
     claude_profile=(--claude-profile cmm-claude)
     echo "CMM claude runs on cmux models (profile cmm-claude)"
@@ -137,6 +140,10 @@ if [[ ",$harness," == *",claude,"* ]]; then
   fi
 fi
 ready=0; "$side" agents-ready "$name" --timeout 120 2>&1 | tee "$out/agents-ready.log" >&2 || ready=${PIPESTATUS[0]}
+# The installs and the add above race the copy's daemon start: run 47558204361 installed Codex with
+# "daemonReloaded":false and every codex row then failed 'unknown harness "codex"'. Once the daemon is up it
+# reads the harness profiles again, so what was installed is offered.
+echo "CMM harness reload: $("$cli" acp harness reload --json 2>&1 | tail -n 1)"
 if [[ -n "$install_fail" ]]; then
   echo "CMM FAIL rig: $install_fail" | tee "$out/run.log"
   status=3
