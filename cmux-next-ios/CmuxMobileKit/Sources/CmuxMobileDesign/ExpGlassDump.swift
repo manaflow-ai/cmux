@@ -32,6 +32,29 @@ public enum ExpGlassDump {
 
     @MainActor public static func dump(_ window: UIWindow) -> String {
         var out: [String] = []
+        if UserDefaults.standard.integer(forKey: "cmuxExpChain") == 1 {
+            for id in ["terminal.composer.field", "conversation.composer.text", "chat.composer.field"] {
+                guard let field = find(id, in: window) else { continue }
+                out.append("CHAIN \(id)")
+                var view: UIView? = field
+                while let v = view {
+                    let t = v.traitCollection
+                    var line = "  \(NSStringFromClass(type(of: v))) \(fmt(v.convert(v.bounds, to: window)))"
+                    if let g = t.value(forKey: "glassUserInterfaceStyle") { line += " g=\(g)" }
+                    line += " s=\(t.userInterfaceStyle.rawValue)"
+                    if v.overrideUserInterfaceStyle != .unspecified { line += " override=\(v.overrideUserInterfaceStyle.rawValue)" }
+                    let inter = v.interactions.map { NSStringFromClass(type(of: $0 as AnyObject)) }
+                    if !inter.isEmpty { line += " inter=\(inter)" }
+                    if let scroll = v as? UIScrollView {
+                        line += " scroll(bottomHidden=\(scroll.bottomEdgeEffect.isHidden) style=\(scroll.bottomEdgeEffect.style) topHidden=\(scroll.topEdgeEffect.isHidden))"
+                    }
+                    if let vc = v.next as? UIViewController { line += " vc=\(NSStringFromClass(type(of: vc)))" }
+                    out.append(line)
+                    view = v.superview
+                }
+            }
+            return out.joined(separator: "\n")
+        }
         walk(window.layer, window: window, depth: 0, out: &out)
         if out.count > 900 { out = Array(out.prefix(900)) + ["(cut)"] }
         return out.joined(separator: "\n")
@@ -63,6 +86,12 @@ public enum ExpGlassDump {
             if let comp = layer.compositingFilter { out.append("\(String(repeating: " ", count: min(depth, 30)))  cf \(filterText(comp))") }
         }
         for sub in layer.sublayers ?? [] { walk(sub, window: window, depth: depth + 1, out: &out) }
+    }
+
+    @MainActor private static func find(_ id: String, in view: UIView) -> UIView? {
+        if view.accessibilityIdentifier == id { return view }
+        for sub in view.subviews { if let hit = find(id, in: sub) { return hit } }
+        return nil
     }
 
     private static func filterText(_ filter: Any) -> String {

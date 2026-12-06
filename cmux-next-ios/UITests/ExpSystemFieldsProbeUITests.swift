@@ -81,19 +81,28 @@ final class ExpSystemFieldsProbeUITests: XCTestCase {
     func testChatComposerForcedDark() throws { dumpMode = true; try chat(prefix: "chatdark", extra: ["-cmuxExpChatGlass", "3", "-cmuxExpDump", "1"], looks: [("dark", .dark), ("light", .light)]) }
 
     @MainActor
+    func testChainChatChief() throws {
+        dumpMode = true
+        try chat(prefix: "chainchat", extra: ["-cmuxExpDump", "1", "-cmuxExpChain", "1"], looks: [("dark", .dark)])
+        try chief(prefix: "chainchief", extra: ["-cmuxExpDump", "1", "-cmuxExpChain", "1"], looks: [("dark", .dark)])
+        try chief(prefix: "chainchiefnoedge", extra: ["-cmuxExpDump", "1", "-cmuxExpChain", "1", "-cmuxExpChiefEdge", "1"], looks: [("dark", .dark), ("light", .light)])
+        try chat(prefix: "tabchat", extra: [], looks: [("dark", .dark)], demo: "kbd-tab")
+    }
+
+    @MainActor
     func testChiefComposerDump() throws { dumpMode = true; try chief(prefix: "chiefdump", extra: ["-cmuxExpDump", "1"], looks: [("dark", .dark)]) }
 
     @MainActor
     func testChatComposerUIKitGlass() throws { try chat(prefix: "chatuikit", extra: ["-cmuxExpChatGlass", "1"], looks: [("dark", .dark)]) }
 
     @MainActor
-    private func chat(prefix: String, extra: [String], looks: [(String, XCUIDevice.Appearance)]) throws {
+    private func chat(prefix: String, extra: [String], looks: [(String, XCUIDevice.Appearance)], demo: String = "kbd-chat") throws {
         for (look0, appearance) in looks {
             let look = prefix == "chat" ? look0 : look0
             XCUIDevice.shared.appearance = appearance
             let app = XCUIApplication()
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-            app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "kbd-chat"] + extra
+            app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", demo] + extra
             app.launch()
             let field = app.textViews["chat.composer.field"]
             if !field.waitForExistence(timeout: 30) { app.buttons["agentChat.composer.collapsed"].firstMatch.tap() }
