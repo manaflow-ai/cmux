@@ -32,9 +32,9 @@ SCRATCH = tempfile.mkdtemp(prefix="cardshots-")
 BUNDLE = info["CFBundleIdentifier"]
 TAG = BUNDLE.split(".debug.", 1)[1] if ".debug." in BUNDLE else ""
 # The app names its socket from its own identity (CmuxNextControl ControlSocketPath), never the environment.
-SOCKETS = [p for t in dict.fromkeys([TAG, TAG.replace(".", "-")]) for p in (
-    os.path.expanduser(f"~/.local/state/cmux-next/cmux-debug-{t}.sock"), f"/tmp/cmux-debug-{t}.sock")] if TAG \
-    else [os.path.expanduser("~/.local/state/cmux-next/cmux-debug.sock")]
+STATE = os.path.expanduser("~/.local/state/cmux-next")
+SOCKETS = [os.path.join(STATE, f"cmux-debug-{t}.sock") for t in dict.fromkeys([TAG.replace(".", "-"), TAG])] if TAG \
+    else [os.path.join(STATE, "cmux-debug.sock")]
 SOCKET = SOCKETS[0]
 CONFIG = os.path.join(SCRATCH, "cmux.json")
 GHOSTTY = os.path.join(SCRATCH, "ghostty")
