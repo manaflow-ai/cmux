@@ -1063,12 +1063,13 @@ public struct WorkspacesList: View {
         Task { @MainActor in
             // The list applies a filter or fold change on the next turn; the row exists then.
             await Task.yield()
-            // A row outside the pages shown: its page and the ones beside it show first, then one more turn.
+            // A row outside the pages shown: its page and the ones beside it show with the row
+            // in the middle, in one pass of the list (`WorkspacesListController.reveal(_:showing:)`).
             if let page = WorkspacesListPages.page(of: ws.id, in: listRuns(inbox)), !listPages.contains(page) {
-                listPages = max(0, page - 1)..<(page + 2)
-                await Task.yield()
+                listControl.reveal(WorkspacesListModel.rowID(ws.id), showing: max(0, page - 1)..<(page + 2))
+            } else {
+                listControl.reveal(WorkspacesListModel.rowID(ws.id))
             }
-            listControl.reveal(WorkspacesListModel.rowID(ws.id))
         }
     }
 
