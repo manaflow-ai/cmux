@@ -1689,6 +1689,10 @@ name = "swift:CmuxConversationUI"
 paths = ["Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/**"]
 
 [[unit]]
+name = "swift:SQLite3"
+paths = ["Packages/iOS/CmuxConversation/Sources/SQLite3/**"]
+
+[[unit]]
 name = "swift:CmuxConversationCoreTests"
 paths = ["Packages/iOS/CmuxConversation/Tests/CmuxConversationCoreTests/**"]
 tests = ["swift test --package-path Packages/iOS/CmuxConversation --filter CmuxConversationCoreTests"]
@@ -2118,6 +2122,7 @@ paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextFeedClient/**"]
 [[unit]]
 name = "swift:CmuxNextFeedback"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextFeedback/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextFeedbackTests"]
 
 [[unit]]
 name = "swift:CmuxNextFileGrid"
@@ -2421,6 +2426,10 @@ paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextTerminalGeometry/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextTerminalGeometryTests"]
 
 [[unit]]
+name = "swift:CmuxNextTerminalSharing"
+paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextTerminalSharing/**"]
+
+[[unit]]
 name = "swift:CmuxNextUiLayerPreview"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextUiLayerPreview/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextUiLayerPreviewTests"]
@@ -2579,6 +2588,11 @@ tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextDev
 name = "swift:CmuxNextErrorJournalTests"
 paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextErrorJournalTests/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextErrorJournalTests"]
+
+[[unit]]
+name = "swift:CmuxNextFeedbackTests"
+paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextFeedbackTests/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextFeedbackTests"]
 
 [[unit]]
 name = "swift:CmuxNextFilesTests"
@@ -4757,8 +4771,8 @@ dependents = ["cmux-pool-pod", "cmux-tui", "cmux-tui-lib"]
 [[unit]]
 name = "rust:cmux-tui-platform"
 paths = ["cmux-tui/crates/cmux-tui-platform/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui-platform", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-agent-customize -p cmux-supervise-core -p cmux-tui -p cmux-tui-core -p cmux-tui-hooks -p cmux-tui-lib -p cmux-tui-util -p cmux-usage-patterns"]
-dependents = ["acpmux", "cmux-agent-customize", "cmux-supervise-core", "cmux-tui", "cmux-tui-core", "cmux-tui-hooks", "cmux-tui-lib", "cmux-tui-util", "cmux-usage-patterns"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui-platform", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-agent-customize -p cmux-browser-host -p cmux-supervise-core -p cmux-tui -p cmux-tui-core -p cmux-tui-hooks -p cmux-tui-lib -p cmux-tui-util -p cmux-usage-patterns"]
+dependents = ["acpmux", "cmux-agent-customize", "cmux-browser-host", "cmux-supervise-core", "cmux-tui", "cmux-tui-core", "cmux-tui-hooks", "cmux-tui-lib", "cmux-tui-util", "cmux-usage-patterns"]
 
 [[unit]]
 name = "rust:cmux-tui-remote-access"
@@ -5990,6 +6004,10 @@ name = "scripts:perf-bench"
 paths = ["scripts/perf-bench/**"]
 
 [[unit]]
+name = "scripts:profanity"
+paths = ["scripts/profanity/**"]
+
+[[unit]]
 name = "scripts:react-doctor"
 paths = ["scripts/react-doctor/**"]
 
@@ -6183,6 +6201,10 @@ name = "tests:fixtures"
 paths = ["tests/fixtures/**"]
 
 [[unit]]
+name = "tests:intree-windows"
+paths = ["tests/intree-windows/**"]
+
+[[unit]]
 name = "tests:passkeys"
 paths = ["tests/passkeys/**"]
 
@@ -6329,6 +6351,11 @@ tests = ["bash scripts/ci/run-webviews-tests.sh src/agent-activity"]
 name = "web:agent-session"
 paths = ["webviews/src/agent-session/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/agent-session"]
+
+[[unit]]
+name = "web:annotations"
+paths = ["webviews/src/annotations/**"]
+tests = ["bash scripts/ci/run-webviews-tests.sh src/annotations"]
 
 [[unit]]
 name = "web:apps"
