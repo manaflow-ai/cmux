@@ -1,6 +1,9 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CoreImage
 import Foundation
+import GhosttyNextKit
+import IOSurface
 import Testing
 import UIKit
 @testable import CmuxMobileTerminal
@@ -17,12 +20,49 @@ import UIKit
 /// runs on another thread than the size, its resize can read the unsized surface and land after
 /// the page's size: the terminal goes back to 36 x 12 while the surface reports the page's grid,
 /// and every byte after is parsed there.
+///
+/// Both resizes wait for the terminal's lock, which Ghostty's renderer holds while it copies a
+/// frame (and the output queue while it parses). Here another thread holds it the same way
+/// throughout, so the order in which the two resizes take it is the lock's, not the order they
+/// were made in.
 @MainActor
 @Suite(.serialized) struct TerminalSurfaceSizeRaceTests {
-    static let appearance = CmuxMobileMacAppearance(
-        theme: .init(background: "#1e1e1e", foreground: "#d4d4d4", palette: (0..<8).map { _ in "#808080" }),
-        terminal: ["background = #1e1e1e", "foreground = #d4d4d4"])
     static let pageFrame = CGRect(x: 0, y: 0, width: 428, height: 880)
+    static let looks: [String: CmuxMobileMacAppearance] = [
+        "dark": CmuxMobileMacAppearance(
+            theme: .init(background: "#1e1e1e", foreground: "#d4d4d4", palette: (0..<8).map { _ in "#808080" }),
+            terminal: ["background = #1e1e1e", "foreground = #d4d4d4", "palette = 1=#ff6b81", "palette = 8=#7f7f7f"]),
+        "light": CmuxMobileMacAppearance(
+            theme: .init(background: "#fdf6e3", foreground: "#586e75", palette: (0..<8).map { _ in "#808080" }),
+            terminal: ["background = #fdf6e3", "foreground = #586e75", "palette = 1=#dc322f", "palette = 8=#93a1a1"]),
+    ]
+
+    /// Stands in for Ghostty's renderer copying frames: another thread that takes the terminal's
+    /// lock again and again (`ghostty_surface_screen_digest` reads the terminal under it).
+    final class LockHolder: @unchecked Sendable {
+        private let surface: ghostty_surface_t
+        private let lock = NSLock()
+        private var running = true
+        private let done = DispatchSemaphore(value: 0)
+
+        init(_ surface: ghostty_surface_t) {
+            self.surface = surface
+            let thread = Thread { [self] in
+                var out = ghostty_surface_screen_digest_s()
+                while lock.withLock({ running }) {
+                    _ = ghostty_surface_screen_digest(self.surface, &out, nil, 0)
+                }
+                done.signal()
+            }
+            thread.qualityOfService = .userInteractive
+            thread.start()
+        }
+
+        func stop() {
+            lock.withLock { running = false }
+            done.wait()
+        }
+    }
 
     /// Every byte fed before this was parsed, and every surface call queued before it ran.
     static func drain(_ surface: TerminalSurfaceView) async {
@@ -38,13 +78,64 @@ import UIKit
         return "\(label): given \(given.columns)x\(given.rows), parsing at \(parsed.columns)x\(parsed.rows)"
     }
 
+    /// Claude Code's idle full-screen view laid out at `columns` (the Mac's terminal is at the
+    /// phone's width): transcript lines, a rule, the prompt, a rule, the mode line.
+    static func agentFrame(columns: Int) -> String {
+        let rule = String(repeating: "─", count: columns)
+        var text = "\u{1B}[?1049h\u{1B}[H\u{1B}[2J"
+        text += "  The terminal renders on the phone with Ghostty, which keeps the\r\n"
+        text += "  phone's memory and CPU.\r\n"
+        text += String(repeating: " ", count: max(0, (columns - 24) / 2)) + "\u{1B}[7m Jump to bottom (click) ↓ \u{1B}[0m\r\n\r\n"
+        text += "\u{1B}[90m" + rule + "\u{1B}[0m\r\n"
+        text += "\u{1B}[1m❯\u{1B}[0m \r\n"
+        text += "\u{1B}[90m" + rule + "\u{1B}[0m\r\n"
+        text += "  \u{1B}[31m⏵⏵ bypass permissions on\u{1B}[0m\u{1B}[90m (shift+tab to cycle)\u{1B}[0m"
+        return text
+    }
+
+    /// A shell's output: the prompt, a listing and a line as long as the grid is wide.
+    static func shellFrame(columns: Int) -> String {
+        var text = "\u{1B}[?1049l\u{1B}[H\u{1B}[2J"
+        text += "~/project $ ls\r\n"
+        text += "Sources  Tests  Package.swift  README.md  build.sh  scripts\r\n"
+        text += "~/project $ printf '%\(columns)s\\n' | tr ' ' '='\r\n"
+        text += String(repeating: "=", count: columns) + "\r\n"
+        text += "~/project $ "
+        return text
+    }
+
+    /// The frame on screen as a PNG.
+    static func framePNG(_ surface: TerminalSurfaceView) -> Data? {
+        guard let contents = surface.layer.sublayers?.first?.contents else { return nil }
+        let frame = unsafeBitCast(contents as AnyObject, to: IOSurfaceRef.self)
+        guard CFGetTypeID(frame) == IOSurfaceGetTypeID() else { return nil }
+        let image = CIImage(ioSurface: frame)
+        guard let cg = CIContext().createCGImage(image, from: image.extent) else { return nil }
+        return UIImage(cgImage: cg).pngData()
+    }
+
+    /// Feeds the agent's frame and then the shell's at the width the page gave the surface, and
+    /// keeps a picture of each (the PR's pictures).
+    static func picture(_ surface: TerminalSurfaceView, _ name: String) async {
+        for (kind, text) in [("agent", agentFrame(columns: surface.grid.columns)), ("shell", shellFrame(columns: surface.grid.columns))] {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                surface.feed(Data(text.utf8), completion: { done.resume() })
+            }
+            surface.drawNow()
+            try? await Task.sleep(for: .milliseconds(250))
+            surface.drawNow()
+            if let png = framePNG(surface) { Attachment.record(png, named: "\(name)-\(kind).png") }
+        }
+    }
+
     /// The page's own order, many times over: the surface made in a window at no size with its
     /// Mac's theme, then sized by a layout pass a moment later, the moment swept across the time
     /// the theme takes to apply. The terminal's own grid is the grid of the size it was given,
     /// every time.
-    @Test func aPageSizedAsItsThemeAppliesParsesAtItsSize() async throws {
+    @Test(arguments: ["dark", "light"])
+    func aPageSizedAsItsThemeAppliesParsesAtItsSize(look: String) async throws {
         let macID = "mac-size-race-\(UUID().uuidString)"
-        CmuxMobileTerminalThemes.shared.apply(Self.appearance, macID: macID)
+        CmuxMobileTerminalThemes.shared.apply(try #require(Self.looks[look]), macID: macID)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 956))
         window.isHidden = false
         func make() throws -> TerminalSurfaceView {
@@ -65,20 +156,37 @@ import UIKit
         }
         let span = min(max(spans.sorted()[2], 0.0005), 0.05)
         var stuck: [String] = []
+        var pictured: TerminalSurfaceView?
         let attempts = 240
         for attempt in 0..<attempts {
             let surface = try make()
+            let holder = LockHolder(try #require(surface.surface))
             // The layout pass that sizes the page, from at once to 1.5 times the theme's time.
             let delay = span * 1.5 * Double(attempt % 30) / 29
             if delay > 0 { usleep(UInt32(delay * 1_000_000)) }
             surface.frame = Self.pageFrame
             surface.layoutIfNeeded()
             await Self.drain(surface)
-            try await Task.sleep(for: .milliseconds(5))
+            holder.stop()
             await Self.drain(surface)
-            if let line = Self.stuck(surface, "#\(attempt) sized after \(Int(delay * 1_000_000)) us") { stuck.append(line) }
+            if let line = Self.stuck(surface, "#\(attempt) sized after \(Int(delay * 1_000_000)) us") {
+                stuck.append(line)
+                if pictured == nil { pictured = surface; continue }
+            }
             surface.removeFromSuperview()
         }
+        // A picture of the first page that kept a grid it was not given, else of a page made now.
+        let shown: TerminalSurfaceView
+        if let pictured {
+            shown = pictured
+        } else {
+            shown = try make()
+            shown.frame = Self.pageFrame
+            shown.layoutIfNeeded()
+        }
+        await Self.drain(shown)
+        await Self.picture(shown, "\(look)-\(pictured == nil ? "sized" : "stuck")-\(shown.terminalGrid.columns)x\(shown.terminalGrid.rows)")
+        shown.removeFromSuperview()
         #expect(stuck.isEmpty, "the terminal kept a grid it was not given in \(stuck.count) of \(attempts) pages (theme \(Int(span * 1_000_000)) us): \(stuck.prefix(5).joined(separator: "; "))")
     }
 
@@ -86,7 +194,7 @@ import UIKit
     /// the page's size, never the size the theme change read.
     @Test func aThemeChangeDuringAResizeKeepsTheNewSize() async throws {
         let macID = "mac-size-race-\(UUID().uuidString)"
-        CmuxMobileTerminalThemes.shared.apply(Self.appearance, macID: macID)
+        CmuxMobileTerminalThemes.shared.apply(try #require(Self.looks["dark"]), macID: macID)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 956))
         window.isHidden = false
         let surface = TerminalSurfaceView(frame: Self.pageFrame)
@@ -96,19 +204,19 @@ import UIKit
         await Self.drain(surface)
         var stuck: [String] = []
         for attempt in 0..<120 {
-            let background = attempt.isMultiple(of: 2) ? "#1e1e1e" : "#202020"
-            CmuxMobileTerminalThemes.shared.apply(CmuxMobileMacAppearance(
-                theme: .init(background: background, foreground: "#d4d4d4", palette: (0..<8).map { _ in "#808080" }),
-                terminal: ["background = \(background)", "foreground = #d4d4d4"]), macID: macID)
+            let holder = LockHolder(try #require(surface.surface))
+            let look = try #require(Self.looks[attempt.isMultiple(of: 2) ? "light" : "dark"])
+            CmuxMobileTerminalThemes.shared.apply(look, macID: macID)
             // The page's resize lands somewhere in the theme's time.
             usleep(UInt32(attempt % 8) * 250)
             surface.frame.size.width = attempt.isMultiple(of: 2) ? 300 : 428
             surface.layoutIfNeeded()
             await Self.drain(surface)
-            try await Task.sleep(for: .milliseconds(5))
+            holder.stop()
             await Self.drain(surface)
             if let line = Self.stuck(surface, "#\(attempt)") { stuck.append(line) }
         }
+        surface.removeFromSuperview()
         #expect(stuck.isEmpty, "the terminal kept a grid it was not given: \(stuck.prefix(5).joined(separator: "; ")) (\(stuck.count) of 120)")
     }
 }
