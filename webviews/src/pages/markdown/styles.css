@@ -1804,6 +1804,10 @@ body {
   --md-outline-spring: linear(0, 0.056, 0.182, 0.334, 0.484, 0.618, 0.73, 0.819, 0.885, 0.933, 0.966, 0.987, 1, 1.007, 1.01, 1.011, 1.01, 1.009, 1.007, 1.005, 1.004, 1.003, 1.002, 1.001, 1.001, 1);
   --md-outline-spring-duration: 270ms; /* motion-allow: the reference's spring settles in 270ms (k 1369, c 60.7) */
   --md-outline-open-delay: calc(var(--cmux-motion-quick) / 2);
+  /* A long outline stops at about 46 dashes (Linear's rail, 2026-12-05) and the card at as many
+     rows as fit the same height; an edge with more beyond it fades over 24px. */
+  --md-outline-max-height: min(calc(var(--ds-space-3) * 46), calc(100vh - var(--ds-space-6) * 4));
+  --md-outline-fade: var(--ds-space-5);
   flex: 0 0 auto;
   display: flex;
   align-items: stretch;
@@ -1830,18 +1834,43 @@ body {
 
 /* The rail's box is the pointer's target: 4px around the dashes on each side. */
 .md-outline-rail {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: calc(var(--ds-space-3) - 1px);
   width: var(--ds-space-4);
-  max-height: calc(100vh - var(--ds-space-6) * 3);
+  max-height: var(--md-outline-max-height);
   padding: var(--ds-space-2) var(--ds-space-1);
   overflow: hidden;
   border: 0;
   background: transparent;
   cursor: default;
   transition: opacity var(--cmux-motion-quick) linear var(--cmux-motion-quick);
+}
+
+/* The rail and the list fade at an edge with more headings beyond it (OutlineRail.tsx markEdges). */
+.md-outline-rail,
+.md-outline-list {
+  --md-outline-fade-top: 0px;
+  --md-outline-fade-bottom: 0px;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black var(--md-outline-fade-top),
+    black calc(100% - var(--md-outline-fade-bottom)),
+    transparent
+  );
+}
+
+.md-outline-rail[data-more-above],
+.md-outline-list[data-more-above] {
+  --md-outline-fade-top: var(--md-outline-fade);
+}
+
+.md-outline-rail[data-more-below],
+.md-outline-list[data-more-below] {
+  --md-outline-fade-bottom: var(--md-outline-fade);
 }
 
 /* The open card covers the rail: the rail goes in the same frame the card starts. */
@@ -1884,9 +1913,8 @@ body {
   width: max-content;
   min-width: calc(var(--ds-space-6) * 6);
   max-width: min(243px, calc(100vw - var(--ds-space-4) * 2));
-  max-height: calc(100vh - var(--ds-space-6) * 3);
   padding: var(--ds-space-2) 0;
-  overflow: hidden auto;
+  overflow: hidden;
   border: 0.5px solid color-mix(in srgb, var(--cmux-md-text-color) 11%, transparent);
   border-radius: var(--ds-radius-popup);
   /* Opaque: the page's own color lifted 4% toward the text (#1b1b1b on #111 in the reference). */
@@ -1916,8 +1944,17 @@ body {
     visibility 0s linear var(--md-outline-open-delay);
 }
 
-/* Pinned on a wide pane: the contents dock as a sidebar beside the document, at once. */
+/* Pinned (a click or Return): the card comes at once, with no hover wait. */
+.md-outline[data-open="pinned"] .md-outline-panel {
+  transition-delay: 0s;
+}
+
+/* Pinned on a wide pane: the contents dock as a sidebar beside the document, and go at once. */
 @media (min-width: 681px) {
+  .md-outline[data-from="pinned"]:not([data-open]) .md-outline-panel {
+    transition: none;
+  }
+
   .md-outline[data-open="pinned"] .md-outline-panel {
     position: static;
     width: calc(var(--ds-space-6) * 8);
@@ -1930,6 +1967,10 @@ body {
     background: none;
     box-shadow: none;
     transition: none;
+  }
+
+  .md-outline[data-open="pinned"] .md-outline-list {
+    max-height: none;
   }
 }
 
@@ -1947,28 +1988,44 @@ body {
   }
 }
 
-/* Motion off or reduced: the card fades, with no scale and no wait. */
-:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"]) .md-outline-panel,
-:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"]) .md-outline[data-open] .md-outline-panel {
+/* Motion off or reduced: the card fades, with no scale and no wait. Visible at once on open, so
+   the fade shows; hidden only after the fade on close. */
+:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"]) .md-outline-panel {
   transform: none;
   transition:
     opacity var(--cmux-motion-quick) linear,
     visibility 0s linear var(--cmux-motion-quick);
 }
 
+:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"]) .md-outline[data-open] .md-outline-panel {
+  transform: none;
+  transition: opacity var(--cmux-motion-quick) linear;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  :root:not([data-cmux-motion]) .md-outline-panel,
-  :root:not([data-cmux-motion]) .md-outline[data-open] .md-outline-panel {
+  :root:not([data-cmux-motion]) .md-outline-panel {
     transform: none;
     transition:
       opacity var(--cmux-motion-quick) linear,
       visibility 0s linear var(--cmux-motion-quick);
   }
+
+  :root:not([data-cmux-motion]) .md-outline[data-open] .md-outline-panel {
+    transform: none;
+    transition: opacity var(--cmux-motion-quick) linear;
+  }
 }
 
 .md-outline-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(var(--md-outline-max-height) - var(--ds-space-2) * 2);
   margin: 0;
   padding: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  /* The fade says there is more; no scrollbar over the card. */
+  scrollbar-width: none;
   list-style: none;
 }
 
