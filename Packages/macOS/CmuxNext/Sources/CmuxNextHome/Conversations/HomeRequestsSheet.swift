@@ -36,7 +36,7 @@ public final class HomeRequestsSheet: HomeSheetController {
         reloadList()
     }
 
-    static var width: CGFloat { 420 - 2 * Metrics.space6 }
+    static var width: CGFloat { contentWidth }
 
     /// Replaces the shown requests (the model listed them again).
     public func update(_ requests: [HomeMessageRequest]) {

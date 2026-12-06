@@ -41,9 +41,16 @@ public class HomeSheetController: NSViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    /// The sheet's width, and its padding on every side: a modal dialog's (``Metrics/dialogPadding``), as every
+    /// cmux dialog card has.
+    static let sheetWidth: CGFloat = 420
+    static var padding: CGFloat { Metrics.dialogPadding }
+    /// The width of the sheet's column, inside its padding.
+    static var contentWidth: CGFloat { sheetWidth - 2 * padding }
+
     public override func loadView() {
         // The sheet's glass fills it, under the stack; the surface re-reads the theme itself.
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 200))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: Self.sheetWidth, height: 200))
         surface.frame = root.bounds
         surface.autoresizingMask = [.width, .height]
         // The sheet is a window of its own: the vibrancy fallback blurs the window behind it.
@@ -51,16 +58,20 @@ public class HomeSheetController: NSViewController {
         root.addSubview(surface)
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = Metrics.space3
-        stack.edgeInsets = NSEdgeInsets(top: Metrics.space6, left: Metrics.space6, bottom: Metrics.space6, right: Metrics.space6)
+        stack.spacing = Metrics.space5
+        let padding = Self.padding
+        stack.edgeInsets = NSEdgeInsets(top: padding, left: padding, bottom: padding, right: padding)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = Typography.title
+        // The title of every cmux dialog card (``CmuxDialogView``), its text right under it.
+        titleLabel.font = Typography.dialogTitle
         titleLabel.setAccessibilityRole(.staticText)
         stack.addArrangedSubview(titleLabel)
+        stack.setCustomSpacing(Metrics.space2, after: titleLabel)
         addContent(to: stack)
         statusLabel.isHidden = true
-        statusLabel.font = Typography.caption
+        statusLabel.font = Typography.cardCaption
         statusLabel.ink = .secondary
+        statusLabel.preferredMaxLayoutWidth = Self.contentWidth
         statusLabel.setAccessibilityIdentifier("cmux.home.sheet.status")
         stack.addArrangedSubview(statusLabel)
         cancelButton.target = self
@@ -71,23 +82,33 @@ public class HomeSheetController: NSViewController {
         primaryButton.keyHint = .return
         primaryButton.setAccessibilityIdentifier("cmux.home.sheet.primary")
         buttons.orientation = .horizontal
-        buttons.spacing = Metrics.space3
+        buttons.spacing = Metrics.space4
         buttons.addArrangedSubview(NSView())
-        buttons.addArrangedSubview(cancelButton)
-        buttons.addArrangedSubview(primaryButton)
+        for button in [cancelButton, primaryButton] {
+            // A dialog's buttons: as tall as a dialog card's, and never narrower than a short title needs to read
+            // as a button (the user, 2026-12-04: "cramped buttons").
+            button.controlSize = .large
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.buttonMinWidth).isActive = true
+            buttons.addArrangedSubview(button)
+        }
         stack.addArrangedSubview(buttons)
+        // The buttons stand apart from the fields, as a dialog card's row does.
+        if let above = stack.arrangedSubviews.dropLast().last { stack.setCustomSpacing(Metrics.space6, after: above) }
         root.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             stack.topAnchor.constraint(equalTo: root.topAnchor),
             stack.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            root.widthAnchor.constraint(equalToConstant: 420),
-            buttons.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -2 * Metrics.space6),
+            root.widthAnchor.constraint(equalToConstant: Self.sheetWidth),
+            buttons.widthAnchor.constraint(equalToConstant: Self.contentWidth),
         ])
         view = root
         refreshPrimary()
     }
+
+    /// The narrowest a dialog button gets.
+    static let buttonMinWidth: CGFloat = 80
 
     /// The control that takes the keyboard when the sheet shows (subclasses name their first field).
     var initialResponder: NSView? { nil }
@@ -142,6 +163,9 @@ public class HomeSheetController: NSViewController {
 
     func close(showing id: ConversationID?) {
         work?.cancel()
+        // `onFinish` hears `id` first: the overlay's dismiss below calls `presentationEnded`, which would end
+        // the sheet with nothing to show, and a created Chief would never open.
+        end(showing: id)
         if let dismissPresentation {
             self.dismissPresentation = nil
             dismissPresentation()
@@ -150,7 +174,6 @@ public class HomeSheetController: NSViewController {
         } else if let window = view.window, let parent = window.sheetParent {
             parent.endSheet(window)
         }
-        end(showing: id)
     }
 
     /// The overlay ended on its own (Escape, its window closed): the action stops and
@@ -183,7 +206,7 @@ public class HomeSheetController: NSViewController {
     /// `field` on the theme's field fill, as wide as the sheet.
     static func boxed(_ field: NSTextField) -> ThemedFieldBox {
         let box = ThemedFieldBox(field: field, height: Metrics.controlHeight)
-        box.widthAnchor.constraint(equalToConstant: 420 - 2 * Metrics.space6).isActive = true
+        box.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
         return box
     }
 }
