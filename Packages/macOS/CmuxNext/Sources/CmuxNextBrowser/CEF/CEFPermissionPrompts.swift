@@ -35,10 +35,8 @@ struct CEFPermissionPrompts {
         if permissions == geolocation { return .location }
         if permissions == displayCapture { return .screenShare }
         if permissions == notifications { return .notifications }
-        let lnaMask = localNetworkAccess | localNetwork | loopbackNetwork
-        if permissions != 0, permissions & ~lnaMask == 0 {
-            return (permissions & loopbackNetwork) != 0 && (permissions & localNetwork) == 0 ? .loopbackNetwork : .localNetwork
-        }
+        if permissions == localNetworkAccess || permissions == localNetwork { return .localNetwork }
+        if permissions == loopbackNetwork { return .loopbackNetwork }
         guard permissions != 0, permissions & ~(camera | cameraPanTiltZoom | microphone) == 0 else { return nil }
         let wantsCamera = permissions & (camera | cameraPanTiltZoom) != 0
         let wantsMicrophone = permissions & microphone != 0

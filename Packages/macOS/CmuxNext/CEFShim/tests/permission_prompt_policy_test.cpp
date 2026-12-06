@@ -46,6 +46,13 @@ int main() {
        PermissionPromptRoute::kChromium},
       {"loopback network grouped with location stays with Chromium",
        cmux_shim::kPermissionLoopbackNetwork | cmux_shim::kPermissionGeolocation, PermissionPromptRoute::kChromium},
+      {"local network grouped with loopback network stays with Chromium",
+       cmux_shim::kPermissionLocalNetwork | cmux_shim::kPermissionLoopbackNetwork, PermissionPromptRoute::kChromium},
+      {"legacy local network access grouped with loopback stays with Chromium",
+       cmux_shim::kPermissionLocalNetworkAccess | cmux_shim::kPermissionLoopbackNetwork,
+       PermissionPromptRoute::kChromium},
+      {"legacy local network access grouped with local network stays with Chromium",
+       cmux_shim::kPermissionLocalNetworkAccess | cmux_shim::kPermissionLocalNetwork, PermissionPromptRoute::kChromium},
       {"another kind keeps Chromium's default", surface, PermissionPromptRoute::kChromium},
       // A video call's getUserMedia() waited for good on Chromium's never-shown bubble.
       {"camera asks in the host's prompt bar", camera, PermissionPromptRoute::kHost},

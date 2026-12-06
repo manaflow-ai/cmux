@@ -70,10 +70,14 @@ enum class PermissionPromptRoute {
 };
 
 // The route of a request for `requested` (a set of cef_permission_request_types_t bits).
-// Clipboard, notifications, and local/loopback network use separate questions. Never grant other bits with them.
+// Clipboard, notifications, and each local/loopback network bit use separate questions.
+// Never grant other bits with them (including mixing local-network with loopback-network).
 inline PermissionPromptRoute RoutePermissionPrompt(uint32_t requested) {
-  if (requested == kPermissionClipboard || requested == kPermissionNotifications) return PermissionPromptRoute::kHost;
-  if (requested != 0 && (requested & ~kLocalNetworkPermissionsMask) == 0) return PermissionPromptRoute::kHost;
+  if (requested == kPermissionClipboard || requested == kPermissionNotifications ||
+      requested == kPermissionLocalNetworkAccess || requested == kPermissionLocalNetwork ||
+      requested == kPermissionLoopbackNetwork) {
+    return PermissionPromptRoute::kHost;
+  }
   if (requested == 0 || (requested & ~kHostPermissions) != 0) return PermissionPromptRoute::kChromium;
   return PermissionPromptRoute::kHost;
 }

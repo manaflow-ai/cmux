@@ -87,5 +87,8 @@ import Testing
     @Test func localNetworkDoesNotMixWithOtherPermissions() {
         #expect(CEFPermissionPrompts.kind(of: CEFPermissionPrompts.localNetwork | CEFPermissionPrompts.camera) == nil)
         #expect(CEFPermissionPrompts.kind(of: CEFPermissionPrompts.loopbackNetwork | CEFPermissionPrompts.geolocation) == nil)
+        #expect(CEFPermissionPrompts.kind(of: CEFPermissionPrompts.localNetwork | CEFPermissionPrompts.loopbackNetwork) == nil)
+        #expect(CEFPermissionPrompts.kind(of: CEFPermissionPrompts.localNetworkAccess | CEFPermissionPrompts.loopbackNetwork) == nil)
+        #expect(CEFPermissionPrompts.kind(of: CEFPermissionPrompts.localNetworkAccess | CEFPermissionPrompts.localNetwork) == nil)
     }
 }

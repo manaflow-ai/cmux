@@ -28,13 +28,13 @@ static_assert(kPermissionNotifications == CEF_PERMISSION_TYPE_NOTIFICATIONS, "no
 static_assert(kPermissionCamera == CEF_PERMISSION_TYPE_CAMERA_STREAM, "camera bit");
 static_assert(kPermissionMicrophone == CEF_PERMISSION_TYPE_MIC_STREAM, "microphone bit");
 static_assert(kPermissionCameraPanTiltZoom == CEF_PERMISSION_TYPE_CAMERA_PAN_TILT_ZOOM, "camera pan-tilt-zoom bit");
-#if CEF_API_ADDED(15000)
+#if defined(CEF_API_VERSION_15000) && CEF_API_ADDED(15000)
 static_assert(kPermissionLocalNetworkAccess == CEF_PERMISSION_TYPE_LOCAL_NETWORK_ACCESS_DEPRECATED,
               "local network access deprecated bit");
-#elif CEF_API_ADDED(13600)
+#elif defined(CEF_API_VERSION_13600) && CEF_API_ADDED(13600)
 static_assert(kPermissionLocalNetworkAccess == CEF_PERMISSION_TYPE_LOCAL_NETWORK_ACCESS, "local network access bit");
 #endif
-#if CEF_API_ADDED(14500)
+#if defined(CEF_API_VERSION_14500) && CEF_API_ADDED(14500)
 static_assert(kPermissionLocalNetwork == CEF_PERMISSION_TYPE_LOCAL_NETWORK, "local network bit");
 static_assert(kPermissionLoopbackNetwork == CEF_PERMISSION_TYPE_LOOPBACK_NETWORK, "loopback network bit");
 #endif
