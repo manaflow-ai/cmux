@@ -1666,6 +1666,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         unix_accept.abort();
         hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
         crate::vault::egress::stop_accepting();
+        // Make-before-break (RFD 0082 path 5): the carrier keeps the relay slot until the next
+        // daemon's carrier registers it (`hub_carrier_handover.rs`), and frees its key lock now.
+        crate::server::machine_enroll::begin_carrier_handover(&hub);
         tracing::info!("listeners handed over: stopped accepting; the next daemon serves them");
     } else if hub.restart_requested.load(std::sync::atomic::Ordering::SeqCst)
         && !listener_keeper::hold_for_next(&home()).is_empty()
@@ -1900,8 +1903,11 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             handoff::signalled();
         }
     }
-    // The carrier's registration last, as when the start held it to the end.
-    crate::server::machine_enroll::stop_carrier(&hub);
+    // The carrier's registration last, as when the start held it to the end. A hand-over's
+    // serves on past the lock's release, until the next daemon's replaces it (below).
+    if !crate::server::machine_enroll::carrier_handing_over(&hub) {
+        crate::server::machine_enroll::stop_carrier(&hub);
+    }
     // Usage counts are written some time after they are made, so an idle
     // daemon never wakes for them; the last ones are written here.
     let _ = tokio::time::timeout(
@@ -1934,6 +1940,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     } else {
         tracing::info!("{phases}");
     }
+    // The lock is free: the next daemon starts, and its carrier's registration replaces this one's.
+    crate::server::machine_enroll::end_carrier_handover(&hub).await;
     tracing::info!("stopped");
     Ok(())
 }
