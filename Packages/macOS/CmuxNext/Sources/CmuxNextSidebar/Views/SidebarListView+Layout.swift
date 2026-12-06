@@ -267,7 +267,7 @@ extension SidebarListViewComponents {
                                             motion: insertMotion, travel: insertTravel)
             // A new row outside the rows drawn now before a reveal jump does not open (``apply(_:animated:newRowsInPlace:)``).
             // A splice's new rows are its added ones; any other change walks every row for the new ones.
-            let candidates = splice.map { ($0.inserted + reopened).compactMap { layout.row(for: $0) } } ?? layout.rows
+            let candidates = splice.map { SidebarLayoutRows(($0.inserted + reopened).compactMap { layout.row(for: $0) }) } ?? layout.rows
             for row in candidates where !pins.moves(row.key) && ((old.row(for: row.key) == nil && (!newRowsInPlace || frame(for: row).intersects(realize)))
                 || reopened.contains(row.key)) { openingRows[row.key] = opening } // only animated applies open rows (hq-1d)
         } else {
@@ -443,7 +443,7 @@ extension SidebarListViewComponents {
     static func movedByThemselves(_ keys: some Collection<SidebarRowKey>, from old: SidebarLayout, to layout: SidebarLayout) -> Set<SidebarRowKey> {
         guard !keys.isEmpty else { return [] }
         let both = Set(old.rows.map(\.key)).intersection(layout.rows.map(\.key))
-        func neighbours(_ rows: [SidebarRow]) -> [SidebarRowKey: (before: SidebarRowKey?, after: SidebarRowKey?)] {
+        func neighbours(_ rows: SidebarLayoutRows) -> [SidebarRowKey: (before: SidebarRowKey?, after: SidebarRowKey?)] {
             let kept = rows.map(\.key).filter(both.contains)
             var result: [SidebarRowKey: (before: SidebarRowKey?, after: SidebarRowKey?)] = [:]
             for (index, key) in kept.enumerated() {

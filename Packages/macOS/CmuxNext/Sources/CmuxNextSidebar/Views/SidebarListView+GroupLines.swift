@@ -83,7 +83,7 @@ extension SidebarListViewComponents {
     /// pass over every row makes), and the row under the last of them when that last row is a group header: its
     /// line's top stops at the row under it. `edge` is that row's group when the row is a header itself: the
     /// caller drops its line, which these rows hold only the start of.
-    func lineRows(_ layout: SidebarLayout, around window: NSRect?) -> (rows: ArraySlice<SidebarRow>, edge: GroupID?) {
+    func lineRows(_ layout: SidebarLayout, around window: NSRect?) -> (rows: Slice<SidebarLayoutRows>, edge: GroupID?) {
         guard let window, !layout.rows.isEmpty else { return (layout.rows[...], nil) }
         let colors = lineColors
         func top(_ row: SidebarRow) -> GroupID? {
@@ -144,7 +144,7 @@ extension SidebarGroupLine {
     /// grouped up thing", with no hue and no indent).
     /// `enrolling`: a held drag's slot in a group (`SidebarListView.enrollment`): that group's line or block, and with
     /// `nested` every drawn ancestor's, runs down to at least the slot's bottom, an empty group's from its header.
-    static func lines(_ rows: [SidebarRow], colors: [GroupID: SidebarGroup], nested: Bool = true,
+    static func lines(_ rows: some Collection<SidebarRow>, colors: [GroupID: SidebarGroup], nested: Bool = true,
                       layout: SidebarGroupLineLayout = SidebarStyle.groupLineLayout, joinsBar: Bool = SidebarGroupLine.joinsBar,
                       blocks plainBlocks: Bool = SidebarNoColorGroupLook.tunable.value != .plain,
                       style: SidebarGroupBackgroundStyle = .auto,

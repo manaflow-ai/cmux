@@ -27,7 +27,7 @@ import Testing
         return [local, machine]
     }
 
-    private func rows() -> [SidebarRow] {
+    private func rows() -> SidebarLayoutRows {
         var options = SidebarLayoutOptions()
         options.flattensMachines = true
         return SidebarLayout.make(sections: sections(), metrics: .standard, options: options).rows

@@ -25,23 +25,23 @@ import Testing
     }
 
     /// The rows as the list draws them from what the model holds (the model's set is the one way in).
-    private func rows(_ nodes: [SidebarNode]) -> [SidebarRow] {
+    private func rows(_ nodes: [SidebarNode]) -> SidebarLayoutRows {
         let model = SidebarModel(sections: [section(nodes)])
         model.setSections([section(nodes)]) // a reload: the daemon's next list
         return SidebarLayout.make(sections: model.sections, metrics: .standard, options: SidebarLayoutOptions()).rows
     }
 
-    private func gutter(_ rows: [SidebarRow], _ key: SidebarRowKey) -> CGFloat? { rows.first { $0.key == key }?.groupGutter }
+    private func gutter(_ rows: SidebarLayoutRows, _ key: SidebarRowKey) -> CGFloat? { rows.first { $0.key == key }?.groupGutter }
 
     /// Each group's line x (its header's x plus the bar's), the way `SidebarGroupLine.lines` places it.
-    private func lineX(_ rows: [SidebarRow]) -> [GroupID: CGFloat] {
+    private func lineX(_ rows: SidebarLayoutRows) -> [GroupID: CGFloat] {
         let lines = SidebarGroupLine.lines(rows, colors: [:]) { row in
             CGRect(x: row.groupGutter, y: row.y, width: 200, height: row.height)
         }
         return Dictionary(uniqueKeysWithValues: lines.map { ($0.group, $0.frame.minX) })
     }
 
-    private func expectAligned(_ rows: [SidebarRow], groups: [GroupID], members: [String]) {
+    private func expectAligned(_ rows: SidebarLayoutRows, groups: [GroupID], members: [String]) {
         let headers = Set(groups.compactMap { gutter(rows, .group($0)) })
         #expect(headers == [0], "every top-level header at the list's inset: \(headers)")
         let memberGutters = Set(members.compactMap { gutter(rows, .workspace(WorkspaceID($0))) })
