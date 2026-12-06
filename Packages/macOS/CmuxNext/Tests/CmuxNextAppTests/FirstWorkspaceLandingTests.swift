@@ -1,4 +1,5 @@
 import CmuxNextHomeEngine
+import CmuxNextWindowRules
 import Observation
 import Testing
 
@@ -33,4 +34,28 @@ struct FirstWorkspaceLandingTests {
 @MainActor @Observable
 private final class ListedHome {
     var id: String?
+}
+
+/// The launch rule answers through the FFI, not the fallback for a pinned FFI without the op. Its reply is
+/// `{"kind": "waitForHome"}`, which a wrapper struct around the generated `FreshLanding` (itself the tagged enum) failed to
+/// decode on every launch: "window rule window_launch_fresh_landing did not answer", and a launch whose `ensure_home` was
+/// not in flight yet (a slow daemon under load) opened a New Tab workspace instead of waiting for Home.
+struct FreshLandingRuleAnswersTests {
+    @Test func notEnsuredYetWaitsWhereTheFallbackWouldOpenANewTab() {
+        let facts = WindowRules.FreshFacts(emptyTree: true, noSavedWindowOpen: false, classicHome: false,
+                                           homeEnsured: false, homeNotEnsuredYet: true)
+        #expect(WindowRules().freshLanding(facts, ensureInFlight: false) == .waitForHome)
+    }
+
+    @Test func eachKindDecodes() {
+        let home = WindowRules.FreshFacts(emptyTree: true, noSavedWindowOpen: false, classicHome: false,
+                                          homeEnsured: true, homeNotEnsuredYet: false)
+        #expect(WindowRules().freshLanding(home, ensureInFlight: true) == .home)
+        let saved = WindowRules.FreshFacts(emptyTree: false, noSavedWindowOpen: false, classicHome: false,
+                                           homeEnsured: true, homeNotEnsuredYet: false)
+        #expect(WindowRules().freshLanding(saved, ensureInFlight: true) == .saved)
+        let none = WindowRules.FreshFacts(emptyTree: false, noSavedWindowOpen: true, classicHome: false,
+                                          homeEnsured: true, homeNotEnsuredYet: false)
+        #expect(WindowRules().freshLanding(none, ensureInFlight: true) == .newTab)
+    }
 }

@@ -30,6 +30,15 @@ Jump-to-bottom has no Release driver and stays `unreadable` with the reason.
 
 Exits 5 when the run read no frame interval for some size (or none ran): the report is still written, with why.
 
+The launch's landing is its own field (`landing`), never folded into the readings. The smoke's ready check here is a
+visible window that committed its first frame (the smoke's READY hook: it never replaces the frame mark), so a launch
+that lands somewhere other than Home is still measured; the harness then waits for Home up to the smoke's startup
+timeout and records `landing: {verdict: "fail", why: "landed on ...", ...}` with the app's window-rule faults. Two runs
+on 12-01 (smoke "Home did not render within 120s ... Home tab not selected, first_window_frame_committed seen")
+read nothing because of it: the app had committed a window, on a New Tab, after "window rule
+window_launch_fresh_landing did not answer". A landing miss also fails the smoke's verdict (the journey returns it as
+a failure) and, when the readings ran, exits 6: never a pass. Other callers of the smoke keep its Home check.
+
 Refuses (exit 4) off a fleet Mac: it needs CMUX_CI_STEP_KEY (a cmux-ci step) and a host that is not one of Leo's
 (cosmic-gray, air-blue, cmux16). It stops and deletes only what it started: the daemon by its process group, the app
 copy through the smoke harness (its own PIDs under its private root), the scratch dirs.
@@ -59,6 +68,7 @@ HARNESS = "felt-fleet"
 ROWS_PER_ITEM = 2
 FRAME_120 = 1000 / 120
 KEY_TO_GLYPH_MS = 50
+STARTUP_TIMEOUT = 120
 
 
 def load(name, path):
@@ -193,6 +203,52 @@ def stats(intervals, refresh):
             "over_8_33_ms": sum(1 for x in intervals if x > FRAME_120)}
 
 
+def shown_pages(snap):
+    """The selected tab's page (or kind) of each pane a visible window shows: what the launch landed on."""
+    topology = (snap or {}).get("topology") or {}
+    shown = {w.get("workspace") for w in topology.get("windows") or [] if isinstance(w, dict) and w.get("visible")}
+    pages = []
+    for workspace in topology.get("workspaces") or []:
+        if not isinstance(workspace, dict) or workspace.get("id") not in shown:
+            continue
+        for screen in workspace.get("screens") or []:
+            for pane in (screen or {}).get("panes") or []:
+                tab = next((t for t in (pane or {}).get("tabs") or []
+                            if isinstance(t, dict) and t.get("id") == pane.get("selected_tab")), None)
+                pages.append((tab or {}).get("page") or (tab or {}).get("kind") or "none")
+    return pages
+
+
+def landing(smoke, sock, marks_path, launched, timeout, pid=None, poll=1.0):
+    """Whether the launch landed on Home: the smoke's own Home check (home_rendered), read until TIMEOUT seconds after
+    LAUNCHED. A miss names what the visible windows show and the app's window-rule faults (the 12-01 runs:
+    "window rule window_launch_fresh_landing did not answer", then a New Tab)."""
+    snap = None
+    while True:
+        snap = smoke.snapshot(sock) or snap
+        if smoke.home_rendered(snap, smoke.read_marks(marks_path)):
+            return {"verdict": "pass", "home_at_s": round(time.monotonic() - launched, 1)}
+        if time.monotonic() - launched >= timeout:
+            break
+        time.sleep(poll)  # sleep-ok: the poll tick of the landing read, bounded by TIMEOUT
+    pages = shown_pages(snap)
+    faults = [line for line in (smoke.system_log_errors(pid, time.time() - (time.monotonic() - launched) - 5) if pid else [])
+              if "window-rules" in line or "window rule" in line]
+    return {"verdict": "fail", "home_at_s": None, "shown": pages, "visible_windows": smoke.visible_windows(snap),
+            "window_rule_faults": faults[:10],
+            "why": f"the launch landed on {', '.join(pages) or 'no page'}, not Home, within {timeout:.0f}s"}
+
+
+def landing_failed(report):
+    """The landing miss as a failure, or None. No landing read (the app never committed a window) is a miss too."""
+    read = report.get("landing")
+    if read is None:
+        return "launch landing: not read (the app never committed a visible window)"
+    if read.get("verdict") != "pass":
+        return f"launch landing: {read.get('why')}"
+    return None
+
+
 def no_frames(report):
     """Why this run read no frame at all (exit 5), or None. A run with no frame interval is not a reading: before this
     the driver exited 0 on it and the NIGHTLY felt probe looked green with nothing measured (2026-11-30)."""
@@ -277,7 +333,10 @@ def main():
         daemon.start()
         report["chats"] = fill_chats(base, daemon, sizes)
 
+        launched = {}
+
         def prepare(env):
+            launched["at"] = time.monotonic()
             env["ACPMUX_HOME"], env["ACPMUX_SOCKET"] = daemon.home, daemon.sock
             env.pop("CMUX_NEXT_NO_ACTIVATE", None)  # a fleet Mac's screen: the chat window is key, so the scroll lands in it
             if keys > 0:
@@ -305,6 +364,11 @@ def main():
                 return {"ok": False, "error": str(e)[:300]}
 
         def journey(process, sock, env, app_copy, out, smoke_report):
+            # The smoke's ready check was only a committed visible window: read the landing here, as its own field.
+            report["landing"] = landing(smoke, sock, os.path.join(os.path.dirname(str(sock)), "marks"),
+                                        launched.get("at", time.monotonic()), STARTUP_TIMEOUT, pid=process.pid)
+            if report["landing"]["verdict"] != "pass":
+                log(f"LANDING MISS: {report['landing']['why']}; measuring the chats anyway")
             info = rpc(sock, "perf.probes.enable")
             report["probes_gate"] = info
             on = rpc(sock, "perf.probes.enable", {"on": True, "ttl_s": 3600})
@@ -358,14 +422,19 @@ def main():
             rpc(sock, "perf.probes.enable", {"on": False})
             report["rows"] = rows
             report["smoke_snapshot_ok"] = smoke_report.get("rendered_at") is not None
-            return []
+            missed = landing_failed(report)
+            return [missed] if missed else []
 
         global DRIVE_RPC
         DRIVE_RPC = rpc
         smoke.PREPARE_HOME = prepare
         smoke.AFTER_RENDER = journey
+        # Ready: a visible window that committed its first frame (the smoke still requires the frame mark). Home is
+        # read by the journey as `landing`, so a launch that lands elsewhere is measured and its miss stays a failure.
+        smoke.READY = lambda snap: smoke.visible_windows(snap) > 0
         out = os.path.join(work, "smoke")
-        report["smoke_exit"] = smoke.main(["--app", app, "--out", out, "--seconds", "5", "--startup-timeout", "120"])
+        report["smoke_exit"] = smoke.main(["--app", app, "--out", out, "--seconds", "5",
+                                           "--startup-timeout", str(STARTUP_TIMEOUT)])
         try:
             sr = json.load(open(os.path.join(out, "report.json")))
             report["smoke"] = {k: sr.get(k) for k in ("verdict", "exit", "rendered_at", "failures") if k in sr}
@@ -378,14 +447,19 @@ def main():
             daemon.stop()
         shutil.rmtree(work, ignore_errors=True)
     report["bounds"] = bounds(report)
+    report["launch_lands_home"] = {"met": landing_failed(report) is None, "why": landing_failed(report)}
     with open(report_path, "w") as f:
         json.dump(report, f, indent=1)
     print(json.dumps({"rows": [{k: r.get(k) for k in ("size", "p99_ms", "missed", "over_8_33_ms", "refresh_ms")} for r in report.get("rows", [])],
-                      "bounds": report["bounds"], "error": report.get("error")}, indent=1))
+                      "bounds": report["bounds"], "landing": report.get("landing"), "error": report.get("error")}, indent=1))
     why = no_frames(report)
     if why:
         print(f"chats-felt-fleet: no reading: {why}", file=sys.stderr)
         return 5
+    missed = landing_failed(report)
+    if missed:
+        print(f"chats-felt-fleet: read, but {missed}", file=sys.stderr)
+        return 6
     return 0
 
 
