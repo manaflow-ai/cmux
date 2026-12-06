@@ -6,9 +6,15 @@ import type { AttachParams } from "./protocol/generated/types";
 /// attaches with it. Here, so the page's first classic script builds the attach with no React
 /// (chatSnapshot/earlyOpen.ts).
 export const BOOKMARKS_KIND = "bookmarks";
-/// The most bytes the attach that opens a chat reads (its `maxBytes`): a page of a remote session
-/// with large tool output stays small.
+/// The most bytes the attach that opens a chat reads on a reconnect's forward page or read-ahead:
+/// a page of a remote session with large tool output stays small.
 export const OPEN_PAGE_BYTES = 128 * 1024;
+/// First paint: about a screenful, newest kept, so open cost is fixed at any chat size (refolding
+/// 400 records/73 KiB was most of attach_to_latest, goal chat-attach-p95). Shared by `direct.ts`
+/// `sendAttach` and `chatSnapshot/earlyOpen.ts` so boot-script early attaches match the bundle's
+/// frame byte-for-byte and keep acpmux's `settled-view.json` cache key consistent.
+export const FIRST_PAGE_BYTES = 16 * 1024;
+export const FIRST_PAGE_RECORDS = 64;
 /// The slash commands are not transcript, so the pane asks for their updates by kind.
 export const COMMANDS_KIND = "available_commands_update";
 /// How much of the context window the session has used; not transcript, so attach asks for it by kind.
@@ -39,6 +45,22 @@ export type PlainAttach = Pick<
   AttachParams,
   "sessionId" | "waitLogs" | "settled" | "afterSeq" | "limit" | "maxBytes" | "kinds" | "eventStream" | "visible"
 > & { attending: boolean; quietHidden: boolean };
+
+/// The kinds a v1 attach and its gap/resync reads ask for: transcript + live control records, never raw
+/// harness wire records. Remote daemons stay at 8 kinds; local daemons also include queue/elevation/preset approvals.
+export function attachKinds(local: boolean): string[] {
+  return [
+    "transcript",
+    COMMANDS_KIND,
+    USAGE_KIND,
+    CONFIG_KIND,
+    BOOKMARKS_KIND,
+    ...SECRET_KINDS,
+    // The chat's sub-session records: its running limit's `limits` changes (the eighth kind).
+    SUBSESSION_KIND,
+    ...(local ? [...QUEUE_KINDS, ...ELEVATION_KINDS, ...PRESET_APPROVAL_KINDS] : []),
+  ];
+}
 
 /// The attach of a chat drawn by v1: its newest page, then its records live. With `afterSeq` (a
 /// reconnect that holds the chat through that seq) the page is the records after it instead, oldest
@@ -73,20 +95,7 @@ export function plainAttach(
     limit: options.limit ?? 400,
     // The most opening a chat downloads, however large its tool output (a remote session's open).
     maxBytes: options.maxBytes,
-    // At most 8 kinds: a remote cmux-tui before cx-kpd0v refuses more. Session offers come with
-    // "transcript" (acpmux paging.rs, since offers exist). The queue's live kinds go only to a
-    // local acpmux, which takes any number; a remote chat's queue follows its session changes.
-    kinds: [
-      "transcript",
-      COMMANDS_KIND,
-      USAGE_KIND,
-      CONFIG_KIND,
-      BOOKMARKS_KIND,
-      ...SECRET_KINDS,
-      // The chat's sub-session records: its running limit's `limits` changes (the eighth kind).
-      SUBSESSION_KIND,
-      ...(options.local ? [...QUEUE_KINDS, ...ELEVATION_KINDS, ...PRESET_APPROVAL_KINDS] : []),
-    ],
+    kinds: attachKinds(options.local),
     eventStream: true,
     // On screen (`visible`) apart from the reader's hand on it (`attending`, attention.ts): acpmux keeps
     // unread by both, and leaves the agent's stream out while the page is not on screen at all
