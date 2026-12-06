@@ -489,6 +489,12 @@ impl Translator {
                             Some(s) if !s.asked && !s.launched => relabel_auto_background(&text),
                             _ => text,
                         };
+                        // A call a stopped step ended (`step_interrupt`) was not rejected by anyone.
+                        let text = if self.step_stopped.load(Ordering::SeqCst) {
+                            relabel_stopped_step(&text)
+                        } else {
+                            text
+                        };
                         self.foreground_done(tool).await;
                         // A clean result is what a later identical call is stubbed from (dedupe.rs).
                         self.dedupe_result(tool, is_err, &text).await;
@@ -1476,6 +1482,20 @@ pub(super) fn relabel_auto_background(text: &str) -> String {
             None => format!("Command was moved to the background (ID: {rest})"),
         },
         None => text.to_owned(),
+    }
+}
+
+/// Claude Code ends each call still open when a step is stopped (`step_interrupt`) with "The user
+/// doesn't want to proceed with this tool use...", which the chat drew as the person's denial.
+/// acpmux stopped that step, for Send now or a blocker's unread steer, so the chat says that.
+/// Leo, 2026-12-06: "these are always false".
+pub(super) fn relabel_stopped_step(text: &str) -> String {
+    if text.starts_with("The user doesn't want to proceed with this tool use") {
+        "Not run: acpmux stopped the step so a waiting message is read now; no one rejected this \
+         call. Run it again if it is still needed."
+            .to_owned()
+    } else {
+        text.to_owned()
     }
 }
 

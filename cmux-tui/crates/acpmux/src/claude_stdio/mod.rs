@@ -844,6 +844,10 @@ pub struct Translator {
     /// When each of the chat's own foreground Bash and Agent calls came, by tool_use id, until
     /// its result or the turn's end (`foreground_work.rs`).
     foreground_since: Mutex<HashMap<String, std::time::Instant>>,
+    /// The chat's own tool calls, of any tool, whose result has not come yet, by tool_use id,
+    /// until the result or the turn's end (`foreground_work.rs` `calls_open`): a blocker's
+    /// steer never stops a step that has one (`hub/urgent_steer.rs`).
+    open_calls: Mutex<HashSet<String>>,
     /// The plan usage limit windows Claude Code reported, newest each, by id
     /// (`usage_limits.rs`).
     usage_limits: Mutex<std::collections::BTreeMap<&'static str, Value>>,
@@ -965,6 +969,7 @@ impl Translator {
             announced: Mutex::new(HashMap::new()),
             usage_limits: Mutex::new(Default::default()),
             foreground_since: Mutex::new(HashMap::new()),
+            open_calls: Mutex::new(HashSet::new()),
             loops: Mutex::new(Default::default()),
         })
     }

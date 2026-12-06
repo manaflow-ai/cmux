@@ -457,6 +457,11 @@ impl Translator {
                     // Send now on a steer Claude Code has not read: its step stops, so it
                     // reads the steer; with none waiting, or while a foreground subagent runs
                     // (`interrupt_ends_work`), nothing stops.
+                    // A blocker's steer (`unlessCallsOpen`, `hub/urgent_steer.rs`) stops only a
+                    // step with no tool call open: Claude Code ends an open call as "User
+                    // rejected tool use", which the chat showed as Denied though no one denied it
+                    // (Leo, 2026-12-06: "these are always false"). The steer is read at the
+                    // call's result instead.
                     method::MUX_STEP_NOW => {
                         if !self.in_turn.load(Ordering::SeqCst)
                             || self.steers.lock().await.is_empty()
@@ -465,6 +470,14 @@ impl Translator {
                             return Outbound::Reply(Message::ok(
                                 id.clone(),
                                 json!({"interrupted": false}),
+                            ));
+                        }
+                        if p.get("unlessCallsOpen").and_then(Value::as_bool) == Some(true)
+                            && self.calls_open().await
+                        {
+                            return Outbound::Reply(Message::ok(
+                                id.clone(),
+                                json!({"interrupted": false, "callsOpen": true}),
                             ));
                         }
                         Outbound::Lines(vec![self.step_interrupt(Some(id))])
