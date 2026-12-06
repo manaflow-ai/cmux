@@ -382,7 +382,7 @@ jobs:
 
   seed:
     needs: [key, seed-due]
-    if: ${{ needs.seed-due.outputs.due == 'true' }}
+    if: ${{ !cancelled() && needs.seed-due.result == 'success' && needs.seed-due.outputs.due == 'true' }}
     name: Seed the iOS fast verdict's DerivedData
     # One seed at a time; a running seed finishes, a newer push replaces only the pending one.
     concurrency:
