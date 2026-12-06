@@ -244,18 +244,20 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         set { plusGlass.isHidden = newValue }
     }
 
-    /// `scrollView`'s bottom scroll edge container, behind the plus and field glass over the same
-    /// rect (`addBottomEdge(for:)`).
+    /// `scrollView`'s bottom scroll edge container on iOS 26, behind the plus and field glass over the
+    /// same rect (`addBottomEdge(for:host:)`); nil on iOS 27.
     private(set) var edgeShelf: UIView?
 
     /// Makes the composer `scrollView`'s bottom scroll edge element, so its soft edge follows the
-    /// composer like a system toolbar's, through a shelf behind the glass (`BottomEdgeShelf`). Never
-    /// the composer or a view holding it: glass in a scroll edge container takes the edge's own glass
-    /// style, which on iOS 26 drew a draft taller than about 70 pt lighter with a bright rim.
+    /// composer like a system toolbar's. iOS 26: through a shelf behind the glass (`BottomEdgeShelf`),
+    /// never the composer or a view holding it: glass in a scroll edge container takes the edge's own
+    /// glass style, which on iOS 26 drew a draft taller than about 70 pt lighter with a bright rim.
+    /// iOS 27: `host`, the view holding the composer, is the container (`BottomEdgeShelf.isNeeded`).
     @available(iOS 26.0, *)
-    func addBottomEdge(for scrollView: UIScrollView) {
+    func addBottomEdge(for scrollView: UIScrollView, host: UIView) {
         edgeShelf?.removeFromSuperview()
-        let shelf = BottomEdgeShelf(scrollView: scrollView)
+        edgeShelf = nil
+        guard let shelf = BottomEdgeShelf.bottomEdge(following: host, of: scrollView) else { return }
         insertSubview(shelf, at: 0)
         edgeShelf = shelf
         setNeedsLayout()
