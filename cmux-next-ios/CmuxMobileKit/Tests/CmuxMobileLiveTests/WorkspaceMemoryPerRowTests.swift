@@ -1,4 +1,3 @@
-#if os(iOS)
 import CmuxMobileModel
 import Darwin
 import Foundation
@@ -47,15 +46,7 @@ import Testing
         return (held, bytes)
     }
 
-    /// It reads the process's whole heap (`malloc_zone_statistics`), so it runs only in a run of its own
-    /// (`CMUX_KIT_MEASURED_ALONE=1`: each simulator run of the kit runs it after the rest, alone, through
-    /// scripts/ci/ios_kit_measured_alone.py). Beside the other suites of the kit, their allocations and frees landed
-    /// between its two reads, and in two whole-kit runs a layer read 0 bytes a workspace ("light.bytes > 0", then
-    /// "raw.bytes > 0 && tree.bytes > 0") (T54). The file is iOS only: the numbers are the phone's, and the measured
-    /// pass takes iOS-only files.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
-                   "reads the process's whole heap: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
-    func whereAWorkspacesBytesSit() async throws {
+    @Test func whereAWorkspacesBytesSit() async throws {
         let reply = try Self.reply(Self.count)
         print("WSMEM reply=\(reply.count / Self.count) bytes a workspace on the wire")
 
@@ -93,4 +84,3 @@ import Testing
         _ = (raw.held, projection)
     }
 }
-#endif
