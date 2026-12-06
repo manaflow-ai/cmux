@@ -68,7 +68,32 @@ public struct RecentSection: Hashable, Sendable, Identifiable {
     }
 
     /// Consecutive rows of one Mac and one group make one section.
+    ///
+    /// Each run is found by its ends and takes its rows in one piece: a run of every row is the
+    /// list itself, with no row copied. Appended a row at a time, each row of a 10,000-row run
+    /// was copied in and the run moved to a larger array a dozen times as it grew: megabytes
+    /// of rows for each whole list a busy Mac sent, on the main thread.
     static func runs(_ rows: [Workspace]) -> [RecentSection] {
+        guard PerfTrial.inboxBuild else { return runsByRow(rows) }
+        var sections: [RecentSection] = []
+        var ordinals: [String: Int] = [:]
+        var start = rows.startIndex
+        while start < rows.endIndex {
+            let groupID = rows[start].group?.id
+            var end = start + 1
+            while end < rows.endIndex, rows[end].macID == rows[start].macID, rows[end].group?.id == groupID { end += 1 }
+            let key = "\(rows[start].macID)\u{1F}\(groupID ?? "")"
+            let ordinal = ordinals[key, default: 0]
+            ordinals[key] = ordinal + 1
+            let run = start == rows.startIndex && end == rows.endIndex ? rows : Array(rows[start..<end])
+            sections.append(RecentSection(macID: rows[start].macID, group: rows[start].group, workspaces: run, ordinal: ordinal))
+            start = end
+        }
+        return sections
+    }
+
+    /// `runs` as it was: a row at a time (the trial's other side).
+    private static func runsByRow(_ rows: [Workspace]) -> [RecentSection] {
         var sections: [RecentSection] = []
         var ordinals: [String: Int] = [:]
         for ws in rows {
@@ -938,8 +963,21 @@ extension WorkspaceInbox {
                 lastNeedsYou = needsYou
                 needsYouKey &+= 1
             }
+            // The inbox this one replaces, held past the memo's own hold on it (`letGo`).
+            var replaced = PerfTrial.inboxBuild ? last?.inbox : nil
             last = (kept(input), inbox)
+            Self.letGo(&replaced)
             return inbox
+        }
+
+        /// Lets a long list's replaced inbox go off the main thread. The memo's was the last hold
+        /// on its lists and indexes: three lists of every row, the rows by id and each row's
+        /// status, some 30,000 rows and 20,000 strings to release and megabytes to give back, a
+        /// few milliseconds of the main thread for each whole list a busy Mac sent.
+        private static func letGo(_ inbox: inout WorkspaceInbox?) {
+            guard let held = inbox, held.rowsByID.count >= 1_000 else { return }
+            inbox = nil
+            Task.detached(priority: .utility) { _ = held }
         }
 
         /// `input` as the memo keeps it: without its rows when it carries the store's revision,
