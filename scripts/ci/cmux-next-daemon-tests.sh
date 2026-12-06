@@ -104,6 +104,11 @@ if [[ -z "${ACPMUX_TEST_SHARD:-}" ]]; then
   ACPMUX_TEST_SHARD="$(python3 ../scripts/ci/acpmux-test-shards.py cmux_next_ || true)"
 fi
 if [[ -n "$ACPMUX_TEST_SHARD" ]]; then export ACPMUX_TEST_SHARD; echo "acpmux lib test shards: $ACPMUX_TEST_SHARD"; else unset ACPMUX_TEST_SHARD; fi
+# A test module with a plain #[cfg(test)] compiles into every shard, so one that imports a sharded
+# module breaks this compile: mesh_read.rs `reach_tests` (#70189) used `super::tests` (server shard),
+# and every feat-cmux-next tree publish from 2026-12-01 01:20Z stopped here with E0432, so no NIGHTLY
+# was promoted. The lint names the module in a second instead of a rustc error after the build.
+if [[ -n "${ACPMUX_TEST_SHARD:-}" ]]; then python3 -I ../tests/test_ci_acpmux_test_shards.py; fi
 # One job per 6 GiB of a memory-capped runner (scripts/ci/cargo-mem-jobs.sh; -j4 in 14 GiB was still SIGKILLed): a `cmux-linux` pool slot shows 8
 # threads under memory.max 14 GiB, and the test compile at -j8 had the kernel SIGKILL the cmux-tui-core, acpmux
 # and cmux-tui rustc on all three attempts (job 140997699588, run 46151055767, 2026-11-28), so no tree got its
