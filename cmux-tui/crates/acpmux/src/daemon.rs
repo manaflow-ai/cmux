@@ -1724,6 +1724,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         unix_accept.abort();
         hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
         crate::vault::egress::stop_accepting();
+        crate::mcp_gateway::stop_accepting();
         tracing::info!("listeners handed over: stopped accepting; the next daemon serves them");
     } else if hub.restart_requested.load(std::sync::atomic::Ordering::SeqCst)
         && !listener_keeper::hold_for_next(&home()).is_empty()
