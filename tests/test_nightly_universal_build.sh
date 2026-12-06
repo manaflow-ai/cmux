@@ -12,6 +12,24 @@ python3 "$ROOT_DIR/tests/nightly_workflow_text.py" > "$WORKFLOW_FILE"
 CACHE_FILE="$(mktemp "${TMPDIR:-/tmp}/nightly-cache-expanded.XXXXXX")"
 python3 "$ROOT_DIR/tests/nightly_workflow_text.py" nightly-compilation-cache.yml > "$CACHE_FILE"
 git_fixture_trap_exit 'rm -f "$WORKFLOW_FILE" "$CACHE_FILE"'
+# nightly.yml writes a value it repeats as a YAML scalar anchor (`if: &shared-if-4 VALUE`, later
+# `if: *shared-if-4`; #73944, to stay under the workflow size limit). Write each `key: *name` use out, as
+# tests/test_nightly_next_source_archive.py reads them, so a line check sees the value either way; the
+# anchors stay, so the text still parses as YAML.
+python3 - "$WORKFLOW_FILE" "$CACHE_FILE" <<'PY'
+import re
+import sys
+
+for path in sys.argv[1:]:
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    anchor = re.compile(r"^( *(?:- )?[A-Za-z0-9_-]+: )&([A-Za-z0-9_-]+) (\S.*)$", re.MULTILINE)
+    values = {name: value.strip() for _, name, value in anchor.findall(text)}
+    alias = re.compile(r"^( *(?:- )?[A-Za-z0-9_-]+: )\*([A-Za-z0-9_-]+)[ \t]*$", re.MULTILINE)
+    text = alias.sub(lambda m: m.group(1) + values[m.group(2)] if m.group(2) in values else m.group(0), text)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+PY
 
 if ! awk '
   /^      - name: Build nightly app \(Release\)/ { in_build=1; next }
@@ -197,18 +215,22 @@ if grep -Fq 'github.rest.repos.getBranch' "$WORKFLOW_FILE"; then
   exit 1
 fi
 
-# Nightlies only on our own Mac minis (tests/test_nightly_owned_minis_only.py): the owned nightly-only pool,
-# or the one nightly mini while vars.CI_NIGHTLY_MINI is set (tests/test_nightly_one_mini.py).
-if ! awk -v refresh_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}" '
+# Nightlies only on our own Mac minis (tests/test_nightly_owned_minis_only.py): the owned nightly-only pool.
+# #75070 folded the one-mini switch (vars.CI_NIGHTLY_MINI, set nowhere) out of this route and its timeouts.
+if ! awk -v refresh_runner="\${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}" '
   # The schedule gate and runner are on the nightly.yml caller job, the rest on the called refresh-compilation-cache.
   /^  refresh-compilation-caches?:/ { in_refresh=1; next }
   in_refresh && /^  [a-zA-Z0-9_-]+:/ { in_refresh=0 }
-  # 90 with one-mini mode off; the mode adds room for the glaeda capacity wait (tests/test_nightly_mini_gate_timeouts.py).
-  in_refresh && (/timeout-minutes: 90$/ || /timeout-minutes: \$\{\{ vars\.CI_NIGHTLY_MINI != .* && [0-9]+ \|\| 90 \}\}$/) { saw_cold_build_timeout=1 }
+  # 90 minutes, written plain or as the ${{ 90 }} the #75070 fold left.
+  in_refresh && (/timeout-minutes: 90$/ || /timeout-minutes: \$\{\{ 90 \}\}$/) { saw_cold_build_timeout=1 }
   in_refresh && /if: github\.event_name == '\''schedule'\'' && github\.event\.schedule == '\''17 \*\/6 \* \* \*'\''/ { saw_schedule_gate=1 }
   # Match the whole expression, not a prefix of it, so a route that adds a
-  # fallback off the owned minis fails here.
-  in_refresh && index($0, refresh_runner) { saw_release_runner=1 }
+  # fallback off the owned minis fails here. A YAML anchor (&name) may stand before it.
+  in_refresh && /^ +runs-on: / {
+    route = $0
+    sub(/^ +runs-on: (&[A-Za-z0-9_-]+ )?/, "", route)
+    if (route == refresh_runner) saw_release_runner=1
+  }
   in_refresh && /CMUX_CI_XCODE_APP_MACOS_26/ { saw_release_xcode=1 }
   in_refresh && /select-ci-xcode\.sh/ { saw_xcode_selection=1 }
   in_refresh && /^      - name: Restore Xcode compilation cache/ { saw_lookup=1 }
@@ -295,7 +317,7 @@ if ! awk '
   exit 1
 fi
 
-if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER || github.ref == 'refs/heads/nightly-next' && (needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.helper != needs.pick-nightly-build-runner.outputs.dedicated && needs.pick-nightly-build-runner.outputs.helper) || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && vars.CI_PR_POOL_OWNED == '1' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}" \
+if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.helper != needs.pick-nightly-build-runner.outputs.dedicated && needs.pick-nightly-build-runner.outputs.helper || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && vars.CI_PR_POOL_OWNED == '1' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}" \
        '
   /^  build-nightly-ghostty-cli-helper:/ { job="helper"; next }
   /^  build-nightly-app:/ { job="app"; next }
@@ -979,8 +1001,9 @@ SIGN_FALLBACK="!cancelled() && needs.decide.result == 'success' && needs.build-n
 # continue-on-error pick-nightly-build-runner cannot skip a started build (2026-11-12); these are
 # only more conjuncts, so the build_only exclusion still holds.
 # A nightly-next publish also needs the macOS VM matrix job's pass (035b06996c6); it is one more
-# top-level conjunct, so the build_only exclusion on publish-nightly still holds.
-MATRIX_PASS="(needs.decide.outputs.track != 'nightly-next' || needs.decide.outputs.should_publish != 'true' || needs.republish-nightly-next.result == 'success' || needs.macos-matrix-nightly.outputs.verdict == 'pass')"
+# top-level conjunct, so the build_only exclusion on publish-nightly still holds. The matrix holds the
+# publish only while vars.MACOS_MATRIX_BLOCKS is set (#73956); that is inside the same conjunct.
+MATRIX_PASS="(needs.decide.outputs.track != 'nightly-next' || needs.decide.outputs.should_publish != 'true' || needs.republish-nightly-next.result == 'success' || needs.macos-matrix-nightly.outputs.verdict == 'pass' || !vars.MACOS_MATRIX_BLOCKS)"
 APP_NEEDS_OK="\"!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success'"
 HELPER_NEEDS_OK="$APP_NEEDS_OK && needs.resolve-nightly-ghostty-cli-helper.result == 'success'"
 PREPARE_NEEDS_OK="\"!cancelled() && needs.decide.result == 'success' && needs.build-nightly-ghostty-cli-helper.result == 'success' && needs.build-nightly-app.result == 'success' && needs.build-nightly-remote-daemon.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success'"
