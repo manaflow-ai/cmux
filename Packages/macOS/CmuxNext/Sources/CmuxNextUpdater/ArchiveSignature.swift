@@ -1,3 +1,4 @@
+import CmuxEgress
 import CmuxNextCompat
 public import Foundation
 
@@ -73,7 +74,7 @@ nonisolated public struct ArchiveSignature: Sendable, Equatable, Decodable {
 
     /// Status-aware HTTPS fetch for `<dmg>.signature.json` distinguishing 404 (not published)
     /// from transport errors, 5xx responses, and non-200 status codes so callers can fail closed.
-    nonisolated static func downloadSidecar(_ url: URL) async -> SidecarFetchResult {
+    public nonisolated static func downloadSidecar(_ url: URL) async -> SidecarFetchResult {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         do {
@@ -111,13 +112,19 @@ nonisolated public struct ArchiveSignature: Sendable, Equatable, Decodable {
         }
     }
 
+    /// Result of resolving an effective ``ArchiveSignature`` from feed and sidecar metadata.
+    public nonisolated enum ResolutionResult: Sendable, Equatable {
+        case success(ArchiveSignature)
+        case failure(String)
+    }
+
     /// Resolves the effective ``ArchiveSignature`` from an optional feed enclosure signature and
     /// a sidecar fetch result, failing closed on sidecar transport/decode errors or feed/sidecar
     /// disagreement (CMUX-2531).
     public static func resolve(
         feed: ArchiveSignature?,
         sidecar: PublishedResult
-    ) -> Result<ArchiveSignature, String> {
+    ) -> ResolutionResult {
         switch sidecar {
         case .failed(let reason):
             return .failure(reason)

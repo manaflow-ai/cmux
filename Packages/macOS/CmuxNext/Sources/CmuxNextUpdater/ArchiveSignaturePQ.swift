@@ -1,4 +1,4 @@
-import CmuxUpdater
+public import CmuxUpdater
 import CryptoKit
 public import Foundation
 
