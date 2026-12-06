@@ -24,10 +24,14 @@ impl HubCarrier {
         let task = placed::scope().spawn_named("hub carrier placed relay hold", async move {
             let mut full: HashMap<String, tokio::time::Instant> = HashMap::new();
             let mut at = 0_usize;
-            loop {
+            'placed: loop {
+                crate::pause_quiet::awake().await;
                 let relay = ranked[at % ranked.len()].clone();
                 if let Some(until) = full.get(&relay).copied() {
-                    tokio::time::sleep_until(until).await;
+                    tokio::select! {
+                        () = tokio::time::sleep_until(until) => {}
+                        () = crate::pause_quiet::entered() => continue 'placed,
+                    }
                 }
                 let Some(registration) = self.clone().register_placed(websocket, &relay, &answer)
                 else {
@@ -57,8 +61,23 @@ impl HubCarrier {
                         );
                         break;
                     }
-                    if state.changed().await.is_err() {
-                        return;
+                    tokio::select! {
+                        () = crate::pause_quiet::entered() => {
+                            tracing::info!(
+                                "hub carrier: closing placed relay registration while machine pauses"
+                            );
+                            let _ = tokio::time::timeout(
+                                std::time::Duration::from_millis(300),
+                                registration.shutdown(),
+                            )
+                            .await;
+                            continue 'placed;
+                        }
+                        changed = state.changed() => {
+                            if changed.is_err() {
+                                return;
+                            }
+                        }
                     }
                 }
                 drop(registration);
