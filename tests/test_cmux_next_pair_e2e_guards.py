@@ -361,5 +361,46 @@ class AppDataContainerTests(unittest.TestCase):
         self.assertLess(source.index('if not k.startswith("CMUX")'), source.index("CMUX_NEXT_ACPMUX_ROOT="))
 
 
+START_ON_SEND = ROOT / "scripts/ci/cmux_next_pair_start_on_send.py"
+SOS_SPEC = importlib.util.spec_from_file_location("cmux_next_pair_start_on_send", START_ON_SEND)
+SOS = importlib.util.module_from_spec(SOS_SPEC)
+SOS_SPEC.loader.exec_module(SOS)
+
+
+class StartOnSendNewTabTests(unittest.TestCase):
+    """New Agent Chat's tab: the leg waits out the app's stand-in for the daemon's `tab_` id (#74771 run 21)."""
+
+    DAEMON_TAB = "tab_" + "ab" * 16
+    STAND_IN = "pending_tab_0c1d2e3f-4a5b-6c7d-8e9f-a0b1c2d3e4f5"
+
+    @staticmethod
+    def snapshot(*tabs):
+        return {"topology": {"workspaces": [{"screens": [{"panes": [{"id": "pane_1", "tabs": [
+            {"id": tab, "kind": "conversation"} for tab in tabs]}]}]}]}}
+
+    def test_the_stand_in_is_waited_out_for_the_daemons_tab(self):
+        frames = iter([self.snapshot("tab_old"), self.snapshot("tab_old", self.STAND_IN),
+                       self.snapshot("tab_old", self.DAEMON_TAB)])
+        found, seen = SOS._new_agent_tab(lambda: next(frames), {"tab_old"}, seconds=5, every=0)
+        self.assertEqual(found[1]["id"], self.DAEMON_TAB)
+        self.assertEqual(found[0]["id"], "pane_1")
+        self.assertEqual(seen, self.DAEMON_TAB)
+
+    def test_a_tab_that_never_gets_its_id_is_named(self):
+        found, seen = SOS._new_agent_tab(lambda: self.snapshot(self.STAND_IN), set(), seconds=0.05, every=0.01)
+        self.assertIsNone(found)
+        self.assertEqual(seen, self.STAND_IN)
+
+    def test_no_new_tab_names_none(self):
+        found, seen = SOS._new_agent_tab(lambda: self.snapshot("tab_old"), {"tab_old"}, seconds=0.05, every=0.01)
+        self.assertIsNone(found)
+        self.assertIsNone(seen)
+
+    def test_the_leg_takes_its_tab_from_the_wait(self):
+        source = inspect.getsource(SOS.start_on_send_leg)
+        self.assertIn("_new_agent_tab(", source)
+        self.assertNotIn("WITHOUT a link id", source)
+
+
 if __name__ == "__main__":
     unittest.main()
