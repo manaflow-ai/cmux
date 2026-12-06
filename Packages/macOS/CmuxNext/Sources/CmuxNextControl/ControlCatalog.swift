@@ -46,14 +46,6 @@ public struct ControlArgumentInfo: Sendable, Hashable {
         self.isSuppliedByTarget = isSuppliedByTarget
     }
 
-    /// Whether `target` gives this argument its value, so a run that names only the target misses nothing (the
-    /// registry's rule for a menu's target, `ActionRegistry.target(of:supplies:for:)`: `cmux space switch Work`
-    /// sends `--target room:Work`).
-    func isSupplied(by target: ControlTargetRef?) -> Bool {
-        guard isSuppliedByTarget, let target, let targetKind else { return false }
-        return ControlRouter.normalizedKind(target.kind) == ControlRouter.normalizedKind(targetKind)
-    }
-
     var json: JSONValue {
         var members: [String: JSONValue] = [
             "name": .string(name),
