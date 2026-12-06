@@ -204,7 +204,7 @@ impl MachineStatePush {
     fn runtime(&self) -> Option<&tokio::runtime::Runtime> {
         self.runtime
             .get_or_init(|| {
-                let _ = rustls::crypto::ring::default_provider().install_default();
+                let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
                 let mut builder = tokio::runtime::Builder::new_multi_thread();
                 builder.worker_threads(1).thread_name("mux-machine-state").enable_all().build().ok()
             })

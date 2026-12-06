@@ -10,7 +10,7 @@ const HOST: &str = "api.github.com";
 
 #[test]
 fn the_github_token_rides_only_in_authorization_and_the_words_only_in_the_query() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     capture::install().unwrap();
     let token = "SEEDextSearchGithubToken-5c21";
     let words = "SEEDextSearchWords-9d07";

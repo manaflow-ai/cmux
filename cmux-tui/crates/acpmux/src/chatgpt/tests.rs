@@ -288,7 +288,7 @@ struct Setup {
 
 async fn setup() -> Setup {
     // The test's own callback requests (`reqwest::get`) need the process's TLS provider.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let root = tempfile::tempdir().expect("tempdir");
     let places =
         Places { routes: Some(root.path().join("routes")), home: root.path().join("home") };

@@ -458,7 +458,7 @@ pub(super) fn log(path: &Path, line: &Value, refused: bool, max: u64) -> Result<
 /// `cmux_web_pieces::MAX_BYTES` of a body are read. The client is the one `cmux customize use`
 /// fetches its signed pointers with (cli/customize/pr.rs).
 pub(super) fn fetch(url: &str, etag: Option<&str>) -> Fetched {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {
