@@ -59,6 +59,16 @@ pub(crate) async fn host_health_with(
     origin: Origin,
     link_dir: Option<&std::path::Path>,
 ) -> Value {
+    // The host's own reads (live-session walk, statvfs, /proc, the node key file) in one hop off
+    // the runtime's workers (`qos::off_worker`), not a block of small reads on one.
+    let host = crate::qos::off_worker(|| HostReads {
+        live_sessions: hub.live_session_count(),
+        disk: crate::config::home().ancestors().find_map(disk),
+        load: load(),
+        ram_total: ram_total(),
+        swap: swap(),
+        node_key: crate::cli::mesh_node_key::load_or_create().ok(),
+    });
     let mut v = json!({
         "version": crate::hub::VERSION,
         "build": crate::hub::build(),
@@ -70,16 +80,15 @@ pub(crate) async fn host_health_with(
         // The SF Symbol that kind draws, so a native view names it without a table of its own.
         "deviceSymbol": cmux_device_kind::shown_kind().symbol(),
         "cpus": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
-        "liveSessions": hub.live_session_count(),
+        "liveSessions": host.live_sessions,
         "uptimeSecs": crate::store::now_ms().saturating_sub(hub.started_at) / 1000,
     });
     // The disk acpmux's home is on, or will be: a home not made yet reads its
     // nearest folder that is.
-    let home = crate::config::home();
-    if let Some((free, total)) = home.ancestors().find_map(disk) {
+    if let Some((free, total)) = host.disk {
         v.set("disk", json!({"freeBytes": free, "totalBytes": total}));
     }
-    if let Some(load) = load() {
+    if let Some(load) = host.load {
         v.set("load", json!(load));
     }
     let pressure = hub.host_pressure_status().await;
@@ -89,14 +98,14 @@ pub(crate) async fn host_health_with(
         v.set("pressureAgeMs", json!(age));
     }
     let fraction = pressure.get("available_ram_fraction").and_then(Value::as_f64);
-    if let Some(total) = ram_total() {
+    if let Some(total) = host.ram_total {
         let mut ram = json!({"totalBytes": total});
         if let Some(f) = fraction {
             ram.set("freeBytes", json!((total as f64 * f.clamp(0.0, 1.0)) as u64));
         }
         v.set("ram", ram);
     }
-    if let Some((used, total)) = swap() {
+    if let Some((used, total)) = host.swap {
         v.set("swap", json!({"usedBytes": used, "totalBytes": total}));
     }
     // Power and network for Auto chat placement (`host_power.rs`): a closed lid, a low battery
@@ -149,7 +158,7 @@ pub(crate) async fn host_health_with(
     // The public node identity is safe to show in status and is what the
     // platform join/registry APIs use to address this machine. The private
     // key stays in the transport-owned helper and is never serialized.
-    if let Ok(key) = crate::cli::mesh_node_key::load_or_create() {
+    if let Some(key) = &host.node_key {
         let mut node = json!({"wgPublicKey": key.public_key_b64()});
         // While the WireGuard transport runs: its UDP port and service address, which a peer
         // daemon that runs it too learns a route from (`peer_wg_learn.rs`).
@@ -442,4 +451,14 @@ pub(crate) fn load() -> Option<[f64; 3]> {
 #[cfg(not(unix))]
 pub(crate) fn load() -> Option<[f64; 3]> {
     None
+}
+
+/// What [`host_health`] reads of this machine in one blocking pass.
+struct HostReads {
+    live_sessions: usize,
+    disk: Option<(u64, u64)>,
+    load: Option<[f64; 3]>,
+    ram_total: Option<u64>,
+    swap: Option<(u64, u64)>,
+    node_key: Option<crate::mesh_node_key::NodeKeypair>,
 }
