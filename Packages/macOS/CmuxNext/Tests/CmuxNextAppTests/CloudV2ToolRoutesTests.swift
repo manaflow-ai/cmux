@@ -2,6 +2,7 @@ import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextBridge
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import Foundation
 import Testing
 
@@ -77,6 +78,19 @@ struct CloudV2ToolRoutesTests {
         f.services.agentTabs.cloudTerminals.mark(f.surface, chat: (machine: f.local, key: "v2-chat"))
         f.perform(ActionID(rawValue: id))
         #expect(f.opened == [Opened(browser: false, machine: f.local, key: "v2-chat")])
+    }
+
+    /// A machine terminal whose chat is closed opens nothing and says so: never this Mac's shell (no test override,
+    /// so the real route runs and finds no chat page).
+    @Test(arguments: ["newSurface", "openBrowser", "splitLeft"])
+    func aMachineTerminalOfAClosedChatOpensNothing(_ id: String) throws {
+        let f = try Fixture()
+        f.services.agentTabs.frontedChats.openToolOverride = nil
+        f.services.agentTabs.cloudTerminals.mark(f.surface, chat: (machine: f.local, key: "gone-chat"))
+        let before = f.pane.tabs.count
+        let refusal = f.services.registry.capturingRefusal { _ = f.services.registry.perform(ActionID(rawValue: id), invocation: ActionInvocation(target: ActionTargetRef(kind: .pane, id: f.pane.id), origin: .user)) }
+        #expect(refusal == WorkspaceVerbStrings.cloudChatClosed)
+        #expect(f.pane.tabs.count == before && f.opened.isEmpty)
     }
 
     /// A plain terminal of this Mac, and a script's run from a machine terminal, open here as before.

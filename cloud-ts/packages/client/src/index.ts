@@ -49,11 +49,11 @@ export class CloudClient {
     return h;
   }
 
-  /** Any HTTP route: `call("POST", "/v1/machines/m_1/pause")`. Throws on a non-2xx answer. */
-  async call<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+  /** Any HTTP route: `call("POST", "/v1/machines/m_1/pause")`. `extra`: headers for this call only. Throws on a non-2xx answer. */
+  async call<T = unknown>(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
     const r = await (this.o.fetch ?? fetch)(`${this.o.baseUrl}${path}`, {
       method,
-      headers: this.headers(),
+      headers: extra ? { ...this.headers(), ...extra } : this.headers(),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const j = (await r.json().catch(() => null)) as (T & { error?: string; code?: unknown; details?: unknown }) | null;
@@ -129,8 +129,8 @@ export class CloudClient {
   }
 
   /** One live socket; reconnects and re-subscribes with `since` so nothing is lost. */
-  live(onMessage: (m: FromControl) => void): LiveSocket {
-    return new LiveSocket(this.o, onMessage);
+  live(onMessage: (m: FromControl) => void, onState?: (state: "open" | "closed") => void): LiveSocket {
+    return new LiveSocket(this.o, onMessage, onState);
   }
 }
 
@@ -164,6 +164,8 @@ export class LiveSocket {
   constructor(
     private readonly o: ClientOpts,
     private readonly onMessage: (m: FromControl) => void,
+    /** Told each time the socket opens and each time it closes without `close()`: what rode on it alone (a terminal) is gone. */
+    private readonly onState?: (state: "open" | "closed") => void,
   ) {
     this.open();
   }
@@ -175,6 +177,7 @@ export class LiveSocket {
     ws.onopen = () => {
       for (const [threadId, since] of this.subs) ws.send(JSON.stringify({ op: "sub", threadId, since } satisfies ToControl));
       for (const q of this.queue.splice(0)) ws.send(q);
+      this.onState?.("open");
     };
     ws.onmessage = (e) => {
       const m = JSON.parse(String(e.data)) as FromControl;
@@ -188,7 +191,9 @@ export class LiveSocket {
       this.onMessage(m);
     };
     ws.onclose = () => {
-      if (!this.closed) setTimeout(() => this.open(), 300);
+      if (this.closed) return;
+      this.onState?.("closed");
+      setTimeout(() => this.open(), 300);
     };
   }
 
