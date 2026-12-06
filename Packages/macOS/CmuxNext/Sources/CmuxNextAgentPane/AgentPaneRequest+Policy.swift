@@ -62,6 +62,7 @@ extension AgentPaneRequest {
         case "shellComplete": self = .shellComplete(line: text("line"), cwd: a["cwd"] as? String)
         case "newTabInputReady": self = .newTabInputReady(text("token"))
         case "touched": self = .touched
+        case "newTabViewShown": self = .newTabViewShown(flag("shown"))
         case "newTabContext": self = .newTabContext
         case "newTabCloudPick": self = .newTabCloudPick
         case "newTabWarm": self = .newTabWarm(text("warm"))
