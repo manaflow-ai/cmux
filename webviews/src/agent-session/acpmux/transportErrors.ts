@@ -66,6 +66,12 @@ const DAEMON_REASON_TEXT: Record<string, StringKey> = {
   // A remote link's folder outside the machine's webRoots and known projects
   // (server/remote_guard.rs `outside_roots`): a save that can never pass reads as one.
   "remote.cwd_outside_roots": "error.cwdOutsideRoots",
+  // Switch to Chat on a terminal whose conversation one process runs (hub/terminal_owner.rs): the
+  // terminal's agent did not quit, or the program in front there is not the agent.
+  "terminal.still_runs": "error.terminalStillRuns",
+  "terminal.not_agent": "error.terminalNotAgent",
+  // The terminal's idle agent still runs a process it started, and nobody agreed to end it.
+  "terminal.works_below": "error.terminalWorksBelow",
 };
 
 // What a malformed-request refusal blocked, by the method the host names (`data.method`): the

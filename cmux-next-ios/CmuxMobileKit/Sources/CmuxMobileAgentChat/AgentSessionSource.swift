@@ -1,5 +1,6 @@
 import CmuxAgentQuestion
 import CmuxMobileArtifacts
+import struct CmuxMobileModel.AgentHarnessChoice
 import Foundation
 
 /// What a session looks like in lists and the toolbar (acpmux `SessionSummary` subset).
@@ -141,9 +142,9 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// models, modes and options events that follow. `loading`: the Mac has not answered yet, so
     /// the picker shows it loads; `harness` nil and not loading: the Mac offers none.
     case newChatPicker(harness: String?, loading: Bool)
-    /// Whether this phone's Full-access setting on the Mac covers it (acpmux `initialize`
-    /// `_meta.acpmux.fullAccess`, read on each connection; false after acpmux refuses it).
-    case fullAccess(Bool)
+    /// Every agent the chat's Mac lists (`_acpmux/harnesses` with its models), in its order: the
+    /// composer's picker offers the others below the chat's own, as the Mac's lists every harness.
+    case harnessChoices([AgentHarnessChoice])
     case status(AgentSessionSummary.Status)
     /// A call the source made for the person failed (refused allow, trust gate, link down).
     case clientError(String)
@@ -183,6 +184,11 @@ public enum AgentClientIntent: Hashable, Sendable {
     case answerElevation(AgentElevationAsk, password: AgentSecretText?)
     case answerQuestion(questionId: String, answer: AgentQuestionAnswer)
     case setModel(String)
+    /// Another agent's model picked in a chat that has not started (the Mac's picker lists every
+    /// harness, `ComposerPickers.tsx`): the first message starts agent `harness` on `model` (nil:
+    /// its own start model). A started chat never gets it: its picker opens a new chat on that
+    /// agent instead, as the Mac's `chat.new {harness}`.
+    case setHarness(String, model: String?)
     /// Retry with another model (the Mac's turn menu, cx-ncc.62): `session/set_model`, then
     /// the prompt again, with its attachments, under `promptID`. A refused model sends nothing
     /// (the chat says why).
@@ -282,6 +288,13 @@ public protocol AgentSessionSource: AnyObject {
     var summary: AgentSessionSummary { get }
     /// Every record from the start of the session (history replay), then live records.
     func events() -> AsyncStream<AgentSessionEvent>
+    /// ``events()`` for a reader that applies what the source already holds before the run loop
+    /// draws again: `held` is what the stream's first batch would carry, and `later` is
+    /// everything after it. A store that read the held batch from the stream got it a main-queue
+    /// turn later, because each read of an `AsyncStream` leaves the main actor and comes back,
+    /// so a reopened chat's first frame could draw "Loading chat…" over turns the source held
+    /// (T54: in 2 of 3 runs alone). Sources that hold nothing at open keep the default.
+    func openEvents() -> (held: [AgentSessionEvent], later: AsyncStream<AgentSessionEvent>)
     func send(_ intent: AgentClientIntent)
 
     // ACP parity (web UI acpmux/checkpoints and acpmux/handoff). Sources
@@ -355,6 +368,7 @@ public protocol AgentSessionSource: AnyObject {
 }
 
 extension AgentSessionSource {
+    public func openEvents() -> (held: [AgentSessionEvent], later: AsyncStream<AgentSessionEvent>) { ([], events()) }
     public func attachmentData(_ attachment: AgentAttachment) async -> Data? { nil }
     public func fullToolOutput(_ cut: ACPToolOutputCut) async -> ACPToolCallUpdate? { nil }
     public func loadEarlierHistory() {}
