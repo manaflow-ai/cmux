@@ -17,6 +17,8 @@ import {
   cloudV2StartMode,
   type CloudV2Browser,
   type CloudV2Port,
+  cloudV2ModelUnnamed,
+  cloudV2ToolCommand,
 } from "./cloudV2";
 
 type Opened = Parameters<CloudV2Port["open"]>;
@@ -97,7 +99,11 @@ test("on: a Cloud send opens a chat on the bridge harness with the picks, then s
     [
       CLOUD_V2_HARNESS,
       "/Users/me/paint",
-      { model: "codex/gpt-x", mode: "plan", options: { effort: "high", cloud_machine_size: "lg" } },
+      {
+        model: "codex/gpt-x",
+        mode: "plan",
+        options: { effort: "high", cloud_machine_size: "lg" },
+      },
       { text: "fix it", attachments: [] },
     ],
   ]);
@@ -117,7 +123,11 @@ test("on: a start with no folder, or a repository with no folder on this Mac, op
 });
 
 test("on: a chat that does not open fails the start in the switch's words and sends nothing", async () => {
-  const v2 = port({ open: async () => ({ error: "Cloud v2 is not reachable at http://127.0.0.1:4780" }) });
+  const v2 = port({
+    open: async () => ({
+      error: "Cloud v2 is not reachable at http://127.0.0.1:4780",
+    }),
+  });
   const classic = host();
   const answer = await cloudV2Start(classic.start, v2.value)({ task: "fix it", home: true });
   expect(answer).toEqual({
@@ -143,7 +153,9 @@ test("on: a chat that does not open fails the start in the switch's words and se
 
 test("on: one start at a time; another Return during it starts nothing", async () => {
   let release!: (value: { sessionId: string }) => void;
-  const v2 = port({ open: () => new Promise((resolve) => (release = resolve)) });
+  const v2 = port({
+    open: () => new Promise((resolve) => (release = resolve)),
+  });
   const start = cloudV2Start(host().start, v2.value);
   const first = start({ task: "one", home: true });
   expect(start({ task: "two", home: true })).toBeUndefined();
@@ -175,9 +187,19 @@ test("on: a start that picked no mode goes in the mode the Mode chip showed, nev
   // cmux#73194 Cloud's start mode for Claude Code is Bypass permissions (before: Auto), and v2 follows it.
   const v2 = port();
   const start = cloudV2Start(host().start, v2.value);
-  await start({ task: "a", cwd: "/Users/me/paint", harness: "claude", model: "claude-opus-5-5" });
+  await start({
+    task: "a",
+    cwd: "/Users/me/paint",
+    harness: "claude",
+    model: "claude-opus-5-5",
+  });
   await start({ task: "b", cwd: "/Users/me/paint", harness: "codex" });
-  await start({ task: "c", cwd: "/Users/me/paint", harness: "claude", mode: "default" });
+  await start({
+    task: "c",
+    cwd: "/Users/me/paint",
+    harness: "claude",
+    mode: "default",
+  });
   expect(v2.opened.map((call) => call[2].mode)).toEqual(["bypassPermissions", "agent-full-access", "default"]);
   expect(cloudV2StartMode("claude/default")).toBe("bypassPermissions");
   // An agent the page has no menu for, or no agent: the machine decides.
@@ -216,7 +238,12 @@ describe("a v2 chat's Cloud browser", () => {
       machine: {
         id: "m_1",
         name: "Cloud",
-        proxy: { host: "127.0.0.1", port: 41000, username: "v2-ab", password: "s".repeat(64) },
+        proxy: {
+          host: "127.0.0.1",
+          port: 41000,
+          username: "v2-ab",
+          password: "s".repeat(64),
+        },
       },
     });
   });
@@ -270,6 +297,30 @@ test("a pending v2 start's model chip names the picked agent's model, never the 
   ).toEqual({ name: "Codex", mark: "codex" });
 });
 
+test("a v2 chat whose session is open but names no model draws its agent's, never the bridge profile", () => {
+  // The bridge answers `<agent>/default` (or, an older one, no model at all) while no machine is awake to list the
+  // agent's models: the chip read "CV Cloud V2" with no model to pick.
+  expect(cloudV2ModelUnnamed(undefined)).toBe(true);
+  expect(cloudV2ModelUnnamed("claude/default")).toBe(true);
+  expect(cloudV2ModelUnnamed("codex/default")).toBe(true);
+  // A real model, and an agent the page has no name or mark for, draw as the session reports them.
+  expect(cloudV2ModelUnnamed("claude/claude-opus-5-5")).toBe(false);
+  expect(cloudV2ModelUnnamed("pi/default")).toBe(false);
+  const entries = [{ id: "claude-sr2", name: "Claude Code", family: "claude" }];
+  const starting = (agent: string) =>
+    agent === "claude-sr2" ? { id: "claude-opus-5-5", name: "Opus 5.5" } : undefined;
+  // What the composer hands the chip for such a chat (ComposerPickers `v2Chip`).
+  expect(
+    cloudV2PendingChip(
+      { harness: "cloud-v2", model: "claude/default" },
+      cloudV2ModelUnnamed("claude/default"),
+      entries,
+      () => undefined,
+      starting,
+    ),
+  ).toEqual({ id: "claude-opus-5-5", name: "Opus 5.5", mark: "claude" });
+});
+
 test("a v2 chat's machine reads as a machine record: its size by name and numbers, and its state", () => {
   const t = (key: string) => ({ "cloudV2.machine.size.md": "Medium" })[key] ?? key;
   expect(cloudV2Machine({ harness: "claude" }, t as never, "Cloud")).toBeUndefined();
@@ -292,7 +343,13 @@ test("a v2 chat's machine reads as a machine record: its size by name and number
   // Paused, starting, and a bridge that says no size (an older one): the chip's word, no numbers.
   const stage = (status?: string, stageName?: string) =>
     cloudV2Machine(
-      { harness: "cloud-v2", cloudV2: { ...(status ? { status } : {}), ...(stageName ? { stage: stageName } : {}) } },
+      {
+        harness: "cloud-v2",
+        cloudV2: {
+          ...(status ? { status } : {}),
+          ...(stageName ? { stage: stageName } : {}),
+        },
+      },
       t as never,
       "Cloud",
     );
@@ -309,7 +366,10 @@ test("a v2 chat's machine reads as a machine record: its size by name and number
 test("a v2 chat's Terminal opens its machine's shell as a Cloud terminal: named, cleared, and the shell itself", () => {
   const summary = {
     harness: "cloud-v2",
-    cloudV2: { machineId: "m_9b6049a826fee2fce0e3", terminal: "'/Users/me/.cmux/cloud-v2/term' --thread th_1" },
+    cloudV2: {
+      machineId: "m_9b6049a826fee2fce0e3",
+      terminal: "'/Users/me/.cmux/cloud-v2/term' --thread th_1",
+    },
   };
   expect(cloudV2TerminalOpen(summary, "Cloud")).toEqual({
     kind: "terminal",
@@ -327,6 +387,48 @@ test("a v2 chat's Terminal opens its machine's shell as a Cloud terminal: named,
   // No shell to open yet, or not a v2 chat: nothing.
   expect(cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2: {} }, "Cloud")).toBeUndefined();
   expect(cloudV2TerminalOpen({ harness: "claude", cloudV2: { terminal: "term" } }, "Cloud")).toBeUndefined();
+});
+
+test("the App's native opens name the tool, the chat and a browser's web address", () => {
+  expect(cloudV2ToolCommand("cloudTool:terminal|s-1")).toEqual({
+    tool: "terminal",
+    sessionId: "s-1",
+  });
+  expect(cloudV2ToolCommand("cloudTool:browser|s-1")).toEqual({
+    tool: "browser",
+    sessionId: "s-1",
+  });
+  // The address is the rest of the text, bars and all.
+  expect(cloudV2ToolCommand("cloudTool:browser|s-1|http://localhost:3000/a|b")).toEqual({
+    tool: "browser",
+    sessionId: "s-1",
+    url: "http://localhost:3000/a|b",
+  });
+  // A terminal takes no address; a browser takes web addresses only.
+  expect(cloudV2ToolCommand("cloudTool:terminal|s-1|http://localhost:3000")).toEqual({
+    tool: "terminal",
+    sessionId: "s-1",
+  });
+  expect(cloudV2ToolCommand("cloudTool:browser|s-1|file:///etc/hosts")).toEqual({ tool: "browser", sessionId: "s-1" });
+  // Any other command, an unknown tool, or no chat: not this command.
+  expect(cloudV2ToolCommand("header:toggleFiles|s-1")).toBeUndefined();
+  expect(cloudV2ToolCommand("cloudTool:desktop|s-1")).toBeUndefined();
+  expect(cloudV2ToolCommand("cloudTool:terminal|")).toBeUndefined();
+});
+
+test("a native browser open with an address opens that page in the machine's browser", () => {
+  const route = {
+    host: "127.0.0.1" as const,
+    port: 41000,
+    username: "v2-ab",
+    password: "p".repeat(64),
+    machine: "m_1",
+  };
+  const summary = { harness: "cloud-v2", cloudV2: { browser: route } };
+  const open = cloudV2BrowserOpen(summary, "Cloud", "http://localhost:3000/");
+  expect(typeof open === "object" && open.text).toBe("http://localhost:3000/");
+  const blank = cloudV2BrowserOpen(summary, "Cloud", "file:///etc/hosts");
+  expect(typeof blank === "object" && blank.text).toBe("");
 });
 
 test("a clone failure names the GitHub repository, never the machine's loopback proxy remote", () => {

@@ -69,7 +69,8 @@ export function machineRows(machines: MachineInfo[], threads: ThreadInfo[]): Mac
       if (t.machineId !== m.id) continue;
       last ??= t.title?.trim().slice(0, 80) || undefined;
       const cwd = t.cwd;
-      if (!cwd || !cwd.startsWith("/") || folders.includes(cwd) || folders.length >= MAX_FOLDERS) continue;
+      // A chat's own fresh folder (no folder was picked) is no folder to start another chat in.
+      if (!cwd || t.cwdOwn || !cwd.startsWith("/") || folders.includes(cwd) || folders.length >= MAX_FOLDERS) continue;
       folders.push(cwd);
     }
     rows.push({
