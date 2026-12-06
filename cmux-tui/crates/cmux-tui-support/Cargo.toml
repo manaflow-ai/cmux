@@ -1,0 +1,53 @@
+[package]
+name = "cmux-tui-support"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Shared leaf primitives for cmux-tui-lib and its extracted sub-crates"
+
+[lints]
+workspace = true
+
+[features]
+default = []
+test-support = []
+
+[dependencies]
+base64.workspace = true
+cmux-config.workspace = true
+cmux-tui-core.workspace = true
+ring.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+cmux-agent-pane-policy.workspace = true
+cmux-braid-path.workspace = true
+cmux-build-space.workspace = true
+cmux-cloud-api.workspace = true
+cmux-cloud-client.workspace = true
+cmux-cloud-environment.workspace = true
+cmux-cloud-machine.workspace = true
+cmux-daemon-launch-core = { path = "../cmux-daemon-launch-core" }
+cmux-egress.workspace = true
+cmux-host.workspace = true
+cmux-process.workspace = true
+cmux-remote.workspace = true
+cmux-remote-protocol.workspace = true
+cmux-unix-socket.workspace = true
+futures-util.workspace = true
+libc.workspace = true
+plist = "1.10"
+reqwest = { workspace = true, features = ["stream", "form"] }
+rustls.workspace = true
+tokio.workspace = true
+url.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
+zeroize.workspace = true

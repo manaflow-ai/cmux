@@ -42,7 +42,7 @@ const MINT_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// Which word named the command: `vm`, or its old spelling `machine`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Scope {
+pub enum Scope {
     Machine,
     Vm,
 }
@@ -69,7 +69,7 @@ impl Scope {
 /// The words after `machine` that are this module's verbs, not a machine
 /// selector. The old spellings (`create`, `get`, `delete`, `token`,
 /// `client-session`) are hidden aliases.
-pub(super) const MACHINE_VERBS: &[&str] = &[
+pub const MACHINE_VERBS: &[&str] = &[
     "run",
     "new",
     "create",
@@ -104,7 +104,7 @@ const DEVICE_SELECTOR_VERBS: [&str; 3] = ["show", "session", "doctor"];
 
 /// `Some((scope, args after it))` when `command_args` are this module's.
 #[cfg(test)]
-pub(super) fn split(command_args: &[String]) -> Option<(Scope, &[String])> {
+pub fn split(command_args: &[String]) -> Option<(Scope, &[String])> {
     let (first, rest) = command_args.split_first()?;
     let scope = Scope::of(first)?;
     scope.owns(rest.first().map(String::as_str)).then_some((scope, rest))
@@ -123,7 +123,7 @@ fn help() -> String {
 }
 
 /// What `cmux vm --help` adds under the Cloud verbs: where devices went, and the old names.
-pub(super) fn vm_help_note(japanese: bool) -> &'static str {
+pub fn vm_help_note(japanese: bool) -> &'static str {
     if japanese {
         "cmux アプリがあれば、`cmux vm ls|status|pause|resume|rm|resize|fork|rename` は VM の名前か ID\n\
          （1 台なら省略可）であなたの Cloud VM を操作します。アプリがなければ cmux VM API の動詞として動きます。\n\
@@ -170,7 +170,7 @@ fn sub_verb(tail: &[String], map: &[(&str, &str)]) -> Vec<String> {
 
 /// What `cmux vm <verb> --help` prints of its own.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum HelpNote {
+pub enum HelpNote {
     /// All of it: a verb that only redirects (`resize` is `resize-machine`).
     Whole(String),
     /// A line naming the verb `verb` spells, before the VM API's help of that verb (`ls` is `list`).
@@ -184,7 +184,7 @@ fn verb_asks_help(tail: &[String]) -> bool {
 
 /// The help of a `cmux vm` verb that is another verb's spelling. Before, `vm resize --help`
 /// exited 2 with its redirect, and `vm ls --help` printed `list`'s help without naming `ls`.
-pub(super) fn verb_help_note(verb: &str, japanese: bool) -> Option<HelpNote> {
+pub fn verb_help_note(verb: &str, japanese: bool) -> Option<HelpNote> {
     if verb == "resize" {
         return super::cloud_help::verb_help(verb, japanese).map(HelpNote::Whole);
     }
@@ -204,7 +204,7 @@ pub(super) fn verb_help_note(verb: &str, japanese: bool) -> Option<HelpNote> {
 }
 
 /// The `cmux-vm` argument list for `cmux machine <rest>` (or `cmux vm <rest>`).
-pub(super) fn plan(rest: &[String], output: OutputMode) -> Result<Vec<String>, UsageError> {
+pub fn plan(rest: &[String], output: OutputMode) -> Result<Vec<String>, UsageError> {
     const NEW_LS: &[(&str, &str)] = &[("new", "create"), ("ls", "list")];
     const SNAPSHOT: &[(&str, &str)] =
         &[("new", "create"), ("show", "get"), ("ls", "list"), ("rm", "delete")];
@@ -255,7 +255,7 @@ pub(super) fn plan(rest: &[String], output: OutputMode) -> Result<Vec<String>, U
 /// `cmux cloud client-session create|exec` it always was), as that module's
 /// words (`create …` or `exec …`). `access exec` is only that; `access new`
 /// is when it names `--target` (the VM API's `access new` takes a `vm_…` id).
-pub(super) fn cloud_access(rest: &[String]) -> Option<Vec<String>> {
+pub fn cloud_access(rest: &[String]) -> Option<Vec<String>> {
     let [noun, verb, tail @ ..] = rest else { return None };
     if noun != "access" {
         return None;
@@ -336,7 +336,7 @@ fn is_assigned_global(word: &str) -> bool {
 /// `--flag` as taking a value, so `machine run --sync -- echo --json` would
 /// lose the `--` and hand `--json` to cmux. `None` when the command is
 /// neither (whether `machine`'s verb is this module's is [`prepared`]'s call).
-pub(super) fn split_raw(args: &[String]) -> Option<(GlobalArgs, Scope, &[String])> {
+pub fn split_raw(args: &[String]) -> Option<(GlobalArgs, Scope, &[String])> {
     let (global, at) = scope_at(args, |word| Scope::of(word).is_some())?;
     let scope = Scope::of(args.get(at)?)?;
     Some((global, scope, args.get(at.checked_add(1)?..)?))
@@ -375,7 +375,7 @@ fn scope_at(args: &[String], is_scope: impl Fn(&str) -> bool) -> Option<(GlobalA
 /// `machine` for those verbs too, which other modules own. A `--json` or
 /// `--idempotency-key K` typed between `vm` and the verb moves before
 /// `machine`, where those modules read it. `None` otherwise.
-pub(super) fn machine_alias(args: &[String]) -> Option<Vec<String>> {
+pub fn machine_alias(args: &[String]) -> Option<Vec<String>> {
     let (_, scope, after) = split_raw(args)?;
     let (rest, json) = without_json(after);
     let (rest, key) = without_idempotency_key(rest);
@@ -398,7 +398,7 @@ pub(super) fn machine_alias(args: &[String]) -> Option<Vec<String>> {
 
 /// Where a `cmux device …` command line that devices/mod.rs did not take goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum DeviceRoute {
+pub enum DeviceRoute {
     /// A device verb that runs as `machine …`: these words.
     Machine(Vec<String>),
     /// A VM verb typed under `device`: it is `cmux vm VERB`.
@@ -411,7 +411,7 @@ pub(super) enum DeviceRoute {
 /// after `device` moves before `machine`, like [`machine_alias`]'s `--json`. A VM verb ([`MACHINE_VERBS`]) is [`DeviceRoute::Vm`]. `None` for anything
 /// else: devices/mod.rs ran `device list|ls|remove|rm|audit|network|invite|add --yes|help` before
 /// this, and `device add` with no `--yes` is the app action of that name (Add Device).
-pub(super) fn device_alias(args: &[String]) -> Option<DeviceRoute> {
+pub fn device_alias(args: &[String]) -> Option<DeviceRoute> {
     let (_, at) = scope_at(args, |word| word == "device")?;
     let (rest, output) = without_output(args.get(at.checked_add(1)?..)?);
     let [first, after @ ..] = rest.as_slice() else { return None };
@@ -446,7 +446,7 @@ fn without_output(words: &[String]) -> (Vec<String>, Vec<String>) {
 }
 
 /// The refusal of `cmux device VERB` for a VM verb.
-pub(super) fn device_vm_refusal(verb: &str) -> String {
+pub fn device_vm_refusal(verb: &str) -> String {
     format!(
         "`cmux device` lists and pairs devices; Cloud VMs are `cmux vm {verb}` (`cmux vm --help`)"
     )
@@ -465,7 +465,7 @@ fn machine_rename_note(rest: &[String]) {
 
 /// The note [`machine_rename_note`] prints for `cmux machine VERB`; `None` when stderr is no
 /// terminal.
-pub(super) fn machine_note(verb: Option<&str>, terminal: bool, japanese: bool) -> Option<String> {
+pub fn machine_note(verb: Option<&str>, terminal: bool, japanese: bool) -> Option<String> {
     if !terminal {
         return None;
     }
@@ -484,7 +484,7 @@ pub(super) fn machine_note(verb: Option<&str>, terminal: bool, japanese: bool) -
 /// `client-session` are both: with `--target` (the Cloud form, `--target machine:ID`) they are
 /// Cloud's. `vm start-chat` and `vm chat` are not verbs: a Cloud chat is `cmux chat --on vm:…`.
 /// `None` for anything else.
-pub(super) fn cloud_alias(args: &[String]) -> Option<Vec<String>> {
+pub fn cloud_alias(args: &[String]) -> Option<Vec<String>> {
     let (_, scope, after) = split_raw(args)?;
     if scope != Scope::Vm {
         return None;
@@ -519,7 +519,7 @@ fn yes_as_confirm(words: &[String]) -> Vec<String> {
 /// `words` of Cloud's `verb` with its yes (`--yes`, `-y`) as the app's `--confirm`, when `verb`
 /// deletes something. A delete's other flags all take a value (`--path -y` removes the file
 /// `-y`), so a word right after one stays as typed, as does every word from `--` on.
-pub(super) fn yes_words(verb: &str, words: &[String]) -> Vec<String> {
+pub fn yes_words(verb: &str, words: &[String]) -> Vec<String> {
     if !super::cloud_help::confirms(verb) {
         return words.to_vec();
     }
@@ -545,7 +545,7 @@ pub(super) fn yes_words(verb: &str, words: &[String]) -> Vec<String> {
 
 /// `cmux cloud VERB … --yes` (`cloud`, `vm`'s old name): the same `--confirm`, `None` when there
 /// is no `--yes` to respell.
-pub(super) fn cloud_yes(args: &[String]) -> Option<Vec<String>> {
+pub fn cloud_yes(args: &[String]) -> Option<Vec<String>> {
     let (_, at) = scope_at(args, |word| word == "cloud")?;
     let after = args.get(at + 1..)?;
     let respelled = yes_as_confirm(after);
@@ -568,7 +568,7 @@ fn vm_owns_verb(verb: &str) -> bool {
 /// Whether a printed `cmux cloud VERB …` hint runs the same as `cmux vm VERB …`
 /// (vm_words.rs): every Cloud verb `vm` does not own, `exec` and `client-session` (printed with
 /// their `--target`), and `ls`/`list` (the short list, the same rows).
-pub(super) fn vm_runs_cloud_verb(verb: &str) -> bool {
+pub fn vm_runs_cloud_verb(verb: &str) -> bool {
     !vm_owns_verb(verb) || matches!(verb, "exec" | "client-session" | "ls" | "list")
 }
 
@@ -590,7 +590,7 @@ const VM_OWN_WORDS: &[&str] = &[
 
 /// `cmux cloud …` typed at a terminal: one line on stderr with its new name. A script (no
 /// terminal on stderr) and this binary's own steps read nothing new.
-pub(super) fn cloud_rename_note(args: &[String]) {
+pub fn cloud_rename_note(args: &[String]) {
     use std::io::IsTerminal as _;
     let Ok((_, command)) = super::parse_globals(args) else { return };
     let [scope, rest @ ..] = command.as_slice() else { return };
@@ -602,7 +602,7 @@ pub(super) fn cloud_rename_note(args: &[String]) {
 }
 
 /// The note [`cloud_rename_note`] prints for `cmux cloud VERB`.
-pub(super) fn rename_note(verb: Option<&str>, japanese: bool) -> String {
+pub fn rename_note(verb: Option<&str>, japanese: bool) -> String {
     // `cmux cloud list-machines` is `cmux vm ls` (vm_words.rs).
     super::vm_words::respell(&cloud_rename_text(verb, japanese))
 }
@@ -628,7 +628,7 @@ fn cloud_rename_text(verb: Option<&str>, japanese: bool) -> String {
 
 /// The words after `vm` without the `--json` flags before any `--`, and
 /// whether there was one.
-pub(super) fn without_json(words: &[String]) -> (Vec<String>, bool) {
+pub fn without_json(words: &[String]) -> (Vec<String>, bool) {
     let mut json = false;
     let mut passthrough = false;
     let kept = words
@@ -697,7 +697,7 @@ fn prepared(args: &[String]) -> Option<(GlobalArgs, Scope, Vec<String>)> {
 
 /// Where `cmux vm new` goes: the app's Cloud create, or the VM API.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NewRoute {
+pub enum NewRoute {
     /// The app action `cloud new-machine`: a Cloud machine in the sidebar.
     App,
     /// The cmux VM API (cmux-vm's `create`).
@@ -725,7 +725,7 @@ const VM_API_CREATE_FLAGS: [&str; 7] = [
 /// sign-in: a VM API key stored on this Mac (one that expired, on Leo's nightly) no longer
 /// wins. `vm new` used to be the VM API's always, as `machine`'s old name; it is the one noun
 /// that makes VMs now (CMUX-43), so it makes what `machine new` makes.
-pub(super) fn new_route(tail: &[String], app_present: bool) -> NewRoute {
+pub fn new_route(tail: &[String], app_present: bool) -> NewRoute {
     let flags: Vec<&str> = tail
         .iter()
         .take_while(|word| *word != "--")
@@ -747,7 +747,7 @@ pub(super) fn new_route(tail: &[String], app_present: bool) -> NewRoute {
 /// Whether `cmux vm new` has an app to make the machine: an `--app-socket`, a `--socket`
 /// that answers as the app (`socket_is_app`; a daemon's does not), or, with no socket named, the
 /// app found on this Mac.
-pub(super) fn app_present(
+pub fn app_present(
     app_socket: bool,
     socket: bool,
     socket_is_app: impl FnOnce() -> bool,
@@ -820,7 +820,7 @@ names the team.
 /// it reaches the same app. `None` for every other run, for a JSON or quiet
 /// caller, and when a bootstrap or machine config ran: then the full field
 /// table prints, with its status, reason and the commands to check or recover.
-pub(super) fn created_line(params: &Value, result: &Value, global: &GlobalArgs) -> Option<String> {
+pub fn created_line(params: &Value, result: &Value, global: &GlobalArgs) -> Option<String> {
     if params.get("action")?.as_str()? != "cloud new-machine" {
         return None;
     }
@@ -892,7 +892,7 @@ fn cmux_with_route(global: &GlobalArgs) -> String {
 
 /// `cmux vm new … --help`: a help flag anywhere before `--` prints
 /// `NEW_HELP` instead of sending `help` to the app or the VM API.
-pub(super) fn new_wants_help(tail: &[String]) -> bool {
+pub fn new_wants_help(tail: &[String]) -> bool {
     tail.iter()
         .take_while(|word| *word != "--")
         .any(|word| matches!(word.as_str(), "-h" | "--help"))
@@ -900,7 +900,7 @@ pub(super) fn new_wants_help(tail: &[String]) -> bool {
 
 /// `cmux vm --help` (and `cmux machine VERB`'s old `cmux machine --help` for these verbs): the
 /// Cloud verbs, the VM API verbs, and where devices went.
-pub(super) fn vm_help(japanese: bool) -> String {
+pub fn vm_help(japanese: bool) -> String {
     format!(
         "{}\n{}\n{}\n",
         super::cloud_help::overview(japanese).trim_end(),
@@ -912,7 +912,7 @@ pub(super) fn vm_help(japanese: bool) -> String {
 
 /// `cmux vm …` and its old spelling `cmux machine VERB …` for this module's verbs. `None` for
 /// any other command.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+pub fn run_if_requested(args: &[String]) -> Option<i32> {
     let (global, scope, rest) = prepared(args)?;
     let rest = rest.as_slice();
     if scope == Scope::Machine {
@@ -1164,7 +1164,7 @@ fn run_in_process(plan: Vec<String>, scope: Scope, env: &dyn Fn(&str) -> Option<
 /// A runtime for the cmux-vm client. reqwest rides cmux's rustls without a
 /// provider of its own (cmux-vm's default-tls feature is off here): install
 /// ring, as the other HTTPS verbs do.
-pub(super) fn client_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+pub fn client_runtime() -> std::io::Result<tokio::runtime::Runtime> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     tokio::runtime::Builder::new_multi_thread().enable_all().build()
 }
@@ -1172,7 +1172,7 @@ pub(super) fn client_runtime() -> std::io::Result<tokio::runtime::Runtime> {
 /// `token create` that the app may mint. With an explicit issuer or team
 /// (`--config`, `--base-url`, `--team`) or `-h`/`--help`, cmux-vm handles it
 /// in process instead: the app mints only at its own signed-in issuer and team.
-pub(super) fn is_token_create(plan: &[String]) -> bool {
+pub fn is_token_create(plan: &[String]) -> bool {
     let words: Vec<&str> =
         plan.iter().map(String::as_str).filter(|word| *word != "--json").collect();
     let in_process = |word: &&str| {
@@ -1186,7 +1186,7 @@ pub(super) fn is_token_create(plan: &[String]) -> bool {
 
 /// Whether cmux-vm already has a credential that can mint (an API key in the
 /// environment or a config file). Without one, the app mints.
-pub(super) fn has_own_credential(env: &dyn Fn(&str) -> Option<String>) -> bool {
+pub fn has_own_credential(env: &dyn Fn(&str) -> Option<String>) -> bool {
     let set = |name: &str| env(name).is_some_and(|value| !value.is_empty());
     if set("CMUX_VM_API_KEY") || set("CMUX_VM_CONFIG") {
         return true;
@@ -1207,7 +1207,7 @@ pub(super) fn has_own_credential(env: &dyn Fn(&str) -> Option<String>) -> bool {
 }
 
 /// The `vm.agent_key.create` params for `token create`'s flags.
-pub(super) fn mint_params(plan: &[String]) -> Result<Map<String, Value>, UsageError> {
+pub fn mint_params(plan: &[String]) -> Result<Map<String, Value>, UsageError> {
     let mut params = Map::new();
     let mut words = plan.iter().filter(|word| *word != "--json").skip(2);
     while let Some(word) = words.next() {
@@ -1261,7 +1261,7 @@ pub(super) fn mint_params(plan: &[String]) -> Result<Map<String, Value>, UsageEr
 /// The exit code for an app mint error: the VM CLI's own codes for what the
 /// service answered (401 11, 402 12, 403 13, 429 16, 503 18, no answer 3), so
 /// scripts tell the cases apart the same way on either mint path.
-pub(super) fn mint_exit(code: &str, status: Option<u64>) -> i32 {
+pub fn mint_exit(code: &str, status: Option<u64>) -> i32 {
     use cmux_cloud_config::agent_key::{Outcome, outcome};
     use cmux_vm::exit;
     // What each refusal means is the app's and this CLI's shared rule (cmux-cloud-config).

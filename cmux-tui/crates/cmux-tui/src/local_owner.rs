@@ -329,6 +329,23 @@ pub(crate) enum EnsureError {
     UnsupportedProtocol,
 }
 
+impl cmux_tui_localization::AsEnsureFailureKind for EnsureError {
+    fn ensure_failure_kind(&self) -> cmux_tui_localization::EnsureFailureKind {
+        use cmux_tui_localization::EnsureFailureKind;
+        match self {
+            Self::Spawn(_) => EnsureFailureKind::Spawn,
+            Self::NotReady => EnsureFailureKind::NotReady,
+            Self::RestoreTimeout => EnsureFailureKind::RestoreTimeout,
+            Self::Busy => EnsureFailureKind::Busy,
+            Self::WrongOwner => EnsureFailureKind::WrongOwner,
+            Self::DifferentSession => EnsureFailureKind::DifferentSession,
+            Self::DifferentState => EnsureFailureKind::DifferentState,
+            Self::InvalidIdentity => EnsureFailureKind::InvalidIdentity,
+            Self::UnsupportedProtocol => EnsureFailureKind::UnsupportedProtocol,
+        }
+    }
+}
+
 /// The backend requested by a NEXT app launch. Classic callers do not set the
 /// runtime marker, so they must never cause an existing daemon to restart.
 fn requested_cloud_backend() -> Option<String> {

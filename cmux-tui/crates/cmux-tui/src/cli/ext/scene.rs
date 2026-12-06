@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 use super::Field as _;
 
 /// Lines the outline prints at most; past it one line says how many more.
-pub(super) const MAX_LINES: usize = 200;
+pub const MAX_LINES: usize = 200;
 
 /// Depth past which the outline stops descending (the runtime's own cap).
 const MAX_DEPTH: usize = 64;
@@ -29,14 +29,14 @@ const LOOKS: [&str; 6] = ["icon", "tint", "tone", "font", "style", "count"];
 /// A quoted prop is cut to this many characters.
 const MAX_WORDS: usize = 80;
 
-pub(super) struct Node {
+pub struct Node {
     pub kind: String,
     pub props: Map<String, Value>,
     pub children: Vec<String>,
 }
 
 /// The scene the op batches `batches` build: its root and its nodes.
-pub(super) fn apply(batches: &[&Value]) -> (Option<String>, BTreeMap<String, Node>) {
+pub fn apply(batches: &[&Value]) -> (Option<String>, BTreeMap<String, Node>) {
     let mut nodes: BTreeMap<String, Node> = BTreeMap::new();
     let mut root = None;
     for op in batches.iter().flat_map(|batch| batch.as_array().into_iter().flatten()) {
@@ -83,7 +83,7 @@ pub(super) fn apply(batches: &[&Value]) -> (Option<String>, BTreeMap<String, Nod
 }
 
 /// One node's line, without its indent.
-pub(super) fn line(node: &Node) -> String {
+pub fn line(node: &Node) -> String {
     let mut text = node.kind.clone();
     for key in WORDS {
         if let Some(words) = node.props.get(key).and_then(Value::as_str) {
@@ -107,7 +107,7 @@ pub(super) fn line(node: &Node) -> String {
 
 /// The outline of the scene `batches` build, one line per node from the
 /// root, two spaces per level. Empty when the batches name no root.
-pub(super) fn outline(batches: &[&Value]) -> Vec<String> {
+pub fn outline(batches: &[&Value]) -> Vec<String> {
     let (root, nodes) = apply(batches);
     let Some(root) = root else { return Vec::new() };
     let mut lines = Vec::new();

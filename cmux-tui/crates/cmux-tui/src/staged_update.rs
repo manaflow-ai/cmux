@@ -264,17 +264,7 @@ pub(crate) fn notice_for_owner(socket: &Path) -> Option<String> {
     stale_notice(&server, &own_facts(), staged_waiting)
 }
 
-static STARTUP_NOTICE: OnceLock<String> = OnceLock::new();
-
-/// Keeps `notice` for the TUI to show once it starts.
-pub(crate) fn set_startup_notice(notice: String) {
-    let _ = STARTUP_NOTICE.set(notice);
-}
-
-/// The notice [`set_startup_notice`] kept.
-pub(crate) fn startup_notice() -> Option<&'static str> {
-    STARTUP_NOTICE.get().map(String::as_str)
-}
+pub(crate) use cmux_tui_support::startup_notice::set_startup_notice;
 
 #[cfg(all(test, unix))]
 #[path = "staged_update_tests.rs"]

@@ -43,15 +43,16 @@ use std::io::{IsTerminal as _, Write};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use cmux_cloud_machine::refusals;
 use serde_json::{Map, Value, json};
 
 use super::{GlobalArgs, OutputMode, UsageError};
+#[cfg(test)]
+use cmux_cloud_machine::refusals;
 use cmux_json::JsonSet as _;
 
 /// The production platform: the default, the same hub `acpmux host join` and production's join.sh use,
 /// so a line minted with no flags is redeemed where it was minted.
-pub(super) const DEFAULT_ORIGIN: &str = cmux_cloud_environment::PRODUCTION_PLATFORM;
+pub(super) use cmux_tui_support::platform_client::DEFAULT_ORIGIN;
 #[cfg(test)]
 const TOKEN_ENV: &str = "CMUX_CLOUD_ACCESS_TOKEN";
 // timeout: one platform request of a machine command; past it the command fails with a message.
@@ -98,15 +99,11 @@ const USAGE: &str = "usage: cmux machine add [--name NAME] [--ttl 10m] [--wait|-
   cmux machine add HOST (without --vault or --bootstrap) opens the app's Add Machine card for an ssh host.";
 const SIGN_IN: &str = "sign in: pass --cloud-token-file PATH (or set CMUX_CLOUD_ACCESS_TOKEN), or use Add Machine in the app";
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Auth {
-    pub platform: Option<String>,
-    pub token_file: Option<PathBuf>,
-    pub token_stdin: bool,
-    /// Sign in with the app's session (`auth.token`, the token `cmux auth token` prints) even on a
-    /// plain `machine add`, which otherwise opens the app's Add Machine card.
-    pub app_session: bool,
-}
+pub(crate) use cmux_tui_support::platform_client::{
+    Auth, CallError, Failure, Platform, device_credential, platform_origin, refusal_reason,
+};
+#[cfg(test)]
+pub(crate) use cmux_tui_support::platform_client::{entries, known_code};
 
 /// `machine add`'s words.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -153,34 +150,6 @@ pub(super) enum Verb {
 pub(super) struct Command {
     pub verb: Verb,
     pub auth: Auth,
-}
-
-/// A failed verb: a stable code and a message that holds no secret.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Failure {
-    pub code: &'static str,
-    pub message: String,
-    pub exit: i32,
-}
-
-impl Failure {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Self { code, message: message.into(), exit: 1 }
-    }
-
-    fn usage(message: impl Into<String>) -> Self {
-        Self { code: "usage.invalid", message: message.into(), exit: 2 }
-    }
-
-    /// An "isn't available on this server" failure names the server it asked: the platform origin
-    /// comes from --platform or CMUX_PLATFORM_ORIGIN as well as the default, and a 404 from staging
-    /// (joined machines off there by design) read as production's.
-    fn naming_server(mut self, origin: &str) -> Self {
-        if self.code.ends_with(".unavailable") && self.message.contains(" on this server") {
-            self.message = self.message.replacen(" on this server", &format!(" on {origin}"), 1);
-        }
-        self
-    }
 }
 
 /// `Some(exit code)` when `args` is a verb this module runs.
@@ -482,245 +451,29 @@ fn parse_ttl(text: &str) -> Result<u64, UsageError> {
     if (60..=max).contains(&seconds) { Ok(seconds) } else { Err(error()) }
 }
 
-/// `--platform`, else `CMUX_PLATFORM_ORIGIN` (or its alias `CMUX_PLATFORM_URL`), else the
-/// production platform; https only. acpmux reads the same variables the same way
-/// (`cmux_cloud_client::backend::platform_origin_from`).
-pub(crate) fn platform_origin(
-    flag: Option<&str>,
-    env: &dyn Fn(&str) -> Option<String>,
-) -> Result<String, String> {
-    let raw = flag
-        .map(str::to_owned)
-        .filter(|raw| !raw.trim().is_empty())
-        .or_else(|| cmux_cloud_client::backend::platform_origin_from(env))
-        .unwrap_or_else(|| DEFAULT_ORIGIN.to_owned());
-    super::cloud_client_session::secure_origin(raw.trim())
-        .map_err(|message| message.replace("the cmux API", "the cmux platform"))
+pub(super) trait PlatformWaitExt {
+    fn wait_for_join(
+        &self,
+        join_token_id: &str,
+        deadline_ms: u64,
+        every: Duration,
+        interrupt: impl Future<Output = ()>,
+    ) -> Result<WaitEnd, CallError>;
 }
 
-/// The cmux platform, as one signed-in caller.
-pub(crate) struct Platform {
-    origin: String,
-    credential: String,
-    team: Option<String>,
-    client: reqwest::Client,
-    runtime: tokio::runtime::Runtime,
-    timeout: Duration,
-}
-
-/// Why a platform call failed. Nothing the server answered is kept but its
-/// status, a code this file knows and the numbers its body carries (`facts`: a
-/// cap's limit and use, a rate limit's window, whether it may be retried), for
-/// every code: a refusal outside the platform's Cloud table (a workspace's
-/// `machine.placement_unavailable` 503) still says whether it may be retried.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CallError {
-    Status { status: u16, code: &'static str, facts: Option<refusals::Facts> },
-    Unreachable(String),
-    Unreadable(u16),
-}
-
-impl CallError {
-    /// The failure for a call on `what`; a 404 on the join routes means they are off here.
-    fn failure(&self, what: &str) -> Failure {
-        match self {
-            Self::Status { status: 404, .. } => Failure::new(
-                "machine_join.unavailable",
-                "joining isn't available on this server yet (it answered 404)",
-            ),
-            Self::Status { status: 503, code: "machine.join.unavailable", .. } => Failure::new(
-                "machine_join.unavailable",
-                "joining isn't available on this server yet (it answered 503)",
-            ),
-            Self::Status { status: 401, code, .. } => Failure::new(
-                "machine_join.unauthorized",
-                format!(
-                    "the cmux platform did not accept your sign-in ({})",
-                    format!("401 {code}").trim_end()
-                ),
-            ),
-            Self::Status { status, code, facts } => Failure::new(
-                "machine_join.refused",
-                format!(
-                    "the cmux platform refused {what}: {}{}",
-                    format!("{status} {code}").trim_end(),
-                    refusal_reason(code, facts.as_ref())
-                ),
-            ),
-            Self::Unreachable(reason) => Failure::new(
-                "machine_join.unreachable",
-                format!("the cmux platform did not answer: {reason}"),
-            ),
-            Self::Unreadable(status) => Failure::new(
-                "machine_join.unreadable",
-                format!("the cmux platform answered {status} with no readable body"),
-            ),
-        }
-    }
-}
-
-impl Platform {
-    pub(crate) fn new(
-        origin: String,
-        credential: String,
-        timeout: Duration,
-    ) -> Result<Self, Failure> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let internal = |e: &dyn std::fmt::Display| Failure::new("internal", e.to_string());
-        let mut rt = tokio::runtime::Builder::new_current_thread();
-        let runtime = rt.enable_all().build().map_err(|e| internal(&e))?;
-        let space =
-            cmux_build_space::headers().map_err(|e| Failure::new("build_space", e.to_string()))?;
-        let client = cmux_egress::client_builder("cmux_tui::cli::machine_join")
-            .connect_timeout(timeout.min(Duration::from_secs(10)))
-            .default_headers(space)
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|e| internal(&e))?;
-        Ok(Self { origin, credential, team: None, client, runtime, timeout })
-    }
-
-    /// Pin session-authenticated requests to the team selected by the native app.
-    pub(crate) fn with_team(mut self, team: Option<String>) -> Self {
-        self.team = team;
-        self
-    }
-
-    async fn call(
-        &self,
-        method: reqwest::Method,
-        path: &str,
-        body: Option<Value>,
-    ) -> Result<Value, CallError> {
-        self.call_with_timeout(method, path, body, self.timeout).await
-    }
-
-    async fn call_with_timeout(
-        &self,
-        method: reqwest::Method,
-        path: &str,
-        body: Option<Value>,
-        timeout: Duration,
-    ) -> Result<Value, CallError> {
-        let mut request = self
-            .client
-            .request(method, format!("{}{path}", self.origin))
-            .bearer_auth(&self.credential)
-            .header(reqwest::header::ACCEPT, "application/json")
-            .timeout(timeout);
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        if let Some(team) = &self.team {
-            request = request.header("x-cmux-team", team.as_str());
-        }
-        let response = request
-            .send()
-            .await
-            .map_err(|e| CallError::Unreachable(e.without_url().to_string()))?;
-        let status = response.status().as_u16();
-        let retry_after = response
-            .headers()
-            .get(reqwest::header::RETRY_AFTER)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        let bytes = response.bytes().await.map_err(|_| CallError::Unreadable(status))?;
-        let parsed: Option<Value> = if bytes.iter().all(u8::is_ascii_whitespace) {
-            Some(Value::Null)
-        } else {
-            serde_json::from_slice(&bytes).ok()
-        };
-        if (200..300).contains(&status) {
-            return parsed.ok_or(CallError::Unreadable(status));
-        }
-        let parsed = parsed.unwrap_or_default();
-        let code = parsed
-            .get("code")
-            .or_else(|| parsed.get("error").and_then(|e| e.get("code")))
-            .and_then(Value::as_str);
-        let code = known_code(code);
-        let facts = Some(refusals::Facts::read(Some(&parsed), retry_after.as_deref()));
-        Err(CallError::Status { status, code, facts })
-    }
-
-    async fn credentials_async(&self) -> Result<Vec<Value>, CallError> {
-        let body = self.call(reqwest::Method::GET, "/v1/machines/credentials", None).await?;
-        entries(body).ok_or(CallError::Unreadable(200))
-    }
-
-    /// The mesh's daemon ids for `daemon_id` (`GET /v1/mesh/sessions?daemonId=`): the
-    /// address book's `daemons[].daemonId`.
-    pub(super) fn mesh_daemons(&self, daemon_id: &str) -> Result<Vec<String>, CallError> {
-        let path = format!("/v1/mesh/sessions?daemonId={daemon_id}");
-        let body = self.runtime.block_on(self.call(reqwest::Method::GET, &path, None))?;
-        let daemons =
-            body.get("daemons").and_then(Value::as_array).ok_or(CallError::Unreadable(200))?;
-        Ok(daemons
-            .iter()
-            .filter_map(|d| d.get("daemonId").and_then(Value::as_str))
-            .map(str::to_owned)
-            .collect())
-    }
-
-    /// `method path` with an optional JSON body (`machine vault`).
-    pub(super) fn request(
-        &self,
-        method: reqwest::Method,
-        path: &str,
-        body: Option<Value>,
-    ) -> Result<Value, CallError> {
-        self.runtime.block_on(self.call(method, path, body))
-    }
-
-    /// `POST path` with a JSON body: the answer, or why it failed (`link start-chat ensure`).
-    pub(crate) fn post(&self, path: &str, body: Value) -> Result<Value, CallError> {
-        self.runtime.block_on(self.call(reqwest::Method::POST, path, Some(body)))
-    }
-
-    pub(crate) fn delete(&self, path: &str) -> Result<Value, CallError> {
-        self.runtime.block_on(self.call(reqwest::Method::DELETE, path, None))
-    }
-
-    /// A short telemetry read must not extend the workspace machine admission timeout.
-    pub(crate) fn get_with_timeout(
-        &self,
-        path: &str,
-        timeout: Duration,
-    ) -> Result<Value, CallError> {
-        self.runtime.block_on(self.call_with_timeout(reqwest::Method::GET, path, None, timeout))
-    }
-
-    /// Every joined machine's entry, as the platform lists them.
-    pub(super) fn credentials(&self) -> Result<Vec<Value>, CallError> {
-        self.runtime.block_on(self.credentials_async())
-    }
-
-    fn mint(&self, body: Value) -> Result<Value, CallError> {
-        self.runtime.block_on(self.call(
-            reqwest::Method::POST,
-            "/v1/machines/join-tokens",
-            Some(body),
-        ))
-    }
-
-    fn act(&self, machine_id: &str, action: &str) -> Result<Value, CallError> {
-        let path = format!("/v1/machines/credentials/{machine_id}/{action}");
-        self.runtime.block_on(self.call(reqwest::Method::POST, &path, Some(json!({}))))
-    }
-
+impl PlatformWaitExt for Platform {
     /// Reads the credentials list every `every` until an entry redeemed from
     /// `join_token_id` appears, `deadline_ms` passes, or `interrupt` ends. A
     /// list read that does not reach the platform is retried; any other
     /// failure ends the wait.
-    pub(super) fn wait_for_join(
+    fn wait_for_join(
         &self,
         join_token_id: &str,
         deadline_ms: u64,
         every: Duration,
         interrupt: impl Future<Output = ()>,
     ) -> Result<WaitEnd, CallError> {
-        self.runtime.block_on(async {
+        self.runtime().block_on(async {
             let poll = async {
                 loop {
                     if now_ms() >= deadline_ms {
@@ -759,118 +512,6 @@ pub(super) enum WaitEnd {
     Joined(Box<Joined>),
     Expired,
     Interrupted,
-}
-
-/// The list in a credentials answer: an array, or one under `credentials`, `machines` or `items`.
-fn entries(body: Value) -> Option<Vec<Value>> {
-    match body {
-        Value::Array(rows) => Some(rows),
-        Value::Object(mut object) => {
-            ["credentials", "machines", "items"].iter().find_map(|key| match object.remove(*key) {
-                Some(Value::Array(rows)) => Some(rows),
-                _ => None,
-            })
-        }
-        _ => None,
-    }
-}
-
-/// The platform's machine-join refusal codes. Errors print only these and the codes of the
-/// platform's Cloud refusal table ([`cmux_cloud_machine::refusals::PLATFORM`]: a cap, a rate
-/// limit, a machine's state), each from its own table.
-const KNOWN_CODES: &[&str] = &[
-    "lease.not_found",
-    "reservation.expired",
-    "reservation.terminal",
-    "reservation.bound",
-    "reservation.not_ready",
-    "reservation.unavailable",
-    "reservation.owner",
-    "auth.unauthenticated",
-    "auth.forbidden",
-    "auth.sso_required",
-    "team.not_member",
-    "policy.refused",
-    "validation.invalid",
-    "machine.not_found",
-    "machine.unauthorized",
-    "machines.not_found",
-    "machine.revoked",
-    "join.expired",
-    "join.used",
-    "join.malformed",
-    "join.rate_limited",
-    "owner.unreachable",
-    "rate_limited",
-    "machine.join.unavailable",
-    "machine.join.not_found",
-    // The vault (`machine vault`, `machine add --vault`).
-    "machine.vault_personal_only",
-    "vault.not_found",
-    "vault.invalid",
-    "vault.too_large",
-    "vault.no_entry",
-    "vault.invalid_hosts",
-    "vault.model_key_proxy_only",
-    // The tailnet node the vault keeps (`cmux vm tailnet keep|adopt`, RFD 0169).
-    "vault.tailnet_node_missing",
-    "vault.tailnet_node_conflict",
-    "vault.tailnet_node_open_failed",
-    "vault.tailnet_holder_conflict",
-    "vault.invalid_holder",
-    // A workspace's machine (`POST /v1/workspaces/{w}/machine`, `link start-chat ensure`).
-    "cloud_environment.not_found",
-    "machine.conflict",
-    "machine.unavailable",
-    "machine.placement_unavailable",
-    "machine.provider_unavailable",
-    "workspace_machine.unconfigured",
-    "workspace_machine.not_admitted",
-    "workspace_machine.machine_taken",
-    "workspace_machine.machine_gone",
-    // The acting team has no Cloud plan (reserve, bind, a workspace's machine): the pane says so and
-    // offers the person's own team or the plans (CloudStartView), never a retry or a wait.
-    "cloud.plan.required",
-    // A workspace adopting a machine (`POST /v1/workspaces/{w}/machine/import`, `automation create
-    // --webhook --on cloud`).
-    "machine.turn_machine_conflict",
-    "machine.turn_generation_conflict",
-    "machine.turn_busy",
-    "workspace_machine.fleet_machine",
-    "cloud.carrier_unavailable",
-    "cloud.machine.not_found",
-    "cloud.carrier_mismatch",
-    // A Cloud trigger (`POST /v1/triggers`).
-    "trigger.invalid",
-    "trigger.unauthorized",
-    "trigger.forbidden",
-    "trigger.not_found",
-    "trigger.conflict",
-    "trigger.unavailable",
-    "trigger.workspace_mismatch",
-    "bad_request",
-    "unauthorized",
-    "not_found",
-    "gone",
-    "conflict",
-    "unavailable",
-    "forbidden",
-];
-
-/// `: <why>` for a refusal of the platform's Cloud table that has a reason of its own (a cap
-/// names its limit and use, a rate limit when to try again), else nothing.
-pub(crate) fn refusal_reason(code: &str, facts: Option<&refusals::Facts>) -> String {
-    facts
-        .and_then(|facts| refusals::reason(code, facts))
-        .map(|reason| format!(": {reason}"))
-        .unwrap_or_default()
-}
-
-fn known_code(code: Option<&str>) -> &'static str {
-    code.and_then(|c| {
-        KNOWN_CODES.iter().copied().find(|known| *known == c).or_else(|| refusals::platform_code(c))
-    })
-    .unwrap_or("")
 }
 
 /// How the verbs run: whether a person is at the terminal, and how often `--wait` reads.
@@ -1495,16 +1136,6 @@ fn rows_signed_in(platform: Option<&str>, credential: String) -> Result<Vec<Valu
     let rows = entries.iter().filter_map(joined).map(|machine| machine.row(now)).collect();
     // A machine `cmux device remove` removed leaves the list; one only revoked stays, as revoked.
     Ok(crate::devices::removed::without(rows, &crate::devices::removed::ids()))
-}
-
-/// The cmux credential `cmux device …` signs in with: `--cloud-token-stdin`, else
-/// `--cloud-token-file`, else `CMUX_CLOUD_ACCESS_TOKEN`; `None` when none is given.
-pub(crate) fn device_credential(
-    token_file: Option<PathBuf>,
-    token_stdin: bool,
-) -> Result<Option<String>, String> {
-    let auth = Auth { platform: None, token_file, token_stdin, app_session: false };
-    read_credential(&auth, &|key: &str| std::env::var(key).ok(), &mut std::io::stdin().lock())
 }
 
 /// `cmux device list`'s joined rows, signed in with `credential` (`None`: no rows, no note).

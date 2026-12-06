@@ -31,14 +31,14 @@ use super::{Failure, plan};
 
 /// A new tab in a pane, or a new pane next to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::cli) enum Placement {
+pub enum Placement {
     /// A split in this direction (`right`, `down`, `left`, `up`).
     Split(String),
     Tab,
 }
 
 impl Placement {
-    pub(in crate::cli) fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::Split(_) => "split",
             Self::Tab => "tab",
@@ -48,7 +48,7 @@ impl Placement {
 
 /// The ids of the agent's new tab.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(in crate::cli) struct Created {
+pub struct Created {
     pub workspace: Option<String>,
     pub screen: Option<String>,
     pub pane: String,
@@ -60,7 +60,7 @@ impl Created {
     /// The created path of a `pane.split` or `pane.run` result: the
     /// mutation receipt's `value` (`{generation, revision, value: {pane_id,
     /// tab_id, terminal_id, ...}}`), a `path`, or the record itself.
-    pub(in crate::cli) fn from_result(result: &Value) -> Result<Self, Failure> {
+    pub fn from_result(result: &Value) -> Result<Self, Failure> {
         let path = ["value", "path"]
             .into_iter()
             .filter_map(|key| result.get(key))
@@ -88,7 +88,7 @@ impl Created {
 /// The shell tab a new pane or workspace opened with, which holds the pane
 /// until the agent's tab runs there.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::cli) struct Placeholder {
+pub struct Placeholder {
     pub tab: String,
     /// Its terminal, when the session reported it.
     pub terminal: Option<String>,
@@ -102,7 +102,7 @@ impl Placeholder {
     /// The command that ends it: `terminal <t> close` ends the shell and its
     /// tab. Without a terminal id it is `tab <t> close`, and the session's
     /// reaper ends the shell after its grace.
-    pub(in crate::cli) fn end_command(&self) -> [&str; 3] {
+    pub fn end_command(&self) -> [&str; 3] {
         match &self.terminal {
             Some(terminal) => ["terminal", terminal.as_str(), "close"],
             None => ["tab", self.tab.as_str(), "close"],
@@ -116,7 +116,7 @@ impl Placeholder {
 /// a terminal id, or when the session refuses the terminal close, the tab
 /// closes and the session's reaper ends the shell. Any failure is ignored:
 /// the agent runs either way.
-pub(in crate::cli) fn end_placeholder<D: Daemon + ?Sized>(daemon: &D, placeholder: &Placeholder) {
+pub fn end_placeholder<D: Daemon + ?Sized>(daemon: &D, placeholder: &Placeholder) {
     let ended =
         plan(&placeholder.end_command()).is_ok_and(|close| daemon.request(None, close).is_ok());
     if !ended
@@ -132,7 +132,7 @@ fn list<'a>(snapshot: &'a Value, key: &str) -> &'a [Value] {
 }
 
 /// The pane of the tab that shows `terminal`.
-pub(in crate::cli) fn pane_of_terminal(snapshot: &Value, terminal: &str) -> Option<String> {
+pub fn pane_of_terminal(snapshot: &Value, terminal: &str) -> Option<String> {
     let record = list(snapshot, "terminals").iter().find(|record| record["id"] == terminal)?;
     let tab = record["tab_id"].as_str()?;
     let tab = list(snapshot, "tabs").iter().find(|candidate| candidate["id"] == tab)?;
@@ -141,7 +141,7 @@ pub(in crate::cli) fn pane_of_terminal(snapshot: &Value, terminal: &str) -> Opti
 
 /// The pane the person looks at: the focused pane of the focused screen of
 /// the focused workspace, else any focused pane, else the first pane.
-pub(in crate::cli) fn focused_pane(snapshot: &Value) -> Option<String> {
+pub fn focused_pane(snapshot: &Value) -> Option<String> {
     let focused = |key: &str| -> Vec<&str> {
         list(snapshot, key)
             .iter()
@@ -177,7 +177,7 @@ pub(in crate::cli) fn focused_pane(snapshot: &Value) -> Option<String> {
 /// The ids come from the create receipt, else from the pane of the receipt's
 /// workspace, never from focus: another `agent start` may create (and focus)
 /// its own workspace at the same time.
-pub(in crate::cli) fn empty_session_pane<D: Daemon + ?Sized>(
+pub fn empty_session_pane<D: Daemon + ?Sized>(
     daemon: &D,
     snapshot: &Value,
     name: &str,
@@ -254,7 +254,7 @@ fn not_found(selector: &str, message: String) -> Failure {
 /// The pane `selector` names (`None`: the caller's pane, else the focused
 /// one): an id or unique id prefix, `current`, `caller`, `focused`, an agent
 /// name or unique tab name (its pane), or a pane name.
-pub(in crate::cli) fn target_pane(
+pub fn target_pane(
     snapshot: &Value,
     selector: Option<&str>,
     caller_terminal: Option<&str>,
@@ -317,7 +317,7 @@ pub(in crate::cli) fn target_pane(
 /// Opens the agent's tab: splits `pane` first for [`Placement::Split`],
 /// runs `argv` there as a named tab that keeps its terminal after exit,
 /// and ends the split's shell ([`end_placeholder`]).
-pub(in crate::cli) fn open<D: Daemon + ?Sized>(
+pub fn open<D: Daemon + ?Sized>(
     daemon: &D,
     pane: &str,
     placement: &Placement,

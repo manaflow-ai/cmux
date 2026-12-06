@@ -22,29 +22,35 @@ pub mod build_identity;
 mod resume_exec;
 mod sessions_cli;
 use cmux_tui_hooks as agent_hook_install;
-mod agent_plugin_config;
 #[cfg(unix)]
 mod agent_session_context;
 #[cfg(unix)]
-mod agent_start_host;
+use cmux_tui_support::agent_start_host;
 #[cfg(unix)]
 mod agent_terminal_identity;
-mod app;
+use cmux_tui_app::app;
 #[cfg(unix)]
-mod app_identity;
-mod attention;
-mod browser_input;
+use cmux_tui_support::app_identity;
+use cmux_tui_app::attention;
 #[cfg(unix)]
 mod build_adopt;
 #[cfg(unix)]
-mod carrier;
+#[doc(hidden)]
+pub use cmux_tui_link::carrier as __carrier;
+#[doc(hidden)]
+pub use cmux_tui_localization as __localization;
+
+#[cfg(unix)]
+use cmux_tui_link::carrier;
 mod classic_hooks;
 #[cfg(unix)]
 mod claude_plugin;
 #[cfg(unix)]
 mod claude_wrapper;
-mod cli;
-mod client_log;
+#[doc(hidden)]
+#[allow(private_interfaces)]
+pub mod cli;
+use cmux_tui_app::client_log;
 #[cfg(unix)]
 mod cloud_conversations_backend;
 #[cfg(unix)]
@@ -54,27 +60,27 @@ mod cloud_environment;
 mod codex_wrapper;
 #[cfg(not(target_os = "macos"))]
 mod computer_use_worker;
-mod config;
+use cmux_tui_app::config;
 mod daemon_build;
 #[cfg(unix)]
-mod dev_reaper;
+#[doc(hidden)]
+pub mod dev_reaper;
 #[cfg(unix)]
 mod files_lister;
 mod headless;
 mod heap_profile;
 #[cfg(unix)]
 mod host_orphan_policy;
-mod local_actor;
+#[cfg(test)]
+use cmux_tui_app::local_actor;
 #[cfg(unix)]
-mod machine_identity;
-#[cfg(unix)]
-mod machine_secrets;
+use cmux_tui_support::machine_secrets;
 mod measure_clock;
 #[cfg(unix)]
 mod own_build_helpers;
 mod page_listener;
 mod private_mode;
-mod screen_detection_status;
+use cmux_tui_app::screen_detection_status;
 #[cfg(unix)]
 mod scroll_probe;
 #[cfg(unix)]
@@ -89,25 +95,18 @@ mod websocket_credential;
 // The agent hook helper, also built as the standalone `cmux-tui-hook`.
 #[cfg(unix)]
 mod distribution;
-mod feature_flags;
+use cmux_tui_support::feature_flags;
 #[path = "bin/cmux-tui-hook.rs"]
 mod hook_helper;
 mod host_colors;
-mod host_notify;
-mod keys;
-mod layout_undo;
-// Decided on every Unix so its tests run off the Mac; used on macOS only.
 #[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-mod launchd_refresh;
-#[cfg(unix)]
-mod link;
+use cmux_tui_link::link;
 mod local_owner;
-mod localization;
+use cmux_tui_localization as localization;
 mod loopback_policy;
-mod machine;
+use cmux_tui_app::machine;
 #[cfg(unix)]
-mod machine_agent;
+use cmux_tui_machine_agent as machine_agent;
 mod machine_provider_client;
 #[cfg(unix)]
 mod machine_provider_runtime;
@@ -118,7 +117,6 @@ mod process_diagnostics;
 mod provider_authority;
 #[cfg(unix)]
 mod provider_notice_identity;
-mod pty_input;
 #[cfg(unix)]
 mod remote_cli;
 #[cfg(not(unix))]
@@ -140,19 +138,14 @@ mod remote_cli {
         1
     }
 }
-mod devices;
+use cmux_tui_devices as devices;
 mod owner_start;
-mod remote_host;
+use cmux_tui_remote_host as remote_host;
 #[cfg(unix)]
 mod remote_runtime;
-mod session;
-mod sidebar_files;
-mod sidebar_projection;
-mod sidebar_status;
+use cmux_tui_app::session;
 #[cfg(unix)]
 mod staged_update;
-/// The interactive client's UI-loop hang watchdog (sample, report, cancel, restart).
-mod ui_watchdog;
 // The staged swap probes builds through cmux-remote, a unix-only dependency:
 // elsewhere nothing is ever staged and no notice waits.
 #[cfg(not(unix))]
@@ -167,10 +160,7 @@ mod staged_update {
 }
 mod startup_env;
 #[cfg(all(test, unix))]
-mod test_exec;
-#[cfg(test)]
-mod test_wait;
-mod ui;
+use cmux_tui_support::test_exec;
 mod update_notice;
 mod usage_patterns_cli;
 mod version_report;
@@ -194,7 +184,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(unix)]
 use std::sync::atomic::AtomicI32;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
 use anyhow::Context;
 use cmux_tui_core::resource::TerminalPublicId;
@@ -216,7 +206,7 @@ use machine_runtime::{
 use session::{RemoteSession, Session};
 use zeroize::Zeroize;
 
-static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
+use cmux_tui_support::shutdown_flag::SHUTDOWN_REQUESTED;
 #[cfg(unix)]
 static SIGNAL_WAKE_READER: AtomicI32 = AtomicI32::new(-1);
 #[cfg(unix)]
@@ -231,7 +221,43 @@ unsafe extern "C" {
 }
 
 pub(crate) fn shutdown_requested() -> bool {
-    SHUTDOWN_REQUESTED.load(Ordering::Acquire)
+    cmux_tui_support::shutdown_flag::shutdown_requested()
+}
+
+/// Wire runtime hooks into extracted sub-crates (`cmux-tui-support`, `cmux-tui-remote-host`,
+/// `cmux-tui-devices`, `cmux-tui-link`). Idempotent via `OnceLock`.
+pub(crate) fn install_extracted_hooks() {
+    build_identity::register_fallback();
+    cmux_tui_app::install_hooks(cmux_tui_app::Hooks {
+        forward_client_hangs: |log| {
+            owner_start::forward_client_hangs(log).map(|forwarder| {
+                cmux_tui_app::HangForwarder::new(move |path| forwarder.send_soon(path))
+            })
+        },
+        version_string,
+        #[cfg(unix)]
+        wait_for_shutdown_signal_peek,
+    });
+    #[cfg(unix)]
+    {
+        cmux_tui_remote_host::install_hooks(cmux_tui_remote_host::Hooks {
+            acp_run_scope: acp::run_scope,
+            acp_configure_home: acp::configure_home,
+        });
+        cmux_tui_devices::install_hooks(cmux_tui_devices::Hooks {
+            acp_json: cli::acp_json,
+            app_access_token: cli::app_access_token,
+            confirm_allow_agents: cli::confirm_allow_agents,
+            joined_machine_rows: cli::joined_machine_rows,
+        });
+        cmux_tui_link::install_hooks(cmux_tui_link::Hooks {
+            acp_daemon_socket_path: acp::daemon_socket_path,
+            acp_key_lock_home: acp::key_lock_home,
+            cli_app_token: cli::app_token,
+            cli_app_access_token: cli::app_access_token,
+            cli_runnable_link: cli::runnable_link::run,
+        });
+    }
 }
 
 #[cfg(unix)]
@@ -1870,6 +1896,7 @@ fn normalize_remote_resource_args(raw_args: &mut Vec<String>) -> Result<(), Stri
 /// Windows with the `windows-thin-exe` feature the thin `cmux-tui.exe` calls
 /// it through [`cmux_tui_dll_main`] in `cmux_tui.dll`.
 pub fn main() -> std::process::ExitCode {
+    install_extracted_hooks();
     // A measurement build's heap profile (`dhat-heap`); nothing otherwise.
     heap_profile::start();
     // glibc builds: two malloc arenas, not eight per core (malloc_arenas.rs).

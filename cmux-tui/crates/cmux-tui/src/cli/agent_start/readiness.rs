@@ -38,17 +38,17 @@ use super::super::terminal_talk::send::Daemon;
 use super::Failure;
 
 /// How long the screen must stand still before `ready` or `blocked` counts.
-pub(in crate::cli) const DEFAULT_SETTLE: Duration = Duration::from_secs(1);
+pub const DEFAULT_SETTLE: Duration = Duration::from_secs(1);
 /// The longest the wait goes without a look: a daemon event wakes it sooner
 /// ([`wake_on_event`]); this one sees the settle time pass, which no event announces.
 // timeout: not a deadline: the look with no event; the caller's timeout bounds the wait.
-pub(in crate::cli) const DEFAULT_POLL: Duration = Duration::from_secs(1);
+pub const DEFAULT_POLL: Duration = Duration::from_secs(1);
 /// How long `agent start` waits by default.
-pub(in crate::cli) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(90);
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// A startup dialog that holds the agent before its first message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::cli) struct Dialog {
+pub struct Dialog {
     /// Stable id: `folder_trust`, `bypass_permissions_warning`, `login`,
     /// `api_key`, `onboarding`, `update_prompt` or `agent_question`.
     pub id: &'static str,
@@ -117,7 +117,7 @@ const DIALOGS: &[(Dialog, &[&str])] = &[
 ];
 
 /// A fresh hook record that says the agent waits on the person.
-pub(in crate::cli) const AGENT_QUESTION: Dialog = Dialog {
+pub const AGENT_QUESTION: Dialog = Dialog {
     id: "agent_question",
     reason: "the agent waits on a question or a permission dialog; read it with screen read",
 };
@@ -141,7 +141,7 @@ const DIALOG_ROWS: usize = 16;
 /// agent draws, in place of its input box, so only the last [`DIALOG_ROWS`]
 /// non-blank rows count, and only when they show no input box: a running
 /// agent whose output says "update now" is not held by a dialog.
-pub(in crate::cli) fn startup_dialog(screen: &str) -> Option<Dialog> {
+pub fn startup_dialog(screen: &str) -> Option<Dialog> {
     let rows: Vec<&str> = screen.lines().filter(|row| !row.trim().is_empty()).collect();
     let bottom = rows.iter().skip(rows.len().saturating_sub(DIALOG_ROWS)).copied();
     let bottom = bottom.collect::<Vec<_>>().join("\n");
@@ -164,7 +164,7 @@ fn fold(screen: &str) -> String {
 /// Whether `screen` shows an agent's input box: a footer hint, or a prompt
 /// mark (`>`, `❯`, `›`) at the start of a line with a horizontal rule above
 /// or below it.
-pub(in crate::cli) fn composer_visible(screen: &str) -> bool {
+pub fn composer_visible(screen: &str) -> bool {
     let folded = fold(screen);
     if COMPOSER_HINTS.iter().any(|hint| folded.contains(hint)) {
         return true;
@@ -190,7 +190,7 @@ pub(in crate::cli) fn composer_visible(screen: &str) -> bool {
 
 /// What one look found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::cli) enum Readiness {
+pub enum Readiness {
     Starting,
     Ready,
     Blocked(Dialog),
@@ -198,7 +198,7 @@ pub(in crate::cli) enum Readiness {
 }
 
 impl Readiness {
-    pub(in crate::cli) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Starting => "starting",
             Self::Ready => "ready",
@@ -210,7 +210,7 @@ impl Readiness {
 
 /// One look at the terminal.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::cli) struct Look<'a> {
+pub struct Look<'a> {
     pub screen: &'a str,
     pub exited: bool,
     /// The state of the newest agent record written since the wait began.
@@ -218,14 +218,13 @@ pub(in crate::cli) struct Look<'a> {
 }
 
 /// The readiness one look shows for `agent start` (see the module docs).
-#[cfg(test)]
-pub(in crate::cli) fn assess(look: &Look<'_>) -> Readiness {
+pub fn assess(look: &Look<'_>) -> Readiness {
     assess_for(look, false)
 }
 
 /// [`assess`], where `report_required` leaves only the agent's own idle
 /// report as ready (a resume), not its input box on the screen.
-pub(in crate::cli) fn assess_for(look: &Look<'_>, report_required: bool) -> Readiness {
+pub fn assess_for(look: &Look<'_>, report_required: bool) -> Readiness {
     if look.exited {
         return Readiness::Exited;
     }
@@ -243,19 +242,19 @@ pub(in crate::cli) fn assess_for(look: &Look<'_>, report_required: bool) -> Read
 
 /// Holds `ready` and `blocked` back until the screen stood still.
 #[derive(Debug)]
-pub(in crate::cli) struct Gate {
+pub struct Gate {
     settle: Duration,
     last_screen: Option<String>,
     changed_at: Instant,
 }
 
 impl Gate {
-    pub(in crate::cli) fn new(settle: Duration, started: Instant) -> Self {
+    pub fn new(settle: Duration, started: Instant) -> Self {
         Self { settle, last_screen: None, changed_at: started }
     }
 
     /// The final readiness once it holds; `None` while the wait goes on.
-    pub(in crate::cli) fn observe(
+    pub fn observe(
         &mut self,
         screen_key: &str,
         readiness: Readiness,
@@ -280,7 +279,7 @@ impl Gate {
 
 /// How a wait runs.
 #[derive(Clone, Copy, Debug)]
-pub(in crate::cli) struct WaitOptions {
+pub struct WaitOptions {
     pub timeout: Duration,
     pub settle: Duration,
     pub poll: Duration,
@@ -291,7 +290,7 @@ pub(in crate::cli) struct WaitOptions {
 }
 
 impl WaitOptions {
-    pub(in crate::cli) fn new(timeout: Duration, since_ms: u64) -> Self {
+    pub fn new(timeout: Duration, since_ms: u64) -> Self {
         Self {
             timeout,
             settle: DEFAULT_SETTLE,
@@ -304,7 +303,7 @@ impl WaitOptions {
 
 /// How a wait ended: `readiness` is `None` when the timeout passed first.
 #[derive(Clone, Debug, PartialEq)]
-pub(in crate::cli) struct Outcome {
+pub struct Outcome {
     pub readiness: Option<Readiness>,
     /// The last readiness seen (`starting` when nothing else was).
     pub last: Readiness,
@@ -322,7 +321,7 @@ fn number(value: &Value) -> Option<u64> {
 /// The state of the newest agent record of `records` written at or after
 /// `since_ms` that the agent reported itself
 /// ([`reported_by_agent`](super::super::terminal_talk::roster::reported_by_agent)).
-pub(in crate::cli) fn fresh_hook_state(records: &Value, since_ms: u64) -> Option<&str> {
+pub fn fresh_hook_state(records: &Value, since_ms: u64) -> Option<&str> {
     records
         .as_array()?
         .iter()
@@ -333,7 +332,7 @@ pub(in crate::cli) fn fresh_hook_state(records: &Value, since_ms: u64) -> Option
 }
 
 /// The three reads of one look.
-pub(in crate::cli) struct Reads {
+pub struct Reads {
     pub show: RequestPlan,
     pub agents: RequestPlan,
     pub screen: RequestPlan,
@@ -343,7 +342,7 @@ pub(in crate::cli) struct Reads {
 /// passes. `now` is the clock; `sleep(d)` returns when the terminal may have
 /// changed, at most `d` later (the CLI passes [`wake_on_event`]; tests advance
 /// a fake clock).
-pub(in crate::cli) fn wait<D, N, S>(
+pub fn wait<D, N, S>(
     daemon: &D,
     reads: &Reads,
     options: WaitOptions,
@@ -407,7 +406,7 @@ const EVENT_GAP: Duration = Duration::from_millis(200);
 /// from it, so a change made between two looks still wakes the next. With no
 /// stream (an older daemon, no socket) it waits out `at_most`; a stream that
 /// ends early still waits [`EVENT_GAP`] after a change, so a wait never spins.
-pub(in crate::cli) fn wake_on_event<B: Backend + ?Sized>(
+pub fn wake_on_event<B: Backend + ?Sized>(
     backend: &B,
     cursor: &mut Option<Value>,
     at_most: Duration,
@@ -425,7 +424,7 @@ pub(in crate::cli) fn wake_on_event<B: Backend + ?Sized>(
 
 /// The daemon's `session.events` stream from a cursor (`None`: from a snapshot), held open until
 /// a deadline and ticking with `None` ([`Backend::session_events`]).
-pub(super) type Events<'a> = dyn FnMut(
+pub type Events<'a> = dyn FnMut(
         Option<&Value>,
         Instant,
         Duration,
@@ -435,7 +434,7 @@ pub(super) type Events<'a> = dyn FnMut(
 
 /// [`wake_on_event`] with its seams: `events` opens the stream, `now` is the clock and `sleep`
 /// waits (tests pass a fake stream and advance a fake clock).
-pub(super) fn wake_after(
+pub fn wake_after(
     events: &mut Events<'_>,
     cursor: &mut Option<Value>,
     at_most: Duration,

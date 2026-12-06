@@ -24,7 +24,7 @@ const TARGETS: &[(&str, &str)] = &[
 
 /// `git status`, `git diff [<path>...]`, `git fingerprint`, `git branches`,
 /// `git files <query>...` and `git list`.
-pub(super) fn parse_git(words: &[&str], flags: &mut Flags) -> Result<CommandPlan, UsageError> {
+pub fn parse_git(words: &[&str], flags: &mut Flags) -> Result<CommandPlan, UsageError> {
     // Comments are keyed by a worktree root, not a repository target.
     if let ["comments", action @ ..] = words {
         return comments::parse(action, flags);
@@ -168,7 +168,7 @@ fn diff_pages(flags: &mut Flags, params: &mut Map<String, Value>) -> Result<(), 
 }
 
 /// The repository to read: one selector, `--path`, or the current directory.
-pub(super) fn target(
+pub fn target(
     flags: &mut Flags,
     params: &mut Map<String, Value>,
 ) -> Result<Selectors, UsageError> {
@@ -200,7 +200,5 @@ pub(super) fn target(
 
 mod checkpoint;
 mod comments;
-#[cfg(test)]
-mod tests;
 mod write;
 pub(in crate::cli) use write::localize_commit_paths;

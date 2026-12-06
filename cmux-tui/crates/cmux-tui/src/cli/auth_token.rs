@@ -39,11 +39,7 @@ pub(super) enum Invocation {
 
 /// One `auth.token` answer for a process of this cmux (the link's Cloud tunnel,
 /// `carrier/tunnel_keeper.rs`): the token, the team it acts in and the cmux API that issued it.
-pub(crate) struct AppToken {
-    pub token: zeroize::Zeroizing<String>,
-    pub team: String,
-    pub api_origin: String,
-}
+pub(crate) use cmux_tui_support::platform_client::AppToken;
 
 /// Asks the signed-in app this cmux belongs to (the app socket `cmux auth token` reaches) for a
 /// token for `team`. `Err` names why there is none: no app answers, `not_signed_in`, or another

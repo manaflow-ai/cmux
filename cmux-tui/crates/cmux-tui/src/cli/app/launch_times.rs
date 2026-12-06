@@ -17,12 +17,12 @@ use super::{AppCommand, GlobalArgs, Options, OutputMode, UsageError};
 use crate::app_identity::AppIdentity;
 
 /// The file's name in the app's folder of Application Support (`LaunchTimesFile.fileName`).
-pub(super) const FILE_NAME: &str = "launch-times.jsonl";
+pub const FILE_NAME: &str = "launch-times.jsonl";
 /// More than the app's 50 records can be: a read never takes more (`LaunchTimesFile.maximumBytes`).
-pub(super) const MAX_BYTES: u64 = 256 * 1024;
+pub const MAX_BYTES: u64 = 256 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(in crate::cli) struct Command {
+pub struct Command {
     /// Only the newest `limit` launches.
     pub limit: Option<usize>,
     /// Another file than the app's.
@@ -32,7 +32,7 @@ pub(in crate::cli) struct Command {
 }
 
 /// `rest` starts with `launch-times`.
-pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
+pub fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     let usage = || UsageError::new(crate::localization::catalog().app_control.launch_times.usage);
     let options =
         Options::parse(rest.get(1..).unwrap_or_default(), &["limit", "file"], &["phases"])
@@ -52,7 +52,7 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
 
 /// The app's file: `<home>/Library/Application Support/<bundle id>/launch-times.jsonl`, for the app
 /// `env` and `exe` name ([`AppIdentity::detect`]); `None` outside any cmux app.
-pub(super) fn default_path(
+pub fn default_path(
     env: impl Fn(&str) -> Option<String>,
     exe: Option<&Path>,
     home: &Path,
@@ -63,7 +63,7 @@ pub(super) fn default_path(
 
 /// The records in `path`, oldest first, the newest `limit` of them; a missing file has none. At most
 /// [`MAX_BYTES`] are read; a line that is not a JSON object is skipped.
-pub(super) fn read(path: &Path, limit: Option<usize>) -> std::io::Result<Vec<Value>> {
+pub fn read(path: &Path, limit: Option<usize>) -> std::io::Result<Vec<Value>> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -86,7 +86,7 @@ pub(super) fn read(path: &Path, limit: Option<usize>) -> std::io::Result<Vec<Val
 /// The row's launch phases (its `phases` object: mark name to ms since process start) in the order
 /// they came, each with its step from the one before: `phases: dfl.menu=130.6 (+10.5)  ...`. `None`
 /// for a row without phases (one written before the app recorded them).
-pub(super) fn phase_line(record: &Value) -> Option<String> {
+pub fn phase_line(record: &Value) -> Option<String> {
     let mut phases: Vec<(&str, f64)> = record
         .get("phases")?
         .as_object()?
@@ -116,7 +116,7 @@ pub(super) fn phase_line(record: &Value) -> Option<String> {
 /// One row per launch under the record's own key names. The prior chat's columns (CMUX-119) are `-`
 /// for a launch whose restored front tab was not an agent chat. With `phases`, each row that has
 /// them is followed by its [`phase_line`].
-pub(super) fn table(records: &[Value], phases: bool) -> String {
+pub fn table(records: &[Value], phases: bool) -> String {
     const HEADER: [&str; 17] = [
         "started_at",
         "build",
@@ -179,7 +179,7 @@ pub(super) fn table(records: &[Value], phases: bool) -> String {
     out
 }
 
-pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
+pub fn run(global: &GlobalArgs, command: &Command) -> i32 {
     let messages = &crate::localization::catalog().app_control.launch_times;
     let path = command.file.clone().or_else(|| {
         let home = std::env::var_os("HOME").filter(|home| !home.is_empty())?;
@@ -218,6 +218,3 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     }
 }
 
-#[cfg(test)]
-#[path = "launch_times_tests.rs"]
-mod tests;

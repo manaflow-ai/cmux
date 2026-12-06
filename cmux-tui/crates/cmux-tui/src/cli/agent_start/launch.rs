@@ -11,15 +11,15 @@
 use super::super::agent_vocabulary::harness_name;
 
 /// `$0` of the launcher script; marks an argv this module built.
-pub(super) const ARG0: &str = cmux_tui_core::agent_start_launch::ARG0;
+pub const ARG0: &str = cmux_tui_core::agent_start_launch::ARG0;
 /// The launch's shell flag, shared with the daemon's mark.
 const SHELL_FLAG: &str = cmux_tui_core::agent_start_launch::SHELL_FLAG;
 /// What follows the launcher in the script.
 const SCRIPT_TAIL: &str = " \"$@\"";
 /// The environment variable that names the default launcher.
-pub(super) const DEFAULT_LAUNCHER_ENV: &str = "CMUX_AGENT_COMMAND";
+pub const DEFAULT_LAUNCHER_ENV: &str = "CMUX_AGENT_COMMAND";
 /// The launcher when neither `--cmd` nor the environment names one.
-pub(super) const DEFAULT_LAUNCHER: &str = "claude";
+pub const DEFAULT_LAUNCHER: &str = "claude";
 /// Shells whose `-c SCRIPT NAME ARGS…` sets `$0` and `$@` the POSIX way.
 const POSIX_SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "mksh"];
 /// The harnesses `resume` knows, in the order a launcher is searched.
@@ -28,7 +28,7 @@ const HARNESSES: &[&str] =
 
 /// One agent launch: the shell, the launcher line and its extra arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::cli) struct Launch {
+pub struct Launch {
     pub shell: String,
     pub launcher: String,
     pub args: Vec<String>,
@@ -36,7 +36,7 @@ pub(in crate::cli) struct Launch {
 
 impl Launch {
     /// The argv the tab runs.
-    pub(in crate::cli) fn argv(&self) -> Vec<String> {
+    pub fn argv(&self) -> Vec<String> {
         let mut argv = vec![
             self.shell.clone(),
             SHELL_FLAG.to_owned(),
@@ -49,7 +49,7 @@ impl Launch {
 
     /// The launch an argv of [`Launch::argv`] came from; `None` for any
     /// other argv (an agent typed into a shell, a `pane run -- claude`).
-    pub(in crate::cli) fn from_argv(argv: &[String]) -> Option<Self> {
+    pub fn from_argv(argv: &[String]) -> Option<Self> {
         let [shell, flag, script, arg0, args @ ..] = argv else { return None };
         if flag != SHELL_FLAG || arg0 != ARG0 {
             return None;
@@ -65,7 +65,7 @@ impl Launch {
 
 /// The shell that runs launchers: `$SHELL` when it is an absolute path to a
 /// POSIX shell, else `/bin/sh`.
-pub(in crate::cli) fn shell_from(env_shell: Option<&str>) -> String {
+pub fn shell_from(env_shell: Option<&str>) -> String {
     env_shell
         .filter(|shell| shell.starts_with('/'))
         .filter(|shell| {
@@ -76,7 +76,7 @@ pub(in crate::cli) fn shell_from(env_shell: Option<&str>) -> String {
 }
 
 /// The launcher `--cmd` gives, else the environment's, else `claude`.
-pub(in crate::cli) fn launcher_from(given: Option<&str>, env: Option<&str>) -> String {
+pub fn launcher_from(given: Option<&str>, env: Option<&str>) -> String {
     given
         .or(env)
         .map(str::trim)
@@ -88,7 +88,7 @@ pub(in crate::cli) fn launcher_from(given: Option<&str>, env: Option<&str>) -> S
 /// The harness a launcher runs: the first word whose file name is a known
 /// harness (or one of its aliases), so `sr2 claude` and
 /// `/opt/bin/claude-code --x` are `claude`.
-pub(in crate::cli) fn harness_of(launcher: &str) -> Option<String> {
+pub fn harness_of(launcher: &str) -> Option<String> {
     launcher.split_whitespace().find_map(|word| {
         let name = harness_name(word.rsplit('/').next().unwrap_or(word));
         HARNESSES.contains(&name.as_str()).then_some(name)
@@ -98,7 +98,7 @@ pub(in crate::cli) fn harness_of(launcher: &str) -> Option<String> {
 /// The program that runs `harness` when nothing names a launcher: its own
 /// name, except Antigravity, whose CLI is `agy`, and Cursor, whose CLI is
 /// `cursor-agent`.
-pub(in crate::cli) fn default_program(harness: &str) -> &str {
+pub fn default_program(harness: &str) -> &str {
     match harness {
         "antigravity" => "agy",
         "cursor" => "cursor-agent",
@@ -108,7 +108,7 @@ pub(in crate::cli) fn default_program(harness: &str) -> &str {
 
 /// The arguments that resume harness session `id`, in the harness's own
 /// grammar; `None` for a harness `resume` does not know.
-pub(in crate::cli) fn resume_args(harness: &str, id: &str) -> Option<Vec<String>> {
+pub fn resume_args(harness: &str, id: &str) -> Option<Vec<String>> {
     let words: &[&str] = match harness_name(harness).as_str() {
         "claude" | "gemini" | "cursor" => &["--resume"],
         "codex" => &["resume"],
@@ -124,7 +124,7 @@ pub(in crate::cli) fn resume_args(harness: &str, id: &str) -> Option<Vec<String>
 
 /// Whether a launch already picks its model (`--model X` or `--model=X`, in
 /// its launcher line or its arguments): an Antigravity resume then adds none.
-pub(in crate::cli) fn names_model(launch: &Launch) -> bool {
+pub fn names_model(launch: &Launch) -> bool {
     launch
         .launcher
         .split_whitespace()
@@ -134,7 +134,7 @@ pub(in crate::cli) fn names_model(launch: &Launch) -> bool {
 
 /// Whether `id` can be a harness session id: what the daemon publishes
 /// (letters, digits, `.`, `_`, `:`, `-`), not starting with `-`.
-pub(in crate::cli) fn valid_session_id(id: &str) -> bool {
+pub fn valid_session_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 256
         && !id.starts_with('-')

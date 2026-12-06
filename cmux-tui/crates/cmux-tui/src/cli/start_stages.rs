@@ -17,8 +17,6 @@
 //!
 //! `--timings` prints the same marks as a short table on stderr, so stdout stays the command's answer.
 
-#[cfg(test)]
-mod tests;
 
 use std::time::{Duration, Instant};
 
@@ -27,10 +25,10 @@ use serde_json::{Map, Value, json};
 use super::cloud_start_chat::Outcome;
 
 /// The flag that prints the table.
-pub(super) const FLAG: &str = "--timings";
+pub const FLAG: &str = "--timings";
 
 /// Every mark, in the order a start reaches them, and what it means.
-pub(super) const MARKS: &[(&str, &str)] = &[
+pub const MARKS: &[(&str, &str)] = &[
     (
         "created",
         "the create answered: the machine's record exists, which is not yet a machine that runs",
@@ -50,7 +48,7 @@ pub(super) const MARKS: &[(&str, &str)] = &[
 ];
 
 /// `words` without `--timings` (before a `--`), and whether it was there.
-pub(super) fn take_flag(words: &[String]) -> (Vec<String>, bool) {
+pub fn take_flag(words: &[String]) -> (Vec<String>, bool) {
     let mut found = false;
     let mut after_dashes = false;
     let kept = words
@@ -76,33 +74,33 @@ pub(super) fn take_flag(words: &[String]) -> (Vec<String>, bool) {
 
 /// Marks taken as a run goes: the first time each is reached, from `began`.
 #[derive(Debug, Clone)]
-pub(super) struct Marks {
+pub struct Marks {
     began: Instant,
     at: Map<String, Value>,
 }
 
 impl Marks {
-    pub(super) fn new(began: Instant) -> Self {
+    pub fn new(began: Instant) -> Self {
         Self { began, at: Map::new() }
     }
 
     /// `name` reached at `now`; a mark already taken keeps its first time.
-    pub(super) fn mark(&mut self, name: &str, now: Instant) {
+    pub fn mark(&mut self, name: &str, now: Instant) {
         self.set(name, now.saturating_duration_since(self.began));
     }
 
     /// `name` reached `since` after the start; a mark already taken keeps its first time.
-    pub(super) fn set(&mut self, name: &str, since: Duration) {
+    pub fn set(&mut self, name: &str, since: Duration) {
         self.at.entry(name.to_owned()).or_insert_with(|| json!(ms(since)));
     }
 
     /// The milliseconds from the start to `name`, when it was reached.
-    pub(super) fn get(&self, name: &str) -> Option<u64> {
+    pub fn get(&self, name: &str) -> Option<u64> {
         self.at.get(name).and_then(Value::as_u64)
     }
 
     /// The `stages` object, `total` set to `now`.
-    pub(super) fn finish(mut self, now: Instant) -> Value {
+    pub fn finish(mut self, now: Instant) -> Value {
         self.at.insert("total".into(), json!(ms(now.saturating_duration_since(self.began))));
         Value::Object(self.at)
     }
@@ -115,7 +113,7 @@ fn ms(duration: Duration) -> u64 {
 /// The journey's `claimToBoundSplit` of a create answer: the broker's ordered `{step|name, ms}` stages (a list, or
 /// `{steps: [...]}`) under `stages_ms`, `claim_to_bound` or `claimToBound`, each named one the running sum up to it.
 /// None when the answer carries none of them.
-pub(super) fn claim_to_bound(answer: &Value) -> Option<Value> {
+pub fn claim_to_bound(answer: &Value) -> Option<Value> {
     let stages =
         ["stages_ms", "claim_to_bound", "claimToBound"].iter().find_map(|key| answer.get(*key))?;
     let entries = stages.as_array().or_else(|| stages.get("steps").and_then(Value::as_array))?;
@@ -141,7 +139,7 @@ pub(super) fn claim_to_bound(answer: &Value) -> Option<Value> {
 
 /// The `--timings` table: each mark reached, its time from the start and from the mark before it, then the
 /// claim-to-bound split when there is one.
-pub(super) fn table(answer: &Value) -> String {
+pub fn table(answer: &Value) -> String {
     let mut out = String::from("stage            at ms     +ms\n");
     let stages = answer.get("stages");
     let mut before = 0;
@@ -178,12 +176,12 @@ pub(super) fn table(answer: &Value) -> String {
 /// When the provider reported the machine running, from the command's start: the machine record's `running_since`
 /// (epoch ms, the platform's clock) against the wall clock the command began at. A machine that ran before the
 /// command began (one taken, not made) was running at 0.
-pub(super) fn running_at(running_since_ms: u64, began_wall_ms: u64) -> Duration {
+pub fn running_at(running_since_ms: u64, began_wall_ms: u64) -> Duration {
     Duration::from_millis(running_since_ms.saturating_sub(began_wall_ms))
 }
 
 /// With `--timings`, the table on stderr; the answer's own printing is unchanged.
-pub(super) fn print_table(wanted: bool, answer: &Value) {
+pub fn print_table(wanted: bool, answer: &Value) {
     if wanted && answer.get("stages").is_some() {
         eprint!("{}", table(answer));
     }
@@ -196,7 +194,7 @@ pub(super) fn print_table(wanted: bool, answer: &Value) {
 /// own error with its own exit status (3: no app answered; 1: the app refused). For a person (`--timings` without
 /// `--json`) the app's own run, which prints its line and opens the machine's workspace, then the table; None when no
 /// app answers it.
-pub(super) fn app_create(
+pub fn app_create(
     global: &super::GlobalArgs,
     words: &[String],
     timings: bool,
@@ -222,7 +220,7 @@ pub(super) fn app_create(
 }
 
 /// The create step's whole `--json` answer with its `stages` (it answered at `now`), or its error and exit status.
-pub(super) fn create_answer(
+pub fn create_answer(
     ran: &super::cloud_start_chat::Ran,
     began: Instant,
     now: Instant,
@@ -245,7 +243,7 @@ pub(super) fn create_answer(
 
 /// A create's answer (its `result`, or the whole response around it) with its `stages` (it answered at `now`)
 /// and the create's own split.
-pub(super) fn with_create_stages(mut answer: Value, began: Instant, now: Instant) -> Value {
+pub fn with_create_stages(mut answer: Value, began: Instant, now: Instant) -> Value {
     // The whole `action.run` response carries the create's own times in its `result`.
     let split = claim_to_bound(&answer).or_else(|| answer.get("result").and_then(claim_to_bound));
     if let Some(object) = answer.as_object_mut() {
@@ -268,7 +266,7 @@ pub(super) fn with_create_stages(mut answer: Value, began: Instant, now: Instant
 /// `link` is the dial's own split of the connect ([`crate::carrier::link_split`]): `daemon_up` is the `connect` mark
 /// less the handshake and mux stream of the dial that connected, so the wait for the machine's daemon ends there and
 /// only the link's own time is left between it and `connect`.
-pub(super) fn chat(
+pub fn chat(
     trace: &Value,
     taken: &Marks,
     answer: &Value,
@@ -324,7 +322,7 @@ pub(super) fn chat(
 /// The spans of a start's trace, in order: each runs from the span before it to its own mark. `select` is the tap
 /// (the command's start); `vm_running` ends at `running` (or `created`, for a machine already up). `first_token` is
 /// there only when a turn reports its first token apart from its first text; no turn does yet.
-pub(super) const SPANS: &[(&str, &[&str])] = &[
+pub const SPANS: &[(&str, &[&str])] = &[
     ("select", &[]),
     ("vm_running", &["running", "created"]),
     ("session_start", &["session_start"]),
@@ -336,7 +334,7 @@ pub(super) const SPANS: &[(&str, &[&str])] = &[
 
 /// The trace id a start runs under: a W3C trace id (32 lowercase hex, not all zero) the caller gave in
 /// `CMUX_TRACE_ID` or `TRACEPARENT`, so a probe or a move joins its own rows on it, else a fresh one.
-pub(super) fn trace_id(given: Option<&str>, traceparent: Option<&str>) -> String {
+pub fn trace_id(given: Option<&str>, traceparent: Option<&str>) -> String {
     let valid = |id: &str| {
         id.len() == 32
             && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
@@ -367,7 +365,7 @@ pub(super) fn trace_id(given: Option<&str>, traceparent: Option<&str>) -> String
 
 /// `trace_id` and the `trace` spans on a start's answer, `trace_id` in a failure's `details`. One id per start: a
 /// probe or a move that passes its own in `CMUX_TRACE_ID` or `TRACEPARENT` joins its rows on it.
-pub(super) fn traced(mut outcome: Outcome) -> Outcome {
+pub fn traced(mut outcome: Outcome) -> Outcome {
     let id = trace_id(
         std::env::var("CMUX_TRACE_ID").ok().as_deref(),
         std::env::var("TRACEPARENT").ok().as_deref(),
@@ -392,7 +390,7 @@ pub(super) fn traced(mut outcome: Outcome) -> Outcome {
 /// The `trace` object of a start's answer, from its `stages` marks: `spans` (`{name, start_ms, end_ms, ms}`, each
 /// from the span before it), and `phases_ms`, each span's length by name. A span whose mark the run never reached
 /// is left out, and the next one runs from the last one reached.
-pub(super) fn trace(id: &str, stages: Option<&Value>) -> Value {
+pub fn trace(id: &str, stages: Option<&Value>) -> Value {
     let mut spans = Vec::new();
     let mut phases = Map::new();
     let mut before = 0u64;

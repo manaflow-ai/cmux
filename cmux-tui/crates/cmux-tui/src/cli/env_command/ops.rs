@@ -19,20 +19,20 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
 /// A failed command: a stable code, one line for a person, the exit code.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::cli) struct Failure {
+pub struct Failure {
     pub code: String,
     pub message: String,
     pub exit: i32,
 }
 
 impl Failure {
-    pub(super) fn new(code: &str, message: impl Into<String>, exit: i32) -> Self {
+    pub fn new(code: &str, message: impl Into<String>, exit: i32) -> Self {
         Self { code: code.into(), message: message.into(), exit }
     }
 }
 
 /// What a command reads from this machine: files, this folder's repository, a secret's value.
-pub(super) trait Local {
+pub trait Local {
     fn read_file(&self, path: &Path) -> Result<String, Failure>;
     /// This folder's GitHub `OWNER/NAME`, from its git `origin`.
     fn current_repo(&self) -> Option<String>;
@@ -41,7 +41,7 @@ pub(super) trait Local {
 }
 
 /// The real machine.
-pub(super) struct System;
+pub struct System;
 
 impl Local for System {
     fn read_file(&self, path: &Path) -> Result<String, Failure> {
@@ -87,7 +87,7 @@ impl Local for System {
 
 /// `OWNER/NAME` of a GitHub remote URL (`https://github.com/o/n.git`, `git@github.com:o/n`,
 /// `ssh://git@github.com/o/n`).
-pub(super) fn github_repo(url: &str) -> Option<String> {
+pub fn github_repo(url: &str) -> Option<String> {
     let path =
         ["https://github.com/", "http://github.com/", "ssh://git@github.com/", "git@github.com:"]
             .iter()
@@ -167,7 +167,7 @@ pub(in crate::cli) fn check_path(path: &str) -> Result<String, UsageError> {
 }
 
 /// Runs `command` and answers what it prints.
-pub(super) fn execute(
+pub fn execute(
     command: &Command,
     daemon: &mut dyn Daemon,
     local: &dyn Local,
@@ -411,7 +411,7 @@ fn patch(
 
 /// The environment `wanted` names: its id, else its name (any case). Two of the same name (yours
 /// and your team's) need the id.
-fn resolve(daemon: &mut dyn Daemon, wanted: &str) -> Result<Value, Failure> {
+pub fn resolve(daemon: &mut dyn Daemon, wanted: &str) -> Result<Value, Failure> {
     let listed = daemon.call("list", &json!({}))?;
     let all = listed.as_array().cloned().unwrap_or_default();
     let field =
@@ -457,7 +457,7 @@ fn resolve(daemon: &mut dyn Daemon, wanted: &str) -> Result<Value, Failure> {
 }
 
 /// A list row: who it is, not what is in it.
-pub(super) fn summary(record: &Value) -> Value {
+pub fn summary(record: &Value) -> Value {
     let mut row = Map::new();
     for key in ["id", "name", "scope", "is_default", "repo", "ref"] {
         row.insert(key.into(), record.get(key).cloned().unwrap_or(Value::Null));
@@ -467,7 +467,7 @@ pub(super) fn summary(record: &Value) -> Value {
 
 /// What `show` and every change print: the named fields only. A secret is its name and hosts; a
 /// file is its path and size.
-pub(super) fn public(record: &Value) -> Value {
+pub fn public(record: &Value) -> Value {
     let Value::Object(mut view) = summary(record) else { return Value::Null };
     for key in ["image", "network", "setup_script", "maintenance_script", "updated_at", "revision"]
     {

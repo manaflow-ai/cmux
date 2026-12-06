@@ -1,0 +1,27 @@
+[package]
+name = "cmux-tui-machine-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Outbound machine-agent daemon connector extracted from cmux-tui-lib"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+cmux-process.workspace = true
+cmux-tui-core.workspace = true
+cmux-tui-localization.workspace = true
+cmux-tui-machine-agent-protocol.workspace = true
+cmux-tui-support.workspace = true
+getrandom.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

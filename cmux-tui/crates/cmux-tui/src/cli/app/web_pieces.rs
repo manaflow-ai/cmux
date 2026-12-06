@@ -26,20 +26,20 @@ use serde_json::{Value, json};
 use super::{AppCommand, GlobalArgs, Options, UsageError};
 
 /// Where the switch files are published; `ota/pieces-<channel>.json` under it.
-pub(super) const DEFAULT_BASE: &str = "https://files.cmux.com/cmux-next-web/";
+pub const DEFAULT_BASE: &str = "https://files.cmux.com/cmux-next-web/";
 /// The channels that have a switch file. A `drill-` channel is the rehearsal of the one it names:
 /// the same key and route, and no app reads it unless told to (`updates.web.pieces.check` with
 /// `drill`), so a switch can be tried on one Mac before every app takes it.
-pub(super) const CHANNELS: &[&str] =
+pub const CHANNELS: &[&str] =
     &["every-merge", "nightly", "drill-every-merge", "drill-nightly"];
 /// The state file in `--state`: `{"channel", "floor", "last", "etag", "checked_at"}`.
-pub(super) const STATE_FILE: &str = "web-pieces.json";
+pub const STATE_FILE: &str = "web-pieces.json";
 /// The log in `--state`: one `log` object of a reply per line.
-pub(super) const LOG_FILE: &str = "web-pieces.log.jsonl";
+pub const LOG_FILE: &str = "web-pieces.log.jsonl";
 /// The log is cut to the newest half of its lines once it passes this.
-pub(super) const LOG_MAX_BYTES: u64 = 256 * 1024;
+pub const LOG_MAX_BYTES: u64 = 256 * 1024;
 /// How many log lines `status` prints.
-pub(super) const STATUS_LINES: usize = 20;
+pub const STATUS_LINES: usize = 20;
 /// The whole GET, connect to last byte: the app waits on this child.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// An ETag longer than this is not kept (a header the next request must carry).
@@ -49,7 +49,7 @@ const ETAG_MAX: usize = 256;
 pub(in crate::cli) const USAGE: &str = "usage: cmux app web-pieces check --state <dir> --channel <every-merge|nightly|drill-every-merge|drill-nightly> [--base <url>] [--active <key>] [--kept <key>]... [--offline]\n       cmux app web-pieces refused --state <dir> --channel <channel> --key <key>\n       cmux app web-pieces status --state <dir>\ncheck reads the signed switch file of cmux's web updates (<base>ota/pieces-<channel>.json; base\ndefaults to https://files.cmux.com/cmux-next-web/) and prints one JSON line: what each web piece serves\n(the live update, the last good one or the app's bundle). --active is the key of the web update served now,\n--kept the keys of the older ones on disk, newest first; --offline plans from the kept state with no\nnetwork. It keeps web-pieces.json and web-pieces.log.jsonl in --state. refused prints {\"refused\": bool, \"serial\": n}:\nwhether the switch file last taken in --state refuses the update --key; no network, no write. On a drill-\nchannel refused and refused_active are always false (a drill never rolls back a real update); the\nfile's refusal is reported as drill_refused / drill_refused_active. status prints\nthe state and the log; no network.";
 
 #[derive(Debug, PartialEq, Eq)]
-pub(in crate::cli) enum Command {
+pub enum Command {
     Check(Check),
     /// Whether the switch file last taken refuses the update `key`.
     Refused {
@@ -64,7 +64,7 @@ pub(in crate::cli) enum Command {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(in crate::cli) struct Check {
+pub struct Check {
     /// The folder of the state file and the log; created (0700) when missing.
     pub state: PathBuf,
     pub channel: String,
@@ -80,7 +80,7 @@ pub(in crate::cli) struct Check {
 
 /// One answer to the GET of the switch file.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Fetched {
+pub enum Fetched {
     /// 200: the envelope's text and its ETag.
     Body(String, Option<String>),
     /// 304: the file whose ETag the state holds is still the one published.
@@ -113,7 +113,7 @@ struct State {
 
 impl State {
     /// The state file as it is; `None` when missing or unparsable.
-    fn read(dir: &Path) -> Option<State> {
+    pub fn read(dir: &Path) -> Option<State> {
         serde_json::from_slice(&read_capped(&dir.join(STATE_FILE))?).ok()
     }
 
@@ -124,7 +124,7 @@ impl State {
 }
 
 /// `rest` starts with `web-pieces`.
-pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
+pub fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     let usage = || UsageError::new(USAGE);
     let options = |valued: &[&str], flags: &[&str]| {
         Options::parse(rest.get(2..).unwrap_or_default(), valued, flags).map_err(|_| usage())
@@ -192,7 +192,7 @@ fn is_key(text: &str) -> bool {
 /// `text` as the base the switch file is fetched under, ending with `/`. https only, so the
 /// request and its ETag cannot be read or answered on the way; plain http only to this machine,
 /// which the tests serve from. No credentials, query or fragment: the URL carries no secret.
-pub(super) fn base_url(text: &str) -> Result<String, String> {
+pub fn base_url(text: &str) -> Result<String, String> {
     let refuse = |why: &str| format!("cmux app web-pieces: --base {text:?} {why}");
     let url = url::Url::parse(text).map_err(|error| refuse(&format!("is not a URL ({error})")))?;
     let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
@@ -215,11 +215,11 @@ pub(super) fn base_url(text: &str) -> Result<String, String> {
 }
 
 /// Where `channel`'s switch file is under `base` ([`base_url`]).
-pub(super) fn file_url(base: &str, channel: &str) -> String {
+pub fn file_url(base: &str, channel: &str) -> String {
     format!("{base}ota/pieces-{channel}.json")
 }
 
-pub(super) fn run(_global: &GlobalArgs, command: &Command) -> i32 {
+pub fn run(_global: &GlobalArgs, command: &Command) -> i32 {
     let reply = match command {
         Command::Status { state } => Ok(status(state)),
         Command::Refused { state, channel, key } => Ok(refused(state, channel, key)),
@@ -254,7 +254,7 @@ fn now() -> u64 {
 /// One check with the GET already answered (`None`: `--offline`, none was made): the reply of
 /// `cmux_web_pieces::evaluate_with` against `keys`, plus `fetch` and `state`. Writes the state
 /// and the log; `Err` only when the state folder cannot be written.
-pub(super) fn apply(
+pub fn apply(
     command: &Check,
     fetched: Option<Fetched>,
     keys: &[(String, [u8; 32])],
@@ -315,7 +315,7 @@ pub(super) fn apply(
 /// refuses the update `key` (the crate's plan with `key` as the active update and no file
 /// read), and that file's serial (0: none taken). No network and no write: the updater asks
 /// it before it makes a downloaded update active.
-pub(super) fn refused(dir: &Path, channel: &str, key: &str) -> Value {
+pub fn refused(dir: &Path, channel: &str, key: &str) -> Value {
     let state = State::of(dir, channel);
     let mut input = json!({
         "envelope": null, "channel": channel, "floor": state.floor,
@@ -361,7 +361,7 @@ fn report_only(channel: &str, reply: &mut Value) {
 
 /// `{"state": the state file, "log": its last lines}`; an empty object and no lines for a
 /// folder no check has written.
-pub(super) fn status(dir: &Path) -> Value {
+pub fn status(dir: &Path) -> Value {
     let state = read_capped(&dir.join(STATE_FILE))
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .filter(Value::is_object)
@@ -422,7 +422,7 @@ fn write_state(dir: &Path, state: &State) -> Result<(), String> {
 /// serial, switched pieces and refused-active flag. A refusal (`refused`) is always written, once
 /// per check. So a quiet check every minute adds nothing, and every change and every refused
 /// file is on record. Past `max` bytes the log is cut to the newest half of its lines.
-pub(super) fn log(path: &Path, line: &Value, refused: bool, max: u64) -> Result<(), String> {
+pub fn log(path: &Path, line: &Value, refused: bool, max: u64) -> Result<(), String> {
     const SAME: &[&str] = &["verdict", "serial", "switched", "refused_active"];
     let failed = |error: std::io::Error| format!("{}: {error}", path.display());
     let before = read_capped(path).unwrap_or_default();
@@ -457,7 +457,7 @@ pub(super) fn log(path: &Path, line: &Value, refused: bool, max: u64) -> Result<
 /// host gets the request), the whole exchange ends within [`FETCH_TIMEOUT`], and no more than
 /// `cmux_web_pieces::MAX_BYTES` of a body are read. The client is the one `cmux customize use`
 /// fetches its signed pointers with (cli/customize/pr.rs).
-pub(super) fn fetch(url: &str, etag: Option<&str>) -> Fetched {
+pub fn fetch(url: &str, etag: Option<&str>) -> Fetched {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime,
@@ -505,9 +505,6 @@ pub(super) fn fetch(url: &str, etag: Option<&str>) -> Fetched {
     answer.unwrap_or_else(Fetched::Failed)
 }
 
-#[cfg(test)]
-#[path = "web_pieces_tests.rs"]
-mod tests;
 
 #[cfg(test)]
 #[path = "web_pieces_seeded_tests.rs"]

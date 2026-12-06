@@ -17,12 +17,12 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(45);
 const REQUEST_ID: &str = "cmux-env";
 
 /// One `cloud-environment` action: the daemon's `data`, or its refusal.
-pub(super) trait Daemon {
+pub trait Daemon {
     fn call(&mut self, action: &str, params: &Value) -> Result<Value, Failure>;
 }
 
 /// Zeroes every string in `value` (a request that carried a token or a secret's value).
-pub(super) fn wipe(value: &mut Value) {
+pub fn wipe(value: &mut Value) {
     match value {
         Value::String(text) => text.zeroize(),
         Value::Array(items) => items.iter_mut().for_each(wipe),
@@ -32,7 +32,7 @@ pub(super) fn wipe(value: &mut Value) {
 }
 
 /// The session daemon, with this run's install token and the platform that accepts it.
-pub(super) struct Live {
+pub struct Live {
     socket: PathBuf,
     derived: bool,
     platform: String,
@@ -41,7 +41,7 @@ pub(super) struct Live {
 
 impl Live {
     /// Finds the session daemon and asks the app for an install token.
-    pub(super) fn connect(global: &GlobalArgs) -> Result<Self, Failure> {
+    pub fn connect(global: &GlobalArgs) -> Result<Self, Failure> {
         if global.machine.is_some() {
             return Err(Failure::new(
                 "usage.invalid",
@@ -126,7 +126,7 @@ fn mint(global: &GlobalArgs) -> Result<(String, Zeroizing<String>), Failure> {
 
 /// The platform that accepts a token the API at `api_origin` issued: one of the three
 /// deployments, or the local development stack's.
-pub(super) fn platform_for(api_origin: &str) -> Option<String> {
+pub fn platform_for(api_origin: &str) -> Option<String> {
     use cmux_cloud_environment::LOCAL_DEPLOYMENT;
     let origin = api_origin.trim().trim_end_matches('/');
     acpmux::hosted_mcp::platform_for_issuer(origin).map(str::to_owned).or_else(|| {
@@ -194,7 +194,7 @@ fn forbidden(message: &str) -> String {
 
 /// The daemon's reply as the answer or a failure. Its messages are the daemon's own: it never
 /// forwards an upstream message (environments.rs `refused`).
-pub(super) fn answer(reply: Value) -> Result<Value, Failure> {
+pub fn answer(reply: Value) -> Result<Value, Failure> {
     if reply.get("ok").and_then(Value::as_bool) == Some(true) {
         return Ok(reply.get("data").cloned().unwrap_or(Value::Null));
     }

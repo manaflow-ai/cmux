@@ -38,7 +38,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::{GlobalArgs, OutputMode};
 
-pub(super) const THEME_USAGE: &str = "\
+pub const THEME_USAGE: &str = "\
   cmux theme install HOST/OWNER/REPO[/PATH][@REF] [--yes]   a community theme from a git repository
   cmux theme update [ID|REF] [--yes]                 follow new releases (every installed theme with none)
   cmux theme remove ID|REF                            take it out; what was under it comes back
@@ -53,13 +53,13 @@ cmux snippet: small no-code customizations (a few settings, a stylesheet) from g
 A snippet repository has cmux-snippet.json at its root; a theme repository cmux-theme.json.";
 
 /// The verbs `cmux theme` hands to this module.
-pub(super) const THEME_VERBS: &[&str] = &["install", "update", "remove", "uninstall", "installed"];
+pub const THEME_VERBS: &[&str] = &["install", "update", "remove", "uninstall", "installed"];
 
 /// The registry repository's lists (contract A): listed = reviewed.
 const REGISTRY_REPO: &str = "https://github.com/manaflow-ai/cmux-extensions.git";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Request {
+pub enum Request {
     Install { reference: String, yes: bool },
     Update { which: Option<String>, yes: bool },
     Remove { which: String },
@@ -71,7 +71,7 @@ pub(super) enum Request {
 /// a repository: `scope` names the tier when the words already say it
 /// (`theme import`), else the repository's marker decides (`apps install`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Routed {
+pub struct Routed {
     pub scope: Option<Tier>,
     pub reference: String,
     pub yes: bool,
@@ -81,7 +81,7 @@ pub(super) struct Routed {
 /// repository reference (and, for `import`, no file of that name): the
 /// install it may be. `None` leaves the words to their own command: a local
 /// app id, a file, or any other flag.
-pub(super) fn routed(words: &[String], is_file: impl Fn(&str) -> bool) -> Option<Routed> {
+pub fn routed(words: &[String], is_file: impl Fn(&str) -> bool) -> Option<Routed> {
     let (scope, rest) = words.split_first()?;
     let (verb, args) = rest.split_first()?;
     let scope = match (scope.as_str(), verb.as_str()) {
@@ -113,14 +113,14 @@ pub(super) fn routed(words: &[String], is_file: impl Fn(&str) -> bool) -> Option
 /// The scheme is any cmux build's (`cmux`, `cmux-dev`, `cmux-nightly`, ...).
 /// A link carries nothing else that is used: any other parameter, a user, a
 /// port or a fragment is refused, so a link can never pass `--yes` or a flag.
-pub(super) fn link_reference(link: &str) -> Result<String, String> {
+pub fn link_reference(link: &str) -> Result<String, String> {
     link_reference_at(link, "apps")
 }
 
 /// [`link_reference`] for the link of one kind of install: `apps` (an
 /// extension, theme or snippet) or `setups` (a setup repo,
 /// `<scheme>://setups/install?repo=...&commit=...`, from a cmux.com setup page).
-pub(super) fn link_reference_at(link: &str, kind: &str) -> Result<String, String> {
+pub fn link_reference_at(link: &str, kind: &str) -> Result<String, String> {
     let bad = |why: &str| Err(format!("{link}: {why}"));
     let Some((scheme, rest)) = link.split_once("://") else {
         return bad("not a cmux link");
@@ -199,7 +199,7 @@ fn percent_decode(text: &str) -> Option<String> {
 /// `Some(Ok(args))` with the words rewritten, `Some(Err(why))` for a link
 /// that is not one, `None` for any other command. `--yes` and other flags
 /// are refused: whoever opens a link sees the card first.
-pub(super) fn install_link(args: &[String]) -> Option<Result<Vec<String>, String>> {
+pub fn install_link(args: &[String]) -> Option<Result<Vec<String>, String>> {
     let (_, words) = super::parse_globals(args).ok()?;
     if words.first().map(String::as_str) != Some("apps")
         || words.get(1).map(String::as_str) != Some("install-link")
@@ -252,7 +252,7 @@ fn run_routed(args: &[String]) -> Option<i32> {
 }
 
 /// `cmux [globals] theme|snippet VERB ...` for this module's verbs.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+pub fn run_if_requested(args: &[String]) -> Option<i32> {
     if let Some(code) = run_routed(args) {
         return Some(code);
     }
@@ -295,7 +295,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     Some(run(&global, &customize, &git, tier, request, &mut Consent::Terminal))
 }
 
-pub(super) fn parse(words: &[String]) -> Result<Request, String> {
+pub fn parse(words: &[String]) -> Result<Request, String> {
     let Some((verb, args)) = words.split_first() else { return Ok(Request::Help) };
     let yes = args.iter().any(|w| w == "--yes" || w == "-y");
     let positional: Vec<&String> = args.iter().filter(|w| !w.starts_with('-')).collect();
@@ -327,16 +327,15 @@ pub(super) fn parse(words: &[String]) -> Result<Request, String> {
 }
 
 /// How a terminal says yes to the card.
-pub(super) enum Consent {
+pub enum Consent {
     /// Ask on the terminal when stdin is one; refuse otherwise.
     Terminal,
     /// Tests: answer this.
-    #[cfg(test)]
     Answer(bool),
 }
 
 impl Consent {
-    fn ask(&mut self, card: &str, global: &GlobalArgs) -> bool {
+    pub fn ask(&mut self, card: &str, global: &GlobalArgs) -> bool {
         match self {
             Consent::Terminal => {
                 if global.output != OutputMode::Human || !std::io::stdin().is_terminal() {
@@ -348,7 +347,6 @@ impl Consent {
                 std::io::stdin().read_line(&mut line).is_ok()
                     && matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
             }
-            #[cfg(test)]
             Consent::Answer(answer) => *answer,
         }
     }
@@ -378,7 +376,7 @@ fn ok(global: &GlobalArgs, value: &Value, human: &str) -> i32 {
 /// `cmux theme check DIR` on a theme or snippet repository folder: the
 /// marker, every theme file, the art (type, size and count), and the font
 /// pack (license, license text, each face's type and size, each face key).
-pub(super) fn check_dir(global: &GlobalArgs, dir: &Path) -> i32 {
+pub fn check_dir(global: &GlobalArgs, dir: &Path) -> i32 {
     match community::read_package(dir) {
         Ok(package) => {
             let mut human = format!(
@@ -422,7 +420,7 @@ pub(super) fn check_dir(global: &GlobalArgs, dir: &Path) -> i32 {
     }
 }
 
-pub(super) fn run(
+pub fn run(
     global: &GlobalArgs,
     customize: &Customize,
     git: &Git,
@@ -518,7 +516,7 @@ pub(super) fn run(
     }
 }
 
-pub(super) struct Failure {
+pub struct Failure {
     code: &'static str,
     message: String,
     details: Option<Value>,
@@ -676,7 +674,7 @@ fn short(commit: &str) -> &str {
 
 /// A parsed reference: `[https://]HOST/OWNER/REPO[/PATH][@REF]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct RepoRef {
+pub struct RepoRef {
     pub host: String,
     pub owner: String,
     pub repo: String,
@@ -774,7 +772,7 @@ impl RepoRef {
 
 /// What a reference pins.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Resolved {
+pub struct Resolved {
     pub commit: String,
     pub tag: Option<String>,
 }
@@ -793,7 +791,7 @@ fn version_of(tag: &str) -> Option<(u64, u64, u64)> {
 
 /// `git ls-remote` output: the commit `git_ref` names (no ref: the newest
 /// version tag, else HEAD), and the tag when it is one.
-pub(super) fn resolve_in(listing: &str, git_ref: Option<&str>) -> Result<Resolved, String> {
+pub fn resolve_in(listing: &str, git_ref: Option<&str>) -> Result<Resolved, String> {
     let mut head = None;
     let mut tags: Vec<(String, String)> = Vec::new();
     let mut heads: Vec<(String, String)> = Vec::new();
@@ -846,7 +844,7 @@ pub(super) fn resolve_in(listing: &str, git_ref: Option<&str>) -> Result<Resolve
 
 /// `git`, run with no prompt, no system config, https only (tests: also
 /// local paths), and a stall limit.
-pub(super) struct Git {
+pub struct Git {
     /// Tests: the clone URL of a reference is `<base>/OWNER/REPO` on disk.
     local_base: Option<PathBuf>,
 }
@@ -856,8 +854,7 @@ impl Git {
         Git { local_base: None }
     }
 
-    #[cfg(test)]
-    pub(super) fn local(base: &Path) -> Git {
+    pub fn local(base: &Path) -> Git {
         Git { local_base: Some(base.to_path_buf()) }
     }
 
@@ -870,7 +867,7 @@ impl Git {
         }
     }
 
-    fn run(&self, dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, String> {
+    pub fn run(&self, dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, String> {
         let mut command = Command::new("git");
         command.args(["-c", "protocol.allow=never", "-c", "protocol.https.allow=always"]);
         if self.local_base.is_some() {
@@ -902,7 +899,7 @@ impl Git {
         }
     }
 
-    pub(super) fn resolve(&self, reference: &RepoRef) -> Result<Resolved, String> {
+    pub fn resolve(&self, reference: &RepoRef) -> Result<Resolved, String> {
         let url = self.clone_url(reference);
         let listing =
             self.run(None, &["ls-remote", "--", &url, "HEAD", "refs/tags/*", "refs/heads/*"])?;
@@ -913,7 +910,7 @@ impl Git {
     /// Fetches `commit` and writes the files a theme or snippet installs
     /// (under the reference's path) into `dest`; answers the SHA-256 of
     /// what it wrote (each path and its content hash, sorted).
-    pub(super) fn fetch_files(
+    pub fn fetch_files(
         &self,
         reference: &RepoRef,
         commit: &str,
@@ -1001,7 +998,7 @@ impl Git {
     /// Which tier the repository at `reference` is (its marker file at the
     /// path), or `None` (an extension, or anything else): one `ls-remote`
     /// and a shallow fetch of the commit's trees only (no file contents).
-    pub(super) fn tier_of(&self, reference: &RepoRef) -> Result<Option<Tier>, String> {
+    pub fn tier_of(&self, reference: &RepoRef) -> Result<Option<Tier>, String> {
         let resolved = self.resolve(reference)?;
         let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
         let repo = scratch.path();
@@ -1055,7 +1052,7 @@ impl Git {
 }
 
 /// Whether a registry list (`[{repo, path?}, ...]`) names `reference`.
-pub(super) fn listed(list: &str, reference: &RepoRef) -> bool {
+pub fn listed(list: &str, reference: &RepoRef) -> bool {
     let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(list) else { return false };
     let want = format!("{}/{}/{}", reference.host, reference.owner, reference.repo);
     entries.iter().any(|entry| {
@@ -1072,7 +1069,3 @@ pub(super) fn listed(list: &str, reference: &RepoRef) -> bool {
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
-
-#[cfg(test)]
-#[path = "community/tests.rs"]
-mod tests;

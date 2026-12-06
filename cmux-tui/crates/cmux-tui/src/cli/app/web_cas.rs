@@ -21,19 +21,19 @@ use serde_json::json;
 use super::{AppCommand, GlobalArgs, Options, UsageError};
 
 /// Where `cas/1` objects of the web updates are published.
-pub(super) const DEFAULT_BASE: &str = "https://files.cmux.com/cmux-next-web/cas/";
+pub const DEFAULT_BASE: &str = "https://files.cmux.com/cmux-next-web/cas/";
 /// One request, connect to last byte. A cold fetch reads one pack of about 17 MB.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(in crate::cli) const USAGE: &str = "usage: cmux app web-cas fetch --manifest <id> --pack <id> --store <dir> --out <dir> [--have <dir>]... [--base <url>]\nfetch assembles the web update whose cas/1 manifest and pack the signed pointer names into --out (which must\nnot exist), reading chunks from the chunk store --store, then from the trees --have (web updates already on\ndisk), then by Range GETs on the pack under --base (default https://files.cmux.com/cmux-next-web/cas/).\nIt prints one JSON line: {\"ok\":true, tree_bytes, chunks, reused, ranges, range_bytes, meta_bytes}.";
 
 #[derive(Debug, PartialEq, Eq)]
-pub(in crate::cli) enum Command {
+pub enum Command {
     Fetch(Fetch),
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(in crate::cli) struct Fetch {
+pub struct Fetch {
     pub base: String,
     pub manifest: Id,
     pub pack: Id,
@@ -43,7 +43,7 @@ pub(in crate::cli) struct Fetch {
 }
 
 /// `rest` starts with `web-cas`.
-pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
+pub fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     let usage = || UsageError::new(USAGE);
     let Some("fetch") = rest.get(1).map(String::as_str) else {
         return Err(usage());
@@ -77,7 +77,7 @@ const PARENT_CHECK: Duration = Duration::from_millis(200);
 /// The exit status of a fetch whose app went away.
 const PARENT_GONE: i32 = 4;
 
-pub(super) fn run(_global: &GlobalArgs, command: &Command) -> i32 {
+pub fn run(_global: &GlobalArgs, command: &Command) -> i32 {
     let Command::Fetch(fetch) = command;
     let made = made_by_fetch(&fetch.out, &fetch.store);
     // SAFETY: getppid has no preconditions and cannot fail.
@@ -120,13 +120,13 @@ pub(super) fn run(_global: &GlobalArgs, command: &Command) -> i32 {
 }
 
 /// The folders of `out` and `store` that do not exist yet, which this fetch will make.
-fn made_by_fetch(out: &std::path::Path, store: &std::path::Path) -> Vec<PathBuf> {
+pub fn made_by_fetch(out: &std::path::Path, store: &std::path::Path) -> Vec<PathBuf> {
     [out, store].into_iter().filter(|d| !d.exists()).map(std::path::Path::to_path_buf).collect()
 }
 
 /// Removes the folders this fetch created (`--out` must not exist before it; `--store` the app
 /// names fresh), never one that was there before it started.
-fn remove_made(made: &[PathBuf]) {
+pub fn remove_made(made: &[PathBuf]) {
     for dir in made {
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -140,8 +140,8 @@ async fn until(gone: &(dyn Fn() -> bool + Send + Sync), every: Duration) {
 }
 
 /// `cas/1` objects under one https base.
-pub(super) struct Http {
-    base: String,
+pub struct Http {
+    pub base: String,
     runtime: tokio::runtime::Runtime,
     client: reqwest::Client,
     /// Ties the fetch to the app that started it (RFD 0166 step 2, review F2 of cmux#60451): the
@@ -154,7 +154,7 @@ pub(super) struct Http {
 }
 
 impl Http {
-    pub(super) fn new(base: &str) -> cmux_cas::Result<Self> {
+    pub fn new(base: &str) -> cmux_cas::Result<Self> {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let client = cmux_egress::client_builder("cmux_tui::cli::app::web_cas")
@@ -172,7 +172,7 @@ impl Http {
     }
 
     /// Reads fail once `gone` says so, checked every `every`.
-    pub(super) fn ending_when(
+    pub fn ending_when(
         self,
         gone: impl Fn() -> bool + Send + Sync + 'static,
         every: Duration,
@@ -182,7 +182,7 @@ impl Http {
 
     /// The body of `path` with `range` (`None`: the whole object), read only while it stays
     /// within `max` bytes and only from the status `want`.
-    fn read(
+    pub fn read(
         &self,
         path: &str,
         range: Option<(u64, u64)>,
@@ -250,6 +250,3 @@ impl Source for Http {
     }
 }
 
-#[cfg(test)]
-#[path = "web_cas_tests.rs"]
-mod tests;

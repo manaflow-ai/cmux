@@ -19,9 +19,7 @@
 
 /// The wait for "running" on the machine's pushed state (on by default; `CMUX_VM_READY_STATE_PUSH=0` opts out).
 #[cfg(unix)]
-pub(super) mod state_push;
-#[cfg(test)]
-pub(super) mod tests;
+pub mod state_push;
 
 use std::time::{Duration, Instant};
 
@@ -33,28 +31,28 @@ use super::cloud_start_chat::{Runner, step_result};
 use super::start_stages::{Marks, claim_to_bound};
 
 /// The applier's status file on a Cloud machine (cmux-cloud-start-core machine_config.rs `status_path`).
-pub(super) const CONFIG_STATUS: &str = "/home/cmux/.cmux/machine-config/status.json";
+pub const CONFIG_STATUS: &str = "/home/cmux/.cmux/machine-config/status.json";
 /// The applier's log (machine_config.rs `log_path`), named when setup fails.
 const CONFIG_LOG: &str = "/home/cmux/.cmux/machine-config/setup.log";
 /// How long `--wait` waits by default: a clone and a dependency install fit.
-pub(super) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
-pub(super) const MAX_TIMEOUT: Duration = Duration::from_secs(3 * 60 * 60);
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+pub const MAX_TIMEOUT: Duration = Duration::from_secs(3 * 60 * 60);
 /// Between two reads of the machine or its status file.
 const POLL: Duration = Duration::from_secs(3);
 
 /// `vm new`'s words, split: the app's create words, and how long to wait.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct NewWait {
-    pub(super) create: Vec<String>,
-    pub(super) timeout: Duration,
+pub struct NewWait {
+    pub create: Vec<String>,
+    pub timeout: Duration,
     /// The name the VM gets (given, or made here).
-    pub(super) name: String,
+    pub name: String,
     /// A machine config is applied (`--machine-config`, or `--repo`'s checkout).
-    pub(super) configured: bool,
+    pub configured: bool,
 }
 
 /// `Some` when `tail` (the words after `vm new`) asks for `--wait`; `Err` for a bad `--timeout`.
-pub(super) fn parse(
+pub fn parse(
     tail: &[String],
     fresh_name: impl FnOnce() -> String,
 ) -> Option<Result<NewWait, String>> {
@@ -114,7 +112,7 @@ fn words(list: &[&str]) -> Vec<String> {
 }
 
 /// `cmux vm new … --wait`: the create, then [`wait_until_ready`].
-pub(super) fn new_and_wait(runner: &mut dyn Runner, request: &NewWait) -> Result<Value, Value> {
+pub fn new_and_wait(runner: &mut dyn Runner, request: &NewWait) -> Result<Value, Value> {
     let started = runner.now();
     let mut create = words(&["cloud", "new-machine"]);
     create.extend(request.create.iter().cloned());
@@ -136,21 +134,21 @@ pub(super) fn new_and_wait(runner: &mut dyn Runner, request: &NewWait) -> Result
 }
 
 /// What [`wait_until_ready`] waits on.
-pub(super) struct Ready<'a> {
+pub struct Ready<'a> {
     /// The VM's id when the create answered with it; else it is found by `name`.
-    pub(super) id: Option<String>,
-    pub(super) name: &'a str,
-    pub(super) configured: bool,
-    pub(super) started: Instant,
-    pub(super) timeout: Duration,
+    pub id: Option<String>,
+    pub name: &'a str,
+    pub configured: bool,
+    pub started: Instant,
+    pub timeout: Duration,
     /// The create's answer (its `machine_config.status` may already say `failed`).
-    pub(super) created: &'a Value,
+    pub created: &'a Value,
     /// The VM a redo deleted: never taken for the new one of the same name.
-    pub(super) replaces: Option<&'a str>,
+    pub replaces: Option<&'a str>,
 }
 
 /// Running, then (for a configured VM) its config applied and its secrets delivered; one JSON answer.
-pub(super) fn wait_until_ready(runner: &mut dyn Runner, ready: Ready<'_>) -> Result<Value, Value> {
+pub fn wait_until_ready(runner: &mut dyn Runner, ready: Ready<'_>) -> Result<Value, Value> {
     let deadline = ready.started + ready.timeout;
     if ready.created.pointer("/machine_config/status").and_then(Value::as_str) == Some("failed") {
         return Err(refusal(
@@ -316,14 +314,14 @@ fn deliver(runner: &mut dyn Runner, id: &str, deadline: Instant) -> Result<Value
 }
 
 /// A new VM's name for a create with none: `vm-` and 12 hex characters.
-pub(super) fn fresh_vm_name() -> String {
+pub fn fresh_vm_name() -> String {
     let id = uuid::Uuid::new_v4().simple().to_string();
     format!("vm-{}", id.chars().take(12).collect::<String>())
 }
 
 /// Prints `result`: with `--json` the object, else one line a person reads; an error as the app's verbs print one.
 /// `timings`: the answer's `stages` as a table on stderr too (start_stages.rs).
-pub(super) fn print(global: &GlobalArgs, result: Result<Value, Value>, timings: bool) -> i32 {
+pub fn print(global: &GlobalArgs, result: Result<Value, Value>, timings: bool) -> i32 {
     if let Ok(value) = &result {
         super::start_stages::print_table(timings, value);
     }
@@ -367,7 +365,7 @@ pub(super) fn print(global: &GlobalArgs, result: Result<Value, Value>, timings: 
 
 /// `cmux vm new … --wait` with the app: `Some(exit code)`; `None` when `tail` has no `--wait`. `timings`: `--timings`
 /// was given (taken out of `tail`).
-pub(super) fn run_if_requested(global: &GlobalArgs, tail: &[String], timings: bool) -> Option<i32> {
+pub fn run_if_requested(global: &GlobalArgs, tail: &[String], timings: bool) -> Option<i32> {
     let request = match parse(tail, fresh_vm_name)? {
         Ok(request) => request,
         Err(message) => {

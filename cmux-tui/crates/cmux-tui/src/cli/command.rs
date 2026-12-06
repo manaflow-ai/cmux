@@ -23,10 +23,10 @@ mod agent_message_cmd;
 mod browser;
 mod bulk_close;
 #[cfg(test)]
-pub(in crate::cli) mod cases;
+pub mod cases;
 mod conversation;
 mod flags;
-pub(super) mod git;
+pub mod git;
 mod history;
 mod journal_flags;
 mod list_filter;
@@ -36,7 +36,7 @@ mod notification;
 mod pane_move;
 mod project;
 pub(super) use history::DAEMON_VERBS as HISTORY_DAEMON_VERBS;
-pub(super) mod plan;
+pub mod plan;
 mod screen;
 mod session_reset;
 pub(super) use session_reset::{end_stopped_terminal_state, run_session_reset_state};
@@ -49,7 +49,7 @@ pub(super) use settings::{
     SettingsList, clamp_value, human_rows as settings_human_rows, resolve_alias,
 };
 mod sidebar_doc;
-mod state;
+pub mod state;
 mod terminal;
 mod values;
 mod workspace;
@@ -58,20 +58,20 @@ use journal_flags::{add_journal_subscription, apply_journal_hook_context};
 pub(super) use list_filter::CwdFilter;
 pub(super) use list_filter::ListFilter;
 use notification::{parse_notification, parse_notify};
-pub(super) use plan::{
+pub use plan::{
     AgentRosterView, AgentSort, RequestPlan, Resolve, ResponseView, WireOperation, ZoomStep,
 };
 use screen::{parse_screen, parse_screen_strings};
 use terminal::parse_terminal;
 use values::*;
 
-pub(super) enum ParsedCommand {
+pub enum ParsedCommand {
     Help(Option<String>),
     Docs(super::docs::Plan),
     CodeMode(super::code_mode::Plan),
     Command { global: GlobalArgs, plan: CommandPlan },
 }
-pub(super) enum CommandPlan {
+pub enum CommandPlan {
     Server(super::lifecycle::ServerPlan),
     AgentHooks(crate::agent_hook_install::Plan),
     Protocol(Box<RequestPlan>),
@@ -84,7 +84,7 @@ pub(super) enum CommandPlan {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct PluginPlan {
+pub struct PluginPlan {
     pub positionals: Vec<String>,
     pub name: Option<String>,
     pub force: bool,
@@ -93,7 +93,7 @@ pub(super) struct PluginPlan {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct SessionResetStatePlan {
+pub struct SessionResetStatePlan {
     pub session: String,
     pub state: Option<String>,
     pub force: bool,
@@ -102,13 +102,13 @@ pub(super) struct SessionResetStatePlan {
 
 #[derive(Clone, Debug)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(super) struct ProviderAuthorityPlan {
+pub struct ProviderAuthorityPlan {
     pub generation: String,
     pub authority_file: String,
 }
 
 #[derive(Default)]
-struct Selectors {
+pub struct Selectors {
     values: BTreeMap<&'static str, String>,
 }
 
@@ -133,7 +133,7 @@ impl Selectors {
         Ok(())
     }
 
-    fn params(&self) -> Map<String, Value> {
+    pub fn params(&self) -> Map<String, Value> {
         self.values
             .iter()
             .map(|(key, value)| ((*key).to_string(), Value::String(value.clone())))
@@ -189,7 +189,7 @@ struct Tokens {
 }
 
 /// Inspect an emit budget before the command parser reads the native payload from stdin.
-pub(super) fn hook_emit_budget(args: &[String]) -> Result<Option<Duration>, UsageError> {
+pub fn hook_emit_budget(args: &[String]) -> Result<Option<Duration>, UsageError> {
     if args.first().is_none_or(|word| word != "agent" && !word.starts_with('-'))
         || !args.iter().any(|word| word == "--deadline-ms" || word.starts_with("--deadline-ms="))
     {
@@ -203,7 +203,7 @@ pub(super) fn hook_emit_budget(args: &[String]) -> Result<Option<Duration>, Usag
     tokens.flags.take_hook_emit_budget()
 }
 
-pub(super) fn parse(args: &[String], surface: super::Surface) -> Result<CommandPlan, UsageError> {
+pub fn parse(args: &[String], surface: super::Surface) -> Result<CommandPlan, UsageError> {
     if let [scope, verb, rest @ ..] = args
         && matches!(scope.as_str(), "settings" | "config")
         && verb == "list"
@@ -489,14 +489,14 @@ fn insert_creation_command(
     }
 }
 
-pub(super) fn is_boolean_flag(name: &str) -> bool {
+pub fn is_boolean_flag(name: &str) -> bool {
     BOOLEAN_FLAGS.contains(&name)
 }
 
 /// Whether `--name` followed by `next` (the next argument, if any) is a flag
 /// without a value: a boolean flag, or a [`SWITCH_OR_VALUE_FLAGS`] one with no
 /// value word after it.
-pub(super) fn flag_takes_no_value(name: &str, next: Option<&str>) -> bool {
+pub fn flag_takes_no_value(name: &str, next: Option<&str>) -> bool {
     is_boolean_flag(name)
         || (SWITCH_OR_VALUE_FLAGS.contains(&name) && next.is_none_or(|next| next.starts_with("--")))
 }
@@ -1921,7 +1921,7 @@ fn map_with(name: &str, value: Value) -> Map<String, Value> {
     map
 }
 
-pub(super) fn random_prefixed(prefix: &str) -> Result<String, UsageError> {
+pub fn random_prefixed(prefix: &str) -> Result<String, UsageError> {
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes)
         .map_err(|error| UsageError::new(format!("cannot allocate {prefix} identity: {error}")))?;
@@ -1940,7 +1940,7 @@ fn strs(values: &[String]) -> Vec<&str> {
     values.iter().map(String::as_str).collect()
 }
 
-pub(super) fn run_plugin(global: GlobalArgs, plan: PluginPlan) -> i32 {
+pub fn run_plugin(global: GlobalArgs, plan: PluginPlan) -> i32 {
     match crate::plugin_manager::execute(
         &plan.positionals,
         crate::plugin_manager::CliOptions {
@@ -1968,7 +1968,7 @@ pub(super) fn run_plugin(global: GlobalArgs, plan: PluginPlan) -> i32 {
     }
 }
 
-pub(super) fn run_agent_hooks(global: GlobalArgs, plan: crate::agent_hook_install::Plan) -> i32 {
+pub fn run_agent_hooks(global: GlobalArgs, plan: crate::agent_hook_install::Plan) -> i32 {
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut result = run_hooks_and_links(&plan);
     #[cfg(unix)]
@@ -2044,7 +2044,7 @@ fn agent_hooks_failure_message(value: &Value) -> String {
     format!("coding-agent hook operations failed: {}", errors.join("; "))
 }
 
-pub(super) fn run_provider_authority(global: GlobalArgs, plan: ProviderAuthorityPlan) -> i32 {
+pub fn run_provider_authority(global: GlobalArgs, plan: ProviderAuthorityPlan) -> i32 {
     let output = global.output;
     let Some(socket) = global.socket else {
         eprintln!("cmux: provider authority install requires --socket");

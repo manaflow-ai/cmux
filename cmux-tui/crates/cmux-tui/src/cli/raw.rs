@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::{GlobalArgs, OutputMode};
 
 #[derive(Clone, Debug)]
-pub(super) struct RawCommandPlan {
+pub struct RawCommandPlan {
     pub request: Value,
     pub stream: bool,
 }

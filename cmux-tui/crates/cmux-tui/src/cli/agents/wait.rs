@@ -81,7 +81,7 @@ impl WaitRequest {
 
 /// Parses the words after `cmux agents wait`; `--timeout` is at most `max_seconds`
 /// ([`MAX_TIMEOUT_SECONDS`] for the MCP tool, [`MAX_CLI_TIMEOUT_SECONDS`] for the CLI).
-pub(super) fn parse(args: &[&str], max_seconds: u64) -> Result<WaitRequest, UsageError> {
+pub fn parse(args: &[&str], max_seconds: u64) -> Result<WaitRequest, UsageError> {
     let usage = |message: String| UsageError::new(format!("agents wait: {message}"));
     let (mut until, mut target, mut text, mut regex, mut timeout) = (None, None, None, false, None);
     let mut index = 0;
@@ -208,18 +208,18 @@ pub(in crate::cli) fn run<B: Backend>(
 /// and every [`RECHECK`] regardless. Before, an event inside the gap was dropped, so a turn's
 /// end that came in a burst waited for the next event or the 1 s recheck (goal
 /// local-instant-start).
-pub(in crate::cli) struct CheckGate {
+pub struct CheckGate {
     last: Instant,
     owed: bool,
 }
 
 impl CheckGate {
-    pub(in crate::cli) fn new(now: Instant) -> Self {
+    pub fn new(now: Instant) -> Self {
         Self { last: now, owed: false }
     }
 
     /// Whether to check now, on an event (`event`) or a wake with none.
-    pub(in crate::cli) fn due(&mut self, event: bool, now: Instant) -> bool {
+    pub fn due(&mut self, event: bool, now: Instant) -> bool {
         let gap = now.saturating_duration_since(self.last);
         let due = if event {
             gap >= MIN_CHECK_GAP

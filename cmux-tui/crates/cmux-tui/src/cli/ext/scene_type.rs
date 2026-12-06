@@ -15,7 +15,7 @@ const TABLE: &str = include_str!("../../../../../../schemas/type-scale/scene-typ
 
 /// One name in the table.
 #[derive(Debug, Deserialize)]
-pub(super) struct Style {
+pub struct Style {
     pub name: String,
     /// The SDK helper that draws a role (`widget.ts`); none for an Apple style name.
     #[serde(default)]
@@ -28,12 +28,12 @@ pub(super) struct Style {
 }
 
 #[derive(Debug, Deserialize)]
-struct Table {
+pub struct Table {
     roles: Vec<Style>,
     styles: Vec<Style>,
 }
 
-fn table() -> &'static Table {
+pub fn table() -> &'static Table {
     static PARSED: OnceLock<Table> = OnceLock::new();
     // The file is built in and read by the tests below, so a table that does not read is caught
     // there; at run time it leaves the check with no roles rather than ending the CLI.
@@ -43,24 +43,24 @@ fn table() -> &'static Table {
 }
 
 /// cmux's type roles, large to small.
-pub(super) fn roles() -> &'static [Style] {
+pub fn roles() -> &'static [Style] {
     &table().roles
 }
 
 /// The Apple text style names a scene may still write.
-pub(super) fn apple_styles() -> &'static [Style] {
+pub fn apple_styles() -> &'static [Style] {
     &table().styles
 }
 
 /// What a `font` name draws: a role, else an Apple style name; `None` for a name the renderers
 /// do not know (they draw it as `body`).
-pub(super) fn named(name: &str) -> Option<&'static Style> {
+pub fn named(name: &str) -> Option<&'static Style> {
     roles().iter().chain(apple_styles()).find(|style| style.name == name)
 }
 
 /// The role `style` is drawn as, when it is one exactly (a role, or an Apple name at a role's size
 /// and weight, like `headline` for `label`).
-pub(super) fn exact_role(style: &Style) -> Option<&'static Style> {
+pub fn exact_role(style: &Style) -> Option<&'static Style> {
     roles().iter().find(|role| role.size == style.size && role.weight == style.weight)
 }
 

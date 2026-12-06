@@ -19,20 +19,20 @@ mod agent_move_cloud;
 #[cfg(unix)]
 mod agent_names;
 #[cfg(unix)]
-mod agent_start;
+pub mod agent_start;
 #[cfg(unix)]
 mod agent_view;
 #[cfg(unix)]
 mod agent_vocabulary;
 #[cfg(unix)]
-mod agents;
+pub mod agents;
 #[cfg(unix)]
 mod agents_doctor;
 #[cfg(unix)]
 mod api_tokens;
 #[cfg(unix)]
-mod app;
-pub(crate) mod app_action_help;
+pub mod app;
+pub(crate) use cmux_tui_support::app_action_help;
 #[cfg(unix)]
 mod app_browser_route;
 #[cfg(unix)]
@@ -84,7 +84,7 @@ mod chat_pause;
 #[cfg(unix)]
 mod chat_send;
 #[cfg(unix)]
-pub(crate) mod chat_start;
+pub mod chat_start;
 #[cfg(unix)]
 mod chief;
 mod chief_target;
@@ -105,8 +105,8 @@ mod cloud_connect;
 #[cfg(unix)]
 mod cloud_environment;
 #[cfg(unix)]
-mod cloud_hands;
-mod cloud_help;
+pub mod cloud_hands;
+pub mod cloud_help;
 #[cfg(unix)]
 mod cloud_install_post;
 #[cfg(unix)]
@@ -138,7 +138,7 @@ mod cloud_run_account;
 #[cfg(unix)]
 mod cloud_secret;
 #[cfg(unix)]
-mod cloud_start_chat;
+pub mod cloud_start_chat;
 #[cfg(unix)]
 mod cloud_team_keys;
 #[cfg(unix)]
@@ -150,10 +150,10 @@ mod cloud_workspaces;
 mod code_mode;
 #[cfg(unix)]
 mod codex_app_server;
-mod command;
+pub mod command;
 mod completion;
 #[cfg(unix)]
-mod env_command;
+pub mod env_command;
 #[cfg(unix)]
 mod feedback;
 mod intent;
@@ -171,7 +171,7 @@ pub(crate) use completion::refuse_in_help_reader;
 #[cfg(unix)]
 mod autocloud;
 #[cfg(unix)]
-mod community;
+pub mod community;
 #[cfg(unix)]
 mod customize;
 #[cfg(unix)]
@@ -182,7 +182,7 @@ mod docs;
 mod egress_status;
 mod event_match;
 #[cfg(unix)]
-mod ext;
+pub mod ext;
 mod extra_help;
 mod federation;
 mod fix_command;
@@ -239,26 +239,26 @@ mod sandbox_run;
 #[cfg(unix)]
 mod search;
 #[cfg(unix)]
-mod start_stages;
+pub mod start_stages;
 #[cfg(unix)]
-mod vm;
+pub mod vm;
 #[cfg(unix)]
 mod vm_bootstrap;
 #[cfg(unix)]
 mod vm_cleanup;
 #[cfg(unix)]
-mod vm_exec_input;
+pub mod vm_exec_input;
 #[cfg(unix)]
 mod vm_gcp;
 #[cfg(unix)]
 mod vm_logout;
 #[cfg(unix)]
-mod vm_ready;
+pub mod vm_ready;
 #[cfg(unix)]
-mod vm_short;
+pub mod vm_short;
 #[cfg(unix)]
 mod vm_tailnet;
-mod vm_words;
+pub mod vm_words;
 #[cfg(unix)]
 mod vnc;
 #[cfg(unix)]
@@ -306,8 +306,6 @@ pub(crate) fn acp_json(
 #[cfg(unix)]
 pub(crate) use chief::home_for_adopt as chief_home_for_adopt;
 #[cfg(unix)]
-pub(crate) use cloud_client_session::secure_origin as secure_cloud_origin;
-#[cfg(unix)]
 pub(crate) use host_mount::early_unix_scope;
 #[cfg(unix)]
 pub(crate) use remote_host::confirm_allow_agents;
@@ -341,9 +339,8 @@ mod machine_resize;
 mod mobile_pair_requests;
 #[cfg(unix)]
 pub(crate) use machine_join::{
-    Auth as PlatformAuth, CallError as PlatformCallError, Platform,
-    device_credential as joined_machine_credential, platform_origin,
-    read_credential as read_platform_credential, refusal_reason as platform_refusal_reason,
+    CallError as PlatformCallError, Platform, device_credential as joined_machine_credential,
+    platform_origin, refusal_reason as platform_refusal_reason,
     rows_for_devices as joined_machine_rows,
 };
 mod machine_server;
@@ -354,7 +351,7 @@ pub(crate) use machine_server::is_lifecycle_scope;
 #[cfg(unix)]
 mod computer_use;
 #[cfg(unix)]
-mod mcp;
+pub mod mcp;
 #[cfg(unix)]
 mod migrate;
 mod older_daemon;
@@ -364,7 +361,7 @@ mod pack;
 mod pane_context;
 #[cfg(unix)]
 mod pane_identify;
-mod raw;
+pub mod raw;
 #[cfg(unix)]
 mod remote_host;
 #[cfg(unix)]
@@ -388,8 +385,6 @@ mod sign_clones;
 mod skew;
 #[cfg(unix)]
 mod stale_app;
-#[cfg(unix)]
-pub(crate) use stale_app::InstalledApp;
 mod skill;
 #[cfg(unix)]
 mod status;
@@ -402,7 +397,7 @@ mod tab_capabilities;
 #[cfg(unix)]
 mod terminal_lifecycle;
 #[cfg(unix)]
-mod terminal_talk;
+pub mod terminal_talk;
 #[cfg(unix)]
 mod theme_file;
 #[cfg(unix)]
@@ -418,13 +413,13 @@ mod usage_insights;
 mod video;
 #[cfg(unix)]
 mod wallpaper;
-mod wire;
+pub mod wire;
 #[cfg(unix)]
 mod workflow;
 #[cfg(unix)]
 mod worktree_workspace;
 use surface::MACHINE_CATALOG_HELP;
-pub(super) use surface::{BIN, Surface};
+pub use surface::{BIN, Surface};
 
 use std::borrow::Cow;
 use std::io::{self, Write};
@@ -597,7 +592,7 @@ fn unknown_remote_action(args: &[String]) -> Option<i32> {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum OutputMode {
+pub enum OutputMode {
     #[default]
     Human,
     Json,
@@ -606,7 +601,7 @@ pub(super) enum OutputMode {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct GlobalArgs {
+pub struct GlobalArgs {
     pub socket: Option<PathBuf>,
     pub session: Option<String>,
     pub machine: Option<String>,
@@ -621,7 +616,7 @@ pub(super) struct GlobalArgs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct UsageError(pub String);
+pub struct UsageError(pub String);
 
 #[derive(Debug)]
 struct ParseFailure {
@@ -1641,7 +1636,7 @@ pub(super) fn suggestion<'a>(value: &str, candidates: &'a [&str]) -> Option<&'a 
         .map(|(_, candidate)| candidate)
 }
 
-fn parse_globals(args: &[String]) -> Result<(GlobalArgs, Vec<String>), (UsageError, OutputMode)> {
+pub fn parse_globals(args: &[String]) -> Result<(GlobalArgs, Vec<String>), (UsageError, OutputMode)> {
     scan_globals(args, MachineFlag::Global)
 }
 

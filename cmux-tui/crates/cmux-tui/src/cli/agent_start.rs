@@ -32,13 +32,11 @@
 //! `blocked` with `dialog` and `reason` (exit 4), `timeout` (exit 124),
 //! `exited` (exit 1), or `started` under `--no-wait` (exit 0).
 
-pub(in crate::cli) use cmux_tui_core::agy_model;
+pub use cmux_tui_core::agy_model;
 mod dialog_options;
-pub(in crate::cli) mod launch;
-pub(in crate::cli) mod placement;
-pub(in crate::cli) mod readiness;
-#[cfg(test)]
-mod tests;
+pub mod launch;
+pub mod placement;
+pub mod readiness;
 
 use std::time::{Duration, Instant};
 
@@ -52,11 +50,11 @@ use super::mcp::CallFailure;
 use super::terminal_talk::send::{self, Daemon};
 use super::{GlobalArgs, OutputMode, Surface, UsageError, wire};
 use launch::Launch;
-use placement::{Created, Placement};
+pub use placement::{Created, Placement};
 use readiness::{Outcome, Readiness, Reads, WaitOptions};
 
 /// The exit code of a start that stopped on a dialog.
-pub(in crate::cli) const BLOCKED_EXIT: i32 = 4;
+pub const BLOCKED_EXIT: i32 = 4;
 /// The exit code of a start or wait whose timeout passed, as timeout(1) has it.
 const TIMEOUT_EXIT: i32 = 124;
 /// `terminal <t> wait --until ready` without `--timeout`.
@@ -64,13 +62,13 @@ const UNBOUNDED_WAIT: Duration = Duration::from_secs(24 * 3_600);
 
 /// A failed start, resume or wait: the error and its exit code.
 #[derive(Debug)]
-pub(in crate::cli) struct Failure {
+pub struct Failure {
     pub error: Value,
     pub exit: i32,
 }
 
 impl Failure {
-    pub(in crate::cli) fn local(
+    pub fn local(
         code: &str,
         message: impl Into<String>,
         details: Value,
@@ -103,7 +101,7 @@ impl From<send::SendFailure> for Failure {
 }
 
 /// A daemon request from CLI words with plain ids.
-pub(in crate::cli) fn plan(words: &[&str]) -> Result<RequestPlan, Failure> {
+pub fn plan(words: &[&str]) -> Result<RequestPlan, Failure> {
     let words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
     match command::parse(&words, Surface::CmuxTui) {
         Ok(CommandPlan::Protocol(plan)) => Ok(*plan),
@@ -114,7 +112,7 @@ pub(in crate::cli) fn plan(words: &[&str]) -> Result<RequestPlan, Failure> {
 
 /// The options `start` and `resume` share.
 #[derive(Clone, Debug, PartialEq)]
-pub(in crate::cli) struct Options {
+pub struct Options {
     pub cmd: Option<String>,
     pub harness: Option<String>,
     pub pane: Option<String>,
@@ -145,7 +143,7 @@ impl Default for Options {
 
 impl Options {
     /// Where a start (or a resume told `--pane`/`--split`) opens the tab.
-    pub(in crate::cli) fn placement(&self) -> Placement {
+    pub fn placement(&self) -> Placement {
         match (&self.split, &self.pane) {
             (Some(direction), _) => Placement::Split(direction.clone()),
             (None, Some(_)) => Placement::Tab,
@@ -156,7 +154,7 @@ impl Options {
 
 /// What a resume brings back.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::cli) enum ResumeTarget {
+pub enum ResumeTarget {
     /// `agent resume NAME`.
     Agent(String),
     /// `terminal <t> resume`.
@@ -165,14 +163,14 @@ pub(in crate::cli) enum ResumeTarget {
 
 /// One parsed command.
 #[derive(Clone, Debug, PartialEq)]
-pub(in crate::cli) enum Command {
+pub enum Command {
     Start { name: String, options: Options },
     Resume { target: ResumeTarget, options: Options },
 }
 
 /// `Some` for `agent start|resume …` and `terminal <t> resume …` (`words`
 /// follow the global options); `None` for any other command.
-pub(in crate::cli) fn parse(words: &[String]) -> Option<Result<Command, UsageError>> {
+pub fn parse(words: &[String]) -> Option<Result<Command, UsageError>> {
     let strs: Vec<&str> = words.iter().map(String::as_str).collect();
     let (scope, rest) = strs.split_first()?;
     match (super::canonical_scope(scope), rest) {
@@ -205,7 +203,7 @@ fn parse_named(words: &[&str], command: &str) -> Result<(String, Options), Usage
 }
 
 /// `--name value`, `--name=value` and switches, then `-- ARGS…`.
-pub(in crate::cli) fn parse_options(words: &[&str], command: &str) -> Result<Options, UsageError> {
+pub fn parse_options(words: &[&str], command: &str) -> Result<Options, UsageError> {
     let mut options = Options::default();
     let mut words = words.iter();
     while let Some(word) = words.next() {
@@ -268,7 +266,7 @@ pub(in crate::cli) fn parse_options(words: &[&str], command: &str) -> Result<Opt
 /// command routes to the caller's own session), folder, shell and default
 /// launcher.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(in crate::cli) struct Env {
+pub struct Env {
     pub caller_terminal: Option<String>,
     pub cwd: Option<String>,
     pub shell: String,
@@ -289,7 +287,7 @@ impl Env {
 }
 
 /// The clock a start waits on (tests pass a fake one).
-pub(in crate::cli) struct Clock<'a> {
+pub struct Clock<'a> {
     pub now: &'a dyn Fn() -> Instant,
     pub sleep: &'a mut dyn FnMut(Duration),
     /// Unix ms now: agent records older than the start do not count.
@@ -297,7 +295,7 @@ pub(in crate::cli) struct Clock<'a> {
 }
 
 /// `Some(exit code)` for the commands [`parse`] knows.
-pub(in crate::cli) fn run_if_requested(args: &[String]) -> Option<i32> {
+pub fn run_if_requested(args: &[String]) -> Option<i32> {
     let (global, words) = super::parse_globals(args).ok()?;
     if super::has_help_option(&words) {
         return None;
@@ -311,7 +309,7 @@ pub(in crate::cli) fn run_if_requested(args: &[String]) -> Option<i32> {
     })
 }
 
-fn run(global: &GlobalArgs, command: &Command) -> i32 {
+pub fn run(global: &GlobalArgs, command: &Command) -> i32 {
     let backend = super::mcp::cli_backend(global.clone());
     let env = Env::of_process(global);
     let mut cursor = None;
@@ -341,7 +339,7 @@ fn print_report(output: OutputMode, report: &Value, exit: i32) -> i32 {
 
 /// One line for a person: `alpha ready: term_… (tab_…, pane_…)`, and the
 /// reason on a second line when it is not ready.
-pub(in crate::cli) fn human(report: &Value) -> String {
+pub fn human(report: &Value) -> String {
     let field = |key: &str| report[key].as_str().unwrap_or("-").to_owned();
     let who = report["name"].as_str().map_or_else(|| field("terminal_id"), str::to_owned);
     let state = match report["dialog"].as_str() {
@@ -369,7 +367,7 @@ fn terminal_reads(terminal: &str) -> Result<Reads, Failure> {
 }
 
 /// Records how the wait ended in `report`; the exit code.
-pub(in crate::cli) fn apply_outcome(report: &mut Value, outcome: &Outcome, who: &str) -> i32 {
+pub fn apply_outcome(report: &mut Value, outcome: &Outcome, who: &str) -> i32 {
     let waited = humantime(outcome.waited);
     let (state, exit, dialog, reason) = match outcome.readiness {
         Some(Readiness::Ready) => ("ready", 0, None, None),
@@ -502,7 +500,7 @@ fn report(
 }
 
 /// `agent start NAME`: the report and the exit code.
-pub(in crate::cli) fn start<D: Daemon + ?Sized>(
+pub fn start<D: Daemon + ?Sized>(
     daemon: &D,
     env: &Env,
     clock: &mut Clock<'_>,
@@ -660,7 +658,7 @@ fn exited_target(snapshot: &Value, target: &ResumeTarget) -> Result<Exited, Fail
 /// must not send twice. Launcher flags belong in `--cmd`. An Antigravity
 /// resume adds `--model <model>`, the model its conversation last ran
 /// (`model`), when neither the launcher nor these arguments name one.
-pub(in crate::cli) fn resume_launch(
+pub fn resume_launch(
     recorded: Option<Launch>,
     env: &Env,
     options: &Options,
@@ -700,7 +698,7 @@ pub(in crate::cli) fn resume_launch(
 }
 
 /// `agent resume NAME` and `terminal <t> resume`: the report and exit code.
-pub(in crate::cli) fn resume<D: Daemon + ?Sized>(
+pub fn resume<D: Daemon + ?Sized>(
     daemon: &D,
     env: &Env,
     clock: &mut Clock<'_>,
@@ -821,7 +819,7 @@ pub(in crate::cli) fn resume<D: Daemon + ?Sized>(
 
 /// `terminal <t> wait --until ready [--timeout D]`: waits as `agent start`
 /// does; exits 0 ready, 4 blocked, 1 exited, 124 timeout.
-pub(in crate::cli) fn wait_ready_command(
+pub fn wait_ready_command(
     global: &GlobalArgs,
     selector: &str,
     timeout: Option<Duration>,

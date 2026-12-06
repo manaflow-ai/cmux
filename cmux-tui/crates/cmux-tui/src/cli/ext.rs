@@ -11,31 +11,28 @@
 //! (`share.rs`), and publishes a folder with no `origin` yet to a new GitHub
 //! repository (`share_repo.rs`).
 
-mod daemon;
-mod design;
-mod design_system;
-mod dev;
-mod headless;
+pub mod daemon;
+pub mod design;
+pub mod design_system;
+pub mod dev;
+pub mod headless;
+pub mod pack;
+pub mod publish;
+#[cfg(test)]
+#[path = "ext/test_harness.rs"]
+mod tests;
 #[cfg(test)]
 mod kinds_tests;
-mod pack;
-mod publish;
-#[cfg(test)]
-mod publish_tests;
 #[cfg(test)]
 mod recipes_tests;
-mod remix;
-#[cfg(test)]
-mod remix_tests;
-mod scaffold;
-mod scene;
+pub mod remix;
+pub mod scaffold;
+pub mod scene;
 mod scene_type;
-mod share;
-mod share_repo;
-mod shot;
-mod source;
-#[cfg(test)]
-mod tests;
+pub mod share;
+pub mod share_repo;
+pub mod shot;
+pub mod source;
 
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
@@ -46,7 +43,7 @@ use super::{GlobalArgs, OutputMode};
 
 /// A key read that never panics: a missing key, or a value that is not an
 /// object, reads as `null` (what `value["key"]` returns, without the index).
-pub(super) trait Field {
+pub trait Field {
     fn field(&self, key: &str) -> &Value;
 }
 
@@ -58,7 +55,7 @@ impl Field for Value {
 }
 
 /// Exit codes of `ext dev` (`--once` is what an agent's loop reads).
-pub(super) mod exit {
+pub mod exit {
     pub const OK: i32 = 0;
     pub const LOAD_FAILED: i32 = 1;
     pub const USAGE: i32 = 2;
@@ -157,7 +154,7 @@ Docs: docs/cmux-next/extensions/dev-loop.md";
 
 /// `ext dev`'s options.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct DevOptions {
+pub struct DevOptions {
     pub dir: PathBuf,
     pub once: bool,
     pub remove_on_exit: bool,
@@ -175,7 +172,7 @@ pub(super) struct DevOptions {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Request {
+pub enum Request {
     Help,
     New {
         name: String,
@@ -229,7 +226,7 @@ pub(super) enum Request {
 }
 
 /// Parses the words after `ext` (`--json` already taken out).
-pub(super) fn parse(words: &[String]) -> Result<Request, String> {
+pub fn parse(words: &[String]) -> Result<Request, String> {
     let usage = |what: &str| format!("{what}\n\n{HELP}");
     let Some((verb, rest)) = words.split_first() else { return Ok(Request::Help) };
     match verb.as_str() {
@@ -573,7 +570,7 @@ pub(super) fn parse(words: &[String]) -> Result<Request, String> {
 }
 
 /// `cmux [global options] ext ...` when `args` names it.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+pub fn run_if_requested(args: &[String]) -> Option<i32> {
     let (mut global, words) = super::parse_globals(args).ok()?;
     let rest = words.split_first().filter(|(verb, _)| *verb == "ext").map(|(_, rest)| rest)?;
     // `--json` after the verb, as `cmux apps list --json`.
@@ -615,7 +612,7 @@ fn absolute(dir: PathBuf) -> PathBuf {
     dir.canonicalize().unwrap_or(dir)
 }
 
-fn run(global: &GlobalArgs, request: Request, json_out: bool, globals: Vec<String>) -> i32 {
+pub fn run(global: &GlobalArgs, request: Request, json_out: bool, globals: Vec<String>) -> i32 {
     match request {
         Request::Help => {
             println!("{HELP}");
@@ -827,7 +824,7 @@ fn absolute_new(dir: PathBuf) -> PathBuf {
 /// The app id `ext reload NAME` asks for: `NAME` is `local/NAME`, and an
 /// id with its publisher (`local/x`, `acme/x` from `CMUX_APPS_DIRS`) is
 /// itself. `None` for a word that names no app.
-pub(super) fn reload_target(name: &str) -> Option<String> {
+pub fn reload_target(name: &str) -> Option<String> {
     let ok = |part: &str| {
         !part.is_empty()
             && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
@@ -864,7 +861,7 @@ const CUSTOMIZE_LOAD_DEADLINE: std::time::Duration = std::time::Duration::from_s
 
 /// How the daemon took a customization folder a `customize` verb rewrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum FolderLoad {
+pub enum FolderLoad {
     /// It read the folder: the views in it are what cmux shows now.
     Loaded,
     /// It refused the folder, with why (its views stay as they were).
@@ -882,7 +879,7 @@ pub(super) enum FolderLoad {
 /// on a loaded Mac, when a New Tab page opened at once found no app to show
 /// and showed cmux's own page for its whole life. Best effort: the verb
 /// is a file change and works with no daemon.
-pub(super) fn load_customize_folder(global: &GlobalArgs, folder: &std::path::Path) -> FolderLoad {
+pub fn load_customize_folder(global: &GlobalArgs, folder: &std::path::Path) -> FolderLoad {
     let (sender, wakes) = channel();
     let Ok(mut daemon) = daemon::Daemon::connect(global, sender, wakes) else {
         return FolderLoad::NotAsked;
@@ -919,7 +916,7 @@ pub(in crate::cli) fn daemon_call(
 }
 
 /// The daemon's `apps-reload` answer, or an exit code and message.
-fn reload_call(global: &GlobalArgs, app: Option<&str>) -> Result<Value, (i32, String)> {
+pub fn reload_call(global: &GlobalArgs, app: Option<&str>) -> Result<Value, (i32, String)> {
     let (sender, wakes) = channel();
     let mut daemon = daemon::Daemon::connect(global, sender, wakes)
         .map_err(|message| (exit::NO_DAEMON, message))?;
@@ -952,7 +949,7 @@ fn reload_call(global: &GlobalArgs, app: Option<&str>) -> Result<Value, (i32, St
 }
 
 /// 0 when every asked script loaded, else 1.
-pub(super) fn reload_exit(data: &Value) -> i32 {
+pub fn reload_exit(data: &Value) -> i32 {
     if data.field("refused").as_array().is_some_and(|refused| !refused.is_empty()) {
         exit::LOAD_FAILED
     } else {
@@ -962,7 +959,7 @@ pub(super) fn reload_exit(data: &Value) -> i32 {
 
 /// `reloaded local/x`, `local/y did not load (the last good version stays): REASON`,
 /// `removed local/z`; `no extensions in a local folder` when there was none.
-pub(super) fn reload_text(data: &Value) -> String {
+pub fn reload_text(data: &Value) -> String {
     let list =
         |key: &str| -> Vec<Value> { data.field(key).as_array().cloned().unwrap_or_default() };
     let mut out = String::new();
@@ -991,7 +988,7 @@ pub(super) fn reload_text(data: &Value) -> String {
 /// (its Reload Configuration action), and the daemon reruns every local
 /// extension (`apps-reload`). Either half runs when the other cannot: with
 /// no app, the extensions still reload; the exit names the worse half.
-pub(super) fn run_reload_config_if_requested(args: &[String]) -> Option<i32> {
+pub fn run_reload_config_if_requested(args: &[String]) -> Option<i32> {
     let (mut global, words) = super::parse_globals(args).ok()?;
     let (verb, rest) = words.split_first()?;
     if verb != "reload-config" {
@@ -1118,7 +1115,7 @@ fn capabilities(global: &GlobalArgs, op: Option<&str>, json_out: bool) -> i32 {
 
 /// The text form: one line per op (op, scope, class, risk, gesture or
 /// escalation), then the never list's size and the API version.
-pub(super) fn capabilities_table(data: &Value) -> String {
+pub fn capabilities_table(data: &Value) -> String {
     let rows: Vec<[String; 4]> = data
         .field("ops")
         .as_array()

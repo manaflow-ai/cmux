@@ -1,9 +1,7 @@
 //! Where a `cmux machine` verb's credential comes from: a flag or variable, else the signed-in
 //! app's session (or, for a plain `machine add`, the app's Add Machine card).
 
-use std::io::BufRead;
-
-use super::{Auth, Command, Failure, SIGN_IN, Verb};
+use super::{Command, Failure, SIGN_IN, Verb};
 
 /// A signed-in app that could not hand over its session (none answers, or it is signed out).
 const APP_SIGN_IN: &str = "sign in to the cmux app (cmux login), or pass --cloud-token-file PATH (or set CMUX_CLOUD_ACCESS_TOKEN)";
@@ -76,32 +74,7 @@ fn app_session() -> Result<SignedIn, Failure> {
 }
 
 /// The caller's cmux credential: stdin, then the file, then the environment.
-/// `None` when no way names one. Errors name neither the file's path nor its
-/// contents (a pasted secret could be in either).
-pub(crate) fn read_credential(
-    auth: &Auth,
-    env: &dyn Fn(&str) -> Option<String>,
-    stdin: &mut dyn BufRead,
-) -> Result<Option<String>, String> {
-    let raw = if auth.token_stdin {
-        let mut line = String::new();
-        stdin
-            .read_line(&mut line)
-            .map_err(|e| format!("the credential on stdin could not be read ({:?})", e.kind()))?;
-        line
-    } else if let Some(path) = &auth.token_file {
-        std::fs::read_to_string(path)
-            .map_err(|e| format!("the --cloud-token-file could not be read ({:?})", e.kind()))?
-    } else {
-        // `CMUX_CLOUD_ACCESS_TOKEN`, else an API token in `CMUX_TOKEN` (api_tokens.rs).
-        return Ok(crate::cli::api_tokens::env_credential(env));
-    };
-    let credential = raw.trim().to_owned();
-    if credential.is_empty() {
-        return Err("the cmux credential is empty".into());
-    }
-    Ok(Some(credential))
-}
+pub(crate) use cmux_tui_support::platform_client::read_credential;
 
 /// The platform that serves `/v1/machines/*` for a token the API at `api_origin` issued. The
 /// app's session names its API (`cloud-api.cmux.dev`), which answers 404 on every machine route,

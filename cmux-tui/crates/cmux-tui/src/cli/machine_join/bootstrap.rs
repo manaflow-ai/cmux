@@ -27,8 +27,8 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::{
-    Add, AddArgs, Failure, Hooks, Platform, RunOptions, USB_TTL_SECS, WaitEnd, expiry_words,
-    join_line, mint_for, now_ms,
+    Add, AddArgs, Failure, Hooks, Platform, PlatformWaitExt as _, RunOptions, USB_TTL_SECS,
+    WaitEnd, expiry_words, join_line, mint_for, now_ms,
 };
 use crate::cli::OutputMode;
 

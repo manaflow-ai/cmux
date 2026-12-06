@@ -36,11 +36,11 @@ use crate::cli::GlobalArgs;
 
 /// Quiet time after the last file event before a reload starts: an editor's
 /// save (write, rename, chmod) and a build tool's burst become one reload.
-pub(super) const DEBOUNCE: Duration = Duration::from_millis(120);
+pub const DEBOUNCE: Duration = Duration::from_millis(120);
 
 /// How long one build may run (`--build-timeout SECS` changes it): a hung
 /// build stops with a build error instead of holding the loop.
-pub(super) const BUILD_TIMEOUT: Duration = Duration::from_secs(120);
+pub const BUILD_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How long the daemon may take to pick up a copied change: a hang breaker only, so a busy daemon's
 /// slow pickup is waited for, not reported as a failed reload.
@@ -52,7 +52,7 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(30);
 
 /// Package files copied per reload (a runaway folder costs no more).
 const MAX_FILES: usize = 2_000;
-const MAX_BYTES: u64 = 64 << 20;
+pub const MAX_BYTES: u64 = 64 << 20;
 
 /// Bytes hashed for the folder fingerprint (the loop guard), as the daemon's.
 const MAX_HASHED_BYTES: u64 = 4 << 20;
@@ -60,14 +60,14 @@ const MAX_HASHED_BYTES: u64 = 4 << 20;
 /// The marker `ext dev` leaves in each folder it makes in the local apps
 /// folder: a dot file, which the daemon's fingerprint skips. `ext remove`
 /// and `--remove-on-exit` delete only folders that have it.
-pub(super) const MARKER: &str = ".cmux-ext-dev.json";
+pub const MARKER: &str = ".cmux-ext-dev.json";
 
 /// The packer every sample and first-party app is built with, embedded so an
 /// extension folder outside a cmux checkout builds the same way.
 const PACK_TS: &str = include_str!("../../../../cmux-app-host/tools/pack.ts");
 
 /// Writes the packer and the SDK into `dir`; returns the SDK entry for `CMUX_EXTENSION_SDK`.
-pub(super) fn write_packer(dir: &Path) -> std::io::Result<PathBuf> {
+pub fn write_packer(dir: &Path) -> std::io::Result<PathBuf> {
     std::fs::write(dir.join("pack.ts"), PACK_TS)?;
     for (path, text) in super::scaffold::runtime_sdk_files() {
         let file = dir.join(path);
@@ -89,7 +89,7 @@ pub(super) fn write_packer(dir: &Path) -> std::io::Result<PathBuf> {
 
 /// One problem with file and position where known.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(super) struct Problem {
+pub struct Problem {
     pub file: Option<String>,
     pub line: Option<u64>,
     pub column: Option<u64>,
@@ -99,7 +99,7 @@ pub(super) struct Problem {
 }
 
 impl Problem {
-    pub(super) fn message(message: impl Into<String>) -> Self {
+    pub fn message(message: impl Into<String>) -> Self {
         Self { message: message.into(), ..Self::default() }
     }
 
@@ -115,7 +115,7 @@ impl Problem {
     }
 
     /// `file:line:column: field: message`, the parts that are known.
-    pub(super) fn text(&self) -> String {
+    pub fn text(&self) -> String {
         let mut place = self.file.clone().unwrap_or_default();
         for n in [self.line, self.column].into_iter().flatten() {
             place.push_str(&format!(":{n}"));
@@ -129,7 +129,7 @@ impl Problem {
 
 /// The stage a reload reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Phase {
+pub enum Phase {
     Manifest,
     Build,
     Daemon,
@@ -163,7 +163,7 @@ impl Phase {
 
 /// A validated extension folder.
 #[derive(Debug, Clone)]
-pub(super) struct Package {
+pub struct Package {
     pub dir: PathBuf,
     pub manifest: Value,
     pub id: String,
@@ -176,7 +176,7 @@ const V2: &str = "cmux-app.v2.json";
 
 /// Validates `dir` with the validator the daemon runs (`cmux-app-manifest`),
 /// reading the manifest file the daemon reads for a local folder.
-pub(super) fn load_package(dir: &Path) -> Result<Package, Vec<Problem>> {
+pub fn load_package(dir: &Path) -> Result<Package, Vec<Problem>> {
     load_package_unbuilt(dir, false)
 }
 
@@ -185,7 +185,7 @@ pub(super) fn load_package(dir: &Path) -> Result<Package, Vec<Problem>> {
 /// not exist yet is no error: a fresh clone has `src/main.ts` and no
 /// `dist/` (examples gitignore it), and the build makes it. The full check,
 /// `runtime.main` included, runs again after the build.
-pub(super) fn load_package_unbuilt(dir: &Path, builds: bool) -> Result<Package, Vec<Problem>> {
+pub fn load_package_unbuilt(dir: &Path, builds: bool) -> Result<Package, Vec<Problem>> {
     let manifest_file = if dir.join(V1).is_file() {
         V1
     } else if dir.join(V2).is_file() {
@@ -237,7 +237,7 @@ pub(super) fn load_package_unbuilt(dir: &Path, builds: bool) -> Result<Package, 
 
 /// How the folder is built.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum BuildPlan {
+pub enum BuildPlan {
     /// `--build CMD`, run with `sh -c` in the folder.
     Command(String),
     /// `src/main.ts` packed into `dist/main.js` by the embedded packer.
@@ -248,13 +248,13 @@ pub(super) enum BuildPlan {
 
 /// The plan for `pkg`: `--build`, else the packer when the main script is
 /// built from `src/main.ts` and `bun` is at `bun`, else nothing.
-pub(super) fn build_plan(pkg: &Package, command: Option<&str>, bun: Option<&Path>) -> BuildPlan {
+pub fn build_plan(pkg: &Package, command: Option<&str>, bun: Option<&Path>) -> BuildPlan {
     plan_for(&pkg.dir, command, bun)
 }
 
 /// Whether `build_plan` will run a build for the folder `dir`: what lets
 /// the check before it skip the main script the build writes.
-pub(super) fn build_will_run(dir: &Path, command: Option<&str>, bun: Option<&Path>) -> bool {
+pub fn build_will_run(dir: &Path, command: Option<&str>, bun: Option<&Path>) -> bool {
     !matches!(plan_for(dir, command, bun), BuildPlan::None { .. })
 }
 
@@ -275,7 +275,7 @@ fn plan_for(dir: &Path, command: Option<&str>, bun: Option<&Path>) -> BuildPlan 
 
 /// Runs `plan`, stopped after `deadline`; the problems carry file:line from
 /// the tool's output.
-pub(super) fn build(
+pub fn build(
     pkg: &Package,
     plan: &BuildPlan,
     deadline: Duration,
@@ -388,7 +388,7 @@ fn run_bounded(
 
 /// The build output's errors with their positions (`path:line[:column]`);
 /// the output's last lines when it names none.
-pub(super) fn build_problems(text: &str, dir: &Path) -> Vec<Problem> {
+pub fn build_problems(text: &str, dir: &Path) -> Vec<Problem> {
     let mut problems = Vec::new();
     let mut message: Option<String> = None;
     for line in text.lines() {
@@ -427,7 +427,7 @@ pub(super) fn build_problems(text: &str, dir: &Path) -> Vec<Problem> {
 
 /// The first `file.ext:line[:column]` in `text` (js, ts, mjs, json), and
 /// where it ends in `text`.
-pub(super) fn position(text: &str) -> Option<(String, u64, Option<u64>, usize)> {
+pub fn position(text: &str) -> Option<(String, u64, Option<u64>, usize)> {
     let pattern = regex::Regex::new(
         r"((?:[A-Za-z]:)?[A-Za-z0-9_./@~-]*\.(?:m?[jt]sx?|json)):(\d+)(?::(\d+))?",
     )
@@ -449,7 +449,7 @@ fn relative(file: &str, dir: &Path) -> String {
 }
 
 /// A load error (`init: main.js:2:12 SyntaxError ...`) as a problem.
-pub(super) fn load_problem(reason: &str) -> Problem {
+pub fn load_problem(reason: &str) -> Problem {
     let reason = reason.strip_prefix("init: ").unwrap_or(reason);
     match position(reason) {
         Some((file, line, column, _)) => Problem {
@@ -466,7 +466,7 @@ pub(super) fn load_problem(reason: &str) -> Problem {
 /// Whether a name in the folder is skipped by the watch, the sync and the
 /// fingerprint: dot files (editor swaps, the packer's wrapper), backups and
 /// node_modules (the daemon's fingerprint skips the same).
-pub(super) fn skipped(name: &str) -> bool {
+pub fn skipped(name: &str) -> bool {
     name.starts_with('.') || name.ends_with('~') || name == "node_modules"
 }
 
@@ -499,7 +499,7 @@ fn walk(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
 /// strings. With no `files`, everything but the sources (`src/`, `*.ts`).
 /// A symbolic link, or a path out of the folder, is refused by name: the
 /// copy in the state folder holds the folder's own files only.
-pub(super) fn package_files(pkg: &Package) -> Result<Vec<PathBuf>, Problem> {
+pub fn package_files(pkg: &Package) -> Result<Vec<PathBuf>, Problem> {
     let mut set: BTreeSet<PathBuf> = BTreeSet::new();
     let mut refused: Option<Problem> = None;
     let mut add = |entry: &str| {
@@ -582,7 +582,7 @@ fn outside_or_linked(dir: &Path, rel: &Path) -> Option<Problem> {
 /// Copies `pkg`'s files into `target`, changed files only, each written to a
 /// dot file and renamed into place, the manifests last; removes files the
 /// package no longer has. `Ok(true)` when anything changed.
-pub(super) fn sync(pkg: &Package, target: &Path) -> Result<bool, Problem> {
+pub fn sync(pkg: &Package, target: &Path) -> Result<bool, Problem> {
     let io = |what: &str, path: &Path, e: std::io::Error| {
         Problem::message(format!("{what} {}: {e}", path.display()))
     };
@@ -633,7 +633,7 @@ pub(super) fn sync(pkg: &Package, target: &Path) -> Result<bool, Problem> {
 /// answer is the one line that says so and how to go back (cmux-power-mode
 /// FEEDBACK.md 3: `ext shot` and `ext dev` refused an added extension's own
 /// source folder until `ext remove`).
-pub(super) fn claim(pkg: &Package, target: &Path) -> Result<Option<String>, Problem> {
+pub fn claim(pkg: &Package, target: &Path) -> Result<Option<String>, Problem> {
     let source = pkg.dir.canonicalize().unwrap_or_else(|_| pkg.dir.clone());
     let marker = target.join(MARKER);
     let write_marker = || {
@@ -681,7 +681,7 @@ pub(super) fn claim(pkg: &Package, target: &Path) -> Result<Option<String>, Prob
 
 /// Removes a folder `ext dev` made (it has the marker); `Ok(false)` when
 /// there is none.
-pub(super) fn remove_made_folder(target: &Path) -> Result<bool, String> {
+pub fn remove_made_folder(target: &Path) -> Result<bool, String> {
     if !target.exists() {
         return Ok(false);
     }
@@ -699,7 +699,7 @@ pub(super) fn remove_made_folder(target: &Path) -> Result<bool, String> {
 /// The contents of every file under `dir` (skipped names left out), hashed:
 /// a burst that leaves this unchanged since the last reload (the build's own
 /// output, a save of the same text) reloads nothing.
-pub(super) fn fingerprint(dir: &Path) -> u64 {
+pub fn fingerprint(dir: &Path) -> u64 {
     let mut files = Vec::new();
     walk(dir, Path::new(""), &mut files);
     let mut hasher = DefaultHasher::new();
@@ -720,12 +720,12 @@ pub(super) fn fingerprint(dir: &Path) -> u64 {
 }
 
 /// The typed app global in an extension folder (`cmux ext new` writes it).
-pub(super) const TYPES_FILE: &str = "cmux-app.d.ts";
+pub const TYPES_FILE: &str = "cmux-app.d.ts";
 
 /// Writes `types` to `dir/cmux-app.d.ts` when the folder uses the types (the
 /// file is there, or a `src/` folder) and the text differs; by an atomic
 /// rename. `Ok(true)` when it wrote.
-pub(super) fn write_types(dir: &Path, types: &str) -> std::io::Result<bool> {
+pub fn write_types(dir: &Path, types: &str) -> std::io::Result<bool> {
     let path = dir.join(TYPES_FILE);
     let current = std::fs::read_to_string(&path).ok();
     if current.is_none() && !dir.join("src").is_dir() {
@@ -744,7 +744,7 @@ pub(super) fn write_types(dir: &Path, types: &str) -> std::io::Result<bool> {
 /// The page Cmd-T draws, from the settings file the app reads
 /// (`tabs.newTabApp`, `tabs.nativeNewTabPage`; Swift `NewTabAppSetting`).
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(super) struct NewTabPick {
+pub struct NewTabPick {
     /// The app named in `tabs.newTabApp`; None when unset.
     pub app: Option<String>,
     /// `tabs.nativeNewTabPage` is on: that page never draws an extension.
@@ -754,12 +754,12 @@ pub(super) struct NewTabPick {
 impl NewTabPick {
     /// The pick in the settings file (`cmux_config::config_path`); a missing
     /// or unreadable file is the defaults: cmux's own page.
-    pub(super) fn read() -> Self {
+    pub fn read() -> Self {
         std::fs::read_to_string(cmux_config::config_path())
             .map_or_else(|_| Self::default(), |t| Self::of(&t))
     }
 
-    pub(super) fn of(text: &str) -> Self {
+    pub fn of(text: &str) -> Self {
         let Ok(root) = cmux_config::jsonc::parse(text) else { return Self::default() };
         let at = |key: &str| cmux_config::value::value_at(&root, &["tabs", key]).cloned();
         Self {
@@ -770,7 +770,7 @@ impl NewTabPick {
 
     /// Why `id`'s New Tab page is not the one Cmd-T draws, with the step that
     /// makes it so; None when it is.
-    pub(super) fn not_shown(&self, id: &str) -> Option<String> {
+    pub fn not_shown(&self, id: &str) -> Option<String> {
         if self.native {
             return Some(format!(
                 "the native New Tab page is on, which draws no extension: cmux settings set tabs.nativeNewTabPage false{}",
@@ -796,7 +796,7 @@ impl NewTabPick {
 /// Where each contribution shows, from the manifest. `shown` is the app's
 /// record (installed, on, not hidden); a New Tab view also needs the
 /// person's pick (`new_tab`), so it is never reported as shown without it.
-pub(super) fn placements(
+pub fn placements(
     manifest: &Value,
     id: &str,
     shown: bool,
@@ -848,7 +848,7 @@ pub(super) fn placements(
 /// not list is a load problem (a daemon older than web panes, or a page its
 /// rules refused), so `--once` fails instead of reporting a pane that never
 /// opens.
-pub(super) fn web_check(manifest: &Value, record: Option<&Value>) -> Result<Vec<Value>, Problem> {
+pub fn web_check(manifest: &Value, record: Option<&Value>) -> Result<Vec<Value>, Problem> {
     let served: Vec<Value> = record
         .and_then(|r| r.get("web_pages"))
         .and_then(Value::as_array)
@@ -871,7 +871,7 @@ pub(super) fn web_check(manifest: &Value, record: Option<&Value>) -> Result<Vec<
 /// The context the load check mounts `interface` with: a widget mounts as a tile of its default
 /// size in the first place it goes (the daemon builds the rest of its context); anything else
 /// renders with no context.
-pub(super) fn probe_context(manifest: &Value, interface: &str) -> Value {
+pub fn probe_context(manifest: &Value, interface: &str) -> Value {
     if interface != "cmux.widget/1" {
         return json!({});
     }
@@ -908,7 +908,7 @@ fn widget_in_newtab(options: Option<&Value>) -> bool {
 /// Every size a widget declares (`options.sizes`; none: the probe's one) with a context a
 /// place takes it in: `ext shot --record` renders each, so review checks them all. A size no
 /// place holds (large, for a sidebar-only widget) is left out.
-pub(super) fn widget_sizes(manifest: &Value) -> Vec<(String, Value)> {
+pub fn widget_sizes(manifest: &Value) -> Vec<(String, Value)> {
     let options = manifest.pointer("/implements/cmux.widget~11/options");
     let declared: Vec<String> = options
         .and_then(|o| o.get("sizes"))
@@ -950,7 +950,7 @@ const VIEWS: [&str; 5] = [
 
 /// The interface the load check mounts: a view that renders with no context, else any
 /// export (an opener, a mention) so its script still loads.
-pub(super) fn probe_interface(manifest: &Value) -> Option<String> {
+pub fn probe_interface(manifest: &Value) -> Option<String> {
     let implements = manifest.get("implements")?.as_object()?;
     let has_export = |name: &str| implements.get(name).and_then(|e| e.get("export")).is_some();
     view_interface(manifest).or_else(|| implements.keys().find(|name| has_export(name)).cloned())
@@ -958,7 +958,7 @@ pub(super) fn probe_interface(manifest: &Value) -> Option<String> {
 
 /// The view interface the extension draws, or `None` when it draws no view (an opener, a
 /// command): only a drawn view has scenes to record and check.
-pub(super) fn view_interface(manifest: &Value) -> Option<String> {
+pub fn view_interface(manifest: &Value) -> Option<String> {
     let implements = manifest.get("implements")?.as_object()?;
     let has_export = |name: &str| implements.get(name).and_then(|e| e.get("export")).is_some();
     VIEWS.iter().find(|name| has_export(name)).map(|name| name.to_string())
@@ -966,7 +966,7 @@ pub(super) fn view_interface(manifest: &Value) -> Option<String> {
 
 /// One reload's result (`--once --json` prints it).
 #[derive(Debug, Clone)]
-pub(super) struct Outcome {
+pub struct Outcome {
     pub phase: Phase,
     pub errors: Vec<Problem>,
     pub app: Option<String>,
@@ -1004,7 +1004,7 @@ pub(super) struct Outcome {
 }
 
 impl Outcome {
-    pub(super) fn new(phase: Phase) -> Self {
+    pub fn new(phase: Phase) -> Self {
         Self {
             phase,
             errors: Vec::new(),
@@ -1031,22 +1031,22 @@ impl Outcome {
         }
     }
 
-    pub(super) fn failed(mut self, phase: Phase, errors: Vec<Problem>) -> Self {
+    pub fn failed(mut self, phase: Phase, errors: Vec<Problem>) -> Self {
         self.phase = phase;
         self.errors = errors;
         self
     }
 
-    pub(super) fn ok(&self) -> bool {
+    pub fn ok(&self) -> bool {
         self.phase == Phase::Done
     }
 
     /// The exit code: the phase that failed, or 130 after Ctrl-C.
-    pub(super) fn exit_code(&self) -> i32 {
+    pub fn exit_code(&self) -> i32 {
         if self.interrupted { exit::INTERRUPTED } else { self.phase.exit_code() }
     }
 
-    pub(super) fn to_json(&self, dir: &Path) -> Value {
+    pub fn to_json(&self, dir: &Path) -> Value {
         json!({
             "ok": self.ok(),
             "phase": self.phase.name(),
@@ -1076,7 +1076,7 @@ impl Outcome {
 
     /// The one line `ext dev` prints for a reload, after the line that says this folder took
     /// over an added copy, when it did.
-    pub(super) fn line(&self) -> String {
+    pub fn line(&self) -> String {
         match &self.switched {
             Some(switched) => format!("{switched}\n{}", self.reload_line()),
             None => self.reload_line(),
@@ -1149,7 +1149,7 @@ impl Outcome {
 }
 
 /// The loop's state across reloads.
-pub(super) struct Session {
+pub struct Session {
     pub dir: PathBuf,
     pub build: Option<String>,
     pub bun: Option<PathBuf>,
@@ -1171,7 +1171,7 @@ pub(super) struct Session {
 }
 
 impl Session {
-    pub(super) fn new(dir: PathBuf, options: &DevOptions, daemon: Daemon) -> Self {
+    pub fn new(dir: PathBuf, options: &DevOptions, daemon: Daemon) -> Self {
         Self {
             dir,
             build: options.build.clone(),
@@ -1211,7 +1211,7 @@ impl Session {
     /// Validate, build, copy, wait for the daemon's reload, check the load.
     /// `probe_unchanged`: check the load even when no file changed
     /// (`--once`, and the first reload).
-    pub(super) fn reload(&mut self, probe_unchanged: bool) -> Outcome {
+    pub fn reload(&mut self, probe_unchanged: bool) -> Outcome {
         let mut outcome = Outcome::new(Phase::Manifest);
         self.built_print = None;
         // A fresh clone has no built main script yet: the build makes it, and
@@ -1414,7 +1414,7 @@ impl Session {
     /// and no probe, so a view keeps its live state (a counter mid-combo). The outcome has the
     /// install state and placements a picture needs; an extension cmux has not loaded is an
     /// error that says to shoot it with a reload.
-    pub(super) fn running(&mut self) -> Outcome {
+    pub fn running(&mut self) -> Outcome {
         let mut outcome = Outcome::new(Phase::Manifest);
         let builds = build_will_run(&self.dir, self.build.as_deref(), self.bun.as_deref());
         let pkg = match load_package_unbuilt(&self.dir, builds) {
@@ -1617,7 +1617,7 @@ impl Session {
 
 /// The folder watch: one notify watcher whose events (changes only, skipped
 /// names left out) wake the loop. No timer and no poll.
-pub(super) fn watch(
+pub fn watch(
     dir: &Path,
     sender: Sender<Wake>,
 ) -> notify::Result<notify::RecommendedWatcher> {
@@ -1636,7 +1636,7 @@ pub(super) fn watch(
 /// Whether a watch event can mean a change to the extension's files: not a
 /// read (inotify reports every open, and a reload reads the folder), not a
 /// skipped name. A lost-events report counts.
-pub(super) fn relevant(event: &notify::Result<notify::Event>, roots: &[PathBuf]) -> bool {
+pub fn relevant(event: &notify::Result<notify::Event>, roots: &[PathBuf]) -> bool {
     let Ok(event) = event else { return true };
     if event.need_rescan() {
         return true;
@@ -1656,7 +1656,7 @@ pub(super) fn relevant(event: &notify::Result<notify::Event>, roots: &[PathBuf])
 }
 
 /// The JSON fields of an extension row for `ext list`.
-pub(super) fn list_rows(data: &Value) -> Vec<Value> {
+pub fn list_rows(data: &Value) -> Vec<Value> {
     data.field("apps")
         .as_array()
         .into_iter()
@@ -1681,7 +1681,7 @@ pub(super) fn list_rows(data: &Value) -> Vec<Value> {
 }
 
 /// Groups `ext list` rows by app for the table.
-pub(super) fn list_table(rows: &[Value]) -> String {
+pub fn list_table(rows: &[Value]) -> String {
     let mut by_app: BTreeMap<String, &Value> = BTreeMap::new();
     for row in rows {
         by_app.insert(row.field("app").as_str().unwrap_or("").to_string(), row);
@@ -1710,7 +1710,7 @@ pub(super) fn list_table(rows: &[Value]) -> String {
 }
 
 /// Ctrl-C wakes the loop (the CLI's signal handlers are installed at start).
-pub(super) fn arm_interrupt(sender: Sender<Wake>) {
+pub fn arm_interrupt(sender: Sender<Wake>) {
     let _ = std::thread::Builder::new().name("cmux-ext-interrupt".into()).spawn(move || {
         crate::wait_for_shutdown_signal();
         let _ = sender.send(Wake::Interrupt);
@@ -1718,14 +1718,14 @@ pub(super) fn arm_interrupt(sender: Sender<Wake>) {
 }
 
 /// `bun` on PATH.
-pub(super) fn find_bun() -> Option<PathBuf> {
+pub fn find_bun() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path).map(|dir| dir.join("bun")).find(|bun| bun.is_file())
 }
 
 /// `ext dev --once`: one reload, its result printed; the exit code says how
 /// it ended.
-pub(super) fn run_once(global: &GlobalArgs, options: &DevOptions, json_out: bool) -> i32 {
+pub fn run_once(global: &GlobalArgs, options: &DevOptions, json_out: bool) -> i32 {
     let dir = options.dir.clone();
     let outcome = once(global, options, true);
     if json_out {
@@ -1741,7 +1741,7 @@ pub(super) fn run_once(global: &GlobalArgs, options: &DevOptions, json_out: bool
 
 /// The reload behind `run_once` (tests read it directly, with no Ctrl-C
 /// watch: with no signal handler installed it would wake at once).
-pub(super) fn once(global: &GlobalArgs, options: &DevOptions, interrupts: bool) -> Outcome {
+pub fn once(global: &GlobalArgs, options: &DevOptions, interrupts: bool) -> Outcome {
     if options.headless {
         return super::headless::once(options);
     }
@@ -1776,7 +1776,7 @@ pub(super) fn once(global: &GlobalArgs, options: &DevOptions, interrupts: bool) 
 }
 
 /// [`Session::running`] with its own daemon connection: `ext shot --no-reload`.
-pub(super) fn running(global: &GlobalArgs, options: &DevOptions) -> Outcome {
+pub fn running(global: &GlobalArgs, options: &DevOptions) -> Outcome {
     let (sender, wakes) = channel();
     match Daemon::connect(global, sender, wakes) {
         Ok(daemon) => Session::new(options.dir.clone(), options, daemon).running(),
@@ -1790,7 +1790,7 @@ pub(super) fn running(global: &GlobalArgs, options: &DevOptions) -> Outcome {
 /// deadline only while file events come; log lines and other daemon events
 /// do not hold the reload back). Returns why the loop stops when a wake said
 /// so, else `None`: one reload is due.
-pub(super) fn settle(daemon: &mut Daemon) -> Option<(&'static str, i32)> {
+pub fn settle(daemon: &mut Daemon) -> Option<(&'static str, i32)> {
     let mut quiet_at = Instant::now() + DEBOUNCE;
     loop {
         let left = quiet_at.saturating_duration_since(Instant::now());
@@ -1809,7 +1809,7 @@ pub(super) fn settle(daemon: &mut Daemon) -> Option<(&'static str, i32)> {
 }
 
 /// `ext dev` without `--once`: reload, then reload on every save.
-pub(super) fn run_watch(
+pub fn run_watch(
     global: &GlobalArgs,
     options: &DevOptions,
     install_argv: Vec<String>,

@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 /// The argv mode (private_mode.rs).
-pub(crate) const MODE: &str = "__dev-reaper";
+pub const MODE: &str = "__dev-reaper";
 
 /// Grace between SIGTERM and SIGKILL when `--grace-ms` is absent.
 const DEFAULT_GRACE: Duration = Duration::from_secs(5);
@@ -42,7 +42,7 @@ const ROUNDS: usize = 3;
 
 /// One row of the process table.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Process {
+pub struct Process {
     pub pid: i32,
     pub ppid: i32,
     pub command: String,
@@ -52,14 +52,14 @@ pub(crate) struct Process {
 
 /// What the reaper was asked to do.
 #[derive(Debug, PartialEq, Eq)]
-struct Options {
-    app_pid: Option<i32>,
-    bundle: String,
-    bundle_id: Option<String>,
-    grace: Duration,
+pub struct Options {
+    pub app_pid: Option<i32>,
+    pub bundle: String,
+    pub bundle_id: Option<String>,
+    pub grace: Duration,
 }
 
-fn parse(args: &[String]) -> Result<Options, String> {
+pub fn parse(args: &[String]) -> Result<Options, String> {
     let mut app_pid = None;
     let mut bundle = None;
     let mut bundle_id = None;
@@ -101,7 +101,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
 
 /// `__dev-reaper --bundle PATH [--bundle-id ID] [--app-pid PID] [--grace-ms MS]`: waits for PID to exit (no
 /// PID: at once), then ends the bundle's tree.
-pub(crate) fn run(args: &[String]) -> i32 {
+pub fn run(args: &[String]) -> i32 {
     let options = match parse(args) {
         Ok(options) => options,
         Err(error) => {
@@ -126,7 +126,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
 }
 
 /// The process table and signals, so the policy is tested without real processes.
-pub(crate) trait Table {
+pub trait Table {
     fn snapshot(&mut self) -> Vec<Process>;
     fn signal(&mut self, pid: i32, signal: i32);
     fn alive(&mut self, pid: i32) -> bool;
@@ -134,7 +134,7 @@ pub(crate) trait Table {
 }
 
 /// Ends the bundle's tree in up to [`ROUNDS`] passes; returns every pid it signaled.
-pub(crate) fn reap(build: &Build, own: i32, grace: Duration, table: &mut impl Table) -> Vec<i32> {
+pub fn reap(build: &Build, own: i32, grace: Duration, table: &mut impl Table) -> Vec<i32> {
     let mut ended = Vec::new();
     for _ in 0..ROUNDS {
         let processes = table.snapshot();
@@ -170,7 +170,7 @@ pub(crate) fn reap(build: &Build, own: i32, grace: Duration, table: &mut impl Ta
 /// The bundle is matched by its name (`/cmux DEV <tag>.app/`), not its whole path: a helper may
 /// name it through another spelling of the same folder (`/private/tmp` for `/tmp`), and every
 /// copy of one tag is the same build.
-pub(crate) fn targets(build: &Build, own: i32, processes: &[Process]) -> Vec<Process> {
+pub fn targets(build: &Build, own: i32, processes: &[Process]) -> Vec<Process> {
     if processes.iter().any(|p| p.pid != own && runs_app(&p.exe, &build.marker)) {
         return Vec::new();
     }
@@ -197,7 +197,7 @@ pub(crate) fn targets(build: &Build, own: i32, processes: &[Process]) -> Vec<Pro
 
 /// How a build's processes name it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Build {
+pub struct Build {
     /// `/<bundle name>/`, as in `/cmux DEV <tag>.app/`.
     marker: String,
     /// `--owner <bundle id>:`, as a terminal holder or host names its daemon's app.
@@ -205,7 +205,7 @@ pub(crate) struct Build {
 }
 
 impl Build {
-    pub(crate) fn new(bundle: &str, bundle_id: Option<&str>) -> Self {
+    pub fn new(bundle: &str, bundle_id: Option<&str>) -> Self {
         let name = bundle.trim_end_matches('/').rsplit('/').next().unwrap_or(bundle);
         Self { marker: format!("/{name}/"), owner: bundle_id.map(|id| format!("--owner {id}:")) }
     }
@@ -235,7 +235,7 @@ fn runs_app(exe: &str, marker: &str) -> bool {
 
 /// Joins `ps -axww -o pid=,ppid=,command=` (`commands`) with `ps -axww -o pid=,comm=`
 /// (`executables`) by pid; a process missing from either listing is left out.
-pub(crate) fn parse_ps(commands: &str, executables: &str) -> Vec<Process> {
+pub fn parse_ps(commands: &str, executables: &str) -> Vec<Process> {
     let split = |line: &str| -> Option<(i32, String)> {
         let line = line.trim_start();
         let (pid, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
@@ -353,6 +353,3 @@ fn poll_for_exit(pid: i32) {
     }
 }
 
-#[cfg(test)]
-#[path = "dev_reaper_tests.rs"]
-mod tests;

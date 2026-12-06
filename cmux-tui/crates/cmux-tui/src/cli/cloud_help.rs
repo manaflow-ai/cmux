@@ -19,17 +19,17 @@ const NOT_ON_CLOUD_YET: &[&str] =
 
 /// The CLI's own Cloud verb, not an app action: start a chat and send it a prompt
 /// (cloud_start_chat.rs).
-pub(super) const START_CHAT: &str = "start-chat";
+pub const START_CHAT: &str = "start-chat";
 
 /// The CLI-owned runtime backend selector (available before app startup).
-pub(super) const ENV_USAGE: &str = "usage: cmux cloud env get [--backend NAME|ORIGIN] [--json]\n       cmux cloud env set local|dev|preview-N|staging|prod [--json]\n       cmux cloud env check-create --backend NAME|ORIGIN --params JSON [--json]\n\nThe selection is isolated to this app bundle. DEV and NEXT nightly may switch;\nRelease and RC default to prod and accept allowlisted launch backends.\nLaunch the app with --cloud-backend NAME or CMUX_NEXT_CLOUD_BACKEND.\ncheck-create performs a capability-only preflight and never creates a machine.\nSwitching requires a fresh Cloud sign-in.\n";
+pub const ENV_USAGE: &str = "usage: cmux cloud env get [--backend NAME|ORIGIN] [--json]\n       cmux cloud env set local|dev|preview-N|staging|prod [--json]\n       cmux cloud env check-create --backend NAME|ORIGIN --params JSON [--json]\n\nThe selection is isolated to this app bundle. DEV and NEXT nightly may switch;\nRelease and RC default to prod and accept allowlisted launch backends.\nLaunch the app with --cloud-backend NAME or CMUX_NEXT_CLOUD_BACKEND.\ncheck-create performs a capability-only preflight and never creates a machine.\nSwitching requires a fresh Cloud sign-in.\n";
 
-pub(super) const ENV_USAGE_JA: &str = "使い方: cmux cloud env get [--json]\n        cmux cloud env set local|dev|preview-N|staging|prod [--json]\n        cmux cloud env check-create --backend NAME|ORIGIN --params JSON [--json]\n\n選択はこのアプリのバンドルごとに保存されます。DEV と NEXT nightly は切り替え可能です。\ncheck-create は capability の事前確認だけを行い、マシンを作成しません。\nRelease と RC は既定で prod を使用し、許可された起動先へ切り替え可能です。切り替え後は Cloud に再度サインインしてください。\n";
+pub const ENV_USAGE_JA: &str = "使い方: cmux cloud env get [--json]\n        cmux cloud env set local|dev|preview-N|staging|prod [--json]\n        cmux cloud env check-create --backend NAME|ORIGIN --params JSON [--json]\n\n選択はこのアプリのバンドルごとに保存されます。DEV と NEXT nightly は切り替え可能です。\ncheck-create は capability の事前確認だけを行い、マシンを作成しません。\nRelease と RC は既定で prod を使用し、許可された起動先へ切り替え可能です。切り替え後は Cloud に再度サインインしてください。\n";
 
 /// `cmux env --help` (env_command.rs): the Cloud environments a chat's machine is set up with.
 /// Not `cmux cloud env`, which picks the backend ([`ENV_USAGE`]).
 #[cfg_attr(not(unix), allow(dead_code))]
-pub(super) const ENVIRONMENTS_USAGE: &str = "usage: cmux env list
+pub const ENVIRONMENTS_USAGE: &str = "usage: cmux env list
        cmux env show ENV
        cmux env create NAME [--repo OWNER/NAME] [--ref BRANCH] [--setup-file F] [--maintenance-file F]
        cmux env edit ENV [--repo OWNER/NAME] [--ref BRANCH] [--setup-file F] [--maintenance-file F]
@@ -710,7 +710,7 @@ claude は `claude setup-token` を実行し、トークンを表示せずに取
 ";
 
 /// `cmux cloud start-chat --help` (cloud_start_chat.rs runs it).
-pub(super) const START_CHAT_USAGE: &str = "\
+pub const START_CHAT_USAGE: &str = "\
 usage: cmux cloud start-chat [--prompt TEXT] [--agent AGENT] [--model MODEL]
                              [--effort EFFORT] [--mode MODE]
                              [--cwd DIR | --from-folder PATH [--allow-large] | --no-folder
@@ -824,7 +824,7 @@ list` lists it.
 ";
 
 /// `cmux cloud chat --help` (cloud_agent.rs runs it; the `cloud_chat_*` MCP tools share its code).
-pub(super) const CHAT_USAGE: &str = "\
+pub const CHAT_USAGE: &str = "\
 usage: cmux cloud chat send --target machine:MACHINE_ID --session SESSION_ID --prompt TEXT
        cmux cloud chat status --target machine:MACHINE_ID --session SESSION_ID
                               [--after TURN] [--wait SECONDS]
@@ -842,7 +842,7 @@ SESSION_ID from its answer).
 ";
 
 /// `cmux cloud computer --help` (cloud_agent.rs; the `cloud_computer*` MCP tools share its code).
-pub(super) const COMPUTER_USAGE: &str = "\
+pub const COMPUTER_USAGE: &str = "\
 usage: cmux cloud computer OP [--target machine:MACHINE_ID] [flags]
        cmux cloud computer control status|request|release [--target machine:MACHINE_ID]
                                    [--reason TEXT]
@@ -867,11 +867,11 @@ over (--reason: a sign-in, a payment), control release hands it back.
 ";
 
 /// The CLI's own cleanup verbs, not app actions (cloud_retention.rs runs them).
-pub(super) const KEEP: &str = "keep-machine";
-pub(super) const PAUSE_ALL_USAGE: &str = "usage: cmux vm pause-all [--json] [--idempotency-key KEY]\nPause all Cloud machines you manage. Automatic wakes stay stopped until you resume each machine with cmux vm resume NAME.\n";
-pub(super) const ARCHIVE: &str = "archive-machine";
+pub const KEEP: &str = "keep-machine";
+pub const PAUSE_ALL_USAGE: &str = "usage: cmux vm pause-all [--json] [--idempotency-key KEY]\nPause all Cloud machines you manage. Automatic wakes stay stopped until you resume each machine with cmux vm resume NAME.\n";
+pub const ARCHIVE: &str = "archive-machine";
 
-pub(super) const KEEP_USAGE: &str = "\
+pub const KEEP_USAGE: &str = "\
 usage: cmux vm keep-machine --target vm:VM_ID [--off] [--json]
 
 Keeps a machine: nothing deletes it automatically, whatever the plan's
@@ -879,7 +879,7 @@ cleanup. --off lets the plan's cleanup apply again. The machine's creator or
 a team admin only.
 ";
 
-pub(super) const ARCHIVE_USAGE: &str = "\
+pub const ARCHIVE_USAGE: &str = "\
 usage: cmux vm archive-machine --target vm:VM_ID --yes [--json]
 
 Archives a paused machine's disk, then deletes the machine. The archive is a
@@ -892,7 +892,7 @@ it, it says where the app offers it.
 /// Whether Cloud's `verb` deletes something and so takes `--yes` (the app's `--confirm`): its
 /// usage here says `--yes`. Only these verbs get `--yes` respelled, so a `--yes` that is another
 /// verb's value (`start-chat --prompt --yes`) stays as typed.
-pub(super) fn confirms(verb: &str) -> bool {
+pub fn confirms(verb: &str) -> bool {
     verb == ARCHIVE
         || GROUPS
             .iter()
@@ -900,7 +900,7 @@ pub(super) fn confirms(verb: &str) -> bool {
             .any(|known| known.name == verb && known.usage.contains("--yes"))
 }
 
-pub(super) fn renamed(name: &str) -> Option<&'static str> {
+pub fn renamed(name: &str) -> Option<&'static str> {
     HIDDEN.iter().find(|(old, _)| *old == name).map(|(_, new)| *new)
 }
 
@@ -919,7 +919,7 @@ fn usage_line(verb: &Verb) -> String {
 
 /// `cmux cloud --help`: the quick start, then every verb by group, one row
 /// each, in one column so every description starts at the same place.
-pub(super) fn overview(japanese: bool) -> String {
+pub fn overview(japanese: bool) -> String {
     let width =
         GROUPS.iter().flat_map(|group| group.verbs).map(|verb| verb.name.len()).max().unwrap_or(0);
     let mut text = String::from(if japanese { INTRO_JA } else { INTRO_EN });
@@ -962,7 +962,7 @@ pub(super) fn overview(japanese: bool) -> String {
 /// `cmux cloud <verb> --help`: that verb's usage and what it does. `None` for
 /// a word that is not a Cloud verb, which gets the overview.
 #[cfg_attr(not(unix), allow(dead_code))]
-pub(super) fn verb_help(name: &str, japanese: bool) -> Option<String> {
+pub fn verb_help(name: &str, japanese: bool) -> Option<String> {
     if name == "env" {
         return Some(if japanese { ENV_USAGE_JA } else { ENV_USAGE }.to_owned());
     }
@@ -1112,7 +1112,7 @@ fn short_verb_help(name: &str, verb: &Verb, japanese: bool) -> String {
 
 /// The usage line alone, for a parse error that names the verb.
 #[cfg_attr(not(unix), allow(dead_code))]
-pub(super) fn usage(name: &str) -> Option<String> {
+pub fn usage(name: &str) -> Option<String> {
     find(name).map(usage_line)
 }
 

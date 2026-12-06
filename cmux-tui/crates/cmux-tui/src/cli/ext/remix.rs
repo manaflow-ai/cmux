@@ -21,15 +21,15 @@ use super::Field as _;
 use super::scaffold;
 
 /// The manifest files an extension folder holds, v2 content in either.
-pub(super) const MANIFESTS: [&str; 2] = ["cmux-app.json", "cmux-app.v2.json"];
+pub const MANIFESTS: [&str; 2] = ["cmux-app.json", "cmux-app.v2.json"];
 /// The README badge image cmux.com serves; a line with it is a badge.
-pub(super) const BADGE_SVG: &str = "https://cmux.com/extensions/badge.svg";
+pub const BADGE_SVG: &str = "https://cmux.com/extensions/badge.svg";
 /// The projects folders, in the order New project picks one (acpmux `server/project_new.rs`).
 const PROJECT_ROOTS: [&str; 5] = ["Projects", "projects", "Developer", "code", "src"];
 
 /// Where an extension's source lives.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct SourceRef {
+pub struct SourceRef {
     pub host: String,
     pub owner: String,
     pub repo: String,
@@ -58,7 +58,7 @@ fn rev_ok(rev: &str) -> bool {
 impl SourceRef {
     /// Reads `HOST/OWNER/REPO[/PATH][@REF]`, `https://HOST/...`, with `.git`
     /// on REPO or a trailing `/`. `None` for anything else.
-    pub(super) fn parse(text: &str) -> Option<SourceRef> {
+    pub fn parse(text: &str) -> Option<SourceRef> {
         let text = text.trim();
         let text = ["https://", "http://"]
             .iter()
@@ -99,7 +99,7 @@ impl SourceRef {
     }
 
     /// `HOST/OWNER/REPO`.
-    pub(super) fn repository(&self) -> String {
+    pub fn repository(&self) -> String {
         format!("{}/{}/{}", self.host, self.owner, self.repo)
     }
 
@@ -114,7 +114,7 @@ impl SourceRef {
     }
 
     /// `HOST/OWNER/REPO[/PATH]`, with no ref.
-    pub(super) fn location(&self) -> String {
+    pub fn location(&self) -> String {
         let mut out = self.repository();
         if !self.path.is_empty() {
             out.push('/');
@@ -124,7 +124,7 @@ impl SourceRef {
     }
 
     /// The reference, written as the button writes it: with `commit` in place of the asked rev.
-    pub(super) fn display(&self, commit: Option<&str>) -> String {
+    pub fn display(&self, commit: Option<&str>) -> String {
         let mut out = self.repository();
         if !self.path.is_empty() {
             out.push('/');
@@ -138,7 +138,7 @@ impl SourceRef {
     }
 
     /// The source's web page at `commit` (GitHub, GitLab and Codeberg read `/tree/`).
-    pub(super) fn web_url(&self, commit: &str) -> String {
+    pub fn web_url(&self, commit: &str) -> String {
         let base = format!("https://{}", self.repository());
         let tree = if self.host == "gitlab.com" { "-/tree" } else { "tree" };
         if self.path.is_empty() {
@@ -149,7 +149,7 @@ impl SourceRef {
     }
 
     /// cmux.com's page for the source (GitHub keeps the short form).
-    pub(super) fn page_url(&self) -> String {
+    pub fn page_url(&self) -> String {
         let mut out = if self.host == "github.com" {
             format!("https://cmux.com/extensions/{}/{}", self.owner, self.repo)
         } else {
@@ -165,7 +165,7 @@ impl SourceRef {
 
 /// `ext remix`'s options.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::cli) struct RemixOptions {
+pub struct RemixOptions {
     pub source: String,
     /// `--dir`: the new folder; none picks `~/Projects/NAME` (or `NAME-2`, ...).
     pub dir: Option<PathBuf>,
@@ -175,7 +175,7 @@ pub(in crate::cli) struct RemixOptions {
 
 /// What `ext remix` made.
 #[derive(Debug, Clone)]
-pub(super) struct Remix {
+pub struct Remix {
     pub source: SourceRef,
     pub commit: String,
     pub dir: PathBuf,
@@ -189,7 +189,7 @@ pub(super) struct Remix {
 }
 
 impl Remix {
-    pub(super) fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         json!({
             "ok": true,
             "source": {
@@ -211,7 +211,7 @@ impl Remix {
     }
 
     /// What the agent does next: the ask, the dev loop, and publishing (on by default).
-    pub(super) fn brief(&self) -> String {
+    pub fn brief(&self) -> String {
         let dir = self.dir.display();
         let mut out = format!(
             "Remixed {} at {} into {dir} as {}, a folder of the person's with its own git repository.\n",
@@ -242,14 +242,14 @@ fn short(commit: &str) -> &str {
 
 /// The manifest file in `dir`, if it holds one. A link is never one: edits to it would go to
 /// whatever file it points at.
-pub(super) fn manifest_file(dir: &Path) -> Option<&'static str> {
+pub fn manifest_file(dir: &Path) -> Option<&'static str> {
     MANIFESTS.into_iter().find(|file| {
         std::fs::symlink_metadata(dir.join(file)).is_ok_and(|meta| meta.file_type().is_file())
     })
 }
 
 /// The first projects folder under `home` that exists, else `home/Projects`.
-pub(super) fn projects_root(home: &Path) -> PathBuf {
+pub fn projects_root(home: &Path) -> PathBuf {
     PROJECT_ROOTS
         .iter()
         .map(|root| home.join(root))
@@ -258,7 +258,7 @@ pub(super) fn projects_root(home: &Path) -> PathBuf {
 }
 
 /// `root/name`, or the first `root/name-N` that does not exist.
-pub(super) fn free_folder(root: &Path, name: &str) -> PathBuf {
+pub fn free_folder(root: &Path, name: &str) -> PathBuf {
     let first = root.join(name);
     if !first.exists() {
         return first;
@@ -273,7 +273,7 @@ fn git(dir: &Path) -> Command {
 }
 
 /// Runs `command`; its stderr's last line as the error.
-pub(super) fn run_quiet(command: &mut Command) -> Result<String, String> {
+pub fn run_quiet(command: &mut Command) -> Result<String, String> {
     let out =
         command.stdin(Stdio::null()).output().map_err(|e| format!("cannot run a command: {e}"))?;
     if out.status.success() {
@@ -287,7 +287,7 @@ pub(super) fn run_quiet(command: &mut Command) -> Result<String, String> {
 /// Fetches `source` into the empty git repository `work` and checks it out; returns the commit.
 /// One shallow fetch of the rev (a commit too, which GitHub, GitLab and Codeberg serve); a host
 /// that refuses fetching a commit by its id gets a full fetch, then the commit is checked out.
-fn fetch(work: &Path, source: &SourceRef, base: Option<&Path>) -> Result<String, String> {
+pub fn fetch(work: &Path, source: &SourceRef, base: Option<&Path>) -> Result<String, String> {
     run_quiet(git(work).args(["init", "-q"]))?;
     let url = source.clone_url(base);
     let rev = source.rev.as_deref().unwrap_or("HEAD");
@@ -349,7 +349,7 @@ fn copy_tree(root: &Path, from: &Path, to: &Path) -> Result<(), String> {
 
 /// The text files an id's name is written in: the manifest, catalogs and sources.
 /// Symbolic links are left out: an edit never goes through one.
-pub(super) fn source_files(dir: &Path, out: &mut Vec<PathBuf>) {
+pub fn source_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -370,7 +370,7 @@ pub(super) fn source_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// Renames the extension in `dir` from `old` to `new`: the manifest's id and every place the
 /// id's namespace (`publisher.name`, catalog families and ops) is written. Returns whether
 /// anything changed.
-pub(super) fn rename_id(dir: &Path, old: &str, new: &str) -> Result<bool, String> {
+pub fn rename_id(dir: &Path, old: &str, new: &str) -> Result<bool, String> {
     if old == new {
         return Ok(false);
     }
@@ -398,7 +398,7 @@ fn indent_of(line: &str) -> &str {
 
 /// `manifest` (its text) with `"repository"` set to `url`, or removed when `url` is `None`;
 /// the other lines stay as they are. `None` when the text is not a JSON object.
-pub(super) fn with_repository(manifest: &str, url: Option<&str>) -> Option<String> {
+pub fn with_repository(manifest: &str, url: Option<&str>) -> Option<String> {
     let mut value: Value = serde_json::from_str(manifest).ok()?;
     let object = value.as_object_mut()?;
     let has = object.contains_key("repository");
@@ -502,7 +502,7 @@ fn id_name(id: &str) -> Option<String> {
 }
 
 /// Runs `ext remix`. `home` is the person's home folder; `base` stands in for the network in tests.
-pub(super) fn remix(
+pub fn remix(
     options: &RemixOptions,
     home: &Path,
     base: Option<&Path>,

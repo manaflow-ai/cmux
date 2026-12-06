@@ -19,12 +19,10 @@
 //! The MCP tools `agents_terminal_list` and `agents_terminal_send`
 //! (mcp/terminal_talk_tools.rs) run the same code.
 
-pub(in crate::cli) mod reply;
-pub(in crate::cli) mod roster;
+pub mod reply;
+pub mod roster;
 pub(in crate::cli) mod roster_names;
-pub(in crate::cli) mod send;
-#[cfg(test)]
-mod tests;
+pub mod send;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -81,7 +79,7 @@ fn usage(global: &GlobalArgs, error: &UsageError) -> i32 {
     super::app::failure("usage.invalid", &format!("cmux: {}", error.0), global.output, 2)
 }
 
-pub(in crate::cli) fn parse_list(flags: &[String]) -> Result<(), UsageError> {
+pub fn parse_list(flags: &[String]) -> Result<(), UsageError> {
     match flags.iter().find(|flag| flag.as_str() != "--agents") {
         Some(other) => {
             Err(UsageError(format!("terminal list --agents takes no other option, not {other}")))
@@ -91,7 +89,7 @@ pub(in crate::cli) fn parse_list(flags: &[String]) -> Result<(), UsageError> {
 }
 
 /// `--name value` or `--name=value` pairs, and bare switches.
-pub(in crate::cli) fn parse_send(
+pub fn parse_send(
     target: &str,
     flags: &[String],
 ) -> Result<SendRequest, UsageError> {
@@ -162,7 +160,7 @@ pub(in crate::cli) fn parse_send(
 /// One word after `--` is a shell line as it is (`run -- 'make && ./a'`);
 /// two or more are an argv, each word shell-quoted, so `run -- sh -c 'exit
 /// 7'` runs `sh` with the two arguments `-c` and `exit 7`.
-pub(in crate::cli) fn parse_run(target: &str, flags: &[String]) -> Result<SendRequest, UsageError> {
+pub fn parse_run(target: &str, flags: &[String]) -> Result<SendRequest, UsageError> {
     let split = flags.iter().position(|word| word == "--").unwrap_or(flags.len());
     let (options, argv) = flags.split_at(split);
     let command = argv.split_first().map(|(_, command)| shell_line(command));
@@ -195,7 +193,7 @@ pub(in crate::cli) fn parse_run(target: &str, flags: &[String]) -> Result<SendRe
 /// read it as syntax: a reserved word (`if`, `{`, `!`) or an assignment
 /// (`FOO=bar`). cmd.exe and PowerShell quote differently; the help tells
 /// their users to pass one word.
-fn shell_line(argv: &[String]) -> String {
+pub fn shell_line(argv: &[String]) -> String {
     let [first, rest @ ..] = argv else { return String::new() };
     if rest.is_empty() {
         return first.clone();
@@ -282,7 +280,7 @@ fn send_command(global: &GlobalArgs, request: &SendRequest) -> i32 {
 /// The CLI's exit code for a send receipt: 124 on a timeout, 1 for a
 /// `--pattern` that did not match, then with `exit_with_status` the
 /// command's own status (125 when the shell reported none), else 0.
-pub(in crate::cli) fn send_exit_code(receipt: &Value, exit_with_status: bool) -> i32 {
+pub fn send_exit_code(receipt: &Value, exit_with_status: bool) -> i32 {
     if receipt.get("timed_out") == Some(&Value::Bool(true)) {
         return TIMEOUT_EXIT;
     }

@@ -28,8 +28,7 @@ fn load_script(app: &str, main: &str, path: &str) -> Result<AppVm, String> {
     Ok(vm)
 }
 
-#[cfg(test)]
-pub(super) fn host_scene(
+pub fn host_scene(
     app: &str,
     main: &str,
     export: &str,
@@ -118,7 +117,7 @@ fn catalog_exports(pkg: &dev::Package) -> Result<Vec<String>, String> {
     clippy::indexing_slicing,
     reason = "positions come from the value's own length or search, so they are in range"
 )]
-pub(super) fn once(options: &DevOptions) -> Outcome {
+pub fn once(options: &DevOptions) -> Outcome {
     let builds =
         dev::build_will_run(&options.dir, options.build.as_deref(), options.bun.as_deref());
     let mut outcome = Outcome::new(Phase::Manifest);

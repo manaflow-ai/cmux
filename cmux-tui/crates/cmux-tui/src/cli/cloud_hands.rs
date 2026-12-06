@@ -31,7 +31,7 @@
 //! {kind, status, code, message}}`.
 
 mod http;
-mod socket;
+pub mod socket;
 
 use std::collections::HashMap;
 use std::io::{BufRead as _, Write as _};
@@ -56,7 +56,7 @@ use http::Failure;
 const TOKEN_WAIT: Duration = Duration::from_secs(30);
 
 /// `Some(exit code)` when `args` is `cloud hands`.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+pub fn run_if_requested(args: &[String]) -> Option<i32> {
     let (_global, command_args) = super::parse_globals(args).ok()?;
     let [cloud, noun, rest @ ..] = command_args.as_slice() else { return None };
     if cloud != "cloud" || noun != "hands" {
@@ -125,7 +125,7 @@ struct Engine<E> {
 }
 
 /// Runs the engine until `input` ends.
-pub(super) async fn serve(
+pub async fn serve(
     mut input: mpsc::UnboundedReceiver<String>,
     emit: impl Fn(Value) + Clone + Send + 'static,
 ) {
@@ -181,11 +181,11 @@ impl<E: Fn(Value) + Clone + Send + 'static> Engine<E> {
         u64::try_from(self.origin.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    fn log(&self, line: impl Into<String>) {
+    pub fn log(&self, line: impl Into<String>) {
         (self.emit)(json!({ "event": "log", "line": line.into() }));
     }
 
-    fn reply(&self, id: u64, result: Result<Value, Failure>) {
+    pub fn reply(&self, id: u64, result: Result<Value, Failure>) {
         (self.emit)(match result {
             Ok(value) => json!({ "event": "reply", "id": id, "ok": true, "value": value }),
             Err(failure) => {
@@ -213,7 +213,7 @@ impl<E: Fn(Value) + Clone + Send + 'static> Engine<E> {
         }
     }
 
-    fn command(&mut self, line: &str) {
+    pub fn command(&mut self, line: &str) {
         let Ok(command) = serde_json::from_str::<Value>(line) else { return };
         match command.get_str("t") {
             Some("start") => match command.get_str("api").map(|api| secure_origin(api.trim())) {
@@ -316,7 +316,7 @@ impl<E: Fn(Value) + Clone + Send + 'static> Engine<E> {
         }
     }
 
-    fn start(&mut self, api: String) {
+    pub fn start(&mut self, api: String) {
         self.halt();
         self.next_generation();
         self.api = Some(api.clone());
@@ -662,5 +662,3 @@ impl<E: Fn(Value) + Clone + Send + 'static> Engine<E> {
     }
 }
 
-#[cfg(test)]
-mod tests;

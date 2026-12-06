@@ -1,0 +1,36 @@
+[package]
+name = "cmux-tui-remote-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Remote hosting verbs and host service management extracted from cmux-tui-lib"
+
+[lints]
+workspace = true
+
+[dependencies]
+acpmux = { path = "../acpmux", default-features = false }
+anyhow.workspace = true
+cmux-cloud-client.workspace = true
+cmux-cloud-wire.workspace = true
+cmux-json.workspace = true
+cmux-process.workspace = true
+cmux-tui-core.workspace = true
+cmux-tui-localization.workspace = true
+cmux-tui-support.workspace = true
+libc.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+tokio.workspace = true
+wait-timeout.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+reqwest = { workspace = true, features = ["stream", "form"] }
+rustls.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
