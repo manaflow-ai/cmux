@@ -156,8 +156,8 @@ extension ChiefWidgetCatalog {
 
     static let signIn = ChiefWidgetUseCase(
         id: "sign-in", title: "Sign-in step",
-        purpose: "A site needs a sign-in: which profile already has one, else one Touch ID tap.",
-        lookAt: "The found sign-ins are rows; the button is Touch ID, not a password field.",
+        purpose: "A site needs a sign-in: which profile already has one, so no code is typed.",
+        lookAt: "The found sign-ins are rows; the button uses the found sign-in, not a password field.",
         mentions: 1_539, value: 4,
         variants: [.init(name: "Card", lead: "Linear needs a sign-in.", widget: ChiefWidget(
             id: "signin", title: "Sign in to linear.app", subtitle: "a1509 needs it to update issues", symbol: "person.badge.key",
@@ -171,7 +171,7 @@ extension ChiefWidgetCatalog {
     static let deploy = ChiefWidgetUseCase(
         id: "deploy", title: "Deploy",
         purpose: "Staging passed; promote to production with the checks that passed listed.",
-        lookAt: "Staging checks are green rows; Promote is the one primary action, with Touch ID.",
+        lookAt: "Staging checks are green rows; Promote is the one primary action; no Face ID or Touch ID, since rollback is ready.",
         mentions: 1_288, value: 4,
         variants: [.init(name: "Promote", lead: "Staging is green.", widget: ChiefWidget(
             id: "deploy", title: "Promote web to production", subtitle: "Commit 9d589a1 · staging 22 min", symbol: "arrow.up.forward.app",

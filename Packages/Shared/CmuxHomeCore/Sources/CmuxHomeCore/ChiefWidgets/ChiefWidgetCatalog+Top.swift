@@ -148,8 +148,8 @@ extension ChiefWidgetCatalog {
     // 5. Approve an action that needs the person, with Touch ID.
     static let approve = ChiefWidgetUseCase(
         id: "approve", title: "Approve with Touch ID",
-        purpose: "A step only the person may allow (a destructive or money step), proved with Touch ID.",
-        lookAt: "What happens and what it touches are rows; the one button carries the Touch ID glyph.",
+        purpose: "A step only the person may allow (a destructive or money step), proved with Touch ID or Face ID (its risk is typed).",
+        lookAt: "What happens and what it touches are rows; the one button carries the Touch ID glyph (Face ID on the iPhone).",
         mentions: 1_859, value: 5,
         variants: [
             .init(name: "Card", lead: "a1397 wants to delete 2 idle Cloud machines.", widget: ChiefWidget(
