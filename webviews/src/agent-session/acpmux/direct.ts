@@ -400,6 +400,7 @@ import { OrderedRows } from "./direct/orderedRows";
 import { type SubagentListing, subagentListing } from "./backgroundTasks/listedSubagents";
 import { isTrustRefusal, type TrustRefusal, type TrustRoute, trustRefusal } from "./direct/refusals";
 import { normalizeFolderProfiles } from "./direct/catalog";
+import { modelSwitchNames } from "./modelSwitch";
 import {
   COMPACTION_REPEAT_WINDOW,
   stillRunning,
@@ -1921,6 +1922,8 @@ export class AcpmuxDirectClient {
   private forkPendingSince?: number;
   /// Chat showing fork pending/Cancel.
   private forkPendingFrom?: string;
+  /// The pending fork is a model switch (`forkTo`); `forkPending.switching`.
+  private forkPendingSwitch = false;
   /// Fork's Cancel name (hub/fork_cancel.rs).
   private forkCancelToken?: string;
   private streamingAssistant?: string;
@@ -10395,34 +10398,60 @@ export class AcpmuxDirectClient {
           undefined;
         // A fork of a subagent (Fork with <model>… on its chips) names the subagent and its chat.
         const subagent = forkedSubagentName(msg);
-        this.rows.set(`forked-from-${event.seq}`, {
-          id: `forked-from-${event.seq}`,
-          version: 1,
-          at: event.at,
-          kind: "notice",
-          text: subagent
-            ? parent
-              ? translate("notice.forkedFromSubagent", { subagent, chat })
-              : translate("notice.forkedFromSubagentGone", { subagent })
-            : parent
-              ? translate("notice.forkedFrom", { chat })
-              : translate("notice.forkedFromGone"),
-          // The chat's name links back (conversation/ForkedFromLine.tsx, #50086).
-          ...(parent ? { forkedFrom: { parentId: parent.sessionId, chat } } : {}),
-          ...(fromHarness ? { forkFromHarness: fromHarness } : {}),
-        });
-        // An agent that couldn't fork the chat reads its transcript instead; one line says so
-        // (acpmux `hub/fork.rs`).
-        if (msg.from === "transcript") {
-          const id = `fork-note-${event.seq}`;
-          const harness = typeof msg.harness === "string" ? msg.harness : "";
-          this.rows.set(id, {
-            id,
+        // The person's switch onto another harness's model (the model menu, `/continue`; acpmux marks it
+        // `switch`): one line from which model to which (conversation/ModelSwitchLine.tsx), not "Forked
+        // from" and the transcript note: the person switched models in their chat, not forked it. An
+        // agent's fork onto another harness is a separate chat and keeps Forked from. The models are the
+        // record's own: a chat's model now may be a later pick.
+        const toHarness = typeof msg.harness === "string" && msg.harness.trim() ? msg.harness.trim() : undefined;
+        if (!subagent && msg.switch === true && toHarness && fromHarness && toHarness !== fromHarness) {
+          const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+          const fromModel = text(msg.fromModel);
+          const toModel = text(msg.model);
+          const modelSwitch = {
+            from: { harness: fromHarness, ...(fromModel ? { model: fromModel } : {}) },
+            to: { harness: toHarness, ...(toModel ? { model: toModel } : {}) },
+          };
+          const names = modelSwitchNames(modelSwitch);
+          this.rows.set(`forked-from-${event.seq}`, {
+            id: `forked-from-${event.seq}`,
             version: 1,
             at: event.at,
             kind: "notice",
-            text: translate("notice.forkFromTranscript", { harness }),
+            text: translate("notice.switchedModelsFromTo", names),
+            modelSwitch,
+            forkFromHarness: fromHarness,
           });
+        } else {
+          this.rows.set(`forked-from-${event.seq}`, {
+            id: `forked-from-${event.seq}`,
+            version: 1,
+            at: event.at,
+            kind: "notice",
+            text: subagent
+              ? parent
+                ? translate("notice.forkedFromSubagent", { subagent, chat })
+                : translate("notice.forkedFromSubagentGone", { subagent })
+              : parent
+                ? translate("notice.forkedFrom", { chat })
+                : translate("notice.forkedFromGone"),
+            // The chat's name links back (conversation/ForkedFromLine.tsx, #50086).
+            ...(parent ? { forkedFrom: { parentId: parent.sessionId, chat } } : {}),
+            ...(fromHarness ? { forkFromHarness: fromHarness } : {}),
+          });
+          // An agent that couldn't fork the chat reads its transcript instead; one line says so
+          // (acpmux `hub/fork.rs`).
+          if (msg.from === "transcript") {
+            const id = `fork-note-${event.seq}`;
+            const harness = typeof msg.harness === "string" ? msg.harness : "";
+            this.rows.set(id, {
+              id,
+              version: 1,
+              at: event.at,
+              kind: "notice",
+              text: translate("notice.forkFromTranscript", { harness }),
+            });
+          }
         }
       } else if (event.kind === "fork_start_failed") {
         // The fork's agent didn't start after the fork answered (acpmux `hub/fork.rs`); the first
@@ -12330,7 +12359,12 @@ export class AcpmuxDirectClient {
       connection,
       ...(this.daemonWaitingSince !== undefined ? { daemonWaitingSince: this.daemonWaitingSince } : {}),
       ...(this.forkPendingSince !== undefined && this.forkPendingFrom === this.actingSessionId
-        ? { forkPending: { since: this.forkPendingSince } }
+        ? {
+            forkPending: {
+              since: this.forkPendingSince,
+              ...(this.forkPendingSwitch ? { switching: true as const } : {}),
+            },
+          }
         : {}),
       origin: this.origin,
       ...(this.listedSessions ? { listedSessions: true as const } : {}),
@@ -16792,6 +16826,7 @@ export class AcpmuxDirectClient {
     const generation = this.selectionGeneration;
     const cancelToken = crypto.randomUUID();
     this.forkPendingSince = Date.now();
+    this.forkPendingSwitch = true;
     this.forkPendingFrom = sessionId;
     this.forkCancelToken = cancelToken;
     this.emit();
@@ -16828,6 +16863,7 @@ export class AcpmuxDirectClient {
     } finally {
       this.forking = false;
       this.forkCancelled = false;
+      this.forkPendingSwitch = false;
       this.forkPendingFrom = undefined;
       this.forkCancelToken = undefined;
       if (this.forkPendingSince !== undefined) {
