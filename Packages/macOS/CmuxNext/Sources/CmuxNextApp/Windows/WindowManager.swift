@@ -382,7 +382,7 @@ final class WindowManager {
         // A workspace a person or the API picked since the launch window showed outlives the saved one (launch-TTI round 11).
         let keptWorkspace = launchFocus?.keptWorkspace(now: launch.state.workspaceID, listed: Set(restored.window(front)?.workspaceIDs ?? []).contains)
         launchFocus = nil
-        launch.state.adopt(record)
+        launch.state.adopt(record); launch.state.restoresMiniaturized = false // on screen already: the person sees it
         launchWindowID = front
         launchWindowAdopted(from: launchID, as: front)
         states[launchID] = nil
@@ -482,15 +482,16 @@ final class WindowManager {
         // Tests: never on the user's display. Otherwise one rule: under no-activate behind the others (in front on a test screen), never key.
         let behind = behindWindows.remove(controller.state.id) != nil
         services.background.windowWillAppear(activates: !behind && ordersWindowsIn); DebugTimings.markLaunch("window.present.background_done") // leave background mode first (cx-ghagp)
-        let restacks = restacking.remove(controller.state.id) != nil
-        if ordersWindowsIn, let window = controller.window,
+        let restacks = restacking.remove(controller.state.id) != nil, docked = controller.state.restoresMiniaturized
+        controller.state.restoresMiniaturized = false; if docked { controller.window?.miniaturize(nil) } // saved in the Dock: straight back there, never on screen
+        if ordersWindowsIn, !(docked && controller.window?.isMiniaturized == true), let window = controller.window,
            !(restacks && WindowActivation.restack(window, in: registry.value.recency.map { self.controller(for: $0)?.window })) {
             // A restored window shown alone comes forward without key; the order keeps its saved place.
             let kept = keepsOrder; DebugTimings.markLaunch("window.present.show_start")
             keepsOrder = restacks
-            WindowActivation.show(window, restacks ? .bringForward : behind ? .presentBehind : .present); DebugTimings.markLaunch("window.ordered_front")
-            keepsOrder = kept
+            WindowActivation.show(window, restacks ? .bringForward : behind ? .presentBehind : .present); DebugTimings.markLaunch("window.ordered_front"); keepsOrder = kept
         }
+        if docked, controller.window?.isMiniaturized == false { controller.window?.miniaturize(nil) } // one AppKit kept off the Dock while off screen
         onPresent?(controller)
         enterRestoredFullScreens()
     }

@@ -107,6 +107,7 @@ final class WindowState: CloseSelectionWindow {
     /// since the relaunch (`WindowManager.enterRestoredFullScreens`). Saves
     /// keep `full_screen` while it is set.
     var restoresFullScreen = false
+    var restoresMiniaturized = false // saved in the Dock, not presented since the relaunch (`WindowManager.present` puts it back there)
 
     init(id: String = UUID().uuidString.lowercased(), workspaceID: String? = nil, machineID: String? = nil, focusInput: FocusInput) {
         (self.id, focus) = (id, FocusCoordinator(machine: FocusMachine(input: focusInput)))
@@ -144,7 +145,7 @@ extension WindowState {
         sidebarHidden = record.sidebarHidden
         activeScreenID = record.screenID?.rawValue
         savedFocusedPane = record.focusedPane
-        restoresFullScreen = record.isFullScreen
+        restoresFullScreen = record.isFullScreen; restoresMiniaturized = record.isMiniaturized
         selection.restoreFocus(record.focusedPanes, shown: workspaceID, pane: record.focusedPane)
         if let workspaceID, let pane = record.focusedPane { focus.send(.restoredPane(pane, workspace: workspaceID)) }
         for (workspace, pane) in record.focusedPanes.sorted(by: { $0.key < $1.key }) where workspace != workspaceID { focus.send(.restoredPane(pane, workspace: workspace)) }
