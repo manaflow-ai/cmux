@@ -183,6 +183,9 @@ key = "cmux.acpmux.tanstackVirtual"
 retired = "the legacy experimental TanStackTranscript toggle was removed when ChatTimeline became the sole transcript engine; losing the dev flag costs no user work"
 
 [[storage_key]]
+key = "cmux.acpmux.tanstackVirtual"
+
+[[storage_key]]
 key = "cmux.acpmux.backgroundFocus"
 
 [[storage_key]]
