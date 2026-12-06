@@ -338,6 +338,13 @@ final class TerminalPageHome: UIViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (home: TerminalPageHome, _: UITraitCollection) in
+            home.passInterfaceStyle()
+        }
+    }
+
     /// Takes the controller from wherever it is.
     func adopt(_ controller: UIViewController) {
         guard controller.parent !== self else { return }
@@ -347,10 +354,22 @@ final class TerminalPageHome: UIViewController {
             controller.removeFromParent()
         }
         addChild(controller)
+        passInterfaceStyle()
         controller.view.frame = view.bounds
         controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(controller.view)
         controller.didMove(toParent: self)
+    }
+
+    /// The page's light or dark goes to the controller over the controller's own terminal style, as
+    /// SwiftUI gives it to a controller it hosts with no home between them. With the controller's
+    /// style the page's top scroll edge drew dark over a light page: a 1 px line under the status
+    /// bar and a darker blur in light mode on iPhone.
+    private func passInterfaceStyle() {
+        let style = UITraitCollection(userInterfaceStyle: traitCollection.userInterfaceStyle)
+        for child in children {
+            setOverrideTraitCollection(style, forChild: child)
+        }
     }
 }
 

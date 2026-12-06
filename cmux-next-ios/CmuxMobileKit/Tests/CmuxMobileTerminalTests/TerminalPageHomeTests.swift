@@ -62,6 +62,31 @@ import UIKit
         #expect(host.controller.parent === only)
     }
 
+    /// The page's light or dark wins over the terminal controller's own style, as it did when SwiftUI
+    /// hosted the controller with no home between them. With the controller's dark style in a light
+    /// page, the page's top scroll edge drew dark: a 1 px line under the status bar on iPhone.
+    @Test func theTerminalTakesThePagesLightOrDark() async throws {
+        let host = makeHost()
+        let home = TerminalPageHome(host: host)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.overrideUserInterfaceStyle = .light
+        window.rootViewController = home
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.claimPage(home)
+        host.controller.overrideUserInterfaceStyle = .dark
+        let controller = host.controller
+        try await TerminalPredictionInputTests.waitUntil(5) { controller.traitCollection.userInterfaceStyle == .light }
+        #expect(controller.traitCollection.userInterfaceStyle == .light)
+        #expect(controller.view.traitCollection.userInterfaceStyle == .light)
+        window.overrideUserInterfaceStyle = .dark
+        try await TerminalPredictionInputTests.waitUntil(5) { controller.traitCollection.userInterfaceStyle == .dark }
+        #expect(controller.traitCollection.userInterfaceStyle == .dark)
+        window.overrideUserInterfaceStyle = .light
+        try await TerminalPredictionInputTests.waitUntil(5) { controller.traitCollection.userInterfaceStyle == .light }
+        #expect(controller.view.traitCollection.userInterfaceStyle == .light)
+    }
+
     @Observable
     @MainActor
     final class Layout {
