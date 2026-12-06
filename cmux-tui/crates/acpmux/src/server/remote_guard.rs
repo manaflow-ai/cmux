@@ -83,7 +83,8 @@
 //!   forwarding for either. Nor `_acpmux/native_history`, which reads a
 //!   chat's older turns from its Claude Code transcript (`hub/native_history.rs`).
 //!
-//! The unix socket keeps today's behavior.
+//! The unix socket keeps today's behavior. The owner's phone with Full access on is held to the
+//! app's rules, not the Web's, and names what the unix socket names (`owner_phone_app.rs`, T45).
 
 use crate::no_panic::JsonExt;
 use crate::rpc::{RpcError, method};
@@ -98,6 +99,7 @@ mod chat_folder;
 pub(crate) use chat_folder::CHAT_FOLDER_REASON;
 use chat_folder::{ChatFolderFault, chat_folder_fault, repair_writable};
 pub(super) mod hint;
+mod owner_phone_app;
 mod peer_folder;
 pub(super) use hint::POLICY_REFUSED;
 pub(super) use hint::check;
@@ -472,43 +474,6 @@ fn refused(what: &str) -> RpcError {
     ))
 }
 
-/// Each request by which the owner's own phone controls a chat D13 refuses every other remote
-/// client (`Hub::local_claude_refusal`), logged once with the phone's device id, the method and
-/// the chat, here where every remote request passes once (the hub checks it again at dispatch).
-fn log_own_phone_control(hub: &crate::hub::Hub, sender: Option<&str>, m: &str, params: &Value) {
-    let controls = matches!(
-        m,
-        method::SESSION_PROMPT
-            | method::SESSION_CANCEL
-            | method::SESSION_SET_MODE
-            | method::SESSION_SET_CONFIG_OPTION
-            | method::SESSION_SET_MODEL
-            | method::SESSION_FORK
-            | method::SESSION_CLOSE
-            | method::SESSION_DELETE
-            | method::MUX_QUEUE_EDIT
-            | method::MUX_QUEUE_REMOVE
-            | method::MUX_QUEUE_APPROVE
-            | method::MUX_QUEUE_DECLINE
-            | method::MUX_PERMISSION_RESPOND
-            | method::MUX_PERMISSION_GROUP_RESPOND
-            | method::MUX_SET_RULES
-            | method::MUX_SET_POLICY
-            | method::MUX_KILL
-            | method::MUX_PAUSE
-            | method::MUX_HANDOFF_PREPARE
-    );
-    if !controls {
-        return;
-    }
-    let Some(device) = sender.filter(|d| hub.pairing.own_phone(d)) else { return };
-    let Ok(s) = super::session_key(params).and_then(|key| hub.resolve(key)) else { return };
-    let meta = s.meta();
-    if hub.local_claude_refusal(&meta, None).is_some() {
-        tracing::info!(device, method = m, session = %meta.id, harness = %meta.harness, "the owner's phone controls a chat started on this Mac");
-    }
-}
-
 /// Check (and canonicalize the folder fields of) a request from a
 /// connection that is not the unix socket (`hint::check` adds `servedAs`).
 #[allow(clippy::too_many_arguments)]
@@ -530,7 +495,10 @@ async fn check_inner(
     // `sender`: the paired machine that sent it (`sending_device`), what D13 reads. `device`: that
     // machine when its Full-access setting covers this request now (`full_access_device`).
     let device = sender.filter(|d| hub.pairing.full_access(d));
-    log_own_phone_control(hub, sender, m, params);
+    owner_phone_app::log_own_phone_control(hub, sender, m, params);
+    // T45: the owner's phone as the Mac app skips every Web rule below (`owner_phone_app.rs`).
+    let app = owner_phone_app::is(hub, origin, auth, sender);
+    let held = control_of(origin, auth, params) == crate::hub::Control::Web && !app;
     // A GitHub action runs with the person's GitHub login on their Mac (`github_broker.rs`): an
     // agent session of this daemon asks over the unix socket; no page, app or peer does.
     if m == method::MUX_GITHUB_ACTION
@@ -570,7 +538,7 @@ async fn check_inner(
         )
         .with_data(serde_json::json!({"reason": "remote.full_access_required"})));
     }
-    let web = origin.web_class();
+    let web = origin.web_class() && !app;
     // Taking over a watched conversation starts its harness on this machine (`hub/watch.rs`):
     // only a local client does that.
     if web && m == method::MUX_RELEASE_TO_WATCH {
@@ -584,27 +552,8 @@ async fn check_inner(
     if m == method::SESSION_CANCEL && web {
         cancel_owner::check(hub, origin, auth, params, sender)?;
     }
-    // A per-session env is set over the unix socket only (session_env.rs).
-    if matches!(m, method::SESSION_NEW | method::SESSION_FORK)
-        && crate::session_env::present(params.pointer("/_meta/acpmux"))
-    {
-        return Err(crate::session_env::origin_refused());
-    }
-    // So is a chat's route: it decides where the harness sends its model traffic.
-    if m == method::SESSION_NEW
-        && params
-            .pointer("/_meta/acpmux/route")
-            .or_else(|| params.get("route"))
-            .is_some_and(|v| !v.is_null())
-    {
-        return Err(RpcError::new(
-            -32602,
-            "a session route is accepted only over the local unix socket",
-        )
-        .with_data(serde_json::json!({"reason": "route.origin_refused"})));
-    }
-    // So is a prompt's provenance (prompt_provenance.rs): no remote text passes as an agent's.
-    // Nor does the app pane's: its reply in place is no prompt (`app_reply.rs`).
+    // A prompt's provenance (prompt_provenance.rs) comes over the unix socket only: no remote
+    // text passes as an agent's, nor the app pane's reply in place (`app_reply.rs`).
     if m == method::SESSION_PROMPT
         && crate::prompt_provenance::present(params.pointer("/_meta/acpmux"))
     {
@@ -618,8 +567,8 @@ async fn check_inner(
     if m == method::MUX_INBOX_DIGEST {
         return Err(crate::hub::Hub::inbox_digest_origin_refused());
     }
-    // A paused agent pair is the person's to resume, on this machine (`hub/agent_pairs.rs`).
-    if (m == method::MUX_AGENT_PAIR_RESUME || m == method::MUX_AGENT_HOLD) && origin.web_class() {
+    // A paused agent pair is the person's to resume, here or on their phone (`hub/agent_pairs.rs`).
+    if (m == method::MUX_AGENT_PAIR_RESUME || m == method::MUX_AGENT_HOLD) && web {
         return Err(RpcError::invalid_params(
             "resuming agent pairs is accepted only from this machine's app or unix socket",
         ));
@@ -639,36 +588,16 @@ async fn check_inner(
         return Err(refused("rotating the web token"));
     }
     // A side session starts a new local session that approves reads (`hub/btw.rs`): never for
-    // a Web connection, a paired device or a peer forwarding for either, whatever the chat. The
-    // owner's own peer daemon may: the same proof that lets it stop a chat started here.
-    if m == method::MUX_BTW && origin.web_class() && !cancel_owner::owner(origin, auth, params) {
+    // a Web connection (but the owner's phone), a paired machine or a peer forwarding for either,
+    // whatever the chat. The owner's own peer daemon may: the proof that lets it stop a chat here.
+    if m == method::MUX_BTW && web && !cancel_owner::owner(origin, auth, params) {
         return Err(RpcError::invalid_params(
             "btw.remote: a side session is opened only in the app, over the local unix socket or by the owner's own daemon",
         )
         .with_data(serde_json::json!({"reason": "btw.remote"})));
     }
-    if non_empty(params.get("mcpServers")) || non_empty(params.pointer("/_meta/acpmux/mcpServers"))
-    {
-        return Err(refused("mcpServers"));
-    }
-    let set_env = params.get("set").and_then(|s| s.get("env")).is_some_and(|v| !v.is_null());
-    if (m == method::MUX_DEFAULTS || m == method::MUX_PRESETS) && set_env {
-        return Err(refused("a spawn env"));
-    }
-    if m == method::MUX_EXPORT && params.get("dest").is_some_and(|v| !v.is_null()) {
-        return Err(refused("an export dest"));
-    }
-    if m == method::MUX_IMPORT {
-        let path = params.get("path").and_then(Value::as_str).unwrap_or_default();
-        let bundles = crate::config::home().join("bundles");
-        let inside =
-            match (tokio::fs::canonicalize(path).await, tokio::fs::canonicalize(&bundles).await) {
-                (Ok(p), Ok(b)) => p.starts_with(&b),
-                _ => false,
-            };
-        if !inside {
-            return Err(refused("an import from outside acpmux's bundle directory"));
-        }
+    if !app {
+        owner_phone_app::unix_only_arguments(m, params).await?;
     }
     // A new session's folder is judged first, so one refusal names every field the caller
     // must change; nothing is made for a start the policy or mode check refuses anyway.
@@ -742,7 +671,7 @@ async fn check_inner(
             && control_of(origin, auth, params) == crate::hub::Control::Peer;
         let told = if peer_new { Some(configured_web_roots(hub).await) } else { None };
         // A Web chat in a workspace's own agent-home folder: made, admitted (`agent_home_folder`).
-        let new_web = web && m == method::SESSION_NEW && deferred.is_none();
+        let new_web = origin.web_class() && m == method::SESSION_NEW && deferred.is_none();
         if let Some(folder) = agent_home_folder::start_folder(new_web, params).await? {
             params.set("cwd", Value::String(folder));
         } else if let Some(cwd) = params.get("cwd").filter(|v| !v.is_null()) {
@@ -808,7 +737,7 @@ async fn check_inner(
     // The folder-trust question is the user's: a remote browser cannot answer
     // it for itself (`trust_gate.rs`). After the folder checks, so a bad path
     // is still refused as one.
-    if m == method::ACP_TRUST_SET && control_of(origin, auth, params) == crate::hub::Control::Web {
+    if m == method::ACP_TRUST_SET && held {
         return Err(RpcError::invalid_params(
             "trust.remote: the folder's trust is answered only in the app or over the local unix socket",
         )
@@ -818,7 +747,7 @@ async fn check_inner(
     // the unix socket only (a peer forwarding for its own Web client too).
     // Reconnecting one starts its configured command again: the same callers.
     let tools = matches!(m, method::MUX_SET_TOOLS | method::MUX_MCP_RECONNECT);
-    if tools && control_of(origin, auth, params) == crate::hub::Control::Web {
+    if tools && held {
         return Err(RpcError::invalid_params(
             "tools.remote: a chat's tools are turned on or off, or reconnected, only in the app or over the local unix socket",
         )
@@ -836,7 +765,7 @@ async fn check_inner(
             | method::MUX_FILE_PUT_CANCEL
             | method::MUX_FILE_PUT_STATUS
             | method::MUX_UPLOADS_KEEP
-    ) && control_of(origin, auth, params) == crate::hub::Control::Web
+    ) && held
         && !crate::hub::file_uploads::web::request_shape(m, params)
     {
         return Err(RpcError::invalid_params(
@@ -845,27 +774,21 @@ async fn check_inner(
         .with_data(serde_json::json!({"reason": "filePut.remote"})));
     }
     // So is a chat's media read (`hub/media_read.rs`).
-    if matches!(m, method::MUX_MEDIA_OPEN | method::MUX_MEDIA_RANGE)
-        && control_of(origin, auth, params) == crate::hub::Control::Web
-    {
+    if matches!(m, method::MUX_MEDIA_OPEN | method::MUX_MEDIA_RANGE) && held {
         return Err(RpcError::invalid_params(
             "mediaRead.remote: a chat's media is read only for the app or over the local unix socket",
         )
         .with_data(serde_json::json!({"reason": "mediaRead.remote"})));
     }
     // And a chat's older turns, read from its Claude Code transcript (`hub/native_history.rs`).
-    if m == method::MUX_NATIVE_HISTORY
-        && control_of(origin, auth, params) == crate::hub::Control::Web
-    {
+    if m == method::MUX_NATIVE_HISTORY && held {
         return Err(RpcError::invalid_params(
             "transcriptRead.remote: a chat's transcript is read only for the app or over the local unix socket",
         )
         .with_data(serde_json::json!({"reason": "transcriptRead.remote"})));
     }
     // And a subagent's transcript (`hub/subagent_transcript.rs`).
-    if m == method::MUX_SUBAGENT_TRANSCRIPT
-        && control_of(origin, auth, params) == crate::hub::Control::Web
-    {
+    if m == method::MUX_SUBAGENT_TRANSCRIPT && held {
         return Err(RpcError::invalid_params(
             "transcriptRead.remote: a subagent's transcript is read only for the app or over the local unix socket",
         )
@@ -873,7 +796,7 @@ async fn check_inner(
     }
     // The daemon's workflows name its chats and their workflows' args
     // (`hub/workflow_index.rs`): the app and the unix socket only.
-    if m == method::MUX_WORKFLOWS && control_of(origin, auth, params) == crate::hub::Control::Web {
+    if m == method::MUX_WORKFLOWS && held {
         return Err(RpcError::invalid_params(
             "workflows.remote: the daemon's workflows are listed only for the app or over the local unix socket",
         )
