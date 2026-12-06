@@ -124,6 +124,8 @@ type ChatState = {
   fast?: boolean;
   /** Harness entries in place of the realistic catalog's. */
   entries?: unknown[];
+  /** Harnesses this Mac found signed out, with their login command (ModelPicker `signedOut`). */
+  signedOut?: Record<string, string>;
 };
 
 /** Renders the composer's model chip on a Claude Code chat running Opus 5.5 (or `chat`) and opens its menu. */
@@ -152,7 +154,7 @@ async function openPicker(catalog?: ModelCatalog, chat?: ChatState) {
             }
           : {})}
         recents={[]}
-        signedOut={{}}
+        signedOut={chat?.signedOut ?? {}}
         onLand={(model) => landed.push({ kind: "land", model })}
         onCombo={(combo) => landed.push({ kind: "combo", ...combo })}
         onHarness={(harness) => landed.push({ kind: "harness", harness })}
@@ -810,6 +812,81 @@ describe("one value for what the settings column shows and lands", () => {
 
 // The words that are not model names (level and mode spellings, a model's other names) come with the
 // catalog the server delivers, so a new spelling reaches the menu without an app or page release.
+// Reported 2026-12-06 on a dev build's New Tab: before Antigravity's model probe ended it listed only
+// "default", the only Neon in the Antigravity tab was Gemini CLI's, and "neon xhigh" then Return started a
+// Gemini CLI chat that failed at once: Gemini CLI was signed out, but acpmux read its sign-in as unknown. A row
+// whose harness a pick must sign in or set up first ranks after every ready harness's row that holds the same
+// words, and a pick of it opens that sign-in, never a chat start; legacy Gemini CLI beside a working Antigravity
+// ranks so too while its sign-in is unknown.
+describe("a harness that is signed out or needs setup in search", () => {
+  const neonTab = (opencode: boolean): ChatState => ({
+    harness: "claude",
+    model: "claude-opus-5-5",
+    signedOut: { gemini: "gemini" },
+    entries: [
+      {
+        id: "claude",
+        name: "Claude Code",
+        models: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5", efforts: ["low", "medium", "high", "xhigh"] }],
+      },
+      { id: "antigravity", name: "Antigravity", family: "antigravity", models: [{ id: "default", name: "default (agent's choice)" }] },
+      { id: "gemini", name: "Gemini CLI", family: "gemini", models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }] },
+      ...(opencode
+        ? [{ id: "opencode", name: "OpenCode", family: "opencode", models: [{ id: "google/gemini-4-neon", name: "Gemini 4 Neon" }] }]
+        : []),
+    ],
+  });
+
+  test("a ready harness's Neon leads a signed-out Gemini CLI's, and Return lands it", async () => {
+    const landed = await openPicker(undefined, neonTab(true));
+    await type("neon xhigh");
+    expect(highlighted(), listed().join("\n")).toMatchObject({ family: "opencode", id: "google/gemini-4-neon" });
+    await pressReturn();
+    // A chat start on OpenCode's Neon (the level the query named, as a harness that lists no levels lands it).
+    expect(landed.map((pick) => (pick.kind === "combo" ? { kind: pick.kind, harness: pick.harness, model: pick.model } : pick))).toEqual([
+      { kind: "combo", harness: "opencode", model: "google/gemini-4-neon" },
+    ]);
+  });
+
+  test("with its sign-in still unknown, legacy Gemini CLI's Neon comes after a ready harness's while Antigravity works", async () => {
+    // The dev build's state: acpmux could not tell whether Gemini CLI is signed in, and its probe had not failed yet.
+    const { signedOut: _known, ...chat } = neonTab(true);
+    const landed = await openPicker(undefined, chat);
+    await type("neon xhigh");
+    expect(highlighted(), listed().join("\n")).toMatchObject({ family: "opencode", id: "google/gemini-4-neon" });
+    await pressReturn();
+    expect(landed.map((pick) => (pick.kind === "combo" ? { kind: pick.kind, harness: pick.harness, model: pick.model } : pick))).toEqual([
+      { kind: "combo", harness: "opencode", model: "google/gemini-4-neon" },
+    ]);
+  });
+
+  test("a chat that runs on Gemini CLI keeps its own Neon first", async () => {
+    const { signedOut: _known, entries, ...chat } = neonTab(true);
+    const gemini = { id: "gemini", name: "Gemini CLI", family: "gemini", models: [
+      { id: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+      { id: "gemini-4-neon", name: "Gemini 4 Neon" },
+    ] };
+    const landed = await openPicker(undefined, {
+      ...chat,
+      harness: "gemini",
+      model: "gemini-4-carbon",
+      entries: (entries as { id: string }[]).map((entry) => (entry.id === "gemini" ? gemini : entry)),
+    });
+    await type("neon xhigh");
+    expect(highlighted(), listed().join("\n")).toMatchObject({ family: "gemini", id: "gemini-4-neon" });
+    await pressReturn();
+    expect(landed.some((pick) => "harness" in pick && pick.harness === "opencode"), JSON.stringify(landed)).toBe(false);
+  });
+
+  test("when only a signed-out harness lists the model, Return opens its sign-in, not a chat start", async () => {
+    const landed = await openPicker(undefined, neonTab(false));
+    await type("neon xhigh");
+    expect(highlighted(), listed().join("\n")).toMatchObject({ family: "gemini", id: "gemini-4-neon" });
+    await pressReturn();
+    expect(landed).toEqual([{ kind: "setup", harness: "gemini", model: "gemini-4-neon" }]);
+  });
+});
+
 describe("search words delivered with the catalog", () => {
   test("a level spelling, a mode spelling and a model's name the delivered catalog adds change what the menu finds", async () => {
     const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");

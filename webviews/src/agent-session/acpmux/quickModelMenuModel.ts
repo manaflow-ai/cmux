@@ -153,7 +153,8 @@ export type QuickModel = {
   /// The provider the row lands, named at its trailing edge (a harness that routes to several).
   provider?: string;
   /// Where a search lists the row's family: 0 (unset) its harness is set up here, 1 a pick sets it
-  /// up first (installs or signs it in), 2 that harness lists the feed's models until it runs.
+  /// up first (installs or signs it in) or it is legacy Gemini CLI beside a working Antigravity, 2 that
+  /// harness lists the feed's models until it runs.
   rank?: number;
   /// Where a search lists the row's family among those of one `rank` (modelSearch.ts `searchTier`, 0
   /// first): a harness the query names, then one whose catalog lists the level, mode and Fast the query
@@ -247,6 +248,10 @@ const tabOfAgent = (id: string | undefined) => {
   const agent = agentKey(id);
   return agent && Object.hasOwn(TAB_OF_AGENT, agent) ? TAB_OF_AGENT[agent] : undefined;
 };
+
+/// Whether harness `id` is an Antigravity route: a route of the Gemini tab other than legacy Gemini CLI
+/// (`gemini`), the route the tab prefers (`leadRoute`).
+export const isAntigravityRoute = (id: string): boolean => id !== "gemini" && tabOfAgent(id) === GEMINI_TAB;
 
 /// One tab of the symbols row: a model family and its routes (transports, logins, launch setups),
 /// never a tab per route.

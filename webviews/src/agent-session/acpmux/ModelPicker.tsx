@@ -59,7 +59,7 @@ import { groupVariants } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 import { relevantModelSections } from "./relevantModels";
-import { type QuickFamily, type QuickModel, familyTabs, leadRoute } from "./quickModelMenuModel";
+import { type QuickFamily, type QuickModel, familyTabs, isAntigravityRoute, leadRoute } from "./quickModelMenuModel";
 import { QuickModelColumns } from "./QuickModelColumns";
 import { EffortPicker } from "./EffortPicker";
 import { PickerChoiceGroup } from "./PickerChoiceGroup";
@@ -1388,9 +1388,18 @@ export function ModelPicker(given: ModelPickerProps) {
   // already parsed (a typed /model command) is searched as given.
   const quickSearch = useMemo(() => {
     const kept = new Map<string, QuickModel[]>();
+    // Legacy Gemini CLI beside a working Antigravity (the Antigravity tab's preferred route, `leadRoute`)
+    // lists after the ready harnesses, as one a pick signs in first: its sign-in reads unknown until its
+    // own probe fails, and a start on it then fails (2026-12-06, a new profile: "neon xhigh" started a
+    // signed-out Gemini CLI chat while Antigravity still listed only "default"). A chat that runs on
+    // Gemini CLI keeps its place, as `leadRoute` keeps it.
+    const antigravityWorks = quickSearchable.some((entry) => isAntigravityRoute(entry.id) && !needsSetup(entry));
+    const behindAntigravity = (entry: HarnessChoice) =>
+      antigravityWorks && entry.id === "gemini" && !entry.ids.includes(harness ?? "");
     const search = (typed: ParsedQuery): QuickModel[] => {
-      // Harnesses set up here first, then those a pick signs in first.
-      const rank = (entry: HarnessChoice) => (needsSetup(entry) ? 1 : 0);
+      // Harnesses set up here first, then those a pick signs in first, then legacy Gemini CLI beside a
+      // working Antigravity (`behindAntigravity`).
+      const rank = (entry: HarnessChoice) => (needsSetup(entry) || behindAntigravity(entry) ? 1 : 0);
       // A search before the picker ever opened (a typed /model command) has no kept index and makes one.
       const index = quickIndex ?? modelIndex(quickSearchable, lang, searchOptions);
       const found = index.findInOrder(typed);
