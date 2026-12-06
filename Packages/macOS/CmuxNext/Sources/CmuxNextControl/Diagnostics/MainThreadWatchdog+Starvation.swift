@@ -39,6 +39,12 @@ extension MainThreadWatchdog {
     /// How much longer the probe waits on a calm host (``nextProbeDelay(interval:host:)``).
     static let calmProbeFactor = 3
 
+    /// How early a check may run on another wake: half a calm host's 15 s wait, so a calm check rides any wake of
+    /// its second half. With 2.5 s it still fired on its own about every 18 s at idle (0.055 of the app's wakes a
+    /// second on the cmux20-bench ledger, 2026-12-05), while the app's main thread woke for others about twice a
+    /// second. A busy host's 5 s wait is shorter than this window, so its checks keep their own deadline.
+    static let probeEarly = Duration.milliseconds(7_500)
+
     /// One probe check (utility queue): nothing reaches the main thread unless the host is overloaded. Returns the
     /// load it read (nil when `getloadavg` fails), which sets the wait before the next check.
     @discardableResult
