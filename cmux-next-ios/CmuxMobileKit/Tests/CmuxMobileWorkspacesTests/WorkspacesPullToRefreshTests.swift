@@ -465,9 +465,10 @@ import UIKit
     /// list's top; the read answering later starts nothing and opens nothing.
     @Test func aReadThatNeverAnswersEndsAtTheDeadlineAndTheSlotCloses() async throws {
         let gate = Gate()
-        let longest = 0.4
+        // Longer than the rows' settle into the slot (within a point about 0.5 s after the lift).
+        let longest = 1.2
         let (window, list, refresh) = fingerList(pacer: RefreshPacer(minimum: .zero), hold: .milliseconds(100),
-                                                 longest: .milliseconds(400), refresh: { await gate.run() })
+                                                 longest: .milliseconds(1200), refresh: { await gate.run() })
         list.fingerDown = true
         list.contentOffset.y = -(ListPullToRefresh.triggerDistance + 10)
         refresh.scrolled()
@@ -475,8 +476,10 @@ import UIKit
         list.fingerDown = false
         let lifted = CACurrentMediaTime()
         refresh.lifted()
-        await frames { refresh.held == ListPullToRefresh.slotHeight || !refresh.isRefreshing }
-        #expect(refresh.isRefreshing, "the refresh ended before its deadline, the read still out")
+        // In the slot, the hold over, the read still out: it still turns.
+        await frames { abs(refresh.held - ListPullToRefresh.slotHeight) < 1 || !refresh.isRefreshing }
+        let settled = CACurrentMediaTime() - lifted
+        #expect(refresh.isRefreshing, "the refresh ended \(settled) s after the lift, before its deadline, the read still out")
         await frames { !refresh.isRefreshing }
         let ended = CACurrentMediaTime() - lifted
         #expect(!refresh.isRefreshing, "the wheel kept turning on a read that never answered")
