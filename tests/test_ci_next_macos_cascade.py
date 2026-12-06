@@ -2686,7 +2686,7 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "stable-next-update-e2e.yml update: runs-on[0]",
         # Push and dispatch only (#64547): the seed runs on the pool pr-pipeline.yml's ios-fast-runner falls back to,
         # so the DerivedData it writes has the workspace path that fallback reads.
-        "ios-fast-verdict-seed.yml seed: runs-on[0]",
+        "ios-link-ffi-cache-seed.yml seed: runs-on[0]",
         # The hosted first-connect TTI legs: the probe's samples are defined on a hosted runner, not an owned Mac.
         "ios-launch-tti-hosted.yml measure: runs-on[0]",
         "stable-next.yml sign: runs-on[0]",

@@ -46,7 +46,7 @@
     "cmux-next-sidebar-bench.yml:bench-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
     "cmux-next-ui-shells.yml:build-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
     "first-run-setup-check.yml:walk-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
-    "ios-fast-verdict-seed.yml:seed": {"class": "ios", "warm": ["deriveddata-reuse", "actions-cache"]},
+    "ios-link-ffi-cache-seed.yml:seed": {"class": "ios", "warm": ["deriveddata-reuse", "actions-cache"]},
     "ios-sim-screenshot-loop.yml:loop": {"class": "ios", "warm": ["ssd-cas"]},
     "nightly-next-update-e2e.yml:update": {"class": "mac-build", "warm": [], "exempt": "drives the published Nightly update end to end (update-e2e.py); downloads signed builds and compiles nothing"},
     "ios-sim-linux-build.yml:build-fleet": {"class": "fleet-dispatch", "warm": [], "exempt": "dispatches the simulator build to the fleet and uploads its products; no local compilation"},
