@@ -8,9 +8,56 @@ import tempfile
 import threading
 import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import tab_switch_frames as tsf  # noqa: E402
+import tab_switch_sidebar as scroll  # noqa: E402
+
+
+def stream_event(at, kind="agent_message_chunk", text="word1 "):
+    return json.dumps({"at": at, "kind": kind, "msg": {"params": {"update": {"content": {"text": text}}}}})
+
+
+class SidebarScroll(unittest.TestCase):
+    def test_counts_only_stream_chunks_inside_each_window(self):
+        events = [stream_event(99), stream_event(100), stream_event(110, kind="user_message"),
+                  stream_event(119, text="seeded text"), stream_event(120), stream_event(130), stream_event(149),
+                  stream_event(150)]
+        self.assertEqual(scroll.count_chunks(events, [(100, 120), (130, 150)]), [1, 2])
+
+    def test_requested_streams_without_chunks_cannot_certify_scroll(self):
+        samples = [{"start_unix_ms": 100, "end_unix_ms": 120, "complete": True},
+                   {"start_unix_ms": 130, "end_unix_ms": 150, "complete": True}]
+        one = types.SimpleNamespace(stdout="\n".join(stream_event(at) for at in (110, 140)))
+        two = types.SimpleNamespace(stdout=stream_event(118))
+        with mock.patch.object(scroll.subprocess, "run", side_effect=[one, two]):
+            scroll.verify_load(samples, types.SimpleNamespace(cli="acpmux", env={}), ["one", "two"], 2)
+        self.assertEqual(samples[0]["stream_chunks"], {"one": 1, "two": 1})
+        self.assertTrue(samples[0]["complete"])
+        self.assertFalse(samples[1]["complete"])
+
+    def test_a_dispatched_gesture_without_movement_is_incomplete(self):
+        def rows(y):
+            return {"windows": [{"window": "main", "rows": [{"key": "workspace(one)", "in_list": True,
+                    "frame": {"y": 600}, "window_frame": {"y": y, "x": 0, "width": 220, "height": 30}}]}]}
+
+        for y, complete in ((200, False), (-100, True)):
+            with self.subTest(y=y):
+                replies = {"debug.sidebar_rows": iter([rows(200), rows(200), rows(y)]),
+                           "debug.sidebar_perf": iter([{"main_ns": 40}, {"main_ns": 80}]),
+                           "debug.frames": iter([{"running": True},
+                                                 {"running": True, "frames": 2, "refresh_ms": 16.67,
+                                                  "intervals_ms": [16.67, 50.0]}])}
+
+                def call(method, _params):
+                    return next(replies[method]) if method in replies else {"installed": True}
+
+                with mock.patch.object(scroll.time, "sleep"), mock.patch.object(scroll, "EVENTS", 3):
+                    result = scroll.sample(types.SimpleNamespace(call=call))
+                self.assertEqual(result["complete"], complete)
+                self.assertEqual(result["dropped_refresh_slots"], 2)
+                self.assertEqual(result["sidebar_perf_delta"], {"main_ns": 40})
 
 
 class FakeApp:

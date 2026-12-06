@@ -40,6 +40,8 @@
 #                   scale, one command:
 #                     ... --arg=build=nightly --arg=scenarios=matrix --arg=scale=leo --arg=load=idle --arg=record=3 \
 #                       --arg=gate=0
+#    Add sidebar-scroll to an explicit scenario list on a bench Release app. The report contains sidebar work,
+#    display-link intervals and watchdog stalls. Under agents-N or L1 it verifies stream chunks in each scroll window.
 #    scale=NAME     leo (10,789 daemon sessions written into the app's fresh ~/.acpmux before its first launch by
 #                   cmux-tui acpmux `examples/scale_home.rs`, built here; 205 of them opened as workspaces, 206 in
 #                   all), SESSIONSxWORKSPACES, or none (default)

@@ -84,6 +84,7 @@ import tab_switch_foreign as foreign  # noqa: E402
 import tab_switch_judge as judge  # noqa: E402
 import tab_switch_matrix as matrix  # noqa: E402
 import tab_switch_settle as settle  # noqa: E402
+import tab_switch_sidebar as sidebar_scroll  # noqa: E402
 from state_wait import wait_until  # noqa: E402
 
 
@@ -571,6 +572,7 @@ class Harness:
         self.ids = {}  # tab name -> its tab id (tab.focus by id: a pane with more than nine tabs, the tabs-N load)
         self.chat_note = None  # why the chat scenario is unmeasured, when it is
         self.sidebar = None
+        self.sidebar_scroll = {}
         self.watch = None  # the foreign-window watch (tab_switch_foreign.Watch), once the capture is up
         self.workspace_id = self.pane_id = None
         self.load_tabs = []  # tabs a load added to the measured pane (closed when the load ends)
@@ -1278,6 +1280,10 @@ class Harness:
         are rows with no switch and the reason, so the rest still measures."""
         rows, notes = {}, {}
         load_notes = load_notes or {}
+        measure_scroll = sidebar_scroll.SCENARIO in scenarios
+        if measure_scroll:
+            scenarios = [name for name in scenarios if name != sidebar_scroll.SCENARIO]
+            self.sidebar_scroll.update({load: {"error": note} for load, note in load_notes.items()})
         if "chat-long-return" in scenarios and "chat" not in self.refs:
             scenarios = [s for s in scenarios if s != "chat-long-return"]
             for load in loads:
@@ -1311,6 +1317,10 @@ class Harness:
                 setup = self.enter_load(spec, agents, cpu)
                 for note in setup:
                     say(f"  {load}: {note}")
+                if measure_scroll:
+                    self.measure_sidebar_scroll(load, spec, rounds, agents, setup)
+                if measure_scroll and not scenarios:
+                    continue
                 self.rec.begin()
                 for r in range(1, rounds + 1):
                     for name, (shown, via) in (("chat-long-return", ("chat", "terminal")),
@@ -1387,6 +1397,30 @@ class Harness:
         out = [judge.scenario_row(name, load, switches) for (name, load), switches in rows.items()]
         return out + [judge.scenario_row(name, load, [], notes=note) for (name, load), note in notes.items()]
 
+    def measure_sidebar_scroll(self, load, spec, rounds, agents, setup):
+        result = {"samples": [], "setup": setup}
+        self.sidebar_scroll[load] = result
+        try:
+            if spec.get("live"):
+                self.select("chat")
+                self.wait_selected("chat")
+            for _ in range(rounds):
+                result["samples"].append(sidebar_scroll.sample(self.c))
+            expected = spec.get("bg_chats", 0)
+            if expected is True:
+                expected = self.opt("agents", 4)
+            expected += bool(spec.get("live"))
+            if expected:
+                sidebar_scroll.verify_load(result["samples"], agents, dict.fromkeys(agents.streaming), expected)
+        except Exception as error:  # noqa: BLE001 - keep an unavailable scroll separate from the switch results
+            result["error"] = f"{type(error).__name__}: {error}"[:600]
+        finally:
+            if spec.get("live"):
+                self.select("terminal")
+        result["complete"] = (not setup and "error" not in result and len(result["samples"]) == rounds
+                              and all(sample["complete"] for sample in result["samples"]))
+        say(f"  {load}: {len(result['samples'])} sidebar scroll samples, complete={result['complete']}")
+
 
 def build_stress(control, measured, workspaces, terminals):
     """The STRESS background of L5 through the shared builder (scripts/cmux-next/perf-stress-session.py, as
@@ -1451,6 +1485,7 @@ def main(argv=None):
     judge.QUANT = bytes(v >> 4 for v in range(256))
     loads = [x for x in args.loads.split(",") if x]
     known = judge.ALL_SCENARIOS + tuple(s for s in matrix.AVAILABLE_SCENARIOS if s not in judge.ALL_SCENARIOS)
+    known += (sidebar_scroll.SCENARIO,)
     scenarios = (list(judge.ALL_SCENARIOS) if args.scenarios == "all" else list(matrix.MATRIX_SCENARIOS)
                  if args.scenarios == "matrix" else [x for x in args.scenarios.split(",") if x])
     bad = [x for x in scenarios if x not in known]
@@ -1546,6 +1581,8 @@ def main(argv=None):
         extra["sidebar_rect_px"] = harness.sidebar
         extra["tabs_at_build"] = harness.tabs_at_build
         rows = harness.run(loads, args.rounds, scenarios, agents, sessions, load_notes)
+        if sidebar_scroll.SCENARIO in scenarios:
+            extra["sidebar_scroll"] = harness.sidebar_scroll
         status = 0
     except Unmeasurable as error:
         say(f"cannot measure: {error}")
@@ -1576,6 +1613,10 @@ def main(argv=None):
     extra["table"] = lines
     extra["oddity_count"] = sum(len(s.get("oddities") or []) for r in rows for s in r["switches"])
     out = judge.report(args.build, hz, rows, extra)
+    if sidebar_scroll.SCENARIO in scenarios:
+        scroll = extra.get("sidebar_scroll", {})
+        scroll_complete = bool(loads) and all(scroll.get(load, {}).get("complete") for load in loads)
+        out["pass"] = scroll_complete and (out["pass"] or set(scenarios) == {sidebar_scroll.SCENARIO})
     if status == 3:
         out["pass"] = False
     if foreign.too_many(rows):
