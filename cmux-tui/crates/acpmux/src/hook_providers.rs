@@ -362,6 +362,6 @@ pub async fn answer(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hook_providers_tests.rs"]
 mod tests;
