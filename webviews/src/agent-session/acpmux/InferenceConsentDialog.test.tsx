@@ -212,7 +212,8 @@ test("a shared team: a member cannot agree until an admin allows it; an admin's 
   expect(admin).toMatchObject({ team: "admin_enables", canAgree: true });
   const asAdmin = fakePort();
   if (admin.show) expect((await agreeToSharedData(asAdmin.port, admin)).ok).toBe(true);
-  expect(asAdmin.sent.map((s) => s.value)).toEqual(["team:on", "agree"]);
+  // One press gives one ticket: the team's switch and the admin's own agreement go in one ask.
+  expect(asAdmin.sent.map((s) => s.value)).toEqual(["agree:team"]);
   expect(asAdmin.sent.every((s) => s.ticket === `ticket:${CLOUD_INFERENCE_OPTION}:${s.value}`)).toBe(true);
   // An allowed team asks a member like anyone.
   expect(consentView(tiers({ team_required: true, team_enabled: true }))).toMatchObject({

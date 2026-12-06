@@ -7,7 +7,8 @@ tools/fleet-reconcilers/now_linux_pickers.py (NOW's linux_pickers); this mirrors
 sees the count before NOW does:
 
 - the fork branch (`github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' ||`) is set aside;
-- the overflow switch tail `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` is the one sanctioned
+- the overflow switch tail `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` (a Rust-compiling job first reads
+  `vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L ||`, `_XL` for musl builds: the size-matched label) is the one sanctioned
   variable (docs/design/ci-v2.md "Blacksmith is a switch, not a route"), optionally led by the Namespace
   switch `|| vars.CI_OVERFLOW_LINUX_NS || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` (a second hosted
   overflow provider, the same kind of switch: unset, the job runs where it did; tests/test_ci_namespace_overflow_read.py);
@@ -36,7 +37,10 @@ LINUX = re.compile(r"linux|ubuntu|cmux-gcp|blacksmith-\d+vcpu-ubuntu", re.I)
 # fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either.
 VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|needs\.|'))", re.I)
 OVERFLOW_SWITCH = re.compile(
-    r"\|\|\s*(?:vars\.CI_OVERFLOW_LINUX_NS\s*\|\|\s*)?vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
+    r"\|\|\s*(?:vars\.CI_OVERFLOW_LINUX_NS\s*\|\|\s*)?"
+    # A job in the L or XL size class first takes the size-matched overflow label while the switch is on.
+    r"(?:vars\.CI_OVERFLOW_LINUX\s*&&\s*vars\.CI_OVERFLOW_LINUX_X?L\s*\|\|\s*)?"
+    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
 MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
@@ -44,9 +48,6 @@ WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 
 # file -> Linux runs-on values that still read a variable on this branch. Only shrinks.
 REMAINING: dict[str, int] = {
-    # probe: the Blacksmith probe asks for the label overflow uses (CI_CLOUD_OVERFLOW_SAVED, LINUX_RUNNER); a
-    # literal is a single-size pin (tests/test_ci_no_single_size_pins.py) and main's matrix form is its own change.
-    "ci-cloud-overflow-probe.yml": 1,
     # swift-canary and fast-tier: Mac pickers whose skip arm names cmux-linux; fast-tier-fleet-mac: the
     # CI_FAST_TIER_FLEET_MAC_ON_LINUX switch.
     "cmux-next.yml": 3,

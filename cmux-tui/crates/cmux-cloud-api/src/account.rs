@@ -23,9 +23,11 @@
 //!
 //! The call has one deadline, its answer's body included: `args.timeout_ms` (the app's 15 s when
 //! absent, 1 to 60 s). It answers `{status, body}` for every HTTP status, `body` the answer as
-//! text: a refusal is an answer, which the app reads in the backend's own words. No answer by the
-//! deadline is `timed_out`, a connection that failed `transport`. Nothing is retried, cached or
-//! logged.
+//! text: a refusal is an answer, which the app reads in the backend's own words, with the call's
+//! credential replaced by `[redacted]` should the server echo it. No answer by the deadline is
+//! `timed_out`, a connection that failed `transport`. A request that never connected is sent again
+//! on a new connection within that deadline ([`Http`]'s connect retry: no byte of it reached the
+//! server); nothing else is retried, and nothing is cached or logged.
 //!
 //! No redirect is followed ([`Http`]), where the app's URLSession followed one: a 3xx is answered
 //! as `{status, body}` like any other status, which the app reads as a refusal. A redirect would
@@ -96,13 +98,22 @@ pub(crate) async fn run(http: &Http, args: &Map<String, Value>) -> Result<Value,
         timeout,
         &route,
     );
-    // One deadline for the whole call, as the app's had: the send's own bounds the response and
-    // its body each, and together they could take twice as long.
+    // One deadline for the whole call, as the app's had. The send's own request timeout covers
+    // the body but starts again with each connect try, so a call whose first try did not connect
+    // could end past `timeout`; this one holds the call, body included, to it.
     let reply = match tokio::time::timeout(timeout, send).await {
         Ok(reply) => reply?,
         Err(_) => return Err(Failure::TimedOut(route)),
     };
-    Ok(json!({ "status": reply.status, "body": String::from_utf8_lossy(&reply.body) }))
+    let text = String::from_utf8_lossy(&reply.body);
+    // A refusal's body goes back to the caller as it came, unlike a failure's (`scrub` redacts only
+    // those): a server that echoes the token it was sent must not hand it on.
+    let body = if reply.ok() {
+        text.into_owned()
+    } else {
+        crate::session::redact(&text, "", http.credential())
+    };
+    Ok(json!({ "status": reply.status, "body": body }))
 }
 
 /// The route `method` and `path` name (one leading `/` allowed), or a refusal before any request.
