@@ -38,6 +38,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
+from cmux_next_expr import evaluate  # noqa: E402
 
 from test_ci_tui_routes_avoid_nightly_label import (  # noqa: E402
     DAEMON_LABEL,
@@ -162,20 +163,37 @@ class DaemonTestsGateTests(unittest.TestCase):
                 self.assertEqual(label, expected, (daemon, context))
 
     def test_a_run_waiting_on_the_marker_path_skips_the_tests_once_the_tree_is_marked(self) -> None:
-        # A marker-path run pending in its key's concurrency group ran the
-        # tests again after the run ahead of it wrote the marker.
+        # A push can reach the daemon job after another run marks these inputs,
+        # even if neither preflight nor the owner wait observed publication.
         daemon = jobs()["cmux-next-daemon-tests"]
         ids = [s.get("id") for s in daemon["steps"]]
         self.assertLess(ids.index("current"), ids.index("marked"))
         self.assertLess(ids.index("marked"), ids.index("key"))
         marked = daemon["steps"][ids.index("marked")]
-        condition = flat(marked["if"])
+        # The shared expression evaluator has no steps context.
+        condition = marked["if"].replace("steps.current.outputs.stale", "inputs.stale")
+        feat = "refs/heads/feat-cmux-next"
+        other = "refs/heads/lane/topic"
+        cases = (
+            ("feat push before publication", "push", feat, "false", "false", "", True),
+            ("already published", "push", other, "true", "false", "", True),
+            ("waiting for a marker", "push", other, "false", "true", "", True),
+            ("other branch before publication", "push", other, "false", "false", "", False),
+            ("main push", "push", "refs/heads/main", "true", "true", "", False),
+            ("explicit dispatch", "workflow_dispatch", feat, "true", "true", "", False),
+            ("superseded feat push", "push", feat, "true", "true", "true", False),
+        )
+        for label, event, ref, tree_ready, unmarked, stale, want in cases:
+            with self.subTest(label):
+                self.assertEqual(evaluate(condition, {
+                    "github.event_name": event,
+                    "github.ref": ref,
+                    "needs.tree-preflight.outputs.tree_ready": tree_ready,
+                    "needs.tree-owner-wait.outputs.unmarked": unmarked,
+                    "inputs.stale": stale,
+                }), want)
         self.assertIn("--location", marked["run"])
         self.assertIn('[[ "$code" == 200 ]]', marked["run"])
-        for part in ("steps.current.outputs.stale != 'true'", "github.event_name == 'push'",
-                     "github.ref != 'refs/heads/main'",
-                     "(needs.tree-preflight.outputs.tree_ready == 'true' || needs.tree-owner-wait.outputs.unmarked == 'true')"):
-            self.assertIn(part, condition)
         # The key output stays set, so publish-tree-tested and the request still run.
         self.assertNotIn("steps.marked", str(daemon["steps"][ids.index("key")].get("if")))
         for later in daemon["steps"][ids.index("key") + 1:]:
