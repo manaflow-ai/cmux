@@ -142,11 +142,26 @@ pub struct Machine {
     pub pressure_ok: bool,
     pub live_sessions: usize,
     pub logins: Vec<Family>,
+    /// A paired peer's harness catalog and health, as acpmux answered
+    /// them; None where they were not read (here, Cloud).
+    pub harnesses: Option<PeerHarnesses>,
+}
+
+/// A peer's `_acpmux/harnesses` catalog and its login health.
+#[derive(Clone, Debug, Default)]
+pub struct PeerHarnesses {
+    pub catalog: Value,
+    pub health: Value,
 }
 
 impl Machine {
     pub fn is_mac(&self) -> bool {
         matches!(self.os.to_ascii_lowercase().as_str(), "macos" | "darwin")
+    }
+
+    /// Whether this machine can start `harness` (unknown: yes).
+    pub fn has_harness(&self, _harness: &str) -> bool {
+        true
     }
 }
 
@@ -178,6 +193,18 @@ pub fn pick(
     task: &str,
     machines: &[Machine],
     family: Family,
+    place: Option<&str>,
+) -> Result<Placement, String> {
+    pick_harness(task, machines, family, None, place)
+}
+
+/// `pick` for a spawn on `harness`: a paired machine is a candidate only
+/// when it can start that harness.
+pub fn pick_harness(
+    task: &str,
+    machines: &[Machine],
+    family: Family,
+    _harness: Option<&str>,
     place: Option<&str>,
 ) -> Result<Placement, String> {
     let need = Need::of(task);
@@ -333,7 +360,45 @@ mod tests {
             pressure_ok: true,
             live_sessions: load,
             logins: vec![Family::Claude],
+            harnesses: None,
         }
+    }
+
+    /// 12-06: auto-placement sent a claude-sr2-pipe spawn to cmux34, which
+    /// has a Claude login but no claude-sr2-pipe harness. A peer is a
+    /// candidate only when its catalog admits the spawn's harness.
+    #[test]
+    fn auto_placement_skips_a_peer_without_the_harness() {
+        let peer = |name: &str, profiles: Value| {
+            let mut m = machine(name, Kind::Paired, "macos", 0);
+            m.harnesses = Some(PeerHarnesses {
+                catalog: json!({"peer": name, "harnesses": profiles}),
+                health: json!({"harnesses": [
+                    {"id": "claude", "auth": "signedIn"},
+                    {"id": "claude-sr2-pipe", "auth": "signedIn"},
+                ]}),
+            });
+            m
+        };
+        let claude = json!({"kind": "claude-stdio", "family": "claude",
+            "hasArgs": true, "hasEnv": false, "hasModelsCommand": false, "hasSessions": false});
+        let without = peer("cmux34", json!({"claude": claude.clone()}));
+        let mut with = peer(
+            "mini",
+            json!({"claude": claude.clone(), "claude-sr2-pipe": claude.clone()}),
+        );
+        with.live_sessions = 3;
+        let here = machine("here", Kind::ThisMac, "macos", 0);
+        assert!(!without.has_harness("claude-sr2-pipe"));
+        assert!(with.has_harness("claude-sr2-pipe"));
+        let all = [here.clone(), without.clone(), with];
+        let pick = |machines: &[Machine]| {
+            pick_harness("web", machines, Family::Claude, Some("claude-sr2-pipe"), None)
+                .unwrap()
+                .target
+        };
+        assert_eq!(pick(&all), Target::Peer("mini".into()));
+        assert_eq!(pick(&[here, without]), Target::Here);
     }
 
     #[test]

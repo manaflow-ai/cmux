@@ -747,6 +747,7 @@ impl Brain {
                 pressure_ok: true,
                 live_sessions: 0,
                 logins: Vec::new(),
+                harnesses: None,
             });
         }
         // A saved `control cloud off` means here until explicitly overridden.
