@@ -35,25 +35,6 @@ tokio::task_local! {
 }
 
 impl ProbeBatch {
-    /// The batch the caller runs in, to hand to its sub-tasks (`spawn_in`).
-    pub(super) fn current() -> Option<std::sync::Arc<ProbeBatch>> {
-        PROBE_BATCH.try_with(std::sync::Arc::clone).ok()
-    }
-
-    /// Spawns `task` inside `batch` when there is one, so its announces mark the batch too.
-    pub(super) fn spawn_in<F>(
-        batch: Option<std::sync::Arc<ProbeBatch>>,
-        task: F,
-    ) -> tokio::task::JoinHandle<()>
-    where
-        F: std::future::Future<Output = ()> + Send + 'static,
-    {
-        match batch {
-            Some(batch) => tokio::spawn(PROBE_BATCH.scope(batch, task)),
-            None => tokio::spawn(task),
-        }
-    }
-
     /// Marks the batch changed when the caller runs inside one; false outside a batch.
     pub(super) fn mark() -> bool {
         PROBE_BATCH

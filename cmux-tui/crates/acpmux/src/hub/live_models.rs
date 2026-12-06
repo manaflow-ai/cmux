@@ -300,9 +300,6 @@ impl Hub {
         }
         self.wait_startup().await;
         let cfg = Arc::new(self.config.read().await.clone());
-        // The probe batch this runs in, if any (`model_probe.rs` `ProbeBatch`): each CLI's list runs
-        // in a sub-task of its own, which joins the batch, so the batch still announces once.
-        let batch = super::model_probe::ProbeBatch::current();
         let handles: Vec<_> = cfg
             .harnesses
             .iter()
@@ -313,7 +310,7 @@ impl Hub {
             .map(|(name, cli)| {
                 let hub = self.clone();
                 let cfg = cfg.clone();
-                super::model_probe::ProbeBatch::spawn_in(batch.clone(), async move {
+                tokio::spawn(async move {
                     // Nobody waits on it: one of the daemon's background CLI slots
                     // (`background_cli`), shared with the ACP probes, the harness check and
                     // auto-update; its CLI then runs at background priority.
@@ -334,9 +331,7 @@ impl Hub {
                 })
             })
             .collect();
-        // In a batch the batch ends only after these: its one announce covers them. This task is
-        // the batch's own background task, so the wait holds no caller.
-        if wait || batch.is_some() {
+        if wait {
             for handle in handles {
                 let _ = handle.await;
             }
