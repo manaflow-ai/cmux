@@ -1,4 +1,5 @@
 import { CMUX_TUI_PORT, cmuxTuiAsDaemonUser, cmuxTuiLayoutSelector } from "./drivers/cmuxTuiDaemon";
+import { VM_IDLE_PAUSE_V2_DEFAULT_MINUTES } from "./idlePausePolicy";
 
 /**
  * Idle auto-pause for Cloud machines (pilot blocker 1a). A 4 vCPU / 8 GB
@@ -172,6 +173,17 @@ export function vmIdlePauseMinutesFromRow(row: MetadataRow): VmIdlePauseMinutes 
   return isVmIdlePauseMinutes(stored) ? stored : VM_IDLE_PAUSE_DEFAULT_MINUTES;
 }
 
+/**
+ * The timeout the cron applies: the machine's own choice, else the default,
+ * which the real-idle switch (idlePausePolicy.ts) lowers to a few minutes. The
+ * API keeps showing {@link vmIdlePauseMinutesFromRow}'s choice.
+ */
+export function vmIdlePauseEffectiveMinutesFromRow(row: MetadataRow, realIdle: boolean): number {
+  const stored = row.providerMetadata?.[VM_IDLE_PAUSE_MINUTES_KEY];
+  if (isVmIdlePauseMinutes(stored)) return stored;
+  return realIdle && VM_IDLE_PAUSE_DEFAULT_MINUTES > 0 ? VM_IDLE_PAUSE_V2_DEFAULT_MINUTES : VM_IDLE_PAUSE_DEFAULT_MINUTES;
+}
+
 /** The fence a deliberate pause under way set (VM_PENDING_PAUSE_KEY), or null. */
 export function vmPendingPauseEpochFromRow(row: MetadataRow): number | null {
   const epoch = pendingPauseField(row, "epoch");
@@ -302,6 +314,11 @@ export type VmIdleProbe = {
   readonly acpmux: { readonly busySessions: number; readonly lastUpdatedAt: number | null } | null;
   /** Terminals whose foreground process group is not just a shell at its prompt. */
   readonly busyTerminals: number;
+  /**
+   * The last output to or input from any of those terminals (their pty nodes'
+   * mtime and atime), epoch ms; absent or null when unread or there are none.
+   */
+  readonly busyTerminalsIoAt?: number | null;
   /** Authenticated ssh sessions (an `sshd: user@…` process). */
   readonly sshSessions: number;
   /** Established TCP connections into the machine's private address, or into sshd. */
@@ -332,6 +349,7 @@ export function parseVmIdleProbe(stdout: string): VmIdleProbe | null {
     busyTerminals,
     sshSessions,
     inboundConnections,
+    ...(isTime(v.busy_terminals_io_ms) ? { busyTerminalsIoAt: v.busy_terminals_io_ms } : {}),
     // Older probes print no CPU field; that is no CPU verdict, not a malformed line.
     ...(isCpuMs(v.cpu_busy_ms) ? { cpuBusyMs: v.cpu_busy_ms } : {}),
   };
@@ -387,6 +405,14 @@ export function decideVmIdlePause(input: {
   readonly lastApiActivityAt?: number | null;
   /** False when the row has no private address ({@link vmIdlePrivateAddressesFromRow}); the cron always passes it. */
   readonly privateAddressKnown?: boolean;
+  /**
+   * The real-idle switch (idlePausePolicy.ts): a terminal running a command is
+   * busy only while it has output or input within the timeout. Its last I/O
+   * counts as an activity time instead, so an agent CLI idle at its own prompt
+   * is idle and a mid-turn one, redrawing every second, is not. Without a
+   * readable I/O time the terminal stays busy.
+   */
+  readonly quietTerminals?: boolean;
 }): VmIdleDecision {
   const { now } = input;
   if (!(input.minutes > 0)) return { pause: false, reason: "off", observation: null };
@@ -396,12 +422,13 @@ export function decideVmIdlePause(input: {
   const previous = carriedObservation(input.previous, input.providerVmId, now);
   const cpu = cpuCoresSince(previous, probe, now);
   const legacy = probe.daemon === "legacy" ? ";legacy_daemon" : "";
-  const active = activeReasons(probe, cpu);
+  const terminalsIoAt = input.quietTerminals === true && probe.busyTerminals > 0 && isTime(probe.busyTerminalsIoAt) ? probe.busyTerminalsIoAt : null;
+  const active = activeReasons(probe, cpu, terminalsIoAt !== null);
   if (active.length > 0) return { pause: false, reason: `active:${active.join(",")}${legacy}`, observation: null };
   // A counter that went back (a reboot) vouches for nothing before it.
   const idleSince = previous !== null && cpu !== "reset" ? previous.idleSince : now;
   const daemon = probe.daemon === "legacy" ? null : probe.daemon;
-  const reported = [daemon?.lastUserInputAt, daemon?.lastAgentActionAt, probe.acpmux.lastUpdatedAt, input.lastApiActivityAt]
+  const reported = [daemon?.lastUserInputAt, daemon?.lastAgentActionAt, probe.acpmux.lastUpdatedAt, input.lastApiActivityAt, terminalsIoAt]
     .filter((at): at is number => typeof at === "number")
     .map((at) => Math.min(at, now));
   const lastActivity = Math.max(idleSince, ...reported);
@@ -411,8 +438,9 @@ export function decideVmIdlePause(input: {
     observedAt: now,
     ...(isCpuMs(probe.cpuBusyMs) ? { cpuBusyMs: probe.cpuBusyMs } : {}),
   };
-  if (now - lastActivity >= input.minutes * 60_000) return { pause: true, reason: `idle_timeout${legacy}`, observation };
-  return { pause: false, reason: `idle${legacy}`, observation };
+  const quiet = terminalsIoAt !== null ? ";quiet_terminals" : "";
+  if (now - lastActivity >= input.minutes * 60_000) return { pause: true, reason: `idle_timeout${legacy}${quiet}`, observation };
+  return { pause: false, reason: `idle${legacy}${quiet}`, observation };
 }
 
 type KnownVmIdleProbe = VmIdleProbe & {
@@ -454,11 +482,11 @@ function cpuCoresSince(previous: VmIdleObservation | null, probe: VmIdleProbe, n
   return elapsed > 0 ? (after - before) / elapsed : null;
 }
 
-function activeReasons(probe: KnownVmIdleProbe, cpuCores: number | "reset" | null): string[] {
+function activeReasons(probe: KnownVmIdleProbe, cpuCores: number | "reset" | null, terminalsJudgedByIo = false): string[] {
   return [
     probe.daemon !== "legacy" && probe.daemon.liveAgents > 0 && "live_agents",
     probe.acpmux.busySessions > 0 && "agent_turns",
-    probe.busyTerminals > 0 && "busy_terminals",
+    probe.busyTerminals > 0 && !terminalsJudgedByIo && "busy_terminals",
     probe.sshSessions > 0 && "ssh_sessions",
     probe.inboundConnections > 0 && "inbound_connections",
     typeof cpuCores === "number" && cpuCores >= VM_IDLE_CPU_BUSY_CORES && "cpu",
@@ -675,7 +703,8 @@ def shell_runs_command(pid):
             break
     return runs_c or (i < len(rest) and not reads_stdin)
 
-def busy_terminals(procs):
+def busy_ttys(procs):
+    """The tty numbers (tty_nr) whose foreground group runs a command; None when unknown."""
     if procs is None:
         return None
     groups, foreground = {}, {}
@@ -684,15 +713,36 @@ def busy_terminals(procs):
         major = (tty >> 8) & 0xfff
         if 136 <= major <= 143 and tpgid > 0:
             foreground[tty] = tpgid
-    n = 0
+    out = []
     try:
-        for pgrp in foreground.values():
+        for tty, pgrp in foreground.items():
             members = groups.get(pgrp, [])
             if any(c not in SHELLS for _, c in members) or any(shell_runs_command(pid) for pid, _ in members):
-                n += 1
+                out.append(tty)
     except Exception:
         return None
-    return n
+    return out
+
+def terminals_io_ms(ttys):
+    """The last time any of these terminals was written to or read from, epoch ms.
+
+    The kernel stamps a pty's device node on output (mtime) and on input
+    (atime), 8 s granular (the clock w shows as IDLE). A mid-turn agent CLI
+    redraws its spinner and timer every second; one at its own prompt writes
+    nothing. None when a node cannot be read (unknown), or there are none.
+    """
+    if not ttys:
+        return None
+    dev = os.environ.get("CMUX_IDLE_DEV_ROOT", "/dev")
+    latest = 0
+    for tty in ttys:
+        major, minor = (tty >> 8) & 0xfff, (tty & 0xff) | ((tty >> 12) & 0xfff00)
+        try:
+            st = os.stat(os.path.join(dev, "pts", str((major - 136) * 256 + minor)))
+        except Exception:
+            return None
+        latest = max(latest, int(max(st.st_mtime, st.st_atime) * 1000))
+    return latest
 
 def ssh_sessions(procs):
     if procs is None:
@@ -805,11 +855,15 @@ def cpu_busy_ms():
         return None
 
 procs = processes()
+ttys = busy_ttys(procs)
 print(json.dumps({
     "v": 1,
     "daemon": daemon(),
     "acpmux": acpmux(),
-    "busy_terminals": busy_terminals(procs),
+    "busy_terminals": None if ttys is None else len(ttys),
+    # Only asked for by the real-idle switch (idlePausePolicy.ts); otherwise the line is as before.
+    **({"busy_terminals_io_ms": None if ttys is None else terminals_io_ms(ttys)}
+       if os.environ.get("CMUX_IDLE_TERMINAL_IO") == "1" else {}),
     "ssh_sessions": ssh_sessions(procs),
     "inbound_connections": inbound_connections(procs),
     "cpu_busy_ms": cpu_busy_ms(),
@@ -823,7 +877,7 @@ print(json.dumps({
  * `privateAddresses` are the machine's VPC addresses (providerMetadata);
  * only literal IP addresses pass.
  */
-export function vmIdleProbeCommand(privateAddresses: readonly string[]): string {
+export function vmIdleProbeCommand(privateAddresses: readonly string[], options: { readonly terminalIo?: boolean } = {}): string {
   const addresses = privateAddresses.filter((a) => /^[0-9a-fA-F.:]+$/.test(a)).join(",");
   const acp = (args: string) => cmuxTuiAsDaemonUser(`"$CMUX_TUI_BIN" acp --json ${args}`);
   return [
@@ -832,7 +886,7 @@ export function vmIdleProbeCommand(privateAddresses: readonly string[]): string 
     // LC_ALL=C keeps an unknown-subcommand refusal in English for acp_missing().
     `s=$(${cmuxTuiAsDaemonUser(`LC_ALL=C "$CMUX_TUI_BIN" acp --json daemon status`)} </dev/null 2>"$t.err")`,
     `case "$s" in *'"pid":'[0-9]*|*'"pid": '[0-9]*) ${acp("ls")} </dev/null >"$t" 2>/dev/null || printf ERR >"$t" ;; *'"running":false'*|*'"running": false'*) printf NONE >"$t" ;; *) printf ERR >"$t" ;; esac`,
-    `CMUX_IDLE_ACPMUX="$t" CMUX_IDLE_ACPMUX_ERR="$t.err" CMUX_IDLE_DAEMON_UID="$(id -u "$CMUX_TUI_USER")" CMUX_IDLE_DAEMON_PORT=${CMUX_TUI_PORT} CMUX_IDLE_PRIVATE_ADDRESSES='${addresses}' python3 -I - <<'CMUX_IDLE_PY'\n${VM_IDLE_PROBE_SCRIPT}\nCMUX_IDLE_PY`,
+    `${options.terminalIo === true ? "CMUX_IDLE_TERMINAL_IO=1 " : ""}CMUX_IDLE_ACPMUX="$t" CMUX_IDLE_ACPMUX_ERR="$t.err" CMUX_IDLE_DAEMON_UID="$(id -u "$CMUX_TUI_USER")" CMUX_IDLE_DAEMON_PORT=${CMUX_TUI_PORT} CMUX_IDLE_PRIVATE_ADDRESSES='${addresses}' python3 -I - <<'CMUX_IDLE_PY'\n${VM_IDLE_PROBE_SCRIPT}\nCMUX_IDLE_PY`,
     `rc=$?; rm -f "$t" "$t.err"; exit $rc`,
   ].join("\n");
 }
