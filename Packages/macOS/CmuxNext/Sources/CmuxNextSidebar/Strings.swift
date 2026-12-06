@@ -45,9 +45,9 @@ enum Strings {
         String(localized: "sidebar.machine.cost.rateWhenRunning", defaultValue: "\(price)/h when running", bundle: .localizedModule)
     }
     nonisolated static func costRunning(_ duration: String) -> String { String(localized: "sidebar.machine.cost.running", defaultValue: "Running \(duration)", bundle: .localizedModule) }
-    nonisolated static func costSoFar(_ price: String) -> String { String(localized: "sidebar.machine.cost.soFar", defaultValue: "About \(price) so far", bundle: .localizedModule) }
+    nonisolated static func costSoFar(_ price: String) -> String { String(localized: "sidebar.machine.cost.soFar", defaultValue: "Est. \(price) this run", bundle: .localizedModule) }
     nonisolated static func costUnderSoFar(_ price: String) -> String {
-        String(localized: "sidebar.machine.cost.underSoFar", defaultValue: "Under \(price) so far", bundle: .localizedModule)
+        String(localized: "sidebar.machine.cost.underSoFar", defaultValue: "Under \(price) this run", bundle: .localizedModule)
     }
     nonisolated static func capOf(_ running: Int, _ max: Int) -> String {
         String(localized: "sidebar.machine.cap.of", defaultValue: "\(running) of \(max) machines running", bundle: .localizedModule)
