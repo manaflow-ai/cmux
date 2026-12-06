@@ -6,30 +6,35 @@
 //! cmux dev stress-mock seed   --tag TAG [--count 500] [--groups 8] [--mock PATH] [--speed 1]
 //!                             [--approval-timeout 120] [--seed N] [--terminals 0] [--browsers 0]
 //!                             [--json]
-//! cmux dev stress-mock run    --tag TAG [--rate 2] [--active 80] [--seconds N]
+//! cmux dev stress-mock run    --tag TAG [--rate 2] [--active 80] [--seconds N] [--churn S]
 //! cmux dev stress-mock status --tag TAG [--json]
 //! cmux dev stress-mock clear  --tag TAG [--json]
 //! ```
 //!
-//! `seed` makes the mock that build's `codex`, under each name acpmux gives Codex (`codex.toml`,
-//! `codex-app-server.toml`, `codex-acp.toml` in `<ACPMUX_HOME>/harnesses`: a DEV build's own
-//! folder, read by no other build; one it had is set aside until `clear`), so nothing above acpmux
-//! can tell it from Codex and no Codex the daemon starts is the person's; it stops unless acpmux then
-//! lists the mock for every Codex harness. Then it
+//! `seed` gives the mock a harness of its own, `codex-stress-mock` (`codex-stress-mock.toml` in
+//! `<ACPMUX_HOME>/harnesses`: a DEV build's own folder, read by no other build), beside the
+//! build's Codex: a Codex chat a person starts while the rig runs is the real Codex, never the mock
+//! (2026-12-05 00:42Z: with the mock in Codex's own ids, Aziz's phone chat sat on "Starting
+//! agent"). It stops unless acpmux then lists the mock under that id and under no other. Then it
 //! makes COUNT chats on it, each in its own background workspace spread over GROUPS sidebar groups
 //! (`agent.openSessionWorkspace`, never focused); `--terminals` and `--browsers` add that many
 //! workspaces beside them, each a terminal that keeps drawing (`top`, `vm_stat`, a build log) or
 //! a browser tab on a public page, in the same groups. `run` keeps sending prompts to idle chats at RATE
-//! turns a second, at most ACTIVE at once, so turns start and end at random; Ctrl-C stops it. When
-//! the DEV app is replaced and relaunched (a new DEV build), `run` connects again and goes on. `clear`
-//! closes the workspaces (the terminals and pages too), ends their chats and gives the build its
-//! Codex back. The made state is in
+//! turns a second, at most ACTIVE at once, so turns start and end at random; with `--churn S` it
+//! also retires one chat every S seconds (its workspace closed through the app's daemon, its chat
+//! ended) and opens a new one in its place, with no profile write and no config reload. Ctrl-C
+//! stops it. When the DEV app is replaced and relaunched (a new DEV build), `run` connects again
+//! and goes on. `clear` closes the workspaces (the terminals and pages too), ends their chats and
+//! every other chat acpmux still has on the mock or in the rig's project folders, checks that
+//! none is left, and only then takes the mock's profile off; one it could not end stays listed
+//! and `clear` fails, so it can be run again. The made state is in
 //! `<ACPMUX_HOME>/stress-mock/state.json`.
 //!
 //! Only a tagged DEV build is a target (`--tag`): NIGHTLY, release, RC and an untagged DEV build are
 //! refused, and so is `/tmp/cmux-debug.sock`. Every socket is derived from the tag, never from the
 //! caller's environment, so a command typed in another cmux's terminal cannot reach that cmux.
 
+mod lifecycle;
 mod plan;
 mod target;
 
@@ -43,6 +48,7 @@ use serde_json::{Value, json};
 
 use super::GlobalArgs;
 use super::surface::Surface;
+use lifecycle::{churn_once, clear, rig_sessions};
 use plan::{Extra, PROFILE, Seat, Shows};
 use target::Target;
 
@@ -50,6 +56,7 @@ const USAGE: &str = "usage: cmux dev stress-mock seed|run|status|clear --tag TAG
   seed    --count N (500) --groups N (8) --mock PATH --speed X (1) --approval-timeout S (120) --seed N (1)
           --terminals N (0) --browsers N (0): busy terminals and live pages beside the chats
   run     --rate TURNS_PER_SECOND (2) --active N (80) --seconds N (until Ctrl-C)
+          --churn SECONDS (0, off): retire one chat and open a new one every SECONDS
   status, clear
   every command takes --json";
 
@@ -81,6 +88,8 @@ struct Options {
     rate: f64,
     active: usize,
     seconds: Option<u64>,
+    /// `run --churn`: seconds between two retire-and-open steps; 0 is off.
+    churn: u64,
     terminals: usize,
     browsers: usize,
     json: bool,
@@ -104,6 +113,7 @@ impl Options {
             rate: 2.0,
             active: 80,
             seconds: None,
+            churn: 0,
             terminals: 0,
             browsers: 0,
             json: false,
@@ -128,6 +138,7 @@ impl Options {
                 "--rate" => o.rate = num(value).filter(|n| *n > 0.0).ok_or_else(bad)?,
                 "--active" => o.active = value.parse().map_err(|_| bad())?,
                 "--seconds" => o.seconds = Some(value.parse().map_err(|_| bad())?),
+                "--churn" => o.churn = value.parse().map_err(|_| bad())?,
                 "--terminals" => o.terminals = value.parse().map_err(|_| bad())?,
                 "--browsers" => o.browsers = value.parse().map_err(|_| bad())?,
                 _ => return Err(format!("unknown flag {flag}")),
@@ -208,6 +219,10 @@ struct State {
     /// The terminals and pages beside the chats.
     #[serde(default)]
     extras: Vec<Extra>,
+    /// The highest seat index `run --churn` gave out, plus one: a retired seat's name is not
+    /// given again.
+    #[serde(default)]
+    next_index: usize,
 }
 
 fn load_state(target: &Target) -> State {
@@ -269,62 +284,85 @@ fn no_model_beside_turns(on: &[String]) -> Result<(), String> {
     ))
 }
 
-/// Stops the seed unless every Codex harness acpmux now lists (`_acpmux/harnesses`) runs the mock:
-/// a Codex profile the build reads under another name (the person's folder) would start their real
-/// Codex for a chat or a model list.
-async fn only_the_mock_is_codex(
+/// acpmux reads its harness files again (every harness's profile and models).
+async fn reload_config(client: &acpmux::client::Client) -> Result<(), String> {
+    client
+        .request(acpmux::rpc::method::MUX_RELOAD_CONFIG, json!({}))
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("acpmux did not reload its harnesses: {e:#}"))
+}
+
+/// Stops the seed unless acpmux now lists the mock as its own harness ([`PROFILE`]) and runs it
+/// under no other id: a Codex id still running the mock (an older seed's) would give a person's
+/// real Codex chat the mock.
+async fn the_mock_is_its_own_harness(
     client: &acpmux::client::Client,
     mock: &Path,
-    folder: &Path,
+    profile: &Path,
 ) -> Result<(), String> {
     let list = client
         .request(acpmux::rpc::method::MUX_HARNESSES, json!({}))
         .await
         .map_err(|e| format!("acpmux did not list its harnesses: {e:#}"))?;
-    let real = not_the_mock(&list, mock);
-    if real.is_empty() {
+    let problems = mock_harness_problems(&list, mock);
+    if problems.is_empty() {
         return Ok(());
     }
-    Err(format!(
-        "these Codex harnesses still run another program than the mock {}: {}; give each a \
-         profile running the mock in {}, then seed again",
-        mock.display(),
-        real.join(", "),
-        folder.display()
-    ))
+    Err(format!("after loading {}: {}", profile.display(), problems.join("; ")))
 }
 
-/// The Codex harnesses (family `codex`, or a program named `codex*`) in a `_acpmux/harnesses`
-/// reply whose program is not `mock`.
-fn not_the_mock(list: &Value, mock: &Path) -> Vec<String> {
-    let Some(map) = list.get("harnesses").and_then(Value::as_object) else { return vec![] };
-    map.iter()
-        .filter(|(_, h)| {
-            let program = h.pointer("/argv/0").and_then(Value::as_str).unwrap_or_default();
-            let named = Path::new(program)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("codex"));
-            let family = h.get("family").and_then(Value::as_str) == Some(PROFILE);
-            (named || family) && Path::new(program) != mock
-        })
-        .map(|(name, h)| {
-            format!("{name} ({})", h.pointer("/argv/0").and_then(Value::as_str).unwrap_or("?"))
-        })
-        .collect()
+/// What is wrong with the mock's harness in a `_acpmux/harnesses` reply: [`PROFILE`] missing or
+/// running another program than `mock`, or another harness running `mock`. Empty when the mock is
+/// its own harness and only that.
+fn mock_harness_problems(list: &Value, mock: &Path) -> Vec<String> {
+    let Some(map) = list.get("harnesses").and_then(Value::as_object) else {
+        return vec!["acpmux listed no harnesses".to_owned()];
+    };
+    let program =
+        |h: &Value| h.pointer("/argv/0").and_then(Value::as_str).unwrap_or("?").to_owned();
+    let mut problems = Vec::new();
+    match map.get(PROFILE) {
+        None => problems.push(format!("acpmux has no {PROFILE} harness")),
+        Some(h) if Path::new(&program(h)) != mock => {
+            problems.push(format!("{PROFILE} runs {}, not the mock", program(h)));
+        }
+        Some(_) => {}
+    }
+    for (name, h) in map {
+        if name != PROFILE && Path::new(&program(h)) == mock {
+            problems.push(format!("{name} runs the mock, so a {name} chat would get it"));
+        }
+    }
+    problems
 }
 
 async fn seed(o: &Options, target: &Target) -> Result<Value, String> {
     no_model_beside_turns(&acpmux::hub::harness_magic_on_now())?;
     let mock = target::mock_binary(o.mock.as_deref())?;
-    let profile = target.write_profile(&mock, o.speed, o.approval_timeout)?;
     let client = connect(target).await?;
-    client
-        .request(acpmux::rpc::method::MUX_RELOAD_CONFIG, json!({}))
-        .await
-        .map_err(|e| format!("acpmux did not reload its harnesses: {e:#}"))?;
-    let folder = profile.parent().unwrap_or(&target.acpmux_home);
-    only_the_mock_is_codex(&client, &mock, folder).await?;
+    // An older seed's mock in Codex's own ids: its chats would run the real Codex once Codex is
+    // the build's own again, so they are cleared first; with none left, it is taken off.
+    let mut stale = false;
+    if target.codex_taken_by_mock() {
+        let left = rig_sessions(&client, target).await?.len();
+        if left > 0 {
+            return Err(format!(
+                "an older seed put the mock in place of this build's Codex and {left} of its chats \
+                 still run on it; clear them first: cmux dev stress-mock clear --tag {}",
+                target.tag
+            ));
+        }
+        target.restore_profile()?;
+        stale = true;
+    }
+    let (profile, changed) = target.write_profile(&mock, o.speed, o.approval_timeout)?;
+    // One reload, only when a harness file changed (or acpmux has not read it yet): a re-seed
+    // that adds chats leaves acpmux's config alone.
+    if stale || changed || the_mock_is_its_own_harness(&client, &mock, &profile).await.is_err() {
+        reload_config(&client).await?;
+        the_mock_is_its_own_harness(&client, &mock, &profile).await?;
+    }
 
     let mut state = load_state(target);
     state.tag.clone_from(&target.tag);
@@ -399,7 +437,7 @@ async fn seed(o: &Options, target: &Target) -> Result<Value, String> {
     let live = state.seats.iter().filter(|s| s.session.is_some()).count();
     let (terminals, pages) = extra_counts(&state.extras);
     let say = format!(
-        "stress-mock: {live} mock Codex chats, {terminals} terminals and {pages} pages in cmux DEV {} ({} new in {:.0} s, {} failed); profile {}; next: cmux dev stress-mock run --tag {} --rate 2",
+        "stress-mock: {live} mock Codex chats, {terminals} terminals and {pages} pages in cmux DEV {} ({} new in {:.0} s, {} failed); profile {}; next: cmux dev stress-mock run --tag {} --rate 2 --churn 8",
         target.tag,
         made.load(Ordering::SeqCst) + extras_made,
         started.elapsed().as_secs_f64(),
@@ -553,12 +591,12 @@ fn open_extra(target: &Target, extra: &Extra) -> Result<String, String> {
 // ------------------------------------------------------------------ run
 
 async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
-    let sessions = seated_sessions(&load_state(target));
+    let mut sessions = seated_sessions(&load_state(target));
     if sessions.is_empty() {
         return Err(format!("no mock chats yet: cmux dev stress-mock seed --tag {}", target.tag));
     }
     no_model_beside_turns(&acpmux::hub::harness_magic_on_now())?;
-    let link = Link::new(target.clone());
+    let link = Arc::new(Link::new(target.clone()));
     link.first().await?;
     let busy: Arc<std::sync::Mutex<Vec<bool>>> =
         Arc::new(std::sync::Mutex::new(vec![false; sessions.len()]));
@@ -569,7 +607,11 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
         Arc::new(AtomicUsize::new(0)),
     );
     let stop = Arc::new(AtomicBool::new(false));
-    // Owns the stop watcher and every turn; closed when the run ends.
+    let began = Instant::now();
+    // The chats `--churn` opened, for the turn loop to drive too.
+    let (fresh_tx, mut fresh_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let churned = Arc::new(AtomicUsize::new(0));
+    // Owns the stop watcher, the churn and every turn; closed when the run ends.
     let scope = cmux_scope::Scope::new("stress-mock");
     {
         let stop = stop.clone();
@@ -579,16 +621,51 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
             stop.store(true, Ordering::SeqCst);
         });
     }
+    if o.churn > 0 {
+        let (link, target, stop, churned) =
+            (link.clone(), target.clone(), stop.clone(), churned.clone());
+        let (every, groups, seconds) = (Duration::from_secs(o.churn), o.groups, o.seconds);
+        let mut rng = Rng::new(o.seed ^ 0xc4a1);
+        scope.spawn_named("stress-mock-churn", async move {
+            let done = || {
+                stop.load(Ordering::SeqCst)
+                    || seconds.is_some_and(|s| began.elapsed().as_secs() >= s)
+            };
+            while !done() {
+                let napped = Instant::now();
+                while !done() && napped.elapsed() < every {
+                    let left = every.saturating_sub(napped.elapsed());
+                    tokio::time::sleep(left.min(Duration::from_millis(250))).await;
+                }
+                if done() {
+                    break;
+                }
+                let Some(client) = link.live(&done).await else { break };
+                match churn_once(&client, &target, groups, &mut rng).await {
+                    Ok(Some(session)) => {
+                        churned.fetch_add(1, Ordering::SeqCst);
+                        let _ = fresh_tx.send(session);
+                    }
+                    Ok(None) => {}
+                    Err(why) => eprintln!("stress-mock: churn: {why}"),
+                }
+            }
+        });
+    }
     let mut rng = Rng::new(o.seed ^ 0x5eed);
-    let began = Instant::now();
     let mut last_say = Instant::now();
     let mut refused_by_magic: Option<String> = None;
     eprintln!(
-        "stress-mock: driving {} mock chats in cmux DEV {} at {} turns/s, at most {} at once; Ctrl-C or SIGTERM stops",
+        "stress-mock: driving {} mock chats in cmux DEV {} at {} turns/s, at most {} at once{}; Ctrl-C or SIGTERM stops",
         sessions.len(),
         target.tag,
         o.rate,
-        o.active
+        o.active,
+        if o.churn > 0 {
+            format!(", one retired and one opened every {} s", o.churn)
+        } else {
+            String::new()
+        }
     );
     let done =
         || stop.load(Ordering::SeqCst) || o.seconds.is_some_and(|s| began.elapsed().as_secs() >= s);
@@ -605,6 +682,10 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
         }
         // The app's acpmux, connected again when a new DEV build replaced the app.
         let Some(client) = link.live(&done).await else { break };
+        while let Ok(session) = fresh_rx.try_recv() {
+            sessions.push(session);
+            busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(false);
+        }
         // The state file as it is now: `clear` ends the chats and removes it, so a chat it no
         // longer lists gets no new turn, and a run with none left stops.
         let listed = plan::still_listed(&sessions, &seated_sessions(&load_state(target)));
@@ -653,11 +734,12 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
                 .filter(|x| **x)
                 .count();
             eprintln!(
-                "stress-mock: {:.0} s: {running} running, {} turns done, {} failed to start, {} cut off by a relaunch",
+                "stress-mock: {:.0} s: {running} running, {} turns done, {} failed to start, {} cut off by a relaunch, {} churned",
                 began.elapsed().as_secs_f64(),
                 ended.load(Ordering::SeqCst),
                 failed.load(Ordering::SeqCst),
-                lost.load(Ordering::SeqCst)
+                lost.load(Ordering::SeqCst),
+                churned.load(Ordering::SeqCst)
             );
         }
     }
@@ -667,11 +749,12 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
     }
     let reconnects = link.reconnects.load(Ordering::SeqCst);
     let say = format!(
-        "stress-mock: stopped after {:.0} s: {} turns done, {} failed to start, {} cut off by a relaunch, {reconnects} reconnects",
+        "stress-mock: stopped after {:.0} s: {} turns done, {} failed to start, {} cut off by a relaunch, {} churned, {reconnects} reconnects",
         began.elapsed().as_secs_f64(),
         ended.load(Ordering::SeqCst),
         failed.load(Ordering::SeqCst),
-        lost.load(Ordering::SeqCst)
+        lost.load(Ordering::SeqCst),
+        churned.load(Ordering::SeqCst)
     );
     Ok(json!({
         "ok": true,
@@ -679,6 +762,7 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
         "turns": ended.load(Ordering::SeqCst),
         "failed": failed.load(Ordering::SeqCst),
         "cut": lost.load(Ordering::SeqCst),
+        "churned": churned.load(Ordering::SeqCst),
         "reconnects": reconnects,
     }))
 }
@@ -706,8 +790,17 @@ impl Link {
         Ok(())
     }
 
+    /// [`Self::live`], given up after `wait`.
+    async fn within(&self, wait: Duration) -> Result<Arc<acpmux::client::Client>, String> {
+        let until = Instant::now() + wait;
+        let done = || Instant::now() >= until;
+        self.live(&done).await.ok_or_else(|| {
+            format!("the {} app's acpmux did not answer for {} s", self.target.tag, wait.as_secs())
+        })
+    }
+
     /// A connection that is still open, made again after the app went away; None once `done`.
-    async fn live(&self, done: &dyn Fn() -> bool) -> Option<Arc<acpmux::client::Client>> {
+    async fn live(&self, done: &(dyn Fn() -> bool + Sync)) -> Option<Arc<acpmux::client::Client>> {
         let mut held = self.client.lock().await;
         if let Some(client) = held.as_ref().filter(|c| !c.is_closed()) {
             return Some(client.clone());
@@ -800,65 +893,25 @@ fn status(target: &Target) -> Result<Value, String> {
     let groups: std::collections::BTreeSet<&str> =
         state.seats.iter().filter_map(|s| s.group.as_deref()).collect();
     let (terminals, pages) = extra_counts(&state.extras);
+    let profile = target.profile_file();
+    let codex_taken = target.codex_taken_by_mock();
     let say = format!(
-        "stress-mock: cmux DEV {}: {live} mock chats, {terminals} terminals and {pages} pages in {} groups; mock {}; acpmux {}",
+        "stress-mock: cmux DEV {}: {live} mock chats, {terminals} terminals and {pages} pages in {} groups; mock {}; harness {PROFILE} {}{}; acpmux {}",
         target.tag,
         groups.len(),
         if state.mock.is_empty() { "-" } else { &state.mock },
+        if profile.exists() { "in place" } else { "off" },
+        if codex_taken {
+            "; an older seed's mock still stands in Codex's ids (clear takes it off)"
+        } else {
+            ""
+        },
         target.acpmux_socket.display()
     );
     Ok(json!({"ok": true, "say": say, "chats": live, "terminals": terminals, "pages": pages,
-              "groups": groups, "mock": state.mock,
+              "groups": groups, "mock": state.mock, "harness": PROFILE,
+              "profile": profile.exists().then_some(&profile), "codexTakenByMock": codex_taken,
               "acpmux": target.acpmux_socket, "app": target.app_socket, "state": target.state_file()}))
-}
-
-async fn clear(target: &Target) -> Result<Value, String> {
-    let mut state = load_state(target);
-    let client = connect(target).await?;
-    let socket = cmux_tui_core::server::try_default_socket_path(&target.app_session)
-        .map_err(|e| format!("the {} app's daemon socket: {e:#}", target.tag))?;
-    let global = GlobalArgs { socket: Some(socket), ..GlobalArgs::default() };
-    let (mut closed, mut ended) = (0, 0);
-    for seat in &mut state.seats {
-        let request = json!({"cmd": "close-workspace", "key": seat.key, "end_terminals": true});
-        let g = global.clone();
-        if let Ok(Ok(Ok(_))) =
-            tokio::task::spawn_blocking(move || super::ext::daemon_call(&g, request)).await
-        {
-            closed += 1;
-        }
-        if let Some(session) = seat.session.take()
-            && client
-                .request(
-                    acpmux::rpc::method::MUX_KILL,
-                    json!({"sessionId": session, "purge": true}),
-                )
-                .await
-                .is_ok()
-        {
-            ended += 1;
-        }
-    }
-    for extra in &mut state.extras {
-        let Some(key) = extra.key.take() else { continue };
-        let request = json!({"cmd": "close-workspace", "key": key, "end_terminals": true});
-        let g = global.clone();
-        if let Ok(Ok(Ok(_))) =
-            tokio::task::spawn_blocking(move || super::ext::daemon_call(&g, request)).await
-        {
-            closed += 1;
-        }
-    }
-    let _ = std::fs::remove_file(target.state_file());
-    let _ = std::fs::remove_dir_all(target.projects());
-    // The build's Codex is its own again.
-    target.restore_profile()?;
-    let _ = client.request(acpmux::rpc::method::MUX_RELOAD_CONFIG, json!({})).await;
-    let say = format!(
-        "stress-mock: cmux DEV {}: closed {closed} workspaces, ended {ended} chats",
-        target.tag
-    );
-    Ok(json!({"ok": true, "say": say, "closed": closed, "ended": ended}))
 }
 
 /// Exposed for tests: the options a command line parses to.

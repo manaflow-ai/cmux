@@ -6,15 +6,16 @@ use cmux_mock_codex::content::{PROMPTS, TITLES};
 use cmux_mock_codex::rng::Rng;
 use serde::{Deserialize, Serialize};
 
-/// The harness profile id the mock runs as: Codex's own, so nothing above acpmux can tell it from
-/// Codex (the build's `harnesses/codex.toml` takes the place of the found Codex until `clear`).
-pub(super) const PROFILE: &str = "codex";
+/// The harness profile id the mock runs as: its own, beside the build's Codex, so a real Codex
+/// chat started while the rig runs is the real Codex. Until 2026-12-05 the mock took Codex's own
+/// ids ([`LEGACY_CODEX_NAMES`]), and a Codex chat Aziz started on his phone mid-rig sat on
+/// "Starting agent" (00:42Z): it was the mock's, on a daemon the rig reloaded every 8 s.
+pub(super) const PROFILE: &str = "codex-stress-mock";
 
-/// Every name acpmux gives the person's Codex (`config/discover.rs`): `codex`, and `codex-app-server`
-/// and `codex-acp` beside it. The mock takes them all: a model list or a chat under another of them
-/// ran the real Codex (2026-12-04 04:42Z, the DEV daemon's live model list as `codex-app-server` and
-/// `codex-acp`).
-pub(super) const CODEX_NAMES: [&str; 3] = [PROFILE, "codex-app-server", "codex-acp"];
+/// The ids an older seed wrote the mock under (every name acpmux gives Codex,
+/// `config/discover.rs`): `clear` and the next seed take those files back off, so the build's
+/// Codex is its own again.
+pub(super) const LEGACY_CODEX_NAMES: [&str; 3] = ["codex", "codex-app-server", "codex-acp"];
 
 /// The sidebar groups mock workspaces go in, in order. Every `UNGROUPED_EVERY`th workspace goes in
 /// none, so the phone's list has grouped and loose rows.
@@ -51,21 +52,22 @@ pub(super) struct Seat {
 
 /// `count` workspaces over `groups` groups.
 pub(super) fn seats(count: usize, groups: usize, seed: u64) -> Vec<Seat> {
+    (0..count).map(|index| seat_at(index, groups, key(seed, index))).collect()
+}
+
+/// The workspace at `index` (its name, and its group out of `groups`), under `key`.
+pub(super) fn seat_at(index: usize, groups: usize, key: String) -> Seat {
     let groups = groups.clamp(1, MAX_GROUPS);
-    (0..count)
-        .map(|index| {
-            let title = TITLES[index % TITLES.len()];
-            let group = (index % UNGROUPED_EVERY != UNGROUPED_EVERY - 1)
-                .then(|| GROUPS[index % groups].to_owned());
-            Seat {
-                index,
-                key: key(seed, index),
-                name: format!("{title} #{index:03}"),
-                group,
-                session: None,
-            }
-        })
-        .collect()
+    let title = TITLES[index % TITLES.len()];
+    let group =
+        (index % UNGROUPED_EVERY != UNGROUPED_EVERY - 1).then(|| GROUPS[index % groups].to_owned());
+    Seat { index, key, name: format!("{title} #{index:03}"), group, session: None }
+}
+
+/// The index a new seat takes: past every seat's, and past `floor` (the highest one churn gave
+/// out, so a retired seat's name and key are never given again).
+pub(super) fn next_index(seats: &[Seat], floor: usize) -> usize {
+    seats.iter().map(|s| s.index.saturating_add(1)).max().unwrap_or(0).max(floor)
 }
 
 /// What one of the other workspaces shows: the mix a person has beside their agent chats.
@@ -173,7 +175,9 @@ pub(super) fn pick_idle(rng: &mut Rng, busy: &[bool]) -> Option<usize> {
 /// Which of `sessions` the state file still lists (`listed`): a chat `clear` ended, or one a new
 /// seed replaced, is no longer driven.
 pub(super) fn still_listed(sessions: &[String], listed: &[String]) -> Vec<bool> {
-    sessions.iter().map(|s| listed.contains(s)).collect()
+    // A set: with `--churn` the driven list grows by a chat every few seconds, read each tick.
+    let listed: std::collections::HashSet<&str> = listed.iter().map(String::as_str).collect();
+    sessions.iter().map(|s| listed.contains(s.as_str())).collect()
 }
 
 /// The seats a turn may start on: idle and still listed.
