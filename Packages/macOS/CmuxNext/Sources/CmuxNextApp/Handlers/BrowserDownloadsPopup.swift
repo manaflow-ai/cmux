@@ -301,7 +301,7 @@ private struct BrowserDownloadPopupRow: View {
                     if inside { model.pointerEntered() }
                 }
             ))
-            BrowserDownloadRowTrailing(download: download, hovered: hovered, model: model)
+            BrowserDownloadRowTrailing(download: download, hovered: hovered, draggableFile: BrowserDownloadsMenu.draggableFile(download), colors: model.colors, discardTitle: BrowserHitStrings.downloadDiscard, keepAnywayTitle: BrowserHitStrings.downloadKeepAnyway, showInFinderTitle: BrowserHitStrings.downloadShowInFinder, onReveal: model.onReveal)
         }
         .padding(.horizontal, 8)
         .frame(maxHeight: .infinity)
