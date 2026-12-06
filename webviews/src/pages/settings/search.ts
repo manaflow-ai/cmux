@@ -300,11 +300,23 @@ function valueEntry(row: SchemaRow, value: unknown, context: SearchTextContext):
   return entry;
 }
 
+/** Every searchable row, in search order, for the user and the DEV build: built once, on first use. */
+const searchableRows: { user?: SchemaRow[]; dev?: SchemaRow[] } = {};
+function searchable(devBuild: boolean): SchemaRow[] {
+  const side = devBuild ? "dev" : "user";
+  // buildVisibleGroups already left out the unlisted rows.
+  return (searchableRows[side] ??= visibleSearchCandidates(devBuild).flatMap(({ groups }) =>
+    groups.flatMap((group) => group.rows),
+  ));
+}
+
 /**
  * Builds, a few rows at a time, the search text a search of this state would build on its first
  * key: each searchable row's own fields and its value's text. Each call to the returned step
- * prepares up to `rows` more rows and says whether any are left. Rows already prepared cost a
- * cache lookup, so running it again for a new state only formats the values that changed.
+ * prepares up to `rows` more rows and says whether any are left. A row's own fields are built once;
+ * its value's text is kept per value, scope and revision, so a pass for a new revision (each write
+ * ends in one) formats every value again, in idle time, and a pass for the same revision costs
+ * cache lookups.
  */
 export function searchTextPreparation({
   valueOf,
@@ -313,18 +325,16 @@ export function searchTextPreparation({
   revision = 0,
 }: Omit<ListFilter, "query" | "within">): (rows: number) => boolean {
   const context = { scope, revision };
-  const searchable = visibleSearchCandidates(devBuild).flatMap(({ groups }) =>
-    groups.flatMap((group) => group.rows.filter((row) => !UNLISTED.has(row.key))),
-  );
+  const order = searchable(devBuild);
   let next = 0;
   return (rows) => {
-    const end = Math.min(searchable.length, next + rows);
+    const end = Math.min(order.length, next + rows);
     for (; next < end; next += 1) {
-      const row = searchable[next]!;
+      const row = order[next]!;
       staticSearchFields(row);
       valueEntry(row, valueOf(row.key), context);
     }
-    return next < searchable.length;
+    return next < order.length;
   };
 }
 

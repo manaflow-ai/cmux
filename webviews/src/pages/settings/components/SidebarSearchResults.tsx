@@ -296,6 +296,7 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
   selectedId,
   onSelect,
   onHover,
+  rehearsal = false,
 }: {
   query: string;
   model: SidebarSearchModel;
@@ -303,7 +304,11 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
   selectedId: string | null;
   onSelect: (item: SidebarSearchItem, index: number) => void;
   onHover: (index: number) => void;
+  /** Drawn unseen by SearchRehearsal: the same boxes and classes, with none of the roles and data
+   * attributes the page and its tests look results up by. */
+  rehearsal?: boolean;
 }) {
+  const marks = <T extends object>(attributes: T): T | Record<string, never> => (rehearsal ? {} : attributes);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -318,11 +323,15 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
     <div
       ref={listRef}
       className="sidebar-search-results"
-      data-sidebar-search-results=""
-      data-search-results=""
-      data-matches={totalCount}
-      role="listbox"
-      aria-label={t("settingsPage.search")}
+      {...marks({
+        "data-sidebar-search-results": "",
+        "data-search-results": "",
+        // The query these results are for (searchOneCommit.test).
+        "data-results-for": query.trim(),
+        "data-matches": totalCount,
+        role: "listbox",
+        "aria-label": t("settingsPage.search"),
+      })}
     >
       {empty ? (
         <div className="sidebar-search-empty empty" data-open="">
@@ -334,16 +343,24 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
             const headerActive = headerIndex === activeIndex;
             const headerSelected = header.id === selectedId;
             return (
-              <div key={header.id} className="sidebar-search-group" data-search-section={header.section}>
+              <div
+                key={header.id}
+                className="sidebar-search-group"
+                {...marks({ "data-search-section": header.section })}
+              >
                 <button
                   type="button"
-                  role="option"
-                  aria-selected={headerActive}
                   className="sidebar-search-item sidebar-search-section"
-                  data-search-index={headerIndex}
-                  data-page-hit={header.id === "page:cloudModels" ? "cloudModels" : header.section}
-                  data-active={headerActive ? "" : undefined}
-                  data-selected-hit={headerSelected ? "" : undefined}
+                  {...marks({
+                    role: "option",
+                    "aria-selected": headerActive,
+                    "data-search-index": headerIndex,
+                    "data-page-hit": header.id === "page:cloudModels" ? "cloudModels" : header.section,
+                  })}
+                  {...marks({
+                    "data-active": headerActive ? "" : undefined,
+                    "data-selected-hit": headerSelected ? "" : undefined,
+                  })}
                   onMouseEnter={() => onHover(headerIndex)}
                   onClick={() => onSelect(header, headerIndex)}
                 >
@@ -359,13 +376,17 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
                     <button
                       key={item.id}
                       type="button"
-                      role="option"
-                      aria-selected={isActive}
                       className="sidebar-search-item sidebar-search-row"
-                      data-search-index={index}
-                      data-row-key={item.key}
-                      data-active={isActive ? "" : undefined}
-                      data-selected-hit={isSelected ? "" : undefined}
+                      {...marks({
+                        role: "option",
+                        "aria-selected": isActive,
+                        "data-search-index": index,
+                        "data-row-key": item.key,
+                      })}
+                      {...marks({
+                        "data-active": isActive ? "" : undefined,
+                        "data-selected-hit": isSelected ? "" : undefined,
+                      })}
                       onMouseEnter={() => onHover(index)}
                       onClick={() => onSelect(item, index)}
                     >
