@@ -20,6 +20,11 @@ import type { PrivacyPolicySection } from "./content";
 // Measured 2026-12-05: PostHog project "Discard client IP data" is off, so
 // PostHog stores the sender's IP with each event; Sentry "Prevent storing of
 // IP addresses" is off and Sentry derives country and city on every event.
+// Retention measured 2026-12-06 (section 7): PostHog billing /api/billing/
+// gives product analytics retention of 7 years on our plan and the project
+// sets no shorter window; Sentry /customers/manaflow/ gives errors 90 days,
+// spans 30 days (downsampled 396 days), logs 30 days; Axiom /v2/datasets gives
+// 30 days to 365 days per dataset, and no limit on some (cmux-cloud.ts).
 
 export const analyticsPrivacySectionId = "analytics";
 
@@ -86,7 +91,9 @@ export const analyticsPrivacySection: PrivacyPolicySection = {
     {
       heading: "7. How long we keep it",
       paragraphs: [
-        "Analytics events, with the IP address and approximate location stored with them, are kept for up to 24 months. Crash and error reports, and masked session replays from the iPhone and iPad app, are kept for up to 90 days. Request logs at our hosting, network, and security providers are kept for those providers' default retention period, after which they are deleted automatically.",
+        "Analytics events, with the IP address and approximate location stored with them: we have set no time limit of our own. PostHog keeps them for up to 7 years, the retention period of our plan with them, unless we delete them earlier or you ask us to.",
+        "Crash and error reports, and masked session replays from the iPhone and iPad app: up to 90 days at Sentry. Performance traces there: 30 days, and a sampled set for up to 13 months.",
+        "Request logs: our hosting, network, and security providers keep their own request logs for their standard period. Copies that we send to our log provider are kept for 30 days to 1 year, depending on the log, and some logs have no set time limit there and are kept until we delete them (see \"Retention and deletion\" in the cmux Cloud section).",
       ],
     },
   ],
