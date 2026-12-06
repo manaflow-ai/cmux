@@ -2,6 +2,7 @@
 // while it runs ("Reading Coordination hub"), once it is done ("Read Coordination hub") and when it
 // failed ("Couldn't read Coordination hub"). Every place that says a step takes its words from here,
 // so the row, its group and the running line never say one step two ways.
+import type { StringKey } from "../i18n";
 import type { McpAction } from "./mcpCalls";
 
 /// Which of a step's three forms a line says.
@@ -12,7 +13,7 @@ export type StepForm = "running" | "done" | "failed";
 export type StepAction = Exclude<McpAction, "message" | "call">;
 
 /// The string key of each action's three forms.
-export const STEP_WORDS: Readonly<Record<StepAction, Readonly<Record<StepForm, string>>>> = Object.freeze({
+export const STEP_WORDS: Readonly<Record<StepAction, Readonly<Record<StepForm, StringKey>>>> = Object.freeze({
   read: { running: "tools.mcp.read.running", done: "tools.mcp.read", failed: "tools.mcp.read.failed" },
   list: { running: "tools.mcp.list.running", done: "tools.mcp.list", failed: "tools.mcp.list.failed" },
   search: { running: "tools.mcp.search.running", done: "tools.mcp.search", failed: "tools.mcp.search.failed" },
@@ -30,6 +31,6 @@ export function stepForm(running: boolean, failed: boolean): StepForm {
 }
 
 /// The key of `action` in `form`.
-export function stepKey(action: StepAction, form: StepForm): string {
+export function stepKey(action: StepAction, form: StepForm): StringKey {
   return STEP_WORDS[action][form];
 }
