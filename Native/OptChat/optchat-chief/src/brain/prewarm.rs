@@ -36,6 +36,10 @@ impl Brain {
         let plain = match family {
             Family::Codex => self.settings.codex_preset.clone(),
             Family::Claude if default_family != family => self.settings.turn_preset.clone(),
+            // A turn that left the default harness's family gets that
+            // family's own preset: never Claude's, whose args and system
+            // prompt acpmux refuses on another harness.
+            Family::Other => self.settings.acp_preset.clone(),
             _ => None,
         };
         (cached, plain)

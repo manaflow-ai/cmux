@@ -435,13 +435,17 @@ pub fn subagent_claude_args() -> Vec<String> {
     vec!["--disallowedTools".to_owned(), denied.join(",")]
 }
 
-/// The turn preset's name: `optchat-chief-<home id>`, and
-/// `optchat-chief-codex-<home id>` for codex, so both can be installed and
-/// a turn can swap harness families (engine.rs).
+/// The turn preset's name: `optchat-chief-<home id>`,
+/// `optchat-chief-codex-<home id>` for codex, and
+/// `optchat-chief-acp-<home id>` for any other harness, so all can be
+/// installed and a turn can swap harness families (engine.rs). acpmux refuses
+/// Claude Code's preset `args` and `systemPrompt` on any other harness, so
+/// another family's preset never shares Claude's name and fields.
 pub fn turn_preset_name(home: &std::path::Path, family: Family) -> String {
     match family {
         Family::Codex => format!("optchat-chief-codex-{}", crate::paths::home_id(home)),
-        _ => format!("optchat-chief-{}", crate::paths::home_id(home)),
+        Family::Other => format!("optchat-chief-acp-{}", crate::paths::home_id(home)),
+        Family::Claude => format!("optchat-chief-{}", crate::paths::home_id(home)),
     }
 }
 
@@ -1188,24 +1192,35 @@ fn start(
         preset.env.extend(pinned.clone());
     }
     let claude_preset_name = turn_preset_name(home, Family::Claude);
-    // The other family's turn preset, for a swap between turns.
-    let other_family = if family == Family::Codex {
-        Family::Claude
-    } else {
-        Family::Codex
+    // Every other family's turn preset, for a swap between turns: a turn on
+    // another harness starts from its own family's preset and never reads
+    // Claude Code's `args` or system prompt (acpmux refuses both on another
+    // harness: "only Claude Code harnesses take preset args").
+    let mut other_presets = Vec::new();
+    for other_family in [Family::Claude, Family::Codex, Family::Other] {
+        if other_family == family {
+            continue;
+        }
+        let Some(name) = first_of(other_family) else {
+            continue;
+        };
+        let profile = profiles_by_name.get(&name).cloned().unwrap_or(name);
+        if let Some(mut other) =
+            turn_preset(paths, home, &profile, other_family, isolate, &claude_text)
+        {
+            other.env.extend(pinned.clone());
+            other_presets.push(other);
+        }
+    }
+    let installed = |name: &str| {
+        preset.as_ref().is_some_and(|p| p.name == name)
+            || other_presets.iter().any(|p| p.name == name)
     };
-    let other_preset = first_of(other_family)
-        .map(|h| profiles_by_name.get(&h).cloned().unwrap_or(h))
-        .and_then(|p| turn_preset(paths, home, &p, other_family, isolate, &claude_text))
-        .map(|mut p| {
-            p.env.extend(pinned.clone());
-            p
-        });
-    let claude_installed =
-        family == Family::Claude || (other_family == Family::Claude && other_preset.is_some());
-    let codex_preset = (family == Family::Codex
-        || (other_family == Family::Codex && other_preset.is_some()))
-    .then(|| turn_preset_name(home, Family::Codex));
+    let claude_installed = installed(&claude_preset_name);
+    let codex_preset = installed(&turn_preset_name(home, Family::Codex))
+        .then(|| turn_preset_name(home, Family::Codex));
+    let acp_preset = installed(&turn_preset_name(home, Family::Other))
+        .then(|| turn_preset_name(home, Family::Other));
     if codex_preset.is_some() || compactor_family == Family::Codex {
         trace_codex(paths, &trace, &log);
     }
@@ -1297,9 +1312,7 @@ fn start(
             required.push(sub_preset(name, &profile, sub_other, &other_text));
         }
     }
-    if let Some(other) = other_preset {
-        required.push(other);
-    }
+    required.extend(other_presets);
     // Each installed brain's turn preset: the Chief's own home for it, cmux's Chief tools only.
     let mut brains = crate::brain_home::BrainTurns {
         root: Some(paths.root.clone()),
@@ -2080,6 +2093,7 @@ fn start(
         engine_file: Some(crate::engine::path(home)),
         families,
         codex_preset,
+        acp_preset,
         brains,
         settings_file: paths.root.join("settings.json"),
         trace_dir: Some(paths.root.join("traces")),
