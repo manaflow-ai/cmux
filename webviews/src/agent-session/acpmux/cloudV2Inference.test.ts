@@ -141,7 +141,7 @@ test("the picker lists the included models under their provider's own entry, fir
     id: "particle",
     name: "Particle",
     // The provider's brand under an id no harness can have (shared/harnessIcons.ts providerMarkId).
-    mark: "provider:particle",
+    mark: "provider:cmux",
     pickable: true,
     models: [
       // The row carries the offer's reasoning levels and default: the picker's Reasoning column lists them, since the
@@ -459,7 +459,7 @@ test("a New Tab's Ask row names an included model's provider and its mark; any o
   const said = four();
   expect(includedAsk(said, true, "claude", "particle-ai/particle-1")).toEqual({
     agent: "Particle",
-    mark: "provider:particle",
+    mark: "provider:cmux",
     model: "Particle-1",
   });
   // The row's own name inside its provider's entry, without the provider again.

@@ -9,7 +9,7 @@ type Props = HintProps & { docked?: boolean };
 
 const onSeeHow = () => undefined;
 const onClose = () => undefined;
-const mark = providerMarkId("particle");
+const mark = providerMarkId("cmux");
 
 /// The hint as a chat pane stacks it: in the dock, over the composer, whose column the pane's own rules give
 /// (styles.css `.acpmux-composer`, bottomStack.css `.acpmux-dock`). The block under it stands where the composer

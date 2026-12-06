@@ -52,8 +52,9 @@ function markOf(raw: string): string | undefined {
   if (/^(?:meta|meta-llama|llama|muse)(?:$|-)/.test(id)) return "meta";
   if (/^(?:xai|x-ai|grok)(?:$|-)/.test(id)) return "grok";
   if (/^(?:moonshotai|moonshot|kimi)(?:$|-)/.test(id)) return "kimi";
-  // Never the bare id: a person's own harness may be named "particle" (shared/harnessIcons.ts providerMarkId).
-  if (/^particle(?:$|-)/.test(id)) return providerMarkId("particle");
+  // The model cmux includes with a plan draws cmux's mark, as its picker entry does (cloudV2Inference.ts
+  // INCLUDED_MARK). Never a bare id: a person's own harness may carry it (shared/harnessIcons.ts providerMarkId).
+  if (/^particle(?:$|-)/.test(id)) return providerMarkId("cmux");
   return undefined;
 }
 

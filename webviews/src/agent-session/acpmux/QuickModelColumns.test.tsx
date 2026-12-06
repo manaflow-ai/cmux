@@ -1780,7 +1780,7 @@ test("harness install/setup strip sits in the models column, not above the left 
 const particle: QuickFamily = {
   id: "particle",
   name: "Particle",
-  mark: "provider:particle",
+  mark: "provider:cmux",
   accountName: "Included with your plan",
   models: [
     { ...model("particle", "Particle-1"), tag: "Included · ZDR" },

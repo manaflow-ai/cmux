@@ -700,6 +700,73 @@
       }
     },
     {
+      "id": "cmux",
+      "name": "cmux",
+      "owner": "Manaflow",
+      "kind": "mark",
+      "color": {
+        "tone": "#2D8CFF",
+        "overlays": [
+          {
+            "x1": 19,
+            "y1": 63,
+            "x2": 107,
+            "y2": 63,
+            "stops": [
+              [
+                0,
+                "#12C7F5",
+                1
+              ],
+              [
+                0.52,
+                "#12C7F5",
+                0
+              ]
+            ]
+          },
+          {
+            "x1": 19,
+            "y1": 63,
+            "x2": 107,
+            "y2": 63,
+            "stops": [
+              [
+                0.52,
+                "#6C5CFF",
+                0
+              ],
+              [
+                1,
+                "#6C5CFF",
+                1
+              ]
+            ]
+          }
+        ]
+      },
+      "source": {
+        "url": "https://github.com/manaflow-ai/cmux/blob/main/web/public/cmux-icon.svg",
+        "file": "cmux web/public/cmux-icon.svg: the chevron path only (the white tile and its shadow are dropped); view box cropped to a square around the chevron. Its blue-to-violet gradient is the icon's own.",
+        "license": "cmux's own artwork (this repository); trademark of Manaflow."
+      },
+      "import": {
+        "fetch": {
+          "url": "https://raw.githubusercontent.com/manaflow-ai/cmux/main/web/public/cmux-icon.svg"
+        },
+        "paths": [
+          {
+            "from": [
+              0
+            ]
+          }
+        ],
+        "viewBox": "0 0 126 126",
+        "transform": "translate(-72 -65)",
+        "precision": 2
+      }
+    },
+    {
       "id": "meta",
       "name": "Meta",
       "owner": "Meta Platforms",

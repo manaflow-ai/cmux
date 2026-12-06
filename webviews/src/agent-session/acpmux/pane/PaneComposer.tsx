@@ -1,7 +1,6 @@
 // AcpmuxPane's composer tree (RFD 0046 step 2.2): bottom-stack notices, hat and composer, or a subagent pane's
 // composer. A plain render function called inline, so no component boundary; hooks stay in AcpmuxPane, no state here.
-import { cloudInference, includedEntryId, includedOffer, useCloudInference } from "../cloudV2Inference";
-import { providerMarkId } from "../../shared/harnessIcons";
+import { cloudInference, INCLUDED_MARK, includedOffer, useCloudInference } from "../cloudV2Inference";
 import { IncludedZdrHint } from "../IncludedZdrHint";
 import { includedZdrHint } from "../includedZdrHintModel";
 import { CloudLimitActions } from "../CloudLimitActions";
@@ -707,7 +706,7 @@ export function drawPaneComposer({
     (snapshot.summary ? chatOnThisMac(snapshot.summary, snapshot.peerKinds, chatPlace(snapshot)) : !onOtherMachine);
   // The hint's mark: the provider of the plan's included models (the row is about them), as the picker draws it.
   const includedProvider = includedOffer(useCloudInference())?.provider;
-  const includedZdrMark = includedProvider ? providerMarkId(includedEntryId(includedProvider)) : undefined;
+  const includedZdrMark = includedProvider ? INCLUDED_MARK : undefined;
   const shownComputerUseAsk = computerUseAsked === computerUsePlace ? computerUseAsk : undefined;
   return (
     (readOnlySubagent || !reviewing) && (

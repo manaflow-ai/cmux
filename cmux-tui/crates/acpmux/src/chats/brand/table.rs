@@ -22,6 +22,7 @@ pub(super) const LOOKUP: &[(&str, Option<&str>)] = &[
     ("claude_code", Some("claude")),
     ("claudecode", Some("claude")),
     ("cloudflare", Some("cloudflare")),
+    ("cmux", Some("cmux")),
     ("codebuddy", Some("codebuddy")),
     ("codex", Some("openai")),
     ("codex-acp", Some("openai")),
