@@ -12,6 +12,9 @@ public struct TerminalFindOptions: Sendable, Equatable {
         self.wholeWord = wholeWord
         self.regex = regex
     }
+
+    /// No toggle is on: Ghostty's own search finds the same matches (a literal, any case).
+    public var isPlain: Bool { !caseSensitive && !wholeWord && !regex }
 }
 
 /// One hit in a terminal's whole history, as the daemon's `terminal-find` reports it.
