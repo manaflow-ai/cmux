@@ -15,7 +15,8 @@ import XCTest
 ///   answers (Aziz's iPhone, 2026-12-05, Workspaces: "it also gets stuck on spinning every time") ends
 ///   there too, the read carrying on unseen;
 /// - once done, the rows are back where they were and stay there: the slot never opens again without
-///   a new pull.
+///   a new pull. On Home a read still out after the wheel speaks in its toast ("Reconnecting…", as a read
+///   with no pull does), which takes its room above the rows until the read answers: the rows rest under it.
 /// Frames of each moment are attached; the run's video is the frame-by-frame proof.
 final class PullToRefreshSlotUITests: XCTestCase {
     override func setUp() {
@@ -64,7 +65,7 @@ final class PullToRefreshSlotUITests: XCTestCase {
         let row = app.buttons[rows == nil ? "home.row.stress-4" : "home.row.stress-0"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 30), "Home's rows\n\(app.debugDescription)")
         let name = "home\(rows.map { "-\($0)row" } ?? "")\(demo == "home-pull-refresh" ? "" : "-linkdown")\(fetch > 60 ? "-noanswer" : "")-\(mode)"
-        pull(app, row: row, name: name, fetch: fetch, start: CGVector(dx: 0.33, dy: 0.25))
+        pull(app, row: row, name: name, fetch: fetch, start: CGVector(dx: 0.33, dy: 0.25), home: true)
     }
 
     @MainActor
@@ -96,7 +97,7 @@ final class PullToRefreshSlotUITests: XCTestCase {
     /// A short pull first opens the search drawer above the rows (it stays open, as on a phone), which
     /// is where the rows rest; then a full pull, held, and let go.
     @MainActor
-    private func pull(_ app: XCUIApplication, row: XCUIElement, name: String, fetch: Double, start: CGVector) {
+    private func pull(_ app: XCUIApplication, row: XCUIElement, name: String, fetch: Double, start: CGVector, home: Bool = false) {
         sleep(1)
         attach(app, "\(name)-1-idle")
         let top = row.frame.minY
@@ -109,6 +110,15 @@ final class PullToRefreshSlotUITests: XCTestCase {
         XCTAssertLessThan(rest - top, 140, "\(name): a short pull refreshed (the rows stayed \(rest - top) pt down)")
         let before = ledger(app)
         XCTAssertEqual(before.began, 0, "\(name): a short pull refreshed; \(before)")
+        // The top toast's room at rest (a dropped link's "Offline"), to tell its room from the slot later.
+        let roomAtRest = bannerRoom(app)
+        // How far the rows are from where they rest, the toast's room counted: 0 at rest, under a toast that
+        // came (or without one that went) too. The slot's 60 pt never reads as the toast's room (52 pt).
+        let offRest = { () -> CGFloat in
+            let moved = row.frame.minY - rest
+            let room = self.bannerRoom(app) - roomAtRest
+            return abs(moved - room) < abs(moved) ? moved - room : moved
+        }
 
         // Top of the list to the bottom of the screen. A read that answers at once is pulled fast, so the
         // finger lifts before the refresh's own minimum (as a person's does) and Mail's hold shows.
@@ -137,11 +147,18 @@ final class PullToRefreshSlotUITests: XCTestCase {
         // Never past the deadline, 2 s after the lift, whatever the read does. The wheel's own end (its
         // trace's `E`), not the read's: a read that never answers never counts as ended.
         let ended = waitUntil(timeout: 8) { self.ledger(app).liftToEndMs >= 0 }
-        let back = waitUntil(timeout: 5) { abs(row.frame.minY - rest) < 2 }
+        // Home: once the wheel has gone with its read still out, the toast says "Reconnecting…" (as a read with
+        // no pull does) and takes its room above the rows; it goes when the read answers. A read that answers
+        // is waited for, so the watch below sees no toast come or go; one that never does keeps it.
+        if home, fetch <= 60 {
+            _ = waitUntil(timeout: fetch + 5) { self.homeReading(app) == false }
+            sleep(1)
+        }
+        let back = waitUntil(timeout: 5) { abs(offRest()) < 2 }
         // At rest it stays: the slot never opens again without a new pull (a 2 s watch).
         var afterwards: [CGFloat] = []
         let watched = Date()
-        while Date().timeIntervalSince(watched) < 2 { afterwards.append(row.frame.minY - rest) }
+        while Date().timeIntervalSince(watched) < 2 { afterwards.append(offRest()) }
         let after = ledger(app)
         attach(app, "\(name)-3-done")
         // The record first, so a failing run keeps the wheel's trace.
@@ -186,7 +203,7 @@ final class PullToRefreshSlotUITests: XCTestCase {
         if fetch > 60 {
             XCTAssertLessThan(after.lastTurnMs, 10_000, "\(name): the wheel waited for a read that never answered; \(after)")
         }
-        XCTAssertLessThan(abs(row.frame.minY - rest), 2, "\(name): the rows did not go back where they rest")
+        XCTAssertLessThan(abs(offRest()), 2, "\(name): the rows did not go back where they rest")
         for (index, moved) in afterwards.enumerated() where abs(moved) >= 2 {
             XCTFail("\(name): after the refresh, sample \(index) had the rows \(moved) pt from where they rest: the slot opened "
                 + "again with no pull; samples \(afterwards); \(after)")
@@ -240,6 +257,23 @@ final class PullToRefreshSlotUITests: XCTestCase {
     private func ledger(_ app: XCUIApplication) -> Ledger {
         let element = app.descendants(matching: .any)["refresh.ledger"]
         return Ledger(element.exists ? (element.value as? String ?? "") : "")
+    }
+
+    /// The room the top connection toast takes above the rows now: its capsule and 8 pt above and below
+    /// (`BannerHost`), none without one.
+    @MainActor
+    private func bannerRoom(_ app: XCUIApplication) -> CGFloat {
+        let banner = app.descendants(matching: .any).matching(identifier: "connection.banner").firstMatch
+        return banner.exists ? banner.frame.height + 16 : 0
+    }
+
+    /// Home's pull probe: whether the refresh's read is still out (nil without the readout).
+    @MainActor
+    private func homeReading(_ app: XCUIApplication) -> Bool? {
+        let element = app.descendants(matching: .any)["list.pullToRefresh.readout"]
+        guard element.exists, let value = element.value as? String else { return nil }
+        if value.contains("reading=true") { return true }
+        return value.contains("reading=false") ? false : nil
     }
 
     @MainActor

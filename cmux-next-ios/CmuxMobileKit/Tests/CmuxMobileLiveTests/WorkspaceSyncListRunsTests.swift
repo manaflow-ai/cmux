@@ -4,7 +4,7 @@ import Testing
 @testable import CmuxMobileLive
 
 /// The Workspaces list's lists coalesce (``ListRuns``): a caller waits for at most the list out and one
-/// more, the lists asked for while one is out share one more. Before,
+/// more, the lists asked for while one is out share one more, and a pull joins a list already out. Before,
 /// every caller waited for the refresh task's whole chain, and every list asked for while another was out
 /// (chats, creation, arrangement) added one to it, so Workspaces' pull to refresh on a busy Mac waited
 /// tens of seconds (Aziz's iPhone, 2026-12-05: "it also gets stuck on spinning every time").
@@ -99,6 +99,34 @@ import Testing
         await settle()
         #expect(pace.lists("m") - asked == 2, "\(pace.lists("m") - asked) lists for 21 callers")
         #expect(pace.held("m") == 0)
+        await sync.unbind()
+    }
+
+    /// Pull to refresh joins a list already out (`refresh(joining:)`): ten pulls while one is out add no
+    /// list and return with it. The events after that list's position keep the rows current.
+    @Test func pullsJoinAListAlreadyOut() async {
+        let (sync, pace) = await boundSync()
+        let asked = pace.lists("m")
+        let calls = Calls()
+        Task { await sync.refresh() }
+        await until { pace.held("m") == 1 }
+        for index in 0..<10 {
+            Task {
+                calls.asking += 1
+                await sync.refresh(joining: true)
+                calls.returned[index] = pace.lists("m") - asked
+            }
+        }
+        await until { calls.asking == 10 }
+        pace.release("m")
+        await until { calls.returned.count == 10 }
+        await settle()
+        #expect(pace.lists("m") - asked == 1, "pulls that joined a list out asked for \(pace.lists("m") - asked - 1) more")
+        #expect(calls.returned.values.allSatisfy { $0 == 1 })
+        // With nothing out, a pull lists.
+        pace.set(.now, for: "m")
+        await sync.refresh(joining: true)
+        #expect(pace.lists("m") - asked == 2)
         await sync.unbind()
     }
 
