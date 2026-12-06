@@ -204,6 +204,8 @@ final class InActionWorkspacesCaptureUITests: InActionCaptureCase {
             Scene(id: "sidebar-teams-loading", args: Self.list + ["-cmux-mobile-sidebar-open"], faults: "teams.load=hang",
                   expectID: "sidebar.teams.loading"),
             Scene(id: "sidebar-no-teams", args: Self.list + ["-cmux-mobile-sidebar-open"], faults: "teams.load=empty", expect: "No teams"),
+            Scene(id: "user-facing-generic", args: Self.list, faults: "agents.catalog=raw",
+                  reach: { app in C.tap(C.any(app, "workspaces.newTask"), "New Task", timeout: 30) }, expect: "Something went wrong", timeout: 15),
             Scene(id: "sidebar-invite-fetching", args: Self.list + ["-cmux-mobile-sidebar-open"], faults: "invite.link=slow",
                   reach: { app in C.steps([{ C.tap(C.any(app, "sidebar.invite"), "Invite") }, { C.pause(1.2); return nil }]) }, hold: 0),
         ])

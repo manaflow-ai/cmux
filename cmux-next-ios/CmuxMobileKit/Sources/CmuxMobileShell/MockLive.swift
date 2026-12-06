@@ -70,7 +70,7 @@ enum MockLive {
     }
 
     /// The team's Macs as the service lists them.
-    static func macs() -> [LiveAPI.Mac] {
+    nonisolated static func macs() -> [LiveAPI.Mac] {
         let fault = MockFaults.mode("macs")
         if fault == "none" { return [] }
         let hourAgo = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-2 * 3_600))
@@ -107,7 +107,7 @@ final class MockLiveService: URLProtocol, @unchecked Sendable {
         }
         let path = request.url?.path() ?? ""
         let method = request.httpMethod ?? "GET"
-        let macs = (try? JSONEncoder().encode(MainActor.assumeIsolated { MockLive.macs() })).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+        let macs = (try? JSONEncoder().encode(MockLive.macs())).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
         switch (method, path) {
         case ("POST", let p) where p.hasSuffix("/me/bootstrap"):
             reply(200, #"{"devices":[],"macs":{"macs":\#(macs)},"myMacs":{"macs":\#(macs)}}"#)

@@ -1194,6 +1194,11 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     public var catalogOverride: AgentCatalog?
 
     public func agentCatalog(on macID: String) async throws -> AgentCatalog {
+        // In-action states report: `agents.catalog=raw`, the read fails with an error that has no sentence of its own.
+        if MockFaults.mode("agents.catalog") == "raw" {
+            try await Task.sleep(for: .milliseconds(600))
+            throw RawMockFault()
+        }
         if let catalogOverride { return catalogOverride }
         switch catalogMode {
         case .normal: break
@@ -1455,6 +1460,9 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     public var failNextKind: WorkspaceCreationError.Kind?
     nonisolated(unsafe) static var faultSpent = false
 }
+
+/// An error with no sentence of its own (in-action states report, `agents.catalog=raw`).
+struct RawMockFault: Error {}
 
 /// Toggle Terminal and Chat on mock data (`CMUX_MOBILE_MOCK_TERMINAL_AGENTS=1` lists terminals
 /// running Claude Code and Codex): the Mac's View Only chat opens at once, and what the phone
