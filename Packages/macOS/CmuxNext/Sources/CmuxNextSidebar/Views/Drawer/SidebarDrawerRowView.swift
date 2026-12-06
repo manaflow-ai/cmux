@@ -26,7 +26,7 @@ final class SidebarDrawerRowView: NSView {
     private var isHovered = false { didSet { if oldValue != isHovered { needsLayout = true; needsDisplay = true } } }
     private var isPressed = false { didSet { if oldValue != isPressed { needsDisplay = true } } }
 
-    init(item: SidebarDrawerItem) {
+    init(item: SidebarDrawerItem, now: Date = Date()) {
         self.item = item
         super.init(frame: .zero)
         wantsLayer = true
@@ -53,9 +53,9 @@ final class SidebarDrawerRowView: NSView {
             self.onAction?(.answer(sessionID: self.item.targetID, requestID: request, allow: allow))
         }
         setAccessibilityElement(true)
-        setAccessibilityRole(.button)
+        setAccessibilityRole(.group)
         pointerHover = PointerHover(self) { [weak self] hovering in self?.isHovered = hovering }
-        configure(item, now: Date())
+        configure(item, now: now)
     }
 
     @available(*, unavailable)
@@ -112,7 +112,7 @@ final class SidebarDrawerRowView: NSView {
         let local = superview.map { convert(point, from: $0) } ?? point
         guard bounds.contains(local) else { return nil }
         for button in [markReadButton, restoreButton] where !button.isHidden && button.frame.contains(local) {
-            return button.hitTest(convert(local, to: button)) ?? button
+            return button.hitTest(local) ?? button
         }
         if !answers.isHidden {
             let inAnswers = answers.convert(local, from: self)
@@ -136,7 +136,12 @@ final class SidebarDrawerRowView: NSView {
             ageLabel.textColor = Palette.textTertiary
             subtitleLabel.textColor = Palette.textTertiary
             previewLabel.textColor = Palette.textSecondary
-            stateChip.textColor = Self.chipColor(for: item)
+            stateChip.textColor = switch item.state {
+            case .needsYou: Palette.attention
+            case .failed, .ciFailing: Palette.danger
+            case .unread: Palette.notificationBlue
+            case .working, .idle, .archived: Palette.textTertiary
+            }
             unreadDot.backgroundColor = Palette.notificationBlue.cgColor
             if hasBrandMark {
                 iconView.contentTintColor = Palette.textPrimary
@@ -254,6 +259,11 @@ final class SidebarDrawerRowView: NSView {
         onAction?(.open(item))
     }
 
+    override func accessibilityPerformPress() -> Bool {
+        onAction?(.open(item))
+        return true
+    }
+
     private static func chipText(for item: SidebarDrawerItem) -> String? {
         switch item.state {
         case .needsYou: Strings.priorityNeedsYou
@@ -263,15 +273,6 @@ final class SidebarDrawerRowView: NSView {
         case .unread: item.kind == .terminal ? Strings.drawerKindTerminal : Strings.priorityDone
         case .idle: item.kind == .terminal ? Strings.drawerKindTerminal : nil
         case .archived: Strings.drawerSectionArchived
-        }
-    }
-
-    private static func chipColor(for item: SidebarDrawerItem) -> NSColor {
-        switch item.state {
-        case .needsYou: Palette.attention
-        case .failed, .ciFailing: Palette.danger
-        case .unread: Palette.notificationBlue
-        case .working, .idle, .archived: Palette.textTertiary
         }
     }
 

@@ -7,6 +7,7 @@ import QuartzCore
 /// grouped scrollable item list, and empty state.
 final class SidebarDrawerDetailView: NSView, NSTextFieldDelegate {
     var onAction: ((SidebarDrawerAction) -> Void)?
+    var onClose: (() -> Void)?
     var onHorizontalScroll: ((ProfileSwipeTracker.Phase, CGFloat, TimeInterval) -> Void)? {
         get { scrollView.onHorizontalScroll }
         set { scrollView.onHorizontalScroll = newValue }
@@ -27,7 +28,7 @@ final class SidebarDrawerDetailView: NSView, NSTextFieldDelegate {
     private let searchBox = NSView()
     private let searchIcon = DecorativeImageView()
     private let searchField = NSTextField()
-    private let clearSearchButton = SidebarIconButton(symbol: "xmark.circle.fill", label: Strings.priorityFilterAll)
+    private let clearSearchButton = SidebarIconButton(symbol: "xmark.circle.fill", label: Strings.drawerClearSearch)
     private let filterRow = NSView()
     private var filterChips: [SidebarDrawerFilterChip] = []
     private let scrollView = SidebarScrollView()
@@ -94,8 +95,10 @@ final class SidebarDrawerDetailView: NSView, NSTextFieldDelegate {
 
     func show(mode: SidebarDrawerMode, content: SidebarDrawerContent) {
         let modeChanged = self.mode != mode
+        let itemsChanged = self.content.items(for: mode) != content.items(for: mode)
         self.mode = mode
         self.content = content
+        guard modeChanged || itemsChanged else { return }
         if modeChanged {
             activeFilter = .all
             searchQuery = ""
@@ -129,6 +132,18 @@ final class SidebarDrawerDetailView: NSView, NSTextFieldDelegate {
         searchQuery = searchField.stringValue
         clearSearchButton.isHidden = searchQuery.isEmpty
         reloadList()
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if !clearSearchIfNeeded() { onClose?() }
+            return true
+        }
+        return false
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if !clearSearchIfNeeded() { onClose?() }
     }
 
     private func rebuildFilterChips() {
@@ -173,8 +188,7 @@ final class SidebarDrawerDetailView: NSView, NSTextFieldDelegate {
             documentView.addSubview(header)
             sectionHeaders.append(header)
             for item in section.items {
-                let row = SidebarDrawerRowView(item: item)
-                row.configure(item, now: now)
+                let row = SidebarDrawerRowView(item: item, now: now)
                 row.onAction = { [weak self] action in self?.onAction?(action) }
                 documentView.addSubview(row)
                 rowViews.append(row)
@@ -260,7 +274,7 @@ final class SidebarDrawerDetailView: NSView, NSTextFieldDelegate {
         var y = titlebarHeight + Metrics.space2
         let headerH: CGFloat = 24
         let titleW = ceil(headerTitle.naturalSize.width)
-        headerTitle.frame = NSRect(x: pad, y: y, width: min(titleW, innerW - 48), height: headerH)
+        headerTitle.frame = NSRect(x: pad, y: y, width: max(0, min(titleW, innerW - 48)), height: headerH)
         let countW = ceil(countLabel.naturalSize.width)
         countLabel.frame = NSRect(x: headerTitle.frame.maxX + Metrics.space2, y: y + 4, width: countW, height: 16)
         if !markAllButton.isHidden {
@@ -282,9 +296,13 @@ final class SidebarDrawerDetailView: NSView, NSTextFieldDelegate {
         if !filterRow.isHidden {
             let chipH: CGFloat = 22
             filterRow.frame = NSRect(x: pad, y: y, width: innerW, height: chipH)
+            let natural = filterChips.map(\.naturalWidth)
+            let gaps = Metrics.space1 * CGFloat(max(0, filterChips.count - 1))
+            let room = max(0, innerW - gaps)
+            let fits = natural.reduce(0, +) <= room
             var chipX: CGFloat = 0
-            for chip in filterChips {
-                let chipW = chip.naturalWidth
+            for (chip, width) in zip(filterChips, natural) {
+                let chipW = fits ? width : (filterChips.isEmpty ? 0 : room / CGFloat(filterChips.count))
                 chip.frame = NSRect(x: chipX, y: 0, width: chipW, height: chipH)
                 chipX += chipW + Metrics.space1
             }
@@ -294,6 +312,7 @@ final class SidebarDrawerDetailView: NSView, NSTextFieldDelegate {
         let listFrame = NSRect(x: 0, y: y, width: b.width, height: max(0, b.height - y))
         edgeFade.frame = listFrame
         emptyContainer.frame = listFrame
+        edgeFade.layoutSubtreeIfNeeded()
         layoutDocument(width: listFrame.width)
         layoutEmpty(in: listFrame.size)
         scrollView.tile()

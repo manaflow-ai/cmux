@@ -15,11 +15,13 @@ public final class SidebarDrawerFeed {
     public struct MachineStore {
         public var id: String
         public var name: String?
+        public var machineID: String?
         public var store: DaemonStore
 
-        public init(id: String, name: String?, store: DaemonStore) {
+        public init(id: String, name: String?, machineID: String? = nil, store: DaemonStore) {
             self.id = id
             self.name = name
+            self.machineID = machineID
             self.store = store
         }
     }
@@ -29,15 +31,15 @@ public final class SidebarDrawerFeed {
         public var localStore: @MainActor () -> DaemonStore?
         public var openAgent: @MainActor (AgentActivityLane) -> Void
         public var openAgentSession: @MainActor (String) -> Void
-        public var openTerminal: @MainActor (_ tabID: String) -> Void
-        public var markTerminalRead: @MainActor (_ tabID: String) -> Void
+        public var openTerminal: @MainActor (_ tabID: String, _ machineID: String?) -> Void
+        public var markTerminalRead: @MainActor (_ tabID: String, _ machineID: String?) -> Void
         public var selectWorkspace: @MainActor (SidebarWorkspaceID) -> Void
 
         public init(localStore: @escaping @MainActor () -> DaemonStore?,
                     openAgent: @escaping @MainActor (AgentActivityLane) -> Void,
                     openAgentSession: @escaping @MainActor (String) -> Void,
-                    openTerminal: @escaping @MainActor (_ tabID: String) -> Void,
-                    markTerminalRead: @escaping @MainActor (_ tabID: String) -> Void,
+                    openTerminal: @escaping @MainActor (_ tabID: String, _ machineID: String?) -> Void,
+                    markTerminalRead: @escaping @MainActor (_ tabID: String, _ machineID: String?) -> Void,
                     selectWorkspace: @escaping @MainActor (SidebarWorkspaceID) -> Void) {
             self.localStore = localStore
             self.openAgent = openAgent
@@ -48,10 +50,16 @@ public final class SidebarDrawerFeed {
         }
     }
 
+    @Observable @MainActor
+    private final class PatchRevision {
+        var count: UInt64 = 0
+    }
+
     private let hooks: Hooks
     private let chats: AgentPriorityChats
     private weak var model: SidebarModel?
     private var approvals: SidebarApprovals?
+    private let patchRevision = PatchRevision()
 
     public init(hooks: Hooks, chats: AgentPriorityChats = .app) {
         self.hooks = hooks
@@ -63,8 +71,15 @@ public final class SidebarDrawerFeed {
         self.model = model
         self.approvals = approvals
         model.drawer.onAction = { [weak self] action in self?.perform(action) }
+        approvals?.extraEnabled = { [weak model] in model?.drawer.isOpen == true }
+        let prevPatch = model.onRowsPatched
+        let revision = patchRevision
+        model.onRowsPatched = { rows in
+            prevPatch?(rows)
+            revision.count &+= 1
+        }
         // task-owner: SidebarBridge (cancelled on window teardown); event-driven via ObservationStream.
-        let feed = Task { [self, weak model] in
+        return Task { [self, weak model] in
             for await content in ObservationStream({ [weak model] () -> SidebarDrawerContent in
                 guard let model else { return SidebarDrawerContent() }
                 return self.buildContent(model: model)
@@ -74,12 +89,10 @@ public final class SidebarDrawerFeed {
                 }
             }
         }
-        guard let approvals else { return feed }
-        let approvalsTask = approvals.followLanes(extraEnabled: { [weak model] in model?.drawer.isOpen == true })
-        return feed.cancelling(approvalsTask)
     }
 
     private func buildContent(model: SidebarModel) -> SidebarDrawerContent {
+        _ = patchRevision.count
         let now = Date()
         let snapshot = chats.snapshot()
         let lanesByID = Dictionary(snapshot.lanes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -148,10 +161,11 @@ public final class SidebarDrawerFeed {
     private func collectTerminalItems() -> [SidebarDrawerItem] {
         var stores: [MachineStore] = []
         if let local = hooks.localStore() {
-            stores.append(MachineStore(id: "local", name: nil, store: local))
+            stores.append(MachineStore(id: "local", name: nil, machineID: nil, store: local))
         }
         for remote in chats.machines.remote() {
-            stores.append(MachineStore(id: remote.name ?? "remote", name: remote.name, store: remote.store))
+            let uniqueID = remote.machineID ?? "remote-\(ObjectIdentifier(remote.store).hashValue)"
+            stores.append(MachineStore(id: uniqueID, name: remote.name, machineID: remote.machineID, store: remote.store))
         }
         var result: [SidebarDrawerItem] = []
         for machine in stores {
@@ -200,8 +214,8 @@ public final class SidebarDrawerFeed {
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
         let preview = tab.attention?.reason ?? noticeText ?? tab.agent?.agent
-        let ms = tab.attention?.atMs ?? tab.notification?.createdAtMs ?? tab.agent?.updatedAtMs
-        let timestamp = ms.map { Date(timeIntervalSince1970: Double($0) / 1000) }
+        let rawMs = tab.attention?.atMs ?? tab.notification?.createdAtMs ?? tab.agent?.updatedAtMs
+        let timestamp = rawMs.flatMap { $0 > 0 ? Date(timeIntervalSince1970: Double($0) / 1000) : nil }
         let unread = tab.hasUnread || tab.markedUnread || hasAttention
         return SidebarDrawerItem(
             id: "terminal:\(machine.id):\(tab.id)", kind: .terminal, title: rawTitle,
@@ -209,7 +223,7 @@ public final class SidebarDrawerFeed {
             state: state, unread: unread, timestamp: timestamp,
             brand: tab.agent.flatMap { SidebarItemInfo.agentBrand(forHarness: $0.agent) },
             agentColor: nil, sectionKey: sectionKey, answerRequest: nil,
-            canMarkRead: unread && !hasAttention, targetID: tab.id, machineID: machine.id
+            canMarkRead: unread && !hasAttention, targetID: tab.id, machineID: machine.machineID
         )
     }
 
@@ -242,7 +256,7 @@ public final class SidebarDrawerFeed {
             case .agent:
                 if let lane = chats.lane(item.targetID) { hooks.openAgent(lane) } else { hooks.openAgentSession(item.targetID) }
             case .terminal:
-                hooks.openTerminal(item.targetID)
+                hooks.openTerminal(item.targetID, item.machineID)
             case .workspace:
                 hooks.selectWorkspace(SidebarWorkspaceID(item.targetID))
             case .archivedChat:
@@ -253,7 +267,7 @@ public final class SidebarDrawerFeed {
             case .agent:
                 _ = chats.markRead(item.targetID)
             case .terminal:
-                hooks.markTerminalRead(item.targetID)
+                hooks.markTerminalRead(item.targetID, item.machineID)
             case .workspace, .archivedChat:
                 break
             }

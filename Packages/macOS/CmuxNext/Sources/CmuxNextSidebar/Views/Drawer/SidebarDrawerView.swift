@@ -11,7 +11,10 @@ public final class SidebarDrawerView: NSView {
 
     public var onClose: (() -> Void)? {
         get { railView.onClose }
-        set { railView.onClose = newValue }
+        set {
+            railView.onClose = newValue
+            detailView.onClose = newValue
+        }
     }
 
     public var onAction: ((SidebarDrawerAction) -> Void)? {
@@ -37,11 +40,17 @@ public final class SidebarDrawerView: NSView {
 
     /// Side the sidebar sits on: on a right-hand sidebar, the rail mirrors to the trailing edge.
     public var side: SidebarSide = .left {
-        didSet { if oldValue != side { needsLayout = true } }
+        didSet {
+            guard oldValue != side else { return }
+            railView.side = side
+            needsLayout = true
+        }
     }
 
     let railView = SidebarDrawerRailView()
     let detailView = SidebarDrawerDetailView()
+    private var swipeTracker = ProfileSwipeTracker()
+    private var swiping = false
 
     override public init(frame: NSRect) {
         super.init(frame: frame)
@@ -55,6 +64,7 @@ public final class SidebarDrawerView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     nonisolated override public var isFlipped: Bool { true }
+    override public var acceptsFirstResponder: Bool { true }
     override public func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     public func show(mode: SidebarDrawerMode, content: SidebarDrawerContent) {
@@ -80,12 +90,41 @@ public final class SidebarDrawerView: NSView {
         }
     }
 
+    override public func cancelOperation(_ sender: Any?) {
+        if !detailView.clearSearchIfNeeded() { onClose?() }
+    }
+
     override public func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { // Escape
-            if !detailView.clearSearchIfNeeded() { onClose?() }
+            cancelOperation(nil)
             return
         }
         super.keyDown(with: event)
+    }
+
+    override public func scrollWheel(with event: NSEvent) {
+        guard let onHorizontalScroll, event.hasPreciseScrollingDeltas,
+              let phase = Self.phase(of: event) else {
+            return super.scrollWheel(with: event)
+        }
+        _ = swipeTracker.feed(deltaX: Double(event.scrollingDeltaX), deltaY: Double(event.scrollingDeltaY), phase: phase)
+        if phase == .ended || phase == .momentum {
+            if swiping { onHorizontalScroll(.ended, 0, event.timestamp) }
+            swiping = false
+        } else if swipeTracker.isHorizontal {
+            onHorizontalScroll(swiping ? .changed : .began, event.scrollingDeltaX, event.timestamp)
+            swiping = true
+            return
+        }
+        super.scrollWheel(with: event)
+    }
+
+    private static func phase(of event: NSEvent) -> ProfileSwipeTracker.Phase? {
+        if !event.momentumPhase.isEmpty { return .momentum }
+        if event.phase.contains(.began) { return .began }
+        if event.phase.contains(.changed) { return .changed }
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) { return .ended }
+        return nil
     }
 }
 

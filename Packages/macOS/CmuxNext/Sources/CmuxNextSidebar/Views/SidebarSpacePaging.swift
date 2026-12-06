@@ -57,8 +57,9 @@ import QuartzCore
     /// One horizontal scroll event over the list (`SidebarScrollView`).
     func scroll(_ phase: ProfileSwipeTracker.Phase, deltaX: CGFloat, time: TimeInterval) {
         if draggingDrawer {
-            host.drawerChrome.onHorizontalScroll?(phase, deltaX, time)
-            if phase == .ended { draggingDrawer = false }
+            let forward: ProfileSwipeTracker.Phase = phase == .momentum ? .ended : phase
+            host.drawerChrome.onHorizontalScroll?(forward, deltaX, time)
+            if phase == .ended || phase == .momentum { draggingDrawer = false }
             return
         }
         switch phase {
@@ -89,7 +90,7 @@ import QuartzCore
     /// whenever Spaces are off (the default), there is at most one space, or the user swipes past
     /// the leading edge of the first space.
     private func shouldRouteToDrawer(deltaX: CGFloat) -> Bool {
-        guard host.drawerChrome.onHorizontalScroll != nil else { return false }
+        guard host.drawerChrome.onHorizontalScroll != nil, !host.model.isHidden, host.model.style != .rail else { return false }
         let openingDelta = host.design.sidebarSide == .right ? -deltaX : deltaX
         guard openingDelta > 0 else { return false }
         guard pagesSpaces else { return true }

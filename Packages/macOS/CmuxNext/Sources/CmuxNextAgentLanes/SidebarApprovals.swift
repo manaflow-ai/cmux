@@ -30,6 +30,8 @@ public final class SidebarApprovals {
     let answerer: (any AgentApprovalAnswering)?
     /// The wait each waiting chat's prompt was (or is being) read for.
     @ObservationIgnored private var readFor: [String: Wait] = [:]
+    /// Extra sidebar surface predicate (such as the swipe-in drawer) that also needs waiting approvals.
+    @ObservationIgnored public var extraEnabled: @MainActor () -> Bool = { false }
 
     init(answerer: (any AgentApprovalAnswering)?) {
         self.answerer = answerer
@@ -59,13 +61,13 @@ public final class SidebarApprovals {
     }
 
     /// Follows this Mac's waiting chats until the task is cancelled.
-    func followLanes(_ store: AgentLaneStore = .shared, extraEnabled: (@MainActor () -> Bool)? = nil) -> Task<Void, Never> {
+    func followLanes(_ store: AgentLaneStore = .shared) -> Task<Void, Never> {
         guard answerer != nil else { return Task {} }
         // task-owner: the window's sidebar bridge (cancelled with the Priority feed); event-driven (Observation)
         return Task { [weak self] in
             for await waiting in ObservationStream({ () -> [String: Wait] in
                 let sections = DesignSettings.shared.sidebarSections
-                let enabled = sections.sessionTree || sections.priorityViewEnabled || extraEnabled?() == true
+                let enabled = sections.sessionTree || sections.priorityViewEnabled || self?.extraEnabled() == true
                 return Self.waitingChats(in: store, enabled: enabled)
             }) {
                 self?.sync(waiting)

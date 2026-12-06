@@ -41,7 +41,7 @@ public nonisolated enum SidebarDrawerMode: String, CaseIterable, Hashable, Senda
     public var filters: [SidebarDrawerFilter] {
         switch self {
         case .threads: [.all, .needsAttention, .unread, .working]
-        case .activity: [.all, .needsAttention, .agents, .terminals, .unread]
+        case .activity: [.all, .needsAttention, .agents, .terminals]
         case .inbox: [.all, .needsAttention, .terminals, .agents]
         case .spaces: [.all, .needsAttention, .working]
         case .archived: [.all]

@@ -117,6 +117,10 @@ extension Strings {
     static var drawerSwipeHint: String {
         String(localized: "sidebar.drawer.swipeHint", defaultValue: "Swipe back or press Escape", bundle: .localizedModule)
     }
+
+    static var drawerClearSearch: String {
+        String(localized: "sidebar.drawer.clearSearch", defaultValue: "Clear search", bundle: .localizedModule)
+    }
 }
 
 extension SidebarDrawerMode {

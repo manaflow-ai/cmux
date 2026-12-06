@@ -324,7 +324,7 @@ public final class SidebarContainerView: NSView {
     /// Shows a hidden sidebar and lays its rows out now, so a rename field
     /// can attach to a row in the same turn. The width still animates.
     private func revealForEditing() {
-        if model.drawer.isOpen { model.drawer.isOpen = false; drawer.snap() }
+        if model.drawer.isOpen { drawer.closeForEditing() }
         if model.style == .rail, !model.isHidden { revealRail() }
         if model.isFloating { return panel.layoutSubtreeIfNeeded() }
         guard model.isHidden else { return }
@@ -451,7 +451,7 @@ public final class SidebarContainerView: NSView {
         targetWidth = target
         targetCollapseMotion = collapseMotion
         let wasHidden = panel.isHidden
-        if !hidden { SidebarHiddenState.apply(false, to: panel) }
+        if !hidden, !model.drawer.isOpen { SidebarHiddenState.apply(false, to: panel) }
         // Start transparent only when expanding from hidden; interrupting a collapse or resizing
         // while visible keeps the panel's current alpha. Slide keeps the opaque panel behavior.
         if !hidden, !collapseMotion.fadesPanel || wasHidden { panel.alphaValue = collapseMotion.fadesPanel ? 0 : 1 }

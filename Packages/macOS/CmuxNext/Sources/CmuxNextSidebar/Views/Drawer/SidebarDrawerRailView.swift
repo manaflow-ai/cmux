@@ -16,6 +16,14 @@ final class SidebarDrawerRailView: NSView {
         didSet { if oldValue != titlebarHeight { needsLayout = true } }
     }
 
+    var side: SidebarSide = .left {
+        didSet {
+            guard oldValue != side else { return }
+            backButton.setSymbol(side == .left ? "arrow.left" : "arrow.right")
+            needsLayout = true
+        }
+    }
+
     private(set) var selectedMode: SidebarDrawerMode = .threads
     private let tiles: [SidebarDrawerRailTile]
     private let backButton = SidebarIconButton(symbol: "arrow.left", pointSize: { Metrics.iconSize }, label: Strings.drawerBack)
@@ -89,7 +97,7 @@ final class SidebarDrawerRailView: NSView {
                                   y: max(y + Metrics.space2, b.height - SidebarStyle.bottomInset - backSide),
                                   width: backSide, height: backSide)
         let lineWidth = Metrics.lineWidth(Metrics.dividerThickness)
-        separator.frame = CGRect(x: b.width - lineWidth, y: 0, width: lineWidth, height: b.height)
+        separator.frame = CGRect(x: side == .left ? b.width - lineWidth : 0, y: 0, width: lineWidth, height: b.height)
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -99,7 +107,7 @@ final class SidebarDrawerRailView: NSView {
         }
         _ = swipeTracker.feed(deltaX: Double(event.scrollingDeltaX), deltaY: Double(event.scrollingDeltaY), phase: phase)
         if phase == .ended || phase == .momentum {
-            if swiping, phase == .ended { onHorizontalScroll(.ended, 0, event.timestamp) }
+            if swiping { onHorizontalScroll(.ended, 0, event.timestamp) }
             swiping = false
         } else if swipeTracker.isHorizontal {
             onHorizontalScroll(swiping ? .changed : .began, event.scrollingDeltaX, event.timestamp)
@@ -231,5 +239,10 @@ private final class SidebarDrawerRailTile: NSView {
         isPressed = false
         guard wasPressed, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         onPress?(mode)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onPress?(mode)
+        return true
     }
 }

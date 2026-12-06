@@ -9,6 +9,7 @@ final class SidebarDrawerFilterChip: NSView {
     private let countLabel = ChromeLabel(labelWithString: "")
     private var selected = false
     private var isHovered = false { didSet { if oldValue != isHovered { needsDisplay = true } } }
+    private var isPressed = false { didSet { if oldValue != isPressed { needsDisplay = true } } }
     private var pointerHover: PointerHover?
 
     init(filter: SidebarDrawerFilter) {
@@ -16,6 +17,7 @@ final class SidebarDrawerFilterChip: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         titleLabel.stringValue = filter.title
+        titleLabel.lineBreakMode = .byTruncatingTail
         [titleLabel, countLabel].forEach(addSubview)
         setAccessibilityElement(true)
         setAccessibilityRole(.radioButton)
@@ -50,7 +52,7 @@ final class SidebarDrawerFilterChip: NSView {
         performWithTheme {
             layer?.cornerRadius = SidebarStyle.rowCornerRadius
             layer?.cornerCurve = .continuous
-            if selected {
+            if selected || isPressed {
                 layer?.backgroundColor = Palette.selectionFill.cgColor
             } else if isHovered {
                 layer?.backgroundColor = Palette.hoverFill.cgColor
@@ -74,17 +76,34 @@ final class SidebarDrawerFilterChip: NSView {
 
     override func layout() {
         super.layout()
-        let h = ceil(SidebarStyle.subtitleFont.boundingRectForFont.height)
+        let titleFont = NSFont.systemFont(ofSize: TypeScale.detail, weight: TypeScale.emphasis)
+        titleLabel.font = titleFont
+        countLabel.font = NSFont.monospacedDigitSystemFont(ofSize: TypeScale.detail, weight: TypeScale.regular)
+        let h = ceil(titleFont.boundingRectForFont.height)
         let y = ((bounds.height - h) / 2).rounded()
-        let titleW = ceil(titleLabel.naturalSize.width)
-        titleLabel.frame = NSRect(x: Metrics.space2, y: y, width: titleW, height: h)
+        let countW = countLabel.isHidden ? 0 : ceil(countLabel.naturalSize.width)
+        let countGap: CGFloat = countLabel.isHidden ? 0 : 4
+        let availTitleW = max(0, bounds.width - Metrics.space2 * 2 - countW - countGap)
+        let titleW = min(ceil(titleLabel.naturalSize.width), availTitleW)
+        let contentW = titleW + countGap + countW
+        let startX = max(Metrics.space2, ((bounds.width - contentW) / 2).rounded())
+        titleLabel.frame = NSRect(x: startX, y: y, width: titleW, height: h)
         if !countLabel.isHidden {
-            countLabel.frame = NSRect(x: titleLabel.frame.maxX + 4, y: y, width: ceil(countLabel.naturalSize.width), height: h)
+            countLabel.frame = NSRect(x: titleLabel.frame.maxX + countGap, y: y, width: countW, height: h)
         }
     }
 
+    override func mouseDown(with event: NSEvent) { isPressed = true }
+
     override func mouseUp(with event: NSEvent) {
-        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        let wasPressed = isPressed
+        isPressed = false
+        guard wasPressed, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         onPress?(filter)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onPress?(filter)
+        return true
     }
 }

@@ -6,7 +6,7 @@ import QuartzCore
 @MainActor
 final class SidebarDrawerFooterControl {
     let button = SidebarIconButton(symbol: "sidebar.squares.left", pointSize: { Metrics.iconSize }, label: Strings.drawerOpen)
-    private let badgeDot = CALayer()
+    private let badgeDot = DrawerBadgeDotView()
     var onHorizontalScroll: ((ProfileSwipeTracker.Phase, CGFloat, TimeInterval) -> Void)?
     var onToggle: (() -> Void)?
 
@@ -14,15 +14,13 @@ final class SidebarDrawerFooterControl {
         button.setAccessibilityIdentifier("cmux.sidebar.drawer.toggle")
         button.onPress = { [weak self] in self?.onToggle?() }
         badgeDot.isHidden = true
-        badgeDot.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
-        button.wantsLayer = true
-        button.layer?.addSublayer(badgeDot)
+        button.addSubview(badgeDot)
         host.addSubview(button)
     }
 
     func updateBadge(count: Int, in host: NSView) {
         badgeDot.isHidden = count <= 0
-        host.performWithTheme { badgeDot.backgroundColor = Palette.attention.cgColor }
+        badgeDot.needsDisplay = true
         layoutDot(side: button.bounds.width)
     }
 
@@ -33,7 +31,6 @@ final class SidebarDrawerFooterControl {
             button.isHidden = true
             return nil
         }
-        button.isHidden = false
         var x: CGFloat
         let midY: CGFloat
         if let row {
@@ -46,9 +43,11 @@ final class SidebarDrawerFooterControl {
         if let liveMaxX { x = liveMaxX + Metrics.space1 }
         let end = (searchMinX ?? host.bounds.width - Metrics.space4) - Metrics.space1
         guard x + side <= end else {
+            button.isHidden = true
             button.frame = .zero
             return nil
         }
+        button.isHidden = false
         let scale = host.window?.backingScaleFactor ?? 2
         button.frame = NSRect(x: (x * scale).rounded() / scale, y: ((midY - side / 2) * scale).rounded() / scale,
                               width: side, height: side)
@@ -58,7 +57,36 @@ final class SidebarDrawerFooterControl {
 
     private func layoutDot(side: CGFloat) {
         let dot: CGFloat = 5
-        badgeDot.frame = CGRect(x: max(0, side - dot - 3), y: 3, width: dot, height: dot)
-        badgeDot.cornerRadius = dot / 2
+        badgeDot.frame = NSRect(x: max(0, side - dot - 3), y: 3, width: dot, height: dot)
+    }
+}
+
+private final class DrawerBadgeDotView: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    nonisolated override var wantsUpdateLayer: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func updateLayer() {
+        performWithTheme {
+            layer?.backgroundColor = Palette.attention.cgColor
+            layer?.cornerRadius = bounds.width / 2
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsDisplay = true
     }
 }
