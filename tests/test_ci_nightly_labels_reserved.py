@@ -45,7 +45,7 @@ from test_ci_tui_routes_avoid_nightly_label import LIVE_VARS, _value, route  # n
 import workflow_jobs  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
-RESERVED = ("cmux-gcp-nightly-x64", "cmux-gcp-nightly-jit-x64")
+RESERVED = ("cmux-gcp-nightly-x64", "cmux-gcp-nightly-jit-x64", "cmux-need-secret-nightly")
 PR_EVENTS = ("pull_request", "pull_request_target", "merge_group")
 UPSTREAM = "manaflow-ai"
 FORK = "someone-else"

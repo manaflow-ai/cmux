@@ -51,8 +51,9 @@ NIGHTLY_SLOT = 'mac-nightly'
 SIGNING_SLOT = 'glaeda-trusted-next-signing'
 HOSTED = 'ubuntu-24.04'
 OUR_LABELS = {NIGHTLY_ONLY, NIGHTLY_SLOT, SIGNING_SLOT, HOSTED}
-# The light jobs that hold no routing key run on our Linux pool, one label for every own-branch Linux job.
-CMUX_LINUX = 'cmux-linux'
+# The light jobs that hold no routing key run on our Linux pool under the NIGHTLY's own label: a runner started for a
+# NIGHTLY job on plain cmux-linux was taken by the bulk backlog (tests/test_ci_nightly_jobs_own_label.py).
+CMUX_LINUX = 'cmux-need-secret-nightly'
 CMUX_LINUX_JOBS = ('prepare-nightly-variant-primary', 'prepare-nightly-variant', 'await-nightly-tree-marker',
                    'check-nightly-webviews',
                    'early-nightly-webviews', 'nightly-next-hedge-verdict', 'place-nightly-next-hedge')
@@ -937,7 +938,7 @@ class NightlyTrustedRouting(unittest.TestCase):
 
 
 class LightJobsOnCmuxLinux(unittest.TestCase):
-    """The nightly's light jobs take cmux-linux, forks GitHub-hosted Ubuntu.
+    """The nightly's light jobs take our Linux pool (CMUX_LINUX), forks GitHub-hosted Ubuntu.
 
     await-nightly-tree-marker (bash, curl, python3) and the preparation jobs have no environment and no
     secret. No job reads a placement output and build-nightly-app places nothing."""
@@ -951,7 +952,7 @@ class LightJobsOnCmuxLinux(unittest.TestCase):
 
     def test_a_light_job_takes_cmux_linux(self):
         for job in self.LIGHT:
-            for changes, expected in (({}, 'cmux-linux'), ({'github.run_attempt': 2}, 'cmux-linux'),
+            for changes, expected in (({}, CMUX_LINUX), ({'github.run_attempt': 2}, CMUX_LINUX),
                                       ({'github.repository_owner': 'someone'}, 'ubuntu-24.04')):
                 with self.subTest(job=job, changes=changes):
                     self.assertEqual(self.runs_on(job, **changes), expected)
