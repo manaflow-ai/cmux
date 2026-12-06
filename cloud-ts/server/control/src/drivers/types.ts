@@ -21,6 +21,8 @@ export type DriverCapabilities = {
   snapshot: boolean;
   resize: boolean;
   exec: boolean; // provider-side exec (rescue when the machine agent is down)
+  /** Its machines can show a folder of the person's computer as it is read (Linux, with NFSv4 or 9p to mount). */
+  linksFolders?: boolean;
 };
 
 /**
