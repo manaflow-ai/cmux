@@ -199,9 +199,11 @@ import UIKit
         #expect(stuck.isEmpty, "the terminal kept a grid it was not given in \(stuck.count) of \(attempts) pages (theme \(Int(span * 1_000_000)) us, parse \(Int(parse * 1_000_000)) us): \(stuck.prefix(5).joined(separator: "; "))")
     }
 
-    /// An open terminal whose Mac changes theme while its page changes size: the terminal follows
-    /// the page's size, never the size the theme change read.
-    @Test func aThemeChangeDuringAResizeKeepsTheNewSize() async throws {
+    /// An open terminal whose Mac's theme arrives while its page changes size several times in a
+    /// row (the keyboard's animation, a zoom back from the tab overview, a rotation): every resize
+    /// takes the terminal's lock again, so a config change that read the size before one of them
+    /// waits behind it. The terminal ends at the page's last size, never at one the theme read.
+    @Test func aThemeArrivingDuringResizesEndsAtTheLastSize() async throws {
         let macID = "mac-size-race-\(UUID().uuidString)"
         CmuxMobileTerminalThemes.shared.apply(try #require(Self.looks["dark"]), macID: macID)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 956))
@@ -211,22 +213,30 @@ import UIKit
         window.addSubview(surface)
         try #require(surface.surface != nil)
         await Self.drain(surface)
+        // A full screen of the agent's frame, so each resize has rows to move.
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            surface.feed(Data(Self.agentFrame(columns: surface.grid.columns).utf8), completion: { done.resume() })
+        }
+        let widths: [CGFloat] = [428, 300, 380, 260, 428]
         var stuck: [String] = []
-        for attempt in 0..<120 {
-            let holder = LockHolder(try #require(surface.surface))
+        let attempts = 120
+        for attempt in 0..<attempts {
             let look = try #require(Self.looks[attempt.isMultiple(of: 2) ? "light" : "dark"])
             CmuxMobileTerminalThemes.shared.apply(look, macID: macID)
-            // The page's resize lands somewhere in the theme's time.
-            usleep(UInt32(attempt % 8) * 250)
-            surface.frame.size.width = attempt.isMultiple(of: 2) ? 300 : 428
+            // The page's sizes during the theme's apply, each drawn, ending at the page's size.
+            for step in 0..<(8 + attempt % 24) {
+                surface.frame.size.width = widths[step % widths.count]
+                surface.layoutIfNeeded()
+            }
+            surface.frame.size.width = widths[attempt % widths.count]
             surface.layoutIfNeeded()
-            holder.stop()
             await Self.drain(surface)
             await Self.drain(surface)
             if let line = Self.stuck(surface, "#\(attempt)") { stuck.append(line) }
         }
+        if !stuck.isEmpty { await Self.picture(surface, "resizes-stuck-\(surface.terminalGrid.columns)x\(surface.terminalGrid.rows)") }
         surface.removeFromSuperview()
-        #expect(stuck.isEmpty, "the terminal kept a grid it was not given: \(stuck.prefix(5).joined(separator: "; ")) (\(stuck.count) of 120)")
+        #expect(stuck.isEmpty, "the terminal kept a grid it was not given in \(stuck.count) of \(attempts) theme changes: \(stuck.prefix(5).joined(separator: "; "))")
     }
 }
 #endif
