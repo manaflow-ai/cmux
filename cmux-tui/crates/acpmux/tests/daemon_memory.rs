@@ -31,6 +31,7 @@ const BENCH_VARS: &[&str] = &[
     "ACPMUX_OUTBOX_MAX_KEPT",
     "ACPMUX_OUTBOX_RECEIPTS",
     "ACPMUX_OUTBOX_PLAIN",
+    "ACPMUX_OUTBOX_OPEN",
 ];
 
 use serde_json::{Value, json};
@@ -1154,6 +1155,64 @@ fn a_hundred_thousand_settled_deliveries_do_not_stay_in_memory() {
         kept <= max_kept,
         "{} settled deliveries went in and {kept} stay (at most {max_kept}); RSS {} MB over empty",
         plain + receipts,
+        rss.saturating_sub(empty_rss) >> 20
+    );
+}
+
+/// 2026-12-01: deliveries a peer took and its journal was not seen to hold (`openOnPeer`) had no
+/// bound but 30 days: a daemon held 4,875 beside its capped settled ones, and one that sends to
+/// peers all day keeps more. This starts the daemon over a file of 25,000 of them and reads what it
+/// keeps (`MAX_OPEN_ON_PEER`, plus the settled bound for the ones it closes).
+/// `ACPMUX_MEMORY_BENCH_BINARY` runs a build without the bound for the A/B.
+#[test]
+fn open_on_peer_deliveries_do_not_stay_in_memory_without_bound() {
+    let open = env_or("ACPMUX_OUTBOX_OPEN", 25_000);
+    let max_kept = env_or("ACPMUX_OUTBOX_MAX_KEPT", 10_500);
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
+            as u64;
+    let day = 24 * 60 * 60 * 1000;
+    let measure = |tag: &str, open: u64| -> (u64, u64) {
+        let dir = scratch(tag);
+        let home = dir.join("home");
+        private_dir(&home);
+        let mut saved = serde_json::Map::new();
+        for n in 0..open {
+            let id = format!("01a21d22-{n:08x}-7000-8000-000000000000");
+            let at = now - (n * 20 * day / open.max(1));
+            saved.insert(
+                id.clone(),
+                json!({"id": id, "target": "a-peer/some-chat", "request": {"method": "session/prompt",
+                    "params": {"sessionId": "a-chat", "prompt": [{"type": "text",
+                    "text": "a retained message body ".repeat(80)}]}},
+                    "caller": null, "state": "delivered", "attempts": 1, "neverSent": false,
+                    "openOnPeer": true, "error": null, "accepted": {"ok": true, "note": "x".repeat(300)},
+                    "createdAt": at, "updatedAt": at}),
+            );
+        }
+        private_file(&home.join("outbox.json"), &Value::Object(saved).to_string());
+        let daemon = Daemon::start(&dir, &home);
+        let mut rpc = Rpc::connect(&daemon.socket);
+        rpc.call("_acpmux/status", json!({}));
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let rss = daemon.rss_bytes();
+        let kept = std::fs::read_to_string(home.join("outbox.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .map_or(0, |v| v.as_object().map_or(0, |m| m.len() as u64));
+        println!("acpmux-open {tag}: loaded {open} on disk {kept} rss_mb {}", rss >> 20);
+        (rss, kept)
+    };
+    let (empty_rss, _) = measure("open-empty", 0);
+    let (rss, kept) = measure("open-full", open);
+    println!(
+        "acpmux-open: empty_mb {} full_mb {} deliveries_on_disk {kept}",
+        empty_rss >> 20,
+        rss >> 20
+    );
+    assert!(
+        kept <= max_kept,
+        "{open} open deliveries went in and {kept} stay (at most {max_kept}); RSS {} MB over empty",
         rss.saturating_sub(empty_rss) >> 20
     );
 }
