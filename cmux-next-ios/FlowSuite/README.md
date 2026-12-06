@@ -28,6 +28,18 @@ scripts/ci/ios-sim-run --ref SHA --key NAME-SHA \
 `cmux-next-ios/FlowSuite/tagged-sim.sh create TAG` gives a local run its own simulator (Aziz's
 rule: one simulator per tag, addressed by UDID, deleted at the end).
 
+## Named UI states: `-CmuxState`
+
+`-CmuxState NAME` opens a DEBUG app on one screen in a known state (`-CmuxState a,b` for several). The one
+catalog is `CmuxMobileKit/Sources/CmuxMobileShell/UIStates.swift`: a feature adds its states there, one line
+each, as the DEBUG flags that reach the state and the folders whose change can alter it. A UI change shows
+the states it touches before and after:
+
+```bash
+python3 -I cmux-next-ios/scripts/ui_states.py --base origin/feat-cmux-next --launch UDID dev.cmux.ios.TAG
+python3 -I cmux-next-ios/scripts/ui_states.py --list
+```
+
 ## Verify before a PR: `cmux ios verify`
 
 ```bash

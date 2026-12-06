@@ -68,6 +68,10 @@ enum PaletteLayout {
 
     static var actionsMenuWidth: CGFloat { listWidth / 2 - Metrics.space6 }
     static var actionsMenuRowHeight: CGFloat { rowHeight - Metrics.space2 }
+    /// How small the Cmd-K Actions menu gets as it closes into the footer pill's Actions ⌘K: a shrink that
+    /// reads as going away into the pill (Lawrence 2026-12-06: the close needs "a better scale down away
+    /// animation"); a panel's close (`Motion.panelCloseScale`, 0.98) is too slight to see on a menu this small.
+    static let actionsMenuAwayScale: CGFloat = 0.9
     static var keycapSize: CGFloat { Metrics.iconSize + Metrics.space2 + textGrowth(Typography.shortcut) }
     static var keycapCornerRadius: CGFloat { Metrics.buttonCornerRadius(nestedIn: rowCornerRadius, inset: Metrics.space1) }
     static var iconBox: CGFloat { Metrics.iconSize + Metrics.space2 }

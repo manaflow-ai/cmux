@@ -289,6 +289,38 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) {
     }
 }
 
+/// The env an agent cmux did not start keeps its own session id in, with the name its key
+/// starts with (CMUX-2264). A terminal's Claude Code exports `CLAUDE_CODE_SESSION_ID` to what it
+/// starts; Codex `CODEX_THREAD_ID`.
+pub const AGENT_SESSION_ENVS: [(&str, &str); 3] = [
+    ("CLAUDE_CODE_SESSION_ID", "claude"),
+    ("CODEX_THREAD_ID", "codex"),
+    ("OPENCODE_SESSION_ID", "opencode"),
+];
+
+/// The session key of the agent session a process runs for, read through `var` (the env): the
+/// one cmux named (`named`, in order: an acpmux chat's), else the agent's own session id as
+/// `NAME:ID` (at most 128 characters of it). Every MCP connection of one agent session, a
+/// reconnect, and the `cmux computer-use` CLI in its shell then share one session, so the person
+/// is asked "Allow for this session" once, not once per connection. None outside an agent, and
+/// None when the env holds more than one agent's id: an agent another agent started (Codex run
+/// from Claude Code's shell) inherits the outer one's id, and which is the inner one cannot be
+/// told, so it shares no session and none of the outer agent's grants.
+pub fn agent_key(named: &[&str], var: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let set = |name: &str| var(name).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    let agents: Vec<String> = AGENT_SESSION_ENVS
+        .iter()
+        .filter_map(|(name, agent)| {
+            let id: String = set(name)?.chars().filter(|c| !c.is_control()).take(128).collect();
+            Some(format!("{agent}:{id}"))
+        })
+        .collect();
+    if agents.len() > 1 {
+        return None;
+    }
+    named.iter().find_map(|name| set(name)).or_else(|| agents.into_iter().next())
+}
+
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;

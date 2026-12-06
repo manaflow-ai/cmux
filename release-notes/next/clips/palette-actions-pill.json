@@ -1,0 +1,71 @@
+{
+  "caption": "In the palette, Cmd-K opens the selected row's actions from the footer pill at the bottom right, and they shrink back into it.",
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "A fixed window",
+      "rpc": {
+        "method": "debug.window_frame",
+        "params": {
+          "frame": [
+            80,
+            80,
+            1200,
+            800
+          ]
+        }
+      },
+      "wait": 0.5
+    },
+    {
+      "title": "The palette, on Split Right",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "palette.open",
+          "args": {
+            "query": "split right"
+          },
+          "focus": true
+        }
+      },
+      "wait": 1.5
+    },
+    {
+      "title": "Cmd-K: the actions rise out of the pill",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "k",
+          "modifiers": [
+            "command"
+          ],
+          "target": "palette"
+        }
+      },
+      "wait": 1.2
+    },
+    {
+      "title": "Cmd-K again: they shrink back into it",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "k",
+          "modifiers": [
+            "command"
+          ],
+          "target": "palette"
+        }
+      },
+      "wait": 1.0
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
+  ]
+}

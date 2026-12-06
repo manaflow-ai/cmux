@@ -170,6 +170,10 @@ pub fn going_offline_requests() -> broadcast::Receiver<OfflineReason> {
 /// The app's `going_offline`: to the host loop, which says it on the signaling socket and answers
 /// `went_offline`; with no host loop running yet (no socket to say it on), `went_offline` at once.
 pub fn going_offline(reason: OfflineReason) {
+    // The person is away from a sleeping Mac: the asks that went out quiet ring now (`presence.rs`).
+    if reason == OfflineReason::Sleep {
+        crate::presence::went_to_sleep();
+    }
     if OFFLINE.get_or_init(|| broadcast::channel(8).0).send(reason).is_err() {
         emit(&Event::WentOffline { reason, noted: false });
     }
@@ -425,6 +429,11 @@ pub enum Inbound {
     /// and off forgets every phone's record of its folder alert.
     FolderAccess {
         enabled: bool,
+    },
+    /// The person's `mobile.phoneAlerts` (`presence.rs`): `when_away` until this line.
+    PhoneAlerts {
+        #[serde(default)]
+        phone_alerts: crate::presence::PhoneAlerts,
     },
     /// What the app read from a tab's store for `need_site_data` `request`. Never logged.
     SiteData {
@@ -737,6 +746,9 @@ pub fn spawn_stdin_reader() -> Supplied {
                 Some(Inbound::GoingOffline { reason }) => going_offline(reason),
                 Some(Inbound::SiteDataHandoff { enabled }) => crate::site_data::set_enabled(enabled),
                 Some(Inbound::FolderAccess { enabled }) => crate::folders::set_enabled(enabled),
+                Some(Inbound::PhoneAlerts { phone_alerts }) => {
+                    crate::presence::set_phone_alerts(phone_alerts);
+                }
                 Some(Inbound::SiteData { request, data }) => crate::site_data::answer(request, Ok(*data)),
                 Some(Inbound::SiteDataFailed { request, reason }) => {
                     crate::site_data::answer(request, Err(reason));

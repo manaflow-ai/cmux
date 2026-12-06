@@ -308,7 +308,7 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
             ran = RegistryKeyBindings(registry).run(KeyBinding(keys: [], command: candidate.id, argument: argument, arguments: candidate.arguments),
                                                     keyContext: context.bits)
         case .ghostty(let arguments):
-            ran = registry.perform(candidate.id, invocation: ActionInvocation(arguments: arguments, keyContext: context.bits))
+            ran = registry.perform(candidate.id, invocation: ActionInvocation(arguments: arguments, keyContext: context.bits, byKeyBinding: true))
         }
         // A refused run (Cmd-W on a top page) is still a cmux shortcut; debug.key says it did not run.
         lastInterception = (candidate.id, window, ran)

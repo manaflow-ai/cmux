@@ -83,9 +83,11 @@ final class PageFloatingOverlays {
         MainActor.assumeIsolated {
             if let pagesObserver { notifications.removeObserver(pagesObserver) }
             for card in cards { card.handle?.dismiss() }
+            linkPreviewIfMade?.end()
         }
     }
 
+    var linkPreviewIfMade: LinkPreview? // the Shift-hover link preview (`linkPreview`, CMUX-2260)
     /// The cards, bottom of the stack first (tests, diagnostics, lookups).
     var views: [NSView] { cards.map(\.view) }
 

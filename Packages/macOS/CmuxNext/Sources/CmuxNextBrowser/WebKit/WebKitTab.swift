@@ -53,6 +53,8 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     /// The person chose Exit page on a hung page: the process end that follows waits for their Reload, even under
     /// memory pressure (`BrowserExitRecovery` would otherwise reload it by itself).
     @ObservationIgnored var endedByPerson = false
+    /// The way out of a hung page (Reload, Back, an address) that waits for its process's end (`WebKitTab+HungExit`).
+    @ObservationIgnored var hungExit = BrowserHungExit()
     @ObservationIgnored private var navigationIDs: [ObjectIdentifier: BrowserNavigationID] = [:]
     @ObservationIgnored private var nextNavigation: UInt64 = 0
     /// `observeNavigationEvents` handlers (WebKitTab+Navigations.swift).
@@ -137,7 +139,7 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
         WebKitDesignModeHandler.install(on: self, into: controller)
         WebKitPasskeyInstaller.install(self, into: controller)
         WebKitNotificationBridge.install(on: self, into: controller)
-        WebKitScrollReportHandler.install(on: self, into: controller)
+        WebKitPageReports.install(on: self, into: controller)
         WebKitPageKeyHandler.install(on: self, into: controller)
         observeWebView()
         if configuration.zoom != 1 {
@@ -164,24 +166,6 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
 
     // What the page area shows while a document loads is in
     // `WebKitTab+LoadingBackground`.
-
-    // MARK: Navigation commands
-
-    public func load(_ url: URL) {
-        automaticDownloads.userGesture()
-        startLoad(url)
-    }
-    public func goBack() { if webView.canGoBack || !restored.step(by: -1) { startGoBack() } }
-    public func goForward() { if webView.canGoBack || !restored.step(by: 1) { startGoForward() } }
-    public func reload() { startReload() }
-
-    public func stop() {
-        if resumeIfSuspended() { webView.stopLoading() }
-        // Whatever committed keeps the page area from now on, so WebKit draws
-        // its background again even if no `didFail` follows the stop.
-        pageDidFinish()
-        apply(.stopped)
-    }
 
     // MARK: Focus and occlusion
 

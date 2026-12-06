@@ -37,6 +37,8 @@ public nonisolated enum BrowserNavigationEvent: Hashable, Sendable {
     case mediaChanged(BrowserMediaState?, frame: String = "")
     /// The tab was muted (true) or unmuted (`BrowserAudioMuting`).
     case audioMutedChanged(Bool)
+    /// The page's AI chat started or ended an answer (``BrowserChatBusyScript``).
+    case chatAnswerChanged(BrowserChatAnswer)
     /// The shown page's scrolling settled at `y` CSS pixels (``BrowserScrollReportScript``).
     case pageScrolled(Double)
 }
@@ -90,7 +92,7 @@ public nonisolated struct BrowserTabStateMachine: Sendable {
         case .started(let id, let url):
             errorBeforeStart = state.loadError
             state.processExit = nil
-            state.isUnresponsive = false
+            (state.isUnresponsive, state.chatAnswer) = (false, .idle) // a new document has no answer running
             state.activeNavigation = id
             state.phase = .provisional
             state.progress = Self.initialProgress
@@ -204,7 +206,7 @@ public nonisolated struct BrowserTabStateMachine: Sendable {
             // Keeps the URL even when the load had not committed, so Reload
             // opens what the user asked for.
             state.processExit = exit
-            state.isUnresponsive = false
+            (state.isUnresponsive, state.chatAnswer) = (false, .idle)
             state.media = nil
             mediaFrames = BrowserMediaFrames()
             state.progress = 0
@@ -220,6 +222,10 @@ public nonisolated struct BrowserTabStateMachine: Sendable {
 
         case .audioMutedChanged(let muted):
             state.isAudioMuted = muted
+
+        case .chatAnswerChanged(let answer):
+            guard state.processExit == nil else { return }
+            state.chatAnswer = answer
 
         case .pageScrolled(let y):
             guard let url = state.url else { return }

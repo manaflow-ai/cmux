@@ -169,6 +169,19 @@ export interface PushQuestion {
 export const PUSH_STATES = ["waiting", "finished", "failed", "notified"] as const
 export type PushState = (typeof PUSH_STATES)[number]
 
+/** How an ask shows on the phone: the Mac says `quiet` while the person sits at it (CMUX-2252). */
+export type PushAlert = "quiet" | "ring"
+
+/**
+ * The sound and interruption level of a push. An ask rings (time-sensitive, with sound) unless the Mac said the
+ * person is at it: then it is passive, in Notification Center and the Needs-you list with no sound or banner.
+ */
+export const loudness = (e: Pick<NotifyEvent, "kind" | "alert">): { sound?: "default"; "interruption-level"?: "passive" | "time-sensitive" } => {
+  const ask = e.kind === "question" || e.kind === "permission"
+  if (!ask) return { sound: "default" }
+  return e.alert === "quiet" ? { "interruption-level": "passive" } : { sound: "default", "interruption-level": "time-sensitive" }
+}
+
 /** What the Mac reports, cleaned. The Worker writes the banner text itself from these fields. */
 export interface NotifyEvent {
   readonly eventId: string
@@ -190,6 +203,8 @@ export interface NotifyEvent {
   questions?: ReadonlyArray<PushQuestion>
   readonly tail?: ReadonlyArray<string>
   readonly state?: PushState
+  /** How an ask shows (API 0.21.0): `quiet` while the person is at the Mac, `ring` while away; absent: ring. */
+  readonly alert?: PushAlert
   /** Per phone device id: the content sealed to that phone's push key and the Mac's signature (API 0.14.0). */
   readonly sealed?: Readonly<Record<string, SealedBox>>
   /** A lead's phones whose boxes come in later batches: the lead skips them (PROTOCOL.md "Sealed notify"). */
@@ -299,6 +314,7 @@ export const parseNotify = (b: Record<string, unknown>): Omit<NotifyEvent, "macI
     if (c) texts[k] = c
   }
   const state = (PUSH_STATES as ReadonlyArray<unknown>).includes(b.state) ? (b.state as PushState) : undefined
+  const alert = b.alert === "quiet" || b.alert === "ring" ? (b.alert as PushAlert) : undefined
   let options: Array<PushOption> | undefined
   if (Array.isArray(b.options)) {
     options = []
@@ -366,6 +382,7 @@ export const parseNotify = (b: Record<string, unknown>): Omit<NotifyEvent, "macI
     ...texts,
     ...ids,
     ...(state ? { state } : {}),
+    ...(alert ? { alert } : {}),
     ...(options ? { options } : {}),
     ...(questions ? { questions } : {}),
     ...(tail ? { tail } : {}),
@@ -402,6 +419,10 @@ const fnv = (text: string): string => {
   return h.toString(16).padStart(16, "0")
 }
 
+/** An ask the Mac may ring again when the person leaves (an acpmux ask, `p-<permissionId>`; ASCII ids). */
+const ringable = (e: Pick<NotifyEvent, "eventId" | "kind">): boolean =>
+  (e.kind === "question" || e.kind === "permission") && e.eventId.startsWith("p-")
+
 /**
  * The APNs collapse id (at most 64 bytes): one per session for a finished turn, an error or a Chief reply,
  * so a newer one replaces the older on the lock screen; each ask keeps its own (every one needs an answer);
@@ -413,7 +434,9 @@ export const collapseId = (e: Pick<NotifyEvent, "eventId" | "kind" | "sessionId"
     const id = `term-${fnv(e.macId ?? "")}-${e.notificationId}`
     return id.length <= 64 ? id : `term-${fnv(`${e.macId ?? ""}:${e.notificationId}`)}`
   }
-  if (!e.sessionId || !TURN_KINDS.has(e.kind)) return e.eventId.slice(0, 64)
+  // An ask's ring when the person left the Mac (`<id>:ring`) replaces its quiet banner, not a second one: the Mac
+  // cuts the id to 59 characters before `:ring`, so an ask it may ring (a `p-` id) is keyed by those 59 both times.
+  if (!e.sessionId || !TURN_KINDS.has(e.kind)) return e.eventId.replace(/:ring$/, "").slice(0, ringable(e) ? 59 : 64)
   const id = `turn-${e.sessionId}`
   return id.length <= 64 ? id : `turn-${fnv(e.sessionId)}`
 }
@@ -502,18 +525,16 @@ export type MobilePayload = { v: 2; mac: string; macName: string; kind: PushKind
 >
 
 const build = (e: NotifyEvent, previews: boolean): { aps: Record<string, unknown> & { alert: { title: string; subtitle?: string; body: string }; "thread-id": string; category: string }; cmuxMobile: MobilePayload } => {
-  const ask = e.kind === "question" || e.kind === "permission"
   const thread = threadId(e)
   const optional = <K extends keyof NotifyEvent>(k: K) => (e[k] !== undefined && e[k] !== "" ? { [k]: e[k] } : {})
   return {
     aps: {
       alert: alert(e, previews),
-      sound: "default",
+      ...loudness(e),
       "mutable-content": 1,
       "thread-id": thread,
       category: category(e),
-      "target-content-id": thread,
-      ...(ask ? { "interruption-level": "time-sensitive" } : {})
+      "target-content-id": thread
     },
     cmuxMobile: {
       v: 2 as const,
@@ -624,7 +645,8 @@ export const apnsRequest = (target: PushRegistration, e: NotifyEvent, token: str
       authorization: `bearer ${token}`,
       "apns-topic": target.topic,
       "apns-push-type": "alert",
-      "apns-priority": "10",
+      // A quiet ask (the person is at the Mac) waits for the phone's own wake: no reason to wake it now.
+      "apns-priority": ask && e.alert === "quiet" ? "5" : "10",
       // An ask matters for a day; a finished turn or a terminal notification for an hour.
       "apns-expiration": String(Math.floor((now + (ask ? 24 * 3600_000 : 3600_000)) / 1000)),
       "apns-collapse-id": collapseId(e),
@@ -644,17 +666,15 @@ const sealedFor = (e: NotifyEvent, target: PushRegistration): SealedBox | undefi
  * thread is a hash, the category the kind's (the extension sets the exact one).
  */
 export const sealedPayload = (e: NotifyEvent, sealed: SealedBox, opts: { previews?: boolean } = {}) => {
-  const ask = e.kind === "question" || e.kind === "permission"
   const thread = fnv(threadId(e))
   return {
     aps: {
       alert: { title: "cmux", body: `New notification from ${e.macName}` },
-      sound: "default",
+      ...loudness(e),
       "mutable-content": 1 as const,
       "thread-id": thread,
       // No buttons until the extension opened it and set the real category (security review H1).
-      category: "CMUX_MOBILE_SEALED",
-      ...(ask ? { "interruption-level": "time-sensitive" } : {})
+      category: "CMUX_MOBILE_SEALED"
     },
     cmuxMobile: {
       v: 3 as const,

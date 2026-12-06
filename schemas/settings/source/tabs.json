@@ -1203,6 +1203,30 @@
           ]
         },
         {
+          "key": "tabs.agentTabGroups",
+          "note": "Tabs an agent opens in a pane join one tab group per agent (on by default).",
+          "title": {
+            "key": "settings.tabs.agentTabGroups",
+            "text": "Group the Tabs Each Agent Opens"
+          },
+          "kind": "toggle",
+          "swift_owner": "AgentTabGroupsSetting",
+          "default": true,
+          "keywords": [
+            "agent",
+            "agents",
+            "tab",
+            "tabs",
+            "group",
+            "groups",
+            "opened",
+            "browser",
+            "claude",
+            "codex",
+            "chief"
+          ]
+        },
+        {
           "key": "tabs.swapCmdTAndCmdN",
           "note": "Cmd-T opens a workspace and Cmd-N a tab.",
           "title": {

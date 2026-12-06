@@ -6037,6 +6037,16 @@
       "title" : "Approve Phone Requests Automatically",
       "type" : "boolean"
     },
+    "mobile.phoneAlerts" : {
+      "default" : "whenAway",
+      "description" : "While you use this Mac, an agent's question or permission request reaches your iPhone without a sound. When you lock this Mac, it sleeps, or you leave it for 2 minutes, your iPhone rings for each one still open.",
+      "enum" : [
+        "whenAway",
+        "always"
+      ],
+      "title" : "Ring iPhone for Agent Questions",
+      "type" : "string"
+    },
     "mobile.phoneFolderAccess" : {
       "default" : true,
       "description" : "After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones.",
@@ -8113,6 +8123,12 @@
       "default" : false,
       "description" : "Notify Even When the Terminal Is Visible",
       "title" : "Notify Even When the Terminal Is Visible",
+      "type" : "boolean"
+    },
+    "tabs.agentTabGroups" : {
+      "default" : true,
+      "description" : "Group the Tabs Each Agent Opens",
+      "title" : "Group the Tabs Each Agent Opens",
       "type" : "boolean"
     },
     "tabs.barOrder" : {

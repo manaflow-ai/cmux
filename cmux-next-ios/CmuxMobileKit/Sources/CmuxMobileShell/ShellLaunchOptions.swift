@@ -33,7 +33,8 @@ public struct ShellLaunchOptions: Sendable {
     /// tab that were open (design/terminal P10). `-cmux-mobile-no-restore` opts out.
     public var restoresLastLocation = true
 
-    public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
+    public init(arguments given: [String] = ProcessInfo.processInfo.arguments) {
+        let arguments = UIStates.expand(given) // `-CmuxState NAME` is its flags (CMUX-2258)
         func value(_ flag: String) -> String? {
             guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else { return nil }
             return arguments[index + 1]

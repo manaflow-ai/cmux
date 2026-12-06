@@ -57,6 +57,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `tabs.verticalTabs` | boolean | `false` |  | Use Vertical Tabs for All Workspaces. Tabs in a list beside the panes, in every workspace. |
 | `tabs.verticalTabsExpandOnHover` | boolean | `true` |  | Expand Collapsed Vertical Tabs on Hover. Show titles while the pointer is over the collapsed list. |
 | `tabs.hideLoneChatTab` | boolean | `false` |  | Hide the Tab of a Chat Alone in Its Pane |
+| `tabs.agentTabGroups` | boolean | `true` |  | Group the Tabs Each Agent Opens |
 | `tabs.swapCmdTAndCmdN` | boolean | `false` |  | Swap Cmd-T and Cmd-N. Cmd-T opens a workspace and Cmd-N opens a tab. |
 | `app.warnBeforeClosingTab` | boolean | `true` |  | Warn Before Closing a Running Program |
 | `app.warnBeforeClosingAgentSession` | boolean | `true` |  | Warn Before Closing a Working Agent |
@@ -163,6 +164,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `mobile.allowIPhoneConnections` | boolean | `true` |  | Allow iPhone Connections. The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once. |
 | `mobile.siteDataHandoff` | boolean | `true` |  | Share Cookies and Site Data on iPhone. When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site. |
 | `mobile.phoneFolderAccess` | boolean | `true` |  | Let iPhones Browse Folders. After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones. |
+| `mobile.phoneAlerts` | string | `"whenAway"` | `whenAway`, `always` | Ring iPhone for Agent Questions. While you use this Mac, an agent's question or permission request reaches your iPhone without a sound. When you lock this Mac, it sleeps, or you leave it for 2 minutes, your iPhone rings for each one still open. |
 | `mobile.autoApprovePhones` | boolean | `false` |  | Approve Phone Requests Automatically. A new phone signed in to your account connects without asking you first, and so do phones already waiting. Other accounts never connect. |
 | `mobile.startFromPhone` | boolean | `true` |  | Let Your Phone Start cmux. When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep. |
 | `mobile.terminalSizing` | string | `"smallest"` | `smallest`, `mac`, `latest`, `priority` | Terminal Size When Shared. The size of a terminal shown on this Mac and a phone at once. |

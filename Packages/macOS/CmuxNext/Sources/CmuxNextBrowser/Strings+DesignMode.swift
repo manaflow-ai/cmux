@@ -82,6 +82,11 @@ public nonisolated struct BrowserDesignModeStrings: Sendable {
         String(localized: "browser.designMode.modeErase", defaultValue: "Erase", bundle: .localizedModule)
     }
 
+    /// The dock's button for Measure: rulers, guides and box numbers over the page (``BrowserMeasureScript``).
+    public var modeMeasure: String {
+        String(localized: "browser.designMode.modeMeasure", defaultValue: "Measure", bundle: .localizedModule)
+    }
+
     /// The dock's button that turns Annotate Page off.
     public var dockDone: String {
         String(localized: "browser.designMode.dockDone", defaultValue: "Done", bundle: .localizedModule)
@@ -105,6 +110,11 @@ public nonisolated struct BrowserDesignModeStrings: Sendable {
     /// The menu's row that copies the element's CSS selector.
     public var menuCopySelector: String {
         String(localized: "browser.designMode.menuCopySelector", defaultValue: "Copy Selector", bundle: .localizedModule)
+    }
+
+    /// The menu's row that puts the element's picture, framed, on the clipboard (CMUX-2261).
+    public var menuPicture: String {
+        String(localized: "browser.designMode.menuPicture", defaultValue: "Copy Picture", bundle: .localizedModule)
     }
 
     /// The menu's row that moves the outline to the element's parent.

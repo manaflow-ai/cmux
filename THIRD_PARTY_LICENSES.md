@@ -1025,6 +1025,47 @@ https://mozilla.org/MPL/2.0/; the source form is the file itself.
 
 ---
 
+<!-- notices-section: manual-yab-measure-browser-measure-tool -->
+## Yab Measure (browser Measure tool)
+
+- **License:** Apache License 2.0 (Apache-2.0)
+- **Copyright:** Copyright 2026 Serafim Korablev
+- **Source:** https://github.com/yetanotherbrowser/yab (commit
+  1b610fb79413d829aec2ae44f20d871220abd77c), `Resources/PageScripts/measure.js`
+  and the `Measure.math` script of `Sources/Fast/Measure.swift`
+
+The cmux-next app bundles the two scripts, joined into one function, as
+`BrowserMeasureRuntime.js` in the CmuxNextBrowser resource bundle
+(`Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Resources/BrowserMeasureRuntime.js`).
+Manaflow changed them in 2026: the global, element and attribute names, the
+message handler (design mode's, each message marked `measure`), and Copy for
+Agent (it makes the picked box a design mode pick). The file's header
+says so and carries the Apache-2.0 notice. The Apache License text is in
+"Shared License Texts" below.
+
+`NOTICE` from the source repository, as published:
+
+```text
+Yab
+Copyright 2026 Serafim Korablev
+
+This product is licensed under the Apache License, Version 2.0 (LICENSE).
+
+Yab began as a fork of Search by Office Commun, MIT License,
+Copyright (c) 2026 Office Commun.
+
+It includes third-party software and assets under their own licenses; their
+notices are in THIRD_PARTY_NOTICES.md. The Central Icon System icons it
+contains are licensed separately by their authors and are not covered by the
+Apache License (see THIRD_PARTY_NOTICES.md).
+
+"Yab", "Yet Another Browser", the Yab logo and app icons are trademarks of
+Serafim Korablev and are not licensed under the Apache License; see
+TRADEMARKS.md.
+```
+
+---
+
 <!-- notices-section: manual-x264-remote-desktop-host-encoder -->
 ## x264 (remote desktop host encoder)
 

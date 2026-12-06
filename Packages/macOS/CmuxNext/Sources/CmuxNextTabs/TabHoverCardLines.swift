@@ -9,6 +9,11 @@ import Foundation
 /// optional, so a quiet tab's card stays two or three lines. Pure.
 struct TabHoverCardLines: Equatable {
     var title: String
+    /// The one line of what matters now (CMUX-2256), the first that applies: the page is not responding, it plays
+    /// sound. An agent at work or waiting on the person is the status row's.
+    var now: String?
+    /// The card's one button: only for something a click on the tab would not do.
+    var action: TabHoverAction?
     var place: String?
     var status: String?
     /// An agent chat's latest words (`TabHoverFacts.latest`), up to `latestLines` lines.
@@ -21,17 +26,21 @@ struct TabHoverCardLines: Equatable {
 
     /// `report` is the tab's latest sample, or for a hibernated page the last one before it
     /// hibernated.
-    static func make(_ item: TabItem, report: ResourceReport?, now: Date) -> Self {
+    static func make(_ item: TabItem, report: ResourceReport?, now: Date, selected: Bool = false) -> Self {
         let facts = item.hover
         // A folder the title already names (a shell at `~` titled `~`) is said once.
         let folder = item.subtitle == item.title ? nil : item.subtitle
         let where_ = facts.kind == .browser ? item.subtitle.flatMap(host) : [folder, facts.branch].compactMap(\.self).nilIfEmpty
         let badges = [item.profileBadge.map { Strings.browserProfile($0.name) }, item.machineBadgeHelp,
                       item.themeBadge.map { Strings.axTheme($0.name) }, where_]
+        let status = status(facts, now: now) ?? exitStatus(item) ?? output(facts, now: now)
         return TabHoverCardLines(
             title: title(item),
+            now: facts.unresponsive ? Strings.hoverNotResponding : facts.answering ? Strings.hoverAnswering
+                : status == nil && item.audio == .playing ? Strings.hoverPlaying : nil,
+            action: action(item, report: report, selected: selected),
             place: badges.compactMap(\.self).nilIfEmpty,
-            status: status(facts, now: now) ?? exitStatus(item) ?? output(facts, now: now),
+            status: status,
             latest: facts.latest.flatMap(oneLine),
             detail: item.statusDetail.flatMap { $0.isEmpty ? nil : $0 },
             memory: memory(item, report: report)
@@ -67,7 +76,20 @@ struct TabHoverCardLines: Equatable {
     }
 
     /// The card's rows below the title, in order.
-    var rows: [String] { [place, status, latest, detail, memory].compactMap(\.self) }
+    var rows: [String] { [now, place, status, latest, detail, memory].compactMap(\.self) }
+
+    /// A page this heavy offers Sleep on its card (Hibernate Tab).
+    static let heavyBytes: UInt64 = 1 << 30
+
+    /// Reload for a page not responding; Sleep for a page in the background that uses `heavyBytes` or more; else nil.
+    /// Never for the selected tab's Sleep: a shown page does not hibernate.
+    static func action(_ item: TabItem, report: ResourceReport?, selected: Bool) -> TabHoverAction? {
+        guard item.hover.kind == .browser else { return nil }
+        if item.hover.unresponsive { return .reload }
+        guard !selected, !item.isDormant, let tab = report?.tabs.first(where: { $0.id == item.id.rawValue }), measured(tab),
+              tab.usage.memoryBytes >= heavyBytes else { return nil }
+        return .sleep
+    }
 
     /// How many lines the latest words wrap to before they truncate.
     static let latestLines = 2
@@ -171,6 +193,14 @@ struct TabHoverCardLines: Equatable {
     static func elapsed(since date: Date, now: Date) -> String {
         elapsedFormatter.string(from: max(1, now.timeIntervalSince(date).rounded(.down))) ?? ""
     }
+}
+
+/// The hover card's one button (CMUX-2256) and the catalog action it runs on the tab (`TabStripIntent.runTabAction`).
+enum TabHoverAction: Equatable {
+    case reload, sleep
+
+    var actionID: String { self == .reload ? "reloadTab" : "hibernateTab" }
+    var title: String { self == .reload ? Strings.hoverReload : Strings.hoverSleep }
 }
 
 private extension Array where Element == String {

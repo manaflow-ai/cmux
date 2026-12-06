@@ -1,0 +1,16 @@
+{
+  "caption": "Annotate Page, then M: rulers and box numbers over the page; Command-C gives the agent the box's numbers.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A fixed window", "rpc": {"method": "debug.window_frame", "params": {"frame": [80, 80, 1200, 800]}}, "wait": 0.5},
+    {"title": "A browser workspace, shown and focused", "rpc": {"method": "action.run", "params": {"action": "newBrowserWorkspace", "focus": true}}, "wait": 4},
+    {"title": "A page", "rpc": {"method": "debug.omnibar_type", "params": {"text": "https://example.com/", "commit": true}}, "wait": 4},
+    {"title": "Annotate Page on", "rpc": {"method": "action.run", "params": {"action": "toggleBrowserDesignMode", "focus": true}}, "wait": 2},
+    {"title": "Measure", "rpc": {"method": "debug.key", "params": {"key": "m", "modifiers": []}}, "wait": 1.5, "clip": true},
+    {"title": "Point at the heading", "rpc": {"method": "debug.mouse", "params": {"action": "move", "x": 600, "y": 330}}, "wait": 1.2, "clip": true},
+    {"title": "Pick it", "rpc": {"method": "debug.mouse", "params": {"action": "click", "x": 600, "y": 330}}, "wait": 1.5, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0.15, 0.1, 0.85, 0.85]
+}

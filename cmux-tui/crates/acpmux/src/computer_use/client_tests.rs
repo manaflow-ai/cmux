@@ -493,7 +493,7 @@ async fn the_mcp_server_lists_its_tools_with_no_worker() {
         text
     });
     // Keep stdin open until the call answered: serve ends with its input.
-    super::super::mcp::serve(caller.clone(), false, input, out_w).await.unwrap();
+    super::super::mcp::serve(caller.clone(), false, true, input, out_w).await.unwrap();
     let text = reader.await.unwrap();
     let replies: HashMap<i64, Value> = text
         .lines()
@@ -532,7 +532,7 @@ async fn a_primary_server_gives_codex_the_normal_instructions() {
         let _ = out_r.read_to_string(&mut text).await;
         text
     });
-    super::super::mcp::serve(caller.clone(), true, input, out_w).await.unwrap();
+    super::super::mcp::serve(caller.clone(), true, true, input, out_w).await.unwrap();
     let text = reader.await.unwrap();
     let replies: HashMap<i64, Value> = text
         .lines()
@@ -569,6 +569,39 @@ fn a_session_attaches_once_and_a_relayed_one_never() {
     let relayed = caller(FakeDaemon::new(vec![Ok(relayed_worker.ready())])).with_origin(origin);
     assert!(matches!(relayed.call("status", &json!({}), "c"), Outcome::Output(_)));
     assert!(relayed_worker.attaches.lock().unwrap().is_empty());
+}
+
+/// One agent session's MCP connections share its key (CMUX-2264): one of them closing must not
+/// end the session, which would drop the "Allow for this session" the others still use. Only a
+/// key this process holds alone is ended when its input closes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shared_session_outlives_one_connection_closing() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let dir = tmp();
+    for (ends_on_close, name) in [(false, "shared"), (true, "own")] {
+        let worker = FakeWorker::start(dir.path(), name, Behavior::Answer, Arc::default());
+        let caller = Arc::new(caller(FakeDaemon::new(vec![Ok(worker.ready())])));
+        let (mut agent, server_in) = tokio::io::duplex(1 << 16);
+        let (server_out, agent_out) = tokio::io::duplex(1 << 20);
+        let server = tokio::spawn(super::super::mcp::serve(
+            caller.clone(),
+            false,
+            ends_on_close,
+            tokio::io::BufReader::new(server_in),
+            server_out,
+        ));
+        let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                          "params": {"name": "list_windows", "arguments": {}}});
+        agent.write_all(format!("{call}\n").as_bytes()).await.unwrap();
+        // The call reached the worker and answered; then the agent closes this connection.
+        let mut replies = tokio::io::BufReader::new(agent_out).lines();
+        assert!(replies.next_line().await.unwrap().is_some_and(|l| l.contains("\"id\":1")));
+        drop(agent);
+        server.await.unwrap().unwrap();
+        let seen = worker.seen.lock().unwrap().clone();
+        let ended = seen.iter().any(|r| r["method"] == "session/end");
+        assert_eq!(ended, ends_on_close, "{name}: {seen:?}");
+    }
 }
 
 /// The `cmux computer-use call` CLI is one process per call: a presence connection would close

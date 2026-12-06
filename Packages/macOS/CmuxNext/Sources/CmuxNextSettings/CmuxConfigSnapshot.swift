@@ -298,6 +298,8 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
     public var verticalTabsExpandOnHover: Bool = VerticalTabsSetting.expandOnHoverDefault
     /// `tabs.hideLoneChatTab`; off when unset or invalid.
     public var hideLoneChatTab: Bool = LoneChatTabSetting.fallback
+    /// `tabs.agentTabGroups`; on when unset or invalid.
+    public var agentTabGroups: Bool = AgentTabGroupsSetting.fallback
     /// `tabs.swapCmdTAndCmdN`; off when unset or invalid.
     public var swapCmdTAndCmdN: Bool = SwapCmdTAndCmdNSetting.fallback
     /// `tabs.commandDigits`; workspaces when unset or invalid.
@@ -520,12 +522,7 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         snapshot.diagnostics += Self.globalHotKeyDiagnostics(root) + Self.startAgentGlobalHotKeyDiagnostics(root)
             + Self.captureScreenshotGlobalHotKeyDiagnostics(root) + AgentPaneReplySetting.parse(root).1
         snapshot.diagnostics += [NewTabTemplate.parse(root).1, NewTabPosition.parse(root).1, NewTabPosition.parseButton(root).1].compactMap(\.self)
-        snapshot.take(NativeNewTabPageSetting.parse(root), \.nativeNewTabPage)
-        snapshot.take(TabOverflowSetting.parse(root), \.tabOverflow)
-        snapshot.take(TabShellIconThemeSetting.parse(root), \.tabShellIconTheme)
-        snapshot.take(VerticalTabsSetting.parse(root), \.verticalTabs)
-        snapshot.take(VerticalTabsSetting.parseExpandOnHover(root), \.verticalTabsExpandOnHover)
-        snapshot.take(LoneChatTabSetting.parse(root), \.hideLoneChatTab)
+        snapshot.parseTabs(root)
         let (prefixes, prefixDiagnostics) = PaletteScopePrefixes.parse(root)
         snapshot.paletteScopePrefixes = prefixes
         snapshot.diagnostics += prefixDiagnostics

@@ -104,10 +104,20 @@ struct MobileTerminalSizingSettingTests {
         let mobile = try #require(SettingsPageLayout().categories().first { $0.spec.id == "mobile" })
         let rows = mobile.groups.flatMap(\.rows).filter { $0.hasPrefix("mobile.") }
         #expect(rows == ["mobile.allowIPhoneConnections", "mobile.siteDataHandoff", "mobile.phoneFolderAccess",
-                         "mobile.autoApprovePhones", "mobile.startFromPhone", "mobile.terminalSizing"])
+                         "mobile.phoneAlerts", "mobile.autoApprovePhones", "mobile.startFromPhone", "mobile.terminalSizing"])
         // Only the person (here or on the phone, through the daemon) changes it.
         #expect(SettingsSchema.agentRefusedKeys["mobile.siteDataHandoff"] == .userOnly)
         #expect(SettingsSchema.agentRefusedKeys["mobile.terminalSizing"] == .userOnly)
         #expect(SettingsSchema.agentRefusedKeys["mobile.terminalSizingOrder"] == .userOnly)
+        #expect(SettingsSchema.agentRefusedKeys["mobile.phoneAlerts"] == .userOnly)
+    }
+
+    /// CMUX-2252: an agent's ask rings the phone only while the person is away, unless they choose always.
+    @Test func phoneAlertsRingWhenAwayUnlessAlways() {
+        #expect(Self.parse(nil).mobile.phoneAlerts == .whenAway)
+        #expect(Self.parse(["phoneAlerts": .string("always")]).mobile.phoneAlerts == .always)
+        let snapshot = Self.parse(["phoneAlerts": .string("never")])
+        #expect(snapshot.mobile.phoneAlerts == .whenAway)
+        #expect(snapshot.diagnostics.contains { $0.path == "mobile.phoneAlerts" })
     }
 }

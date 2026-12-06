@@ -33,9 +33,9 @@ extension PaneController {
         case .rename(let id): rename(id)
         case .renameCommitted(let id, let name): commitRename(id, name: name)
         case .duplicate(let id): newTerminalTab(cwd: tab(id)?.cwd)
-        // The speaker click runs Mute Tab, the menu's, palette's and CLI's one path.
-        case .toggleAudioMute(let id):
-            _ = services.registry.perform(BrowserTabAudio.toggleActionID,
+        // The speaker click runs Mute Tab, the menu's, palette's and CLI's one path; the hover card's button its action.
+        case .toggleAudioMute(let id), .runTabAction(_, let id):
+            _ = services.registry.perform(intent.tabAction.map { ActionID(rawValue: $0) } ?? BrowserTabAudio.toggleActionID,
                                           invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: id.rawValue), origin: .user))
         // A tab's double-click runs Toggle Pane Zoom on this pane, Cmd-Shift-Return's one path.
         case .toggleZoom:

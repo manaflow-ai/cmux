@@ -60,6 +60,9 @@ const restyled =
     await openFirst(ctx);
   };
 
+/// The same call while it runs: no output yet.
+const running = (call: ReturnType<typeof tool>) => ({ ...call, tool: { ...call.tool!, status: "in_progress", output: undefined } });
+
 const generic = chat([
   user("Look into the hydration warning in a separate session", 3),
   activity([startSession()], 2),
@@ -88,6 +91,20 @@ export default agentPaneEntry({
         user("File an issue, then look into it in a session", 3),
         activity([createIssue()], 2),
         activity([startSession()], 2),
+      ]),
+    },
+    "step-words": {
+      note: "CMUX-2262: each step says one of three forms from one table (stepWords.ts): while it runs (Creating), once done (Created) and when it failed (Couldn't create).",
+      snapshot: chat([
+        user("File an issue, read the plan, then delete the old ticket", 3),
+        activity([running(createIssue())], 2),
+        activity([createIssue()], 2),
+        activity([
+          tool("mcp__linear__delete_issue", "other", "failed", {
+            inputSummary: JSON.stringify({ title: "Old hydration ticket" }),
+            output: "Error: issue not found",
+          }),
+        ], 1),
       ]),
     },
     generic: {

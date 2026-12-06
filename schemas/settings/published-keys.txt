@@ -689,6 +689,7 @@ markdown.theme
 media.pictureInPicture.enabled
 mobile.allowIPhoneConnections
 mobile.autoApprovePhones
+mobile.phoneAlerts
 mobile.phoneFolderAccess
 mobile.siteDataHandoff
 mobile.startFromPhone
@@ -950,6 +951,7 @@ status.inferCommandBusyAfter
 status.runNotifyMinimumSeconds
 status.runNotifyWhenVisible
 status.working
+tabs.agentTabGroups
 tabs.barOrder
 tabs.barPosition
 tabs.cmdWClosesPinnedTabs

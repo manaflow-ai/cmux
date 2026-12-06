@@ -2896,6 +2896,39 @@ though Claude Code fires two hooks for it in either order (PermissionRequest
 carries no `tool_use_id`). The phone answers a notification only while that
 very question is pending on its tab; any other push is answered from the Feed card.
 
+## Quiet asks while the person is at the Mac (API 0.21.0, CMUX-2252)
+
+With many agents at work, the phone rang for every question and permission even while the person sat at the
+Mac, where the same ask already showed. The Mac now says how each ask's push shows.
+
+**Where the person is: hostd reads it.** Away while this login's screen is locked or no input came for 2 minutes
+(the window server's `CGSSessionScreenIsLocked` and seconds since the last input event, read in process when an ask
+goes out), and from the app's `going_offline` `sleep` on. No observer and no poll: while a quiet ask is open, hostd
+keeps one deadline at the moment the last input would be 2 minutes old, and reads again then. Off macOS nothing says
+the person is here: every ask rings, as before.
+
+**App → hostd (stdin).** `{"type":"phone_alerts","phone_alerts":"when_away"|"always"}`: the person's
+`mobile.phoneAlerts` setting, `when_away` until the line.
+
+**Mac → Worker: `alert` on `POST /v1/devices/:macId/notify`.** Only on `question` and `permission`:
+
+| `alert` | When | The push |
+| --- | --- | --- |
+| `quiet` | the person is at the Mac and `phone_alerts` is `when_away` | `interruption-level: passive`, no sound, `apns-priority: 5`: the ask waits in Notification Center and the Needs-you list |
+| `ring` | the person is away, or `phone_alerts` is `always` | `interruption-level: time-sensitive` with sound, as before |
+| absent | a host before 0.21.0 | as `ring` |
+
+When the person leaves the Mac (or turns `always` on, or the Mac goes to sleep), hostd sends each ask that went out
+`quiet` and is still open (its session still waits on the person) once more, as `ring`, with the event id
+`<first 59 characters of id>:ring`. The Worker keys the collapse id of an ask it may ring again (kind `question` or
+`permission` with a `p-` id) by the first 59 characters of its id without `:ring`, so the ring replaces the quiet
+banner instead of adding a second one; every other id keeps 64. The person's answer anywhere (the session's
+`permission_decision` record, or a status other than `waiting`) ends the session's open asks, so none of them is
+rung; a policy's `permission_auto` does not, since it may be for a tool call that opened no ask. Only the acpmux asks
+hostd's watch classifies go out quiet: a terminal agent's ask (its hooks never say when it is answered) and a
+Needs-you push carry no `alert` and ring, as before. A sealed push keeps `alert` in clear (a routing field). A Worker
+before 0.21.0 ignores `alert` and rings every ask.
+
 ## Sealed pushes and the reply mailbox (API 0.14.0, `feat-cmux-next-ios-push-fallback`)
 
 Held for the #13742 decision (`verify/notifications-trust.md`). Every

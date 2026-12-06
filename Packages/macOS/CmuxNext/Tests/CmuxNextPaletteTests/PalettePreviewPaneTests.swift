@@ -98,9 +98,8 @@ struct PalettePreviewPaneTests {
 
     // MARK: Cmd-K
 
-    /// A palette showing one row that runs a registry action, with the preview look on or off; `edited` records
-    /// each shortcut edit Cmd-K starts.
-    private static func palette(preview: Bool, edited: Box) async -> PaletteController {
+    /// A palette showing one row that runs a registry action, with the preview look on or off.
+    private static func palette(preview: Bool) async -> PaletteController {
         _ = NSApplication.shared
         var sources = PaletteSources()
         sources.experiments = { PaletteExperiments(preview: preview) }
@@ -113,15 +112,7 @@ struct PalettePreviewPaneTests {
         palette.show(page: PalettePageSpec(id: "preview.test", title: "Commands", placeholder: "",
                                            providers: [StaticPaletteProvider(id: "preview.test", items: [item])]))
         await palette.model.settle()
-        palette.model.onEditShortcut = { id in
-            edited.ids.append(id)
-            return true
-        }
         return palette
-    }
-
-    @MainActor private final class Box {
-        var ids: [ActionID] = []
     }
 
     @Test func cmdKMapsToToggleActions() throws {
@@ -133,13 +124,11 @@ struct PalettePreviewPaneTests {
     }
 
     @Test func cmdKOpensTheActionsMenuWithThePreviewOn() async throws {
-        let edited = Box()
-        let palette = await Self.palette(preview: true, edited: edited)
+        let palette = await Self.palette(preview: true)
         defer { palette.closeForTest() }
         #expect(palette.model.experiments.preview)
         #expect(palette.model.selectedItem?.id == "action:toggleSidebar")
         #expect(palette.model.handle(.toggleActions))
-        #expect(edited.ids.isEmpty)
         let menu = try #require(palette.model.actionsMenu)
         #expect(menu.itemID == "action:toggleSidebar")
         // The shortcut editor stays one step away, in the menu.
@@ -149,13 +138,16 @@ struct PalettePreviewPaneTests {
         #expect(palette.model.actionsMenu == nil)
     }
 
-    @Test func cmdKStillEditsTheShortcutWithThePreviewOff() async {
-        let edited = Box()
-        let palette = await Self.palette(preview: false, edited: edited)
+    /// Cmd-K opens the Actions menu with every look, as with the preview on: before, with the preview off it
+    /// opened the shortcut recorder over the top of the list for an action row (Lawrence 2026-12-06).
+    @Test func cmdKOpensTheActionsMenuWithThePreviewOff() async throws {
+        let palette = await Self.palette(preview: false)
         defer { palette.closeForTest() }
         #expect(!palette.model.experiments.preview)
         #expect(palette.model.handle(.toggleActions))
-        #expect(edited.ids == ["toggleSidebar"])
+        let menu = try #require(palette.model.actionsMenu)
+        #expect(menu.commands.map(\.id).contains("editShortcut"))
+        #expect(palette.model.handle(.toggleActions))
         #expect(palette.model.actionsMenu == nil)
     }
 }

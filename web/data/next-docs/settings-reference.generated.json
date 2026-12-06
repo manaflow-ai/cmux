@@ -2093,6 +2093,14 @@
           "group": "Sidebar"
         },
         {
+          "key": "tabs.agentTabGroups",
+          "title": "Group the Tabs Each Agent Opens",
+          "help": "",
+          "kind": "toggle",
+          "default": true,
+          "group": "Tabs"
+        },
+        {
           "key": "tabs.barOrder",
           "title": "Tab Bar and Browser Toolbar",
           "help": "Whether the tab bar sits above or below the address bar.",
@@ -8741,6 +8749,18 @@
           "kind": "toggle",
           "default": false,
           "group": "iPhone"
+        },
+        {
+          "key": "mobile.phoneAlerts",
+          "title": "Ring iPhone for Agent Questions",
+          "help": "While you use this Mac, an agent's question or permission request reaches your iPhone without a sound. When you lock this Mac, it sleeps, or you leave it for 2 minutes, your iPhone rings for each one still open.",
+          "kind": "choice",
+          "default": "whenAway",
+          "group": "iPhone",
+          "values": [
+            "whenAway",
+            "always"
+          ]
         },
         {
           "key": "mobile.phoneFolderAccess",

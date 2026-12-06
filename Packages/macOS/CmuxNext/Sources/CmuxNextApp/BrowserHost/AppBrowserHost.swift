@@ -77,6 +77,7 @@ final class AppBrowserHost {
             guard let services, let provider, let tab = services.locateTab(surface: child),
                   let parent = services.locateTab(surface: opener) else { return }
             provider.reportTabCreated(targetID: tab.id, openerTargetID: parent.id)
+            AgentTabGroups.joiningOpener(child, of: parent, services: services) // a page's link or pop-up tab joins its agent's group
         }
         leaseObservation = provider.observeLeases { [cursorLeases, weak services] targetID, lease in
             // A page an agent holds never freezes or hibernates (smarter hibernation, msg 9103).

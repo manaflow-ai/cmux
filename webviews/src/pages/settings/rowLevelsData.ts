@@ -162,6 +162,7 @@ export const ROW_LEVELS: {
     "tabs.barOrder": "more",
     "tabs.verticalTabsExpandOnHover": "more",
     "tabs.hideLoneChatTab": "more",
+    "tabs.agentTabGroups": "more",
     "tabs.swapCmdTAndCmdN": "more",
     "appearance.metrics.tabFontSize": "hidden",
     "appearance.metrics.tabStripHeight": "hidden",

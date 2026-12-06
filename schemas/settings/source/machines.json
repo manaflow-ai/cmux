@@ -1109,6 +1109,52 @@
           ]
         },
         {
+          "key": "mobile.phoneAlerts",
+          "note": "CMUX-2252: an ask reaches the phone quietly while the person uses this Mac (hostd's `presence` line).",
+          "title": {
+            "key": "settings.mobile.phoneAlerts",
+            "text": "Ring iPhone for Agent Questions"
+          },
+          "help": {
+            "key": "settings.mobile.phoneAlerts.help",
+            "text": "While you use this Mac, an agent's question or permission request reaches your iPhone without a sound. When you lock this Mac, it sleeps, or you leave it for 2 minutes, your iPhone rings for each one still open."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "whenAway",
+              "title": {
+                "key": "settings.choice.phoneAlerts.whenAway",
+                "text": "When I'm Away from This Mac"
+              },
+              "note": "Quiet while the person uses this Mac (the default)."
+            },
+            {
+              "value": "always",
+              "title": {
+                "key": "settings.choice.phoneAlerts.always",
+                "text": "Always"
+              },
+              "note": "Every ask rings, as before."
+            }
+          ],
+          "default": "whenAway",
+          "keywords": [
+            "iphone",
+            "phone",
+            "mobile",
+            "notification",
+            "ring",
+            "quiet",
+            "away",
+            "question",
+            "permission"
+          ],
+          "swift_enum": {
+            "name": "MobilePhoneAlerts"
+          }
+        },
+        {
           "key": "mobile.autoApprovePhones",
           "title": {
             "key": "settings.mobile.autoApprovePhones",
