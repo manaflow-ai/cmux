@@ -82,7 +82,7 @@
 # --- chat and composer
 74669  # agent chat links: real-click regression test and automation
 75104  # Home: a long message shows its text in its thread view (draft)
-74194  # model menu search speed
+# 74194  # kept at its earlier head a6ed00cc: its 5 newer commits rewrite the quick search that #74904 and #74976 also rewrote; its owner rebases on them. Model menu search speed
 74904  # model picker: no catalog work per render
 74976  # shared list search (stacked on #74904)
 74302  # Shift-Return after composition
