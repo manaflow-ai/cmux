@@ -2793,15 +2793,16 @@ the person is here: every ask rings, as before.
 | `ring` | the person is away, or `phone_alerts` is `always` | `interruption-level: time-sensitive` with sound, as before |
 | absent | a host before 0.21.0 | as `ring` |
 
-When the person leaves the Mac (or turns `always` on, or the Mac goes to sleep), hostd sends each ask that went out `quiet` and is still open
-(its session still waits on the person) once more, as `ring`, with the event id `<first 59 characters of id>:ring`.
-The Worker keys an ask's collapse id by the first 59 characters of its id without `:ring`, so the ring replaces the
-quiet banner instead of adding a second one. An answer anywhere (the session's `permission_decision` or
-`permission_resolved` record, or a status other than `waiting`) ends the session's open asks, so none of them is
-rung. A terminal agent's ask (its hooks, `notify_terminal`) goes out quiet at the Mac too, but its hooks never say
-when it is answered, so it is not rung again when the person leaves. A Needs-you push carries no `alert` and rings,
-as before. Only an ask with a `p-` id can be rung again, so only those are keyed by 59 characters. A sealed push keeps `alert` in clear (a routing field). A Worker before 0.21.0 ignores `alert` and rings
-every ask.
+When the person leaves the Mac (or turns `always` on, or the Mac goes to sleep), hostd sends each ask that went out
+`quiet` and is still open (its session still waits on the person) once more, as `ring`, with the event id
+`<first 59 characters of id>:ring`. The Worker keys the collapse id of an ask it may ring again (kind `question` or
+`permission` with a `p-` id) by the first 59 characters of its id without `:ring`, so the ring replaces the quiet
+banner instead of adding a second one; every other id keeps 64. The person's answer anywhere (the session's
+`permission_decision` record, or a status other than `waiting`) ends the session's open asks, so none of them is
+rung; a policy's `permission_auto` does not, since it may be for a tool call that opened no ask. Only the acpmux asks
+hostd's watch classifies go out quiet: a terminal agent's ask (its hooks never say when it is answered) and a
+Needs-you push carry no `alert` and ring, as before. A sealed push keeps `alert` in clear (a routing field). A Worker
+before 0.21.0 ignores `alert` and rings every ask.
 
 ## Sealed pushes and the reply mailbox (API 0.14.0, `feat-cmux-next-ios-push-fallback`)
 

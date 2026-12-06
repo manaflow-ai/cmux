@@ -424,6 +424,10 @@ const fnv = (text: string): string => {
  * so a newer one replaces the older on the lock screen; each ask keeps its own (every one needs an answer);
  * a terminal notification collapses per daemon ledger id.
  */
+/** An ask the Mac may ring again when the person leaves (an acpmux ask, `p-<permissionId>`; ASCII ids). */
+const ringable = (e: Pick<NotifyEvent, "eventId" | "kind">): boolean =>
+  (e.kind === "question" || e.kind === "permission") && e.eventId.startsWith("p-")
+
 export const collapseId = (e: Pick<NotifyEvent, "eventId" | "kind" | "sessionId" | "notificationId"> & { readonly macId?: string }): string => {
   // Ledger ids repeat across Macs: scoped by Mac, so one Mac's notification never replaces another's.
   if (e.kind === "terminal" && e.notificationId) {
@@ -432,7 +436,7 @@ export const collapseId = (e: Pick<NotifyEvent, "eventId" | "kind" | "sessionId"
   }
   // An ask's ring when the person left the Mac (`<id>:ring`) replaces its quiet banner, not a second one: the Mac
   // cuts the id to 59 characters before `:ring`, so an ask it may ring (a `p-` id) is keyed by those 59 both times.
-  if (!e.sessionId || !TURN_KINDS.has(e.kind)) return e.eventId.replace(/:ring$/, "").slice(0, e.eventId.startsWith("p-") ? 59 : 64)
+  if (!e.sessionId || !TURN_KINDS.has(e.kind)) return e.eventId.replace(/:ring$/, "").slice(0, ringable(e) ? 59 : 64)
   const id = `turn-${e.sessionId}`
   return id.length <= 64 ? id : `turn-${fnv(e.sessionId)}`
 }

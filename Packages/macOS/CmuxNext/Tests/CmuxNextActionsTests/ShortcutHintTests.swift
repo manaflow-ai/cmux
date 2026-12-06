@@ -62,14 +62,16 @@ import Testing
         let runs = Box()
         let registry = Self.registry(runs)
         let (commandT, enter, click) = (try Self.key("t", 17, .command), try Self.key("\r", 36), try Self.click())
-        // The key dispatcher's run of a pressed key carries the key context.
+        // The key dispatcher's run of a pressed key binding.
         registry.dispatchingInputEvent = { commandT }
-        #expect(registry.perform("test.new", invocation: ActionInvocation(keyContext: registry.context)))
+        #expect(RegistryKeyBindings(registry).run(KeyBinding(keys: [], command: "test.new"), keyContext: registry.context))
         // The menu bar's key equivalent: the action's own key, run as a menu item.
         #expect(registry.perform("test.new"))
         // The palette's Return is a key, but not the action's own.
         registry.dispatchingInputEvent = { enter }
         #expect(registry.perform("test.new"))
+        // A menu row picked with Return passes its facts as a key context: no key binding.
+        #expect(registry.perform("test.new", invocation: ActionInvocation(keyContext: registry.context)))
         // A double-click that passes a key context (a file in the explorer) is no key.
         registry.dispatchingInputEvent = { click }
         #expect(registry.perform("test.new", invocation: ActionInvocation(keyContext: registry.context)))
@@ -78,8 +80,8 @@ import Testing
         var picked = ActionInvocation()
         picked.menuPick = true
         #expect(registry.perform("test.new", invocation: picked))
-        #expect(runs.value.map(\.0) == Array(repeating: "test.new", count: 5))
-        #expect(runs.value.map(\.1) == [true, true, false, false, false])
+        #expect(runs.value.map(\.0) == Array(repeating: "test.new", count: 6))
+        #expect(runs.value.map(\.1) == [true, true, false, false, false, false])
     }
 
     @Test func runsThePersonDidNotMakeTeachNothing() throws {

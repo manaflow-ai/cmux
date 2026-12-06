@@ -318,8 +318,8 @@ impl Classifier {
                 // Not waiting on the person any more (answered, running, ended), or an ask of it answered: its asks
                 // are not open. The record names no ask, so a session still waiting on another one (parallel asks)
                 // rings none of them: the person was just there to answer.
-                let answered = matches!(record, Some("permission_decision" | "permission_auto"))
-                    || params.get("kind").and_then(Value::as_str) == Some("permission_resolved");
+                // The person's own answer (a policy's `permission_auto` may be for a tool call that opened no ask).
+                let answered = record == Some("permission_decision");
                 if let Some(id) = session.get("sessionId").and_then(Value::as_str)
                     && (session.get("status").and_then(Value::as_str).is_some_and(|s| s != "waiting")
                         || answered)
@@ -1277,10 +1277,10 @@ mod tests {
         c.handle(&json!({"method":"_acpmux/session_changed","params":{"recordKind":"permission_decision","session":{"sessionId":"s3","status":"waiting"}}}));
         assert!(!c.has_open_asks());
         assert!(c.ring_open().is_empty());
-        // A policy's answer: acpmux sends the raw record kind and the mapped kind.
+        // A policy's answer may be for a tool call that opened no ask: the person's open ask stays.
         c.handle(&json!({"method":"_acpmux/permission_pending","params":{"sessionId":"s4","permissionId":"p4","request":{}}}));
         c.handle(&json!({"method":"_acpmux/session_changed","params":{"recordKind":"permission_auto","kind":"permission_resolved","session":{"sessionId":"s4","status":"waiting"}}}));
-        assert!(!c.has_open_asks());
+        assert!(c.has_open_asks());
     }
 
     /// The away deadline rings the open asks when the person is away then, with no change seen (a watch that
