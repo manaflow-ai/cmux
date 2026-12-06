@@ -382,8 +382,21 @@ export function ComposerPickers({
   const included = v2 && onCloud && !isCloudV2Chat(summary) ? includedAll : NO_INCLUDED;
   const pickerEntries = v2
     ? onCloud && !isCloudV2Chat(summary)
-      ? withIncludedEntries(cloudPickerEntries(v2Entries), included, (tier, more) =>
-          more ? t("cloudIncluded.noteSharedMore", { times: more }) : t(includedNoteKey(tier)),
+      ? withIncludedEntries(
+          cloudPickerEntries(v2Entries),
+          included,
+          // Short beside the name ("Included · ZDR"), whole in its tooltip.
+          (tier, more) =>
+            more
+              ? {
+                  text: t("cloudIncluded.noteSharedMore", { times: more }),
+                  title: t("cloudIncluded.noteSharedMoreLong", { times: more }),
+                }
+              : {
+                  text: t(includedNoteKey(tier)),
+                  title: t(tier === "retained" ? "cloudIncluded.noteSharedLong" : "cloudIncluded.noteZdrLong"),
+                },
+          t("cloudIncluded.account"),
         )
       : v2Entries
     : legacyCloud

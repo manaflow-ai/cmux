@@ -221,3 +221,14 @@ test("a shared team: a member cannot agree until an admin allows it; an admin's 
     canAgree: true,
   });
 });
+
+test("the sheet stands in the middle of the window, both ways", async () => {
+  // The shared dialog hangs a share of the height from the top; this sheet centres itself (Austin 2026-12-06)
+  // with margins, so the sheet role's open and close, which move it with `scale` alone, leave its place be.
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("./inferenceConsent.css", import.meta.url), "utf8");
+  const rule = css.slice(css.indexOf("\n.acpmux-inference-consent {"));
+  const own = rule.slice(0, rule.indexOf("}"));
+  for (const line of ["inset: 0;", "margin: auto;", "height: fit-content;"]) expect(own).toContain(line);
+  expect(own).not.toMatch(/transform|translate/);
+});
