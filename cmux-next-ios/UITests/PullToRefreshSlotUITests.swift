@@ -48,6 +48,29 @@ final class PullToRefreshSlotUITests: XCTestCase {
     /// A read that never answers (Aziz's iPhone, 2026-12-05): the wheel goes 2 s after the lift.
     @MainActor func testWorkspacesReadNeverAnswersDark() { workspaces(mode: "dark", fetch: 600) }
 
+    // MARK: One Mac asleep
+
+    /// Two Macs, MacBook Pro asleep with its link still open, so its read never answers: the wheel goes at
+    /// the 2 s deadline, Mac Studio's rows and the asleep Mac's own rows and line still on screen.
+    @MainActor func testWorkspacesOneMacAsleepLight() { workspaces(mode: "light", demo: Self.asleep, fetch: 600) }
+    @MainActor func testWorkspacesOneMacAsleepDark() { workspaces(mode: "dark", demo: Self.asleep, fetch: 600) }
+    /// Home for the asleep Mac: once the wheel has gone with the read still out, "Reconnecting…" in the
+    /// toast, as with no pull.
+    @MainActor func testHomeOneMacAsleepLight() { home(mode: "light", demo: Self.asleepHome, fetch: 600) }
+    @MainActor func testHomeOneMacAsleepDark() { home(mode: "dark", demo: Self.asleepHome, fetch: 600) }
+
+    private static let asleep = "pull-one-mac-asleep"
+    private static let asleepHome = "pull-one-mac-asleep-home"
+
+    /// The case's word in its frames' names.
+    private func variant(_ demo: String?) -> String {
+        switch demo {
+        case nil, "home-pull-refresh"?: ""
+        case Self.asleep?, Self.asleepHome?: "-one-asleep"
+        default: "-linkdown"
+        }
+    }
+
     // MARK: The screens
 
     @MainActor
@@ -64,8 +87,15 @@ final class PullToRefreshSlotUITests: XCTestCase {
         defer { app.terminate() }
         let row = app.buttons[rows == nil ? "home.row.stress-4" : "home.row.stress-0"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 30), "Home's rows\n\(app.debugDescription)")
-        let name = "home\(rows.map { "-\($0)row" } ?? "")\(demo == "home-pull-refresh" ? "" : "-linkdown")\(fetch > 60 ? "-noanswer" : "")-\(mode)"
+        let name = "home\(rows.map { "-\($0)row" } ?? "")\(variant(demo))\(fetch > 60 ? "-noanswer" : "")-\(mode)"
         pull(app, row: row, name: name, fetch: fetch, start: CGVector(dx: 0.33, dy: 0.25), home: true)
+        if demo == Self.asleepHome {
+            // The asleep Mac's read is still out: the toast a retry with no pull shows.
+            let toast = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Reconnecting")).firstMatch
+            XCTAssertTrue(toast.waitForExistence(timeout: 3), "\(name): no Reconnecting toast after the wheel\n\(app.debugDescription)")
+            XCTAssertTrue(app.buttons["home.row.stress-0"].exists, "\(name): the asleep Mac's kept rows went")
+            attach(app, "\(name)-4-after-the-wheel")
+        }
     }
 
     @MainActor
@@ -82,8 +112,18 @@ final class PullToRefreshSlotUITests: XCTestCase {
         defer { app.terminate() }
         let row = app.buttons["workspace.row.ws-cmux"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 30), "the Workspaces rows\n\(app.debugDescription)")
-        let name = "workspaces\(demo == nil ? "" : "-linkdown")\(largeType ? "-largetype" : "")\(fetch == 0 ? "-instant" : "")\(fetch > 60 ? "-noanswer" : "")-\(mode)"
+        let name = "workspaces\(variant(demo))\(largeType ? "-largetype" : "")\(fetch == 0 ? "-instant" : "")\(fetch > 60 ? "-noanswer" : "")-\(mode)"
         pull(app, row: row, name: name, fetch: fetch, start: CGVector(dx: 0.5, dy: 0.3))
+        if demo == Self.asleep {
+            // The awake Mac's rows, and the asleep Mac's kept rows under its line saying so.
+            XCTAssertTrue(row.exists, "\(name): Mac Studio's rows went\n\(app.debugDescription)")
+            let asleep = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Asleep")).firstMatch
+            XCTAssertTrue(asleep.waitForExistence(timeout: 3), "\(name): nothing says the MacBook Pro is asleep\n\(app.debugDescription)")
+            let kept = app.buttons["workspace.row.ws-zed"].firstMatch
+            if !kept.exists { app.swipeUp() }
+            XCTAssertTrue(kept.waitForExistence(timeout: 3), "\(name): the asleep Mac's kept rows went\n\(app.debugDescription)")
+            attach(app, "\(name)-4-after-the-wheel")
+        }
     }
 
     /// The list rig's read (`fetch` seconds) and the refresh ledger.
