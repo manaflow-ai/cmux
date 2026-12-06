@@ -199,11 +199,18 @@ public struct MobileHostPairedDevices: Sendable, Equatable, Codable {
         hostdDevices.first { phone.owns($0.id) }
     }
 
-    /// The paired phones (link ids) that are among the account's `phones`: only these get an
-    /// acpmux credential, so a phone removed from the account while this Mac was not running
-    /// (still paired here, with no row in Settings > Devices) never holds Full access.
-    public func listed(in phones: [MobileHostKnownPhone]) -> Set<String> {
-        Set(hostdDevices.map(\.id).filter { id in phones.contains { $0.owns(id) } })
+    /// The paired phones (link ids) that get their own acpmux credential
+    /// (``MobileHostPhoneCredentials``): every phone paired here, the Mac's Allow being the approval
+    /// and hostd admitting only the account's own phones. Not only the ones the account's phone
+    /// list names: that list is read from the mobile service, and a phone whose credential waited
+    /// on it (the read failed, or came after the phone's channel opened) ran on the shared
+    /// dashboard token, a stranger to acpmux, and its own bypassPermissions chat was refused
+    /// (T45, Aziz, 2026-12-05). Nil while signed out or before the setting is read (nothing issued,
+    /// and no record revoked for it); none while iPhone connections are off (every record ends).
+    public func credentialed(connections: Bool?, signedIn: Bool) -> Set<String>? {
+        guard signedIn, let connections else { return nil }
+        // Phones only: a paired machine keeps its own grants (``MobileHostPairedDevice/grants``).
+        return connections ? Set(hostdDevices.filter { $0.kind == "phone" }.map(\.id)) : []
     }
 
     public func approversParams(macDevice: String) -> [String: Any] {
