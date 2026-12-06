@@ -1,5 +1,6 @@
 #if DEBUG
 import CoreGraphics
+import Foundation
 @testable import CmuxMobileShell
 import Testing
 
@@ -36,6 +37,74 @@ import Testing
         #expect(watch.samples == 8 - ListReaderWatch.quietFrames)
         #expect(watch.shiftedFrames == 0)
         #expect(watch.maxShift == 0)
+    }
+
+    // MARK: Coasting
+
+    /// 60 Hz: UIKit's coast keeps 0.998 of its speed a millisecond.
+    private static let decay = CGFloat(pow(0.998, 1000.0 / 60))
+
+    /// Coasting frames from `offset`, the first moving `speed` pt: each `frames` display frames
+    /// long, with the reader laid out at `y`. Returns the offset after them.
+    private func coast(_ watch: inout ListReaderWatch, _ count: Int, from offset: CGFloat, speed: inout CGFloat, frames: Int = 1,
+                       y: CGFloat = 2300, arrived: Int = 0, extra: CGFloat = 0) -> CGFloat {
+        var offset = offset
+        for index in 0..<count {
+            for _ in 0..<frames {
+                offset += speed
+                speed *= Self.decay
+            }
+            if index == 0 { offset += extra }
+            watch.frame(.coasting(frames: frames, decay: Self.decay), offset: offset, order: order(arrived: arrived), reader: "w9", laid: laid(y))
+        }
+        return offset
+    }
+
+    @Test func aCoastThatOnlySlowsIsNoShiftEvenWithMissedFrames() {
+        var watch = ListReaderWatch()
+        var speed: CGFloat = 24
+        var offset = coast(&watch, 6, from: 2000, speed: &speed)
+        // Three frames missed in a row, then the coast goes on: longer travel, never a shift.
+        offset = coast(&watch, 1, from: offset, speed: &speed, frames: 4)
+        _ = coast(&watch, 6, from: offset, speed: &speed)
+        #expect(watch.shiftedFrames == 0)
+        #expect(watch.coastSamples == 0)
+    }
+
+    @Test func aRowArrivingAboveACoastingReaderThatTheOffsetFollowsIsNoShift() {
+        var watch = ListReaderWatch()
+        var speed: CGFloat = 6
+        let offset = coast(&watch, 6, from: 2000, speed: &speed)
+        // A 50 pt row came above it in a frame that took five: the layout moved the reader 50 pt
+        // down, and the offset went the coast's five frames and those 50 pt.
+        _ = coast(&watch, 1, from: offset, speed: &speed, frames: 5, y: 2350, arrived: 1, extra: 50)
+        #expect(watch.coastSamples == 1)
+        #expect(watch.shiftedFrames == 0)
+    }
+
+    @Test func aRowArrivingAboveACoastingReaderThatTheOffsetDoesNotFollowIsAShift() {
+        var watch = ListReaderWatch()
+        var speed: CGFloat = 6
+        let offset = coast(&watch, 6, from: 2000, speed: &speed)
+        // The same row, and the offset only coasted: the row being read jumped 50 pt on screen.
+        _ = coast(&watch, 1, from: offset, speed: &speed, y: 2350, arrived: 1)
+        #expect(watch.coastSamples == 1)
+        #expect(watch.shiftedFrames == 1)
+        #expect(abs(watch.maxShift - 50) < 1)
+        #expect(watch.lastShiftDetail.hasPrefix("coast|w9|"))
+    }
+
+    /// The coast is known only by its last frame: a fast one hides a jump smaller than its slack,
+    /// and a slow one (where a jump is plain to the eye) does not.
+    @Test func aSmallJumpCountsUnderASlowCoastOnly() {
+        var fast = ListReaderWatch(), slow = ListReaderWatch()
+        var fastSpeed: CGFloat = 40, slowSpeed: CGFloat = 3
+        let fastOffset = coast(&fast, 6, from: 2000, speed: &fastSpeed)
+        let slowOffset = coast(&slow, 6, from: 2000, speed: &slowSpeed)
+        _ = coast(&fast, 1, from: fastOffset, speed: &fastSpeed, y: 2308, arrived: 1)
+        _ = coast(&slow, 1, from: slowOffset, speed: &slowSpeed, y: 2308, arrived: 1)
+        #expect(fast.shiftedFrames == 0)
+        #expect(slow.shiftedFrames == 1)
     }
 
     @Test func aRowArrivingAboveThatSlidesTheReaderAtRestIsAShift() {
