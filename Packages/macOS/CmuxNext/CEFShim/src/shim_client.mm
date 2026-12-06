@@ -114,11 +114,13 @@ class App : public CefApp, public CefBrowserProcessHandler {
   }
 
   void OnContextInitialized() override {
+    MarkCefInitialized();
     InstallForkObserver();
     InstallWindowRequestHandler();
     InstallExtensionUIHandlers();
     InstallPasswordPromptHandler();
     InstallPageSchemes();
+    ApplyHttpsFirst(CefRequestContext::GetGlobalContext());
     Emit(CMUX_SHIM_CONTEXT_INITIALIZED, 0);
   }
 

@@ -291,8 +291,10 @@ bool IsOffTheRecordKey(const std::string& key);
 // Drops the shim's reference to the context of key (and its proxy entry).
 void ReleaseRequestContext(const std::string& key);
 void ForgetContextProxy(const std::string& key);
-// Every request context the shim holds (UI thread).
+// Every request context the shim holds (UI thread). No-op before CefInitialize
+// or once cmux_shim_shutdown starts so GetGlobalContext never hits !CONTEXT_STATE_VALID().
 void ForEachRequestContext(const std::function<void(CefRefPtr<CefRequestContext>)>& body);
+void MarkCefInitialized();
 // The initialized context of cache_path this launch, or null.
 CefRefPtr<CefRequestContext> ExistingRequestContext(const std::string& cache_path);
 

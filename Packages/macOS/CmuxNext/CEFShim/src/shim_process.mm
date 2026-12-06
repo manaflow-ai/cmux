@@ -237,7 +237,14 @@ void ReleaseRequestContext(const std::string& key) {
   ForgetContextProxy(key);
 }
 
+static bool g_cef_initialized = false;
+
+void MarkCefInitialized() {
+  g_cef_initialized = true;
+}
+
 void ForEachRequestContext(const std::function<void(CefRefPtr<CefRequestContext>)>& body) {
+  if (!g_cef_initialized) return;
   if (CefRefPtr<CefRequestContext> global = CefRequestContext::GetGlobalContext()) body(global);
   for (auto& [key, context] : request_contexts()) {
     if (initialized_contexts().count(key)) body(context);
@@ -561,6 +568,7 @@ int cmux_shim_initialize(const char* framework_dir, const char* main_bundle_path
   if (!CefInitialize(args, settings, MakeApp(std::move(switches)), nullptr)) {
     return 0;
   }
+  g_cef_initialized = true;
   StopChromiumWindowRestorationData();
   return 1;
 }
@@ -600,6 +608,7 @@ int cmux_shim_window_count(void) {
 }
 
 void cmux_shim_shutdown(void) {
+  g_cef_initialized = false;
   if (fork_api().set_observer) {
     fork_api().set_observer(nullptr, nullptr);
   }
