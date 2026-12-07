@@ -497,6 +497,21 @@ fn screen_group_run_json(run: &crate::mux::WorkspaceScreenGroup) -> Value {
     })
 }
 
+/// The fields of workspace `workspace` that `workspace_json` derives from its tabs (`unread_count`,
+/// `recovered`): a change that removes tabs and changes one of them changes the workspace's own
+/// entity. O(that workspace); `None` when it is gone.
+pub(crate) fn workspace_tab_rollups(
+    state: &State,
+    notifications: &TreeDecorations,
+    workspace: u64,
+) -> Option<(usize, bool)> {
+    let workspace = state.workspace_by_id(workspace)?;
+    Some((
+        workspace_unread_count(state, workspace, notifications),
+        home::raw_workspace_recovered(state, workspace, &notifications.presentation),
+    ))
+}
+
 /// Tabs in a workspace whose content has an unread notification marker.
 fn workspace_unread_count(
     state: &State,

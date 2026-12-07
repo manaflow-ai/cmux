@@ -249,6 +249,7 @@ impl Mux {
                     delta: None,
                     changed_screens: Vec::new(),
                     selection_resync: false,
+                    presentation_changed: None,
                 },
             )
         };
@@ -669,6 +670,9 @@ impl Mux {
             }
             ResourceCloseTreePublication::Published => {}
         }
+        if let Some(workspace) = effects.presentation_changed {
+            self.emit(MuxEvent::WorkspacePresentationChanged(workspace));
+        }
         for screen in effects.changed_screens {
             self.emit_layout_changed(screen, None);
         }
@@ -895,11 +899,20 @@ impl Mux {
         if split_index_changed {
             Self::rebuild_split_screen_index(&mut projected);
         }
+        // A close that keeps its workspace tells a delta client the selection it moved there
+        // (`selection-changed`) and that workspace's derived fields when they changed, so the
+        // client needs no snapshot: O(that workspace), not a read of the whole tree.
+        let kept = delta.as_ref().filter(|_| workspace_close.is_none()).map(|d| d.workspace);
         let selection_resync = if workspace_close.is_some() {
             workspace_was_active && !projected.workspaces.is_empty()
         } else {
             selection_before != active_tree_selection(&projected)
+                || kept.is_some_and(|kept| workspace_selection_moved(state, &projected, kept))
         };
+        let presentation_changed = kept.filter(|kept| {
+            crate::tree_wire::workspace_tab_rollups(state, notifications, *kept)
+                != crate::tree_wire::workspace_tab_rollups(&projected, notifications, *kept)
+        });
         // The workspace revision is filled from the atomic registry commit.
         if let Some(delta) = &mut delta {
             delta.workspace_revision = None;
@@ -919,6 +932,7 @@ impl Mux {
             delta,
             changed_screens,
             selection_resync,
+            presentation_changed,
         })
     }
 }

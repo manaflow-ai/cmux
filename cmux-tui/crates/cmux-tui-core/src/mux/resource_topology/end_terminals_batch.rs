@@ -140,6 +140,7 @@ impl Mux {
             delta: None,
             changed_screens: unique_screen_ids(changed_screens),
             selection_resync,
+            presentation_changed: None,
         };
         let projection =
             self.resource_effect_projection_locked(&registry, &mut plan.state, json!({}))?;

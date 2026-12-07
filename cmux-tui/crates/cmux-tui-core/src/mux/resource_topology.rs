@@ -224,6 +224,9 @@ struct ResourceClosePlan {
     delta: Option<TreeDelta>,
     changed_screens: Vec<ScreenId>,
     selection_resync: bool,
+    /// A workspace the close keeps whose fields derived from its tabs changed (unread count,
+    /// recovered): its entity goes out as `workspace-presentation-changed`.
+    presentation_changed: Option<WorkspaceId>,
 }
 
 struct ResourceCloseEffects {
@@ -233,6 +236,7 @@ struct ResourceCloseEffects {
     tree_publication: ResourceCloseTreePublication,
     changed_screens: Vec<ScreenId>,
     selection_resync: bool,
+    presentation_changed: Option<WorkspaceId>,
     empty_revision: Option<u64>,
 }
 
@@ -279,6 +283,7 @@ impl ResourceClosePlan {
             ),
             changed_screens: self.changed_screens,
             selection_resync: self.selection_resync,
+            presentation_changed: self.presentation_changed,
             empty_revision,
         }
     }
