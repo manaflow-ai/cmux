@@ -45,6 +45,14 @@ final class ComposerTallRimUITests: XCTestCase {
         try terminal(look: "dark-ax3", appearance: .dark,
                      extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
     }
+    /// A light Mac terminal theme (Solarized Light's cream behind the dock, from the in-process
+    /// Mac): the field stays the system's glass, which turns light there and keeps one look at
+    /// every height. Drawing the dark one-line look there made a dark slab between light circles.
+    @MainActor func testTerminalComposerLightTheme() throws {
+        try terminal(look: "light-theme", appearance: .dark,
+                     extra: ["-cmux-mobile-mock-mac-terminals", "pane", "-cmux-mobile-mock-mac-pane", "36x14",
+                             "-cmux-mobile-mock-mac-theme", "light"])
+    }
     @MainActor func testChiefComposerDark() throws { try chief(look: "dark", appearance: .dark) }
     @MainActor func testChiefComposerLight() throws { try chief(look: "light", appearance: .light) }
     /// Chief's field takes Dynamic Type (the terminal's keeps its own size): at AX3 one line is
@@ -122,6 +130,9 @@ final class ComposerTallRimUITests: XCTestCase {
             judge(readings.map { $0.withoutTopRim() }, surface: "terminal", look: look)
         } else {
             judgeSteady(readings, surface: "terminal", look: look)
+        }
+        if look == "light-theme", let one = readings.first(where: { $0.state == "1-line" }) {
+            XCTAssertGreaterThanOrEqual(one.fill, 200, "\(look): over the light theme the field is the light glass, fill \(Int(one.fill))")
         }
         // Leave no draft for the next launch.
         send.tap()
