@@ -27,6 +27,8 @@ export type ChatVirtualizerOptions = {
 
 export type ChatVirtualizerApi = {
   measureElement: (node: Element | null) => void;
+  /** Measures a mounted row now, also while the list scrolls (`measureElement` skips that). */
+  remeasureElement: (node: Element) => void;
   getVirtualItems: () => VirtualItem[];
   getMeasurements: () => VirtualItem[];
   getOffsetForIndex: (
@@ -117,6 +119,18 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
 
   const [api] = useState<ChatVirtualizerApi>(() => ({
     measureElement: (node) => latestRef.current.measureElement(node),
+    remeasureElement: (node) => {
+      const instance = latestRef.current;
+      // Registers and observes the node, and resizes it unless the person is scrolling.
+      instance.measureElement(node);
+      // That skipped resize: a cleared size with a box that does not change gets no ResizeObserver
+      // entry after it, so the row kept its estimate. During a scroll command it resized already.
+      if (!instance.isScrolling || !node.isConnected) return;
+      const index = instance.indexFromElement(node);
+      if (index < 0 || index >= instance.options.count) return;
+      const size = instance.options.measureElement(node, undefined, instance);
+      if (instance.itemSizeCache.get(instance.options.getItemKey(index)) !== size) instance.resizeItem(index, size);
+    },
     getVirtualItems: () => latestRef.current.getVirtualItems(),
     getMeasurements: () => latestRef.current.measurementsCache,
     getOffsetForIndex: (index, align) => latestRef.current.getOffsetForIndex(index, align),
