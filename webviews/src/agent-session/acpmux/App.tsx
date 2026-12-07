@@ -4642,7 +4642,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [registry],
   );
   const [newTab, setNewTab] = useState<NewTabHost | undefined>(injectedNewTabContext);
-  const [newTabFixError, setNewTabFixError] = useState<string>();
   /// The New Tab page a queued start left, until that start opens a chat or fails (then it returns with
   /// `newTabStartFailure`, not the chat view's empty-chat hero).
   const startLeftNewTab = useRef<NewTabHost | undefined>(undefined);
@@ -4737,8 +4736,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [adoptNewTab],
   );
   const newTabGeneration = useNewTabAdoption(adoptForTab, currentNewTab);
-  // A Fix from a link's failure is that New Tab visit's: the next visit starts without it.
-  useEffect(() => setNewTabFixError(undefined), [newTabGeneration]);
   // `tabs.newTabApp` (newtab/NewTabAppSlot.tsx): a visit (adoption) whose extension slot failed to show
   // leaves it empty; the next Cmd-T retries, also on a spare keeping its screen.
   // The reason rides with it: the empty slot says why, in place (newtab/NewTabAppFailureNotice.tsx).
@@ -12897,7 +12894,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     pendingCommands,
     readSessionCommands,
     extensionCommands,
-    newTabFixError,
     newTabStartFailure,
     leaveNewTabForStart,
     newTabKnownProjects,
@@ -12920,7 +12916,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     showAllChats,
     setProjectDraft,
     shellRuns,
-    setNewTabFixError,
     harnessesPage,
     contextOpen,
     contextPage,

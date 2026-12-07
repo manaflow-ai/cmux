@@ -23,7 +23,6 @@ import { ShareDialogHost } from "../share/ShareControl";
 import { holdComposerPlace } from "../composer/composerHandover";
 import { hasNativeHost } from "../native";
 import { CloudEnvironmentEditor } from "../CloudEnvironmentEditor";
-import { knownRefusalText } from "../transportErrors";
 import { FOCUS_LOCATION_EVENT, type NewTabHost, type NewTabChat } from "../newTabModel";
 import type { NewTabStartFailure } from "../newtab/StartFailure";
 import type { NewTabScreenActions } from "../newtab/NewTabScreen";
@@ -311,7 +310,6 @@ export type PaneBodyDeps = NewTabShown &
       place?: ComputerUsePlace,
       opensSetup?: boolean,
     ) => boolean;
-    newTabFixError: string | undefined;
     /// A New Tab start that failed before any chat opened: the page came back and says it.
     newTabStartFailure: Omit<NewTabStartFailure, "retry"> | undefined;
     /// Leaves New Tab for a start, keeping the page until it opens a chat or fails (App.tsx).
@@ -336,7 +334,6 @@ export type PaneBodyDeps = NewTabShown &
     showAllChats: () => undefined;
     setProjectDraft: React.Dispatch<React.SetStateAction<string | undefined>>;
     shellRuns: ShellRuns;
-    setNewTabFixError: React.Dispatch<React.SetStateAction<string | undefined>>;
     harnessesPage: React.JSX.Element;
     contextOpen: boolean;
     contextPage: React.JSX.Element;
@@ -632,7 +629,6 @@ export function drawPaneBody({
   extensionCommands,
   toolCommands,
   holdsForComputerUseSetup,
-  newTabFixError,
   newTabStartFailure,
   leaveNewTabForStart,
   newTabKnownProjects,
@@ -655,7 +651,6 @@ export function drawPaneBody({
   showAllChats,
   setProjectDraft,
   shellRuns,
-  setNewTabFixError,
   harnessesPage,
   contextOpen,
   contextPage,
@@ -1165,7 +1160,6 @@ export function drawPaneBody({
                             }
                           : newTabSnapshot
                       }
-                      {...(newTabFixError ? { fixError: newTabFixError } : {})}
                       {...(newTabStartFailure ? { startFailure: newTabStartFailure } : {})}
                       omnibar={newTab.omnibar}
                       location={newTab.location}
@@ -1243,11 +1237,6 @@ export function drawPaneBody({
                           runShell: (command, cwd) => {
                             if (cwd) setProjectDraft(cwd);
                             shellRuns.start(command, cwd ? { cwd } : {});
-                          },
-                          clearError: () => setNewTabFixError(undefined),
-                          showError: (error) => {
-                            console.warn("agent pane: Fix in a new worktree failed", error);
-                            setNewTabFixError(knownRefusalText(error) ?? translate("chat.newFailed"));
                           },
                         }),
                       )}
