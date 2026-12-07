@@ -222,6 +222,8 @@ fn a_tab_or_pane_close_reaches_a_delta_client_as_exact_deltas_without_tree_chang
     }
     data(&s, json!({"cmd": "split", "pane": pane_one, "dir": "right", "cols": 80, "rows": 24}));
     data(&s, json!({"cmd": "split", "pane": pane_one, "dir": "down", "cols": 80, "rows": 24}));
+    // A workspace with one tab, whose close closes the workspace.
+    let single = data(&s, json!({"cmd": "new-workspace", "name": "single"}))["surface"].clone();
     // Two more workspaces; the last one made is the focused one.
     for name in ["other-1", "other-2"] {
         data(&s, json!({"cmd": "new-workspace", "name": name}));
@@ -244,8 +246,11 @@ fn a_tab_or_pane_close_reaches_a_delta_client_as_exact_deltas_without_tree_chang
     data(&s, json!({"cmd": "create-tab-group", "surfaces": surfaces, "name": "pair"}));
 
     let mut app = subscriber(&s, &["tree-selection-deltas-v1"], Some("deltas"));
+    // A delta client that does not read `selection-changed` gets `tree-changed` for a moved
+    // selection instead.
+    let mut plain = subscriber(&s, &[], Some("deltas"));
     let mut coarse = subscriber(&s, &[], None);
-    let _ = events_until_marker(&s, "start", &mut [&mut app, &mut coarse]);
+    let _ = events_until_marker(&s, "start", &mut [&mut app, &mut plain, &mut coarse]);
     let mut held = data(&s, json!({"cmd": "list-workspaces"}));
 
     let closes = [
@@ -255,11 +260,13 @@ fn a_tab_or_pane_close_reaches_a_delta_client_as_exact_deltas_without_tree_chang
         ("last-tab", json!({"cmd": "close-surface", "surface": lone_tab[0]}), "pane-closed"),
         // `close-pane`.
         ("pane", json!({"cmd": "close-pane", "pane": others[1]}), "pane-closed"),
+        // The only tab of a workspace that is not the focused one: the workspace closes.
+        ("workspace", json!({"cmd": "close-surface", "surface": single}), "workspace-closed"),
     ];
     for (label, close, delta) in closes {
         data(&s, close);
-        let seen = events_until_marker(&s, label, &mut [&mut app, &mut coarse]);
-        let (app_seen, coarse_seen) = (&seen[0], &seen[1]);
+        let seen = events_until_marker(&s, label, &mut [&mut app, &mut plain, &mut coarse]);
+        let (app_seen, plain_seen, coarse_seen) = (&seen[0], &seen[1], &seen[2]);
         assert_eq!(
             count(app_seen, "tree-changed"),
             0,
@@ -274,6 +281,11 @@ fn a_tab_or_pane_close_reaches_a_delta_client_as_exact_deltas_without_tree_chang
             assert!(
                 count(app_seen, "workspace-presentation-changed") > 0,
                 "{label}: the tab group's start moved: {app_seen:?}"
+            );
+            assert!(
+                count(plain_seen, "tree-changed") > 0,
+                "{label}: a delta client without selection deltas must get tree-changed for the \
+                 moved selection: {plain_seen:?}"
             );
         }
         assert!(

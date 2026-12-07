@@ -500,11 +500,13 @@ fn screen_group_run_json(run: &crate::mux::WorkspaceScreenGroup) -> Value {
 /// The fields of workspace `workspace` that the tree derives from its tabs and screens instead of
 /// storing them: `unread_count`, `recovered`, its screen group runs and each pane's tab group runs
 /// (and so each screen's and tab's `group`). A close that changes one of them changes entities no
-/// close delta carries. O(that workspace); `None` when it is gone.
+/// close delta carries. Tab group runs count only for the panes `kept` still has. O(that
+/// workspace); `None` when it is gone.
 pub(crate) fn workspace_derived_fields(
     state: &State,
     notifications: &TreeDecorations,
     workspace: u64,
+    kept: &State,
 ) -> Option<Value> {
     let workspace = state.workspace_by_id(workspace)?;
     let screen_groups =
@@ -513,6 +515,7 @@ pub(crate) fn workspace_derived_fields(
         .screens
         .iter()
         .flat_map(|screen| screen.root.pane_ids_vec())
+        .filter(|pane| kept.panes.contains_key(pane))
         .filter_map(|pane| {
             let runs = crate::mux::pane_tab_groups(state, &notifications.presentation, pane);
             (!runs.is_empty()).then(|| {

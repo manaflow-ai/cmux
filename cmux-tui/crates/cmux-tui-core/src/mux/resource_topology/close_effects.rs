@@ -909,9 +909,12 @@ impl Mux {
             selection_before != active_tree_selection(&projected)
                 || kept.is_some_and(|kept| workspace_selection_moved(state, &projected, kept))
         };
+        // Only the panes the close keeps: `pane-closed` already removes a closed pane's groups.
         let presentation_changed = kept.filter(|kept| {
-            crate::tree_wire::workspace_derived_fields(state, notifications, *kept)
-                != crate::tree_wire::workspace_derived_fields(&projected, notifications, *kept)
+            let fields = |of: &State| {
+                crate::tree_wire::workspace_derived_fields(of, notifications, *kept, &projected)
+            };
+            fields(state) != fields(&projected)
         });
         // The workspace revision is filled from the atomic registry commit.
         if let Some(delta) = &mut delta {

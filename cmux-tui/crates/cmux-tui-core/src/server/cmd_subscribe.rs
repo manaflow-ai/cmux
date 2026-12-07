@@ -400,11 +400,14 @@ pub(super) fn subscribe_command(
                 MuxEvent::WorkspacePresentationChanged(workspace)
                     if tree_deltas && selection_deltas =>
                 {
+                    // The decorations of that workspace's tabs only: a close sends this event, and
+                    // the whole session's decorations made each close cost O(every surface).
                     event_mux
                         .with_state(|state| {
+                            let index = state.workspace_index(*workspace)?;
                             crate::tree_wire::workspace_presentation_changed_json(
                                 state,
-                                &event_mux.tree_decorations_in_state(state),
+                                &event_mux.workspace_tree_decorations_in_state(state, index),
                                 *workspace,
                             )
                         })
