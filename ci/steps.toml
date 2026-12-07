@@ -3840,6 +3840,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/live_auto/*",
   "cmux-tui/crates/cmux-tui-core/src/model/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/*",
+  "cmux-tui/crates/cmux-tui-core/src/mux/journal_maintenance/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/notifications/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/pending_terminals/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/personal/*",
