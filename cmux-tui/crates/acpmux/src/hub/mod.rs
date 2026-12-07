@@ -262,7 +262,6 @@ mod models_view;
 mod outside_hooks;
 mod turn_terminal;
 use message_key::message_key;
-mod chief_alias;
 pub(crate) mod move_authority;
 mod moved_forward;
 mod moved_prompt_fence;
@@ -321,6 +320,7 @@ pub(crate) mod permission_modes;
 mod permissions;
 pub mod person;
 pub(crate) mod reply_slot;
+mod reply_to;
 /// Four session states, never unknown (`hub/session_state.rs`).
 pub(crate) mod session_state;
 #[cfg(any(test, feature = "test-support"))]
@@ -1149,6 +1149,8 @@ pub struct Hub {
     pub(crate) evicted: evict::Tier,
     /// The deleted chats inside their grace, out of the map (`soft_delete.rs`).
     pub(crate) deleted: soft_delete::Deleted,
+    /// Each name that named an answering session, kept after it is gone (`reply_to.rs`).
+    pub(super) reply_to: StdMutex<crate::reply_to::Table>,
     spoken_handle_renames: StdMutex<()>,
     /// Session ids whose metadata is still live. Closed records remain in `sessions` and on
     /// disk for history, search, export and restore, but list/peer hot paths never walk them.
@@ -1812,6 +1814,7 @@ impl Hub {
         let (peer_notices, peer_notices_rx) = mpsc::channel(4096);
         let peers_cfg = config.peers.clone();
         let handoffs = handoff::Handoffs::open(store.handoff_dir());
+        let reply_to_dir = store.handoff_dir().map(|d| d.with_file_name("reply-to"));
         // Loaded now, so a forced `sessions.allowFullAccess` off holds from the first request
         // after a restart, before the app pushes again (`start_mode_state.rs`).
         let start_mode_state =
@@ -1870,6 +1873,7 @@ impl Hub {
             sessions: StdMutex::new(HashMap::new()),
             evicted: Default::default(),
             deleted: Default::default(),
+            reply_to: StdMutex::new(crate::reply_to::Table::at(reply_to_dir)),
             spoken_handle_renames: StdMutex::new(()),
             live_session_ids: StdMutex::new(std::collections::HashSet::new()),
             closed_summary_cache: StdMutex::new(Default::default()),

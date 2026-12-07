@@ -81,9 +81,9 @@ impl Hub {
             return named(CreatorKind::Person);
         }
         match c.caller.and_then(|id| Some((id, self.session_meta_by_id(id)?))) {
-            // A Chief's turn pipe is deleted after the turn: the Chief made it.
-            Some((id, m)) => match self.chief_for_turn(&m.name, Some(&m.cwd)) {
-                Some(chief) => agent(&chief.id, &chief.meta()),
+            // A short-lived session's creations are its answering session's (`reply_to.rs`).
+            Some((id, m)) => match self.session_by_id(id).and_then(|s| self.answerer_of(&s)) {
+                Some(answerer) => agent(&answerer.id, &answerer.meta()),
                 None => agent(id, &m),
             },
             None => named(CreatorKind::Script),

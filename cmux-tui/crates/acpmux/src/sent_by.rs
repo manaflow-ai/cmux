@@ -259,10 +259,9 @@ pub(crate) fn drop_claimed(prompt: &mut Value, carried: bool) {
 /// The [`Sender`] the daemon knows for session `id`: None when no session here has that id.
 pub fn of_session(hub: &crate::hub::Hub, id: &str) -> Option<Sender> {
     let session = hub.resolve(id).ok().filter(|s| s.id == id)?;
-    // A Chief's turn pipe is deleted after the turn: its stamp is the Chief's, the address that
-    // still answers (`chief_alias.rs`).
-    let (pipe, cwd) = session.read_meta(|m| (m.name.clone(), m.cwd.clone()));
-    let session = hub.chief_for_turn(&pipe, Some(&cwd)).unwrap_or(session);
+    // A short-lived session's stamp is its answering session's, the address that still answers
+    // once it is gone (`reply_to.rs`).
+    let session = hub.answering(session);
     let (name, harness, model, handle) = session.read_meta(|m| {
         let harness = m
             .family

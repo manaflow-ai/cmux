@@ -402,6 +402,7 @@ pub mod recovery;
 pub mod registry;
 pub(crate) mod remote_chain_profile;
 pub(crate) mod replay_rules;
+pub mod reply_to;
 pub mod request_cancel;
 pub mod resume;
 pub mod review_box;
@@ -412,7 +413,6 @@ pub mod routes;
 pub mod rows;
 pub mod rpc;
 // `acpmux run-ask`: run an accepted forum `run` ask here or through the scheduler.
-pub mod chief_alias;
 pub mod run_ask;
 pub mod run_elsewhere;
 pub mod sccache_env;

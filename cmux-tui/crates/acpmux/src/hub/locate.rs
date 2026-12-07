@@ -158,21 +158,18 @@ impl Hub {
             (summaries, all) = (self.located_summaries_for(&keep, true, own_only), true);
             found = by_key(&summaries, query, &own);
         }
-        if link.is_none() && found.iter().any(|r| crate::chief_alias::is_stale_turn_row(r)) {
-            found.retain(|r| !crate::chief_alias::is_stale_turn_row(r));
-        }
-        if found.is_empty() && link.is_none() {
-            // A Chief's deleted turn pipe, or `Chief`: the live Chief (`chief_alias.rs`).
-            if crate::chief_alias::is_turn_name(query) {
-                found.extend(crate::chief_alias::owner_row(&summaries, None));
-            } else if crate::chief_alias::is_chief_query(query) {
-                found.extend(summaries.iter().filter(|s| {
-                    crate::chief_alias::is_chief_row(s) && bare_name(s).eq_ignore_ascii_case(query)
-                }));
+        if link.is_none() {
+            found = answering_rows(&summaries, found, &own);
+            if found.is_empty()
+                && let Some(target) = self.reply_to_name(query)
+            {
+                // A name a deleted session had: its answering session here (`reply_to.rs`).
+                found = by_key_exact(&summaries, &target, &own)
+                    .into_iter()
+                    .filter(|r| r["peer"].as_str().is_none() && is_live(r))
+                    .collect();
             }
-        }
-        if link.is_none() && crate::chief_alias::is_chief_query(query) {
-            found = crate::chief_alias::prefer_live_local(found);
+            found = prefer_live_local(found, query);
         }
         if found.is_empty() {
             let e = RpcError::not_found(self.unfound(query, link.as_ref(), shown));
@@ -456,6 +453,55 @@ fn not_found_text(query: &str, link: Option<&AgentLink>, looked: &str) -> String
 /// The host a summary's session runs on: its peer's name, or this machine's.
 fn host_of<'a>(summary: &'a Value, own: &'a str) -> &'a str {
     summary["peer"].as_str().unwrap_or(own)
+}
+
+/// Not closed, and not a peer's stale or unreachable copy.
+fn is_live(row: &Value) -> bool {
+    row["status"].as_str() != Some("closed")
+        && row["stale"].as_bool() != Some(true)
+        && !matches!(row["peerState"].as_str(), Some("offline" | "reconnecting" | "disconnected"))
+}
+
+/// `found` with each session that named an answering session and runs no turn replaced by that
+/// session on the same host, when it is listed and live (`reply_to.rs`).
+fn answering_rows<'a>(summaries: &'a [Value], found: Vec<&'a Value>, own: &str) -> Vec<&'a Value> {
+    let mut out: Vec<&Value> = Vec::with_capacity(found.len());
+    for row in found {
+        let answerer = crate::reply_to::of_row(row)
+            .filter(|_| crate::reply_to::is_resting(row["status"].as_str().unwrap_or_default()))
+            .and_then(|target| {
+                let key = match row["peer"].as_str() {
+                    Some(peer) => format!("{peer}/{target}"),
+                    None => format!("{own}/{target}"),
+                };
+                by_key_exact(summaries, &key, own)
+                    .into_iter()
+                    .find(|r| r["peer"] == row["peer"] && is_live(r))
+            });
+        let row = answerer.unwrap_or(row);
+        if !out.iter().any(|r| std::ptr::eq(*r, row)) {
+            out.push(row);
+        }
+    }
+    out
+}
+
+/// A bare `query` that a live session of this machine has as its whole name or its
+/// `session.alias`: those sessions only, never peers' namesakes (`reply_to.rs`).
+fn prefer_live_local<'a>(found: Vec<&'a Value>, query: &str) -> Vec<&'a Value> {
+    if found.len() < 2 || query.contains('/') {
+        return found;
+    }
+    let names = |r: &Value| {
+        r["name"].as_str() == Some(query)
+            || r.pointer("/tags/session.alias").and_then(Value::as_str) == Some(query)
+    };
+    let local: Vec<&Value> = found
+        .iter()
+        .copied()
+        .filter(|r| r["peer"].as_str().is_none() && is_live(r) && names(r))
+        .collect();
+    if local.is_empty() { found } else { local }
 }
 
 /// A summary's name without its peer's `peer/` prefix.

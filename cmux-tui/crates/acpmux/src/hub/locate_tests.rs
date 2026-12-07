@@ -286,3 +286,32 @@ fn a_chat_back_from_a_hub_machine_is_the_one_its_id_names_before_that_machine_he
     let reply = hub.locate(other, false, true).expect("a hub row of another id");
     assert_eq!(reply["session"]["peer"], "machine-b", "{reply}");
 }
+
+/// `reply_to.rs`: a resting session that names an answering session is listed as that session
+/// on its own host; a bare name prefers this machine's live session over peers' namesakes.
+#[test]
+fn a_resting_tagged_row_answers_as_its_answerer_and_a_bare_name_prefers_a_live_local_one() {
+    let rows = vec![
+        json!({"sessionId": "a", "name": "boss", "status": "ready"}),
+        json!({"sessionId": "b", "name": "turn-1", "status": "idle",
+               "tags": {"session.reply_to": "boss"}}),
+        json!({"sessionId": "c", "name": "peer-b/boss", "peer": "peer-b", "status": "ready"}),
+        json!({"sessionId": "d", "name": "peer-b/turn-9", "peer": "peer-b", "status": "closed",
+               "tags": {"session.reply_to": "boss"}}),
+        json!({"sessionId": "e", "name": "turn-2", "status": "running",
+               "tags": {"session.reply_to": "boss"}}),
+        json!({"sessionId": "f", "name": "peer-a/boss", "peer": "peer-a", "status": "ready",
+               "stale": true}),
+    ];
+    let ids = |found: Vec<&Value>| -> Vec<String> {
+        found.iter().map(|r| r["sessionId"].as_str().unwrap().to_owned()).collect()
+    };
+    assert_eq!(ids(answering_rows(&rows, vec![&rows[1]], "this-mac")), ["a"]);
+    assert_eq!(ids(answering_rows(&rows, vec![&rows[3]], "this-mac")), ["c"], "same host");
+    assert_eq!(ids(answering_rows(&rows, vec![&rows[4]], "this-mac")), ["e"], "running: itself");
+    assert_eq!(ids(answering_rows(&rows, vec![&rows[0], &rows[1]], "this-mac")), ["a"]);
+    let all = vec![&rows[5], &rows[2], &rows[0]];
+    assert_eq!(ids(prefer_live_local(all.clone(), "boss")), ["a"]);
+    assert_eq!(ids(prefer_live_local(all.clone(), "peer-b/boss")), ["f", "c", "a"]);
+    assert_eq!(ids(prefer_live_local(vec![&rows[5], &rows[2]], "boss")), ["f", "c"]);
+}
