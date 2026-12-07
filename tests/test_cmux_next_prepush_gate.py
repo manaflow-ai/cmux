@@ -2338,16 +2338,34 @@ pub fn twice(value: u32) -> u32 {
 }
 """
 
-    def main_branch(self):
+    def main_branch(self, *, inherited_swift=None):
         """origin/main as this clone fetched it: cut from feat-cmux-next's base, without the CmuxNext app entry (the
         feat-only path check-crash-safety.sh reads) and with a clean cmux-tui crate file. Pushed past the hook."""
         self.git("checkout", "--quiet", "-b", "main", "origin/feat-cmux-next")
         self.git("rm", "--quiet", f"{PKG}/Sources/CmuxNextApp/CmuxNextApp.swift")
         self.write(self.CRATE_FILE, self.RUST_CLEAN)
+        if inherited_swift:
+            self.write(inherited_swift, "struct InheritedSwift {}\n")
         self.commit("main: its own tree")
         self.assertEqual(self.push_ref("main", "--no-verify").returncode, 0)
         self.git("fetch", "--quiet", "origin")
         self.git("checkout", "--quiet", "-b", "topic", "--no-track", "origin/main")
+
+    def test_a_new_main_based_branch_typechecks_only_its_own_swift(self):
+        self.main_branch(inherited_swift="Inherited.swift")
+        self.write("Topic.swift", "struct TopicSwift {}\n")
+        self.commit("main-based: add one Swift file")
+
+        checker = self.root / "cmux-typecheck-changed"
+        checker.write_text("#!/bin/sh\nprintf 'typecheck target: %s\\n' \"$@\"\n")
+        checker.chmod(0o755)
+        result = self.push_ref("topic", PATH=f"{self.root}{os.pathsep}{self.env['PATH']}")
+
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("cut from origin/main", output)
+        self.assertEqual([line for line in output.splitlines() if line.startswith("typecheck target:")],
+                         ["typecheck target: Topic.swift"], output)
 
     def test_a_main_based_push_that_adds_a_lock_unwrap_is_refused(self):
         self.main_branch()
