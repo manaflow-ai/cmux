@@ -24,9 +24,10 @@ icon left of the URL 16 pt (`kLocationBarLeadingIconSize`), the star 20 pt
 (`kLocationBarTrailingIconSize`). Toolbar buttons highlight in a circle, as Chrome's ink drop does.
 
 Chrome's own glyphs do not share one ink box: its rounded back arrow fills 15.6 units of the 24
-grid while its puzzle and profile icons fill 19.2. A manifest row's `fit` (15.6 on the 24 grid,
-the back arrow's) scales the glyph about its ink and centers it, so every toolbar glyph has one
-ink box at the shared side `DensityTokens.toolbarGlyphSize` (Leo 2026-11-07).
+grid, reload fills 16.0, and the puzzle and profile icons fill 19.2. A manifest row's `fit`
+(14.4 on the 24 grid, matching `DensityTokens.toolbarGlyphInkRatio = 0.6` across every density)
+scales each toolbar glyph about its ink and centers it, so every toolbar glyph has one ink box at
+the shared side `DensityTokens.toolbarGlyphSize` (Leo 2026-11-07).
 
 To add an icon: fetch the file at the pinned revision into `src/`, add a manifest row, run
 `python3 scripts/icons/chromium_icons.py && python3 scripts/icons/build_pack.py`.

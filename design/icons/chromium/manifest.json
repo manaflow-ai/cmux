@@ -2,35 +2,39 @@
  "upstream": "https://chromium.googlesource.com/chromium/src",
  "revision": "0a8499369da55c38809d3a06ad8d301c9cdba2ab",
  "license": "BSD-3-Clause (design/icons/chromium/src/LICENSE)",
- "note": "Chrome's shipping rounded toolbar set (features::kRoundedIcons is enabled by default at this revision). `canvas` picks the representation when a file has several. `fit` scales an icon about its ink so the ink's longer side is that many units of the 24 grid, centered: the toolbar's glyphs share the back arrow's 15.6.",
+ "note": "Chrome's shipping rounded toolbar set (features::kRoundedIcons is enabled by default at this revision). `canvas` picks the representation when a file has several. `fit` scales an icon about its ink so the ink's longer side is that many units of the 24 grid, centered: all toolbar glyphs share the 14.4 (0.60) ink keyline that every density preset scales (DensityTokens.toolbarGlyphInkRatio), and stop/close/find/play/pause keep their exact prior keylines.",
  "icons": [
   {
    "name": "browser.toolbar.back",
    "file": "components/vector_icons/arrow_back.icon",
    "canvas": 24,
    "meaning": "Browser toolbar Back (Chrome kArrowBackIcon)",
-   "sf": "chevron.backward"
+   "sf": "chevron.backward",
+   "fit": 14.4
   },
   {
    "name": "browser.toolbar.forward",
    "file": "components/vector_icons/arrow_forward.icon",
    "canvas": 24,
    "meaning": "Browser toolbar Forward (Chrome kArrowForwardIcon)",
-   "sf": "chevron.forward"
+   "sf": "chevron.forward",
+   "fit": 14.4
   },
   {
    "name": "browser.toolbar.reload",
    "file": "components/vector_icons/refresh.icon",
    "canvas": 24,
    "meaning": "Browser toolbar Reload (Chrome kRefreshIcon)",
-   "sf": "arrow.clockwise"
+   "sf": "arrow.clockwise",
+   "fit": 14.4
   },
   {
    "name": "browser.toolbar.stop",
    "file": "chrome/app/vector_icons/close.icon",
    "canvas": 24,
    "meaning": "Browser toolbar Stop loading (Chrome kCloseIcon)",
-   "sf": "xmark"
+   "sf": "xmark",
+   "fit": 12.0
   },
   {
    "name": "browser.toolbar.more",
@@ -43,7 +47,7 @@
    "name": "browser.toolbar.extensions",
    "file": "components/vector_icons/chrome_extension.icon",
    "canvas": 20,
-   "fit": 15.6,
+   "fit": 14.4,
    "meaning": "Browser toolbar Extensions button, the puzzle (Chrome kChromeExtensionIcon)",
    "sf": "puzzlepiece.extension",
    "replaces": [
@@ -54,7 +58,7 @@
    "name": "browser.toolbar.downloads",
    "file": "chrome/app/vector_icons/download.icon",
    "canvas": 24,
-   "fit": 15.6,
+   "fit": 14.4,
    "meaning": "Browser toolbar Downloads button (Chrome kDownloadIcon)",
    "sf": "arrow.down.to.line",
    "replaces": [
@@ -66,13 +70,14 @@
    "file": "chrome/app/vector_icons/arrow_downward_alt.icon",
    "canvas": 24,
    "meaning": "Browser toolbar Downloads while a download runs (Chrome kArrowDownwardAltIcon)",
-   "sf": "arrow.down"
+   "sf": "arrow.down",
+   "fit": 12.0
   },
   {
    "name": "browser.toolbar.extensions.crashed",
    "file": "chrome/app/vector_icons/extension_crashed_custom.icon",
    "canvas": 48,
-   "fit": 15.6,
+   "fit": 14.4,
    "meaning": "An extension crashed (Chrome kExtensionCrashedCustomIcon)",
    "sf": "exclamationmark.triangle"
   },
@@ -80,7 +85,7 @@
    "name": "browser.toolbar.media",
    "file": "chrome/app/vector_icons/queue_music.icon",
    "canvas": 24,
-   "fit": 15.6,
+   "fit": 14.4,
    "meaning": "Browser toolbar media controls (Chrome kQueueMusicIcon)",
    "sf": "music.note.list"
   },
@@ -88,7 +93,7 @@
    "name": "browser.toolbar.zoom.in",
    "file": "chrome/app/vector_icons/zoom_in.icon",
    "canvas": 20,
-   "fit": 15.6,
+   "fit": 14.4,
    "meaning": "Page zoomed in (Chrome kZoomInIcon)",
    "sf": "plus.magnifyingglass"
   },
@@ -96,7 +101,7 @@
    "name": "browser.toolbar.zoom.out",
    "file": "chrome/app/vector_icons/zoom_out.icon",
    "canvas": 24,
-   "fit": 15.6,
+   "fit": 14.4,
    "meaning": "Page zoomed out (Chrome kZoomOutIcon)",
    "sf": "minus.magnifyingglass"
   },
@@ -104,7 +109,7 @@
    "name": "browser.toolbar.bookmarks",
    "file": "chrome/app/vector_icons/hotel_class.icon",
    "canvas": 20,
-   "fit": 15.6,
+   "fit": 14.4,
    "meaning": "Browser toolbar Favorites / bookmarks panel (Chrome kHotelClassIcon)",
    "sf": "book"
   },
@@ -112,7 +117,7 @@
    "name": "browser.toolbar.profile",
    "file": "chrome/app/vector_icons/account_circle.icon",
    "canvas": 20,
-   "fit": 15.6,
+   "fit": 14.4,
    "meaning": "Browser toolbar profile / avatar (Chrome kAccountCircleIcon)",
    "sf": "person.crop.circle"
   },
@@ -120,7 +125,7 @@
    "name": "browser.toolbar.devtools",
    "file": "components/vector_icons/code.icon",
    "canvas": 24,
-   "fit": 15.6,
+   "fit": 14.4,
    "meaning": "Browser toolbar Developer tools (Chrome kCodeIcon)",
    "sf": "chevron.left.forwardslash.chevron.right"
   },
@@ -129,7 +134,8 @@
    "file": "components/vector_icons/close.icon",
    "canvas": 20,
    "meaning": "Browser chrome close / dismiss (find bar, notices; Chrome kCloseIcon)",
-   "sf": "xmark"
+   "sf": "xmark",
+   "fit": 12.0
   },
   {
    "name": "browser.omnibox.pageinfo",
@@ -163,7 +169,7 @@
    "name": "browser.omnibox.star",
    "file": "components/omnibox/browser/vector_icons/star.icon",
    "canvas": 20,
-   "fit": 15.6,
+   "fit": 14.4,
    "meaning": "Address bar Bookmark this tab (Chrome kStarIcon)",
    "sf": "star"
   },
@@ -171,7 +177,7 @@
    "name": "browser.omnibox.star.active",
    "file": "components/omnibox/browser/vector_icons/star_filled.icon",
    "canvas": 20,
-   "fit": 15.6,
+   "fit": 14.4,
    "meaning": "Address bar page is bookmarked (Chrome kStarFilledIcon)",
    "sf": "star.fill"
   },
@@ -180,14 +186,16 @@
    "file": "components/vector_icons/keyboard_arrow_up.icon",
    "canvas": 24,
    "meaning": "Find bar previous match (Chrome kKeyboardArrowUpIcon)",
-   "sf": "chevron.up"
+   "sf": "chevron.up",
+   "fit": 12.4
   },
   {
    "name": "browser.find.next",
    "file": "chrome/app/vector_icons/keyboard_arrow_down.icon",
    "canvas": 24,
    "meaning": "Find bar next match (Chrome kKeyboardArrowDownIcon)",
-   "sf": "chevron.down"
+   "sf": "chevron.down",
+   "fit": 12.4
   },
   {
    "name": "browser.extensions.manage",
@@ -236,14 +244,16 @@
    "file": "components/vector_icons/play_arrow.icon",
    "canvas": 20,
    "meaning": "Media controls Play (Chrome kPlayArrowIcon)",
-   "sf": "play.fill"
+   "sf": "play.fill",
+   "fit": 14.0
   },
   {
    "name": "browser.tab.pause",
    "file": "components/vector_icons/pause.icon",
    "canvas": 20,
    "meaning": "Media controls Pause (Chrome kPauseIcon)",
-   "sf": "pause.fill"
+   "sf": "pause.fill",
+   "fit": 14.0
   },
   {
    "name": "browser.menu.translate",

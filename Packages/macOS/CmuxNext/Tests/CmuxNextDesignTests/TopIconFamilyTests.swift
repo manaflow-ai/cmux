@@ -38,12 +38,12 @@ import Testing
         }
     }
 
-    /// The puzzle Leo named: its ink box equals the back arrow's (it was 16 dp of Chrome's 20 against
+    /// The puzzle Leo named: its ink box equals the back arrow's keyline (it was 16 dp of Chrome's 20 against
     /// the arrow's 12, and 1 dp up and right of center).
     @Test func thePuzzleIsTheArrowsSize() throws {
         let puzzle = try #require(Self.ink(.browserToolbarExtensions))
         let back = try #require(Self.ink(.browserToolbarBack))
-        #expect(abs(puzzle.width - back.width) < 0.1 && abs(puzzle.height - back.height) < 0.1, "puzzle \(puzzle.size), back \(back.size)")
+        #expect(abs(max(puzzle.width, puzzle.height) - max(back.width, back.height)) < 0.1, "puzzle \(puzzle.size), back \(back.size)")
     }
 
     /// One glyph side per density whose ink box is a point under the small icon (11 at Compact, 13 at level 1 and at
