@@ -288,7 +288,7 @@ fn a_chat_back_from_a_hub_machine_is_the_one_its_id_names_before_that_machine_he
 }
 
 /// `reply_to.rs`: a resting session that names an answering session is listed as that session
-/// on its own host; a bare name prefers this machine's live session over peers' namesakes.
+/// on the same machine; a bare name prefers this machine's live session over peers' namesakes.
 #[test]
 fn a_resting_tagged_row_answers_as_its_answerer_and_a_bare_name_prefers_a_live_local_one() {
     let rows = vec![
