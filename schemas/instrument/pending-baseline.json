@@ -6,6 +6,7 @@
     "corner.capsule",
     "corner.card",
     "corner.chip",
+    "corner.composer",
     "corner.dialog",
     "corner.pane",
     "corner.popup",
