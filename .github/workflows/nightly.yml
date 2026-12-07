@@ -6892,9 +6892,20 @@ jobs:
         env:
           CMUX_STAPLE_APP_IN_DMG: "false"
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" final-dmg && bash "$PUBLISH_TOOLING/ci/nightly-steps/verify-final-dmg.sh"
+      - name: Check whether this attempt skipped the macOS matrix DMG wait
+        id: matrix-dmg-consumer
+        if: ${{ !env.LEFT_SLOT }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" artifact-consumer-skipped --job 'macos-matrix-nightly dmg wait'; then
+            echo 'skipped=true' >> "$GITHUB_OUTPUT"
+          fi
       # macos-matrix-nightly checks it while this job goes on.
       - name: Hand the final DMG to the macOS matrix job
-        if: ${{ !env.LEFT_SLOT }}
+        if: ${{ !env.LEFT_SLOT && steps.matrix-dmg-consumer.outputs.skipped != 'true' }}
         uses: *a-upload
         with:
           name: macos-matrix-dmg-${{ github.run_attempt }}

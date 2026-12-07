@@ -29,6 +29,8 @@ macos-matrix-nightly job, and the signing job's wait for that job), in one place
       never to the storage host it redirects to.
   macos_matrix_gate.py job-done --job NAME
       Exit 0 when this run attempt's job NAME has finished (the matrix stops early when nobody waits for it).
+  macos_matrix_gate.py artifact-consumer-skipped --job NAME
+      Exit 0 when one bounded read confirms that this run attempt's only job named NAME was skipped.
   macos_matrix_gate.py await-job --job macos-matrix-nightly --marker STEP --hold-minutes N
       The signing job's wait. Exit 0 only when the job finished with success and its STEP (the pass marker)
       ran; a failure, a cancelled or skipped job, a job that is not in the run, no answer within N minutes,
@@ -434,10 +436,10 @@ def api_base() -> str:
     return os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
 
 
-def api(path: str, token: str) -> Any:
+def api(path: str, token: str, *, timeout: float = 30) -> Any:
     if not token:
         raise RuntimeError("no GH_TOKEN")
-    with urllib.request.urlopen(_request(f"{api_base()}/{path}", token), timeout=30) as resp:
+    with urllib.request.urlopen(_request(f"{api_base()}/{path}", token), timeout=timeout) as resp:
         return json.load(resp)
 
 
@@ -454,6 +456,27 @@ def run_jobs(repo: str, token: str, run_id: str, attempt: str) -> Callable[[], l
                 break
         return found
     return read
+
+
+def artifact_consumer_skipped(repo: str, token: str, run_id: str, attempt: str, name: str) -> bool:
+    """Skip the handoff only on one unambiguous terminal job from the exact attempt."""
+    if not run_id.isdecimal() or not attempt.isdecimal() or int(attempt) < 1:
+        return False
+    path = f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
+    try:
+        data = api(path, token, timeout=5)
+    except Exception:  # noqa: BLE001 - an unknown job state keeps the upload
+        return False
+    jobs = data.get("jobs") if isinstance(data, dict) else None
+    # A later page can contain another row with the same name. Keep the upload if this one read is incomplete.
+    if not isinstance(jobs, list) or data.get("total_count") != len(jobs):
+        return False
+    if any(not isinstance(job, dict) or not isinstance(job.get("name"), str) for job in jobs):
+        return False
+    matching = [job for job in jobs if job["name"] == name]
+    return len(matching) == 1 and (
+        matching[0].get("run_attempt"), matching[0].get("status"), matching[0].get("conclusion")
+    ) == (int(attempt), "completed", "skipped")
 
 
 def run_artifacts(repo: str, token: str, run_id: str) -> Callable[[], list]:
@@ -532,11 +555,12 @@ def main(argv: list[str]) -> int:
     p.add_argument("--legs", type=Path, required=True)
     p.add_argument("--summary", type=Path)
     p.add_argument("--github-output", type=Path)
-    for command in ("await-artifact", "download-artifact", "job-done", "await-job", "due"):
+    for command in ("await-artifact", "download-artifact", "job-done", "artifact-consumer-skipped", "await-job", "due"):
         p = sub.add_parser(command)
         p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"))
         p.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
-        p.add_argument("--attempt", default=os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
+        p.add_argument("--attempt", default=os.environ.get(
+            "GITHUB_RUN_ATTEMPT", "" if command == "artifact-consumer-skipped" else "1"))
         if command == "await-artifact":
             p.add_argument("--name", action="append", required=True, help="repeat in order of preference")
             p.add_argument("--producers", required=True)
@@ -607,6 +631,8 @@ def main(argv: list[str]) -> int:
         return {"found": 0, "gone": 3}.get(state, 4)
     elif args.command == "download-artifact":
         download_artifact(args.repo, token, args.id, args.out, args.digest)
+    elif args.command == "artifact-consumer-skipped":
+        return 0 if artifact_consumer_skipped(args.repo, token, args.run_id, args.attempt, args.job) else 1
     elif args.command == "job-done":
         try:
             job = newest(run_jobs(args.repo, token, args.run_id, args.attempt)(), args.job)

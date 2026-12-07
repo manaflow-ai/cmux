@@ -21,8 +21,10 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
@@ -271,6 +273,41 @@ class AwaitDmgTest(unittest.TestCase):
     def test_the_wait_is_bounded(self) -> None:
         state, _ = self.wait([[]], [[job("nightly-next-one", "in_progress")]], wait_s=900)
         self.assertEqual(state, "timeout")
+
+
+class ArtifactHandoffTest(unittest.TestCase):
+    name = "macos-matrix-nightly dmg wait"
+    skipped = {"name": name, "run_attempt": 2, "status": "completed", "conclusion": "skipped"}
+
+    def test_cli_uses_one_short_exact_attempt_query(self) -> None:
+        with patch.dict("os.environ", {"GH_TOKEN": "test", "GITHUB_REPOSITORY": "owner/repo",
+                                       "GITHUB_RUN_ID": "4321", "GITHUB_RUN_ATTEMPT": "2"}):
+            with patch.object(gate, "api", return_value={"total_count": 1, "jobs": [self.skipped]}) as api:
+                self.assertEqual(gate.main(["artifact-consumer-skipped", "--job", self.name]), 0)
+        api.assert_called_once_with("repos/owner/repo/actions/runs/4321/attempts/2/jobs?per_page=100",
+                                    "test", timeout=5)
+
+    def test_every_unproved_skip_keeps_the_upload(self) -> None:
+        for label, response in {
+            "absent": {"total_count": 0, "jobs": []},
+            "different name": {"total_count": 1, "jobs": [dict(self.skipped, name=self.name + " other")]},
+            "previous attempt": {"total_count": 1, "jobs": [dict(self.skipped, run_attempt=1)]},
+            "queued": {"total_count": 1, "jobs": [dict(self.skipped, status="queued", conclusion=None)]},
+            "ran": {"total_count": 1, "jobs": [dict(self.skipped, conclusion="success")]},
+            "ambiguous": {"total_count": 2, "jobs": [self.skipped, self.skipped]},
+            "partial": {"total_count": 101, "jobs": [self.skipped]},
+            "unknown": {"jobs": [self.skipped]},
+            "malformed": {"total_count": 2, "jobs": [self.skipped, {}]},
+        }.items():
+            with self.subTest(label=label), patch.object(gate, "api", return_value=response):
+                self.assertFalse(gate.artifact_consumer_skipped("owner/repo", "test", "4321", "2", self.name))
+
+    def test_refused_or_timed_out_lookup_keeps_the_upload(self) -> None:
+        refusal = self.enterContext(urllib.error.HTTPError("", 403, "Forbidden", None, io.BytesIO()))
+        for error in (refusal, TimeoutError(), ValueError()):
+            with self.subTest(error=error), patch.object(gate, "api", side_effect=error) as api:
+                self.assertFalse(gate.artifact_consumer_skipped("owner/repo", "test", "4321", "2", self.name))
+                self.assertEqual(api.call_count, 1)
 
 
 class PoolDecisionsTest(unittest.TestCase):
@@ -847,6 +884,19 @@ class MatrixJobWiringTest(unittest.TestCase):
                                 f"{names[i]} must be skipped once the wait failed")
             self.assertIn("needs.decide.outputs.should_publish == 'true'", condition,
                           f"{names[i]} must not run when the wait was skipped")
+
+    def test_only_the_proven_skip_disables_the_one_job_handoff(self) -> None:
+        steps, names = self.steps("nightly-next-one")
+        probe = next(s for s in steps if s.get("id") == "matrix-dmg-consumer")
+        self.assertTrue(probe["continue-on-error"])
+        self.assertIn("artifact-consumer-skipped --job 'macos-matrix-nightly dmg wait'", probe["run"])
+        self.assertLess(steps.index(probe), names.index(HANDOFF))
+        self.assertEqual(steps[names.index(HANDOFF)]["if"],
+                         "${{ !env.LEFT_SLOT && steps.matrix-dmg-consumer.outputs.skipped != 'true' }}")
+        wait = self.jobs["macos-matrix-dmg"]
+        self.assertIn("macos-matrix-dmg", self.jobs[LEG_JOB]["needs"])
+        self.assertEqual(wait["if"], self.jobs[LEG_JOB]["if"])
+        self.assertNotIn("macos-matrix-dmg", self.jobs["nightly-next-one"]["needs"])
 
     def test_publish_nightly_publishes_a_nightly_next_build_only_on_a_pass(self) -> None:
         publish = self.jobs["publish-nightly"]
