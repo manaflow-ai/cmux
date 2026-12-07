@@ -17,6 +17,9 @@ unset IOS_LIVE_SLOT IOS_LIVE_PERSON IOS_LIVE_LOCKED IOS_LIVE_MIN_FREE_GIB
 export IOS_LIVE_WARM_SLOTS=0
 mkdir -p "$HOME" "$WORK/bin"
 : >"$FAKE_LOG"
+# Three slots, as the host's own count, so the machine running this test does not decide: slot_cap gives one slot per
+# 4 cores and 12 GiB, an 8-core Linux runner holds 2, and the take of slot 3 below then exits 3 (Changed test files run).
+mkdir -p "$IOS_LIVE_ROOT" && echo "slots=3" >"$IOS_LIVE_ROOT/host.own.conf"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
