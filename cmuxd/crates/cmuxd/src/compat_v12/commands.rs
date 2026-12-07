@@ -2,7 +2,7 @@
 
 use crate::compat_v12::helpers::{
     V12CommandOutcome, V12ConnState, default_user_cwd, extract_input_bytes, pane_ancestors,
-    resolve_or_create_target_pane, spawn_terminal_tab_in_pane,
+    resolve_new_terminal_cwd, resolve_or_create_target_pane, spawn_terminal_tab_in_pane,
 };
 use crate::compat_v12::projections::{
     handle_flush_launch_snapshot, handle_get_frontend_projection, handle_put_frontend_projection,
@@ -30,7 +30,7 @@ use crate::compat_v12::workspace_cmds::{
 use crate::runtime::DaemonRuntime;
 use cmuxd_kernel::KernelCommand;
 use cmuxd_proto::{KernelEvent, SplitDirection, TabKind};
-use cmuxd_term::TerminalDeviceKind;
+use cmuxd_term::{SpawnCwdKind, TerminalDeviceKind};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -280,11 +280,7 @@ fn handle_create_workspace(
         .and_then(Value::as_str)
         .unwrap_or("Workspace")
         .to_string();
-    let cwd = msg
-        .get("cwd")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(default_user_cwd);
+    let cwd = resolve_new_terminal_cwd(rt, meta, None, msg, None, SpawnCwdKind::Window);
 
     let evs = match rt.apply_command(KernelCommand::CreateWorkspace { title, cwd }) {
         Ok(e) => e,
@@ -320,7 +316,17 @@ fn handle_new_tab(
         Ok(p) => p,
         Err(e) => return V12CommandOutcome::err("not_found", e),
     };
-    let (surf_h, tid_wire) = match spawn_terminal_tab_in_pane(rt, meta, &pane_id, msg, None) {
+    let kind = if is_create_terminal
+        && msg
+            .get("create_workspace")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    {
+        SpawnCwdKind::Window
+    } else {
+        SpawnCwdKind::Tab
+    };
+    let (surf_h, tid_wire) = match spawn_terminal_tab_in_pane(rt, meta, &pane_id, msg, None, kind) {
         Ok(v) => v,
         Err(e) => return V12CommandOutcome::err("internal", e),
     };
@@ -364,6 +370,8 @@ fn handle_split(
         Some("down") | Some("horizontal") => SplitDirection::Horizontal,
         _ => SplitDirection::Vertical,
     };
+    let source_cwd =
+        resolve_new_terminal_cwd(rt, meta, Some(&source_pane), msg, None, SpawnCwdKind::Split);
     let evs = match rt.apply_command(KernelCommand::SplitPane {
         pane_id: source_pane,
         direction: dir,
@@ -375,7 +383,14 @@ fn handle_split(
     let Some(KernelEvent::PaneSplit { new_pane_id, .. }) = evs.first().map(|r| &r.event) else {
         return V12CommandOutcome::err("internal", "split emitted no PaneSplit event");
     };
-    let (surf_h, tid_wire) = match spawn_terminal_tab_in_pane(rt, meta, new_pane_id, msg, None) {
+    let (surf_h, tid_wire) = match spawn_terminal_tab_in_pane(
+        rt,
+        meta,
+        new_pane_id,
+        msg,
+        Some(&source_cwd),
+        SpawnCwdKind::Split,
+    ) {
         Ok(v) => v,
         Err(e) => return V12CommandOutcome::err("internal", e),
     };

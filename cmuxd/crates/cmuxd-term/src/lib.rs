@@ -3,6 +3,7 @@
 
 pub mod attach_stream_v12;
 pub mod colors;
+pub mod cwd;
 #[cfg(feature = "ghostty")]
 pub mod ghostty_backend;
 #[cfg(feature = "ghostty")]
@@ -29,6 +30,10 @@ pub use attach_stream_v12::{
     send_one_idle_history_chunk,
 };
 pub use colors::{CursorStyle, DefaultColors, Rgb, TerminalColors};
+pub use cwd::{
+    GhosttyWorkingDir, GhosttyWorkingDirConfig, SpawnCwdKind, default_home_cwd,
+    parse_ghostty_working_dir_text, read_ghostty_working_dir_config, sanitize_cwd_candidate,
+};
 #[cfg(feature = "ghostty")]
 pub use ghostty_backend::{GhosttyScreen, host_snapshot_version};
 pub use manager::{

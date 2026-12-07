@@ -7,7 +7,10 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use cmuxd_kernel::KernelCommand;
 use cmuxd_proto::{KernelEvent, PaneId, TabId, TabKind, TerminalId, WorkspaceId};
-use cmuxd_term::{PtySpawnSpec, SizingClientIdentity, TerminalDeviceKind};
+use cmuxd_term::{
+    PtySpawnSpec, SizingClientIdentity, SpawnCwdKind, TerminalDeviceKind, default_home_cwd,
+    read_ghostty_working_dir_config, sanitize_cwd_candidate,
+};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -136,15 +139,12 @@ pub(crate) fn spawn_terminal_tab_in_pane(
     pane_id: &PaneId,
     msg: &Value,
     cwd_override: Option<&str>,
+    kind: SpawnCwdKind,
 ) -> Result<(u64, String), String> {
-    let cwd = cwd_override
-        .map(ToOwned::to_owned)
-        .or_else(|| {
-            msg.get("cwd")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned)
-        })
-        .unwrap_or_else(default_user_cwd);
+    let cwd = resolve_new_terminal_cwd(rt, meta, Some(pane_id), msg, cwd_override, kind);
+    meta.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .note_working_dir(&cwd);
     let cols = msg.get("cols").and_then(Value::as_u64).unwrap_or(80) as u16;
     let rows = msg.get("rows").and_then(Value::as_u64).unwrap_or(24) as u16;
 
@@ -261,11 +261,7 @@ pub(crate) fn resolve_or_create_target_pane(
         .and_then(Value::as_str)
         .unwrap_or("Workspace 1")
         .to_string();
-    let cwd = msg
-        .get("cwd")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(default_user_cwd);
+    let cwd = resolve_new_terminal_cwd(rt, meta, None, msg, None, SpawnCwdKind::Window);
     let evs = rt
         .apply_command(KernelCommand::CreateWorkspace { title, cwd })
         .map_err(|e| e.message)?;
@@ -407,8 +403,116 @@ pub(crate) fn extract_input_bytes(msg: &Value) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn default_user_cwd() -> String {
-    std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .or_else(|_| std::env::current_dir().map(|p| p.display().to_string()))
-        .unwrap_or_else(|_| "/tmp".to_string())
+    let home = default_home_cwd();
+    read_ghostty_working_dir_config()
+        .configured_start_dir(&home)
+        .unwrap_or(home)
+}
+
+/// Resolve the starting directory for a new terminal, matching `cmux-tui` & Ghostty rules:
+/// 1. Explicit caller `cwd` (sanitizing `kitty-shell-cwd://`, `file://`, `~`, and verifying `is_dir`).
+/// 2. If Ghostty `*-inherit-working-directory` allows inheritance: live CWD of the target pane's
+///    active/other terminals -> workspace's other panes -> session's remembered `last_working_dir`.
+/// 3. Ghostty's `working-directory` setting (`~/.config/ghostty/config`, macOS Application Support).
+/// 4. User `$HOME` (never macOS LaunchServices `/`).
+pub(crate) fn resolve_new_terminal_cwd(
+    rt: &DaemonRuntime,
+    meta: &Arc<Mutex<V12Meta>>,
+    pane_id: Option<&PaneId>,
+    msg: &Value,
+    cwd_override: Option<&str>,
+    kind: SpawnCwdKind,
+) -> String {
+    if let Some(dir) = cwd_override.and_then(sanitize_cwd_candidate).or_else(|| {
+        msg.get("cwd")
+            .and_then(Value::as_str)
+            .and_then(sanitize_cwd_candidate)
+    }) {
+        return dir;
+    }
+
+    let ghostty_cfg = read_ghostty_working_dir_config();
+    if ghostty_cfg.inherits(kind) {
+        let candidate_tids = collect_cwd_candidate_terminals(rt, pane_id);
+        for tid in candidate_tids {
+            if let Some(dir) = rt.terminals.live_cwd(&tid) {
+                return dir;
+            }
+            if let Some(dir) = rt
+                .lock_kernel()
+                .state
+                .terminals
+                .get(&tid)
+                .and_then(|m| sanitize_cwd_candidate(&m.cwd))
+            {
+                return dir;
+            }
+        }
+        if let Some(last) = meta
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last_working_dir
+            .as_deref()
+            .and_then(sanitize_cwd_candidate)
+        {
+            return last;
+        }
+    }
+
+    let home = default_home_cwd();
+    if let Some(configured) = ghostty_cfg.configured_start_dir(&home) {
+        return configured;
+    }
+    home
+}
+
+fn collect_cwd_candidate_terminals(
+    rt: &DaemonRuntime,
+    pane_id: Option<&PaneId>,
+) -> Vec<TerminalId> {
+    let store = rt.lock_kernel();
+    let state = &store.state;
+    let ws_id = pane_id
+        .and_then(|p| state.panes.get(p))
+        .map(|p| p.workspace_id.clone())
+        .or_else(|| state.active_workspace.clone());
+    let mut pane_order: Vec<PaneId> = Vec::new();
+    if let Some(pid) = pane_id {
+        pane_order.push(pid.clone());
+    }
+    if let Some(ws) = ws_id.as_ref().and_then(|id| state.workspaces.get(id))
+        && let Some(scr) = state.screens.get(&ws.active_screen)
+    {
+        if !pane_order.contains(&scr.active_pane) {
+            pane_order.push(scr.active_pane.clone());
+        }
+        for leaf in scr.layout.leaves() {
+            if !pane_order.contains(&leaf) {
+                pane_order.push(leaf);
+            }
+        }
+    }
+    let mut tids = Vec::new();
+    for pid in pane_order {
+        let Some(pane) = state.panes.get(&pid) else {
+            continue;
+        };
+        if let Some(ref active_tab) = pane.active_tab
+            && let Some(tid) = state
+                .tabs
+                .get(active_tab)
+                .and_then(|t| t.terminal_id.clone())
+            && !tids.contains(&tid)
+        {
+            tids.push(tid);
+        }
+        for tab_id in &pane.tab_order {
+            if let Some(tid) = state.tabs.get(tab_id).and_then(|t| t.terminal_id.clone())
+                && !tids.contains(&tid)
+            {
+                tids.push(tid);
+            }
+        }
+    }
+    tids
 }

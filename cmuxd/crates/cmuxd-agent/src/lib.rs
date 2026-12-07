@@ -1,6 +1,7 @@
 //! `cmuxd-agent`: Unified ACP / Claude Code / Codex persistent agent session engine.
 
 pub mod acp;
+pub mod acp_format;
 mod acp_proto;
 pub mod adapter;
 pub mod claude;
@@ -18,6 +19,10 @@ pub mod store;
 mod worker;
 
 pub use acp::AcpStdioAdapter;
+pub use acp_format::{
+    discover_harnesses, format_chat_row, format_session_info, harness_name, parse_harness_kind,
+    transcript_entry_to_notifications,
+};
 pub use adapter::{
     AgentAdapter, AgentEvent, AgentSessionDriver, AgentStartSpec, BoxFuture, McpServerSpec,
     TranscriptEntry, TurnControl,

@@ -196,6 +196,23 @@ pub(crate) fn apply_restore_seed(
 }
 
 impl TerminalManager {
+    /// Read a live terminal's current verified working directory: live OS foreground/shell
+    /// CWD first (Darwin `PROC_PIDVNODEPATHINFO` / Linux `/proc/<pid>/cwd`), falling back to
+    /// parsed OSC 7 CWD. Never returns unparsed URI schemes or missing directories.
+    pub fn live_cwd(&self, id: &TerminalId) -> Option<String> {
+        let sess = self.get(id).ok()?;
+        if sess.inner.alive.load(Ordering::SeqCst)
+            && let Some(fg) = lock_unpoison(&sess.inner.pty)
+                .foreground_process()
+                .foreground_cwd
+            && let Some(clean) = crate::cwd::sanitize_cwd_candidate(&fg)
+        {
+            return Some(clean);
+        }
+        let osc_cwd = lock_unpoison(&sess.inner.screen).osc_state().cwd;
+        osc_cwd.and_then(|c| crate::cwd::sanitize_cwd_candidate(&c))
+    }
+
     /// Snapshot every live terminal's VT replay bytes, OS/OSC CWD, title, and grid size
     /// under `<state_dir>/terminals/`. When `only_dirty` is true, idle unchanged terminals
     /// are skipped to keep periodic checkpoints zero-overhead.

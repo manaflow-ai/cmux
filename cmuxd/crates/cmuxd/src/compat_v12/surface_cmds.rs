@@ -432,11 +432,8 @@ pub(crate) fn ensure_terminal_materialized(
     let cwd = seed
         .as_ref()
         .and_then(|s| s.meta.cwd.as_deref())
-        .filter(|p| !p.is_empty() && std::path::Path::new(p).is_dir())
-        .map(ToOwned::to_owned)
-        .or_else(|| {
-            (!meta.cwd.is_empty() && std::path::Path::new(&meta.cwd).is_dir()).then_some(meta.cwd)
-        })
+        .and_then(cmuxd_term::sanitize_cwd_candidate)
+        .or_else(|| cmuxd_term::sanitize_cwd_candidate(&meta.cwd))
         .unwrap_or_else(default_user_cwd);
     let mut spec = PtySpawnSpec {
         cwd: Some(cwd),

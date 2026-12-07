@@ -80,6 +80,8 @@ pub struct V12PersistedMeta {
     pub terminal_wire_ids: BTreeMap<String, String>,
     #[serde(default)]
     pub workspace_keys: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_working_dir: Option<String>,
 }
 
 /// Load persisted v12 metadata (`v12_meta.json`) from `state_dir` if present.

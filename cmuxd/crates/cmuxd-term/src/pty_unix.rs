@@ -36,12 +36,17 @@ impl UnixPtyProcess {
         argv_ptrs.push(ptr::null());
 
         let cwd_c = match &spec.cwd {
-            Some(c) => Some(
+            Some(c) if !c.is_empty() => Some(
                 CString::new(c.as_str())
                     .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "cwd contains NUL"))?,
             ),
-            None => None,
+            _ => None,
         };
+        let home_fallback_c = std::env::var("HOME")
+            .ok()
+            .filter(|h| !h.is_empty() && std::path::Path::new(h).is_dir())
+            .and_then(|h| CString::new(h).ok());
+        let pwd_key_c = CString::new("PWD").ok();
 
         let mut env_pairs = Vec::with_capacity(spec.env.len());
         for (k, v) in &spec.env {
@@ -97,11 +102,23 @@ impl UnixPtyProcess {
                 if slave > 2 {
                     libc::close(slave);
                 }
-                if let Some(dir) = &cwd_c {
-                    let _ = libc::chdir(dir.as_ptr());
+                let mut active_dir: Option<&CString> = None;
+                if let Some(dir) = &cwd_c
+                    && libc::chdir(dir.as_ptr()) == 0
+                {
+                    active_dir = Some(dir);
+                }
+                if active_dir.is_none()
+                    && let Some(home) = &home_fallback_c
+                    && libc::chdir(home.as_ptr()) == 0
+                {
+                    active_dir = Some(home);
                 }
                 for (k, v) in &env_pairs {
                     libc::setenv(k.as_ptr(), v.as_ptr(), 1);
+                }
+                if let (Some(key), Some(dir)) = (&pwd_key_c, active_dir) {
+                    libc::setenv(key.as_ptr(), dir.as_ptr(), 1);
                 }
                 libc::execvp(prog_c.as_ptr(), argv_ptrs.as_ptr());
                 libc::_exit(127);

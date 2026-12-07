@@ -177,6 +177,22 @@ impl DaemonServer {
         // and compact kernel/agent state BEFORE releasing the socket or reaping PTYs,
         // so a rapid relaunch (`server ensure`) immediately restores the exact state.
         self.runtime.checkpoint_terminals(false);
+        let active_tid = {
+            let store = self.runtime.lock_kernel();
+            store.state.active_pane_id().and_then(|pid| {
+                let pane = store.state.panes.get(&pid)?;
+                let tab_id = pane.active_tab.as_ref()?;
+                store.state.tabs.get(tab_id)?.terminal_id.clone()
+            })
+        };
+        if let Some(tid) = active_tid
+            && let Some(active_cwd) = self.runtime.terminals.live_cwd(&tid)
+        {
+            self.v12_meta
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .note_working_dir(&active_cwd);
+        }
         self.v12_meta
             .lock()
             .unwrap_or_else(|e| e.into_inner())

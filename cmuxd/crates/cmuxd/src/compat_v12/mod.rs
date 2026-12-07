@@ -17,7 +17,7 @@ use crate::compat_v12::attach_stream::{
 };
 use crate::compat_v12::commands::{dispatch_protocol_v2_op, dispatch_v12_command};
 use crate::compat_v12::helpers::{V12ConnState, find_surface_for_terminal};
-use crate::compat_v12::tree::{V12Meta, build_daemon_tree};
+use crate::compat_v12::tree::{V12Meta, build_daemon_tree, build_tab_changed_event};
 use crate::runtime::DaemonRuntime;
 use cmuxd_proto::{MAX_FRAME_BYTES, Request, Response, StreamFrame, decode_json_line};
 use cmuxd_rpc::{RpcContext, RpcRouter, write_json_line};
@@ -168,7 +168,7 @@ where
             }
             meta_res = meta_rx.recv(), if conn.subscribed => {
                 if let Ok(ev) = meta_res {
-                    write_meta_event(rt, &ev, write_half).await?;
+                    write_meta_event(rt, meta, &ev, write_half).await?;
                 }
             }
             kev_res = tree_rx.recv(), if conn.subscribed => {
@@ -294,6 +294,7 @@ fn size_state_event(surface: u64, state: &TerminalSizingState, conn: &V12ConnSta
 
 async fn write_meta_event<W: AsyncWrite + Unpin>(
     rt: &DaemonRuntime,
+    meta: &Arc<Mutex<V12Meta>>,
     ev: &TerminalMetaEvent,
     write_half: &mut W,
 ) -> io::Result<()> {
@@ -309,13 +310,18 @@ async fn write_meta_event<W: AsyncWrite + Unpin>(
             })
         }
         TerminalMetaEvent::CwdChanged { terminal_id, cwd } => {
-            find_surface_for_terminal(rt, terminal_id).map(|surf| {
-                json!({
-                    "event": "tab-changed",
-                    "surface": surf,
-                    "cwd": cwd,
-                })
-            })
+            if let Some(clean) = cmuxd_term::sanitize_cwd_candidate(cwd) {
+                {
+                    let mut store = rt.lock_kernel();
+                    store
+                        .state
+                        .sync_terminal_runtime(terminal_id, Some(&clean), 0, 0, None);
+                }
+                meta.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .note_working_dir(&clean);
+            }
+            build_tab_changed_event(rt, meta, terminal_id)
         }
         TerminalMetaEvent::Notification {
             terminal_id,

@@ -128,7 +128,7 @@ impl GhosttyScreen {
     fn effective_cwd(&self) -> Option<String> {
         self.term
             .pwd()
-            .map(|raw| parse_osc7_cwd(&raw).unwrap_or(raw))
+            .and_then(|raw| parse_osc7_cwd(&raw))
             .or_else(|| self.osc.cwd.clone())
     }
 
@@ -198,8 +198,8 @@ impl TerminalScreen for GhosttyScreen {
         if next_pwd != prev_pwd
             && let Some(raw) = next_pwd
             && delta.cwd_changed.is_none()
+            && let Some(pwd) = parse_osc7_cwd(&raw)
         {
-            let pwd = parse_osc7_cwd(&raw).unwrap_or(raw);
             self.osc.cwd = Some(pwd.clone());
             delta.cwd_changed = Some(pwd);
         }

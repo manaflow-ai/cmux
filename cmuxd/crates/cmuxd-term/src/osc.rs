@@ -304,17 +304,37 @@ impl OscTracker {
     }
 }
 
-/// Decode `file://hostname/encoded/path` or plain path from OSC 7.
+/// Decode `kitty-shell-cwd://host/path`, `file://host/encoded/path`, or a plain local path.
 pub fn parse_osc7_cwd(raw: &str) -> Option<String> {
-    let path_part = if let Some(rest) = raw.strip_prefix("file://") {
-        let slash = rest.find('/')?;
-        &rest[slash..]
-    } else if raw.starts_with('/') {
-        raw
-    } else {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
         return None;
-    };
-    Some(percent_decode(path_part))
+    }
+    const KITTY_SCHEME: &str = "kitty-shell-cwd://";
+    const FILE_SCHEME: &str = "file://";
+    if trimmed
+        .get(..KITTY_SCHEME.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(KITTY_SCHEME))
+    {
+        // Ghostty/Kitty shell integration emits unencoded paths after `kitty-shell-cwd://HOST`.
+        let rest = &trimmed[KITTY_SCHEME.len()..];
+        let slash = rest.find('/')?;
+        let path = &rest[slash..];
+        return (!path.is_empty()).then(|| path.to_string());
+    }
+    if trimmed
+        .get(..FILE_SCHEME.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(FILE_SCHEME))
+    {
+        let rest = &trimmed[FILE_SCHEME.len()..];
+        let slash = rest.find('/')?;
+        let decoded = percent_decode(&rest[slash..]);
+        return (!decoded.is_empty() && !decoded.contains('\0')).then_some(decoded);
+    }
+    if trimmed.starts_with('/') {
+        return Some(trimmed.to_string());
+    }
+    None
 }
 
 fn percent_decode(s: &str) -> String {

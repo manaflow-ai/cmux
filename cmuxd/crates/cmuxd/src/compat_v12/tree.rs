@@ -23,6 +23,8 @@ pub struct V12Meta {
     pub workspace_keys: HashMap<String, String>,
     /// Durable frontend projections (`get-frontend-projection` / `put-frontend-projection`).
     pub projections: HashMap<ProjectionKey, StoredProjection>,
+    /// Most recently observed valid terminal working directory (remembered across relaunches).
+    pub last_working_dir: Option<String>,
     /// Optional state directory for persisting projections across restarts.
     pub state_dir: Option<PathBuf>,
     /// Broadcast signal emitted AFTER both kernel state AND `V12Meta` are updated.
@@ -50,6 +52,10 @@ impl V12Meta {
             wire_to_terminal.insert(wire.clone(), tid.clone());
             terminal_wire_ids.insert(tid, wire);
         }
+        let last_working_dir = persisted
+            .last_working_dir
+            .as_deref()
+            .and_then(cmuxd_term::sanitize_cwd_candidate);
         let (tree_notify, _) = broadcast::channel(256);
         Self {
             conversation_refs,
@@ -57,8 +63,18 @@ impl V12Meta {
             wire_to_terminal,
             workspace_keys,
             projections,
+            last_working_dir,
             state_dir,
             tree_notify,
+        }
+    }
+
+    pub fn note_working_dir(&mut self, dir: &str) {
+        if let Some(clean) = cmuxd_term::sanitize_cwd_candidate(dir)
+            && self.last_working_dir.as_deref() != Some(clean.as_str())
+        {
+            self.last_working_dir = Some(clean);
+            self.persist_meta();
         }
     }
 
@@ -79,6 +95,7 @@ impl V12Meta {
                 .iter()
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
+            last_working_dir: self.last_working_dir.clone(),
         };
         cmuxd_kernel::save_v12_meta(self.state_dir.as_deref(), &snap);
     }
@@ -397,10 +414,16 @@ fn serialize_tab(tab: &Tab, state: &KernelState, rt: &DaemonRuntime, meta: &V12M
                     } else {
                         None
                     };
+                    let live_cwd = info.as_ref().and_then(|_| rt.terminals.live_cwd(tid));
                     let fallback_cwd = disk_meta
                         .as_ref()
-                        .and_then(|d| d.cwd.clone())
-                        .or_else(|| meta_rec.map(|m| m.cwd.clone()));
+                        .and_then(|d| d.cwd.as_deref())
+                        .and_then(cmuxd_term::sanitize_cwd_candidate)
+                        .or_else(|| {
+                            meta_rec
+                                .map(|m| m.cwd.as_str())
+                                .and_then(cmuxd_term::sanitize_cwd_candidate)
+                        });
                     let fallback_cols = disk_meta
                         .as_ref()
                         .map(|d| d.cols.max(1))
@@ -415,6 +438,10 @@ fn serialize_tab(tab: &Tab, state: &KernelState, rt: &DaemonRuntime, meta: &V12M
                     let fallback_title = disk_meta
                         .and_then(|d| d.title)
                         .unwrap_or_else(|| tab.title.clone());
+                    let osc_cwd = osc
+                        .as_ref()
+                        .and_then(|o| o.cwd.as_deref())
+                        .and_then(cmuxd_term::sanitize_cwd_candidate);
                     (
                         Some(tid_wire.clone()),
                         Some(format!("term_{tid_wire}")),
@@ -424,7 +451,7 @@ fn serialize_tab(tab: &Tab, state: &KernelState, rt: &DaemonRuntime, meta: &V12M
                         osc.as_ref()
                             .and_then(|o| o.title.clone())
                             .unwrap_or(fallback_title),
-                        osc.and_then(|o| o.cwd).or(fallback_cwd),
+                        live_cwd.or(osc_cwd).or(fallback_cwd),
                     )
                 } else {
                     (None, None, 80, 24, false, tab.title.clone(), None)
@@ -475,4 +502,31 @@ fn serialize_tab(tab: &Tab, state: &KernelState, rt: &DaemonRuntime, meta: &V12M
             })
         }
     }
+}
+
+/// Build a spec-compliant `tab-changed` (`TabDelta`) event for the tab hosting `terminal_id`.
+pub fn build_tab_changed_event(
+    rt: &DaemonRuntime,
+    meta_lock: &Mutex<V12Meta>,
+    terminal_id: &TerminalId,
+) -> Option<Value> {
+    let kernel = rt.lock_kernel();
+    let state = &kernel.state;
+    let tab = state
+        .tabs
+        .values()
+        .find(|t| t.terminal_id.as_ref() == Some(terminal_id))?;
+    let pane = state.panes.get(&tab.pane_id)?;
+    let index = pane.tab_order.iter().position(|t| t == &tab.id)?;
+    let meta = meta_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let entity = serialize_tab(tab, state, rt, &meta);
+    Some(json!({
+        "event": "tab-changed",
+        "workspace": numeric_handle(tab.workspace_id.as_str()),
+        "screen": numeric_handle(pane.screen_id.as_str()),
+        "pane": numeric_handle(pane.id.as_str()),
+        "surface": numeric_handle(tab.id.as_str()),
+        "index": index,
+        "entity": entity,
+    }))
 }
