@@ -12,12 +12,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { SplitEdge, useSplitOpenResize } from "../../../ui/SplitEdge";
 import { useT } from "../i18n";
 import {
-  ArtifactContext,
   artifactFileName,
   documentName,
   previewHtml,
   type Artifact,
   type ArtifactKind,
+  InArtifactPanel,
 } from "./artifactPreview";
 import {
   artifactCanRender,
@@ -26,7 +26,7 @@ import {
   artifactNeedsRun,
   galleryArtifactDocument,
 } from "./artifactSandbox";
-import { ARTIFACT_COVERS_PANE } from "./artifactPanelModel";
+import { useArtifactCoversPane } from "./artifactPanelModel";
 import { renderFrameCSS } from "./renderBase";
 import { copyText } from "./clipboard";
 import { CodeBlock } from "./CodeBlock";
@@ -120,20 +120,24 @@ export function ArtifactPanel({
   // Opening the panel narrows the chat and its composer beside it, and closing it widens them again: a
   // split's resize (schemas/layout-motion/contract.json `resize`), one move of each box.
   useSplitOpenResize("side panel");
-  // Covering a narrow pane, the panel hides the chat under it (conversation.css), and the Open button
-  // that had focus with it: focus moves into the panel, so Escape and Tab reach it rather than the page.
-  // Beside a wide chat the opener stays in view and keeps focus.
   const panel = useRef<HTMLElement>(null);
   // Closing hands focus back to what opened the panel (an Open button in the transcript): the panel
   // unmounts with focus inside it, which would otherwise drop to the page.
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (globalThis.matchMedia?.(ARTIFACT_COVERS_PANE).matches) panel.current?.focus({ preventScroll: true });
     return () => {
       const focused = document.activeElement;
       if (opener?.isConnected && (!focused || focused === document.body)) opener.focus({ preventScroll: true });
     };
   }, []);
+  // Covering a narrow pane (opened there, or the pane narrowed under it), the panel hides the chat under
+  // it (conversation.css) and whatever in it had focus: focus moves into the panel, so Escape and Tab
+  // reach it rather than a hidden control. Beside a wide chat the chat keeps focus.
+  const covers = useArtifactCoversPane();
+  useEffect(() => {
+    const element = panel.current;
+    if (covers && element && !element.contains(document.activeElement)) element.focus({ preventScroll: true });
+  }, [covers]);
   // The document's own name (its heading or <title>), else its file's, else what it is: a table, or
   // its language.
   const language = languageLabel(artifact.lang, t);
@@ -285,10 +289,10 @@ export function ArtifactPanel({
           <CodeBlock code={artifact.code} lang={artifact.lang} />
         ) : artifact.kind === "markdown" ? (
           <div className="acpmux-artifact-doc">
-            {/* Already open here: its tables and fences offer no Open into the panel that shows them. */}
-            <ArtifactContext.Provider value={undefined}>
+            {/* Its tables are already open here: they offer no Open into the panel that shows them. */}
+            <InArtifactPanel.Provider value>
               <Markdown>{artifact.code}</Markdown>
-            </ArtifactContext.Provider>
+            </InArtifactPanel.Provider>
           </div>
         ) : (
           // Each version is its own frame: a frame draws the first document it is sent, and a

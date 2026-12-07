@@ -72,3 +72,5 @@ const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"'
 
 /// Opens a fence in the side panel; unset where the page has none (a gallery, a test).
 export const ArtifactContext = createContext<((artifact: Artifact) => void) | undefined>(undefined);
+/// True inside the side panel's own document: a table there is already open, so it offers no Open.
+export const InArtifactPanel = createContext(false);

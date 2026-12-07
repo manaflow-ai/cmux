@@ -57,6 +57,14 @@ await requireBrowserLane("agent-pane-artifact-cover-hides-chat.test.ts", async (
     const directory = process.env.ARTIFACT_COVER_MEDIA_DIR;
     if (!directory) return;
     await mkdir(directory, { recursive: true });
+    // The panel slides in (ui/presence.ts): the still shows where it rests.
+    await page.evaluate(() =>
+      Promise.all(
+        (document.querySelector(".acpmux-artifact")?.getAnimations({ subtree: true }) ?? [])
+          .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
+          .map((animation) => animation.finished.catch(() => undefined)),
+      ),
+    );
     await page.screenshot({ path: `${directory}/${name}.png` });
   };
 
@@ -68,22 +76,29 @@ await requireBrowserLane("agent-pane-artifact-cover-hides-chat.test.ts", async (
     await page.locator(".acpmux-artifact .cv-table").waitFor();
   };
 
-  /// What of the chat still paints inside the panel's box: text-bearing elements of the chat column
-  /// that intersect the panel and are visible.
+  /// What of the chat still paints inside the panel's box: every element before the panel in the pane
+  /// (the chat column and its header, composer, labels and icons; not the pane's toasts, which draw over
+  /// the panel by design) that draws text, an icon or a picture there and is visible.
   const chatUnderPanel = (page: Page) =>
     page.evaluate(() => {
-      const panel = document.querySelector(".acpmux-artifact")!.getBoundingClientRect();
-      const main = document.querySelector(".acpmux-main");
-      if (!main) return ["no chat column"];
+      const panelElement = document.querySelector(".acpmux-artifact")!;
+      const panel = panelElement.getBoundingClientRect();
       const shown: string[] = [];
-      for (const element of main.querySelectorAll<HTMLElement>("p, li, td, th, .cv-user__bubble")) {
-        const box = element.getBoundingClientRect();
-        if (box.width === 0 || box.height === 0) continue;
-        const overlaps =
-          box.left < panel.right && box.right > panel.left && box.top < panel.bottom && box.bottom > panel.top;
-        if (!overlaps) continue;
-        if (element.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
-          shown.push((element.textContent ?? "").slice(0, 40));
+      for (const part of document.querySelectorAll<HTMLElement>(".acpmux-shell > *")) {
+        if (part === panelElement) break;
+        for (const element of [part, ...part.querySelectorAll<Element>("*")]) {
+          if (element.closest(".acpmux-toasts, .acpmux-toasts-top")) continue;
+          const draws =
+            ["svg", "img", "canvas", "video"].includes(element.localName) ||
+            [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent!.trim() !== "");
+          if (!draws) continue;
+          const box = element.getBoundingClientRect();
+          if (box.width === 0 || box.height === 0) continue;
+          const overlaps =
+            box.left < panel.right && box.right > panel.left && box.top < panel.bottom && box.bottom > panel.top;
+          if (overlaps && element.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
+            shown.push(`${element.localName}.${element.className}: ${(element.textContent ?? "").trim().slice(0, 30)}`);
+        }
       }
       return shown;
     });
@@ -130,6 +145,10 @@ await requireBrowserLane("agent-pane-artifact-cover-hides-chat.test.ts", async (
         await page.locator(".acpmux-main").evaluate((main) => main.checkVisibility({ visibilityProperty: true })),
       ).toBe(true);
       // Side by side: no chat text under the panel either.
+      expect(await chatUnderPanel(page)).toEqual([]);
+      // The pane narrows under the open panel: it covers the chat now, hides it, and takes focus.
+      await page.setViewportSize({ width: 560, height: 760 });
+      await page.waitForFunction(() => !!document.activeElement?.closest(".acpmux-artifact"));
       expect(await chatUnderPanel(page)).toEqual([]);
     } finally {
       await page.close();

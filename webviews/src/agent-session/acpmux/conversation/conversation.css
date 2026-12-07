@@ -1040,12 +1040,27 @@ img.cv-user__image {
      through the document line over line (Lawrence 2026-12-07, a reply's table opened in a narrow
      pane). Hidden, what it covers leaves the panel on the ground the chat sits on, and leaves the
      tab order. What comes after it (the docked Background tasks panel, the image viewer, dialogs)
-     draws over it and stays. */
+     draws over it and stays. Parts that set their own visibility (the composer's fit labels and mic,
+     folds, step words) would draw through anyway, so every part under it is hidden, outranking them.
+     The pane's toasts still draw over the panel, as before; in the offered tab row the panel starts
+     under the row and the header's tools stay in it. */
   .acpmux-shell:has(> .acpmux-artifact) > :has(~ .acpmux-artifact) {
     visibility: hidden;
   }
-  /* In the offered tab row the panel starts under the row, and the header's tools stay in it. */
-  .acpmux-shell[data-tab-row]:has(> .acpmux-artifact) .acpmux-header {
+  .acpmux-shell:not([data-tab-row]):has(> .acpmux-artifact)
+    > :has(~ .acpmux-artifact)
+    :not(:is(.acpmux-toasts, .acpmux-toasts-top), :is(.acpmux-toasts, .acpmux-toasts-top) *),
+  .acpmux-shell[data-tab-row]:has(> .acpmux-artifact)
+    > :has(~ .acpmux-artifact)
+    :not(
+      :is(.acpmux-toasts, .acpmux-toasts-top, .acpmux-header),
+      :is(.acpmux-toasts, .acpmux-toasts-top, .acpmux-header) *
+    ) {
+    visibility: hidden !important;
+  }
+  /* The kept parts' own state rules (the Inspector hides the header) still win: no specificity here. */
+  :where(.acpmux-shell:has(> .acpmux-artifact) :is(.acpmux-toasts, .acpmux-toasts-top)),
+  :where(.acpmux-shell[data-tab-row]:has(> .acpmux-artifact) .acpmux-header) {
     visibility: visible;
   }
   .acpmux-shell[data-tab-row]:has(> .acpmux-artifact) {
