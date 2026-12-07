@@ -48,6 +48,26 @@ import Testing
         #expect(slots.reserve(in: 1200, besides: tabs[1].id) == slots.reserve(in: 1200, besides: tabs[0].id))
     }
 
+    /// The pane offers its tab row to the view it shows; a New Tab page with its bar takes none (Lawrence 2026-12-07:
+    /// "weird stuff at top of new tab page": a band of another color right under the omnibar row). The page lies under
+    /// its bar, not under the strip, yet it took the row: it marked its document as one in the tab row, which clears the
+    /// root's background and paints the page's color only below the row's height, so the row's height under the bar
+    /// showed whatever lay behind the page (the window's color, after a theme change another color than the page's).
+    @Test func aNewTabPageWithItsBarIsOfferedNoTabRow() throws {
+        let view = try Self.page(newTab: true)
+        view.topBar.set(NSView()) { 34 }
+        view.offerTabRow(height: 34, trailingInset: 20, in: NSView())
+        #expect((view.model.tabRow.offered?.height ?? 0) == 0, "the New Tab page took the tab row under its own bar")
+        #expect(view.tabRowCoverHeight == 0, "the pane laid the New Tab page's ground as under the strip")
+    }
+
+    /// A chat (no bar) still takes the row it is offered, and a New Tab page whose bar left (a prompt sent) takes it then.
+    @Test func aChatTakesTheTabRowItIsOffered() throws {
+        let chat = try Self.page(newTab: false)
+        chat.offerTabRow(height: 34, trailingInset: 20, in: NSView())
+        #expect((chat.model.tabRow.offered?.height ?? 0) > 0, "a chat's header tools left the tab row")
+    }
+
     @Test func aChatStillSharesTheTabRow() throws {
         let view = try Self.page(newTab: false)
         view.topBar.set(NSView()) { 34 } // the bar shows only on a New Tab page
