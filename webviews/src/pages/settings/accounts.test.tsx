@@ -145,11 +145,11 @@ test("cmux's row shows the signed-in account, its subscription badge, and Sign O
   expect(row().querySelector(".accounts-status")).toBeNull();
   expect(row().textContent).not.toContain("Signed in");
   expect(row().querySelector(".row-title")?.textContent).toBe("Sam Okafor");
-  expect(row().textContent).toContain("sam@example.com");
+  expect(row().querySelector(".row-help")?.textContent).toBe("sam@example.com");
   const badge = row().querySelector<HTMLElement>("[data-account-plan]")!;
   expect(badge.textContent).toBe("Pro");
   expect(badge.dataset.planTier).toBe("pro");
-  expect(row().textContent).toContain("cmux NEXT Pro");
+  expect(row().textContent).not.toContain("cmux NEXT Pro");
   // Billing renders on Settings > Accounts alongside the Account card.
   expect(page.container.querySelector('[data-card="billing"]')).not.toBeNull();
   expect(page.container.querySelector('[data-card="billing"] [data-billing-plan-name]')?.textContent).toBe(
@@ -199,9 +199,7 @@ test("cmux's row shows Free when signed in with no subscription and renders Plus
   const plusBadge = plus.container.querySelector<HTMLElement>('[data-account="cmux"] [data-account-plan]')!;
   expect(plusBadge.textContent).toBe("Plus");
   expect(plusBadge.dataset.planTier).toBe("plus");
-  expect(plus.container.querySelector('[data-account="cmux"] .row-help')?.textContent).toBe(
-    "sam@example.com · cmux NEXT Plus",
-  );
+  expect(plus.container.querySelector('[data-account="cmux"] .row-help')?.textContent).toBe("sam@example.com");
   plus.unmount();
 
   const max = await renderPage({
@@ -239,7 +237,7 @@ test("cmux's row shows the signed-in user's name and circular profile picture, f
   });
   const row = () => page.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
   expect(row().querySelector(".row-title")?.textContent).toBe("Austin Wang");
-  expect(row().querySelector(".row-help")?.textContent).toBe("austin@manaflow.ai · cmux NEXT Pro");
+  expect(row().querySelector(".row-help")?.textContent).toBe("austin@manaflow.ai");
   const photo = row().querySelector<HTMLImageElement>('[data-account-avatar="photo"] img');
   expect(photo?.getAttribute("src")).toBe(avatarDataURL);
   // If decoding the image fails, fall back cleanly to the signed-in user's initials circle.
@@ -316,31 +314,8 @@ test("cmux's row promotes email to title when signed in without a display name",
   const row = () => page.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
   expect(row().hasAttribute("data-signed-out")).toBe(false);
   expect(row().querySelector(".row-title")?.textContent).toBe("austin@manaflow.ai");
-  expect(row().querySelector(".row-help")?.textContent).toBe("cmux NEXT Pro");
+  expect(row().querySelector("[data-account-plan]")?.textContent).toBe("Pro");
+  expect(row().querySelector(".row-help")).toBeNull();
   expect(row().querySelector('[data-account-avatar="initials"]')?.textContent).toBe("A");
   page.unmount();
-
-  const freeNoName = await renderPage({
-    path: "/settings/accounts",
-    setup: (provider) => {
-      provider.accounts = {
-        ...provider.accounts,
-        cmux: {
-          ...provider.accounts.cmux,
-          name: null,
-          detail: "austin@manaflow.ai",
-          avatar: null,
-          initials: "A",
-          plan: undefined,
-          planTier: undefined,
-          planName: undefined,
-        },
-      };
-    },
-  });
-  const freeRow = freeNoName.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
-  expect(freeRow.querySelector(".row-title")?.textContent).toBe("austin@manaflow.ai");
-  expect(freeRow.querySelector("[data-account-plan]")?.textContent).toBe("Free");
-  expect(freeRow.querySelector(".row-help")).toBeNull();
-  freeNoName.unmount();
 });

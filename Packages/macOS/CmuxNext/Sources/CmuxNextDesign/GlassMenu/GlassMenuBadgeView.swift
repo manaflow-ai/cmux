@@ -3,8 +3,8 @@ public import AppKit
 /// A compact trailing badge drawn inside a ``GlassMenu`` row when its `NSMenuItem` carries an
 /// `NSMenuItemBadge` (such as the signed-in account's subscription tier: Free, Plus, Pro, Max, Team).
 ///
-/// Styled purely from ``Palette`` theme tokens inside `performWithTheme` and sized with
-/// ``Metrics/chipCornerRadius(height:)`` so it tracks light, dark, and custom terminal themes.
+/// Styled purely from ``Palette`` theme tokens inside `performWithTheme` and drawn as a compact
+/// capsule pill (`bounds.height / 2`) matching Settings' plan badge across light, dark, and custom themes.
 @MainActor
 final class GlassMenuBadgeView: NSView {
     enum Tier: Equatable {
@@ -37,22 +37,22 @@ final class GlassMenuBadgeView: NSView {
         self.label = ChromeLabel(labelWithString: text)
         super.init(frame: .zero)
         wantsLayer = true
-        let weight: NSFont.Weight = switch tier {
-        case .max, .pro: .semibold
-        case .plus, .team, .free, .neutral: .medium
-        }
-        label.font = Typography.system(.default, size: Typography.caption.pointSize, weight: weight)
+        let weight: NSFont.Weight = tier == .max ? .semibold : .medium
+        let fontSize = max(9.5, Typography.caption.pointSize - 1)
+        label.font = Typography.system(.default, size: fontSize, weight: weight)
         label.lineBreakMode = .byClipping
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: MenuMetrics.iconGap),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -MenuMetrics.iconGap),
-            label.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: MenuMetrics.highlightInset),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -MenuMetrics.highlightInset),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 1),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
         ])
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.required, for: .vertical)
         setAccessibilityElement(false)
         label.setAccessibilityElement(false)
         applyColors()
@@ -63,8 +63,14 @@ final class GlassMenuBadgeView: NSView {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = Metrics.chipCornerRadius(height: bounds.height)
-        layer?.cornerCurve = .continuous
+        layer?.cornerRadius = bounds.height / 2
+        layer?.cornerCurve = .circular
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        layer?.cornerRadius = bounds.height / 2
+        layer?.cornerCurve = .circular
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -90,13 +96,15 @@ final class GlassMenuBadgeView: NSView {
                 layer?.borderWidth = 0
                 layer?.borderColor = nil
             case .pro:
-                label.textColor = Palette.litGlyph
+                label.textColor = Palette.hasChosenAccent ? Palette.litGlyph : Palette.textSecondary
                 let fill = Palette.hasChosenAccent
                     ? Palette.accentFill.withAlphaComponent(0.14).onByteAlpha
                     : Palette.badgeFill
                 layer?.backgroundColor = fill.cgColor
                 layer?.borderWidth = hairline
-                layer?.borderColor = Palette.litGlyph.withAlphaComponent(0.32).cgColor
+                layer?.borderColor = (Palette.hasChosenAccent
+                    ? Palette.litGlyph.withAlphaComponent(0.32)
+                    : Palette.groupStroke).cgColor
             case .plus, .team:
                 label.textColor = Palette.textPrimary
                 layer?.backgroundColor = Palette.badgeFill.cgColor

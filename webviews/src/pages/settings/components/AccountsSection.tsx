@@ -174,17 +174,10 @@ function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
   const resolved = !signedOut ? resolvePlanDisplay(cmux.planName ?? cmux.plan) : null;
   const planBadge = !signedOut ? (cmux.plan ?? resolved?.badge ?? "Free") : null;
   const planTier = !signedOut ? (isPlanTier(cmux.planTier) ? cmux.planTier : (resolved?.tier ?? "free")) : null;
-  const planProductName = !signedOut
-    ? cmux.planName && cmux.planName.toLowerCase() !== (planBadge ?? "").toLowerCase()
-      ? cmux.planName
-      : null
-    : null;
   const detailLine = !signedOut && name && detail && detail !== name ? detail : null;
-  const accountLine =
-    detailLine && planProductName ? `${detailLine} · ${planProductName}` : (detailLine ?? planProductName);
   const noteLine = signedOut && cmux.busy && cmux.note ? t("settingsWindow.models.waiting.browser") : cmux.note;
-  const subtitle = accountLine ?? noteLine;
-  const trailingNote = accountLine ? noteLine : null;
+  const subtitle = detailLine ?? noteLine;
+  const trailingNote = detailLine ? noteLine : null;
   return (
     <div
       className="row accounts-row"
@@ -199,7 +192,12 @@ function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
           <div className="accounts-title-line">
             <span className="row-title">{displayTitle}</span>
             {planBadge && planTier && (
-              <span className="accounts-plan-badge" data-plan-tier={planTier} data-account-plan="">
+              <span
+                className="accounts-plan-badge"
+                data-plan-tier={planTier}
+                data-account-plan=""
+                title={cmux.planName ?? undefined}
+              >
                 {planBadge}
               </span>
             )}

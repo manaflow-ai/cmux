@@ -1371,9 +1371,9 @@ mark {
   align-items: center;
   padding: 0 var(--ds-space-2);
   border: 1px solid var(--border);
-  border-radius: var(--ds-radius-sm);
+  border-radius: var(--ds-radius-full, 999px);
   font-size: var(--text-caption);
-  font-weight: var(--weight-emphasis);
+  font-weight: 500;
   line-height: var(--text-caption--line-height);
   color: var(--muted-text);
 }

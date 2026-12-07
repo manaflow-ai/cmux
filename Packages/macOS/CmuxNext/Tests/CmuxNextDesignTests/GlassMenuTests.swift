@@ -136,6 +136,11 @@ import Testing
         #expect(proBadge.text == "Pro")
         #expect(proBadge.tier == .pro)
         #expect(proRow.accessibilityLabel()?.contains("Pro") == true)
+        proBadge.setFrameSize(proBadge.fittingSize)
+        proBadge.layoutSubtreeIfNeeded()
+        #expect(proBadge.bounds.height > 0 && proBadge.bounds.height <= 18)
+        #expect(proBadge.layer?.cornerRadius == proBadge.bounds.height / 2)
+        #expect(proBadge.layer?.cornerCurve == .circular)
 
         let maxRow = try #require(list.view(at: 1) as? PopupRowView)
         let stack = try #require(maxRow.trailingView as? NSStackView)

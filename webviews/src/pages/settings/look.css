@@ -3034,8 +3034,8 @@
 :root[data-settings-look="refined"] .settings .accounts-plan-badge {
   display: inline-flex;
   align-items: center;
-  height: var(--look-px-19);
-  padding: 0 var(--look-px-7);
+  height: var(--look-px-18);
+  padding: 0 var(--look-px-6);
   border-radius: var(--ds-radius-full, 999px);
   border: 1px solid var(--look-line);
   background: color-mix(in srgb, var(--polish-ink) 5%, transparent);
@@ -3056,7 +3056,7 @@
   color: var(--cmux-lit-glyph, var(--accent-text));
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   border-color: color-mix(in srgb, var(--accent) 32%, transparent);
-  font-weight: var(--weight-emphasis);
+  font-weight: var(--look-weight-medium);
 }
 
 :root[data-settings-look="refined"] .settings .accounts-plan-badge[data-plan-tier="max"] {
