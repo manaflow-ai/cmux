@@ -504,6 +504,7 @@ class Arm:
         self.hang_seq = 0  # the newest journal sequence this arm has seen
         self.nonce = uuid.uuid4().hex[:6]  # in every chat name: acpmux refuses a name a chat of an earlier arm or run holds
         self.chat_names: list = []
+        self.chat_serial = 0
         self.created: list = []
         self.sessions: list = []
         self.saved = self.fixture_pages = self.fixture_tool = None  # the saved-session fixture, when this arm is on one
@@ -591,7 +592,9 @@ class Arm:
         args = ["--app-socket", self.bench.socket]
         if self.mux_socket:
             args += ["--socket", self.mux_socket]
-        name = f"bench-{self.name}-{self.nonce}-{len(self.chat_names) + 1}"
+        # A counter that never goes back: a stopped chat still holds its name ("session name ... is taken").
+        self.chat_serial += 1
+        name = f"bench-{self.name}-{self.nonce}-{self.chat_serial}"
         self.chat_names.append(name)
         reply = self.cli(*args, "--json", "agents", "chat", "new", "--workspace", workspace, "--harness", "codex",
                          "--policy", "ask", "--cwd", folder, "--name", name, "--", "Say what this folder holds.",
@@ -1139,22 +1142,27 @@ class Arm:
                 out["not_created"][kind] = "no mock agent in this run: a real agent chat would need an account"
                 continue
             create = lambda _i, how=how: self.act(how["create"], **({"url": self.pages.url()} if how.get("url") else {}))  # noqa: E731
-            keep = self.tab_ids(self.bench_ws)
+            # Counted, not matched by id: the app gives a tab it made ahead of the daemon a new id afterwards, so a tab
+            # "not in the set from before" may be one that was there (closing those closed the whole workspace).
+            keep, had = self.tab_ids(self.bench_ws), bench_tabs()
             row = {"create": self.one_action(f"kind {kind} create", create, rounds, bench_tabs, +1)}
-            grew = len(self.tab_ids(self.bench_ws) - keep)
+            now = bench_tabs()
+            grew = (now - had) if None not in (now, had) else 0
             if grew == rounds and not row["create"].get("error"):
                 row["switch"] = self.one_action(f"kind {kind} switch", lambda i: self.act("nextSurface"), rounds * 2)
                 row["close"] = self.one_action(f"kind {kind} close", lambda i: self.act("closeTab"), rounds, bench_tabs, -1)
-            # Whatever the kind left in the bench workspace is closed by its id, never as "the focused tab".
-            left = sorted(self.tab_ids(self.bench_ws) - keep)
+            # What the kind left in the bench workspace: as many tabs as it has over its count from before, closed by
+            # id, and only tabs that were not there before.
+            now = bench_tabs()
+            left = max(0, (now - had) if None not in (now, had) else 0)
             if left:
                 import large_session_kinds
                 session = session or large_session_kinds.Session(self, entries)
-                for tab in left:
+                for tab in sorted(self.tab_ids(self.bench_ws) - keep)[:left]:
                     session.close_tab(tab)
                 time.sleep(1)
-            row["correct"] = not left and not row["create"].get("error") and self.tab_ids(self.bench_ws) == keep
-            if not grew:
+            row["correct"] = not left and not row["create"].get("error") and bench_tabs() == had
+            if grew <= 0:
                 out["not_created"][kind] = row["create"].get("error") or "the action ran and the bench workspace got no tab"
             else:
                 out["rows"][kind] = row
