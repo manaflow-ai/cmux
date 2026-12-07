@@ -277,7 +277,7 @@ class AwaitDmgTest(unittest.TestCase):
 
 class ArtifactHandoffTest(unittest.TestCase):
     name = "macos-matrix-nightly dmg wait"
-    skipped = {"name": name, "run_attempt": 2, "status": "completed", "conclusion": "skipped"}
+    skipped = {"name": name, "run_id": 4321, "status": "completed", "conclusion": "skipped"}
 
     def test_cli_uses_one_short_exact_attempt_query(self) -> None:
         with patch.dict("os.environ", {"GH_TOKEN": "test", "GITHUB_REPOSITORY": "owner/repo",
@@ -291,6 +291,7 @@ class ArtifactHandoffTest(unittest.TestCase):
         for label, response in {
             "absent": {"total_count": 0, "jobs": []},
             "different name": {"total_count": 1, "jobs": [dict(self.skipped, name=self.name + " other")]},
+            "different run": {"total_count": 1, "jobs": [dict(self.skipped, run_id=1234)]},
             "previous attempt": {"total_count": 1, "jobs": [dict(self.skipped, run_attempt=1)]},
             "queued": {"total_count": 1, "jobs": [dict(self.skipped, status="queued", conclusion=None)]},
             "ran": {"total_count": 1, "jobs": [dict(self.skipped, conclusion="success")]},

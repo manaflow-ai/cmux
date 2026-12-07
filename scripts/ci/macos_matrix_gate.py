@@ -474,9 +474,17 @@ def artifact_consumer_skipped(repo: str, token: str, run_id: str, attempt: str, 
     if any(not isinstance(job, dict) or not isinstance(job.get("name"), str) for job in jobs):
         return False
     matching = [job for job in jobs if job["name"] == name]
-    return len(matching) == 1 and (
-        matching[0].get("run_attempt"), matching[0].get("status"), matching[0].get("conclusion")
-    ) == (int(attempt), "completed", "skipped")
+    if len(matching) != 1:
+        return False
+    job = matching[0]
+    # The attempt-specific route supplies the scope even when a job row omits run_attempt.
+    run_attempt = int(attempt)
+    return (
+        job.get("run_id") == int(run_id)
+        and job.get("run_attempt", run_attempt) == run_attempt
+        and job.get("status") == "completed"
+        and job.get("conclusion") == "skipped"
+    )
 
 
 def run_artifacts(repo: str, token: str, run_id: str) -> Callable[[], list]:
