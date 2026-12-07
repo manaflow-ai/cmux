@@ -1439,6 +1439,11 @@ path = "tests/test_swiftpm_test_product.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_tab_content_lane.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_tab_content_lane.py"
+
+[[test]]
 path = "tests/test_tab_popup_shown.py"
 lane = "linux-guard"
 
