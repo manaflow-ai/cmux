@@ -38,6 +38,10 @@ final class ComposerTallRimUITests: XCTestCase {
     /// The terminal field's drift at any height, edge by edge (`judgeSteady`). Its glass moved the
     /// rim by 7 to 14 over the demo's black backing (68 against 56 over a 27 gray, Aziz's).
     static let steadyDrift: Double = 4
+    /// Over a light theme the field keeps the system's glass, which there reads fill 251 and rim 254
+    /// at one line and moves by up to 6 as it grows (fill 248, rims 245-249 at four to six lines,
+    /// iOS 26.5): a change of 2% on a near-white field, the glass's own.
+    static let lightGlassDrift: Double = 8
 
     @MainActor func testTerminalComposerDark() throws { try terminal(look: "dark", appearance: .dark) }
     @MainActor func testTerminalComposerLight() throws { try terminal(look: "light", appearance: .light) }
@@ -129,10 +133,15 @@ final class ComposerTallRimUITests: XCTestCase {
         if #available(iOS 27.0, *) {
             judge(readings.map { $0.withoutTopRim() }, surface: "terminal", look: look)
         } else {
-            judgeSteady(readings, surface: "terminal", look: look)
+            judgeSteady(readings, surface: "terminal", look: look,
+                        drift: look == "light-theme" ? Self.lightGlassDrift : Self.steadyDrift)
         }
-        if look == "light-theme", let one = readings.first(where: { $0.state == "1-line" }) {
-            XCTAssertGreaterThanOrEqual(one.fill, 200, "\(look): over the light theme the field is the light glass, fill \(Int(one.fill))")
+        // Over a light theme the field is the light glass at every height, never the dark look
+        // drawn for dark themes (a dark slab between light circles).
+        if look == "light-theme" {
+            for reading in readings {
+                XCTAssertGreaterThanOrEqual(reading.fill, 200, "\(look) \(reading.state): over the light theme the field is the light glass, fill \(Int(reading.fill))")
+            }
         }
         // Leave no draft for the next launch.
         send.tap()
@@ -231,22 +240,22 @@ final class ComposerTallRimUITests: XCTestCase {
 
     /// The terminal field's every state against the one-line field, edge by edge, within
     /// `steadyDrift`: it draws one look at every height (`ComposerFieldSurface`).
-    private func judgeSteady(_ readings: [Reading], surface: String, look: String) {
+    private func judgeSteady(_ readings: [Reading], surface: String, look: String, drift: Double = ComposerTallRimUITests.steadyDrift) {
         guard let one = readings.first(where: { $0.state == "1-line" }) else {
             XCTFail("\(surface) \(look): no one-line reading")
             return
         }
         for reading in readings where reading.state != one.state {
             let place = "\(surface) \(look) \(reading.state) (\(Int(reading.height)) pt)"
-            XCTAssertLessThanOrEqual(abs(reading.fill - one.fill), Self.steadyDrift,
+            XCTAssertLessThanOrEqual(abs(reading.fill - one.fill), drift,
                                      "\(place): the field's fill \(Int(reading.fill)) against \(Int(one.fill)) at one line")
             for (edge, rim) in reading.rims {
                 let base = one.rims[edge] ?? 0
-                XCTAssertLessThanOrEqual(abs(rim - base), Self.steadyDrift,
+                XCTAssertLessThanOrEqual(abs(rim - base), drift,
                                          "\(place): the \(edge) rim \(Int(rim)) against \(Int(base)) at one line")
             }
             if let rim = reading.circleRim, let base = one.circleRim {
-                XCTAssertLessThanOrEqual(abs(rim - base), Self.steadyDrift,
+                XCTAssertLessThanOrEqual(abs(rim - base), drift,
                                          "\(place): the circle beside the field, rim \(Int(rim)) against \(Int(base)) at one line")
             }
         }
