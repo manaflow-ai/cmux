@@ -11,14 +11,7 @@
 // is held) and pages that take PAGE_MS, and scrolls up with real wheel input one step a frame.
 //
 // Real WebKit from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
-import {
-  afterAll,
-  beforeAll,
-  describe,
-  expect,
-  setDefaultTimeout,
-  test,
-} from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { webkit, type Browser, type Page } from "playwright";
 import { installPaintedFrames } from "./support/paintedFrames";
@@ -34,9 +27,7 @@ await requireBrowserLane("transcript-tail-scroll.test.ts", async () => {
   try {
     await (await webkit.launch({ headless: true })).close();
   } catch {
-    console.warn(
-      "transcript-tail-scroll: skipping (run `bunx playwright install webkit`)",
-    );
+    console.warn("transcript-tail-scroll: skipping (run `bunx playwright install webkit`)");
     describe.skip("transcript tail scroll", () => test("webkit", () => {}));
     return;
   }
@@ -64,26 +55,19 @@ await requireBrowserLane("transcript-tail-scroll.test.ts", async () => {
   const visibleRows = () => {
     const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
     const view = scroller.getBoundingClientRect();
-    return Array.from(
-      scroller.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]"),
-    ).flatMap((row) => {
+    return Array.from(scroller.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")).flatMap((row) => {
       const bounds = row.getBoundingClientRect();
       const id = row.dataset.rowId!;
       // A date separator can disappear when the older page brings in its first prompt.
-      if (
-        id.startsWith("date-") ||
-        bounds.bottom <= view.top ||
-        bounds.top >= view.bottom
-      )
-        return [];
+      if (id.startsWith("date-") || bounds.bottom <= view.top || bounds.top >= view.bottom) return [];
       return [{ id, top: bounds.top - view.top }];
     });
   };
   /// Whether a page of older history has landed yet (runs in the page).
   const landed = () =>
-    (
-      window as unknown as { __older: { asks: { landed?: number }[] } }
-    ).__older.asks.some((ask) => ask.landed !== undefined);
+    (window as unknown as { __older: { asks: { landed?: number }[] } }).__older.asks.some(
+      (ask) => ask.landed !== undefined,
+    );
 
   const open = async (tail: number): Promise<Page> => {
     const { port } = vite!.httpServer!.address() as { port: number };
@@ -99,10 +83,7 @@ await requireBrowserLane("transcript-tail-scroll.test.ts", async () => {
         "scroll",
         (event) => {
           const target = event.target;
-          if (
-            target instanceof HTMLElement &&
-            target.classList.contains("acpmux-scroll")
-          )
+          if (target instanceof HTMLElement && target.classList.contains("acpmux-scroll"))
             probe.offsets.push(target.scrollTop);
         },
         true,
@@ -111,18 +92,11 @@ await requireBrowserLane("transcript-tail-scroll.test.ts", async () => {
     await page.goto(
       `http://127.0.0.1:${port}/test/browser/transcript-older-scroll.html?tail=${tail}&prompts&rail&latency=${PAGE_MS}`,
     );
-    await page.waitForFunction(
-      () => document.querySelectorAll(".acpmux-row").length >= 3,
-    );
+    await page.waitForFunction(() => document.querySelectorAll(".acpmux-row").length >= 3);
     // A precise trackpad's step-a-frame scroll; notches would glide over several frames (wheelGlide.ts).
-    await page.evaluate(
-      () => (document.documentElement.dataset.agentMotion = "off"),
-    );
-    for (let frame = 0; frame < 10; frame += 1)
-      await page.evaluate(() => window.cmuxPaintFrame());
-    await page.evaluate(
-      () => ((window as unknown as { __probe: Probe }).__probe.offsets = []),
-    );
+    await page.evaluate(() => (document.documentElement.dataset.agentMotion = "off"));
+    for (let frame = 0; frame < 10; frame += 1) await page.evaluate(() => window.cmuxPaintFrame());
+    await page.evaluate(() => ((window as unknown as { __probe: Probe }).__probe.offsets = []));
     return page;
   };
 
@@ -135,8 +109,7 @@ await requireBrowserLane("transcript-tail-scroll.test.ts", async () => {
       await page.evaluate(() => window.cmuxPaintFrame());
       frames.push(await page.evaluate(visibleRows));
     }
-    for (let frame = 0; frame < 5; frame += 1)
-      await page.evaluate(() => window.cmuxPaintFrame());
+    for (let frame = 0; frame < 5; frame += 1) await page.evaluate(() => window.cmuxPaintFrame());
     frames.push(await page.evaluate(visibleRows));
     return frames;
   };
@@ -164,13 +137,9 @@ await requireBrowserLane("transcript-tail-scroll.test.ts", async () => {
       const waiting = !((await page.evaluate(landed)) as boolean);
       const backs = {
         rows: rowsMovedBack(frames),
-        offsets: offsets
-          .slice(1)
-          .filter((offset, index) => offset - offsets[index]! > 1).length,
+        offsets: offsets.slice(1).filter((offset, index) => offset - offsets[index]! > 1).length,
       };
-      console.log(
-        `transcript-tail-scroll ${tail} rows: ${JSON.stringify({ backs, offsets })}`,
-      );
+      console.log(`transcript-tail-scroll ${tail} rows: ${JSON.stringify({ backs, offsets })}`);
       // The whole scroll happened while the first page was still being read.
       expect(waiting).toBe(true);
       expect(backs).toEqual({ rows: 0, offsets: 0 });
@@ -179,21 +148,16 @@ await requireBrowserLane("transcript-tail-scroll.test.ts", async () => {
       await page.waitForFunction(landed, undefined, {
         timeout: PAGE_MS + 5000,
       });
-      for (let frame = 0; frame < 10; frame += 1)
-        await page.evaluate(() => window.cmuxPaintFrame());
+      for (let frame = 0; frame < 10; frame += 1) await page.evaluate(() => window.cmuxPaintFrame());
       const afterRows = await page.evaluate(visibleRows);
       const after = afterRows.find((row) => row.id === before.id);
-      console.log(
-        `transcript-tail-scroll ${tail} rows after prepend: ${JSON.stringify({ before, afterRows })}`,
-      );
+      console.log(`transcript-tail-scroll ${tail} rows after prepend: ${JSON.stringify({ before, afterRows })}`);
       expect(after?.id).toBe(before.id);
       expect(Math.abs(after!.top - before.top)).toBeLessThanOrEqual(1);
       // And the reader goes on up into it.
       const start = await page.evaluate(scrollTop);
       const olderFrames = await wheelUp(page, 10);
-      expect(start - (await page.evaluate(scrollTop))).toBeGreaterThan(
-        3 * STEP,
-      );
+      expect(start - (await page.evaluate(scrollTop))).toBeGreaterThan(3 * STEP);
       expect(rowsMovedBack(olderFrames)).toBe(0);
       await page.close();
     });
