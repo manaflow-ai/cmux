@@ -14,8 +14,12 @@ enum TabSearchFactsBuilder {
     /// trail and closing tabs stay fresh: the trail is no Observation source, and both are small.
     static func facts(_ services: AppServices, cache: ControlWorkspaceInfoCache? = nil) -> ControlTabSearchFacts {
         ControlTabSearchFacts(lastActive: lastActive(services), closing: closing(services),
-                              closed: cache?.closedTabs { closed(services) } ?? closed(services),
-                              titles: titles(workspaceModels(in: services.machines), TabTitleResolver(services: services), cache: cache))
+                              closed: cache?.closedTabs { closed(services) } ?? closed(services), titles: titles(services, cache: cache))
+    }
+
+    /// The agent chats' names of every machine's workspaces; with `cache`, only the workspaces whose names changed.
+    static func titles(_ services: AppServices, cache: ControlWorkspaceInfoCache?) -> [String: String] {
+        titles(workspaceModels(in: services.machines), TabTitleResolver(services: services), cache: cache)
     }
 
     /// Every workspace model across local and remote daemons in `MachineRegistry.daemons` order,

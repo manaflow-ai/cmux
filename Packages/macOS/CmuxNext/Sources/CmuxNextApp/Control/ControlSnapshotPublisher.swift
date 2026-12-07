@@ -113,6 +113,9 @@ final class ControlSnapshotPublisher {
         topologyDirty.store(false, ordering: .releasing)
         // What the build walks unobserved: the windows, each one's mounted content and panes, and the active window.
         let shape = services.windows.controllers.flatMap { [ObjectIdentifier($0)] + ($0.content.map { [ObjectIdentifier($0)] + $0.panes.values.map { ObjectIdentifier($0) }.sorted() } ?? []) }
+        // Chat titles first, outside the tracking (each workspace's own tracking marks them stale): a nested build copies
+        // the outer access list, and the outer tracking then woke on every tab field a title read.
+        _ = TabSearchFactsBuilder.titles(services, cache: workspaceInfos)
         let (built, settings, tabSearch) = tracking.track(shape: shape + (services.windows.active.map { [ObjectIdentifier($0)] } ?? [])) {
             (Self.topology(services, cache: workspaceInfos, sequences: false), services.settings?.snapshot.root, TabSearchFactsBuilder.facts(services, cache: workspaceInfos))
         } onChange: { [weak self, snapshots = router.snapshots] in

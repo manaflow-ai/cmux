@@ -95,7 +95,9 @@ public final class ScreenModel: Identifiable {
     @ObservationIgnored public internal(set) var layoutRevision: UInt64?
 
     /// Shows or hides `split`'s divider line here (a Hide / Show Divider intent, until the daemon's layout says it).
+    /// A set that already says so is not written: a remove or insert that changes nothing still wakes every reader.
     func setDivider(_ split: SplitID, visible: Bool) {
+        guard hiddenDividers.contains(split) == visible else { return }
         if visible { hiddenDividers.remove(split) } else { hiddenDividers.insert(split) }
     }
     /// Color, icon, pin, and group come from the daemon's state resources

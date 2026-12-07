@@ -14,7 +14,11 @@ public final class DaemonSideEvents {
     public init() {}
 
     /// Only connection lifecycle application can admit this store's control stamp.
-    func noteControl(_ envelope: DaemonEventEnvelope?) { controlStamp = envelope.flatMap(DaemonControlStamp.init) }
+    /// A stamp equal to the kept one is not written: an equal write still wakes every reader.
+    func noteControl(_ envelope: DaemonEventEnvelope?) {
+        let stamp = envelope.flatMap(DaemonControlStamp.init)
+        if controlStamp != stamp { controlStamp = stamp }
+    }
 
     /// Adds a subscriber; returns the token that removes it.
     @discardableResult
