@@ -708,6 +708,10 @@
       "spawns a new tab of the same kind in the source pane, in the same",
       "owner op (plans/cmux-next/layout-invariants.md)."
     ]},
+    {"case": "tabSplitClientPane", "wire": "tab-split-client-pane-v1", "tier": "optional", "doc": [
+      "`move-tab-to-split` `pane_id`: the new pane takes the client-minted",
+      "public id, so a tab dropped on a pane edge shows in the drop's turn."
+    ]},
     {"case": "tabSplitKeepFocus", "wire": "tab-split-keep-focus-v1", "tier": "optional", "doc": [
       "`move-tab-to-split` `keep_focus`: the new pane does not take focus (a",
       "pane the app opens for a subagent while the user types in the chat)."

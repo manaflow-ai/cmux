@@ -89,6 +89,11 @@ public enum Intent: Sendable, Hashable {
     /// screen's pane order `leading` comes before `trailing` (``DaemonStore/swapIntent(of:with:)``), so the daemon's
     /// `layout-changed` for the same swap changes nothing more.
     case swapPanes(leading: PaneID, trailing: PaneID)
+    /// `move-tab-to-split {pane_id}` (`tab-split-client-pane-v1`): daemon tab `surface` moves into a new pane beside
+    /// `pane` under `provisional`'s client-minted pane id (before it for a left or top edge, ``ProvisionalPane/before``),
+    /// and a pane the move empties leaves, as the daemon closes it. It shows in the drop's turn until the daemon's
+    /// layout places the pane with that id or the move is refused (``ProvisionalTabSplit``).
+    case splitTab(surface: SurfaceID, pane: PaneID, direction: SplitDirection, ratio: Double, provisional: ProvisionalPane)
 
     /// The stand-in tab a creation shows under a provisional id until the daemon's tab takes its place: a new tab, a new
     /// workspace's first tab, a conversation split's tab, a dock's fresh tab. A terminal split's tab is not one: it shows
@@ -103,10 +108,10 @@ public enum Intent: Sendable, Hashable {
         }
     }
 
-    /// The provisional pane a split or a dock shows until the daemon's pane with its public id.
+    /// The provisional pane a split, a dock or a tab's move to a new split shows until the daemon's pane with its public id.
     var provisionalPane: ProvisionalPane? {
         switch self {
-        case .splitPane(_, _, _, let provisional), .dockTab(_, _, let provisional, _, _): provisional
+        case .splitPane(_, _, _, let provisional), .dockTab(_, _, let provisional, _, _), .splitTab(_, _, _, _, let provisional): provisional
         default: nil
         }
     }

@@ -320,9 +320,7 @@ use group_outcome_json::{
     pane_tab_group_json, screen_group_outcome_json, tab_drag_outcome_json, tab_group_outcome_json,
     workspace_group_json, workspace_groups_json,
 };
-use split_respawn::{
-    SplitRespawnRequest, frontend_shell, placement_spawn_options, shell_argv, split_tab,
-};
+use split_respawn::{SplitRespawnRequest, frontend_shell, placement_spawn_options, shell_argv};
 mod agent_cli_hybrid;
 mod attach_output_coalesce;
 mod connection_wait;
@@ -2064,22 +2062,7 @@ enum Command {
         transaction: Option<String>,
     },
     /// Drop a tab on a pane edge: a new split beside `pane` holding the tab.
-    MoveTabToSplit {
-        surface: SurfaceId,
-        pane: PaneId,
-        edge: String,
-        #[serde(default)]
-        ratio: Option<f32>,
-        #[serde(default)]
-        sizing: Option<crate::SplitSizingPolicy>,
-        #[serde(default)]
-        respawn: Option<SplitRespawnRequest>,
-        /// `tab-split-keep-focus-v1`: the focused pane stays focused.
-        #[serde(default)]
-        keep_focus: bool,
-        #[serde(default)]
-        transaction: Option<String>,
-    },
+    MoveTabToSplit(split_respawn::MoveTabToSplitParams),
     /// Drop a tab between strip columns: a new column holding the tab.
     MoveTabToColumn(tab_column::MoveTabToColumnParams),
     NewRow(rows::NewRowParams),

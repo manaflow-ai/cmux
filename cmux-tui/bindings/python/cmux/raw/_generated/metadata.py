@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = 'c5f279ee3bf1e432c74e58694943730ecc2b9f608fcf8175500a1b22b1835129'
+IR_SHA256 = '8968e788e9e509972ca5a304203a8d2ae40df7497d187e0ff7a01ca7f5916e1c'
 
 
 @dataclass(frozen=True)
@@ -2307,6 +2307,7 @@ COMMANDS = {
             'edge': CommandFieldMetadata(None, None),
             'keep_focus': CommandFieldMetadata(12, 'tab-split-keep-focus-v1'),
             'pane': CommandFieldMetadata(None, None),
+            'pane_id': CommandFieldMetadata(12, 'tab-split-client-pane-v1'),
             'ratio': CommandFieldMetadata(None, None),
             'respawn': CommandFieldMetadata(12, 'tab-split-respawn-v1'),
             'sizing': CommandFieldMetadata(None, 'split-sizing-policy-v1'),

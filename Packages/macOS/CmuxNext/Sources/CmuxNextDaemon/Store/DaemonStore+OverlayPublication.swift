@@ -82,6 +82,7 @@ extension IntentUndo {
     var splitScreen: ScreenID? {
         switch self {
         case .splitPane(let screen, _, _, _): screen
+        case .splitTab(let split): split.screen
         case .closedStandIn(let overlay, _): overlay?.splitScreen
         case .guessedTab(_, let provisional): provisional?.splitScreen
         default: nil

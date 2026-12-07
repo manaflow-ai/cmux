@@ -12,36 +12,77 @@ pub const TAB_SPLIT_RESPAWN_CAPABILITY: &str = "tab-split-respawn-v1";
 /// app can open a pane for an agent while the user types elsewhere.
 pub const TAB_SPLIT_KEEP_FOCUS_CAPABILITY: &str = "tab-split-keep-focus-v1";
 
-/// `move-tab-to-split`, with `respawn` when the request carries one.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn split_tab(
-    mux: &Arc<Mux>,
-    client: u64,
+/// `move-tab-to-split` `pane_id`: the caller mints the new pane's id, so a client that shows the
+/// split before the reply (a tab dropped on a pane edge) sees the daemon's pane replace its
+/// provisional one by id, as `tab-column-client-pane-v1` does for `move-tab-to-column`.
+pub const TAB_SPLIT_CLIENT_PANE_CAPABILITY: &str = "tab-split-client-pane-v1";
+
+/// `move-tab-to-split`: a new split beside `pane` on `edge` holding the tab.
+#[derive(Deserialize)]
+pub(super) struct MoveTabToSplitParams {
     surface: SurfaceId,
     pane: PaneId,
-    edge: crate::TabDropEdge,
+    edge: String,
+    #[serde(default)]
     ratio: Option<f32>,
+    #[serde(default)]
     sizing: Option<crate::SplitSizingPolicy>,
+    #[serde(default)]
     respawn: Option<SplitRespawnRequest>,
+    /// `tab-split-keep-focus-v1`: the focused pane stays focused.
+    #[serde(default)]
     keep_focus: bool,
+    /// `tab-split-client-pane-v1`: the new pane's public id, `pane_` and 32 hex digits.
+    #[serde(default)]
+    pane_id: Option<String>,
+    #[serde(default)]
     transaction: Option<String>,
-) -> anyhow::Result<crate::TabDragOutcome> {
+}
+
+/// `move-tab-to-split`, with `respawn` when the request carries one.
+pub(super) fn move_tab_to_split(
+    mux: &Arc<Mux>,
+    client: u64,
+    params: MoveTabToSplitParams,
+) -> anyhow::Result<Value> {
+    let MoveTabToSplitParams {
+        surface,
+        pane,
+        edge,
+        ratio,
+        sizing,
+        respawn,
+        keep_focus,
+        pane_id,
+        transaction,
+    } = params;
+    validate_client_transaction(transaction.as_deref())?;
+    let pane_id = pane_id
+        .map(|requested| {
+            crate::resource::PanePublicId::parse(requested.clone())
+                .map_err(|_| anyhow::anyhow!("bad request: pane_id {requested:?} is not a pane id"))
+        })
+        .transpose()?;
     anyhow::ensure!(
         !(keep_focus && respawn.is_some()),
         "bad request: keep_focus does not apply with respawn"
     );
+    anyhow::ensure!(
+        !(pane_id.is_some() && respawn.is_some()),
+        "bad request: pane_id does not apply with respawn"
+    );
+    get_surface(mux, surface)?;
+    let edge = crate::TabDropEdge::parse(&edge)?;
     let actor = origin_gate::connection_actor(mux, client);
-    match respawn {
-        None => mux.move_tab_to_split_with_sizing_as(
+    let outcome = match respawn {
+        None => mux.move_tab_to_split_keyed_as(
             &actor,
             surface,
-            pane,
-            edge,
-            ratio,
-            sizing,
+            crate::mux::SplitMove { pane, edge, ratio, sizing },
+            pane_id,
             keep_focus,
             transaction,
-        ),
+        )?,
         Some(respawn) => {
             let respawn = respawn.into_respawn(frontend_shell(mux, client))?;
             mux.move_tab_to_split_respawning_with_sizing_as(
@@ -53,9 +94,10 @@ pub(super) fn split_tab(
                 sizing,
                 respawn,
                 transaction,
-            )
+            )?
         }
-    }
+    };
+    Ok(tab_drag_outcome_json(&outcome))
 }
 
 /// `move-tab-to-split` `respawn` (`tab-split-respawn-v1`): the fresh tab a

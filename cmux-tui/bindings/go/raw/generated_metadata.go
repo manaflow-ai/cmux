@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "c5f279ee3bf1e432c74e58694943730ecc2b9f608fcf8175500a1b22b1835129"
+	SDKIRSHA256        = "8968e788e9e509972ca5a304203a8d2ae40df7497d187e0ff7a01ca7f5916e1c"
 )
 
 type Authority string
@@ -234,7 +234,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"move-tab-group-to-split":            {Name: "move-tab-group-to-split", GoMethod: "MoveTabGroupToSplit", Authority: AuthorityControl, Since: 12, Capability: "tab-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"sizing": "split-sizing-policy-v1"}},
 	"move-tab-to-column":                 {Name: "move-tab-to-column", GoMethod: "MoveTabToColumn", Authority: AuthorityControl, Since: 12, Capability: "tab-drag-v1", Stream: "", FieldSince: map[string]uint32{"dock": 12, "keep_focus": 12, "pane_id": 12, "respawn": 12}, FieldCapabilities: map[string]string{"dock": "dock-columns-v1", "keep_focus": "tab-split-keep-focus-v1", "pane_id": "tab-column-client-pane-v1", "respawn": "tab-column-respawn-v1"}},
 	"move-tab-to-new-workspace":          {Name: "move-tab-to-new-workspace", GoMethod: "MoveTabToNewWorkspace", Authority: AuthorityControl, Since: 12, Capability: "tab-drag-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"name": "tab-workspace-name-v1"}},
-	"move-tab-to-split":                  {Name: "move-tab-to-split", GoMethod: "MoveTabToSplit", Authority: AuthorityControl, Since: 12, Capability: "tab-drag-v1", Stream: "", FieldSince: map[string]uint32{"keep_focus": 12, "respawn": 12}, FieldCapabilities: map[string]string{"keep_focus": "tab-split-keep-focus-v1", "respawn": "tab-split-respawn-v1", "sizing": "split-sizing-policy-v1"}},
+	"move-tab-to-split":                  {Name: "move-tab-to-split", GoMethod: "MoveTabToSplit", Authority: AuthorityControl, Since: 12, Capability: "tab-drag-v1", Stream: "", FieldSince: map[string]uint32{"keep_focus": 12, "pane_id": 12, "respawn": 12}, FieldCapabilities: map[string]string{"keep_focus": "tab-split-keep-focus-v1", "pane_id": "tab-split-client-pane-v1", "respawn": "tab-split-respawn-v1", "sizing": "split-sizing-policy-v1"}},
 	"move-tab-to-workspace":              {Name: "move-tab-to-workspace", GoMethod: "MoveTabToWorkspace", Authority: AuthorityControl, Since: 12, Capability: "tab-workspace-move-v1", Stream: "", FieldSince: map[string]uint32{"transaction": 12}, FieldCapabilities: map[string]string{"transaction": "tab-drag-v1"}},
 	"move-terminal":                      {Name: "move-terminal", GoMethod: "MoveTerminal", Authority: AuthorityControl, Since: 9, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"move-workspace":                     {Name: "move-workspace", GoMethod: "MoveWorkspace", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"expected_generation": 7, "expected_revision": 7, "key": 7, "mutation_id": 7, "origin": 7}, FieldCapabilities: map[string]string{"key": "workspace-registry-v1"}},

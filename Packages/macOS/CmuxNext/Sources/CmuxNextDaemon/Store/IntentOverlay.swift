@@ -113,6 +113,8 @@ import Foundation
         case .splitPane(let target, let direction, let ratio, let provisional):
             return ProvisionalSplit.apply(target: target, direction: direction, ratio: ratio,
                                           provisional: provisional, to: store)
+        case .splitTab(let surface, let target, let direction, let ratio, let provisional):
+            return ProvisionalTabSplit.apply(surface: surface, target: target, direction: direction, ratio: ratio, provisional: provisional, to: store)
         case .zoomPane(let pane, let zoomed):
             return zoom(pane, zoomed: zoomed, in: store)
         case .swapPanes(let leading, let trailing):
@@ -256,6 +258,8 @@ import Foundation
             ProvisionalSplit.undo(screen: screen, layout: layout, columns: columns, pane: pane, in: store)
         case .dockTab(let dock):
             ProvisionalDock.undo(dock, in: store)
+        case .splitTab(let split):
+            ProvisionalTabSplit.undo(split, in: store)
         case .closedStandIn(let overlay, let hidden):
             // Applied overlay first, then the hide: undone in reverse.
             if let hidden { CancelledCreation.unhide(.hiddenTab(hidden), in: store) }

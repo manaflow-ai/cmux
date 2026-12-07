@@ -61,7 +61,7 @@ import Foundation
             if intent.closeAttempts == 0, !snapshot { return true }
         }
         switch intent.kind {
-        case .splitPane(_, _, _, let provisional), .dockTab(_, _, let provisional, _, _):
+        case .splitPane(_, _, _, let provisional), .dockTab(_, _, let provisional, _, _), .splitTab(_, _, _, _, let provisional):
             return !daemonPlaces(provisional, in: store) && !paneGone(intent, in: store)
         case .closeTabs(let surfaces):
             return TabCloseOverlay(store: store).daemonHolds(surfaces)
@@ -105,7 +105,8 @@ import Foundation
         for entry in store.intentLog.entries {
             switch entry.kind {
             case .splitPane(_, _, _, let provisional) where provisional.handle == handle,
-                 .dockTab(_, _, let provisional, _, _) where provisional.handle == handle: return .pane(provisional.paneID)
+                 .dockTab(_, _, let provisional, _, _) where provisional.handle == handle,
+                 .splitTab(_, _, _, _, let provisional) where provisional.handle == handle: return .pane(provisional.paneID)
             case .createWorkspace(let provisional, _) where provisional.pane == handle: return .workspace(provisional.key)
             default: continue
             }
@@ -118,7 +119,8 @@ import Foundation
         store.intentLog.entries.contains { entry in
             guard !entry.closeWhenCreated else { return false }
             switch (entry.kind, origin) {
-            case (.splitPane(_, _, _, let provisional), .pane(let paneID)), (.dockTab(_, _, let provisional, _, _), .pane(let paneID)):
+            case (.splitPane(_, _, _, let provisional), .pane(let paneID)), (.dockTab(_, _, let provisional, _, _), .pane(let paneID)),
+                 (.splitTab(_, _, _, _, let provisional), .pane(let paneID)):
                 return provisional.paneID == paneID
             case (.createWorkspace(let provisional, _), .workspace(let key)): return provisional.key == key
             default: return false

@@ -29,6 +29,7 @@ extension Intent {
         case .closeStandInPane: "close-stand-in-pane"
         case .zoomPane: "zoom-pane"
         case .swapPanes: "swap-panes"
+        case .splitTab: "split-tab"
         }
     }
 }

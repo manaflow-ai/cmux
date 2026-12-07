@@ -7087,6 +7087,7 @@ Params:
 | `ratio` | float | default 0.5 | The new pane's share, 0.05 through 0.95 |
 | `respawn` | `SplitRespawn` | optional; `tab-split-respawn-v1` | `{kind:"terminal", cwd?, env?, terminal_id?, shell_args?}` or `{kind:"browser", url, engine, profile_id?}`; only for the pane's only tab |
 | `keep_focus` | bool | default false; `tab-split-keep-focus-v1` | The focused pane stays focused; the new pane does not take focus |
+| `pane_id` | `string` | default null; `tab-split-client-pane-v1` | Caller-minted id of the new pane, `pane_` and 32 lowercase hex digits, refused with `pane_id_exists` when a live or deleted resource has it, and as a bad request with `respawn`; see "Client-minted pane ids" |
 | `transaction` | string | optional | Client id echoed in `tab-changed`; 1-128 printable ASCII |
 
 Result:
@@ -7094,6 +7095,8 @@ Result:
 ```text
 object{surface:Id, pane:Id, screen:Id, workspace:Id, undoable:bool}
 ```
+
+With `tab-split-client-pane-v1`, a client that shows the new pane before the reply (a tab dropped on a pane edge) mints the pane's id, so the daemon's pane replaces its provisional pane by id.
 
 ### move-tab-to-column
 

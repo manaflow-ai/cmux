@@ -7,7 +7,6 @@ use super::batch_close_terminals_json;
 
 use super::MutationRequest;
 use super::PaneRef;
-use super::SplitRespawnRequest;
 use super::TabRef;
 use super::close_tabs_command;
 use super::column_anchor;
@@ -16,10 +15,8 @@ use super::frontend_browser_history;
 use super::optional_surface_size;
 use super::pane_tab_group_json;
 use super::resolve_tab_refs;
-use super::split_tab;
 use super::tab_column;
 use super::tab_create_wire;
-use super::tab_drag_outcome_json;
 use super::tab_group_outcome_json;
 use super::validate_client_transaction;
 use super::{get_surface, get_surface_without_start};
@@ -99,37 +96,6 @@ pub(super) fn move_tab_to_workspace(
     mux.emit_tab_changed_for_transaction(surface, transaction.map(Arc::from));
     let (workspace, pane) = surface_placement(mux, surface);
     Ok(json!({"surface": surface, "workspace": workspace, "pane": pane, "undoable": false}))
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn move_tab_to_split(
-    mux: &Arc<Mux>,
-    client: u64,
-    surface: SurfaceId,
-    pane: PaneId,
-    edge: String,
-    ratio: Option<f32>,
-    sizing: Option<crate::SplitSizingPolicy>,
-    respawn: Option<SplitRespawnRequest>,
-    keep_focus: bool,
-    transaction: Option<String>,
-) -> anyhow::Result<Value> {
-    validate_client_transaction(transaction.as_deref())?;
-    get_surface(mux, surface)?;
-    let edge = crate::TabDropEdge::parse(&edge)?;
-    let outcome = split_tab(
-        mux,
-        client,
-        surface,
-        pane,
-        edge,
-        ratio,
-        sizing,
-        respawn,
-        keep_focus,
-        transaction,
-    )?;
-    Ok(tab_drag_outcome_json(&outcome))
 }
 
 pub(super) fn move_tab_to_column(

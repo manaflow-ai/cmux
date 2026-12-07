@@ -41,6 +41,8 @@ enum IntentUndo: Equatable {
     case createdWorkspace(key: WorkspaceKey, inserted: Bool, hidden: HiddenScreens)
     /// What a dock's overlay changed (``ProvisionalDock``).
     case dockTab(ProvisionalDock.Undo)
+    /// What a tab's move to a new split changed (``ProvisionalTabSplit``).
+    case splitTab(ProvisionalTabSplit.Undo)
     /// A creation whose stand-in tab the person closed while the creation goes on (a dock's fresh tab,
     /// ``CancelledCreation/closeStandIn(_:in:)``): its overlay without the stand-in, then the daemon's fresh tab
     /// hidden once the records hold it.

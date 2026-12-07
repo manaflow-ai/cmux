@@ -138,13 +138,13 @@ enum TabMoves {
             opts.size = (src?.handle == pane.handle ? services.paneController(for: pane).flatMap { paneProjectedSplitTerminalSize($0, axis: axis) } : src.flatMap { services.paneController(for: $0)?.newTerminalSize }) ?? services.paneController(for: pane)?.newTerminalSize ?? servicesSinglePaneTerminalSize(services)
             return .terminal(opts)
         }
-        let completion = depart(tab, services: services)(false, completion)
+        let completion = depart(tab, services: services)(false, completion), shown = resolvedRespawn == nil && atomicPolicy != nil ? TabSplitCommand(surface: surface, pane: paneHandle, edge: edge, keepFocus: keepFocus, sizing: atomicPolicy, transaction: transaction).start(on: daemon) : nil
         services.registry.track(Task {
-            let ok = await daemon.request("move-tab-to-split") { connection -> Void in
+            let ok = if let shown { await shown() } else { await daemon.request("move-tab-to-split") { connection -> Void in
                 do {
                     if let resolvedRespawn { try await MoveTabToSplitRespawnRequest(surface: surface, pane: paneHandle, edge: edge, respawn: resolvedRespawn, sizing: atomicPolicy, transaction: echoes ? transaction : nil).send(on: connection) } else { _ = try await connection.moveTabToSplit(surface, pane: paneHandle, edge: edge, keepFocus: keepFocus, sizing: atomicPolicy, transaction: echoes ? transaction : nil) }
                 } catch DaemonError.missingCapabilities where resolvedRespawn == nil { try await fallbackSplit(surface, target: paneHandle, edge: edge, connection: connection) }
-            } != nil
+            } != nil }
             if ok, let sizing { daemon.whenApplied(transaction) { sizing() } }
             completion(ok)
             return ok ? nil : "move-tab-to-split failed (see the app log)"

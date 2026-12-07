@@ -13,7 +13,42 @@ use crate::mux::{Mux, layout_invariants};
 use crate::resource::PanePublicId;
 use crate::{Actor, PaneId, SplitId, SplitSizingPolicy, SurfaceId, TabDropEdge};
 
+/// Where `move-tab-to-split` puts the tab: a new pane beside `pane` on `edge`, `ratio` of the
+/// split (default 1/2), with an optional atomic sizing policy.
+#[derive(Debug, Clone, Copy)]
+pub struct SplitMove {
+    pub pane: PaneId,
+    pub edge: TabDropEdge,
+    pub ratio: Option<f32>,
+    pub sizing: Option<SplitSizingPolicy>,
+}
+
 impl Mux {
+    /// [`Self::move_tab_to_split_with_sizing_as`] whose new pane takes the caller-minted public
+    /// id `pane_id` (`tab-split-client-pane-v1`), refused with `pane_id_exists` when a live or
+    /// deleted resource has it.
+    pub fn move_tab_to_split_keyed_as(
+        self: &Arc<Self>,
+        actor: &Actor,
+        surface: SurfaceId,
+        destination: SplitMove,
+        pane_id: Option<PanePublicId>,
+        keep_focus: bool,
+        transaction: Option<String>,
+    ) -> anyhow::Result<TabDragOutcome> {
+        let SplitMove { pane, edge, ratio, sizing } = destination;
+        validate_split_ratio(ratio)?;
+        self.commit_tab_drag_keyed(
+            actor,
+            surface,
+            TabDragDestination::Split { pane, edge, ratio, keep_focus, around: None, sizing },
+            transaction,
+            None,
+            pane_id,
+            None,
+        )
+    }
+
     /// Move a tab into a new split beside `pane`: one atomic, undoable (on
     /// the same screen) command for a drop on a pane edge. `keep_focus`
     /// leaves the focused pane focused (`tab-split-keep-focus-v1`).

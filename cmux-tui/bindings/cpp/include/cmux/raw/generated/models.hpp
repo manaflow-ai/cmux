@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "c5f279ee3bf1e432c74e58694943730ecc2b9f608fcf8175500a1b22b1835129";
+inline constexpr std::string_view kProtocolIrSha256 = "8968e788e9e509972ca5a304203a8d2ae40df7497d187e0ff7a01ca7f5916e1c";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -4391,6 +4391,7 @@ struct MoveTabToSplitRequest {
     std::string edge{};
     std::optional<bool> keep_focus{};
     Id pane{};
+    Field<std::string> pane_id{};
     Field<float> ratio{};
     Field<SplitRespawn> respawn{};
     Field<SplitSizingPolicy> sizing{};

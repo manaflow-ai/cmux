@@ -236,6 +236,80 @@ fn a_column_move_takes_the_callers_pane_id() {
     assert_eq!(wire.tabs(alone), vec![lone]);
 }
 
+/// `move-tab-to-split` `pane_id` (`tab-split-client-pane-v1`): a tab dropped on a pane edge shows
+/// in its new pane before the reply, so the daemon's new pane carries the id the app minted for
+/// its provisional one; a malformed or used id, or one with `respawn`, is refused and nothing moves.
+#[test]
+fn a_split_move_takes_the_callers_pane_id() {
+    assert!(
+        advertised_capabilities(false).contains(&split_respawn::TAB_SPLIT_CLIENT_PANE_CAPABILITY)
+    );
+    let mut wire = Wire::new();
+    let first = wire.mux.new_workspace(None, Some((80, 22))).unwrap().id;
+    let pane = wire.mux.with_state(|state| state.pane_of(first).unwrap());
+    let moved = wire.mux.new_tab(Some(pane), None, Some((80, 22))).unwrap().id;
+    let minted = "pane_fedcba9876543210fedcba9876543210";
+    let malformed = wire.send(json!({
+        "cmd": "move-tab-to-split", "surface": moved, "pane": pane, "edge": "bottom",
+        "pane_id": "not-a-pane",
+    }));
+    assert_eq!(malformed["ok"], false, "{malformed}");
+    assert_eq!(wire.tabs(pane), vec![first, moved]);
+
+    let response = wire.send(json!({
+        "cmd": "move-tab-to-split", "surface": moved, "pane": pane, "edge": "bottom",
+        "sizing": "even", "pane_id": minted, "transaction": "split-keyed",
+    }));
+    assert_eq!(response["ok"], true, "{response}");
+    let new_pane: PaneId = serde_json::from_value(response["data"]["pane"].clone()).unwrap();
+    assert_eq!(wire.tabs(new_pane), vec![moved]);
+    assert_eq!(wire.tabs(pane), vec![first]);
+    let public_of = |wire: &Wire, pane: PaneId| {
+        wire.mux.with_state(|state| {
+            state
+                .resource_indexes
+                .panes
+                .iter()
+                .find(|(_, id)| **id == pane)
+                .map(|(public, _)| public.as_str().to_string())
+        })
+    };
+    assert_eq!(public_of(&wire, new_pane).as_deref(), Some(minted));
+
+    // The same id again: refused, and the tab stays where it is.
+    let other = wire.mux.new_tab(Some(pane), None, Some((80, 22))).unwrap().id;
+    let reused = wire.send(json!({
+        "cmd": "move-tab-to-split", "surface": other, "pane": pane, "edge": "right",
+        "pane_id": minted,
+    }));
+    assert_eq!(reused["ok"], false, "{reused}");
+    assert!(reused["error"].to_string().contains("pane_id_exists"), "{reused}");
+    assert_eq!(wire.tabs(pane), vec![first, other]);
+
+    // The source pane's only tab, dropped on another pane's edge: the keyed pane holds it and
+    // the emptied source pane closes in the same commit.
+    let second = "pane_00112233445566778899aabbccddeeff";
+    let response = wire.send(json!({
+        "cmd": "move-tab-to-split", "surface": moved, "pane": pane, "edge": "left",
+        "pane_id": second, "keep_focus": true,
+    }));
+    assert_eq!(response["ok"], true, "{response}");
+    let landed: PaneId = serde_json::from_value(response["data"]["pane"].clone()).unwrap();
+    assert_eq!(public_of(&wire, landed).as_deref(), Some(second));
+    assert_eq!(wire.tabs(landed), vec![moved]);
+    assert!(wire.mux.with_state(|state| !state.panes.contains_key(&new_pane)));
+
+    // `pane_id` with `respawn` is a bad request and changes nothing.
+    let lone = wire.mux.new_workspace(None, Some((80, 22))).unwrap().id;
+    let lone_pane = wire.mux.with_state(|state| state.pane_of(lone).unwrap());
+    let refused = wire.send(json!({
+        "cmd": "move-tab-to-split", "surface": lone, "pane": lone_pane, "edge": "right",
+        "respawn": {"kind": "terminal"}, "pane_id": "pane_ffffffffffffffffffffffffffffffff",
+    }));
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(wire.tabs(lone_pane), vec![lone]);
+}
+
 #[test]
 fn a_column_respawn_is_only_for_a_panes_only_tab() {
     let mut wire = Wire::new();
