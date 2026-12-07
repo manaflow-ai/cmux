@@ -960,5 +960,5 @@ mod idle_tests;
 // Compact an idle Claude chat before its prompt cache expires.
 #[path = "cache_compact.rs"]
 pub(super) mod cache_compact;
-#[path = "idle/cloud_v2_wake.rs"]
+#[path = "cloud_v2_wake.rs"]
 mod cloud_v2_wake;

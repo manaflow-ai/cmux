@@ -83,7 +83,7 @@ pub(super) struct Rhythm {
     /// Its last gaps, in ms, oldest first.
     gaps: VecDeque<u64>,
     /// When `cloud_wake` was last sent to this `cloud-v2` chat's bridge (`now.saturating_add(1)`),
-    /// or 0: at most one wake ask per cooldown window (`idle/cloud_v2_wake.rs`).
+    /// or 0: at most one wake ask per cooldown window (`cloud_v2_wake.rs`).
     cloud_wake_at: u64,
 }
 
