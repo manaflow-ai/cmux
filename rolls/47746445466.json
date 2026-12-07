@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47746445466",
+  "recorded_at": "2026-12-07T04:23:02Z",
+  "reason": "cmux-tui 378a26df8216 changes the image's cmux-tui (pinned e8fd75f2479f)",
+  "dry_run": false,
+  "cmux_tui": "378a26df821674d420289f1dff2deae6da5c71b4",
+  "fixes": [
+    {
+      "sha": "a664bdf157c841bf09139ed49efc845374aa35e0",
+      "mergedAt": "2026-12-07T03:26:38Z",
+      "subject": "cmux autocloud: a chat with no target that stays here says why and the fix (#76163)"
+    },
+    {
+      "sha": "281615a611857737c7658c200bf2b1393685abf9",
+      "mergedAt": "2026-12-06T19:22:10-08:00",
+      "subject": "cmux next: antigravity background commands show in the composer (#76167)"
+    },
+    {
+      "sha": "323a00bc38fc51c4988321a5f29c4f8224178542",
+      "mergedAt": "2026-12-07T03:21:59Z",
+      "subject": "acpmux: a move cut before its receipt leaves no copy on the target (#74151)"
+    },
+    {
+      "sha": "a0af1e7593e4e0e45c6cac0a8f620919def68e5e",
+      "mergedAt": "2026-12-07T03:12:54Z",
+      "subject": "acpmux: a superseded daemon, or a start that cannot become owner, exits within a bound (#75633)"
+    },
+    {
+      "sha": "dc3bbd8d68eed6a481a63b9ff24a990be0811210",
+      "mergedAt": "2026-12-07T03:06:31Z",
+      "subject": "transfer_cli move_matrix: a zombie agent counts as hibernated (#73711)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-07T04:23:02Z",
+    "snapshot_id": "sh-8def35949d994cd8ae2d2fc5f641b51e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47746445466): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6c14f2a45b554233a799ab7f2192b9724c5edac2",
+    "image": "cloud-native-auto-378a26df-47746445466-1",
+    "revision": "ci-47746445466-1",
+    "at": "2026-12-07T04:23:02Z"
+  },
+  "rolled_back": false
+}
