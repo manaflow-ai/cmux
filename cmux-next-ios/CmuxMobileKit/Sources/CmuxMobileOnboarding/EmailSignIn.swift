@@ -166,8 +166,10 @@ struct EmailCodeStep: View {
             CodeBoxes(text: $code, groups: [entry.length], characters: entry.characters)
                 .modifier(ShakeEffect(trigger: shakes))
                 .animation(.linear(duration: theme.motion.shakeDuration).unlessReduceMotion, value: shakes)
-                .disabled(isVerifying)
-                // Verifying: the boxes dim and the spinner sits on them.
+                // Verifying: the boxes take no touches, dim, and the spinner sits on them. The keyboard
+                // stays (disabling the field took it down at once): it goes down with the sheet when the
+                // code signs in, and stays for the next try when it doesn't (T48).
+                .allowsHitTesting(!isVerifying)
                 .opacity(isVerifying ? 0.4 : 1)
                 .overlay { if isVerifying { CmuxSpinner() } }
                 .frame(maxWidth: .infinity)
@@ -212,8 +214,8 @@ struct EmailCodeStep: View {
         Task {
             defer { isVerifying = false }
             do {
+                // The root plays sign-in's one success haptic as the next screen arrives.
                 try await auth.verifyCode(value)
-                theme.haptics.success()
             } catch {
                 self.error = CmuxMobileAuthModel.message(for: error) ?? "That code didn't work. Try again."
                 theme.haptics.error()
