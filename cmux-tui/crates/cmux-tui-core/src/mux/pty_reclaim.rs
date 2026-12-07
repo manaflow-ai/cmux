@@ -84,7 +84,7 @@ pub(crate) fn unparked_reasons(
             "no_tab"
         } else if let Some(refusal) = park_refusal(&candidate.facts, ParkRules::PRESSURE) {
             refusal.as_str()
-        } else if let Some(since) = candidate.facts.prompt_since_ms {
+        } else if let Some(since) = prompt_since(candidate) {
             // As `pick_reclaim` measures it: since the prompt or the last output, the later.
             let quiet = now_ms.saturating_sub(since.max(candidate.last_output_ms.unwrap_or(0)));
             if quiet < floor_ms { "idle_too_short" } else { "parkable" }
@@ -130,7 +130,35 @@ pub(crate) fn read_children(candidates: &mut [ReclaimCandidate]) {
             continue;
         }
         candidate.facts.children = candidate.pid.and_then(crate::platform::shell_has_children);
+        // A shell with no prompt mark (adopted from the holder after a restart or an update)
+        // sits at its prompt when it holds the terminal's foreground itself
+        // (`park_eligibility::at_prompt_without_marks`). One process-table read, only for those.
+        if candidate.facts.prompt_since_ms.is_none()
+            && candidate.facts.interactive_shell
+            && candidate.facts.children == Some(false)
+        {
+            candidate.facts.holds_foreground = candidate.pid.map(|pid| {
+                // The foreground's leader must still be a shell: after `exec vim` (or `exec ssh`)
+                // the program has the shell's pid and holds the foreground with no children.
+                crate::platform::shell_holds_foreground(pid)
+                    && crate::platform::foreground_leader(pid)
+                        .and_then(crate::platform::process_executable)
+                        .is_some_and(|program| park_eligibility::is_shell_program(&program))
+            });
+        }
     }
+}
+
+/// When a candidate's shell came to the prompt it sits at, as the reclaim orders and times it:
+/// the prompt it reported, else, for a shell at its prompt by its processes
+/// ([`park_eligibility::at_prompt_without_marks`]), its last output (the prompt it drew, or the
+/// screen the holder handed over).
+pub(crate) fn prompt_since(candidate: &ReclaimCandidate) -> Option<u64> {
+    candidate.facts.prompt_since_ms.or_else(|| {
+        park_eligibility::at_prompt_without_marks(&candidate.facts)
+            .then_some(candidate.last_output_ms)
+            .flatten()
+    })
 }
 
 /// The tab surfaces to park so `want` PTYs come free: oldest prompt first,
@@ -151,7 +179,7 @@ pub(crate) fn pick_reclaim(
         .filter(|c| park_refusal(&c.facts, ParkRules::PRESSURE).is_none())
         .filter(|c| !c.surfaces.is_empty())
         .filter_map(|c| {
-            let since = c.facts.prompt_since_ms?;
+            let since = prompt_since(c)?;
             let quiet = c.last_output_ms.map_or(u64::MAX, idle_for).min(idle_for(since));
             // Past the long floor first; at the limit, past the short one after them.
             (quiet >= floor_ms).then_some((quiet < long_ms, since, c))
@@ -564,6 +592,10 @@ impl Mux {
                             || runtime.terminal_last_input().is_some()
                             || runtime.terminal_last_command().is_some(),
                         shell,
+                        interactive_shell: runtime.spawn_argv().is_some_and(|argv| {
+                            crate::workspace_registry::relaunch_store::is_interactive_shell(&argv)
+                        }),
+                        holds_foreground: None,
                         resumable_agent: resumable.contains(&id),
                     },
                     surfaces,

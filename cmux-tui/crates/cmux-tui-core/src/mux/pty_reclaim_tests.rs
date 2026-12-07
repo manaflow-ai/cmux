@@ -224,3 +224,40 @@ fn the_early_warning_comes_once_per_low_spell_before_any_pty_is_refused() {
     assert_eq!(pty_warning(&mut warned, 383, 511), None, "128 free: re-armed");
     assert!(pty_warning(&mut warned, 460, 511).is_some(), "the next low spell warns again");
 }
+
+/// A shell with no prompt mark that holds its foreground (adopted after an update restart) is
+/// reclaimed by how long it printed nothing, oldest first, as a marked shell is by its prompt.
+#[test]
+fn an_adopted_shell_with_no_prompt_mark_is_reclaimed_by_its_quiet_time() {
+    let now = 200 * HOUR_MS;
+    let adopted = |surface: u64, quiet_since: u64| {
+        with(ReclaimCandidate { last_output_ms: Some(quiet_since), ..idle(surface, 0) }, |f| {
+            f.prompt_since_ms = None;
+            f.interactive_shell = true;
+            f.holds_foreground = Some(true);
+        })
+    };
+    let marked = idle(1, 10 * HOUR_MS);
+    let old = adopted(2, 5 * HOUR_MS);
+    let recent = adopted(3, now - 60 * 1000);
+    let foreground_job = with(adopted(4, 0), |f| f.holds_foreground = Some(false));
+    let command_shell = with(adopted(5, 0), |f| f.interactive_shell = false);
+    let candidates = [marked, old, recent, foreground_job, command_shell];
+    assert_eq!(
+        pick_reclaim(&candidates, now, 20, false),
+        [sid(2), sid(1)],
+        "the adopted idle shell by its last output, then the marked one; not the one that printed \
+         a minute ago, a foreground job or a command shell"
+    );
+    assert_eq!(
+        prompt_since(&candidates[1]),
+        Some(5 * HOUR_MS),
+        "an adopted idle shell is at its prompt since its last output"
+    );
+    assert_eq!(prompt_since(&candidates[3]), None);
+    assert_eq!(
+        unparked_reasons(&candidates[1..2], now, false),
+        "parkable 1",
+        "the no-park diagnostic reads the adopted shell as the pick does"
+    );
+}

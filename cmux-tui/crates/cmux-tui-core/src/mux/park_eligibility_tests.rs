@@ -121,3 +121,49 @@ fn names_shells_by_their_program() {
     assert!(!is_shell_program("/usr/local/bin/vim"));
     assert!(!is_shell_program("claude"));
 }
+
+/// 2026-12-07: shells adopted after an update restart had no prompt mark, and every park path
+/// refused them as `no_prompt` (401 idle zsh on Lawrence's Mac at 492 of 511 PTYs). An interactive
+/// shell that runs no process and holds its terminal's foreground sits at its prompt.
+#[test]
+fn a_shell_with_no_prompt_mark_is_at_its_prompt_when_it_holds_the_foreground() {
+    let adopted = ParkFacts {
+        prompt_since_ms: None,
+        interactive_shell: true,
+        holds_foreground: Some(true),
+        ..idle_shell()
+    };
+    for rules in [ParkRules::PRESSURE, PARK_TABS] {
+        assert_eq!(park_refusal(&adopted, rules), None, "adopted idle shell under {rules:?}");
+        let table: [(&str, ParkFacts, ParkRefusal); 5] = [
+            (
+                "a job holds the foreground",
+                ParkFacts { holds_foreground: Some(false), ..adopted },
+                ParkRefusal::NoPrompt,
+            ),
+            (
+                "the foreground was not read",
+                ParkFacts { holds_foreground: None, ..adopted },
+                ParkRefusal::NoPrompt,
+            ),
+            (
+                "a command shell (sh -c) or a REPL",
+                ParkFacts { interactive_shell: false, ..adopted },
+                ParkRefusal::NoPrompt,
+            ),
+            (
+                "a background job",
+                ParkFacts { children: Some(true), ..adopted },
+                ParkRefusal::Children,
+            ),
+            (
+                "children unknown",
+                ParkFacts { children: None, ..adopted },
+                ParkRefusal::ChildrenUnknown,
+            ),
+        ];
+        for (name, facts, want) in table {
+            assert_eq!(park_refusal(&facts, rules), Some(want), "{name} under {rules:?}");
+        }
+    }
+}
