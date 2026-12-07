@@ -81,18 +81,25 @@ public final class KeepAwakeService {
     /// `totals` as they change; not started. `commands` is `sessions.keepAwakeForCommands`.
     static func work(of store: DaemonStore, commands: @escaping @MainActor @Sendable () -> Bool,
                      totals: KeepAwakeWorkTotals) -> ObservedItemsFeed<WorkspaceModel, WorkspaceWork> {
-        ObservedItemsFeed<WorkspaceModel, WorkspaceWork>(
+        // RED (run-only branch, never merged): the read the fix replaced, behind the same seam. After any change
+        // the totals are made from every workspace's item again, as the `flatMap` and `contains` over the feed's
+        // items did.
+        let made = MadeFeed()
+        let feed = ObservedItemsFeed<WorkspaceModel, WorkspaceWork>(
             list: { [weak store] in store?.workspaces },
-            // By object: a workspace the store replaced is a new model.
             id: { "\(ObjectIdentifier($0))" },
             item: { workspace in
                 let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
-                // The command facts are read only while the setting is on, so off, no tab wakes this.
                 let running = commands() ? KeepAwakeCommands.of(tabs) : KeepAwakeCommands()
                 return WorkspaceWork(agentsWorking: StatusMapping.shared.isWorking(tabs: tabs), commands: running.commands)
             },
-            // One workspace's change adjusts the totals by that workspace, with no pass over the others.
-            update: { totals.apply($0) })
+            update: { _ in totals.apply(.items(made.feed?.observedItems ?? [])) })
+        made.feed = feed
+        return feed
+    }
+
+    private final class MadeFeed {
+        weak var feed: ObservedItemsFeed<WorkspaceModel, WorkspaceWork>?
     }
 
     /// iPhones can reach this Mac now (`IPhoneHostService`).
