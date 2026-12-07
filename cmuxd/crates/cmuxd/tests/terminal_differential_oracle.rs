@@ -763,6 +763,8 @@ mod gate1 {
             "terminal-color-overrides-v1",
             "send-key-v1",
             "send-typed-submit-v1",
+            "launch-snapshot-v1",
+            "launch-snapshot-flush-v1",
         ] {
             assert!(
                 caps.contains(&required_real),
@@ -775,7 +777,6 @@ mod gate1 {
             "ack-tab-notifications",
             "set-terminal-keep",
             "set-tab-pinned",
-            "flush-launch-snapshot",
             "apps-provider-register",
         ] {
             let r = ctrl.rpc(json!({"cmd": removed_stub})).await;

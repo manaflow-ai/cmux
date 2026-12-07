@@ -461,6 +461,7 @@ pub(crate) fn handle_vt_state_cmd(
     let Some(tid) = find_terminal_for_surface(rt, surf_h) else {
         return V12CommandOutcome::err("not_found", "surface not found");
     };
+    let _ = crate::compat_v12::surface_cmds::ensure_terminal_materialized(rt, &tid, None);
     match rt.terminals.vt_replay_bundle(&tid) {
         Ok(bundle) => {
             let mut ev =

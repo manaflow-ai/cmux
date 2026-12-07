@@ -93,23 +93,48 @@ pub(crate) fn handle_close_workspace(
     let Some(ws_id) = find_workspace_by_param(rt, meta, msg) else {
         return V12CommandOutcome::err("not_found", "workspace not found");
     };
-    let end_terms: Vec<TerminalId> = rt
-        .lock_kernel()
-        .state
-        .tabs
-        .values()
-        .filter(|t| t.workspace_id == ws_id)
-        .filter_map(|t| t.terminal_id.clone())
-        .collect();
+    let (end_terms, end_tabs): (Vec<TerminalId>, Vec<u64>) = {
+        let store = rt.lock_kernel();
+        let terms = store
+            .state
+            .tabs
+            .values()
+            .filter(|t| t.workspace_id == ws_id)
+            .filter_map(|t| t.terminal_id.clone())
+            .collect();
+        let tabs = store
+            .state
+            .tabs
+            .values()
+            .filter(|t| t.workspace_id == ws_id)
+            .map(|t| numeric_handle(t.id.as_str()))
+            .collect();
+        (terms, tabs)
+    };
+    let reply_json = workspace_mutation_json(rt, meta, ws_id.as_str(), true);
     ok_or_err(
         rt.apply_command(KernelCommand::CloseWorkspace {
             workspace_id: ws_id.clone(),
         }),
         |_| {
-            for tid in end_terms {
-                let _ = rt.terminals.close(&tid);
+            for tid in &end_terms {
+                let _ = rt.terminals.close(tid);
+                if let Some(ref dir) = rt.state_dir {
+                    cmuxd_term::remove_persisted_terminal(dir, tid);
+                }
             }
-            workspace_mutation_json(rt, meta, ws_id.as_str(), true)
+            {
+                let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
+                m.workspace_keys.remove(ws_id.as_str());
+                for tid in &end_terms {
+                    m.prune_terminal(tid);
+                }
+                for h in end_tabs {
+                    m.conversation_refs.remove(&h);
+                }
+                m.persist_meta();
+            }
+            reply_json
         },
     )
 }
@@ -127,30 +152,57 @@ pub(crate) fn handle_focus_pane(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12Comm
     )
 }
 
-pub(crate) fn handle_close_pane(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOutcome {
+pub(crate) fn handle_close_pane(
+    rt: &Arc<DaemonRuntime>,
+    meta: &Arc<Mutex<V12Meta>>,
+    msg: &Value,
+) -> V12CommandOutcome {
     let Some(pane_h) = msg.get("pane").and_then(Value::as_u64) else {
         return V12CommandOutcome::err("invalid_params", "missing pane");
     };
     let Some(pane_id) = find_pane_by_handle(rt, pane_h) else {
         return V12CommandOutcome::err("not_found", "pane not found");
     };
-    let end_terms: Vec<TerminalId> = rt
-        .lock_kernel()
-        .state
-        .tabs
-        .values()
-        .filter(|t| t.pane_id == pane_id)
-        .filter_map(|t| t.terminal_id.clone())
-        .collect();
+    let (end_terms, end_tabs): (Vec<TerminalId>, Vec<u64>) = {
+        let store = rt.lock_kernel();
+        let terms = store
+            .state
+            .tabs
+            .values()
+            .filter(|t| t.pane_id == pane_id)
+            .filter_map(|t| t.terminal_id.clone())
+            .collect();
+        let tabs = store
+            .state
+            .tabs
+            .values()
+            .filter(|t| t.pane_id == pane_id)
+            .map(|t| numeric_handle(t.id.as_str()))
+            .collect();
+        (terms, tabs)
+    };
     ok_or_err(
         rt.apply_command(KernelCommand::ClosePane { pane_id }),
         |_| {
-            for tid in end_terms {
-                let exit_code = rt.terminals.close(&tid).ok().flatten();
+            for tid in &end_terms {
+                let exit_code = rt.terminals.close(tid).ok().flatten();
+                if let Some(ref dir) = rt.state_dir {
+                    cmuxd_term::remove_persisted_terminal(dir, tid);
+                }
                 let _ = rt.apply_command(KernelCommand::CloseTerminal {
-                    terminal_id: tid,
+                    terminal_id: tid.clone(),
                     exit_code,
                 });
+            }
+            {
+                let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
+                for tid in &end_terms {
+                    m.prune_terminal(tid);
+                }
+                for h in end_tabs {
+                    m.conversation_refs.remove(&h);
+                }
+                m.persist_meta();
             }
             json!({})
         },
@@ -190,10 +242,16 @@ pub(crate) fn handle_close_tabs(
                 terminal_wire_id(&tid, &m)
             };
             let exit_code = rt.terminals.close(&tid).ok().flatten();
+            if let Some(ref dir) = rt.state_dir {
+                cmuxd_term::remove_persisted_terminal(dir, &tid);
+            }
             let _ = rt.apply_command(KernelCommand::CloseTerminal {
-                terminal_id: tid,
+                terminal_id: tid.clone(),
                 exit_code,
             });
+            meta.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .prune_terminal(&tid);
             ended_terms.push(json!({
                 "terminal_id": wire_id,
                 "terminal_incarnation": "1",
@@ -202,9 +260,16 @@ pub(crate) fn handle_close_tabs(
         if let Some(tab_id) = find_tab_by_handle(rt, h)
             && rt.apply_command(KernelCommand::CloseTab { tab_id }).is_ok()
         {
+            meta.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .conversation_refs
+                .remove(&h);
             closed.push(h);
         }
     }
+    meta.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .persist_meta();
     let mut reply = json!({
         "closed": closed,
         "terminals": ended_terms,
@@ -262,6 +327,9 @@ pub(crate) fn handle_close_terminal(
     let already_closed = !live_in_mgr && !was_kernel_alive && hosting_tabs.is_empty();
     let first_surface = hosting_tabs.first().map(|t| numeric_handle(t.as_str()));
     let exit_code = rt.terminals.close(&tid).ok().flatten();
+    if let Some(ref dir) = rt.state_dir {
+        cmuxd_term::remove_persisted_terminal(dir, &tid);
+    }
     let _ = rt.apply_command(KernelCommand::CloseTerminal {
         terminal_id: tid.clone(),
         exit_code,
@@ -270,8 +338,11 @@ pub(crate) fn handle_close_terminal(
         let _ = rt.apply_command(KernelCommand::CloseTab { tab_id });
     }
     let wire_id = {
-        let m = meta.lock().unwrap_or_else(|e| e.into_inner());
-        terminal_wire_id(&tid, &m)
+        let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
+        let w = terminal_wire_id(&tid, &m);
+        m.prune_terminal(&tid);
+        m.persist_meta();
+        w
     };
     V12CommandOutcome::ok_mutating(json!({
         "surface": first_surface,

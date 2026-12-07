@@ -286,6 +286,7 @@ pub(crate) fn handle_send_input(
             V12CommandOutcome::err("not_found", "target terminal not found")
         };
     };
+    let _ = ensure_terminal_materialized(rt, &tid, None);
 
     let paste = msg.get("paste").and_then(Value::as_bool).unwrap_or(false);
     let submit = msg.get("submit").and_then(Value::as_bool).unwrap_or(false);
@@ -403,7 +404,7 @@ pub(crate) fn handle_rename_tab(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12Comm
     }
 }
 
-fn ensure_terminal_materialized(
+pub(crate) fn ensure_terminal_materialized(
     rt: &Arc<DaemonRuntime>,
     tid: &TerminalId,
     initial_size: Option<(u16, u16)>,
@@ -418,20 +419,41 @@ fn ensure_terminal_materialized(
     let Some(meta) = meta_opt else {
         return Err(format!("terminal {tid} not found"));
     };
-    let (cols, rows) = initial_size.unwrap_or((meta.cols.max(1), meta.rows.max(1)));
-    let cwd = if !meta.cwd.is_empty() && std::path::Path::new(&meta.cwd).is_dir() {
-        meta.cwd
-    } else {
-        default_user_cwd()
-    };
-    let spec = PtySpawnSpec {
+    let seed = rt
+        .state_dir
+        .as_deref()
+        .and_then(|dir| cmuxd_term::load_persisted_restore(dir, tid));
+    let (cols, rows) = initial_size
+        .or_else(|| {
+            seed.as_ref()
+                .map(|s| (s.meta.cols.max(1), s.meta.rows.max(1)))
+        })
+        .unwrap_or((meta.cols.max(1), meta.rows.max(1)));
+    let cwd = seed
+        .as_ref()
+        .and_then(|s| s.meta.cwd.as_deref())
+        .filter(|p| !p.is_empty() && std::path::Path::new(p).is_dir())
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            (!meta.cwd.is_empty() && std::path::Path::new(&meta.cwd).is_dir()).then_some(meta.cwd)
+        })
+        .unwrap_or_else(default_user_cwd);
+    let mut spec = PtySpawnSpec {
         cwd: Some(cwd),
         cols: cols.max(1),
         rows: rows.max(1),
         ..Default::default()
     };
+    if let Some(ref s) = seed {
+        if s.meta.cell_width_px > 0 {
+            spec.cell_width_px = s.meta.cell_width_px;
+        }
+        if s.meta.cell_height_px > 0 {
+            spec.cell_height_px = s.meta.cell_height_px;
+        }
+    }
     rt.terminals
-        .spawn(Some(tid.clone()), spec)
+        .spawn_with_seed(Some(tid.clone()), spec, seed)
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
@@ -443,6 +465,7 @@ pub(crate) fn handle_read_screen(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12Com
     let Some(tid) = find_terminal_for_surface(rt, surf_h) else {
         return V12CommandOutcome::err("not_found", "surface not found");
     };
+    let _ = ensure_terminal_materialized(rt, &tid, None);
     let text = match rt.terminals.active_text(&tid) {
         Ok(t) => t,
         Err(e) => return V12CommandOutcome::err("not_found", e.to_string()),
@@ -466,6 +489,7 @@ pub(crate) fn handle_read_scrollback(rt: &Arc<DaemonRuntime>, msg: &Value) -> V1
     let Some(tid) = find_terminal_for_surface(rt, surf_h) else {
         return V12CommandOutcome::err("not_found", "surface not found");
     };
+    let _ = ensure_terminal_materialized(rt, &tid, None);
     let start = msg.get("start").and_then(Value::as_u64).unwrap_or(0) as u32;
     let count_u64 = msg
         .get("count")
@@ -503,14 +527,14 @@ pub(crate) fn handle_process_info(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12Co
     let Some(tid) = find_terminal_for_surface(rt, surf_h) else {
         return V12CommandOutcome::err("not_found", "surface not found");
     };
+    let _ = ensure_terminal_materialized(rt, &tid, None);
     let Ok((fg, spawn_cmd)) = rt.terminals.process_info(&tid) else {
         return V12CommandOutcome::err("not_found", "terminal not found");
     };
-    let cwd = rt
-        .terminals
-        .osc_state(&tid)
-        .ok()
-        .and_then(|o| o.cwd)
+    let cwd = fg
+        .foreground_cwd
+        .clone()
+        .or_else(|| rt.terminals.osc_state(&tid).ok().and_then(|o| o.cwd))
         .or_else(|| {
             rt.lock_kernel()
                 .state

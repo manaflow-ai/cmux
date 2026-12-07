@@ -38,15 +38,59 @@ impl Default for V12Meta {
 impl V12Meta {
     pub fn new(state_dir: Option<PathBuf>) -> Self {
         let projections = load_projections(state_dir.as_deref());
+        let persisted = cmuxd_kernel::load_v12_meta(state_dir.as_deref());
+        let conversation_refs: HashMap<u64, Value> =
+            persisted.conversation_refs.into_iter().collect();
+        let workspace_keys: HashMap<String, String> =
+            persisted.workspace_keys.into_iter().collect();
+        let mut terminal_wire_ids = HashMap::with_capacity(persisted.terminal_wire_ids.len());
+        let mut wire_to_terminal = HashMap::with_capacity(persisted.terminal_wire_ids.len());
+        for (raw_tid, wire) in persisted.terminal_wire_ids {
+            let tid = TerminalId::new(raw_tid);
+            wire_to_terminal.insert(wire.clone(), tid.clone());
+            terminal_wire_ids.insert(tid, wire);
+        }
         let (tree_notify, _) = broadcast::channel(256);
         Self {
-            conversation_refs: HashMap::new(),
-            terminal_wire_ids: HashMap::new(),
-            wire_to_terminal: HashMap::new(),
-            workspace_keys: HashMap::new(),
+            conversation_refs,
+            terminal_wire_ids,
+            wire_to_terminal,
+            workspace_keys,
             projections,
             state_dir,
             tree_notify,
+        }
+    }
+
+    pub fn persist_meta(&self) {
+        let snap = cmuxd_kernel::V12PersistedMeta {
+            conversation_refs: self
+                .conversation_refs
+                .iter()
+                .map(|(&k, v)| (k, v.clone()))
+                .collect(),
+            terminal_wire_ids: self
+                .terminal_wire_ids
+                .iter()
+                .map(|(k, v)| (k.as_str().to_string(), v.clone()))
+                .collect(),
+            workspace_keys: self
+                .workspace_keys
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        };
+        cmuxd_kernel::save_v12_meta(self.state_dir.as_deref(), &snap);
+    }
+
+    pub fn flush_all(&self) {
+        self.persist_meta();
+        cmuxd_kernel::save_projections(self.state_dir.as_deref(), &self.projections);
+    }
+
+    pub fn prune_terminal(&mut self, tid: &TerminalId) {
+        if let Some(wire) = self.terminal_wire_ids.remove(tid) {
+            self.wire_to_terminal.remove(&wire);
         }
     }
 
@@ -120,6 +164,8 @@ pub const V12_CAPABILITIES: &[&str] = &[
     "notification-source-v1",
     "terminal-last-command-v1",
     "session-identity-v1",
+    "launch-snapshot-v1",
+    "launch-snapshot-flush-v1",
 ];
 
 /// Full capability list advertised in `identify`, including snapshot capabilities when built with Ghostty.
@@ -179,6 +225,11 @@ pub fn build_v12_identify(rt: &DaemonRuntime) -> Value {
     let host_name = std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("COMPUTERNAME"))
         .unwrap_or_else(|_| "localhost".to_string());
+    let launch_snapshot_path = rt.state_dir.as_ref().map(|d| {
+        d.join(cmuxd_kernel::LAUNCH_SNAPSHOT_FILE)
+            .display()
+            .to_string()
+    });
     json!({
         "app": "cmux-tui",
         "daemon": "cmuxd",
@@ -197,6 +248,7 @@ pub fn build_v12_identify(rt: &DaemonRuntime) -> Value {
         "generation": rt.generation.to_string(),
         "workspace_revision": rev,
         "lifecycle_ready": true,
+        "launch_snapshot_path": launch_snapshot_path,
         "cli_path": cli_path,
     })
 }
@@ -338,10 +390,31 @@ fn serialize_tab(tab: &Tab, state: &KernelState, rt: &DaemonRuntime, meta: &V12M
                     let osc = rt.terminals.osc_state(tid).ok();
                     let tid_wire = terminal_wire_id(tid, meta);
                     let meta_rec = state.terminals.get(tid);
-                    let fallback_cwd = meta_rec.map(|m| m.cwd.clone());
-                    let fallback_cols = meta_rec.map(|m| m.cols).unwrap_or(80);
-                    let fallback_rows = meta_rec.map(|m| m.rows).unwrap_or(24);
+                    let disk_meta = if info.is_none() {
+                        rt.state_dir
+                            .as_deref()
+                            .and_then(|d| cmuxd_term::load_persisted_meta(d, tid))
+                    } else {
+                        None
+                    };
+                    let fallback_cwd = disk_meta
+                        .as_ref()
+                        .and_then(|d| d.cwd.clone())
+                        .or_else(|| meta_rec.map(|m| m.cwd.clone()));
+                    let fallback_cols = disk_meta
+                        .as_ref()
+                        .map(|d| d.cols.max(1))
+                        .or_else(|| meta_rec.map(|m| m.cols.max(1)))
+                        .unwrap_or(80);
+                    let fallback_rows = disk_meta
+                        .as_ref()
+                        .map(|d| d.rows.max(1))
+                        .or_else(|| meta_rec.map(|m| m.rows.max(1)))
+                        .unwrap_or(24);
                     let fallback_alive = meta_rec.is_some_and(|m| m.alive);
+                    let fallback_title = disk_meta
+                        .and_then(|d| d.title)
+                        .unwrap_or_else(|| tab.title.clone());
                     (
                         Some(tid_wire.clone()),
                         Some(format!("term_{tid_wire}")),
@@ -350,7 +423,7 @@ fn serialize_tab(tab: &Tab, state: &KernelState, rt: &DaemonRuntime, meta: &V12M
                         info.as_ref().map(|i| i.alive).unwrap_or(fallback_alive),
                         osc.as_ref()
                             .and_then(|o| o.title.clone())
-                            .unwrap_or_else(|| tab.title.clone()),
+                            .unwrap_or(fallback_title),
                         osc.and_then(|o| o.cwd).or(fallback_cwd),
                     )
                 } else {

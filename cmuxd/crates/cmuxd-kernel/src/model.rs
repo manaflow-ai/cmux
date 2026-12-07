@@ -345,4 +345,34 @@ impl KernelState {
         }
         Ok(())
     }
+
+    /// Refresh live terminal runtime fields (`cwd`, `cols`, `rows`, and hosting tab title)
+    /// directly in kernel state before durable snapshot compaction.
+    pub fn sync_terminal_runtime(
+        &mut self,
+        terminal_id: &TerminalId,
+        cwd: Option<&str>,
+        cols: u16,
+        rows: u16,
+        title: Option<&str>,
+    ) {
+        let Some(term) = self.terminals.get_mut(terminal_id) else {
+            return;
+        };
+        if let Some(dir) = cwd.filter(|s| !s.is_empty()) {
+            term.cwd = dir.to_string();
+        }
+        if cols > 0 {
+            term.cols = cols;
+        }
+        if rows > 0 {
+            term.rows = rows;
+        }
+        if let (Some(tab_id), Some(new_title)) =
+            (term.tab_id.clone(), title.filter(|s| !s.trim().is_empty()))
+            && let Some(tab) = self.tabs.get_mut(&tab_id)
+        {
+            tab.title = new_title.to_string();
+        }
+    }
 }

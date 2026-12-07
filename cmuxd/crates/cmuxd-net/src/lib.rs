@@ -11,6 +11,7 @@ pub mod transport;
 pub mod unix;
 #[cfg(windows)]
 pub mod windows_pipe;
+pub mod ws;
 
 pub use keys::{NOISE_PATTERN, PeerAuthStore, StaticKeypair, key_fingerprint};
 pub use local::{LocalFrameTransport, LocalServer, LocalStream, connect_local_raw};
@@ -22,3 +23,4 @@ pub use transport::{BoxFuture, FrameTransport, NetError, PeerIdentity};
 pub use unix::{UnixFrameTransport, UnixSocketServer};
 #[cfg(windows)]
 pub use windows_pipe::{WindowsLocalStream, WindowsPipeServer, WindowsPipeTransport};
+pub use ws::WsStream;

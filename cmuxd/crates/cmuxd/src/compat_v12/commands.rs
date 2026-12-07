@@ -5,7 +5,7 @@ use crate::compat_v12::helpers::{
     resolve_or_create_target_pane, spawn_terminal_tab_in_pane,
 };
 use crate::compat_v12::projections::{
-    handle_get_frontend_projection, handle_put_frontend_projection,
+    handle_flush_launch_snapshot, handle_get_frontend_projection, handle_put_frontend_projection,
 };
 use crate::compat_v12::sizing_cmds::{
     handle_clear_history, handle_copy_surface, handle_detach_attached_view, handle_get_cell_pixels,
@@ -73,7 +73,8 @@ pub fn dispatch_v12_command(
         "relaunch-kept-tabs" => V12CommandOutcome::ok(json!({ "relaunched": 0 })),
         "list-notifications" => handle_list_notifications(rt),
         "get-frontend-projection" => handle_get_frontend_projection(meta, msg),
-        "put-frontend-projection" => handle_put_frontend_projection(meta, msg),
+        "put-frontend-projection" => handle_put_frontend_projection(rt, meta, msg),
+        "flush-launch-snapshot" => handle_flush_launch_snapshot(rt, meta),
         "set-default-colors" => handle_set_default_colors(rt, msg),
         "set-client-sizing" => handle_set_client_sizing(rt, conn, msg),
         "set-size-counts" => handle_set_size_counts(rt, conn, msg),
@@ -108,7 +109,7 @@ pub fn dispatch_v12_command(
         "focus-tab" | "select-tab" => handle_focus_tab(rt, msg),
         "rename-tab" | "rename-surface" => handle_rename_tab(rt, msg),
         "close-surface" | "close-tabs" | "close-tab" => handle_close_tabs(rt, meta, msg),
-        "close-pane" | "close-screen" => handle_close_pane(rt, msg),
+        "close-pane" | "close-screen" => handle_close_pane(rt, meta, msg),
         "reopen-closed-tab" => handle_reopen_tab(rt),
         "close-terminal" => handle_close_terminal(rt, meta, msg),
         "attach-surface" => handle_attach_surface(rt, meta, conn, msg),
@@ -295,10 +296,10 @@ fn handle_create_workspace(
     };
 
     if let Some(key) = msg.get("key").and_then(Value::as_str) {
-        meta.lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .workspace_keys
+        let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
+        m.workspace_keys
             .insert(workspace_id.as_str().to_string(), key.to_string());
+        m.persist_meta();
     }
 
     V12CommandOutcome::ok_mutating(workspace_mutation_json(
@@ -446,10 +447,9 @@ fn handle_new_conversation_tab(
         }
     }
     if !conv_ref.is_empty() {
-        meta.lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .conversation_refs
-            .insert(surf_h, Value::Object(conv_ref));
+        let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
+        m.conversation_refs.insert(surf_h, Value::Object(conv_ref));
+        m.persist_meta();
     }
     V12CommandOutcome::ok_mutating(json!({
         "surface": surf_h,
@@ -495,6 +495,7 @@ fn handle_bind_conversation_tab(
             obj.insert("session".into(), json!(session));
             obj.insert("harness".into(), json!(harness));
         }
+        m.persist_meta();
     }
     V12CommandOutcome::ok_mutating(
         json!({ "surface": surf_h, "session": session, "replayed": false }),

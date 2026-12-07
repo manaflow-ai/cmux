@@ -1,3 +1,4 @@
+use crate::compat_v12::projections::flush_launch_snapshot_now;
 use crate::compat_v12::serve_unified_connection;
 use crate::compat_v12::tree::V12Meta;
 use crate::handlers::build_router;
@@ -56,11 +57,13 @@ impl DaemonServer {
             config.session_name,
         )?);
         let router = build_router(Arc::clone(&runtime));
+        let v12_meta = Arc::new(Mutex::new(V12Meta::new(config.state_dir)));
+        let _ = flush_launch_snapshot_now(&runtime, &v12_meta);
         Ok(Self {
             server,
             runtime,
             router,
-            v12_meta: Arc::new(Mutex::new(V12Meta::new(config.state_dir))),
+            v12_meta,
             noise_cfg: config.noise,
             next_client: AtomicU64::new(1),
         })
@@ -107,6 +110,35 @@ impl DaemonServer {
         } else {
             None
         };
+        let checkpoint_task = if self.runtime.state_dir.is_some() {
+            let rt_c = Arc::clone(&self.runtime);
+            let meta_c = Arc::clone(&self.v12_meta);
+            let mut rx_c = local_rx.clone();
+            Some(tokio::spawn(async move {
+                let mut tick = tokio::time::interval(std::time::Duration::from_secs(15));
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                tick.tick().await;
+                loop {
+                    tokio::select! {
+                        _ = rx_c.changed() => {
+                            if *rx_c.borrow() {
+                                break;
+                            }
+                        }
+                        _ = tick.tick() => {
+                            let rt_b = Arc::clone(&rt_c);
+                            let meta_b = Arc::clone(&meta_c);
+                            let _ = tokio::task::spawn_blocking(move || {
+                                rt_b.checkpoint_terminals(true);
+                                let _ = flush_launch_snapshot_now(&rt_b, &meta_b);
+                            }).await;
+                        }
+                    }
+                }
+            }))
+        } else {
+            None
+        };
         loop {
             tokio::select! {
                 _ = shutdown.changed() => {
@@ -134,12 +166,22 @@ impl DaemonServer {
                 }
             }
         }
+        let _ = local_tx.send(true);
+        if let Some(handle) = checkpoint_task {
+            let _ = handle.await;
+        }
         if let Some(handle) = noise_task {
             let _ = handle.await;
         }
-        // Compact kernel/agent state while still owning the socket, then release the
-        // listener immediately so a rapid relaunch (`server ensure`) can bind cleanly
-        // while child PTYs finish reaping in parallel.
+        // Snapshot live terminal screens/CWDs/titles + v12 metadata + launch snapshot
+        // and compact kernel/agent state BEFORE releasing the socket or reaping PTYs,
+        // so a rapid relaunch (`server ensure`) immediately restores the exact state.
+        self.runtime.checkpoint_terminals(false);
+        self.v12_meta
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .flush_all();
+        let _ = flush_launch_snapshot_now(&self.runtime, &self.v12_meta);
         self.runtime.compact_all();
         drop(self.server);
         self.runtime.agents.shutdown_all();

@@ -158,6 +158,7 @@ pub trait TerminalScreen: Send {
     fn scrollback_tail(&self, max_lines: usize) -> Vec<String>;
     fn modes(&self) -> TerminalModes;
     fn osc_state(&self) -> OscState;
+    fn seed_metadata(&mut self, _title: Option<&str>, _cwd: Option<&str>) {}
     fn vt_replay_bytes(&mut self, max_bytes: usize) -> Vec<u8>;
     fn vt_replay_bundle(
         &mut self,

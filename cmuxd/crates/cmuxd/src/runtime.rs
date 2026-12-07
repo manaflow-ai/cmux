@@ -119,6 +119,27 @@ impl DaemonRuntime {
         self.lock_kernel().log.events_after(after_seq)
     }
 
+    /// Persist live terminal VT screens/CWDs/titles/sizes and mirror them into `KernelState`.
+    pub fn checkpoint_terminals(&self, only_dirty: bool) {
+        let Some(ref dir) = self.state_dir else {
+            return;
+        };
+        let snaps = self.terminals.save_all_snapshots(dir, only_dirty);
+        if snaps.is_empty() {
+            return;
+        }
+        let mut store = self.lock_kernel();
+        for s in snaps {
+            store.state.sync_terminal_runtime(
+                &s.terminal_id,
+                s.cwd.as_deref(),
+                s.cols,
+                s.rows,
+                s.title.as_deref(),
+            );
+        }
+    }
+
     /// Compact kernel & agent snapshots cleanly (called on graceful shutdown or explicit flush).
     pub fn compact_all(&self) {
         {

@@ -6,6 +6,9 @@ use cmuxd_proto::EventRecord;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Number of appended journal records before automatic snapshot compaction.
 pub const DEFAULT_COMPACT_THRESHOLD: usize = 256;
@@ -135,7 +138,8 @@ pub fn atomic_write_file(target: &Path, bytes: &[u8]) -> io::Result<()> {
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("state");
-    let tmp_path = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
+    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = parent.join(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
     {
         let mut f = OpenOptions::new()
             .create(true)

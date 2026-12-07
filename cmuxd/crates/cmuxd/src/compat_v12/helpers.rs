@@ -223,6 +223,7 @@ pub(crate) fn spawn_terminal_tab_in_pane(
             .insert(info.terminal_id.clone(), wire.clone());
         m.wire_to_terminal
             .insert(wire.clone(), info.terminal_id.clone());
+        m.persist_meta();
         wire
     };
     Ok((numeric_handle(tab_id.as_str()), tid_wire))
@@ -275,10 +276,10 @@ pub(crate) fn resolve_or_create_target_pane(
     }) = evs.first().map(|r| &r.event)
     {
         if let Some(key) = msg.get("key").and_then(Value::as_str) {
-            meta.lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .workspace_keys
+            let mut m = meta.lock().unwrap_or_else(|e| e.into_inner());
+            m.workspace_keys
                 .insert(workspace_id.as_str().to_string(), key.to_string());
+            m.persist_meta();
         }
         return Ok(pane_id.clone());
     }

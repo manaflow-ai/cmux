@@ -1,6 +1,7 @@
 use crate::colors::{DefaultColors, TerminalColors};
 use crate::manager_io::handle_output_chunk;
 use crate::osc::{ClipboardEvent, OscState, PromptMarker, TerminalNotification};
+use crate::persist::{PersistSig, TerminalRestoreSeed, apply_restore_seed};
 use crate::pty::{
     DEFAULT_CELL_HEIGHT_PX, DEFAULT_CELL_WIDTH_PX, ForegroundProcessInfo, PtyProcess, PtySession,
     PtySpawnSpec,
@@ -103,6 +104,7 @@ pub(crate) struct SessionInner {
     pub(crate) output_bytes: AtomicU64,
     pub(crate) alive: AtomicBool,
     pub(crate) exit_code: Mutex<Option<i32>>,
+    pub(crate) last_persisted_sig: Mutex<Option<PersistSig>>,
     pub(crate) shutdown: Arc<AtomicBool>,
 }
 
@@ -172,6 +174,15 @@ impl TerminalManager {
         terminal_id: Option<TerminalId>,
         spec: PtySpawnSpec,
     ) -> io::Result<TerminalInfo> {
+        self.spawn_with_seed(terminal_id, spec, None)
+    }
+
+    pub fn spawn_with_seed(
+        &self,
+        terminal_id: Option<TerminalId>,
+        spec: PtySpawnSpec,
+        seed: Option<TerminalRestoreSeed>,
+    ) -> io::Result<TerminalInfo> {
         let id = terminal_id.unwrap_or_else(|| {
             let n = self.next_counter.fetch_add(1, Ordering::Relaxed);
             TerminalId::from_counter(n)
@@ -194,8 +205,27 @@ impl TerminalManager {
         effective_spec.cell_width_px = cell_w;
         effective_spec.cell_height_px = cell_h;
         let defaults = *lock_unpoison(&self.default_colors);
-        let mut screen = make_production_screen(cols, rows, self.max_scrollback, defaults)?;
-        let _ = screen.resize_with_pixels(cols, rows, cell_w, cell_h);
+        let (seed_cols, seed_rows) = seed
+            .as_ref()
+            .filter(|s| !s.vt_bytes.is_empty())
+            .map(|s| (s.meta.cols.max(1), s.meta.rows.max(1)))
+            .unwrap_or((cols, rows));
+        let mut screen =
+            make_production_screen(seed_cols, seed_rows, self.max_scrollback, defaults)?;
+        let _ = screen.resize_with_pixels(seed_cols, seed_rows, cell_w, cell_h);
+        let mut byte_ring = VecDeque::with_capacity(self.byte_ring_cap.min(32_768));
+        if let Some(ref restore) = seed {
+            apply_restore_seed(
+                screen.as_mut(),
+                &mut byte_ring,
+                self.byte_ring_cap,
+                cols,
+                rows,
+                cell_w,
+                cell_h,
+                restore,
+            );
+        }
         let backend = screen.backend_name();
         let spawn_command = if !effective_spec.args.is_empty() {
             let mut parts = Vec::with_capacity(effective_spec.args.len() + 1);
@@ -217,7 +247,7 @@ impl TerminalManager {
             sizing: Mutex::new(TerminalSizingSession::new(cols, rows)),
             cell_px: Mutex::new((cell_w, cell_h)),
             last_attach_colors: Mutex::new(None),
-            byte_ring: Mutex::new(VecDeque::with_capacity(self.byte_ring_cap.min(32_768))),
+            byte_ring: Mutex::new(byte_ring),
             byte_ring_cap: self.byte_ring_cap,
             pid,
             spawn_command,
@@ -228,6 +258,7 @@ impl TerminalManager {
             output_bytes: AtomicU64::new(0),
             alive: AtomicBool::new(true),
             exit_code: Mutex::new(None),
+            last_persisted_sig: Mutex::new(None),
             shutdown: Arc::clone(&shutdown),
         });
 

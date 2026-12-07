@@ -456,6 +456,32 @@ fn process_cwd(pid: libc::pid_t) -> Option<String> {
     if pid <= 0 {
         return None;
     }
+    #[cfg(target_os = "macos")]
+    {
+        let mut info = std::mem::MaybeUninit::<libc::proc_vnodepathinfo>::zeroed();
+        let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_vnodepathinfo>()).ok()?;
+        let written = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDVNODEPATHINFO,
+                0,
+                info.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        if written != size {
+            return None;
+        }
+        let info = unsafe { info.assume_init() };
+        let path_ptr = std::ptr::from_ref(&info.pvi_cdir.vip_path).cast::<u8>();
+        let len = std::mem::size_of_val(&info.pvi_cdir.vip_path);
+        let bytes = unsafe { std::slice::from_raw_parts(path_ptr, len) };
+        let path = std::ffi::CStr::from_bytes_until_nul(bytes)
+            .ok()?
+            .to_str()
+            .ok()?;
+        (!path.is_empty()).then(|| path.to_owned())
+    }
     #[cfg(target_os = "linux")]
     {
         std::fs::read_link(format!("/proc/{pid}/cwd"))
@@ -463,7 +489,7 @@ fn process_cwd(pid: libc::pid_t) -> Option<String> {
             .and_then(|p| p.to_str().map(ToOwned::to_owned))
             .filter(|s| !s.is_empty())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = pid;
         None

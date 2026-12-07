@@ -324,6 +324,15 @@ impl TerminalScreen for PlainAnsiScreen {
         self.osc.snapshot()
     }
 
+    fn seed_metadata(&mut self, title: Option<&str>, cwd: Option<&str>) {
+        if let Some(t) = title.filter(|s| !s.is_empty()) {
+            self.osc.title = Some(t.to_string());
+        }
+        if let Some(c) = cwd.filter(|s| !s.is_empty()) {
+            self.osc.cwd = Some(c.to_string());
+        }
+    }
+
     fn vt_replay_bytes(&mut self, max_bytes: usize) -> Vec<u8> {
         let mut joined = self.scrollback_tail(512).join("\r\n");
         if joined.len() > max_bytes {

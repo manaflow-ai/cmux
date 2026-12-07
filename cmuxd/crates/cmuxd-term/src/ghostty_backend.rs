@@ -569,6 +569,15 @@ impl TerminalScreen for GhosttyScreen {
         std::mem::take(&mut q.pty_writes)
     }
 
+    fn seed_metadata(&mut self, title: Option<&str>, cwd: Option<&str>) {
+        if let Some(t) = title.filter(|s| !s.is_empty()) {
+            self.osc.title = Some(t.to_string());
+        }
+        if let Some(c) = cwd.filter(|s| !s.is_empty()) {
+            self.osc.cwd = Some(c.to_string());
+        }
+    }
+
     fn generation(&self) -> u64 {
         self.generation
     }

@@ -336,10 +336,13 @@ fn spawn_detached_daemon(
         .arg(&cmd.socket)
         .arg("--session")
         .arg(&cmd.session);
-    if let Some(ref dir) = cmd.state_dir {
-        let _ = std::fs::create_dir_all(dir);
-        child.arg("--state-dir").arg(dir);
-    }
+    let effective_state_dir = cmd.state_dir.clone().unwrap_or_else(|| {
+        cmuxd_net::default_state_dir()
+            .join("sessions")
+            .join(sanitize_component(&cmd.session))
+    });
+    let _ = std::fs::create_dir_all(&effective_state_dir);
+    child.arg("--state-dir").arg(&effective_state_dir);
     if let Some(pid) = cmd.exit_with_pid {
         child.arg("--exit-with-pid").arg(pid.to_string());
     }

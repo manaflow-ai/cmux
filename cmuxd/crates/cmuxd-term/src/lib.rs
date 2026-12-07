@@ -10,6 +10,7 @@ mod ghostty_helpers;
 pub mod manager;
 mod manager_io;
 pub mod osc;
+pub mod persist;
 mod plain_screen;
 pub mod pty;
 #[cfg(unix)]
@@ -36,6 +37,10 @@ pub use manager::{
 pub use osc::{
     ClipboardEvent, OscDelta, OscState, OscTracker, PromptMarker, TerminalNotification,
     parse_osc7_cwd,
+};
+pub use persist::{
+    MAX_PERSIST_VT_BYTES, PersistedTerminalMeta, TerminalLiveSnapshot, TerminalRestoreSeed,
+    load_persisted_meta, load_persisted_restore, remove_persisted_terminal,
 };
 pub use pty::{
     DEFAULT_CELL_HEIGHT_PX, DEFAULT_CELL_WIDTH_PX, ForegroundProcessInfo, PtyProcess, PtySession,
