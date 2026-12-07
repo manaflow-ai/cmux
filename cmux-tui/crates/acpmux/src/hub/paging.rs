@@ -155,6 +155,11 @@ impl EventFilter {
         Self::default()
     }
 
+    /// The `kinds` parameter that parses back to this filter's kinds (null: every record).
+    pub fn kinds_value(&self) -> Value {
+        self.kinds.as_ref().map_or(Value::Null, |k| serde_json::json!(k))
+    }
+
     /// Parse the `kinds` parameter: absent or null means every record.
     pub fn parse(v: Option<&Value>) -> Result<Self, RpcError> {
         match v {

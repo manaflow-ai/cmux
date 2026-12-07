@@ -152,8 +152,10 @@ jobs:
           if [ -n "$BUILD_AT" ]; then args+=("--arg=build-at=$BUILD_AT")
           elif [ -n "$BUILD" ]; then args+=("--arg=build=$BUILD"); fi
           args+=(--urgent --reason "Cloud move matrix (${BUILD_AT:-${BUILD:-newest NIGHTLY}}): a Leo ask receipt (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)")
+          # --measurement: the timing hosts (CMUX_CI_TIMING_HOSTS, the display minis that take measurements only) take
+          # it too; without it the controller refused a pin to one (HTTP 422, run 47712481996) and their idle sessions sat out.
           status=0
-          "$client" run --class light --display --sign-in agent \
+          "$client" run --class light --measurement --display --sign-in agent \
             --script scripts/measure/cloud-move-matrix.sh --ref "$REF_SHA" --repo manaflow-ai/cmux \
             --key "cloud-move-matrix-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "${args[@]}" \
             --artifact .build/cloud-move-matrix/report.tgz \
