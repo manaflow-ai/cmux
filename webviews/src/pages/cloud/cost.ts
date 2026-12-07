@@ -1,5 +1,5 @@
 // A machine's cost in words, as the Mac sidebar says it (SidebarMachineCost+Text.swift):
-// "$0.26/h · Running 2h 14m · About $0.58 so far"; while paused "$0.26/h when running" and, when the
+// "$0.26/h · Running 2h 14m · Est. $0.58 this run"; while paused "$0.26/h when running" and, when the
 // server sends the paused rate, what the pause costs: "About $1.00 a month while paused". Every number
 // comes from the server (`hourly_rate_usd`, `paused_hourly_rate_usd`, `running_since`); this only
 // formats them.
@@ -65,7 +65,7 @@ function pausedPart(machine: CloudMachine, t: (key: string) => string, language:
 }
 
 /**
- * Rate, time running and the estimate so far; while not running only the rate, "when running", so a
+ * Rate, time running and this running interval's estimated compute; while not running only the rate, "when running", so a
  * paused machine shows no running cost, then what its pause costs a month. Undefined without a rate
  * or a running time.
  */
