@@ -1812,3 +1812,27 @@ test("an entry the plan includes names that in its account corner, never CLI log
   expect(avatar.getAttribute("title")).toBe("Particle · Included with your plan");
   expect(avatar.getAttribute("aria-label")).not.toContain("CLI login");
 });
+
+test("menuSizeNames: included row notes never widen the menu; only short tags measure with the name", () => {
+  const base: QuickFamily = {
+    ...particle,
+    models: [model("particle", "Particle-1 (Lil Cmux)"), model("particle", "DeepSeek V4.1 Flash")],
+  };
+  const withNotes: QuickFamily = {
+    ...particle,
+    models: [
+      {
+        ...model("particle", "Particle-1 (Lil Cmux)"),
+        tag: "Included · Non-ZDR (1.5x)",
+        tagTitle: "Included with your plan · shared-data mode · 1.5× more included usage",
+      },
+      { ...model("particle", "DeepSeek V4.1 Flash"), tag: "Included · ZDR" },
+    ],
+  };
+  expect(menuSizeNames([withNotes, claude])).toEqual(menuSizeNames([base, claude]));
+  const withBadge: QuickFamily = {
+    ...claude,
+    models: [{ ...model("claude", "Opus"), tag: "New" }],
+  };
+  expect(menuSizeNames([withBadge])).toContain("Opus  New");
+});

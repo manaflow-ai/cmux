@@ -81,7 +81,6 @@ import {
   includedPick,
   includedRowName,
   useCloudInference,
-  useCloudInferenceKnown,
   withCloudSwitchEntries,
   withIncludedEntries,
   type IncludedOffer,
@@ -300,7 +299,6 @@ export function ComposerPickers({
   // The plan's included models, as the backend last said them (cloudV2Inference.ts): a chat on one names it as the
   // backend does ("Particle-1"), never by its id.
   const includedTiers = useCloudInference();
-  const includedKnown = useCloudInferenceKnown();
   const includedAll = useMemo(() => includedOffers(includedTiers), [includedTiers]);
   // A Cloud v2 chat's models (`claude/claude-opus-5-5`) are named and levelled as its agent's (cloudV2.ts).
   const pickerCatalog = useMemo(
@@ -1068,20 +1066,6 @@ export function ComposerPickers({
     : isCloudV2Chat(summary)
       ? includedOfferFor(includedAll, cloudV2Agent(shown), cloudV2ModelId(shown))
       : includedOfferFor(included, harness, shown);
-  // The data tier the chat's included model runs in, said on the chip itself (2026-12-06: "if i toggled on non-ZDR
-  // that it also shows me non-ZDR tag on it"): only from the backend's own answer, never a kept guess.
-  const tierTag =
-    includedShown && includedKnown
-      ? includedShown.tier === "retained"
-        ? {
-            tier: "shared" as const,
-            text: t("cloudIncluded.tagShared"),
-            title: includedShown.more
-              ? t("cloudIncluded.noteSharedMoreLong", { times: includedShown.more })
-              : t("cloudIncluded.noteSharedLong"),
-          }
-        : { tier: "zdr" as const, text: t("cloudIncluded.tagZdr"), title: t("cloudIncluded.noteZdrLong") }
-      : undefined;
   const reportedName = shown
     ? includedShown
       ? // The plan's included model is named as the backend names it ("Particle-1"), never read off its id.
@@ -1798,7 +1782,6 @@ export function ComposerPickers({
           onSessionLogin={signIn?.loginSession}
           onSessionAuthRefresh={signIn?.recheckSession}
           {...(modelChip && !held ? { chip: modelChip } : {})}
-          {...(tierTag && !held ? { tierTag } : {})}
           switching={
             setup && setupStrip
               ? { harness: setup.pick.harness, name: setupStrip.chip }

@@ -820,6 +820,7 @@ button.acpmux-cols-profile:hover,
   overflow-wrap: normal;
 }
 .acpmux-cols .acpmux-cols-list:not(.acpmux-cols-tune) .acpmux-cols-row[data-tagged] > .acpmux-cols-tag {
+  contain: inline-size;
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;

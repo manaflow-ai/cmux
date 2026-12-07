@@ -105,9 +105,6 @@ export type ModelPickerProps = {
   reasoningMenu?: "column" | "separate";
   /// The effort's short name ("Med") for the compact chip in a narrow row (composerRowFit.ts).
   detailShort?: string;
-  /// The data tier of the plan's included model the chip names, said beside its name ("Non-ZDR"): its word and
-  /// its long form for the tooltip.
-  tierTag?: { tier: "zdr" | "shared"; text: string; title: string };
   /// Room in px left of the open menu for its submenus (`menuRoom`). Tests pass a number instead of real layout.
   measureRoom?(menu: HTMLElement): number;
 };
