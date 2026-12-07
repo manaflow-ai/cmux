@@ -388,14 +388,14 @@ extension SidebarGridAlignmentTests {
     }
 
     /// Base rail/bar geometry is independent of text and icon columns. At default interface
-    /// density the outer inset is 6/8 and each nested step is seven; a header's bar starts on its members' pill edge
+    /// density each nested step is seven from the rows' inset; a header's bar starts on its members' pill edge
     /// and the rail sits `groupRailOffset` inside it (Lawrence 2026-12-06).
     @Test(arguments: [false, true], Array(0...6))
     func groupBarAndRailXStayAtBaseEveryDepth(comfortable: Bool, depth: Int) {
         Self.withDensity(comfortable) {
             let list = SidebarListView(model: SidebarModel(sections: []))
             list.frame = NSRect(x: 0, y: 0, width: 320, height: 600)
-            let inset: CGFloat = comfortable ? 8 : 6
+            let inset = list.inset // the density's row inset (`SidebarStyle.horizontalInset`), the ungrouped rows' edge
             #expect(SidebarStyle.groupGutter == 7)
             var row = Self.row(.group(GroupID("base-rail")), height: SidebarDensityTokens.rowHeight)
             row.depth = depth
