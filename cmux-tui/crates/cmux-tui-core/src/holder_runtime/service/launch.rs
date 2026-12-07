@@ -44,11 +44,16 @@ impl HolderService {
         {
             let mut command = cmux_process::Command::new(&path);
             command.arg0(crate::host_exe::HOLDER_NAME);
-            configure(&mut command);
             // Not to a file `CMUX_TUI_HOLDER_EXE` names: that is a test's
             // stand-in for an older holder, which refuses arguments it
             // does not know.
-            if std::env::var_os(crate::host_exe::HOLDER_ENV).is_none_or(|value| value.is_empty()) {
+            let own =
+                std::env::var_os(crate::host_exe::HOLDER_ENV).is_none_or(|value| value.is_empty());
+            if own {
+                command.args(status_args());
+            }
+            configure(&mut command);
+            if own {
                 command.args(crate::terminal_host_runtime::host_owner_args());
             }
             let started = command.spawn().and_then(|child| self.handshake(child));
@@ -76,6 +81,7 @@ impl HolderService {
         }
         let child = crate::host_exe::spawn_host_isolated(|command| {
             command.arg("__holder");
+            command.args(status_args());
             configure(command);
             command.args(crate::terminal_host_runtime::host_owner_args());
         })?;
@@ -146,4 +152,13 @@ pub(crate) fn prepare_in_background() {
     let _ = std::thread::Builder::new().name("cmux-holder-exe".into()).spawn(|| {
         let _ = standalone_holder();
     });
+}
+
+/// First on a holder's command line: room for the status the holder
+/// writes there (`cmux_holder::STATUS_FLAG`), so `ps` says whether cmux
+/// uses it now, by which pid, and that ending it closes its terminals. Its
+/// `--owner` mark names only the daemon that started it: on 2026-12-06 an
+/// agent took a live holder for an orphan by that mark and killed it.
+fn status_args() -> [String; 2] {
+    [cmux_holder::STATUS_FLAG.to_owned(), cmux_holder::reserved_status()]
 }

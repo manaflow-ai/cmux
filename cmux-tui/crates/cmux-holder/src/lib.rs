@@ -16,7 +16,10 @@ pub mod link;
 pub mod pty;
 pub mod ring;
 pub mod suspend;
+mod title;
 pub mod wire;
+
+pub use title::{STATUS_FLAG, STATUS_WIDTH, reserved_status};
 
 use std::io::{self, BufRead, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -263,6 +266,11 @@ pub fn serve(args: &[String]) -> io::Result<()> {
             // holder after its daemon is gone (tag_teardown.py).
             "--owner" => {
                 args.next().ok_or_else(|| invalid("--owner takes a value"))?;
+            }
+            // Room for the holder's status in its own command line
+            // (`title.rs`); the value is only reserved bytes.
+            STATUS_FLAG => {
+                args.next().ok_or_else(|| invalid("--status takes a value"))?;
             }
             "--idle-exit-ms" => {
                 let millis = args.next().and_then(|value| value.parse::<u64>().ok());

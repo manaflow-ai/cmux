@@ -132,6 +132,9 @@ struct Link {
     rings: bool,
     /// The wire version the link settled on.
     version: u16,
+    /// The daemon's pid, when the socket tells it: the holder's title
+    /// names it (`title.rs`).
+    peer_pid: Option<i32>,
     /// The frame the socket took part of: it finishes first.
     current: Option<OutFrame>,
     /// Small frames, written before `bulk`.
@@ -328,6 +331,8 @@ pub struct Holder {
     /// The holder reached its login session's services when it started
     /// ([`session_services_reachable`]).
     session_services: bool,
+    /// What `ps` shows for the holder (`title.rs`).
+    title: Option<crate::title::Title>,
 }
 
 /// Unadoptable orphan's grace (token file gone/foreign). CI deletes
@@ -489,7 +494,25 @@ impl Holder {
             unadoptable_grace: UNADOPTABLE_GRACE,
             sigchld,
             session_services: session_services_reachable(),
+            title: None,
         })
+    }
+
+    /// Say in the process's own command line whether a daemon uses the
+    /// holder now (`title.rs`).
+    pub(crate) fn set_title(&mut self, title: crate::title::Title) {
+        self.title = Some(title);
+        self.show_title();
+    }
+
+    fn show_title(&mut self) {
+        let status = crate::title::Status {
+            linked: self.link.as_ref().map(|link| link.peer_pid),
+            terminals: self.terminals.len(),
+        };
+        if let Some(title) = self.title.as_mut() {
+            title.show(status);
+        }
     }
 
     /// Children's soft `RLIMIT_NOFILE` (cmux's own).
@@ -665,6 +688,7 @@ impl Holder {
         }
         let idle = self.terminals.is_empty() && self.link.is_none();
         self.idle_since = if idle { Some(self.idle_since.unwrap_or(now)) } else { None };
+        self.show_title();
         Ok(())
     }
 
@@ -841,6 +865,7 @@ impl Holder {
             self.retire(Retiring::new(old, Kind::Hello as u16, error_code::SUPERSEDED, message));
         }
         self.links += 1;
+        let peer_pid = peer_pid(pending.stream.as_raw_fd());
         self.link = Some(Link {
             id: self.links,
             stream: pending.stream,
@@ -848,6 +873,7 @@ impl Holder {
             credit: version >= 2,
             rings: version >= wire::RING_VERSION,
             version,
+            peer_pid,
             current: None,
             urgent: VecDeque::new(),
             bulk: VecDeque::new(),
@@ -1697,6 +1723,47 @@ fn peer_uid(fd: RawFd) -> Option<libc::uid_t> {
     let (mut uid, mut gid) = (0, 0);
     // SAFETY: out-pointers to live locals.
     (unsafe { libc::getpeereid(fd, &mut uid, &mut gid) } == 0).then_some(uid)
+}
+
+/// The pid of the process at the other end of a Unix socket.
+#[cfg(target_vendor = "apple")]
+fn peer_pid(fd: RawFd) -> Option<i32> {
+    let mut pid: libc::pid_t = 0;
+    let mut len = size_of::<libc::pid_t>() as libc::socklen_t;
+    // SAFETY: LOCAL_PEERPID fills one pid_t.
+    let ok = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            (&mut pid as *mut libc::pid_t).cast(),
+            &mut len,
+        )
+    } == 0;
+    (ok && pid > 0).then_some(pid)
+}
+
+#[cfg(target_os = "linux")]
+fn peer_pid(fd: RawFd) -> Option<i32> {
+    // SAFETY: zeroed ucred is a valid out-buffer.
+    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut len = size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: SO_PEERCRED fills one ucred.
+    let ok = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut cred as *mut libc::ucred).cast(),
+            &mut len,
+        )
+    } == 0;
+    (ok && cred.pid > 0).then_some(cred.pid)
+}
+
+#[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+fn peer_pid(_fd: RawFd) -> Option<i32> {
+    None
 }
 
 #[cfg(target_os = "linux")]
