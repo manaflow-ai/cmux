@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use crate::pty::{ExitCallback, OutputCallback, PtySession, PtySpawnSpec};
+use crate::pty::{ExitCallback, ForegroundProcessInfo, OutputCallback, PtySession, PtySpawnSpec};
 use std::ffi::CString;
 use std::io;
 use std::os::fd::RawFd;
@@ -125,6 +125,29 @@ impl UnixPtyProcess {
 impl PtySession for UnixPtyProcess {
     fn child_pid(&self) -> i32 {
         self.child_pid
+    }
+
+    fn foreground_process(&self) -> ForegroundProcessInfo {
+        let mut pgrp: libc::pid_t = 0;
+        let rc = if self.master_fd >= 0 {
+            unsafe { libc::ioctl(self.master_fd, libc::TIOCGPGRP as _, &mut pgrp) }
+        } else {
+            -1
+        };
+        let fg_pid = if rc == 0 && pgrp > 0 {
+            pgrp
+        } else {
+            self.child_pid
+        };
+        let foreground_executable =
+            process_executable(fg_pid).or_else(|| process_executable(self.child_pid));
+        let foreground_cwd = process_cwd(fg_pid).or_else(|| process_cwd(self.child_pid));
+        ForegroundProcessInfo {
+            pid: self.child_pid,
+            foreground_pid: Some(fg_pid),
+            foreground_executable,
+            foreground_cwd,
+        }
     }
 
     fn write_all(&mut self, mut data: &[u8]) -> io::Result<()> {
@@ -385,5 +408,64 @@ fn set_cloexec(fd: RawFd) {
         unsafe {
             libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
         }
+    }
+}
+
+fn process_executable(pid: libc::pid_t) -> Option<String> {
+    if pid <= 0 {
+        return None;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn proc_pidpath(
+                pid: libc::c_int,
+                buffer: *mut libc::c_void,
+                buffersize: u32,
+            ) -> libc::c_int;
+        }
+        let mut buf = [0u8; 4096];
+        let n =
+            unsafe { proc_pidpath(pid, buf.as_mut_ptr() as *mut libc::c_void, buf.len() as u32) };
+        if n > 0 {
+            return String::from_utf8(buf[..n as usize].to_vec()).ok();
+        }
+        None
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(path) = std::fs::read_link(format!("/proc/{pid}/exe"))
+            && let Some(s) = path.to_str()
+            && !s.is_empty()
+        {
+            return Some(s.to_string());
+        }
+        std::fs::read_to_string(format!("/proc/{pid}/comm"))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+fn process_cwd(pid: libc::pid_t) -> Option<String> {
+    if pid <= 0 {
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_link(format!("/proc/{pid}/cwd"))
+            .ok()
+            .and_then(|p| p.to_str().map(ToOwned::to_owned))
+            .filter(|s| !s.is_empty())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        None
     }
 }

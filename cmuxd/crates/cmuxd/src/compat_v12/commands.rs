@@ -18,8 +18,8 @@ use crate::compat_v12::sizing_cmds::{
 };
 use crate::compat_v12::surface_cmds::{
     handle_attach_surface, handle_focus_tab, handle_last_command, handle_list_notifications,
-    handle_read_screen, handle_read_scrollback, handle_rename_tab, handle_send_input,
-    handle_send_key,
+    handle_process_info, handle_read_screen, handle_read_scrollback, handle_rename_tab,
+    handle_send_input, handle_send_key,
 };
 use crate::compat_v12::tree::{V12Meta, build_daemon_tree, build_v12_identify, numeric_handle};
 use crate::compat_v12::workspace_cmds::{
@@ -119,6 +119,7 @@ pub fn dispatch_v12_command(
         "resize-surface" => handle_resize_surface(rt, conn, msg),
         "read-screen" => handle_read_screen(rt, msg),
         "read-scrollback" => handle_read_scrollback(rt, msg),
+        "process-info" => handle_process_info(rt, msg),
         "terminal-last-command" => handle_last_command(rt, msg),
         "shutdown-daemon" => {
             let mut out = V12CommandOutcome::ok(json!({ "accepted": true, "shutting_down": true }));

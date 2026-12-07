@@ -496,6 +496,38 @@ pub(crate) fn handle_read_scrollback(rt: &Arc<DaemonRuntime>, msg: &Value) -> V1
     }))
 }
 
+pub(crate) fn handle_process_info(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOutcome {
+    let Some(surf_h) = msg.get("surface").and_then(Value::as_u64) else {
+        return V12CommandOutcome::err("invalid_params", "missing surface");
+    };
+    let Some(tid) = find_terminal_for_surface(rt, surf_h) else {
+        return V12CommandOutcome::err("not_found", "surface not found");
+    };
+    let Ok((fg, spawn_cmd)) = rt.terminals.process_info(&tid) else {
+        return V12CommandOutcome::err("not_found", "terminal not found");
+    };
+    let cwd = rt
+        .terminals
+        .osc_state(&tid)
+        .ok()
+        .and_then(|o| o.cwd)
+        .or_else(|| {
+            rt.lock_kernel()
+                .state
+                .terminals
+                .get(&tid)
+                .map(|m| m.cwd.clone())
+        });
+    V12CommandOutcome::ok(json!({
+        "pid": fg.pid,
+        "command": spawn_cmd,
+        "cwd": cwd.clone(),
+        "foreground_cwd": fg.foreground_cwd.or(cwd),
+        "foreground_pid": fg.foreground_pid,
+        "foreground_executable": fg.foreground_executable,
+    }))
+}
+
 pub(crate) fn handle_last_command(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOutcome {
     let Some(surf_h) = msg.get("surface").and_then(Value::as_u64) else {
         return V12CommandOutcome::err("invalid_params", "missing surface");

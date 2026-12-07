@@ -2,7 +2,8 @@ use crate::colors::{DefaultColors, TerminalColors};
 use crate::manager_io::handle_output_chunk;
 use crate::osc::{ClipboardEvent, OscState, PromptMarker, TerminalNotification};
 use crate::pty::{
-    DEFAULT_CELL_HEIGHT_PX, DEFAULT_CELL_WIDTH_PX, PtyProcess, PtySession, PtySpawnSpec,
+    DEFAULT_CELL_HEIGHT_PX, DEFAULT_CELL_WIDTH_PX, ForegroundProcessInfo, PtyProcess, PtySession,
+    PtySpawnSpec,
 };
 use crate::screen::{
     DEFAULT_MAX_SCROLLBACK, ScreenDelta, ScreenSnapshot, TerminalModes, TerminalScreen,
@@ -94,6 +95,7 @@ pub(crate) struct SessionInner {
     pub(crate) byte_ring: Mutex<VecDeque<u8>>,
     pub(crate) byte_ring_cap: usize,
     pub(crate) pid: i32,
+    pub(crate) spawn_command: Option<String>,
     pub(crate) backend: &'static str,
     pub(crate) cols: AtomicU16,
     pub(crate) rows: AtomicU16,
@@ -195,6 +197,14 @@ impl TerminalManager {
         let mut screen = make_production_screen(cols, rows, self.max_scrollback, defaults)?;
         let _ = screen.resize_with_pixels(cols, rows, cell_w, cell_h);
         let backend = screen.backend_name();
+        let spawn_command = if !effective_spec.args.is_empty() {
+            let mut parts = Vec::with_capacity(effective_spec.args.len() + 1);
+            parts.push(effective_spec.program.clone());
+            parts.extend(effective_spec.args.iter().cloned());
+            Some(parts.join(" "))
+        } else {
+            None
+        };
         let pty = PtyProcess::spawn(&effective_spec)?;
         let pid = pty.child_pid();
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -210,6 +220,7 @@ impl TerminalManager {
             byte_ring: Mutex::new(VecDeque::with_capacity(self.byte_ring_cap.min(32_768))),
             byte_ring_cap: self.byte_ring_cap,
             pid,
+            spawn_command,
             backend,
             cols: AtomicU16::new(cols),
             rows: AtomicU16::new(rows),
@@ -365,6 +376,15 @@ impl TerminalManager {
     pub fn info(&self, id: &TerminalId) -> io::Result<TerminalInfo> {
         let sess = self.get(id)?;
         Ok(session_info(&sess))
+    }
+
+    pub fn process_info(
+        &self,
+        id: &TerminalId,
+    ) -> io::Result<(ForegroundProcessInfo, Option<String>)> {
+        let sess = self.get(id)?;
+        let fg = lock_unpoison(&sess.inner.pty).foreground_process();
+        Ok((fg, sess.inner.spawn_command.clone()))
     }
 
     pub fn list(&self) -> Vec<TerminalInfo> {

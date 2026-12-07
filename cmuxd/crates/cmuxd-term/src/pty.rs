@@ -62,6 +62,15 @@ impl Default for PtySpawnSpec {
     }
 }
 
+/// Live foreground process metadata inspected directly from the OS PTY.
+#[derive(Debug, Clone, Default)]
+pub struct ForegroundProcessInfo {
+    pub pid: i32,
+    pub foreground_pid: Option<i32>,
+    pub foreground_executable: Option<String>,
+    pub foreground_cwd: Option<String>,
+}
+
 /// Callback invoked whenever a platform PTY backend produces output bytes.
 pub type OutputCallback = Box<dyn FnMut(&[u8]) + Send + 'static>;
 
@@ -71,6 +80,14 @@ pub type ExitCallback = Box<dyn FnOnce(Option<i32>) + Send + 'static>;
 /// OS-agnostic terminal child process backend implemented for Unix POSIX PTYs and Windows.
 pub trait PtySession: Send {
     fn child_pid(&self) -> i32;
+    fn foreground_process(&self) -> ForegroundProcessInfo {
+        ForegroundProcessInfo {
+            pid: self.child_pid(),
+            foreground_pid: Some(self.child_pid()),
+            foreground_executable: None,
+            foreground_cwd: None,
+        }
+    }
     fn write_all(&mut self, data: &[u8]) -> io::Result<()>;
     fn resize(
         &mut self,

@@ -38,8 +38,8 @@ pub use osc::{
     parse_osc7_cwd,
 };
 pub use pty::{
-    DEFAULT_CELL_HEIGHT_PX, DEFAULT_CELL_WIDTH_PX, PtyProcess, PtySession, PtySpawnSpec,
-    default_child_term,
+    DEFAULT_CELL_HEIGHT_PX, DEFAULT_CELL_WIDTH_PX, ForegroundProcessInfo, PtyProcess, PtySession,
+    PtySpawnSpec, default_child_term,
 };
 pub use replay::{
     ClearHistoryOutcome, HISTORY_CHUNK_BYTES, IdleDigestData, KittyGraphicsState, KittyImageAlias,

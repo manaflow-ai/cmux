@@ -73,9 +73,24 @@ async fn cmd_w_close_terminal_and_close_tabs_collapse_split_panes_to_sibling() {
     .await;
     assert_eq!(ws["ok"], true);
 
-    // Create base terminal tab in pane 1, then 4 splits -> 5 panes total.
+    // Create base terminal tab in pane 1, verify `process-info` reports live OS shell process!
     let t1 = send_v12(&mut w, &mut br, json!({"id": 2, "cmd": "new-tab"})).await;
     assert_eq!(t1["ok"], true);
+    let base_surf = t1["data"]["surface"].as_u64().unwrap();
+    let pi = send_v12(
+        &mut w,
+        &mut br,
+        json!({"id": 3, "cmd": "process-info", "surface": base_surf}),
+    )
+    .await;
+    assert_eq!(pi["ok"], true, "process-info failed: {pi}");
+    assert!(pi["data"]["pid"].as_i64().unwrap_or(0) > 0);
+    assert!(
+        pi["data"]["foreground_executable"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()),
+        "expected foreground_executable in process-info: {pi}"
+    );
     let mut splits = Vec::new();
     let mut prev_pane = 1u64;
     for i in 0..4u64 {
