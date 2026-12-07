@@ -28,7 +28,7 @@ import type { CloudMachine } from "../cloudMachines";
 import { cloudStartEnvironment } from "../cloudEnvironmentChoice";
 import { CloudChatHint } from "../CloudChatHint";
 import { isActive, type Dictation, type DictationField } from "../dictation";
-import { FOCUS_LOCATION_EVENT, type NewTabHost } from "../newTabModel";
+import { FOCUS_LOCATION_EVENT } from "../newTabModel";
 import { acpmuxPerf } from "../perf";
 import type { AcpmuxSnapshot } from "../model";
 import { EMPTY_OMNIBAR, stepSelection, type OmnibarContext } from "../omnibar";
@@ -1109,7 +1109,7 @@ export function NewTabScreen(props: Props) {
       cwd &&
       !environment &&
       !cloudMode &&
-      snapshot.peerKinds?.[peer] !== "cloud" &&
+      snapshot.peerKinds?.[peer] === "ssh" &&
       machine?.peer === peer &&
       machine.folder === cwd
         ? { peer, cwd }

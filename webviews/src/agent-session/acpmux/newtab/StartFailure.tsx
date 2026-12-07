@@ -1,7 +1,7 @@
 import { StartRecovery } from "../StartRecovery";
 import { useT } from "../i18n";
 import { ErrorDetails } from "../conversation/ErrorDetails";
-import { startFailureView } from "../startFailure";
+import { startFailureView, type StartFailureView } from "../startFailure";
 
 /// A New Tab start that failed: who it was for, the raw words, and whether it was on this Mac.
 /// `retry` runs the same request again with the same draft, folder and model.
@@ -40,7 +40,7 @@ export function StartFailure({
   onDismiss(): void;
 }) {
   const t = useT();
-  const view = failure.refusedFolder
+  const view: StartFailureView = failure.refusedFolder
     ? {
         sentence: failure.refusedFolder.outsideRoots ? t("error.cwdOutsideRoots") : t("error.sshFolderUnavailable"),
         detail: failure.cause ?? failure.error,
