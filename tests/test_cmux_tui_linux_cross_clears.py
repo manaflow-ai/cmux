@@ -29,7 +29,7 @@ REPO = "manaflow-ai/cmux"
 SHA = "c" * 40
 CONTEXT = "cmux-tui/linux-cross"
 
-# gh api [--method M] PATH [-f k=v ...] [--jq EXPR]: GETs answer from FAKE_GH_STATUS (the combined status body) with
+# gh api [--method M] PATH [-f k=v ...] [--jq EXPR]: GETs answer from FAKE_GH_STATUS (the commit's statuses, newest first) with
 # --jq applied by jq, as gh does; a POST answers {}. Every call's arguments go to FAKE_GH_LOG, one JSON list a line.
 FAKE_GH = r'''#!/usr/bin/env python3
 import json, os, subprocess, sys
@@ -60,8 +60,14 @@ def job() -> dict:
     return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["clear-linux-cross"]
 
 
-def status(*pairs: tuple[str, str]) -> str:
-    return json.dumps({"state": "failure", "statuses": [{"context": c, "state": s} for c, s in pairs]})
+RUN = f"https://github.com/{REPO}/actions/runs/100"
+OTHER_RUN = f"https://github.com/{REPO}/actions/runs/99"
+
+
+def status(*rows: tuple) -> str:
+    """The commit's statuses, newest first: (context, state[, target_url]); the url defaults to this run's job page."""
+    return json.dumps([{"context": r[0], "state": r[1], "target_url": r[2] if len(r) > 2 else f"{RUN}/job/7"}
+                       for r in rows])
 
 
 @unittest.skipIf(shutil.which("jq") is None, "jq runs the step's --jq filter (GitHub's runners have it)")
@@ -85,6 +91,7 @@ class LinuxCrossClears(unittest.TestCase):
                 "GH_BUDGET_WAIT_MAX_SECONDS": "0",
                 "GH_TOKEN": "x",
                 "REPOSITORY": REPO,
+                "RUN_ID": "100",
                 "RUN_ATTEMPT": "2",
                 "HEAD_SHA": SHA,
                 "RUN_URL": f"https://github.com/{REPO}/actions/runs/100/attempts/2",
@@ -110,6 +117,26 @@ class LinuxCrossClears(unittest.TestCase):
         self.assertLessEqual(len(description) - len("description="), 140)
         # base_red_excuse.py excuses only the failure text; a success needs no excuse and must not match it.
         self.assertNotRegex(description, r"covered by macOS fallback")
+
+    def test_a_red_naming_this_run_itself_is_cleared(self) -> None:
+        # No failed job was found: the red names the run (RUN_URL).
+        result, calls = self.run_step(status((CONTEXT, "failure", RUN)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.posts(calls)), 1)
+
+    def test_a_red_of_another_run_stays(self) -> None:
+        # A main push at the same commit failed its x86_64 link: this run never built that target.
+        for url in (f"{OTHER_RUN}/job/7", OTHER_RUN, f"{RUN}0/job/7", ""):
+            result, calls = self.run_step(status((CONTEXT, "failure", url)))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.posts(calls), [], url)
+            self.assertIn("left as it is", result.stdout)
+
+    def test_only_the_newest_state_counts(self) -> None:
+        # Already cleared (newest first): no second post.
+        result, calls = self.run_step(status((CONTEXT, "success"), (CONTEXT, "failure")))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.posts(calls), [])
 
     def test_an_error_state_is_cleared_too(self) -> None:
         result, calls = self.run_step(status((CONTEXT, "error")))
@@ -148,6 +175,13 @@ class LinuxCrossClears(unittest.TestCase):
         (step,) = job()["steps"]
         self.assertIn(f"context={CONTEXT}", step["run"])
         self.assertIn("state=success", step["run"])
+
+    def test_it_clears_the_commit_the_plan_reddens(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        (red,) = [s for s in jobs["darwin-fallback-plan"]["steps"] if "state=failure" in s.get("run", "")]
+        (step,) = job()["steps"]
+        self.assertEqual(step["env"]["HEAD_SHA"], red["env"]["HEAD_SHA"])
+        self.assertEqual(step["env"]["RUN_ID"], red["env"]["RUN_ID"])
 
 
 if __name__ == "__main__":
