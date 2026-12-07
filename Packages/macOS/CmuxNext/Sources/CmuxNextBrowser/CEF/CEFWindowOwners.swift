@@ -10,19 +10,20 @@ import Foundation
 /// thread while tabs opened and closed with 1,266 workspaces (2026-12-06). Here one window's answer reads only
 /// that window's hosts and tabs.
 ///
-/// Invariants (each holds after every main-actor turn, kept only by the events named):
+/// The invariant the answer rests on: every browser of `CEFRuntime.tabsByBrowser` that Chromium has in window `w`
+/// (`cmux_shim_tab_window_id`) is in `browsersIn[w]` or in `unseen`. It is kept by these events only:
 /// - `recorded[w]` holds every host whose `window` is `.live(w)`: `CEFPaneHost.window`'s didSet reports every
 ///   write. An entry whose host left that state or `hosts` is skipped when read.
-/// - `windowOf[b] == w` only while Chromium has browser `b` in window `w`. The fork's `inserted` event of `w` sets
-///   it. The fork reports `b` leaving `w` as a `removed` event of `w` before `b` joins any other window (its tab
-///   strip observer; a move is a detach, then an insert), and that event, `b`'s close and `w`'s destruction drop
-///   it. Chromium's state is never copied from a read: a window that sends no tab events never gets an entry.
-/// - `unseen` holds every browser of `CEFRuntime.tabsByBrowser` that has no `windowOf` entry (`registered`,
-///   `closed` and the events above keep it): one in a window that sends no tab events (a window Chromium made
-///   outside cmux), between its creation and its insertion, or on a fork that sends none.
-/// So the browsers Chromium has in `w` are among `browsersIn[w]` and `unseen`. Only a host's tab can make the
-/// host an owner (`tabsByBrowser[b]` is the one tab whose browser is `b`: only `register` gives a tab its
-/// browser), and its window is read from Chromium before it counts, so a stale entry can never add a host.
+/// - `windowOf[b] == w` (and `b` in `browsersIn[w]`) is the window the fork's last `inserted` event of `b` named.
+///   The fork sends a tab strip's events from its observer, at once, on the main thread; a move is a detach, then
+///   an insert, so `b` leaves `w` with a `removed` event of `w` before it joins another window. That event, `b`'s
+///   close and `w`'s destruction drop the entry. It is a hint, never a fact: Chromium's answer is read before a
+///   host counts, so a stale entry can never add a host. A read never creates an entry.
+/// - `unseen` holds every browser of `tabsByBrowser` with no `windowOf` entry (`registered`, `closed`, `removed`
+///   and the destruction keep it): one in a window that sends no tab events (a window Chromium made outside cmux,
+///   a popup window's first tab), between its creation and its insertion, or on a fork that sends none.
+/// Only a host's tab can make the host an owner: `tabsByBrowser[b]` is the one tab whose browser is `b` (only
+/// `register` gives a tab its browser; `handBrowserOver` and `browserDidClose` take it back).
 @MainActor
 final class CEFWindowOwners {
     /// Its owner, which outlives it (the runtime lives for the rest of the process once started).
@@ -39,12 +40,13 @@ final class CEFWindowOwners {
         self.runtime = runtime
     }
 
-    /// The hosts of `runtime.hosts` that own window `window` (the hosts `owns(window:)` is true for), recorded
-    /// owners first. Calls into Chromium only for a tab of this window, or a browser in `unseen`, whose host is
-    /// not an owner already.
+    /// The hosts of `runtime.hosts` that own window `window` (the hosts `owns(window:)` is true for), in no set
+    /// order (as `hosts.values` had none). Calls into Chromium only for a tab of this window, or a browser in
+    /// `unseen`, whose host is not an owner already.
     func hosts(owning window: Int32) -> [CEFPaneHost] {
         guard window != 0, let runtime else { return [] }
         var owners: [CEFPaneHost] = []
+        if recorded[window]?.contains(where: { $0.value.host == nil }) == true { recorded[window] = recorded[window]?.filter { $0.value.host != nil } }
         for host in recorded[window]?.values.compactMap(\.host) ?? [] where Self.recordedWindow(host.window) == window && runtime.hosts[host.key] === host {
             owners.append(host)
         }
@@ -120,6 +122,7 @@ final class CEFWindowOwners {
     }
 
     private func place(_ browser: Int32, in window: Int32) {
+        guard browser != 0 else { return } // A tab strip's contents with no browser of cmux.
         forget(browser)
         guard window != 0 else { return markUnseenIfRegistered(browser) }
         windowOf[browser] = window

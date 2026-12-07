@@ -254,7 +254,6 @@ extension CEFRuntime {
     }
 
     private func browserClosed(_ browser: Int32) {
-        windowOwners.closed(browser)
         windowRequests.linkClicks.forget(opener: browser)
         drawOnInput.closed(browser: browser)
         if let tab = tabsByBrowser.removeValue(forKey: browser) {
@@ -268,6 +267,7 @@ extension CEFRuntime {
             orphans.closedUnregistered(browser)
             spareWindow.browserClosed(browser)
         }
+        windowOwners.closed(browser) // After its tab left `tabsByBrowser`.
         // The last live web page gone (closed or hibernated): the web spare's quiet period starts.
         if shutdownSequence == nil { spareWindow.webPagesChanged(runtime: self) }
         devToolsCalls.failAll(where: { $0.browser == browser }, with: BrowserTabError.closed)

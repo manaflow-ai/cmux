@@ -134,6 +134,11 @@ import Testing
         WindowsShim.record.iconReads = []
         runtime.handle(.tab(.extensionActionsChanged, browser: a1, window: 9, value: 0))
         #expect(WindowsShim.record.iconReads == [a0], "pane A owns window 9 through its tab there; pane B does not")
+
+        runtime.handle(.beforeClose(browser: a1))
+        WindowsShim.record.iconReads = []
+        runtime.handle(.tab(.extensionActionsChanged, browser: a0, window: 9, value: 0))
+        #expect(WindowsShim.record.iconReads.isEmpty, "the tab in window 9 closed: no pane owns it")
     }
 
     /// A pane whose window is still being made owns no window; its window's id read 0 at creation, and window 0 names
