@@ -164,7 +164,7 @@ class Declared(unittest.TestCase):
                     self.assertLessEqual(set(members), set(json.loads(match.group(1))))
         # found may be 0: main's bounded selectors were written out as the label they resolved to (2026-11-24).
 
-    def test_no_pool_names_a_reused_machine(self) -> None:
+    def test_pools_only_name_approved_runner_kinds(self) -> None:
         # A job reading a pool, a fork's pull request included, never lands on an owned Mac:
         # those come only through a picker. The one owned exception is ephemeral too: a named owned Linux VM
         # label (one job per fresh VM clone) as a pool's first member.
@@ -180,7 +180,18 @@ class Declared(unittest.TestCase):
                     # So does the Freestyle rung right after it (one VM per job; never a fork's run).
                     if index == 1 and runner_pools.owned_freestyle(label) and not spec.get("ephemeral_only"):
                         continue
+                    if not spec.get("ephemeral_only") and runner_pools.TIER_LINUX.fullmatch(label):
+                        continue
                     self.assertRegex(label, runner_pools.HOSTED if spec.get("hosted") else runner_pools.EPHEMERAL)
+
+    def test_a_size_tier_cannot_serve_an_ephemeral_only_pool(self) -> None:
+        spec = runner_pools.load_pools()["linux_4"]
+        tier = "cmux-linux-4vcpu"
+        spec["members"].insert(1, tier)
+        self.assertEqual(runner_pools.spec_problems({"linux_4": spec}), [
+            f"pools.linux_4: {tier} identifies a size; an ephemeral_only pool's jobs need a fresh machine",
+        ])
+        self.assertIn(tier, runner_pools.load_pools()["linux"]["members"])
 
     def test_the_owned_linux_vm_pool_leads_with_the_fleet_and_overflows_to_blacksmith(self) -> None:
         # Leo, 2026-11-19: "dont we have linux vms set up on everybody yet? we shuold" ... "on the fleet".
