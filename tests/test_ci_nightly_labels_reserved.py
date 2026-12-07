@@ -83,6 +83,9 @@ NAMED_FILE_EXEMPTIONS: dict[tuple[str, str], str] = {
     # ci.yml's `changes` names the file only as a changed-path case pattern that sets remote_daemon=true; no step
     # runs or reads it, and nightly.yml has no PR or merge-queue trigger.
     ("ci.yml", ".github/workflows/nightly.yml"): "a changed-path pattern in `changes`; nothing runs or reads it",
+    # actionlint's self-hosted label list names every reserved label so the bare ones lint; pr-router.yml's `route`
+    # and `compile-preflight` only list it in their sparse-checkout paths, and no step writes an output from it.
+    ("pr-router.yml", ".github/actionlint.yaml"): "a sparse-checkout path; actionlint's label list, never an output",
 }
 
 

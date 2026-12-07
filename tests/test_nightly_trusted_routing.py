@@ -88,9 +88,12 @@ JIT_ARM_JOBS = frozenset({'sentry-dsyms-nightly', 'sign-release-notes', 'publish
 
 
 def hosted_route(name: str, attempt: object) -> str:
-    """The label a hosted tail or loop job resolves to on a manaflow-ai run at `attempt`: the JIT label on every
-    attempt (GitHub-hosted Ubuntu starts nothing in manaflow-ai)."""
-    return JIT_LABEL
+    """The label a hosted tail or loop job resolves to on a manaflow-ai run at `attempt`: the nightly's reserved Linux
+    label on every attempt. GitHub-hosted Ubuntu starts nothing in manaflow-ai, and since #75351 (2026-12-06) the
+    `nightly-jit-runs-on` anchor names RESERVED_LINUX: only GCP VMs serve the JIT label, offline under the cost
+    ceiling, while the owned elastic runners serve RESERVED_LINUX, which no PR job may name either
+    (tests/test_ci_nightly_labels_reserved.py)."""
+    return RESERVED_LINUX
 
 
 # No hosted preflight: runner-preflight runs on the nightly-only pool since 2026-11-18
@@ -136,6 +139,8 @@ OWNED_SECRET_JOBS = {
     'publish-nightly': "release and feed credentials in the push run; the signer's label",
     'nightly-next-pkg': "the .pkg's Installer identity (RFD 0134 cut 2, #54859); the signer's label, after publish",
     'republish-nightly-deltas': "the nightly's reserved Linux label on every track (RESERVED_LINUX_CONTROLS)",
+    'shadow-release-publisher': "the nightly-next R2 keys for the shadow feed (RFD 0217 part 6, #75046); nightly-next "
+                                "only, on the NIGHTLY's own Linux label cmux-need-secret-nightly",
 }
 # Parser anchors: a regression in holds_secret that empties the derived sets would empty the checks with them.
 SECRET_ANCHORS = {'decide', 'build-sign-notarize-nightly', 'publish-nightly', 'publish-nightly-next-github'}
@@ -145,10 +150,20 @@ CONTROL_ANCHORS = {'decide', 'route-visual-gate-nightly', 'attest-nightly-remote
 def runs_on_text(job, name=''):
     """A job's runs-on as written, one line per matrix cell (workflow_jobs.runs_on_cells; '' when it has none). A
     matrix runner nothing resolves fails the caller: it is never read as the raw string."""
-    cells = workflow_jobs.runs_on_cells(job)
+    cells = audited_cells(job, name)
     if cells is None:
         raise AssertionError(f'{name or job}: runs-on has a matrix value nothing resolves')
     return '\n'.join(cells)
+
+
+def audited_cells(job, name=''):
+    """workflow_jobs.runs_on_cells, or, for a job whose matrix workflow_jobs.audited_matrix names (nightly.yml's
+    macos-matrix-vm legs: runner-preflight routes each, tests/test_nightly_runner_preflight.py checks it), its runs-on
+    as written, so every check still reads that text; None for any other matrix nothing resolves."""
+    cells = workflow_jobs.runs_on_cells(job)
+    if cells is None and name and workflow_jobs.audited_matrix('nightly.yml', name):
+        return [str(job.get('runs-on'))]
+    return cells
 
 
 def holds_credential(job):
@@ -172,7 +187,7 @@ def linux_routes(doc):
     """(job, its body, one matrix cell's runs-on) for each cell whose route can name Ubuntu and no macOS label
     (workflow_jobs.runs_on_cells). A job whose matrix runner nothing resolves fails here: it may be either."""
     for name, job in workflow_jobs.jobs(doc).items():
-        cells = workflow_jobs.runs_on_cells(job)
+        cells = audited_cells(job, name)
         if cells is None:
             raise AssertionError(f'{name}: runs-on has a matrix value nothing resolves')
         for cell in cells:
@@ -652,17 +667,17 @@ class NightlyTrustedRouting(unittest.TestCase):
                         allowed = ({hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
                                    else {CMUX_LINUX} if name in CMUX_LINUX_JOBS
                                    else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS
-                                   else OUR_LABELS - {HOSTED} | {JIT_LABEL} if name in NIGHTLY_NEXT_ONLY_OWNED
+                                   else OUR_LABELS - {HOSTED} | {RESERVED_LINUX} if name in NIGHTLY_NEXT_ONLY_OWNED
                                    else OUR_LABELS - {HOSTED})
                         with self.subTest(job=name, runner=runner, attempt=attempt, primary=primary):
                             self.assertIn(evaluate(parse_expression(source), context), allowed)
                         if name in NIGHTLY_NEXT_ONLY_OWNED:
-                            # Classic (main) and RC runs: the JIT nightly label, so their rate-limit waits never
-                            # hold the signer.
+                            # Classic (main) and RC runs: the nightly's reserved Linux label (the JIT label until
+                            # #75351), so their rate-limit waits never hold the signer.
                             for ref in ('refs/heads/main', 'refs/heads/rc/1.2'):
                                 with self.subTest(job=name, runner=runner, attempt=attempt, primary=primary, ref=ref):
                                     self.assertEqual(evaluate(parse_expression(source), {
-                                        **context, 'github.ref': ref, 'needs.decide.outputs.track': 'nightly'}), JIT_LABEL)
+                                        **context, 'github.ref': ref, 'needs.decide.outputs.track': 'nightly'}), RESERVED_LINUX)
         self.assertGreater(checked, 20)
 
     def test_visual_gate_only_reads_public_cache_on_the_session_runner(self):
