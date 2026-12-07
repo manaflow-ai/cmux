@@ -2508,7 +2508,12 @@ print(f"MOBILEBENCH video-start t={t0:.3f} source=launch")
     ffmpeg_bin="$(command -v ffmpeg || true)"
     [[ -n "$ffmpeg_bin" || ! -x /opt/homebrew/bin/ffmpeg ]] || ffmpeg_bin=/opt/homebrew/bin/ffmpeg
     if [[ -s "$out/ui-video.mp4" && -n "$ffmpeg_bin" ]]; then
-      if "$ffmpeg_bin" -v error -y -i "$out/ui-video.mp4" -vf "scale=540:-2" -c:v libx264 -preset veryfast \
+      # Threads at the step's granted cores (CMUX_CI_CPU_BUDGET, from the fleet worker), not one per host core: the
+      # simulator cores budget does not count this encode. Same cap in flicker-check.py's decode.
+      video_threads="${CMUX_CI_CPU_BUDGET:-0}"
+      [[ "$video_threads" =~ ^[1-9][0-9]*$ ]] || video_threads="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+      if "$ffmpeg_bin" -v error -y -threads "$video_threads" -i "$out/ui-video.mp4" -filter_threads 1 \
+          -vf "scale=540:-2" -c:v libx264 -preset veryfast -threads "$video_threads" \
           -crf 30 -pix_fmt yuv420p -an -movflags +faststart "$out/ui-video-small.mp4" </dev/null; then
         note "- UI test video, small copy: ui-video-small.mp4 ($(du -h "$out/ui-video-small.mp4" | cut -f1))"
       else
