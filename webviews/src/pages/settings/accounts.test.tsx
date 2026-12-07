@@ -223,7 +223,9 @@ test("a cmux sign-in in progress offers Open in Browser and Cancel", async () =>
   expect(row().querySelector(".row-title")?.textContent).toBe("Signing in…");
   expect(row().hasAttribute("data-busy")).toBe(true);
   expect(row().querySelector(".accounts-status")).toBeNull();
-  expect(row().textContent).toContain("Finish signing in in your browser");
+  expect(row().querySelector(".row-label .row-help")?.textContent).toBe("Finish signing in in your browser.");
+  expect(row().querySelector(".accounts-body")).toBeNull();
+  expect(row().querySelector('[data-account-button="cmux.cancelSignIn"]')?.hasAttribute("data-danger")).toBe(true);
   await act(async () =>
     row().querySelector<HTMLButtonElement>('[data-account-button="cmux.continueInBrowser"]')!.click(),
   );

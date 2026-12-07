@@ -7,6 +7,7 @@ import { useSettingsSelector, useStore } from "../context";
 import type { SettingsState } from "../store";
 import { Select } from "../editors/Select";
 import type { AccountsButton, AccountsCmux, AccountsTeams } from "../ops";
+import { t } from "../strings";
 import { TeamsGroup } from "./AccountsTeams";
 import { GitHubAccountsCard } from "./GitHubAccountsCard";
 import { TeamAgentKeysCard } from "./TeamAgentKeysCard";
@@ -167,9 +168,12 @@ function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
   const displayTitle = signedOut
     ? cmux.busy
       ? cmux.status || "Signing in…"
-      : "Not signed in"
+      : t("settingsWindow.harnesses.notAuthenticated")
     : name || detail || cmux.title;
-  const subtitle = !signedOut && name && detail && detail !== name ? detail : null;
+  const detailLine = !signedOut && name && detail && detail !== name ? detail : null;
+  const noteLine = signedOut && cmux.busy && cmux.note ? t("settingsWindow.models.waiting.browser") : cmux.note;
+  const subtitle = detailLine ?? noteLine;
+  const trailingNote = detailLine ? noteLine : null;
   return (
     <div
       className="row accounts-row"
@@ -195,6 +199,11 @@ function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
             )}
           </div>
           {subtitle && <div className="row-help">{subtitle}</div>}
+          {!trailingNote && cmux.error && (
+            <div className="row-error" data-outcome="danger">
+              {cmux.error}
+            </div>
+          )}
         </div>
         {cmux.buttons.length > 0 && (
           <div className="row-control accounts-buttons">
@@ -202,9 +211,9 @@ function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
           </div>
         )}
       </div>
-      {(cmux.note || cmux.error) && (
+      {trailingNote && (
         <div className="accounts-body accounts-body-flush">
-          {cmux.note && <div className="row-help">{cmux.note}</div>}
+          <div className="row-help">{trailingNote}</div>
           {cmux.error && (
             <div className="row-error" data-outcome="danger">
               {cmux.error}
@@ -219,13 +228,14 @@ function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
 function Buttons({ buttons, onRun }: { buttons: AccountsButton[]; onRun: (id: string) => void }) {
   return buttons.map((button) => {
     const primary = button.id === "cmux.signIn";
+    const danger = button.destructive || button.id === "cmux.cancelSignIn";
     return (
       <Button
-        danger={button.destructive}
+        danger={danger}
         variant={primary ? "solid" : "subtle"}
         type="button"
         key={button.id}
-        className={button.destructive ? "button danger" : primary ? "button accounts-primary-btn" : "button"}
+        className={danger ? "button danger" : primary ? "button accounts-primary-btn" : "button"}
         disabled={button.disabled}
         data-account-button={button.id}
         onClick={() => onRun(button.id)}
