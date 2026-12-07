@@ -672,7 +672,7 @@ class Arm:
                 made_ws.extend(str(r) for r in reply.get("created") or [] if str(r).startswith("ws_"))
                 return reply
             row = {"create": self.one_action(f"structure {name} create", make, rounds)}
-            if close:
+            if close and not row["create"].get("error"):  # nothing was made: a close would take the bench pane itself
                 row["close"] = self.one_action(f"structure {name} close", lambda i, close=close: self.act(close), rounds)
             for ref in made_ws:
                 self.act("goToWorkspace", workspace=ref)
