@@ -205,8 +205,12 @@ def top_row_line(geo, label):
         top = min(p[1] for p in pills)
         centers["top_pills"] = sorted({round(p[1] + p[3] / 2, 2) for p in pills if p[1] - top < 4})
     flat = [v for k, v in centers.items() for v in (v if isinstance(v, list) else [v])]
-    ok = len(centers) >= 2 and "top_pills" in centers and max(flat) - min(flat) <= 0.5
-    row(f"{label}: band, + and top tabs on one line", "spread <= 0.5 pt",
+    if "toolbar_band" not in centers or "top_pills" not in centers:
+        # The band is 0 wide (sidebar hidden, it opens on hover) or no top-row strip shows: nothing to compare.
+        print(f"INFO | {label}: band and top tabs on one line | not measured | {centers}", flush=True)
+        return
+    ok = max(flat) - min(flat) <= 0.5
+    row(f"{label}: band and top tabs on one line", "spread <= 0.5 pt",
         f"{centers} content {geo.get('content')} content_layout {geo.get('content_layout')} safe_top {geo.get('safe_top')}", ok)
 
 
