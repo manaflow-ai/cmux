@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47750034526",
+  "recorded_at": "2026-12-07T04:49:59Z",
+  "reason": "cmux-tui 4b6c7aac64ed changes the image's cmux-tui (pinned 378a26df8216)",
+  "dry_run": false,
+  "cmux_tui": "4b6c7aac64edd0b4e3ab45a7aa2ef48899c0c072",
+  "fixes": [
+    {
+      "sha": "7b1eb299bf04ccc7b2e773954b2da37dff53de63",
+      "mergedAt": "2026-12-07T04:12:11Z",
+      "subject": "cmux-tui-core: agent-transfer receive keeps the acpmux starter's error (#31209) (#45449)"
+    },
+    {
+      "sha": "6a9de3880775688d94ba64afe4cbff24eafe0187",
+      "mergedAt": "2026-12-06T20:06:16-08:00",
+      "subject": "persisted-formats: register four webviews storage keys and the cmux-tui project cache (#76100)"
+    },
+    {
+      "sha": "89e2c06fb76f065a0a8bfbae8fd767f307e9d63c",
+      "mergedAt": "2026-12-06T19:46:42-08:00",
+      "subject": "base red: daemon-takeover-v1 is an optional daemon capability (catalog entry from #75717) (#76272)"
+    },
+    {
+      "sha": "c7e00eb52b0630d1901c5aa33b407870c671f3df",
+      "mergedAt": "2026-12-06T19:35:22-08:00",
+      "subject": "Diff viewer: remove the Brief row and its acpmux review_brief (#76250)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-07T04:49:59Z",
+    "snapshot_id": "sh-22e80f772307451e82142a4cefbd0176",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47750034526): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5d48f2cf51fc9399afa9e5b19215203be2fef8c6",
+    "image": "cloud-native-auto-4b6c7aac-47750034526-1",
+    "revision": "ci-47750034526-1",
+    "at": "2026-12-07T04:49:59Z"
+  },
+  "rolled_back": false
+}
