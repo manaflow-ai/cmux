@@ -3676,6 +3676,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/hub/fleet/*",
   "cmux-tui/crates/acpmux/src/hub/handoff/*",
   "cmux-tui/crates/acpmux/src/hub/hosts/*",
+  "cmux-tui/crates/acpmux/src/hub/idle/*",
   "cmux-tui/crates/acpmux/src/hub/journal_restore/*",
   "cmux-tui/crates/acpmux/src/hub/ledger/*",
   "cmux-tui/crates/acpmux/src/hub/mcp_connect/*",

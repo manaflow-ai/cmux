@@ -9,7 +9,7 @@ use super::super::*;
 
 /// At most one `cloud_wake` ask per `cloud-v2` chat in this window (matches `cloudV2TypeWake.ts`).
 const CLOUD_V2_WAKE_EVERY_NS: u64 = 30 * 1_000_000_000;
-/// Bound on the background `cloud_wake` RPC so `session.harness_use` can never be held indefinitely.
+// timeout: best-effort wake hint; bounds how long `session.harness_use` can be held.
 const CLOUD_V2_WAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Hub {
