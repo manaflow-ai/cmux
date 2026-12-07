@@ -430,8 +430,11 @@ impl Mux {
             }
         }
         let mut projected = state.clone();
-        let (runtime, removed, _) =
+        let (runtime, removed, split_index_changed) =
             remove_terminal_content_from_state(self, &mut projected, terminal_public_id);
+        if split_index_changed {
+            Self::reindex_workspaces_after_close(state, &mut projected, &changed_screens);
+        }
         if let Some(runtime) = runtime.as_ref() {
             let host = self
                 .resource_terminal_host_identity(runtime)
@@ -902,16 +905,22 @@ impl Mux {
             } else {
                 split_index_changed = true;
             }
-        } else if let Some(emptied) = self.close_emptied_workspaces_for_resource_close_locked(
-            registry,
-            state,
-            &mut projected,
-            notifications,
-            close_emptied_workspaces,
-        )? {
-            (delta, changed_screens, workspace_was_active) =
-                (emptied.delta, emptied.changed_screens, emptied.was_active);
-            workspace_close = Some(emptied.close);
+        } else {
+            if split_index_changed {
+                Self::reindex_workspaces_after_close(state, &mut projected, &changed_screens);
+                split_index_changed = false;
+            }
+            if let Some(emptied) = self.close_emptied_workspaces_for_resource_close_locked(
+                registry,
+                state,
+                &mut projected,
+                notifications,
+                close_emptied_workspaces,
+            )? {
+                (delta, changed_screens, workspace_was_active) =
+                    (emptied.delta, emptied.changed_screens, emptied.was_active);
+                workspace_close = Some(emptied.close);
+            }
         }
         if split_index_changed {
             Self::rebuild_split_screen_index(&mut projected);

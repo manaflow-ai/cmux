@@ -170,6 +170,7 @@ impl Mux {
             .collect::<Vec<_>>();
         let mut closed = Vec::new();
         let mut was_active = false;
+        let mut needs_full_rebuild = false;
         for (index, workspace) in emptied {
             let home = registry
                 .read_state(|connection| {
@@ -179,8 +180,14 @@ impl Mux {
             if home {
                 continue;
             }
+            let current_index = projected.workspace_index(workspace.id);
             was_active |=
                 self.remove_workspace_for_close(registry, projected, workspace.id, &workspace.key)?;
+            if let Some(current_index) = current_index {
+                forget_closed_workspace_indexes(projected, workspace, current_index);
+            } else {
+                needs_full_rebuild = true;
+            }
             closed.push((index, workspace));
         }
         let Some(&(index, first)) = closed.first() else { return Ok(None) };
@@ -192,7 +199,9 @@ impl Mux {
             .iter()
             .flat_map(|(_, workspace)| workspace.screens.iter().map(|screen| screen.id))
             .collect();
-        Self::rebuild_split_screen_index(projected);
+        if needs_full_rebuild {
+            Self::rebuild_split_screen_index(projected);
+        }
         Ok(Some(EmptiedWorkspaceClose {
             close: self.workspace_close_record(projected, first.id, &first.key, index),
             delta,

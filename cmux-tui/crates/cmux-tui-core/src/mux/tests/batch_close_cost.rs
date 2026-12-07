@@ -176,8 +176,16 @@ fn close_tabs_pane_and_surface_cost_is_flat_at_60_vs_826_workspaces() {
         assert_eq!(large.full_projections, 0, "{name} at 826 ran full projection");
         assert_eq!(small.scope_fallbacks, 0, "{name} at 60 escaped scope");
         assert_eq!(large.scope_fallbacks, 0, "{name} at 826 escaped scope");
-        assert_eq!(small.index_rebuild, 0, "{name} at 60 rebuilt all indexes");
-        assert_eq!(large.index_rebuild, 0, "{name} at 826 rebuilt all indexes");
+        assert!(
+            small.index_rebuild <= 1,
+            "{name} at 60 rebuilt more than 1 workspace: {}",
+            small.index_rebuild
+        );
+        assert_eq!(
+            large.index_rebuild, small.index_rebuild,
+            "{name} index_rebuild grew with session: 60={} 826={}",
+            small.index_rebuild, large.index_rebuild
+        );
         assert_eq!(
             large.workspaces_projected, small.workspaces_projected,
             "{name} workspaces_projected grew with session: 60={} 826={}",
@@ -230,6 +238,33 @@ fn scoped_batch_and_surface_closes_match_full_projection() {
     });
     let mutation2 = WorkspaceMutation::daemon("crosscheck-cascade", "test").unwrap();
     mux.close_tabs(vec![last_tab_of_ws7], true, &mutation2).unwrap();
+
+    // Incremental O(1) reindex must match a full `rebuild_split_screen_index` bit-for-bit.
+    mux.with_state(|state| {
+        let mut rebuilt = state.clone();
+        Mux::rebuild_split_screen_index(&mut rebuilt);
+        assert_eq!(state.split_screens, rebuilt.split_screens, "split_screens drifted after close");
+        assert_eq!(
+            state.resource_indexes.workspaces, rebuilt.resource_indexes.workspaces,
+            "workspaces index drifted"
+        );
+        assert_eq!(
+            state.resource_indexes.screens, rebuilt.resource_indexes.screens,
+            "screens index drifted"
+        );
+        assert_eq!(
+            state.resource_indexes.panes, rebuilt.resource_indexes.panes,
+            "panes index drifted"
+        );
+        assert_eq!(
+            state.resource_indexes.splits, rebuilt.resource_indexes.splits,
+            "splits index drifted"
+        );
+        assert_eq!(
+            state.resource_indexes.tabs, rebuilt.resource_indexes.tabs,
+            "tabs index drifted"
+        );
+    });
 
     let after = mux.resource_projection_stats();
     assert_eq!(after.crosscheck_mismatches, 0, "scoped close differed from full projection");

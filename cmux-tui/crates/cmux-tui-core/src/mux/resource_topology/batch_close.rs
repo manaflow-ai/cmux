@@ -497,7 +497,7 @@ impl Mux {
             );
         }
         if split_index_changed {
-            Self::rebuild_split_screen_index(&mut projected);
+            Self::reindex_workspaces_after_close(state, &mut projected, &changed_screens);
         }
         let mut selection_resync = selection_before != active_tree_selection(&projected);
         let emptied = self.close_emptied_workspaces_with_locked(
