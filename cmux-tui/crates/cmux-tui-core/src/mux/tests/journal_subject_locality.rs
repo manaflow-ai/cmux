@@ -142,7 +142,7 @@ fn a_commit_writes_no_page_for_each_subject_its_record_names() {
         .collect();
     drop(reader);
     mux.shutdown();
-    let _ = fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&root);
 
     assert!(!wanted.is_empty(), "control: no measured record names the subject");
     assert_eq!(
