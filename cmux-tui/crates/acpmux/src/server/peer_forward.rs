@@ -186,6 +186,7 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
 /// (`_acpmux/transfer_*`) and everything that is about this daemon's record of the chat (kill,
 /// delete, archive, rename, fork) stay here, answered as before.
 const MOVED_FORWARDED: &[&str] = &[
+    method::ACP_TRUST_GET,
     method::SESSION_PROMPT,
     method::SESSION_CANCEL,
     method::SESSION_LOAD,
@@ -362,6 +363,12 @@ pub(super) fn trust_peer<'a>(m: &str, params: &'a Value) -> Result<Option<&'a st
     Ok(Some(peer))
 }
 
+pub(super) fn moved_trust_session(hub: &Hub, params: &Value) -> bool {
+    session_key(params).is_ok_and(|key| {
+        hub.resolve(key).is_ok_and(|session| session.read_meta(|meta| meta.moved_to.is_some()))
+    })
+}
+
 fn trust_route_changed() -> RpcError {
     RpcError::not_found("the chat's folder trust route changed")
         .with_data(json!({"reason": "trust.route_changed"}))
@@ -379,8 +386,7 @@ pub(super) fn explicit_trust_target(
             .peer_by_name(name)
             .ok_or_else(|| RpcError::not_found(format!("no peer {name:?}")));
     };
-    if hub.resolve(id).is_err()
-        && let Some((peer, owner_id, _)) = hub.resolve_remote(id)
+    if let Some((peer, owner_id, _, _)) = hub.remote_or_moved_for(id, |_| true)
         && owner_id == id
         && peer.name == name
     {
@@ -579,12 +585,20 @@ async fn forward_inner(
         }
         return Ok(Some(result));
     }
-    // Trust answers for a remote session belong to the daemon that owns it.
+    // Trust follows the chat for a read. A decision for a moved chat must confirm its peer.
     if matches!(m, method::ACP_TRUST_GET | method::ACP_TRUST_SET)
         && let Ok(key) = session_key(params)
-        && hub.resolve(key).is_err()
-        && let Some((peer, id, _)) = hub.resolve_remote(key)
+        && let Some((peer, id, _, moved)) = hub.remote_or_moved_for(key, |_| true)
     {
+        let hops = moved_hops(params);
+        if moved {
+            if m == method::ACP_TRUST_SET || hops >= crate::hub::MAX_MOVES_FOLLOWED {
+                return Err(trust_route_changed());
+            }
+            if !peer.ready() {
+                return Err(peer.unreachable_error());
+            }
+        }
         if super::trust_gate::gated(conn.origin, params) && !peer.supports_trust_gate() {
             return Err(super::trust_gate::peer_unsupported(&peer.name));
         }
@@ -593,6 +607,12 @@ async fn forward_inner(
             object.insert("sessionId".into(), Value::String(id));
         }
         super::remote_guard::mark_forwarded(conn.origin, conn.auth, params, &mut forwarded);
+        if moved {
+            crate::hub::merge_mux_meta(
+                &mut forwarded,
+                json!({crate::hub::MOVED_HOPS_FIELD: hops + 1}),
+            );
+        }
         super::remote_guard::attest_person(
             &mut forwarded,
             super::requests::person_admitted(conn, params),
@@ -602,6 +622,11 @@ async fn forward_inner(
             object.insert("peer".into(), Value::String(peer.name.clone()));
         }
         return Ok(Some(result));
+    }
+    if matches!(m, method::ACP_TRUST_GET | method::ACP_TRUST_SET)
+        && moved_trust_session(hub, params)
+    {
+        return Err(trust_route_changed());
     }
     // A session that lives on a peer: forward the whole request there.
     if !SESSION_SCOPED_EXCLUDED.contains(&m)
