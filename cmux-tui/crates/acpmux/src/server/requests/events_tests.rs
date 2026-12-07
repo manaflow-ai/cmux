@@ -451,15 +451,15 @@ fn a_page_joins_a_streamed_replys_chunks_and_holds_the_turns_before_it() {
     let long_prompt =
         append("mux", "user_message", json!({"turnId": "long", "text": "write it all"}));
     append("in", "agent_thought_chunk", chunk("agent_thought_chunk", "First "));
-    append("in", "agent_thought_chunk", chunk("agent_thought_chunk", "the plan."));
-    let first_word = seq + 1;
+    let first_word =
+        append("in", "agent_thought_chunk", chunk("agent_thought_chunk", "the plan.")) + 1;
     let mut answer = String::new();
+    let mut last_word = 0;
     for word in 0..3_000 {
         let text = if word % 40 == 39 { "end.\n\n".to_owned() } else { format!("part {word} ") };
         answer += &text;
-        append("in", "agent_message_chunk", chunk("agent_message_chunk", &text));
+        last_word = append("in", "agent_message_chunk", chunk("agent_message_chunk", &text));
     }
-    let last_word = seq;
     append("mux", "turn_result", json!({"turnId": "long", "status": "completed"}));
     let short_prompt = append("mux", "user_message", json!({"turnId": "short", "text": "vgg"}));
     append("in", "agent_message_chunk", chunk("agent_message_chunk", "Done."));
