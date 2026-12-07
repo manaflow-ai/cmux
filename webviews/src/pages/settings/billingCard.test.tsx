@@ -311,3 +311,23 @@ test("Upgrade names the next plan, and leads only when something is running low"
   expect(upgrade).not.toBeNull();
   models.unmount();
 });
+
+test("a summary that names no upgrade takes the one the account's usage names", async () => {
+  const page = await renderCard(<BillingCard />, {
+    setup: (provider) => {
+      const billing = structuredClone(mockBilling.inferenceCredits);
+      billing.upgrade_plan = null;
+      billing.account_usage!.plan.upgrade_to = "next_pro";
+      provider.billing = billing;
+    },
+  });
+  const upgrade = card(page.container)!.querySelector<HTMLElement>('[data-billing-action="upgrade"]')!;
+  expect(upgrade.textContent).toBe("Upgrade to cmux NEXT Pro");
+  await act(async () => upgrade.click());
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(page.provider.actionsRun.at(-1)).toEqual({
+    action: "palette.pro.upgrade",
+    args: { plan: "next_pro", source: "settings" },
+  });
+  page.unmount();
+});

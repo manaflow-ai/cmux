@@ -249,9 +249,13 @@ export function BillingCardView({
   const runningLow =
     summary.meters.some((meter) => meter.state === "over" || meter.state === "near") ||
     (summary.account_usage?.bars ?? []).some((bar) => !bar.member && bar.limit > 0 && bar.used / bar.limit >= 0.8);
+  // The plan that lifts the limits: the summary's, else the one the account's own usage names (the plan whose
+  // included usage the rows below draw), so a plan with a way up always has its button.
+  const usageUpgrade = summary.account_usage?.plan.upgrade_to;
+  const upgradePlan = summary.upgrade_plan ?? (isCloudPlanId(usageUpgrade) ? usageUpgrade : null);
   // The button names the plan it leads to where the page knows it ("Upgrade to cmux NEXT Pro").
-  const upgradeLabel = isCloudPlanId(summary.upgrade_plan)
-    ? p("cloudStart.sizeLocked.upgrade", { plan: CLOUD_PLANS[summary.upgrade_plan].name })
+  const upgradeLabel = isCloudPlanId(upgradePlan)
+    ? p("cloudStart.sizeLocked.upgrade", { plan: CLOUD_PLANS[upgradePlan].name })
     : t("settingsPage.billing.upgrade");
   return (
     <section
@@ -283,14 +287,14 @@ export function BillingCardView({
                   {t("settingsPage.billing.choosePlan")}
                 </Button>
               )}
-              {summary.has_plan && summary.upgrade_plan && onUpgrade && (
+              {summary.has_plan && upgradePlan && onUpgrade && (
                 <Button
                   size="sm"
                   variant={runningLow ? "solid" : "subtle"}
                   data-billing-action="upgrade"
                   {...(runningLow ? { "data-billing-nudge": "" } : {})}
                   disabled={busy}
-                  onClick={() => onUpgrade(summary.upgrade_plan!)}
+                  onClick={() => onUpgrade(upgradePlan)}
                 >
                   {upgradeLabel}
                 </Button>
