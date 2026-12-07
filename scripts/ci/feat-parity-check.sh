@@ -615,13 +615,8 @@ if [[ "$mode" == land-gates ]]; then
     finish
   fi
   lg_run() {
-    local rc=0 summary="$lg_dir/step-summary"
-    (cd "$tree" && GITHUB_STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-$summary}" \
-      python3 scripts/ci/ci_steps.py run --job linux --paths-file "$lg_dir/changed" --only "$steps") || rc=$?
-    # Fleet logs have no Actions summary pane.
-    if [[ -f "$summary" ]]; then
-      cat "$summary" || true
-    fi
+    local rc=0
+    (cd "$tree" && python3 scripts/ci/ci_steps.py run --job linux --paths-file "$lg_dir/changed" --only "$steps") || rc=$?
     # ci/run exits 1 for a blocking step's red; any other code is the runner's own fault, not a verdict.
     [[ "$rc" -eq 0 || "$rc" -eq 1 ]] || rc=3
     return "$rc"
