@@ -208,6 +208,9 @@ class FakeGitHub:
     workflows: dict[int, int] = {}
 
     def log(self, repo, job):
+        if isinstance(job.get("legs"), list):  # as GitHub.log: a split base check's legs (joined_legs)
+            job["leg_logs"] = [self.log(repo, leg) for leg in job["legs"]]
+            return "\n".join(job["leg_logs"])
         return frame_legacy(job, self.logs[job["id"]])
 
 
@@ -4444,6 +4447,51 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
         with self.assertRaisesRegex(excuse.Refused, "pass or do not run on feat-cmux-next run 40: .*webkit > send"):
             self.judge(gh)
 
+    def split_base(self, head, reds, running=()):
+        def leg_log(leg, fails):  # each red under the step that prints it on the head (linux_log's order)
+            steps = {SINGLE_SIZE: "security-holes", PERSISTED: "persisted-formats"}
+            runs = [line for fail in fails for line in (fail, "Ran 10 tests in 0.100s", "FAILED (failures=1)")]
+            return log(leg, LINUX_STEP, *runs, *(f"##[error]step {steps[fail]} exited 1; see its log group"
+                                                 for fail in fails), "##[error]Process completed with exit code 1.")
+
+        """'base linux' as four legs 'base linux (I/4)' (2026-12-06): leg I is red on REDS[I] (a tuple of test
+        lines), green when it has none, still running when I is in RUNNING."""
+        gh = PipelineLinuxBaseGitHub(head=head)
+        del gh.jobs[4], gh.logs[4]
+        for index in range(1, 5):
+            job_id, leg = 40 + index, f"{BASE_LINUX} ({index}/4)"
+            gh.jobs[job_id] = failed_job(job_id, 40, PUSHED_BASE_SHA, leg, LINUX_STEP)
+            gh.logs[job_id] = leg_log(leg, reds.get(index, ()))
+            if index in running:
+                gh.jobs[job_id].update(status="in_progress", conclusion=None)
+            elif not reds.get(index):
+                gh.jobs[job_id]["conclusion"] = "success"
+                for step in gh.jobs[job_id]["steps"]:
+                    step["conclusion"] = "success"
+        return gh
+
+    def test_a_red_in_any_split_leg_of_base_linux_is_the_bases(self):
+        # The base linux leg split in four (cmux-next-base-linux.yml): an exact match on 'base linux' found no check
+        # in any new run, and every 'pr pipeline / linux' red would be refused as having no base verdict.
+        self.assertTrue(excuse.leg_of("base linux (3/4)", BASE_LINUX))
+        self.assertFalse(excuse.leg_of("base linux (3/4) extra", BASE_LINUX))
+        self.assertFalse(excuse.leg_of("base linuxx (3/4)", BASE_LINUX))
+        self.assertIn(BASE_LINUX, excuse.SPLIT_BASE_CHECKS)
+        # the red is in leg 3, another red in leg 1: both legs' logs are the base's
+        text = self.judge(self.split_base((SINGLE_SIZE, PERSISTED), {1: (PERSISTED,), 3: (SINGLE_SIZE,)}))
+        self.assertIn(f"excused '{PIPELINE_LINUX}'", text)
+        self.assertIn("run 40", text)
+        # a red the legs do not share still blocks, by test
+        with self.assertRaisesRegex(excuse.Refused, "pass or do not run on feat-cmux-next run 40: "
+                                    "test_repo_registry_is_clean"):
+            self.judge(self.split_base((SINGLE_SIZE, PERSISTED), {3: (SINGLE_SIZE,)}))
+        # every leg green: the base is green, so the PR's red is its own
+        with self.assertRaisesRegex(excuse.Refused, "is not red on feat-cmux-next run 40 \\(success\\)"):
+            self.judge(self.split_base((SINGLE_SIZE,), {}))
+        # three legs green and one still running: no verdict yet from that run, never a green one
+        with self.assertRaisesRegex(excuse.Refused, "no feat-cmux-next run of its workflow has a verdict"):
+            self.judge(self.split_base((SINGLE_SIZE,), {}, running=(2,)))
+
     def test_a_green_base_linux_run_blocks(self):
         with self.assertRaisesRegex(excuse.Refused, "is not red on feat-cmux-next run 40 \\(success\\), workflow "
                                     "cmux-next-base-linux.yml"):
@@ -4474,9 +4522,14 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
                         text = text.replace("${{ matrix.%s }}" % key, str(value))
                     yield {**json.loads(text), "name": json.loads(text).get("name", job_id)}
 
+            # The check itself, or its shard legs 'CHECK (I/N)' (joined_legs), which run the same job.
             pushed_jobs = [leg for job_id, job in pushed["jobs"].items() for leg in legs(job_id, job)
-                           if leg["name"] == base_check]
-            self.assertEqual((len(callee_jobs), len(pushed_jobs)), (1, 1), (check, base_check))
+                           if excuse.leg_of(leg["name"], base_check)]
+            self.assertEqual(len(callee_jobs), 1, check)
+            self.assertTrue(pushed_jobs, base_check)
+            if len(pushed_jobs) > 1:
+                counts = {int(excuse.LEG_SHARD.fullmatch(leg["name"][len(base_check):]).group(2)) for leg in pushed_jobs}
+                self.assertEqual(counts, {len(pushed_jobs)}, base_check)
 
             def step_table_jobs(job):
                 # `ci/run run --job NAME`, or `--job "$VAR"` with VAR set in the step's env.
@@ -4488,7 +4541,8 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
 
             # The same ci/steps.toml job, run by ci/run, on both sides.
             self.assertTrue(step_table_jobs(callee_jobs[0]))
-            self.assertEqual(step_table_jobs(callee_jobs[0]), step_table_jobs(pushed_jobs[0]))
+            for leg in pushed_jobs:
+                self.assertEqual(step_table_jobs(callee_jobs[0]), step_table_jobs(leg))
             pushes = (pushed.get(True, pushed.get("on")) or {}).get("push") or {}
             self.assertIn(branch, pushes.get("branches") or [])
             pr_pushes = (pr.get(True, pr.get("on")) or {}).get("push") or {}
@@ -9834,6 +9888,40 @@ class WsCheckPerTest(unittest.TestCase):
         self.gh.verdict(self.gh.TIP, 2, {other: {"test_ws_deploy_swap.py": self.ws_deploy("test_old_releases_are_pruned")}},
                         seconds=", cpu 15.0 s, 17.9 s")
         with self.assertRaisesRegex(excuse.Refused, r"1 failure\(s\) not on main: .*test_place"):
+            self.judge()
+
+    def test_ws_checks_own_groupless_step_red_on_main_too_is_excused(self):
+        # 2026-12-06: leo-workspace#19851 was refused "no '##[group]ws-check: every committed JSON file parses ...'
+        # line before its result", while main 17ef48d6's own lane run failed the same step the same way. ws-check runs
+        # that step in its own process and prints no group, only this line (that run's log, verbatim):
+        step = "ws-check: every committed JSON file parses (machines/fleet-registry.json among them)"
+        real = ("ws-check step FAILED: ws-check: every committed JSON file parses (machines/fleet-registry.json among "
+                "them) [design/fanart-themes/rella-madoka/rella-madoka.json: Expecting value: line 1 column 1 (char 0)] "
+                "(exit 1, ran 0, skipped 0, gh calls 0, cpu 0.0 s, 0.0 s)")
+
+        def groupless(sha, run_id, bad):
+            self.gh.verdict(sha, run_id, {step: {bad: []}}, seconds=", cpu 0.0 s, 0.0 s")
+            log = self.gh.logs[run_id * 10 + 1].splitlines()
+            at = next(n for n, line in enumerate(log) if line.endswith(f"##[group]{step} [{bad}]"))
+            del log[at:at + 2]  # the group line and its ##[endgroup]: the step printed nothing between
+            self.gh.logs[run_id * 10 + 1] = "\n".join(log)
+            return self.gh.logs[run_id * 10 + 1]
+
+        bad = "design/fanart-themes/rella-madoka/rella-madoka.json: Expecting value: line 1 column 1 (char 0)"
+        head_log = groupless(HEAD, 1, bad)
+        groupless(self.gh.TIP, 2, bad)
+        self.assertIn(real.replace("ran 0", "ran 4"), head_log)
+        self.assertNotIn(f"group]{step}", head_log)
+        self.assertIn(f"excused 'ws-check': every failure on {HEAD[:12]} is red on main too", self.judge()[0])
+        # A file the head breaks that main does not is still the head's own.
+        groupless(HEAD, 1, "design/new.json: Expecting value: line 1 column 1 (char 0)")
+        with self.assertRaisesRegex(excuse.Refused, r"not on main"):
+            self.judge()
+        # Any other step with no group is still refused, as before.
+        self.gh.verdict(HEAD, 1, {self.RELAY: []})
+        self.gh.logs[11] = "\n".join(line for line in self.gh.logs[11].splitlines()
+                                     if not line.endswith(f"##[group]{self.RELAY}"))
+        with self.assertRaisesRegex(excuse.Refused, r"no '##\[group\]" + re.escape(self.RELAY) + "' line"):
             self.judge()
 
     def test_a_same_named_test_in_another_suite_does_not_excuse_it(self):
@@ -19260,6 +19348,10 @@ SCANNERS = {
     "failed_steps_log.step_owners": lambda f: (excuse.step_owners(f.job, f.log, **UNKNOWN),
                                               excuse.step_owners(f.job, f.flood, **UNKNOWN)),
     "failed_steps_log._live_red": lambda f: excuse._live_red(f.lines, 0, len(f.lines), opened=True),
+    # A step header the runner printed with secrets masked (`***`), fitted to the workflow's header: one `***` per
+    # log line, so the walk finds each part once; and the same with a last part that never fits.
+    "failed_steps_log._header_fits": lambda f: (excuse.steps_log._header_fits("***".join(f.raw), f.log, True),
+                                                excuse.steps_log._header_fits("***".join(f.raw) + "~", f.log, True)),
     "failed_steps_log._lead": lambda f: excuse.steps_log._lead(f.lines, f.raw, len(f.lines) - 1, 0),
     "failed_steps_log._one_to_one_starts": lambda f: excuse._one_to_one_starts(
         [s for s in f.job["steps"]], f.raw, f.lines, f.windows, excuse.STEP_NAMES_UNKNOWN),
@@ -20138,7 +20230,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
     # test_every_pull_request_workflow_is_classified until it is classified here or in excuse.GUARD_WORKFLOWS.
     NOT_GUARD_WORKFLOWS = {
         "product builds and tests (Swift, Rust, web, backend, cloud, iOS), whose reds read product code": (
-            "agent-turn-cloud.yml", "app-platform.yml", "auth-refresh-tests.yml", "backend-migrations.yml",
+            "app-platform.yml", "auth-refresh-tests.yml", "backend-migrations.yml",
             # The Billing lane (cmux#42867): billing web, DB and iOS package tests.
             "billing.yml",
             "backend.yml", "ci.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
@@ -20201,8 +20293,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "pr-router.yml",
             # Staging journeys, perf reports and the self-host chart, path-gated on the code they drive.
             "app-store-shelf.yml", "chat-open-perf-report.yml", "cloud-chief-machine.yml",
-            "cloud-fork-placement.yml", "cloud-resume-matrix.yml",
-            "cloud-wake-echo.yml", "executor-journey.yml", "helm-chart.yml",
+            "executor-journey.yml", "helm-chart.yml",
             "migrate-journey-pr.yml", "repro-capsule-journey.yml", "rfd0135-gates.yml", "runnable-link.yml", "tailnet-stable-node-move.yml",
             "vm-hassle.yml", "zero-to-going.yml",
             # RFD 0087 §9.3 two-owner forum run on staging (#69483), path-gated on its own script.
@@ -20215,15 +20306,12 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "pool-build-path.yml",
             # The degenerate lab (#57434): one job per daemon part, scale and load; a red is the product's panic.
             "cmux-next-degenerate-lab.yml",
-            # The Windows RD host's build (path-gated on its crates), as cmux-rd-windows.yml.
-            "cmux-rd-windows-host-build.yml",
             # cmux-shotdiff's self-check on real Chrome renders (#57873): reads the tool's own code.
             "shotdiff.yml",
             # The Make cmux Yours intro walk (#60998), path-gated on the onboarding page: a red is that page's.
             "intro-walk-check.yml",
             # Measurements of a product build on pull requests, not gates: iOS first connect on a hosted runner
-            # (#57443), the pause-policy A/B on staging (#54833), and the agent turn overhead bench, whose
-            # Linux build and Cloud run read the measured product ref (#agent-turn-cloud).
+            # (#57443) and the pause-policy A/B on staging (#54833).
             "ios-launch-tti-hosted.yml", "pause-ab.yml"),
         "bots, labels, receipts, comments and policy reads of the pull request or GitHub, not of the tree": (
             "classic-frozen-guard.yml", "labels-sync.yml",

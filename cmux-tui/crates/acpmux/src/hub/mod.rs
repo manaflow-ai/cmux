@@ -394,7 +394,6 @@ mod restore_writer;
 pub(crate) mod restricted;
 mod resume;
 mod retention;
-mod review_brief;
 pub(crate) mod review_queue;
 #[cfg(test)]
 mod review_queue_tests;
@@ -483,6 +482,7 @@ mod team_directory;
 pub use team_directory::{TeamView, view_of_book};
 mod best_of_n;
 pub(crate) mod cache_rebuild;
+mod chunk_join;
 mod team_information;
 mod team_sent;
 mod team_settings;
@@ -2153,7 +2153,7 @@ impl Hub {
         if let Ok(c) = hub.config.try_read() {
             hub.refresh_web_modes(&c);
         }
-        hub.recover_staged_replacements();
+        hub.recover_transfers_in();
         hub.watch_rehydrates();
         if loading {
             hub.logs_ready.send_replace(false);
