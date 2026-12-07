@@ -185,8 +185,8 @@ import Testing
     }
 
     /// A tick the timer had already handed to the queue when the sampler stopped (the switch off, or
-    /// the host changed): it made a task on a session that had just been ended, and that raises an
-    /// exception that ends the app. Now it does nothing.
+    /// the host changed) sends nothing. (It passes on the sampler before the guard too, on the iOS 27.2
+    /// simulator: a task made on an ended session fails there, it does not raise.)
     @Test func aTickThatRunsAfterTheSamplerStoppedSendsNothing() async throws {
         let collector = try Collector()
         defer { collector.listener.cancel() }

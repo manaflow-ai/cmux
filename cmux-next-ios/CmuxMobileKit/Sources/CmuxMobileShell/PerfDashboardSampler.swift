@@ -348,10 +348,11 @@ final class PerfDashboardCore: Sendable {
         session = URLSession(configuration: configuration)
     }
 
-    /// Ends the session on the queue, behind any sample that is running. Called from the main thread
-    /// it could end the session between a sample's start and its post: a task made on an ended session
-    /// raises an Objective-C exception, which ends the app (turning the switch off, or changing the
-    /// host, about one second in a thousand).
+    /// Ends the session on the queue, behind any sample that is running, so no post starts on an
+    /// ended session (the switch off, or the host changed, while a tick is between its start and its
+    /// post). URLSession has raised "Task created in a session that has been invalidated" for that;
+    /// on the iOS 27.2 simulator it does not (the task just fails, 2026-12-06), so this is a guard,
+    /// not the fix of a crash that was reproduced.
     func shutdown() {
         queue.async { [self] in
             state.withLock { $0.stopped = true }
