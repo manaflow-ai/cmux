@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 
 // Lawrence, 2026-12-06: "if i drag a file or image in to a chat gui input area, it must immediately
@@ -24,3 +25,37 @@ extension AgentPaneView {
         window.makeKeyAndOrderFront(nil)
     }
 }
+
+#if DEBUG
+extension AgentPaneView {
+    /// `debug.agent_pane drop_files` (`paths`): the files at `paths` dropped on the chat as a person's drag
+    /// from Finder lands, past AppKit's drag session (a scripted run on a capture Mac has no real pointer):
+    /// the host's half (the drop's record and ``takeKeysForDrop()``), then the page's (`dragenter`,
+    /// `dragover` and `drop` on the document with those files). Nil when it did, else why not.
+    public func debugDropFiles(paths: [String]) async -> String? {
+        let files = paths.map { URL(fileURLWithPath: $0) }
+        var named: [[String: String]] = []
+        for file in files {
+            guard let data = try? Data(blockingContentsOf: file) else { return "cannot read \(file.path)" }
+            named.append(["name": file.lastPathComponent, "bytes": data.base64EncodedString()])
+        }
+        model.transport.gestures.record()
+        model.droppedPaths.stash(files, kind: .drop)
+        model.droppedPaths.stashSource(files, items: files.count, claimed: nil, kind: .drop)
+        takeKeysForDrop()
+        let script = """
+        const transfer = new DataTransfer();
+        for (const f of files) {
+          const bytes = Uint8Array.from(atob(f.bytes), (c) => c.charCodeAt(0));
+          const type = f.name.endsWith(".png") ? "image/png" : f.name.endsWith(".txt") ? "text/plain" : "";
+          transfer.items.add(new File([bytes], f.name, { type }));
+        }
+        for (const type of ["dragenter", "dragover", "drop"])
+          document.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: 40, clientY: 40 }));
+        return transfer.files.length;
+        """
+        do { _ = try await callPageScript(script, arguments: ["files": named]) } catch { return "page drop failed: \(error)" }
+        return nil
+    }
+}
+#endif
