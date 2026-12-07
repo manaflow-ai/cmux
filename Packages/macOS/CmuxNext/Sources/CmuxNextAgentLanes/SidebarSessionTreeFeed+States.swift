@@ -1,4 +1,5 @@
 import CmuxNextAgentActivity
+import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextSidebar

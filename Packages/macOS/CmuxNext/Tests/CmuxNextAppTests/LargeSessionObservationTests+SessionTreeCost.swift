@@ -1,6 +1,7 @@
 @testable import CmuxNextAgentActivity
 @testable import CmuxNextAgentLanes
 import CmuxNextAgentPane
+import CmuxNextBridge
 import CmuxNextCompat
 @testable import CmuxNextDaemon
 import CmuxNextDesign
