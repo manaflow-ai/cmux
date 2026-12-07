@@ -199,6 +199,18 @@ class Sidebar:
             out["first"] = (last.get("diffs") or [])[:6]
         return out
 
+    def app_rss_mb(self):
+        """The bench app's resident memory now, MiB (`ps` of the PID the harness started); None when it cannot be read."""
+        import subprocess
+        pid = getattr(getattr(self.arm.bench, "process", None), "pid", None)
+        if not pid:
+            return None
+        try:
+            out = subprocess.run(["/bin/ps", "-o", "rss=", "-p", str(int(pid))], capture_output=True, text=True, check=False).stdout.strip()
+            return round(int(out) / 1024, 1) if out.isdigit() else None
+        except (OSError, ValueError):
+            return None
+
     def counters(self, reset=False):
         reply = self.call("debug.sidebar_perf", {"reset": reset})
         return {k: v for k, v in reply.items() if "@" not in k and number(v) is not None}
@@ -234,6 +246,7 @@ class Sidebar:
         if changed is not None:
             entry["changed"] = changed
         entry["check"] = self.check(settle)
+        entry["app_rss_mb"] = self.app_rss_mb()  # after the check: a run of scenarios that grows it names where
         if expect and not entry.get("not_exercised"):
             try:
                 failures = [f for f in (expect() or []) if f]
@@ -247,7 +260,7 @@ class Sidebar:
         self.arm.say(f"sidebar: {capability}/{name}: diffs {entry['check'].get('diffs')}"
                      f"{' EXPECT ' + str(entry.get('expect_failed'))[:160] if entry.get('expect_failed') else ''}"
                      f"{' (not exercised: ' + entry['not_exercised'][:80] + ')' if entry.get('not_exercised') else ''}"
-                     f", row_maps {entry['counts'].get('row_maps')}, main {entry['main_ms']} ms"
+                     f", row_maps {entry['counts'].get('row_maps')}, main {entry['main_ms']} ms, app {entry.get('app_rss_mb')} MiB"
                      + (f" FIRST {json.dumps(entry['check'].get('first'))[:400]}" if bad and entry['check'].get('first') else ""))
         return entry
 
