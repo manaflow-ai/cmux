@@ -146,6 +146,7 @@ import Testing
             var originXReports: [String] = []
             var wrapPointInfo = ""
             var firstWrapIdx: Int?
+            var preWrapSample = ""
 
             for (i, ch) in text.enumerated() {
                 if useKeyDown, let ev = NSEvent.keyEvent(
@@ -209,6 +210,9 @@ import Testing
                                 let chStr = charIdx < ns.length ? ns.substring(with: NSRange(location: charIdx, length: 1)) : "?"
                                 missingGlyphReports.append("i=\(i) g=\(g) ch='\(chStr)' rInClip=\(rInClip) clipW=\(tv.clip.bounds.width) lumaCache=\(lumaCache) lumaLayer=\(lumaLayer) fieldLayer=\(layerSummary(field.layer))")
                             }
+                            if preWrapSample.isEmpty && g == NSMaxRange(lastLineGlyphRange) - 1 && lastLineUsed.maxX > tc.size.width - 25 {
+                                preWrapSample = "preWrap@\(i) maxX=\(lastLineUsed.maxX)/\(tc.size.width) rInClip=\(rInClip) lumaCache=\(lumaCache) lumaLayer=\(lumaLayer) subs=\(field.subviews.map { "\(type(of: $0)):\($0.frame)" }) fieldLayer=\(layerSummary(field.layer))"
+                            }
                         }
                     }
                 }
@@ -217,7 +221,7 @@ import Testing
 
             let typesets = compose.heightTypesets - typesetsBefore
             let places = compose.textView.fullPlaces - placesBefore
-            lines.append("CASE \(label): \(wrapPointInfo) typesets=\(typesets) places=\(places) originX=\(originXReports) hMismatch=\(heightMismatchReports) missingGlyphs=\(missingGlyphReports)")
+            lines.append("CASE \(label): \(wrapPointInfo) \(preWrapSample) typesets=\(typesets) places=\(places) originX=\(originXReports) hMismatch=\(heightMismatchReports) missingGlyphs=\(missingGlyphReports)")
         }
 
         // 2. Reproduce ComposerTextWidthTests.zoomAndResizeKeepTheLinesInsideTheClip(0.85)
@@ -273,8 +277,40 @@ import Testing
             field.setSelectedRange(NSRange(location: (field.string as NSString).length, length: 0))
             rig.frame()
             measure("long10k")
+            // Also check one 8k-char single paragraph
+            let rig2 = try await HomeChatRig(history: 12, width: 700, height: 900)
+            defer { rig2.stop() }
+            let compose2 = try #require(rig2.view.controller.demo?.compose)
+            let field2 = compose2.textView.view
+            _ = rig2.window.makeFirstResponder(field2)
+            let paraSentence = "the chief reads your note and starts on the work in a new workspace "
+            let paraWords = "and then it reports back with what it found "
+            field2.insertText(String(repeating: paraSentence, count: 3), replacementRange: field2.selectedRange())
+            rig2.frame()
+            func measure2(_ label: String) {
+                let clock = ContinuousClock()
+                let p0 = compose2.textView.fullPlaces
+                let t0 = compose2.heightTypesets
+                var times: [Duration] = []
+                for c in paraWords {
+                    let s = clock.now
+                    field2.insertText(String(c), replacementRange: field2.selectedRange())
+                    rig2.window.contentView?.layoutSubtreeIfNeeded()
+                    rig2.window.displayIfNeeded()
+                    CATransaction.flush()
+                    times.append(clock.now - s)
+                }
+                let sorted = times.sorted()
+                lines.append("KEYCOST2 \(label): p50=\(sorted[sorted.count/2]) p90=\(sorted[sorted.count*9/10]) places=\(compose2.textView.fullPlaces - p0) typesets=\(compose2.heightTypesets - t0) wraps=\(compose2.textView.wrapsAtShownWidth)")
+            }
+            measure2("shortPara")
+            field2.insertText(String(repeating: paraSentence, count: 120), replacementRange: NSRange(location: 0, length: 0))
+            field2.setSelectedRange(NSRange(location: (field2.string as NSString).length, length: 0))
+            rig2.frame()
+            measure2("longPara8k")
         }
 
-        Issue.record("PROBE_REPORT:\n" + lines.joined(separator: "\n"))
+        let report = lines.joined(separator: "\n")
+        Issue.record("PROBE_REPORT:\n\(report)")
     }
 }
