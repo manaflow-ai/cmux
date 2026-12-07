@@ -115,6 +115,14 @@ pub fn says_connection_dropped(message: &str) -> bool {
         "gateway timeout",
         "upstream connect error",
         "request timed out",
+        // Cloud v2 bridge timeouts and transient outages (`cloud-ts/apps/cmux-bridge/src/bridge.ts`):
+        // "Cloud did not answer within 20 s (the chat's log). Try again.",
+        // "Cloud is not available right now", "Cloud is not reachable at ...",
+        // "This chat's machine did not answer. Try again in a moment."
+        "did not answer within",
+        "cloud is not available",
+        "cloud is not reachable",
+        "machine did not answer",
         // Claude Code: "API Error: Connection lost mid-response." (2026-10-19, a turn cut
         // mid-stream sat idle until a person typed "continue").
         "connection lost",
