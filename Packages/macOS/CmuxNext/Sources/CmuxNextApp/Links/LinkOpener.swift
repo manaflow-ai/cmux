@@ -467,7 +467,7 @@ final class LinkOpener {
             switch item {
             case .web(let url): return pane.newBrowserTab(url: url, background: placed != nil,
                                                           placementOwner: placed != nil, then: placed)
-            case .file(let url): return pane.services.viewers.openFile(url, in: pane, markdown: false, placed: placed)
+            case .file(let url): return pane.services.viewers.openDropped(url, in: pane, placed: placed)
             }
         }
         guard let destination else { return make(pane, nil) }

@@ -1702,14 +1702,14 @@ def test_macos_workflow_job_edits_select_release_only_for_release_jobs() -> None
     change_areas = module.macos_workflow_change_areas
     mac_only = areas(macos=True)
     with_release = areas(macos=True, release_build=True)
-    for job in ("admission-placement", "late-placement", "macos-compile-admission", "cli-product-tests"):
+    for job in ("macos-compile-admission", "cli-product-tests"):
         assert change_areas(real, edit_macos_job(real, job)) == mac_only, job
     # swift-package-tests produces the helper release-build consumes through
     # its outputs, and macos-status reports the Release verdict.
     for job in ("release-admission", "release-build", "swift-package-tests", "macos-status"):
         assert change_areas(real, edit_macos_job(real, job)) == with_release, job
     assert change_areas(
-        real, edit_macos_job(edit_macos_job(real, "late-placement"), "release-build"),
+        real, edit_macos_job(edit_macos_job(real, "cli-product-tests"), "release-build"),
     ) == with_release
     for head in (
         real.replace("\njobs:\n", "\nconcurrency: edited\njobs:\n", 1),
@@ -1818,7 +1818,7 @@ def test_macos_workflow_areas_route_through_classify_files() -> None:
 def test_workflow_routes_macos_shard_edit_without_release_build() -> None:
     real = MACOS_WORKFLOW.read_text(encoding="utf-8")
     path = ".github/workflows/ci-macos.yml"
-    shard = edit_macos_job(real, "late-placement")
+    shard = edit_macos_job(real, "cli-product-tests")
     release = edit_macos_job(real, "release-build")
     # The normal router, and the trusted base router a policy edit selects.
     for policy_change in ([], ["scripts/ci/detect_ci_change_areas.py"]):

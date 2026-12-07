@@ -83,7 +83,7 @@ final class DisclosureChevronView: NSView {
                 || window?.backingScaleFactor != shownScale else { return }
         self.image = image
         if let image { glyphSide = max(image.size.width, image.size.height) }
-        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let scale = window?.backingScaleFactor ?? WindowlessScale.current ?? 2
         Motion.sidebar.transaction(nil) {
             shownScale = window?.backingScaleFactor
             shape.contents = image?.layerContents(forContentsScale: scale)
