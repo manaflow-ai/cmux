@@ -234,7 +234,7 @@ final class NewTabSparePool {
         if refill != .idle { usedThisSession = true } // idle work (Cmd-N's reservation) served no open: a launch keeps one page
         observeWindows()
         if target == nil, let window { retarget(window) }
-        guard let view = slot.takeBest(where: predicate, score: { ($0.model.hasPainted ? 2 : 0) + (size.map { s in abs($0.frame.width - s.width) <= 1 && abs($0.frame.height - s.height) <= 1 } == true ? 1 : 0) }) else { scheduleWarm(); return nil }
+        guard let view = slot.takeBest(where: predicate, score: { view in (view.model.hasPainted ? 2 : 0) + (size.map { abs(view.frame.width - $0.width) <= 1 && abs(view.frame.height - $0.height) <= 1 } == true ? 1 : 0) }) else { scheduleWarm(); return nil }
         spareFrames.cancel()
         // Hand the parked page out now; its replacement comes once this open settled (`still`), the quiet-input warm
         // as the backstop. The next spare already has its own cover: the key's turn captures nothing.
