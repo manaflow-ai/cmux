@@ -1039,10 +1039,32 @@ mod gate1 {
         assert!(rows[0]["runs"].is_array());
         assert!(sb_before["data"]["epoch"].as_u64().is_some());
 
+        // Send exact Swift `ClearHistoryRequest(surface:, fallbackKey: .command("k"))` wire payload!
         let ch = ctrl
-            .rpc(json!({"cmd": "clear-history", "surface": surface}))
+            .rpc(json!({
+                "cmd": "clear-history",
+                "surface": surface,
+                "fallback_key": {
+                    "key": "k",
+                    "mods": {
+                        "shift": false, "control": false, "alt": false,
+                        "super": true, "caps_lock": false, "num_lock": false,
+                    },
+                    "consumed_mods": {
+                        "shift": false, "control": false, "alt": false,
+                        "super": false, "caps_lock": false, "num_lock": false,
+                    },
+                    "utf8": "",
+                    "unshifted_codepoint": "k",
+                    "action": "press",
+                    "macos_option_as_alt": true,
+                },
+            }))
             .await;
-        assert_eq!(ch["ok"], true);
+        assert_eq!(
+            ch["ok"], true,
+            "clear-history with Cmd-K fallback_key failed: {ch}"
+        );
         let sb_after = ctrl
             .rpc(json!({"cmd": "read-scrollback", "surface": surface, "limit": 200}))
             .await;

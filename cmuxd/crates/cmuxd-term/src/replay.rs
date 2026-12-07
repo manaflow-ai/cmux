@@ -182,15 +182,33 @@ pub enum ClearHistoryOutcome {
     Blocked,
 }
 
+/// Modifier bitset matching `cmux-tui-core::protocol_key::ProtocolModifiers` & Swift `DaemonKeyInput.Modifiers`.
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProtocolModifiers {
+    #[serde(default)]
+    pub shift: bool,
+    #[serde(default)]
+    pub control: bool,
+    #[serde(default)]
+    pub alt: bool,
+    #[serde(default, rename = "super")]
+    pub super_key: bool,
+    #[serde(default)]
+    pub caps_lock: bool,
+    #[serde(default)]
+    pub num_lock: bool,
+}
+
 /// Exact `fallback_key` schema accepted by `clear-history` (`clear-history-key-v1`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProtocolKeyInput {
     pub key: String,
     #[serde(default)]
-    pub mods: Vec<String>,
+    pub mods: ProtocolModifiers,
     #[serde(default)]
-    pub consumed_mods: Vec<String>,
+    pub consumed_mods: ProtocolModifiers,
     #[serde(default)]
     pub composing: bool,
     #[serde(default)]

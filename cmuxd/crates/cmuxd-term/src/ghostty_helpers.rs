@@ -189,8 +189,8 @@ pub(crate) fn protocol_key_to_ghostty(
     if utf8.len() > 4096 || utf8.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return Err("cannot encode clear-history fallback key: invalid utf8".into());
     }
-    let mods = parse_mods(&input.mods)?;
-    let consumed_mods = parse_mods(&input.consumed_mods)?;
+    let mods = mods_to_ghostty(input.mods);
+    let consumed_mods = mods_to_ghostty(input.consumed_mods);
     if consumed_mods.0 & !mods.0 != 0 {
         return Err("cannot encode clear-history fallback key: consumed mods not active".into());
     }
@@ -250,22 +250,25 @@ fn from_g_cursor(s: ghostty_vt::CursorShape) -> CursorStyle {
     }
 }
 
-fn parse_mods(names: &[String]) -> Result<ghostty_vt::Mods, String> {
-    let mut m = ghostty_vt::Mods::default();
-    for name in names {
-        match name.as_str() {
-            "shift" => m = m | ghostty_vt::Mods::SHIFT,
-            "control" | "ctrl" => m = m | ghostty_vt::Mods::CTRL,
-            "alt" | "option" => m = m | ghostty_vt::Mods::ALT,
-            "super" | "cmd" | "command" => m = m | ghostty_vt::Mods::SUPER,
-            "caps_lock" | "caps-lock" => m = m | ghostty_vt::Mods::CAPS_LOCK,
-            "num_lock" | "num-lock" => m = m | ghostty_vt::Mods::NUM_LOCK,
-            other => {
-                return Err(format!(
-                    "cannot encode clear-history fallback key: unknown mod {other:?}"
-                ));
-            }
-        }
+fn mods_to_ghostty(m: crate::replay::ProtocolModifiers) -> ghostty_vt::Mods {
+    let mut out = ghostty_vt::Mods::default();
+    if m.shift {
+        out = out | ghostty_vt::Mods::SHIFT;
     }
-    Ok(m)
+    if m.control {
+        out = out | ghostty_vt::Mods::CTRL;
+    }
+    if m.alt {
+        out = out | ghostty_vt::Mods::ALT;
+    }
+    if m.super_key {
+        out = out | ghostty_vt::Mods::SUPER;
+    }
+    if m.caps_lock {
+        out = out | ghostty_vt::Mods::CAPS_LOCK;
+    }
+    if m.num_lock {
+        out = out | ghostty_vt::Mods::NUM_LOCK;
+    }
+    out
 }
