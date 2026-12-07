@@ -106,12 +106,14 @@ pub struct Stats {
     /// Upstream packs written into the mirror as they streamed to a clone (`Mirrors::keep`).
     pub kept_packs: AtomicU64,
     pub kept_bytes: AtomicU64,
+    /// `blob:none` fetches in flight per repo, capped and bounded (`crate::lazy`).
+    pub lazy: crate::lazy::LazyFetches,
 }
 
 impl Stats {
     pub fn json(&self) -> serde_json::Value {
         let n = |c: &AtomicU64| c.load(Ordering::Relaxed);
-        serde_json::json!({
+        let mut out = serde_json::json!({
             "upstreamRequests": n(&self.upstream_requests),
             "upstreamBytes": n(&self.upstream_bytes),
             "localServes": n(&self.local_serves),
@@ -126,7 +128,12 @@ impl Stats {
             "misses": n(&self.misses),
             "keptPacks": n(&self.kept_packs),
             "keptBytes": n(&self.kept_bytes),
-        })
+        });
+        if let (Some(out), serde_json::Value::Object(lazy)) = (out.as_object_mut(), self.lazy.json())
+        {
+            out.extend(lazy);
+        }
+        out
     }
 }
 
@@ -160,6 +167,9 @@ pub fn app(state: Arc<State>) -> axum::routing::IntoMakeService<Router> {
     router(state).into_make_service()
 }
 
+/// Longest an upstream answer may go without a byte before the cache ends it.
+pub(crate) const UPSTREAM_READ_IDLE: Duration = Duration::from_secs(10 * 60);
+
 pub struct State {
     pub cfg: Config,
     pub auth: AuthCache,
@@ -188,8 +198,16 @@ impl State {
         {
             cmux_egress::allow_named(host);
         }
+        // An upstream that goes silent mid-answer (or never answers an access check) held its
+        // caller's fetch open with no end: connect had a bound, reads had none. A read idle this
+        // long ends the request; GitHub's side-band keepalives keep a slow pack under it (#75294).
+        // HTTP/1 upstream: over HTTP/2 every caller's fetch shared one connection to github.com
+        // (one TCP flow window for dozens of packs); 24 fetches each way, p50 33.5 s / p95 50.0 s
+        // over HTTP/1 against 35.6 s / 58.4 s over HTTP/2 (#76593).
         let http = cmux_egress::client_builder("cmux_git_cache::server")
             .connect_timeout(Duration::from_secs(15))
+            .read_timeout(UPSTREAM_READ_IDLE)
+            .http1_only()
             .redirect(reqwest::redirect::Policy::limited(5))
             .user_agent("git/cmux-git-cache")
             .build()
@@ -596,6 +614,31 @@ async fn upload_pack(
     headers: &HeaderMap,
     body: Body,
 ) -> Response {
+    let mut lazy = None;
+    let resp = upload_pack_inner(state, route, headers, body, &mut lazy).await;
+    match lazy {
+        Some(guard) => hold_until_sent(resp, guard),
+        None => resp,
+    }
+}
+
+/// `resp` with `guard` held until its body is sent (or the client goes away).
+fn hold_until_sent(resp: Response, guard: crate::lazy::Guard) -> Response {
+    let (parts, body) = resp.into_parts();
+    let stream = body.into_data_stream().map(move |chunk| {
+        let _held = &guard;
+        chunk
+    });
+    Response::from_parts(parts, Body::from_stream(stream))
+}
+
+async fn upload_pack_inner(
+    state: &Arc<State>,
+    route: &Route,
+    headers: &HeaderMap,
+    body: Body,
+    lazy: &mut Option<crate::lazy::Guard>,
+) -> Response {
     let raw = match axum::body::to_bytes(body, state.cfg.max_body).await {
         Ok(raw) => raw,
         Err(_) => {
@@ -631,6 +674,11 @@ async fn upload_pack(
         return upstream(raw).await;
     };
     let key = route.key();
+    if pkt::filtered(&decoded) {
+        // A client fetching history its blobless clone lacks: a few per repo at a time, the
+        // rest queued, so worktree checkouts from one clone cannot pile up and fill swap.
+        *lazy = Some(state.stats.lazy.enter(&key).await);
+    }
     let started = std::time::Instant::now();
     // Tenant safety: nothing from the cache before upstream said yes to this caller.
     let confirmed = confirm(state, route, headers, &caller).await;
@@ -648,9 +696,13 @@ async fn upload_pack(
     }
     let bound = state.cfg.mirror_bound;
     let peers = state.peer_urls(route);
+    // Fetches were served in minutes on a busy host: each small fetch of a new tip waited on
+    // the mirror's own upstream fetch (up to `bound`), then on another clone's kept pack (up to
+    // `KEEP_WAIT`, 10 min), before github.com answered it. Only whole clones wait now.
+    let whole = pkt::whole_clone(&decoded, v2);
     let ensured = tokio::time::timeout(
         bound,
-        state.mirrors.ensure(&dir, &upstream_url, &peers, auth.as_deref(), &wants),
+        state.mirrors.ensure(&dir, &upstream_url, &peers, auth.as_deref(), &wants, whole),
     )
     .await;
     let Ok(mut held) = ensured else {
@@ -669,8 +721,16 @@ async fn upload_pack(
     if !held && !Mirrors::partial_only(&dir) {
         // One clone at a time writes upstream's pack into the mirror; the others wait for it
         // and are then served here instead of downloading the same pack again.
-        keeper = pkt::whole_clone(&decoded, v2).then(|| state.mirrors.try_keep(&dir)).flatten();
+        keeper = whole.then(|| state.mirrors.try_keep(&dir)).flatten();
+        // Single flight: a clone that checked the mirror before another clone's pack landed takes
+        // the keep right after that clone lets it go. The mirror now holds its wants, so it is
+        // served here instead of fetching and keeping the same pack a second time.
+        if keeper.is_some() && Mirrors::has_all(&dir, &wants).await {
+            keeper = None;
+            held = true;
+        }
         if keeper.is_none()
+            && whole
             && state.mirrors.wait_keep(&dir, crate::mirror::KEEP_WAIT).await
             && Mirrors::has_all(&dir, &wants).await
         {
