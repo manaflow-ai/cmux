@@ -65,7 +65,7 @@ public struct CloudCarrierResolver: CloudLinkResolver {
 /// later connect fails as closed (a new session makes a new serve). A socket handed out after the connector's
 /// account ended goes to no one.
 public actor CloudCarrierServe {
-    private let connector: CloudCarrierDial.Connector
+    private var connector: CloudCarrierDial.Connector
     private let socket: String
     /// How long one token read may take before it is answered as failed.
     private let readDeadline: Duration
@@ -112,7 +112,11 @@ public actor CloudCarrierServe {
     /// or once the connector's account ended. `keepingRefusal`: another client asks (the Cloud app server), so
     /// the refusal the session's own connect reads stays.
     public func socketPath(keepingRefusal: Bool = false) async throws -> String {
-        guard !stopped, !connector.isFenced else { throw Self.closed }
+        guard !stopped, !connector.isAccountFenced else { throw Self.closed }
+        if connector.isMachineFenced {
+            if let supervisor { machineEnded(supervisor) }
+            else { connector = connector.refreshed() }
+        }
         lastWaiter &+= 1
         let waiter = lastWaiter
         return try await withCheckedThrowingContinuation { continuation in
@@ -209,11 +213,21 @@ public actor CloudCarrierServe {
         // Its children carry this account's token: an account end (``CloudCarrierStreams/endAll()``) stops it at
         // once; one that came first already did.
         if let streams = connector.streams {
-            held = streams.hold(generation: connector.generation) { [weak self] in
+            held = streams.hold(generation: connector.generation, machine: connector.dial.machine,
+                                machineGeneration: connector.machineGeneration, stop: { [weak self] in
                 process.writeInput(line: #"{"account_ended":true}"#)
                 process.closeInput()
                 // task-owner: one hop that tells the serve its account ended
-                Task { await self?.stop() }
+                Task { await self?.accountEnded() }
+            }, machineStop: { [weak self, process] in
+                await self?.machineEnded(process)
+            })
+            // A fence can move while the process starts. The rejected hold already closed its input.
+            if held == nil {
+                supervisor = nil
+                if connector.isMachineFenced { connector = connector.refreshed() }
+                finish(.failure(Self.closed))
+                return nil
             }
         }
         // task-owner: ends with the supervisor's stderr and its exit
@@ -223,6 +237,26 @@ public actor CloudCarrierServe {
             await self?.exited(process, status: status)
         }
         return process
+    }
+
+    private func accountEnded() {
+        if connector.isAccountFenced { stop() }
+    }
+
+    /// Ends a machine's old supervisor without making this serve terminal. The stream registry waits for this
+    /// actor hop before the update reconnects, so the next socket request starts with a fresh connector generation.
+    private func machineEnded(_ process: any CloudCarrierSupervisor) {
+        guard process === supervisor else { return }
+        supervisor = nil
+        if let held { connector.streams?.release(held) }
+        held = nil
+        answer = nil
+        answerDials(false)
+        refusal = Self.closed
+        finish(.failure(Self.closed))
+        process.writeInput(line: #"{"account_ended":true}"#)
+        process.closeInput()
+        connector = connector.refreshed()
     }
 
     private func received(_ text: String, from process: any CloudCarrierSupervisor) {
@@ -392,43 +426,6 @@ public actor CloudCarrierServe {
     private static func line(_ object: [String: Any]) -> String? {
         guard JSONSerialization.isValidJSONObject(object), let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
         return String(decoding: data, as: UTF8.self)
-    }
-}
-
-extension CloudLinkError {
-    /// `carrier supervise`'s error object (`{"kind":…}`, cmux-tui `carrier/supervise_wire.rs`); nil for a kind it
-    /// does not name.
-    init?(wire object: [String: Any]) {
-        let text = { (key: String) in object[key] as? String ?? "" }
-        switch object["kind"] as? String {
-        case "disconnected": self = .disconnected(reason: text("reason"))
-        case "revoked": self = .revoked(reason: text("reason"))
-        case "helper_not_running": self = .helperNotRunning(reason: text("reason"))
-        case "unsafe_socket": self = .unsafeSocket(text("detail"))
-        case "open_directory": self = .openDirectory(path: text("path"), parent: object["parent"] as? Bool ?? false)
-        case "invalid_answer": self = .invalidAnswer(text("detail"))
-        case "not_up": self = .notUp(state: text("state"))
-        case "failed": self = .failed(code: text("code"), message: text("message"))
-        case "helper_refused": self = .helperRefused(code: text("code"), message: text("message"))
-        case "unsupported": self = .unsupported
-        default: return nil
-        }
-    }
-
-    /// This error as ``init(wire:)`` reads it.
-    var wire: [String: Any] {
-        switch self {
-        case .disconnected(let reason): ["kind": "disconnected", "reason": reason]
-        case .revoked(let reason): ["kind": "revoked", "reason": reason]
-        case .helperNotRunning(let reason): ["kind": "helper_not_running", "reason": reason]
-        case .unsafeSocket(let detail): ["kind": "unsafe_socket", "detail": detail]
-        case .openDirectory(let path, let parent): ["kind": "open_directory", "path": path, "parent": parent]
-        case .invalidAnswer(let detail): ["kind": "invalid_answer", "detail": detail]
-        case .notUp(let state): ["kind": "not_up", "state": state]
-        case .failed(let code, let message): ["kind": "failed", "code": code, "message": message]
-        case .helperRefused(let code, let message): ["kind": "helper_refused", "code": code, "message": message]
-        case .unsupported: ["kind": "unsupported"]
-        }
     }
 }
 

@@ -104,6 +104,10 @@ public struct CloudCarrierDial: Equatable, Sendable {
         /// Where ``open()`` holds its dial child and stream, and the end it was made after.
         let streams: CloudCarrierStreams?
         let generation: Int
+        let machineGeneration: Int
+        /// Rebuilds the token environment after a machine-only carrier fence. The original environment
+        /// closure captures the generation it was created with, so retaining it would fence every reconnect.
+        private let environmentFactory: @Sendable (Int, Int) -> @Sendable () async throws -> [String: String]
         /// The `carrier supervise-hub` a serve opens its supervisor's session on (``CloudCarrierStreams``
         /// owns it); nil: the serve starts its own `carrier supervise`.
         let hub: CloudCarrierHub?
@@ -117,28 +121,61 @@ public struct CloudCarrierDial: Equatable, Sendable {
         public init?(machine: String, service: Service, cli: URL?, auth: CloudAuth, platform: URL, team: String?, stateDirectory: URL?,
                      streams: CloudCarrierStreams? = nil) {
             guard let cli, let dial = CloudCarrierDial(machine: machine, service: service) else { return nil }
-            let (generation, account) = (streams?.generation ?? 0, auth.accountKey)
-            (self.cli, self.dial, self.streams, self.generation) = (cli, dial, streams, generation)
-            hub = streams?.hub(cli: cli)
-            environment = {
-                let current: @Sendable () async -> Bool = { await auth.accountKey == account && (streams?.generation ?? 0) == generation }
-                guard await current() else { throw Self.fenced }
-                let access: String
-                do { access = try await auth.tokens().access } catch { if await current() { throw error }; throw Self.fenced }
-                // Checked again after the read: a switch during it hands the token to no one.
-                guard await current() else { throw Self.fenced }
-                return CloudCarrierDial.environment(platform: platform, accessToken: access, team: team, stateDirectory: stateDirectory)
+            let (generation, machineGeneration, account) = (streams?.generation ?? 0, streams?.generation(for: machine) ?? 0, auth.accountKey)
+            let factory: @Sendable (Int, Int) -> @Sendable () async throws -> [String: String] = { generation, machineGeneration in
+                {
+                    let current: @Sendable () async -> Bool = {
+                        await auth.accountKey == account && (streams?.generation ?? 0) == generation &&
+                            (streams?.generation(for: machine) ?? 0) == machineGeneration
+                    }
+                    guard await current() else { throw Self.fenced }
+                    let access: String
+                    do { access = try await auth.tokens().access } catch { if await current() { throw error }; throw Self.fenced }
+                    // Checked again after the read: a switch during it hands the token to no one.
+                    guard await current() else { throw Self.fenced }
+                    return CloudCarrierDial.environment(platform: platform, accessToken: access, team: team, stateDirectory: stateDirectory)
+                }
             }
+            (self.cli, self.dial, self.streams, self.generation, self.machineGeneration, self.environmentFactory) =
+                (cli, dial, streams, generation, machineGeneration, factory)
+            hub = streams?.hub(cli: cli)
+            environment = factory(generation, machineGeneration)
         }
 
         init(cli: URL, dial: CloudCarrierDial, streams: CloudCarrierStreams? = nil, hub: CloudCarrierHub? = nil,
              environment: @escaping @Sendable () async throws -> [String: String]) {
-            (self.cli, self.dial, self.streams, self.hub, self.environment) = (cli, dial, streams, hub, environment)
-            generation = streams?.generation ?? 0
+            let generation = streams?.generation ?? 0
+            let machineGeneration = streams?.generation(for: dial.machine) ?? 0
+            (self.cli, self.dial, self.streams, self.hub, self.environment, self.generation, self.machineGeneration) =
+                (cli, dial, streams, hub, environment, generation, machineGeneration)
+            environmentFactory = { _, _ in environment }
         }
 
+        /// Rebinds the carrier to the current machine generation within the original account.
+        package func refreshed() -> Self {
+            let machineGeneration = streams?.generation(for: dial.machine) ?? self.machineGeneration
+            return Self(cli: cli, dial: dial, streams: streams, hub: hub,
+                        environment: environmentFactory(generation, machineGeneration), generation: generation,
+                        machineGeneration: machineGeneration, environmentFactory: environmentFactory)
+        }
+
+        private init(cli: URL, dial: CloudCarrierDial, streams: CloudCarrierStreams?, hub: CloudCarrierHub?,
+                     environment: @escaping @Sendable () async throws -> [String: String], generation: Int,
+                     machineGeneration: Int,
+                     environmentFactory: @escaping @Sendable (Int, Int) -> @Sendable () async throws -> [String: String]) {
+            (self.cli, self.dial, self.streams, self.hub, self.environment, self.generation, self.machineGeneration,
+             self.environmentFactory) = (cli, dial, streams, hub, environment, generation, machineGeneration, environmentFactory)
+        }
+
+        /// An account end is terminal for this connector. A machine end is restartable by a serve,
+        /// which rebuilds its connector before the next socket request.
+        package var isAccountFenced: Bool { streams.map { $0.generation != generation } ?? false }
+        var isMachineFenced: Bool { streams.map { $0.generation(for: dial.machine) != machineGeneration } ?? false }
+
         /// An end of ``streams`` came after this connector was made.
-        var isFenced: Bool { streams.map { $0.generation != generation } ?? false }
+        var isFenced: Bool {
+            isAccountFenced || isMachineFenced
+        }
 
         /// The refusal of an open an end of ``streams`` fenced.
         static let fenced = CloudLinkError.disconnected(reason: "closed")
@@ -147,7 +184,7 @@ public struct CloudCarrierDial: Equatable, Sendable {
         /// once ``CloudCarrierStreams/endAll()`` ran after this connector was made (the dial child, if one
         /// started, is killed then). `progress` gets the dial's progress text while it dials (a desktop dial's).
         public func open(progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> CloudCarrierStream {
-            let (streams, generation) = (self.streams, self.generation)
+            let (streams, generation, machineGeneration) = (self.streams, self.generation, self.machineGeneration)
             // A fenced open asks for no token and spawns nothing.
             guard !isFenced else { throw Self.fenced }
             let bridge = dial.bridge(cli: cli, environment: try await environment())
@@ -155,12 +192,14 @@ public struct CloudCarrierDial: Equatable, Sendable {
             let (stream, id) = try await Task.detached(priority: .userInitiated) { () throws -> (DaemonBridgeStream, Int?) in
                 var id: Int?
                 do {
-                    let stream = try bridge.openStream(spawned: { kill in id = streams?.hold(generation: generation, stop: kill) },
+                    let stream = try bridge.openStream(spawned: { kill in
+                        id = streams?.hold(generation: generation, machine: dial.machine, machineGeneration: machineGeneration, stop: kill)
+                    },
                                                        progress: progress)
                     return (stream, id)
                 } catch {
                     if let id { streams?.release(id) }
-                    if let streams, streams.generation != generation { throw Self.fenced }
+                    if let streams, streams.generation != generation || streams.generation(for: dial.machine) != machineGeneration { throw Self.fenced }
                     throw error
                 }
             }.value
