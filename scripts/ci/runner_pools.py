@@ -651,7 +651,7 @@ def mirror_writes(value: Mapping[str, Any], live: Mapping[str, str | None], *,
     """(variable, label) for each MIRRORS variable that does not hold its pool's live member.
 
     Not a variable the overflow switch's record changed (switch_owned()): the switch moved it and puts
-    it back. A variable is moved only when it is unset or holds a Blacksmith or GitHub-hosted label; any other value is
+    it back. A variable is moved only when it is unset or holds a Blacksmith, capacity-tier, or GitHub-hosted label; any other value is
     a deliberate choice, left alone here and named by --check (mirror_problems()).
     """
     owned = switch_owned(record)
@@ -666,8 +666,8 @@ def mirror_writes(value: Mapping[str, Any], live: Mapping[str, str | None], *,
         if not isinstance(want, str) or not want or current == want:
             continue
         # A GitHub-hosted label (the retired outage override's footprint, HOSTED_OVERRIDE) follows the pool back to
-        # Blacksmith; an owned runner someone set by hand stays.
-        if current and not EPHEMERAL.match(current) and not HOSTED.match(current):
+        # the managed pool; an owned runner someone set by hand stays.
+        if current and not (EPHEMERAL.match(current) or TIER_LINUX.fullmatch(current) or HOSTED.match(current)):
             continue
         writes.append((name, want))
     writes += [(name, target) for name, target, _current, _why in raw_writes(value, live, owned=owned)]
@@ -1053,7 +1053,7 @@ def label_evidence(health: Mapping[str, Any] | None, snapshot: Mapping[str, Any]
         age = max(0.0, (now - generated).total_seconds() / 60)
         started |= recently_started(snapshot, now=now)
         for label, load in (snapshot.get("pools") or {}).items():
-            if not (isinstance(label, str) and (EPHEMERAL.match(label) or owned_lead(label))
+            if not (isinstance(label, str) and (EPHEMERAL.match(label) or TIER_LINUX.fullmatch(label) or owned_lead(label))
                     and isinstance(load, Mapping)):
                 continue
             try:
@@ -1167,8 +1167,8 @@ def recently_started(snapshot: Mapping[str, Any], *, now: dt.datetime) -> set[st
     found = set()
     for label, when in starts.items():
         moment = parse_time(when)
-        if isinstance(label, str) and (EPHEMERAL.match(label) or owned_lead(label)) and moment is not None \
-                and dt.timedelta(minutes=-1) <= now - moment <= RECENT_START:
+        if (isinstance(label, str) and (EPHEMERAL.match(label) or TIER_LINUX.fullmatch(label) or owned_lead(label))
+                and moment is not None and dt.timedelta(minutes=-1) <= now - moment <= RECENT_START):
             found.add(label)
     return found
 
