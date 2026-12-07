@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::super::UsageError;
-use super::super::cloud_start_chat::Ran;
+use super::super::cloud_cli_helpers::Ran;
 
 /// `--place-timeout`'s default (design doc: "default 120 s").
 pub(super) const DEFAULT_PLACE_TIMEOUT: Duration = Duration::from_secs(120);

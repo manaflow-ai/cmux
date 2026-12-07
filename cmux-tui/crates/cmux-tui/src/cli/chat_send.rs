@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use super::agents::turn::{self, Begin};
 use super::chat_start;
 use super::chat_start::joined::{self, JoinedMachine};
-use super::cloud_start_chat::{self, Machine};
+use super::cloud_cli_helpers::{self, Machine};
 use super::{GlobalArgs, OutputMode, UsageError};
 
 pub(super) const USAGE: &str = "\
@@ -117,7 +117,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         return Some(read_or_wait(&mut global, verb, words));
     }
     let words = words_of(&command)?;
-    let words = cloud_start_chat::lift_output_of(words, &mut global.output, TAKES_VALUE);
+    let words = cloud_cli_helpers::lift_output_of(words, &mut global.output, TAKES_VALUE);
     let mut send = match parse(&words, command.get(1).map(String::as_str) == Some("send")) {
         Ok(Parsed::Help) => {
             print!("{USAGE}");
@@ -149,7 +149,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         &send.session,
         send.on.as_deref(),
         || topology(&global),
-        || cloud_start_chat::app_machines(&global),
+        || cloud_cli_helpers::app_machines(&global),
         |on| {
             joined::resolve(
                 on,
@@ -173,7 +173,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             }
             code
         }
-        Ok(Place::Vm(machine)) => cloud_start_chat::send_existing(
+        Ok(Place::Vm(machine)) => cloud_cli_helpers::send_existing(
             &global,
             &machine,
             &send.session,
@@ -264,7 +264,7 @@ fn read_or_wait(global: &mut GlobalArgs, verb: &str, words: &[String]) -> i32 {
         }
         // Its VM, as recorded: no lookup in the app's topology.
         if let Some(vm) = last.vm {
-            let words = cloud_start_chat::lift_output_of(
+            let words = cloud_cli_helpers::lift_output_of(
                 &words,
                 &mut global.output,
                 &["--timeout", "--after", "--limit"],
@@ -272,7 +272,7 @@ fn read_or_wait(global: &mut GlobalArgs, verb: &str, words: &[String]) -> i32 {
             return on_vm(global, verb, &vm, &words);
         }
     }
-    let words = cloud_start_chat::lift_output_of(
+    let words = cloud_cli_helpers::lift_output_of(
         &words,
         &mut global.output,
         &["--timeout", "--after", "--limit"],
@@ -280,7 +280,7 @@ fn read_or_wait(global: &mut GlobalArgs, verb: &str, words: &[String]) -> i32 {
     // A chat a Cloud VM's workspace shows is read and waited on there, as `chat send` sends there.
     if let Some(session) = words.first().filter(|word| is_session_id(word))
         && let Ok(Place::Vm(vm)) =
-            locate(session, None, || topology(global), || cloud_start_chat::app_machines(global))
+            locate(session, None, || topology(global), || cloud_cli_helpers::app_machines(global))
     {
         return on_vm(global, verb, &vm, &words);
     }
@@ -317,7 +317,7 @@ fn on_vm(global: &GlobalArgs, verb: &str, vm: &str, words: &[String]) -> i32 {
         read.extend(words.iter().map(String::as_str));
         return match super::agents::chat::parse(&read) {
             Ok(super::agents::chat::ChatCommand::Read { target, after, limit }) => {
-                cloud_start_chat::read_existing(global, vm, &target, after, limit)
+                cloud_cli_helpers::read_existing(global, vm, &target, after, limit)
             }
             Ok(_) => 2,
             Err(error) => super::app::failure(
@@ -330,7 +330,7 @@ fn on_vm(global: &GlobalArgs, verb: &str, vm: &str, words: &[String]) -> i32 {
     }
     match parse_wait(words) {
         Ok(Some((session, timeout))) => {
-            cloud_start_chat::wait_existing(global, vm, &session, timeout)
+            cloud_cli_helpers::wait_existing(global, vm, &session, timeout)
         }
         Ok(None) => {
             print!("{WAIT_USAGE}");

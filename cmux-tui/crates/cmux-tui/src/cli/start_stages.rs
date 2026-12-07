@@ -24,8 +24,6 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-use super::cloud_start_chat::Outcome;
-
 /// The flag that prints the table.
 pub(super) const FLAG: &str = "--timings";
 
@@ -97,6 +95,7 @@ impl Marks {
     }
 
     /// The milliseconds from the start to `name`, when it was reached.
+    #[cfg(test)]
     pub(super) fn get(&self, name: &str) -> Option<u64> {
         self.at.get(name).and_then(Value::as_u64)
     }
@@ -178,6 +177,7 @@ pub(super) fn table(answer: &Value) -> String {
 /// When the provider reported the machine running, from the command's start: the machine record's `running_since`
 /// (epoch ms, the platform's clock) against the wall clock the command began at. A machine that ran before the
 /// command began (one taken, not made) was running at 0.
+#[cfg(test)]
 pub(super) fn running_at(running_since_ms: u64, began_wall_ms: u64) -> Duration {
     Duration::from_millis(running_since_ms.saturating_sub(began_wall_ms))
 }
@@ -211,7 +211,7 @@ pub(super) fn app_create(
     }
     let mut args = vec!["cloud".to_owned(), "new-machine".to_owned()];
     args.extend(words.iter().cloned());
-    let ran = super::cloud_start_chat::app_step_as_caller(global, &args);
+    let ran = super::cloud_cli_helpers::app_step_as_caller(global, &args);
     match create_answer(&ran, began, Instant::now()) {
         Ok(answer) => {
             print_table(timings, &answer);
@@ -223,18 +223,18 @@ pub(super) fn app_create(
 
 /// The create step's whole `--json` answer with its `stages` (it answered at `now`), or its error and exit status.
 pub(super) fn create_answer(
-    ran: &super::cloud_start_chat::Ran,
+    ran: &super::cloud_cli_helpers::Ran,
     began: Instant,
     now: Instant,
 ) -> Result<Value, (Value, i32)> {
     let whole = (ran.code == 0)
-        .then(|| super::cloud_start_chat::step_json(&ran.stdout))
+        .then(|| super::cloud_cli_helpers::step_json(&ran.stdout))
         .flatten()
         .filter(Value::is_object);
     match whole {
         Some(whole) => Ok(with_create_stages(whole, began, now)),
         None => {
-            let error = match super::cloud_start_chat::step_result(ran) {
+            let error = match super::cloud_cli_helpers::step_result(ran) {
                 Err(error) => error,
                 Ok(_) => json!({"code": "step.failed", "message": "the create printed no answer"}),
             };
@@ -268,6 +268,7 @@ pub(super) fn with_create_stages(mut answer: Value, began: Instant, now: Instant
 /// `link` is the dial's own split of the connect ([`crate::carrier::link_split`]): `daemon_up` is the `connect` mark
 /// less the handshake and mux stream of the dial that connected, so the wait for the machine's daemon ends there and
 /// only the link's own time is left between it and `connect`.
+#[cfg(test)]
 pub(super) fn chat(
     trace: &Value,
     taken: &Marks,
@@ -324,6 +325,7 @@ pub(super) fn chat(
 /// The spans of a start's trace, in order: each runs from the span before it to its own mark. `select` is the tap
 /// (the command's start); `vm_running` ends at `running` (or `created`, for a machine already up). `first_token` is
 /// there only when a turn reports its first token apart from its first text; no turn does yet.
+#[cfg(test)]
 pub(super) const SPANS: &[(&str, &[&str])] = &[
     ("select", &[]),
     ("vm_running", &["running", "created"]),
@@ -336,6 +338,7 @@ pub(super) const SPANS: &[(&str, &[&str])] = &[
 
 /// The trace id a start runs under: a W3C trace id (32 lowercase hex, not all zero) the caller gave in
 /// `CMUX_TRACE_ID` or `TRACEPARENT`, so a probe or a move joins its own rows on it, else a fresh one.
+#[cfg(test)]
 pub(super) fn trace_id(given: Option<&str>, traceparent: Option<&str>) -> String {
     let valid = |id: &str| {
         id.len() == 32
@@ -365,33 +368,10 @@ pub(super) fn trace_id(given: Option<&str>, traceparent: Option<&str>) -> String
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// `trace_id` and the `trace` spans on a start's answer, `trace_id` in a failure's `details`. One id per start: a
-/// probe or a move that passes its own in `CMUX_TRACE_ID` or `TRACEPARENT` joins its rows on it.
-pub(super) fn traced(mut outcome: Outcome) -> Outcome {
-    let id = trace_id(
-        std::env::var("CMUX_TRACE_ID").ok().as_deref(),
-        std::env::var("TRACEPARENT").ok().as_deref(),
-    );
-    match &mut outcome {
-        Outcome::Done(answer) => {
-            let trace = trace(&id, answer.get("stages"));
-            if let Some(answer) = answer.as_object_mut() {
-                answer.insert("trace_id".to_owned(), json!(id));
-                answer.insert("trace".to_owned(), trace);
-            }
-        }
-        Outcome::Failed { error, .. } => {
-            if let Some(details) = error.get_mut("details").and_then(Value::as_object_mut) {
-                details.entry("trace_id").or_insert_with(|| json!(id));
-            }
-        }
-    }
-    outcome
-}
-
 /// The `trace` object of a start's answer, from its `stages` marks: `spans` (`{name, start_ms, end_ms, ms}`, each
 /// from the span before it), and `phases_ms`, each span's length by name. A span whose mark the run never reached
 /// is left out, and the next one runs from the last one reached.
+#[cfg(test)]
 pub(super) fn trace(id: &str, stages: Option<&Value>) -> Value {
     let mut spans = Vec::new();
     let mut phases = Map::new();

@@ -717,7 +717,7 @@ impl App for RunningApp {
         )
     }
     fn step(&mut self, args: &[String]) -> Result<Value, Value> {
-        super::cloud_start_chat::app_step(&self.0, args)
+        super::cloud_cli_helpers::app_step(&self.0, args)
     }
 }
 

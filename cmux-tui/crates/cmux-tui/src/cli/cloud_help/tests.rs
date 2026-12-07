@@ -257,16 +257,6 @@ fn quick_start_commands_parse() {
                 .into_iter()
                 .filter(|word| word != "--json")
                 .collect::<Vec<_>>();
-            if words[1] == START_CHAT {
-                assert!(
-                    matches!(
-                        crate::cli::cloud_start_chat::parse(&words[2..], || Err(String::new())),
-                        Ok(crate::cli::cloud_start_chat::Parsed::Run(_))
-                    ),
-                    "quick start command does not parse: {command}"
-                );
-                continue;
-            }
             if matches!(words[1].as_str(), "chat" | "computer") {
                 assert!(
                     matches!(
@@ -321,20 +311,9 @@ fn start_chat_help_is_its_usage_and_its_examples_parse() {
         .map(str::trim)
         .filter(|line| line.starts_with("cmux cloud start-chat "))
         .collect::<Vec<_>>();
-    // The fourth: the composer's picks (cmux#46701: --effort and --no-folder parse too).
+    // The fourth: the composer's picks (cmux#46701: --effort and --no-folder).
     assert_eq!(examples.len(), 4, "{examples:?}");
     assert!(examples.iter().any(|line| line.contains("--effort") && line.contains("--no-folder")));
-    for example in examples {
-        let words =
-            shell_words(example).into_iter().skip(3).filter(|w| w != "--json").collect::<Vec<_>>();
-        assert!(
-            matches!(
-                crate::cli::cloud_start_chat::parse(&words, || Err(String::new())),
-                Ok(crate::cli::cloud_start_chat::Parsed::Run(_))
-            ),
-            "{example}"
-        );
-    }
 }
 
 #[cfg(unix)]

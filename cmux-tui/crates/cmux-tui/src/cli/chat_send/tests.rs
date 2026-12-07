@@ -84,7 +84,7 @@ fn parse_takes_the_session_the_prompt_and_the_wait() {
 fn typed(args: &[&str]) -> (Send, OutputMode) {
     let (mut global, command) = super::super::parse_globals(&strings(args)).ok().unwrap();
     let words = words_of(&command).unwrap();
-    let words = cloud_start_chat::lift_output_of(words, &mut global.output, TAKES_VALUE);
+    let words = cloud_cli_helpers::lift_output_of(words, &mut global.output, TAKES_VALUE);
     match parse(&words, command.get(1).map(String::as_str) == Some("send")) {
         Ok(Parsed::Run(send)) => (send, global.output),
         other => panic!("{args:?}: {other:?}"),

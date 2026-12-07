@@ -21,7 +21,7 @@ VALIDATOR = ROOT / "cmux-tui/dist/scripts/validate_package_contract.py"
 PYPI_BUILDER = ROOT / "cmux-tui/dist/scripts/package_pypi.py"
 
 VERSION = "1.2.3"
-AUTOCLOUD_HELP = "An agent chat on any machine\nCommands:\n  login"
+AUTOCLOUD_HELP = "cmux autocloud: Cloud automations\nUsage:\n  cmux autocloud overview [--json]"
 NPM_TARGETS = {
     "cmux-tui-darwin-arm64": ("darwin", "arm64"),
     "cmux-tui-darwin-x64": ("darwin", "x64"),
@@ -408,9 +408,9 @@ def test_npm_contract_rejects_missing_autocloud_help(tmp_path: Path) -> None:
     """A valid release must still fail if its installed command lacks either help marker."""
     for index, (help_output, missing) in enumerate(
         (
-            (f"cmux {VERSION}", "An agent chat on any machine"),
-            ("An agent chat on any machine", "login"),
-            ("Commands:\n  login", "An agent chat on any machine"),
+            (f"cmux {VERSION}", "Cloud automations"),
+            ("Cloud automations", "overview"),
+            ("Usage:\n  cmux autocloud overview", "Cloud automations"),
         )
     ):
         packages = tmp_path / f"npm-packages-{index}"

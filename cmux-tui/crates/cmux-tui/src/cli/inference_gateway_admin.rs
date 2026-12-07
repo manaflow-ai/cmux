@@ -413,7 +413,7 @@ pub(super) fn run_route_if_requested(args: &[String]) -> Option<i32> {
             "--command".to_owned(),
             probe_command(&agent),
         ];
-        let step = super::cloud_start_chat::app_step(&global, &probe);
+        let step = super::cloud_cli_helpers::app_step(&global, &probe);
         let answer = app_route_answer(&machine, &agent, step);
         print(&answer, json_out);
         return Some(if answer.get("ok").and_then(Value::as_bool) == Some(true) { 0 } else { 1 });

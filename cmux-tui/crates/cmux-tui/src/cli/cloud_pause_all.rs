@@ -84,7 +84,7 @@ fn human_result(answer: &Value) -> String {
     {
         lines.push_str(&format!(
             "\nRetry unfinished machines: cmux vm pause-all --idempotency-key {}",
-            super::cloud_start_chat::shell_quote(key)
+            super::cloud_cli_helpers::shell_quote(key)
         ));
     }
     lines

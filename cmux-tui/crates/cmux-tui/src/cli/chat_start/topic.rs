@@ -16,6 +16,7 @@
 //! today; sending it through the outbox is exit_notify's own follow-up.
 
 use super::UsageError;
+#[cfg(test)]
 use serde_json::{Value, json};
 
 /// The role address `--topic T` claims, checked as acpmux checks one (`mesh::valid_role`), so a
@@ -43,14 +44,16 @@ pub(super) fn role_words(words: &mut Vec<String>, address: Option<&str>) {
 
 /// The script that claims `address` for `session` on a Cloud machine, after `prelude` (the
 /// guest's `cmux-tui` as `$c`).
+#[cfg(test)]
 pub(in crate::cli) fn claim_script(prelude: &str, address: &str, session: &str) -> String {
-    let quote = super::super::cloud_start_chat::shell_quote;
+    let quote = super::super::cloud_cli_helpers::shell_quote;
     format!("{prelude}\"$c\" acp role claim {} --session {} --json", quote(address), quote(session))
 }
 
 /// A Cloud chat's claim, run once it started: the answer gets `address` when it held, else
 /// `address_error` with what the machine said (the chat runs either way; a sender can still use
 /// its name).
+#[cfg(test)]
 pub(in crate::cli) fn claim_on_machine(
     exec: impl FnOnce(&str) -> Result<String, Value>,
     prelude: &str,
@@ -66,26 +69,6 @@ pub(in crate::cli) fn claim_on_machine(
         Err(error) => {
             answer.insert("address_error".into(), json!({"address": address, "error": error}));
         }
-    }
-}
-
-/// [`claim_on_machine`] through `cloud exec` on `machine`, when the start named a topic.
-pub(in crate::cli) fn claim(
-    runner: &mut dyn super::super::cloud_start_chat::Runner,
-    address: Option<&str>,
-    machine: &str,
-    session: &str,
-    answer: &mut Value,
-) {
-    use super::super::cloud_start_chat::{GUEST_PRELUDE, exec};
-    if let Some(address) = address {
-        claim_on_machine(
-            |script| exec(runner, machine, script),
-            GUEST_PRELUDE,
-            address,
-            session,
-            answer,
-        );
     }
 }
 

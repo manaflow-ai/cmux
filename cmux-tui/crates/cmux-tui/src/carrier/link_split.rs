@@ -74,21 +74,8 @@ pub(crate) fn of(log: &str, machine: &str) -> Option<Split> {
 /// The most of the connect log one read takes: the log's own cap ([`super::route_log::MAX_BYTES`]).
 const READ_MAX: u64 = super::route_log::MAX_BYTES;
 
-/// The size of this `cmux`'s connect log now (0 with none yet): where a start's own attempts begin.
-/// None with no state directory.
-pub(crate) fn mark() -> Option<u64> {
-    let path = super::route_log::default_path()?;
-    Some(size(&path))
-}
-
 fn size(path: &Path) -> u64 {
     std::fs::metadata(path).map_or(0, |meta| meta.len())
-}
-
-/// [`of`] over what this `cmux`'s connect log gained since `mark` ([`mark`]).
-pub(crate) fn since(mark: Option<u64>, machine: &str) -> Option<Split> {
-    let path = super::route_log::default_path()?;
-    of(&read_since(&path, mark?), machine)
 }
 
 /// The log at `path` from byte `mark` on. A log smaller than `mark` was moved aside and started

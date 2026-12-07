@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 
 use super::{Backend, envelope, success, tool_error, v2_tools};
 use crate::cli::app::{self, ActionName};
-use crate::cli::cloud_start_chat::{self as chat, Outcome, Parsed, Ran, Runner};
+use crate::cli::cloud_cli_helpers::{self as chat, Outcome, Ran, Runner};
 
 pub(super) const MACHINES: &str = "cloud_machines";
 pub(super) const CHAT_START: &str = "cloud_chat_start";
@@ -374,10 +374,6 @@ impl<B: Backend> Runner for AppRunner<'_, B> {
     fn now(&mut self) -> Instant {
         Instant::now()
     }
-
-    fn fresh_name(&mut self) -> String {
-        chat::fresh_machine_name()
-    }
 }
 
 /// A finished chain as its tool result: the answer, or its error (`details` keep the chat's ids).
@@ -477,35 +473,29 @@ impl<B: Backend> Calls<'_, B> {
         if prompt == "-" {
             return Err(invalid("prompt is the text to send"));
         }
-        let mut words = vec!["--prompt".to_owned(), prompt.to_owned()];
-        for key in ["agent", "cwd"] {
-            if let Some(value) = text(arguments, key)? {
-                words.extend([format!("--{key}"), value.to_owned()]);
-            }
+        let _ = text(arguments, "agent")?;
+        if let Some(cwd) = text(arguments, "cwd")?
+            && !cwd.starts_with('/')
+        {
+            return Err(invalid(format!("--cwd {cwd}: an absolute folder on the machine")));
         }
-        if let Some(machine) = text(arguments, "machine")? {
-            if machine.starts_with("machine:") || machine.starts_with("vm:") {
-                let id = machine_id(machine)
-                    .ok_or_else(|| invalid("machine must be machine:<id> or vm:<id>"))?;
-                words.extend(["--target".to_owned(), format!("machine:{id}")]);
-            } else {
-                words.extend(["--name".to_owned(), machine.to_owned()]);
-            }
+        if let Some(machine) = text(arguments, "machine")?
+            && (machine.starts_with("machine:") || machine.starts_with("vm:"))
+            && machine_id(machine).is_none()
+        {
+            return Err(invalid("machine must be machine:<id> or vm:<id>"));
         }
         match arguments.get("wait") {
-            None | Some(Value::Null) | Some(Value::Bool(false)) => {}
-            Some(Value::Bool(true)) => words.push("--wait".to_owned()),
+            None | Some(Value::Null) | Some(Value::Bool(_)) => {}
             Some(_) => return Err(invalid("wait must be true or false")),
         }
-        if let Some(seconds) = integer(arguments, "timeout_s", 3600)? {
-            words.extend(["--timeout".to_owned(), seconds.max(1).to_string()]);
-        }
-        let request = match chat::parse(&words, || Err("no stdin".to_owned())) {
-            Ok(Parsed::Run(request)) => request,
-            Ok(Parsed::Help) => return Err(invalid("cloud_chat_start takes no help flag")),
-            Err(error) => return Err(invalid(error.0)),
-        };
-        Ok(outcome(chat::run(&mut self.runner(), &request), true))
+        let _ = integer(arguments, "timeout_s", 3600)?;
+        Err(refused(
+            "cloud.v1_unavailable",
+            "cloud_chat_start is not available: start a Cloud chat from the chat composer",
+            json!({}),
+            "not_run",
+        ))
     }
 
     fn chat_target(&self, arguments: &Map<String, Value>) -> Result<(String, String), Value> {

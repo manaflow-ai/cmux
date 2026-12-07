@@ -243,7 +243,6 @@ cmux-tui/crates/cmux-tui-core/src/resource_router.rs	1
 cmux-tui/crates/cmux-tui-core/src/server/agent_session_refusal.rs	1
 cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/app_build.rs	1
 cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/cu_upgrade.rs	2
-cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/clone_wait.rs	1
 cmux-tui/crates/cmux-tui/src/cli/hub.rs	1
 cmux-tui/crates/cmux-tui/src/cli/inference_gateway.rs	2
 cmux-tui/crates/cmux-tui/src/cli/mcp/agent_dispatch_tools.rs	1

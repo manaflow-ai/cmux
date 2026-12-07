@@ -42,6 +42,7 @@ use cmux_remote::provider::{
 use cmux_remote_protocol::{LanePolicy, SessionId};
 
 use super::answer::CarrierAnswer;
+#[cfg(test)]
 use super::fault::Route;
 use super::ssh::SshRoute;
 use crate::remote_runtime::{ReconnectRouteAttempt, ResolvedRouteCandidate, next_reconnect_route};
@@ -74,6 +75,7 @@ impl RouteDialer {
     }
 
     /// The kind of carrier this route is.
+    #[cfg(test)]
     pub(super) fn route(&self) -> Route {
         if self.is_ssh() { Route::Ssh } else { Route::Relay }
     }
@@ -297,6 +299,7 @@ pub(super) struct CarrierRoutes {
 }
 
 /// How often [`CarrierRoutes::ssh_ready`] looks at the ssh route's key.
+#[cfg(test)]
 const SSH_READY_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// What [`CarrierRoutes`] tells of a next route it could not find.
@@ -357,6 +360,7 @@ impl CarrierRoutes {
     /// through [`ReconnectGroupSource::next_group`] on another route, and
     /// the session never connects it again. Answers how many routes it
     /// killed (0: the session has no such route, or is not a drill's).
+    #[cfg(test)]
     pub(super) async fn kill(&self, route: Route) -> usize {
         if !self.killable {
             return 0;
@@ -388,6 +392,7 @@ impl CarrierRoutes {
     /// checked every [`SSH_READY_POLL`] until `by`. A session with no ssh route
     /// is ready. The fault drill waits on this before its turn, so the kill
     /// times the failover, not the platform admitting a fresh VM to the mesh.
+    #[cfg(test)]
     pub(super) async fn ssh_ready(&self, by: tokio::time::Instant) -> Result<(), String> {
         let Some(ssh) = self.dialers.iter().find_map(|dialer| match dialer {
             RouteDialer::Ssh(ssh) => Some(ssh.clone()),

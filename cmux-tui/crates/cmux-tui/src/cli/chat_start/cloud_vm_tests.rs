@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::super::super::cloud_start_chat::Machine;
+use super::super::super::cloud_cli_helpers::Machine;
 use super::cloud_vm;
 
 /// `--on cloud` with AutoCloud on (G2): the person's agent VM though it is paused, where off it

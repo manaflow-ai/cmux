@@ -3,7 +3,7 @@ use std::cell::Cell;
 use serde_json::{Value, json};
 
 use super::super::agents::turn::Outcome;
-use super::super::cloud_start_chat::Machine;
+use super::super::cloud_cli_helpers::Machine;
 use super::joined::{self, Carrier, JoinedMachine, Settled, Sources};
 use std::time::Duration;
 
@@ -253,13 +253,6 @@ fn a_cloud_chat_takes_the_model_asked_for() {
         words_out,
         words(&["--prompt", "go", "--target", "machine:vm-dev", "--model", "claude-haiku-5-5"])
     );
-    let super::super::cloud_start_chat::Parsed::Run(request) =
-        super::super::cloud_start_chat::parse(&words_out, || Ok(String::new())).unwrap()
-    else {
-        panic!("help")
-    };
-    assert_eq!(request.model.as_deref(), Some("claude-haiku-5-5"));
-    assert_eq!(request.agent, "claude");
 }
 
 /// Leo, 2026-11-10: "Does it work across every expected possible workspace?" `cmux chat --on
@@ -603,7 +596,7 @@ fn a_chat_here_keeps_the_globals_typed_after_chat() {
         let (mut global, command) = super::super::parse_globals(&words(args)).ok().unwrap();
         let rest = start_words(&command[1..]).unwrap();
         let lifted =
-            super::super::cloud_start_chat::lift_output_of(rest, &mut global.output, TAKES_VALUE);
+            super::super::cloud_cli_helpers::lift_output_of(rest, &mut global.output, TAKES_VALUE);
         let Parsed::Run(start) = parse(&lifted, None).unwrap() else { panic!("help") };
         here_words(&global_words(&global), &start).unwrap()
     };
@@ -1884,12 +1877,6 @@ fn a_cloud_chat_takes_the_composers_effort_mode_and_no_folder() {
             "--no-folder",
         ])
     );
-    let super::super::cloud_start_chat::Parsed::Run(request) =
-        super::super::cloud_start_chat::parse(&words_out, || Ok(String::new())).unwrap()
-    else {
-        panic!("help")
-    };
-    assert_eq!((request.effort.as_deref(), request.mode.as_deref()), (Some("high"), Some("plan")));
     assert!(TAKES_VALUE.contains(&"--effort") && TAKES_VALUE.contains(&"--mode"));
     assert!(USAGE.contains("--effort EFFORT") && USAGE.contains("--no-folder"));
 }

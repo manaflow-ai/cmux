@@ -1616,8 +1616,8 @@ fn cloud_logs(a: &Args, global: &super::GlobalArgs, out: &Out) -> Outcome {
     let Some(machine) = body.and_then(cloud::command_machine).map(str::to_string) else {
         return usage(messages().cloud_logs_prompt);
     };
-    let mut runner = super::cloud_start_chat::SelfRunner::new(global);
-    match super::cloud_start_chat::exec(&mut runner, &machine, &cloud::log_script(&run)) {
+    let mut runner = super::cloud_cli_helpers::SelfRunner::new(global);
+    match super::cloud_cli_helpers::exec(&mut runner, &machine, &cloud::log_script(&run)) {
         Ok(log) => {
             if out.mode == OutputMode::Json {
                 println!("{}", json!({"run": run, "machine": machine, "log": log}));

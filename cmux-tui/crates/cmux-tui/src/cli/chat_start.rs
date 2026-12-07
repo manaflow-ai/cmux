@@ -51,7 +51,8 @@ use cmux_json::JsonGet as _;
 use serde_json::{Value, json};
 
 use super::agents::turn::{self, Begin};
-use super::cloud_start_chat::{self, Machine};
+use super::cloud_cli_helpers::{self, Machine};
+use super::cloud_start_chat;
 use super::{GlobalArgs, OutputMode, UsageError};
 use cloud_vm::{cloud_vm, my_vm};
 use cmux_cloud_start_core::machine_repo::Repo;
@@ -301,7 +302,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         Ok(rest) => rest,
         Err(error) => return Some(usage_failure(&error, global.output)),
     };
-    let words = cloud_start_chat::lift_output_of(&rest, &mut global.output, TAKES_VALUE);
+    let words = cloud_cli_helpers::lift_output_of(&rest, &mut global.output, TAKES_VALUE);
     // `--fallback` / `--place-timeout`: each target tried in a child, bounded (fallback.rs).
     let (words, ladder) = match fallback::take(&words, TAKES_VALUE) {
         Ok(taken) => taken,
@@ -348,7 +349,7 @@ fn run_ladder(global: &GlobalArgs, words: &[String], ladder: &fallback::Ladder) 
         Err(error) => return usage_failure(&error, global.output),
     };
     let (words, on) = fallback::split_on(&words, TAKES_VALUE);
-    let mut steps = LadderSteps(cloud_start_chat::self_runner(global));
+    let mut steps = LadderSteps(cloud_cli_helpers::self_runner(global));
     let output = global.output;
     let mut say = |line: &str| match output {
         OutputMode::Human => eprintln!("Placement: {line}"),
@@ -373,8 +374,8 @@ fn run_ladder(global: &GlobalArgs, words: &[String], ladder: &fallback::Ladder) 
 /// The ladder's attempts as this binary's children, each ended at the deadline.
 struct LadderSteps<R>(R);
 
-impl<R: cloud_start_chat::Runner> fallback::Steps for LadderSteps<R> {
-    fn run(&mut self, args: &[String], until: std::time::Instant) -> cloud_start_chat::Ran {
+impl<R: cloud_cli_helpers::Runner> fallback::Steps for LadderSteps<R> {
+    fn run(&mut self, args: &[String], until: std::time::Instant) -> cloud_cli_helpers::Ran {
         self.0.cmux_by(args, until)
     }
     fn now(&mut self) -> std::time::Instant {
@@ -492,9 +493,9 @@ pub(super) fn parse_with(
             "--agent" | "--harness" => start.agent = Some(value()?),
             "--model" => start.model = Some(value()?),
             "--effort" => {
-                start.effort = Some(cloud_start_chat::setting_word("--effort", &value()?)?);
+                start.effort = Some(cloud_cli_helpers::setting_word("--effort", &value()?)?);
             }
-            "--mode" => start.mode = Some(cloud_start_chat::setting_word("--mode", &value()?)?),
+            "--mode" => start.mode = Some(cloud_cli_helpers::setting_word("--mode", &value()?)?),
             "--no-folder" => start.no_folder = true,
             "--force" => start.force = true,
             "--cwd" => start.cwd = Some(value()?),
@@ -528,11 +529,11 @@ pub(super) fn parse_with(
             "--no-focus" => start.no_focus = true,
             "--make-room" => start.make_room = true,
             "--topic" => start.topic = Some(topic::address(&value()?)?),
-            "--size" => start.size = Some(cloud_start_chat::size_word(&value()?)?),
+            "--size" => start.size = Some(cloud_cli_helpers::size_word(&value()?)?),
             "--snapshot" => {
-                start.snapshot = Some(cloud_start_chat::option_id("--snapshot", &value()?)?);
+                start.snapshot = Some(cloud_cli_helpers::option_id("--snapshot", &value()?)?);
             }
-            "--team" => start.team = Some(cloud_start_chat::option_id("--team", &value()?)?),
+            "--team" => start.team = Some(cloud_cli_helpers::option_id("--team", &value()?)?),
             "--account" => {
                 let account = value()?.trim().to_owned();
                 if account.is_empty() {
@@ -996,8 +997,8 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
     }
     let reads = Reads {
         catalog: || read_catalog(global),
-        signed_in: || cloud_start_chat::app_signed_in(global),
-        cloud_machines: || cloud_start_chat::app_machines(global),
+        signed_in: || cloud_cli_helpers::app_signed_in(global),
+        cloud_machines: || cloud_cli_helpers::app_machines(global),
         peers: || super::agents::chat::chat_peers(global),
     };
     // Refused before any target is read, so a signed-out or ambiguous Cloud target says this.
@@ -1116,17 +1117,10 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
     }
 }
 
-/// The Cloud start, as `cloud start-chat` runs it.
+/// Cloud v1 `cloud start-chat` is removed; refuse after validating CLI arguments.
 fn cloud_start(global: &GlobalArgs, start: &Start, machine: &Machine) -> i32 {
     match cloud_words(start, machine) {
-        Ok(words) => match cloud_start_chat::parse(&words, read_stdin) {
-            Ok(cloud_start_chat::Parsed::Run(request)) => cloud_start_chat::start(global, &request),
-            Ok(cloud_start_chat::Parsed::Help) => {
-                print!("{USAGE}");
-                0
-            }
-            Err(error) => usage_failure(&error, global.output),
-        },
+        Ok(_) => cloud_start_chat::refuse(global, cloud_start_chat::START_CHAT_UNAVAILABLE),
         Err(error) => usage_failure(&error, global.output),
     }
 }
@@ -1488,9 +1482,6 @@ pub(super) fn read_stdin() -> Result<String, String> {
 }
 
 fn usage_failure(error: &UsageError, output: OutputMode) -> i32 {
-    if let Some(code) = cloud_start_chat::folder_refused(error, output) {
-        return code;
-    }
     super::app::failure("usage.invalid", &format!("cmux: {}\n{USAGE}", error.0), output, 2)
 }
 

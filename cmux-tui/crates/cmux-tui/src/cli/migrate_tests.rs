@@ -93,9 +93,6 @@ impl Runner for Fake {
     fn now(&mut self) -> Instant {
         Instant::now()
     }
-    fn fresh_name(&mut self) -> String {
-        "fresh".into()
-    }
 }
 
 #[test]

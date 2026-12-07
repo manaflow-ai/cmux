@@ -9,9 +9,6 @@
 //! the seq the server said it resumed from, else the first seq it sent on
 //! the new carrier (the judge's `failover.replay_not_from_last`). What the
 //! client asked for is beside it, as `after_seq`.
-//!
-//! The event source over a real Cloud dial is `cli/cloud_start_chat/internal/fault_routes.rs`
-//! on [`super::drill_dial`].
 
 use std::time::Duration;
 

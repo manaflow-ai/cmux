@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 
-use super::cloud_start_chat::shell_quote;
+use super::cloud_cli_helpers::shell_quote;
 
 /// Base64 bytes one command carries (a multiple of 4, so each chunk decodes on its own).
 pub(super) const CHUNK_BASE64: usize = 96 * 1024;

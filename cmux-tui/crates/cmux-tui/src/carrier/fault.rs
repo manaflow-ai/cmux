@@ -30,6 +30,7 @@
 
 use serde_json::{Value, json};
 
+#[cfg(test)]
 use super::drill::Drill;
 pub(crate) use super::ssh::Absent;
 
@@ -38,6 +39,7 @@ pub(crate) const PROBE_ENV: &str = "CMUX_CARRIER_PROBE_FAULTS";
 /// The fault [`FaultSpec`] names.
 pub(crate) const KILL_ROUTE: &str = "kill-route";
 /// `after-events` above this is refused: a probe's counting turn is short.
+#[cfg(test)]
 pub(crate) const MAX_AFTER_EVENTS: u32 = 10_000;
 
 /// A carrier route.
@@ -57,6 +59,7 @@ impl Route {
         }
     }
 
+    #[cfg(test)]
     fn of(name: &str) -> Option<Self> {
         match name {
             "relay" => Some(Self::Relay),
@@ -146,6 +149,7 @@ pub(crate) fn capabilities(carriers: &[Carrier]) -> Value {
 }
 
 /// `--carrier-fault kill-route=ROUTE,after-events=N`.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FaultSpec {
     pub kill: Route,
@@ -153,6 +157,7 @@ pub(crate) struct FaultSpec {
     pub after_events: u32,
 }
 
+#[cfg(test)]
 impl FaultSpec {
     /// The spec's words, in the record and in messages.
     pub(crate) fn json(self) -> Value {
@@ -161,6 +166,7 @@ impl FaultSpec {
 }
 
 /// `kill-route=relay|ssh,after-events=N`, both keys once, in either order.
+#[cfg(test)]
 pub(crate) fn parse_spec(text: &str) -> Result<FaultSpec, String> {
     let usage = || {
         format!(
@@ -203,6 +209,7 @@ pub(crate) fn parse_spec(text: &str) -> Result<FaultSpec, String> {
 /// is left out: that team's machines are its people's too, and
 /// `cloud start-chat --target vm:ID` could run a drill on one. A test pins
 /// this list to the provisioner's, so the two can't drift.
+#[cfg(test)]
 pub(crate) const PROBE_ACCOUNTS: &[&str] = &[
     "cmux-cloud-capture@manaflow.dev",
     "cmux-cloud-capture-journey@manaflow.dev",
@@ -219,6 +226,7 @@ pub(crate) const PROBE_ACCOUNTS: &[&str] = &[
 /// account ([`PROBE_ACCOUNTS`]), or one of the canary's throwaway users
 /// (`cmux-prod-smoke+…@manaflow.dev`, web's `syntheticAccounts.ts`). Only
 /// the team controls the manaflow.dev mailbox.
+#[cfg(test)]
 pub(crate) fn probe_account(email: &str) -> bool {
     let email = email.trim().to_ascii_lowercase();
     if PROBE_ACCOUNTS.contains(&email.as_str()) {
@@ -235,11 +243,13 @@ pub(crate) fn probe_account(email: &str) -> bool {
 }
 
 /// Whether `env`, [`PROBE_ENV`]'s value, switches the probe's faults on.
+#[cfg(test)]
 pub(crate) fn probe_run(env: Option<&str>) -> bool {
     env.map(str::trim) == Some("1")
 }
 
 /// Why the switch refused its caller.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum GateRefusal {
     /// [`PROBE_ENV`] is not `1`.
@@ -250,6 +260,7 @@ pub(crate) enum GateRefusal {
 
 /// The probe-only gate: `env` is [`PROBE_ENV`]'s value, `email` the app's
 /// signed-in account. Both must hold.
+#[cfg(test)]
 pub(crate) fn probe_gate(env: Option<&str>, email: Option<&str>) -> Result<(), GateRefusal> {
     if !probe_run(env) {
         return Err(GateRefusal::NotProbeRun);
@@ -261,6 +272,7 @@ pub(crate) fn probe_gate(env: Option<&str>, email: Option<&str>) -> Result<(), G
 }
 
 /// A typed drill failure: the error `code` and the record so far.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DrillError {
     pub code: &'static str,
@@ -271,6 +283,7 @@ pub(crate) struct DrillError {
 /// A fault checked against the carriers a session has: the turn starts on
 /// the first one, which must be the route the fault kills, and at least one
 /// other must be left to carry it on.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FaultPlan {
     pub spec: FaultSpec,
@@ -278,6 +291,7 @@ pub(crate) struct FaultPlan {
     pub candidates: Vec<Route>,
 }
 
+#[cfg(test)]
 impl FaultPlan {
     /// `carriers` are the session's carriers in the order it tries them
     /// (the same route twice is two carriers, such as two relay slots).

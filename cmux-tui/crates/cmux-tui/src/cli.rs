@@ -98,6 +98,7 @@ mod cloud_apps_relay;
 mod cloud_auth_handoff_relay;
 #[cfg(unix)]
 mod cloud_automation_relay;
+mod cloud_cli_helpers;
 #[cfg(unix)]
 mod cloud_client_session;
 #[cfg(unix)]
@@ -1199,8 +1200,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         Err(code) => return code,
     };
     #[cfg(unix)]
-    if let Some(code) = cloud_start_chat::direct::run_if_requested(args)
-        .or_else(|| agent_move::run_if_requested(args))
+    if let Some(code) = agent_move::run_if_requested(args)
         .or_else(|| agent_start::run_if_requested(args))
         .or_else(|| agent_config::run_if_requested(args))
         .or_else(|| chat_start::run_if_requested(args))

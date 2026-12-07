@@ -1519,29 +1519,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-autocloud"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "cmux-cloud-client",
- "cmux-cloud-config",
- "cmux-cloud-environment",
- "cmux-cloud-wire",
- "cmux-egress",
- "cmux-process",
- "cmux-scope",
- "crossterm",
- "futures-util",
- "ratatui",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "cmux-automations"
 version = "0.1.0"
 dependencies = [
@@ -3704,7 +3681,6 @@ dependencies = [
  "cmux-app-host",
  "cmux-app-manifest",
  "cmux-apps",
- "cmux-autocloud",
  "cmux-automations",
  "cmux-braid-path",
  "cmux-browser-host",
@@ -4045,7 +4021,6 @@ dependencies = [
  "cmux-app-host",
  "cmux-app-manifest",
  "cmux-apps",
- "cmux-autocloud",
  "cmux-automations",
  "cmux-braid-path",
  "cmux-browser-host",

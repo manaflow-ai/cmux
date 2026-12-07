@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use cmux_process::Command;
 
-use super::{UsageError, chat_start::joined, cloud_start_chat, wire};
+use super::{UsageError, chat_start::joined, cloud_cli_helpers, wire};
 
 // AutoCloud is behind the `labs.autoCloud` flag (not ready for launch), so the usage names only
 // local and cloud. With the flag on, `--on auto` still works; restore these lines when it ships:
@@ -101,7 +101,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     if scope != "chat" || verb != "move" {
         return None;
     }
-    let words = cloud_start_chat::lift_output_of(rest, &mut global.output, TAKES_VALUE);
+    let words = cloud_cli_helpers::lift_output_of(rest, &mut global.output, TAKES_VALUE);
     let (session, on, reason, wait) = match parse(&words) {
         Ok(Parsed::Help) => {
             print!("{USAGE}");

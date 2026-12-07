@@ -595,7 +595,7 @@ pub(super) fn describe(plan: &Plan, dry_run: bool) -> Value {
 fn yes_command(ask: &Ask) -> String {
     let mut words = vec!["cmux".to_owned(), "vm".to_owned(), ask.verb.word().to_owned()];
     if let Some(machine) = &ask.machine {
-        words.push(super::cloud_start_chat::shell_quote(machine));
+        words.push(super::cloud_cli_helpers::shell_quote(machine));
     }
     if ask.verb == Verb::KeepWarm {
         words.push(format!("--for {}", spoken(ask.idle_seconds)));

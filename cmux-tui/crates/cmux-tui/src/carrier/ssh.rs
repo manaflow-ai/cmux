@@ -687,6 +687,7 @@ impl SshRoute {
 
     /// Whether the carrier key is authorized now: a failover onto this route
     /// asks the platform nothing.
+    #[cfg(test)]
     pub(super) fn is_authorized(&self) -> bool {
         self.authorized_at(now_unix())
     }

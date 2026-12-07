@@ -36,7 +36,7 @@ use cmux_cloud_start_core::{hybrid_show, hybrid_tools};
 use serde_json::{Value, json};
 
 use super::super::agents::chat;
-use super::super::cloud_start_chat::{self, Machine, Runner, step_result};
+use super::super::cloud_cli_helpers::{self, Machine, Runner, step_result};
 use super::super::{GlobalArgs, OutputMode, vm_ready};
 use super::Start;
 
@@ -177,7 +177,7 @@ pub(in crate::cli) fn read_plan_answer() -> Option<Value> {
 }
 
 fn account_of(global: &GlobalArgs, flag: Option<bool>) -> Account {
-    account(flag, cloud_start_chat::app_machines(global), read_plan)
+    account(flag, cloud_cli_helpers::app_machines(global), read_plan)
 }
 
 /// The plan cache: the last plan `cloud.plan.get` answered and when (`{plan, read_at_ms}`, Unix
@@ -231,11 +231,11 @@ pub(super) fn account_now(global: &GlobalArgs) -> Account {
 fn account_for_start(global: &GlobalArgs, flag: Option<bool>) -> Account {
     let cached = if flag.is_none() { read_cached_plan() } else { None };
     if cached.is_some() || flag.is_some() {
-        return account(flag, cloud_start_chat::app_machines(global), || cached);
+        return account(flag, cloud_cli_helpers::app_machines(global), || cached);
     }
     std::thread::scope(|scope| {
         let plan = scope.spawn(refresh_plan);
-        let listed = cloud_start_chat::app_machines(global);
+        let listed = cloud_cli_helpers::app_machines(global);
         account(flag, listed, || plan.join().ok().flatten())
     })
 }
@@ -337,7 +337,7 @@ pub(super) fn drive_words(
     gate_ms: u64,
     turn_end: bool,
 ) -> Vec<String> {
-    let mut words = cloud_start_chat::forwarded_globals(global);
+    let mut words = cloud_cli_helpers::forwarded_globals(global);
     let gate = gate_ms.to_string();
     words.extend(["cloud", DRIVE_VERB, session, target, "--gate-ms", &gate].map(str::to_owned));
     if turn_end {
@@ -360,7 +360,7 @@ fn root() -> Result<PathBuf, String> {
 }
 
 fn fresh_folder() -> Result<PathBuf, String> {
-    let folder = root()?.join("folders").join(cloud_start_chat::fresh_machine_name());
+    let folder = root()?.join("folders").join(cloud_cli_helpers::fresh_machine_name());
     std::fs::create_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
     Ok(folder)
 }
@@ -500,7 +500,7 @@ pub(super) fn move_words(session: &str, machine: &str) -> Vec<String> {
 /// silent carry or a lazy history read changes how the chat moves (cmux#52209: a 62 MB move is
 /// about 3 s on loopback, and a mid-turn move writes one continuation prompt today).
 fn move_once(global: &GlobalArgs, session: &str, machine: &str) -> Result<(), (String, bool)> {
-    let mut runner = cloud_start_chat::SelfRunner::new(global);
+    let mut runner = cloud_cli_helpers::SelfRunner::new(global);
     move_outcome(step_result(&runner.cmux(&move_words(session, machine))))
 }
 
@@ -764,7 +764,7 @@ impl Drive for Live {
         let failed = send.clone();
         let spawned =
             std::thread::Builder::new().name("hybrid-start-machine".into()).spawn(move || {
-                let mut runner = cloud_start_chat::SelfRunner::new(&global);
+                let mut runner = cloud_cli_helpers::SelfRunner::new(&global);
                 let made = ready_machine(&mut runner, &target).map_err(|error| reason_of(&error));
                 let _ = send.send(Msg::Machine(made));
             });
@@ -836,7 +836,7 @@ impl Drive for Live {
         if let Err(error) = crate::link::live_stop_chat(&self.session) {
             eprintln!("cmux chat start: stopping live sync of {}: {error:#}", self.session);
         }
-        let mut runner = cloud_start_chat::SelfRunner::new(&self.global);
+        let mut runner = cloud_cli_helpers::SelfRunner::new(&self.global);
         let paused = step_result(&runner.cmux(&pause_words(&machine)));
         println!("{}", json!({"paused": machine, "ok": paused.is_ok()}));
     }
