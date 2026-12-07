@@ -42,7 +42,9 @@ export class ListEstimator {
   private last: { rows: readonly AcpmuxRow[]; layout: ConversationLayout; width: number } | undefined;
 
   /// Each row's estimated height and gap at `width`. Rows the last estimate started with keep their places.
-  estimate(rows: readonly AcpmuxRow[], width: number, source: EstimateSource): ConversationLayout {
+  /// When `roughAbove` is set (px from the bottom), older rows above that band use cheap char-count fallbacks
+  /// instead of synchronous Markdown lexing so initial chat open only lexes rows near the viewport.
+  estimate(rows: readonly AcpmuxRow[], width: number, source: EstimateSource, roughAbove?: number): ConversationLayout {
     const before = this.source;
     if (
       !before ||
@@ -76,7 +78,7 @@ export class ListEstimator {
       source.sessionId,
       undefined,
       undefined,
-      undefined,
+      roughAbove,
       this.buffers,
     );
     this.last = { rows, layout, width };
