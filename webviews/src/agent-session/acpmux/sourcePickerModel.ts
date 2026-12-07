@@ -1,4 +1,4 @@
-import { isCloudChatFolder } from "./folderlessCloud";
+import { isCloudChatFolder, isCloudMirrorFolder } from "./folderlessCloud";
 import {
   githubFolder,
   githubFolderRepo,
@@ -93,8 +93,25 @@ export function menuCloudFolders(folders: readonly CloudFolder[]): CloudFolder[]
   return folders.filter((folder) => !folder.home);
 }
 
+/// A chat whose start failed before any turn completed: its folder is no place a chat worked (cmux#76192).
+/// `turnCount` counts dispatched turns, so a start whose first prompt went out and failed has 1; more means an
+/// earlier turn ran there.
+function neverStarted(session: { lane?: string; turnCount?: number; worked?: boolean }): boolean {
+  return (session.lane === "failed" || session.lane === "lost") && !session.worked && (session.turnCount ?? 0) <= 1;
+}
+
+/// The folders chats worked in on Cloud machines, grouped by machine. Never a chat's private folder
+/// (`~/chats/<chat>`), a folder of this Mac held for one chat (`~/chats/folders/<session>/<name>`), nor the folder
+/// of a chat that never started: a failed start leaves no project and no machine section behind (cmux#76192).
 export function cloudSourceFolders(
-  sessions: readonly { peer?: string; cwd?: string; host?: string }[],
+  sessions: readonly {
+    peer?: string;
+    cwd?: string;
+    host?: string;
+    lane?: string;
+    turnCount?: number;
+    worked?: boolean;
+  }[],
   machines: readonly { id: string; label: string; kind: string; detail?: string; disabled?: boolean }[],
   peerKinds: Readonly<Record<string, string>>,
 ): CloudFolder[] {
@@ -104,7 +121,8 @@ export function cloudSourceFolders(
     const peer = session.peer;
     if (!peer || peerKinds[peer] !== "cloud") continue;
     const path = session.cwd?.replace(/\/+$/, "");
-    if (!path?.startsWith("/") || isCloudChatFolder(path) || isAgentHome(path)) continue;
+    if (!path?.startsWith("/") || isCloudChatFolder(path) || isCloudMirrorFolder(path) || isAgentHome(path)) continue;
+    if (neverStarted(session)) continue;
     const machine = byPeer.get(peer);
     const group = groups.get(peer) ?? new Map<string, CloudFolder>();
     if (!group.has(path))
