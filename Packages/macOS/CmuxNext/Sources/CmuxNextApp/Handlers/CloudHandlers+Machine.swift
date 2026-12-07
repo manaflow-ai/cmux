@@ -79,7 +79,7 @@ extension CloudHandlers {
                 // Typing into a tab gives a CLI or agent nothing to read: refuse instead.
                 guard session.allows(.exec) else { throw ActionFailure(message: CloudStrings.execUnavailable(session.machineID)) }
                 return result("exec on Cloud machine", context) {
-                    let ran = try await cloud.machineAPI.exec(session.machineID, command: command, timeoutMs: execTimeoutMs)
+                    let ran = try await cloud.machineAPI.exec(session.machineID, command: command, timeoutMs: invocation.arguments["timeoutMs"]?.intValue ?? execTimeoutMs)
                     return ["machine_id": .string(session.machineID), "exit_code": .int(ran.exitCode),
                             "stdout": .string(ran.stdout), "stderr": .string(ran.stderr)]
                 }

@@ -152,6 +152,18 @@ pub const NAME: Argument = Argument { name: "name", title: t("Localizable", "arg
 pub const CWD: Argument = Argument { name: "cwd", title: t("Localizable", "argument.cwd", "Working Directory"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const COMMAND: Argument = Argument { name: "command", title: t("Localizable", "argument.command", "Command"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+/// `cloud exec --timeout-ms MS`: how long the command may run, at most the Cloud API's 5 minutes. Omitted: 25 s.
+pub const TIMEOUT_MS: Argument = Argument {
+    name: "timeoutMs",
+    title: t("ActionCatalog", "argument.cloudExec.timeoutMs", "Timeout (ms)"),
+    kind: ArgKind::Int(Some((1, 300000))),
+    required: false,
+    suggestions: None,
+    is_target_name: false,
+    is_target_description: false,
+    is_supplied_by_target: false,
+    asked_in_palette: false,
+};
 #[rustfmt::skip]
 pub const ENV: Argument = Argument { name: "env", title: t("Localizable", "argument.env", "Environment (JSON)"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]

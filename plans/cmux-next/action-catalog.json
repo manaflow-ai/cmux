@@ -85234,6 +85234,22 @@
           "name" : "command",
           "suggestions" : null,
           "title" : "Command"
+        },
+        {
+          "isAskedInPalette" : false,
+          "isRequired" : false,
+          "isSuppliedByTarget" : false,
+          "isTargetDescription" : false,
+          "isTargetName" : false,
+          "kind" : {
+            "int" : {
+              "max" : 300000,
+              "min" : 1
+            }
+          },
+          "name" : "timeoutMs",
+          "suggestions" : null,
+          "title" : "Timeout (ms)"
         }
       ],
       "category" : "cloud",
@@ -85251,7 +85267,7 @@
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
-      "description" : "Runs a shell command on the machine through the Cloud API and returns machine_id, exit_code, stdout and stderr; no tab opens. Needs --target machine:<id> and --command; the command stops after 25 s. A person's run from the palette types it into a new terminal tab instead.",
+      "description" : "Runs a shell command on the machine through the Cloud API and returns machine_id, exit_code, stdout and stderr; no tab opens. Needs --target machine:<id> and --command; the command stops after 25 s, or after --timeout-ms MS (at most 300000, 5 minutes). A person's run from the palette types it into a new terminal tab instead.",
       "focuses" : false,
       "group" : "CloudActionCatalog",
       "hint" : null,

@@ -146,9 +146,9 @@ extension CloudHandlers {
                 "createdAt": machine.createdAt?.timeIntervalSince1970 as Any].compacted
     }
 
-    /// The longest a CLI or agent `cloud exec` runs its command (the Cloud
-    /// API's `timeoutMs`): its HTTP request gets 5 s more, inside
-    /// `action.run`'s 40 s result deadline.
+    /// A CLI or agent `cloud exec`'s command limit without `--timeout-ms`
+    /// (which `ActionRunLimit.timed` gives a longer deadline): its HTTP
+    /// request gets 5 s more, inside `action.run`'s 40 s result deadline.
     static let execTimeoutMs = 25_000
 }
 
