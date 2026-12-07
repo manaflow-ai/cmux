@@ -468,6 +468,14 @@ public final class ConversationViewController: UIViewController {
         rebuild(change: .reset)
     }
 
+    /// The header's trailing control (the page menu, or the X of reply, edit and select), for a
+    /// host whose navigation bar carries it (``ConversationHeaderPresentation/systemBar``): it keeps
+    /// its menu, its modes and its actions wherever it is placed.
+    public var headerTrailingControl: UIButton { header.trailingButton }
+
+    /// The avatar's and name's action (the details, or ``onHeaderInfo``), for a host's bar.
+    public func openHeaderInfo() { openInfo() }
+
     /// The conversation draws its own header, so it hides its navigation
     /// controller's bar. False when it is shown inside another screen that
     /// keeps its bar (New Message's existing conversation under To:).

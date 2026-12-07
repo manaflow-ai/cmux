@@ -56,7 +56,17 @@ final class ConversationHeaderView: UIView {
             if let label = presentation.avatarAccessibilityLabel { avatarTapButton.accessibilityLabel = label }
             if let hint = presentation.avatarAccessibilityHint { avatarTapButton.accessibilityHint = hint }
             if presentation.leading != oldValue.leading { applyLeading() }
+            if presentation.systemBar != oldValue.systemBar { applySystemBar() }
         }
+    }
+
+    /// Under the host's navigation bar (``ConversationHeaderPresentation/systemBar``) the bar's items
+    /// are Back and the trailing control: the header's own glass circles go.
+    private func applySystemBar() {
+        let bar = presentation.systemBar
+        backGlass.isHidden = bar
+        trailingGlass.isHidden = bar
+        setNeedsLayout()
     }
 
     /// Back's chevron, or the host's own leading button (``ConversationHeaderPresentation/leading``).
@@ -304,7 +314,8 @@ final class ConversationHeaderView: UIView {
         }
 
         trailingGlass.frame = CGRect(x: bounds.width - margins.right - 44, y: top, width: 44, height: 44)
-        trailingButton.frame = trailingGlass.bounds
+        // In a host's bar (``ConversationHeaderPresentation/systemBar``) the bar places it.
+        if trailingButton.superview === trailingGlass.contentView { trailingButton.frame = trailingGlass.bounds }
 
         if isCompact {
             layoutCompact(margin: margin)
