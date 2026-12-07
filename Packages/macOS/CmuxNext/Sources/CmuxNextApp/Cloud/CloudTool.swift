@@ -73,8 +73,7 @@ struct CloudTool {
     @MainActor private func openOnV2Page(_ kind: RightColumnPlacement.Kind, url: URL? = nil, typing: String? = nil, split: SplitDirection?,
                                          services: AppServices) -> Bool? {
         let offers = CloudFrontedChats.offersCloudTools(chat, services: services)
-        let overrides = services.agentTabs.frontedChats
-        if fromV2Tool, !offers, overrides.openToolOverride == nil, overrides.placedToolOverride == nil { services.registry.refuse(WorkspaceVerbStrings.cloudChatClosed); return true }
+        if fromV2Tool, !offers, services.agentTabs.frontedChats.placedToolOverride == nil { services.registry.refuse(WorkspaceVerbStrings.cloudChatClosed); return true }
         guard offers else { return nil }
         let place = CloudToolPlace.resolve(fromChat: !fromV2Tool, splitDown: split.map { $0 == .down })
         return CloudFrontedChats.openOnCloud(kind, chat: chat, in: origin.flatMap { services.paneController(for: $0) }, cwd: folder, typing: typing,
