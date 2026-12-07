@@ -9,9 +9,9 @@ host has: each checks out with actions/checkout off a cmux-runner-pool VM and ne
 
 Each of them ends its runs-on on
 
-    ... || vars.CI_OVERFLOW_LINUX_NS || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    ... || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
 
-so the repository variable CI_OVERFLOW_LINUX_NS (a Namespace label such as nscloud-ubuntu-24.04-amd64-4x8) moves them
+so the repository variable CI_GATE_LINUX (a Namespace label such as nscloud-ubuntu-24.04-amd64-4x8) moves them
 to Namespace, CI_OVERFLOW_LINUX (Blacksmith) moves them when it alone is set, and with both unset they run on
 `cmux-linux` as before. tests/test_ci_linux_runs_on_no_variable.py allows exactly this tail and no other variable.
 
@@ -37,7 +37,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 # A Namespace runner label written into a runs-on: it would put the vendor ahead of our own pool.
 NS_LITERAL = re.compile(r"(?<![\w-])(?:nscloud-[\w.-]+|namespace-profile-[\w.-]+)")
 
-NS_SWITCH = re.compile(r"\|\|\s*vars\.CI_OVERFLOW_LINUX_NS\s*\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
+NS_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
 
 # workflow -> jobs that read the Namespace switch.
 NS_JOBS: dict[str, tuple[str, ...]] = {
@@ -69,19 +69,19 @@ class LinuxOverflowNamespaceRead(unittest.TestCase):
                     runs_on = job_runs_on(text, job)
                     self.assertIsNotNone(runs_on, f"{name}: job {job} or its runs-on is gone; update NS_JOBS")
                     self.assertRegex(runs_on, NS_SWITCH, f"{name}: job {job} must end its runs-on on "
-                                     "`|| vars.CI_OVERFLOW_LINUX_NS || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}`")
+                                     "`|| vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}`")
 
     def test_namespace_switch_is_read_only_where_listed(self) -> None:
         listed = {(name, job) for name, jobs in NS_JOBS.items() for job in jobs}
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             text = path.read_text(encoding="utf-8")
-            if "CI_OVERFLOW_LINUX_NS" not in text:
+            if "CI_GATE_LINUX" not in text:
                 continue
             for job in re.findall(r"^  ([\w-]+):\n", text, re.M):
                 runs_on = job_runs_on(text, job) or ""
-                if "CI_OVERFLOW_LINUX_NS" in runs_on:
+                if "CI_GATE_LINUX" in runs_on:
                     with self.subTest(workflow=path.name, job=job):
-                        self.assertIn((path.name, job), listed, "a new job reads CI_OVERFLOW_LINUX_NS: read it for "
+                        self.assertIn((path.name, job), listed, "a new job reads CI_GATE_LINUX: read it for "
                                       "owned-host needs (netem, KVM, /var/lib/cmux-git with no fallback, host cache) "
                                       "and add it to NS_JOBS")
 
@@ -102,18 +102,18 @@ class LinuxOverflowNamespaceRead(unittest.TestCase):
                 with self.subTest(workflow=path.name, line=number):
                     self.assertIsNone(hit, f"{path.name}:{number} names the Namespace label "
                                       f"{hit.group(0) if hit else ''} in runs-on: our own pool comes first; reach "
-                                      "Namespace only through the overflow switch (vars.CI_OVERFLOW_LINUX_NS, gate "
+                                      "Namespace only through the overflow switch (vars.CI_GATE_LINUX, gate "
                                       "and routing jobs in NS_JOBS)")
 
     def test_the_rule_sees_what_it_claims(self) -> None:
         self.assertIsNotNone(NS_LITERAL.search("runs-on: nscloud-ubuntu-24.04-amd64-4x8"))
         self.assertIsNotNone(NS_LITERAL.search("runs-on: ${{ 'namespace-profile-mac' || 'cmux-linux' }}"))
         self.assertIsNotNone(NS_LITERAL.search("runs-on: nscloud-macos-sequoia-arm64-6x14"))
-        self.assertIsNone(NS_LITERAL.search("runs-on: ${{ vars.CI_OVERFLOW_LINUX_NS || 'cmux-linux' }}"))
+        self.assertIsNone(NS_LITERAL.search("runs-on: ${{ vars.CI_GATE_LINUX || 'cmux-linux' }}"))
         fork = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-        self.assertRegex(fork + "vars.CI_OVERFLOW_LINUX_NS || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}", NS_SWITCH)
+        self.assertRegex(fork + "vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}", NS_SWITCH)
         self.assertNotRegex(fork + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}", NS_SWITCH)
-        self.assertNotRegex(fork + "vars.CI_OVERFLOW_LINUX_NS || 'cmux-linux' }}", NS_SWITCH)
+        self.assertNotRegex(fork + "vars.CI_GATE_LINUX || 'cmux-linux' }}", NS_SWITCH)
 
 
 if __name__ == "__main__":

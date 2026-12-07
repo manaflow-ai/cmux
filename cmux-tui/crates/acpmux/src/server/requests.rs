@@ -1840,9 +1840,7 @@ async fn dispatch_method(
                 }
                 // The VM provisioning exec (root) gives an unsigned daemon its key
                 // (`daemon/provision.rs`); an agent, the daemon's own user, never can.
-                (false, _)
-                    if matches!(conn.transport, Transport::LocalStream { provisioner: true }) =>
-                {
+                (false, _) if conn.transport.provisioner() => {
                     return hub.person.provision(key);
                 }
                 (false, _) => false,
@@ -4138,9 +4136,8 @@ async fn dispatch_method(
                 .with_data(json!({"reason": "restart.handoff_check_failed"})));
             }
             let checked = handoff.is_some();
-            // A take-over start's ask for this daemon's listeners (`daemon/listener_handover.rs`):
-            // from the unix socket only, to a side socket in this home that the asking process
-            // listens on. Sent before the stop begins; a failure only means it binds as before.
+            // A take-over start's ask for the listeners (`daemon/listener_handover.rs`), over
+            // the unix socket to a side socket it listens on; a failure: it binds as before.
             #[cfg(unix)]
             let handed: Vec<&'static str> = match (
                 params.get(crate::daemon::listener_handover::PARAM).and_then(Value::as_str),
@@ -4150,10 +4147,7 @@ async fn dispatch_method(
                 (Some(side), Origin::Local, crate::sender_harness::SocketPeer::Pid(asker)) => {
                     let side = std::path::PathBuf::from(side);
                     let home = crate::config::home();
-                    let conns = params
-                        .get(crate::daemon::listener_handover::PARAM_CONNS)
-                        .and_then(Value::as_bool)
-                        == Some(true);
+                    let conns = crate::daemon::listener_handover::asked_conns(&params);
                     match tokio::task::spawn_blocking(move || {
                         crate::daemon::listener_handover::hand(&home, &side, asker, conns)
                     })
@@ -4181,6 +4175,7 @@ async fn dispatch_method(
             };
             #[cfg(not(unix))]
             let handed: Vec<&'static str> = Vec::new();
+            super::machine_enroll::begin_carrier_handover_if(hub, !handed.is_empty());
             crate::daemon::supervision::stopping(crate::daemon::supervision::shutdown_cause(
                 &shutdown_reason(&params),
                 restart,
