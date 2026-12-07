@@ -195,7 +195,7 @@ impl Command {
             Self::RecordNotificationDelivery { .. } => "record-notification-delivery",
             Self::SetTabPinned { .. } => "set-tab-pinned",
             Self::MoveTabToWorkspace { .. } => "move-tab-to-workspace",
-            Self::MoveTabToSplit { .. } => "move-tab-to-split",
+            Self::MoveTabToSplit(..) => "move-tab-to-split",
             Self::MoveTabToColumn(..) => "move-tab-to-column",
             Self::NewRow(..) => "new-row",
             Self::SetRowHeights(..) => "set-row-heights",

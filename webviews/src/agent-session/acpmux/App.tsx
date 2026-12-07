@@ -97,6 +97,7 @@ import {
   useSessionAdoption,
   type SessionAdoption,
 } from "./newtab/adoption";
+import { type SeedAdoption, useSeedAdoption } from "./newtab/seedAdoption";
 import { sharesChatList, useSharedSessions } from "./newtab/chatStore";
 import { storedProjectList, storeProjectList } from "./newtab/projectListStore";
 import {
@@ -8472,8 +8473,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       () => setAdoptingSession((current) => (current === sessionId ? undefined : current)),
     );
   }, []);
+  // A new chat's seed that came before this client's actions were in (seedAdoption.ts): its start
+  // (folder, harness, model, the prompt that goes by itself) runs on the client once connected.
+  const pendingSeed = useRef<SeedAdoption | undefined>(undefined);
   const runPendingAdoption = useRef(() => {});
   runPendingAdoption.current = () => {
+    const seed = pendingSeed.current;
+    pendingSeed.current = undefined;
+    if (seed) void window.cmuxAcpmuxActions?.["chat.seed"]?.(seed).catch(() => undefined);
     const pending = pendingAdoption.current;
     pendingAdoption.current = undefined;
     if (!pending) return;
@@ -8518,6 +8525,40 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [runAdoption],
   );
   useSessionAdoption(adoptSession);
+  // A new chat that has a seed adopted this prewarmed New Tab page (AgentPaneSeedAdopter.swift): the
+  // page leaves New Tab and is that chat from this render on, with what its own handshake would have
+  // set (paneSnapshot.ts `connectHost`): no session yet, the seed's folder (none: no folder yet),
+  // Choose Folder, the folder's repository and the composer's first text. The client's part (the
+  // folder, harness and model its `session/new` takes, the prompt that goes by itself) is `chat.seed`.
+  // What it draws next is reported as this page's first paint: the host hides the page until then.
+  const adoptSeed = useCallback((seed: SeedAdoption) => {
+    markDocumentBecameChat();
+    dismissNewTabBoot();
+    removeChatSnapshot();
+    paintReported.current = false;
+    settledReported.current = undefined;
+    liveReported.current = undefined;
+    // An existing chat's adoption still reading its place never opens over this one.
+    adoptionTicket.current += 1;
+    pendingAdoption.current = undefined;
+    setAdoptingSession(undefined);
+    setAwaitsChat(false);
+    setNewTab(undefined);
+    setNewSession(true);
+    setPastTurns(undefined);
+    pickedProject.current = undefined;
+    startedFromHint.current = undefined;
+    setProjectDraft(seed.cwd);
+    setChooseFolder(seed.chooseFolder);
+    setGithubRepository(seed.githubRepository);
+    dropCloudAgentPickForAdoption();
+    clearCloudModePick();
+    if (seed.draft) setDraft(seed.draft);
+    const start = window.cmuxAcpmuxActions?.["chat.seed"];
+    if (start) void start(seed).catch(() => undefined);
+    else pendingSeed.current = seed;
+  }, []);
+  useSeedAdoption(adoptSeed);
   // The selected tab's retained rows need no daemon or native handshake. Keep the saved HTML frame
   // if present; a tail fills its miss with the same fold as a cache-first attach.
   useEffect(() => {
@@ -13101,6 +13142,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     forkPendingLine,
     composer,
     artifact,
+    artifactCovers,
     liveArtifact,
     artifactVersionList,
     setArtifact,
