@@ -279,7 +279,10 @@ test("Upgrade names the next plan, and leads only when something is running low"
     setup: (provider) => void (provider.billing = structuredClone(mockBilling.zeroUsage)),
   });
   const quiet = card(fresh.container)!.querySelector<HTMLElement>('[data-billing-action="upgrade"]')!;
-  expect(quiet.textContent).toBe("Upgrade to cmux NEXT Pro");
+  // The plans are listed side by side, so the button sits in its plan's cell and names it to a screen reader.
+  expect(quiet.textContent).toBe("Upgrade");
+  expect(quiet.getAttribute("aria-label")).toBe("Upgrade to cmux NEXT Pro");
+  expect(quiet.closest<HTMLElement>("[data-billing-plan-option]")!.dataset.billingPlanOption).toBe("next_pro");
   expect(quiet.hasAttribute("data-billing-nudge")).toBe(false);
   fresh.unmount();
 
@@ -322,7 +325,7 @@ test("a summary that names no upgrade takes the one the account's usage names", 
     },
   });
   const upgrade = card(page.container)!.querySelector<HTMLElement>('[data-billing-action="upgrade"]')!;
-  expect(upgrade.textContent).toBe("Upgrade to cmux NEXT Pro");
+  expect(upgrade.getAttribute("aria-label")).toBe("Upgrade to cmux NEXT Pro");
   await act(async () => upgrade.click());
   await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
   expect(page.provider.actionsRun.at(-1)).toEqual({
@@ -330,4 +333,103 @@ test("a summary that names no upgrade takes the one the account's usage names", 
     args: { plan: "next_pro", source: "settings" },
   });
   page.unmount();
+});
+
+test("the plans side by side: the one the person is on is marked, only the ones above it are offered", async () => {
+  const page = await renderCard(<BillingCard />, {
+    setup: (provider) => void (provider.billing = structuredClone(mockBilling.twoBalances)),
+  });
+  const element = card(page.container)!;
+  // What the plan costs, beside when its period ends.
+  expect(element.querySelector("[data-billing-plan-terms]")!.textContent).toStartWith("$50 a month · This period ends");
+  const cells = [...element.querySelectorAll<HTMLElement>("[data-billing-plan-option]")];
+  expect(cells.map((cell) => cell.dataset.billingPlanOption)).toEqual(["next_plus", "next_pro", "next_max"]);
+  expect(cells.map((cell) => cell.hasAttribute("data-current"))).toEqual([false, true, false]);
+  expect(cells[1]!.querySelector("[data-billing-current]")!.textContent).toBe("Current plan");
+  // No way down from here (that is the billing page's), one way up.
+  expect(cells.map((cell) => cell.querySelectorAll("button").length)).toEqual([0, 0, 1]);
+  await act(async () => cells[2]!.querySelector<HTMLElement>("button")!.click());
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(page.provider.actionsRun.at(-1)).toEqual({
+    action: "palette.pro.upgrade",
+    args: { plan: "next_max", source: "settings" },
+  });
+  // Payment method, invoices and cancelling are one button: the billing page.
+  await act(async () => element.querySelector<HTMLElement>('[data-billing-action="manage"]')!.click());
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(page.provider.actionsRun.at(-1)).toEqual({ action: "billing.openPortal", args: {} });
+  page.unmount();
+
+  // With no plan every plan can be chosen, each from its own cell.
+  const free = await renderCard(<BillingCard />, {
+    setup: (provider) => void (provider.billing = structuredClone(mockBilling.noPlan)),
+  });
+  const choices = [...card(free.container)!.querySelectorAll<HTMLElement>('[data-billing-action="choose-plan"]')];
+  expect(choices.length).toBe(3);
+  await act(async () => choices[2]!.click());
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(free.provider.actionsRun.at(-1)).toEqual({
+    action: "palette.pro.upgrade",
+    args: { plan: "next_max", source: "settings" },
+  });
+  free.unmount();
+});
+
+test("model usage credits and Cloud machine minutes are two balances, each bought with its own packs", async () => {
+  const page = await renderCard(<BillingCard />, {
+    setup: (provider) => void (provider.billing = structuredClone(mockBilling.twoBalances)),
+  });
+  const element = card(page.container)!;
+  const credits = element.querySelector<HTMLElement>("[data-credits]")!;
+  expect(credits.textContent).toContain("Model usage credits");
+  expect(credits.querySelector("[data-credits-balance]")!.textContent).toBe("640 credits");
+  expect([...credits.querySelectorAll<HTMLElement>("button")].map((button) => button.textContent)).toEqual([
+    "Buy $10 · 1,050 credits",
+    "Buy $25 · 2,625 credits",
+    "Buy $100 · 10,500 credits",
+  ]);
+  const minutes = element.querySelector<HTMLElement>("[data-machine-credits]")!;
+  expect(minutes.textContent).toContain("Cloud machine minutes");
+  expect(minutes.querySelector("[data-machine-credits-balance]")!.textContent).toBe("4,800 min");
+  const packs = [...minutes.querySelectorAll<HTMLElement>('[data-billing-action="buy-minutes"]')];
+  expect(packs.map((button) => button.textContent)).toEqual([
+    "Buy $10 · 12,600 min",
+    "Buy $25 · 31,500 min",
+    "Buy $100 · 126,000 min",
+  ]);
+  // Each button names its own pack: the pack's id says which balance it tops up.
+  await act(async () => packs[1]!.click());
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(page.provider.actionsRun.at(-1)).toEqual({
+    action: "billing.openPortal",
+    args: { credits: "any", pack: "pack_minutes_25", source: "settings" },
+  });
+  await act(async () => credits.querySelector<HTMLElement>('[data-credits-pack="pack_10"]')!.click());
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(page.provider.actionsRun.at(-1)).toEqual({
+    action: "billing.openPortal",
+    args: { credits: "any", pack: "pack_10", source: "settings" },
+  });
+  page.unmount();
+
+  // A backend with one balance draws that one row, and no machine minutes of their own.
+  const one = await renderCard(<BillingCard />, {
+    setup: (provider) => void (provider.billing = structuredClone(mockBilling.teamAdmin)),
+  });
+  expect(card(one.container)!.querySelector("[data-machine-credits]")).toBeNull();
+  expect(card(one.container)!.querySelector("[data-credits]")!.textContent).toContain("Credits");
+  one.unmount();
+
+  // Minutes that cannot be bought here say so, with no button.
+  const closed = await renderCard(<BillingCard />, {
+    setup: (provider) => {
+      const billing = structuredClone(mockBilling.twoBalances);
+      billing.account_usage!.machine_credits!.can_buy = false;
+      provider.billing = billing;
+    },
+  });
+  const shut = card(closed.container)!.querySelector<HTMLElement>("[data-machine-credits]")!;
+  expect(shut.querySelectorAll("button").length).toBe(0);
+  expect(shut.querySelector("[data-machine-credits-unavailable]")).not.toBeNull();
+  closed.unmount();
 });

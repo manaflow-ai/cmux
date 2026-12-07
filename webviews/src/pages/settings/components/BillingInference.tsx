@@ -4,8 +4,9 @@
 // summary as `account_usage`): this file has no plan's number, multiple, price or pack of its own.
 //
 // A model quota reads as a share used with its reset time and "about N agent prompts a month", never as dollars.
-// Shared-data mode is headlined by the server's multiple ("5x more included usage, free"). Credits are one wallet
-// per kind, shared by whoever pays (the person, or the team): the balance, the packs for sale, and auto top-up.
+// Shared-data mode is headlined by the server's multiple ("5x more included usage, free"). What is bought on top
+// of a plan is two things, each with its own balance and its own packs: credits for model usage, and Cloud machine
+// minutes (`machine_credits`; a backend with one balance answers none, and the page shows that one balance).
 import { Fragment, useMemo } from "react";
 import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
@@ -17,7 +18,8 @@ import { locale, t } from "../strings";
 export type BillingInferenceProps = {
   usage: AccountUsage;
   busy?: boolean;
-  /** Opens the checkout for one pack of credits. Absent: no Buy buttons. */
+  /** Opens the checkout for one pack, of credits or of machine minutes (the pack's id says which). Absent: no Buy
+   * buttons. */
   onBuyCredits?(pack: string): void;
   /** A per-seat plan's Add seat and Remove (a team admin's). Absent: the seats are only said. */
   onSeats?(change: "add" | "remove"): void;
@@ -180,6 +182,10 @@ export function BillingInference({ usage, busy = false, onBuyCredits, onSharedDa
     ? usage.bars.filter((bar) => bar.kind === "machine_minutes" && bar.scope === "team")
     : [];
   const credits = creditBalance(usage);
+  // Machine minutes bought apart (absent: the backend has one balance), and each kind's own packs.
+  const minutes = usage.machine_credits ?? undefined;
+  const minutePacks = usage.packs.filter((pack) => pack.kind === "machine_minutes" && (pack.minutes ?? 0) > 0);
+  const creditPacks = usage.packs.filter((pack) => pack.kind !== "machine_minutes");
   const percentOf = (bar: AccountUsageBar) =>
     intl
       .NumberFormat(locale(), { style: "percent", maximumFractionDigits: 0 })
@@ -269,20 +275,29 @@ export function BillingInference({ usage, busy = false, onBuyCredits, onSharedDa
           </div>
         </div>
       )}
-      {/* One balance of credits, and one set of packs, whatever they end up paying for. */}
+      {/* Credits for model usage, with their own packs. Where the backend has one balance for everything, this
+          row is that balance. */}
       <div className="row flex flex-col gap-1.5" data-credits="">
         <div className="flex items-baseline justify-between gap-4">
           <div className="flex min-w-0 flex-col gap-0.5">
-            <span>{p("cloudIncluded.settings.billingCredits")}</span>
-            <p className="row-help m-0">{p("cloudIncluded.settings.billingCreditsHelp")}</p>
+            <span>
+              {minutes ? t("settingsPage.billing.inference.creditsModels") : p("cloudIncluded.settings.billingCredits")}
+            </span>
+            <p className="row-help m-0">
+              {p(
+                minutes
+                  ? "cloudIncluded.settings.billingModelCreditsHelp"
+                  : "cloudIncluded.settings.billingCreditsHelp",
+              )}
+            </p>
           </div>
           <span className="tabular-nums" data-credits-balance="">
             {t("settingsPage.billing.inference.balance", whole(credits.balance))}
           </span>
         </div>
-        {usage.packs.length > 0 && onBuyCredits && credits.canBuy ? (
+        {creditPacks.length > 0 && onBuyCredits && credits.canBuy ? (
           <div className="flex flex-wrap items-center gap-2">
-            {usage.packs.map((pack) => (
+            {creditPacks.map((pack) => (
               <Button
                 key={pack.id}
                 size="sm"
@@ -291,7 +306,7 @@ export function BillingInference({ usage, busy = false, onBuyCredits, onSharedDa
                 data-credits-pack={pack.id}
                 onClick={() => onBuyCredits(pack.id)}
               >
-                {t("settingsPage.billing.inference.pack", dollars(pack.price_usd), whole(pack.credits))}
+                {t("settingsPage.billing.inference.pack", dollars(pack.price_usd), whole(pack.grants ?? pack.credits))}
               </Button>
             ))}
           </div>
@@ -317,6 +332,50 @@ export function BillingInference({ usage, busy = false, onBuyCredits, onSharedDa
           </p>
         )}
       </div>
+      {/* Cloud machine minutes: bought apart, kept apart. */}
+      {minutes && (
+        <div className="row flex flex-col gap-1.5" data-machine-credits="">
+          <div className="flex items-baseline justify-between gap-4">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span>{p("cloudIncluded.settings.billingMinutes")}</span>
+              <p className="row-help m-0">{p("cloudIncluded.settings.billingMinutesHelp")}</p>
+            </div>
+            <span className="tabular-nums" data-machine-credits-balance="">
+              {p("cloudIncluded.settings.billingMinutesBalance", { minutes: whole(minutes.minutes) })}
+            </span>
+          </div>
+          {minutePacks.length > 0 && onBuyCredits && minutes.can_buy !== false ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {minutePacks.map((pack) => (
+                <Button
+                  key={pack.id}
+                  size="sm"
+                  disabled={busy}
+                  data-billing-action="buy-minutes"
+                  data-credits-pack={pack.id}
+                  onClick={() => onBuyCredits(pack.id)}
+                >
+                  {p("cloudIncluded.settings.billingMinutesPack", {
+                    price: dollars(pack.price_usd),
+                    minutes: whole(pack.minutes ?? 0),
+                  })}
+                </Button>
+              ))}
+            </div>
+          ) : (
+            <p className="row-help m-0" data-machine-credits-unavailable="">
+              {p("cloudIncluded.settings.billingMinutesUnavailable")}
+            </p>
+          )}
+          {minutes.expires_at != null && minutes.minutes > 0 && (
+            <p className="row-help m-0" data-machine-credits-expiry="">
+              {p("cloudIncluded.settings.billingMinutesExpires", {
+                date: intl.DateTimeFormat(locale(), { dateStyle: "medium" }).format(new Date(minutes.expires_at)),
+              })}
+            </p>
+          )}
+        </div>
+      )}
       {top.available && (
         <div className="row" data-auto-top-up={top.enabled ? "on" : "off"}>
           <p className="row-help m-0">

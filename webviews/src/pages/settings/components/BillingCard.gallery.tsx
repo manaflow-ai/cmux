@@ -39,6 +39,7 @@ export default componentEntry<Props>({
   covers: [
     "pages/settings/components/BillingCard.tsx",
     "pages/settings/components/BillingInference.tsx",
+    "pages/settings/components/billingCard.css",
     "pages/settings/mockBilling.ts",
   ],
   keywords: ["billing", "plan", "usage", "meters", "payment", "cloud"],
@@ -66,6 +67,10 @@ export default componentEntry<Props>({
     "inference-credits": {
       note: "NEXT Plus with Inference & Credits: quotas as a share used, the shared-data multiple, wallets, packs.",
       props: { state: "inferenceCredits" },
+    },
+    "two-balances": {
+      note: "NEXT Pro where model usage credits and Cloud machine minutes are bought apart: the plan's price and the three plans with the current one marked, then each balance with its own packs.",
+      props: { state: "twoBalances" },
     },
     "signed-out": { note: "No one is signed in: one plain line, no buttons.", props: { state: "signedOut" } },
     loading: { note: "The first read in flight.", props: { state: "loading" } },
