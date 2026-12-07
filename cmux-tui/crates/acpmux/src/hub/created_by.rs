@@ -81,7 +81,11 @@ impl Hub {
             return named(CreatorKind::Person);
         }
         match c.caller.and_then(|id| Some((id, self.session_meta_by_id(id)?))) {
-            Some((id, m)) => agent(id, &m),
+            // A Chief's turn pipe is deleted after the turn: the Chief made it.
+            Some((id, m)) => match self.chief_for_turn(&m.name, Some(&m.cwd)) {
+                Some(chief) => agent(&chief.id, &chief.meta()),
+                None => agent(id, &m),
+            },
             None => named(CreatorKind::Script),
         }
     }

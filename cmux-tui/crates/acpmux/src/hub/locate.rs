@@ -158,6 +158,22 @@ impl Hub {
             (summaries, all) = (self.located_summaries_for(&keep, true, own_only), true);
             found = by_key(&summaries, query, &own);
         }
+        if link.is_none() && found.iter().any(|r| crate::chief_alias::is_stale_turn_row(r)) {
+            found.retain(|r| !crate::chief_alias::is_stale_turn_row(r));
+        }
+        if found.is_empty() && link.is_none() {
+            // A Chief's deleted turn pipe, or `Chief`: the live Chief (`chief_alias.rs`).
+            if crate::chief_alias::is_turn_name(query) {
+                found.extend(crate::chief_alias::owner_row(&summaries, None));
+            } else if crate::chief_alias::is_chief_query(query) {
+                found.extend(summaries.iter().filter(|s| {
+                    crate::chief_alias::is_chief_row(s) && bare_name(s).eq_ignore_ascii_case(query)
+                }));
+            }
+        }
+        if link.is_none() && crate::chief_alias::is_chief_query(query) {
+            found = crate::chief_alias::prefer_live_local(found);
+        }
         if found.is_empty() {
             let e = RpcError::not_found(self.unfound(query, link.as_ref(), shown));
             // Close names only for a caller that may read them all: never a peer daemon's or a

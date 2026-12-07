@@ -35,6 +35,21 @@ impl Hub {
                 .or_else(|| self.resolve_former_here(rest))
                 .unwrap_or(found);
         }
+        // A Chief's deleted turn pipe (`optchat-<home>-<n>`) or `Chief` names the live Chief.
+        // A listed pipe with no turn in it is the same: its inbox is never read.
+        let gone = match &found {
+            Err(e) => e.code == RpcError::not_found("").code,
+            Ok(s) => {
+                crate::chief_alias::is_turn_name(&s.read_meta(|m| m.name.clone()))
+                    && matches!(
+                        s.read_meta(|m| m.status),
+                        SessionStatus::Idle | SessionStatus::Closed | SessionStatus::Disconnected
+                    )
+            }
+        };
+        if gone && let Some(chief) = self.chief_alias_of(key) {
+            return Ok(chief);
+        }
         found
     }
 

@@ -60,7 +60,10 @@ pub(super) fn lane_parent(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Option
     let caller = conn.caller().filter(|_| !conn.is_person())?;
     // Exactly the proven session: a lookup by name or id prefix could find another session once
     // the caller is gone (one named the caller's former id).
-    hub.resolve(caller).ok().filter(|s| s.id == caller).map(|s| s.id.clone())
+    let own = hub.resolve(caller).ok().filter(|s| s.id == caller)?;
+    // A Chief's turn pipe is deleted after the turn: its helpers report to the Chief.
+    let (name, cwd) = own.read_meta(|m| (m.name.clone(), m.cwd.clone()));
+    Some(hub.chief_for_turn(&name, Some(&cwd)).unwrap_or(own).id.clone())
 }
 
 /// Whether `session/new` was started with `--report-to` (`_meta.acpmux.reportTo`): it asked to

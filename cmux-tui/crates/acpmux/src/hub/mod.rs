@@ -262,6 +262,7 @@ mod models_view;
 mod outside_hooks;
 mod turn_terminal;
 use message_key::message_key;
+mod chief_alias;
 pub(crate) mod move_authority;
 mod moved_forward;
 mod moved_prompt_fence;
