@@ -170,6 +170,13 @@ them back when it is rebuilt. Such a phase has lost the input marks of the
 prompt line, so what the person typed after it would read as an empty
 prompt: a line typed with Return on it starts with ^U (the line kill of
 readline, zle and the tty), so the resume never runs joined to their text.
+A shell that is not at its own prompt yet (still in the foreground of a
+startup job, or no prompt mark yet: slow when a whole session's shells
+start at once) is looked at again at each burst of output, at least every
+2 s, for up to 2 min. Text the person typed on the prompt ends the wait.
+Lazy start never parks a lost terminal whose agent was at work at the loss,
+so it respawns while its workspace is hidden.
+
 The order of what it types:
 
 1. the resume command a person set for the terminal (`resume-command`);
@@ -181,7 +188,11 @@ The order of what it types:
    An agent left idle longer gets the command typed without Return, so the
    person decides (Lawrence, 2026-12-07: a crash brought back agents left
    finished hours before, and they started work again). A user restart
-   (`restart-tab`) still runs it;
+   (`restart-tab`) still runs it. The session is the one the agent last
+   moved to (a `SessionStart` from `resume`, `fork` or `clear` takes the
+   terminal from a live session), and a session end the CLI reports because
+   it lost its terminal (Claude's reason `other`) keeps it: only the person
+   ending it (`prompt_input_exit`, `logout`) forgets it;
 3. **the OSC 7577 record** (new);
 4. the last command of a parked shell (typed without Return).
 
