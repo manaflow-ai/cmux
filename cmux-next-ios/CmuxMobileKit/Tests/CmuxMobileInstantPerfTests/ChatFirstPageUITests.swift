@@ -16,10 +16,14 @@ import UIKit
 // turn was the whole first window.
 
 @MainActor
-extension InstantPerfTests {
+@Suite("Chat first page: a short newest turn after a long one", .serialized)
+struct ChatFirstPageTests {
+    typealias FlingReader = InstantPerfTests.FlingReader
+
     /// A chat whose newest turn is short and whose turn before it is one streamed answer longer
     /// than an open's page: `older` ordinary turns, the long answer (`chunks` records), the short turn.
-    static func shortNewestLog(older: Int = 40, chunks: Int = 3_000) -> AgentChatLog {
+    static func shortNewestLog(older: Int = 40, chunks: Int = 3_000, chunkBytes: Int = 0) -> AgentChatLog {
+        let pad = String(repeating: "x", count: chunkBytes)
         var records: [String] = []
         var prompts: [Int] = []
         var turnIDs: [String] = []
@@ -51,7 +55,7 @@ extension InstantPerfTests {
         turn("Write the whole design down, every part of it.") {
             for index in 0..<chunks {
                 // A streamed answer: a few words a record, a paragraph every 40.
-                chunk(index % 40 == 39 ? "and that ends part \(index / 40).\\n\\n" : "the link keeps part \(index) in order ")
+                chunk(index % 40 == 39 ? "and that ends part \(index / 40).\\n\\n" : "the link keeps part \(index) in order \(pad) ")
             }
         }
         turn("vgg") {
@@ -61,15 +65,16 @@ extension InstantPerfTests {
         return AgentChatLog(records: records, bytes: records.map(\.utf8.count), prompts: prompts, turnIDs: turnIDs, turnEnds: turnEnds)
     }
 
-    /// The chat on the real transcript list (390 x 800 pt) over a phone's link to a fake Mac.
-    private static func openedList(_ log: AgentChatLog) async throws
+    /// The chat on the real transcript list (390 x 800 pt) over a link to a fake Mac.
+    private static func openedList(_ log: AgentChatLog, rtt: Duration = InstantPerfTests.FlingReader.rtt,
+                                   bytesPerSecond: Double = InstantPerfTests.FlingReader.bytesPerSecond) async throws
         -> (hub: AcpmuxHub, store: AgentChatStore, surface: AgentChatSurface, controller: ChatTranscriptController, window: UIWindow) {
         let fake = InstantPerfAcpmux(log)
         let hub = AcpmuxHub()
-        await hub.bind(fake.channel(rtt: FlingReader.rtt, bytesPerSecond: FlingReader.bytesPerSecond))
-        let store = AgentChatStore(source: hub.source(sessionID: "s1", summary: summary))
+        await hub.bind(fake.channel(rtt: rtt, bytesPerSecond: bytesPerSecond))
+        let store = AgentChatStore(source: hub.source(sessionID: "s1", summary: InstantPerfTests.summary))
         let newest = try #require(log.lastTurn(before: log.count))
-        let shown = await waitUntil { shows(store, newest) }
+        let shown = await InstantPerfTests.waitUntil { InstantPerfTests.shows(store, newest) }
         try #require(shown, "the chat never showed \(newest)")
         let surface = AgentChatSurface()
         let controller = ChatTranscriptController(placement: .owned, surface: surface, store: store,
@@ -92,7 +97,8 @@ extension InstantPerfTests {
     }
 
     /// The chat opens on several screens of history, not on its one short newest turn: the reader
-    /// has rows to scroll into before any page is read.
+    /// has rows to scroll into before any page is read. One read: what the open itself brought,
+    /// with the list told to ask for nothing more.
     @Test("chat_first_window_fills_screens")
     func chatFirstWindowFillsScreens() async throws {
         let log = Self.shortNewestLog()
@@ -100,29 +106,41 @@ extension InstantPerfTests {
         defer { opened.window.isHidden = true }
         let list = opened.controller.transcriptList
         let viewport = CGFloat(FlingReader.viewport)
-        // The person has not touched the screen: what the open itself brings, within 3 s.
+        let turnsAtOpen = opened.store.turns.count
         try await Self.frames(opened.controller, seconds: 3) { list.layout.contentHeight >= viewport * 3 }
         let height = list.layout.contentHeight
-        print("CHATFIRSTPAGE window height=\(Int(height)) screens=\(String(format: "%.2f", height / viewport)) turns=\(opened.store.turns.count) earlier=\(opened.store.hasEarlierHistory)")
-        #expect(height >= viewport * 3, "the first window is \(Int(height)) pt (\(String(format: "%.1f", height / viewport)) screens) of a chat with \(log.turnIDs.count) turns")
-        // And the reader is still on the newest row.
+        let line = "CHATFIRSTPAGE window height=\(Int(height)) screens=\(String(format: "%.2f", height / viewport)) turnsAtOpen=\(turnsAtOpen) turns=\(opened.store.turns.count) earlier=\(opened.store.hasEarlierHistory)"
+        Attachment.record(line, named: "chat-first-page-window.txt")
+        // The open's own page holds the long answer before the short turn, and turns before it.
+        #expect(turnsAtOpen >= 3, "the open showed \(turnsAtOpen) turn(s) of \(log.turnIDs.count): \(line)")
+        #expect(height >= viewport * 3, "the first window is \(Int(height)) pt (\(String(format: "%.1f", height / viewport)) screens): \(line)")
         let view = list.collectionView
         let bottom = view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height
         #expect(abs(view.contentOffset.y - max(bottom, -view.adjustedContentInset.top)) <= 1, "the open left the newest row: offset \(view.contentOffset.y), bottom \(bottom)")
         await opened.hub.bind(nil)
     }
 
-    /// The reader scrolls up slowly across every page boundary of the chat: no row they see moves
-    /// by anything but their own scroll, whatever lands above.
-    @Test("chat_older_page_holds_reader")
-    func chatOlderPageHoldsReader() async throws {
-        let log = Self.shortNewestLog()
-        let opened = try await Self.openedList(log)
+    enum Reader: String, CaseIterable { case following, reading, finger }
+
+    /// An older page lands above a list shorter than the screen, over a slow link (the page comes
+    /// seconds after the open): no row on screen moves, whether the reader follows the newest row,
+    /// has scrolled a little and let go, or has a finger down pulling the short list.
+    @Test("chat_older_page_holds_reader", arguments: Reader.allCases)
+    func chatOlderPageHoldsReader(_ reader: Reader) async throws {
+        // A long tool-heavy turn before the short one: bytes, not records, so it never joins the open's page.
+        let log = Self.shortNewestLog(older: 12, chunks: 2_400, chunkBytes: 900)
+        let opened = try await Self.openedList(log, rtt: .milliseconds(200), bytesPerSecond: 600_000)
         defer { opened.window.isHidden = true }
         let list = opened.controller.transcriptList
         let view = list.collectionView
-        try await Self.frames(opened.controller, seconds: 1)
-        opened.surface.following = false
+        try await Self.frames(opened.controller, seconds: 0.2)
+        let turnsAtOpen = opened.store.turns.count
+        let heightAtOpen = list.layout.contentHeight
+        if reader != .following { opened.surface.following = false }
+        #if DEBUG
+        if reader == .finger { view.benchTracking = true }
+        defer { view.benchTracking = false }
+        #endif
         /// Where each row on screen is, on screen.
         func onScreen() -> [String: CGFloat] {
             var out: [String: CGFloat] = [:]
@@ -136,20 +154,22 @@ extension InstantPerfTests {
         }
         var worst: CGFloat = 0
         var worstAt = ""
-        var pages = 0
-        var turns = opened.store.turns.count
-        // Six seconds of a slow drag up: 4 pt a frame, as a thumb reading does.
-        for frame in 0..<360 {
+        var landings = 0
+        var turns = turnsAtOpen
+        for frame in 0..<720 {
             let before = onScreen()
-            let from = view.contentOffset.y
-            view.contentOffset.y = max(from - 4, -view.adjustedContentInset.top)
-            let asked = view.contentOffset.y - from
-            // What lands between frames (a page from the Mac, rows laid out) lands here.
-            try await Task.sleep(for: .milliseconds(16)) // test: a display frame
+            var asked: CGFloat = 0
+            if reader == .finger, frame < 40 {
+                // The pull: the short list follows the finger past its top.
+                let from = view.contentOffset.y
+                view.contentOffset.y = from - 1
+                asked = view.contentOffset.y - from
+            }
+            try await Task.sleep(for: .milliseconds(16)) // test: a display frame; what lands, lands here
             opened.controller.view.layoutIfNeeded()
             if opened.store.turns.count != turns {
                 turns = opened.store.turns.count
-                pages += 1
+                landings += 1
             }
             let after = onScreen()
             for (id, was) in before {
@@ -160,10 +180,13 @@ extension InstantPerfTests {
                     worstAt = "frame \(frame) row \(id): \(was) -> \(now), scrolled \(asked)"
                 }
             }
+            if landings > 0, list.steadyWaitingTurns == 0, !opened.store.isLoadingEarlier, frame > 60, list.layout.contentHeight > heightAtOpen + 800 { break }
         }
-        print("CHATFIRSTPAGE shift worst=\(String(format: "%.1f", worst)) pages=\(pages) turns=\(turns) at=\(worstAt)")
-        #expect(pages > 0, "no older page landed while the reader scrolled up")
-        #expect(worst <= 1, "a row the reader saw moved \(worst) pt as a page landed (\(worstAt))")
+        let line = "CHATFIRSTPAGE \(reader.rawValue) shift=\(String(format: "%.1f", worst)) landings=\(landings) turns=\(turnsAtOpen)->\(turns) height=\(Int(heightAtOpen))->\(Int(list.layout.contentHeight)) at=\(worstAt)"
+        Attachment.record(line, named: "chat-first-page-\(reader.rawValue).txt")
+        #expect(heightAtOpen < CGFloat(FlingReader.viewport), "the list was not shorter than the screen at open: \(line)")
+        #expect(landings > 0, "no older page landed: \(line)")
+        #expect(worst <= 1, "a row on screen moved as the page landed: \(line)")
         await opened.hub.bind(nil)
     }
 }
