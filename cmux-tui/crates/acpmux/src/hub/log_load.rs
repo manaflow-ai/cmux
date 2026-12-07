@@ -20,6 +20,9 @@
 
 use super::*;
 
+/// The order a start adopts the agent hosts in: what a person looks at first.
+#[path = "adopt_order.rs"]
+pub(super) mod adopt_order;
 /// Auto mode's import of a chat's Cloud copy: it settles an open turn as this file does.
 #[path = "auto_import.rs"]
 mod auto_import;
@@ -40,6 +43,8 @@ pub(crate) struct LoadPlan {
     /// The start's store list read every chat folder: only then does a host whose chat it did
     /// not name belong to a purged chat (`Hub::purged_at_start`).
     pub(super) listed: bool,
+    /// The order adoption takes the hosts in (`adopt_order.rs`).
+    pub(super) order: adopt_order::Order,
 }
 
 impl Hub {
@@ -155,6 +160,8 @@ impl Hub {
     }
 
     pub(crate) async fn wait_chat_adopted(&self, id: &str) {
+        // What waits here is the pass's next, not wherever the folder put it (`adopt_order.rs`).
+        self.adopt_soon(id);
         let mut ready = self.adoption_ready.subscribe();
         loop {
             // Enabled before the plan is read, so an adoption that ends in between is not missed.

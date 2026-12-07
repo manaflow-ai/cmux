@@ -554,8 +554,8 @@ impl Hub {
         // this pass ends once the records are drained and owns no detached adoption tasks.
         // A host that missed its hello is retried once below, after this pass.
         let missed = std::sync::Mutex::new(Vec::new());
-        futures_util::stream::iter(good)
-            .for_each_concurrent(8, |(_, record)| {
+        self.adoptions_in_order(good) // what a person looks at first (`adopt_order.rs`)
+            .for_each_concurrent(8, |record| {
                 let (dir, off, missed) = (&dir, &off, &missed);
                 async move {
                     let session = record.session_id.clone();

@@ -39,7 +39,13 @@ fn record(seq: u64, dir: &str, kind: &str, msg: Value) -> EventRecord {
 
 /// Writes a stored chat with `records` records: turns of agent output, each settled, so a
 /// restart finds nothing to resume in it.
-fn stored_chat(store: &dyn acpmux::store::Store, id: &str, cwd: &Path, status: &str, records: u64) {
+pub(super) fn stored_chat(
+    store: &dyn acpmux::store::Store,
+    id: &str,
+    cwd: &Path,
+    status: &str,
+    records: u64,
+) {
     let chunk = "x".repeat(240);
     let mut seq = 0;
     while seq < records {
