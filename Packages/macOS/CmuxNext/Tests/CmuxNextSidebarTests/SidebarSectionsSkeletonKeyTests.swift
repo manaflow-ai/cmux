@@ -99,7 +99,7 @@ import Testing
         }
         let stub = RustSidebarSections.Section(id: "", key: "same")
         let pairs = zip(old, new).map { $0 == $1 ? (stub, stub) : (skeleton($0), skeleton($1)) }
-        var request = RustSidebarSections(old: [], new: [])
+        var request = RustSidebarSections(old: [], new: [], changes: [])
         (request.old, request.new) = (pairs.map(\.0), pairs.map(\.1))
         return request
     }

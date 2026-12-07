@@ -12,11 +12,13 @@ import Testing
         var hashes = 0, compares = 0
     }
 
-    /// A row stand-in whose whole-value hash and `==` are counted.
+    /// A row stand-in whose whole-value hash and `==` are counted. `storage` stands for a row's shared storage: copies
+    /// of one probe hold one, and a probe that is written takes a new one (as `SidebarWorkspace` does).
     private nonisolated struct Probe: Identifiable, Hashable {
         let id: Int
-        var text: String
+        var text: String { didSet { storage = Counts() } }
         let counts: Counts
+        var storage = Counts()
 
         static func == (lhs: Probe, rhs: Probe) -> Bool {
             lhs.counts.compares += 1
@@ -48,9 +50,9 @@ import Testing
         func window(_ name: String, _ new: [Probe], expecting range: (old: Range<Int>, new: Range<Int>)) {
             (counts.hashes, counts.compares) = (0, 0)
             var work = ChangedWindow.Work()
-            let found = ChangedWindow.of(old, new, work: &work)
+            let found = ChangedWindow.of(old, new, copy: { $0.storage === $1.storage }, work: &work)
             print("structural-window rows=\(rows) change=\(name) value_compares=\(counts.compares) value_hashes=\(counts.hashes) "
-                + "window_old=\(found.range(in: old.count).count) window_new=\(found.range(in: new.count).count) scanned=\(work.scanned)")
+                + "window_old=\(found.range(in: old.count).count) window_new=\(found.range(in: new.count).count) copies=\(work.copies)")
             #expect(found.range(in: old.count) == range.old, "\(name): the old window")
             #expect(found.range(in: new.count) == range.new, "\(name): the new window")
             #expect(counts.hashes == 0, "\(name): \(counts.hashes) rows hashed by value")
@@ -70,8 +72,26 @@ import Testing
         var copy = old
         copy.append(old[0])
         copy.removeLast() // another storage, the same rows
-        let same = ChangedWindow.of(old, copy, work: &work)
-        #expect(same.isEmpty(old: rows, new: rows) && counts.compares == 0 && work.scanned == rows)
+        let same = ChangedWindow.of(old, copy, copy: { $0.storage === $1.storage }, work: &work)
+        #expect(same.isEmpty(old: rows, new: rows) && counts.compares == 0 && work.copies == rows)
+    }
+
+    /// A row is its fields in shared storage: a copy is the same storage, a write gives the written copy its own and
+    /// leaves the other as it was, and rows made apart with equal fields are equal and hash alike.
+    @Test func aRowIsCopiedOnWrite() {
+        let row = SidebarWorkspace(id: WorkspaceID("ws-1"), title: "one", directory: "/tmp/1")
+        var copy = row
+        #expect(copy.isSameCopy(as: row) && copy == row)
+        copy.title = "two"
+        copy.tabs.append(SidebarTab(id: TabID("t"), title: "tab", kind: .terminal))
+        #expect(!copy.isSameCopy(as: row) && copy != row)
+        #expect(row.title == "one" && row.tabs.isEmpty && copy.title == "two" && copy.tabs.count == 1)
+        let again = SidebarWorkspace(id: WorkspaceID("ws-1"), title: "one", directory: "/tmp/1")
+        #expect(!again.isSameCopy(as: row) && again == row && again.hashValue == row.hashValue)
+        #expect(Set([row, again, copy]).count == 2)
+        var held = [row, row]
+        held[0].muted = true
+        #expect(!held[0].isSameCopy(as: held[1]) && !held[1].muted && held[1].isSameCopy(as: row))
     }
 
     /// Rows that are equal but not copies (made again from their stores) are still found equal, by value.
@@ -80,12 +100,12 @@ import Testing
         func rows() -> [Probe] { (0..<50).map { Probe(id: $0, text: String(repeating: "x", count: 40) + "\($0)", counts: counts) } }
         var work = ChangedWindow.Work()
         let (old, new) = (rows(), rows())
-        let found = ChangedWindow.of(old, new, work: &work)
+        let found = ChangedWindow.of(old, new, copy: { $0.storage === $1.storage }, work: &work)
         #expect(found.isEmpty(old: 50, new: 50))
         #expect(work.compared == 50 && counts.compares == 50)
-        #expect(ChangedWindow.same(old, 10..<20, new, 10..<20, work: &work))
-        #expect(!ChangedWindow.same(old, 10..<20, new, 11..<21, work: &work))
-        #expect(!ChangedWindow.same(old, 45..<55, new, 45..<55, work: &work), "a range past the end is no match")
+        #expect(ChangedWindow.same(old, 10..<20, new, 10..<20, copy: { $0.storage === $1.storage }, work: &work))
+        #expect(!ChangedWindow.same(old, 10..<20, new, 11..<21, copy: { $0.storage === $1.storage }, work: &work))
+        #expect(!ChangedWindow.same(old, 45..<55, new, 45..<55, copy: { $0.storage === $1.storage }, work: &work), "a range past the end is no match")
     }
 
     private nonisolated static func row(_ index: Int, title: String? = nil) -> SidebarNode {
@@ -129,7 +149,7 @@ import Testing
             let changes = try #require(pair.changes)
             let request = RustSidebarSections(old: old, new: new, changes: changes)
             let sent = (request.old + request.new).reduce(0) { $0 + $1.nodes.count }
-            print("structural-set rows=\(rows) change=\(name) nodes_encoded=\(sent) nodes_compared=\(pair.work.compared) nodes_scanned=\(pair.work.scanned)")
+            print("structural-set rows=\(rows) change=\(name) nodes_encoded=\(sent) nodes_compared=\(pair.work.compared) nodes_known_copies=\(pair.work.copies)")
             #expect(sent == encoded, "\(name): \(sent) nodes encoded at \(rows) rows")
             #expect(pair.work.compared <= 4, "\(name): \(pair.work.compared) rows compared by value at \(rows) rows")
             #expect(pair.isSame == (old == new), "\(name): whether the set changed anything")
@@ -220,6 +240,6 @@ import Testing
         var flip = false
         let set = time { flip.toggle(); model.setSections(flip ? new : old) }
         print("structural-remainder rows=\(rows) build=debug microseconds: window_scan=\(Int(scan)) row_index_build=\(Int(index)) "
-            + "group_paths=\(Int(paths)) group_depths=\(Int(depths)) set_sections_total=\(Int(set)) whole_value_compare_before=\(Int(byValue))")
+            + "group_paths=\(Int(paths)) group_depths=\(Int(depths)) set_sections_total=\(Int(set)) whole_list_equal=\(Int(byValue))")
     }
 }

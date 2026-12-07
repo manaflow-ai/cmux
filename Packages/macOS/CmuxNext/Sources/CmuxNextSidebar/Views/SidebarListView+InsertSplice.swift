@@ -15,7 +15,7 @@ extension SidebarListViewComponents {
               let shown = sections[insertion.section.id], shown.nodes.count + 1 == insertion.section.nodes.count else { return nil }
         // The section the list drew is the set's without the new node: not when `listingEachWorkspaceOnce` left out a
         // workspace an earlier section lists too, which the cache would take back. The very section the model held
-        // (`before`) is known by its storage and no node is read; any other is read node by node, a copy by its words.
+        // (`before`) is known by its storage and no node is read; any other is read node by node, a copied row by its storage.
         guard insertion.before?.isDrawn(as: shown) == true || insertion.section.adds(nodeAt: insertion.node, to: shown) else { return nil }
         let o = options(includeGap: true)
         // The selection moves to the new row with the insert (Cmd-N): the layout reads it only to keep a selected row

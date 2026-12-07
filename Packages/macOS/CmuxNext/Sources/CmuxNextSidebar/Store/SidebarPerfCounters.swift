@@ -51,7 +51,7 @@ import Foundation
 /// - `slot_rows`: rows `SidebarSection.withoutPlaceholders` walked and copied (a new workspace's slot rule).
 /// - `nodes_compared`, `nodes_encoded`: nodes a structural set compared by value and encoded for the `sidebar_sections`
 ///   op: the changed window's (one for an insert or a close, the moved range for a move), at 200 rows as at 15,000;
-///   `nodes_scanned`: the unchanged nodes it passed over by their stored words (``ChangedWindow``).
+///   `nodes_scanned`: the unchanged nodes it passed over as copies (``ChangedWindow``).
 /// - `doc_reshows`: `SidebarDocStore.reshow` calls (a create's placement: one, with one read of every live ref).
 nonisolated enum SidebarPerfCounters {
     enum Counter: String, CaseIterable, Sendable {
@@ -101,9 +101,9 @@ nonisolated enum SidebarPerfCounters {
         case rowBatchRuns = "row_batch_runs"
         /// The most synchronous calls (``rowBatchRuns``) one row-feed flush made (`SidebarRowFeed.flush`).
         case flushSyncCallsMax = "flush_sync_calls_max"
-        /// Nodes a structural set compared by value (`ChangedWindow`: a node whose stored words differ from the old one's).
+        /// Nodes a structural set compared by value (`ChangedWindow`: a node that is not a copy of the old one).
         case nodesCompared = "nodes_compared"
-        /// Nodes a structural set found unchanged by their stored words alone (no field read, nothing retained).
+        /// Nodes a structural set knew unchanged as copies of the old ones, by their storage (no field read).
         case nodesScanned = "nodes_scanned"
         /// Nodes a structural set encoded for the `sidebar_sections` op (the changed window's).
         case nodesEncoded = "nodes_encoded"

@@ -65,16 +65,16 @@ nonisolated extension SidebarSection {
     /// Whether this is `drawn`, the very section: its shell, and its nodes in one storage (a copy nothing wrote to),
     /// so no node is read.
     func isDrawn(as drawn: SidebarSection) -> Bool {
-        hasShell(of: drawn) && ChangedWindow.sharesStorage(nodes, drawn.nodes)
+        hasShell(of: drawn) && nodes.sharesStorage(with: drawn.nodes)
     }
 
     /// Whether this section is `shorter` with one node more at `node`: the same shell, and every other node the same
-    /// in the same order (a copy is found by its storage, ``ChangedWindow``; no row is hashed or copied).
+    /// in the same order (a row that is a copy is known by its storage, ``ChangedWindow``; no row is hashed).
     func adds(nodeAt node: Int, to shorter: SidebarSection) -> Bool {
         guard nodes.count == shorter.nodes.count + 1, nodes.indices.contains(node), hasShell(of: shorter) else { return false }
         var work = ChangedWindow.Work()
         defer {
-            SidebarPerfCounters.add(.nodesScanned, work.scanned)
+            SidebarPerfCounters.add(.nodesScanned, work.copies)
             SidebarPerfCounters.add(.nodesCompared, work.compared)
         }
         return ChangedWindow.same(shorter.nodes, 0..<node, nodes, 0..<node, work: &work)

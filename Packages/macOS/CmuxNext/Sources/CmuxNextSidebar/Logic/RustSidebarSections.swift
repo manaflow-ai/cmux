@@ -80,7 +80,7 @@ nonisolated struct RustSidebarSections: Encodable {
             guard old.count == new.count else { return nil }
             var work = ChangedWindow.Work()
             let changes = zip(old, new).map { Change($0, $1, work: &work) }
-            SidebarPerfCounters.add(.nodesScanned, work.scanned)
+            SidebarPerfCounters.add(.nodesScanned, work.copies)
             SidebarPerfCounters.add(.nodesCompared, work.compared)
             self.work = work
             return changes
