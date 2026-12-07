@@ -38,12 +38,12 @@ package final class SignInBrowserRouting {
         return blank
     }
 
-    package func replace(for key: String, url: URL, tabExists: @MainActor () -> Bool,
+    package func replace(for key: String, url: URL?, tabExists: @MainActor () -> Bool,
                          make: @MainActor () async throws -> any BrowserTab,
                          install: @MainActor (any BrowserTab) -> Void) async {
-        let callback = localhost?.allowsSignInCallback(url, in: key) == true
+        let callback = url.map { localhost?.allowsSignInCallback($0, in: key) == true } ?? false
         guard let page = try? await make() else { return }
-        guard tabExists(), !callback || localhost?.allowsSignInCallback(url, in: key) == true else {
+        guard tabExists(), !callback || url.map({ localhost?.allowsSignInCallback($0, in: key) == true }) == true else {
             page.close()
             return
         }

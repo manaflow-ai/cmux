@@ -521,38 +521,21 @@ final class CEFTabContentView: NSView, PaneMotionSettling, PaneResizeGestureFoll
     /// shared host view go, as when it leaves the window, at no window move.
     override func viewDidHide() {
         super.viewDidHide()
-        leftScreen()
-    }
-
-    /// The pane shows this parked tab again: it takes the host view.
-    override func viewDidUnhide() {
-        super.viewDidUnhide()
-        cameOnScreen()
-    }
-
-    /// A container above parked or unparked this tab without hiding it (``ParkingContainer``: a workspace built ahead
-    /// at alpha 0, a hover's warm-up or Cmd-N's): the same as a hide or an unhide. `viewDidMoveToWindow` counts a parked
-    /// ancestor as hidden, so a tab whose view entered the window under one shows only here: a warmed workspace's
-    /// panes mount their pages before its view is unparked, and the page stayed blank until a tab switch (reload did
-    /// nothing) because no unhide ever came.
-    func parkingChanged() {
-        if CEFHiddenDiscipline.isHidden(self) { if window != nil { leftScreen() } } else { cameOnScreen() }
-    }
-
-    private func leftScreen() {
         leaveCommitAhead()
         dropHold(keepingKeyHold: true)
         refreshSyncedDrag()
         tab?.contentDidDisappear()
     }
 
-    private func cameOnScreen() {
+    /// The pane shows this parked tab again: it takes the host view.
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
         guard !CEFHiddenDiscipline.isHidden(self) else { return }
         CEFHiddenDiscipline.flushContainer(self)
         guard let tab, window != nil else { return }
         refreshSyncedDrag()
         tab.pageThemeDidChange()
-        tab.contentDidAppear(in: self)
+        if tab.host.visibleTab !== tab || tab.host.hostView.superview !== self { tab.contentDidAppear(in: self) }
         resumePageHold()
     }
 

@@ -103,6 +103,26 @@ def host_set(raw: str | None) -> frozenset[str]:
 
 
 EXCLUDED = host_set(os.environ.get("NIGHTLY_NEXT_SIGNER_EXCLUDE"))
+# NIGHTLY_NEXT_SIGNER_LOAD (Leo, 2026-12-07, asking that the pick avoid a host whose load is over its core
+# count): JSON {"generated_at": ISO-8601, "hosts": {"<host>": {"load1": float, "cores": int}}}. A signer whose
+# 1-minute load is over its cores comes after every other one, at each step of the pick, the same way a host whose last
+# build failed does (an overloaded signer took 2-3x as long to build on 2026-12-07, at load ~105 on 30 cores). A
+# reading older than LOAD_MAX_AGE_SECONDS, or a malformed one, demotes nothing.
+LOAD_MAX_AGE_SECONDS = 30 * 60
+
+
+def overloaded_hosts(raw: str | None, now: dt.datetime | None = None) -> frozenset[str]:
+    try:
+        document = json.loads(raw or "")
+        generated = dt.datetime.fromisoformat(str(document["generated_at"]).replace("Z", "+00:00"))
+        now = now or dt.datetime.now(dt.timezone.utc)
+        if not 0 <= (now - generated).total_seconds() <= LOAD_MAX_AGE_SECONDS:
+            return frozenset()
+        return frozenset(host for host, reading in dict(document["hosts"]).items()
+                         if HOST_NAME.fullmatch(str(host))
+                         and float(reading["load1"]) > float(reading["cores"]) > 0)
+    except Exception:  # noqa: BLE001 - no reading demotes nothing
+        return frozenset()
 FALLBACK_HOST = "cmux15"
 FALLBACK_PIN = json.dumps([SIGNER_LABEL], separators=(",", ":"))
 ONE_JOB = "nightly-next-one"
@@ -417,7 +437,11 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
                 done.extend(get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"])
         except Exception as error:  # noqa: BLE001
             print(f"::warning title=nightly-next signer pick::last-outcome read failed ({type(error).__name__})")
-        chosen = pick(runners, holders, failed_last(done, [str(r.get("name") or "") for r in runners]), pending)
+        sick = failed_last(done, [str(r.get("name") or "") for r in runners])
+        overloaded = overloaded_hosts(env.get("NIGHTLY_NEXT_SIGNER_LOAD"), now)
+        if overloaded:
+            print(f"nightly-next signer pick: load over cores, picked last: {', '.join(sorted(overloaded))}")
+        chosen = pick(runners, holders, set(sick) | set(overloaded), pending)
         if chosen[1] == FALLBACK_PIN:
             return chosen, ("", "", "no hedge: the pick fell back to the signer label alone")
         return chosen, hedge(runners, holders, chosen[0])
