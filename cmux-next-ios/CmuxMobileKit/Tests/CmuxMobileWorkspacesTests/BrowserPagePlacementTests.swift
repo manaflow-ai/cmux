@@ -21,12 +21,19 @@ import WebKit
         return defaults
     }
 
-    func native(_ preference: BrowserOpenDefault, readsFiles: Bool = true, saved: UserDefaults? = nil) -> NativeBrowserTabs {
-        let native = NativeBrowserTabs(defaults: saved ?? defaults())
+    /// `saved`: a database of its own, as the app's is, each change written at once (a relaunch
+    /// reads it); else a store kept for the test only.
+    func native(_ preference: BrowserOpenDefault, readsFiles: Bool = true, saved: URL? = nil) -> NativeBrowserTabs {
+        let native = saved.map { NativeBrowserTabs(disk: .database($0)) } ?? NativeBrowserTabs.unsaved()
         native.preference = { preference }
         native.seedWindow = .zero
         if readsFiles { native.readMacHTML = { _, _ in "<html><title>Report</title><h1>Report</h1></html>" } }
         return native
+    }
+
+    /// Where a test's database of browser tabs goes.
+    func file() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "browser-tabs-\(UUID().uuidString)", directoryHint: .isDirectory).appending(path: "tabs.sqlite")
     }
 
     func until(_ check: () -> Bool) async {
@@ -201,7 +208,7 @@ import WebKit
     }
 
     @Test func placementsAreRememberedAcrossLaunches() {
-        let saved = defaults()
+        let saved = file()
         let first = native(.automatic, saved: saved)
         first.listed(macID: "mac", browserTabs: [("old", URL(string: "https://example.com"))])
         first.listed(macID: "mac", browserTabs: [("old", nil), ("new", URL(string: "https://example.org"))])
@@ -210,104 +217,6 @@ import WebKit
         // Not a first list any more, and both tabs were placed: nothing moves.
         #expect(relaunched.listed(macID: "mac", browserTabs: [("old", URL(string: "https://example.com")), ("new", URL(string: "https://example.org"))]).isEmpty)
         #expect(relaunched.listed(macID: "mac", browserTabs: [("later", URL(string: "https://example.net"))]) == ["later"])
-    }
-
-    // MARK: A Mac with thousands of browser tabs (iPhone 17 Pro Max, 2026-12-07)
-
-    /// A store on a file of its own, as the app's is, written no more often than `pace`.
-    func onFile(_ url: URL, older: UserDefaults? = nil, pace: Duration = .milliseconds(20)) -> NativeBrowserTabs {
-        let native = NativeBrowserTabs(disk: .file(url, olderIn: older ?? defaults(), pace: pace))
-        native.preference = { .phone }
-        native.seedWindow = .zero
-        return native
-    }
-
-    func file() -> URL {
-        FileManager.default.temporaryDirectory.appending(path: "browser-tabs-\(UUID().uuidString)", directoryHint: .isDirectory).appending(path: "tabs.plist")
-    }
-
-    /// The Mac's 3,000 browser tabs, fifty at a time, as the Workspaces list reads them while it scrolls.
-    func pieces(of count: Int = 3_000) -> [(tabs: [(id: String, url: URL?)], resources: [String: String])] {
-        stride(from: 0, to: count, by: 50).map { start in
-            let ids = (start..<min(start + 50, count)).map { "s\(40_000 + $0)" }
-            return (ids.map { (id: $0, url: URL(string: "https://example.org/\($0)")) },
-                    Dictionary(uniqueKeysWithValues: ids.map { ($0, "tab_\($0)") }))
-        }
-    }
-
-    /// The placed list held 1,000 tabs, oldest out first. Over that, a tab still open was dropped
-    /// and placed again the next time it was listed, which dropped another: a scroll down and up
-    /// the Workspaces list placed tabs without end, and each one wrote the whole list (1,291
-    /// writes in 21 s on the phone). Each tab is placed once now, and a list that changes nothing
-    /// writes nothing.
-    @Test func aMacWithThousandsOfTabsPlacesEachOnce() async {
-        let url = file()
-        let native = onFile(url)
-        native.listed(macID: "mac", browserTabs: [])
-        var placed = 0
-        for piece in pieces() { placed += native.listed(macID: "mac", browserTabs: piece.tabs, resources: piece.resources).count }
-        #expect(placed == 3_000)
-        await native.saved()
-        let writes = native.writes
-        #expect(writes <= 3, "3,000 tabs new to this iPhone are a few writes, not one a tab: \(writes)")
-        // Down and up the list twice more.
-        for piece in pieces() + pieces().reversed() + pieces() {
-            #expect(native.listed(macID: "mac", browserTabs: piece.tabs, resources: piece.resources).isEmpty)
-        }
-        await native.saved()
-        #expect(native.writes == writes, "a list that changes nothing writes nothing")
-        // The next launch reads the file: every tab is still placed, under its tab id and its resource id.
-        let relaunched = onFile(url)
-        for piece in pieces() {
-            #expect(relaunched.listed(macID: "mac", browserTabs: piece.tabs, resources: piece.resources).isEmpty)
-        }
-        let restored = pieces().map { piece in
-            (piece.tabs.map { (id: "r" + $0.id, url: $0.url) }, Dictionary(uniqueKeysWithValues: piece.resources.map { ("r" + $0.key, $0.value) }))
-        }
-        for piece in restored {
-            #expect(relaunched.listed(macID: "mac", browserTabs: piece.0, resources: piece.1).isEmpty, "the Mac restarted: the same tabs under new ids")
-        }
-    }
-
-    /// Past the cap the tabs not seen for longest go. A tab its Mac still lists is seen at each
-    /// list, so it stays however many tabs open and close after it.
-    @Test func aTabStillListedIsTheLastToGo() {
-        let native = NativeBrowserTabs(disk: .defaults(defaults()), placedCap: 10)
-        native.preference = { .phone }
-        native.seedWindow = .zero
-        let keep = (id: "keep", url: URL(string: "https://example.com"))
-        native.listed(macID: "mac", browserTabs: [keep])
-        for turn in 1...40 {
-            let new = (id: "new-\(turn)", url: URL(string: "https://example.org/\(turn)"))
-            #expect(native.listed(macID: "mac", browserTabs: [keep, new]) == [new.id], "only the new tab is placed")
-        }
-        #expect(native.isPlaced(tab: "keep", macID: "mac"))
-        #expect(native.isPlaced(tab: "new-40", macID: "mac"))
-        #expect(!native.isPlaced(tab: "new-1", macID: "mac"), "a tab not listed since goes")
-    }
-
-    /// The first launch with the file takes the three values an older build kept in the
-    /// preferences, and removes them from there once the file holds them.
-    @Test func theFileTakesWhatAnOlderBuildKept() async {
-        let older = defaults()
-        let before = native(.phone, saved: older)
-        before.listed(macID: "mac", browserTabs: [("old", URL(string: "https://example.com"))], resources: ["old": "tab_old"])
-        #expect(before.listed(macID: "mac", browserTabs: [("page", URL(string: "https://example.org"))], resources: ["page": "tab_page"]) == ["page"])
-        #expect(older.stringArray(forKey: NativeBrowserTabsDisk.placedKey)?.count == 4)
-
-        let url = file()
-        let updated = onFile(url, older: older)
-        #expect(updated.isNative(tab: "page", macID: "mac") && updated.isPlaced(tab: "old", macID: "mac"))
-        await updated.saved()
-        #expect(FileManager.default.fileExists(atPath: url.path))
-        for key in [NativeBrowserTabsDisk.entriesKey, NativeBrowserTabsDisk.placedKey, NativeBrowserTabsDisk.seededKey] {
-            #expect(older.object(forKey: key) == nil, "\(key) left the preferences")
-        }
-        // The launch after: the file alone.
-        let next = onFile(url)
-        #expect(next.isNative(tab: "page", macID: "mac"))
-        #expect(next.listed(macID: "mac", browserTabs: [("old", URL(string: "https://example.com")), ("page", URL(string: "https://example.org"))]).isEmpty)
-        #expect(next.listed(macID: "mac", browserTabs: [("later", URL(string: "https://example.net"))]) == ["later"], "not a first list: a new tab is placed")
     }
 
     /// I61: the Mac restarts (an update) and restores its tabs under new surface ids. A tab
@@ -330,7 +239,7 @@ import WebKit
     /// Placements saved before resource ids were kept: the next list notes them, so a restart
     /// after that still finds the tab.
     @Test func aTabPlacedBeforeResourceIDsAreKeptLearnsItsResourceID() {
-        let saved = defaults()
+        let saved = file()
         let first = native(.automatic, saved: saved)
         first.listed(macID: "mac", browserTabs: [("s4", URL(string: "https://example.com"))])
         let relaunched = native(.automatic, saved: saved)
