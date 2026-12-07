@@ -232,13 +232,16 @@ import Testing
     }
 
     /// Settings > Experiments > Browser Profile Card off (the default): the button opens cmux#51248's menu, no card, no
-    /// account row, no avatars on the other profiles (Leo's UI hold, 2026-11-25).
+    /// account row (Leo's UI hold, 2026-11-25). Each other profile's row wears its avatar, as the button does, and its
+    /// plain name (Lawrence 2026-12-06: "make it look good").
     @Test func browserToolbarProfileMenuIsTodaysWhileTheCardExperimentIsOff() throws {
         let services = Self.services()
         #expect(!DesignSettings.shared.experiment("browserProfileCard"))
         let menu = BrowserToolbarHandlers.profileMenu(forTab: "tab-1", services: services)
         #expect(!menu.items.contains { $0.view != nil || $0.identifier == ActionRegistry.browserProfileAccountID
             || $0.identifier == ActionRegistry.browserProfileCustomizeID })
+        let moves = menu.items.filter { ActionRegistry.menuRun(of: $0)?.id == "browserProfile.moveTab" && !$0.isAlternate }
+        #expect(moves.allSatisfy { $0.image != nil }, "a profile row without its avatar: \(moves.map(\.title))")
         let carded = BrowserToolbarHandlers.profileMenu(forTab: "tab-1", services: services, style: .card)
         #expect(carded.items.first?.view is MenuProfileCardView)
     }

@@ -111,7 +111,7 @@ enum BrowserToolbarHandlers {
 
     /// The profile button's menu (`ActionRegistry.makeBrowserProfileMenu`), for the tab by the key the App keeps it under: an
     /// adopted page's own id finds no tab, and Clear Browsing Data or Delete would act on Default. The look `style` (the debug
-    /// object menu's), else `card` while Settings > Experiments > Browser Profile Card is on; off (the default), cmux#51248's.
+    /// object menu's), else `card` while Settings > Experiments > Browser Profile Card is on; off (the default), cmux#51248's; each row has its avatar.
     static func profileMenu(forTab key: String, services: AppServices, style: BrowserProfileMenuStyle? = nil, profileSwitchAction: ActionID = "browserProfile.moveTab") -> NSMenu {
         let style = style ?? (DesignSettings.shared.experiment("browserProfileCard") ? .card : nil)
         let profiles = services.browserProfiles
@@ -123,10 +123,10 @@ enum BrowserToolbarHandlers {
             tabProfile: current, workspace: profiles.workspaceDefault(workspace), room: profiles.roomDefault(workspace), known: profiles.isKnown))
         return services.registry.makeBrowserProfileMenu(
             tabKey: key, current: current,
-            profiles: profiles.ordered.map { record in (record.id, style != nil ? record.name : record.icon.map { "\($0)  \(record.name)" } ?? record.name) },
+            profiles: profiles.ordered.map { ($0.id, $0.name) },
             profileActions: !incognito, header: header, workspace: incognito ? nil : workspace, style: style ?? .list,
             account: style == nil ? nil : services.menuBarAccount.map { ($0.lines.last ?? "", services.menuBarAvatar) },
-            images: style == nil ? [:] : BrowserProfileBadge.menuImages(profiles.ordered), profileSwitchAction: profileSwitchAction)
+            images: BrowserProfileBadge.menuImages(profiles.ordered), profileSwitchAction: profileSwitchAction)
     }
 
     /// The More menu (cx-6qwm, `ActionRegistry.makeBrowserMoreMenu`) on glass, as ChatGPT Atlas's: the hidden toolbar
