@@ -14,8 +14,8 @@ import XCTest
 /// - Streamed page: the page's own top color fills the screen above it, frame by frame (checked: the
 ///   pixels above the page match the page's top row in the same screenshot while its color turns).
 /// - Terminal: the native edge; a full-screen app (htop, vim): the terminal's background only.
-/// - The paged strip on the last tab: no lone faint "+" by the Tabs button (the New Tab chip shows as
-///   the row comes to it).
+/// - The paged strip on the last tab: the New Tab chip peeks in at the trailing edge, its "+" whole
+///   and not dimmed like a neighbor (Aziz, 2026-12-04; a faint "+" read as a disabled control).
 final class TopScrollEdgeUITests: XCTestCase {
     override func setUp() {
         // Every state is a screenshot: one miss must not cost the rest.
@@ -100,7 +100,7 @@ final class TopScrollEdgeUITests: XCTestCase {
             shot(app, "\(a)-web-2-mid")
         }
 
-        // The last tab: the strip shows its title and its left neighbor, no faint "+" on the right.
+        // The last tab: the strip shows its title, its left neighbor, and the New Tab chip peeking in.
         if openTab(app, "A very long") {
             pause(1.5)
             shot(app, "\(a)-strip-1-last-tab")
@@ -162,8 +162,9 @@ final class TopScrollEdgeUITests: XCTestCase {
         shot(app, "\(a)-chief-3-top")
         app.terminate()
 
-        app = launch(a, ["-cmux-mobile-tab", "home"],
-                     env: ["CMUX_MOBILE_LIST_SCREEN": "home", "CMUX_MOBILE_LIST_COUNT": "16", "CMUX_MOBILE_LIST_PASSES": "0"])
+        // The list: Workspaces' (the Chief tab is a conversation now, above).
+        app = launch(a, ["-cmux-mobile-tab", "workspaces"],
+                     env: ["CMUX_MOBILE_LIST_SCREEN": "workspaces", "CMUX_MOBILE_LIST_COUNT": "16", "CMUX_MOBILE_LIST_PASSES": "0"])
         defer { app.terminate() }
         pause(4)
         shot(app, "\(a)-list-1-top")

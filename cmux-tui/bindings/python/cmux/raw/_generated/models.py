@@ -216,6 +216,10 @@ class SplitDirection(str, Enum):
     RIGHT = 'right'
     DOWN = 'down'
 
+class SplitSizingPolicy(str, Enum):
+    EVEN = 'even'
+    HALVE = 'halve'
+
 class TerminalClipboardHostKind(str, Enum):
     LOCAL = 'local'
     REMOTE = 'remote'
@@ -588,6 +592,13 @@ class ClientSize:
 
 
 @dataclass(frozen=True)
+class CloseSizingPolicy:
+    __cmux_schema_path__: ClassVar[str] = 'types/CloseSizingPolicy'
+    even: Union[bool, MissingType] = field(default=MISSING)
+    fit_columns: Union[bool, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
 class CloseTerminalResult:
     __cmux_schema_path__: ClassVar[str] = 'types/CloseTerminalResult'
     surface: Union[Id, None]
@@ -761,6 +772,7 @@ class ConversationTabSplit:
     direction: str
     around: Union[Id, None, MissingType] = field(default=MISSING)
     pane_id: Union[str, None, MissingType] = field(default=MISSING)
+    sizing: Union[SplitSizingPolicy, None, MissingType] = field(default=MISSING)
     split_id: Union[str, None, MissingType] = field(default=MISSING)
 
 
@@ -1676,6 +1688,7 @@ class Screen:
     group: Union[str, None, MissingType] = field(default=MISSING)
     hidden_dividers: Union[List[Id], MissingType] = field(default=MISSING)
     icon: Union[str, None, MissingType] = field(default=MISSING)
+    layout_revision: Union[int, MissingType] = field(default=MISSING)
     pinned: Union[bool, MissingType] = field(default=MISSING)
     quick_terminal: Union[JsonValue, MissingType] = field(default=MISSING)
     resource_id: Union[str, None, MissingType] = field(default=MISSING)
@@ -3030,6 +3043,7 @@ class ClientFocusResult:
 class ClosePaneRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/close-pane/request'
     pane: Id
+    close_sizing: Union[CloseSizingPolicy, None, MissingType] = field(default=MISSING)
     end_terminals: Union[bool, MissingType] = field(default=MISSING)
 
 
@@ -3059,12 +3073,14 @@ class CloseScreenGroupRequest:
 class CloseSurfaceRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/close-surface/request'
     surface: Id
+    close_sizing: Union[CloseSizingPolicy, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
 class CloseTabGroupRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/close-tab-group/request'
     group: str
+    close_sizing: Union[CloseSizingPolicy, None, MissingType] = field(default=MISSING)
     end_terminals: Union[bool, MissingType] = field(default=MISSING)
 
 
@@ -3081,6 +3097,7 @@ class CloseTabGroupResult:
 class CloseTabsRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/close-tabs/request'
     surfaces: List[TabRef]
+    close_sizing: Union[CloseSizingPolicy, None, MissingType] = field(default=MISSING)
     end_terminals: Union[bool, MissingType] = field(default=MISSING)
     expected_generation: Union[str, None, MissingType] = field(default=MISSING)
     expected_revision: Union[int, None, MissingType] = field(default=MISSING)
@@ -4538,6 +4555,7 @@ class MoveTabGroupToSplitRequest:
     edge: str
     group: str
     ratio: Union[float, None, MissingType] = field(default=MISSING)
+    sizing: Union[SplitSizingPolicy, None, MissingType] = field(default=MISSING)
     transaction: Union[str, None, MissingType] = field(default=MISSING)
 
 
@@ -4573,8 +4591,10 @@ class MoveTabToSplitRequest:
     pane: Id
     edge: str
     keep_focus: Union[bool, MissingType] = field(default=MISSING)
+    pane_id: Union[str, None, MissingType] = field(default=MISSING)
     ratio: Union[float, None, MissingType] = field(default=MISSING)
     respawn: Union[SplitRespawn, None, MissingType] = field(default=MISSING)
+    sizing: Union[SplitSizingPolicy, None, MissingType] = field(default=MISSING)
     transaction: Union[str, None, MissingType] = field(default=MISSING)
 
 
@@ -5375,6 +5395,7 @@ class SetLayoutSizesRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/set-layout-sizes/request'
     transaction: int
     values: List[LayoutSizeValue]
+    expected_layout_revision: Union[int, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -5417,6 +5438,7 @@ class SetRowHeightsRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/set-row-heights/request'
     column: Id
     heights: List[RowHeight]
+    expected_layout_revision: Union[int, None, MissingType] = field(default=MISSING)
     fit: Union[bool, MissingType] = field(default=MISSING)
     transaction: Union[int, None, MissingType] = field(default=MISSING)
 
@@ -5467,6 +5489,7 @@ class SetSplitRatioRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/set-split-ratio/request'
     split: Id
     ratio: float
+    expected_layout_revision: Union[int, None, MissingType] = field(default=MISSING)
     transaction: Union[int, None, MissingType] = field(default=MISSING)
 
 
@@ -5513,6 +5536,7 @@ class SetViewportPaneWidthRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/set-viewport-pane-width/request'
     pane: Id
     width: float
+    expected_layout_revision: Union[int, None, MissingType] = field(default=MISSING)
     transaction: Union[int, None, MissingType] = field(default=MISSING)
 
 
@@ -5569,6 +5593,7 @@ class ShutdownDaemonRequest:
     generation: str
     force: Union[bool, MissingType] = field(default=MISSING)
     end_terminals: Union[bool, MissingType] = field(default=MISSING)
+    hand_listener_to: Union[str, None, MissingType] = field(default=MISSING)
     if_idle: Union[bool, MissingType] = field(default=MISSING)
     keep_layout: Union[bool, MissingType] = field(default=MISSING)
     restart: Union[bool, None, MissingType] = field(default=MISSING)
@@ -5607,6 +5632,7 @@ class SplitRequest:
     pane_id: Union[str, None, MissingType] = field(default=MISSING)
     rows: Union[int, None, MissingType] = field(default=MISSING)
     shell_args: Union[List[str], None, MissingType] = field(default=MISSING)
+    sizing: Union[SplitSizingPolicy, None, MissingType] = field(default=MISSING)
     split_id: Union[str, None, MissingType] = field(default=MISSING)
     tab_id: Union[str, None, MissingType] = field(default=MISSING)
     url: Union[str, None, MissingType] = field(default=MISSING)
@@ -6487,6 +6513,7 @@ class LayoutChangedEvent(EventBase):
     workspace: Union[Id, MissingType] = field(default=MISSING)
     active_pane: Union[Id, MissingType] = field(default=MISSING)
     layout: Union[Layout, MissingType] = field(default=MISSING)
+    layout_revision: Union[int, MissingType] = field(default=MISSING)
     transaction: Union[str, MissingType] = field(default=MISSING)
     zoomed_pane: Union[Id, None, MissingType] = field(default=MISSING)
     raw: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False, metadata={'cmux_skip': True})
@@ -7109,6 +7136,7 @@ __all__ = [
     'SizeMode',
     'SizeReason',
     'SplitDirection',
+    'SplitSizingPolicy',
     'TerminalClipboardHostKind',
     'TerminalClipboardLocation',
     'TerminalCommandContextIntent',
@@ -7139,6 +7167,7 @@ __all__ = [
     'ChiefWorkTask',
     'ClientInfo',
     'ClientSize',
+    'CloseSizingPolicy',
     'CloseTerminalResult',
     'CloudConversationPresenceParticipant',
     'ColumnDock',

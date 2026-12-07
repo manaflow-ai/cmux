@@ -16,12 +16,14 @@ script, and nightly-next-one takes:
 The pick, in order:
 1. A free signer: a host in HOSTS with an online, idle signer runner, no busy signer runner and no open loop run's
    nightly-next-one queued, pending or running for it. A wholly idle one first (no other runner of that Mac busy:
-   the build takes the whole Mac and waits for every job on it; WHOLLY_IDLE_FIRST), then cmux15 first (signer #1).
+   the build takes the whole Mac and waits for every job on it; WHOLLY_IDLE_FIRST), then HOSTS order (SIGNER_ORDER).
    A host whose newest finished nightly-next-one failed goes after every healthy host, here and in step 2
    (failed_last; read from the newest RECENT_DONE finished loop runs, advisory: a failed read keeps the pick).
 2. Else the host whose holder ends soonest: a host busy only with a signer tail job (keep-published-dsyms,
    the delta jobs; minutes), then a holder at or past FINISH_STEPS (notarizing or publishing), then the holder
-   that started first. A host that already has a nightly-next-one waiting for it is never picked: a second waiting
+   that started first. A tail in LONG_TAIL_JOBS (sign-live-code-variant: a whole-Mac signing job of 20 to 70 min)
+   is no short tail: it ranks with the builds, by its start (LONG_TAIL_IS_A_BUILD). Ties go to HOSTS order
+   (SIGNER_ORDER), never to the host name. A host that already has a nightly-next-one waiting for it is never picked: a second waiting
    job in its group would get GitHub to replace (cancel) the first.
 Before 1 and 2, a pick that started before this one in another open loop run and whose nightly-next-one does not
 exist yet (pending_picks: its pick-nightly-next-signer job running or done, its build job not created) takes its
@@ -79,6 +81,50 @@ from signing_runner import SIGNER_LABEL, member  # noqa: E402
 # against HOST_NAME before it names a group.
 HOSTS = ("cmux15", "ultra1")
 HOST_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+# SIGNER_ORDER (2026-12-05): the repository variable NIGHTLY_NEXT_SIGNER_ORDER (comma-separated hosts) sets the
+# preference order among free signers, so the Mac whose Release build is fastest goes first; the per-host build times
+# that set it are measured outside this repository. Its hosts go first, then the rest of HOSTS; unset or malformed
+# (a name HOST_NAME refuses), HOSTS as written.
+DEFAULT_HOSTS = HOSTS
+
+
+def host_order(raw: str | None) -> tuple[str, ...]:
+    names = [name.strip() for name in (raw or "").split(",") if name.strip()]
+    if not names or not all(HOST_NAME.fullmatch(name) for name in names):
+        return DEFAULT_HOSTS
+    return tuple(dict.fromkeys([*names, *DEFAULT_HOSTS]))
+
+
+HOSTS = host_order(os.environ.get("NIGHTLY_NEXT_SIGNER_ORDER"))
+# NIGHTLY_NEXT_SIGNER_EXCLUDE (comma-separated hosts): hosts that never sign or hedge. The fleet's reserved hosts
+# (machines/fleet/reservations.json) are published here through the same repository-variable path as
+# NIGHTLY_NEXT_SIGNER_ORDER; a reserved Mac's runner may still carry the signer label, and a build pinned to it waits
+# for a host we may not use (run 47693082357: the hedge queued 25+ min on a reserved Mac's runner). Malformed names are dropped.
+def host_set(raw: str | None) -> frozenset[str]:
+    return frozenset(n for n in (s.strip() for s in (raw or "").split(",")) if HOST_NAME.fullmatch(n))
+
+
+EXCLUDED = host_set(os.environ.get("NIGHTLY_NEXT_SIGNER_EXCLUDE"))
+# NIGHTLY_NEXT_SIGNER_LOAD (Leo, 2026-12-07, asking that the pick avoid a host whose load is over its core
+# count): JSON {"generated_at": ISO-8601, "hosts": {"<host>": {"load1": float, "cores": int}}}. A signer whose
+# 1-minute load is over its cores comes after every other one, at each step of the pick, the same way a host whose last
+# build failed does (an overloaded signer took 2-3x as long to build on 2026-12-07, at load ~105 on 30 cores). A
+# reading older than LOAD_MAX_AGE_SECONDS, or a malformed one, demotes nothing.
+LOAD_MAX_AGE_SECONDS = 30 * 60
+
+
+def overloaded_hosts(raw: str | None, now: dt.datetime | None = None) -> frozenset[str]:
+    try:
+        document = json.loads(raw or "")
+        generated = dt.datetime.fromisoformat(str(document["generated_at"]).replace("Z", "+00:00"))
+        now = now or dt.datetime.now(dt.timezone.utc)
+        if not 0 <= (now - generated).total_seconds() <= LOAD_MAX_AGE_SECONDS:
+            return frozenset()
+        return frozenset(host for host, reading in dict(document["hosts"]).items()
+                         if HOST_NAME.fullmatch(str(host))
+                         and float(reading["load1"]) > float(reading["cores"]) > 0)
+    except Exception:  # noqa: BLE001 - no reading demotes nothing
+        return frozenset()
 FALLBACK_HOST = "cmux15"
 FALLBACK_PIN = json.dumps([SIGNER_LABEL], separators=(",", ":"))
 ONE_JOB = "nightly-next-one"
@@ -89,6 +135,13 @@ FINISH_STEPS = ("Ask main's nightly-next tick at notarization", "Notarize app ti
 RETRY_TITLE = re.compile(r"^Retry nightly-next \([1-9][0-9]* of [1-9][0-9]*\)$")
 RESUME_TITLE = re.compile(r"^Resume nightly-next\b")
 WAITING = ("queued", "pending", "waiting", "requested")
+# LONG_TAIL_IS_A_BUILD (goal nightly-30min, 2026-12-07): sign-live-code-variant takes the whole signer Mac (glaeda's
+# EXCLUSIVE_CLASS) for 22 to 71 min (runs 47855180202, 47848780823, 47842310441: overlay download, graft, notarize,
+# publish), not the minutes a dSYM or delta tail takes. Run 47855180202's pick (15:33Z) read cmux15, held by run
+# 47848780823's sign-live-code-variant, and cmux32, held by a short tail, both as "busy only with a signer tail job";
+# the tie went to the host name, so cmux15 won and nightly-next-one waited 58 min (15:42Z to 16:39Z) while cmux32
+# was free within minutes. Such a host now ranks with the building ones, by the tail's start.
+LONG_TAIL_JOBS = ("sign-live-code-variant",)
 RUNNER_PIN = re.compile(r"^glaeda-runner-[a-z0-9._-]+$")
 READ_TIMEOUT = 10.0
 MAX_RUNS = 6
@@ -154,12 +207,12 @@ def labels_of(runner: Mapping[str, Any]) -> set[str]:
 def signers(runners: Sequence[Mapping[str, Any]]) -> dict[str, list[Mapping[str, Any]]]:
     """Every signer host -> its runners carrying the signer label and their own runner label: HOSTS first (in that
     order, even with no runner listed), then any other census host with a signer runner, by name."""
-    out: dict[str, list[Mapping[str, Any]]] = {host: [] for host in HOSTS}
+    out: dict[str, list[Mapping[str, Any]]] = {host: [] for host in HOSTS if host not in EXCLUDED}
     extra: dict[str, list[Mapping[str, Any]]] = {}
     for runner in runners:
         name = str(runner.get("name") or "")
         host = member(name)
-        if HOST_NAME.fullmatch(host) and SIGNER_LABEL in labels_of(runner) \
+        if HOST_NAME.fullmatch(host) and host not in EXCLUDED and SIGNER_LABEL in labels_of(runner) \
                 and pool.runner_label(name) in labels_of(runner):
             (out if host in out else extra).setdefault(host, []).append(runner)
     return {**out, **dict(sorted(extra.items()))}
@@ -268,6 +321,12 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
     idle = {host: [r for r in found if not r.get("busy")] for host, found in online.items()}
     busy = {host: any(r.get("busy") for r in found) for host, found in by_host.items()}
     others = drain_holders(runners, by_host)
+    long_tails: dict[str, list[Mapping[str, Any]]] = {host: [] for host in by_host}
+    for job in holders:  # LONG_TAIL_IS_A_BUILD: a long signer tail running (or set up) on a signer Mac
+        if job.get("name") in LONG_TAIL_JOBS and job.get("status") == "in_progress" and job.get("runner_name"):
+            host = member(str(job.get("runner_name")))
+            if host in long_tails:
+                long_tails[host].append(job)
     for host in sorted(order, key=lambda host: (host in sick, bool(others[host]))):
         if idle[host] and not busy[host] and not claims[host]:
             runner = str(idle[host][0].get("name"))
@@ -281,7 +340,13 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
             continue
         runner = str((idle[host] or online[host])[0].get("name"))
         if not claims[host]:
-            ranked.append(((host in sick, 0, ""), host, runner, "busy only with a signer tail job"))
+            if long_tails[host]:
+                tail = min(long_tails[host], key=lambda job: str(job.get("started_at") or "~"))
+                started = str(tail.get("started_at") or "")
+                ranked.append(((host in sick, 2, started or "~"), host, runner,
+                               f"its long tail {tail.get('name')} started first ({started or '?'})"))
+            else:
+                ranked.append(((host in sick, 0, ""), host, runner, "busy only with a signer tail job"))
             continue
         job = claims[host][0]
         started = str(job.get("started_at") or "")
@@ -292,8 +357,8 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
             ranked.append(((host in sick, 1, started), host, runner, "its nightly-next-one is notarizing or publishing"))
         else:
             ranked.append(((host in sick, 2, started or "~"), host, runner, f"its nightly-next-one started first ({started or '?'})"))
-    if ranked:
-        _, host, runner, why = sorted(ranked)[0]
+    if ranked:  # a tie goes to HOSTS order (SIGNER_ORDER), never the host name
+        _, host, runner, why = min(ranked, key=lambda entry: (entry[0], order.index(entry[1])))
         return host, pin_for(runner), f"`{runner}` on {host}, no signer is free: {why}"
     return FALLBACK_HOST, FALLBACK_PIN, ("no signer is free and none can take a waiting build without replacing one; "
                                          "the signer label alone, as before")
@@ -393,7 +458,11 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
                 done.extend(get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"])
         except Exception as error:  # noqa: BLE001
             print(f"::warning title=nightly-next signer pick::last-outcome read failed ({type(error).__name__})")
-        chosen = pick(runners, holders, failed_last(done, [str(r.get("name") or "") for r in runners]), pending)
+        sick = failed_last(done, [str(r.get("name") or "") for r in runners])
+        overloaded = overloaded_hosts(env.get("NIGHTLY_NEXT_SIGNER_LOAD"), now)
+        if overloaded:
+            print(f"nightly-next signer pick: load over cores, picked last: {', '.join(sorted(overloaded))}")
+        chosen = pick(runners, holders, set(sick) | set(overloaded), pending)
         if chosen[1] == FALLBACK_PIN:
             return chosen, ("", "", "no hedge: the pick fell back to the signer label alone")
         return chosen, hedge(runners, holders, chosen[0])

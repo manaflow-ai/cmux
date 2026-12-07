@@ -73,8 +73,9 @@ jobs:
     # deployment branches are feat-cmux-next only (tests/test_ci_pull_request_caches_are_read_only.py).
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && ((vars.CI_HEAVY_AT_LAND || '1') == '0' || github.event.action == 'labeled')) || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 30
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    # 50, not 30: a cold build (no R2 entry for a new toolchain) has 35 min to compile and the tests 12 more.
+    timeout-minutes: 50
     env:
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
     steps:
@@ -88,13 +89,17 @@ jobs:
         uses: ./.github/actions/setup-cmux-tui-rust
 
       # cargo's default -j on a whole Freestyle VM ran these into the 30 min timeout still compiling acpmux (12 jobs
-      # 11-28 18Z..23:41Z, job 141150505925; 8 min on a pool slot). One cargo job per 6 GiB, as cmux-tui-spec.yml.
+      # 11-28 18Z..23:41Z, job 141150505925; 8 min on a pool slot). One cargo job per 4 GiB, at most 8 and the slot's
+      # cpu.max: at 6 GiB a job an 8 GiB elastic slot (the never-measured default) ran cargo at -j1, and a cold build
+      # after the Rust 1.95 key change was still on clap_derive at the 20 min step timeout (run 47432201983,
+      # an elastic slot, 2026-12-04 21:52Z), so no run saved the R2 entry the next run needed. Only the acpmux lib
+      # and its test binary peak past 4 GiB, and cargo builds those one after the other.
       - name: Cap cargo jobs at this runner's memory
         shell: bash
         run: |
           s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
           [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
-          jobs="$(bash "$s" 2>/dev/null || true)"
+          jobs="$(bash "$s" --gib-per-job 4 --max 8 --cpu-quota --quota-floor 2 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
       # One target dir for the transfer_cli build.
@@ -111,9 +116,11 @@ jobs:
           name: cmux-tui-session-move
 
       # The build and the run are separate steps, so a slow compile and a stuck test each name themselves.
+      # 35 min: a cold build with no R2 entry (a toolchain or Cargo.lock change) must finish once so its save seeds
+      # the next run; a warm one takes about 6 min.
       - name: Build transfer_cli
         working-directory: cmux-tui
-        timeout-minutes: 20
+        timeout-minutes: 35
         run: |
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked -p acpmux --test transfer_cli --no-run

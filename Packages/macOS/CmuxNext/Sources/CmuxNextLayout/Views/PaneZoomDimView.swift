@@ -18,6 +18,13 @@ final class PaneZoomDimView: NSView {
     private let parts = [CALayer(), CALayer(), CALayer(), CALayer()]
     /// The dim's full strength (`Palette.zoomDim` in this view's theme), read with the colors.
     private var amount: CGFloat = 0
+    /// Frame-clock opacity fallback used only when `dim.presentation()` is nil (before first
+    /// render-server commit or in headless frame-stepped tests).
+    private var trackedOpacity: Float = 0
+    private var fadeFrom: Float = 0
+    private var fadeTo: Float = 0
+    private var fadeElapsed: TimeInterval = 0
+    private var fadeDuration: TimeInterval = 0
 
     init() {
         super.init(frame: .zero)
@@ -40,6 +47,9 @@ final class PaneZoomDimView: NSView {
     /// Puts the dim over `extent` less `hole` (the plane's coordinates), below `sibling` in `plane`.
     func place(in plane: NSView, below sibling: NSView, extent: CGRect, hole: CGRect) {
         if superview !== plane {
+            dim.removeAnimation(forKey: "opacity")
+            trackedOpacity = 0
+            fadeDuration = 0
             plane.addSubview(self, positioned: .below, relativeTo: sibling)
             applyColors()
         }
@@ -72,16 +82,65 @@ final class PaneZoomDimView: NSView {
         }
     }
 
-    /// The dim comes, on the pane veil's fade: from nothing to its full strength, or, `continuing` a dim that was
-    /// going, from the strength it shows.
-    func fadeIn(continuing: Bool) {
-        Motion.panes.set(dim, "opacity", to: Float(amount), fade: .paneDim, from: continuing ? nil : Float(0))
+    /// Advances the pre-commit/headless opacity estimate by one display-frame tick.
+    func stepOpacity(_ dt: TimeInterval) {
+        guard dt > 0, dt.isFinite, fadeDuration > 0 else { return }
+        fadeElapsed += dt
+        if fadeElapsed >= fadeDuration {
+            trackedOpacity = fadeTo
+            fadeDuration = 0
+            return
+        }
+        let t = Float(min(max(fadeElapsed / fadeDuration, 0), 1))
+        trackedOpacity = fadeFrom + (fadeTo - fadeFrom) * t
     }
 
-    /// The dim goes, on the pane veil's fade: from its full strength to nothing, or, `continuing` a dim that came
-    /// with a zoom, from the strength it shows.
-    func fadeOut(continuing: Bool) {
-        Motion.panes.set(dim, "opacity", to: Float(0), fade: .paneDim, from: continuing ? nil : Float(amount))
+    /// Resets any active opacity animation and tracked fade state when detaching from the overlay plane.
+    func resetFade() {
+        dim.removeAnimation(forKey: "opacity")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dim.opacity = 0
+        CATransaction.commit()
+        trackedOpacity = 0
+        fadeFrom = 0
+        fadeTo = 0
+        fadeElapsed = 0
+        fadeDuration = 0
+    }
+
+    private func currentOpacity() -> Float {
+        dim.presentation()?.opacity ?? trackedOpacity
+    }
+
+    /// The dim comes, on the pane veil's fade: from nothing to its full strength, or, `continuing` a dim that was
+    /// going, from the strength it shows over a proportionally scaled duration. Returns the scheduled fade duration.
+    @discardableResult
+    func fadeIn(continuing: Bool) -> TimeInterval {
+        let full = Float(amount)
+        let start = continuing ? currentOpacity() : Float(0)
+        let (_, duration) = MotionPresentation.setProportional(Motion.panes, dim, "opacity", to: full, fade: .paneDim, fullSpan: full, from: start)
+        fadeFrom = start
+        fadeTo = full
+        fadeElapsed = 0
+        fadeDuration = duration
+        trackedOpacity = duration > 0 ? start : full
+        return duration
+    }
+
+    /// The dim goes, on the pane veil's fade: from its full strength to nothing, or, `continuing` a dim that was
+    /// already showing, from the strength it shows over a proportionally scaled duration. Returns the scheduled fade duration.
+    @discardableResult
+    func fadeOut(continuing: Bool) -> TimeInterval {
+        let full = Float(amount)
+        let start = continuing ? currentOpacity() : full
+        let (_, duration) = MotionPresentation.setProportional(Motion.panes, dim, "opacity", to: Float(0), fade: .paneDim, fullSpan: full, from: start)
+        fadeFrom = start
+        fadeTo = 0
+        fadeElapsed = 0
+        fadeDuration = duration
+        trackedOpacity = duration > 0 ? start : 0
+        return duration
     }
 
     override func viewDidChangeEffectiveAppearance() {

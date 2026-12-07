@@ -450,6 +450,10 @@ fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<()
             close(tx, refs);
             Ok(())
         }
+        Op::MachineForget { session_id } => {
+            forget_machine(tx, session_id);
+            Ok(())
+        }
         Op::ItemPut { item } => {
             tx.put_item(item.clone());
             Ok(())
@@ -881,8 +885,8 @@ fn ensure_pinned_section(tx: &mut Tx) {
 /// Pin (plans/cmux-next/pinning-DESIGN.md): the item goes to the end of the
 /// Pinned band, a group member too, and [`place`] remembers where it sat (its
 /// group and neighbor) for Unpin. Leo 2026-11-23 (ask-b5d3e0efb6): "you pin and
-/// it sends it to the fucking top. ok." and "these aren't pinned. they're in a
-/// fucking group": a pinned member that stayed in its group read as a grouped
+/// it sends it to the top. ok." and "these aren't pinned. they're in a
+/// group": a pinned member that stayed in its group read as a grouped
 /// row with an Unpin on it. A member of a pinned group also moves out of its
 /// group into the band's top-level rows.
 fn pin(tx: &mut Tx, ids: &[ItemId]) -> Result<(), Refusal> {
@@ -960,6 +964,47 @@ fn close(tx: &mut Tx, refs: &[WorkspaceRef]) {
             emptied = group.parent.clone();
             tx.remove_item(&parent);
         }
+    }
+}
+
+/// [`Op::MachineForget`]: the machine section of `session` with everything
+/// in it, and each item that places one of its workspaces in another section,
+/// with the groups there that it leaves empty. One pass over the items: it
+/// runs once per machine that went away, never per interaction.
+fn forget_machine(tx: &mut Tx, session: &str) {
+    let section = tx.doc.machine_section(session).map(|section| section.id.clone());
+    let mut gone: Vec<ItemId> = Vec::new();
+    let mut parents: Vec<(SectionId, ItemId)> = Vec::new();
+    for item in tx.doc.items_unordered() {
+        let in_section = section.as_deref() == Some(item.section.as_str());
+        let placed_elsewhere =
+            item.body.workspace().is_some_and(|reference| reference.session_id == session);
+        if !in_section && !placed_elsewhere {
+            continue;
+        }
+        gone.push(item.id.clone());
+        if !in_section && let Some(parent) = &item.parent {
+            parents.push((item.section.clone(), parent.clone()));
+        }
+    }
+    gone.sort_unstable();
+    for id in &gone {
+        tx.remove_item(id);
+    }
+    // Each group outside the machine section that it leaves empty goes, up the tree.
+    for (section, parent) in parents {
+        let mut emptied = Some(parent);
+        while let Some(parent) = emptied {
+            let Some(group) = tx.doc.item(&parent) else { break };
+            if tx.doc.list_len(&section, Some(parent.as_str())) != 0 {
+                break;
+            }
+            emptied = group.parent.clone();
+            tx.remove_item(&parent);
+        }
+    }
+    if let Some(id) = section {
+        tx.remove_section(&id);
     }
 }
 
