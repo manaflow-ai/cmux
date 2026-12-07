@@ -235,7 +235,14 @@ extension PaneTabRowSharing where Self: AgentPaneView {
     /// place on the New Tab page than on every other tab (Lawrence 2026-12-07: the tabs and the + moved 3 pt on a switch).
     public var tabRowToolsNeed: CGFloat? { topBar.shows ? nil : model.tabRow.sharedNeed(zoom: page.map { CGFloat($0.pageZoom) } ?? webView.pageZoom) }
     public var onTabRowToolsChange: (() -> Void)? { get { model.tabRow.onChange } set { model.tabRow.onChange = newValue } }
-    public func setTabRow(height: CGFloat, trailingInset: CGFloat) { AgentPaneTabRow.offer(points: height, trailingInset: trailingInset, to: self) }
+    /// A New Tab page with its omnibar row takes no row: it lies under its bar, not under the strip. Offered one, the page
+    /// marked its document as in the tab row (header/tabRow.ts), cleared its root's background and painted its color only
+    /// below the row's height, so a band the row's height under the bar showed what lay behind the page (Lawrence
+    /// 2026-12-07: "weird stuff at top of new tab page"). The pane lays out again when the bar comes or goes
+    /// (``AgentPaneTopBar/update()``), so a page whose bar left (a prompt sent) takes the row then.
+    public func setTabRow(height: CGFloat, trailingInset: CGFloat) {
+        AgentPaneTabRow.offer(points: topBar.shows ? 0 : height, trailingInset: trailingInset, to: self)
+    }
     public func setTabRowTabs(shown: Bool) { model.tabRow.tabsShown = shown }
     public func setTabRowAccessoryRoom(_ points: CGFloat) { model.tabRow.accessoryRoom = points }
     public var tabRowTakesLoneTab: Bool { true }
