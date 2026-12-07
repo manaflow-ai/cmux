@@ -29,10 +29,6 @@ const KNOWN_UNCATALOGUED: &[(&str, &str)] = &[
     ("cloud.provider.gcp.get", "cli/cloud_provider.rs direct wire; CloudCore.ts serves it"),
     ("cloud.provider.gcp.set", "cli/cloud_provider.rs direct wire; CloudCore.ts serves it"),
     ("cloud.agent.record.read", "acpmux hub earned_events direct wire; CloudCore.ts serves it"),
-    (
-        "cloud.vm.machine.resize",
-        "cmux-host cloud/machine_resize.rs sends it as the machine own vm install on the direct wire; cmux-platform CloudDO serves it",
-    ),
 ];
 
 /// The Cloud start's paths: the ops these send go through the `cmux/cloud`
@@ -195,7 +191,9 @@ fn every_op_the_cloud_start_sends_is_served_by_the_cloud_app_manifest_source() {
     let named: Vec<Named> =
         START_PATHS.iter().flat_map(|dir| scan(&root, dir, Some(&types))).collect();
     // Value check too, so a rename of the consts cannot drop them from the scan.
-    for op in [crate::create_flow::CREATE_OP, crate::create_flow::BOOT_OP] {
+    for op in
+        [crate::create_flow::PLACE_OP, crate::create_flow::CREATE_OP, crate::create_flow::BOOT_OP]
+    {
         assert!(named.iter().any(|n| n.op == op), "the scan missed {op} in create_flow.rs");
     }
     let mut missing = Vec::new();
@@ -222,12 +220,12 @@ fn every_op_the_cloud_start_sends_is_served_by_the_cloud_app_manifest_source() {
 #[test]
 fn literal_op_reads_the_shapes_the_client_writes() {
     assert_eq!(
-        literal_op(r#"pub const CREATE_OP: &str = "cloud.machine.create";"#).as_deref(),
-        Some("cloud.machine.create")
+        literal_op(r#"pub const PLACE_OP: &str = "cloud.machine.place";"#).as_deref(),
+        Some("cloud.machine.place")
     );
     assert_eq!(
-        literal_op(r#"    const NAME: &'static str = "cloud.machine.create";"#).as_deref(),
-        Some("cloud.machine.create")
+        literal_op(r#"    const NAME: &'static str = "cloud.machine.place";"#).as_deref(),
+        Some("cloud.machine.place")
     );
     assert_eq!(literal_op(r#"pub const PLAN_REQUIRED_CODE: &str = "cloud.plan.required";"#), None);
     assert_eq!(literal_op(r#"pub const OP: &str = "cloud.x";"#), None);

@@ -816,12 +816,6 @@ impl Hub {
         let heard_at = session.last_model_at.load(Ordering::Relaxed);
         // After `turn`: a retry's turn that started since is seen there (`retry_row`).
         let (retry, retry_deciding) = self.retry_row(session, m.last_turn.as_ref());
-        // The running turn's model answered (`Session::prompt_heard`), and since that turn began
-        // (`prompt_heard` is set only once its prompt is written, so between its start and then it
-        // still holds the turn before's): whatever cut the turn before it (capacity, a rate limit)
-        // is gone (`capacity_wait::of`).
-        let answered = turn.as_ref().is_some_and(|t| heard_at >= t.started_at)
-            && session.heard.load(Ordering::SeqCst) != session.prompt_heard.load(Ordering::SeqCst);
         let loop_episode = if m.status == SessionStatus::Closed
             || turn.as_ref().is_none_or(|current| {
                 session.stalled_counted.lock().unwrap_or_else(|e| e.into_inner()).as_deref()
@@ -1059,7 +1053,6 @@ impl Hub {
                 retry.as_ref(),
                 retry_deciding,
                 session.rate_hold.until(),
-                answered,
             ),
             // A retry of its failed last turn waits, or is being decided (`auto_resume.rs`).
             retry,

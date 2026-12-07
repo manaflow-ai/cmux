@@ -9,19 +9,19 @@ import Testing
 struct RowSubmenuTests {
     private static let id: ActionID = "newSurface"
 
-    private func makeRegistry() -> ActionRegistry {
+    private func registry() -> ActionRegistry {
         let registry = ActionRegistry.standard()
         registry.context = ActionContext(rawValue: .max)
         registry.bind(Self.id, invoke: { _ in })
         return registry
     }
 
-    private func ownRow(in menu: NSMenu) -> NSMenuItem? {
+    private func row(_ menu: NSMenu) -> NSMenuItem? {
         menu.items.first { ActionRegistry.menuRun(of: $0)?.id == Self.id }
     }
 
     @Test func aNewTabMenuRowOpensItsOwnersSubmenu() throws {
-        let registry = makeRegistry()
+        let registry = registry()
         let target = ActionTargetRef(kind: .pane, id: "p1")
         var asked: [ActionTargetRef?] = []
         registry.rowSubmenus[Self.id] = { target, _ in
@@ -30,16 +30,16 @@ struct RowSubmenuTests {
             menu.addItem(withTitle: "cosmic-gray", action: nil, keyEquivalent: "")
             return menu
         }
-        let row = try #require(ownRow(in: registry.makeContextMenu(for: .newTab, target: target)))
+        let row = try #require(row(registry.makeContextMenu(for: .newTab, target: target)))
         #expect(row.submenu?.items.map(\.title) == ["cosmic-gray"])
         #expect(asked == [target])
         #expect(!row.title.hasSuffix("…"))
     }
 
     @Test func withoutASubmenuTheRowStaysPlain() throws {
-        let registry = makeRegistry()
+        let registry = registry()
         registry.rowSubmenus[Self.id] = { _, _ in nil }
-        let row = try #require(ownRow(in: registry.makeContextMenu(for: .newTab)))
+        let row = try #require(row(registry.makeContextMenu(for: .newTab)))
         #expect(row.submenu == nil)
     }
 }

@@ -111,8 +111,8 @@ struct CloudMachineCreateFlow {
         guard let (op, args, options) = CloudStartCore().createParams(name: machine.name, environment: environment, cpu: sized.cpu, memoryMb: sized.memoryMb,
                                                                        diskMb: sized.diskMb, request: request) else { throw Self.rulesUnavailable }
         try await validateOptions(options)
-        let answer = try await approvalLoop(op, args: args, key: key ?? newKey(), confirmed: true, approved: key == nil ? nil : approved, onApproved: onApproved,
-                                            answering: key == nil ? nil : answering, onAnswering: onAnswering) { _ in true } // an earlier approval only rides its own key
+        let earlier = key != nil, key = key ?? newKey() // an earlier attempt's approval only rides its own key
+        let answer = try await CloudStartCore().withFallbackOp(op, key: key) { op, key, fallback in try await approvalLoop(op, args: args, key: key, confirmed: true, approved: earlier && !fallback ? approved : nil, onApproved: onApproved, answering: earlier && !fallback ? answering : nil, onAnswering: onAnswering) { _ in true } } // an earlier approval is the place's, never the fallback key's
         if let room = CloudMachineCap.madeRoom(answer) { madeRoom(room) }
         answered(answer); return answer["machine"] ?? answer
     }

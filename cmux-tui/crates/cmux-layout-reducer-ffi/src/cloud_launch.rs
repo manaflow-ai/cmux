@@ -133,6 +133,18 @@ enum AskChange {
 }
 
 #[derive(Deserialize)]
+struct FallbackRequest {
+    op: String,
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    message: String,
+    /// The refused op's idempotency key; the answer's `key` is the one the fallback sends.
+    #[serde(default)]
+    key: String,
+}
+
+#[derive(Deserialize)]
 struct AsksRequest {
     #[serde(default)]
     asks: session::Asks,
@@ -143,6 +155,7 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
     let answer = match operation {
         b"cloud_launch_facts" => json!({
             "createOp": create::CREATE_OP,
+            "placeOp": create::PLACE_OP,
             "bootOp": create::BOOT_OP,
             "defaultCpu": create::DEFAULT_CPU,
             "defaultMemoryMb": create::DEFAULT_MEMORY_MB,
@@ -166,6 +179,11 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
         b"cloud_launch_create_params" => {
             let request: create::CreateInput = read(request)?;
             json!(create::create_params(&request))
+        }
+        b"cloud_launch_fallback_op" => {
+            let request: FallbackRequest = read(request)?;
+            let op = create::fallback_op(&request.op, &request.code, &request.message);
+            json!({ "op": op, "key": op.map(|_| create::fallback_key(&request.key)) })
         }
         b"cloud_launch_approval_step" => {
             let request: StepRequest = read(request)?;
