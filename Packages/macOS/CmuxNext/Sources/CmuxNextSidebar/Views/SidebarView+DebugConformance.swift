@@ -428,7 +428,7 @@ extension SidebarListViewComponents {
         switch key {
         case let .workspace(id): id.rawValue
         case let .group(id), let .emptyGroup(id): id.rawValue
-        case let .section(id), let .emptySection(id): id.rawValue
+        case let .section(id), let .emptySection(id): "\(id)"
         case let .item(id), let .block(id): id
         default: "\(key)"
         }
@@ -442,7 +442,7 @@ extension SidebarListViewComponents {
             guard out.count < limit else { break }
             var entry: [String: Any] = [
                 "index": index, "key": text, "kind": Self.kind(row.key), "id": id, "y": Double(row.y), "height": Double(row.height),
-                "section": row.section.rawValue, "group": (row.group?.rawValue as Any?) ?? NSNull(), "depth": row.depth, "collapsed": row.isCollapsed,
+                "section": "\(row.section)", "group": (row.group?.rawValue as Any?) ?? NSNull(), "depth": row.depth, "collapsed": row.isCollapsed,
                 "child_count": row.childCount, "sibling_index": row.siblingIndex, "stands_for_group": row.standsForGroup,
             ]
             if let content = row.content { entry["content"] = sidebarConformanceFields(content) }
