@@ -607,7 +607,6 @@ tests/test_ios_sim_keyboard.py
 tests/test_ios_sim_set_volume.py
 tests/test_ios_sim_warm_dd.py
 tests/test_nightly_cmux_tui_resolve.py
-tests/test_nightly_mini_gate_timeouts.py
 tests/test_nightly_never_blacksmith.py
 tests/test_nightly_next_arm64_only.py
 tests/test_nightly_next_launch_smoke.py
