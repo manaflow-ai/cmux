@@ -1319,7 +1319,7 @@ html.cmux-immersive cmux-live-note {
   flex-direction: column;
   gap: 8px;
   padding: 12px 14px;
-  border-radius: 13px;
+  border-radius: calc(var(--ds-radius-control, 8px) + 4px);
   background: rgba(255, 255, 255, 0.075);
   border: 1px solid rgba(255, 255, 255, 0.14);
 }

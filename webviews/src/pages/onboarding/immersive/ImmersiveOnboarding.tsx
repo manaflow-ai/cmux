@@ -1302,7 +1302,7 @@ function ClassicImportCard({ classic, send }: { classic: ImmersiveClassicImportP
             )}
             {phase === "classicRunning" && (
               <div className="imm-row-detail imm-classic-warn">
-                {message || "Quit cmux Classic first, then try again."}
+                {message || "Quit cmux Classic first so its latest session can be imported."}
               </div>
             )}
             {phase === "failed" && (
@@ -1328,8 +1328,9 @@ function ClassicImportCard({ classic, send }: { classic: ImmersiveClassicImportP
         ) : phase === "alreadyImported" ? (
           <span className="imm-status-ok">✓ Imported</span>
         ) : (
+          // retry-prompt-ok: importing cmux Classic opens saved pages, connects SSH hosts, and resumes chats only on explicit person click
           <button type="button" className="imm-subtle-capsule" onClick={() => send("importClassic")}>
-            Retry
+            Import
           </button>
         )}
       </div>

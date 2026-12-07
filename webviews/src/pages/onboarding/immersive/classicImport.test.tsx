@@ -133,5 +133,5 @@ test("shows imported workspace count when done and retry when classic is running
     message: "cmux (classic) is open.",
   });
   expect(runningRoot.querySelector(".imm-classic-card")?.textContent).toContain("cmux (classic) is open.");
-  expect(runningRoot.querySelector(".imm-classic-card button")?.textContent?.trim()).toBe("Retry");
+  expect(runningRoot.querySelector(".imm-classic-card button")?.textContent?.trim()).toBe("Import");
 });
