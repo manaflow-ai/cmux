@@ -757,6 +757,33 @@ class Arm:
         if out:
             self.note_agents("lanes")
 
+    def lanes_after_launch(self, began):
+        """A lane that also has `after_launch(arm, began) -> dict` runs it right after the relaunch (`began`:
+        time.monotonic() when the relaunch started), while the saved session comes back and the mock chats take turns
+        again: what a person's first two minutes after a launch cost. The result is `competitors.<name>.after_launch`."""
+        import glob
+        out = self.report.setdefault("competitors", {})
+        driver = log = None
+        for path in sorted(glob.glob(os.path.join(HERE, "large_session_lane_*.py"))):
+            name = os.path.basename(path)[len("large_session_lane_"):-3]
+            if self.opts.lanes not in ("all", "") and name not in self.opts.lanes.split(","):
+                continue
+            try:
+                spec = importlib.util.spec_from_file_location(f"large_session_lane_{name}", path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                if not hasattr(module, "after_launch"):
+                    continue
+                if driver is None:
+                    driver, log = self.start_turns(240, "after-launch")
+                result = module.after_launch(self, began)
+            except Exception as error:  # noqa: BLE001  a lane's failure must not lose the arm
+                result = {"error": f"{type(error).__name__}: {error}"}
+            out.setdefault(name, {})["after_launch"] = result
+            self.say(f"lane {name} after launch: {json.dumps(result)[:300]}")
+        if driver:
+            self.report["after_launch_turns"] = self.end_turns(driver, log, wait=5)
+
     # ----- bursts: a power user's actions back to back, no waits
 
     def shape(self):
@@ -1000,14 +1027,19 @@ class Arm:
             self.say(f"idle: {json.dumps({k: self.report['idle'].get(k) for k in ('app_cpu_pct', 'daemon_cpu_pct', 'disk_write_bytes_per_s', 'stall_ms_per_min', 'processes')})}")
             self.note_agents("idle")
             self.actions()
-            if getattr(self, "bench_ws", None):
-                self.kinds()
-            self.bursts()
+            if not self.opts.only_lanes:
+                if getattr(self, "bench_ws", None):
+                    self.kinds()
+                self.bursts()
             if self.opts.lanes != "none":
                 self.lanes()
-            self.churn()
+            if not self.opts.only_lanes:
+                self.churn()
             if not self.opts.no_relaunch:
+                began = time.monotonic()
                 self.relaunch()
+                if self.opts.lanes != "none":
+                    self.lanes_after_launch(began)
         except Exception as error:  # noqa: BLE001  the arm's numbers so far are still the report
             self.report["error"] = f"{type(error).__name__}: {error}"
             self.say(f"ERROR {self.report['error']}")
@@ -1078,6 +1110,8 @@ def main(argv=None) -> int:
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--burst-seconds", type=float, default=60, help="seconds per burst pattern (keys, resize, sidebar, mixed); 0: none")
     ap.add_argument("--seed", type=int, default=1, help="the mixed burst's fixed seed")
+    ap.add_argument("--only-lanes", action="store_true", help="a lane's own run: no kinds, bursts or churn (the seed, the idle "
+                    "window, the actions, the lanes, and the relaunch with the lanes' after_launch)")
     ap.add_argument("--lanes", default="all", help="competitor lanes to run (large_session_lane_<name>.py): all, none, or names")
     ap.add_argument("--rate", type=float, default=2.0)
     ap.add_argument("--tick-lanes", type=int, default=20)
