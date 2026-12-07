@@ -1461,6 +1461,8 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+#[path = "holder_terminals/adopted_command.rs"]
+mod adopted_command;
 #[path = "holder_terminals/adopted_prompt.rs"]
 mod adopted_prompt;
 #[path = "holder_terminals/exited_ptys.rs"]
