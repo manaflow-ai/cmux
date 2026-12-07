@@ -4,27 +4,43 @@ import CmuxNextDesign
 /// Where a pane that a split brings starts its move when its neighbours gave it their room, which panes of a close
 /// stay at their place, and what a probe reads of a camera in the pass that shows an act (``cameraMoves(on:)``).
 extension PaneCommitMotion {
-    /// Where a pane that comes into `rect` starts when a neighbour gave it room (one of them got smaller on an axis):
-    /// at the old seam between its two neighbours on that axis, or at the old far edge of its one neighbour there. Each
-    /// of its edges then goes with the edge of the neighbour on that side: no gap and no overlap at any point of the
-    /// move. Nil: no neighbour gave it room (``start(of:among:)`` decides). Nothing here depends on the order of `staying`.
+    /// Where a pane that comes into `rect` starts when a neighbour gave it room on an axis (``seam(of:among:across:)``):
+    /// with no room on that axis, at the old seam between its two neighbours there, or at the old edge of its one
+    /// neighbour there, kept inside `rect`. Each of its edges then goes on the act's spring from that seam to its place,
+    /// as the neighbour on that side goes from its old rect to its new one. With two neighbours that were side by side
+    /// before the act and that no act before still moves, the new pane is at no point of the move over either one, nor
+    /// farther from it than at rest, also when one of them grows (an even split of the wider of two panes). With one
+    /// neighbour that holds when that neighbour's old edge lies inside `rect`. Nil: no neighbour gave it room
+    /// (``start(of:among:)`` decides). Nothing here depends on the order of `staying`.
     static func seamStart(of rect: CGRect, among staying: [Change]) -> CGRect? {
         seam(of: rect, among: staying, across: true) ?? seam(of: rect, among: staying, across: false)
     }
 
     /// `rect` with no room at the old seam of its neighbours `across` (left and right) or along (above and below), when
-    /// one of them got smaller on that axis. Nil: no neighbour on that axis gave room. A neighbour counts only when its
-    /// old frame reached into `rect` on that axis: one that got smaller on its far side gave `rect` no room.
+    /// one of them gave room on that axis: it got smaller there and its edge that faces `rect` moved away from `rect`
+    /// (one that got smaller on its far side gave none). Nil: no neighbour on that axis gave room. With a neighbour on
+    /// each side the seam is halfway between their old facing edges, wherever those are: a neighbour that grows has its
+    /// old edge past `rect`, and the new pane's edge goes from there with it. With one, the seam is that neighbour's old
+    /// edge, kept inside `rect`.
     private static func seam(of rect: CGRect, among staying: [Change], across: Bool) -> CGRect? {
         let (lead, trail) = across ? (Side.leading, Side.trailing) : (Side.top, Side.bottom)
-        let before = neighbour(of: rect, on: lead, among: staying).flatMap { (across ? $0.old.maxX : $0.old.maxY) > (across ? rect.minX : rect.minY) + 0.5 ? $0 : nil }
-        let after = neighbour(of: rect, on: trail, among: staying).flatMap { (across ? $0.old.minX : $0.old.minY) < (across ? rect.maxX : rect.maxY) - 0.5 ? $0 : nil }
+        let before = neighbour(of: rect, on: lead, among: staying), after = neighbour(of: rect, on: trail, among: staying)
         func size(_ frame: CGRect) -> CGFloat { across ? frame.width : frame.height }
-        guard [before, after].contains(where: { $0.map { size($0.new) < size($0.old) - 0.5 } == true }) else { return nil }
-        let near = before.map { across ? $0.old.maxX : $0.old.maxY }, far = after.map { across ? $0.old.minX : $0.old.minY }
-        guard let at = near.map({ near in far.map { (near + $0) / 2 } ?? near }) ?? far else { return nil }
-        return across ? CGRect(x: min(max(at, rect.minX), rect.maxX), y: rect.minY, width: 0, height: rect.height)
-            : CGRect(x: rect.minX, y: min(max(at, rect.minY), rect.maxY), width: rect.width, height: 0)
+        func high(_ frame: CGRect) -> CGFloat { across ? frame.maxX : frame.maxY }
+        func low(_ frame: CGRect) -> CGFloat { across ? frame.minX : frame.minY }
+        let leadGave = before.map { size($0.new) < size($0.old) - 0.5 && high($0.new) < high($0.old) - 0.5 } == true
+        let trailGave = after.map { size($0.new) < size($0.old) - 0.5 && low($0.new) > low($0.old) + 0.5 } == true
+        guard leadGave || trailGave else { return nil }
+        let near = before.map { high($0.old) }, far = after.map { low($0.old) }
+        let at: CGFloat
+        if let near, let far {
+            at = (near + far) / 2
+        } else if let edge = near ?? far {
+            at = min(max(edge, low(rect)), high(rect))
+        } else {
+            return nil
+        }
+        return across ? CGRect(x: at, y: rect.minY, width: 0, height: rect.height) : CGRect(x: rect.minX, y: at, width: rect.width, height: 0)
     }
 
     /// The pane of `staying` nearest to `rect` on `side` by its place after the act; at one distance the one that is
