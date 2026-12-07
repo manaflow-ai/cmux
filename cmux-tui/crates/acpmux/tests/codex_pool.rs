@@ -444,8 +444,12 @@ fn a_server_killed_mid_turn_restarts_and_its_chats_rejoin() {
     assert!(recovered < Duration::from_secs(10), "{recovered:?}");
 
     // The new server got both chats' handshakes and resumes, with each chat's env and params,
-    // and the retried turn its settings.
-    let lines = log_lines(&log);
+    // and the retried turn its settings. The idle chat rejoins on its own time: wait for it.
+    let lines = wait_for(&log, |l| {
+        let resumed =
+            |e: &&Value| e["pid"].as_i64() != Some(first) && e["msg"]["method"] == "thread/resume";
+        l.iter().filter(resumed).count() == 2
+    });
     let second = lines
         .iter()
         .filter_map(|l| l["pid"].as_i64())
