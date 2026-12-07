@@ -139,9 +139,14 @@ public final class SidebarPriorityFeed {
         let built = chats.snapshot()
         self.built = built
         let opened = hooks.openedSessions()
-        let visible = Set(built.lanes.filter {
-            !$0.sidebarRequiresOpen || opened.contains($0.id) || state.pinned.contains($0.id)
-        }.map(\.id))
+        var visible = Set<String>(), background = 0
+        for lane in built.lanes {
+            if !lane.sidebarRequiresOpen || opened.contains(lane.id) || state.pinned.contains(lane.id) {
+                visible.insert(lane.id)
+            } else if lane.state == .working {
+                background += 1
+            }
+        }
         let answerable = approvals?.answerable ?? [:]
         let showIdle = settings.showIdle()
         let entries = chats.entries(built, now: Date()).filter { entry in
@@ -159,7 +164,8 @@ public final class SidebarPriorityFeed {
         let rows = shown ? entries.filter { filters?.selected.includes($0) ?? true } : entries.filter(\.needsAttention)
         return SidebarPriorityPanel(entries: rows, shown: shown, collapsed: state.collapsed, shortcut: hooks.shortcut(),
                                     filters: filters, statusWords: settings.statusWords(),
-                                    archived: shown ? archived(open: state.archivedOpen) : SidebarArchivedChats())
+                                    archived: shown ? archived(open: state.archivedOpen) : SidebarArchivedChats(),
+                                    background: shown ? background : 0)
     }
 
     /// Every row the last `panel` listed, in rank order, before a filter picked some: Mark All as
