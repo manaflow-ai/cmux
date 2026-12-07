@@ -878,9 +878,18 @@ final class ShellModel {
     /// one update (a link, a notification, the Feed, the launch restore)
     /// showed over the bar, and a screen that hid it in some branches only
     /// (a conversation still loading) showed it in the others.
+    ///
+    /// A finger on the bar keeps it (``tabBarPressed``) until it lifts and the bar settles.
     func showsTabBar(on tab: RootTab) -> Bool {
-        tab == .settings || depth(of: tab) == 0
+        tabBarPressed || tab == .settings || depth(of: tab) == 0
     }
+
+    /// A finger is down on the root tab bar, or lifted under ``TabBarHold/settleTime`` ago
+    /// (``TabBarHold/holds``), so the bar stays. iOS 26 draws a pressed tab item larger,
+    /// and hiding the bar under the press left the selected item drawn 1.16x its size, clipped by
+    /// its pill, once the bar came back, until another tab was picked (Aziz, 2026-12-06:
+    /// Workspaces, after a page opened while his finger was on the bar).
+    var tabBarPressed = false
 
     /// The drawer pan only opens from a tab root (stack depth 1), Chief's conversation included: there
     /// a rightward drag on a message still replies to it and a leftward one shows the send times, as
