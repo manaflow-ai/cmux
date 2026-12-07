@@ -50,7 +50,7 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 getrandom = "0.3"
 # Matches cmux-tui (cmux-egress builds its clients): ring through crate::install_crypto_provider, platform roots.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging", "tls12"] }
+rustls = { version = "0.23.47", default-features = false, features = ["ring", "std", "logging", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

@@ -21,10 +21,12 @@ snow.workspace = true
 wasm-bindgen.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-# snow's ring and rand_core pull both getrandom lines; on wasm32-unknown-unknown
-# each needs its browser backend turned on or the crate refuses to compile.
+# snow's ring and rand_core pull the 0.2, 0.3, and 0.4 getrandom lines; on
+# wasm32-unknown-unknown each needs its browser backend turned on or the crate
+# refuses to compile.
 getrandom = { version = "0.3", features = ["wasm_js"] }
 getrandom-02 = { package = "getrandom", version = "0.2", features = ["js"] }
+getrandom-04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 
 # The daemon side of the handshake, native only: tests/daemon_interop.rs runs the browser client
 # against cmux-remote's own accept_secure_link, so a wire change on either side fails here.
