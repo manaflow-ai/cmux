@@ -118,7 +118,7 @@ impl Command {
             | Self::SetColumnDock { .. }
             | Self::SetDividerVisible { .. }
             | Self::MoveTab { .. }
-            | Self::MoveTabToSplit { .. }
+            | Self::MoveTabToSplit(_)
             | Self::MoveTabToColumn(_)
             | Self::MoveTabToWorkspace { .. }
             | Self::MoveTabToNewWorkspace { .. }
