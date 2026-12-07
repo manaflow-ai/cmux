@@ -13,6 +13,24 @@
  */
 export const nextEditionLaunched = false;
 
+/**
+ * The short edition name the site shows beside "cmux": "NEXT" before launch,
+ * "1.0" after it (the header's section label, the landing page heading).
+ */
+export function nextEditionShortName(launched: boolean = nextEditionLaunched): string {
+  return launched ? "1.0" : "NEXT";
+}
+
+/**
+ * `text` with the product name for the launch state: every "cmux NEXT"
+ * becomes "cmux 1.0" once launched. "cmux NEXT NIGHTLY" stays, since it names
+ * the nightly build, not the release. Every locale keeps "cmux NEXT" as is in
+ * its messages, so this works on translated text too.
+ */
+export function withNextEditionName(text: string, launched: boolean = nextEditionLaunched): string {
+  return launched ? text.replace(/cmux NEXT(?! NIGHTLY)/gu, `cmux ${nextEditionShortName(true)}`) : text;
+}
+
 /** The URL prefix of the cmux NEXT copy of the site. */
 export const nextEditionPrefix = "/next";
 

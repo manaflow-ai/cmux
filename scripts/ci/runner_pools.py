@@ -232,7 +232,20 @@ HEALTH_MAX_AGE = dt.timedelta(minutes=25)
 # pool picker reads it at (pr_runner_pool.MAX_SNAPSHOT_MINUTES).
 SNAPSHOT_MAX_AGE = dt.timedelta(minutes=pr_runner_pool.MAX_SNAPSHOT_MINUTES)
 UTC = dt.timezone.utc
-EPHEMERAL = TierAware(r"^blacksmith-\d+vcpu-[a-z0-9.-]+$")
+# Namespace's x64 Ubuntu labels (nscloud-ubuntu-24.04-amd64-<vCPU>x<GB>): a fresh VM per job, so ephemeral like
+# Blacksmith, probed like Blacksmith (cloud_overflow_switch.HEALTH_LABELS) and stalled-out like Blacksmith
+# (label_evidence()). A pool lists them after its Blacksmith members, so a pool whose Blacksmith sizes start nothing
+# moves to the other sponsor. Leo, 2026-12-06: "we should use more of these linux things we're sponsored now AND by
+# blacksmith so we need to use more of them if possible"; "linux is better used on those sponsors i think".
+NAMESPACE_LINUX = re.compile(r"^nscloud-ubuntu-\d+\.\d+-amd64-(\d+)x(\d+)$")
+EPHEMERAL = TierAware(r"^(?:blacksmith-\d+vcpu-[a-z0-9.-]+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
+
+
+def namespace(label: object) -> bool:
+    """A Namespace x64 Ubuntu label (NAMESPACE_LINUX)."""
+    return isinstance(label, str) and bool(NAMESPACE_LINUX.match(label))
+
+
 HOSTED = re.compile(r"^(?:ubuntu|macos|windows)(?:-[\w.-]+)?$")
 # The owned Mac fleet's Linux VM labels a pool may lead with (pr_runner_pool.OWNED_EPHEMERAL_LINUX): each runner
 # there is a just-in-time runner on a fresh VM clone that takes one job and is discarded, so the ephemeral property
@@ -314,7 +327,7 @@ KEY = re.compile(r"^[a-z][a-z0-9_]*$")
 # it is set, so a stale one is red within the quarter hour. Outage capacity is an owned rung (GCP lane runners,
 # Freestyle, the Mac Linux VMs) declared as a pool member, never GitHub.
 HOSTED_OVERRIDE = "CI_LINUX_HOSTED_RUNNER"
-X64_UBUNTU = TierAware(r"^blacksmith-\d+vcpu-ubuntu-\d+$")
+X64_UBUNTU = TierAware(r"^(?:blacksmith-\d+vcpu-ubuntu-\d+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
 
 
 def iso(moment: dt.datetime) -> str:
@@ -344,6 +357,12 @@ def members(spec: Mapping[str, Any]) -> list[str]:
 
 
 X64_SIZE = TierAware(r"^blacksmith-(\d+)vcpu-(ubuntu-\d+)$")
+
+
+def x64_vcpu(label: str) -> int:
+    """An x64 sponsor label's vCPU (Blacksmith or Namespace), else 0."""
+    match = X64_SIZE.match(label) or NAMESPACE_LINUX.match(label)
+    return int(match.group(1)) if match else 0
 
 
 # A pool whose first member is this large runs memory-bound work (fat-LTO release compiles, large suites) and
@@ -412,6 +431,10 @@ def spec_problems(pools: Mapping[str, Mapping[str, Any]]) -> list[str]:
                 if spec.get("ephemeral_only"):
                     found.append(f"{where}: {member} is the Freestyle Linux label, whose VMs keep their disk between "
                                  "jobs; an ephemeral_only pool's jobs need a fresh machine (OWNED_FREESTYLE_LINUX)")
+            elif namespace(member):
+                if not any(X64_SIZE.match(other) for other in listed[:listed.index(member)]):
+                    found.append(f"{where}: {member} is a Namespace label; it follows the pool's Blacksmith members, "
+                                 "the overflow to the second sponsor (NAMESPACE_LINUX)")
             elif not EPHEMERAL.match(member):
                 found.append(f"{where}: {member} is not an ephemeral Blacksmith label; owned Macs come only "
                              "through a picker, never a pool")
@@ -423,14 +446,14 @@ def spec_problems(pools: Mapping[str, Mapping[str, Any]]) -> list[str]:
             found.append(f"{where}: a pool led by {first.group(1)} vCPU declares min_vcpu, the smallest size its jobs fit "
                          "in, so nothing sends them below it (memory_floor())")
         for member in listed:
-            size = X64_SIZE.match(member)
-            if least and size and int(size.group(1)) < least:
+            size = x64_vcpu(member)
+            if least and size and size < least:
                 found.append(f"{where}: {member} is below its min_vcpu ({least}); the pool's jobs do not fit there")
         if "ephemeral_only" in spec and not isinstance(spec["ephemeral_only"], bool):
             found.append(f"{where}: ephemeral_only is true or false")
         if spec.get("hosted") and not str(spec.get("hosted_why", "")).strip():
             found.append(f"{where}: a hosted pool names why it cannot run on the set (hosted_why)")
-        grows = grows_before_shrinking([member for member in listed if not owned_lead(member)])
+        grows = grows_before_shrinking([member for member in listed if not owned_lead(member) and not namespace(member)])
         if grows:
             found.append(f"{where}: lists {grows} after a larger failover or out of size order; Blacksmith caps the org on vCPUs at "
                          "once, so a stalled size moves down first (list smaller sizes, largest first, before larger)")
@@ -774,22 +797,25 @@ def started_nothing_while_queued(snapshot: Mapping[str, Any], label: str, load: 
 # not full (label_evidence()). A few idle runners are a reading's noise (one finishing its job, one about to take the
 # next); hundreds are room the queue is not using. Leo, 2026-11-19, on Blacksmith: "stop ... relying on it".
 OWNED_IDLE_HEADROOM = 4
-# How long a job may wait on the Freestyle rung before its pools move to the owned GCP label after it. The Blacksmith
-# cutoff (simple_pool_picker.BLACKSMITH_STALL_MINUTES, 10) held Freestyle-led pools on a rung that started nothing for
-# ten minutes or more, while the GCP pool behind it starts a job in seconds: 2026-11-26 19:40-20:30Z, 19 jobs started
-# on cmux-freestyle-linux-x64 at p50 3.9 min and p95 13.7 min, and 20 still waited at 20:35Z, the oldest 28 min, 16 of
-# them in this repository (cmux-next.yml fast tier (cargo) x7). Every Linux job should start within 2 min
-# (cmuxterm-hq goals/ci-linux-on-pool.md), the bound cmuxterm-hq's own Freestyle pool overflows at
+# How long a job may wait on an owned lead (owned_lead()) before its pools overflow to the members after it. First the
+# Freestyle rung's alone (it moved to the owned GCP label after it): the Blacksmith cutoff
+# (simple_pool_picker.BLACKSMITH_STALL_MINUTES, 10) held Freestyle-led pools on a rung that started nothing for ten
+# minutes or more, while the GCP pool behind it starts a job in seconds: 2026-11-26 19:40-20:30Z, 19 jobs started on
+# cmux-freestyle-linux-x64 at p50 3.9 min and p95 13.7 min, and 20 still waited at 20:35Z, the oldest 28 min, 16 of
+# them in this repository (cmux-next.yml fast tier (cargo) x7). Every Linux job should start within 2 min (cmuxterm-hq
+# goals/ci-linux-on-pool.md), the bound cmuxterm-hq's own Freestyle pool overflows at
 # (cmuxterm-hq#29236). Leo, 2026-11-19: "We still keep Blacksmith sometimes, but stop fucking relying on it."
-OWNED_FREESTYLE_STALL_MINUTES = 2
+# The owned GCP label and the Mac fleet's VMs kept the Blacksmith cutoff (10 min) until 2026-12-06, so a job past the
+# 2 min goal there could wait up to 10 min before its pool overflowed. Leo, 2026-12-06: "can blacksmith/namespace
+# help? can better utilization help. never accept these waits at face value, this goes for everybody". The fresh
+# CI_FLEET_GATES reading (gates_queues(), its "labels" rows) clears a mark the older snapshot set, so a wait the
+# snapshot saw that already drained does not hold a pool on Blacksmith.
+OWNED_STALL_MINUTES = 2
 
 
 def owned_stalled(label: str, queued: int, oldest: float) -> bool:
-    """Whether an owned lead's queue waited its cutoff: OWNED_FREESTYLE_STALL_MINUTES on the Freestyle rung, the
-    Blacksmith rule (simple_pool_picker.blacksmith_stalled()) on every other owned label."""
-    if owned_freestyle(label):
-        return queued > 0 and oldest >= OWNED_FREESTYLE_STALL_MINUTES
-    return simple_pool_picker.blacksmith_stalled(queued, oldest)
+    """Whether an owned lead's queue waited its cutoff, OWNED_STALL_MINUTES: the 2 min Linux start goal."""
+    return owned_lead(label) and queued > 0 and oldest >= OWNED_STALL_MINUTES
 
 
 # cmuxterm-hq's ci_dash writes cmux's CI_FLEET_GATES every 60-120 s from GitHub's live webhook queue, and since
@@ -804,8 +830,9 @@ FLEET_GATES_MAX_AGE = dt.timedelta(minutes=5)
 
 def gates_queues(gates: Mapping[str, Any] | None, *, now: dt.datetime
                  ) -> tuple[dt.datetime | None, dict[str, tuple[int, float]]]:
-    """(as_of, owned lead label -> (queued, oldest minutes)) from a fresh CI_FLEET_GATES reading's "queues", else
-    (None, {}). Only owned leads (owned_lead()) are kept: a Blacksmith size's wait means nothing without its starts."""
+    """(as_of, owned lead label -> (queued, oldest minutes)) from a fresh CI_FLEET_GATES reading's "labels" and
+    "queues", else (None, {}). Only owned leads (owned_lead()) are kept: a Blacksmith size's wait means nothing
+    without its starts."""
     if not isinstance(gates, Mapping):
         return None, {}
     as_of = parse_time(gates.get("as_of"))
@@ -814,13 +841,21 @@ def gates_queues(gates: Mapping[str, Any] | None, *, now: dt.datetime
             not (dt.timedelta(minutes=-1) <= now - as_of <= FLEET_GATES_MAX_AGE):
         return None, {}
     found: dict[str, tuple[int, float]] = {}
-    for label, row in queues.items():
-        if not (isinstance(label, str) and owned_lead(label) and isinstance(row, Mapping)):
-            continue
-        try:
-            found[label] = (int(row.get("queued") or 0), float(row.get("oldest_queued_s") or 0) / 60)
-        except (TypeError, ValueError):
-            continue
+    # "labels" carries the owned GCP label and the Mac fleet's VM labels from the same live queue; a "queues" row for
+    # the same label replaces it.
+    labels = gates.get("labels")
+    for rows in (labels if isinstance(labels, Mapping) else {}, queues):
+        for label, row in rows.items():
+            if not (isinstance(label, str) and owned_lead(label) and isinstance(row, Mapping)):
+                continue
+            try:
+                found[label] = (int(row.get("queued") or 0), float(row.get("oldest_queued_s") or 0) / 60)
+                # More idle runners than OWNED_IDLE_HEADROOM beside the wait: the waiting jobs are ones these
+                # runners do not take, so the label is not full (label_evidence()'s snapshot rule).
+                if int(row.get("listening") or 0) > OWNED_IDLE_HEADROOM:
+                    found[label] = (0, 0.0)
+            except (TypeError, ValueError):
+                continue
     return as_of, found
 
 

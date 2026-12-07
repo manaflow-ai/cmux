@@ -3,7 +3,12 @@ import { useTranslations } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import { CMUX_NEXT_DOWNLOAD_PATH } from "@/app/lib/nightly-downloads";
 import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
-import { nextEditionHref, nextEditionLaunched } from "@/app/lib/next-edition";
+import {
+  nextEditionHref,
+  nextEditionLaunched,
+  nextEditionShortName,
+  withNextEditionName,
+} from "@/app/lib/next-edition";
 import { Link } from "@/i18n/navigation";
 import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
@@ -24,8 +29,8 @@ export async function generateMetadata({
   const { locale } = await params;
   const t = await getTranslations({ locale, namespace: "next" });
   const alternates = buildAlternates(locale, nextEditionHref("/"));
-  const title = t("metaTitle");
-  const description = t("metaDescription");
+  const title = withNextEditionName(t("metaTitle"));
+  const description = withNextEditionName(t("metaDescription"));
   return {
     title,
     description,
@@ -36,7 +41,12 @@ export async function generateMetadata({
       description,
       url: alternates.canonical,
       images: [
-        { url: "/next/hero-dark.webp", width: 1100, height: 720, alt: t("landing.heroAlt") },
+        {
+          url: "/next/hero-dark.webp",
+          width: 1100,
+          height: 720,
+          alt: withNextEditionName(t("landing.heroAlt")),
+        },
       ],
     },
     twitter: twitterSummary(locale, title, description),
@@ -46,9 +56,20 @@ export async function generateMetadata({
   };
 }
 
-// The order Lawrence set: the engines first, then layout, then notification
-// rings, then programmability; everything else is one line near the bottom.
-const ENGINES = ["ghostty", "chromium", "webkit"] as const;
+// The order follows the cmux 1.0 launch pitch: everything you use in one app
+// (terminals, browser, extensions, sidebar and Spaces, layout, agent chats,
+// the iPhone app, open source), then the layout details, notification rings
+// and programmability; everything else is one line near the bottom.
+const ONE_APP = [
+  "ghostty",
+  "chromium",
+  "extensions",
+  "sidebar",
+  "layout",
+  "agents",
+  "phone",
+  "open",
+] as const;
 const LAYOUT = [
   "workspaces",
   "tabs",
@@ -65,18 +86,17 @@ const PROGRAMMABLE = ["cli", "socket", "mcp", "scripts", "config"] as const;
 const MORE = [
   "chief",
   "home",
-  "agents",
   "floating",
   "search",
   "machines",
   "history",
   "sidebar",
-  "phone",
 ] as const;
 
 // Each demo is a real capture of cmux NEXT NIGHTLY (light and dark) from the
 // fleet capture rig; `shot` is the file stem under /public/next.
 const DEMOS = [
+  { key: "browser", shot: "browser" },
   { key: "screens", shot: "screens" },
   { key: "groups", shot: "groups" },
   { key: "spaces", shot: "spaces" },
@@ -186,8 +206,8 @@ function Bullets({ items }: { items: { key: string; title: string; body: string 
 /**
  * cmux NEXT landing page, the home page of the cmux NEXT copy of the site
  * (app/lib/next-edition.ts). It keeps the cmux.com home page layout (one text
- * column, bullet one-liners, wide product shots) and leads with the engines,
- * then layout, notification rings and programmability.
+ * column, bullet one-liners, wide product shots) and leads with everything
+ * cmux puts in one app, then layout, notification rings and programmability.
  */
 export default function NextLandingPage() {
   const t = useTranslations("next");
@@ -209,7 +229,7 @@ export default function NextLandingPage() {
     "@type": "FAQPage",
     mainEntity: FAQ.map((key) => ({
       "@type": "Question",
-      name: t(`landing.faq.${key}.q`),
+      name: withNextEditionName(t(`landing.faq.${key}.q`)),
       acceptedAnswer: {
         "@type": "Answer",
         text: stripTags(t.raw(`landing.faq.${key}.a`) as string),
@@ -225,7 +245,7 @@ export default function NextLandingPage() {
           __html: JSON.stringify(faqJsonLd).replace(/</g, "\\u003c"),
         }}
       />
-      <SiteHeader section="NEXT" edition="next" />
+      <SiteHeader section={nextEditionShortName()} edition="next" />
 
       <main className="w-full max-w-2xl mx-auto px-6 py-16 sm:py-24">
         <div className="flex items-center gap-4 mb-10">
@@ -237,7 +257,7 @@ export default function NextLandingPage() {
             height={48}
             className="rounded-xl"
           />
-          <h1 className="text-2xl font-semibold tracking-tight">cmux NEXT</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{`cmux ${nextEditionShortName()}`}</h1>
         </div>
 
         <p className="text-lg leading-relaxed mb-3 text-foreground text-balance">
@@ -249,6 +269,7 @@ export default function NextLandingPage() {
         >
           {t("landing.subtitle")}
         </p>
+        <p className="mt-3 text-[15px] font-medium text-foreground">{t("landing.proof")}</p>
 
         <div
           className="flex flex-wrap items-center gap-3"
@@ -267,16 +288,16 @@ export default function NextLandingPage() {
         {/* Wide product shot: bleeds past the text column like the home page
             screenshot, capped at the capture's native 1100px width. */}
         <div className="mt-10 mb-12 relative left-1/2 -translate-x-1/2 w-[min(1100px,100vw_-_3rem)]">
-          <NextShot name="hero" alt={t("landing.heroAlt")} eager />
+          <NextShot name="hero" alt={withNextEditionName(t("landing.heroAlt"))} eager />
         </div>
 
         <section className="mb-10">
-          <SectionTitle>{t("landing.engines.title")}</SectionTitle>
+          <SectionTitle>{t("landing.oneApp.title")}</SectionTitle>
           <Bullets
-            items={ENGINES.map((key) => ({
+            items={ONE_APP.map((key) => ({
               key,
-              title: t(`landing.engines.items.${key}.title`),
-              body: t(`landing.engines.items.${key}.body`),
+              title: t(`landing.oneApp.items.${key}.title`),
+              body: t(`landing.oneApp.items.${key}.body`),
             }))}
           />
         </section>
@@ -333,7 +354,7 @@ export default function NextLandingPage() {
         </section>
 
         <section className="mb-12">
-          <SectionTitle>{t("landing.featuresTitle")}</SectionTitle>
+          <SectionTitle>{withNextEditionName(t("landing.featuresTitle"))}</SectionTitle>
           <ul className="grid gap-x-8 gap-y-3 text-[14px] sm:grid-cols-2" style={{ lineHeight: 1.35 }}>
             {MORE.map((key) => (
               <li key={key}>
@@ -349,7 +370,7 @@ export default function NextLandingPage() {
           <div className="space-y-5 text-[15px]" style={{ lineHeight: 1.5 }}>
             {FAQ.map((key) => (
               <div key={key}>
-                <p className="font-medium mb-1">{t(`landing.faq.${key}.q`)}</p>
+                <p className="font-medium mb-1">{withNextEditionName(t(`landing.faq.${key}.q`))}</p>
                 <p className="text-muted">{t.rich(`landing.faq.${key}.a`, faqTags)}</p>
               </div>
             ))}

@@ -64,7 +64,9 @@
       "when the queue janitor or the overflow probe sees the current one start nothing.",
       "Members are Blacksmith labels, led at most by one owned Linux label (runner_pools.owned_lead()), or by the owned",
       "GCP label then the Freestyle label (runner_pools.owned_freestyle()): a full GCP pool overflows to Freestyle, then",
-      "Blacksmith. Freestyle VMs have 8 vCPU, so only the linux, linux_2 and linux_8 pools list it. Owned Macs come",
+      "Blacksmith. Freestyle VMs have 8 vCPU, so only the linux, linux_2 and linux_8 pools list it. Namespace labels",
+      "(nscloud-ubuntu-24.04-amd64-<vCPU>x<GB>, 4 GB a vCPU like Blacksmith) follow a pool's Blacksmith members: when",
+      "every Blacksmith size starts nothing, the pool moves to the second sponsor (runner_pools.NAMESPACE_LINUX). Owned Macs come",
       "first through a picker's output, never a pool. An ephemeral_only pool never names the GCP or Freestyle label.",
       "Only a pool marked hosted may name a GitHub-hosted label, and it says why."
     ],
@@ -76,7 +78,9 @@
         "blacksmith-4vcpu-ubuntu-2404",
         "cmux-linux-4vcpu",
         "blacksmith-16vcpu-ubuntu-2404",
-        "cmux-linux-16vcpu"
+        "cmux-linux-16vcpu",
+        "nscloud-ubuntu-24.04-amd64-4x16",
+        "nscloud-ubuntu-24.04-amd64-16x64"
       ]
     },
     "linux_2": {
@@ -87,7 +91,9 @@
         "blacksmith-2vcpu-ubuntu-2404",
         "cmux-linux-2vcpu",
         "blacksmith-4vcpu-ubuntu-2404",
-        "cmux-linux-4vcpu"
+        "cmux-linux-4vcpu",
+        "nscloud-ubuntu-24.04-amd64-2x8",
+        "nscloud-ubuntu-24.04-amd64-4x16"
       ]
     },
     "linux_owned_small": {
@@ -122,7 +128,10 @@
         "blacksmith-16vcpu-ubuntu-2404",
         "cmux-linux-16vcpu",
         "blacksmith-32vcpu-ubuntu-2404",
-        "cmux-linux-32vcpu"
+        "cmux-linux-32vcpu",
+        "nscloud-ubuntu-24.04-amd64-8x32",
+        "nscloud-ubuntu-24.04-amd64-4x16",
+        "nscloud-ubuntu-24.04-amd64-16x64"
       ]
     },
     "linux_16": {
@@ -135,7 +144,9 @@
         "blacksmith-8vcpu-ubuntu-2404",
         "cmux-linux-8vcpu",
         "blacksmith-32vcpu-ubuntu-2404",
-        "cmux-linux-32vcpu"
+        "cmux-linux-32vcpu",
+        "nscloud-ubuntu-24.04-amd64-16x64",
+        "nscloud-ubuntu-24.04-amd64-8x32"
       ]
     },
     "linux_32": {
@@ -146,7 +157,8 @@
         "blacksmith-32vcpu-ubuntu-2404",
         "cmux-linux-32vcpu",
         "blacksmith-16vcpu-ubuntu-2404",
-        "cmux-linux-16vcpu"
+        "cmux-linux-16vcpu",
+        "nscloud-ubuntu-24.04-amd64-16x64"
       ]
     },
     "linux_arm64": {
