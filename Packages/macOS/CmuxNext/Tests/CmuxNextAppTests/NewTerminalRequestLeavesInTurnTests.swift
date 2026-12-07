@@ -29,7 +29,7 @@ struct NewTerminalRequestLeavesInTurnTests {
             // The turn goes on without a suspension, as a key's turn that builds the stand-in's surface does. The
             // request is written by the connection, off the main thread: its mark must come while this thread is held.
             let held = ContinuousClock.now
-            while ContinuousClock.now - held < .milliseconds(500) { Thread.sleep(forTimeInterval: 0.002) }
+            while ContinuousClock.now - held < .milliseconds(500) { usleep(2_000) } // the thread is held on purpose: no suspension
             let record = try #require(trace.finish(timedOut: false))
             let sent = record.milliseconds(.requestSent)
             #expect(sent != nil, "new-tab waited for the main thread: it was not sent in the 500 ms the turn was held")
