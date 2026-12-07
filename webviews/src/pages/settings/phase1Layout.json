@@ -1888,8 +1888,8 @@
             },
             {
               "key": "mobile.siteDataHandoff",
-              "title": "Share browser session with iPhone",
-              "summary": "Pass cookies and site storage when handing a tab off to iPhone."
+              "title": "Share Cookies and Site Data on iPhone",
+              "summary": "Your iPhone can bring this Mac's sign-in for a page it opens, after you allow it there."
             },
             {
               "key": "mobile.phoneFolderAccess",

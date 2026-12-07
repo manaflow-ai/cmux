@@ -81,6 +81,7 @@
     "cloud.folderEnv.read": "cloud.folderEnv.read",
     "cloud.forkFirst": "cloud.forkFirst",
     "cloud.handoffTurn": "cloud.handoffTurn",
+    "cloud.inference.consent": "cloud.inference.consent",
     "cloud.plan.subscribe": "cloud.plan.subscribe",
     "cloud.preview.open": "cloud.preview.open",
     "cloud.releaseReservation": "cloud.releaseReservation",

@@ -115,6 +115,7 @@ import {
   cloudPickShown,
   cloudStartPick,
   holdCloudAgentPick,
+  rememberedCloudAgentPick,
   dropCloudAgentPickForAdoption,
   localPickForCloud,
   useCloudAgentPicked,
@@ -146,8 +147,7 @@ import {
   cloudInference,
   includedNeedsConsent,
   includedOffer,
-  includedPreselected,
-  ownCloudLogin,
+  includedIsDefault,
   useCloudInference,
 } from "./cloudV2Inference";
 import { InferenceConsentHost } from "./InferenceConsentHost";
@@ -718,6 +718,7 @@ import { type ForumRule, forumRules } from "./rulesNoticeModel";
 import { type SignIn, SignInContext, signedOutHarnesses } from "./signIn";
 import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
 import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
+import { ModelSwitchCatalog } from "./modelSwitch";
 import { localAccountSignIn, loginFor } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
 import { HostError, HostLineSlot, HostRecoveringLine, HostUnavailableLine } from "./HostError";
@@ -841,6 +842,7 @@ import {
   copyShowsRunningTurn,
   noteDraftWaitEnd,
   promptMatchesChatSnapshot,
+  removeChatSnapshot,
   showsChatSnapshot,
   swapChatSnapshot,
   watchChatSnapshot,
@@ -5437,32 +5439,23 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   }, []);
   const cloudIncluded = useCloudInference();
   const cloudIncludedOffer = cloudPicked && cloudV2On(snapshot.catalog) ? includedOffer(cloudIncluded) : undefined;
-  /// Whether the person has a model login of their own serving Cloud, for any agent (`cloud.setup.state`, the read
-  /// the Set up Cloud card's watch uses); undefined until it answers.
-  const [ownCloudModelLogin, setOwnCloudModelLogin] = useState<boolean | undefined>(undefined);
   const cloudV2Picked = cloudPicked && cloudV2On(snapshot.catalog);
   useEffect(() => {
     if (!cloudV2Picked) return;
     // Cloud was just picked (a press): the status is asked while that press still stands. With none (a page that
     // opened on Cloud) the ask is refused and the picker's own open asks again.
     void cloudInference.refresh();
-    let live = true;
-    void callNative<unknown>("cloud.setup.state", {}).then(
-      (answer) => live && setOwnCloudModelLogin(ownCloudLogin(answer)),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
   }, [cloudV2Picked]);
-  /// The included model is the new Cloud chat's model for a person with no model login of their own who picked
-  /// nothing on this page: held as the page's Cloud pick (never remembered: it is the backend's default, not theirs).
+  /// The included model is the new Cloud chat's model for everyone it is offered to, until they pick one for
+  /// Cloud themselves (`includedIsDefault`): held as the page's Cloud pick, never remembered (it is the backend's
+  /// default, not theirs). Before paint, so the chip never draws another agent first once the offer is known.
   const includedOfferId = cloudIncludedOffer?.id;
-  useEffect(() => {
-    if (!cloudIncludedOffer || !includedPreselected(cloudIncludedOffer, ownCloudModelLogin, cloudAgentPick())) return;
+  useLayoutEffect(() => {
+    if (!cloudIncludedOffer || !includedIsDefault(cloudIncludedOffer, cloudAgentPick() ?? rememberedCloudAgentPick()))
+      return;
     includedPreselectedHere.current = true;
     holdCloudAgentPick({ harness: cloudIncludedOffer.agent, model: cloudIncludedOffer.model }, { remember: false });
-  }, [includedOfferId, ownCloudModelLogin]);
+  }, [includedOfferId]);
   /// The person picked the included model themselves and it runs in shared-data mode they have not agreed to: the
   /// consent sheet asks at the pick. (The backend's own default is not their pick: its start asks instead.)
   const includedPreselectedHere = useRef(false);
@@ -8452,6 +8445,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (adoption: SessionAdoption) => {
       markDocumentBecameChat();
       dismissNewTabBoot();
+      // Drop any inert snapshot from a previous chat before switching this page to `adoption`.
+      removeChatSnapshot();
       // The tail the host sent with the event: the switch draws it with no round trip.
       keepAdoptedTail(adoption);
       directClient.current?.bindToSession(adoption.sessionId);
@@ -12575,8 +12570,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     </HostLineSlot>
   );
   // Pending Fork Conversation and its Cancel, in the dock and Quick Chat alike: Quick Chat's menu forks too (review of #36979).
+  // A model switch names the model it switches to: the held pick's, as the model menu labels it.
+  const switchingModel = heldForkPick
+    ? (snapshot.catalog
+        .find((harness) => harness.id === heldForkPick.harness)
+        ?.models.find((model) => model.id === heldForkPick.model)?.name ??
+      heldForkPick.model ??
+      heldForkPick.name)
+    : undefined;
   const forkPendingLine = snapshot.forkPending && (
-    <ForkPendingLine since={snapshot.forkPending.since} onCancel={() => directClient.current?.cancelFork()} />
+    <ForkPendingLine
+      since={snapshot.forkPending.since}
+      {...(snapshot.forkPending.switching ? { switching: switchingModel ? { model: switchingModel } : {} } : {})}
+      onCancel={() => directClient.current?.cancelFork()}
+    />
   );
   // The floating chat's compact bar shows working vs waiting on the user, and the reply's last line.
   let lastReply: (typeof snapshot.rows)[number] | undefined;
@@ -13055,7 +13062,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               <OpenBackgroundTasks.Provider value={quick ? undefined : openBackgroundTask}>
                 <ClaudeConnectContext.Provider value={modelConnect}>
                   <TranscriptRowsContext.Provider value={rowsRef}>
-                    <NoticeSlot>{pane}</NoticeSlot>
+                    <ModelSwitchCatalog.Provider value={catalog}>
+                      <NoticeSlot>{pane}</NoticeSlot>
+                    </ModelSwitchCatalog.Provider>
                     {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}
                     <InferenceConsentHost />
                   </TranscriptRowsContext.Provider>
