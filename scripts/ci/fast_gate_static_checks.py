@@ -125,6 +125,7 @@ CONCURRENCY_GUARDS = {
 }
 CONCURRENCY_INPUTS = (
     "Packages/macOS/CmuxNext", "Packages/Shared", "scripts/cmux-next",
+    "scripts/ci/api_call_log",
     "scripts/ci/fast_gate_static_checks.py", "scripts/ci/tree_result.py",
     "scripts/ci/cache_restore_receipt.py", ".github/workflows/cmux-next-fast-gates.yml",
     ".github/actions/tree-result", ".github/actions/cache-restore", ".github/actions/cache-save",
@@ -153,12 +154,13 @@ def selected(changed: list[str]) -> list[Guard]:
 
 def concurrency_key(repo: Path, base: str, head: str, guards: list[Guard]) -> str:
     commands = [(name, argv) for name, argv, _ in guards if name in CONCURRENCY_GUARDS]
-    overrides = ("BASH_ENV", "ENV", "CDPATH", "LD_PRELOAD", "LD_LIBRARY_PATH",
+    overrides = ("ENV", "CDPATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONUSERBASE",
                  "CHECK_CONCURRENCY_ONLY", "CHECK_CONCURRENCY_CALLER_PENDING")
     if not commands or any(os.environ.get(name) for name in overrides):
         return ""
+    bootstrap = concurrency_bootstrap(repo)
     image = runner_image()
-    if not image:
+    if not image or bootstrap is None:
         return ""
     if git(repo, "rev-parse", "HEAD") != git(repo, "rev-parse", head):
         return ""
@@ -193,8 +195,34 @@ def concurrency_key(repo: Path, base: str, head: str, guards: list[Guard]) -> st
         subprocess.check_output([exe, "--version"], cwd=repo, text=True, timeout=5)
         for exe in ("python3", "bash", "git", "tar")
     ]
-    payload = (image, platform.machine(), runtime, commands, trees)
+    payload = (image, platform.machine(), runtime, bootstrap, commands, trees)
     return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+
+
+def concurrency_bootstrap(repo: Path) -> str | None:
+    bash_env = os.environ.get("BASH_ENV")
+    python_path = os.environ.get("PYTHONPATH")
+    if not bash_env and not python_path:
+        return "default"
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    if not runner_temp:
+        return None
+    # Actions loads this tracked bootstrap in each bash step and copies it to
+    # a runner-local directory. Check the copies, and key on the Git inputs
+    # rather than paths that differ between runners.
+    bootstrap = Path(runner_temp) / "api-call-log"
+    if (bash_env, python_path, os.environ.get("API_CALL_LOG_DIR")) != (
+        str(bootstrap / "env.sh"), str(bootstrap / "py"), str(bootstrap),
+    ):
+        return None
+    source = repo / "scripts/ci/api_call_log"
+    try:
+        files = ("env.sh", "py/sitecustomize.py", "py/isolated.py")
+        if all((bootstrap / name).read_bytes() == (source / Path(name).name).read_bytes() for name in files):
+            return "api-call-log"
+    except OSError:
+        pass
+    return None
 
 
 def runner_image() -> list[str]:
