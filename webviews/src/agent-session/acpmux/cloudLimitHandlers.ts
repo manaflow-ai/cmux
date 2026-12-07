@@ -5,7 +5,7 @@ import { callChipHost } from "./chips/host";
 import type { CloudLimit } from "./cloudLimit";
 import { cloudInference, type CloudInferenceStore } from "./cloudV2Inference";
 import { translate } from "./i18n";
-import { settingsLink } from "./links";
+import { openAppLink, settingsLink } from "./links";
 
 /// Where each of the card's own buttons goes: a page of Settings, opened by the app from the person's click on a
 /// link in this build's scheme (links.ts), as Set up Cloud does. Credits and the cap are on Settings > Accounts >
@@ -28,11 +28,7 @@ export type CloudLimitHandlers = {
   run(action: AppAction, limit: CloudLimit): Promise<{ changed?: boolean } | unknown>;
 };
 
-const openSettings = (action: AppAction) => {
-  const link = document.createElement("a");
-  link.href = settingsLink(CLOUD_LIMIT_SETTINGS[action]);
-  link.click();
-};
+const openSettings = (action: AppAction) => openAppLink(settingsLink(CLOUD_LIMIT_SETTINGS[action]));
 
 /// The app's own buttons. `store`: included inference as the page knows it (cloudV2Inference.ts); `openURL`: the
 /// host's way to open a web page (the sign-in pages' own).

@@ -91,8 +91,6 @@ REACTS: dict[str, str] = {
     "cmux-next-motion-golden.yml": "its job already runs only when motion-golden is the label added",
     "ios-launch-tti-hosted.yml": "labeled only; its measure job runs on a label event only when launch-tti is the "
     "label added, and any other label's run takes a concurrency group of its own",
-    "cloud-resume-matrix.yml": "its plan job runs only for the resume-matrix labels (or the body marker on a "
-    "non-label event); every other job needs plan",
 }
 
 

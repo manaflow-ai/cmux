@@ -48,7 +48,7 @@ import test_ci_linux_runs_on_no_variable as no_variable  # noqa: E402
 
 LABEL = re.compile(r"(?<![\w-])cmux-linux(?![\w-])")
 OVERFLOW_SWITCH = no_variable.OVERFLOW_SWITCH
-EXEMPT_COMMENT = re.compile(r"#.*\b(?:frozen-label|ephemeral-required|github-hosted-required|owned-pool-unfit)\b")
+EXEMPT_COMMENT = re.compile(r"#.*\b(?:frozen-label|ephemeral-required|github-hosted-required|owned-pool-unfit|owned-only)\b")
 RUNS_ON = re.compile(r"^(\s*)runs-on:")
 
 # file -> runs-on values that name cmux-linux without the overflow switch tail. Only shrinks.
@@ -72,11 +72,8 @@ REMAINING: dict[str, int] = {
     "cloud-capture-provision.yml": 1,
     "cloud-chat-proof.yml": 4,
     "cloud-chief-machine.yml": 1,
-    "cloud-claude-matrix.yml": 1,
     "cloud-devbox-image-rebake.yml": 1,
-    "cloud-harness-matrix.yml": 1,
     "cloud-journey-pr.yml": 1,
-    "cloud-journey-prod.yml": 2,
     "cloud-machine-channel-journey.yml": 3,
     "cloud-ops-served-by-platform.yml": 1,
     "cloud-probes.yml": 1,
@@ -173,7 +170,6 @@ REMAINING: dict[str, int] = {
     "ios-appstore-upload.yml": 1,
     "ios-asc-subscription-records.yml": 1,
     "ios-fast-verdict-dispatch.yml": 2,
-    "ios-fast-verdict-seed.yml": 1,
     "ios-internal-nightly-trigger.yml": 2,
     "ios-internal-nightly.yml": 2,
     "ios-link-ffi-cache-seed.yml": 2,

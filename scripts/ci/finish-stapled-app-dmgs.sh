@@ -25,6 +25,8 @@ for tool in ASC_API_KEY_ID ASC_API_ISSUER_ID ASC_API_KEY_P8_BASE64; do
 done
 # shellcheck source=lib/notary-auth.sh
 source "$ROOT_DIR/scripts/ci/lib/notary-auth.sh"
+# shellcheck source=lib/staple-retry.sh
+source "$ROOT_DIR/scripts/ci/lib/staple-retry.sh"
 TMP_DIR="$(mktemp -d)"
 MOUNT_DIR=""
 pids=()
@@ -112,7 +114,7 @@ for handoff in "${handoffs[@]}"; do
     echo "The stapled-app DMG changed after its submission: $dmg" >&2
     exit 1
   fi
-  "$XCRUN_TOOL" stapler staple "$dmg"
+  staple_with_retry "$XCRUN_TOOL" "$dmg"
   "$XCRUN_TOOL" stapler validate "$dmg"
   MOUNT_DIR="$(mktemp -d "$TMP_DIR/mount.XXXXXX")"
   "$HDIUTIL_TOOL" attach "$dmg" -nobrowse -readonly -mountpoint "$MOUNT_DIR"
