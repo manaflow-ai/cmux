@@ -54,7 +54,7 @@ extension DevSwitches {
         .tabsContentPaging,
         .onboardingPermissions,
         .paletteStyle,
-        .workspacesKnob,
         .tabsPageMenu,
+        .debugCaretTrace,
     ]
 }
