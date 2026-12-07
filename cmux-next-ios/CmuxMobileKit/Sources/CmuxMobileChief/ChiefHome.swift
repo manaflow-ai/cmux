@@ -156,7 +156,7 @@ public struct ChiefHome: View {
         case let .unavailable(reason, retrying, canRetry):
             let session = session
             // retry-prompt-ok: Chief opens again on its own with each new link; this one follows what the reason asks of the person on the Mac (open or update cmux there)
-            return PageNotice(.page(reason, symbol: "exclamationmark.bubble", spinner: retrying, id: "chief.unavailable",
+            return PageNotice(.page(reason, symbol: ToastSymbol.warning, spinner: retrying, id: "chief.unavailable",
                                     action: canRetry ? (title: String(localized: "Try Again"), id: "chief.unavailable.retry") : nil),
                               action: { session.retryConnecting() })
         case nil: return nil
