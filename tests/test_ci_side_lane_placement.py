@@ -2231,10 +2231,11 @@ class AppFfiBuildPlacement(unittest.TestCase):
 
 
     def test_a_re_run_never_takes_the_promote_pool(self):
-        idle = runner("cmux14", labels=(self.PROMOTE,))
-        label, lines = self.route([idle], promote=self.PROMOTE, attempt="2")
-        self.assertEqual(lines["promote_runner"], "")
-        self.assertNotEqual(label, self.PROMOTE)
+        idle = runner("promote-mini-1", labels=(self.PROMOTE,))
+        for actor in ("teamleaderleo", self.BOT):
+            label, lines = self.route([idle], attempt="3", actor=actor)
+            self.assertEqual(lines["promote_runner"], "")
+            self.assertNotEqual(label, self.PROMOTE)
 
 
 
