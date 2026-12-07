@@ -74,6 +74,11 @@
       "path": "scripts/ci/gh-spare",
       "match": "while :; do",
       "reason": "Not a wait on a result: gh-spare retries one gh call GitHub refused for the rate limit, on the job token and each spare App token in turn, then sleeps until the earliest reset GitHub names (read from /rate_limit, which is free) and tries once more, bounded by its wait budget, then fails the step. Runs in CI, where glaeda-gh does not exist."
+    },
+    {
+      "path": ".github/workflows/pr-media-ready.yml",
+      "match": "for attempt in 1 2 3; do",
+      "reason": "Not a wait on a result: one workflow dispatch (a write) retried at most twice, 40 s apart, only when GitHub refused it for the installation rate limit; any other error fails at once, and a third refusal warns and passes. Bounded by the job's 3-minute timeout. Runs in CI, where glaeda-gh does not exist."
     }
   ]
 }
