@@ -56,6 +56,9 @@ public final class ConversationStore {
     public private(set) var hasLoadedNewest = false
     public private(set) var typingParticipantIDs: [String] = []
     public private(set) var connection: ConversationConnectionState = .connecting
+    /// Decides what a failed send becomes (``ConversationSendOutbox``): waiting for the link, or Not
+    /// Delivered. Nil: every failed send is Not Delivered.
+    public weak var sendOutbox: (any ConversationSendOutbox)?
     /// Everything from others at or below this seq has been read.
     public private(set) var lastReadSeq = 0
     /// Messages from others after `lastReadSeq` (including ones above the loaded window).
@@ -496,6 +499,15 @@ public final class ConversationStore {
             return false
         }
         let incoming = absorbPoll(serverMessage)
+        // A local copy of a message the service already has (a page or an event named it while the
+        // copy was kept aside: a first load, a row carried from another store, a resend's row put
+        // back) is done: one row. The client id is the message's idempotency key: two messages
+        // never share one, so a copy under an acknowledged key is that message.
+        if incoming.seq == nil, !incoming.isScheduled, let clientID = incoming.clientMessageID,
+           messages.contains(where: { $0.clientMessageID == clientID && $0.seq != nil && !$0.isScheduled }) {
+            sendOutbox?.delivered(clientID: clientID)
+            return false
+        }
         if let clientID = incoming.clientMessageID {
             if incoming.isScheduled {
                 // A late scheduled snapshot of a message that already went out.
@@ -525,8 +537,12 @@ public final class ConversationStore {
             changingMessages(from: index) { messages[index] = merged(existing: messages[index], incoming: incoming) }
             indexByID[pendingID] = nil
             indexByID[incoming.id] = index
-            // Acknowledged now: it sorts by seq, no longer by its failure anchor.
-            if incoming.seq != nil { failedAnchorSeq[pendingID] = nil }
+            // Acknowledged now: it sorts by seq, no longer by its failure anchor, and the
+            // outbox sends it no more (the answer to a resend, an event or a page named it).
+            if incoming.seq != nil {
+                failedAnchorSeq[pendingID] = nil
+                sendOutbox?.delivered(clientID: clientID)
+            }
             sortAndReindexUnlessInPlace(index)
             return false
         }
@@ -575,7 +591,7 @@ public final class ConversationStore {
         switch delivery {
         case nil: return -1
         case .failed: return 0
-        case .sending: return 1
+        case .sending, .waiting: return 1
         case .sent: return 2
         case .delivered: return 3
         case .read: return 4
@@ -583,8 +599,8 @@ public final class ConversationStore {
     }
 
     static func maxDelivery(_ lhs: ConversationDelivery?, _ rhs: ConversationDelivery?) -> ConversationDelivery? {
-        // An acknowledgment always clears a local failure; otherwise never regress.
-        if case .failed = lhs, rhs != nil { return rhs }
+        // An acknowledgment always clears a local failure or wait; otherwise never regress.
+        if lhs?.isFailed == true || lhs?.isWaiting == true, rhs != nil { return rhs }
         return deliveryRank(rhs) >= deliveryRank(lhs) ? rhs : lhs
     }
 
@@ -1226,6 +1242,28 @@ public final class ConversationStore {
         failedAnchorSeq[message.id] = nil
         sortAndReindex()
         notify(.live(insertedRowIDs: [], sentByMe: true))
+        transmitAgain(message, clientID: clientID)
+    }
+
+    /// Sends a message that waits for the link (``ConversationDelivery/waiting(_:)``) again, under
+    /// its own client id, so the service answers a copy it already has with that copy. The outbox
+    /// asks for it (``ConversationSendOutbox``); a row not waiting is left alone (one attempt at a
+    /// time). Returns false when there is no such row.
+    @discardableResult
+    public func resend(clientID: String) -> Bool {
+        guard let index = messages.firstIndex(where: { $0.clientMessageID == clientID && $0.seq == nil && !$0.isScheduled }) else {
+            return false
+        }
+        let message = messages[index]
+        guard message.delivery?.isWaiting == true else { return true }
+        changingMessages(from: index) { messages[index].delivery = .sending }
+        notify(.live(insertedRowIDs: [], sentByMe: false))
+        transmitAgain(message, clientID: clientID)
+        return true
+    }
+
+    /// Sends `message` again from the bytes this device holds.
+    private func transmitAgain(_ message: ConversationMessage, clientID: String) {
         let images = message.attachments.compactMap { attachment -> (data: Data, width: Int, height: Int, mimeType: String)? in
             guard attachment.kind == .image, let data = attachment.localData else { return nil }
             return (data, attachment.width, attachment.height, "image/jpeg")
@@ -1239,6 +1277,36 @@ public final class ConversationStore {
             return ConversationPendingFile(data: data, info: info)
         }
         transmit(clientID: clientID, images: message.audioAttachment == nil ? images : [], audio: audio, files: files)
+    }
+
+    /// What an unsent message shows now, as its outbox decided (a wait that ran out, a link back):
+    /// ``ConversationDelivery/waiting(_:)``, ``ConversationDelivery/sending`` or
+    /// ``ConversationDelivery/failed(_:)`` (Not Delivered). A row the service already has is left alone.
+    public func setUnsentDelivery(clientID: String, _ delivery: ConversationDelivery) {
+        if case let .failed(reason) = delivery { return markFailed(clientID: clientID, reason: reason) }
+        guard let index = messages.firstIndex(where: { $0.clientMessageID == clientID }),
+              messages[index].seq == nil, messages[index].delivery != delivery else { return }
+        let wasFailed = messages[index].delivery?.isFailed == true
+        changingMessages(from: index) { messages[index].delivery = delivery }
+        if wasFailed {
+            failedAnchorSeq[messages[index].id] = nil
+            sortAndReindex()
+        }
+        notify(.live(insertedRowIDs: [], sentByMe: false))
+    }
+
+    /// Unsent messages of another store for the same conversation (a new link's): they show here as
+    /// they were (Not Delivered stays so; anything else waits, saying `waiting`), and their outbox
+    /// sends them from here under their own client ids.
+    public func adoptUnsent(_ unsent: [ConversationMessage], waiting: String) {
+        var inserted: [String] = []
+        for var message in unsent where message.seq == nil && message.clientMessageID != nil && !message.isScheduled {
+            if message.delivery?.isFailed != true { message.delivery = .waiting(waiting) }
+            if upsert(message) { inserted.append(message.rowID) }
+        }
+        guard !inserted.isEmpty else { return }
+        sortAndReindex()
+        notify(.live(insertedRowIDs: inserted, sentByMe: false))
     }
 
     /// Removes a failed local send (never acknowledged by the server).
@@ -1256,7 +1324,10 @@ public final class ConversationStore {
         guard !doomed.isEmpty else { return }
         for message in doomed {
             deletedMessageIDs.insert(message.id)
-            if let clientID = message.clientMessageID { deletedClientIDs.insert(clientID) }
+            if let clientID = message.clientMessageID {
+                deletedClientIDs.insert(clientID)
+                if message.seq == nil { sendOutbox?.dropped(clientID: clientID) }
+            }
             failedAnchorSeq[message.id] = nil
             unsendOriginals[message.id] = nil
             pendingEdits[message.id] = nil
@@ -1276,6 +1347,7 @@ public final class ConversationStore {
     private var failedAnchorSeq: [String: Int] = [:]
 
     private func transmit(clientID: String, images: [(data: Data, width: Int, height: Int, mimeType: String)], audio: PendingAudio? = nil, files: [ConversationPendingFile] = []) {
+        sendOutbox?.willSend(clientID: clientID)
         let previous = sendTail
         sendTail = Task { [weak self] in
             await previous?.value
@@ -1307,6 +1379,8 @@ public final class ConversationStore {
                 )
                 var acked = try await self.backend.send(draft)
                 if acked.delivery == nil { acked.delivery = .sent }
+                // The service has it (a queued send too): the outbox is done with it.
+                self.sendOutbox?.delivered(clientID: clientID)
                 if self.upsert(acked) { self.sortAndReindex() }
                 self.notify(.live(insertedRowIDs: [], sentByMe: true))
                 // Sending reads the conversation (the service moves the marker too).
@@ -1315,7 +1389,9 @@ public final class ConversationStore {
                     self.refreshReadState()
                 }
             } catch {
-                self.markFailed(clientID: clientID, reason: String(describing: error))
+                // A dropped link is not a refusal: the outbox may keep the message waiting.
+                let delivery = self.sendOutbox?.sendFailed(clientID: clientID, error: error) ?? .failed(String(describing: error))
+                self.setUnsentDelivery(clientID: clientID, delivery)
             }
         }
     }

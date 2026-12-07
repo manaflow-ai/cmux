@@ -121,10 +121,53 @@ The object's memory can go whenever it has been idle for 10 s; its sockets stay 
    applies. A thread whose placement was in flight at that moment gets an error event instead of staying
    "starting" forever.
 
+## How the features that keep state run here
+
+Every feature but `accounts` runs in the team object. What each needed:
+
+- **Requests that name no team.** A machine's own HTTP calls (`/v1/folders/machine/*`, `/v1/move/machine/*`), a
+  harness's model calls (`/v1/model/*`) and GitHub's redirect (`/v1/github/callback`) carry no sign-in. What
+  the object issued for them (the machine's link token, the model route token, the connect `state`) ends in
+  `~<team object>` (`FeatureCtx.routeTag`), and the Worker routes on that suffix alone (`taggedTeam` in
+  `worker.ts`). The suffix is routing, never proof: the object still checks the whole value, and
+  `TeamResolver.allowsMachineTeam` stops a made-up name from creating an object. A token issued before this
+  (no suffix) is refused on these paths with 403; its machine gets a new one at its next boot or resume.
+- **What a socket registered.** "I serve these folders", "I am a host", "I watch for moves" live in a feature's
+  memory. A feature names such messages in `stickyExt`; the object stores a socket's latest one (table
+  `edge_sticky`, at most a few kilobytes each) and hands it to the feature again after a wake-up.
+- **Open streams.** A terminal, a tunnel or a client's file stream is a pair of channel numbers. They are stored
+  (`stream_peers`) under the socket's name, so the first frame from either side after a wake-up finds its peer.
+  Sockets carry binary frames here as they do on Bun.
+- **Waits.** A host call, a folder question, an environment build, a move in flight: each holds the object in
+  memory with `ctx.waitUntil` (or is a request in flight) until it ends. If the object is evicted anyway, the
+  caller gets the same error as after a restart of the Bun process.
+- **Secrets that were memory only.** A person's own GitHub login and own model login were never written to
+  disk, and on Bun are sent again after a restart. Here memory goes after 10 s, so with `CLOUD_TS_SEAL_KEY`
+  set (a secret of the deployment) they are also stored encrypted with AES-256-GCM (`control/src/seal.ts`,
+  table `sealed`). Without that key they last only while the object stays in memory, and the features answer
+  as after a restart ("send it again").
+- **Whose machine.** Every driver call carries `MachineOwner { machineId, teamId, ownerId }` from the stored
+  machine record, so a driver needs no memory of its own to know on whose behalf it acts.
+- **MCP.** A tool call goes back through the object's own API in process (`FeatureCtx.localFetch`), as the
+  caller the front named; the object never calls back through the Worker.
+
+Limits that remain, and where the work should move when they bite:
+
+- The Worker reads a request body whole before it forwards it, and the object holds it too: an upload
+  (`PUT …/files/content`) is bounded by the Worker's memory (128 MB), not streamed. Chunks of a move or a
+  folder are 1 MiB each and are rows in the team's SQLite (10 GB per team).
+- A model call streams through the team object. The object takes turns between awaits, so other requests of
+  the team are served meanwhile, but every call of a team shares one object's CPU and memory, and the object
+  is billed for the stream's whole life. At load this route belongs in the stateless Worker, with the token
+  check as one call to the object.
+- A long tool wait on `/mcp` and a file watch keep the object in memory for as long as they are open.
+- A projected folder is mounted by the machine, which needs Linux; the local simulator's machines are
+  processes on this computer, so the tests here cover the relay and not the mount.
+
 ## What is not edge-compatible in the feature seam
 
 For feature authors. A feature runs on the edge unless it sets `runtimes: ["bun"]` (then the edge build skips
-it). Rules that differ from a long-lived Bun process:
+it; today only `accounts` does). Rules that differ from a long-lived Bun process:
 
 - **`ctx.sql` is one team's database.** Global data cannot live there: accounts, sessions, token → team,
   GitHub App installation → team, billing totals across teams. The team must be known before the object is

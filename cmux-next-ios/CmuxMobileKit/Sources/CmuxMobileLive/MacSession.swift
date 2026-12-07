@@ -88,6 +88,9 @@ final class MacSession {
     var workspacesRebindHeldSince: ContinuousClock.Instant?
     /// The link fed this Mac's data and connection state (cleared when it closes).
     var fedData = false
+    /// The Mac's first list is being drawn page by page (`WorkspaceSync.onFirstRows`): set when its
+    /// first rows went into a store that held none of this Mac, cleared by the whole tree.
+    var showsFirstRows = false
     /// The Mac's host predates the `version` service (link protocol 1).
     var outdated = false
 
@@ -139,7 +142,7 @@ final class MacSession {
     /// chats the Mac has (``AcpmuxHub/pin(_:for:)``; past its 256, the first rows').
     static func boundChats(_ tree: DaemonTree) -> [String] {
         (tree.workspaces + tree.homeWorkspaces).flatMap { workspace in
-            workspace.tabs.compactMap { tree.agentTabs[$0.id]?.session }
+            workspace.tabStubs.compactMap { tree.agentTabs[$0.id]?.session }
         }
     }
 
@@ -147,8 +150,9 @@ final class MacSession {
     func place(sessionID: String) -> LiveFeed.Place? {
         guard let tree else { return nil }
         for workspace in tree.workspaces + tree.homeWorkspaces {
-            for tab in workspace.tabs where tree.agentTabs[tab.id]?.session == sessionID {
-                return LiveFeed.Place(workspaceID: workspace.id, tabID: tab.id, workspaceTitle: workspace.title, tabTitle: tab.title)
+            for stub in workspace.tabStubs where tree.agentTabs[stub.id]?.session == sessionID {
+                let title = workspace.tabs.first { $0.id == stub.id }?.title ?? ""
+                return LiveFeed.Place(workspaceID: workspace.id, tabID: stub.id, workspaceTitle: workspace.title, tabTitle: title)
             }
         }
         return nil

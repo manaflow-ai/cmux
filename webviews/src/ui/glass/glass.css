@@ -142,8 +142,8 @@
      select's menu, the toolbar and page menus, popovers, pickers (the model picker included), the
      combobox, the omnibar, the slash and @ lists, a link's or a session's hover card and the
      context ring's card. Leo, 2026-11-11, on the context card beside the model picker and the
-     native menus: "Like, man, it's really f***ing ugly when it mixes like this, you know?" and "The
-     whole point is to have things show through to show off the f***ing art. The point is, the
+     native menus: "Like, man, it's really ugly when it mixes like this, you know?" and "The
+     whole point is to have things show through to show off the art. The point is, the
      styles mix and they don't look good." Before, popovers were the popover level (70%, 24 px) and
      menus the menu level (78%, 32 px), and three surfaces kept a tint of their own (the model menu
      92%, the + menu and New Tab's suggestions 86%), so two popups open side by side were two
@@ -154,8 +154,8 @@
    frost (the mode, below). */
 /* .ui-glass-transient: a floating surface that is neither a Base UI popup nor a card (a hover preview,
    a suggestion list, a hover action bar) takes the same level without their layout rules (Leo
-   2026-10-21: "WHERE IS THE GLASS EVERYWHERE ALL THESE STUPID FUCKIGN HOVER TOOLTIPS AND HOVER
-   PREVIEW SHIT"). */
+   2026-10-21: "Where is the glass everywhere all these stupid hover tooltips and hover
+   PREVIEW STUFF"). */
 .ui-popup.ui-glass,
 .ui-card.ui-glass,
 .ui-glass.ui-glass-transient {
@@ -367,7 +367,7 @@
 }
 
 /* GLASS MATERIAL (Leo 2026-11-05, the Dock beside our composer: "the glass is a pretty big deal ...
-   Ours is not f***ing pretty"). The one look web glass takes to read as macOS's own Liquid Glass,
+   Ours is not pretty"). The one look web glass takes to read as macOS's own Liquid Glass,
    which native surfaces draw with NSGlassEffectView on macOS 26 (Glass.swift): a frost that keeps
    the colors behind it vivid, a specular rim lit from above and a little left (a crisp top line and
    a soft band that rounds the top corners), a fainter return of that light along the bottom and
@@ -415,7 +415,7 @@
     0 2px 6px -2px light-dark(color-mix(in srgb, black 12%, transparent), color-mix(in srgb, black 35%, transparent));
   /* The agent composer's depth (composerStates.css) and its twins' (composerMaterial.css): the popups'
      one drop, --elevation-2 (popupSurface.css --ui-popup-drop), so the composer and the pickers it
-     opens are one material (Leo 2026-11-21: "our shitty multi layer glass + web view. we need to
+     opens are one material (Leo 2026-11-21: "our poor multi layer glass + web view. we need to
      properly do that once and for all."). It stays subtle (Leo 2026-11-06, the composer: "maybe less
      shadow? ... Probably just a little bit more subtle."): 0 2px 6px at 11% black, 16% in dark.
      Before, a two-step shadow of its own (0 6px 18px -8px at 10%/28% and 0 1px 3px -1px at 7%/20%). */
@@ -478,7 +478,7 @@
 }
 
 /* FISHEYE (Fisheye.tsx; Leo 2026-10-21 on Jump to latest: "I want, like glassier stuff. I want it to
-   be like a fucking glass, like a lens thing, like a fisheye. I want more fisheye!"). A small round
+   be like a glass, like a lens thing, like a fisheye. I want more fisheye!"). A small round
    glass that adds .ui-glass-fisheye and renders <FisheyeFilters size=…/> magnifies and bends the page
    under it: Chromium runs the filter as its backdrop (the middle zooms in, the rim squeezes), over
    the theme surface so a see-through page's text never shows twice. The surface keeps a frosted tint
@@ -553,8 +553,8 @@
   syntax: "*";
   inherits: false;
 }
-/* TEXT ON GLASS KEEPS ITS FLOOR (Leo, 2026-11-20: "WHERE IS THE GLASS EVERYWHERE ALL THESE STUPID
-   F***ING HOVER TOOLTIPS AND HOVER PREVIEW SHIT"; the composer's Model menu let the chat read through
+/* text on glass keeps its floor (Leo, 2026-11-20: "Where is the glass everywhere all these stupid
+   hover tooltips and hover preview stuff"; the composer's Model menu let the chat read through
    its list, hq#15378). A popup, tooltip or hover card carries text over whatever is under it, so where
    nothing blurs that content (no in-place blur and no App glass: over the composer, or before the App
    draws) its underlay is never less than --surface-text-min (desktop.css), whatever the
@@ -589,7 +589,7 @@
       --glass-underlay: 0%;
       --glass-text-floor: 0%;
     }
-    /* HOST GLASS (hostGlass.ts; Leo 2026-11-06: "why the f*** is this not glass? Like the way the
+    /* HOST GLASS (hostGlass.ts; Leo 2026-11-06: "why is this not glass? Like the way the
        native menus are"). A surface marked data-host-glass has the App's own glass under the page:
        the native popover material with its tint, edge and shadow (AgentPaneView+HostGlass.swift). It
        draws its content in the first frame that paints it, as the App puts its glass there (Leo,

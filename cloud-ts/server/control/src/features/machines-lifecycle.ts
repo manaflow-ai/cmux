@@ -399,7 +399,7 @@ export function machinesLifecycle(): MachinesLifecycle {
           if (m.size === size) return json({ machine: m });
           if (m.state !== "ready" && m.state !== "paused") throw new HttpError(409, `machine is ${m.state}: try again when it is ready or paused`);
           if (busy(m.id)) throw new HttpError(409, "a turn is running on this machine");
-          await ctx.driver.resize(control.providerId(m.id)!, size);
+          await ctx.driver.resize(control.providerId(m.id)!, size, control.machineOwner(m.id));
           return json({ machine: control.updateMachine(m.id, { size }) });
         }),
 
@@ -433,6 +433,7 @@ export function machinesLifecycle(): MachinesLifecycle {
             name: b.name === undefined ? undefined : cleanName(b.name),
             snapshot: s.id,
             teamId: rc.principal?.teamId ?? null,
+            ownerId: rc.principal?.userId ?? null,
           });
           return json({ machine: control.machineInfo(m) });
         }),
@@ -444,7 +445,7 @@ export function machinesLifecycle(): MachinesLifecycle {
           checkCaps(rc.principal?.teamId, "create"); // before the copy, not after it
           const s = await takeSnapshot(src, `${src.name}-fork`.slice(0, 64), rc.principal);
           try {
-            const m = await control.createMachine({ size: b.size ?? src.size, name, snapshot: s.id, teamId: rc.principal?.teamId ?? null });
+            const m = await control.createMachine({ size: b.size ?? src.size, name, snapshot: s.id, teamId: rc.principal?.teamId ?? null, ownerId: rc.principal?.userId ?? null });
             return json({ machine: control.machineInfo(m) });
           } finally {
             // The fork has its own copy; a driver that cannot delete snapshots keeps it listed.
@@ -457,7 +458,7 @@ export function machinesLifecycle(): MachinesLifecycle {
           if (typeof b.snapshotId !== "string") throw new HttpError(400, "snapshotId is required");
           const s = snapshotFor(b.snapshotId, rc.principal);
           if (!b.keepOriginal && busy(old.id)) throw new HttpError(409, "a turn is running on this machine");
-          const opts = { size: old.size, name: b.keepOriginal ? `${old.name}-restored`.slice(0, 64) : old.name, snapshot: s.id, teamId: old.teamId ?? null };
+          const opts = { size: old.size, name: b.keepOriginal ? `${old.name}-restored`.slice(0, 64) : old.name, snapshot: s.id, teamId: old.teamId ?? null, ownerId: rc.principal?.userId ?? null };
           // The replacement takes the original's place, so it does not count against the caps.
           bypassCaps = !b.keepOriginal;
           let created: ReturnType<typeof control.createMachine>;

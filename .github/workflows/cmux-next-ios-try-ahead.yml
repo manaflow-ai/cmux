@@ -34,7 +34,7 @@ permissions: {}
 
 concurrency:
   group: cmux-next-ios-try-ahead-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -159,7 +159,7 @@ jobs:
     if: ${{ !cancelled() && (needs.build-ahead.outputs.outcome == 'built' || needs.build-ahead.outputs.outcome == 'failed') }}
     # Not the gateway: its job-started hook admits only listed thin cmux-ci jobs (build-ahead here) and refused
     # this one at 7df749d8 (19:52Z), red after the device app built. The shared Linux label, as the other one-line jobs.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 2
     permissions: {}
     steps:

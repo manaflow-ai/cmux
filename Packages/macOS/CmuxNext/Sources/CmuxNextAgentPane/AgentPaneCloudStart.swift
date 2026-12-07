@@ -272,12 +272,23 @@ struct AgentPaneHandOff {
     /// The most a Cloud start or Sandboxed send waits for the send line, while it moves.
     nonisolated static let lineDrainLimit: Duration = .seconds(60)
 
+    /// Cloud v1 is off: Cloud is cloud-ts (2026-12-04). The page starts a Cloud chat on the `cloud-v2` harness
+    /// (webviews acpmux `cloudV2.ts`); a `cloud.startChat` that still arrives starts nothing.
+    /// Off in a test process, as the Rust guards are under `cfg(test)`, so the tests of the kept code still run it.
+    nonisolated static let cloudV1Off = !TestProcess.isCurrent
+
+    /// The refusal of a `cloud.startChat` while v1 is off; nil when it may run.
+    static func v1Refusal(off: Bool = cloudV1Off) -> [String: Any]? {
+        off ? AgentPaneModel.unsupported("cloud.startChat") : nil
+    }
+
     private static let cloudLog = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud")
 
     /// `cloud.startChat`, and a refusal made here, before the App's start ran (the folder check, the
     /// gesture, an attachment), logged under `app.cloud` beside the App's own start failures: such a
     /// refusal never reaches CloudStartChat, so without this the log said nothing at all.
     func cloud(_ start: AgentPaneCloudStart) async -> [String: Any] {
+        if let refusal = Self.v1Refusal() { return refusal } // Cloud v1 is off: Cloud is cloud-ts (2026-12-04)
         let gesture = start.signedIn ? nil : takeGesture("cloud.startChat", ticket: start.gestureTicket, params: ["key": start.key]) // cmux#73990: take on arrival before any await
         let reply = await cloudChecked(start, gesture: gesture)
         if let code = Self.refusedHere(reply) {

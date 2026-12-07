@@ -1,12 +1,12 @@
-import type { CreateThreadRequest, Principal, ThreadInfo } from "@cloud-ts/protocol";
+import type { CreateThreadRequest, Ext, Principal, ThreadInfo } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import {
   GITHUB_ENV,
   GITHUB_NS,
   GITHUB_TOKEN_USER,
+  type GitIdentity,
   type GithubAccessDetail,
   type GithubAccount,
-  type GithubAccountsSync,
   type GithubConnectRequest,
   type GithubConnectResponse,
   type GithubCredentialSource,
@@ -14,48 +14,76 @@ import {
   type GithubDeviceStart,
   type GithubErrorCode,
   type GithubInstallation,
+  type GithubProxyMode,
+  type GithubProxyRegister,
+  type GithubProxyRequest,
+  type GithubProxyResponse,
+  type GithubProxySession,
   type GithubRepo,
-  type GithubReposResponse,
   type GithubRepoStatus,
+  type GithubReposResponse,
   type GithubStatus,
   type GithubThreadOptions,
   type GithubThreadStatus,
   type GithubTokenError,
+  type GithubTokenPermissions,
   type GithubTokenRequest,
   type GithubTokenResult,
+  cleanGitIdentity,
   parseRepoPath,
 } from "@cloud-ts/protocol/ext/github";
 import { visibleTo } from "../control.ts";
-import { snapshotHooks } from "./snapshot-hooks.ts";
+import { sealed, type Sealed } from "../seal.ts";
 import { perControl } from "./per-control.ts";
 import { type GitCredentialProvider, gitCredentialProviders } from "./repos.ts";
-import type { Feature, FeatureCtx, Routes } from "./types.ts";
+import { snapshotHooks } from "./snapshot-hooks.ts";
+import type { Feature, FeatureCtx, LiveClient, Routes } from "./types.ts";
 
-// GitHub for cloud-ts: App connect per team, repo listing, and short-lived credentials for
-// the machine. Two credential sources, tried in this order for a repo (the same order the
-// current Cloud uses):
+// GitHub for cloud-ts: App connect per team, repo listing, short-lived repo-scoped App
+// credentials, and the repo-scoped Mac reverse proxy (zero user tokens off-Mac).
 //
-//   1. the person's own GitHub login, carried for one session, when it can push to the repo;
-//   2. an App installation token minted for that one repo (at most one hour);
-//   3. the carried login again when it can only read and the App does not cover the repo.
+// Credential precedence for a repository (App FIRST):
+//   1. GitHub App installation token minted for that one repo (scoped permissions, no workflows:write)
+//      or the host's `tokenSource`.
+//   2. Only when the App does NOT cover the repo (`not_configured`, `not_connected`,
+//      `owner_not_installed`, `repo_not_granted`) — NEVER bypassing an explicit team policy denial —
+//      fall back to the person's repo-scoped Mac reverse proxy (preferred, zero tokens off-Mac)
+//      or an ephemeral in-memory session login.
 //
-// Nothing here stores a token. Installation tokens and carried logins live in memory only;
-// the database holds installation ids and the pending connect states.
-//
-// Configuration (env):
-//   CLOUD_TS_GITHUB_APP_ID             the App's id (or its client id), the JWT issuer
-//   CLOUD_TS_GITHUB_APP_PRIVATE_KEY    PEM (PKCS#1 or PKCS#8); "\n" escapes and base64 are accepted
-//   CLOUD_TS_GITHUB_APP_SLUG           optional; read from GET /app otherwise
-//   CLOUD_TS_GITHUB_APP_CLIENT_ID      optional, with the secret: the callback then requires
-//   CLOUD_TS_GITHUB_APP_CLIENT_SECRET  GitHub's `code` and checks the person can see the installation
-//   CLOUD_TS_GITHUB_API_URL            default https://api.github.com
-//   CLOUD_TS_GITHUB_WEB_URL            default https://github.com
+// Security invariants:
+//   - Raw personal GitHub tokens are NEVER persisted in SQLite / Durable Object storage.
+//   - `GIT_TOKEN` is NEVER injected into agent session environments (`beforeSessionStart`).
+//   - Standalone OAuth callback FAILS CLOSED unless both `CLOUD_TS_GITHUB_APP_CLIENT_ID` and
+//     `CLOUD_TS_GITHUB_APP_CLIENT_SECRET` are set and GitHub confirms installation ownership.
+//   - In Mac reverse proxy mode, the control plane relays `proxy.request` / `proxy.response`
+//     between the machine and the owning Mac client socket and NEVER sees a user token.
 
 export type GithubFeatureOpts = {
   /** Every GitHub HTTP call goes through this. Tests pass a fake GitHub. */
   fetch?: (input: string, init?: RequestInit) => Promise<Response>;
   now?: () => number;
+  /**
+   * Where a repo's token comes from, instead of this control plane's own GitHub App: a host that already has the
+   * team's GitHub connection mints it. Tried FIRST before any personal login fallback.
+   */
+  tokenSource?: GithubTokenSource;
+  /** How long a Mac proxy request waits for a reconnecting client socket before answering 503 (default 2000ms). */
+  proxyConnectWaitMs?: number;
+  /** How long a Mac proxy request waits for the Mac client's response (default 60000ms). */
+  proxyTimeoutMs?: number;
 };
+
+export type GithubTokenAsk = {
+  teamId: string | null | undefined;
+  repo: string;
+  sessionId?: string;
+  machineId?: string | null;
+  permissions?: GithubTokenPermissions;
+};
+
+export type GithubTokenSource = (
+  ask: GithubTokenAsk,
+) => Promise<{ token: string; expiresAt: number | null } | { code: GithubErrorCode; detail?: GithubAccessDetail; message?: string }>;
 
 export type GithubCredential = GithubTokenResult;
 
@@ -74,8 +102,8 @@ export interface GithubFeature extends Feature {
    * A credential for one repo ("owner/name"), for other control-plane features (e.g. the
    * repos feature's clone). Throws a GithubError when nothing serves the repo.
    */
-  credentialFor(a: { teamId: string | null | undefined; repo: string; sessionId?: string }): Promise<GithubCredential>;
-  /** Carry the person's own GitHub token (and every gh account of their computer) for one session (memory only). */
+  credentialFor(a: GithubTokenAsk): Promise<GithubCredential>;
+  /** Carry an ephemeral in-memory GitHub token for one session (legacy compatibility; never persisted to SQLite). */
   setLogin(sessionId: string, token: string | undefined, accounts?: GithubAccount[]): Promise<{ user: string | null; rejected: boolean }>;
   forgetLogin(sessionId: string, machineId?: string | null): void;
 }
@@ -102,19 +130,59 @@ type InstallationRow = {
 };
 
 type Login = {
-  token: string | null; // the active github.com account's, the one git uses; null: only other hosts
+  token: string | null;
   user: string | null;
   reach: Map<string, { access: "push" | "pull" | "none"; at: number }>;
-  accounts: GithubAccount[]; // every gh account to sync to the machine
-  synced: boolean; // the client sent its accounts (not only a token)
+  profile?: GitIdentity;
 };
-type Device = { deviceCode: string; interval: number; expiresAt: number; nextAt: number; teamId: string; threadId: string | null; state: GithubDevicePoll["state"]; user?: string | null };
+
+type ProxySession = {
+  threadId: string | null;
+  user: string;
+  host: string;
+  repo: string | null;
+};
+
+type PendingProxy = {
+  machineId: string;
+  client: LiveClient;
+  reply: (res: GithubProxyResponse) => void;
+  timer: ReturnType<typeof setTimeout>;
+};
+
+type Device = {
+  deviceCode: string;
+  interval: number;
+  expiresAt: number;
+  nextAt: number;
+  teamId: string;
+  threadId: string | null;
+  state: GithubDevicePoll["state"];
+  user?: string | null;
+};
+
 type Minted = { token: string; expiresAt: number };
 
-const STATE_TTL_MS = 60 * 60_000; // an install can wait on an organization owner
-const REUSE_MIN_LEFT_MS = 15 * 60_000; // reuse a minted token while this much life remains
+const STATE_TTL_MS = 60 * 60_000;
+const REUSE_MIN_LEFT_MS = 15 * 60_000;
 const REACH_TTL_MS = 5 * 60_000;
 const JSON_HEADERS = { "content-type": "application/json" };
+
+const MAC_OFFLINE_MSG = "Your Mac is offline; open cmux on your Mac or install the cmux GitHub App for unattended Cloud access";
+
+/** Least-privilege read-only permissions for listing installation repositories. */
+const DEFAULT_READ_PERMISSIONS: GithubTokenPermissions = {
+  metadata: "read",
+  contents: "read",
+};
+
+/** Default repo-scoped permissions for agent work (NEVER includes workflows:write by default). */
+const DEFAULT_REPO_PERMISSIONS: GithubTokenPermissions = {
+  metadata: "read",
+  contents: "write",
+  pull_requests: "write",
+  issues: "write",
+};
 
 const json = (v: unknown, status = 200) => Response.json(v, { status });
 const b64url = (b: Uint8Array | string) =>
@@ -140,25 +208,54 @@ export function pkcs8FromPem(pemIn: string): Uint8Array {
   const der = new Uint8Array(Buffer.from(m[2]!.replace(/\s+/g, ""), "base64"));
   if (m[1] === "PRIVATE KEY") return der;
   if (m[1] !== "RSA PRIVATE KEY") throw new Error(`unsupported private key type ${m[1]}`);
-  // PrivateKeyInfo ::= SEQUENCE { version 0, AlgorithmIdentifier { rsaEncryption, NULL }, OCTET STRING { PKCS#1 } }
   const alg = [0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00];
   const body = [0x02, 0x01, 0x00, ...alg, 0x04, ...derLen(der.length), ...der];
   return new Uint8Array([0x30, ...derLen(body.length), ...body]);
 }
 
+function cleanProxyMode(x: unknown): GithubProxyMode | undefined {
+  if (!x || typeof x !== "object") return undefined;
+  const p = x as Partial<GithubProxyMode>;
+  if (p.proxy !== true) return undefined;
+  const host = typeof p.host === "string" ? p.host.trim().toLowerCase() : "github.com";
+  if (host !== "github.com") return undefined;
+  const user = typeof p.user === "string" ? p.user.trim() : "";
+  if (user && !/^[\w.-]+$/.test(user)) return undefined;
+  return { proxy: true, user, host: "github.com" };
+}
+
+function canFallbackToPersonalLogin(app: { code: GithubErrorCode; detail?: GithubAccessDetail }): boolean {
+  if (app.code === "not_configured" || app.code === "not_connected") return true;
+  if (app.code === "no_access" && (app.detail === "owner_not_installed" || app.detail === "repo_not_granted")) return true;
+  return false;
+}
+
 export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
   const doFetch = o.fetch ?? ((input: string, init?: RequestInit) => fetch(input, init));
   const now = o.now ?? Date.now;
+  const proxyConnectWaitMs = o.proxyConnectWaitMs ?? 2_000;
+  const proxyTimeoutMs = o.proxyTimeoutMs ?? 60_000;
   let ctx!: FeatureCtx;
   let cfg: Config | null = null;
   let signingKey: Promise<CryptoKey> | null = null;
   let jwt: { value: string; exp: number } | null = null;
   let slug: string | null = null;
-  const minted = new Map<string, Minted>(); // `${installationId}|${repoName or "*"}`
-  const logins = new Map<string, Login>(); // sessionId -> the person's own token (memory only)
+  const minted = new Map<string, Minted>(); // `${installationId}|${repoName or "*"}|${permsKey}`
+  // Personal logins & Mac proxy sessions are STRICTLY ephemeral in memory — NEVER written to SQLite!
+  const logins = new Map<string, Login>();
+  const proxySessions = new Map<string, ProxySession>(); // sessionId -> Mac proxy metadata (NO token)
+  const proxyClients = new Map<string, Set<LiveClient>>(); // threadId -> connected Mac client sockets
+  const pendingProxy = new Map<string, PendingProxy>(); // proxyReqId -> waiter
   const loginNotes = new Map<string, { state: "none" | "not_carried"; rejected?: boolean }>();
-  const devices = new Map<string, Device>(); // pollId -> a device sign-in in progress (memory only)
-  const syncedMachines = new Set<string>(); // machines that were sent gh accounts since their last seal
+  const identities = new Map<string, GitIdentity>();
+  const devices = new Map<string, Device>();
+  let deviceStore: Sealed<Device> | null = null;
+
+  const syncedMachines = {
+    add: (id: string) => ctx.sql.run("INSERT OR IGNORE INTO github_synced_machines (machine_id) VALUES (?)", id),
+    delete: (id: string) => ctx.sql.run("DELETE FROM github_synced_machines WHERE machine_id = ?", id),
+    has: (id: string) => !!ctx.sql.get("SELECT 1 AS x FROM github_synced_machines WHERE machine_id = ?", id),
+  };
 
   // ---------- GitHub HTTP ----------
 
@@ -173,7 +270,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       false,
       ["sign"],
     );
-    const exp = sec + 540; // GitHub allows at most 10 minutes; iat is backdated for clock drift
+    const exp = sec + 540;
     const head = `${b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }))}.${b64url(JSON.stringify({ iat: sec - 60, exp, iss: cfg.appId }))}`;
     const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", await signingKey, new TextEncoder().encode(head));
     jwt = { value: `${head}.${b64url(new Uint8Array(sig))}`, exp };
@@ -181,7 +278,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
   }
 
   async function gh<T = Record<string, unknown>>(method: string, path: string, bearer: string, body?: unknown): Promise<{ status: number; body: T }> {
-    const base = cfg?.api ?? "https://api.github.com";
+    const base = cfg?.api ?? (ctx?.env.CLOUD_TS_GITHUB_API_URL ?? "https://api.github.com").replace(/\/+$/, "");
     let r: Response;
     try {
       r = await doFetch(`${base}${path}`, {
@@ -252,7 +349,6 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     );
   }
 
-  /** Ask GitHub about each of the team's installations again: drop the removed, update the rest. */
   async function refresh(teamId: string) {
     const bearer = await appJwt();
     for (const row of rowsFor(teamId)) {
@@ -262,46 +358,73 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     }
   }
 
-  /** An installation token, for one repo of it (`repoName`) or for all it covers (null). */
-  async function mint(row: InstallationRow, repoName: string | null): Promise<Minted | null> {
-    const key = `${row.installation_id}|${repoName ?? "*"}`;
+  /**
+   * Mints a short-lived installation token with explicit least-privilege permissions
+   * (NEVER requesting `workflows:write` by default).
+   */
+  async function mint(row: InstallationRow, repoName: string | null, permissions?: GithubTokenPermissions): Promise<Minted | null> {
+    const effectivePerms: GithubTokenPermissions = permissions ?? (repoName ? DEFAULT_REPO_PERMISSIONS : DEFAULT_READ_PERMISSIONS);
+    const permKey = Object.entries(effectivePerms)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${k}:${v}`)
+      .join(",");
+    const key = `${row.installation_id}|${repoName ?? "*"}|${permKey}`;
     const have = minted.get(key);
     if (have && have.expiresAt - now() > REUSE_MIN_LEFT_MS) return have;
+    const payload: Record<string, unknown> = { permissions: effectivePerms };
+    if (repoName) payload.repositories = [repoName];
     const r = await gh<{ token?: string; expires_at?: string; message?: string }>(
       "POST",
       `/app/installations/${row.installation_id}/access_tokens`,
       await appJwt(),
-      repoName ? { repositories: [repoName] } : {},
+      payload,
     );
     if (r.status === 404) {
-      dropInstallation(row.team_id, row.installation_id); // uninstalled since we last looked
+      dropInstallation(row.team_id, row.installation_id);
       return null;
     }
-    if (r.status === 422) return null; // the installation does not cover this repo
+    if (r.status === 422) return null;
     if (r.status === 403 && row.suspended) return null;
-    if (r.status !== 201 || !r.body.token) throw new GithubError("github_error", `GitHub refused a token (${r.status}${r.body.message ? `: ${r.body.message}` : ""})`);
+    if (r.status !== 201 || !r.body.token) {
+      throw new GithubError("github_error", `GitHub refused a token (${r.status}${r.body.message ? `: ${r.body.message}` : ""})`);
+    }
     const m = { token: r.body.token, expiresAt: r.body.expires_at ? Date.parse(r.body.expires_at) : now() + 60 * 60_000 };
     minted.set(key, m);
     return m;
   }
 
-  type AppMiss = { code: GithubErrorCode; detail?: GithubAccessDetail; installationId?: number };
+  type AppMiss = { code: GithubErrorCode; detail?: GithubAccessDetail; installationId?: number; message?: string };
 
-  async function appToken(teamId: string | null | undefined, repo: string): Promise<Minted | AppMiss> {
+  async function appToken(teamId: string | null | undefined, repo: string, permissions?: GithubTokenPermissions): Promise<Minted | AppMiss> {
     if (!cfg) return { code: "not_configured" };
     const rows = rowsFor(teamId).filter((r) => !r.suspended);
     if (!rows.length) return { code: "not_connected" };
     const [owner, name] = repo.split("/") as [string, string];
     let installed: number | undefined;
     for (const row of rows.filter((r) => r.account_login.toLowerCase() === owner.toLowerCase())) {
-      const m = await mint(row, name);
+      const m = await mint(row, name, permissions);
       if (m) return m;
-      if (rowsFor(teamId).some((r) => r.installation_id === row.installation_id)) installed ??= row.installation_id; // not dropped as uninstalled
+      if (rowsFor(teamId).some((r) => r.installation_id === row.installation_id)) installed ??= row.installation_id;
     }
     return installed ? { code: "no_access", detail: "repo_not_granted", installationId: installed } : { code: "no_access", detail: "owner_not_installed" };
   }
 
-  // ---------- the person's own login ----------
+  async function sourced(a: GithubTokenAsk): Promise<Minted | AppMiss> {
+    const key = `src|${a.machineId ?? ""}|${a.teamId ?? ""}|${a.repo.toLowerCase()}`;
+    const have = minted.get(key);
+    if (have && have.expiresAt - now() > 5 * 60_000) return have;
+    const r = await o.tokenSource!(a);
+    if (!("token" in r)) return r;
+    const m = { token: r.token, expiresAt: r.expiresAt ?? now() + 30 * 60_000 };
+    minted.set(key, m);
+    return m;
+  }
+
+  async function tryApp(a: GithubTokenAsk): Promise<Minted | AppMiss> {
+    return o.tokenSource ? await sourced(a) : await appToken(a.teamId, a.repo, a.permissions);
+  }
+
+  // ---------- the person's own login / Mac proxy ----------
 
   async function loginReach(l: Login, repo: string): Promise<"push" | "pull" | "none"> {
     if (!l.token) return "none";
@@ -315,104 +438,176 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
 
   const loginCredential = (l: Login, repo: string | null): GithubCredential => ({ token: l.token!, expiresAt: null, source: "login", user: l.user, repo });
 
-  async function credentialFor(a: { teamId: string | null | undefined; repo: string; sessionId?: string }): Promise<GithubCredential> {
+  /**
+   * Resolves a token credential for one repo:
+   *   1. GitHub App (or host `tokenSource`) FIRST whenever configured/connected.
+   *   2. Only fall back to ephemeral personal login when App does NOT cover the repo
+   *      (`not_configured`, `not_connected`, `owner_not_installed`, `repo_not_granted`),
+   *      NEVER bypassing an explicit team policy denial.
+   */
+  async function credentialFor(a: GithubTokenAsk): Promise<GithubCredential> {
     const repo = parseRepoPath(a.repo);
     if (!repo) throw new GithubError("no_repo", `not a GitHub repo: ${a.repo}`);
-    const login = a.sessionId ? logins.get(a.sessionId) : undefined;
-    const reach = login ? await loginReach(login, repo) : "none";
-    if (login && reach === "push") return loginCredential(login, repo);
-    let app: Minted | AppMiss;
-    try {
-      app = await appToken(a.teamId, repo);
-    } catch (e) {
-      if (login && reach === "pull") return loginCredential(login, repo);
-      throw e;
+
+    const app = await tryApp({ ...a, repo });
+    if ("token" in app) {
+      return { token: app.token, expiresAt: app.expiresAt, source: "app", user: null, repo };
     }
-    if ("token" in app) return { token: app.token, expiresAt: app.expiresAt, source: "app", user: null, repo };
-    if (login && reach === "pull") return loginCredential(login, repo);
+
+    const login = a.sessionId ? logins.get(a.sessionId) : undefined;
+    if (canFallbackToPersonalLogin(app) && login) {
+      const reach = await loginReach(login, repo);
+      if (reach === "push" || reach === "pull") return loginCredential(login, repo);
+    }
+
     const why: Record<string, string> = {
       not_configured: "GitHub is not set up on this Cloud",
       not_connected: "GitHub is not connected for this team",
       no_access:
-        app.detail === "repo_not_granted"
-          ? `the GitHub App is not installed on ${repo} (it is on ${repo.split("/")[0]}, without this repo)`
-          : `the GitHub App is not installed on ${repo}`,
+        app.detail === "policy_denied"
+          ? `team policy denies GitHub access to ${repo}`
+          : app.detail === "repo_not_granted"
+            ? `the GitHub App is not installed on ${repo} (it is on ${repo.split("/")[0]}, without this repo)`
+            : `the GitHub App is not installed on ${repo}`,
     };
-    throw new GithubError(app.code, `${why[app.code] ?? app.code}${login?.token ? `, and the GitHub login ${login.user ?? ""} has no access to it` : ""}`, app.detail);
+    throw new GithubError(
+      app.code,
+      `${app.message ?? why[app.code] ?? app.code}${login?.token && canFallbackToPersonalLogin(app) ? `, and the GitHub login ${login.user ?? ""} has no access to it` : ""}`,
+      app.detail,
+    );
   }
 
-  /** Well-formed accounts only: a host and user gh would write, a token. */
+  /** Well-formed github.com accounts only (legacy compatibility; multi-host GHE tokens are never accepted). */
   function cleanAccounts(list: unknown): GithubAccount[] {
     if (!Array.isArray(list)) return [];
     const out: GithubAccount[] = [];
     for (const a of list as Partial<GithubAccount>[]) {
       if (!a || typeof a.host !== "string" || typeof a.token !== "string" || !a.token || /\s/.test(a.token)) continue;
-      if (!/^[A-Za-z0-9.-]+(:\d+)?$/.test(a.host) || (typeof a.user === "string" && a.user && !/^[\w.-]+$/.test(a.user))) continue;
-      out.push({ host: a.host.toLowerCase(), user: typeof a.user === "string" ? a.user : "", token: a.token, active: !!a.active });
+      if (a.host.toLowerCase() !== "github.com") continue;
+      if (typeof a.user === "string" && a.user && !/^[\w.-]+$/.test(a.user)) continue;
+      out.push({ host: "github.com", user: typeof a.user === "string" ? a.user : "", token: a.token, active: !!a.active });
     }
-    return out.slice(0, 32);
+    return out.slice(0, 1);
   }
 
   async function setLogin(sessionId: string, tokenIn: string | undefined, accountsIn?: GithubAccount[]) {
-    let accounts = cleanAccounts(accountsIn ?? []);
-    const dotcom = accounts.filter((a) => a.host === "github.com");
-    const token = tokenIn || (dotcom.find((a) => a.active) ?? dotcom[0])?.token || null;
-    let user: string | null = null;
-    if (token) {
-      const r = await gh<{ login?: string }>("GET", "/user", token).catch(() => null);
-      if (r && r.status === 401) {
-        logins.delete(sessionId);
-        loginNotes.set(sessionId, { state: "not_carried", rejected: true });
-        return { user: null, rejected: true };
-      }
-      user = (r?.status === 200 && r.body.login) || null;
-    } else if (!accounts.length) throw new GithubError("github_error", "no token");
-    // The token alone (an older client): it is the active github.com account.
-    if (token && !accounts.some((a) => a.token === token)) accounts = [{ host: "github.com", user: user ?? "", token, active: true }, ...accounts.map((a) => (a.host === "github.com" ? { ...a, active: false } : a))];
-    // gh needs a user name per account: the active one's comes from GitHub when the client had none.
-    accounts = accounts.map((a) => (a.token === token && !a.user && user ? { ...a, user } : a)).filter((a) => a.user);
-    logins.set(sessionId, { token, user, reach: new Map(), accounts, synced: !!accountsIn?.length });
+    const accounts = cleanAccounts(accountsIn ?? []);
+    const token = tokenIn || (accounts.find((a) => a.active) ?? accounts[0])?.token || null;
+    if (!token) throw new GithubError("github_error", "no token");
+    const r = await gh<{ login?: string; id?: number; name?: string | null; email?: string | null }>("GET", "/user", token).catch(() => null);
+    if (r && r.status === 401) {
+      logins.delete(sessionId);
+      loginNotes.set(sessionId, { state: "not_carried", rejected: true });
+      return { user: null, rejected: true };
+    }
+    const user = (r?.status === 200 && r.body.login) || null;
+    let profile: GitIdentity | undefined;
+    if (user) {
+      profile = cleanGitIdentity({
+        name: r!.body.name || user,
+        email: r!.body.email || (typeof r!.body.id === "number" ? `${r!.body.id}+${user}@users.noreply.github.com` : `${user}@users.noreply.github.com`),
+      });
+    }
+    proxySessions.delete(sessionId);
+    logins.set(sessionId, { token, user, reach: new Map(), ...(profile ? { profile } : {}) });
     loginNotes.delete(sessionId);
     return { user, rejected: false };
   }
 
-  /** The session's gh accounts to its machine (its gh then lists them). */
-  function pushAccounts(sessionId: string, machineId: string | null | undefined) {
-    const l = logins.get(sessionId);
-    if (!machineId || !l?.accounts.length) return;
-    const body: GithubAccountsSync = { sessionId, accounts: l.accounts };
-    if (ctx.sendToMachine(machineId, { op: "ext", ns: GITHUB_NS, type: "accounts", body })) syncedMachines.add(machineId);
+  function setProxySession(sessionId: string, threadId: string | null, proxy: GithubProxyMode, repo: string | null) {
+    logins.delete(sessionId);
+    loginNotes.delete(sessionId);
+    proxySessions.set(sessionId, { threadId, user: proxy.user, host: proxy.host, repo });
+  }
+
+  async function syncProxySession(sessionId: string, machineId: string | null | undefined, repoOverride?: string | null, awaitAck = false) {
+    if (!machineId) return;
+    const ps = proxySessions.get(sessionId);
+    const repo = parseRepoPath(repoOverride) ?? ps?.repo ?? null;
+    const body: GithubProxySession = ps
+      ? { sessionId, repo, user: ps.user, host: ps.host, enabled: true }
+      : { sessionId, repo: null, user: "", host: "github.com", enabled: false };
+    if (ps) {
+      ps.repo = repo;
+      syncedMachines.add(machineId);
+    }
+    if (awaitAck) {
+      await ctx.requestMachine(machineId, GITHUB_NS, "proxy.session", body, 10_000).catch(() => {});
+    } else {
+      ctx.sendToMachine(machineId, { op: "ext", ns: GITHUB_NS, type: "proxy.session", body });
+    }
+  }
+
+  /** The identity a session's commits are by: what the client named, each missing field from the carried login. */
+  function identityOf(sessionId: string): GitIdentity | undefined {
+    const own = identities.get(sessionId);
+    const profile = logins.get(sessionId)?.profile;
+    return cleanGitIdentity({ name: own?.name ?? profile?.name, email: own?.email ?? profile?.email });
+  }
+
+  /** The session's git identity to its machine (written where the machine has none of its own). */
+  function pushIdentity(sessionId: string, machineId: string | null | undefined) {
+    const identity = identityOf(sessionId);
+    if (machineId && identity) ctx.sendToMachine(machineId, { op: "ext", ns: GITHUB_NS, type: "identity", body: identity });
   }
 
   function forgetLogin(sessionId: string, machineId?: string | null) {
+    const hadProxy = proxySessions.delete(sessionId);
     logins.delete(sessionId);
     loginNotes.set(sessionId, { state: "not_carried" });
-    if (machineId) ctx.sendToMachine(machineId, { op: "ext", ns: GITHUB_NS, type: "forget", body: { sessionId } });
+    if (machineId) {
+      if (hadProxy) {
+        ctx.sendToMachine(machineId, {
+          op: "ext",
+          ns: GITHUB_NS,
+          type: "proxy.session",
+          body: { sessionId, repo: null, user: "", host: "github.com", enabled: false } satisfies GithubProxySession,
+        });
+      }
+      ctx.sendToMachine(machineId, { op: "ext", ns: GITHUB_NS, type: "forget", body: { sessionId } });
+    }
   }
 
   const repoOf = (t: ThreadInfo) => (t.repo ? parseRepoPath(`${t.repo.owner}/${t.repo.name}`) : null);
 
   async function threadStatus(t: ThreadInfo): Promise<GithubThreadStatus> {
     const login = logins.get(t.sessionId);
+    const proxy = proxySessions.get(t.sessionId);
     const note = loginNotes.get(t.sessionId);
     const repo = repoOf(t);
     let source: GithubCredentialSource | null = null;
     let needs: GithubErrorCode | null = null;
+    let usingProxy = false;
     if (repo) {
-      try {
-        source = (await credentialFor({ teamId: t.teamId, repo, sessionId: t.sessionId })).source;
-      } catch (e) {
-        needs = e instanceof GithubError ? e.code : "github_error";
+      const app = await tryApp({ teamId: t.teamId, repo, sessionId: t.sessionId, machineId: t.machineId }).catch(
+        (e): AppMiss => ({ code: e instanceof GithubError ? e.code : "github_error", detail: e instanceof GithubError ? e.detail : undefined }),
+      );
+      if ("token" in app) {
+        source = "app";
+      } else if (canFallbackToPersonalLogin(app)) {
+        if (proxy) {
+          source = "login";
+          usingProxy = true;
+        } else if (login) {
+          const reach = await loginReach(login, repo).catch(() => "none" as const);
+          if (reach !== "none") source = "login";
+          else needs = app.code;
+        } else {
+          needs = app.code;
+        }
+      } else {
+        needs = app.code;
       }
     }
     return {
-      githubLogin: login ? "carried" : (note?.state ?? "none"),
-      githubUser: login?.user ?? null,
+      githubLogin: proxy || login ? "carried" : (note?.state ?? "none"),
+      githubUser: proxy ? proxy.user || null : (login?.user ?? null),
+      ...(usingProxy || (proxy && !repo) ? { proxy: true } : {}),
       ...(note?.rejected ? { loginRejected: true } : {}),
       repo,
       source,
       needs,
-      ...(login?.synced ? { accounts: login.accounts.map(({ host, user, active }) => ({ host, user, active })) } : {}),
+      ...(identityOf(t.sessionId) ? { identity: identityOf(t.sessionId) } : {}),
     };
   }
 
@@ -421,7 +616,6 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
   async function answerMachine(machineId: string, req: GithubTokenRequest): Promise<GithubTokenResult> {
     const machine = ctx.control.getMachine(machineId);
     if (!machine) throw new GithubError("no_access", "unknown machine");
-    // A session counts only when it runs on the machine that asks.
     const thread = req.sessionId ? ctx.control.listThreads().find((t) => t.sessionId === req.sessionId && t.machineId === machineId) : undefined;
     const repo = parseRepoPath(req.repo) ?? (thread ? repoOf(thread) : null);
     const login = thread ? logins.get(thread.sessionId) : undefined;
@@ -429,12 +623,64 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       if (login?.token) return loginCredential(login, null);
       throw new GithubError("no_repo", "no GitHub repo to get a token for (run this inside a clone, or name the repo)");
     }
-    return credentialFor({ teamId: thread?.teamId ?? machine.teamId, repo, sessionId: thread?.sessionId });
+    return credentialFor({ teamId: thread?.teamId ?? machine.teamId, repo, sessionId: thread?.sessionId, machineId });
   }
 
-  // ---------- clones at thread start (the repos feature asks; see gitCredentialProviders) ----------
+  // ---------- Mac reverse proxy relay (control plane NEVER sees user tokens) ----------
 
-  /** "owner/name" when the URL is a repo on the GitHub this control plane talks to; else null. */
+  async function relayProxyRequest(machineId: string, req: GithubProxyRequest): Promise<GithubProxyResponse> {
+    const machine = ctx.control.getMachine(machineId);
+    if (!machine) return { id: req.id, status: 403, headers: {}, error: "unknown machine" };
+    const thread = req.sessionId ? ctx.control.listThreads().find((t) => t.sessionId === req.sessionId && t.machineId === machineId) : undefined;
+    if (!thread) return { id: req.id, status: 403, headers: {}, error: "session does not belong to this machine" };
+    const ps = proxySessions.get(thread.sessionId);
+    if (!ps) return { id: req.id, status: 403, headers: {}, error: "Mac GitHub proxy is not enabled for this session" };
+    const allowedRepo = repoOf(thread) ?? ps.repo;
+    const reqRepo = parseRepoPath(req.repo);
+    if (!reqRepo || !allowedRepo || reqRepo.toLowerCase() !== allowedRepo.toLowerCase()) {
+      return { id: req.id, status: 403, headers: {}, error: `repository ${req.repo} is not allowed for this session` };
+    }
+    // Check App / team policy: never let Mac proxy bypass an explicit team policy denial.
+    const appCheck = await tryApp({ teamId: thread.teamId, repo: reqRepo, sessionId: thread.sessionId, machineId }).catch(
+      (): AppMiss => ({ code: "github_error" }),
+    );
+    if (!("token" in appCheck) && !canFallbackToPersonalLogin(appCheck)) {
+      return { id: req.id, status: 403, headers: {}, error: appCheck.message ?? "team policy denies GitHub access to this repository" };
+    }
+    // Wait briefly if the Mac bridge just created the thread and is completing its live-socket registration.
+    const deadline = Date.now() + proxyConnectWaitMs;
+    let client = [...(proxyClients.get(thread.id) ?? [])].at(-1);
+    while (!client && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+      client = [...(proxyClients.get(thread.id) ?? [])].at(-1);
+    }
+    if (!client) {
+      return { id: req.id, status: 503, headers: {}, error: MAC_OFFLINE_MSG };
+    }
+    const relayId = newId("ghp");
+    return new Promise<GithubProxyResponse>((resolve) => {
+      const timer = setTimeout(() => {
+        pendingProxy.delete(relayId);
+        resolve({ id: req.id, status: 504, headers: {}, error: "Your Mac did not answer the GitHub proxy request in time" });
+      }, proxyTimeoutMs);
+      pendingProxy.set(relayId, {
+        machineId,
+        client,
+        timer,
+        reply: (res) => resolve({ ...res, id: req.id }),
+      });
+      client!.send({
+        op: "ext",
+        ns: GITHUB_NS,
+        type: "proxy.request",
+        id: relayId,
+        body: { ...req, id: relayId } satisfies GithubProxyRequest,
+      });
+    });
+  }
+
+  // ---------- clones at thread start ----------
+
   function repoOfUrl(url: string): string | null {
     const web = cfg?.web ?? "https://github.com";
     try {
@@ -447,21 +693,61 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     }
   }
 
+  /** What a start request carries for its session: Mac proxy metadata (preferred), legacy login, and git identity. */
+  async function carry(sessionId: string, machineId: string, req: unknown, threadId: string | null = null, repo: string | null = null) {
+    const g = (req as (CreateThreadRequest & GithubThreadOptions) | null | undefined)?.github;
+    if (!g || typeof g !== "object") return;
+    const identity = cleanGitIdentity(g.identity);
+    if (identity) identities.set(sessionId, identity);
+    const proxy = cleanProxyMode(g.proxy);
+    if (proxy) {
+      delete g.proxy;
+      delete g.token;
+      delete g.accounts;
+      setProxySession(sessionId, threadId, proxy, repo);
+      return;
+    }
+    if ((typeof g.token === "string" && g.token) || (Array.isArray(g.accounts) && g.accounts.length)) {
+      const token = typeof g.token === "string" && g.token ? g.token : undefined;
+      const accounts = cleanAccounts(g.accounts);
+      delete g.token;
+      delete g.accounts;
+      await setLogin(sessionId, token, accounts);
+    } else if ((g.login === "none" || g.login === "not_carried") && !logins.has(sessionId) && !proxySessions.has(sessionId)) {
+      loginNotes.set(sessionId, { state: g.login });
+    }
+  }
+
   const provider: GitCredentialProvider = async (a, c) => {
-    if (c !== ctx) return null; // another control plane in this process
+    if (c !== ctx) return null;
     const repo = repoOfUrl(a.url);
     if (!repo) return null;
     try {
-      const cred = await credentialFor({ teamId: a.teamId, repo, sessionId: a.sessionId });
-      return { token: cred.token, username: GITHUB_TOKEN_USER };
+      const thread = a.sessionId ? ctx.control.listThreads().find((t) => t.sessionId === a.sessionId) : undefined;
+      const machineId = a.machineId ?? thread?.machineId;
+      if (a.req && a.sessionId && machineId) await carry(a.sessionId, machineId, a.req, thread?.id ?? null, repo);
+      // App FIRST: try App / tokenSource before Mac proxy or personal login.
+      const app = await tryApp({ teamId: a.teamId, repo, sessionId: a.sessionId, machineId });
+      if ("token" in app) return { token: app.token, username: GITHUB_TOKEN_USER };
+      if (!canFallbackToPersonalLogin(app)) return null;
+      // Mac reverse proxy mode: enable the machine's loopback proxy before `git clone` and return no static token!
+      if (a.sessionId && machineId && proxySessions.has(a.sessionId)) {
+        await syncProxySession(a.sessionId, machineId, repo, true);
+        return null;
+      }
+      // Ephemeral legacy login fallback (in-memory only).
+      const login = a.sessionId ? logins.get(a.sessionId) : undefined;
+      if (login && (await loginReach(login, repo)) !== "none") {
+        return { token: login.token!, username: GITHUB_TOKEN_USER };
+      }
+      return null;
     } catch {
-      return null; // nothing serves the repo: the clone runs with what the machine has (a public repo still works)
+      return null;
     }
   };
 
-  // ---------- connect ----------
+  // ---------- connect (FAIL CLOSED without OAuth verification) ----------
 
-  /** With OAuth credentials set: is this installation one the person who came back can see? */
   async function personSeesInstallation(code: string, installationId: number): Promise<boolean> {
     let r: Response;
     try {
@@ -501,23 +787,23 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       to.searchParams.set("github", result);
       return Response.redirect(to.toString(), 302);
     };
-    // "request": an organization member asked an owner to install. Nothing to store yet; the
-    // state stays valid so the owner's approval can finish with the same link.
     if (q.get("setup_action") === "request" || !q.get("installation_id")) {
       ctx.sql.run("INSERT OR REPLACE INTO github_pending_requests (team_id, user_id, created_at) VALUES (?, ?, ?)", row.team_id, row.user_id ?? "", now());
       return done("requested");
     }
     const installationId = Number(q.get("installation_id"));
     if (!Number.isSafeInteger(installationId) || installationId <= 0) return fail(400, "bad installation_id");
-    // installation_id comes from the browser, so it proves nothing by itself. With OAuth
-    // credentials set, GitHub's `code` must show the person can see that installation.
-    if (cfg.clientId && cfg.clientSecret) {
-      const code = q.get("code");
-      if (!code || !(await personSeesInstallation(code, installationId))) return fail(403, "GitHub did not confirm you can use that installation");
+    // FAIL CLOSED: installation_id comes from browser query params and proves nothing without OAuth verification.
+    if (!cfg.clientId || !cfg.clientSecret) {
+      return fail(503, "GitHub App OAuth credentials (CLOUD_TS_GITHUB_APP_CLIENT_ID and CLOUD_TS_GITHUB_APP_CLIENT_SECRET) are required to verify installation ownership");
+    }
+    const code = q.get("code");
+    if (!code || !(await personSeesInstallation(code, installationId))) {
+      return fail(403, "GitHub did not confirm you can use that installation");
     }
     const r = await gh<GhInstallation>("GET", `/app/installations/${installationId}`, await appJwt());
     if (r.status !== 200) return fail(400, `GitHub does not know that installation of this App (${r.status})`);
-    ctx.sql.run("DELETE FROM github_connect_states WHERE state = ?", state); // one use
+    ctx.sql.run("DELETE FROM github_connect_states WHERE state = ?", state);
     saveInstallation(row.team_id, row.user_id, r.body);
     ctx.sql.run("DELETE FROM github_pending_requests WHERE team_id = ?", row.team_id);
     return done("connected", { installation: toInstallation(rowsFor(row.team_id).find((x) => x.installation_id === installationId)!) });
@@ -525,7 +811,6 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
 
   // ---------- what the picker needs ----------
 
-  /** The installation's configure page on GitHub, where repos are added to it. */
   const configureUrl = (r: InstallationRow) =>
     r.account_type === "Organization" ? `${cfg!.web}/organizations/${r.account_login}/settings/installations/${r.installation_id}` : `${cfg!.web}/settings/installations/${r.installation_id}`;
 
@@ -550,7 +835,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     return { ...out, state: app.code === "not_configured" ? "not_configured" : "github_error" };
   }
 
-  // ---------- device sign-in (relayed for a computer with no gh login) ----------
+  // ---------- device sign-in ----------
 
   async function webPost<T>(path: string, body: Record<string, string>): Promise<T | null> {
     try {
@@ -564,7 +849,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
   async function pollDevice(d: Device): Promise<GithubDevicePoll> {
     if (d.state !== "pending") return { state: d.state, ...(d.user !== undefined ? { user: d.user } : {}) };
     if (now() > d.expiresAt) return { state: (d.state = "expired") };
-    if (now() < d.nextAt) return { state: "pending" }; // GitHub asks for no more than one poll per interval
+    if (now() < d.nextAt) return { state: "pending" };
     d.nextAt = now() + d.interval * 1000;
     const r = await webPost<{ access_token?: string; error?: string; interval?: number }>("/login/oauth/access_token", {
       client_id: cfg!.clientId!,
@@ -577,7 +862,6 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
         const res = await setLogin(t.sessionId, r.access_token);
         if (t.machineId && !res.rejected) {
           ctx.sendToMachine(t.machineId, { op: "ext", ns: GITHUB_NS, type: "forget", body: { sessionId: t.sessionId, keepAccounts: true } });
-          pushAccounts(t.sessionId, t.machineId);
         }
         d.user = res.user;
         d.state = res.rejected ? "denied" : "done";
@@ -596,19 +880,21 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
 
   // ---------- snapshots carry no token ----------
 
-  /** Before a snapshot of a machine: its synced accounts and cached tokens go; after it, the accounts come back. */
   async function sealForSnapshot(machineId: string, c: FeatureCtx): Promise<(() => void) | void> {
     if (c !== ctx) return;
     try {
       await ctx.requestMachine(machineId, GITHUB_NS, "seal", {}, 30_000);
       syncedMachines.delete(machineId);
     } catch (e) {
-      // Fail closed only where tokens may be: a machine that was never sent any snapshots as it is.
-      if (syncedMachines.has(machineId)) throw new Error(`the machine holds synced GitHub accounts and could not remove them before the snapshot: ${(e as Error).message}`);
+      if (syncedMachines.has(machineId)) throw new Error(`the machine holds GitHub session state and could not seal it before the snapshot: ${(e as Error).message}`);
       return;
     }
     return () => {
-      for (const t of ctx.control.listThreads()) if (t.machineId === machineId) pushAccounts(t.sessionId, machineId);
+      for (const t of ctx.control.listThreads()) {
+        if (t.machineId === machineId && proxySessions.has(t.sessionId)) {
+          void syncProxySession(t.sessionId, machineId, repoOf(t), false);
+        }
+      }
     };
   }
 
@@ -632,8 +918,8 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       }
       const installations = rowsFor(teamId).map(toInstallation);
       const status: GithubStatus = {
-        configured: !!cfg,
-        connected: !!cfg && installations.some((i) => !i.suspended),
+        configured: !!cfg || !!o.tokenSource,
+        connected: !!o.tokenSource || (!!cfg && installations.some((i) => !i.suspended)),
         appSlug: slug,
         installations,
         pendingApproval: pendingFor(teamId),
@@ -645,7 +931,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       const returnTo = typeof b.returnTo === "string" && /^\/(?![/\\])/.test(b.returnTo) ? b.returnTo : null;
       try {
         const s = await appSlug();
-        const state = newId("ghs");
+        const state = `${newId("ghs")}${ctx.routeTag()}`;
         ctx.sql.run("DELETE FROM github_connect_states WHERE created_at < ?", now() - STATE_TTL_MS);
         ctx.sql.run(
           "INSERT INTO github_connect_states (state, team_id, user_id, return_to, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -690,7 +976,7 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
         if (!cfg) throw new GithubError("not_configured", "GitHub is not set up on this Cloud");
         for (const row of rowsFor(rc.principal!.teamId)) {
           if (row.suspended || (only && only !== row.installation_id)) continue;
-          const tok = await mint(row, null);
+          const tok = await mint(row, null, DEFAULT_READ_PERMISSIONS);
           if (!tok) continue;
           type R = { name: string; full_name: string; private: boolean; default_branch?: string; owner: { login: string }; permissions?: { push?: boolean } };
           for (let page = 1; ; page++) {
@@ -736,15 +1022,24 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       if (!r?.device_code || !r.user_code) return json({ error: `GitHub refused a device code${r?.error ? `: ${r.error}` : ""}`, code: "github_error" }, 502);
       const pollId = newId("ghd");
       const interval = Math.max(5, r.interval ?? 5);
-      for (const [k, d] of devices) if (d.expiresAt < now()) devices.delete(k);
-      devices.set(pollId, { deviceCode: r.device_code, interval, expiresAt: now() + (r.expires_in ?? 900) * 1000, nextAt: 0, teamId: rc.principal!.teamId, threadId: t?.id ?? null, state: "pending" });
+      for (const [k, d] of devices)
+        if (d.expiresAt < now()) {
+          devices.delete(k);
+          deviceStore?.del(k);
+        }
+      const device: Device = { deviceCode: r.device_code, interval, expiresAt: now() + (r.expires_in ?? 900) * 1000, nextAt: 0, teamId: rc.principal!.teamId, threadId: t?.id ?? null, state: "pending" };
+      devices.set(pollId, device);
+      deviceStore?.put(pollId, device);
       const res: GithubDeviceStart = { userCode: r.user_code, verificationUri: r.verification_uri ?? `${cfg.web}/login/device`, expiresIn: r.expires_in ?? 900, interval, pollId };
       return json(res);
     },
     "GET /v1/github/device/:pollId": async (req, rc) => {
       const d = devices.get(req.params.pollId!);
       if (!d || d.teamId !== rc.principal!.teamId) return json({ error: "not found" }, 404);
-      return json(await pollDevice(d));
+      const was = `${d.state} ${d.interval}`;
+      const res = await pollDevice(d);
+      if (was !== `${d.state} ${d.interval}`) deviceStore?.put(req.params.pollId!, d);
+      return json(res);
     },
     "GET /v1/github/threads/:id": async (req, rc) => {
       const t = threadFor(req.params.id!, rc.principal);
@@ -753,15 +1048,32 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     "PUT /v1/github/threads/:id/login": async (req, rc) => {
       const t = threadFor(req.params.id!, rc.principal);
       if (!t) return json({ error: "not found" }, 404);
-      const b = (await req.json().catch(() => ({}))) as { token?: string; accounts?: GithubAccount[] };
+      const b = (await req.json().catch(() => ({}))) as { token?: string; accounts?: GithubAccount[]; proxy?: GithubProxyMode; identity?: GitIdentity };
+      const identity = cleanGitIdentity(b.identity);
+      if (identity) identities.set(t.sessionId, identity);
+      const proxy = cleanProxyMode(b.proxy);
+      if (proxy) {
+        const repo = repoOf(t);
+        setProxySession(t.sessionId, t.id, proxy, repo);
+        // Only activate the VM loopback proxy if App does not already cover the repo.
+        const appCovered = repo ? "token" in (await tryApp({ teamId: t.teamId, repo, sessionId: t.sessionId, machineId: t.machineId }).catch(() => ({ code: "github_error" as const }))) : false;
+        if (t.machineId && !appCovered) {
+          ctx.sendToMachine(t.machineId, { op: "ext", ns: GITHUB_NS, type: "forget", body: { sessionId: t.sessionId } });
+          await syncProxySession(t.sessionId, t.machineId, repo, false);
+        }
+        pushIdentity(t.sessionId, t.machineId);
+        return json(await threadStatus(t));
+      }
       const token = typeof b.token === "string" && b.token ? b.token : undefined;
       const accounts = cleanAccounts(b.accounts);
-      if (!token && !accounts.length) return json({ error: "token or accounts is required" }, 400);
+      if (!token && !accounts.length) {
+        if (!identity) return json({ error: "proxy, token, accounts or identity is required" }, 400);
+        pushIdentity(t.sessionId, t.machineId);
+        return json(await threadStatus(t));
+      }
       const r = await setLogin(t.sessionId, token, accounts);
-      // The machine may hold an App answer (or a refusal) for this session: ask again. A refused
-      // login also takes its accounts off the machine; an accepted one replaces them.
       if (t.machineId) ctx.sendToMachine(t.machineId, { op: "ext", ns: GITHUB_NS, type: "forget", body: { sessionId: t.sessionId, ...(r.rejected ? {} : { keepAccounts: true }) } });
-      if (!r.rejected) pushAccounts(t.sessionId, t.machineId);
+      pushIdentity(t.sessionId, t.machineId);
       return json(await threadStatus(t));
     },
     "DELETE /v1/github/threads/:id/login": async (req, rc) => {
@@ -774,11 +1086,10 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
 
   return {
     name: "github",
-    // Bun only: installation -> team is global data, and the callback and webhook arrive without a team.
-    runtimes: ["bun"],
-
+    stickyExt: { ns: GITHUB_NS, keep: ["proxy.register"] },
     init(c) {
       ctx = c;
+      c.sql.exec("CREATE TABLE IF NOT EXISTS github_synced_machines (machine_id TEXT PRIMARY KEY) WITHOUT ROWID");
       c.sql.exec(`
         CREATE TABLE IF NOT EXISTS github_installations (
           installation_id INTEGER NOT NULL, team_id TEXT NOT NULL, user_id TEXT, account_login TEXT NOT NULL,
@@ -807,6 +1118,18 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
           : null;
       if (!gitCredentialProviders.includes(provider)) gitCredentialProviders.push(provider);
       if (!snapshotHooks.includes(sealForSnapshot)) snapshotHooks.push(sealForSnapshot);
+      // Note: Personal logins are NEVER stored in SQLite (loginStore removed intentionally).
+      // Actively purge any legacy personal GitHub login rows left in `sealed` from earlier versions.
+      try {
+        c.sql.run("DELETE FROM sealed WHERE store = 'github.logins'");
+      } catch {
+        // `sealed` table may not exist yet on fresh databases.
+      }
+      const ds = (deviceStore = sealed(c, "github.devices"));
+      if (!ds.on) return;
+      return (async () => {
+        for (const [k, d] of await ds.load()) if (!devices.has(k)) devices.set(k, d);
+      })();
     },
 
     shutdown() {
@@ -814,58 +1137,151 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
       if (i >= 0) gitCredentialProviders.splice(i, 1);
       const j = snapshotHooks.indexOf(sealForSnapshot);
       if (j >= 0) snapshotHooks.splice(j, 1);
+      for (const [, p] of pendingProxy) {
+        clearTimeout(p.timer);
+      }
+      pendingProxy.clear();
     },
 
     routes: () => routes,
 
-    // A GitHub other than github.com (Enterprise, or a test's): the machine's git helper answers for it.
-    machineEnv: (): Record<string, string> => (cfg && cfg.web !== "https://github.com" ? { CLOUD_TS_GITHUB_WEB_URL: cfg.web } : {}),
+    machineEnv: (): Record<string, string> => {
+      const env: Record<string, string> = {};
+      if (cfg && cfg.web !== "https://github.com") env.CLOUD_TS_GITHUB_WEB_URL = cfg.web;
+      if (ctx?.env.CLOUD_TS_GITHUB_EDGE_URL) env[GITHUB_ENV.edgeUrl] = ctx.env.CLOUD_TS_GITHUB_EDGE_URL;
+      if (ctx?.env.CLOUD_TS_GITHUB_GIT_EDGE_URL) env.CLOUD_TS_GITHUB_GIT_EDGE_URL = ctx.env.CLOUD_TS_GITHUB_GIT_EDGE_URL;
+      if (ctx?.env.CLOUD_TS_GITHUB_API_EDGE_URL) env.CLOUD_TS_GITHUB_API_EDGE_URL = ctx.env.CLOUD_TS_GITHUB_API_EDGE_URL;
+      return env;
+    },
 
     async beforeSessionStart({ thread, machine, req }) {
-      const g = (req as CreateThreadRequest & GithubThreadOptions).github;
-      if (g && typeof g === "object") {
-        if ((typeof g.token === "string" && g.token) || (Array.isArray(g.accounts) && g.accounts.length)) {
-          const token = typeof g.token === "string" && g.token ? g.token : undefined;
-          const accounts = cleanAccounts(g.accounts);
-          delete g.token; // no later feature or log sees the person's tokens
-          delete g.accounts;
-          const r = await setLogin(thread.sessionId, token, accounts);
-          if (!r.rejected) pushAccounts(thread.sessionId, machine.id);
-        } else if ((g.login === "none" || g.login === "not_carried") && !logins.has(thread.sessionId)) {
-          loginNotes.set(thread.sessionId, { state: g.login });
-        }
-      }
       const repo = repoOf(thread);
-      if (!repo) return; // no env: a session without one keeps its warm harness
+      await carry(thread.sessionId, machine.id, req, thread.id, repo);
+      pushIdentity(thread.sessionId, machine.id);
+      if (!repo) return;
+      // NEVER put GIT_TOKEN in the agent session's env! Keep non-secret metadata only so git/gh
+      // fetch fresh short-lived tokens per-request or route through Mac proxy / PlatformEdge.
       try {
-        const c = await credentialFor({ teamId: thread.teamId, repo, sessionId: thread.sessionId });
-        return {
-          env: {
-            [GITHUB_ENV.token]: c.token,
-            [GITHUB_ENV.user]: GITHUB_TOKEN_USER,
-            [GITHUB_ENV.host]: "github.com",
-            [GITHUB_ENV.source]: c.source,
-            ...(c.expiresAt ? { [GITHUB_ENV.expiresAt]: String(c.expiresAt) } : {}),
-            [GITHUB_ENV.session]: thread.sessionId,
-          },
-        };
+        const app = await tryApp({ teamId: thread.teamId, repo, sessionId: thread.sessionId, machineId: thread.machineId });
+        if ("token" in app) {
+          return {
+            env: {
+              [GITHUB_ENV.user]: GITHUB_TOKEN_USER,
+              [GITHUB_ENV.host]: "github.com",
+              [GITHUB_ENV.source]: "app",
+              ...(app.expiresAt ? { [GITHUB_ENV.expiresAt]: String(app.expiresAt) } : {}),
+              [GITHUB_ENV.session]: thread.sessionId,
+            },
+          };
+        }
+        if (!canFallbackToPersonalLogin(app)) return;
+        if (proxySessions.has(thread.sessionId)) {
+          await syncProxySession(thread.sessionId, machine.id, repo, true);
+          return {
+            env: {
+              [GITHUB_ENV.host]: "github.com",
+              [GITHUB_ENV.source]: "login",
+              [GITHUB_ENV.proxy]: "1",
+              [GITHUB_ENV.session]: thread.sessionId,
+            },
+          };
+        }
+        const login = logins.get(thread.sessionId);
+        if (login && (await loginReach(login, repo)) !== "none") {
+          return {
+            env: {
+              [GITHUB_ENV.user]: GITHUB_TOKEN_USER,
+              [GITHUB_ENV.host]: "github.com",
+              [GITHUB_ENV.source]: "login",
+              [GITHUB_ENV.session]: thread.sessionId,
+            },
+          };
+        }
+        return;
       } catch {
-        return; // GET /v1/github/threads/:id says what the thread needs
+        return;
+      }
+    },
+
+    sessionEnv(thread) {
+      if (repoOf(thread) || proxySessions.has(thread.sessionId) || logins.has(thread.sessionId)) {
+        return { [GITHUB_ENV.session]: thread.sessionId };
+      }
+      return undefined;
+    },
+
+    onClientExt(client: LiveClient, msg: Ext) {
+      if (msg.ns !== GITHUB_NS) return;
+      if (msg.type === "proxy.register") {
+        const b = (msg.body ?? {}) as Partial<GithubProxyRegister>;
+        const ids = Array.isArray(b.threadIds) ? b.threadIds : [];
+        for (const threadId of ids.slice(0, 256)) {
+          if (typeof threadId !== "string") continue;
+          const t = ctx.control.getThread(threadId);
+          if (!t || !visibleTo(client.principal, t.teamId)) continue;
+          if (t.createdBy && client.principal?.userId && t.createdBy !== client.principal.userId) continue;
+          let set = proxyClients.get(threadId);
+          if (!set) proxyClients.set(threadId, (set = new Set()));
+          set.delete(client);
+          set.add(client);
+        }
+        return;
+      }
+      if (msg.type === "proxy.response") {
+        const b = (msg.body ?? {}) as Partial<GithubProxyResponse>;
+        const id = (typeof b.id === "string" && b.id) || msg.id;
+        if (!id) return;
+        const waiter = pendingProxy.get(id);
+        if (!waiter || waiter.client !== client) return;
+        pendingProxy.delete(id);
+        clearTimeout(waiter.timer);
+        waiter.reply({
+          id,
+          status: typeof b.status === "number" ? b.status : 502,
+          headers: b.headers && typeof b.headers === "object" ? b.headers : {},
+          ...(typeof b.bodyBase64 === "string" ? { bodyBase64: b.bodyBase64 } : {}),
+          ...(typeof b.error === "string" ? { error: b.error } : {}),
+        });
+      }
+    },
+
+    onClientClose(client: LiveClient) {
+      for (const [threadId, set] of proxyClients) {
+        set.delete(client);
+        if (!set.size) proxyClients.delete(threadId);
+      }
+      for (const [id, waiter] of pendingProxy) {
+        if (waiter.client !== client) continue;
+        pendingProxy.delete(id);
+        clearTimeout(waiter.timer);
+        waiter.reply({ id, status: 503, headers: {}, error: MAC_OFFLINE_MSG });
       }
     },
 
     onMachineExt(machineId, msg) {
-      if (msg.ns !== GITHUB_NS || msg.type !== "token" || !msg.id) return;
+      if (msg.ns !== GITHUB_NS || !msg.id) return;
       const id = msg.id;
-      const reply = (body: GithubTokenResult | GithubTokenError) => ctx.sendToMachine(machineId, { op: "ext", ns: GITHUB_NS, type: "token.result", id, body });
-      answerMachine(machineId, (msg.body ?? {}) as GithubTokenRequest).then(reply, (e: unknown) =>
-        reply({
-          error: (e as Error).message,
-          code: e instanceof GithubError ? e.code : "github_error",
-          ...(e instanceof GithubError && e.detail ? { detail: e.detail } : {}),
-          repo: parseRepoPath((msg.body as GithubTokenRequest | undefined)?.repo) ?? null,
-        }),
-      );
+      if (msg.type === "token") {
+        const reply = (body: GithubTokenResult | GithubTokenError) => ctx.sendToMachine(machineId, { op: "ext", ns: GITHUB_NS, type: "token.result", id, body });
+        answerMachine(machineId, (msg.body ?? {}) as GithubTokenRequest).then(reply, (e: unknown) =>
+          reply({
+            error: (e as Error).message,
+            code: e instanceof GithubError ? e.code : "github_error",
+            ...(e instanceof GithubError && e.detail ? { detail: e.detail } : {}),
+            repo: parseRepoPath((msg.body as GithubTokenRequest | undefined)?.repo) ?? null,
+          }),
+        );
+        return;
+      }
+      if (msg.type === "proxy.request") {
+        const req = (msg.body ?? {}) as GithubProxyRequest;
+        const reply = (body: GithubProxyResponse) => ctx.sendToMachine(machineId, { op: "ext", ns: GITHUB_NS, type: "proxy.response", id, body });
+        ctx.waitUntil(
+          relayProxyRequest(machineId, { ...req, id: req.id || id }).then(reply, (e: unknown) =>
+            reply({ id: req.id || id, status: 502, headers: {}, error: (e as Error).message }),
+          ),
+        );
+      }
     },
 
     credentialFor,
