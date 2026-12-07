@@ -690,7 +690,10 @@ async fn claude_subagent_folds_move(way: Way) {
         folds(&log).get(..folds_before.len()) == Some(&folds_before[..]),
         format!("{folds_before:?} -> {:?}", folds(&log)),
     );
-    let there = home_of(&format!("{tag}-t")).join(project(&destination));
+    // The move resolves the destination before indexing native transcripts. Keep the
+    // logical input above so this also covers Darwin's /tmp -> /private/tmp alias.
+    let physical_destination = destination.canonicalize().expect("moved destination exists");
+    let there = home_of(&format!("{tag}-t")).join(project(&physical_destination));
     let main = std::fs::read_to_string(there.join(format!("{agent_id}.jsonl"))).unwrap_or_default();
     cells.check(
         "native-transcript",
