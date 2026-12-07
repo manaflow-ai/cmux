@@ -213,6 +213,42 @@ extension PaneCommitMotionTests {
         }
     }
 
+    /// A split of the wider of two panes (70 % and 30 %) with even sizing, in a row and in a column: `a` gives the new
+    /// pane `n` its room and keeps a third, and `c` grows to a third, so the old edge of `c` that faces `n` lies past
+    /// `n`'s rect. At each moment of the move no point shows two panes (the one-picture oracle) and no more ground than
+    /// at rest (the dividers) shows between the panes. Before, `c` did not count as a neighbour and `n` started at its
+    /// own far edge: `a` covered `n` by about 53 pt in the first frames, with as much ground between `n` and `c`.
+    @Test(arguments: [true, false])
+    func aSplitOfTheWiderOfTwoPanesKeepsOnePictureAtEachPoint(across: Bool) throws {
+        let axis: SplitAxis = across ? .horizontal : .vertical
+        let before = SplitNode.split("s1", axis: axis, ratio: 0.7, a: .leaf("a"), b: .leaf("c"))
+        let after = SplitNode.split("s1", axis: axis, ratio: 2.0 / 3, a: .split("s2", axis: axis, ratio: 0.5, a: .leaf("a"), b: .leaf("n")), b: .leaf("c"))
+        let (harness, screen) = try Self.resting(Commit.screen(before), focused: "a")
+        defer { harness.window.closeAfterTest() }
+        let was = try #require(Self.hosts(of: screen)["c"]?.layer?.frame, "SETUP: c does not show before the split")
+        Self.show(Commit.screen(after), in: harness)
+        try #require(Self.inFlight(screen), "SETUP: the split shows in one frame")
+        let hosts = Self.hosts(of: screen)
+        let new = try #require(hosts["n"]?.layer?.frame, "the frame that shows the split does not show the new pane")
+        let grown = try #require(hosts["c"]?.layer?.frame, "SETUP: c does not show after the split")
+        func lead(_ r: CGRect) -> CGFloat { across ? r.minX : r.minY }
+        func trail(_ r: CGRect) -> CGFloat { across ? r.maxX : r.maxY }
+        try #require(trail(grown) - lead(grown) > trail(was) - lead(was) + 1 && lead(was) > trail(new) + 1,
+                     "SETUP: c does not grow with its old edge past the new pane: c \(was) -> \(grown), n \(new)")
+        let name = "a split of the wider of two panes \(across ? "in a row" : "in a column")"
+        Self.expectOnePicture(on: screen, name)
+        let act = try #require(Self.acts(on: screen).last, "SETUP: no act in flight")
+        let slack = screen.bounds.width + screen.bounds.height, rest = Self.bare(on: screen, at: [act: 10])
+        let panes: [PaneID] = ["a", "n", "c"]
+        for moment in Self.moments(on: screen) {
+            let ground = Self.bare(on: screen, at: moment)
+            guard ground > rest + slack else { continue }
+            let rects = panes.compactMap { pane in hosts[pane].map { "\(pane.rawValue) \(Self.drawn($0, at: moment).rect)" } }
+            let at = Int(((moment[act] ?? 0) * 1000).rounded())
+            Issue.record("\(name): at \(at) ms \(Int(ground)) pt2 of ground shows between the panes (at rest \(Int(rest))): \(rects)")
+        }
+    }
+
     /// A new row under `p1`, and in the same apply the column beside it gets narrower on its far side: `p2` is beside
     /// the new row and got smaller across, but its edge that faces the new row stays where it was and gave it no room.
     /// The new row takes its room from `p1` above it: it opens down from `p1`'s old bottom edge with its whole width.
