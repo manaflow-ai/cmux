@@ -95,11 +95,11 @@ struct CloudFrontTitleWakeTests {
 
         let fronted = Self.titlesWoken(in: session) { session.fronts.front(session.key(session.chat), with: Self.front) }
         #expect(fronted == [session.chat.surface], "a front of one tab woke the titles of tabs \(fronted)")
-        #expect(titles.title(session.chat) != own, "the tab reads as the Cloud chat it shows")
+        #expect(titles.title(session.chat) != own, "the tab still reads as its own page while it shows a Cloud chat")
 
         let unfronted = Self.titlesWoken(in: session) { session.fronts.gone(session.key(session.chat)) }
         #expect(unfronted == [session.chat.surface], "a front that went woke the titles of tabs \(unfronted)")
-        #expect(titles.title(session.chat) == own, "the tab reads as its own page again")
+        #expect(titles.title(session.chat) == own, "the tab does not read as its own page once its Cloud chat went")
     }
 
     /// cmux#73990: a Cloud start begun on a provisional tab fronts the tab it became. The front moves with the rename,
