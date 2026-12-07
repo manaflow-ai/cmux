@@ -58,3 +58,16 @@ test("an ask that fails, throws or cannot be made is silent and does not ask on 
   const none = fixture(() => undefined);
   expect(() => none.wake.typed("a", "s1")).not.toThrow();
 });
+
+test("the chat coming in front asks before any key, and the keys that follow share its window", () => {
+  const { asks, clock, wake } = fixture();
+  wake.shown("s1");
+  wake.typed("h", "s1");
+  wake.shown("s1");
+  expect(asks).toEqual(["s1"]);
+  clock.at += CLOUD_V2_TYPE_WAKE_EVERY_MS;
+  wake.shown("s1");
+  expect(asks).toEqual(["s1", "s1"]);
+  wake.shown(undefined);
+  expect(asks).toEqual(["s1", "s1"]);
+});
