@@ -539,6 +539,22 @@ fn english_catalog_equals_the_swift_dump() {
     if let Some(aliases) = rust["palette"]["aliases"].as_object_mut() {
         aliases.retain(|id, _| !listed(&AWAITING_REPIN, id));
     }
+    // `aliases/<id>`: palette aliases the crate gave an action the pinned app has; the dump's (or
+    // none) stand for them until the re-pin.
+    for id in marked("aliases") {
+        let old = swift["palette"]["aliases"].get(&id).cloned();
+        let aliases = rust["palette"]["aliases"].as_object_mut().expect("palette aliases");
+        assert_ne!(
+            aliases.get(&id),
+            old.as_ref(),
+            "action-catalog.json has {id}'s palette aliases as the crate does: the re-pin landed, so delete {}",
+            marker("aliases", &id)
+        );
+        match old {
+            Some(words) => aliases.insert(id, words),
+            None => aliases.remove(&id),
+        };
+    }
     for tier in ["daily", "niche"] {
         if let Some(list) = rust["palette"][tier].as_array_mut() {
             list.retain(|id| !id.as_str().is_some_and(|id| listed(&AWAITING_REPIN, id)));
