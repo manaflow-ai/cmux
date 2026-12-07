@@ -1,5 +1,6 @@
 import AppKit
 public import CmuxNextAgentPane
+public import CmuxNextBrowser
 import CmuxNextCloudUI
 import CmuxNextDesign
 import CmuxNextPages
@@ -31,7 +32,12 @@ extension TerminalHostView: PaneFirstPaintGated {
     public func whenFirstPainted(_ body: @escaping () -> Void) { whenRevealPainted(body) }
 }
 
+extension BrowserChromeView: PanePaintHoldContentChecking {
+    public var hasPaintHoldContent: Bool { BrowserPaintHoldSupport.hasLiveContent(self) }
+}
+
 extension PaneContentView {
+    func deferPaneHoldRelease(for key: String, _ body: @escaping @MainActor () -> Void) -> Bool { onHoldRelease?(key, body) ?? false }
     /// Re-applies page visibility after an outer alpha hold is released (for example, launch
     /// reveal). Chromium lives in a child window and does not observe that alpha transition.
     func refreshChromiumVisibility() {
@@ -62,7 +68,7 @@ extension PaneContentView {
             syncStripSiteChrome()
             guard keptStrip || OmnibarPlacement.current != .separate else { return } // a field in the tab row stayed the kept view's until now (`OmnibarPlacement`): the incoming view's takes it
             needsLayout = true
-            layoutSubtreeIfNeeded()
+            if !paintHold.isEndingFromRemoval { layoutSubtreeIfNeeded() }
         })
     }
 

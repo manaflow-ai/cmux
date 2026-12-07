@@ -332,7 +332,7 @@ public final class LayoutModel {
     private func overlaid(_ source: [LayoutScreen]) -> [LayoutScreen] {
         var result = source
         for index in result.indices {
-            var layout = result[index].layout
+            var layout = LayoutZoomedClose.unzoomIfClosing(&result[index], paneCloses: paneCloses)
             layout = overlayingPaneCloses(layout)
             for (split, override) in splitOverrides {
                 guard let incoming = layout.ratio(of: split) else { continue }

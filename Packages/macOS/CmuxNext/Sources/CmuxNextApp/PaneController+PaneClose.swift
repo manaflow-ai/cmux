@@ -1,4 +1,7 @@
+import AppKit
+import CmuxNextAgentPane
 import CmuxNextBridge
+import CmuxNextBrowser
 import CmuxNextFocus
 import CmuxNextLayout
 
@@ -8,8 +11,8 @@ import CmuxNextLayout
 /// the pane back.
 extension PaneController {
     /// Shows this pane's close now; nil when the layout leaves it to the daemon's tree (the
-    /// screen's last pane, a zoomed screen). A column's only pane takes its column, a row's only
-    /// pane its row.
+    /// screen's last pane). A zoomed tiled pane with siblings optimistically unzooms and closes.
+    /// A column's only pane takes its column, a row's only pane its row.
     ///
     /// The focus coordinator gets the topology without this pane now, focused or not, so it never
     /// holds a pane the window no longer shows. When this pane had the focus, the focus reducer
@@ -30,13 +33,39 @@ extension PaneController {
         guard let close, let workspace else { return }
         completeDeferredPaneClose(close, failed: failed, for: self, in: workspace)
     }
-    func holdsRelease(of key: String, _ release: @escaping @MainActor () -> Void) -> Bool { workspace?.layoutView.afterClosing(layoutPaneID, id: key, release) == true } // a closing pane's release waits for its landing
+    func holdsRelease(of key: String, _ release: @escaping @MainActor () -> Void) -> Bool { PaneHoldReleaseBridge.holdsRelease(of: key, in: self, release) }
+}
+
+@MainActor
+enum PaneHoldReleaseBridge {
+    static func holdsRelease(of key: String, in pane: PaneController, _ release: @escaping @MainActor () -> Void) -> Bool {
+        pane.holdReleases.holdsRelease(of: key, paintHold: pane.view.paintHold, displayedContent: pane.view.content, currentTabKey: pane.currentTabKey, selectedTabKey: pane.stripModel.selectedID?.rawValue, afterClosing: { pane.workspace?.layoutView.afterClosing(pane.layoutPaneID, id: key, release) == true }, isHeldByPaintHold: { isHeldByPaintHold(key: key, kept: $0, in: pane) }, release)
+    }
+    static func isHeldByPaintHold(key: String, kept: NSView, in pane: PaneController) -> Bool {
+        (kept === pane.view.browserChrome.chrome && pane.services.cache.browsers[key].map { pane.view.browserChrome.chrome?.shows($0.state) == true } == true) || pane.existingContent(for: key)?.view === kept || pane.services.pages.existingView(key) === kept || pane.services.agentTabs.existingView(key, machine: pane.daemon.machineID) === kept
+    }
+    static func drainPendingReleases(for key: String, in pane: PaneController) {
+        pane.holdReleases.drainPending(for: key, paintHold: pane.view.paintHold) { isHeldByPaintHold(key: key, kept: $0, in: pane) }
+    }
+    static func showAwaitingBrowserChrome(in pane: PaneController) {
+        let chrome = pane.view.browserChrome.chrome ?? { let c = pane.view.browserChrome.bind(DeferredBrowserTab(id: .random(), engine: .webkit, url: nil, title: nil), state: BrowserChromeTabState()); c.deferRelease = { [weak c] in c?.deferredPastPaintHold($0) ?? false }; return c }()
+        chrome.awaitNewTab(); if pane.view.content !== chrome { _ = pane.view.show(chrome) }
+    }
+    static func keepHeldBrowserVisible(in pane: PaneController, shownBefore: String?, nextKey: String?, keptOutgoing: Bool) {
+        guard let shownBefore, shownBefore != nextKey, !pane.services.cache.owedHides.owes(shownBefore), let browser = pane.services.cache.browsers[shownBefore], pane.view.browserChrome.chrome?.shows(browser.state) == true else { return }
+        if let kept = pane.view.paintHold.kept, kept === pane.view.browserChrome.chrome {
+            BrowserPaintHoldSupport.keepVisibleDuringHold(tab: browser.tab, kept: kept, afterHold: { pane.view.paintHold.afterHold(of: $0, $1) }, isStillShown: { [weak cache = pane.services.cache] in cache?.shownPages.contains(shownBefore) == true })
+        } else if keptOutgoing, pane.view.content === pane.view.browserChrome.chrome {
+            BrowserPaintHoldSupport.keepVisibleDuringPendingBrowser(tab: browser.tab, deferHide: { pane.holdReleases.deferRelease(for: shownBefore, $0) }, isStillShown: { [weak cache = pane.services.cache] in cache?.shownPages.contains(shownBefore) == true })
+        }
+    }
 }
 
 @MainActor
 private func beginDeferredPaneClose(for controller: PaneController, in workspace: WorkspaceContentController, sizedByDaemon: Bool) -> PendingPaneClose? {
     // The held topology, what this turn queued built while this pane still shows (else it lacks the pane and its moved tabs).
     let held = workspace.focus.currentState().topology
+    let wasZoomed = workspace.layoutModel.screens.contains { $0.zoomed && $0.contains(controller.layoutPaneID) }
     let focused = controller.isFocusedInWorkspace
     let generation = workspace.focus.state.generation
     let outer = workspace.layoutModel.closeFocus.beginDefer()
@@ -45,11 +74,9 @@ private func beginDeferredPaneClose(for controller: PaneController, in workspace
     guard let close else { return nil }
     if focused { workspace.layoutModel.closeFocus.rememberClosed(close, generation: generation) }
     let store = controller.daemon.store, paneKey = controller.paneKey, paneModel = controller.pane
-    // Sent with this pane taken out: no rebuild over every pane (the echo's apply sends the close's one
-    // built topology, the perf gate's split budget); its tabs the store shows in another pane (moves of
-    // this turn) go there, with the store's kind. A background close updates it too: a later close of
-    // the focused pane, before this one's echo, must not pick this hidden pane.
-    if held.contains(pane: paneKey) {
+    if wasZoomed {
+        workspace.focus.send(.topology(workspace.focusTopology()))
+    } else if held.contains(pane: paneKey) {
         workspace.focus.send(.topology(held.removing(pane: paneKey) { tab in
             store.tab(idOrResource: tab.id).flatMap { model in
                 store.pane(holding: model).flatMap { $0 === paneModel ? nil : workspace.pane(for: $0.handle)?.paneKey }

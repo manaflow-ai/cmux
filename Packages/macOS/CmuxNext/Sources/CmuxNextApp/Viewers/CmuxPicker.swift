@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextPages
 import CmuxNextPalette
 import UniformTypeIdentifiers
 

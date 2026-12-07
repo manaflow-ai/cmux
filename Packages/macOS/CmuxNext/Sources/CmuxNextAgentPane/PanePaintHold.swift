@@ -39,6 +39,13 @@ public protocol PanePaintHoldUnseen: AnyObject {
     func drawUnseenForPaintHold() -> Bool
     /// The hold ended: back in place, in the caller's transaction.
     func endDrawingUnseen()
+    /// The hold handed off / cancelled and this incoming view is being discarded (never shown):
+    /// clear unseen/move state without flashing the page back on screen.
+    func cancelDrawingUnseen()
+}
+
+extension PanePaintHoldUnseen {
+    public func cancelDrawingUnseen() { endDrawingUnseen() }
 }
 
 /// A page tab's view: its page's placement draws it out of sight for a hold (``PageUnseenPlacement``).
@@ -82,19 +89,24 @@ public final class PanePaintHold {
     /// How often the screen showing a host draws; a test sets its own.
     public var displayFramesPerSecond: @MainActor (NSView) -> Int = { PanePaintHold.framesPerSecond(of: $0) }
 
-    private weak var outgoing: NSView?
-    private weak var incoming: NSView?
-    private var token: UInt64 = 0
-    private var holding = false
-    private var release: ((NSView) -> Void)?
-    private var ended: (() -> Void)?
-    private var deadline: DemandTimer
+    weak var outgoing: NSView?
+    weak var incoming: NSView?
+    var token: UInt64 = 0
+    var holding = false
+    var isEnding = false
+    /// True while `end(..., releasesOutgoing: false)` is running from `willRemoveSubview`.
+    public private(set) var isEndingFromRemoval = false
+    var release: ((NSView) -> Void)?
+    var ended: (() -> Void)?
+    var deadline: DemandTimer
     /// Where the outgoing view shows in the container (``begin(outgoing:incoming:in:keepingPlaceIn:release:ended:)``).
     private var place: KeptPlace?
     /// Work that waits for the kept view to stop showing (``afterHold(of:_:)``); it outlives a hand-off to the next hold.
-    private var afterEnd: [() -> Void] = []
+    var afterEnd: [() -> Void] = []
     /// Brings back the incoming view that draws out of sight for this hold (``PanePaintHoldUnseen``).
-    private var unseen: (() -> Void)?
+    var unseen: (() -> Void)?
+    /// Discards the unseen incoming view on `handOff` / `cancel` without flashing it back on screen.
+    var cancelUnseenAction: (() -> Void)?
     #if DEBUG || CMUX_BENCH_HOOKS
     /// Bench and DEBUG builds: takes one line per hold's begin and end (a pane's hold writes them to the app's input
     /// journal, `debug.journal`), so a run says how long each hold kept the view before it and whether it ended with
@@ -105,10 +117,13 @@ public final class PanePaintHold {
     #endif
 
     /// The incoming view that drew out of sight is back in place.
-    private func showUnseen() {
-        let back = unseen
-        unseen = nil
-        back?()
+    func showUnseen() {
+        let back = unseen; unseen = nil; cancelUnseenAction = nil; back?()
+    }
+
+    /// Discards the unseen incoming view without putting it back on screen.
+    func cancelUnseen() {
+        let cancel = cancelUnseenAction; unseen = nil; cancelUnseenAction = nil; cancel?()
     }
 
     private struct KeptPlace {
@@ -140,9 +155,11 @@ public final class PanePaintHold {
     }
 
     /// Whether `view` replacing `hosted` waits for its first frame. Content
-    /// that hid itself when withdrawn (an internal page) has nothing to keep.
+    /// that hid itself when withdrawn (an internal page) or reports no live
+    /// paint-hold content (a blank/closed browser chrome) has nothing to keep.
     public static func holds(_ view: NSView?, replacing hosted: NSView?) -> Bool {
         guard let hosted, let view, hosted !== view, !hosted.isHidden else { return false }
+        if let check = hosted as? any PanePaintHoldContentChecking, !check.hasPaintHoldContent { return false }
         return (view as? PaneFirstPaintGated)?.awaitsFirstPaint == true
     }
 
@@ -171,6 +188,7 @@ public final class PanePaintHold {
         // inside a larger view that a hold keeps unseen (a workspace) stays hidden in place, as before.
         if let content = incoming as? any PanePaintHoldUnseen, content.drawUnseenForPaintHold() {
             unseen = { [weak content] in content?.endDrawingUnseen() }
+            cancelUnseenAction = { [weak content] in content?.cancelDrawingUnseen() }
         }
         PageWebView.syncChromiumVisibility(in: incoming)
         #if DEBUG || CMUX_BENCH_HOOKS
@@ -178,6 +196,7 @@ public final class PanePaintHold {
         journalBegin(incoming, gated)
         #endif
         gated.whenFirstPainted { [weak self] in self?.end(token) }
+        guard holding, self.token == token else { return }
         // A later hold replaces this deadline; the token keeps it to its own hold. A hand-off to the next swap starts the
         // next one's own limit: a run of swaps faster than the limit keeps one view on screen and never shows the views it
         // passes over (ending holds mid-burst showed each one and started a new hold on it, cmux#44329).
@@ -227,15 +246,6 @@ public final class PanePaintHold {
         for subview in host.subviews where !subview.isHidden && eligible(subview) && subview !== content && subview !== kept { retire(subview) }
     }
 
-    /// Runs `body` when `view`, which this hold keeps on screen, stops showing (the incoming view showed); false when
-    /// this hold keeps no such view and the caller goes on now. A kept workspace closed meanwhile is torn down then,
-    /// not under the incoming one that has not painted (an empty frame until it did).
-    public func afterHold(of view: NSView, _ body: @escaping () -> Void) -> Bool {
-        guard kept === view else { return false }
-        afterEnd.append(body)
-        return true
-    }
-
     /// A newer swap that waits too takes over: the incoming view, which never
     /// showed, leaves through `remove`, and ``kept`` stays on screen for the
     /// next hold (no empty frame between two pages that have not painted).
@@ -245,7 +255,7 @@ public final class PanePaintHold {
         deadline.cancel()
         release = nil
         ended = nil
-        showUnseen()
+        cancelUnseen()
         if let incoming {
             remove(incoming)
             // Page views are reused: one shown later must not stay invisible.
@@ -269,22 +279,17 @@ public final class PanePaintHold {
         return true
     }
 
-    /// Cancels an active hold on teardown without invoking callbacks, freeing timers and view refs.
-    public func cancel() {
-        token &+= 1; holding = false; deadline.cancel()
-        release = nil; ended = nil; afterEnd = []
-        releasePlace(); showUnseen()
-        #if DEBUG || CMUX_BENCH_HOOKS
-        journalEnd("cancel", incoming: incoming)
-        #endif
-        incoming?.alphaValue = 1; outgoing = nil; incoming = nil
-    }
-
     /// Ends the hold (only hold `token`, when given): the outgoing view goes
     /// and the incoming one shows, in one frame.
-    public func end(_ token: UInt64? = nil) {
+    public func end(_ token: UInt64? = nil, releasesOutgoing: Bool = true) {
         guard holding, token == nil || self.token == token else { return }
         holding = false
+        isEnding = true
+        isEndingFromRemoval = !releasesOutgoing
+        defer {
+            isEnding = false
+            isEndingFromRemoval = false
+        }
         deadline.cancel()
         let release = release
         let ended = ended
@@ -292,13 +297,13 @@ public final class PanePaintHold {
         self.ended = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        releasePlace()
-        if let outgoing { release?(outgoing) }
+        releasePlace(restoreAutoresizing: releasesOutgoing)
+        if releasesOutgoing, let outgoing { release?(outgoing) }
         // Shown first: a page back from out of sight never lies in place under a clear view (hidden to Chromium).
         showUnseen()
         incoming?.alphaValue = 1
         if let incoming { PageWebView.syncChromiumVisibility(in: incoming) }
-        if let outgoing { PageWebView.syncChromiumVisibility(in: outgoing) }
+        if releasesOutgoing, let outgoing { PageWebView.syncChromiumVisibility(in: outgoing) }
         ended?()
         // The kept view stopped showing in this transaction: what waited for that (a teardown) goes in it too.
         let after = afterEnd
@@ -327,7 +332,7 @@ public final class PanePaintHold {
     /// incoming view had painted when it went (0: the limit, or a newer swap, ended it first). A hold that ended
     /// before the paint writes `paint-hold late-paint … ms_after_end=N` when the view paints: how long the pane showed
     /// a view that had drawn nothing.
-    private func journalEnd(_ how: String, incoming: NSView?) {
+    func journalEnd(_ how: String, incoming: NSView?) {
         guard let journalled else { return }
         self.journalled = nil
         guard let journal else { return }
@@ -372,10 +377,10 @@ public final class PanePaintHold {
     }
 
     /// The kept view resizes with its host again.
-    private func releasePlace() {
+    func releasePlace(restoreAutoresizing: Bool = true) {
         guard let kept = place else { return }
         place = nil
-        kept.view?.autoresizingMask = kept.autoresizingMask
+        if restoreAutoresizing { kept.view?.autoresizingMask = kept.autoresizingMask }
     }
 }
 
@@ -424,36 +429,9 @@ public struct DrawnPages {
     }
 }
 
-extension NSView {
-    /// Neither it nor an ancestor is fully transparent. A view a hold keeps unseen (``PanePaintHold``, on it or on
-    /// its whole workspace) shows in one frame when the hold ends, so nothing it starts then is seen half done.
-    public var isOpaqueUpToItsWindow: Bool {
-        sequence(first: self, next: \.superview).allSatisfy { $0.alphaValue > 0 }
-    }
-}
-
-extension AgentPaneView {
-    /// Its page drew no frame yet (``PaneFirstPaintGated/neverPainted``); a redraw at a new size is not this.
-    public var neverPainted: Bool { !model.hasPainted && !(model.newTab != nil && model.hasBootPainted) }
-    /// A hold's short limit passed before it painted: its pane draws its picture under it (``drawsLastPage``), true when
-    /// one shows. False for a chat with none (a brand-new one): the hold keeps what it showed for it.
-    public func standInUntilPainted() -> Bool {
-        model.hasPainted || (model.newTab != nil && model.hasBootPainted) || drawsLastPage?() == true
-    }
-}
-
 /// A container whose ``PanePaintHold`` may keep a view it swapped out on screen until the incoming view paints (the
 /// window's content area).
 @MainActor
 public protocol PaintHoldHosting: AnyObject {
     var paintHold: PanePaintHold { get }
-}
-
-extension NSView {
-    /// Defers `body` while a container's hold keeps this view on screen: it runs when the hold ends, in that frame.
-    /// False when no hold keeps it (run it now).
-    public func deferredPastPaintHold(_ body: @escaping () -> Void) -> Bool {
-        let holds = sequence(first: self, next: { $0.superview }).dropFirst().lazy.compactMap { ($0 as? PaintHoldHosting)?.paintHold }
-        return holds.contains { $0.afterHold(of: self, body) }
-    }
 }

@@ -75,6 +75,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
     var elsewhereNotice: (key: String, view: TabShownElsewhereView)?
     var takesHere: String?
     var leftEmptyByMove = false // another pane took the shown tab's view (`surfaceWasDisplaced`): the next first visit shows now (`presentSelection`)
+    let holdReleases = PaneHoldReleaseQueue()
     private var windowController: WindowController? { view.window?.delegate as? WindowController }
     #if DEBUG
     private(set) var debugSnapshotRuns = 0 // this pane's strip maps (`structure()`), read by tests
@@ -129,7 +130,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         view.stripView.hoverCards = services.hoverCards
         view.stripView.onHoverTab = { [weak self] id in self?.noteHover(id) }
 
-        view.keepsClosedPage = { [weak services] in services?.newTabSpares.keepInWindow($0, leaving: $1) ?? false }; view.rowField.makeOwnRow = { [weak self] in self.map(NewTabPage.makeOwnOmnibarRow(in:)) }; view.rowField.onHideOwnRow = { [weak self] row in if let self { NewTabPage.hideOwnOmnibarRow(row, in: self) } } // the pane's own address field row, for a tab with none (`OmnibarPlacement.compact`)
+        view.keepsClosedPage = { [weak services] in services?.newTabSpares.keepInWindow($0, leaving: $1) ?? false }; view.onHoldRelease = { [weak self] in self?.holdsRelease(of: $0, $1) ?? false }; view.rowField.makeOwnRow = { [weak self] in self.map(NewTabPage.makeOwnOmnibarRow(in:)) }; view.rowField.onHideOwnRow = { [weak self] row in if let self { NewTabPage.hideOwnOmnibarRow(row, in: self) } } // the pane's own address field row, for a tab with none (`OmnibarPlacement.compact`)
         view.onResize = { [weak services, weak paneView = view] in
             services?.surfaceInvariant.noteChange()
             services?.newTabSpares.paneLayoutDidChange(in: paneView?.window) // the parked New Tab spare draws the context Cmd-T gives
@@ -148,18 +149,18 @@ final class PaneController: SurfacePresenter, PresentablePane {
         observation?.cancel()
         hoverLoad.cancel()
         tabItems.cancelAll()
-        services.presentation.cancel(self); view.paintHold.cancel()
+        holdReleases.awaitingDaemonPaneClose = false; holdReleases.heldOutgoingKeyForPendingBrowser = nil; view.onHoldRelease = nil
+        let closingKey = currentTabKey; currentTabKey = nil
+        services.presentation.cancel(self); services.cache.removePresenter(self)
+        if !isSuspended { isSuspended = true; stoppedDrawing(closingKey) } // it draws no more
+        view.paintHold.cancel(drainDeferred: true); holdReleases.drainAll()
         launchFrames.withdrawAhead(in: view.contentHost)
-        // No-op for a tab that moved to another pane: its new pane owns it.
-        services.cache.removePresenter(self)
         if guestTerminal != nil { view.detachContent(parks: false); dropGuestTerminal() }
-        if !isSuspended { isSuspended = true; stoppedDrawing(currentTabKey) } // it draws no more
         services.cache.hibernation?.paneDidGo(ObjectIdentifier(self))
         // Page tabs of panes the live tree no longer lists close now
         // rather than at the store's next observation; a workspace switch or
         // a layout move keeps the pane listed, so its tabs stay.
         services.closeGoneLocalTabs(in: daemon.store)
-        currentTabKey = nil
         DebugTabSwitch.forget(self)
         view.dropParked(keepsClosed: true)
         view.detachContent(keepsClosed: true)
@@ -456,6 +457,8 @@ final class PaneController: SurfacePresenter, PresentablePane {
         // A stale strip takes its record first, as `select` does: its selection can name a tab the record dropped (a new chat's provisional tab, just replaced), and showing that hid the chat until the strip's apply a turn later (SPLIT OPEN CHAT).
         if stripIsStale, workspace?.isApplying != true { syncStripFromStore(); services.presentation.cancel(self); if stripIsStale { return } } // this call shows it: a show that apply queued would stay in a draining scheduler; still stale: the layout removed this pane
         let key = stripModel.selectedID?.rawValue, shownBefore = currentTabKey, rowBefore = AgentPaneView.omnibarRow(of: view.content) // the omnibar row that shows now, for the morph to the next one
+        if key == nil, holdReleases.awaitingDaemonPaneClose, view.content != nil { return }
+        if key != nil { holdReleases.awaitingDaemonPaneClose = false }; if let key, key == shownBefore, stripModel.tab(StripTabID(key)) != nil { holdReleases.clearPending(for: key) }
         // Before withdrawing this pane or rebinding Chromium's window: the source may still need
         // the moving view while its cold replacement waits for the shared presentation budget.
         if let key, key != takesHere, !(isGuestView && pane.tabs.first(where: { $0.id == key })?.kind == .pty),
@@ -494,7 +497,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
             let live = key.flatMap { services.cache.browsers[$0] } ?? entry // re-read if `present` restored a hibernated WebKit tab synchronously
             presented = .browser(live)
             (live.tab as? CEFTab)?.willShow(inPane: ChromiumNewTabNow.paneID(of: self))
-            _ = BenchSpans.measure("switch.bindChrome") { view.browserChrome.bind(live.tab, state: live.state) }
+            let chrome = BenchSpans.measure("switch.bindChrome") { view.browserChrome.bind(live.tab, state: live.state) }; chrome.deferRelease = { [weak chrome] in chrome?.deferredPastPaintHold($0) ?? false }
         }
         let morph = AgentPaneView.showOmnibarRow(presented, key: key, after: rowBefore, machine: daemon.machineID, services: services)
         DebugTabSwitch.mark(self, "content"); if let presented { DebugTabSwitch.kind(self, presented.kind.rawValue) }
@@ -502,12 +505,9 @@ final class PaneController: SurfacePresenter, PresentablePane {
         view.stripView.activeTabSiteChromeARGB = pendingBrowser ? nil : (presented?.view as? BrowserChromeView)?.activeSiteChromeARGB
         if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel() } }
         DebugTabSwitch.mark(self, "stripSync")
-        // Pending browser stand-in (cold Chromium or WebKit): keep the pane's toolbar row with an empty address instead of going bare.
-        if pendingBrowser, let chrome = view.browserChrome.chrome {
-            chrome.awaitNewTab(); if view.content !== chrome { _ = view.show(chrome) }
-        } else { BenchSpans.measure("switch.view") { _ = view.show(presented?.view) } }
-        if let shownBefore { services.cache.owedHides.settle(shownBefore, while: { [weak view] in view.map { $0.paintHold.kept != nil && $0.paintHold.kept === $0.browserChrome.chrome } ?? false }) { hide in view.browserChrome.chrome.map { view.paintHold.afterHold(of: $0, hide) } ?? false } } // the hold keeps the chrome: its page goes when the chrome does, not before (the toolbar over an emptied page), through a run of switches that hands the hold on too; else in this turn, as before
-        CATransaction.commit()
+        let keptOutgoing = holdReleases.showPendingBrowserOrContent(isPendingBrowser: pendingBrowser, displayedView: view.content, shownBefore: shownBefore, showAwaitingChrome: { PaneHoldReleaseBridge.showAwaitingBrowserChrome(in: self) }, showRegular: { BenchSpans.measure("switch.view") { _ = view.show(presented?.view) } })
+        if let shownBefore { services.cache.owedHides.settle(shownBefore, while: { [weak view] in view.map { $0.paintHold.kept != nil && $0.paintHold.kept === $0.browserChrome.chrome } ?? false }) { hide in (view.browserChrome.chrome.map { view.paintHold.afterHold(of: $0, hide) } ?? false) || (keptOutgoing && view.content === view.browserChrome.chrome && { holdReleases.deferRelease(for: shownBefore, hide); return true }()) } }; CATransaction.commit()
+        holdReleases.finishShowSelected(keptOutgoing: keptOutgoing, key: key, shownBefore: shownBefore, keepBrowserVisible: { PaneHoldReleaseBridge.keepHeldBrowserVisible(in: self, shownBefore: shownBefore, nextKey: key, keptOutgoing: keptOutgoing) }, drainPending: { PaneHoldReleaseBridge.drainPendingReleases(for: $0, in: self) })
         morph?.run(in: view); showTerminalHistoryLink(in: presented) // the morph once the next row is in the pane
         dropGuestTerminal(keeping: key); syncGuestTerminal() // the first after its view left the pane
         if shownBefore != key { stoppedDrawing(shownBefore) }
@@ -534,7 +534,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
     func letGo(_ key: String, parks: Bool) {
         guard currentTabKey == key else { return }
         currentTabKey = nil
-        view.detachContent(parks: parks)
+        view.detachContent(parks: parks); PaneHoldReleaseBridge.drainPendingReleases(for: key, in: self)
         services.surfaceInvariant.noteChange()
         windowController?.revalidatePagePresentation() // a page that had the screen moved away
     }

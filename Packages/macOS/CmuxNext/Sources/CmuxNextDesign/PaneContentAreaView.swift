@@ -21,6 +21,9 @@ import QuartzCore
 public final class PaneContentAreaView: NSView {
     /// The Chromium hosts inside this area that read its clip.
     public let chromeClipReaders = FrameNoticeReaders()
+    /// Notified synchronously before any subview leaves this area (used by `PanePaintHold`
+    /// so an unexpectedly removed outgoing view never leaves an incoming view invisible).
+    public var onWillRemoveSubview: ((NSView) -> Void)?
     private weak var chromeClipRoot: NSView?
     private var chromeClipCard: CGRect?
     private var chromeClipRadius: CGFloat = 0
@@ -294,6 +297,7 @@ public final class PaneContentAreaView: NSView {
     /// A container that leaves during a hold (a tab moved to another pane) hears no more of it.
     public override func willRemoveSubview(_ subview: NSView) {
         super.willRemoveSubview(subview)
+        onWillRemoveSubview?(subview)
         guard handed.remove(ObjectIdentifier(subview)) != nil, let follower = subview as? any PaneMotionHoldFollowing else { return }
         follower.followPaneMotion(nil, heldSize: nil)
     }
