@@ -62,7 +62,7 @@ pub fn is_live_row(row: &Value) -> bool {
 }
 
 /// `found` with live sessions before dead ones and this machine's before a peer's, otherwise in
-/// the order they came (`acpmux resolve chief` listed air-blue's offline Chief first).
+/// the order they came (`acpmux resolve chief` listed peer-a's offline Chief first).
 pub fn prefer_live_local(mut found: Vec<&Value>) -> Vec<&Value> {
     found.sort_by_key(|r| (!is_live_row(r), r["peer"].as_str().is_some()));
     found
@@ -89,9 +89,9 @@ mod tests {
 
     fn rows() -> Vec<Value> {
         vec![
-            json!({"sessionId": "a", "name": "air-blue/chief", "peer": "air-blue",
+            json!({"sessionId": "a", "name": "peer-a/chief", "peer": "peer-a",
                    "peerState": "offline", "stale": true, "harness": "chief"}),
-            json!({"sessionId": "b", "name": "cmux33/chief", "peer": "cmux33",
+            json!({"sessionId": "b", "name": "peer-b/chief", "peer": "peer-b",
                    "peerState": "connected", "harness": "chief"}),
             json!({"sessionId": "c", "name": "chief", "harness": "chief", "status": "ready",
                    "cwd": "/h/default/optchat/session"}),
@@ -108,7 +108,7 @@ mod tests {
             "optchat-6b68ac4a-1128",
             "optchat-compact-x",
             "optchat-sub-home-a1",
-            "cosmic-gray/optchat-6b68ac4a-1",
+            "this-mac/optchat-6b68ac4a-1",
         ] {
             assert!(is_turn_name(n), "{n}");
         }
