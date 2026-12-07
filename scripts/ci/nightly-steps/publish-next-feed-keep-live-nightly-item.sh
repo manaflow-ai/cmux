@@ -9,5 +9,5 @@
 # secondary rate-limit backoff (runs 40357982361, 40376320918). The GitHub release copy,
 # its aliases, metadata and tag follow in publish-nightly-next-github, which never holds
 # the feed. Same bytes, so the item's EdDSA signature is unchanged.
-read -r -a feeds <<<"$NIGHTLY_FEEDS"
+read -r -a feeds < <(printf '%s\n' "$NIGHTLY_FEEDS")
 bash .publish-tooling/scripts/ci/nightly-steps/publish-next-feed-keep-nightly.sh "${feeds[@]/#/nightly-out/}"

@@ -158,9 +158,54 @@ fn a_plain_folder_handback_never_resurrects_or_overwrites() {
     let Folder::Plain(copy) = folder::read(&cloud, u64::MAX).unwrap() else { panic!("a tar") };
     let cwd = Cwd::Folder { tar: vec![] };
     let placed = place(&laptop, false, &cwd, &copy.tar, &[], "chat-2");
-    // A snapshot of a plain folder cannot say what to delete, so it is not laid over a folder.
-    assert!(placed.is_err(), "a plain folder is blocked, not overlaid");
+    // A snapshot of a plain folder cannot say what to delete, so it is not laid over a folder:
+    // the folder here stays as it is, and the import still succeeds so the chat comes home.
+    assert_eq!(placed, Ok(()), "a plain folder's handback comes home");
     assert_eq!(std::fs::read(laptop.join("keep.txt")).unwrap(), b"keep, edited on the laptop\n");
+    assert_eq!(std::fs::read(laptop.join("gone.txt")).unwrap(), b"gone\n");
+    // The Cloud's copy is beside it, whole: nothing the Cloud did is lost.
+    let aside = root.path().join("laptop.cloud-chat-2");
+    assert_eq!(std::fs::read(aside.join("keep.txt")).unwrap(), b"keep\n");
+    assert!(!aside.join("gone.txt").exists(), "the Cloud deleted gone.txt");
+    let mut names = siblings(&laptop);
+    names.sort();
+    assert_eq!(names, vec!["cloud".to_owned(), "laptop.cloud-chat-2".to_owned()]);
+}
+
+/// A chat stuck "coming back" retries its import with backoff: the retry of the same import
+/// finds the copy it set aside and is done, and leaves no half-made folder behind.
+#[test]
+fn a_plain_folder_handback_retried_is_done_once() {
+    let root = tempfile::tempdir().unwrap();
+    let cloud = root.path().join("cloud");
+    let laptop = root.path().join("laptop");
+    write(&cloud.join("a.txt"), b"a by the cloud\n", 0o644);
+    write(&laptop.join("a.txt"), b"a by the laptop\n", 0o644);
+    let Folder::Plain(copy) = folder::read(&cloud, u64::MAX).unwrap() else { panic!("a tar") };
+    let cwd = Cwd::Folder { tar: vec![] };
+    for _ in 0..3 {
+        assert_eq!(place(&laptop, false, &cwd, &copy.tar, &[], "chat-7-4"), Ok(()));
+    }
+    assert_eq!(std::fs::read(laptop.join("a.txt")).unwrap(), b"a by the laptop\n");
+    let aside = root.path().join("laptop.cloud-chat-7-4");
+    assert_eq!(std::fs::read(aside.join("a.txt")).unwrap(), b"a by the cloud\n");
+    let mut names = siblings(&laptop);
+    names.sort();
+    assert_eq!(names, vec!["cloud".to_owned(), "laptop.cloud-chat-7-4".to_owned()]);
+}
+
+/// A label that would put the Cloud's copy somewhere else than beside the folder is refused,
+/// and nothing is made.
+#[test]
+fn a_label_that_is_no_file_name_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let laptop = root.path().join("laptop");
+    write(&laptop.join("a.txt"), b"a\n", 0o644);
+    let cwd = Cwd::Folder { tar: vec![] };
+    for label in ["../x", "a/b", "-x", ""] {
+        assert!(place(&laptop, false, &cwd, &[], &[], label).is_err(), "{label:?}");
+    }
+    assert!(siblings(&laptop).is_empty());
 }
 
 /// What is beside `dir` in its parent, but `dir` itself.
@@ -238,4 +283,18 @@ fn a_new_folder_is_never_laid_over_one_with_files() {
     assert!(place(&into, true, &cwd, &[], &[], "chat-1").is_err());
     assert_eq!(std::fs::read(into.join("someone.txt")).unwrap(), b"theirs\n");
     assert_eq!(siblings(&into), Vec::<String>::new());
+}
+
+/// A plain folder past the cap is `TooLarge` from the walk itself, before every file under it is
+/// listed (`export/folder.rs` `walk`): a home folder that is no repository was walked whole on
+/// every retry (a NIGHTLY, 2026-12-03). The cap still lets a folder under it through whole.
+#[test]
+fn a_plain_folder_past_the_cap_stops_the_walk() {
+    let root = tempfile::tempdir().unwrap();
+    for (name, bytes) in [("a/one.txt", 600usize), ("b/two.txt", 600), ("c/three.txt", 600)] {
+        write(&root.path().join(name), &vec![b'x'; bytes], 0o644);
+    }
+    let error = folder::read(root.path(), 1000).expect_err("past the cap");
+    assert!(error.downcast_ref::<folder::TooLarge>().is_some(), "{error:#}");
+    let Folder::Plain(_) = folder::read(root.path(), 1800).unwrap() else { panic!("a tar") };
 }

@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 
 use cmux_auto_session::AutoCloud;
-use cmux_auto_session::holder::{Change, Chat, ImportReason, Side, State};
+use cmux_auto_session::holder::{Change, Chat, CopyState, ImportReason, Side, State};
 use cmux_auto_session::wire::{self, Blocked, Holder, MoveTo, OpenTool, SessionView};
 
 use super::Reply;
@@ -235,6 +235,14 @@ impl<C: AutoCloud + 'static> Loop<C> {
             self.chats.remove(id);
         }
     }
+}
+
+/// Whether a tick sends the chat's copy again: the last one did not get there and is not past
+/// the cap, and the person has not closed the chat. Nothing runs in a closed chat, so its folder
+/// is copied again only once a turn opens it: a stopped chat whose copy kept failing was
+/// copied every 10 s until Auto was switched off (NIGHTLY, 2026-12-03).
+pub(super) fn copy_again(chat: &Chat, closed: bool) -> bool {
+    chat.copy == CopyState::Failed && !chat.too_large && !closed
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

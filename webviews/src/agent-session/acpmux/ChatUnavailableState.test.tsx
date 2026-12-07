@@ -91,7 +91,7 @@ test("an offline chat shows nothing until the drop has lasted past the threshold
 });
 
 test("a machine whose link dropped says nothing for 10 s, acpmux's own redial, then Offline once", async () => {
-  // Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up". Before, the state
+  // Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet". Before, the state
   // showed 1.5 s into any drop, which a redial after a dead ssh link (6 s to notice, then a login)
   // always outlasts.
   jest.useFakeTimers();

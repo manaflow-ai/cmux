@@ -13,10 +13,12 @@ SOURCE = open(os.path.join(HERE, "..", "graceful-swap-fleet.py"), encoding="utf-
 def methods():
     tree = ast.parse(SOURCE)
     markers = next(n for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "MARKERS")
-    fns = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name in ("no_change_cause", "marker_dom")]
+    fns = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name in ("no_change_cause", "marker_dom", "recorder_after")]
     scope = {"log": lambda text: None}
     exec(compile(ast.Module(body=[markers, *fns], type_ignores=[]), "graceful-swap-fleet.py", "exec"), scope)
-    return type("Fleet", (), {"no_change_cause": scope["no_change_cause"], "marker_dom": scope["marker_dom"]})
+    fleet = type("Fleet", (), {"no_change_cause": scope["no_change_cause"], "marker_dom": scope["marker_dom"]})
+    fleet.recorder_after = staticmethod(scope["recorder_after"])
+    return fleet
 
 
 class Fake(methods()):
@@ -63,6 +65,40 @@ class MarkerCause(unittest.TestCase):
         fleet = Fake({"a": "", "b": ""})
         self.assertEqual(fleet.marker_dom("settings"), {})
         self.assertNotIn("marker", fleet.no_change_cause("settings", 0).split("watched region")[1])
+
+
+class NoFrameAfterSave(unittest.TestCase):
+    """Step 6a6776353c48 (cmux20-bench, 2026-12-03): a 4.08 s film whose 82 frames all came before the save, every region
+    frames_after_trigger 0, both chats' DOM with the marker; the cause said "drew out of the watched rect"."""
+
+    def film(self, after=0):
+        region = {"frames_after_trigger": after, "first_change_ms": None}
+        rows = [[100.0 + i * 0.05, "complete", True] for i in range(82)] + [[110.0, "idle", False]]
+        recorder = Fake.recorder_after(rows, 100.0, 105.5, {"complete": 82, "idle": 1, "stopped_by": "", "x": 1})
+        return {"regions": {"focused": region, "unfocused": dict(region)}, "video": {"seconds": 4.08},
+                "recorder": recorder}
+
+    def test_recorder_after_counts_the_frames_from_the_save_on(self):
+        rec = self.film()["recorder"]
+        self.assertEqual(rec["after_save"], {"complete": 0, "idle": 1, "other": 0})
+        self.assertEqual(rec["save_at_s"], 5.5)
+        self.assertEqual(rec["last_movie_frame_s"], 4.05)
+        self.assertEqual(rec["counts"], {"complete": 82, "idle": 1, "stopped_by": ""})
+
+    def test_names_the_film_not_the_rect_and_fits_the_cron_note(self):
+        fleet = Fake({"a": "GT m1 NormalGSW", "b": "GT m1 NormalGSW"}, rows=3)
+        cause = fleet.no_change_cause("composer", 0, self.film())
+        self.assertTrue(cause.startswith("the film has no frame after the save"), cause)
+        # perf-cron.py keeps 200 characters of a part's why, after "composer: ": the counts must be in them
+        self.assertIn("0 complete, 1 idle", cause[:180])
+        self.assertIn("save at 5.5 s, last movie frame 4.05 s", cause)
+        self.assertIn("GSW marker in the DOM of chat-a,b", cause)
+        self.assertNotIn("watched rect", cause)
+        self.assertEqual(fleet.results["latency"]["composer-cause"]["recorder"]["after_save"]["complete"], 0)
+
+    def test_a_film_with_frames_after_the_save_keeps_the_rect_cause(self):
+        fleet = Fake({"a": "GT m1 NormalGSW", "b": "GT m1 Normal"})
+        self.assertIn("holds the GSW marker in chat-a", fleet.no_change_cause("composer", 0, self.film(after=40)))
 
 
 if __name__ == "__main__":
