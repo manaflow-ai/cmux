@@ -68,7 +68,7 @@ struct PersonalChoiceReadersWakeTests {
     }
 
     /// Counts the readers a change wakes: each reader is armed once, and fires at most once.
-    final class Wakes: @unchecked Sendable {
+    nonisolated final class Wakes: @unchecked Sendable {
         private let lock = NSLock()
         private var fired: [String: Int] = [:]
         func fire(_ reader: String) { lock.withLock { fired[reader, default: 0] += 1 } }
@@ -149,13 +149,13 @@ struct PersonalChoiceReadersWakeTests {
 
         // A group change of one workspace no reader shows.
         let grouped = measure("group change", {
-            apply(Self.rows(workspaces) { if $0.workspaceKey.rawValue == Self.key(workspaces - 1) { $0.group = WorkspaceGroupID(rawValue: "g1") } })
+            apply(Self.rows(workspaces, edit: { if $0.workspaceKey.rawValue == Self.key(workspaces - 1) { $0.group = WorkspaceGroupID(rawValue: "g1") } }))
         }, undo: { apply(base) })
         #expect(grouped.now.total == 0, "a group change of a hidden workspace woke \(grouped.now.total) readers")
 
         // One workspace's theme: the theme observation once, and that workspace's own tab item.
         let themed = measure("theme of one workspace", {
-            apply(Self.rows(workspaces) { if $0.workspaceKey.rawValue == Self.key(5) { $0.theme = "Nord" } })
+            apply(Self.rows(workspaces, edit: { if $0.workspaceKey.rawValue == Self.key(5) { $0.theme = "Nord" } }))
         }, undo: { apply(base) })
         #expect(themed.now.count("theme") == 1, "a theme change woke the theme observation \(themed.now.count("theme")) times")
         #expect(themed.now.count("tab") <= 1, "a theme change woke \(themed.now.count("tab")) tab items")
@@ -163,7 +163,7 @@ struct PersonalChoiceReadersWakeTests {
 
         // One workspace's browser profile: its tab item only; the theme observation not at all.
         let profiled = measure("browser profile of one workspace", {
-            apply(Self.rows(workspaces) { if $0.workspaceKey.rawValue == Self.key(3) { $0.browserProfileID = BrowserProfileKey(rawValue: "work") } })
+            apply(Self.rows(workspaces, edit: { if $0.workspaceKey.rawValue == Self.key(3) { $0.browserProfileID = BrowserProfileKey(rawValue: "work") } }))
         }, undo: { apply(base) })
         #expect(profiled.now.count("tab") == 1, "one workspace's browser profile woke \(profiled.now.count("tab")) tab items")
         #expect(profiled.now.count("control") == 1, "the control showing that workspace did not wake (\(profiled.now.count("control")))")
@@ -197,13 +197,13 @@ struct PersonalChoiceReadersWakeTests {
         let id = store.workspaces[2].id
         themes.pending[.workspace(id)] = .some("Nord")
         #expect(themes.theme(.workspace(id)) == "Nord")
-        store.applyPersonal(Self.personal(revision: 2, rows: Self.rows(20) { if $0.workspaceKey.rawValue == id { $0.theme = "Nord" } }))
+        store.applyPersonal(Self.personal(revision: 2, rows: Self.rows(20, edit: { if $0.workspaceKey.rawValue == id { $0.theme = "Nord" } })))
         #expect(themes.theme(.workspace(id)) == "Nord")
         #expect(themes.pending[.workspace(id)] != nil, "a read dropped the pending theme")
         themes.settlePending()
         #expect(themes.pending[.workspace(id)] == nil, "the reported theme stayed pending")
         // Another client changes it later: the saved one shows.
-        store.applyPersonal(Self.personal(revision: 3, rows: Self.rows(20) { if $0.workspaceKey.rawValue == id { $0.theme = "Dracula" } }))
+        store.applyPersonal(Self.personal(revision: 3, rows: Self.rows(20, edit: { if $0.workspaceKey.rawValue == id { $0.theme = "Dracula" } })))
         #expect(themes.theme(.workspace(id)) == "Dracula")
     }
 }
