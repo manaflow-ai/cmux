@@ -17,6 +17,12 @@ const MAX_MANIFEST_BYTES: u64 = 1 << 20;
 #[cfg(unix)]
 const MAX_FILE_BYTES: u64 = 1 << 20;
 
+/// Restores `machine.env` values on `cmd` and materializes staged Cloud environment files into `cwd`.
+pub(crate) fn apply_with_machine_env(cmd: &mut tokio::process::Command, cwd: &Path) {
+    crate::login_env::restore_machine_tokio(cmd);
+    apply(cwd);
+}
+
 /// Applies any staged Cloud environment files into `cwd`'s project root under `$HOME/work`.
 /// Best-effort: returns silently when no manifest exists or `cwd` is outside `$HOME/work`.
 pub(crate) fn apply(cwd: &Path) {
@@ -222,5 +228,5 @@ fn write_file_safely(project_root: &Path, rel: &str, content: &[u8]) -> std::io:
 }
 
 #[cfg(all(test, unix))]
-#[path = "machine_files_tests.rs"]
+#[path = "machine_env_files_tests.rs"]
 mod tests;

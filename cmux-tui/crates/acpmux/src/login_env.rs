@@ -40,7 +40,6 @@ use serde::{Deserialize, Serialize};
 #[cfg(all(test, acpmux_tests_rest))]
 mod cmux_cli_tests;
 mod machine;
-mod machine_files;
 #[cfg(all(test, acpmux_tests_rest))]
 mod read_block_tests;
 mod watch;
@@ -1276,12 +1275,6 @@ pub(crate) fn overlay(
 /// This machine's delivered `machine.env` under `home`.
 pub(crate) fn machine_env_path(home: &std::path::Path) -> std::path::PathBuf {
     machine::path(home)
-}
-
-/// Materializes staged Cloud environment files (`~/.config/cmux/environment-files/`) into `cwd`'s
-/// project root under `$HOME/work` before a local child process starts.
-pub(crate) fn apply_environment_files(cwd: &std::path::Path) {
-    machine_files::apply(cwd);
 }
 
 /// Whether an env name may come from a person's or machine's declarations:
