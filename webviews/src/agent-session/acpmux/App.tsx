@@ -6195,7 +6195,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     liveChat: !!snapshot.liveChat,
     peerCopy: !!snapshot.peerCopy?.offline,
     autoSession: autoBanner !== null,
-    watching: !!snapshot.summary?.watching,
+    // A watched chat draws no banner (Leo 2026-12-07); only the take-over choice sits under the header.
+    watching: !!snapshot.summary?.watching && !!snapshot.liveTakeOver,
     handoffError: !reviewing && !!snapshot.handoff?.error,
   };
   const soloUnder = runsUnderTabRow(soloTab, underHeader);

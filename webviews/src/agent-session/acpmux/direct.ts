@@ -16630,20 +16630,6 @@ export class AcpmuxDirectClient {
       check();
     });
   }
-  /// Continue in New Chat, View Only's way on (Leo 2026-10-19: viewing never blocks starting a
-  /// session). Claude Code forks the watched conversation; Codex, unforkable while another app runs
-  /// it, starts a new chat in its folder. The watched chat and original stay unwritten.
-  async continueWatched(): Promise<void> {
-    const summary = this.summary?.sessionId === this.selectedSessionId ? this.summary : undefined;
-    const family = text(summary?.watching);
-    if (!summary || !family) return;
-    const agentSessionId = text(summary.agentSessionId);
-    if (family === "claude" && agentSessionId) {
-      await this.adoptChat({ harness: "claude", agentSessionId, ifLive: "fork" });
-      return;
-    }
-    await this.create(text(summary.harness), text(summary.cwd));
-  }
   /// Where click feedback goes (App.tsx: pane toasts, paneToasts.ts). Unset (a test, no pane): a
   /// transcript line.
   toastSink: ((text: string, kind?: "error") => void) | undefined;

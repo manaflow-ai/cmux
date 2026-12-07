@@ -26,7 +26,7 @@ export type AutoSessionBannerProps = {
 /// What an Auto chat says under its header (plans/cmux-next/auto-mode/UI-NOTES.md): where it runs
 /// when that is not this Mac, the one thing stopping Auto with its action, and the notice of changes
 /// this Mac made after the chat moved. It is drawn with the peer copy banner's and the watch banner's
-/// parts (PeerCopyBanner.tsx, WatchBanner.tsx), which already say a Cloud chat's machine is paused,
+/// parts (PeerCopyBanner.tsx), which already say a Cloud chat's machine is paused,
 /// starting or offline in this place; a chat this Mac runs draws nothing.
 export function AutoSessionBanner({
   auto,

@@ -95,7 +95,6 @@ import { SubagentClockContext } from "../subagents/subagentGroupModel";
 import { NewProjectUnsupported } from "../newtab/newProjectUnsupported";
 import { newWorktree, cloneRepository } from "../startFolderModel";
 import { LiveChatChoice } from "../LiveChatChoice";
-import { WatchBanner } from "../WatchBanner";
 import { HandoffReviewMessage } from "../handoff/ReviewMessage";
 import { withExtensionCommands, withToolCommands } from "../composer/extensionCommands";
 import { ReplayScreen } from "../replay/ReplayScreen";
@@ -1635,24 +1634,6 @@ export function drawPaneBody({
                   )}
                 />
                 {environmentCardNode}
-                {underHeader.watching &&
-                  snapshot.summary?.watching &&
-                  // A chat its terminal drives is a live view of the same session, not View Only.
-                  !snapshot.summary.terminal &&
-                  !snapshot.liveTakeOver && (
-                    <WatchBanner
-                      family={snapshot.summary.watching}
-                      bridged={snapshot.summary.bridged === true}
-                      held={snapshot.summary.held === true}
-                      onTakeOver={() => void directClient.current?.takeOver().catch(() => undefined)}
-                      // A conversation a terminal holds is this chat's own: it comes back, nothing forks from it.
-                      onContinue={
-                        snapshot.summary.held === true
-                          ? undefined
-                          : () => void directClient.current?.continueWatched().catch(() => undefined)
-                      }
-                    />
-                  )}
                 {underHeader.watching && snapshot.liveTakeOver && (
                   <LiveChatChoice
                     {...snapshot.liveTakeOver}

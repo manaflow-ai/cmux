@@ -426,7 +426,6 @@
 {"file":"agent-session/acpmux/turnChanges/TurnShotsPair.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/turnChanges/TurnShotsPair.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/uiPointer/uiPointer.css","kind":"own-shell","count":1}
-{"file":"agent-session/acpmux/WatchBanner.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/worktreeSetup.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/guest/GuestPage.tsx","kind":"raw-button","count":5}
 {"file":"agent-session/guest/OpenInApp.tsx","kind":"raw-button","count":1}

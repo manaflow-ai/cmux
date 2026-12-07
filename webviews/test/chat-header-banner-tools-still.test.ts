@@ -1,8 +1,8 @@
 // The header's top-right buttons stay put whatever shows at the top of the pane (Leo, 2026-11-23: "more often than
 // not unwilling to accept a banner at the top of a single ... line that gets cut off and also inadvertently shifts the
 // ... buttons on the top right down with it because they got ... glued in to the row. ... the ... buttons on the top
-// right NEED to be done right, especially when things are at compressed width panes."). Two banners: the line under
-// the header (WatchBanner here) and the connection warning that leads the tools in the pane's tab row
+// right NEED to be done right, especially when things are at compressed width panes."). A watched chat (another app's
+// session) draws no line under the header (Leo 2026-12-07), and the connection warning leads the tools in the pane's tab row
 // (ChatHeaderInlineStatus). The warning is a row accessory: it neither folds a button into the "..." nor raises the
 // tools' need, which is what the App's tab row weighs to keep the tools in the row or drop them to a line of their
 // own (PaneTabRowSharing.fitsTabRow). With no room it hides whole and the "..." carries a warning dot.
@@ -121,11 +121,12 @@ await requireBrowserLane("chat-header-banner-tools-still.test.ts", async () => {
       }
     });
 
-    test(`${width} px: the line under the header moves no button`, async () => {
+    test(`${width} px: a watched chat's header buttons sit where a plain chat's do`, async () => {
       const plain = await pane.open({ width, height: 500 });
       const banner = await watched.open({ width, height: 500 });
       try {
-        await banner.getByRole("button", { name: "Take Over" }).waitFor();
+        await banner.locator(".acpmux-handoff-header-tools .acpmux-header-more").waitFor();
+        expect(await banner.locator(".acpmux-watch-banner").count()).toBe(0);
         expect((await measure(banner)).buttons).toEqual((await measure(plain)).buttons);
       } finally {
         await plain.close();

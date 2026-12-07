@@ -1913,7 +1913,7 @@ export function drawPaneComposer({
             handle={composerRef}
             onUnplacedQuotes={composerUnplacedQuotes}
             // No prompt goes while a picked folder awaits the user's answer, or while the chat only shows
-            // a session another app runs (WatchBanner). The folder's trust question holds Send only for a
+            // a session another app runs (a watched chat). The folder's trust question holds Send only for a
             // remote chat and Start Agent (trustSendOff): a prompt under it waits in the pane
             // (trustHeld.ts), or goes now to a chat whose agent runs (trustPasses). A read in flight (`{}`)
             // holds nothing.

@@ -2,8 +2,8 @@
 // The header's top-right buttons with a banner and without, in 140, 280 and 480 px panes (Leo, 2026-11-23: "a banner
 // at the top of a single ... line that gets cut off and also inadvertently shifts the ... buttons on the top right
 // down with it because they got ... glued in to the row. ... the ... buttons on the top right NEED to be done right,
-// especially when things are at compressed width panes."). Two banners: the connection warning that leads the tools
-// in the pane's tab row (ChatHeaderInlineStatus) and the line under the header (WatchBanner). The warning is a row
+// especially when things are at compressed width panes."). The banner: the connection warning that leads the tools
+// in the pane's tab row (ChatHeaderInlineStatus). The warning is a row
 // accessory (tabRow.ts): it takes only the room the buttons leave and hides whole, the "..." carrying a dot, when
 // there is none; the buttons fold into the "..." by the pane's width alone. Each variant's buttons sit where the plain
 // variant's do at its width; test/chat-header-banner-tools-still.test.ts pins it in the real pane.
@@ -15,9 +15,8 @@ import { ChatHeaderInlineStatus } from "./ChatHeaderStatus";
 import { ChatHeaderTools } from "./ChatHeaderTools";
 import { PanelToggle } from "./PanelToggle";
 import { tabRowStyle, useTabRowTools, type TabRow } from "./tabRow";
-import { WatchBanner } from "../WatchBanner";
 
-type Props = { width: number; status?: string; banner?: boolean };
+type Props = { width: number; status?: string };
 
 const noop = () => undefined;
 const ROW: TabRow = { height: 40, trailingInset: 12 };
@@ -35,7 +34,7 @@ const SHORT = "Disconnected";
 const LONG =
   "Failed: acpmux on studio-mac stopped answering while the chat was mid-turn, and the reconnect was refused";
 
-function HeaderBannerTools({ width, status = "", banner = false }: Props) {
+function HeaderBannerTools({ width, status = "" }: Props) {
   const tools = useTabRowTools(ROW, noop);
   return (
     <div className="acpmux-stage" style={{ ...tabRowStyle(ROW), width, position: "relative", minHeight: 200 }}>
@@ -53,7 +52,6 @@ function HeaderBannerTools({ width, status = "", banner = false }: Props) {
           />
         </div>
       </header>
-      {banner && <WatchBanner family="claude" onTakeOver={noop} onContinue={noop} />}
     </div>
   );
 }
@@ -73,13 +71,13 @@ const variants: Record<string, { note: string; props: Props; play: Play }> = {};
 for (const width of [140, 280, 480]) {
   variants[`${width}-plain`] = { note: `${width} px pane, no banner.`, props: { width }, play: oneLine };
   variants[`${width}-banner`] = {
-    note: `${width} px pane: "${SHORT}" leads the buttons where there is room (else a dot on the "..."), the watch line under the header; no button moves.`,
-    props: { width, status: SHORT, banner: true },
+    note: `${width} px pane: "${SHORT}" leads the buttons where there is room (else a dot on the "..."); no button moves.`,
+    props: { width, status: SHORT },
     play: oneLine,
   };
   variants[`${width}-long-banner`] = {
     note: `${width} px pane, a long failure: cut to the room the buttons leave (its whole text in the tooltip), never folding or moving a button.`,
-    props: { width, status: LONG, banner: true },
+    props: { width, status: LONG },
     play: oneLine,
   };
 }
