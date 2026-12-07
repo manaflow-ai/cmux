@@ -4,6 +4,7 @@ import { visibleTo } from "./control.ts";
 import { snapshotMachine } from "./features/snapshot-hooks.ts";
 import type { FeatureCtx, RouteHandler, RouteRequest, Routes } from "./features/types.ts";
 import { Refused, refusalFields } from "./refusal.ts";
+import { startStats } from "./start-stats.ts";
 
 // Runtime-neutral HTTP layer: a route table and a dispatcher that take a Request and give a
 // Response. Bun.serve (server.ts) and a Worker's fetch both call `dispatch`.
@@ -40,6 +41,11 @@ export function coreRoutes(control: Control): Routes {
   return {
     "GET /v1/health": { public: true, handler: () => json({ ok: true }) },
     "GET /v1/me": (_r, rc) => json({ principal: rc.principal }),
+    // Start-path percentiles from the caller's chats' persisted marks, over `?hours=` (default 24, at most 720).
+    "GET /v1/stats/starts": (_r, rc) => {
+      const hours = Math.min(720, Math.max(1, Number(rc.url.searchParams.get("hours")) || 24));
+      return json(startStats(control.listThreads(rc.principal), Date.now() - hours * 3_600_000));
+    },
     "GET /v1/machines": (_r, rc) => json({ machines: control.listMachines(rc.principal) }),
     "POST /v1/machines": async (req, rc) => {
       const b = (await req.json().catch(() => ({}))) as { size?: MachineSize; name?: string };

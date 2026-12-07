@@ -95,6 +95,10 @@ export function controlSuite(name: string, boot: () => Promise<RuntimeUnderTest>
       expect((await api.machines()).find((m) => m.id === first.machineId)!.state).toBe("paused");
       const t = await api.startThread({ prompt: "Reply with exactly: b", machineId: first.machineId });
       expect(t.marks.path).toBe("resume");
+      // The ops read counts it from the persisted marks.
+      const stats = (await api.call("GET", "/v1/stats/starts?hours=1")) as { paths: Record<string, { starts: number; marks: { machine_ready?: { n: number } } }> };
+      expect(stats.paths.resume!.starts).toBeGreaterThanOrEqual(1);
+      expect(stats.paths.resume!.marks.machine_ready!.n).toBeGreaterThanOrEqual(1);
     });
 
     test("a fresh client gets snapshot (compacted) then live events, resumable with since", async () => {
