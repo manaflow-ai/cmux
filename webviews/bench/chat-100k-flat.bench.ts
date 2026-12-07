@@ -1,51 +1,54 @@
 // l10n-allow-file: bench fixture prompts and replies, not shipped UI.
 // A chat at any length costs what an empty one does (cmuxterm-hq goals/chats-flat-at-any-length.md: "A chat at 100k
-// rows, and 20 such chats open, costs at most 1.2x an empty chat in renderer CPU (idle and streaming), RSS ...").
-// Opens the production pane (vite build of the dev entry) in Chromium with --process-per-site (the app gives cmux-page
-// one renderer) on a stand-in acpmux, in separate launches:
-//   empty x1     one chat of one turn;
-//   long x1      one chat of ROWS transcript rows (ROWS/2 question+answer turns);
-//   empty xN     N (CHATS, default 20) one-turn chats, newest shown, rest hidden;
-//   long xN      N chats of ROWS rows, newest shown, rest hidden;
-//   grown x1/xN  one-turn chats that take ROWS rows live while open (GROW_BATCH records a frame), like a chat left
-//                open for days: an opened long chat loads only its newest page, so it can't show the cost of keeping
-//                every streamed record;
-// each measured once pages settle:
-//   idle         renderers' CPU (/proc/PID/stat utime+stime) over IDLE_S seconds, % of one core;
-//   streaming    same while the shown chat streams TPS chunks a second for STREAM_S seconds;
-//   renderer MB  renderers' Pss (/proc/PID/smaps_rollup) after a collection on every page;
-//   heap MB      JS heap then (Runtime.getHeapUsage); its ratios sit beside ratio_max, not in it.
+// rows, and 20 such chats open, costs at most 1.2x an empty chat in renderer CPU (idle and streaming), RSS ..."). It
+// opens the production pane (a vite build of the pane's dev entry) in Chromium with --process-per-site, as the app
+// gives cmux-page one renderer, on a stand-in acpmux, in four launches of their own:
+//   empty x1     one chat of one turn (the smallest chat that draws a reply);
+//   long x1      one chat of ROWS transcript rows (ROWS/2 turns: a question and its answer each);
+//   empty xN     N (CHATS, default 20) one-turn chats, the newest shown and the rest hidden;
+//   long xN      N chats of ROWS rows each, the newest shown and the rest hidden;
+//   grown x1/xN  one-turn chats that then take ROWS rows live while open (GROW_BATCH records a frame), as a chat that
+//                ran for days in an open tab does: an opened long chat loads only its newest page, so it cannot show
+//                what keeping every streamed record costs;
+// and in each, once the pages settle:
+//   idle         the renderers' CPU (/proc/PID/stat utime+stime) over IDLE_S seconds of nothing, as % of one core;
+//   streaming    the same while the shown chat streams a turn of TPS chunks a second for STREAM_S seconds;
+//   renderer MB  the renderers' proportional set size (/proc/PID/smaps_rollup Pss) after a collection on every page;
+//   heap MB      the JS heap those pages use then (Runtime.getHeapUsage), its ratios beside ratio_max, not in it.
 // Rows (PERF_ROW, chat_100k_flat.*): each value per launch, each long/empty ratio at x1 and xN, and ratio_max, the
-// worst ratio of a run (long and grown over empty; CASES below): the goal's number (NOW benches row
-// chat_100k_flat_ratio_max, target 1.2, the worse of ratio_max and grown_many.ratio_max). CPU ratios use a floor of
-// CPU_FLOOR_PCT (default 1 %) on both sides, so near-idle noise is no ratio. An xN ratio's empty side is the mean of two
-// empty xN launches, before and after (empty_xN_after).
-// HEAP_SNAPSHOT=DIR writes each launch's V8 heap snapshots (shown page; in xN also a hidden one) for DevTools.
-// HEAP_RETAINERS=1 prints per launch the renderers' memory-infra allocators and what holds the JS heap
-// (heapRetainers.ts: dominator tree, self size by class over the empty launch).
-// HIDDEN=0 keeps every chat shown; HIDDEN_FOCUS=1 lets hidden chats keep composer focus (the fake hide before
-// cmux#45531).
-// CASES=long runs only empty x1, long x1, empty xN, long xN. CASES=long-many runs only empty xN and long xN; with
-// PROFILE it profiles every page of long xN. CASES=running runs only empty x1 and running x1, for an A/B of the running
+// worst of the ratios a run measured (long and grown, each over empty; CASES below): the goal's number (NOW benches
+// row chat_100k_flat_ratio_max, target 1.2, the worse of ratio_max and grown_many.ratio_max). A CPU ratio is
+// taken over a floor of CPU_FLOOR_PCT (default 1 % of a core) on both sides, so two near-idle readings are not a ratio
+// of noise. An xN ratio's empty side is the mean of two empty xN launches, one before the xN launches it is compared
+// with and one after (empty_xN_after; see the bracket below the launches).
+// HEAP_SNAPSHOT=DIR writes each launch's V8 heap snapshots (the shown page, and in an xN launch a hidden one) for
+// DevTools. HEAP_RETAINERS=1 prints, per launch, the renderers' memory-infra allocators and what holds the JS heap
+// (heapRetainers.ts: the dominator tree, and self size by class over the empty launch).
+// CASES=long runs only empty x1, long x1, empty xN and long xN.
+// HIDDEN=0 keeps every chat shown; HIDDEN_FOCUS=1 lets the hidden chats keep their composer's focus (the fake hide
+// before cmux#45531). HEAP_SNAPSHOT=DIR writes each launch's V8 heap snapshots (the shown page, and in an xN launch a
+// hidden one) for DevTools. CASES=long runs only empty x1, long x1, empty xN and long xN.
+// TRACE=DIR (with WAKES=1 for the rAF sites) writes browser-wide Chrome traces of each xN launch's idle windows, of a
+// later idle window, and of one with every page's focus blurred, and prints what each renderer thread ran (idleTrace.ts):
+// the frames' owner and the thread pool's work (in long x20, V8's memory-reducer GC marking the bigger heap).
+// CASES=long-many runs only empty xN and long xN; with PROFILE it profiles every page of long xN. WAKES=1 also splits
+// each idle window's renderer CPU by thread, so a burst on V8's worker threads reads apart from steady idle, and
+// traces one hidden and the shown page of an xN launch. PROFILE=DIR writes CDP CPU profiles of the long x1 and grown x1 idle and streaming
+// windows, of grown x1's grow, and of each profiled launch's CPU settle; each idle and settle profile prints its self time per site and its
+// time per entry (the outermost script frame: the timer, frame callback, handler or observer that ran).
+// WAKES=1 counts what wakes the renderers in each idle window, per second: the renderer threads' context switches
+// (/proc/PID/task/*/status), and on every page the timer and interval callbacks, animation frames, MessagePort posts
+// (React's scheduler) and DOM mutations. CASES=running runs only empty x1 and running x1, for an A/B of the running
 // chat (bench/chat-running-idle-ab.sh).
-// TRACE=DIR (with WAKES=1 for rAF sites) writes browser-wide Chrome traces of each xN launch's idle windows, a later
-// idle window, and one with every page blurred, and prints what each renderer thread ran (idleTrace.ts): frame owners
-// and thread-pool work (in long x20, V8's memory-reducer GC marking the bigger heap).
-// WAKES=1 counts per second in each idle window what wakes the renderers: context switches
-// (/proc/PID/task/*/status), and per page timer/interval callbacks, animation frames, MessagePort posts (React's
-// scheduler) and DOM mutations. It also splits renderer CPU by thread, so bursts on V8 workers read apart from steady
-// idle, and traces one hidden and the shown page of an xN launch.
-// PROFILE=DIR writes CDP CPU profiles of long x1 and grown x1 idle and streaming windows, of grown x1's grow, and of
-// each profiled launch's CPU settle; idle and settle profiles print self time per site and per entry (outermost script
-// frame: timer, frame callback, handler or observer).
 // GROW_OPEN=1 grows the grown chats as one turn that never ends (a coordinator's: steers, replies and tool calls into a
-// running turn, ten records a grown row pair, no turn_result), which a chat shedding only at a turn's end never sheds
-// (direct.ts `shedOlderHeld`, `midTurnCut`). Covers the case cmux#43436 left out.
-// Resize (x1 launches, after the readings; RESIZE=0 skips): the shown page takes RESIZE_WIDTHS one at a time, a second
-// apart, as a snapped window or released divider does. Each width is new, so the transcript lays out the whole chat.
-// `resize ms` is the time from the width to the second frame after; `resize cpu ms` is the renderer main thread's time
-// over that second (layout and drawn rows' measures).
-// Fixture turns are plain prose, so the highlighter (main thread on http:, worker on cmux-page:) does no work.
+// running turn, ten records a grown row pair, no turn_result), which a chat that sheds only at a turn's end never
+// sheds (direct.ts `shedOlderHeld`, `midTurnCut`). For the case cmux#43436 left out.
+// Resize (x1 launches, after the readings above; RESIZE=0 skips it): the shown chat's page takes RESIZE_WIDTHS one at
+// a time, a second apart, as a window snapped or a divider let go does. Each width is new to the page, so the
+// transcript lays out the whole chat at it. `resize ms` is the page's time from the width to the second frame after
+// it; `resize cpu ms` is the renderer main thread's time over that second (the layout and the drawn rows' measures).
+// The fixture's turns are plain prose (no code blocks), so the pane's highlighter, which runs on the main thread on an
+// http: page and in a worker on cmux-page:, does no work here.
 //   bun bench/chat-100k-flat.bench.ts [rows=100000] [chats=20]
 // Linux only (it reads /proc).
 import fs from "node:fs";
@@ -64,7 +67,7 @@ import { sourceMapper } from "./sourceMapper";
 import { perfRow as emitRow } from "./perfRow";
 import { cpuTicks, pssMB, renderers, TICK_HZ } from "./procStats";
 import { settledAt } from "./stability";
-// Off while a pairing partner launch (pairPartner below) takes readings; its rows would repeat the baseline's.
+// Off while a pairing partner launch takes its readings (pairPartner below): its rows would repeat the baseline's.
 let rowsOn = true;
 const perfRow = (row: Parameters<typeof emitRow>[0]) => {
   if (rowsOn) emitRow(row);
@@ -83,13 +86,14 @@ const PROFILE = process.env.PROFILE;
 const GROW_WAIT_MS = Number(process.env.GROW_WAIT_S ?? 900) * 1000;
 const GROW_BATCH = Number(process.env.GROW_BATCH ?? 400);
 const REPEAT = Math.max(1, Number(process.env.REPEAT ?? 3));
-// STREAM_WARM: unmeasured streaming rounds before the REPEAT measured ones (default 1).
+// STREAM_WARM: the unmeasured streaming rounds a launch runs before its REPEAT measured ones (default 1).
 const STREAM_WARM = Math.max(0, Number(process.env.STREAM_WARM ?? 1));
-// STREAM_PAIRS: paired streaming windows behind each stream_cpu_ratio (default 10; 0 uses the launches' medians),
-// after STREAM_PAIR_WARM unmeasured rounds per side (default 2). See the pairing below the launches.
+// STREAM_PAIRS: the paired streaming windows behind each stream_cpu_ratio (default 10; 0 reads the ratio from the two
+// launches' own medians, as before), after STREAM_PAIR_WARM unmeasured rounds on each side (default 2). See the
+// pairing below the launches.
 const STREAM_PAIRS = Math.max(0, Number(process.env.STREAM_PAIRS ?? 10));
 const STREAM_PAIR_WARM = Math.max(0, Number(process.env.STREAM_PAIR_WARM ?? 2));
-// Host busy and total jiffies over all cores (/proc/stat), so a window run beside other work shows it.
+// The host's CPU, busy and total jiffies over every core (/proc/stat), so a window run beside other work says so.
 const hostJiffies = () => {
   const cpu = fs.readFileSync("/proc/stat", "utf8").split("\n")[0]!.trim().split(/\s+/).slice(1).map(Number);
   const total = cpu.reduce((a, b) => a + b, 0);
@@ -97,35 +101,40 @@ const hostJiffies = () => {
 };
 const CASES = process.env.CASES ?? "all";
 const RESIZE = process.env.RESIZE !== "0";
-// Paint (x1 launches; PAINT=0 skips): IDLE_S seconds with a turn open, one command still running, no records arriving
-// (empty x1 and long x1 open a turn for it and close it after; running x1 uses its own turn and command). Read twice:
-// renderer CPU, then a trace of what the shown page draws (paintWindow.ts: frames, main-thread frames, paints,
-// running animations). An open turn moves only its running marks, on the compositor. Compared with the same trace
-// before the turn opens and while it takes one reply chunk a second. Rows per window (idle_closed, idle_open,
-// trickle_open): frames_per_s, main_frames_per_s, paints_per_s, main_ms_per_s, idle_open_cpu_pct; none is in ratio_max.
+// Paint (x1 launches; PAINT=0 skips it): IDLE_S seconds of nothing with a turn open, one command in it still running
+// and no record arriving (in empty x1 and long x1 a turn opened for it and closed after; running x1's own turn, a
+// command started in it and finished after), read twice: the renderers' CPU, then a
+// trace of what the shown page draws (paintWindow.ts: frames, main-thread frames and paints, the running animations
+// and what each animates). A chat with a turn open moves only its running marks, on the compositor. Beside it, the
+// same trace before the turn opens and while the open turn takes one reply chunk a second. Rows per window
+// (idle_closed, idle_open, trickle_open): frames_per_s, main_frames_per_s, paints_per_s, main_ms_per_s, and
+// idle_open_cpu_pct; none is in ratio_max.
 const PAINT = process.env.PAINT !== "0";
 const RESIZE_WIDTHS = [700, 620, 540, 460];
-// CPU settle, so idle windows read steady state: after load/growth and hiding, renderer CPU and the shown page's V8
-// heap (pages share one renderer and isolate) are sampled each second. Settle ends at the start of the first
-// SETTLE_QUIET_S (45) s in which (a) no sample spikes above max(SETTLE_SPIKE_PCT (10) % of a core, 3x the window
-// median); (b) mean CPU is at most max(SETTLE_PCT (2) %, SETTLE_K (1.5)x the matched empty launch's idle) (the first
-// empty launch has no match and skips this); (c) heap never drops more than max(2 %, 2 MB) between samples.
-// Why: after load, growth or hide V8 runs full GCs on a timer about 9 s apart, the first 7-34 s in, each a 1 s sample
-// up to 220 % of a core, then a smaller spike 36-39 s after the second. The old rule (two quiet seconds under 2 %)
-// ended before them (same commit read long_x20 idle 5.79x and 1.21x, settle 6 s and 54 s), and 2 % sits under 20
-// empty chats' own idle (3-6 %). A 20 s window still let the late spike into long_x20's middle idle window (5.0-10.5 %
-// vs 2-4 %); 45 s covers it. SETTLE_MAX_S (180) caps it: a capped launch reports settle = cap and cpu_settle_capped 1,
-// and its idle windows still run. Costs go in rows outside ratio_max: cpu_settle_s and settle_spike_cpu_s (CPU-seconds
-// of spikes after the load burst, over the settled level). A drop in an idle window's heap is logged and counted
-// (idle_gc_windows), so a missed collection shows.
+// CPU settle, so the idle windows read steady state: once a launch's chats are loaded or grown and its hidden pages
+// hidden, its renderers' CPU and the shown page's V8 heap in use (the pages share one renderer and isolate) are sampled
+// every second. The settle ends at the start of the first SETTLE_QUIET_S (45) seconds in which (a) no sample is a
+// spike, above max(SETTLE_SPIKE_PCT (10) % of a core, 3x the window's median); (b) the mean CPU is at most
+// max(SETTLE_PCT (2) %, SETTLE_K (1.5)x the matched empty launch's steady idle) (an empty launch, run first, has no
+// match and skips this); and (c) the heap never drops more than max(2 %, 2 MB) between samples. Why: after a load,
+// growth or hide V8 runs full collections on a timer, about 9 s apart, the first 7-34 s in (later in a small heap),
+// each a 1 s sample at up to 220 % of a core, and a smaller one-off spike follows 36-39 s after the second; the old rule
+// (two quiet seconds under 2 %) ended before them, so they fell into the idle windows by chance (the same commit back
+// to back read long_x20 idle 5.79x and 1.21x, settle 6 s and 54 s), and 2 % sits under 20 empty chats' own idle
+// (3-6 %), so empty settled by luck. A 20 s window still let the late spike into the middle idle window of every
+// long_x20 launch (5.0-10.5 % against 2-4 %); 45 s covers it. SETTLE_MAX_S (180) caps it: a launch that hits the cap
+// reports settle = the cap and cpu_settle_capped 1, and its idle windows still run. The cost stays in rows of its own,
+// out of ratio_max: cpu_settle_s (the time) and settle_spike_cpu_s (the CPU-seconds of the spikes after the load's
+// burst, over the settled level). Each idle window's heap is read too, and one with a drop is logged and counted
+// (idle_gc_windows), so a collection the settle missed shows.
 const SETTLE_PCT = Number(process.env.SETTLE_PCT ?? 2);
 const SETTLE_K = Number(process.env.SETTLE_K ?? 1.5);
 const SETTLE_SPIKE_PCT = Number(process.env.SETTLE_SPIKE_PCT ?? 10);
 const SETTLE_QUIET_S = Number(process.env.SETTLE_QUIET_S ?? 45);
 const SETTLE_MAX_S = Number(process.env.SETTLE_MAX_S ?? 180);
-// A heap drop that counts as a collection: over 2 % of the heap and over 2 MB (small-heap jitter).
+// A heap drop that counts as a collection: more than 2 % of the heap and more than 2 MB (a small heap's jitter).
 const heapDropped = (before: number, after: number) => before - after > Math.max(0.02 * before, 2);
-// Grown-many rows get their own prefix: the perf cron stores them separately.
+// A grown-many run's rows carry their own prefix: the perf cron stores them from a part of their own.
 const ROW = CASES === "grown-many" ? "chat_100k_flat.grown_many" : "chat_100k_flat";
 if (!["all", "main", "grown-many", "running", "long", "long-many"].includes(CASES)) {
   console.error("chat-100k-flat: CASES is all, main, grown-many, running, long or long-many");
@@ -167,7 +176,7 @@ const template = (turns: number): Template => {
 };
 const sessionId = (index: number) =>
   index === 0 ? PAPERCUT_CHAT : `0190b000-0000-7000-8000-${(0x200000 + index).toString(16).padStart(12, "0")}`;
-// A page of records re-keyed from the template's chat to `id` (copies only what goes out; one template per size).
+// A page of records re-keyed from the template's chat to `id` (only what goes out is copied: one template per size).
 const rekey = <T>(value: T, id: string): T =>
   id === PAPERCUT_CHAT ? value : JSON.parse(JSON.stringify(value).replaceAll(PAPERCUT_CHAT, id));
 
@@ -418,15 +427,13 @@ try {
             params?: Record<string, unknown>;
           };
           if (message.id === undefined) return;
-          const result = answer(ws, message.method, message.params ?? {});
-          if (process.env.BENCH_LOG_ASKS) {
-            const p = message.params ?? {};
-            const n = (result as { events?: unknown[] } | null)?.events?.length;
-            console.log(
-              `ASK ${Date.now()} ${message.method} ${String(p.sessionId ?? "").slice(-6)} pi=${p.promptIndex === true} before=${String(p.beforeSeq ?? "-")} n=${n ?? "-"}`,
-            );
-          }
-          ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+          ws.send(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: message.id,
+              result: answer(ws, message.method, message.params ?? {}),
+            }),
+          );
         },
       },
     });
@@ -483,13 +490,6 @@ try {
       Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
       Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
     });
-    // The prompt rail's list marked kept (ThreadMinimap.tsx, off by default): BENCH_RAIL_KEPT=0 measures without it.
-    if (process.env.BENCH_RAIL_KEPT !== "0")
-      await context.addInitScript(() => {
-        try {
-          localStorage.setItem("cmux.acpmux.railKeptScroll", "1");
-        } catch {}
-      });
     if (WAKES)
       await context.addInitScript(() => {
         const wakes = { timers: 0, raf: 0, posts: 0, mutations: 0 };
@@ -546,20 +546,11 @@ try {
       const pages: { page: Page; cdp: CDPSession }[] = [];
       // Hidden pages that rebuilt their document (hiddenRebuild.ts), printed with the launch's numbers.
       let rebuilds = 0;
-      // And the holds that kept a grown hidden page from it (hiddenRebuild.ts `cmux.hiddenRebuildHeld`), by reason.
-      const held = new Map<string, number>();
       for (let index = 0; index < count; index++) {
         const page = await context.newPage();
         const said: string[] = [];
         page.on("console", (message) => {
-          const text = message.text();
-          if (text.startsWith("cmux.hiddenRebuild ")) rebuilds++;
-          if (text.startsWith("cmux.hiddenRebuildHeld ")) {
-            const reason = text.split(" ")[1]!;
-            held.set(reason, (held.get(reason) ?? 0) + 1);
-          }
-          if (process.env.BENCH_LOG_ASKS)
-            console.log(`PAGELOG ${Date.now()} ${index} ${message.type()}: ${text.slice(0, 200)}`);
+          if (message.text().startsWith("cmux.hiddenRebuild")) rebuilds++;
           said.push(`${message.type()}: ${message.text().slice(0, 300)}`);
           if (said.length > 40) said.shift();
         });
@@ -580,7 +571,7 @@ try {
             polling: "raf",
           });
         } catch (error) {
-          // A chat never showed its newest answer: report what the page saw before failing.
+          // A chat that never showed its newest answer: say what the page saw before failing.
           const seen = await page
             .evaluate(() => ({
               visibility: document.visibilityState,
@@ -596,8 +587,9 @@ try {
         pages.push({ page, cdp: await context.newCDPSession(page) });
       }
       if (runGrow > 0) {
-        // Running: the newest chat starts one never-ending turn and takes `runGrow` cycles of reply chunk, tool call and its
-        // completed update, GROW_BATCH records a frame: a coordinator's turn that steers keep open for hours.
+        // Running: the newest chat starts one turn that never ends and takes `runGrow` cycles of a reply chunk, a tool
+        // call and its completed update into it, GROW_BATCH records at a time, a frame apart: a coordinator's turn that
+        // steers keep open for hours.
         const began = performance.now();
         const id = sessionId(count - 1);
         emit(id, "mux", "user_message", { text: "Coordinate the lanes" });
@@ -702,7 +694,7 @@ try {
         if (dropped) console.log(`  ${name}: ${dropped} records dropped on backpressure during the run`);
       }
       if (grow > 0) {
-        // Grown: each chat takes `grow` finished turns live, GROW_BATCH records a frame.
+        // Grown: each chat takes `grow` finished turns live, GROW_BATCH records at a time, a frame apart.
         const began = performance.now();
         // PROFILE: the shown page's CPU while it takes the grown turns, where a chat that grows slower than linearly
         // shows its cost (the self and entry times below, and DIR/NAME-grow.cpuprofile).
@@ -847,11 +839,13 @@ try {
       // idle windows (run 44055105953: 20 empty chats' idle windows read 10.3/4.0/1.9 % and 7.2/5.2/3.2 % after the
       // hide, with flat 2-4 % settle samples before it and no heap drop in them).
       if (HIDDEN) {
-        // A non-shown chat tab: its document turns hidden (as CEF's WasHidden does in the app) and loses focus. Headless
-        // Chromium emulates focus on every page, so each composer kept a blinking caret: a main frame per blink (~2/s a page,
-        // 0 paints; 40/s across one renderer in the browser-wide traces). Blurring stops it (TRACE=DIR, run 44093806454: 40 to
-        // 0 main frames/s). Only document state is faked: Chromium would still draw a hidden page that asked, and minimizing
-        // a window doesn't hide it in headless (0 of 19 turned hidden). HIDDEN_FOCUS=1 keeps the old fake.
+        // A chat tab that is not shown: its document turns hidden, as CEF's WasHidden makes it in the app, and it
+        // loses focus, as a tab switched away from does. Headless Chromium emulates focus for every page, so each
+        // chat's composer kept the caret and blinked it: a main frame each blink (~2 a second a page, 0 paints;
+        // every page's in one renderer, the 40 a second the browser-wide traces read). Blurring the field stops it
+        // (TRACE=DIR, run 44093806454: 40 to 0 main frames a second). Only the document's state is faked: Chromium
+        // would still draw a hidden page that asked; minimizing a page's window does not hide it in headless Chromium
+        // (tried: 0 of 19 turned hidden). HIDDEN_FOCUS=1 keeps the old fake (the hidden pages keep their focus).
         for (const { page } of pages.slice(0, -1))
           await page.evaluate((blur) => {
             Object.defineProperty(document, "visibilityState", {
@@ -1012,7 +1006,8 @@ try {
       const stopWindowsTrace = windowsCdp ? await startIdleTrace(windowsCdp) : undefined;
       let idleGcWindows = 0;
       for (let round = 0; round < REPEAT; round++) {
-        // A many-chat launch profiles every page (hidden too) and names the sites that ran by source, summed over pages.
+        // A launch of many chats profiles every page (the hidden ones too), and names the sites that ran by their
+        // source, summed over the pages.
         const profiled = profile && round === 0 ? (count > 1 ? pages.map((p) => p.cdp) : [shownProfiler]) : [];
         const wakesFrom = WAKES ? { ...(await pageWakes()), switches: switches() } : undefined;
         // WAKES=1: the renderers' CPU in the window by thread name (main, compositor, V8 workers, ...), so a cost that
@@ -1101,8 +1096,8 @@ try {
         }
       }
       if (TRACE) {
-        // TRACE=DIR: where each page's frames come from (rAF sites the init script saw, via the build's maps), a plain-text
-        // control page in the same browser, and one browser-wide trace of IDLE_S idle.
+        // TRACE=DIR: what each page's frames come from (the rAF sites the init script saw, through the build's maps),
+        // a control page of plain text in the same browser, and one browser-wide trace of IDLE_S idle.
         if (WAKES)
           for (const index of [0, count - 1]) {
             const sites = await pages[index]!.page.evaluate(() => {
@@ -1343,64 +1338,8 @@ try {
       const heapMb = usedSize / 1048576;
       const elements = await shownPage.page.evaluate(() => document.getElementsByTagName("*").length);
       console.log(`  ${name}: JS heap ${heapMb.toFixed(1)} MB; shown page ${elements} elements`);
-      if (process.env.CPU_PROFILE_S) {
-        // CPU_PROFILE_S=N: N s of the renderer's JS, by self time, from the first (hidden) page and the shown page.
-        for (const at of [0, pages.length - 1]) {
-          const { cdp } = pages[at]!;
-          await cdp.send("Profiler.enable");
-          await cdp.send("Profiler.setSamplingInterval", { interval: 500 });
-          await cdp.send("Profiler.start");
-          await new Promise((resolve) => setTimeout(resolve, Number(process.env.CPU_PROFILE_S) * 1000));
-          const { profile } = (await cdp.send("Profiler.stop")) as {
-            profile: {
-              nodes: {
-                id: number;
-                callFrame: { functionName: string; url: string; lineNumber: number };
-                parent?: number;
-                children?: number[];
-              }[];
-              samples: number[];
-              timeDeltas: number[];
-            };
-          };
-          const self = new Map<number, number>();
-          profile.samples.forEach((id, i) => self.set(id, (self.get(id) ?? 0) + (profile.timeDeltas[i] ?? 0)));
-          const byId = new Map(profile.nodes.map((n) => [n.id, n]));
-          const parentOf = new Map<number, number>();
-          for (const n of profile.nodes) for (const c of n.children ?? []) parentOf.set(c, n.id);
-          const name = (id: number) => {
-            const f = byId.get(id)!.callFrame;
-            return `${f.functionName || "(anon)"} ${f.url.split("/").pop()}:${f.lineNumber + 1}`;
-          };
-          const bySelf = new Map<string, number>();
-          const byStack = new Map<string, number>();
-          for (const [id, us] of self) {
-            bySelf.set(name(id), (bySelf.get(name(id)) ?? 0) + us);
-            const stack: string[] = [];
-            for (let at = id as number | undefined; at !== undefined && stack.length < 8; at = parentOf.get(at))
-              stack.push(name(at));
-            const key = stack.join(" < ");
-            byStack.set(key, (byStack.get(key) ?? 0) + us);
-          }
-          const total = [...self.values()].reduce((a, b) => a + b, 0);
-          console.log(`CPUPROF page ${at}: ${(total / 1000).toFixed(0)} ms sampled`);
-          for (const [k, us] of [...bySelf].sort((a, b) => b[1] - a[1]).slice(0, 25))
-            console.log(`CPUPROF self ${(us / 1000).toFixed(1)} ms ${k}`);
-          for (const [k, us] of [...byStack].sort((a, b) => b[1] - a[1]).slice(0, 12))
-            console.log(`CPUPROF stack ${(us / 1000).toFixed(1)} ms ${k}`);
-          await cdp.send("Profiler.disable");
-        }
-      }
-      if (process.env.BENCH_LOG_ASKS) {
-        for (const [i, { page }] of pages.entries()) {
-          const n = await page
-            .evaluate(() => `${document.visibilityState} ${document.getElementsByTagName("*").length}`)
-            .catch((e) => String(e).slice(0, 80));
-          console.log(`PAGEDOM ${name} ${i} ${n}`);
-        }
-      }
       if (HEAP_SNAPSHOT) {
-        // HEAP_SNAPSHOT=DIR: V8 heap of the first page (hidden in xN) and the shown page, for DevTools.
+        // HEAP_SNAPSHOT=DIR: the first page's (hidden in an xN launch) and the shown page's V8 heap, for DevTools.
         fs.mkdirSync(HEAP_SNAPSHOT, { recursive: true });
         const which =
           count > 1
@@ -1422,9 +1361,9 @@ try {
         }
       }
       if (HEAP_RETAINERS) {
-        // HEAP_RETAINERS=1: what holds renderer memory: Chromium's memory-infra dump (V8, Blink GC heap, PartitionAlloc,
-        // malloc, caches), then the JS heap's dominator tree and self size by class over the same-count empty launch
-        // (heapRetainers.ts).
+        // HEAP_RETAINERS=1: what holds the renderer's memory. Chromium's memory-infra dump of the renderers (V8, Blink's
+        // GC heap, PartitionAlloc's partitions, malloc, caches), then the JS heap's dominator tree and self size by
+        // class over the empty launch of the same count (heapRetainers.ts).
         try {
           const browserCdp = await browser.newBrowserCDPSession();
           const events: { ph?: string; pid?: number; args?: { dumps?: { allocators?: Record<string, unknown> } } }[] =
@@ -1538,10 +1477,6 @@ try {
         );
       }
       if (rebuilds) console.log(`  ${name}: ${rebuilds} hidden page(s) rebuilt their document`);
-      if (held.size)
-        console.log(
-          `  ${name}: hidden rebuild held: ${[...held].map(([reason, pages]) => `${reason} (${pages} page(s))`).join(", ")}`,
-        );
       const row: Launch = {
         name,
         idlePct,

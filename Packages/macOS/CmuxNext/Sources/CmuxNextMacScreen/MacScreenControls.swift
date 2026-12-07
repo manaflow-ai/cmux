@@ -6,7 +6,7 @@ import CmuxNextDesign
 @MainActor
 final class MacScreenText: NSTextField, MacScreenInked {
     private let ink: KeyPath<MacScreenColors, NSColor>
-    let wraps: Bool
+    private let wraps: Bool
 
     init(_ text: String, font: NSFont, ink: KeyPath<MacScreenColors, NSColor> = \.primary, wraps: Bool = false,
          alignment: NSTextAlignment = .natural, width: CGFloat? = nil) {

@@ -24,7 +24,7 @@ import Testing
             let daemon = daemon
             let channels = channels
             let link = MockMacLink { service, line in daemon.respond(service, line) }
-            session = DaemonTerminalSession.patient(surface: 7) {
+            session = DaemonTerminalSession(surface: 7) {
                 let channel = try await link.openChannel(service: "daemon", args: [:])
                 channels.append(channel)
                 return DaemonClient(channel: channel)

@@ -1492,10 +1492,7 @@ impl ChildAgent {
                             }
                         };
                         // Keep the raw claude line in the log under its own kind.
-                        // A hook run's report is counted (hook_bytes.rs), not logged.
-                        if !crate::claude_stdio::hook_line_unlogged(&raw) {
-                            tap(Direction::In, &crate::claude_stdio::logged_line(&raw), None);
-                        }
+                        tap(Direction::In, &crate::claude_stdio::logged_line(&raw), None);
                         let translated = tr.inbound(&raw).await;
                         // Answers the translator owes claude itself.
                         for l in tr.take_stdin_replies().await {

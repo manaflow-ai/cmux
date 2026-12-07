@@ -79,7 +79,7 @@ pub(super) async fn call(args: &Value) -> Value {
     }
 }
 
-pub(super) async fn ask_socket(socket: &std::path::Path, line: &Value) -> Result<Value, String> {
+async fn ask_socket(socket: &std::path::Path, line: &Value) -> Result<Value, String> {
     let unreachable = || "this machine's cmux Cloud agent is not reachable".to_owned();
     let exchange = async {
         #[cfg(unix)]
@@ -105,7 +105,7 @@ pub(super) async fn ask_socket(socket: &std::path::Path, line: &Value) -> Result
     };
     tokio::time::timeout(ASK_BOUND, exchange)
         .await
-        .map_err(|_| "no answer from this machine's cmux Cloud agent in 90 s".to_owned())?
+        .map_err(|_| "the machine request had no answer in 90 s".to_owned())?
 }
 
 #[cfg(test)]

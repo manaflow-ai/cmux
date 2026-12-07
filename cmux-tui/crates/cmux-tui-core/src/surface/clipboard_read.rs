@@ -45,9 +45,7 @@ impl Surface {
                 ClipboardReadSignal::Cancel(token) => HostSignal::Cancel { surface: id, token },
             };
             match (mux.upgrade(), signal) {
-                (Some(mux), signal) => {
-                    (crate::server_hooks::server_hooks().clipboard_read)(&mux, signal);
-                }
+                (Some(mux), signal) => mux.control_clients().clipboard_reads.handle(signal),
                 (None, HostSignal::Request(read)) => {
                     let _ = (read.complete)(None);
                 }

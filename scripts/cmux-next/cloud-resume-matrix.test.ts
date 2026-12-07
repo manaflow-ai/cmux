@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import type { ProviderAdapter } from "./resume-slo-provider.ts";
-import { cliExecResult, cloudMachinePausingFrame } from "./cloud-journey.ts";
+import { cliExecResult } from "./cloud-journey.ts";
 import * as matrix from "./cloud-resume-matrix.ts";
-import { armOrder, clientArm, armUnavailable, awaitPaused, lostPromptFacts, RELAY_REGISTERED, infraCause, largestPhase, productSuspect, cellDeadline, parseAgents, CLIENT_SESSION_MAX_S, CLIENT_SESSION_MIN_S, directSessionPlan, parseServerTiming, parseWakeFacts, percentile, resumeCells, resumeMarkdown, runProviderArm, syncRunning, type ResumeSample } from "./cloud-resume-matrix.ts";
+import { armOrder, armUnavailable, awaitPaused, lostPromptFacts, RELAY_REGISTERED, infraCause, largestPhase, productSuspect, cellDeadline, parseAgents, CLIENT_SESSION_MAX_S, CLIENT_SESSION_MIN_S, directSessionPlan, parseServerTiming, parseWakeFacts, percentile, resumeCells, resumeMarkdown, runProviderArm, syncRunning, type ResumeSample } from "./cloud-resume-matrix.ts";
 
 describe("parseWakeFacts", () => {
   test("takes the gap spanning the event and the first relay line after it, guest clock corrected", () => {
@@ -364,47 +364,4 @@ test("a hold signs in again before its read: a 3600 s hold outlives the hour-lon
   expect(hold).toBeGreaterThan(0);
   expect(refresh).toBeGreaterThan(hold);
   expect(refresh).toBeLessThan(read);
-});
-
-test("the pausing frame is read as the app reads it (CloudMachineWire.machinePausing): ephemeral, this machine, this team", () => {
-  const f = { t: "ephemeral", event: "cloud.machine.pausing", data: { machine: "vm_a", team: "team_1", at: 1 } };
-  expect(cloudMachinePausingFrame(f, "vm_a", "team_1")).toBe(true);
-  expect(cloudMachinePausingFrame(f, "vm_b", "team_1")).toBe(false);
-  expect(cloudMachinePausingFrame(f, "vm_a", "team_2")).toBe(false);
-  expect(cloudMachinePausingFrame({ ...f, t: "event" }, "vm_a", "team_1")).toBe(false);
-  expect(cloudMachinePausingFrame({ ...f, event: "cloud.spare.ready" }, "vm_a", "team_1")).toBe(false);
-});
-
-test("a held dial parks on the pausing frame as the app does, and redials at the wake (fs-25: an unparked dial's pings re-wake the VM)", () => {
-  const src = readFileSync(new URL("./cloud-resume-matrix.ts", import.meta.url), "utf8");
-  const listen = src.indexOf("closeFrame = deps.pausingFrame(");
-  const park = src.indexOf("chat.suspend();", listen);
-  const pause = src.indexOf("await pauseNow();", listen);
-  const close = src.indexOf("closeFrame?.();", pause);
-  const redial = src.indexOf("const redial = reattach || parked;");
-  const wake = src.indexOf("if (redial) chat.wake();");
-  expect(listen).toBeGreaterThan(0);
-  expect(park).toBeGreaterThan(listen);
-  expect(pause).toBeGreaterThan(park);
-  expect(close).toBeGreaterThan(pause);
-  expect(wake).toBeGreaterThan(redial);
-  expect(redial).toBeGreaterThan(close);
-});
-
-test("clientArm keeps a held client's samples apart from the app's parked ones", () => {
-  const base = { pause_s: 3600, arm: "platform" } as ResumeSample;
-  expect(clientArm({ ...base, client: "park" }).arm).toBe("platform");
-  expect(clientArm(base).arm).toBe("platform");
-  expect(clientArm({ ...base, client: "held" }).arm).toBe("platform (held)");
-  expect(clientArm({ ...base, client: "held+gate" }).arm).toBe("platform (held+gate)");
-});
-
-test("the long plan runs held shards without and with the pausing gate, and the shard step passes both", () => {
-  const wf = readFileSync(new URL("../../.github/workflows/cloud-resume-matrix.yml", import.meta.url), "utf8");
-  expect(wf).toContain('park=0)');
-  expect(wf).toContain('park=0, gate=1)');
-  expect(wf).toContain("CMUX_RESUME_MATRIX_PARK: ${{ matrix.park == 0 && '0' || '1' }}");
-  expect(wf).toContain("CMUX_CARRIER_PAUSING_GATE: ${{ matrix.gate == 1 && '1' || '0' }}");
-  const journey = readFileSync(new URL("./cloud-journey.ts", import.meta.url), "utf8");
-  expect(journey).toContain('process.env.CMUX_RESUME_MATRIX_PARK === "0" ? undefined');
 });

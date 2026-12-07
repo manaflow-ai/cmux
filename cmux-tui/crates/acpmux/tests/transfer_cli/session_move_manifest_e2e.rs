@@ -12,9 +12,7 @@
 //!   output;
 //! - the source keeps a closed row that names where the chat went;
 //! - the target re-derives none of the chat's setup (`manifestDerives`: tool listing, Codex ask,
-//!   folder record all 0), where the source's first start derived it;
-//! - the port its dev server showed travels too (step 18): the target's `manifestPorts` counts it
-//!   recorded, and its start there found it held (`takenAtStart`), counts only, never the port.
+//!   folder record all 0), where the source's first start derived it.
 //!
 //! Leo, 2026-11-25: "Ok well we can't be letting important rfds like that take breaks unless I
 //! put in fleet wide pauses, esp when this is stuff that materially improves the app"
@@ -49,24 +47,6 @@ async fn manifest_with_env(rpc: &mut Rpc, id: &str) -> Value {
             "the chat's manifest never recorded {NAME}: {names}"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-}
-
-/// Chat `id`'s `manifestPorts` once it records `n` ports (a preview watch finds the server
-/// listening within a few seconds), waited for up to 30 s.
-async fn ports_recorded(rpc: &mut Rpc, id: &str, n: u64) -> Value {
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    loop {
-        let info = rpc.call("_acpmux/info", json!({"sessionId": id})).await;
-        let ports = info["manifestPorts"].clone();
-        if ports["recorded"].as_u64() == Some(n) {
-            return ports;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "chat {id} never recorded {n} ports: {ports}"
-        );
-        tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
 
@@ -118,14 +98,6 @@ async fn a_manifest_chat_moves_with_its_folder_tools_env_ask_and_offered_value()
     let first = src.call("_acpmux/info", json!({"sessionId": id})).await["manifestDerives"].clone();
     assert!(first["toolListing"].as_u64() >= Some(1), "the first start derived: {first}");
     assert_eq!(first["folderRecorded"], 1, "the first start recorded the folder: {first}");
-    // Its dev server (step 18): a loopback listener this test holds through the move, as a server
-    // the chat started would go on running; the preview records its port in the manifest.
-    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = server.local_addr().unwrap().port();
-    let said = format!("dev-server: {} {port}", source.home.join("dev-server.output").display());
-    src.call("session/prompt", prompt(&id, "p-dev", &said)).await;
-    let shown = ports_recorded(&mut src, &id, 1).await;
-    assert!(!shown.to_string().contains(&port.to_string()), "no port number shown: {shown}");
 
     // The person's own shell (no session env: `cli_caller::in_session_env`), its HOME the
     // source's, so the plain folder maps to the same place under the target's home.
@@ -200,13 +172,6 @@ async fn a_manifest_chat_moves_with_its_folder_tools_env_ask_and_offered_value()
         json!({"toolListing": 0, "codexAsked": 0, "folderRecorded": 0}),
         "the target re-derived setup (the source's first start: {first})"
     );
-
-    // The port travelled (step 18): the target counts it recorded, and its start there, a
-    // daemon that started nothing else, found it held by the server this test still runs.
-    let ports = ports_recorded(&mut dst, &id, 1).await;
-    assert_eq!(ports["takenAtStart"], 1, "the target's start found the port held: {ports}");
-    assert!(!ports.to_string().contains(&port.to_string()), "no port number shown: {ports}");
-    drop(server);
 
     // The source keeps a closed row naming where it went.
     let kept = src.call("_acpmux/info", json!({"sessionIds": [id], "row": true})).await;

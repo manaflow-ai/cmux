@@ -552,14 +552,6 @@ impl Desktop for MacDesktop {
         crate::locked::session_screen_locked()
     }
 
-    fn raise_window(&self, window_id: &str) -> DResult<u32> {
-        let t = self.target(window_id)?;
-        let (_, win) = self.ax_window(&t)?;
-        win.perform("AXRaise").map_err(|e| ax::ax_error(e, "raising the window"))?;
-        u32::try_from(t.window.pid)
-            .map_err(|_| DesktopError::TargetNotFound(format!("window {window_id}")))
-    }
-
     fn permissions(&self) -> Permissions {
         Permissions {
             accessibility: grant(ax::trusted()),

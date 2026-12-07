@@ -130,7 +130,7 @@ const variants: Record<string, { note: string; props: Props }> = {
     props: { items: [], before: true },
   },
   "resting-remote": {
-    note: "Picked: a connected remote chat with nothing to say keeps the success-green dot, as the machine row did.",
+    note: 'Picked: a connected remote chat with nothing to say shows no dot and no "Connected to" card (Leo, 2026-11-30: "anyways this is weird to show"); a link that is up only tints a dot something else shows.',
     props: { items: [], connectedTo: MACHINE },
   },
   info: {

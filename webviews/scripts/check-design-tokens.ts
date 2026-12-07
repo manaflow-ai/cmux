@@ -1,32 +1,37 @@
 /**
  * Design-token ratchet for first-party webview surfaces.
  *
- * New literal spacing and control sizes must use the adopted scale. Existing debt is in
- * design-tokens-baseline.jsonl and can only shrink with --update-baseline. Glass fills use the
- * resolver of check-glass-never-opaque, including named floating surfaces still migrating to `.ui-glass`.
+ * New literal spacing and control sizes must use the adopted scale. Existing debt is recorded in
+ * design-tokens-baseline.jsonl; the baseline can only shrink with --update-baseline. Glass fills use
+ * the same resolver as check-glass-never-opaque, with named floating surfaces included even while
+ * their markup is being migrated to `.ui-glass`.
  *
- * Token literals (design/grid.md, tokens.md, motion-scale.json), in CSS and TSX inline `style={{}}`,
- * outside the token files (pages/shared/desktop.css, generated CSS) and custom property definitions:
- *   color        raw #hex or rgb()/rgba()/hsl()/hsla()/hwb()/lab()/lch()/oklab()/oklch()/color() literal
+ * Token literals (design/grid.md, tokens.md, motion-scale.json), in CSS and in TSX inline `style={{}}`
+ * objects, outside the token files (pages/shared/desktop.css, generated CSS) and outside custom
+ * property definitions (`--x: ...` is a token definition):
+ *   color        a raw #hex, rgb()/rgba()/hsl()/hsla()/hwb()/lab()/lch()/oklab()/oklch()/color() literal
  *                that is not a var() fallback and takes no var() argument.
- *   spacing      padding/gap, margin and inset/top/right/bottom/left off 0/4/8/12/16/24/32/40/48/56.
+ *   spacing      padding/gap (as before), margin and inset/top/right/bottom/left off 0/4/8/12/16/24/32/40/48/56.
  *   radius       border-radius off 0/4/6/8/12/16 (menu 5 comes from --cmux-menu-*; >= 999px is a capsule).
- *   font-weight  anything but 400/600; 700 for monograms is in the baseline.
+ *   font-weight  anything but 400/600 (`normal`); 700 for monograms is recorded in the baseline.
  *   duration     a literal transition/animation duration other than 0, not var(--cmux-motion-*).
  *   easing       cubic-bezier() or ease/ease-in/ease-out/ease-in-out, not var(--cmux-ease-out).
- *   transition-all  `transition: all ...` or `transition-property: all` animates layout properties
- *                too, so a later width change moves unintentionally. Name the properties. No baseline row holds one.
+ *   transition-all  `transition: all ...` or `transition-property: all`: it animates whatever property
+ *                changes next, layout ones included, so a later width or position change starts to move
+ *                with no one deciding it should. Name the properties (opacity, transform, a colour).
+ *                None today, so no baseline row holds one.
  *   motion-literal  a TS/TSX file (tests and galleries too) typing a motion-scale step or curve instead of
  *                importing it from motion/scale.generated.ts (see scriptMotionFindings).
- * Font sizes belong to scripts/cmux-next/check-type-scale.py.
+ * Font sizes are the type-scale ratchet's job (scripts/cmux-next/check-type-scale.py), not this one's.
  * A migration PR shrinks the baseline with `bun scripts/check-design-tokens.ts --update-baseline`,
  * which refuses to grow any count.
  *
- * Token-only surfaces (TOKEN_ONLY_FILES): visible elements built from references, spec and tokens alone
- * (Leo, 2026-11-10, on the unread marker: "make it look integrated and all that ... don't introduce any
- * random stuff"; cmuxterm-hq docs/handbook/feature-thrown-in-without-design.md). No baseline, and stricter:
- * a literal colour, duration or easing is refused even as a var() fallback or in a custom property, a
- * radius must be a token, and a TSX file holds no colour literal. A new visible element adds its files here.
+ * Token-only surfaces (TOKEN_ONLY_FILES): a visible element built from the references, the spec and
+ * the tokens alone (Leo, 2026-11-10, on the unread marker: "make it look integrated and all that ...
+ * don't introduce any random stuff"; cmuxterm-hq docs/handbook/feature-thrown-in-without-design.md).
+ * Such a file has no baseline, and it is stricter than the ratchet: a literal colour, duration or
+ * easing is refused even as a var() fallback or in a custom property, a radius must be a token, and
+ * a TSX file holds no colour literal at all. A new visible element adds its sheet and component here.
  */
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
@@ -40,15 +45,15 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = join(ROOT, "src");
 const BASELINE = join(dirname(fileURLToPath(import.meta.url)), "design-tokens-baseline.jsonl");
 const SPACING = new Set([0, 4, 8, 12, 16, 24, 32]);
-/** Margins and positioned insets may also use the layout gaps (design/grid.md). */
+/** Layout gaps (design/grid.md) are on the scale for margins and positioned insets. */
 const LAYOUT_SPACING = new Set([...SPACING, 40, 48, 56]);
 const RADIUS = new Set([0, 4, 6, 8, 12, 16]);
 const CAPSULE_RADIUS = 999;
 const WEIGHTS = new Set(["400", "600", "normal"]);
-/** Token definitions and generated sheets, the only places for these literals. */
+/** Token definitions and generated sheets: the literals the rest of the tree must reference. */
 const TOKEN_FILES = new Set(["pages/shared/desktop.css"]);
 const CONTROL_HEIGHT = new Set([0, 20, 24, 28, 32]);
-// Icon box heights follow the icon scale (design/grid.md: 12, 14, 16, 20), owned by check-icon-scale.ts.
+// An icon box's height is on the icon scale (design/grid.md: 12, 14, 16, 20), which check-icon-scale.ts owns.
 const ICON_HEIGHT = new Set([...CONTROL_HEIGHT, 12, 14, 16]);
 const CSS_ROOTS = ["."];
 const ROOT_FILES: string[] = [];
@@ -61,7 +66,7 @@ const RADIUS_PROPERTY = /^border(?:-(?:top|bottom|start|end)-(?:left|right|start
 const DURATION_PROPERTY = /^(?:transition|animation)(?:-duration)?$/;
 const EASING_PROPERTY = /^(?:transition|animation)(?:-timing-function)?$/;
 const TRANSITION_PROPERTY = /^transition(?:-property)?$/;
-/** `all` as a transition's property: first word of a comma-separated item. */
+/** `all` as one transition's property: the first word of a comma-separated item. */
 const TRANSITION_ALL = /(?:^|,)\s*all(?![\w-])/i;
 const COLOR_FUNCTION = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/gi;
 /** Properties whose strings and idents are not colours (`content: "#1"`). */
@@ -69,7 +74,8 @@ const NOT_COLOR_PROPERTY =
   /^(?:(?:-webkit-)?mask(?:-[a-z-]+)?|content|quotes|grid-template-areas|font-feature-settings|font-variation-settings|counter-\w+)$/;
 const HEX_COLOR = /#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b/i;
 const REDUCE_MEDIA = /(?<!not\s*)\(\s*prefers-reduced-transparency\s*:\s*reduce\s*\)/;
-// Host Reduce Transparency or Liquid Glass off (appearance.liquidGlass, data-glass="off"), outside `:not(...)`.
+// The host's Reduce Transparency, or Liquid Glass off (appearance.liquidGlass, data-glass="off"),
+// outside a `:not(...)` list.
 const REDUCE_ATTR = /(?<!:not\([^)]*)\[data-reduce-transparency\]|(?<!:not\([^)]*)\[data-glass="off"\]/;
 
 export interface Finding {
@@ -91,12 +97,12 @@ export interface Finding {
   property: string;
   value: string;
   line: number;
-  /** token-copy: the token holding the value, and its sheet under src/. */
+  /** token-copy: the token that already holds the value, and its sheet under src/. */
   token?: string;
   sheet?: string;
 }
 
-/** `value` with each var(...) replaced by `\u00a7`, so tokens and fallbacks are not literals. */
+/** `value` with every var(...) call replaced by `\u00a7`, so a token and its fallback are not literals. */
 function withoutVars(value: string): string {
   let out = "";
   for (let i = 0; i < value.length; i++) {
@@ -115,8 +121,8 @@ function withoutVars(value: string): string {
 }
 
 /**
- * A raw colour outside var(): a hex, or a colour function with no token argument
- * (`rgb(var(--accent-rgb) / 0.5)` and `color-mix(in srgb, var(--x) 40%, transparent)` compose tokens).
+ * A raw colour literal outside var(): a hex, or a colour function none of whose arguments is a
+ * token (`rgb(var(--accent-rgb) / 0.5)` and `color-mix(in srgb, var(--x) 40%, transparent)` compose tokens).
  */
 export function hasRawColor(value: string): boolean {
   const bare = withoutVars(value).replace(/url\([^)]*\)/gi, " ");
@@ -141,7 +147,7 @@ function outside(values: number[], allowed: Set<number>, capsule = false): boole
   });
 }
 
-/** The token-literal kind a declaration breaks, if any (spacing/height use their own path). */
+/** The token-literal kind a declaration breaks, if any (spacing/height keep their own path below). */
 export function tokenLiteralKind(property: string, value: string): Finding["kind"] | undefined {
   if (property.startsWith("--")) return undefined;
   if (LAYOUT_PROPERTY.test(property) && outside(pxValues(value), LAYOUT_SPACING)) return "spacing";
@@ -179,11 +185,11 @@ interface ParsedBlock {
   selector: string;
   context: string[];
   line: number;
-  /** `start`/`end`: the declaration's raw span (`property: value`, before `;` or `}`). */
+  /** `start`/`end`: the declaration's raw span in the sheet (`property: value`, before its `;` or `}`). */
   declarations: { property: string; value: string; line: number; start: number; end: number }[];
 }
 
-/** Small CSS scanner keeping selectors and at-rule context, minified sheets included. */
+/** Small CSS scanner. It preserves selectors and at-rule context, including minified sheets. */
 function parse(text: string): ParsedBlock[] {
   const blocks: ParsedBlock[] = [];
   const stack: { prelude: string; block: ParsedBlock }[] = [];
@@ -255,8 +261,8 @@ function parse(text: string): ParsedBlock[] {
 }
 
 /**
- * `calc(N * var(--ui-px, 1px))` is N px at the interface scale (ui/popupSurface.css: floating
- * frames follow Text Size), so N is on the scale, not the 1px fallback.
+ * `calc(N * var(--ui-px, 1px))` is N px at the interface scale (ui/popupSurface.css: a floating
+ * surface's frame follows Text Size), so it is N on the scale, not the fallback's 1px.
  */
 const UI_PX = /calc\(\s*(-?(?:\d+\.?\d*|\.\d+))\s*\*\s*var\(\s*--ui-px\s*(?:,\s*1px\s*)?\)\s*\)/gi;
 
@@ -267,7 +273,7 @@ function pxValues(value: string): number[] {
 
 export function isOutsideScale(property: string, value: string, selector = ""): boolean {
   const values = pxValues(value);
-  // Tokens do not exempt adjacent literals or fallbacks from the scale.
+  // Tokens do not exempt adjacent literals or fallback values from the scale.
   if (!values.length) return false;
   const heights = isIconSelector(selector) ? ICON_HEIGHT : CONTROL_HEIGHT;
   const allowed = HEIGHT_PROPERTY.test(property) ? heights : SPACING;
@@ -279,11 +285,12 @@ function inReduce(block: ParsedBlock): boolean {
 }
 
 function key(finding: Omit<Finding, "line">): string {
-  // Key omits the selector so a moved rule keeps its allowance, while a new off-scale value cannot hide in an old bucket.
+  // Group by file, finding kind, property and value. Selectors are intentionally omitted so a
+  // moved rule keeps its allowance, while a new off-scale value cannot hide in an old bucket.
   return [finding.file, finding.kind, finding.property, finding.value].join("\t");
 }
 
-/** Token-only sheets and components (see header), paths under src/. */
+/** Sheets and components that may use tokens only (see the header). Paths under src/. */
 export const TOKEN_ONLY_FILES: readonly string[] = [
   "agent-session/acpmux/StartRecovery.tsx",
   "agent-session/acpmux/startRecovery.css",
@@ -291,7 +298,7 @@ export const TOKEN_ONLY_FILES: readonly string[] = [
   "agent-session/acpmux/conversation/SinceDivider.tsx",
   "agent-session/acpmux/jumpPair.css",
   "agent-session/acpmux/jumpPlace.css",
-  // Public kit (kit/index.ts): composed by customization pages, plugins and web pages.
+  // The public kit (kit/index.ts): what customization pages, plugins and web pages compose.
   "kit/kit.css",
   "kit/Row.tsx",
   "kit/List.tsx",
@@ -306,7 +313,7 @@ const ANY_DURATION = /(?<![\w.-])\d*\.?\d+m?s\b/i;
 const ANY_EASING = /\bcubic-bezier\(|\bsteps\(|\blinear\(|(?<![\w-])ease(?:-in|-out|-in-out)?(?![\w-])/i;
 const TOKEN_RADIUS = /^(?:0|50%|inherit|var\(--[\w-]+\))$/;
 
-/** Why `value` is a literal in a token-only file, var() fallbacks included. */
+/** What makes `value` a literal in a token-only file, var() fallbacks included. */
 export function tokenOnlyKind(property: string, value: string): string | undefined {
   const bare = value.replace(/url\([^)]*\)/gi, " ");
   if (HEX_COLOR.test(bare)) return "a colour literal";
@@ -329,7 +336,7 @@ export function tokenOnlyKind(property: string, value: string): string | undefin
   return undefined;
 }
 
-/** A token-only file's findings: the ratchet's (no baseline) plus the stricter ones. */
+/** A token-only file's findings: the ratchet's own (with no baseline) and the stricter ones. */
 export function tokenOnlyFindings(rel: string, source: string): Finding[] {
   const findings: Finding[] = [];
   if (rel.endsWith(".css")) {
@@ -349,7 +356,7 @@ export function tokenOnlyFindings(rel: string, source: string): Finding[] {
     }
     return findings;
   }
-  // Component: no colour literal outside comments; inline styles on tokens.
+  // A component: no colour literal anywhere outside comments, and its inline styles on tokens.
   const code = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (comment) => comment.replace(/[^\n]/g, " "));
   code.split("\n").forEach((text, index) => {
     if (HEX_COLOR.test(text) || /\b(?:rgba?|hsla?|oklch|oklab)\(/i.test(text))
@@ -365,7 +372,7 @@ export function tokenOnlyFindings(rel: string, source: string): Finding[] {
   return [...findings, ...inlineStyleFindings(rel, source)];
 }
 
-/** All token-only findings; each is an error regardless of baseline. */
+/** Every token-only file's findings; each is an error, whatever the baseline holds. */
 export function findTokenOnlyViolations(): Finding[] {
   return TOKEN_ONLY_FILES.flatMap((rel) => {
     const path = join(SRC, rel);
@@ -481,7 +488,7 @@ function tsxFiles(): string[] {
   return walk(SRC);
 }
 
-/** React appends px to bare numbers on these properties. */
+/** React appends px to a bare number on these properties. */
 const PX_NUMBER_PROPERTY =
   /^(?:padding|margin|gap|row-gap|column-gap|inset|top|right|bottom|left|border(?:-[a-z]+)*-radius|height|min-height)(?:-[a-z-]+)?$/;
 
@@ -489,7 +496,7 @@ function kebab(name: string): string {
   return name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 }
 
-/** Strip syntax-only wrappers around a style expression. */
+/** Unwrap syntax-only wrappers around a style expression. */
 function unwrapExpression(node: ts.Expression): ts.Expression {
   if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) {
     return unwrapExpression(node.expression);
@@ -497,7 +504,7 @@ function unwrapExpression(node: ts.Expression): ts.Expression {
   return node;
 }
 
-/** Literal values of an inline style property: string, number, or either branch of ?: / ?? / ||. */
+/** The literal values an inline style property can take: a string, a number, or either branch of ?: / ?? / ||. */
 function styleValues(node: ts.Expression, property: string): string[] {
   node = unwrapExpression(node);
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text];
@@ -522,7 +529,7 @@ function styleValues(node: ts.Expression, property: string): string[] {
   return [];
 }
 
-/** Literal design values in TSX inline `style={{ ... }}`, judged like the CSS declaration. */
+/** Literal design values in TSX inline `style={{ ... }}` objects, judged like the same CSS declaration. */
 export function inlineStyleFindings(rel: string, source: string): Finding[] {
   const ast = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const findings: Finding[] = [];
@@ -565,30 +572,33 @@ function tsxFindings(): Finding[] {
 }
 
 /*
- * Token copies (`token-copy`): a px/ms literal equal to a value one named token holds, in a test,
- * gallery or stylesheet. The number then lives twice and a token change leaves the copy behind
- * (cmux#43627 moved one line height through 11 files). Tokens come from design-token-values.ts: plain
- * px/ms `:root` custom properties, global or of the file's surface, matched within one family (radius,
- * duration, spacing, size, stroke) and only when exactly one token holds the value, so `line-height: 18px`
- * never maps to an 18px radius and an 8px shared by four tokens is no finding.
+ * Token copies (`token-copy`): a px/ms literal that equals a value one named token already holds, in a
+ * test, a gallery, or a stylesheet declaration. The number then lives in two places, and a change to
+ * the token silently leaves the copy behind (cmux#43627 moved one line height through 11 files). The
+ * tokens are design-token-values.ts's: plain px/ms `:root` custom properties, global or of the file's
+ * own surface, matched only within one family (radius, duration, spacing, size, stroke) and only when
+ * exactly one token holds the value there, so `line-height: 18px` is never told to use an 18px radius
+ * and an 8px that four tokens share is never a finding.
  *
  * Where a literal counts:
- *   CSS (every sheet, galleries too): a declaration's px/ms outside var() and calc(), judged by property
- *     (`gap: 2px` is --grid-half-step's; custom property definitions are tokens).
- *   tests and galleries (`*.test.*`, `*.gallery.*` under src/ and test/): a "Npx"/"Nms" string as an
- *     expect() or matcher argument, a ===/!== operand, or an inline `style={{}}` value. The property
- *     comes from the style key, the object key, or the last CSS property named in the expect() subject /
- *     other operand (`style.gap`, `.get("gap")`, `getPropertyValue("gap")`); with no hint only a duration counts.
+ *   CSS (every sheet, galleries included): a declaration's px/ms outside var() and calc(), judged by
+ *     the property (`gap: 2px` is --grid-half-step's spacing; a custom property definition is a token).
+ *   tests and galleries (`*.test.*`, `*.gallery.*` under src/ and test/): a "Npx"/"Nms" string that
+ *     is an expect() argument or matcher argument, a ===/!== operand, or an inline `style={{}}` value.
+ *     The property comes from the style key, the object key it sits under, or the last CSS property
+ *     named in the expect() subject / the other operand (`style.gap`, `.get("gap")`,
+ *     `getPropertyValue("gap")`); a string with no property hint is a finding only as a duration.
  *
- * Finding: `token copy: <file>:<line> <context> "<value>" is <token> (<sheet>)`. Use var(<token>) in CSS
- * or style objects; in tests use designTokenValue from test/support/gridTokens.ts (bun) or
- * getComputedStyle(...).getPropertyValue("<token>") (browser). A literal that merely equals a token
- * (fixture size, unrelated 40px) stays in the baseline, which only shrinks.
+ * How to read a finding: `token copy: <file>:<line> <context> "<value>" is <token> (<sheet>)`. Use the
+ * token instead: var(<token>) in CSS or a style object; in a test, read it with designTokenValue from
+ * test/support/gridTokens.ts (bun) or getComputedStyle(...).getPropertyValue("<token>") (browser).
+ * A literal that only happens to equal a token (a fixture size, an unrelated 40px) is debt only if
+ * it should follow the token; otherwise rename nothing and leave it in the baseline, which only shrinks.
  */
 const LITERAL_PX_MS = /(?<![\w.#-])(-?(?:\d+\.?\d*|\.\d+))(px|ms)\b/gi;
 const STROKE_SHORTHAND = /^(?:outline|border(?:-(?:top|right|bottom|left|block|inline))?)$/;
 
-/** `value` without var() and calc() calls, so fallbacks and arithmetic are not copies. */
+/** `value` with var() and calc() calls dropped, so fallbacks and arithmetic are not copies. */
 function withoutVarsOrCalc(value: string): string {
   return withoutVars(value).replace(/calc\((?:[^()]|\([^()]*\))*\)/gi, "§");
 }
@@ -616,7 +626,8 @@ function cssTokenCopies(file: string): Finding[] {
         const value = normalizePxMs(match[0]);
         const literalFamily = value?.endsWith("ms") ? "duration" : family;
         if (!value || (literalFamily === "duration") !== (family === "duration")) continue;
-        // A literal on the adopted scale is allowed (design/grid.md; owned by the ratchet above); only off-scale values a token names are copies.
+        // A stylesheet may write a value on the adopted scale as a literal (design/grid.md; the ratchet
+        // above owns that scale); only an off-scale value a token names is a copy there.
         if (onScale(literalFamily, value, icon)) continue;
         const token = tokenFor(rel, value, literalFamily, block.selector, icon);
         if (token)
@@ -639,7 +650,7 @@ function cssTokenCopies(file: string): Finding[] {
 const KNOWN_PROPERTY =
   /^(?:border(?:-[a-z]+)*-radius|transition(?:-duration|-delay)?|animation(?:-duration|-delay)?|padding(?:-[a-z-]+)?|margin(?:-[a-z-]+)?|inset(?:-[a-z-]+)?|(?:row-|column-)?gap|top|right|bottom|left|(?:min-|max-)?(?:width|height)|block-size|inline-size|flex-basis|outline(?:-width)?|border(?:-[a-z]+)?-width)$/;
 
-/** The last CSS property named in code (`style.borderRadius`, `.get("gap")`, `"min-height"`). */
+/** The last CSS property a piece of code names (`style.borderRadius`, `.get("gap")`, `"min-height"`). */
 function propertyHint(text: string): string | undefined {
   let hint: string | undefined;
   for (const match of text.matchAll(/[A-Za-z][\w-]*/g)) {
@@ -710,7 +721,7 @@ export function tsTokenCopies(rel: string, source: string): Finding[] {
           if (key.startsWith("--")) {
             // A custom property set to a value is a token definition, not a copy.
           } else {
-            // A style object: `style={{ gap: "2px" }}` or one an assertion compares.
+            // A style object: `style={{ gap: "2px" }}`, or an object an assertion compares.
             let object: ts.Node = parent.parent;
             const styleAttr =
               ts.isObjectLiteralExpression(object) &&
@@ -736,7 +747,7 @@ export function tsTokenCopies(rel: string, source: string): Finding[] {
           hint = propertyHint((parent.left === outer ? parent.right : parent.left).getText(ast));
         }
         if (context) {
-          // In tests left/top/right/bottom is usually a computed position, not a spacing token.
+          // A test's left/top/right/bottom is mostly a position the code computed, not a spacing token.
           const positional = hint !== undefined && context !== "style" && /^(?:top|right|bottom|left|inset)/.test(hint);
           const family: TokenFamily | undefined = value.endsWith("ms")
             ? hint === undefined || propertyFamily(hint) === "duration"
@@ -749,7 +760,7 @@ export function tsTokenCopies(rel: string, source: string): Finding[] {
                 : propertyFamily(hint);
           const around = parent.getText(ast).slice(0, 400);
           const icon = /icon|glyph|svg/i.test(around);
-          // On-scale values are the scale's, as in CSS; only off-scale values a token names are copies.
+          // A value on the adopted scale is the scale's, as in CSS; only an off-scale value a token names is a copy.
           const sanctioned = family !== undefined && onScale(family, value, icon);
           const token = family && !sanctioned && tokenFor(rel, value, family, around, icon);
           if (token)
@@ -782,21 +793,24 @@ export function findTokenCopies(): Finding[] {
 }
 
 /**
- * Motion literals in scripts (kind `motion-literal`): a TS/TSX file, tests and galleries too, hand-typing
- * a duration or curve the motion scale names, so a scale change must find every copy (cmux#39380 moved
- * 265 to 180 ms in 14 files; Leo, 2026-11-14: "fewer sources of truth for individual things"). Values come
- * from webviews/src/motion/scale.generated.ts (`MOTION_MS.standard`, `MOTION_SETTLE_MS`, `MOTION_SETTLE`,
- * `MOTION_EASE_OUT`) or `var(--cmux-motion-*)` in CSS strings. Counted:
- *   string   a string/template piece with a scale step as CSS time (80/120/180/240 ms or
- *            0.08/0.12/0.18/0.24 s, "180 ms" in prose too) or the ease-out or settle curve.
- *            A `var(--cmux-motion-*, 180ms)` fallback belongs to scripts/cmux-next/gen-motion-scale.py --check.
- *   number   a bare 80/120/180/240 bound to a ms-like name (`FOLD_MS`, `durationMs`, `duration:`) or
- *            asserted against one (`expect(fold.durationMs).toBe(180)`).
- * A line marked `motion-allow: <reason>` is a reviewed exception (e.g. a 120 ms debounce). The generated
- * scale is not scanned.
+ * Motion literals in scripts (kind `motion-literal`): a TS or TSX file, tests and galleries included,
+ * that hand-types a duration or a curve the motion scale names, so a scale change has to find every
+ * copy (cmux#39380 moved one value, 265 to 180 ms, in 14 files; Leo, 2026-11-14: "fewer sources of
+ * truth for individual things"). The value comes from webviews/src/motion/scale.generated.ts
+ * (`MOTION_MS.standard`, `MOTION_SETTLE_MS`, `MOTION_SETTLE`, `MOTION_EASE_OUT`) or from a
+ * `var(--cmux-motion-*)` in a CSS string. Counted:
+ *   string   a string or template piece with a scale step as a CSS time (80/120/180/240 ms or
+ *            0.08/0.12/0.18/0.24 s, "180 ms" in prose too) or the scale's ease-out or settle curve.
+ *            A `var(--cmux-motion-*, 180ms)` fallback is the generator's to keep in step
+ *            (scripts/cmux-next/gen-motion-scale.py --check), not counted here.
+ *   number   a bare 80/120/180/240 bound to a name that reads as a length in ms (`FOLD_MS`,
+ *            `durationMs`, `duration:`) or asserted against one (`expect(fold.durationMs).toBe(180)`).
+ * A line marked `motion-allow: <reason>` is a reviewed exception (a value that only happens to equal a
+ * step, such as a 120 ms debounce). The generated scale itself is not scanned.
  *
- * Steps and curves come from schemas/motion-scale/motion-scale.json, so a new step is flagged and a
- * retired one dropped with no edit here (cmux#44271 review).
+ * The steps and curves come from schemas/motion-scale/motion-scale.json, the file a scale change edits,
+ * so the detector follows it: a new step value is flagged and a retired one stops being flagged with no
+ * edit here (cmux#44271 review).
  */
 /** The parts of motion-scale.json the detector reads. */
 export type MotionScaleSource = {
@@ -806,7 +820,7 @@ export type MotionScaleSource = {
   send: { ms: number; ease: number[] };
 };
 const MOTION_SCALE_JSON = join(ROOT, "..", "schemas", "motion-scale", "motion-scale.json");
-/** What a hand-typed copy of `scale` looks like: durations (ms) and curves. */
+/** What a hand-typed copy of `scale` looks like: its durations (ms) and its curves. */
 export type MotionScaleMatchers = { ms: Set<number>; curve: RegExp };
 export function motionScaleMatchers(scale: MotionScaleSource): MotionScaleMatchers {
   // A 0 ms send is "no motion", not a step anyone copies.
@@ -822,7 +836,7 @@ const MOTION_TIME = /(?<![\w.$-])(\d*\.?\d+) ?(ms|s)\b/g;
 const SCALE_FALLBACK = /var\(\s*--cmux-(?:motion|ease|spinner)-[\w-]+\s*,(?:[^()]|\([^()]*\))*\)/g;
 const MS_NAME = /(?:^|_)MS$|[a-z]Ms$|^ms$|[Dd]uration$|DURATION$/;
 const MOTION_ALLOW = /motion(?::\s*allow|-allow:)\s*\S/;
-/** Generated scales (motion/scale.generated.ts, ui/designTokens.generated.ts) are the source. */
+/** Generated copies of the scales (motion/scale.generated.ts, ui/designTokens.generated.ts) are the source. */
 const SCRIPT_SKIP = /\.generated\.ts$|\.d\.ts$/;
 
 function scriptFiles(): string[] {
@@ -838,7 +852,7 @@ function scriptFiles(): string[] {
   return [...walk(SRC), ...walk(join(ROOT, "test"))].filter((path) => !SCRIPT_SKIP.test(path.replaceAll("\\", "/")));
 }
 
-/** Scale-named durations and curves typed in `text` (a string's contents). */
+/** The scale-named durations and curves `text` (a string's contents) types out. */
 export function motionLiteralsInText(text: string, scale: MotionScaleMatchers = SCALE): string[] {
   const bare = text.replace(SCALE_FALLBACK, "§");
   const found: string[] = [];
@@ -881,7 +895,7 @@ function bindingName(node: ts.Node): string | undefined {
   return undefined;
 }
 
-/** Hand-typed motion-scale literals in one script (see header above `motionScaleMatchers`). */
+/** Hand-typed motion-scale literals in one script (see the header above `motionScaleMatchers`). */
 export function scriptMotionFindings(rel: string, source: string): Finding[] {
   const ast = ts.createSourceFile(
     rel,
@@ -989,7 +1003,7 @@ function writeBaseline(current: Map<string, number>, previous: Map<string, numbe
   writeFileSync(BASELINE, `${rows.join("\n")}\n`);
 }
 
-/** How to read a token-copy finding: location and the token to use. */
+/** How to read a token-copy finding: where it is, and the token to use instead. */
 export function tokenCopyHint(finding: Finding): string {
   const read = finding.file.includes(".gallery.")
     ? `getComputedStyle(...).getPropertyValue("${finding.token}")`
@@ -1026,38 +1040,46 @@ function report(current: Map<string, number>, baseline: Map<string, number>, fin
 }
 
 /*
- * --fix: rewrite a stylesheet literal to the token holding exactly that value, so a migration shrinks
- * the baseline (fixers before baselines). Rewritten only when all hold:
- *   - a top-level px/ms/s value of a declaration (not inside var(), calc() or any function) in a `.css`
- *     file under src/; TSX inline styles, tests and scripts are left alone;
- *   - a duration (transition/animation, -duration/-delay) equal to a motion-scale step
- *     (--cmux-motion-quick/micro/standard/large). px tokens name one place's measurement, so equality is
- *     often coincidence (see token-copy note above), a radius swap keeps its row while ratchets keyed on
- *     declaration text (check-concentric-containers) would see it as new: px is left for a person;
- *   - the token is pinned: its `:root` literal is its only definition wherever a page or look can set it
- *     (webviews/src incl. galleries, examples/ for looks and themes; tests aside). Tokens set again by
- *     density scaling (pageDensity.css), a look, theme, media query, component or script are not pinned,
- *     so --grid-half-step, --ds-space-*, --ds-radius-*, --cmux-focus-ring-width and menu metrics are never written in.
- *     Motion steps are the exception: the generated scale restates cmux's value under
- *     `:root[data-{agent,cmux}-motion="{off,reduced}"]`, and a look's `agent-pane/theme.css` may tune it
- *     (look-addons motion contract, #56348, bounded by check:look-addons motion-bounds). A step is
- *     fixable when every definition under src/ carries its own value; a look override is then the point;
- *   - the literal is not in a settle item (`--cmux-ease-settle`): its 180 ms is the settle's, and that
- *     token is not pinned (a gallery sets it).
- * Ratchet rows key on the declaration's whole value, so a declaration left with a finding (a token
- * duration beside an `ease` keyword is now an easing row) would look new. --fix carries its allowance to
- * the new value, one for one, only for rewritten lines, never adding a finding; its token-copy row
- * empties and --update-baseline drops it.
- * The step stays as fallback in the scale's form (`0.12s` becomes `var(--cmux-motion-micro, 120ms)`,
- * what gen-motion-scale.py --check expects), so pages without the token's sheet compute the same.
- * Easing keywords are not rewritten: `ease-out` draws the --cmux-ease-out curve but computes differently.
- * Then run --update-baseline.
+ * --fix: rewrite a stylesheet literal to the token that holds exactly that value, everywhere the token
+ * applies, so a migration shrinks the baseline instead of only holding it (fixers before baselines).
+ * A literal is rewritten only when all of these hold:
+ *   - it is a top-level px/ms/s value of a declaration (not inside var(), calc() or any function), in
+ *     a `.css` file under src/; TSX inline styles, tests and scripts are left alone;
+ *   - it is a duration (transition/animation, their -duration/-delay) equal to one motion-scale step
+ *     (--cmux-motion-quick/micro/standard/large). Every duration is a step by design. A px token names
+ *     one place's measurement, so a literal that equals it is often a coincidence (see the token-copy
+ *     note above), and a radius swap keeps its radius row (the scale reads the fallback) while other
+ *     ratchets that key on the declaration's text (check-concentric-containers) would read it as new:
+ *     px literals are left for a person;
+ *   - the token is pinned: its own `:root` literal is its only definition anywhere a page or a look can
+ *     set it (webviews/src, galleries included, and examples/ for looks and themes; tests aside). A token
+ *     density scaling (pageDensity.css), a look, a theme, a media query, a component or a script sets
+ *     again is not pinned, so --grid-half-step, --ds-space-*, --ds-radius-*, --cmux-focus-ring-width and
+ *     the menu highlight metrics are never written in;
+ *     A motion step is the one exception to "only definition": the generated motion scale also restates
+ *     cmux's own value under `:root[data-{agent,cmux}-motion="{off,reduced}"]`, and a look's
+ *     `agent-pane/theme.css` may tune it (the look-addons motion contract, #56348, bounded by
+ *     check:look-addons motion-bounds). So a step is fixable when every definition under src/ carries the
+ *     step's own value; a look's override is then the point of the swap (the sheet follows the look's
+ *     motion like the rest of the chat), and with no look it computes the same value;
+ *   - the literal is not in a settle item (`--cmux-ease-settle`): its 180 ms is the settle's, not the
+ *     standard step's, and the settle token is not pinned (a gallery sets it).
+ * A ratchet row is keyed by the declaration's whole value, so a declaration the fix leaves with a
+ * finding (a token duration beside an `ease` keyword is now an easing row) would look new. --fix carries that declaration's
+ * own allowance to its new value in the baseline, one for one, only for the lines it rewrote, and
+ * never adds a finding the declaration did not already have; its token-copy row empties and
+ * --update-baseline drops it.
+ * The rewrite keeps the step as the fallback, written as the motion scale writes it (`0.12s` becomes
+ * `var(--cmux-motion-micro, 120ms)`, the form gen-motion-scale.py --check expects), so a page that never
+ * loads the token's sheet still computes the same value. Easing keywords are not rewritten: `ease-out`
+ * draws the same curve as --cmux-ease-out but computes to a different string.
+ * Then run --update-baseline to drop the rows the fix emptied.
  */
 const FIX_LITERAL = /(?<![\w.#$-])(-?(?:\d+\.?\d*|\.\d+))(px|ms|s)(?![\w-])/y;
 const MOTION_STEPS = ["--cmux-motion-quick", "--cmux-motion-micro", "--cmux-motion-standard", "--cmux-motion-large"];
 const EXAMPLES = join(ROOT, "..", "examples");
 
-/** Files that can set a token: webviews/src (tests aside) and the looks and themes in examples/. */
+/** Every product file a token could be set in: webviews/src (tests aside) and the looks and themes in examples/. */
 function definitionSources(): string[] {
   const walk = (dir: string): string[] =>
     existsSync(dir)
@@ -1074,7 +1096,7 @@ function definitionSources(): string[] {
 let pinnedCache: Map<string, number> | undefined;
 let srcValuesCache: Map<string, string[]> | undefined;
 
-/** Literal values of each custom property set under webviews/src (comments, tests aside). */
+/** Each custom property's literal values set under webviews/src (comments and tests aside). */
 function srcDefinitionValues(): Map<string, string[]> {
   if (srcValuesCache) return srcValuesCache;
   const out = new Map<string, string[]>();
@@ -1101,9 +1123,9 @@ export function isFixableMotionStep(name: string): boolean {
 }
 
 /**
- * Counts where each custom property is set: `--x:` in a sheet or CSS string, `"--x":` as an object key,
- * `setProperty("--x", ...)`. Dynamic setProperty(name) isn't counted; those in src/ set diff/syntax
- * colours (appearance.ts) or gallery knobs, not px or ms tokens.
+ * How many places set each custom property: `--x:` in a sheet or a CSS string, `"--x":` as an object key,
+ * `setProperty("--x", ...)`. A dynamic setProperty(name) names no token, so none of those is counted; the
+ * ones in src/ set diff and syntax colours (appearance.ts) or a gallery's own knobs, not px or ms tokens.
  */
 function definitionCounts(): Map<string, number> {
   if (pinnedCache) return pinnedCache;
@@ -1124,12 +1146,12 @@ function definitionCounts(): Map<string, number> {
   return out;
 }
 
-/** A token whose single plain `:root` literal is the only place that sets it. */
+/** A token whose one plain `:root` literal is the only place anything sets it. */
 export function isPinnedToken(name: string): boolean {
   return designTokens().some((token) => token.name === name) && definitionCounts().get(name) === 1;
 }
 
-/** The token a top-level literal in `property` can become when the swap is pixel-identical. */
+/** The token a top-level literal in `property` can become, if the swap is pixel-identical (see above). */
 function fixToken(property: string, literal: string, item: string): { name: string; value: string } | undefined {
   if (propertyFamily(property) !== "duration" || !/^-?[\d.]+m?s$/i.test(literal) || /settle/.test(item))
     return undefined;
@@ -1139,7 +1161,7 @@ function fixToken(property: string, literal: string, item: string): { name: stri
   return step && isFixableMotionStep(step.name) ? { name: step.name, value: step.value } : undefined;
 }
 
-/** `value` with each fixable top-level literal swapped for `var(<token>, <token value>)`. */
+/** `value` with each fixable top-level literal swapped for `var(<token>, <the token's value>)`. */
 function fixValue(property: string, value: string): { value: string; swaps: number } {
   let out = "";
   let depth = 0;
@@ -1211,8 +1233,9 @@ export function fixStylesheet(text: string): { text: string; swaps: number } {
 
 /**
  * The baseline after a fix rewrote `rel`: each ratchet finding on a rewritten declaration (same line,
- * selector, property) moves its allowance to the new value's key. Unmatched findings just empty; a
- * match of another kind moves only where the old allowance existed, so the total never grows.
+ * selector and property) moves its allowance from the old value's key to the new one. A finding with
+ * no match afterwards simply empties; a match of another kind is only taken where the old allowance
+ * existed, so the move never grows the total.
  */
 export function carryAllowances(
   baseline: Map<string, number>,

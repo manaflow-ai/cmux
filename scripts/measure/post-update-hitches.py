@@ -909,7 +909,8 @@ def acpmux_socket(app: App, seconds=90):
             if under(command, app.root) and "/bin/acpmux daemon run" in command:
                 listed = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-Fn"], capture_output=True, text=True,
                                         timeout=30).stdout
-                paths = bench_memory().daemon_socket_paths(listed)  # one rule: staged binds, never .mcp.sock
+                paths = [line[1:] for line in listed.splitlines()
+                         if line.startswith("n/") and line.endswith(".sock") and "acpmux" in line]
                 if paths:
                     return paths[0]
         time.sleep(1)  # harness: waiting for the app's acpmux to listen

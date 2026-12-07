@@ -42,18 +42,13 @@ impl Hub {
         let names: Vec<&str> = credential.names().collect();
         tracing::info!(session = %session.id, ?names, "the adopted agent's launch credential is held again");
         *held = Some(credential);
-        drop(held);
-        self.keep_held_credential(session);
         true
     }
 
-    /// A chat's held credential, kept in the kernel's user keyring for as long as it is held
-    /// (`kept_credential.rs`): a daemon that ends or hands off before an agent carries it (a
-    /// chat whose first start has not run yet, one asleep, one whose agent crashed) no longer
-    /// takes it along (cmux#57418: a fresh Cloud chat's first reply said "lost the Claude
-    /// sign-in"). Called wherever a credential becomes held. None for a withdrawn credential or
-    /// the machine's Claude login. Names only are logged.
-    pub(crate) fn keep_held_credential(&self, session: &Session) {
+    /// A hibernating chat's held credential, kept in the kernel's user keyring while it sleeps
+    /// (`kept_credential.rs`): a daemon that ends without a handoff no longer takes it along.
+    /// None for a withdrawn credential or the machine's Claude login. Names only are logged.
+    pub(crate) fn keep_hibernated_credential(&self, session: &Session) {
         if session.read_meta(|meta| meta.credential_withdrawn || uses_claude_machine_login(meta)) {
             return;
         }
@@ -63,14 +58,14 @@ impl Hub {
         }
     }
 
-    /// A chat loaded after a daemon restart or handoff: the credential its last daemon kept for
-    /// it (`keep_held_credential`), held again for its next start. Only a chat that says the
-    /// owner sent it one (`owner_credential`), so a recreated id never takes an old one. One held
+    /// A chat loaded hibernated after a daemon restart: the credential its last daemon kept for
+    /// it while it slept (`keep_hibernated_credential`), held again for its wake. One held
     /// already stays; a withdrawn one or the machine's Claude login takes none. Whether one was.
-    pub(crate) fn restore_kept_credential(&self, session: &Session) -> bool {
-        if session.read_meta(|meta| {
-            !meta.owner_credential || meta.credential_withdrawn || uses_claude_machine_login(meta)
-        }) {
+    pub(crate) fn restore_kept_credential(&self, session: &Session, hibernated_at: u64) -> bool {
+        if hibernated_at == 0
+            || session
+                .read_meta(|meta| meta.credential_withdrawn || uses_claude_machine_login(meta))
+        {
             return false;
         }
         let mut held = session.credential.lock().unwrap_or_else(|e| e.into_inner());
@@ -79,7 +74,7 @@ impl Hub {
         }
         let Some(credential) = crate::kept_credential::read(&session.id) else { return false };
         let names: Vec<&str> = credential.names().collect();
-        tracing::info!(session = %session.id, ?names, "a chat's kept launch credential is held again");
+        tracing::info!(session = %session.id, ?names, "a hibernated chat's kept launch credential is held again");
         *held = Some(credential);
         true
     }
@@ -138,8 +133,6 @@ impl Hub {
         let names: Vec<&str> = credential.names().collect();
         tracing::info!(session = %session.id, ?names, "the adopted agent's host said its launch credential; held again");
         *held = Some(credential);
-        drop(held);
-        self.keep_held_credential(session);
         true
     }
 
@@ -221,7 +214,6 @@ impl Hub {
             return Err(error);
         }
         session.credential.lock().unwrap_or_else(|e| e.into_inner()).take();
-        crate::kept_credential::forget(&session.id);
         Ok(true)
     }
 
@@ -397,7 +389,6 @@ impl Hub {
             session.meta.lock().unwrap_or_else(|e| e.into_inner()).owner_credential = true;
             self.save_meta(&session);
         }
-        self.keep_held_credential(&session);
         if self.credential_carried(&session, &credential) {
             return Ok(json!({"sessionId": session.id, "restart": "none"}));
         }

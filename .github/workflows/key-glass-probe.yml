@@ -15,6 +15,11 @@ on:
         description: "keys typed per path"
         required: false
         default: "200"
+  # A push of this file to feat-cmux-next registers the workflow with GitHub, so a dispatch of it does not
+  # answer 404 (tests/test_ci_workflows_registered.py); that run starts no job (the job takes a dispatch only).
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/key-glass-probe.yml]
 
 permissions:
   contents: read
@@ -30,8 +35,8 @@ env:
 jobs:
   probe:
     name: Key to glass (LAN direct, relay)
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/feat-cmux-next'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 40
     defaults:
       run:

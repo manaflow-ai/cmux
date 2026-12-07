@@ -149,51 +149,6 @@ export function cloudPickShown(
   return model && !isDefaultChoice({ id: model }) ? { ...rest, model } : rest;
 }
 
-/** Whether `snapshot` draws Cloud's own model picker (Cloud or Auto before the first turn). */
-export function isCloudPickerActive(snapshot: {
-  startsOnCloud?: true;
-  cloudPicker?: true;
-  summary?: { sessionId?: string; turnCount?: number };
-}): boolean {
-  const cloudSide = snapshot.startsOnCloud === true || snapshot.cloudPicker === true;
-  return cloudSide && (!snapshot.summary?.sessionId || (snapshot.summary.turnCount ?? 0) === 0);
-}
-
-/** The local agent, model and family from `snapshot`, used as Cloud's fallback before any Cloud pick. */
-export function localPickForCloud(snapshot: {
-  summary?: { harness?: string; model?: string };
-  catalog: readonly { id: string; family?: string }[];
-}): { harness?: string; model?: string; family?: string } {
-  const localHarness = snapshot.summary?.harness;
-  const family = snapshot.catalog.find((entry) => entry.id === localHarness)?.family;
-  return {
-    ...(localHarness ? { harness: localHarness } : {}),
-    ...(snapshot.summary?.model ? { model: snapshot.summary.model } : {}),
-    ...(family ? { family } : {}),
-  };
-}
-
-/** Resolves the Cloud pick (harness, model, and that model's default effort) against `harnesses`,
- * so the model chips, the New Tab Ask row, and the Cloud send stay on one source of truth. */
-export function resolveCloudPick(
-  local: { harness?: string; model?: string; family?: string } | undefined,
-  harnesses:
-    | readonly {
-        id: string;
-        acpmuxHarness?: string | null;
-        defaultModel?: string;
-        models: readonly { id: string; defaultEffort?: string }[];
-      }[]
-    | undefined,
-  picked: CloudAgentPick | undefined,
-): CloudAgentPick {
-  const row = (harness: string) => harnesses?.find((entry) => (entry.acpmuxHarness ?? entry.id) === harness);
-  const pick = cloudPickShown(local, (harness) => row(harness)?.defaultModel, picked);
-  if (pick.effort || !pick.model) return pick;
-  const effort = row(pick.harness)?.models.find((model) => model.id === pick.model)?.defaultEffort;
-  return effort ? { ...pick, effort } : pick;
-}
-
 /** The chips drew `pick` for the Cloud start: the send sends it (`cloudStartPick`). */
 export function publishCloudAgentShown(pick: CloudAgentPick | undefined): void {
   shown = pick;

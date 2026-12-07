@@ -5,7 +5,8 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { PictureCrop } from "./PictureCrop";
+import { importWithDom } from "../../../test/support/importWithDom";
+const { PictureCrop } = await importWithDom(() => import("./PictureCrop"));
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

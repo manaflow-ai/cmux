@@ -1,14 +1,5 @@
 import type { CloudEnvironmentRow, CloudEnvironmentsRun, CloudEnvironmentVariable } from "../ops";
 
-/** A built environment's status as its string key (the card's row, Default Image's choices). */
-export const STATUS: Record<string, string> = {
-  unbuilt: "settingsPage.cloudEnvironments.status.unbuilt",
-  building: "settingsPage.cloudEnvironments.status.building",
-  ready: "settingsPage.cloudEnvironments.status.ready",
-  stale: "settingsPage.cloudEnvironments.status.stale",
-  failed: "settingsPage.cloudEnvironments.status.failed",
-};
-
 /** What the form holds: the fields of `cloud.environment.set`, trimmed on Save. */
 export type EnvironmentDraft = {
   name: string;

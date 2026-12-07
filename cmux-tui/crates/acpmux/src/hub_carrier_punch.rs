@@ -468,8 +468,7 @@ impl Punches {
         hold
     }
 
-    /// The hold on `daemon` now, if any (tests).
-    #[cfg(test)]
+    /// The hold on `daemon` now, if any (tests and `_acpmux/carrier`).
     pub(crate) fn hold(&self, daemon: &str) -> Option<PunchHold> {
         self.held.lock().unwrap_or_else(|e| e.into_inner()).get(daemon).copied()
     }

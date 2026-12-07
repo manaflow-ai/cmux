@@ -6,10 +6,7 @@ On 2026-11-23 actions/checkout's fetch-depth 0 (+refs/heads/* and +refs/tags/*, 
 (137746568589) and the web bundle publish (137969522125). These jobs check out the tip and run
 scripts/ci/fetch_branch_history.sh instead.
 """
-import os
 import pathlib
-import subprocess
-import tempfile
 import unittest
 
 import yaml
@@ -74,80 +71,6 @@ class BranchHistoryFetch(unittest.TestCase):
         self.assertIn("for try in 1 2 3", text)
         self.assertIn('"+refs/heads/$branch:refs/remotes/origin/$branch"', text)
         self.assertNotIn("refs/heads/*", text)
-
-
-def _git(cwd, *args):
-    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
-               GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-    return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
-
-
-class ReusedWorkspaceFetch(unittest.TestCase):
-    """A reused pool workspace that already holds the branch's history is not downloaded again.
-
-    actions/checkout's depth-1 fetch writes the tip into .git/shallow even when its parents are all present,
-    so every cmux ios verify job on the fleet Macs ran --unshallow and fetched feat-cmux-next's whole history
-    (56 s of a 2.7 min job, job 141601787403, 2026-11-30).
-    """
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        root = pathlib.Path(self.tmp.name)
-        self.up, self.ws = root / "up", root / "ws"
-        self.up.mkdir()
-        _git(self.up, "init", "-q", "-b", "main")
-        _git(self.up, "config", "uploadpack.allowFilter", "true")
-        _git(self.up, "config", "uploadpack.allowAnySHA1InWant", "true")
-        for i in range(5):
-            self.commit(i)
-        _git(root, "clone", "-q", "--no-local", f"file://{self.up}", str(self.ws))
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def commit(self, i):
-        (self.up / "f").write_text(str(i))
-        _git(self.up, "add", "f")
-        _git(self.up, "commit", "-qm", f"c{i}")
-        return _git(self.up, "rev-parse", "HEAD")
-
-    def checkout_tip(self):
-        tip = _git(self.up, "rev-parse", "HEAD")
-        _git(self.ws, "fetch", "-q", "--no-tags", "--depth=1", "origin", f"+{tip}:refs/remotes/origin/main")
-
-    def run_script(self):
-        env = dict(os.environ, GIT_TRACE="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-        out = subprocess.run(["bash", str(ROOT / "scripts" / "ci" / "fetch_branch_history.sh"), "main", str(self.ws)],
-                             check=True, capture_output=True, text=True, env=env)
-        return out.stderr
-
-    def assert_complete(self):
-        self.assertEqual(_git(self.ws, "rev-parse", "--is-shallow-repository"), "false")
-        self.assertEqual(_git(self.ws, "rev-list", "--count", "origin/main"), _git(self.up, "rev-list", "--count", "HEAD"))
-
-    def test_a_tip_whose_parent_is_here_drops_the_stale_boundary_and_fetches_incrementally(self):
-        self.commit(5)
-        self.checkout_tip()
-        self.assertEqual(_git(self.ws, "rev-parse", "--is-shallow-repository"), "true")
-        trace = self.run_script()
-        self.assertNotIn("--unshallow", trace)
-        self.assert_complete()
-
-    def test_a_tip_whose_parent_is_missing_still_unshallows(self):
-        self.commit(5)
-        self.commit(6)
-        self.checkout_tip()
-        trace = self.run_script()
-        self.assertIn("--unshallow", trace)
-        self.assert_complete()
-
-    def test_a_fresh_shallow_clone_still_unshallows(self):
-        fresh = pathlib.Path(self.tmp.name) / "fresh"
-        _git(self.tmp.name, "clone", "-q", "--no-local", "--depth=1", f"file://{self.up}", str(fresh))
-        self.ws = fresh
-        trace = self.run_script()
-        self.assertIn("--unshallow", trace)
-        self.assert_complete()
 
 
 if __name__ == "__main__":

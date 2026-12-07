@@ -253,10 +253,13 @@ extension MacScreenHomeView {
             signIn.setAccessibilityIdentifier("macScreen.home.signIn")
             content = MacScreenStack.make(.vertical, spacing: 8, alignment: .leading, [MacScreenHomeParts.note(text), signIn.withBackendLine(actions.signInBackend)])
         case let .list(list):
-            // A long list builds only the rows in view (`MacScreenLazyRows`); the classic look (a debug look) builds all.
-            let items = look == .classic ? list.map { d in MacScreenLazyRows.Item(kind: d.id) { self.classicRow(d, placement: placement) } } : quietRows(list, look: look)
-            content = MacScreenLazyRows.content(items, eager: look == .classic, separator: colors.borders ? { [weak self] in self?.rowSeparator() ?? NSView() } : nil,
-                                                paint: { [weak self] in self?.paint($0) }, resized: { [weak self] in self?.needsLayout = true })
+            let rows = MacScreenStack.make(.vertical, spacing: 0, alignment: .leading)
+            let views = look == .classic ? list.map { classicRow($0, placement: placement) } : quietRows(list, look: look)
+            for (index, view) in views.enumerated() {
+                MacScreenStack.addFullWidth(view, to: rows)
+                if index < views.count - 1, colors.borders { MacScreenStack.addFullWidth(rowSeparator(), to: rows) }
+            }
+            content = rows
         }
         return MacScreenHomeParts.section(L.t("macScreen.home.yourDevices", "Your Devices"), content: content)
     }
@@ -287,26 +290,23 @@ extension MacScreenHomeView {
     }
 
     /// Viewable Macs first, then online ones that are not, then offline ones (folded, listed or counted by `look`).
-    private func quietRows(_ list: [MacScreenHomeSnapshot.Device], look: MacScreenDevicesLook) -> [MacScreenLazyRows.Item] {
+    private func quietRows(_ list: [MacScreenHomeSnapshot.Device], look: MacScreenDevicesLook) -> [NSView] {
         let order: [RowState] = [.usable, .sharingOff, .blocked, .notViewable]
-        let row = { [weak self] (d: MacScreenHomeSnapshot.Device, state: RowState) in
-            MacScreenLazyRows.Item(kind: "\(state)\(d.setup.showsStart)" + (d.setup.run == nil ? "" : d.id)) { self?.quietRow(d, state: state) ?? NSView() }
-        }
-        var views = order.flatMap { state in list.filter { Self.rowState($0) == state }.map { row($0, state) } }
+        var views = order.flatMap { state in list.filter { Self.rowState($0) == state }.map { quietRow($0, state: state) } }
         let offline = list.filter { Self.rowState($0) == .offline }
         guard !offline.isEmpty else { return views }
         switch look {
         case .quiet:
-            views.append(MacScreenLazyRows.Item(view: offlineGroupRow(count: offline.count)))
-            if offlineExpanded { views += offline.map { row($0, .offline) } }
+            views.append(offlineGroupRow(count: offline.count))
+            if offlineExpanded { views += offline.map { quietRow($0, state: .offline) } }
         case .offlineLines, .classic:
-            views += offline.map { row($0, .offline) }
+            views += offline.map { quietRow($0, state: .offline) }
         case .onlineOnly:
             let count = MacScreenText(String(format: L.t("macScreen.home.offlineCount", "%d offline"), offline.count),
                                       font: MacScreenType.caption, ink: \.tertiary)
             count.setAccessibilityIdentifier("macScreen.home.offlineCount")
-            views.append(MacScreenLazyRows.Item(view: MacScreenStack.make(.horizontal, spacing: 0, alignment: .centerY, [count, MacScreenSpacer()],
-                                                                          insets: NSEdgeInsets(top: 8, left: 54, bottom: 8, right: 14))))
+            views.append(MacScreenStack.make(.horizontal, spacing: 0, alignment: .centerY, [count, MacScreenSpacer()],
+                                             insets: NSEdgeInsets(top: 8, left: 54, bottom: 8, right: 14)))
         }
         return views
     }

@@ -12,7 +12,7 @@ import Testing
 @MainActor @Suite struct DaemonTerminalSizeClaimTests {
     private func session(_ daemon: FakeTerminalDaemon, channels: ChannelLog? = nil) -> DaemonTerminalSession {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        return DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        return DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels?.append(channel)
             return DaemonClient(channel: channel)
@@ -139,7 +139,7 @@ import Testing
             }
             return daemon.respond(service, line)
         }
-        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         hide = { session.setClaimsSize(false) }

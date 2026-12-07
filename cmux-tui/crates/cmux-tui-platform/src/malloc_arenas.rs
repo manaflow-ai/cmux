@@ -12,8 +12,7 @@
 //!
 //! Only glibc has arenas: the musl builds and macOS compile this to nothing.
 //! A `MALLOC_ARENA_MAX` or a `glibc.malloc.arena_max` tunable in the
-//! environment wins over the cap, so a measurement can still set its own
-//! (`MALLOC_ARENA_MAX=2` in the chat-size sweep is how the 1 GB peak's arena share is read).
+//! environment wins over the cap, so a measurement can still set its own.
 
 /// Arenas for the cmux-tui daemon and acpmux: many threads, few of them busy at
 /// once (one per client request or agent stream). The slim terminal host

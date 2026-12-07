@@ -452,10 +452,6 @@ fn service_restart() -> ServiceRestart {
         // SAFETY: getuid has no preconditions.
         let uid = unsafe { libc::getuid() };
         let pid = std::process::id();
-        #[allow(
-            clippy::needless_return,
-            reason = "the cfg(not(macos)) tail follows on other OSes"
-        )]
         return launchd_restart_plan(&label, uid, pid, |job| {
             let output =
                 cmux_process::Command::new("launchctl").args(["print", job]).output().ok()?;

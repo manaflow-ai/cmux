@@ -22,11 +22,12 @@ final class AppComputerUseFocus: ComputerUseFocusing {
     }
 
     func revealCallingTerminal(of session: ComputerUseLiveSession) -> Bool {
-        guard let services else { return false }
-        // No terminal: an agent chat's session, shown by its chat tab (`.focus` activates cmux).
-        guard let terminal = session.terminalID else { return services.agentTabs.tab(showing: session.id).map { services.revealTab($0, intent: .focus) } ?? false }
+        guard let services, let terminal = session.terminalID else { return false }
         for daemon in services.machines.daemons {
-            if let tab = daemon.store.tab(terminal: TerminalID(rawValue: terminal)) ?? daemon.store.tab(terminalResource: ResourceID(rawValue: terminal)) { return services.revealTab(tab.id, intent: .focus) }
+            let store = daemon.store
+            if let tab = store.tab(terminal: TerminalID(rawValue: terminal)) ?? store.tab(terminalResource: ResourceID(rawValue: terminal)) {
+                return services.revealTab(tab.id)
+            }
         }
         return false
     }

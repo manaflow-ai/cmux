@@ -219,9 +219,6 @@ class CloudChatProofTests(unittest.TestCase):
                     value = {"deleted": True}
                 elif words == ["app", "quit", "--json"]:
                     value = {"quitting": True}
-                elif words == ["daemon", "stop"]:
-                    # A shipped app's launch first stops the session's owner (any NIGHTLY copy's).
-                    value = {"stopped": False}
                 else:
                     self.fail(f"Unexpected CLI invocation: {words!r}")
                 return subprocess.CompletedProcess(command, code,
@@ -351,11 +348,6 @@ class CloudChatProofTests(unittest.TestCase):
         self.assertFalse(any(words[:2] == ["app", "call"] for words in calls))
         steps = {step["step"]: step for step in evidence["steps"]}
         self.assertEqual(steps["selected backend active and signed in"]["exit"], 0)
-        # Before its launch it stops the NIGHTLY session's owner, which any proof copy's left up (run 46345728152).
-        self.assertIn(["daemon", "stop"], calls)
-        self.assertLess(calls.index(["daemon", "stop"]), calls.index(["app", "identify", "--json"]))
-        self.assertIn("stop the app session's owner", steps)
-        self.assertIn("owners_before_launch", evidence)
 
     def test_a_shipped_nightly_caches_the_login_for_the_user_its_machine_list_names(self):
         # Run 45797490933: the shipped path read sign-in from list-machines but the cache step read `actual`,

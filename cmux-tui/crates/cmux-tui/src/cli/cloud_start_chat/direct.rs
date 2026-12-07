@@ -619,12 +619,12 @@ pub(super) fn spare_origin(answer: &Value) -> Value {
     origin
 }
 
-/// cloud.machine.place read whole: server-owned placement (same shape as cloud.machine.create,
-/// keeping `machine` and the claim/placement fields that ride beside it).
+/// cloud.machine.create read whole: the generated result keeps only `machine`, and the claim fields
+/// ([`spare_origin`]) ride beside it.
 struct CreateWhole;
 
 impl cmux_cloud_wire::Op for CreateWhole {
-    const NAME: &'static str = "cloud.machine.place";
+    const NAME: &'static str = <cmux_cloud_wire::CloudMachineCreateOp as cmux_cloud_wire::Op>::NAME;
     const CLASS: cmux_cloud_wire::WireClass =
         <cmux_cloud_wire::CloudMachineCreateOp as cmux_cloud_wire::Op>::CLASS;
     const IDEMPOTENCY: cmux_cloud_wire::WireIdempotency =

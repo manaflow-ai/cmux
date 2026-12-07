@@ -17,9 +17,10 @@ import type { ProviderAccount } from "./ops";
 import type { Rendered } from "./testing";
 import { installVirtualSizes } from "../../../test/support/virtualSizes";
 import { installCardRects, settingsCardSizes } from "../../../test/support/settingsCardSizes";
-import { manyShares } from "../../../test/support/settingsCardFixtures";
-import { mockGoBack } from "./mockChannels";
-import { rowRenders } from "../../../test/support/commitRenders";
+import { importWithDom } from "../../../test/support/importWithDom";
+const { manyShares } = await importWithDom(() => import("../../../test/support/settingsCardFixtures"));
+const { mockGoBack } = await importWithDom(() => import("./mockChannels"));
+const { rowRenders } = await importWithDom(() => import("../../../test/support/commitRenders"));
 
 const restore = installDom();
 afterAll(() => {

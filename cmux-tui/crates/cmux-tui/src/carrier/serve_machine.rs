@@ -61,10 +61,6 @@ pub(crate) enum LinkError {
     Unsupported,
 }
 
-/// The platform's code for a machine bound by an image older than the Cloud
-/// carrier: it can never connect, so a dial refused with it is final.
-pub(crate) const IMAGE_UNSUPPORTED: &str = "cloud.carrier.image_unsupported";
-
 impl LinkError {
     pub(crate) fn disconnected(reason: &str) -> Self {
         Self::Disconnected { reason: reason.to_owned() }
@@ -75,21 +71,12 @@ impl LinkError {
     }
 
     /// A refused dial as the link wording the sidebar has, step by step:
-    /// `relay` dropped, `parked_timeout` not ready yet, a machine the platform
-    /// refuses for good (its image is older than the carrier,
-    /// [`IMAGE_UNSUPPORTED`]) the helper refusing, which no new dial fixes, so
-    /// the app stops reconnecting and shows the platform's reason; any other
-    /// step a failed connect naming it.
+    /// `relay` dropped, `parked_timeout` not ready yet, any other step a
+    /// failed connect naming it.
     pub(crate) fn of_step(code: &str, detail: Option<&str>) -> Self {
         match code {
             "relay" => Self::disconnected(code),
             "parked_timeout" => Self::NotUp { state: code.to_owned() },
-            _ if detail.is_some_and(|detail| detail.contains(IMAGE_UNSUPPORTED)) => {
-                Self::HelperRefused {
-                    code: code.to_owned(),
-                    message: detail.map(|detail| format!("{code}: {detail}")).unwrap_or_default(),
-                }
-            }
             _ => Self::Failed {
                 code: code.to_owned(),
                 message: detail.map(|detail| format!("{code}: {detail}")).unwrap_or_default(),

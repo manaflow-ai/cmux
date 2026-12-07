@@ -662,7 +662,6 @@ mod cli {
     }
 
     /// `git-lower`: commit REV's tree, read only, at PATH, and its index at FILE.
-    #[cfg(target_os = "linux")]
     fn git_lower(args: &Args, at: &Path) -> anyhow::Result<()> {
         let started = Instant::now();
         let git_dir =
@@ -773,14 +772,7 @@ mod cli {
         })
     }
 
-    /// `git-lower` serves through FUSE (`mount::serve_with`): Linux only.
-    #[cfg(not(target_os = "linux"))]
-    fn git_lower(_args: &Args, _at: &Path) -> anyhow::Result<()> {
-        anyhow::bail!("git-lower is Linux only")
-    }
-
     /// Lists every folder under `dir` and reads every entry's attributes.
-    #[cfg(target_os = "linux")]
     fn warm(dir: &Path) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         for entry in entries.flatten() {

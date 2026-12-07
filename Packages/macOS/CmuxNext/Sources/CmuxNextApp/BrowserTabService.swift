@@ -319,7 +319,7 @@ final class BrowserTabService {
         guard BrowserAvailability(enabled: browserEnabled()).allows(url) else { throw ActionFailure(message: MiscHandlerStrings.browserOff) }
         let ended = offTheRecord ? nil : split.map { openingSplits.begin($0, on: daemon) } // incognito keeps about:blank until the reply
         defer { ended?() }
-        let surface = try await create(daemon, try await daemon.store.daemonTarget(pane), offTheRecord ? Self.incognitoPlaceholderURL : url, choice.engine, profile, activate, after, split) // rule b: a stand-in pane id never leaves for the daemon, as terminal creates
+        let surface = try await create(daemon, pane, offTheRecord ? Self.incognitoPlaceholderURL : url, choice.engine, profile, activate, after, split)
         let key = key(daemon, surface)
         if offTheRecord { incognitoURLs[key] = url }
         // The tab's page may exist already (the store echoed the tab before

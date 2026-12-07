@@ -128,8 +128,8 @@ struct Pipe<R> {
     params: Value,
 }
 
-impl<R: AsyncRead + Unpin + Send> Pipe<R> {
-    async fn serve<W: AsyncWrite + Unpin + Send>(self, writer: W, hub: Arc<Hub>) {
+impl<R: AsyncRead + Unpin> Pipe<R> {
+    async fn serve<W: AsyncWrite + Unpin>(self, writer: W, hub: Arc<Hub>) {
         #[cfg(feature = "hub-carrier")]
         crate::cmux_tui_service::serve_pipe(hub, self.id, self.params, self.reader, writer).await;
         #[cfg(not(feature = "hub-carrier"))]

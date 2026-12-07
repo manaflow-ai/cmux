@@ -69,7 +69,7 @@ impl Join {
 
 /// This machine's join now: a live credential (not revoked, not copied from another box, `cmm_`,
 /// for this hub: `cloud_join::read_join_credential`) and an `https://` hub origin. The value is
-/// read and dropped; only [`secret_for_proxy`] keeps it, for the proxy.
+/// read and dropped; only [`secret_now`] keeps it, for the proxy.
 pub(crate) fn now() -> Option<Join> {
     state().ok().flatten()
 }
@@ -187,6 +187,14 @@ pub(crate) fn secret(join: &Join, value: Zeroizing<String>) -> Option<Secret> {
     Some(Secret::new(CREDENTIAL_NAME, value, vec![host]))
 }
 
+/// The proxy's entry now ([`now`]'s rules), or None when the machine is not joined.
+pub(crate) fn secret_now() -> Option<Secret> {
+    match read_now() {
+        Read::Joined(join, value) => secret(&join, value),
+        Read::NotJoined | Read::Unread => None,
+    }
+}
+
 /// One read of this machine's join for the proxy.
 pub(crate) enum Read {
     Joined(Join, Zeroizing<String>),
@@ -254,7 +262,7 @@ impl LastGood {
 
 static LAST_GOOD: std::sync::Mutex<LastGood> = std::sync::Mutex::new(LastGood(None));
 
-/// The proxy's entry now ([`now`]'s rules, None when not joined): a failed read serves the last credential read well
+/// [`secret_now`] for the proxy: a failed read serves the last credential read well
 /// ([`LastGood`]), so the placeholder never goes toward the hub unfilled on a passing read error.
 pub(crate) fn secret_for_proxy() -> Option<Secret> {
     let read = read_now();

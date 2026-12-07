@@ -264,8 +264,7 @@ nonisolated struct WebBundlePins {
 public protocol WebReloadCovering: AnyObject {
     /// Runs `reload` (the page's reload) with the page as it draws now held on screen until the reloaded
     /// document drew. It runs `reload` once, at once or after a picture is taken.
-    /// `cause`: who asked, for the host's ring line.
-    func reloadUnderCover(cause: PageReloadCause, _ reload: @escaping @MainActor () -> Void)
+    func reloadUnderCover(_ reload: @escaping @MainActor () -> Void)
     /// Whether ``reloadUnderCover(_:)`` would hold the page on screen now (false: it reloads it bare).
     var coversNextReload: Bool { get }
 }
@@ -399,7 +398,7 @@ public final class WebBundleServedViews {
         var rest: [WKWebView] = []
         for webView in views {
             if let cover = covers.object(forKey: webView) as? any WebReloadCovering, cover.coversNextReload {
-                cover.reloadUnderCover(cause: .webUpdate) { [weak webView] in webView?.reload() }
+                cover.reloadUnderCover { [weak webView] in webView?.reload() }
             } else {
                 rest.append(webView)
             }

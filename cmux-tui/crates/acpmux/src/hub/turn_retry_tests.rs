@@ -225,22 +225,6 @@ async fn an_unanswered_route_spares_an_agent_that_was_heard() {
     assert!(session.steer_end.borrow().is_none(), "this turn's model answered");
 }
 
-/// A daemon restart starts every adopted session's counters at 0 while its turn's model
-/// requests retry across the restart's gap: that is not a route that never answered, and the
-/// agent's own retries ride it out. A host this daemon starts is seen from its start again.
-#[tokio::test]
-async fn an_unanswered_route_spares_an_agent_adopted_across_a_restart() {
-    let (hub, session) = running_turn().await;
-    session.floor.adopted_host.store(true, Ordering::SeqCst);
-    hub.end_route_unanswered(&session, &unanswered(9));
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    assert!(session.steer_end.borrow().is_none(), "an adopted agent's retries are its own");
-    session.floor.adopted_host.store(false, Ordering::SeqCst);
-    hub.end_route_unanswered(&session, &unanswered(9));
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    assert!(session.steer_end.borrow().is_some(), "a host this daemon started is judged again");
-}
-
 #[test]
 fn the_route_is_named_by_host_only() {
     assert_eq!(

@@ -42,15 +42,21 @@ def jobs():
     return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
 
 
-def preflight_group(event: str, ref: str, attempt: int, run_id: int = 7) -> str:
-    """tree-preflight's group expression, evaluated for one run (its only operators: ==, &&, ||, format)."""
+CAPS = ("!(contains(toJSON(github.event.commits.*.modified), 'plans/cmux-next/daemon-capabilities.json') || "
+        "contains(toJSON(github.event.commits.*.added), 'plans/cmux-next/daemon-capabilities.json'))")
+
+
+def preflight_group(event: str, ref: str, attempt: int, run_id: int = 7, caps: bool = False) -> str:
+    """tree-preflight's group expression, evaluated for one run (its only operators: ==, &&, ||, !, format).
+    caps: the push changes daemon-capabilities.json (CAPABILITIES_BUILD_NOW keeps it out of the shared group)."""
     expr = jobs()["tree-preflight"]["concurrency"]["group"]
     body = re.fullmatch(r"\$\{\{(.*)\}\}", expr.strip(), re.S).group(1)
     shared = re.fullmatch(
         r"\s*github\.event_name == 'push' && github\.ref == 'refs/heads/feat-cmux-next' && "
-        r"github\.run_attempt == 1 && '([^']+)' \|\| format\('([^']+)', github\.run_id, github\.run_attempt\)\s*", body)
+        r"github\.run_attempt == 1 && " + re.escape(CAPS) + r" && '([^']+)' \|\| "
+        r"format\('([^']+)', github\.run_id, github\.run_attempt\)\s*", body)
     assert shared, f"unexpected tree-preflight group: {expr}"
-    if event == "push" and ref == "refs/heads/feat-cmux-next" and attempt == 1:
+    if event == "push" and ref == "refs/heads/feat-cmux-next" and attempt == 1 and not caps:
         return shared.group(1)
     return shared.group(2).replace("{0}", str(run_id)).replace("{1}", str(attempt))
 
@@ -73,6 +79,10 @@ class PreflightGroup(unittest.TestCase):
                 own = preflight_group(event, ref, attempt, 11)
                 self.assertNotEqual(own, shared)
                 self.assertNotEqual(own, preflight_group(event, ref, attempt, 12))
+        # A capabilities push keeps a group of its own: no newer push replaces its pending preflight.
+        own = preflight_group("push", "refs/heads/feat-cmux-next", 1, 11, caps=True)
+        self.assertNotEqual(own, shared)
+        self.assertNotEqual(own, preflight_group("push", "refs/heads/feat-cmux-next", 1, 12, caps=True))
 
     def test_the_run_level_group_stays_per_commit(self):
         group = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["concurrency"]["group"]

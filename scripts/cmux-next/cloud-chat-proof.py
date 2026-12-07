@@ -302,60 +302,6 @@ def record(name: str, code: int, out: str, err: str, **extra) -> dict:
     return step
 
 
-def bundle_pids(bundle: str, pattern: str | None = None) -> list[int]:
-    """Processes of this user that run from BUNDLE (the app, its cmux-tui owner, its terminal hosts): their command
-    lines name the bundle's Contents. PATTERN, a pgrep regex, replaces the bundle path. Never this process."""
-    match = pattern or str(Path(bundle, "Contents")) + "/"
-    try:
-        running = subprocess.run(["/usr/bin/pgrep", "-U", str(os.getuid()), "-f", match],
-                                 capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    return sorted(int(pid) for pid in running.stdout.split() if pid.isdigit() and int(pid) != os.getpid())
-
-
-# Every proof copy of a published app: the NIGHTLY DMG's app under any runner slot's RUNNER_TEMP
-# (`actions-runner-<slot>/_work/_temp/nightly/cmux NIGHTLY.app`). All of them are one user's NIGHTLY, so they share
-# one cmux-tui session and owner socket: a copy left by another slot or an older run serves its own state and
-# refuses this copy's ensure (server.different_state, run 46345728152, which #69129's same-path stop missed).
-PROOF_COPY_PATTERN = r"/_work/_temp/nightly/[^/]*\.app/Contents/"
-
-
-def process_lines(pattern: str) -> list[str]:
-    """`pid command` of this user's processes matching PATTERN, for the evidence (cut to 300 chars each)."""
-    try:
-        running = subprocess.run(["/usr/bin/pgrep", "-U", str(os.getuid()), "-lf", pattern],
-                                 capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    return [line[:300] for line in running.stdout.splitlines() if line.strip()][:40]
-
-
-def stop_bundle(bundle: str, name: str, grace: float = 5.0, pattern: str | None = None) -> list[int]:
-    """Stops by exact pid what runs from BUNDLE (or matches PATTERN): SIGTERM, then SIGKILL after GRACE.
-    Recorded as step NAME."""
-    pids = bundle_pids(bundle, pattern)
-    if not pids:
-        return []
-    for pid in pids:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
-    deadline = time.monotonic() + grace
-    left = pids
-    while left and time.monotonic() < deadline:
-        time.sleep(0.2)
-        left = [pid for pid in left if pid in bundle_pids(bundle, pattern)]
-    for pid in left:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
-    record(name, 0, "", "", pids=pids, killed=left)
-    return pids
-
-
 def _remove_cached_logins_on_exit() -> None:
     """The backstop for an exception or a cancelled job: a cached login never outlives the run."""
     while CACHED_LOGINS:
@@ -410,11 +356,6 @@ def finish(result: str) -> None:
             record("app exited", 124, "", "the launched app did not exit within 60s")
             if result == "pass":
                 result = "fail: the launched app did not exit"
-        # An app that never answered (no `app quit` reached it) or did not exit leaves its cmux-tui owner on the
-        # bundle's session socket; the next run's copy of the bundle at the same path is refused by it
-        # (server.different_state, runs 46313183502 and 46320471725 prod). Stop what this run's copy started.
-        if app_launcher.poll() is None or not owned_app:
-            stop_bundle(app_path, "stop the launched app copy")
     if CODEX_IMPORT is not None:
         # After the quit: the imported home (and the route the import wrote) leave the runner.
         left = CODEX_IMPORT.clear()
@@ -927,20 +868,6 @@ if args.cleanup_tag:
     if running.get("pid") and running.get("app_bundle_path") == app_path:
         record("reuse the running app", 0, "", "", pid=running.get("pid"))
         launchable_cleanup = False
-if launchable_cleanup and SHIPPED_APP:
-    # A published app is copied to the same path each run (the NIGHTLY DMG's app under RUNNER_TEMP), and a cut-off
-    # or failed run's copy left its app and cmux-tui owner up: that owner serves the replaced copy's state, refuses
-    # this launch's ensure (server.different_state) and the app never answers (runs 46313183502, 46320471725).
-    # Only an earlier run of this proof started a process from this path; stop those, by exact pid.
-    stop_bundle(app_path, "stop a leftover copy of the app")
-    # Copies at another path (another runner slot's RUNNER_TEMP) share this copy's session and owner socket, so
-    # one left up refuses the ensure all the same (run 46345728152: no process at this path, still
-    # server.different_state). Stop every proof copy's processes, then the session's owner itself the way the
-    # refusal says (`cmux daemon stop`), so an owner started from a binary outside any bundle goes too.
-    evidence["owners_before_launch"] = process_lines("cmux-tui")
-    stop_bundle(app_path, "stop leftover proof copies of the app", pattern=PROOF_COPY_PATTERN)
-    stop_code, stop_out, stop_err = cmux("daemon", "stop", timeout=30)
-    record("stop the app session's owner", 0, stop_out, stop_err, daemon_stop_exit=stop_code)
 if launchable_cleanup:
     try:
         LAUNCH_STARTED = time.time()

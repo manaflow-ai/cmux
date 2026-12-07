@@ -861,8 +861,6 @@ impl<P: Platform> Agent<P> {
                 self.first_start.0,
                 self.first_start.1,
             )),
-            // The reader fills it (`cmux host status`): the marker is the package drain's.
-            update_pending: None,
         };
         if let Err(err) = self.platform.write_status(&status) {
             self.log.line(&format!("status write failed: {err}"));

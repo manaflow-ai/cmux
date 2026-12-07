@@ -52,12 +52,6 @@ struct WalkEnd {
     screen: u32,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct WalkLog {
-    jsonl: String,
-}
-
 pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
     let answer = match operation {
         // The tool window's footer: the primary button, Skip, Back.
@@ -102,12 +96,6 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
                 request.screen,
             ))
             .map_err(|_| ERR_INVALID)?
-        }
-        // Per-arm counts over a walk log's text (`outcomes.jsonl`): what a split is read on.
-        b"onboarding_walk_readback" => {
-            let request: WalkLog = read(request)?;
-            serde_json::to_value(walk_split::readback(&walk_split::parse_records(&request.jsonl)))
-                .map_err(|_| ERR_INVALID)?
         }
         _ => return Err(ERR_INVALID),
     };

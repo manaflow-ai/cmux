@@ -650,7 +650,7 @@ fn joined_hub(host: &str, port: u16) -> bool {
         // The next request reads the policy again, with the credential.
         *POLICY.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let dir = crate::config::home().join("vault-egress");
-        if let Err(e) = crate::home_fs::write(dir.join(MACHINE_CREDENTIAL_FILE), "1\n") {
+        if let Err(e) = crate::home_fs::write(&dir.join(MACHINE_CREDENTIAL_FILE), "1\n") {
             tracing::warn!(code = "vault.egress_machine_credential_not_kept", kind = ?e.kind(), "vault egress machine credential use not kept");
         }
         keep_machine_credential(&dir);

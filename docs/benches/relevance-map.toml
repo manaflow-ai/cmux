@@ -431,7 +431,8 @@ budget = "phone-speed-icount: Callgrind Ir per 10 operations within 10% of scrip
 name = "Cloud relay and sync"
 paths = ["cmux-tui/crates/cmux-relay"]
 benches = ["cloud-turn", "bytes-path", "projection-scale", "projection-way-back"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-relay"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-relay", "cargo test --manifest-path cmux-tui/Cargo.toml --release -p cmux-relay --lib -- --exact relay::forward_bench::at_scale_budgets"]
+budget = "at 1,100 daemons: a cached frame's thread CPU at 2,000 circuits at most 3x at 20; no frame lost, doubled or cut; no wait on the relay-wide lock"
 
 [[area]]
 name = "Cloud wire"
@@ -3832,8 +3833,8 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-duress"]
 [[unit]]
 name = "rust:cmux-egress"
 paths = ["cmux-tui/crates/cmux-egress/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-egress", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p chatmux-relay -p cmux-autocloud -p cmux-browser-sync -p cmux-cloud-api -p cmux-cloud-client -p cmux-cloud-environment -p cmux-git-cache -p cmux-no-checkout -p cmux-projection -p cmux-server -p cmux-session-cloud -p cmux-stack-auth -p cmux-tailnet -p cmux-tui -p cmux-tui-cloud-conversations -p cmux-tui-core -p cmux-tui-lib -p cmux-vm-pool -p cmux-vmd -p cmux-weft", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-host -p cmux-mobile-link"]
-dependents = ["acpmux", "chatmux-relay", "cmux-autocloud", "cmux-browser-sync", "cmux-cloud-api", "cmux-cloud-client", "cmux-cloud-environment", "cmux-git-cache", "cmux-mobile-host", "cmux-mobile-link", "cmux-no-checkout", "cmux-projection", "cmux-server", "cmux-session-cloud", "cmux-stack-auth", "cmux-tailnet", "cmux-tui", "cmux-tui-cloud-conversations", "cmux-tui-core", "cmux-tui-lib", "cmux-vm-pool", "cmux-vmd", "cmux-weft"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-egress", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p chatmux-relay -p cmux-autocloud -p cmux-browser-sync -p cmux-cloud-api -p cmux-cloud-client -p cmux-cloud-environment -p cmux-git-cache -p cmux-no-checkout -p cmux-projection -p cmux-server -p cmux-session-cloud -p cmux-stack-auth -p cmux-tailnet -p cmux-tui -p cmux-tui-cloud-conversations -p cmux-tui-core -p cmux-tui-lib -p cmux-vm-pool -p cmux-weft", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-host -p cmux-mobile-link"]
+dependents = ["acpmux", "chatmux-relay", "cmux-autocloud", "cmux-browser-sync", "cmux-cloud-api", "cmux-cloud-client", "cmux-cloud-environment", "cmux-git-cache", "cmux-mobile-host", "cmux-mobile-link", "cmux-no-checkout", "cmux-projection", "cmux-server", "cmux-session-cloud", "cmux-stack-auth", "cmux-tailnet", "cmux-tui", "cmux-tui-cloud-conversations", "cmux-tui-core", "cmux-tui-lib", "cmux-vm-pool", "cmux-weft"]
 
 [[unit]]
 name = "rust:cmux-embed"
@@ -4258,8 +4259,8 @@ dependents = ["acpmux", "cmux-tui-core"]
 [[unit]]
 name = "rust:cmux-process"
 paths = ["cmux-tui/crates/cmux-process/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-process", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-agent-customize -p cmux-apps -p cmux-autocloud -p cmux-browser-host -p cmux-cas -p cmux-computer-use -p cmux-files-host -p cmux-follow-cam -p cmux-git-cache -p cmux-holder -p cmux-host -p cmux-hub-host -p cmux-link -p cmux-nat-probe -p cmux-no-checkout -p cmux-pool-pod -p cmux-projection -p cmux-pty -p cmux-remote -p cmux-repro -p cmux-signed-bundle -p cmux-signed-envelope -p cmux-supervise-core -p cmux-tailnet-local -p cmux-tui -p cmux-tui-core -p cmux-tui-lib -p cmux-tui-platform -p cmux-vmd", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi", "cargo test --manifest-path cmux-tui/crates/cmux-next-linux/Cargo.toml -p cmux-next-linux", "cargo test --manifest-path cmux-tui/crates/cmux-rd-host/Cargo.toml -p cmux-rd-host", "cargo test --manifest-path cmux-tui/crates/cmux-remote-browser-host/Cargo.toml -p cmux-remote-browser-host", "cargo test --manifest-path cmux-tui/crates/coord-sim/Cargo.toml -p coord-sim"]
-dependents = ["acpmux", "cmux-agent-customize", "cmux-app-ffi", "cmux-apps", "cmux-autocloud", "cmux-browser-host", "cmux-cas", "cmux-computer-use", "cmux-files-host", "cmux-follow-cam", "cmux-git-cache", "cmux-holder", "cmux-host", "cmux-hub-host", "cmux-link", "cmux-nat-probe", "cmux-next-linux", "cmux-no-checkout", "cmux-pool-pod", "cmux-projection", "cmux-pty", "cmux-rd-host", "cmux-remote", "cmux-remote-browser-host", "cmux-repro", "cmux-signed-bundle", "cmux-signed-envelope", "cmux-supervise-core", "cmux-tailnet-local", "cmux-tui", "cmux-tui-core", "cmux-tui-lib", "cmux-tui-platform", "cmux-vmd", "coord-sim"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-process", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-agent-customize -p cmux-apps -p cmux-autocloud -p cmux-browser-host -p cmux-cas -p cmux-computer-use -p cmux-files-host -p cmux-follow-cam -p cmux-git-cache -p cmux-holder -p cmux-host -p cmux-hub-host -p cmux-link -p cmux-nat-probe -p cmux-no-checkout -p cmux-pool-pod -p cmux-projection -p cmux-pty -p cmux-remote -p cmux-repro -p cmux-signed-bundle -p cmux-signed-envelope -p cmux-supervise-core -p cmux-tailnet-local -p cmux-tui -p cmux-tui-core -p cmux-tui-lib -p cmux-tui-platform", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi", "cargo test --manifest-path cmux-tui/crates/cmux-next-linux/Cargo.toml -p cmux-next-linux", "cargo test --manifest-path cmux-tui/crates/cmux-rd-host/Cargo.toml -p cmux-rd-host", "cargo test --manifest-path cmux-tui/crates/cmux-remote-browser-host/Cargo.toml -p cmux-remote-browser-host", "cargo test --manifest-path cmux-tui/crates/coord-sim/Cargo.toml -p coord-sim"]
+dependents = ["acpmux", "cmux-agent-customize", "cmux-app-ffi", "cmux-apps", "cmux-autocloud", "cmux-browser-host", "cmux-cas", "cmux-computer-use", "cmux-files-host", "cmux-follow-cam", "cmux-git-cache", "cmux-holder", "cmux-host", "cmux-hub-host", "cmux-link", "cmux-nat-probe", "cmux-next-linux", "cmux-no-checkout", "cmux-pool-pod", "cmux-projection", "cmux-pty", "cmux-rd-host", "cmux-remote", "cmux-remote-browser-host", "cmux-repro", "cmux-signed-bundle", "cmux-signed-envelope", "cmux-supervise-core", "cmux-tailnet-local", "cmux-tui", "cmux-tui-core", "cmux-tui-lib", "cmux-tui-platform", "coord-sim"]
 
 [[unit]]
 name = "rust:cmux-projection"
@@ -4391,8 +4392,8 @@ dependents = ["acpmux", "cmux-app-ffi", "cmux-host", "cmux-tui", "cmux-tui-lib"]
 [[unit]]
 name = "rust:cmux-scope"
 paths = ["cmux-tui/crates/cmux-scope/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-scope", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p acpmux-core -p acpmux-tui -p cmux-autocloud -p cmux-build-space -p cmux-egress -p cmux-fault -p cmux-git-cache -p cmux-hop-relay -p cmux-no-checkout -p cmux-tailnet-front -p cmux-tui -p cmux-tui-lib -p cmux-vault-egress -p cmux-vmd"]
-dependents = ["acpmux", "acpmux-core", "acpmux-tui", "cmux-autocloud", "cmux-build-space", "cmux-egress", "cmux-fault", "cmux-git-cache", "cmux-hop-relay", "cmux-no-checkout", "cmux-tailnet-front", "cmux-tui", "cmux-tui-lib", "cmux-vault-egress", "cmux-vmd"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-scope", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p acpmux-core -p acpmux-tui -p cmux-autocloud -p cmux-build-space -p cmux-egress -p cmux-fault -p cmux-git-cache -p cmux-hop-relay -p cmux-no-checkout -p cmux-tailnet-front -p cmux-tui -p cmux-tui-lib -p cmux-vault-egress"]
+dependents = ["acpmux", "acpmux-core", "acpmux-tui", "cmux-autocloud", "cmux-build-space", "cmux-egress", "cmux-fault", "cmux-git-cache", "cmux-hop-relay", "cmux-no-checkout", "cmux-tailnet-front", "cmux-tui", "cmux-tui-lib", "cmux-vault-egress"]
 
 [[unit]]
 name = "rust:cmux-screen-stream"
@@ -4676,8 +4677,8 @@ dependents = ["cmux-tui", "cmux-tui-lib"]
 [[unit]]
 name = "rust:cmux-tui-machine-protocol"
 paths = ["cmux-tui/crates/cmux-tui-machine-protocol/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui-machine-protocol", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-pool-pod -p cmux-tui -p cmux-tui-lib -p cmux-vmd"]
-dependents = ["cmux-pool-pod", "cmux-tui", "cmux-tui-lib", "cmux-vmd"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui-machine-protocol", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-pool-pod -p cmux-tui -p cmux-tui-lib"]
+dependents = ["cmux-pool-pod", "cmux-tui", "cmux-tui-lib"]
 
 [[unit]]
 name = "rust:cmux-tui-platform"
@@ -4756,11 +4757,6 @@ name = "rust:cmux-vm-pool"
 paths = ["cmux-tui/crates/cmux-vm-pool/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-vm-pool", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui -p cmux-tui-lib"]
 dependents = ["cmux-tui", "cmux-tui-lib"]
-
-[[unit]]
-name = "rust:cmux-vmd"
-paths = ["cmux-tui/crates/cmux-vmd/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-vmd"]
 
 [[unit]]
 name = "rust:cmux-vnc"
@@ -5815,10 +5811,6 @@ tests = ["npm test --prefix scripts/cmux-next/release"]
 name = "cargo:scripts/cmux-next/rust-change-class"
 paths = ["scripts/cmux-next/rust-change-class/**"]
 tests = ["cargo test --manifest-path scripts/cmux-next/rust-change-class/Cargo.toml"]
-
-[[unit]]
-name = "scripts:cmux-vmd"
-paths = ["scripts/cmux-vmd/**"]
 
 [[unit]]
 name = "scripts:dev-profiles"

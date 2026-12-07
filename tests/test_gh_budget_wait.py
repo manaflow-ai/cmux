@@ -353,20 +353,6 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(h.gh("api", "x").returncode, 0)
         self.assertEqual(h.calls(), ["call api x", "rate_limit", "call api x"])
 
-    def test_every_rate_refusal_writes_one_counted_line(self) -> None:
-        # 2026-11-29: refused calls an hour were only inferred; one gh-refused line per refused try counts them.
-        h = self.harness(refusals=2, GH_BUDGET_WAIT_MAX_SECONDS="3", GH_TOKEN="ghs_example",
-                         GITHUB_WORKFLOW="Risk tier", GITHUB_JOB="label",
-                         FAKE_ERROR="gh: You have exceeded a secondary rate limit (HTTP 403)")
-        result = h.gh("api", "repos/o/r/pulls/1/files")  # refused twice; the job's 3 s of waiting is spent by then
-        lines = [line.split("\t") for line in result.stderr.splitlines() if line.startswith("gh-refused\t")]
-        self.assertEqual(len(lines), 2, result.stderr)
-        self.assertEqual([f[2:6] for f in lines], [["Risk tier", "label", "403", "secondary"]] * 2)
-        self.assertTrue(lines[0][6].startswith("gh api repos/o/r/pulls/1/files [gh tok="), lines[0])
-        self.assertNotIn("ghs_example", result.stderr)
-        self.assertEqual(len((h.runner_temp / "gh-budget-wait" / "refused.log").read_text().splitlines()), 2)
-
-
     def test_a_429_counts(self) -> None:
         h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="1", FAKE_ERROR="HTTP 429: Too Many Requests")
         self.assertEqual(h.gh("api", "x").returncode, 0)

@@ -17,7 +17,7 @@ extension CloudHandlers {
         let cloud = context.services.cloud
         // Signed out still answers (`signed_in: false`, no machines); only a build or a
         // policy that runs no Cloud at all refuses, since its list would be empty for no reason.
-        bind("cloudListMachines", registry, context, reason: { cloud.unavailableReason }) { invocation in
+        bind("cloudListMachines", registry, reason: { cloud.unavailableReason }) { invocation in
             try listMachines(invocation, context)
         }
     }

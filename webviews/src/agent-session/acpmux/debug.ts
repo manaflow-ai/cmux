@@ -21,7 +21,7 @@ import { tickWatch } from "./tickWatch";
 import { focusRoute } from "../../ui/focusRoute";
 import { wantAllSessions } from "./sessionPages";
 import { followTrace } from "./followTrace";
-import { composerChips, composerFrames, layoutWatch, type LayoutWatchOptions } from "./layoutWatch";
+import { composerChips, layoutWatch, type LayoutWatchOptions, composerFrames } from "./layoutWatch";
 import type { IdleProbeOptions } from "./idleProbe";
 import { queuedRowsState } from "./queuedRowsState";
 import { composerAttachmentsState } from "./composerAttachmentsState";
@@ -56,8 +56,7 @@ export type AcpmuxDebug = {
   /// "waiting-steers", or with the worked turn under a running goal, the Goal banner over the composer
   /// (goalFixture.ts), when it is "goal", or with two finished subagents whose report cards a capture opens
   /// (subagentReportFixture.ts) when it is "subagent-report", or with a reply holding the user's ```mermaid
-  /// chart (mermaidFixture.ts) when it is "mermaid", or with a reply holding a wide screenshot the image viewer
-  /// opens (imageFixture.ts) when it is "image", or with `count` synthetic rows whose prompts each carry a
+  /// chart (mermaidFixture.ts) when it is "mermaid", or with `count` synthetic rows whose prompts each carry a
   /// screenshot (imagesFixture.ts) when it is "images".
   seedRows(count?: number, fixture?: string, agents?: number): Promise<Record<string, unknown>>;
   startFling(seconds?: number, options?: FlingOptions): Promise<Record<string, unknown>>;
@@ -218,7 +217,6 @@ export function createAcpmuxDebug(
         LINKED_GITHUB_PULL_REQUEST,
         selectionRows,
         mermaidRows,
-        imageViewerRows,
         organizationRows,
         toolSummaryRows,
         SUBAGENT_TRAY_STEPS,
@@ -257,24 +255,22 @@ export function createAcpmuxDebug(
                       ? selectionRows(Date.now() - 60_000)
                       : fixture === "mermaid"
                         ? mermaidRows(Date.now() - 60_000)
-                        : fixture === "image"
-                          ? imageViewerRows(Date.now() - 60_000)
-                          : fixture === "organization"
-                            ? organizationRows(Date.now() - 120_000)
-                            : fixture === "tool-summary"
-                              ? toolSummaryRows(Date.now() - 60_000)
-                              : fixture === "shared"
-                                ? sharedRows(Date.now() - 1_020_000)
-                                : fixture === "waiting-steers"
-                                  ? waitingSteersRows(Date.now() - 90_000)
-                                  : fixture === "subagent-report"
-                                    ? subagentReportRows(Date.now() - 5_000_000)
-                                    : fixture === "images"
-                                      ? imageRows(Math.max(3, Math.floor(count)))
-                                      : syntheticRows(
-                                          Math.max(3, Math.floor(count)),
-                                          fixture === "short" ? "short" : "mixed",
-                                        );
+                        : fixture === "organization"
+                          ? organizationRows(Date.now() - 120_000)
+                          : fixture === "tool-summary"
+                            ? toolSummaryRows(Date.now() - 60_000)
+                            : fixture === "shared"
+                              ? sharedRows(Date.now() - 1_020_000)
+                              : fixture === "waiting-steers"
+                                ? waitingSteersRows(Date.now() - 90_000)
+                                : fixture === "subagent-report"
+                                  ? subagentReportRows(Date.now() - 5_000_000)
+                                  : fixture === "images"
+                                    ? imageRows(Math.max(3, Math.floor(count)))
+                                    : syntheticRows(
+                                        Math.max(3, Math.floor(count)),
+                                        fixture === "short" ? "short" : "mixed",
+                                      );
       const start = performance.now();
       const committed = acpmuxPerf.nextCommit();
       host.replaceRows(

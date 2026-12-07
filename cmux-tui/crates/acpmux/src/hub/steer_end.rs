@@ -328,9 +328,10 @@ impl Hub {
             // agent's or acpmux's message sent now).
             if super::inbox::persons_prompt(opts.agent.as_deref(), opts.provenance.as_ref())
                 && !crate::prompt_provenance::is_trigger(opts.provenance.as_ref())
-                && let Some(meta) = params.get_mut("_meta").and_then(Value::as_object_mut)
             {
-                meta.insert(crate::claude_stdio::PERSON_STEER_NOW.into(), json!(true));
+                if let Some(meta) = params.get_mut("_meta").and_then(Value::as_object_mut) {
+                    meta.insert(crate::claude_stdio::PERSON_STEER_NOW.into(), json!(true));
+                }
             }
         }
         // Another session's plain message goes in with the other agents' messages waiting for

@@ -8,7 +8,6 @@ use super::*;
 
 /// The schema this client reads. A newer one is still shown (its `lines` are the words to say);
 /// an answer with no `schema` is not an answer.
-#[cfg(test)]
 pub(super) const SCHEMA: &str = "acpmux.move-interrupts.v1";
 
 /// The holder's answer, `None` when it is older than the question.

@@ -82,7 +82,6 @@ pub fn watch(
         }
         return Ok(());
     }
-    #[allow(clippy::let_unit_value, reason = "the queue's add token is () on some OSes")]
     let added = match watcher.queue.add(pid) {
         Ok(added) => added,
         Err(error) if gone(&error) => {

@@ -15,11 +15,6 @@ extension DeviceHub {
         hub.showFixture(devices)
         return hub
     }
-
-    /// A fixture hub's permission list for `host`, as one reply of `GET /v1/permissions?host=` would set it.
-    func showFixturePermissions(host: String, _ list: [HubPermission]) {
-        permissions[host] = list
-    }
 }
 
 /// Throwaway keys for a fixture hub's identity: generated per fixture, kept in memory, never used to sign.

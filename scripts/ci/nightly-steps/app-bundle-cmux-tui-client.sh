@@ -191,7 +191,7 @@ request_own_tree() {
   [[ "$wait_s" =~ ^[0-9]+$ ]] && (( wait_s > 0 )) || return 1
   (( ${#c[@]} > 0 )) || return 1
   scripts/cmux-next/request-tree-publish.sh "$CMUX_TUI_CLIENT_KEY" "${c[${#c[@]}-1]}" || return 1
-  if cmux_tui_commit="$(await_tree "$wait_s")"; then
+  if cmux_tui_commit="$(unreadable_checks=0 await_tree "$wait_s")"; then
     echo "::warning title=cmux-tui client::tree $CMUX_TUI_CLIENT_KEY was not published and had no publisher; this nightly requested one and bundles it"
     tree_used=exact
     return 0
@@ -216,7 +216,11 @@ if [[ "$TREE_PENDING" == true ]]; then
     fi
   else
     echo "no fallback tree (TREE_FALLBACK='${TREE_FALLBACK:-}', CMUX_TUI_TREE_CLIENT_FALLBACK=${CMUX_TUI_TREE_CLIENT_FALLBACK:-on}); waiting for tree $CMUX_TUI_CLIENT_KEY" >&2
-    if ! cmux_tui_commit="$(await_tree)"; then
+    # No fallback in hand, so an unreadable runs list (a GitHub rate limit) keeps waiting inside the step budget:
+    # the two-unreadable bound above is for a wait that has a fallback tree to bundle. NIGHTLY 46565402781
+    # (2026-12-01, the first build with #70609 and #70744) failed here after two 403 reads while the artifacts run
+    # of its own commit was building the tree.
+    if ! cmux_tui_commit="$(unreadable_checks=0 await_tree)"; then
       if search_fallback_now "the wait for tree $CMUX_TUI_CLIENT_KEY failed"; then
         cmux_tui_commit="$fallback_commit" client_key="$fallback_key" tree_used=fallback
         echo "::warning title=cmux-tui client::the build commit's tree $CMUX_TUI_CLIENT_KEY will not be published; bundling the newest published tree $fallback_key (published by $fallback_commit) instead"
@@ -287,7 +291,7 @@ if [[ "$tree_used" == fallback ]] && ! { install_client && static_capabilities; 
     && cmux_tui_commit="$fallback_commit" client_key="$fallback_key" && install_client && static_capabilities; then
     echo "::warning title=cmux-tui client::bundling the next installable tree $client_key (published by $cmux_tui_commit) instead"
   else
-    cmux_tui_commit="$(await_tree "$rejected_wait")" || { echo "::error title=cmux-tui client::no installable cmux-tui tree: the fallback was refused, no other tree fits, and the build commit's tree $CMUX_TUI_CLIENT_KEY was not published within ${rejected_wait} s" >&2; exit 1; }
+    cmux_tui_commit="$(unreadable_checks=0 await_tree "$rejected_wait")" || { echo "::error title=cmux-tui client::no installable cmux-tui tree: the fallback was refused, no other tree fits, and the build commit's tree $CMUX_TUI_CLIENT_KEY was not published within ${rejected_wait} s" >&2; exit 1; }
     client_key="$CMUX_TUI_CLIENT_KEY" tree_used=exact
     [[ "$cmux_tui_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "await-tree-client.sh produced no commit" >&2; exit 1; }
     install_client

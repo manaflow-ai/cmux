@@ -1240,7 +1240,7 @@ fn keys_reach_an_inline_editor_over_the_target_only() {
     // In another window, not a text input, or no frame: refused.
     let other = roles::OverlayEditor { in_other_window: true, ..field.clone() };
     assert!(!roles::keys_reach_overlay_editor(false, true, Some(&other), &target));
-    let button = roles::OverlayEditor { role: "AXButton".into(), ..field };
+    let button = roles::OverlayEditor { role: "AXButton".into(), ..field.clone() };
     assert!(!roles::keys_reach_overlay_editor(false, true, Some(&button), &target));
     let unread = roles::OverlayEditor { frame: None, ..field };
     assert!(!roles::keys_reach_overlay_editor(false, true, Some(&unread), &target));

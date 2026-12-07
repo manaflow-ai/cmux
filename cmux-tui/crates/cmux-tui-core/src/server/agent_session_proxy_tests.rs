@@ -622,7 +622,7 @@ fn a_teammate_bind_with_presence_views_and_types_as_itself() {
         frame["_host_session"] = json!(SESSION);
         frame
     };
-    let presence = AGENT_SESSION_PRESENCE_CAPABILITY;
+    let presence = super::AGENT_SESSION_PRESENCE_CAPABILITY;
 
     // Off: no presence capability, view and typing refused as before.
     let mut off = Client::connect(&mux, "proxy-presence-off");

@@ -180,11 +180,9 @@ impl Pages {
 /// when it is a reply, else starts one), so the records read can differ from the whole log only
 /// in whether the last item is a reply when a chunk comes. Most records make that the same in
 /// both (a thought, the person's words, a turn's end), or leave the last item as it was (an
-/// update in place). Four kinds add an item only when the item they change is not there, and
+/// update in place). Three kinds add an item only when the item they change is not there, and
 /// it may be in the older records: a tool call or its update (by id), a plan (the last plan),
-/// an automatic permission decision (by id), and the person's message with a promptId and no
-/// `steer` (the re-run of a steer the turn ended before reading: the steer's row stays where it
-/// was sent and becomes the prompt, #65800). When one of these adds an item after a reply,
+/// and an automatic permission decision (by id). When one of these adds an item after a reply,
 /// the whole log may instead have changed an older item and kept the reply last. Until a record
 /// makes the last item the same in both again, a chunk that starts a reply here may extend the
 /// reply before it in the whole log: that reply is "suspect". The first records read are
@@ -201,10 +199,9 @@ pub(crate) fn replies(events: &[Value], count: usize) -> (Vec<String>, bool) {
     for e in events {
         let (was_reply, before) = (last_is_reply(&t), t.items.len());
         t.apply_event(e);
-        // A queued prompt waits outside `items`, so a delivered one adds its row too. A record
-        // that adds nothing here, as a re-run steer whose steer is among the records read, adds
-        // nothing in the whole log either: its steer is there too.
-        let added = t.items.len() > before;
+        // The person's message always ends the transcript, also when it moves a queued one there
+        // (one item out, one in).
+        let added = t.items.len() > before || is_mux(e, "user_message");
         let is_reply = last_is_reply(&t);
         if !added {
             // An update in place, or a record that changes no item: the last item stays as it
@@ -243,29 +240,16 @@ pub(crate) fn replies(events: &[Value], count: usize) -> (Vec<String>, bool) {
 }
 
 /// Whether `record` adds an item only when the item it changes is not among the records read:
-/// a tool call or its update, a plan, an automatic permission decision, or the person's message
-/// that may re-run an older steer (a promptId, no `steer`).
+/// a tool call or its update, a plan, or an automatic permission decision.
 fn adds_only_when_missing(record: &Value) -> bool {
     match record.get("dir").and_then(Value::as_str) {
         Some("in") => matches!(
             record.pointer("/msg/params/update/sessionUpdate").and_then(Value::as_str),
             Some("tool_call" | "tool_call_update" | "plan")
         ),
-        Some("mux") => is_mux(record, "permission_auto") || may_rerun_a_steer(record),
+        Some("mux") => is_mux(record, "permission_auto"),
         _ => false,
     }
-}
-
-/// Whether `record` is the person's message that would re-run a steer of its promptId the turn
-/// ended before reading (`Transcript` keeps that steer's row as the prompt and adds none).
-fn may_rerun_a_steer(record: &Value) -> bool {
-    let msg = record.get("msg");
-    is_mux(record, "user_message")
-        && !msg.and_then(|m| m.get("steer")).and_then(Value::as_bool).unwrap_or(false)
-        && msg
-            .and_then(|m| m.get("promptId"))
-            .and_then(Value::as_str)
-            .is_some_and(|p| !p.is_empty())
 }
 
 /// Whether `record` is the daemon's own record of `kind`.

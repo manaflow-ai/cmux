@@ -1,7 +1,4 @@
 public import Foundation
-import os
-
-private let gitHubCarryLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.github")
 
 /// Secrets sealed end to end to a Cloud machine (design/cloud-carrier.md, item 5):
 /// the bundled cmux (`cmux carrier secrets`, cmux-tui `carrier/secrets.rs`) dials the machine's
@@ -51,21 +48,11 @@ extension CloudDaemon {
     private func carryGitHubLogin(_ id: String, deadline: Duration) async -> GitHubLoginCarry {
         let answer: [String: Any]
         do { answer = try await sealedLine(id, ["op": "use-github-login"], deadline: deadline) } catch {
-            gitHubCarryLogger.warning("carryGitHubLogin(\(id, privacy: .public)): failed (transport: \(String(describing: error), privacy: .public))")
             return .failed(code: "transport")
         }
-        if answer["ok"] as? Bool == true {
-            let login = answer["login"] as? String
-            gitHubCarryLogger.info("carryGitHubLogin(\(id, privacy: .public)): carried (login: \(login ?? "unknown", privacy: .public))")
-            return .carried(login: login)
-        }
+        if answer["ok"] as? Bool == true { return .carried(login: answer["login"] as? String) }
         let code = answer["error_code"] as? String ?? "transport"
-        if code == "no_gh_login" {
-            gitHubCarryLogger.info("carryGitHubLogin(\(id, privacy: .public)): no local gh login")
-            return .noLogin
-        }
-        gitHubCarryLogger.warning("carryGitHubLogin(\(id, privacy: .public)): failed (\(code, privacy: .public))")
-        return .failed(code: code)
+        return code == "no_gh_login" ? .noLogin : .failed(code: code)
     }
 
     /// Removes the person's carried GitHub login from machine `id`.

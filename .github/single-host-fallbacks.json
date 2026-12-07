@@ -171,7 +171,7 @@
       "after_minutes": 5
     },
     "CI_EVAL_STEP_GATEWAY": {
-      "fallback": "the Linux branches of the fast tier and Release compile take cmux-linux when this runner variable is unset. The iOS verify fleet client takes mac-gateway when enabled and skips when the variable is unset, as do other opt-in gateway jobs such as the iPhone What's New clips. The gateway pool has two runners on every dedicated untrusted ci-runner mini (build-fleet/mini-fleet.json, runner.gatewayRunners). A gateway runner hands its job to the controller, which picks the worker. after_minutes is the gateway-label window, as for CI_COMPILE_CHECK_GATEWAY",
+      "fallback": "the fast tier's Linux waiter branch (CI_FAST_TIER_FLEET_MAC_ON_LINUX) takes cmux-linux when this runner variable is unset; cmux-next Release compile (build fleet) names mac-gateway directly (linux-pickers-gone). The iOS verify fleet client takes mac-gateway when enabled and skips when the variable is unset, as do other opt-in gateway jobs such as the iPhone What's New clips. The gateway pool has two runners on every dedicated untrusted ci-runner mini (build-fleet/mini-fleet.json, runner.gatewayRunners). A gateway runner hands its job to the controller, which picks the worker. after_minutes is the gateway-label window, as for CI_COMPILE_CHECK_GATEWAY",
       "after_minutes": 5
     },
     "CI_FAST_LANE_RUNNER": {
@@ -232,14 +232,6 @@
     },
     "CI_STEP_OVERFLOW_RUNNER": {
       "fallback": "the route-defined owned-pool or Blacksmith fallback",
-      "after_minutes": 5
-    },
-    "CI_SWIFT_MAC_FALLBACK_STEP": {
-      "fallback": "a switch, not a host: unset (the default), swift-linux-packages.yml's mac-fallback job runs on cmux-linux and sends each handed row to the build-fleet controller (cmux-ci run --kinds mac); 0 puts it back on the owned macOS 15 pool label (RUNNER_POOLS.macos_15), which runs the rows itself",
-      "after_minutes": 5
-    },
-    "CMUX_FLEET_CONTROLLER": {
-      "fallback": "the build-fleet controller's URL, not a host: set, swift-linux-packages.yml's mac-fallback job takes cmux-linux; empty, it takes the owned macOS 15 pool label (RUNNER_POOLS.macos_15) and runs the rows itself",
       "after_minutes": 5
     },
     "CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY": {
@@ -379,10 +371,6 @@
     },
     "CI_PR_CONTROL_SKIP_FLEET": {
       "fallback": "an off switch, not a host: unset (or anything but `1`) sends feat-cmux-next's and main's PR and issue bot jobs (risk evidence, merge freeze, labels, triage, PR status...) to cmux-gcp-pr-control-jit-x64, one-job JIT VMs the cmuxterm-hq runner_pool reconciler makes on demand under a warm floor (never one host); `1` restores the CI_TRUSTED_RUNNER selector after it in the same runs-on, Blacksmith 4 vCPU by default. That is the Blacksmith overflow (Leo, 2026-11-19: \"stop ... relying on it\")",
-      "after_minutes": 10
-    },
-    "CI_GATE_SKIP_FLEET": {
-      "fallback": "an off switch, not a host: unset (or anything but `1`) sends backend-migrations.yml's plan, apply-staging, apply-production and gate jobs to cmux-gcp-gate-jit-x64, the reserved required-gate label: one-job GCP JIT VMs the cmuxterm-hq runner_pool reconciler makes on demand under a warm floor (never one host); `1` restores the frozen blacksmith-4vcpu-ubuntu-2404 literal after it in the same runs-on",
       "after_minutes": 10
     },
     "CI_REPAIR_SKIP_FLEET": {

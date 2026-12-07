@@ -185,12 +185,6 @@ extension UpdateDriver {
     @discardableResult
     func installQuitInstallNow() -> Bool {
         guard let pending = quitInstall, !quitInstallCommitted else { return false }
-        if actionDelegate?.updaterSparkleRelaunchLeavesLaunchHome() == true {
-            // Sparkle's relaunch would leave the launch home (cmuxterm-hq#40488): the host's helper,
-            // already waiting to quit, reopens the app in it once the moment hold clears.
-            log.append("background install: clicked while the app waited to quit for the install; it reopens in the launch home once the wait ends")
-            return true
-        }
         log.append("background install: clicked while the app waited to quit for the install; installing now")
         endAutomaticInstallHold()
         relaunchIsAutomatic = false
@@ -214,11 +208,6 @@ extension UpdateDriver {
     @discardableResult
     func relaunchHeldInstallThroughSparkle() -> Bool {
         guard let pending = quitInstall else { return false }
-        if actionDelegate?.updaterSparkleRelaunchLeavesLaunchHome() == true {
-            // Never Sparkle's relaunch in a custom home: the update waits for a click, whose install reopens in it.
-            log.append("background install: Sparkle's relaunch would leave the launch home; staged again for a click")
-            return restageAfterDeclinedQuit()
-        }
         quitInstall = nil
         log.append("background install: relaunching through Sparkle")
         // No longer staged: Sparkle relaunches now, so nothing is left for a click.

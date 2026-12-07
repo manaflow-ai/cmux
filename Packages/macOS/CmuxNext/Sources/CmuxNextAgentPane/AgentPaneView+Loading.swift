@@ -175,7 +175,7 @@ public final class AgentPaneLoadingView: NSView {
     /// The pane is on screen: its window is ordered in, and the pane is neither hidden nor
     /// outside the window's content (a parked New Tab spare). Not the window's occlusion state:
     /// WebKit's own view of it is what holds the paint.
-    var paneIsSeen: Bool {
+    private var paneIsSeen: Bool {
         guard let pane = superview, let window, window.isVisible, let content = window.contentView,
               !pane.isHiddenOrHasHiddenAncestor else { return false }
         // Window coordinates: `visibleRect` does not clip to views that do not clip to bounds.
@@ -274,7 +274,7 @@ extension AgentPaneView {
     func armPaintGiveUp() {
         loadingView.giveUpWhenSeenUnpainted { [weak self] in
             guard let self, !model.hasPainted else { return }
-            let kept = Self.giveUpKeepsCover(documentDrew: page.map(\.hasPainted), pageAnswered: model.hasHandshake)
+            let kept = Self.giveUpKeepsCover(documentDrew: page.map(\.hasPainted))
             if page != nil { documentCover.gaveUp(kept: kept) }
             if kept {
                 loadingLogger.error("agent pane page did not report its first paint in sight and its document drew nothing; keeps its loading state session=\(self.model.sessionId ?? "none", privacy: .public)")
@@ -287,13 +287,8 @@ extension AgentPaneView {
     }
 
     /// Whether the give-up keeps the cover: the page host knows its document drew no frame yet. The old host
-    /// (nil) has no such probe and shows the page, as before. A page that answered its handshake is running and
-    /// drawing (its composer, or the failure it says): its first-frame probe was lost (a `cmuxPagePainted` whose
-    /// sender check failed under load), not its document, and keeping the cover held a blank pane over a live
-    /// new chat until its machine answered, minutes on a slow Cloud link (2026-11-29: 192 s, 444 s).
-    static func giveUpKeepsCover(documentDrew: Bool?, pageAnswered: Bool = false) -> Bool {
-        documentDrew == false && !pageAnswered
-    }
+    /// (nil) has no such probe and shows the page, as before.
+    static func giveUpKeepsCover(documentDrew: Bool?) -> Bool { documentDrew == false }
 
     /// The page shows and the loading state goes (``AgentPaneLoadingView/leave(over:fades:)``).
     func endLoadingState() {

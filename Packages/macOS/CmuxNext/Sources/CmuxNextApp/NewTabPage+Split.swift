@@ -98,7 +98,7 @@ extension NewTabPage {
         let workspace = services.daemon(for: pane).store.workspace(containing: pane.handle)
         return NewTabPlaces(home: NSHomeDirectory()).openTabs((workspace?.screens ?? []).flatMap(\.panes).flatMap(\.tabs),
             isAgent: { services.agentTabs.isAgentTab($0) }, isNewTabPage: { services.agentTabs.isNewTabPage($0) },
-            icon: { services.faviconURL(services.tabFavicon($0)) })
+            icon: { AppServices.dataURL(services.tabFavicon($0)) })
     }
 
     /// The pane showing tab `key` now.

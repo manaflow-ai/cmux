@@ -1851,8 +1851,7 @@ fn steps(
                 }
                 if let Some(name) = applied.chat_name {
                     answer.set("chat_name", json!(name));
-                    progress.chat =
-                        Some((machine_id.to_owned(), session.to_owned(), answer.clone()));
+                    progress.chat = Some((machine_id.to_owned(), session.to_owned(), answer.clone()));
                 }
             }
         }
@@ -2062,8 +2061,7 @@ fn send_prompt(
     }
     // `--effort` and `--mode` on a chat this run started (`one_exec` is a send to a running chat): set before the
     // prompt, never after it. A `--name` start set them already, in the exec that named it ([`steps`]).
-    let settings =
-        if one_exec || request.chat_name.is_some() { Vec::new() } else { link_settings(request) };
+    let settings = if one_exec || request.chat_name.is_some() { Vec::new() } else { link_settings(request) };
     let mut settings_set = settings.is_empty();
     // The tab a settings-only link round trip may still use: none once the link was tried with the prompt.
     let mut settings_tab = tab;
@@ -3514,14 +3512,10 @@ use refusal::{machine_not_running, machine_unknown, unknown_machine_again};
 use repo::REPO_WITH_FOLDER;
 use repo::{in_clone, repo_ask};
 mod settings_exec;
-#[cfg(test)]
-use settings_exec::settings_script;
-use settings_exec::{apply_settings, link_settings};
+use settings_exec::{apply_settings, link_settings, settings_script};
 mod chat_name;
 pub(super) use chat_name::ChatName;
-#[cfg(test)]
-use chat_name::name_tries;
-use chat_name::{name_refused, name_script};
+use chat_name::{name_refused, name_script, name_tries};
 mod start_fault;
 use folder::local_folder;
 use internal::link_wait;

@@ -486,9 +486,7 @@ fn launched_file(_pid: u32) -> Option<FileId> {
 /// connection on attempt 2 (the first retry already failed in this process), then every third
 /// attempt (5, 8, 11, ...), so a gateway that is really down does not churn a process per try.
 pub(super) fn refused_restart_due(error: &str, attempt: usize) -> bool {
-    attempt >= 2
-        && (attempt - 2).is_multiple_of(3)
-        && super::turn_errors::is_refused_connection(error)
+    attempt >= 2 && (attempt - 2) % 3 == 0 && super::turn_errors::is_refused_connection(error)
 }
 
 #[cfg(test)]

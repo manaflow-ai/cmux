@@ -1,8 +1,11 @@
 // The chats this chat's agent started with the cmux-subsessions `start_session` tool (acpmux
-// `startedBy`, hub/subsessions.rs): name among its parent's (`shortName`), live state, news, queued
-// messages, current turn, and what it waits on the person for (a question or permission). The
-// summary card's Subagents section lists them (summary/SubagentStatusList.tsx); transcript cards
-// (conversation/SubsessionCallCard.tsx) read state from a small store, so a card never redraws its turn.
+// `startedBy`, hub/subsessions.rs), as the pane follows them: each one's name among its parent's
+// (`shortName`), its live state (working, waiting on the person, failed, done), whether it has news,
+// how many messages wait behind its turn, what its turn does now, and while it waits on the
+// person, what for (a question or a permission, which only the person answers). The summary card's Subagents
+// section lists them under the chat's own subagents (summary/SubagentStatusList.tsx), and the
+// transcript's sub-session cards (conversation/SubsessionCallCard.tsx) read one's state live from
+// a small store fed from the session list, so a card never redraws its turn when a session changes.
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 import type { StringKey, Translate } from "../i18n";
 import type { RetryState } from "./retryState";
@@ -11,16 +14,18 @@ import { replacedSince, sessionIndex } from "../sessionIndex";
 import { resolveSenderIdentity, type SenderIdentity, type SenderReference } from "../senderIdentity";
 import type { HarnessIconSpec } from "../../shared/harnessIcons";
 
-/// What a sub-session is doing: running, waiting on the person, failed (or its agent left), or done.
+/// What a sub-session is doing: its turn runs, it waits on the person (a permission or a question),
+/// its turn failed or its agent went away, or it is done until it is sent more.
 export type SubsessionState = "working" | "input" | "failed" | "done";
 
 export type SubsessionInfo = {
   sessionId: string;
-  /// Its harness identity.
+  /// Its harness identity, used by every session list and card.
   harness?: string;
   /// Its short name, else its title.
   name: string;
-  /// Its title, when distinct from `name`; a finished task's line in its parent's transcript uses it (conversation/TaskLine.tsx).
+  /// Its title (what the chat is about), when it has one apart from `name`: a finished task's line
+  /// in its parent's transcript names it by this (conversation/TaskLine.tsx).
   title?: string;
   state: SubsessionState;
   /// Its last turn ended and nobody has looked at it yet.
@@ -29,9 +34,9 @@ export type SubsessionInfo = {
   queued?: number;
   /// What its running turn does now, while it works.
   doing?: string;
-  /// What it waits on the person for, when acpmux says.
+  /// What it waits on the person for, while it does and acpmux says.
   waiting?: SessionWaiting;
-  /// Waiting for a run slot (its parent already runs `maxRunning`): not started.
+  /// It waits for a run slot (its parent runs `maxRunning` already): it has not started.
   slot?: true;
   /// Its model, as acpmux names it.
   model?: string;
@@ -41,17 +46,18 @@ export type SubsessionInfo = {
   parent?: string;
   /// The latest bounded message text from the session summary.
   lastMessage?: string;
-  /// acpmux's pending retry of its failed turn (retryState.ts).
+  /// acpmux's retry of its failed turn, while one waits (retryState.ts).
   retry?: RetryState;
-  /// acpmux is settling, starting or running the retry: no Retry meanwhile.
+  /// acpmux settles, starts or runs its failed turn's retry: no Retry meanwhile.
   retryDeciding?: true;
-  /** Why its turn failed (acpmux's `lane.error`). */
+  /** Why its turn failed, while it is failed (acpmux's `lane.error`). */
   error?: string;
-  /// When its last turn ended stopped, while done: offers Resume (resumeState.ts).
+  /// When its last turn ended stopped, while it is done: it offers Resume (resumeState.ts).
   stoppedAt?: number;
 };
 
-/// The user-facing name. `session.name` keeps the raw id for matching; an opaque optchat id is never shown as identity.
+/// The user-facing name for a session. Keep the raw id in `session.name` for matching and
+/// diagnostics, but never expose an opaque optchat id as the identity in a row.
 export function subsessionDisplayName(t: Translate, session: Pick<SubsessionInfo, "name" | "sessionId">): string {
   return session.name === session.sessionId || OPAQUE_ID.test(session.name) ? t("tray.kind.subagent") : session.name;
 }
@@ -59,9 +65,14 @@ export function subsessionDisplayName(t: Translate, session: Pick<SubsessionInfo
 /// An optchat session id, which names nothing.
 const OPAQUE_ID = /(?:^|\/)optchat-[0-9a-f]{8,}(?:-[0-9a-f]+)*$/iu;
 
-/// A subagent's display name. Until a record names it, its name is the raw `<session>/<tool call>` id (Claude) or bare thread UUID (Codex), which the line shows as "Subagent" (Leo, 2026-10-22, on "Subagent finished:
-/// 01a15779-…/toolu_01H9…": "this needs to be rendered better"). Any other name is a real one and stays.
-/// `child`: the sub-session's own chat name (`subsessionName`), tried before "Subagent".
+/// A subagent's name as a line shows it: until a record names it (history paged in after its spawn
+/// carries none), its name is its raw `<session>/<tool call>` id, which the fold keeps for routing
+/// and the line shows as the localized "Subagent" instead (Leo, 2026-10-22, on "Subagent finished:
+/// 01a15779-…/toolu_01H9…": "this needs to be rendered better"). A raw id is Claude's
+/// `<session>/<tool call>` or Codex's bare thread UUID; a name equal to any other id is a real
+/// name a record gave it, so it stays.
+/// `child`: the name a sub-session's own chat gives it (`subsessionName`), before "Subagent": a
+/// finished sub-session's fold record often names nothing, while its chat has a title.
 export function subagentDisplayName(
   t: Translate,
   agent: { id: string; name: string; task?: string; kind?: string; prompt?: string },
@@ -70,7 +81,9 @@ export function subagentDisplayName(
   return namedBy(agent, agent.name) ?? fallbackName(agent) ?? child ?? t("tray.kind.subagent");
 }
 
-/// A subagent's label on the running tray: its task (Claude's Agent `description`, a workflow's summary), else its name; "Subagent" only when nothing names it (Leo, 2026-11-02, on a done line that read just
+/// A subagent's label on the running tray's line: what it was asked to do (Claude's Agent
+/// `description`, a workflow's summary), as Claude Code's and ChatGPT's task rows name a task; else
+/// its name; "Subagent" only when nothing names it (Leo, 2026-11-02, on a done line that read just
 /// "Subagent": "this running thing now looks mildly awkward"). Its name stays in the tooltip.
 export function subagentTaskLabel(
   t: Translate,
@@ -80,7 +93,8 @@ export function subagentTaskLabel(
   return namedBy(agent, firstLine(agent.task)) ?? subagentDisplayName(t, agent, child);
 }
 
-/// What a sub-session's own chat calls it: title, else name unless that is only its id; undefined if neither.
+/// What a sub-session's own chat calls it: its title, else its name unless that is only its id
+/// (an opaque optchat id names nothing); undefined when neither names it.
 export function subsessionName(
   session: Pick<SubsessionInfo, "name" | "sessionId" | "title"> | undefined,
 ): string | undefined {
@@ -89,7 +103,9 @@ export function subsessionName(
   return session.name === session.sessionId || OPAQUE_ID.test(session.name) ? undefined : session.name;
 }
 
-/// Whether anything names the subagent (task, name, prompt, kind) beyond "Subagent" or a raw id. A start line names only these and counts the rest (runningTray.ts `startedLine`).
+/// Whether anything names the subagent (its task, its name, what it was asked, its kind), so a line
+/// can show it by more than the generic "Subagent" or its raw id. A start line names only these, and
+/// counts the rest (runningTray.ts `startedLine`).
 export function subagentNamed(agent: {
   id: string;
   name: string;
@@ -100,14 +116,15 @@ export function subagentNamed(agent: {
   return (namedBy(agent, firstLine(agent.task)) ?? namedBy(agent, agent.name) ?? fallbackName(agent)) !== undefined;
 }
 
-/// `text` if it names the subagent: non-empty and not a raw id.
+/// `text` when it names the subagent: not empty and not one of its raw ids.
 function namedBy(agent: { id: string; name: string }, text: string | undefined): string | undefined {
   if (!text) return undefined;
   const rawId = agent.id.includes("/") || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(agent.id);
   return (text === agent.id && rawId) || /(?:^|\/)toolu_[0-9A-Za-z]+$/u.test(text) ? undefined : text;
 }
 
-/// What names a subagent its record left unnamed: its task, first line of its prompt, then its kind (Explore, general-purpose).
+/// What still names a subagent its record left unnamed: its task, the first line of what it was
+/// asked, then its kind (Explore, general-purpose).
 function fallbackName(agent: { id: string; name: string; task?: string; kind?: string; prompt?: string }) {
   return namedBy(agent, firstLine(agent.task)) ?? namedBy(agent, firstLine(agent.prompt)) ?? namedBy(agent, agent.kind);
 }
@@ -118,7 +135,10 @@ const firstLine = (text: string | undefined) =>
     .map((line) => line.trim())
     .find(Boolean);
 
-/// One line for what a sub-session waits on the person for: a question (first prompt, cut if no room), tool permission, secret, root command or MCP connect. Only the person answers, in its chat (person proof), not its parent's agent; the line says where.
+/// What a sub-session waiting on the person waits for, in one line: a question (and its first
+/// prompt, which the line cuts when there is no room), a tool's permission, a secret, a command to
+/// run as root or an MCP server to connect. Only the person answers it, in its chat (person proof):
+/// its parent's agent cannot, so the line says where.
 export function waitingLine(t: Translate, waiting: SessionWaiting): string {
   if (waiting.on === "permission") return t("subsession.waitingPermission");
   if (waiting.on === "secret") return t("subsession.waitingSecret");
@@ -136,7 +156,7 @@ export const SUBSESSION_STATE_LABEL: Record<SubsessionState, StringKey> = {
   done: "subagents.state.completed",
 };
 
-/// acpmux's `lane.state` if given, else its status dot, else its status.
+/// acpmux's lane (`lane.state`) when it gives one, else its status dot, else its status.
 export function subsessionState(entry: AcpmuxSessionEntry): SubsessionState {
   switch (entry.lane ?? entry.indicator) {
     case "working":
@@ -158,7 +178,8 @@ export function subsessionState(entry: AcpmuxSessionEntry): SubsessionState {
 export function subsessionInfo(entry: AcpmuxSessionEntry): SubsessionInfo {
   const state = subsessionState(entry);
   const name = entry.shortName || entry.displayTitle || entry.title || entry.sessionId;
-  // First title that is not its name or id: the display title is the session name (`lead/october-review`) when acpmux gave one, hiding the real title.
+  // Its first title that is not only its name or id: sessionEntry's display title is the session's
+  // name (`lead/october-review`) whenever acpmux gave it one, which would hide the real title.
   const title = [entry.displayTitle, entry.title].find(
     (candidate) => candidate && candidate !== name && candidate !== entry.name && candidate !== entry.sessionId,
   );
@@ -177,16 +198,17 @@ export function subsessionInfo(entry: AcpmuxSessionEntry): SubsessionInfo {
     ...(entry.effort ? { effort: entry.effort } : {}),
     ...(entry.startedBy ? { parent: entry.startedBy } : {}),
     ...(entry.lastMessage ? { lastMessage: entry.lastMessage } : {}),
-    // Read via retryState.ts `sessionRetry`, which ignores them on a non-failed row.
+    // Read through retryState.ts ``sessionRetry``, which ignores them on a row that isn't failed.
     ...(entry.retry ? { retry: entry.retry } : {}),
     ...(entry.retryDeciding ? { retryDeciding: true as const } : {}),
     ...(state === "failed" && !entry.retry && entry.laneError ? { error: entry.laneError } : {}),
-    // Only a stop of a sub-session its parent started resumes (hub/subsession_resume.rs).
+    // Only a sub-session's stop resumes (hub/subsession_resume.rs): one its parent started.
     ...(state === "done" && entry.startedBy && entry.stoppedAt !== undefined ? { stoppedAt: entry.stoppedAt } : {}),
   };
 }
 
-/// What SubsessionStore's name index reads of a listed chat, as one string: an unchanged string leaves the index alone.
+/// What SubsessionStore's name index (names, harnesses, runs, places, machines, senders) reads of a
+/// listed chat, as one string: an entry whose string did not change leaves the index as it is.
 function nameFields(entry: AcpmuxSessionEntry): string {
   return JSON.stringify([
     entry.name,
@@ -204,14 +226,15 @@ function nameFields(entry: AcpmuxSessionEntry): string {
     entry.model,
     entry.effort,
     entry.cwd,
-    // Used only as another machine's chat name in its machine menu, when unnamed.
+    // Read only as another machine's chat's name in its machine menu, when it has no name.
     cloudHost(entry) && !entry.name?.trim() ? entry.displayTitle : undefined,
     cloudHost(entry) ?? "",
     listed(entry),
   ]);
 }
 
-/// What tells chat icons apart (an image is keyed by length and tail, not its base64).
+/// What tells a chat's icon from another (an image's own bytes stand in by length and tail, so a
+/// favicon's base64 is not copied into every key).
 function iconKey(icon: AcpmuxSessionEntry["icon"]): string | undefined {
   if (!icon) return undefined;
   switch (icon.kind) {
@@ -229,17 +252,20 @@ function iconKey(icon: AcpmuxSessionEntry["icon"]): string | undefined {
   }
 }
 
-/// A sub-session's summary-card row: `depth` 0 if this chat started it, 1 if one of those did, etc.
+/// A sub-session's row in the summary card: `depth` 0 for one this chat started, 1 for one that
+/// one started, and so on.
 export type SubsessionRow = SubsessionInfo & { depth: number };
 
-/// Rank per level: needs the person, then running, then ended.
+/// Each state's place on one level: what needs the person first, then what runs, then what ended.
 const RANK: Record<SubsessionState, number> = { input: 0, working: 1, failed: 2, done: 2 };
 
-/// Sub-sessions chat `chatId` started, each followed by its own, depth first; archived omitted. Per level: waiting on the person, working, ended; each newest first.
+/// The sub-sessions chat `chatId` started, each followed by its own, depth first; archived ones
+/// left out. On each level, those waiting on the person first, then the working ones, then the
+/// ended ones, each newest first.
 export function subsessionRows(sessions: readonly AcpmuxSessionEntry[], chatId: string | undefined): SubsessionRow[] {
   if (!chatId) return [];
   const children = new Map<string, AcpmuxSessionEntry[]>();
-  // Only chats another started (sessionIndex.ts).
+  // Among the chats another started only (sessionIndex.ts), not every listed chat.
   for (const entry of sessionIndex(sessions).of("started")) {
     if (!entry.startedBy || entry.archived) continue;
     const list = children.get(entry.startedBy);
@@ -247,7 +273,7 @@ export function subsessionRows(sessions: readonly AcpmuxSessionEntry[], chatId: 
     else children.set(entry.startedBy, [entry]);
   }
   const out: SubsessionRow[] = [];
-  // A session listed twice (a peer's copy) or a link loop draws once.
+  // A session listed twice (a peer's copy) or a loop in the links draws once.
   const seen = new Set<string>([chatId]);
   const visit = (parent: string, depth: number) => {
     const level = (children.get(parent) ?? [])
@@ -265,15 +291,16 @@ export function subsessionRows(sessions: readonly AcpmuxSessionEntry[], chatId: 
   return out;
 }
 
-/// Every listed session's sub-session view by id, read by cards via ``useSubsessionInfo``.
-/// One listed chat as the name index holds it: what it added to each map, so a change removes exactly that.
+/// Every listed session's sub-session view by id, which cards read with ``useSubsessionInfo``.
+/// One listed chat as the name index holds it: what it adds to each of the index's maps, so a change
+/// takes out exactly what the entry put in.
 type NameRow = {
   entry: AcpmuxSessionEntry;
-  /// What the index read of the entry (``nameFields``); the same value changes nothing.
+  /// What the index reads of the entry (``nameFields``): an entry with the same one changes nothing in it.
   sig: string;
-  /// Names it answers to (``nameLabels``), and whether it counts as archived for them.
+  /// The names it answers to (``nameLabels``), and whether it counts as archived for them.
   labels: readonly string[];
-  /// Former names (acpmux `formerNames`, "fka"): each names it only where no chat has it now.
+  /// Its former names (acpmux `formerNames`, "fka"): each names it only where no chat has it now.
   formers: readonly string[];
   archived: boolean;
   harness?: string;
@@ -282,11 +309,13 @@ type NameRow = {
   place?: SenderPlace;
   /// Its line in its machine's menu, when it has one.
   machine?: MachineChat;
-  /// What readers see of it: an equal key tells no name reader.
+  /// What its readers see of it: an entry whose key is the same tells no name reader.
   key: string;
 };
 
-/// Names a listed chat answers to: its name, given name ("Mango", acpmux `displayName`, which signs its messages), short name, and a peer chat's bare name (listed `<peer>/<name>` but may sign bare).
+/// The names a listed chat answers to: its name, the name it was given ("Mango", acpmux `displayName`,
+/// which signs its messages too), its short name, and a peer chat's bare name (listed as
+/// `<peer>/<name>`, it may sign a message with the bare one).
 function nameLabels(entry: AcpmuxSessionEntry): string[] {
   const labels: string[] = [];
   const add = (name: string | undefined) => {
@@ -326,7 +355,7 @@ function nameRow(entry: AcpmuxSessionEntry, sig: string, before: NameRow | undef
   const place = cwd || host ? { ...(cwd && { cwd }), ...(host && { host }) } : undefined;
   let machine: MachineChat | undefined;
   if (host && listed(entry)) {
-    // A peer's chat is listed `<machine>/<name>`; the machine menu already names the machine.
+    // A peer's chat is listed as `<machine>/<name>`: the machine's menu already names the machine.
     const full = entry.name?.trim() || entry.displayTitle?.trim() || id;
     const name = full.startsWith(`${host}/`) && full.length > host.length + 1 ? full.slice(host.length + 1) : full;
     machine = { sessionId: id, name };
@@ -357,7 +386,7 @@ function nameRow(entry: AcpmuxSessionEntry, sig: string, before: NameRow | undef
     archived: Boolean(entry.archived),
     ...(entry.harness && { harness: entry.harness }),
     ...(host && { host }),
-    // An unchanged value keeps its object, so readers don't redraw.
+    // An unchanged value keeps its object, so a reader of it does not draw again.
     ...(run && { run: before?.run && same(before.run, run) ? before.run : run }),
     ...(place && { place: before?.place && same(before.place, place) ? before.place : place }),
     ...(machine && { machine: before?.machine?.name === machine.name ? before.machine : machine }),
@@ -372,31 +401,42 @@ export class SubsessionStore {
 
   private entries = new Map<string, AcpmuxSessionEntry>();
   private senders = new Map<string, AcpmuxSessionEntry>();
-  /// `senders` as readers get it: the same map until a name changes (``senderEntries``).
+  /// `senders` as its readers get it: the same map until a name changes (``senderEntries``).
   private sendersView: ReadonlyMap<string, AcpmuxSessionEntry> | undefined;
-  /// Chat ids by name (name, short name; not title, which can be "New chat"), and by id the harness and other machine it runs on: a message's sender is marked with its harness and opened, tooltip naming the machine. Separate listeners, so a name change never tells a sub-session card.
+  /// Every listed chat's id by its names (its name, its short name; not its title, which can be
+  /// "New chat"), and by id its harness and the other machine it runs on: another agent's message
+  /// names its sender, which a card marks with its harness and opens, its tooltip naming that
+  /// machine. Their readers have their own listeners, so a chat's name changing never tells a
+  /// sub-session card.
   private named = new Map<string, string>();
   private harnesses = new Map<string, string>();
-  /// By id, the model and thinking effort each chat runs on, for a sender's hover.
+  /// By id, the model and thinking effort each listed chat runs on, for a sender's hover.
   private runs = new Map<string, SenderRun>();
   private hosts = new Map<string, string>();
-  /// By id, each chat's folder and other machine, for the files its messages name (IncomingMessageCard.tsx); same listeners.
+  /// Where each listed chat works, by id: its folder and the other machine it runs on, for the
+  /// files its messages name (IncomingMessageCard.tsx), read with the same listeners.
   private places = new Map<string, SenderPlace>();
-  /// By machine, the chats on it by name (IncomingMessageCard.tsx MachineMenu); this Mac's are under none.
+  /// By machine, the listed chats that run on it, by name (a received line's machine menu,
+  /// IncomingMessageCard.tsx MachineMenu); this Mac's chats are under none.
   private machines = new Map<string, readonly MachineChat[]>();
   private ids = new Set<string>();
-  /// Name index by chat, and per name the live and archived chats answering to it: a session's change moves only its own names (Leo, 2026-11-22: "Why should
-  /// non visible thing even affect the renderer thread anyways?"; at 3,000 chats every new chat rebuilt the whole index on the main thread). Undefined while the list names a session twice (``setWhole``).
+  /// The name index by chat, and by each name the chats that answer to it, live and archived: a
+  /// session's change, arrival or departure moves only its own names (Leo, 2026-11-22: "Why should
+  /// non visible thing even affect the renderer thread anyways?"; at 3,000 listed chats every new
+  /// chat rebuilt the whole index on the renderer's main thread). Undefined while the list names a
+  /// session twice, which ``setWhole`` reads.
   private rows: Map<string, NameRow> | undefined;
   private candidates = new Map<string, { live: Set<string>; archived: Set<string> }>();
-  /// Chats each former name once belonged to; read only when no chat has it now.
+  /// The chats each former name was once theirs; read for a name only when no chat has it now.
   private formerCandidates = new Map<string, { live: Set<string>; archived: Set<string> }>();
-  /// For a list naming a session twice (``setWhole``): what the index read of each entry, and its whole content, which says whether name readers are told.
+  /// For a list that names a session twice (``setWhole``): what the index read of each entry, and
+  /// the index's whole content, which says whether a name reader is told.
   private nameFrom = new Map<string, AcpmuxSessionEntry>();
   private nameSigs = new Map<string, string>();
   private nameCount = -1;
   private namedKey = "";
-  /// The list the last `set` got: one made from it in place (sessionIndex.ts `noteReplaced`) is patched at the replaced entries only.
+  /// The list the last `set` was given: a list made from it in place (sessionIndex.ts `noteReplaced`)
+  /// is patched at the replaced entries only, with no lookup per listed chat.
   private last: readonly AcpmuxSessionEntry[] | undefined;
   private readonly nameListeners = new Set<() => void>();
 
@@ -405,7 +445,10 @@ export class SubsessionStore {
     return (this.sendersView ??= new Map(this.senders));
   };
 
-  /// Replaces the views with those of the sub-sessions in `sessions`; unchanged content keeps its object. The pane reuses unchanged entries, so a seen entry isn't reread: cost is the changed, new or removed entries, not the list.
+  /// Replaces the views with those of the sub-sessions among `sessions`; one whose content did not
+  /// change keeps its object. The pane sends the list with every snapshot, reusing the entry of a
+  /// session that did not change, so an entry seen last time is not read again: a call costs the
+  /// entries that changed, came or went, not one per listed chat.
   set(sessions: readonly AcpmuxSessionEntry[]): void {
     if (this.released) {
       this.dirty ||= sessions !== this.pending;
@@ -419,7 +462,9 @@ export class SubsessionStore {
     else this.setWhole(sessions);
   }
 
-  /// Removes `removed` from the index and puts in `upserts`, replacing what each put before: O(their names and fields). `renamed` tells every name reader even if no name moved (index rebuilt).
+  /// Takes the chats `removed` out of the index and puts `upserts` in, each in place of what it put
+  /// in before: O(their names and fields), whatever the list's length. `renamed` tells every name
+  /// reader even when no name moved (an index built again).
   private apply(removed: readonly string[], upserts: readonly AcpmuxSessionEntry[], renamed = false): void {
     let changed = false;
     const touched = new Set<string>();
@@ -486,7 +531,7 @@ export class SubsessionStore {
       const sig = nameFields(entry);
       if (before?.sig === sig) before.entry = entry;
       else {
-        // The senders map hands out entries only when names change.
+        // The senders map hands out entries only when names change, as before.
         this.senders.set(id, entry);
         const row = nameRow(entry, sig, before);
         if (before) drop(before);
@@ -510,7 +555,10 @@ export class SubsessionStore {
       this.keys.set(id, key);
       changed = true;
     }
-    // A name resolves only when exactly one live session has it (across peers two live chats can share one; opening the first would show the wrong chat); archived chats are the fallback. Aliases of one session count once. A former name counts only where no chat has it now.
+    // A name resolves only when it identifies exactly one live session (across peers two live chats
+    // can share one, and opening the first would show the wrong chat); archived chats are a fallback
+    // when no live session uses it. All aliases of one session count once. A former name counts only
+    // where no listed chat has it as a name now.
     for (const label of touched) {
       const matches = this.candidates.get(label) ?? this.formerCandidates.get(label);
       const active = matches && (matches.live.size ? matches.live : matches.archived);
@@ -527,7 +575,10 @@ export class SubsessionStore {
     if (changed) this.notify(this.listeners);
   }
 
-  /// What changed from `last` to `sessions`: ids that left and entries new or not the indexed object. O(changed) for a list made in place from the last (`noteReplaced`), else identity checks only. Undefined (``setWhole`` reads it) before the first list, after one naming a session twice, and for one that does.
+  /// What changed from `last` to `sessions`: the ids that left and the entries that are new or not
+  /// the object indexed. O(changed) for a list made from the last in place (`noteReplaced`), else a
+  /// pass of identity checks with no field read. Undefined (``setWhole`` reads the list) before the
+  /// first list, after one that named a session twice, and for one that does.
   private changeSince(
     last: readonly AcpmuxSessionEntry[] | undefined,
     sessions: readonly AcpmuxSessionEntry[],
@@ -536,7 +587,7 @@ export class SubsessionStore {
     if (!rows) return undefined;
     const replaced = replacedSince(last, sessions);
     if (replaced) return { removed: [], upserts: replaced.map((at) => sessions[at]!) };
-    // Chats listed after the last list (new ones): the earlier ones are the same objects.
+    // The last list with chats listed after it (a new chat): the earlier ones are the same objects.
     if (last && sessions.length > last.length && rows.size === last.length) {
       let at = 0;
       while (at < last.length && sessions[at] === last[at]) at++;
@@ -563,7 +614,8 @@ export class SubsessionStore {
     return { removed, upserts };
   }
 
-  /// Chat `from` leaves machine `host`'s menu and `to` takes its place in order (either may be absent); that menu is a new array, others keep theirs.
+  /// Chat `from` leaves machine `host`'s menu and `to` takes its place in the menu's order (either
+  /// may be absent): the menu is a new array, the others keep theirs.
   private moveMachine(host: string, from: MachineChat | undefined, to: MachineChat | undefined): void {
     const chats = [...(this.machines.get(host) ?? [])];
     if (from) {
@@ -584,7 +636,9 @@ export class SubsessionStore {
     else this.machines.delete(host);
   }
 
-  /// Rereads the whole list: the first, the first after one naming a session twice, and one that does (``setTwice``). It builds the index from nothing by the change path, so they never disagree, and tells every name reader.
+  /// The whole list read again: the first list, the first after one that named a session twice, and
+  /// one that does (``setTwice``). The index is built from nothing by the path a change takes, so the
+  /// two never disagree, and every name reader is told.
   private setWhole(sessions: readonly AcpmuxSessionEntry[]): void {
     const ids = new Set<string>();
     for (const entry of sessions) {
@@ -610,14 +664,18 @@ export class SubsessionStore {
     this.apply(gone, sessions, true);
   }
 
-  /// A list naming a session twice (a peer's copy): every copy's names count and the later copy's fields win, which an id-keyed index can't say, so it is read whole. The next list without a copy rebuilds (``setWhole``).
+  /// A list that names a session twice (a peer's copy): every copy's names count, and the later
+  /// copy's fields win, which an index by id cannot say, so the list is read whole. The next list
+  /// without a copy builds the index again (``setWhole``).
   private setTwice(sessions: readonly AcpmuxSessionEntry[]): void {
     this.rows = undefined;
     const infos = new Map<string, SubsessionInfo>();
     const keys = new Map<string, string>();
     const entries = new Map<string, AcpmuxSessionEntry>();
     let changed = false;
-    // Rebuilt only when a chat changed what it reads (``nameFields``): status, unread, title or cost changes, most of what the pane sends, cost one entry's fields, not the list.
+    // The name index reads every listed chat; it is rebuilt only when one of them changed what it
+    // reads (``nameFields``): one chat's status, unread, title or cost changing, which is most of what
+    // the pane is told, leaves it as it is and costs one entry's fields, not one per listed chat.
     const nameFrom = new Map<string, AcpmuxSessionEntry>();
     const nameSigs = new Map<string, string>();
     let names = sessions.length !== this.nameCount;
@@ -629,9 +687,9 @@ export class SubsessionStore {
       nameFrom.set(id, entry);
       nameSigs.set(id, sig);
     }
-    // A session replaced by another keeps the length; the ids' count shows it left.
+    // A session listed twice in place of another keeps the length: the ids' count shows it left.
     if (nameFrom.size !== this.nameFrom.size) names = true;
-    // Listed twice, the later entry's names hide the earlier's: an alias can leave unseen.
+    // Listed twice, the later entry's names hide the earlier one's: an alias can leave unseen.
     if (nameFrom.size !== sessions.length) names = true;
     this.nameFrom = nameFrom;
     this.nameSigs = nameSigs;
@@ -639,7 +697,11 @@ export class SubsessionStore {
     if (names) {
       const named = new Map<string, string>();
       const harnesses = new Map<string, string>();
-      // A sender can arrive with only a name. Across peers two live chats can share it, and opening the first would show the wrong chat: a name resolves only for exactly one live session; archived chats are the fallback. Aliases of one session (full, short, peer's bare name) count once.
+      // The sending chat can arrive with only a name (no session ID). Across peers, two
+      // live chats can share that name: opening the first one would show the wrong chat.
+      // A name resolves only when it identifies exactly one live session; archived chats
+      // are a fallback when no live session uses the name. All aliases of the same session
+      // count once (its full name, short name and a peer's bare name).
       const candidates = new Map<string, { live: Set<string>; archived: Set<string> }>();
       const addName = (name: string | undefined, entry: AcpmuxSessionEntry) => {
         const label = name?.trim();
@@ -650,15 +712,16 @@ export class SubsessionStore {
       };
       for (const entry of sessions) {
         addName(entry.name, entry);
-        // The given name ("Mango", acpmux `displayName`) signs messages too.
+        // The name it was given ("Mango", acpmux `displayName`) signs its messages too.
         addName(entry.displayName, entry);
         addName(entry.shortName, entry);
-        // A peer chat is listed `<peer>/<name>` but may sign bare; the bare alias is safe only if unique.
+        // A peer chat may be listed as `<peer>/<name>` but sign a message with the
+        // bare name. The bare alias is safe only when unique across listed chats.
         const name = entry.name?.trim();
         const bare = entry.peer && name?.startsWith(`${entry.peer}/`) ? name.slice(entry.peer.length + 1) : undefined;
         addName(bare, entry);
       }
-      // A former name (acpmux `formerNames`, "fka") names its chat where no chat has it now.
+      // A former name (acpmux `formerNames`, "fka") still names its chat where no chat has it now.
       const current = new Set(candidates.keys());
       for (const entry of sessions)
         for (const former of entry.formerNames ?? []) if (!current.has(former.trim())) addName(former, entry);
@@ -680,7 +743,7 @@ export class SubsessionStore {
         const host = cloudHost(entry);
         if (host) hosts.set(entry.sessionId, host);
         if (host && listed(entry)) {
-          // A peer's chat is listed `<machine>/<name>`; the machine menu already names the machine.
+          // A peer's chat is listed as `<machine>/<name>`: the machine's menu already names the machine.
           const full = entry.name?.trim() || entry.displayTitle?.trim() || entry.sessionId;
           const name =
             full.startsWith(`${host}/`) && full.length > host.length + 1 ? full.slice(host.length + 1) : full;
@@ -691,7 +754,8 @@ export class SubsessionStore {
         const cwd = entry.cwd?.trim();
         if (cwd || host) places.set(entry.sessionId, { ...(cwd && { cwd }), ...(host && { host }) });
       }
-      // Reordering the list with the same identities and metadata must not notify every sender card.
+      // Session-list order can change as activity or priority changes. The same identities
+      // and metadata should not notify every sender card only because rows were reordered.
       const sorted = <T>(map: Map<string, T>) => [...map].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
       const ids = new Set(sessions.map((entry) => entry.sessionId));
       for (const chats of machines.values())

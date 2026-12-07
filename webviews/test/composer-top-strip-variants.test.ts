@@ -74,7 +74,6 @@ await requireBrowserLane("composer-top-strip-variants.test.ts", async () => {
       gap: cardBox.top - top.getBoundingClientRect().bottom,
       filled: style.backgroundColor !== "rgba(0, 0, 0, 0)",
       shadows,
-      bottomBorderWidth: parseFloat(style.borderBottomWidth),
       cardMasked: getComputedStyle(box, "::before").content !== "none",
       cardTopRadius:
         parseFloat(getComputedStyle(box).borderTopLeftRadius) + parseFloat(getComputedStyle(box).borderTopRightRadius),
@@ -140,18 +139,16 @@ await requireBrowserLane("composer-top-strip-variants.test.ts", async () => {
           if (style === "default") {
             // A started chat's queue is the card's head (#20391): flush, filled, the card's top
             // corners square under it, and the card's rim layer drawn. The queue draws its own
-            // hairline on its top and sides, plus a bottom hairline separating it from the input.
+            // hairline on its top and sides.
             expect(Math.abs(drawn.gap)).toBeLessThanOrEqual(0.5);
             expect(drawn.filled).toBe(true);
             expect(drawn.shadows.length).toBe(3);
-            expect(drawn.bottomBorderWidth).toBeGreaterThan(0);
             expect(drawn.cardMasked).toBe(true);
             expect(drawn.cardTopRadius).toBe(0);
             return;
           }
           expect(drawn.gap).toBeGreaterThanOrEqual(2);
           expect(drawn.gap).toBeLessThanOrEqual(6);
-          expect(drawn.bottomBorderWidth).toBe(0);
           expect(drawn.cardMasked).toBe(false);
           if (style === "bump") {
             expect(drawn.filled).toBe(true);

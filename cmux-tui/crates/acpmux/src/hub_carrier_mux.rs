@@ -62,10 +62,10 @@ const HEADER: usize = 5;
 
 #[path = "hub_carrier_quiet.rs"]
 mod quiet;
-#[cfg(test)]
-pub(crate) use quiet::IDLE_KEEPALIVE;
 use quiet::serving;
-pub(crate) use quiet::{KeepaliveTick, PAUSING_NOTE, announce_pausing, keepalive_tick};
+pub(crate) use quiet::{
+    IDLE_KEEPALIVE, KeepaliveTick, PAUSING_NOTE, announce_pausing, keepalive_tick,
+};
 
 /// Each stream's credit: bytes a sender may have in flight before the receiver wrote them on.
 pub(crate) const WINDOW_BYTES: u32 = 256 * 1024;

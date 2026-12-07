@@ -91,10 +91,10 @@ where
     let hung_since = (first.is_err() && serving_holder(current_home)).then_some(dialed);
     // A daemon that holds the home and is not serving yet (a restart or an update mid-dial):
     // wait for it to answer instead of failing or starting a second one (F10).
-    if hung_since.is_none()
-        && let Some(value) = connect_when_ready(current_home, &connect).await
-    {
-        return Ok(value);
+    if hung_since.is_none() {
+        if let Some(value) = connect_when_ready(current_home, &connect).await {
+            return Ok(value);
+        }
     }
     if !autostart {
         return Err(anyhow!("no acpmux daemon at {} (run `acpmux daemon`)", path.display()));

@@ -89,6 +89,12 @@ pub fn forget(session: &str) {
     seats().lock().unwrap_or_else(PoisonError::into_inner).retain(|(s, _), _| s != session);
 }
 
+/// Seats kept, for a test's count.
+#[cfg(test)]
+pub(crate) fn seat_count() -> usize {
+    seats().lock().unwrap_or_else(PoisonError::into_inner).len()
+}
+
 /// `message` of chat `session` for the pool's server `key`, answered; none for a notification.
 /// `progress` gets each of the call's progress notifications, under the chat's own token.
 pub async fn call(

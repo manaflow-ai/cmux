@@ -411,7 +411,6 @@ public final class AgentPaneView: NSView {
             webView.navigationDelegate = navigation
             webView.uiDelegate = fileChooser
             addSubview(webView)
-            model.pageStamps.mark("webview_load")
             source.load(into: webView)
         }
         beginLoadingState()

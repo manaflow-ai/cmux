@@ -46,7 +46,7 @@ export function PlaceChip({
 }
 
 /// The chat's move over its composer; nothing while it has none. A move for another chat draws nothing.
-export function MoveDock({
+function MoveDockView({
   session,
   say,
   claims,
@@ -128,3 +128,7 @@ function AutoSizeDockView({ say }: { say?: (text: string) => void }) {
 // The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
 // with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
 export const AutoSizeDock = memo(AutoSizeDockView);
+
+/// Drawn again only when its props change: the pane renders on every streamed token and hands it
+/// stable callbacks (pane/paneHeld.ts), so a token draws none of it.
+export const MoveDock = memo(MoveDockView);

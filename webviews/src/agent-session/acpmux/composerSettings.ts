@@ -68,7 +68,9 @@
 // `opened`). On by default, as the host's flag is: only the host's `false` (CLOUD_LEASE_ON_OPEN=0) turns it off.
 import { useSyncExternalStore } from "react";
 
-// `symbols`: one row of harness symbols atop the model picker, names on hover (Leo 2026-10-30: "honestly we had a pretty good thing going with teh symbols of the harneses at the top :("). Others stay as choices.
+// `symbols`: one row of harness symbols at the top of the model picker, each name on hover (Leo
+// 2026-10-30: "honestly we had a pretty good thing going with teh symbols of the harneses at the
+// top :("). The others stay as choices.
 export type { HarnessPlacement } from "../../ui/harnessPlacement";
 import type { HarnessPlacement } from "../../ui/harnessPlacement";
 import { readFollowUpMode, type FollowUpMode } from "./followUpMode";
@@ -143,6 +145,7 @@ type ComposerFlag =
   | "cloudEnvironments"
   | "cloudLeaseOnOpen";
 
+/// The host's value; anything it does not know keeps the default.
 export function readComposerSettings(value: unknown): ComposerSettings {
   const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const flag = (key: ComposerFlag) => (typeof raw[key] === "boolean" ? raw[key] : DEFAULT_COMPOSER[key]);
@@ -197,23 +200,24 @@ function publishComposerSettings(value: unknown) {
   for (const listener of listeners) listener();
 }
 
-/// The host's whole value, or a partial page change (the rest stay).
+/// The host's whole value, or a page change to some settings (the rest stay as they are).
 export function setComposerSettings(value: unknown) {
   if (value && typeof value === "object" && "scrollToBottomOnSend" in value) {
     confirmedScrollToBottomOnSend = readComposerSettings(value).scrollToBottomOnSend;
-    // Host snapshot is authoritative: invalidate older bridge replies so a late success can't overwrite it (the legacy bridge has no call context).
+    // A host snapshot is authoritative. Invalidate an older bridge reply so a late success cannot
+    // overwrite the value the host just confirmed (the legacy page bridge has no call context).
     scrollWrite += 1;
   }
   if (value && typeof value === "object" && "attachmentView" in value) {
     confirmedAttachmentView = readComposerSettings(value).attachmentView;
-    // A host push is authoritative over older writes' replies.
+    // A host push is authoritative, including over replies from older writes.
     confirmedWrite = ++attachmentWrite;
     pendingWrite = 0;
   }
   publishComposerSettings(value);
 }
 
-/// Calls `listener` on every settings change; returns the unsubscribe.
+/// Calls `listener` on every change of the page's composer settings; returns the unsubscribe.
 export function subscribeComposerSettings(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -223,19 +227,19 @@ export function useComposerSettings(): ComposerSettings {
   return useSyncExternalStore(
     subscribeComposerSettings,
     () => current,
-    // A static render (renderToStaticMarkup) reads the same page value.
+    // A static render (a sent bubble's markup, renderToStaticMarkup) reads the same page value.
     () => current,
   );
 }
 
-/// Current value for non-React bridges and tests.
+/// The current page value for non-React bridges and focused persistence tests.
 export function composerSettingsSnapshot(): ComposerSettings {
   return current;
 }
 
 declare global {
   interface Window {
-    /// Old host's script for the `composer` event (CmuxNextAgentPane AgentPaneView).
+    /// The old host's script for the `composer` event (CmuxNextAgentPane AgentPaneView).
     cmuxAcpmuxComposer?: (value: unknown) => void;
   }
 }
@@ -248,20 +252,21 @@ type ComposerHost = (
 ) => unknown;
 let composerHost: ComposerHost | undefined;
 
-/// App's route to the host; with none (gallery, test) the choice stays in the page.
+/// App's route to the host; a page with none (a gallery, a test) keeps its choice in the page.
 export function registerComposerHost(write: ComposerHost | undefined) {
   composerHost = write;
 }
 
-/// Host write of `agentPane.attachmentView` (`pane.setAttachmentView {view}`).
+/// The host's write of `agentPane.attachmentView` (`pane.setAttachmentView {view}`).
 let attachmentViewHost: ((view: AttachmentView) => unknown) | undefined;
 
-/// App's route to the host; with none (gallery, test) the choice stays in the page.
+/// App's route to the host; a page with none (a gallery, a test) keeps its choice in the page.
 export function registerAttachmentViewHost(write: ((view: AttachmentView) => unknown) | undefined) {
   attachmentViewHost = write;
 }
 
-/// Sets inline or strip in every composer and sent message, and asks the host to persist it. Look only; no draft or message changes.
+/// Shows attachments inline or in a strip in every composer and sent message, and asks the host to
+/// persist it. Only the look changes; no draft or message is touched.
 export function setAttachmentView(view: AttachmentView) {
   if (!attachmentViewHost) {
     setComposerSettings({ attachmentView: view });
@@ -288,13 +293,15 @@ export function setAttachmentView(view: AttachmentView) {
   }
 }
 
-/// Shows or hides a composer control everywhere and asks the host to persist it.
+/// Shows or hides a composer control in every composer, and asks the host to persist it.
 export function showComposerControl(key: "showContextUsage" | "showDictation", show: boolean) {
   setComposerSettings({ [key]: show });
   composerHost?.(key === "showDictation" ? "pane.showDictation" : "pane.showContextUsage", show);
 }
 
-/// Sets whether sending scrolls to the latest row and asks the host to persist it. The page updates at once so the menu is current while the write is in flight.
+/// Controls whether sending a prompt moves the transcript to its latest row, and asks the host to
+/// persist the choice. The page updates immediately so the context menu reflects the new state even
+/// while the native settings write is in flight.
 export function setScrollToBottomOnSend(show: boolean) {
   const write = ++scrollWrite;
   publishComposerSettings({ scrollToBottomOnSend: show });
@@ -319,15 +326,17 @@ export function setScrollToBottomOnSend(show: boolean) {
   );
 }
 
-/// Host write of `agentPane.composerRing` (`pane.setComposerRing {ring}`).
+/// The host's write of `agentPane.composerRing` (`pane.setComposerRing {ring}`).
 let composerRingHost: ((ring: ComposerRing) => unknown) | undefined;
 
-/// App's route to the host; with none (gallery, test) the choice stays in the page.
+/// App's route to the host; a page with none (a gallery, a test) keeps its choice in the page.
 export function registerComposerRingHost(write: ((ring: ComposerRing) => unknown) | undefined) {
   composerRingHost = write;
 }
 
-/// Sets the ring to context or plan limits everywhere and asks the host to persist it. Applies at once and stays even if the write fails (older host): it is only a look and the host's next value wins.
+/// Shows the context window or the plan usage limits in every composer's ring, and asks the host
+/// to persist it. The page changes at once and keeps the choice even when the write fails (an older
+/// host without the setting): it is only a look, and the host's next value is authoritative.
 export function setComposerRing(ring: ComposerRing) {
   setComposerSettings({ composerRing: ring });
   try {
@@ -337,15 +346,16 @@ export function setComposerRing(ring: ComposerRing) {
   }
 }
 
-/// Host write of `agentPane.dictationSource` (`pane.setDictationSource {source}`).
+/// The host's write of `agentPane.dictationSource` (`pane.setDictationSource {source}`).
 let dictationSourceHost: ((source: DictationSource) => unknown) | undefined;
 
-/// App's route to the host; with none (gallery, test) the choice stays in the page.
+/// App's route to the host; a page with none (a gallery, a test) keeps its choice in the page.
 export function registerDictationSourceHost(write: ((source: DictationSource) => unknown) | undefined) {
   dictationSourceHost = write;
 }
 
-/// Sets what every mic dictates with and asks the host to persist it. Applies at once like the ring; the host's next value wins.
+/// Picks what every composer's mic dictates with, and asks the host to persist it. The page changes
+/// at once, as the ring's pick does; the host's next value is authoritative.
 export function setDictationSource(source: DictationSource) {
   setComposerSettings({ dictationSource: source });
   try {

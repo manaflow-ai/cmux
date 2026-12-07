@@ -16,22 +16,22 @@ struct AgentPaneOpenTimingTests {
         waits.ran(.handshake)
         waits.ran(.connected)
         waits.paint(chat: true, fromKeptTail: false)
-        let line = AgentPaneOpenTiming(kind: .cold).paintedLine(ms: 850, waits: waits, keptTail: false, engine: "cef", session: "s1", seen: true)
-        #expect(line == "chat-open painted ms=850 kind=cold steps=handshake,connected,attached kept_tail=false late=false engine=cef session=s1 seen=true")
+        let line = AgentPaneOpenTiming(kind: .cold).paintedLine(ms: 850, waits: waits, keptTail: false, engine: "cef", session: "s1")
+        #expect(line == "chat-open painted ms=850 kind=cold steps=handshake,connected,attached kept_tail=false late=false engine=cef session=s1")
     }
 
     @Test func notLoadedLineSaysWhereTheOpenStopped() {
         var waits = AgentPaneOpenWaits()
         #expect(AgentPaneOpenTiming.lastStep(waits) == "none")
         waits.ran(.handshake)
-        let line = AgentPaneOpenTiming(kind: .cold).notLoadedLine(waits: waits, handshake: true, documentDrew: nil, engine: "webkit", session: nil, seen: false)
-        #expect(line == "chat-open not loaded in 10s kind=cold last_step=handshake handshake=true document_drew=unknown engine=webkit session=none seen=false")
+        let line = AgentPaneOpenTiming(kind: .cold).notLoadedLine(waits: waits, handshake: true, documentDrew: nil, engine: "webkit", session: nil)
+        #expect(line == "chat-open not loaded in 10s kind=cold last_step=handshake handshake=true document_drew=unknown engine=webkit session=none")
     }
 
     @Test func aPaintAfterTheTenSecondLineIsMarkedLate() {
         var timing = AgentPaneOpenTiming(kind: .adopt)
         timing.markReportedNotLoaded()
-        let line = timing.paintedLine(ms: 14000, waits: AgentPaneOpenWaits(), keptTail: true, engine: "cef", session: "s2", seen: true)
+        let line = timing.paintedLine(ms: 14000, waits: AgentPaneOpenWaits(), keptTail: true, engine: "cef", session: "s2")
         #expect(line.contains("late=true"))
     }
 }

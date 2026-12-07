@@ -50,29 +50,6 @@ const laneVerdictSnapshot = chat([
     untyped: true,
   }),
 ]);
-// A lane's report as Leo got it (ask-16a88a40c8): its headline, its turn and state, the excerpt that
-// only repeats the headline, a pull request, and details of an empty commit list and its own session.
-const laneWait =
-  "I'll wait for both background tasks. · turn 2, idle\nI'll wait for both background tasks.\nPull requests: cmux#66366";
-const laneWaitSnapshot = chat([
-  user("Ask the lanes for their reports", 9),
-  assistant("Asked them.", 8.5),
-  summary(8.5, { status: "completed" }),
-  user(laneWait, 6, {
-    incoming: {
-      kind: "message" as const,
-      message: {
-        name: "acpmux-drift-gate",
-        text: laneWait,
-        raw: `[acpmux-drift-gate] ${laneWait}`,
-        sessionId: "01a2294e-e8dd-75df-931a-06ae1ab8f5ea",
-        report: true,
-        details: { commits: [], session: "01a2294e-e8dd-75df-931a-06ae1ab8f5ea" },
-      },
-    },
-    untyped: true,
-  }),
-]);
 const openLaneDetails: Play = async (ctx) => {
   ctx.document.querySelector<HTMLButtonElement>(RECEIVED_LINE)?.click();
   await ctx.waitFor(() => ctx.document.querySelector(".cv-received__details .cv-received__more"));
@@ -523,23 +500,6 @@ export default agentPaneEntry({
       play: async (ctx) => {
         await ctx.waitFor(() => ctx.document.querySelector(".cv-received__from--open"));
         await ctx.hover({ selector: ".cv-received__from--open" });
-      },
-    },
-    "lane-report-hover": {
-      note: 'A lane\'s report line under the pointer lights as the other rows do: no rounded box around its summary alone (Leo: "bad highlight here").',
-      snapshot: laneWaitSnapshot,
-      play: async (ctx) => {
-        await ctx.waitFor(() => ctx.document.querySelector(".cv-lane-notice .cv-disclosure__toggle"));
-        await ctx.hover({ selector: ".cv-lane-notice .cv-disclosure__toggle" });
-      },
-    },
-    "lane-report-open": {
-      note: 'A lane\'s report, opened, says each fact once: no header or excerpt repeating its line, no raw JSON, no Details of an empty commit list and the session its chip already opens (Leo: "idk what this output is supposed to be trying to do").',
-      snapshot: laneWaitSnapshot,
-      play: async (ctx) => {
-        ctx.document.querySelector<HTMLButtonElement>(RECEIVED_LINE)?.click();
-        await ctx.waitFor(() => ctx.document.querySelector(".cv-lane-notice .cv-received__text"));
-        ctx.document.querySelector<HTMLButtonElement>(".cv-received__details .cv-received__more")?.click();
       },
     },
     "lane-verdict": {

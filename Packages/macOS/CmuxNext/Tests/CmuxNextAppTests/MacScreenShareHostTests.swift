@@ -94,24 +94,6 @@ struct MacScreenShareHostTests {
         #expect(found.app.standardizedFileURL == helper.standardizedFileURL)
     }
 
-    /// A build without its own helper runs Computer Use in an installed cmux's (the daemon's `find_helper`), so setup
-    /// reads that helper's grants instead of saying the build has no computer use; with no helper anywhere, none.
-    @Test func computerUseFallsBackToAnInstalledAppsHelper() throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: "mac-screen-cu-\(UUID().uuidString)", directoryHint: .isDirectory)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let own = root.appending(path: "cmux DEV.app", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: own.appending(path: "Contents/Library"), withIntermediateDirectories: true)
-        let installed = root.appending(path: "cmux NIGHTLY.app", directoryHint: .isDirectory)
-        let executable = installed.appending(path: "Contents/Library/cmux NIGHTLY Helper.app/Contents/MacOS/\(MacScreenHelper.executableName)")
-        try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
-        #expect(FileManager.default.createFile(atPath: executable.path, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755]))
-        let bundle = try #require(Bundle(url: own))
-        #expect(MacScreenHelper.bundled(bundle) == nil)
-        #expect(MacScreenHelper.computerUse(bundle, installed: [root.appending(path: "missing.app").path]) == nil)
-        let found = try #require(MacScreenHelper.computerUse(bundle, installed: [root.appending(path: "missing.app").path, installed.path]))
-        #expect(found.name == "cmux NIGHTLY Helper")
-    }
-
     /// One prompt at a time (Lawrence, 2026-11-17: macOS's prompt and our Check Again sheet were up
     /// at once). A request that did not grant waits while macOS's prompt has focus, and opens the
     /// Settings pane only when nothing took focus (macOS asks once per grant).
