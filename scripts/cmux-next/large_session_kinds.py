@@ -656,6 +656,25 @@ def group_rows(session: Session, out: dict, one: str, two: str, rounds: int):
         "made a group of one workspace by target (ungrouped again); a selection of several needs a person's clicks"
 
 
+def daemon_archive_marks(session: Session) -> dict:
+    """How many archived marks the daemon's own sidebar document holds now (`sidebar.get`, read through the bundle's
+    cmux-tui, not through the app's rows): {"archived_marks", "bytes"} or {"error"}."""
+    arm = session.arm
+    tui = os.path.join(os.path.dirname(arm.bench.cli), "cmux-tui")
+    try:
+        done = subprocess.run([tui, "--app-socket", arm.bench.socket, "--json", "raw", "operation", "sidebar.get",
+                               "--params-json", '{"machine":"current","session":"current"}'],
+                              capture_output=True, text=True, timeout=60, env=arm.cli_env(), check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return {"error": str(error)[:200]}
+    if done.returncode != 0:
+        return {"error": (done.stdout + done.stderr).strip()[-300:]}
+    text = done.stdout
+    import re
+    return {"archived_marks": len(re.findall(r'"archived"\s*:\s*true', text)) + len(re.findall(r'"(?:kind|section|state)"\s*:\s*"archived?"', text)),
+            "mentions_archive": text.count("archiv"), "bytes": len(text)}
+
+
 def archive_rows(session: Session, out: dict, ref: str, names: list, rounds: int):
     kind = "archived workspace"
     toggle = lambda: session.run("workspace.toggleArchive", ids={"workspace": ref}, focus=False)  # noqa: E731
@@ -666,6 +685,21 @@ def archive_rows(session: Session, out: dict, ref: str, names: list, rounds: int
             return None
         return "not listed" if row is None else bool(row.get("archived"))
     item = (session.sidebar_row(names)[0] or {}).get("item")  # read now: an archived row may leave the list
+    # One toggle read at both ends, before the measured rows: the app's own row (`debug.sidebar_rows`) and the
+    # daemon's sidebar document (`sidebar.get` through the bundle's cmux-tui), so a report can tell an archive that
+    # did not happen from one that happened and is not shown.
+    doc0, row0 = daemon_archive_marks(session), archived()
+    refused = why(toggle())
+    settle(1.0)
+    doc1, row1 = daemon_archive_marks(session), archived()
+    out["archive_probe"] = {"refusal": refused or None, "row_archived": {"before": row0, "after": row1},
+                            "daemon_document": {"before": doc0, "after": doc1},
+                            "reading": ("refused" if refused else "archived in the daemon and shown" if row1 is True
+                                        else "archived in the daemon, not shown by the app's row" if (doc1.get("archived_marks") or 0) > (doc0.get("archived_marks") or 0)
+                                        else "not archived in the daemon either")}
+    if not refused and (row1 is True or (doc1.get("archived_marks") or 0) > (doc0.get("archived_marks") or 0)):
+        toggle()  # back as it was
+        settle(1.0)
     row = toggle_kind(session, out, kind, toggle, toggle, archived, rounds, extra={"action": "workspace.toggleArchive", "item_before": item})
     if row is None:
         return
