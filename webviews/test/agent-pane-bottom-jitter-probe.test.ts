@@ -615,7 +615,8 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
                 });
                 openSteps.push(step.note);
                 opened = step.done;
-                await Bun.sleep(50);
+                // The next try after a painted frame: the click has laid out, and the row is read again.
+                await painted(page, 1);
               }
             })().catch((error) => openSteps.push(String(error))),
           );
