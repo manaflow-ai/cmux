@@ -181,6 +181,7 @@ pub(in super::super) const JAPANESE: AppControlMessages = AppControlMessages {
         left_out_past_floor: "{app_commit} の後から {commit} までに入った Swift、リソース、Web (アプリ全体の下限は {floor}) は新しいアプリを待ちます",
         left_out_no_daemon_from: "このライブファイルは daemon_from より前のものなので、互換性は live_from から判断しています",
         plan_full: "アプリ全体: {commit} のビルド {build} を `cmux nightly install` と同じ方法でインストールします。cmux はすべてのセッションを保ったまま再起動します (現在はビルド {from})。",
+        plan_live_nearest: "{commit} 自体のライブビルドはありません (CI はウィンドウごとに 1 コミットだけビルドします)。それを含む最も近い後続の {built} のものを使います。",
         plan_full_nearest: "アプリ全体: {commit} 自体のナイトリービルドはないため、それを含む最も近いナイトリーであるビルド {build} ({built}) を `cmux nightly install` と同じ方法でインストールします。cmux はすべてのセッションを保ったまま再起動します (現在はビルド {from})。",
         have: "このアプリのビルド {build} ({built}) にはすでに {commit} が含まれています。インストールするものはありません。",
         plan_none: "このアプリが受け取れる {commit} のビルドがありません:",
