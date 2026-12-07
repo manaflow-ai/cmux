@@ -1,5 +1,5 @@
 //! The op cost classes (RFD 0226, piece 2): every op has one, `ops.classes` answers them, and the
-//! home rules hold no `blocking` op today. RFD 0226 open question 2 is decided as a check, not
+//! home rules' `blocking` ops are the listed ones. RFD 0226 open question 2 is decided as a check, not
 //! generated Swift (the repo commits no generated files): the app's `HomeRulesOpCostTests` reads
 //! `ops.classes` from the linked library and checks every op its Swift calls synchronously.
 
@@ -19,10 +19,16 @@ fn every_op_has_one_class_and_ops_classes_answers_it() {
 }
 
 #[test]
-fn home_rules_has_no_blocking_op_today() {
-    // Every home rule is a pure function of its request (no file, lock, clock or network: RFD 0226 section 4 row 7).
-    // A rule that starts to wait must say so in its table, and its Swift caller becomes async.
-    let blocking: Vec<_> =
-        ops::op_classes().into_iter().filter(|(_, c)| *c == ops::Cost::Blocking).collect();
-    assert!(blocking.is_empty(), "{blocking:?}");
+fn home_rules_blocking_ops_are_the_listed_ones() {
+    // A home rule is a pure function of its request (no file, lock, clock or network: RFD 0226 section 4 row 7)
+    // unless it is listed here. A rule that starts to wait says so in its table, its Swift caller runs off the
+    // main actor, and it joins this list with that caller named.
+    // - chief_home.app_links_unclaimed: stats the control link and connects to its socket;
+    //   `HomeService.claimUnclaimedAppLinks` calls it from `Task.detached`.
+    let blocking: Vec<String> = ops::op_classes()
+        .into_iter()
+        .filter(|(_, c)| *c == ops::Cost::Blocking)
+        .map(|(name, _)| name.to_string())
+        .collect();
+    assert_eq!(blocking, ["chief_home.app_links_unclaimed"], "{blocking:?}");
 }
