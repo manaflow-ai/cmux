@@ -296,21 +296,14 @@ class ReadTest(unittest.TestCase):
             self.assertEqual(f.main(["--sha", SHA, "--repo", REPO, "--phase", "test-compile", "--wait", "0"]), 0)
         self.assertEqual(out.getvalue().strip(), "none")
 
-    def test_the_workflow_skips_only_a_push_whose_head_moved(self):
-        w = (Path(__file__).resolve().parents[3] / ".github/workflows/cmux-next.yml").read_text()
-        i = w.index('if [[ "$word" == superseded && -z "${PR:-}" ]]; then')
-        block = w[i:w.index("status=0", i)]
-        self.assertIn('"$head" != "$REF"', block)
-        self.assertIn("verdict=superseded", block)
-        self.assertIn("word=none", block)  # a head that did not move, or no answer, compiles as before
-
 class WorkflowCallsIt(unittest.TestCase):
     def test_every_stub_call_runs_without_gnu_timeout(self):
         # Mac runners have no GNU timeout: "timeout: command not found" made every stub word "none", so each
         # head compiled twice (2026-11-21 from 18Z). The script bounds its own wait (--wait) and the job has
         # timeout-minutes.
-        wf = Path(__file__).resolve().parents[3] / ".github/workflows/cmux-next.yml"
-        calls = [l for l in wf.read_text().splitlines() if "python3 scripts/ci/fleet_compile_result.py" in l]
+        # The calls left cmux-next.yml for the fast gates and fleet workflows, so every workflow is read.
+        wfs = (Path(__file__).resolve().parents[3] / ".github/workflows").glob("*.yml")
+        calls = [l for wf in wfs for l in wf.read_text().splitlines() if "scripts/ci/fleet_compile_result.py" in l]
         self.assertTrue(calls)
         for line in calls:
             self.assertNotRegex(line, r"\btimeout\s+\d", line.strip())
