@@ -117,7 +117,7 @@ fn non_object_or_missing_path_params_are_refused_not_a_panic() {
                 continue;
             }
             let got = admit(&g, "vm-1", 0, action, params);
-            let (code, _) = got.expect_err(&format!("{action} {params} was admitted"));
+            let (code, _) = got.unwrap_err();
             assert_eq!(code, NOT_GRANTED, "{action} {params}");
         }
     }
@@ -134,6 +134,31 @@ fn non_object_or_missing_path_params_are_refused_not_a_panic() {
     let out = admit(&g, "vm-1", 0, "fs.glob", &glob).unwrap();
     assert_eq!(out["root"], t.granted.to_string_lossy().as_ref());
     assert_eq!(out["pattern"], "*.txt");
+}
+
+/// The `as_object_mut()` refusal itself: params that are not an object are refused with
+/// [`NOT_GRANTED`]. Indexing (`out[key] = ...`, before #76637) panics on every one of these, so
+/// this test fails if the code goes back to it.
+#[test]
+fn with_resolved_path_refuses_params_that_are_not_an_object() {
+    let resolved = Path::new("/granted/a.txt");
+    let shapes = [json!(true), json!(7), json!("/granted/a.txt"), json!([]), json!([{"path": 1}])];
+    for params in shapes {
+        let call = || with_resolved_path("fs.read", &params, "path", resolved);
+        let got = std::panic::catch_unwind(call).unwrap_or_else(|_| panic!("{params} panicked instead of being refused"));
+        let (code, message) = got.expect_err(&format!("{params} was admitted"));
+        assert_eq!(code, NOT_GRANTED, "{params}");
+        assert!(message.contains("fs.read params must be an object"), "{params}: {message}");
+    }
+    assert_eq!(
+        with_resolved_path("fs.read", &Value::Null, "path", resolved).unwrap(),
+        json!({"path": "/granted/a.txt"})
+    );
+    assert_eq!(
+        with_resolved_path("fs.grep", &json!({"root": "x", "pattern": "p"}), "root", resolved)
+            .unwrap(),
+        json!({"root": "/granted/a.txt", "pattern": "p"})
+    );
 }
 
 #[test]
