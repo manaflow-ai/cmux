@@ -155,6 +155,20 @@ class Lane:
     def pair(self, row: str, entry: dict):
         self.pairs.setdefault(row, []).append(entry)
 
+    def cef_report(self, label: str):
+        """Chromium's own account at this point (`debug.cef`): its start steps by name (count and total ms), the
+        pump's counters and the spare window and page's state. Where a page's time went before its first request."""
+        report = self.arm.call("debug.cef", timeout=30)
+        steps: dict = {}
+        for step in report.get("start_steps") or []:
+            if isinstance(step, dict) and number(step.get("ms")) is not None:
+                entry = steps.setdefault(str(step.get("name")), {"n": 0, "ms": 0.0, "max_ms": 0.0})
+                entry["n"] += 1
+                entry["ms"] = round(entry["ms"] + step["ms"], 2)
+                entry["max_ms"] = round(max(entry["max_ms"], step["ms"]), 2)
+        keep = {k: v for k, v in report.items() if k.startswith("spare") or k in ("state", "in_tree", "pump", "engine_start_main_ms")}
+        self.result.setdefault("cef", {})[label] = dict(keep, start_steps=steps)
+
     # ----- browser pages
 
     def start_chrome(self):
@@ -510,8 +524,11 @@ class Lane:
         driver, log = arm.start_turns(3600, "tab-content")  # the mock chats take turns for as long as the lane runs
         try:
             self.start_chrome()
+            self.cef_report("before")
             self.browser_new()
+            self.cef_report("after_new")
             self.browser_switch()
+            self.cef_report("after_switch")
             self.start_terminals()
             self.terminal_new()
             self.terminal_switch()
@@ -537,40 +554,77 @@ class Lane:
     # ----- restore after launch
 
     def prepare_restore(self):
-        """Leaves what the relaunch restores: a cmux Chromium tab on the heavy page in front in the bench workspace, and
-        the same page as Chrome's front tab (Chrome is quit by `end`, which saves its session)."""
+        """Leaves what the relaunch restores in the bench workspace: a Chromium tab and a WebKit tab on the heavy page
+        in the background, and a Chromium tab on it in front; in Chrome the same page in a background tab and in the
+        front tab (Chrome is quit by `end`, which saves its session)."""
+        self.restore_background = {}
+        for engine in ENGINES:
+            tab, token, began, _ = self.cmux_open(engine, "heavy_js")
+            if tab:
+                self.page_marks(token, began)
+                self.restore_background[engine] = (tab, token)
         tab, token, began, _ = self.cmux_open("chromium", "heavy_js")
         if tab:
             self.page_marks(token, began)
             self.restore_token = token
         if self.chrome:
+            self.chrome_restore_background = self.token()
+            self.chrome.new_tab(self.pages.url("heavy_js", self.chrome_restore_background))
+            self.page_marks(self.chrome_restore_background, time.time() - 0.001)
             self.chrome_restore_token = self.token()
             self.chrome.new_tab(self.pages.url("heavy_js", self.chrome_restore_token))
             self.page_marks(self.chrome_restore_token, time.time() - 0.001)
 
     def restored(self, began_wall: float):
-        """After the arm's relaunch: the restored tab's marks since the launch began, then Chrome relaunched on its
-        saved session and its front tab's marks since its process started."""
+        """After the arm's relaunch. The tab restored in front: its marks since the launch began. Then each restored
+        background tab, shown for the first time since the launch: its marks since the switch (a page the app had not
+        loaded yet shows as a request). Chrome the same on its saved session: its front tab since its process started,
+        then its restored background tab since the switch."""
+        arm = self.arm
         entry: dict = {"round": 0}
         token = getattr(self, "restore_token", None)
         if token:
             marks = self.page_marks(token, began_wall, timeout=90)
             marks["reloaded"] = "request" in marks
             entry["chromium"] = marks
-        timings = self.arm.call("debug.timings", timeout=30)
+        timings = arm.call("debug.timings", timeout=30)
         launch = timings.get("launch") if isinstance(timings.get("launch"), dict) else timings
         entry["cmux_launch_marks_ms"] = {k: launch.get(k) for k in ("window.restore_wait_end", "daemon_snapshot_loaded", "first_terminal_surface_created",
                                                                    "first_terminal_content", "first_terminal_frame", "browser_pane.first_paint",
                                                                    "chat_page.painted") if number(launch.get(k)) is not None}
+        switched: dict = {"round": 0}
+        arm.act("goToWorkspace", workspace=arm.bench_ws)
+        time.sleep(1.0)
+        for engine, (tab, background) in (getattr(self, "restore_background", None) or {}).items():
+            loaded_before = "request" in self.marks.since(background, began_wall)
+            began = time.time()
+            reply = arm.act("tab.focus", target=tab)
+            marks = self.page_marks(background, began, mark="shown" if loaded_before else CONTENT_MARK, timeout=30)
+            marks.update({"loaded_before_shown": loaded_before, "reloaded": "request" in marks})
+            if reply.get("error"):
+                marks["error"] = str(reply["error"])[:160]
+            switched[engine] = marks
+            time.sleep(0.5)
         chrome_token = getattr(self, "chrome_restore_token", None)
         if chrome_token:
             chrome = targets.Chrome(self.out)
             if chrome.start(restore=True):
                 entry["chrome"] = self.page_marks(chrome_token, chrome.spawned_at, timeout=60)
+                background = getattr(self, "chrome_restore_background", None)
+                if background and chrome.helper_session():
+                    time.sleep(1.0)
+                    loaded_before = "request" in self.marks.since(background, chrome.spawned_at)
+                    began = time.time()
+                    chrome.tabs("benchActivate", background)
+                    marks = self.page_marks(background, began, mark="shown" if loaded_before else CONTENT_MARK, timeout=30)
+                    marks.update({"loaded_before_shown": loaded_before, "reloaded": "request" in marks})
+                    switched["chrome"] = marks
                 chrome.quit()
             else:
                 entry["chrome"] = {"error": chrome.error}
+        self.cef_report("after_relaunch")
         self.pair("browser_restore_after_launch:heavy_js", entry)
+        self.pair("browser_restored_tab_first_show:heavy_js", switched)
         self.not_measured.pop("restore_after_launch", None)
         self.pages.close()
         self.finish()
@@ -582,7 +636,7 @@ class Lane:
                 rows[name] = summarize(pairs, ("chromium", "webkit", "chrome"), "shown")
             elif name.startswith("browser"):
                 rows[name] = summarize(pairs, ("chromium", "webkit", "chrome"), CONTENT_MARK)
-                for mark in ("request", "fcp", "load"):
+                for mark in ("request", "fcp", "load", "shown"):
                     rows[name][mark] = {side: (spread([(p.get(side) or {}).get(mark) for p in pairs]) or {}).get("p50")
                                         for side in ("chromium", "webkit", "chrome")}
                 reloaded = {side: sum(1 for p in pairs if (p.get(side) or {}).get("reloaded")) for side in ("chromium", "webkit", "chrome")}
@@ -668,4 +722,4 @@ def after_relaunch(arm, began: float):
     except Exception as error:  # noqa: BLE001
         lane.result["restore_error"] = f"{type(error).__name__}: {error}"
         return {"error": lane.result["restore_error"]}
-    return {"pairs": lane.pairs.get("browser_restore_after_launch:heavy_js")}
+    return {"pairs": {name: lane.pairs.get(name) for name in ("browser_restore_after_launch:heavy_js", "browser_restored_tab_first_show:heavy_js")}}
