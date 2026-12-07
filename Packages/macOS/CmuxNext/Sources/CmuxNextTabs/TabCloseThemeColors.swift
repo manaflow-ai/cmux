@@ -42,7 +42,7 @@ struct TabCloseThemeColors {
             } else {
                 ChromeHover.fillColor(.init(hovering: cell.isCloseHovered || disc, pressed: cell.isClosePressed))
             }
-            ChromeHover.paint(background, fill, animated: animated, pressed: cell.isClosePressed)
+            ChromeHover.paint(background, fill, animated: animated, pressed: cell.isClosePressed, gate: Motion.tabs)
         }
     }
 }

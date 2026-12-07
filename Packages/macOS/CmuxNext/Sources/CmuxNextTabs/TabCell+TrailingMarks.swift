@@ -101,7 +101,7 @@ extension TabCell {
     func setStatusMark(_ layer: CALayer, shown: Bool, was: Float, animated: Bool, landsShown: Bool = false) {
         let target: Float = shown ? 1 : 0
         if animated, was != target {
-            Motion.tabs.set(layer, "opacity", to: target, fade: .hover, from: layer.presentation()?.opacity ?? was)
+            Motion.tabs.set(layer, "opacity", to: target, fade: shown ? .hoverOut : .hover, from: layer.presentation()?.opacity ?? was)
         } else if !shown {
             layer.removeAnimation(forKey: "opacity")
             layer.opacity = 0

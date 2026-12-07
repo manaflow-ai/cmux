@@ -104,11 +104,9 @@ public final class ChromeHover {
         return hover.withAlphaComponent((hover.alphaComponent + Palette.pressedFill.alphaComponent) / 2)
     }
 
-    /// How a hover or pressed fill reaches `color`, as Edge draws it
-    /// (cx-f6i7): nil (at once) for a press, so a quick click always shows;
-    /// `hoverOut` as the fill clears (instant by default, so a fast sweep
-    /// leaves no trail); `hover`, a fast ease, as it shows or eases back from
-    /// a press.
+    /// How a hover or pressed fill reaches `color`: nil (at once) for a press,
+    /// so a quick click always shows; `hoverOut` as the fill clears; `hover` as
+    /// it shows or eases back from a press.
     static func fade(to color: CGColor?, pressed: Bool = false) -> MotionFade? {
         fade(showing: (color?.alpha ?? 0) > 0, pressed: pressed)
     }
@@ -122,17 +120,18 @@ public final class ChromeHover {
     /// Sets `layer`'s fill to `color` (nil clears it), fading as
     /// `fade(to:pressed:)` says when `animated`, at once otherwise. For views
     /// that keep their own fill layer (a pill inset in a row). `clearing`
-    /// replaces `hoverOut` as the fill clears (sidebar rows fade out too).
+    /// replaces `hoverOut` as the fill clears. `gate` picks the motion gate
+    /// (`Motion.feedback` by default; tabs pass `Motion.tabs`).
     /// Call inside the view's theme scope.
     public static func paint(_ layer: CALayer, _ color: NSColor?, animated: Bool, pressed: Bool = false,
-                             clearing: MotionFade = .hoverOut) {
+                             clearing: MotionFade = .hoverOut, gate: MotionGate = Motion.feedback) {
         let target = color?.cgColor
         // A faded-out fill keeps an alpha-0 model value: already clear.
         let shown = color == nil && layer.backgroundColor?.alpha == 0 ? nil : layer.backgroundColor
         guard shown != target else { return }
         guard animated, let token = fade(to: target, pressed: pressed).map({ $0 == .hoverOut ? clearing : $0 }) else {
             layer.removeAnimation(forKey: "backgroundColor")
-            Motion.feedback.transaction(nil) { layer.backgroundColor = target }
+            gate.transaction(nil) { layer.backgroundColor = target }
             return
         }
         // Fade to or from the same color at alpha 0, not to black (a `.clear`
@@ -143,7 +142,7 @@ public final class ChromeHover {
         let clear = hue?.copy(alpha: 0) ?? NSColor.clear.cgColor
         let end = target.flatMap { $0.alpha > 0 ? $0 : nil } ?? clear
         let start = onScreen.flatMap { $0.alpha > 0 ? $0 : nil } ?? clear
-        Motion.feedback.set(layer, "backgroundColor", to: end, fade: token, from: start)
+        gate.set(layer, "backgroundColor", to: end, fade: token, from: start)
     }
 
     /// Call from the view's `layout()`.

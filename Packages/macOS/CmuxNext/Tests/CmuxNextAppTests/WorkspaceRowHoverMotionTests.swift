@@ -6,28 +6,16 @@ import CmuxNextBridge
 import Testing
 import CmuxNextTestSupport
 
-/// Leo 2026-10-13 (cosmic-gray): moving the pointer from one workspace row to
-/// the next snapped the hover state. Hover entry is immediate; clearing the
-/// fill uses the hover-out token (instant by default), and nothing in the row
-/// moves or resizes. Since Leo 2026-10-20 the controls clear at once too: no
-/// exit delay on hover-out, so the old row's buttons never trail the pointer.
+/// Workspace row hover transitions animate both the row background fill and the
+/// hover buttons symmetrically in and out with opacity fades (`.hover` and
+/// `.hoverOut`, both `MotionScale.quick` = 80 ms), without moving or resizing
+/// anything, and snap immediately under Reduce Motion.
 @MainActor
-@Suite(.closesItsWindows)
+@Suite(.serialized, .closesItsWindows)
 struct WorkspaceRowHoverMotionTests {
     private static let name = "a workspace whose name runs under the hover buttons"
 
     static func hasDisplay() -> Bool { !NSScreen.screens.isEmpty }
-
-    /// Every animation key path on `layer` and the layers under it, masks included
-    /// (the title's fade is its text layer's mask).
-    /// The key paths animating in `layer`'s tree. The marquee's leading fade (`TitleFade.edgeKey`) runs with its
-    /// scroll, not on hover entry, so it is left out.
-    private static func keyPaths(under layer: CALayer?) -> [String] {
-        guard let layer else { return [] }
-        let own = (layer.animationKeys() ?? []).filter { $0 != TitleFade.edgeKey }
-            .compactMap { (layer.animation(forKey: $0) as? CAPropertyAnimation)?.keyPath }
-        return own + ((layer.sublayers ?? []) + [layer.mask].compactMap { $0 }).flatMap { keyPaths(under: $0) }
-    }
 
     /// The row's hover buttons, by name.
     private static func controls(_ row: WorkspaceRowView) -> [(String, NSView)] {
@@ -35,7 +23,7 @@ struct WorkspaceRowHoverMotionTests {
     }
 
     @Test(.enabled("a window with no screen applies its changes at once") { await Self.hasDisplay() })
-    func hoverShowsRowsButtonsImmediatelyAndClearsInPlace() throws {
+    func hoverFadesRowsBackgroundAndButtonsSymmetricallyInAndOut() throws {
         let store = DaemonStore()
         store.apply(snapshot: DaemonTree(workspaces: [
             WorkspaceSnapshot(id: 1, key: nil, resourceID: ResourceID(rawValue: "ws-long"), name: Self.name),
@@ -60,16 +48,20 @@ struct WorkspaceRowHoverMotionTests {
         Motion.reduceMotionOverride = false
         defer { Motion.reduceMotionOverride = nil }
         let rest = (row: row.frame, title: row.title.frame)
+        let expectedIn = Motion.feedback.duration(.hover)
+        let expectedOut = Motion.feedback.duration(.hoverOut)
+        #expect(expectedIn == expectedOut && expectedIn > 0)
 
         row.isHovered = true
         row.layoutSubtreeIfNeeded()
         row.displayIfNeeded()
         for (name, view) in Self.controls(row) {
-            #expect(!view.isHidden, "the \(name) shows on hover")
-            #expect(!Self.keyPaths(under: view.layer).contains("opacity"), "the \(name) should show immediately")
+            #expect(!view.isHidden && view.alphaValue == 1, "the \(name) shows on hover")
+            let fade = try #require(view.layer?.animation(forKey: "opacity") as? CABasicAnimation, "the \(name) should fade in")
+            #expect(abs(fade.duration - Motion.sidebar.duration(.hover)) < 1e-6)
         }
-        #expect(!Self.keyPaths(under: row.title.layer).contains("locations"), "the title fade should not delay hover entry")
-        #expect(!Self.keyPaths(under: row.layer).contains("backgroundColor"), "the hover fill should show immediately")
+        let bgIn = try #require(row.layer?.animation(forKey: "backgroundColor") as? CABasicAnimation, "the hover fill should fade in")
+        #expect(abs(bgIn.duration - expectedIn) < 1e-6)
         #expect(row.frame == rest.row && row.title.frame == rest.title, "hover moved or resized the row")
         let slots = Self.controls(row).map { $0.1.frame }
 
@@ -78,10 +70,12 @@ struct WorkspaceRowHoverMotionTests {
         row.displayIfNeeded()
         for ((name, view), slot) in zip(Self.controls(row), slots) {
             #expect(view.isHidden || view.alphaValue == 0, "the \(name) stayed after hover left")
-            #expect(!Self.keyPaths(under: view.layer).contains("opacity"), "the \(name) faded out instead of clearing at once")
+            let fade = try #require(view.layer?.animation(forKey: "opacity") as? CABasicAnimation, "the \(name) should fade out")
+            #expect(abs(fade.duration - Motion.sidebar.duration(.hoverOut)) < 1e-6)
             #expect(view.isHidden || view.frame == slot, "the \(name) left its slot")
         }
-        #expect(!Self.keyPaths(under: row.layer).contains("backgroundColor"), "the hover fill should clear without a trail")
+        let bgOut = try #require(row.layer?.animation(forKey: "backgroundColor") as? CABasicAnimation, "the hover fill should fade out")
+        #expect(abs(bgOut.duration - expectedOut) < 1e-6)
         #expect(row.frame == rest.row && row.title.frame == rest.title, "hover moved or resized the row")
     }
 

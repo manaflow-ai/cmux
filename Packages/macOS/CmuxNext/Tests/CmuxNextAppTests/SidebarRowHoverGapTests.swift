@@ -82,10 +82,10 @@ import Testing
             #expect(list.hoveredKey != nil, "y=\(y): hover dropped between rows")
             if let key = list.hoveredKey, let previous, key != previous {
                 switches += 1
-                // The new fill shows at once (#21543: a sweep never leaves a delayed highlight behind
-                // the row under the pointer); the old one clears with the hoverOut token, instant by default.
+                // Both entering and leaving rows crossfade their hover fills symmetrically on `.hover` / `.hoverOut`.
                 let old = try #require(list.rowViews[previous]), new = try #require(list.rowViews[key])
-                #expect(new.layer?.animation(forKey: "backgroundColor") == nil, "y=\(y): \(key)'s fill faded in late")
+                #expect((new.layer?.animation(forKey: "backgroundColor") != nil) == (Motion.feedback.duration(.hover) > 0),
+                        "y=\(y): \(key)'s fill did not enter with the hover token")
                 #expect((old.layer?.animation(forKey: "backgroundColor") != nil) == (Motion.feedback.duration(.hoverOut) > 0),
                         "y=\(y): \(previous)'s fill did not clear with the hoverOut token")
             }
