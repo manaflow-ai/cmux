@@ -95,7 +95,8 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_nightly_ffi_promotion.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_ffi_promotion.py"
 
 [[test]]
 path = "tests/test_nightly_ghostty_helper_cache.py"
@@ -375,7 +376,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_publish_gates.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_publish_gates.py"
 
 [[test]]
 path = "tests/test_nightly_publish_guard.py"
@@ -403,7 +405,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_report_cause.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_report_cause.py"
 
 [[test]]
 path = "tests/test_nightly_republish_delta_guard.py"
@@ -452,7 +455,8 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_nightly_status.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_status.py"
 
 [[test]]
 path = "tests/test_nightly_step_coverage.py"
