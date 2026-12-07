@@ -208,6 +208,15 @@ import Testing
         #expect(result.notifications.map { $0.body } == ["42 tests passed", "4 builds done"])
     }
 
+    @Test func notificationAfterMalformedProgressTerminatorStillNotifies() {
+        // `ESC BEL` inside a progress report is malformed, but its BEL ends the
+        // OSC, so the notification that follows must still be reported.
+        let malformed = "\(ESC)]9;4;1;2\(ESC)\(BEL)"
+        let result = run("\(malformed)\(ESC)]9;hello\(BEL)R")
+        #expect(result.output == bytes("\(malformed)R"))
+        #expect(result.notifications.map { $0.body } == ["hello"])
+    }
+
     @Test func passThroughOscSurvivesChunkSplits() {
         let full = "L\(ESC)]0;title text\(BEL)R"
         let allBytes = Array(full.utf8)
