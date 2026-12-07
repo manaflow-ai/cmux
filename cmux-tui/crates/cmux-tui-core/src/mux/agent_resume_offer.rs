@@ -84,8 +84,10 @@ impl Mux {
     pub(crate) fn offer_agent_resume(&self, surface: &Surface, program: &str) {
         let Some(matcher) = MATCHER.get() else { return };
         let Some((agent, name)) = (matcher.agent)(program) else { return };
-        // Before the agent reads its config: the shell reports the command
-        // start (OSC 133 `C`) before it runs the CLI.
+        // Hooks an older installer wrote are rewritten in the background. The
+        // daemon reads the command start (OSC 133 `C`) after the shell wrote
+        // it, so this CLI may read its config first; the rewrite at daemon
+        // start covers that case for the next launch.
         (matcher.refresh)(agent);
         if !crate::user_settings::agent_resume_ask(agent) || !(matcher.needed)(agent) {
             return;

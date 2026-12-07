@@ -154,6 +154,10 @@ pub(crate) fn install_daemon_acpmux(mux: &cmux_tui_core::Mux, socket: &Path) {
         needed: cmux_tui_hooks::resume_offer_needed,
         refresh: cmux_tui_hooks::refresh_legacy_hooks,
     });
+    // Hooks an older installer wrote with the bare helper are rewritten now, in
+    // the background, ahead of the agent's next launch: the refresh at a CLI's
+    // own start can land after the CLI read its config.
+    cmux_tui_hooks::refresh_all_legacy_hooks();
     if let Some(sender) = daemon_feed_reply_sender() {
         mux.set_feed_reply_sender(sender);
     }

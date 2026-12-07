@@ -66,7 +66,7 @@ use codex_trust::{
     codex_trust_state_verified, commit_codex_trust_state_or_rollback, prepare_codex_trust_state,
     snapshot_file,
 };
-pub use legacy_hooks::refresh_legacy_hooks;
+pub use legacy_hooks::{refresh_all_legacy_hooks, refresh_legacy_hooks};
 #[cfg(unix)]
 use message_hooks::hook_command_with;
 use message_hooks::{
@@ -582,6 +582,21 @@ impl Context {
             path: std::env::var_os("PATH"),
             environment,
         })
+    }
+
+    /// This context with only the helper that ships beside this binary (or
+    /// the launcher of this binary), never one found on PATH: a repair cmux
+    /// starts on its own must not install a stale `cargo install` of the
+    /// helper over the installed one.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    fn with_bundled_helper_only(mut self) -> Self {
+        self.helper_source = self
+            .helper_launcher
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|parent| parent.join("cmux-tui-hook"))
+            .filter(|path| is_executable_file(path));
+        self
     }
 
     fn installed_helper(&self) -> PathBuf {
@@ -1782,7 +1797,7 @@ fn provider_status(
         Format::AntigravityJson => match read_json_object(path) {
             Ok(root)
                 if root.get("cmux").is_some_and(|group| {
-                    legacy_hooks::holds_legacy_helper(provider, &group.to_string())
+                    legacy_hooks::part_holds_legacy_helper(provider, &group.to_string())
                 }) =>
             {
                 "partial"

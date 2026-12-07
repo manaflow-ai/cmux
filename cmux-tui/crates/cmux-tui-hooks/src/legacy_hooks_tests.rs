@@ -39,6 +39,8 @@ fn a_legacy_antigravity_config_reads_partial_and_is_rewritten_keeping_the_person
 
     // Hooks that cannot run are not "installed".
     assert_eq!(provider_status(provider, &path, false).unwrap().0, "partial");
+    // The person turned them on already: cmux repairs them, it does not offer them again.
+    assert!(!needs_offer("antigravity", &context));
 
     assert!(refresh_with_context("antigravity", &context), "the legacy commands are rewritten");
     let root_after: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -102,4 +104,53 @@ fn a_config_without_legacy_commands_is_never_touched() {
     assert!(!holds_legacy_helper(gemini, "\"cmux-tui-hook gemini Stop\""));
     // Unknown ids are ignored.
     assert!(!refresh_with_context("nope", &context));
+}
+
+#[test]
+fn only_cmuxs_own_part_of_a_config_counts_as_legacy() {
+    let root = tempfile::tempdir().unwrap();
+    let context = context(root.path());
+    // The person's own hook calls the helper by name, outside cmux's block.
+    let kimi = PROVIDERS.iter().copied().find(|p| p.id == "kimi").unwrap();
+    let own = "[[hooks]]\nevent = \"Stop\"\ncommand = \"cmux-tui-hook kimi Stop\"\n";
+    assert!(!holds_legacy_helper(kimi, own));
+    let path = context.provider_path(kimi);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, own).unwrap();
+    assert!(!refresh_with_context("kimi", &context), "a person's own hook is never rewritten");
+    assert_eq!(fs::read_to_string(&path).unwrap(), own);
+    // Antigravity: a group of the person's own is not cmux's.
+    let agy = PROVIDERS.iter().copied().find(|p| p.id == "antigravity").unwrap();
+    let mine = json!({"mine": {"Stop": [{"command": "cmux-tui-hook antigravity Stop"}]}});
+    assert!(!holds_legacy_helper(agy, &mine.to_string()));
+    assert!(holds_legacy_helper(agy, &legacy_antigravity_config().to_string()));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_repair_cmux_starts_never_takes_a_helper_from_path() {
+    let root = tempfile::tempdir().unwrap();
+    let mut context = context(root.path());
+    // `context` found a helper (as a PATH lookup would); this binary has none beside it.
+    let bin = root.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    context.helper_launcher = Some(bin.join("cmux-tui"));
+    let context = context.with_bundled_helper_only();
+    assert_eq!(context.helper_source, None, "only a helper beside this binary is taken");
+    // One beside it is.
+    let beside = bin.join("cmux-tui-hook");
+    fs::write(&beside, "#!/bin/sh\nexit 0\n").unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(&beside, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut again = crate::tests::context(root.path());
+    again.helper_launcher = Some(bin.join("cmux-tui"));
+    assert_eq!(again.with_bundled_helper_only().helper_source, Some(beside));
+}
+
+#[test]
+fn another_agents_start_starts_no_check() {
+    // Not a provider an older installer wrote: returns before any read or thread.
+    for id in ["gemini", "claude", "codex", "nope"] {
+        assert!(!refresh_legacy_hooks(id), "{id}");
+    }
 }
