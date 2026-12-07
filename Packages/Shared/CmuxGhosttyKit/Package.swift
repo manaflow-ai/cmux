@@ -232,6 +232,14 @@ import PackageDescription
 // ghostty_terminal_screen_digest, so the mirror's drift probe (T7) compares
 // its screen with the daemon's idle digest.
 //
+// Since eec9bac44..59c00cdfb (release/cmux-vt-1.0.2, fork PR #102): a merge of
+// upstream libghostty-vt tag vt-1.0.2 (573c4a21e, the 106 upstream commits
+// after vt-1.0.1). No C API key or value changes; lib_version 1.0.2-dev.
+// Behavior: copy-on-select defaults to primary on macOS and `true` means
+// primary (the private selection pasteboard, upstream a0fe573fe); IL/DL keep
+// the soft wraps of rows that move together; a skin tone modifier widens its
+// cluster; the mouse encoder keeps its last cell across unchanged syncs.
+//
 // A pin change is one reviewed commit that changes the URL and the checksum
 // together (the zip's sha256, also in the release's SHA256SUMS). Never pin
 // a7c40619a or 3e9dfca98 (apple-v6 without the lib prefix on the macOS
@@ -255,8 +263,8 @@ let package = Package(
         ),
         .binaryTarget(
             name: "GhosttyNextKit",
-            url: "https://github.com/manaflow-ai/ghostty-next/releases/download/xcframework-eec9bac449738e2b0fe0f7bef2e6985bf5be11d2-apple-v6/GhosttyNextKit.xcframework.zip",
-            checksum: "c254eb28ebf5dcb7a9211bbd5730a60e5896dea91ffd61cb078848476d578e7c"
+            url: "https://github.com/manaflow-ai/ghostty-next/releases/download/xcframework-59c00cdfbf1b6a3030567235fe26f790b51fa459-apple-v6/GhosttyNextKit.xcframework.zip",
+            checksum: "3e248248d7d679b700064aaa0094e8862eae038b00b52bcffd18eb4564bf776d"
         ),
     ]
 )
