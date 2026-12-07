@@ -32,7 +32,9 @@ impl Hub {
         // previous daemon's to answer.
         work.requests.retain(|(_, _, _, h)| h.is_none_or(|h| h <= resume_after));
         for (id, kind, _, _) in &work.requests {
-            if kind == method::SESSION_REQUEST_PERMISSION {
+            if kind == method::SESSION_REQUEST_PERMISSION
+                || kind == super::super::elicitation::METHOD
+            {
                 state.active_requests.insert(
                     super::super::permission_groups::AgentRequestKey::new(Some(incarnation), id),
                 );
@@ -1090,8 +1092,14 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
                 // Every subagent the log starts, which a later turn's update may belong to.
                 || super::super::work_below::names_subagents(head)
                 // An agent request (an `id` and a `method`), answered or not.
-                || (current && head.may_contain(b"\"id\":") && head.may_contain(b"\"method\":"))
+                || (current && head.may_contain(&ID_KEY) && head.may_contain(&METHOD_KEY))
         }
         _ => true,
     }
 }
+
+/// An agent request's keys, each searcher built once (`crate::store::Needle`).
+static ID_KEY: std::sync::LazyLock<crate::store::Needle> =
+    std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"id\":"));
+static METHOD_KEY: std::sync::LazyLock<crate::store::Needle> =
+    std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"method\":"));

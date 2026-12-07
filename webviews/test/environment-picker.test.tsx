@@ -437,7 +437,7 @@ test("Machines…: every machine, This Mac first, numbered ⌥⌘1–9, defaulti
   ]);
 });
 
-// Leo, 2026-10-30, on a chat seeded onto a Cloud machine: "the ui is so ass in general for this tho".
+// Leo, 2026-10-30, on a chat seeded onto a Cloud machine: "the ui is so bad in general for this tho".
 // The host's `machineName` named the Cloud machine (`kind-aqua-sandpiper`), the page titled This Mac
 // with it, and this Mac (cosmic-gray) was listed nowhere. This Mac is always this Mac's own name.
 test("a Cloud machine is never This Mac's row, and This Mac keeps this Mac's name", async () => {
@@ -822,7 +822,7 @@ test("⌥⌘1 on the environment already chosen stays the app's", async () => {
 });
 
 // A new chat makes a worktree from its folder menu. The bar above the composer holds the folder and
-// the machine only (Leo 2026-10-31, on a New Worktree control there: "who the f*** put worktree on there").
+// the machine only (Leo 2026-10-31, on a New Worktree control there: "who put worktree on there").
 const inFolder = {
   summary: {
     sessionId: "",
@@ -1439,11 +1439,11 @@ test("Labs: with Sandboxed picked the control names it, no machine is checked, a
 
 // Leo, 2026-10-31, on the picker's menu (Search environments, an Auto row, This Mac, Cloud and VMs
 // and New environment headers, Cloud's long second line, New Cloud Machine…, Open Cloud…, Create
-// environment): "bro this text is so fucking stupid why the fuck IS THERE SO MUCH BULLSHIT JUST A
-// LITTLE CLOUD ICON OR FUCKING THE SELECTION YOU KNOW WHATEVER WORKS JUST NOT THE FUCKING EXISTING
+// environment): "bro this text is so stupid why is there so much nonsense just a
+// little cloud icon or the selection you know whatever works just not the existing
 // GAHHH". Then: "we ideally also can just hide the machines too and it's just a cloud button without
 // as much of the whole subttitling on whatever... it's just a cloud button". Then, 2026-11-03, on
-// Codex desktop's strip: "imo claude has kinda shit ass ways to deal with remote stuff. chatgpt's is
+// Codex desktop's strip: "imo claude has kinda bad ways to deal with remote stuff. chatgpt's is
 // better." / "yeah chatgpt codex has nicer ways to deal with stuff" / "and you can also just start
 // with nothing". A new chat's strip is three single-purpose chips: Project | Where (This Mac, Cloud,
 // Other devices; one line each, no headers) | Machine, only while the pick is another machine. The

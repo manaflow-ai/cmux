@@ -141,7 +141,7 @@ fn no_completion_for_the_stress_profile_can_run_a_real_codex() {
     let real = |bin: &str| Some(format!("/usr/local/bin/{bin}"));
     let none = |_: &str| None;
     let recipe = recipes::recipe_for(&id, &profile).expect("a completion recipe");
-    assert_eq!(recipe, Recipe::Codex, "titles and the prompt coach run `codex exec`");
+    assert_eq!(recipe, Recipe::Codex, "titles and task names run `codex exec`");
     for which in [&real as &dyn Fn(&str) -> Option<String>, &none] {
         let (program, prefix) =
             recipes::program(recipe, &profile, &profile.env, which).expect("the mock is there");
@@ -385,4 +385,52 @@ fn the_rig_refuses_harness_magic_that_could_call_a_model() {
     let review = no_model_beside_turns(&on(&["verify", "approvalReview"])).expect_err("refused");
     assert!(review.contains("approvalReview") && !review.contains("verify,"), "{review}");
     assert!(no_model_beside_turns(&on(&["aFeatureAddedLater"])).is_err());
+}
+
+/// I25 follow-up (F9): `run` listened only for Ctrl-C, so a `kill` (SIGTERM) left it running.
+#[cfg(unix)]
+#[tokio::test]
+async fn sigterm_stops_the_run_like_ctrl_c() {
+    let stopped = stop_signal();
+    // SAFETY: getpid and kill are plain syscalls; this process listens for SIGTERM from the
+    // `stop_signal` call above, so the signal stops the future instead of the process.
+    let sent = unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+    assert_eq!(sent, 0, "SIGTERM sent");
+    tokio::time::timeout(Duration::from_secs(10), stopped)
+        .await
+        .expect("SIGTERM stops the run within 10 s");
+}
+
+/// I25 follow-up (F9): after `clear` ended every chat (and removed the state file) `run` went
+/// on starting turns on them: 353 "failed to start" on the DEV ios-next Mac. It now re-reads the
+/// state each tick and stops once no chat is left.
+#[tokio::test]
+async fn run_stops_on_its_own_once_clear_removed_the_chats() {
+    let dir = short_home("cleared");
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut target = Target::of_tag("ios-next", &dir).expect("a DEV tag");
+    target.acpmux_socket = dir.join("a.sock");
+    let app = fake_acpmux(&target.acpmux_socket);
+    let mut seats = plan::seats(3, 1, 9);
+    for (i, seat) in seats.iter_mut().enumerate() {
+        seat.session = Some(format!("s{i}"));
+    }
+    let state = State { tag: "ios-next".into(), seats, ..State::default() };
+    save_state(&target, &state).expect("seeded");
+    let o = parse_for_test(&["run", "--tag", "ios-next", "--rate", "20", "--seconds", "60"])
+        .expect("parses");
+    let file = target.state_file();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        // What `clear` leaves: no state file.
+        let _ = std::fs::remove_file(file);
+    });
+    let began = Instant::now();
+    let ran = tokio::time::timeout(Duration::from_secs(10), drive(&o, &target))
+        .await
+        .expect("run stops within 10 s of clear, not at --seconds 60");
+    assert!(ran.is_ok(), "{ran:?}");
+    assert!(began.elapsed() < Duration::from_secs(10));
+    app.abort();
+    let _ = std::fs::remove_dir_all(&dir);
 }

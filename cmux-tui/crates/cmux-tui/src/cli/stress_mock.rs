@@ -217,6 +217,11 @@ fn load_state(target: &Target) -> State {
         .unwrap_or_default()
 }
 
+/// The acpmux sessions of the seeded chats, in seat order.
+fn seated_sessions(state: &State) -> Vec<String> {
+    state.seats.iter().filter_map(|s| s.session.clone()).collect()
+}
+
 fn save_state(target: &Target, state: &State) -> Result<(), String> {
     let path = target.state_file();
     if let Some(dir) = path.parent() {
@@ -548,8 +553,7 @@ fn open_extra(target: &Target, extra: &Extra) -> Result<String, String> {
 // ------------------------------------------------------------------ run
 
 async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
-    let state = load_state(target);
-    let sessions: Vec<String> = state.seats.iter().filter_map(|s| s.session.clone()).collect();
+    let sessions = seated_sessions(&load_state(target));
     if sessions.is_empty() {
         return Err(format!("no mock chats yet: cmux dev stress-mock seed --tag {}", target.tag));
     }
@@ -565,12 +569,13 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
         Arc::new(AtomicUsize::new(0)),
     );
     let stop = Arc::new(AtomicBool::new(false));
-    // Owns the Ctrl-C watcher and every turn; closed when the run ends.
+    // Owns the stop watcher and every turn; closed when the run ends.
     let scope = cmux_scope::Scope::new("stress-mock");
     {
         let stop = stop.clone();
-        scope.spawn_named("stress-mock-ctrl-c", async move {
-            let _ = tokio::signal::ctrl_c().await;
+        let signalled = stop_signal();
+        scope.spawn_named("stress-mock-stop-signal", async move {
+            signalled.await;
             stop.store(true, Ordering::SeqCst);
         });
     }
@@ -579,7 +584,7 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
     let mut last_say = Instant::now();
     let mut refused_by_magic: Option<String> = None;
     eprintln!(
-        "stress-mock: driving {} mock chats in cmux DEV {} at {} turns/s, at most {} at once; Ctrl-C stops",
+        "stress-mock: driving {} mock chats in cmux DEV {} at {} turns/s, at most {} at once; Ctrl-C or SIGTERM stops",
         sessions.len(),
         target.tag,
         o.rate,
@@ -588,13 +593,30 @@ async fn drive(o: &Options, target: &Target) -> Result<Value, String> {
     let done =
         || stop.load(Ordering::SeqCst) || o.seconds.is_some_and(|s| began.elapsed().as_secs() >= s);
     while !done() {
-        tokio::time::sleep(Duration::from_millis(plan::gap_ms(&mut rng, o.rate))).await;
+        // The gap before the next turn, in short naps so a stop lands within a quarter second.
+        let gap = Duration::from_millis(plan::gap_ms(&mut rng, o.rate));
+        let napped = Instant::now();
+        while !done() && napped.elapsed() < gap {
+            let left = gap.saturating_sub(napped.elapsed());
+            tokio::time::sleep(left.min(Duration::from_millis(250))).await;
+        }
+        if done() {
+            break;
+        }
         // The app's acpmux, connected again when a new DEV build replaced the app.
         let Some(client) = link.live(&done).await else { break };
+        // The state file as it is now: `clear` ends the chats and removes it, so a chat it no
+        // longer lists gets no new turn, and a run with none left stops.
+        let listed = plan::still_listed(&sessions, &seated_sessions(&load_state(target)));
+        if !listed.contains(&true) {
+            eprintln!("stress-mock: stopping: no mock chats left (cleared)");
+            break;
+        }
         let pick = {
             let mut b = busy.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let running = b.iter().filter(|x| **x).count();
-            let pick = if running < o.active { plan::pick_idle(&mut rng, &b) } else { None };
+            let open = plan::closed_or_busy(&b, &listed);
+            let pick = if running < o.active { plan::pick_idle(&mut rng, &open) } else { None };
             if let Some(i) = pick {
                 b[i] = true;
             }
@@ -715,6 +737,28 @@ impl Link {
             }
         }
         None
+    }
+}
+
+/// Ctrl-C (SIGINT) or SIGTERM, the two ways a shell or a supervisor stops `run`. Both are
+/// listened for from the call on (not from the first poll), so a signal that comes before the
+/// watcher task runs still stops the run.
+fn stop_signal() -> impl std::future::Future<Output = ()> {
+    #[cfg(unix)]
+    let listeners = {
+        use tokio::signal::unix::{SignalKind, signal};
+        (signal(SignalKind::interrupt()).ok(), signal(SignalKind::terminate()).ok())
+    };
+    async move {
+        #[cfg(unix)]
+        if let (Some(mut int), Some(mut term)) = listeners {
+            tokio::select! {
+                _ = int.recv() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+        let _ = tokio::signal::ctrl_c().await;
     }
 }
 

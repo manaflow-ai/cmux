@@ -89,7 +89,7 @@
 //!   before, and its messages go back once (`requeue_joined`).
 //!
 //! A held chat sleeps (Leo, 2026-11-22, of ~250 awake agent sessions on the fleet: "thats
-//! extremely dumb. simply clear th bullshit. theres noway tere's >100 of actually needed stuff
+//! extremely dumb. simply clear th nonsense. theres noway tere's >100 of actually needed stuff
 //! much less >400"). A hold kept the chat's harness up: its waiting continuation and the
 //! messages queued behind it each made it ineligible for hibernation (`idle.rs`
 //! `idle_eligible`). A Codex chat on a lane VM was held 6 days (its usage cap reset on Nov 27),
