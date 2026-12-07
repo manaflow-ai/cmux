@@ -128,6 +128,15 @@ impl FloorState {
 }
 
 impl Hub {
+    /// The device a new turn records as its sender (`TurnInfo::device`): a Web turn's paired
+    /// device, or the phone served as the app's pane (`server/pairing.rs` `origin_of`) that sent
+    /// a Local one, so its Full access going off or its removal holds that turn as it holds the
+    /// phone's Web turn (`hold_policies_again`, T45). None for any other turn.
+    pub(super) fn turn_device(&self, control: Control, device: Option<&str>) -> Option<String> {
+        let phone = |d: &str| control == Control::Local && self.pairing.paired_phone(d);
+        device.filter(|d| control == Control::Web || phone(d)).map(str::to_owned)
+    }
+
     /// Whether `session`'s current turn was started or steered by a remote
     /// device. A turn adopted after a restart keeps its recorded control.
     pub(super) fn web_turn(session: &Session) -> bool {
