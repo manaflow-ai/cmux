@@ -155,7 +155,12 @@ pub(super) fn try_handle(
 fn prepare(socket: &Path, cli: &str) -> anyhow::Result<Vec<String>> {
     let link = AcpmuxLink::connect(socket, |_| {}).map_err(|_| Failure::Unavailable)?;
     let hello = link
-        .call("initialize", json!({"protocolVersion":1}), TIMEOUT)
+        .call(
+            "initialize",
+            json!({"protocolVersion":1,"clientCapabilities":{},
+                "clientInfo":{"name":"cmux-agent-cli-job","version":"1"}}),
+            TIMEOUT,
+        )
         .map_err(|_| Failure::Unavailable)?;
     let features = hello.pointer("/_meta/acpmux/features").and_then(Value::as_array);
     if !features.is_some_and(|f| {

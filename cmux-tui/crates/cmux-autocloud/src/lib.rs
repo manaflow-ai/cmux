@@ -673,7 +673,11 @@ async fn open(
     let deadline = Duration::from_secs(30);
     tokio::time::timeout(
         deadline,
-        link.request("initialize", json!({"protocolVersion": 1, "clientCapabilities": {}})),
+        link.request(
+            "initialize",
+            json!({"protocolVersion": 1, "clientCapabilities": {},
+                "clientInfo": {"name": "cmux-autocloud", "version": env!("CARGO_PKG_VERSION")}}),
+        ),
     )
     .await??;
     let _ = tx.send(AppEvent::Phase(g, Phase::Initialized));
