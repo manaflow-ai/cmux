@@ -29,6 +29,12 @@
 // endings stay as they are, so writing the saved `text` as UTF-8 reproduces the file byte for byte.
 import type { DiffViewerAppearance } from "../../appearance";
 
+export type {
+  DocumentChange as EditorChange,
+  DocumentConflict as EditorConflict,
+  DocumentSaveResult as EditorSaveResult,
+} from "../shared/documentSave";
+
 export const EDITOR_CONFIG_OP = "cmux.editor.config";
 export const EDITOR_OPEN_OP = "cmux.editor.open";
 export const EDITOR_SAVE_OP = "cmux.editor.save";
@@ -101,30 +107,6 @@ export interface EditorLook {
   appearance?: DiffViewerAppearance;
   languages?: unknown;
   screenReader?: boolean;
-}
-
-export interface EditorSaveResult {
-  hash: string;
-}
-
-/**
- * A disk change of the page's file. `text` is the new content; `deleted` when the file is gone.
- * `unavailable` (hash null) reports the file's machine instead: its reason while it cannot
- * answer, null once it answers again; the file is unchanged either way.
- */
-export interface EditorChange {
-  path: string;
-  hash: string | null;
-  text?: string;
-  deleted?: boolean;
-  unavailable?: string | null;
-}
-
-/** The details of a `cmux.editor.conflict` error. */
-export interface EditorConflict {
-  hash: string | null;
-  text?: string;
-  deleted?: boolean;
 }
 
 export function isEditorConfig(value: unknown): value is EditorConfig {

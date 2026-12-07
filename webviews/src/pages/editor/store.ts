@@ -21,13 +21,13 @@ import {
   type EditorConfig,
   type EditorConflict,
   type EditorLook,
-  type EditorSaveResult,
   type ReadOnlyReason,
   EDITOR_UNAVAILABLE,
 } from "./host";
 import { resolveEditorSettings } from "./settings";
 import { revealOf, type RevealPosition } from "./keys";
 import { createEditReporter } from "../shared/editReporter";
+import { DocumentSave } from "../shared/documentSave";
 
 export type SaveStatus = "saved" | "edited" | "saving" | "failed";
 
@@ -155,14 +155,23 @@ export class EditorStore {
   private view: CodeView | null = null;
   /** The document waiting for the view (load before the view mounted). */
   private pending: EditorDocument | null = null;
-  /** The text on disk as of the last load or save, its hash, and the view version that matches it. */
-  private savedText = "";
-  private baseHash: string | null = null;
+  /** The view version corresponding to the text on disk. */
   private savedVersion: number | null = null;
   private cancelAutosave: (() => void) | null = null;
-  private saving: Promise<void> | null = null;
-  private saveAgain = false;
-  private pendingChange: EditorChange | null = null;
+  private readonly documentSave = new DocumentSave(
+    { save: EDITOR_SAVE_OP, conflict: EDITOR_CONFLICT, log: "cmux editor save failed" },
+    {
+      state: () => this.state,
+      set: (patch) => this.set(patch),
+      diskChanged: (change) => this.diskChanged(change),
+      isDirty: () => this.isDirty(),
+      replace: (text, hash) => this.replace(text, hash),
+      cancelAutosave: () => this.stopSaveTimer(),
+      shouldSaveAgain: () => this.isDirty(),
+      save: () => this.save(),
+      edited: () => this.edited(),
+    },
+  );
   private stopChanges: (() => void) | null = null;
   private stopLook: (() => void) | null = null;
   /** A recovered draft to load as an edit once the file is in the view. */
@@ -184,7 +193,7 @@ export class EditorStore {
     const file = this.state.file;
     if (!file || !this.client || !this.view || this.state.readOnly) return;
     this.client
-      .call<unknown>(EDITOR_EDITED_OP, { path: file.path, text: this.view.text(), baseHash: this.baseHash })
+      .call<unknown>(EDITOR_EDITED_OP, { path: file.path, text: this.view.text(), baseHash: this.documentSave.hash })
       .catch((error) => {
         if (!(isPageError(error) && error.code === "cmux.protocol.unknown_op"))
           console.warn("cmux editor edited", error);
@@ -260,10 +269,8 @@ export class EditorStore {
   }
 
   private async loadConfig(client: PageClient, config: EditorConfig): Promise<void> {
-    this.cancelAutosave?.();
-    this.cancelAutosave = null;
-    this.savedText = config.text;
-    this.baseHash = config.hash;
+    this.stopSaveTimer();
+    this.documentSave.setBaseline(config.text, config.hash);
     const readOnly = config.readOnly === true;
     this.recovered =
       !readOnly && typeof config.recoveredText === "string" && config.recoveredText !== config.text
@@ -397,8 +404,7 @@ export class EditorStore {
     // Each key lands here; setting the same status again would wake every subscriber for nothing.
     const status = dirty ? "edited" : "saved";
     if (this.state.status !== "saving" && this.state.status !== status) this.set({ status });
-    this.cancelAutosave?.();
-    this.cancelAutosave = null;
+    this.stopSaveTimer();
     if (!dirty || this.state.conflict) return;
     const settings = resolveEditorSettings(this.state.look.settings);
     if (settings.autoSave !== "afterDelay") return;
@@ -410,15 +416,12 @@ export class EditorStore {
 
   /** Saves now (Cmd-S, page hide, flush). A save already running saves again when it ends. */
   async save(options: { format?: boolean } = {}): Promise<void> {
-    this.cancelAutosave?.();
-    this.cancelAutosave = null;
+    this.stopSaveTimer();
     const file = this.state.file;
     const view = this.view;
     if (!file || !view || !this.client || this.state.readOnly || this.state.conflict) return;
-    if (this.saving) {
-      this.saveAgain = true;
-      return this.saving;
-    }
+    const saving = this.documentSave.queueSave();
+    if (saving) return saving;
     if (options.format) {
       const settings = resolveEditorSettings(this.state.look.settings);
       if (view.prepareSave && (settings.trimTrailingWhitespace || settings.insertFinalNewline)) {
@@ -428,10 +431,8 @@ export class EditorStore {
       // A second save (Cmd-S pressed again) began while this one formatted and is writing now: this
       // one saves again when it ends. Writing beside it would use the same base hash, which the
       // first write has already moved, and raise a conflict with the person's own text.
-      if (this.saving) {
-        this.saveAgain = true;
-        return this.saving;
-      }
+      const saving = this.documentSave.queueSave();
+      if (saving) return saving;
       if (this.state.conflict) return;
     }
     const version = view.version();
@@ -440,51 +441,16 @@ export class EditorStore {
       return;
     }
     const text = view.text();
-    if (text === this.savedText) {
+    if (text === this.documentSave.text) {
       // Edited back to what is on disk: nothing to write.
       this.savedVersion = version;
       this.set({ status: "saved" });
       return;
     }
-    this.set({ status: "saving" });
-    this.saving = (async () => {
-      try {
-        const result = await this.client!.call<EditorSaveResult>(EDITOR_SAVE_OP, {
-          path: file.path,
-          text,
-          baseHash: this.baseHash,
-        });
-        this.savedText = text;
-        this.baseHash = result.hash;
-        this.savedVersion = version;
-        this.set({ status: view.version() === version ? "saved" : "edited" });
-      } catch (error) {
-        if (isPageError(error) && error.code === EDITOR_CONFLICT) {
-          const details = (error.details ?? {}) as EditorConflict;
-          this.set({
-            status: "edited",
-            conflict: { hash: details.hash ?? null, text: details.text, deleted: details.deleted },
-          });
-        } else {
-          console.error("cmux editor save failed", error);
-          this.set({ status: "failed" });
-        }
-      }
-    })();
-    try {
-      await this.saving;
-    } finally {
-      this.saving = null;
-    }
-    const change = this.pendingChange;
-    this.pendingChange = null;
-    if (change) this.diskChanged(change);
-    if (this.saveAgain) {
-      this.saveAgain = false;
-      if (!this.state.conflict && this.isDirty()) await this.save();
-    } else if (this.state.status === "edited" && !this.state.conflict) {
-      this.edited();
-    }
+    await this.documentSave.write(this.client, file.path, text, () => {
+      this.savedVersion = version;
+      return view.version() === version ? "saved" : "edited";
+    });
   }
 
   /** The host's `cmux.editor.flush`: saves pending edits now; `dirty` when some are still not on disk. */
@@ -493,50 +459,33 @@ export class EditorStore {
     return { dirty: !this.state.readOnly && this.isDirty() };
   }
 
+  private stopSaveTimer(): void {
+    this.cancelAutosave?.();
+    this.cancelAutosave = null;
+  }
+
   /** The file changed on disk. */
   diskChanged(change: EditorChange): void {
     if (this.state.phase !== "ready") return;
     // Changes of a file the page left (its watcher may still report) are not this file's.
     if (change.path && this.state.file && change.path !== this.state.file.path) return;
-    // The file's machine went away or came back: a notice, never a change of the text.
-    if (change.unavailable !== undefined) return this.set({ unavailable: change.unavailable });
-    if (this.saving) {
-      this.pendingChange = change;
-      return;
-    }
-    if (!change.deleted && change.hash === this.baseHash) return;
-    if (!this.isDirty() && !change.deleted && typeof change.text === "string") {
-      this.replace(change.text, change.hash);
-      return;
-    }
-    this.cancelAutosave?.();
-    this.cancelAutosave = null;
-    this.set({ conflict: { hash: change.hash, text: change.text, deleted: change.deleted } });
+    this.documentSave.receiveChange(change);
   }
 
   /** Conflict banner: drop local edits and load the file from disk. */
   reloadFromDisk(): void {
-    const conflict = this.state.conflict;
-    if (!conflict || conflict.deleted || typeof conflict.text !== "string") return;
-    this.set({ conflict: null });
-    this.replace(conflict.text, conflict.hash);
+    this.documentSave.reloadFromDisk();
   }
 
   /** Conflict banner: keep the local edits and write them over the file on disk. */
-  async keepMine(): Promise<void> {
-    const conflict = this.state.conflict;
-    if (!conflict) return;
-    this.baseHash = conflict.deleted ? null : conflict.hash;
-    this.savedText = conflict.deleted ? "" : (conflict.text ?? "");
-    this.set({ conflict: null, status: "edited" });
-    await this.save();
+  keepMine(): Promise<void> {
+    return this.documentSave.keepMine();
   }
 
   private replace(text: string, hash: string | null): void {
     const file = this.state.file;
     if (!file) return;
-    this.savedText = text;
-    this.baseHash = hash;
+    this.documentSave.setBaseline(text, hash);
     this.set({ status: "saved", revision: this.state.revision + 1, file: { ...file, size: text.length } });
     this.show({ path: file.path, text, size: text.length, readOnly: this.state.readOnly });
   }

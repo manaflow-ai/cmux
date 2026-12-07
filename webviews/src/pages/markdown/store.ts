@@ -9,6 +9,7 @@ import type { SourceMap } from "./sourceMap";
 import type { DiffViewerAppearance } from "../../appearance";
 import { markdownBehavior } from "./settings";
 import { createEditReporter } from "../shared/editReporter";
+import { DocumentSave } from "../shared/documentSave";
 import { MARKDOWN_OPEN_OP, markdownConfigNeedsPick } from "../../viewer-empty/ops";
 import {
   MARKDOWN_CHANGES,
@@ -30,7 +31,6 @@ import {
   type MarkdownLook,
   type MarkdownReadOnlyReason,
   type MarkdownRenameResult,
-  type MarkdownSaveResult,
 } from "./host";
 
 export type MarkdownMode = "rich" | "source";
@@ -147,18 +147,26 @@ export class MarkdownStore {
   private toldHost: string | null = null;
   private readonly listeners = new Set<() => void>();
   private editor: DocumentEditor | null = null;
-  /** The text on disk as of the last load or save, and its hash. */
-  private savedText = "";
-  private baseHash: string | null = null;
   /**
    * A recovered crash draft (R96) the page loaded as unsaved edits, until a save, a reload or
    * another file replaces it: an editor that mounts after the load shows it, not the file.
    */
   private recovered: string | null = null;
   private cancelAutosave: (() => void) | null = null;
-  private saving: Promise<void> | null = null;
-  private saveAgain = false;
-  private pendingChange: MarkdownChange | null = null;
+  private readonly documentSave = new DocumentSave(
+    { save: MARKDOWN_SAVE_OP, conflict: MARKDOWN_CONFLICT, log: "cmux markdown save failed" },
+    {
+      state: () => this.state,
+      set: (patch) => this.set(patch),
+      diskChanged: (change) => this.diskChanged(change),
+      isDirty: () => this.currentText() !== this.documentSave.text,
+      replace: (text, hash) => this.replace(text, hash),
+      cancelAutosave: () => this.stopSaveTimer(),
+      shouldSaveAgain: () => this.state.status !== "saved",
+      save: () => this.save(),
+      edited: () => this.edited(),
+    },
+  );
   private stopChanges: (() => void) | null = null;
   private stopLook: (() => void) | null = null;
   /** Reading Settings values not yet written, by `markdown.*` key, and their pending writes. */
@@ -179,7 +187,7 @@ export class MarkdownStore {
     const config = this.state.config;
     if (!config || !this.client || this.state.readOnly) return;
     this.client
-      .call<unknown>(MARKDOWN_EDITED_OP, { path: config.path, text: this.currentText(), baseHash: this.baseHash })
+      .call<unknown>(MARKDOWN_EDITED_OP, { path: config.path, text: this.currentText(), baseHash: this.documentSave.hash })
       .catch((error) => {
         if (!(isPageError(error) && error.code === "cmux.protocol.unknown_op"))
           console.warn("cmux markdown edited", error);
@@ -189,8 +197,8 @@ export class MarkdownStore {
   /** The host's `cmux.markdown.flush`: saves pending edits now; `dirty` when some are still not on disk. */
   async flush(): Promise<{ dirty: boolean }> {
     if (this.state.readOnly) return { dirty: false };
-    if (!this.state.conflict && this.currentText() !== this.savedText) await this.save();
-    return { dirty: this.state.conflict !== null || this.currentText() !== this.savedText };
+    if (!this.state.conflict && this.currentText() !== this.documentSave.text) await this.save();
+    return { dirty: this.state.conflict !== null || this.currentText() !== this.documentSave.text };
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -257,8 +265,7 @@ export class MarkdownStore {
   }
 
   private async loadConfig(client: PageClient, config: MarkdownConfig): Promise<void> {
-    this.savedText = config.text;
-    this.baseHash = config.hash;
+    this.documentSave.setBaseline(config.text, config.hash);
     const readOnly = config.readOnly === true;
     // A recovered draft opens as unsaved edits on the file's current hash (the editor page's rule).
     this.recovered =
@@ -380,7 +387,7 @@ export class MarkdownStore {
     this.editor = editor;
     if (!editor || this.state.phase !== "ready") return;
     editor.setReadOnly(this.state.readOnly);
-    editor.load(this.state.mode === "source" ? this.state.source : (this.recovered ?? this.savedText));
+    editor.load(this.state.mode === "source" ? this.state.source : (this.recovered ?? this.documentSave.text));
   }
 
   /** The document as the current mode holds it. */
@@ -428,61 +435,23 @@ export class MarkdownStore {
 
   /** Saves now (Cmd-S, page hide). A save already running saves again when it ends. */
   async save(): Promise<void> {
-    this.cancelAutosave?.();
-    this.cancelAutosave = null;
+    this.stopSaveTimer();
     const config = this.state.config;
     if (!config || !this.client || this.state.readOnly || this.state.conflict) return;
-    if (this.saving) {
-      this.saveAgain = true;
-      return this.saving;
-    }
+    const saving = this.documentSave.queueSave();
+    if (saving) return saving;
     const snapshot = this.state.mode === "rich" && this.editor ? this.editor.snapshot() : null;
     const text = snapshot ? snapshot.text : this.state.source;
-    if (text === this.savedText) {
+    if (text === this.documentSave.text) {
       if (snapshot) this.editor?.commit(snapshot);
       if (this.state.status !== "saved") this.set({ status: "saved" });
       return;
     }
-    this.set({ status: "saving" });
-    this.saving = (async () => {
-      try {
-        const result = await this.client!.call<MarkdownSaveResult>(MARKDOWN_SAVE_OP, {
-          path: config.path,
-          text,
-          baseHash: this.baseHash,
-        });
-        this.savedText = text;
-        this.baseHash = result.hash;
-        this.recovered = null;
-        if (snapshot) this.editor?.commit(snapshot);
-        this.set({ status: this.currentText() === this.savedText ? "saved" : "edited" });
-      } catch (error) {
-        if (isPageError(error) && error.code === MARKDOWN_CONFLICT) {
-          const details = (error.details ?? {}) as MarkdownConflict;
-          this.set({
-            status: "edited",
-            conflict: { hash: details.hash ?? null, text: details.text, deleted: details.deleted },
-          });
-        } else {
-          console.error("cmux markdown save failed", error);
-          this.set({ status: "failed" });
-        }
-      }
-    })();
-    try {
-      await this.saving;
-    } finally {
-      this.saving = null;
-    }
-    const change = this.pendingChange;
-    this.pendingChange = null;
-    if (change) this.diskChanged(change);
-    if (this.saveAgain) {
-      this.saveAgain = false;
-      if (!this.state.conflict && this.state.status !== "saved") await this.save();
-    } else if (this.state.status === "edited" && !this.state.conflict) {
-      this.edited();
-    }
+    await this.documentSave.write(this.client, config.path, text, () => {
+      this.recovered = null;
+      if (snapshot) this.editor?.commit(snapshot);
+      return this.currentText() === this.documentSave.text ? "saved" : "edited";
+    });
   }
 
   /**
@@ -497,7 +466,7 @@ export class MarkdownStore {
     }
     const trimmed = name.trim();
     if (!trimmed) return { ok: false, error: "File name cannot be empty" };
-    if (this.currentText() !== this.savedText) {
+    if (this.currentText() !== this.documentSave.text) {
       await this.save();
       if (this.state.conflict || this.state.status === "failed") {
         return { ok: false, error: "Save failed before renaming" };
@@ -606,8 +575,8 @@ export class MarkdownStore {
       return true;
     }
     // Edits are saved before the page leaves the file; a file that would lose them stays.
-    if (!this.state.readOnly && this.currentText() !== this.savedText) await this.save();
-    if (this.state.conflict || (!this.state.readOnly && this.currentText() !== this.savedText)) return false;
+    if (!this.state.readOnly && this.currentText() !== this.documentSave.text) await this.save();
+    if (this.state.conflict || (!this.state.readOnly && this.currentText() !== this.documentSave.text)) return false;
     let file: MarkdownFile;
     try {
       const value = await this.client.call<unknown>(MARKDOWN_OPEN_OP, { path });
@@ -617,10 +586,8 @@ export class MarkdownStore {
       console.error("cmux markdown load failed", error);
       return false;
     }
-    this.cancelAutosave?.();
-    this.cancelAutosave = null;
-    this.savedText = file.text;
-    this.baseHash = file.hash;
+    this.stopSaveTimer();
+    this.documentSave.setBaseline(file.text, file.hash);
     this.recovered = null;
     const readOnly = file.readOnly === true;
     this.set({
@@ -652,49 +619,31 @@ export class MarkdownStore {
     return true;
   }
 
+  private stopSaveTimer(): void {
+    this.cancelAutosave?.();
+    this.cancelAutosave = null;
+  }
+
   /** The file changed on disk. */
   diskChanged(change: MarkdownChange): void {
     if (this.state.phase !== "ready") return;
     // Changes of a file the page left (its watcher may still report) are not this file's.
     if (change.path && this.state.config && change.path !== this.state.config.path) return;
-    // The file's machine went away or came back: a notice, never a change of the text.
-    if (change.unavailable !== undefined) return this.set({ unavailable: change.unavailable });
-    if (this.saving) {
-      this.pendingChange = change;
-      return;
-    }
-    if (!change.deleted && change.hash === this.baseHash) return;
-    const edited = this.currentText() !== this.savedText;
-    if (!edited && !change.deleted && typeof change.text === "string") {
-      this.replace(change.text, change.hash);
-      return;
-    }
-    this.cancelAutosave?.();
-    this.cancelAutosave = null;
-    this.set({ conflict: { hash: change.hash, text: change.text, deleted: change.deleted } });
+    this.documentSave.receiveChange(change);
   }
 
   /** Conflict banner: drop local edits and load the file from disk. */
   reloadFromDisk(): void {
-    const conflict = this.state.conflict;
-    if (!conflict || conflict.deleted || typeof conflict.text !== "string") return;
-    this.set({ conflict: null });
-    this.replace(conflict.text, conflict.hash);
+    this.documentSave.reloadFromDisk();
   }
 
   /** Conflict banner: keep the local edits and write them over the file on disk. */
-  async keepMine(): Promise<void> {
-    const conflict = this.state.conflict;
-    if (!conflict) return;
-    this.baseHash = conflict.deleted ? null : conflict.hash;
-    this.savedText = conflict.deleted ? "" : (conflict.text ?? "");
-    this.set({ conflict: null, status: "edited" });
-    await this.save();
+  keepMine(): Promise<void> {
+    return this.documentSave.keepMine();
   }
 
   private replace(text: string, hash: string | null): void {
-    this.savedText = text;
-    this.baseHash = hash;
+    this.documentSave.setBaseline(text, hash);
     this.recovered = null;
     this.set({ source: text, status: "saved", revision: this.state.revision + 1 });
     this.editor?.load(text);
