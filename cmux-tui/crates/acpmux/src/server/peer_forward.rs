@@ -551,7 +551,9 @@ async fn forward_inner(
 ) -> Result<Option<Value>, RpcError> {
     if super::remote_guard::cloud_mobile(params)
         && let Ok(key) = session_key(params)
-        && target(hub, m, key).is_some()
+        && (target(hub, m, key).is_some()
+            || (matches!(m, method::ACP_TRUST_GET | method::ACP_TRUST_SET)
+                && moved_trust_session(hub, params)))
     {
         return Err(super::remote_guard::refuse_cloud_mobile_forward());
     }
