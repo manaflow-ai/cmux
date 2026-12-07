@@ -1346,7 +1346,7 @@ fn a_hook_reported_turn_end_is_one_notification_not_two() {
                 title: "build ready".into(),
                 body: String::new(),
                 level: NotificationLevel::Info,
-                ..program(ProgramStatusState::Blocked, "")
+                program_done: false,
             },
         ],
     );

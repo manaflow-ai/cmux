@@ -445,6 +445,10 @@ pub(crate) struct TerminalNotification {
     /// `Info` for OSC 9, 777 and 99 and an OSC 7501 record that finished; one
     /// that waits on the user is a `Warning`, one that failed an `Error`.
     pub level: crate::NotificationLevel,
+    /// An OSC 7501 record that finished (`... is done`): an agent CLI's own
+    /// report of its turn's end, which its hooks report too
+    /// (`Mux::post_terminal_notifications` posts one of the two).
+    pub program_done: bool,
 }
 
 impl TerminalNotification {
@@ -458,7 +462,7 @@ impl TerminalNotification {
             title = body.chars().take(MAX_NOTIFICATION_TITLE_CHARS).collect();
             body = String::new();
         }
-        Some(Self { title, body, level: crate::NotificationLevel::Info })
+        Some(Self { title, body, level: crate::NotificationLevel::Info, program_done: false })
     }
 
     /// The notification an OSC 7501 record asks for.
@@ -472,6 +476,7 @@ impl TerminalNotification {
             title: alert.title.chars().take(MAX_NOTIFICATION_TITLE_CHARS).collect(),
             body: alert.body.chars().take(MAX_NOTIFICATION_BODY_CHARS).collect(),
             level,
+            program_done: alert.state == ghostty_vt::ProgramStatusState::Done,
         }
     }
 }

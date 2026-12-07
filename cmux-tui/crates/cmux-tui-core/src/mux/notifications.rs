@@ -81,12 +81,23 @@ impl Mux {
     /// (`mux/terminal_publisher.rs`); the reader already applied the rate
     /// limit. Adoption and a terminal's first view post a record's alerts
     /// directly (`Surface::publish_pending_progress`).
+    ///
+    /// An OSC 7501 record's finish is dropped while the terminal's agent
+    /// reports through hooks: the hook's own finish ("Antigravity finished",
+    /// with the agent's last message, after its background work) is that
+    /// turn's notification, and the record's would be a second banner for it.
+    /// The record's other alerts (a wait, a sign-in, a failure) still post.
     pub(crate) fn post_terminal_notifications(
         &self,
         surface: SurfaceId,
         notifications: Vec<crate::terminal_metadata::TerminalNotification>,
     ) {
+        let hooks_report_turns = notifications.iter().any(|notification| notification.program_done)
+            && self.terminal_has_live_hook_session(surface);
         for notification in notifications {
+            if hooks_report_turns && notification.program_done {
+                continue;
+            }
             if self
                 .post_notification_as(
                     &Actor::Daemon,
@@ -101,6 +112,18 @@ impl Mux {
                 self.report_internal_diagnostic("terminal notification not posted");
             }
         }
+    }
+
+    /// Whether an agent's hooks report a session on `surface`'s terminal
+    /// that has not ended (the hook fence of its terminal).
+    fn terminal_has_live_hook_session(&self, surface: SurfaceId) -> bool {
+        let Some(surface) = self.surface(surface) else { return false };
+        let Some(terminal) = surface.terminal_public_id() else { return false };
+        self.agent_hook_fences
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(terminal)
+            .is_some_and(|fence| !fence.ended)
     }
 
     /// A bell (BEL) in `surface`'s terminal marks its tab for attention like a
