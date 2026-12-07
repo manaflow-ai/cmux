@@ -65,12 +65,7 @@ public final class AgentLaneStore {
         let nameBefore = storage[session]?.name
         let startBefore = storage[session]?.createdAt
         if storage[session] != lane { revision &+= 1 }
-        withMutation(keyPath: \.lanes) {
-            let (buffer, capacity) = (Self.buffer(of: &storage), storage.capacity)
-            storage[session] = lane
-            // A new buffer of the same capacity is a copy, not a grow: a reader kept the map (hq#43384).
-            if Self.buffer(of: &storage) != buffer, storage.capacity == capacity { sharedCopies += 1 }
-        }
+        withMutation(keyPath: \.lanes) { storage[session] = lane }
         let wasWaiting = waiting.contains(session)
         if lane?.state == .input { waiting.insert(session) } else { waiting.remove(session) }
         if waiting.contains(session) != wasWaiting { waitingSessions = waiting }
@@ -89,18 +84,6 @@ public final class AgentLaneStore {
             let touched = nameIndex.move(session, from: nameBefore, to: lane.map { ($0.name, $0.createdAt) })
             for name in touched { syncName(name) }
         }
-    }
-
-    /// How many of ``set(_:_:)``'s writes found the map shared with a reader that kept ``lanes`` and so copied every
-    /// lane on the main thread to write one. A write in place costs one lane; a shared one costs the whole map, and on a
-    /// Mac short of memory that copy waited on page faults for 2.1 and 2.2 s (hq#43384, the Dock menu's detached build
-    /// kept the map, NIGHTLY b38d70c, 2026-11-30). A reader reads ``lanes`` in its own turn and keeps only what it made
-    /// from it, never the map itself, past an `await`. Tests read this to hold every reader to that.
-    @ObservationIgnored public private(set) var sharedCopies = 0
-
-    /// The address of `map`'s storage, read in place (no retain, so the read itself never shares it).
-    private static func buffer(of map: inout [String: AgentActivityLane]) -> UInt {
-        withUnsafeBytes(of: &map) { $0.load(as: UInt.self) }
     }
 
     /// ``names`` and ``sessionStarts`` from the whole store (a whole-store write): O(lanes).
