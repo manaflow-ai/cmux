@@ -1975,7 +1975,7 @@ jobs:
         working-directory: webviews
         run: |
           bun install --frozen-lockfile
-          ./node_modules/.bin/playwright install --with-deps chromium
+          "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" chromium
 
       - name: The wasm client against the daemon in Chromium
         if: ${{ steps.tree.outputs.hit != 'true' }}

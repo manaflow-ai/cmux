@@ -63,7 +63,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/intro-walk"
           bun install --frozen-lockfile
-          ./node_modules/.bin/playwright install --with-deps chromium
+          "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" chromium
           timeout 900 bun scripts/intro-walk.mjs --out "$RUNNER_TEMP/intro-walk/report.json"
       - name: Upload the report
         if: ${{ !cancelled() }}
