@@ -100,7 +100,7 @@ struct ShellView: View {
                 LinkOverlayHost.applyLaunchDemo(demo, to: store)
             }
             #endif
-            if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
+            if let tab = options.initialTab.flatMap(RootTab.init(launchName:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
                 shell.tab = .settings
                 shell.settingsPath = [page]

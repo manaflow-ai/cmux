@@ -22,20 +22,29 @@ import UIKit
 private let theme = CmuxMobileTheme.standard
 private let shellLog = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 
-/// Root tabs: Home, Workspaces, Feed, Settings; there is no Search tab. The Feed shows only
+/// Root tabs: Chief, Workspaces, Feed, Settings; there is no Search tab. The Feed shows only
 /// while ``FeedGate`` allows it (a DEV build's `features.feed` switch); otherwise the other three.
+/// Chief is the conversation with the person's main Chief, the tab's root (Aziz, 2026-12-06:
+/// "home tab on iOS will turn into Chief and it will simply be a single conversation of the main
+/// chief"); it was Home, a list of the Mac's conversations.
 enum RootTab: String, Hashable, CaseIterable {
-    case home, workspaces, feed, settings
+    case chief, workspaces, feed, settings
+
+    /// The tab a launch argument names (`-cmux-mobile-tab`). `home`, the Chief tab's name before it
+    /// became Chief's conversation, still opens it: older scripts and capture scenes say it.
+    init?(launchName: String) {
+        self.init(rawValue: launchName == "home" ? RootTab.chief.rawValue : launchName)
+    }
 
     /// The tabs the bar shows, in order.
     static func shown(feedEnabled: Bool) -> [RootTab] {
         feedEnabled ? allCases : allCases.filter { $0 != .feed }
     }
 
-    /// `tab`, or Home (the first tab) where the bar has no such tab: a saved or requested Feed
+    /// `tab`, or Chief (the first tab) where the bar has no such tab: a saved or requested Feed
     /// while it is hidden.
     static func available(_ tab: RootTab, feedEnabled: Bool) -> RootTab {
-        tab == .feed && !feedEnabled ? .home : tab
+        tab == .feed && !feedEnabled ? .chief : tab
     }
 }
 
@@ -47,7 +56,7 @@ final class ShellModel {
     let auth: CmuxMobileAuthModel
     let settings: SettingsStore
     @ObservationIgnored let terminalTabs = GhosttyTerminalTabContent()
-    /// The Mac filter Workspaces and Home share (remembered per team).
+    /// The Mac filter Workspaces and Chief's Mac choice share (remembered per team).
     @ObservationIgnored let macFilter = MacFilter()
     let sidebar: SidebarModel
     /// New workspaces: the linked Mac's daemon once live data starts; before
@@ -63,25 +72,27 @@ final class ShellModel {
     private let offlineCreation: any WorkspaceCreationBackend
 
     /// Whether the Feed tab shows (``FeedGate``; `ShellTabs` follows the DEV switch live, a test
-    /// names it). Turned off while on the Feed: Home, and no chat is kept on the Feed's stack.
+    /// names it). Turned off while on the Feed: Chief, and no chat is kept on the Feed's stack.
     var feedEnabled: Bool {
         didSet {
             guard !feedEnabled else { return }
             feedPath.removeAll()
-            if tab == .feed { tab = .home }
+            if tab == .feed { tab = .chief }
         }
     }
 
-    var tab: RootTab = .home {
+    var tab: RootTab = .chief {
         didSet {
             // With the Feed hidden it is never selected, whoever asks (a notification, a demo,
-            // a saved or launch tab): Home instead, so the screen is never blank.
-            if !feedEnabled, tab == .feed { tab = .home; return }
+            // a saved or launch tab): Chief instead, so the screen is never blank.
+            if !feedEnabled, tab == .feed { tab = .chief; return }
             updateInteractiveOpen()
             updateShownMacs()
         }
     }
-    var homePath = NavigationPath() { didSet { updateInteractiveOpen() } }
+    /// What is pushed over the main Chief's conversation (Chief's tab root): another Chief's
+    /// conversation, an agent chat a link or New Message opened.
+    var chiefPath = NavigationPath() { didSet { updateInteractiveOpen() } }
     /// Typed: a workspace page must not nest a SwiftUI NavigationStack (the
     /// terminal tab hosts its own page), or SwiftUI traps with
     /// `comparisonTypeMismatch` when the nested stack joins this path.
@@ -645,7 +656,7 @@ final class ShellModel {
 
     /// Tells the coordinator which Macs' data is on screen: one workspace's
     /// Mac inside it, every Mac on the Workspaces list and the Feed, none on
-    /// Home and Settings (their links close after `MacLinkPolicy.idleAfter`).
+    /// Chief and Settings (their links close after `MacLinkPolicy.idleAfter`).
     func updateShownMacs() {
         if cloudChats != nil {
             // The Cloud sheet may be opened while Workspaces or the Feed has
@@ -665,7 +676,7 @@ final class ShellModel {
             }
         case .feed:
             live.showing(macIDs: nil)
-        case .home, .settings:
+        case .chief, .settings:
             live.showing(macIDs: [])
         }
     }
@@ -683,7 +694,7 @@ final class ShellModel {
         MacFolderAccess.shared.forget(macID: macID)
     }
 
-    /// Opens a tapped notification: Chief's reply on Home, an agent's event in
+    /// Opens a tapped notification: Chief's reply on the Chief tab, an agent's event in
     /// its chat. Returns false while the tab is not known yet (the Mac's tree
     /// has not arrived), so the shell tries again when it does.
     @discardableResult
@@ -693,9 +704,9 @@ final class ShellModel {
 
     /// Whether the route's chat is on screen now (its notification shows no banner).
     func isShowing(_ route: NotificationRoute) -> Bool {
-        // Chief lives on Home: its conversation on screen there shows the message itself.
+        // Chief lives on the Chief tab: its conversation on screen there shows the message itself.
         if route.kind == "chief" {
-            guard UIApplication.shared.applicationState == .active, tab == .home, let id = route.conversationID else { return false }
+            guard UIApplication.shared.applicationState == .active, tab == .chief, let id = route.conversationID else { return false }
             return ChiefSession.conversationOnScreen == id
         }
         guard UIApplication.shared.applicationState == .active, tab == .feed, let shown = feedPath.last,
@@ -848,7 +859,7 @@ final class ShellModel {
     /// How many screens are pushed on `tab`'s stack.
     private func depth(of tab: RootTab) -> Int {
         switch tab {
-        case .home: homePath.count
+        case .chief: chiefPath.count
         case .workspaces: workspacesPath.count
         case .feed: feedPath.count
         case .settings: settingsPath.count
@@ -857,7 +868,7 @@ final class ShellModel {
 
     /// Whether the root tab bar shows while `tab` is selected: the only place
     /// that decides it (`ShellTabs` applies it to each tab). A screen pushed on
-    /// Home, Workspaces or the Feed (a workspace and its pages, a chat, a
+    /// Chief, Workspaces or the Feed (a workspace and its pages, a chat, a
     /// conversation) owns the bottom edge (SPEC 3.1), so the bar hides while
     /// that stack is not at its root; Settings pages keep it.
     ///
@@ -871,13 +882,15 @@ final class ShellModel {
         tab == .settings || depth(of: tab) == 0
     }
 
-    /// The drawer pan only opens from a tab root (stack depth 1).
+    /// The drawer pan only opens from a tab root (stack depth 1), and never over Chief's
+    /// conversation: a rightward drag there replies to a message and a leftward one shows the
+    /// send times, as in Messages, so Chief's drawer opens from its Teams button only.
     private func updateInteractiveOpen() {
-        sidebar.allowsInteractiveOpen = depth(of: tab) == 0
+        sidebar.allowsInteractiveOpen = depth(of: tab) == 0 && tab != .chief
     }
 
     /// A team switch (a tap or a follow): screens that show the old team's Macs close (an
-    /// open workspace and a chat opened from the Feed); Home and Settings stay.
+    /// open workspace and a chat opened from the Feed); Chief and Settings stay.
     func closeTeamScreens() {
         workspacesPath.removeAll()
         feedPath.removeAll()
@@ -995,7 +1008,7 @@ final class ShellModel {
         openChiefCallSettings()
     }
 
-    /// Send Message… on a workspace or a tab (the Mac's `home.messageAbout`): the Chief of the
+    /// Mention in Chief… on a workspace or a tab (the Mac's `home.messageAbout`): the Chief of the
     /// workspace's Mac opens with the link to it in its message box and the keyboard up, as the
     /// Mac's Home message box gets the link chip. Chief follows the focused Mac, so that Mac
     /// becomes the focus first. No sheet (I37, Aziz 2026-12-03: the Message Chief sheet goes).
@@ -1013,11 +1026,12 @@ final class ShellModel {
         openChiefComposer(with: text)
     }
 
-    /// Home's Chief conversation, its message box holding `text` (the screen takes it as it
-    /// opens, ``ChiefSession/carryComposerText(_:focused:)``) with the keyboard up.
+    /// The main Chief's conversation (the Chief tab's root), its message box holding `text` with
+    /// the keyboard up: in the field now when that screen is up, else as it shows
+    /// (``ChiefSession/openComposer(with:)``). Whatever was pushed over it goes.
     private func openChiefComposer(with text: String) {
-        ChiefSources.shared.mac.carryComposerText(text, focused: true)
-        navigate([.tab(.home), .home(NavigationPath(chiefConversation: nil))])
+        ChiefSources.shared.primary.openComposer(with: text)
+        navigate([.tab(.chief), .chief(NavigationPath())])
     }
 
     func openChiefCallSettings() {
