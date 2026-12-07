@@ -438,8 +438,10 @@ class ReadOnPhoneTestAgent(unittest.TestCase):
     def test_the_leg_waits_for_the_chat_page_and_its_link_id(self):
         # Steps 919862ac and bc63187f asked the pane before its page was up; ccc20d04 took a tab with no link id.
         source = inspect.getsource(PAIR.read_on_phone_leg)
-        self.assertIn('pane_id = chat_pane.get("id")', source)
-        self.assertIn('pane("chat_state", pane=pane_id)), 60, every=1)', source)
+        # The topology's public pane id is not the key debug.agent_pane looks up (step 3e7dc5b1).
+        self.assertNotIn('pane_id = chat_pane.get("id")', source)
+        self.assertIn("pane_id = keyed", source)
+        self.assertIn('pane("chat_state")), 60, every=1)', source)
         self.assertIn('if t.get("id") not in before and _tab_link_id(t):', source)
 
 
@@ -515,6 +517,41 @@ class ReadOnPhoneAgentServiceEvidence(unittest.TestCase):
             self.assertTrue(calls[0].startswith("/tmp/a.sock wait s1 --timeout "))
             self.assertTrue(calls[0].endswith("--match tick19"))
             self.assertTrue(calls[1].endswith("--until ready"))
+
+
+class PrivateAcpmuxRoot(unittest.TestCase):
+    """acpmux refuses a state folder with a writable extended ACL; an owned worker's step HOME passed one down
+    (cmux28, step aead92fb: "it stopped too often"). The rig makes the root 0700 and removes every ACL below it."""
+
+    def test_darwin_root_is_made_private_and_its_acls_removed(self):
+        import os
+        calls = []
+
+        def run(argv, **_):
+            calls.append(argv)
+            out = "drwx------+ 2 u g 64 .acpmux\n 0: group:everyone allow add_file,add_subdirectory,file_inherit\n" \
+                if argv[0] == "/bin/ls" else ""
+            return subprocess.CompletedProcess(argv, 0, out, "")
+
+        with tempfile.TemporaryDirectory() as home:
+            root = os.path.join(home, ".acpmux")
+            os.makedirs(root, mode=0o777)
+            said = PAIR.private_acpmux_root(root, run=run, platform="darwin")
+            self.assertEqual(os.stat(root).st_mode & 0o777, 0o700)
+        self.assertIn(["/bin/chmod", "-R", "-N", root], calls)
+        self.assertIn("1 inherited ACL entry removed", said)
+
+    def test_a_failed_removal_is_said(self):
+        def run(argv, **_):
+            return subprocess.CompletedProcess(argv, 1 if argv[0] == "/bin/chmod" else 0, "", "Operation not permitted")
+
+        with tempfile.TemporaryDirectory() as home:
+            said = PAIR.private_acpmux_root(str(Path(home, ".acpmux")), run=run, platform="darwin")
+        self.assertIn("could not be removed: Operation not permitted", said)
+
+    def test_the_rig_does_it_before_the_app_starts(self):
+        source = inspect.getsource(PAIR.main)
+        self.assertLess(source.index("private_acpmux_root()"), source.index("install_test_agent_harness()"))
 
 
 if __name__ == "__main__":

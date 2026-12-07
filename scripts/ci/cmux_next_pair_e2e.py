@@ -808,6 +808,9 @@ def main():
             settings["agents"] = {"chats": {"roots": [upload_root]}}
         with open(config, "w") as f:
             json.dump(settings, f)
+        # Every run: the app's agent service refuses a state folder with a writable extended ACL, and an owned
+        # worker's step HOME passes one down to each new folder (cmux28, step aead92fb).
+        note(f"- agent service folder: {private_acpmux_root()}")
         if read_on_phone:
             install_test_agent_harness()
         # With a session, the explicit file names no account: the app signs in from no file (not even the
@@ -1916,15 +1919,17 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
         return False
     chat_pane, tab = found
     link_id = _tab_link_id(tab)
-    # The topology's pane id is the layout key `debug.agent_pane` looks a pane up by (WorkspaceContentController
-    # `panes[LayoutPaneID(pane.id)]`); it answers once the pane's page is up.
-    pane_id = chat_pane.get("id")
-    ready = wait_for(lambda: (lambda r: r if isinstance(r, dict) and not r.get("error") else None)(
-        pane("chat_state", pane=pane_id)), 60, every=1)
-    if not ready:
-        note(f"- read-on-phone: the new chat's pane {pane_id} answered no chat state in 60 s "
-             f"({redact(json.dumps(pane('chat_state', pane=pane_id)))[:200]}) -> FAIL")
+    # `debug.agent_pane` finds a pane by its layout key, not the topology's public `pane_` id (DebugAgentPane
+    # `paneController(key:)`): with the public id every call answered "pane ... shows no agent tab" (steps 919862ac,
+    # bc63187f, 3e7dc5b1). Untargeted, it takes the focused pane's agent tab, which the new chat is now (New Agent Chat
+    # took focus), and answers that pane's key once its page is up; every later call names it.
+    keyed = wait_for(lambda: (lambda r: r.get("pane") if isinstance(r, dict) and not r.get("error") else None)(
+        pane("chat_state")), 60, every=1)
+    if not keyed:
+        note(f"- read-on-phone: the new chat's pane answered no layout key in 60 s "
+             f"({redact(json.dumps(pane('chat_state')))[:200]}) -> FAIL")
         return False
+    pane_id = keyed
 
     # The app's own acpmux (`agent.acpmux`: its socket and home), for its daemon log and for `acpmux wait`.
     where = rpc("agent.acpmux")
@@ -3329,6 +3334,28 @@ def app_acpmux_root(environ=None):
     environ = os.environ if environ is None else environ
     home = environ.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
     return os.path.join(home, ".acpmux")
+
+
+def private_acpmux_root(root=None, run=subprocess.run, platform=None):
+    """Makes the rig Mac's acpmux root (app_acpmux_root) private: mode 0700 and no extended ACL on it or below it.
+
+    acpmux refuses a state folder with a writable extended ACL (config.rs `refuse_writable_extended_acl`). An owned
+    worker's step HOME (`/Library/Application Support/cmux-build-worker/work/steps/<id>/home`) holds an inheritable
+    one, so each folder the app made below it had it too: `.acpmux/builds has a writable extended ACL`, the daemon
+    exited before it was ready ten times, and the app's start cap answered "it stopped too often" (cmux28, step
+    aead92fb). A root with no ACL passes none down. Returns what it did, for the note."""
+    root = app_acpmux_root() if root is None else root
+    platform = sys.platform if platform is None else platform
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    os.chmod(root, 0o700)
+    if platform != "darwin":
+        return f"{root} (0700)"
+    listed = run(["/bin/ls", "-lde", root], capture_output=True, text=True)
+    had = len([l for l in (listed.stdout or "").splitlines()[1:] if l.strip()])
+    cleared = run(["/bin/chmod", "-R", "-N", root], capture_output=True, text=True)
+    if cleared.returncode != 0:
+        return f"{root} (0700; its extended ACL could not be removed: {(cleared.stderr or '').strip()[:200]})"
+    return f"{root} (0700, {had} inherited ACL entr{'y' if had == 1 else 'ies'} removed)" if had else f"{root} (0700, no ACL)"
 
 
 def acpmux_wait_reply(mac_app, where, session, text, timeout=120):
