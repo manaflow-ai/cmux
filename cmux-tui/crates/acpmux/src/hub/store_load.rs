@@ -175,12 +175,13 @@ impl Hub {
             }
             // Unknown liveness is kept for adoption; it never turns a possibly running turn
             // into a lost one. The full pass makes the same conservative choice.
-            let read = Self::read_live_host_sessions();
+            // One record read for this chat, not a walk of every host's (`record_may_be_live`).
+            let may_be_live = agent_host::record_may_be_live(&id);
             // Its row reads the host this read found, before the full pass seeds every chat's.
-            if read.as_ref().is_some_and(|h| h.contains(&id)) {
+            if may_be_live == Some(true) {
                 hub.store_load.hosts.add(&id);
             }
-            let hosted = read.is_none_or(|h| h.contains(&id));
+            let hosted = may_be_live != Some(false);
             {
                 let mut plan = hub.load_plan.lock().unwrap_or_else(|e| e.into_inner());
                 if hosted {
