@@ -148,7 +148,7 @@ extension AgentPaneView {
 
     /// Whether a person may see this page now: in a window, not hidden, and not parked off screen.
     var showsInAPane: Bool {
-        window != nil && !isHiddenOrHasHiddenAncestor && !isStagedAway
+        window != nil && !isHiddenOrHasHiddenAncestor
             && !sequence(first: self as NSView, next: \.superview).dropFirst().contains { $0 is PageOffscreenParking }
     }
 }
