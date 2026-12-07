@@ -68,6 +68,11 @@ struct Windows {
 #[cfg(test)]
 pub(super) static RECOMPUTES: StdMutex<BTreeMap<String, usize>> = StdMutex::new(BTreeMap::new());
 
+/// How long each read of a window (by name) takes on top of its scan (tests: a slow index).
+#[cfg(test)]
+pub(super) static SLOW_READS: StdMutex<BTreeMap<String, std::time::Duration>> =
+    StdMutex::new(BTreeMap::new());
+
 /// Window tasks alive in this process (tests check that none outlives its connection).
 static LIVE_TASKS: AtomicUsize = AtomicUsize::new(0);
 
@@ -293,7 +298,13 @@ async fn refresh(
     let rows = tokio::task::spawn_blocking(move || {
         specs
             .into_iter()
-            .map(|spec| (service.window_rows(&spec, &activity), spec))
+            .map(|spec| {
+                #[cfg(test)]
+                if let Some(slow) = lock(&SLOW_READS).get(&spec.window).copied() {
+                    std::thread::sleep(slow);
+                }
+                (service.window_rows(&spec, &activity), spec)
+            })
             .collect::<Vec<_>>()
     })
     .await
