@@ -19,6 +19,17 @@ import Testing
 /// event only, the same at both sizes.
 @MainActor @Suite(.serialized)
 struct BrowserHostPerTabObservationTests {
+    /// The provider's access source, counted: forwards each ask to the app's source.
+    @MainActor private final class CountedAccess: ProviderAccessSource {
+        private let source: any ProviderAccessSource
+        private(set) var asked = 0
+        init(_ source: any ProviderAccessSource) { self.source = source }
+        func access(forTab targetID: String) -> ProviderTabAccess {
+            asked += 1
+            return source.access(forTab: targetID)
+        }
+    }
+
     private static let endEvent = "test.per-tab.end"
     private static let tabsPerWorkspace = 10
 
@@ -71,7 +82,6 @@ struct BrowserHostPerTabObservationTests {
         try #require(listed, "fixture: the app's list has \(host.tabs.providerTabs.count) tabs, not \(tabs); status: \(provider.status)")
 
         // No host linked: nothing is observed for the provider.
-        #expect(host.tabs.following == nil, "with no host linked, every tab is observed for the provider")
         #expect(provider.latestTabs.isEmpty, "with no host linked, the provider keeps \(provider.latestTabs.count) tabs")
 
         // The link: one end of a socket pair. Its first list announces every tab and starts each tab's observation,
@@ -94,19 +104,26 @@ struct BrowserHostPerTabObservationTests {
 
         // ONE tab's record changes its title (a tab with no page shows its record's title).
         let targetID = host.tabs.providerTabs[tabs / 2].targetID
-        let model = try #require(host.tabs.announced[targetID]?.model, "fixture: tab \(targetID) is not listed")
+        let model = try #require(store.tab(id: targetID, of: .browser)?.tab, "fixture: the store has no tab \(targetID)")
+        let counted = CountedAccess(host.tabs)
+        provider.accessSource = counted
+        let passesBefore = provider.observation
         work.reset()
         model.titleText = "renamed \(tabs)"
         let sent = await Self.until { provider.announced[targetID]?.title == "renamed \(tabs)" }
         await LargeSessionWindowFixture.drainMain()
         let steps = work.byStep
+        let passes = provider.observation - passesBefore, asked = counted.asked
+        provider.accessSource = host.tabs
         provider.send(.event(name: Self.endEvent, payload: .object([:])))
         let events = await reader.events(through: Self.endEvent)
-        print("browser host per tab, \(tabs) tabs: the link read \(linkWork); one tab's title change: \(steps), events \(events)")
+        print("browser host per tab, \(tabs) tabs: the link read \(linkWork); one tab's title change: \(passes) passes over the list, \(asked) access asks, \(steps), events \(events)")
 
         #expect(sent, "the host never heard the tab's new title")
         #expect(events == [PerTabLinkReader.Event(name: "tab.announced", target: targetID)],
                 "one tab's title change sent the host more than that tab's announce: \(events)")
+        #expect(passes == 0, "one tab's change started \(passes) passes over the whole list (\(tabs) tabs)")
+        #expect(asked <= 1, "one tab's change asked the extension access of \(asked) tabs (\(tabs / 2) Chromium tabs in the session)")
         #expect(steps["ObservedItems.list", default: 0] == 0, "one tab's change passed over a list of \(steps["ObservedItems.list", default: 0]) tabs")
         #expect(steps["ObservedItems.map", default: 0] <= 2, "one tab's change read \(steps["ObservedItems.map", default: 0]) tabs (\(tabs) in the session)")
         #expect(steps["BrowserHostProvider.tabs", default: 0] <= 2, "one tab's change reported \(steps["BrowserHostProvider.tabs", default: 0]) tabs to the provider")
@@ -114,7 +131,6 @@ struct BrowserHostPerTabObservationTests {
 
         // The link drops: every tab's observation ends.
         provider.dropConnection(reason: "the test ended")
-        #expect(host.tabs.following == nil, "the dropped link left every tab observed")
         #expect(provider.latestTabs.isEmpty, "the dropped link left the provider with \(provider.latestTabs.count) tabs")
         await reader.close()
     }
