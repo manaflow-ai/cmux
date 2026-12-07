@@ -308,6 +308,7 @@ pub fn serve(args: &[String]) -> io::Result<()> {
     }
     let listener = UnixListener::bind(&socket)?;
     let mut holder = holder::Holder::new(listener, token)?;
+    holder.set_title(title::Title::find());
     holder.set_child_open_file_limit(child_open_file_limit);
     holder.set_orphan_grace(Some(orphan_grace));
     holder.set_token_file(token_file);
