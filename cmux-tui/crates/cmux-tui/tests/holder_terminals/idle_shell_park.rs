@@ -5,6 +5,9 @@
 //! none until it draws its next prompt. 401 were idle zsh that ran no process, and the reclaim
 //! refused each as `no_prompt`.
 //!
+//! The test restarts the daemon before it parks, as an update does: an adopted terminal keeps no
+//! launch argv, so whether it runs an interactive shell comes from its relaunch record.
+//!
 //! The rule: an interactive shell (no `-c`, no script) that runs no process and holds its
 //! terminal's foreground process group itself sits at its prompt, mark or not. A command shell
 //! (`sh -c ...`) that sends no mark still never parks, and neither does a shell running a job.
@@ -50,13 +53,13 @@ fn type_line(socket: &Path, terminal: &str, line: &str) {
 }
 
 #[test]
-fn an_interactive_shell_with_no_prompt_mark_parks_when_it_holds_the_foreground() {
+fn an_adopted_shell_with_no_prompt_mark_parks_when_it_holds_the_foreground() {
     let mut daemon = Daemon::start();
     // `/bin/sh` sends no OSC 133: cmux has no shell integration for it.
     let (idle, idle_id) = terminal(&mut daemon, "idle-shell", &["/bin/sh"]);
     let (job, job_id) = terminal(&mut daemon, "job-shell", &["/bin/sh"]);
     let (command, command_id) =
-        terminal(&mut daemon, "command-shell", &["/bin/sh", "-c", "read first; read second"]);
+        terminal(&mut daemon, "command-shell", &["/bin/sh", "-c", "read a; read b; read c"]);
     let (replaced, replaced_id) = terminal(&mut daemon, "exec-shell", &["/bin/sh"]);
     // Each was typed into, as a person does: no waiver for a shell nobody used applies.
     type_line(&daemon.socket, &idle_id, "echo IDLE-$((40+2))");
@@ -74,13 +77,32 @@ fn an_interactive_shell_with_no_prompt_mark_parks_when_it_holds_the_foreground()
         std::thread::sleep(Duration::from_millis(50));
     }
 
+    // The daemon restarts, as on an update: it adopts each shell from the holder with no prompt
+    // mark and no launch argv. Each is typed into again, so it counts as used by this daemon too
+    // (`park-tabs` parks a shell nobody used since the start).
+    daemon.sigkill();
+    daemon.restart();
+    let surface_of = |terminal: &str| running_surface(&daemon.socket, terminal);
+    let (idle, job, command, replaced) = (
+        surface_of(&idle_id),
+        surface_of(&job_id),
+        surface_of(&command_id),
+        surface_of(&replaced_id),
+    );
+    type_line(&daemon.socket, &idle_id, "echo AFTER-$((40+2))");
+    screen_contains(&daemon.socket, idle, "AFTER-42");
+    type_line(&daemon.socket, &job_id, "typed while sleep runs");
+    type_line(&daemon.socket, &command_id, "second");
+    type_line(&daemon.socket, &replaced_id, "typed to sleep");
+
     let job_reason = park(&daemon.socket, job);
     let command_reason = park(&daemon.socket, command);
     let replaced_reason = park(&daemon.socket, replaced);
     let idle_reason = park(&daemon.socket, idle);
     eprintln!(
-        "park-tabs: idle shell with no mark: {idle_reason}; shell running sleep: {job_reason}; \
-         sh -c 'read; read': {command_reason}; after exec sleep: {replaced_reason}"
+        "park-tabs after a daemon restart: idle shell with no mark: {idle_reason}; \
+         shell running sleep: {job_reason}; sh -c 'read a; read b; read c': {command_reason}; \
+         after exec sleep: {replaced_reason}"
     );
     assert_eq!(job_reason, "children", "a shell running a job keeps running");
     assert_eq!(command_reason, "no_prompt", "a command shell with no mark keeps running");
