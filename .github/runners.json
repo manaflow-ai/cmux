@@ -692,7 +692,10 @@
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "cmux-next.yml#fast-tier-fleet-mac": "apple-swift-tests",
+    "cmux-next.yml#fast-tier-mac-fleet": {
+      "class": "apple-swift-tests",
+      "picker_followup": "Kept in the maintainers notes."
+    },
     "cmux-next.yml#swift-test-fleet": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."

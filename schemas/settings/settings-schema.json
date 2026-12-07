@@ -303,7 +303,8 @@
               "ui.animations.cursor",
               "ui.animations.indicators",
               "ui.animations.feedback",
-              "ui.animations.web"
+              "ui.animations.web",
+              "ui.haptics.dragReorder"
             ],
             "title" : {
               "key" : "settings.group.motion",
@@ -61197,6 +61198,147 @@
       "title" : {
         "key" : "settings.ui.animations.web",
         "text" : "Animate cmux Web Pages"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : true,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.motion",
+        "text" : "Motion"
+      },
+      "help" : {
+        "key" : "settings.ui.haptics.dragReorder.help",
+        "text" : "Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings > Trackpad."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "ui.haptics.dragReorder",
+      "keywords" : [
+        "haptic",
+        "haptics",
+        "trackpad",
+        "tick",
+        "tactile",
+        "feedback",
+        "drag",
+        "reorder",
+        "sidebar",
+        "tabs",
+        "model picker"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "ui",
+        "haptics",
+        "dragReorder"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "appearance",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:ui.haptics.dragReorder"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.ui.haptics.dragReorder",
+        "text" : "Drag-to-Reorder Haptics"
       },
       "validation" : "portable"
     },
