@@ -40,8 +40,10 @@ pub(super) fn start_keeper(
     let mut words: Vec<OsString> =
         vec![START_ARG.into(), socket.into(), "--".into(), program.into()];
     words.extend(launch.iter().map(OsString::from));
-    let log =
-        std::fs::OpenOptions::new().create(true).append(true).open(socket.with_extension("log"))?;
+    let log = crate::home_fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(socket.with_extension("log"))?;
     let home = server_env.get("HOME").map(PathBuf::from).filter(|h| h.is_dir());
     let build = |argv: Vec<OsString>| -> Result<cmux_process::Command> {
         let (first, rest) = argv.split_first().ok_or_else(|| anyhow!("empty command"))?;
@@ -122,8 +124,10 @@ pub(super) fn start_main(args: &[OsString]) -> Result<()> {
     let socket = PathBuf::from(
         args.first().ok_or_else(|| anyhow!("usage: acpmux {START_ARG} SOCKET -- PROGRAM ARGS"))?,
     );
-    let log =
-        std::fs::OpenOptions::new().create(true).append(true).open(socket.with_extension("log"))?;
+    let log = crate::home_fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(socket.with_extension("log"))?;
     let words: Vec<&OsStr> = std::iter::once(OsStr::new(SERVE_ARG))
         .chain(args.iter().map(OsString::as_os_str))
         .collect();

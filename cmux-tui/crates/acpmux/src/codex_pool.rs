@@ -215,7 +215,7 @@ fn pools(home: &Path, program: &str, binary: &str) -> bool {
         && let (Some(dir), Some(kept)) = (dir, kept)
         && private_dir(&dir).is_ok()
     {
-        let _ = std::fs::write(kept, if answer { "1" } else { "0" });
+        let _ = crate::home_fs::write(kept, if answer { "1" } else { "0" });
     }
     answer
 }
@@ -232,7 +232,7 @@ fn quick_output(program: &Path, args: &[&str]) -> Option<String> {
         .ok()?;
     if !ended_within(&mut child, Duration::from_secs(3))? {
         let _ = child.kill();
-        // bounded: SIGKILL just went to the child; this only reaps it.
+        // bounded: reaps a child SIGKILLed on the line above; it cannot outlive the kill.
         let _ = child.wait();
         return None;
     }
@@ -411,12 +411,12 @@ pub fn trip(home: &Path, reason: &str) {
     );
     if let Some(f) = trip_file(home) {
         if let Some(dir) = f.parent() {
-            let _ = std::fs::create_dir_all(dir);
+            let _ = crate::home_fs::create_dirs(dir);
         }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let _ = std::fs::write(f, format!("{now}\n{reason}\n"));
+        let _ = crate::home_fs::write(f, format!("{now}\n{reason}\n"));
     }
 }
 
@@ -678,7 +678,7 @@ fn chat_memo(dir: &Path, key: &str, chat: &str) -> PathBuf {
 #[cfg(unix)]
 fn try_lock(path: &Path) -> Result<Option<std::fs::File>> {
     use std::os::fd::AsRawFd as _;
-    let file = std::fs::OpenOptions::new()
+    let file = crate::home_fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
@@ -709,7 +709,7 @@ pub fn take_seat(home: &Path, uid: u32, key: &str, chat: Option<&str>) -> Result
                 if let Some(memo) = &memo
                     && last != Some(shard)
                 {
-                    let _ = std::fs::write(memo, shard.to_string());
+                    let _ = crate::home_fs::write(memo, shard.to_string());
                 }
                 let socket = shard_socket(home, uid, key, shard);
                 return Ok(Seat { socket, shard, _lock: lock });
@@ -763,7 +763,7 @@ async fn connect_or_start(
     private_dir(dir)?;
     // One start at a time per key: the lock is held until the server listens.
     let lock_path = socket.with_extension("start.lock");
-    let lock = std::fs::OpenOptions::new()
+    let lock = crate::home_fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
@@ -804,12 +804,12 @@ async fn connect_or_start(
 
 #[cfg(unix)]
 fn private_dir(dir: &Path) -> Result<()> {
-    use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    crate::home_fs::create_dir_all(dir, 0o700)?;
     let meta = std::fs::metadata(dir)?;
     anyhow::ensure!(meta.uid() == uid(), "{} is another user's", dir.display());
     if meta.permissions().mode() & 0o077 != 0 {
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        crate::home_fs::set_mode(dir, 0o700)?;
     }
     Ok(())
 }
@@ -1152,7 +1152,7 @@ async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
                     // What is left of it (the native server under a killed launcher) goes too,
                     // so the next one holds every thread. Unreaped yet: the group is still its.
                     signal_group(group, libc::SIGKILL);
-                    // bounded: `exit.ended` saw the child end; this only reaps it.
+                    // bounded: `exit.ended` already saw it end and its group is SIGKILLed: only a reap.
                     let status = child.wait();
                     let now = tokio::time::Instant::now();
                     ends.push_back(now);

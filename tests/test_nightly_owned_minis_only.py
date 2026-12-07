@@ -15,7 +15,7 @@ legacy-identity copies) on Linux.
    elastic cmux-linux slot, the reserved nightly Linux label. Each HOSTED_TAIL_JOBS job holds a release secret
    (so never the nightly mini's shared light runners) and runs only in the tail (run_tail: on nightly-next
    the dispatched run outside the push group), so a JIT VM's start never holds the push group or the
-   feed. On every attempt each takes the owned one-job JIT label cmux-gcp-nightly-x64 (an ephemeral
+   feed. On every attempt each takes the owned one-job JIT label cmux-need-xl (an ephemeral
    GCP VM), never GitHub-hosted Ubuntu: hosted runners start nothing in manaflow-ai (Leo, 2026-11-21:
    "the ci must flow"), and hosted ubuntu-24.04 had 307 jobs queued, the oldest for 39 min, on 2026-11-08. On the
    trusted signing runner each would hold the whole Mac (glaeda's exclusive class) for a long or
@@ -68,7 +68,7 @@ RAW = yaml.safe_load(WORKFLOW_TEXT)
 # GitHub-hosted ubuntu-24.04, which starts nothing in manaflow-ai (Leo, 2026-11-21: "the ci must flow").
 # The #75351 move put the hosted tail jobs and republish-nightly-deltas on the nightly Linux label that the pinned and
 # memory-heavy jobs also name; each job's own expectation below says how it takes it.
-JIT_LABEL = "cmux-gcp-nightly-x64"
+JIT_LABEL = "cmux-need-xl"
 
 
 def hosted_route(name: str, attempt: object) -> str:
@@ -129,7 +129,10 @@ HOSTED_PREFLIGHT_JOBS: dict[str, str] = {}
 # Secret-free Linux controls on our own persistent Linux pool, cmux-linux: one label for every own-branch Linux job.
 HOSTED_DISPATCH_RUNS_ON = f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{JIT_LABEL}' }}}}"
 # A fork takes GitHub-hosted Ubuntu.
-CMUX_LINUX_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}"
+# #76094: under the NIGHTLY's own label, served by our owned scaler: a runner started for a NIGHTLY job on plain
+# cmux-linux was taken by the bulk backlog (tests/test_ci_nightly_jobs_own_label.py).
+NIGHTLY_LINUX = "cmux-need-secret-nightly"
+CMUX_LINUX_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}"
 CMUX_LINUX_JOBS = ("prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
                    "check-nightly-webviews", "early-nightly-webviews",
                    # The hedge's one-row-per-signer summary (#63757): reads run state only, no secret.
@@ -144,18 +147,18 @@ CMUX_LINUX_READ_SECRETS: dict[str, set[str]] = {}
 # RFD 0021 route by need: of those, the essential ones take the nightly's reserved label on the first run, before a rerun or loop retry.
 NIGHTLY_PINNED_JOBS = ("resolve-nightly-cmux-tui-client", "prepare-nightly-variant-primary", "prepare-nightly-variant",
                        "published-build")
-NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || 'cmux-linux' }}"
+NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || 'cmux-need-secret-nightly' }}"
 # Secret-free advisory controls whose cold build has one rustc bigger than a cmux-linux elastic slot's 8 GiB
 # memory.max (acpmux's lib peaks at 12.9 GiB, cmux run 47004098296): the reserved nightly Linux label on every
 # attempt, which no elastic slot serves, as a rerun on cmux-linux can land on an elastic slot and die. A departure from RFD 0021 for
 # these advisory jobs only (docs/ci/nightly-workflow-notes.md#note-52).
 RESERVED_MEMORY_JOBS = ("check-nightly-app-store-shelf",)
-RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-x64' }}"
+RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}"
 # The pinned ones that hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917, tests/test_gh_budget_wait.py):
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
 # nightly-only route instead (test_nightly_trusted_routing.py).
 NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
-NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
 # The macOS matrix's secret-free control jobs take the same route as the credentialed pinned ones: the reserved nightly
 # label on the first run, then decide's nightly-only minis. The matrix cells themselves (macos-matrix-vm and its
 # fallback) run on the VM host the runner preflight (or the retry route) picked, one output per matrix index.
@@ -293,6 +296,8 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 for _ in range(400):
                     context = sample(source, rng)
                     value = evaluate(expression, context)
+                    if value == NIGHTLY_LINUX:
+                        continue  # the NIGHTLY's own Linux label (#76094), no pull request job may name it
                     if not value or OFF_THE_MINIS.search(str(value)) or not re.search(r"glaeda|^mac-", str(value)):  # RFD 0185: our minis also carry the unified mac-* labels (#61222)
                         failures[name] = (value, {k: v for k, v in context.items() if v})
                         break
