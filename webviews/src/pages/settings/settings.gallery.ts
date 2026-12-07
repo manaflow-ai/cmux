@@ -53,7 +53,10 @@ const account: AccountsRow = {
 };
 const cmuxSignedIn: AccountsCmux = {
   title: "cmux Account",
+  name: "Sam Okafor",
   detail: "sam@example.com",
+  avatar: null,
+  initials: "SO",
   status: "Signed in",
   statusKind: "success",
   busy: false,
@@ -66,7 +69,10 @@ const cmuxSignedIn: AccountsCmux = {
 };
 const cmuxSignedOut: AccountsCmux = {
   ...cmuxSignedIn,
+  name: null,
   detail: null,
+  avatar: null,
+  initials: null,
   status: "Signed out",
   statusKind: "attention",
   buttons: [button("cmux.signIn", "Sign In to cmux")],
@@ -75,7 +81,10 @@ const cmuxSignedOut: AccountsCmux = {
 };
 const cmuxSigningIn: AccountsCmux = {
   ...cmuxSignedIn,
+  name: null,
   detail: null,
+  avatar: null,
+  initials: null,
   status: "Signing in…",
   statusKind: "neutral",
   busy: true,

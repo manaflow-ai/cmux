@@ -189,7 +189,7 @@ final class AgentTabStore {
     /// "This chat runs on <machine>" for tabs whose session another Mac's acpmux runs.
     var notices: AgentTabMap<AgentTabElsewhereView> = .init()
     /// A provisional tab's id -> the store's id once the creation answered (``AgentTabStore/rekey(_:to:)``): one page.
-    var aliases: AgentTabMap<String> = .init(); let frontedChats = CloudFrontedChats(); let cloudTerminals = CloudTerminalMarks() // and the Cloud chats Mac tabs show in place (cmux#47677), and the Cloud v2 terminals beside them
+    var aliases: AgentTabMap<String> = .init(); let frontedChats = CloudFrontedChats(); let cloudTerminals = CloudTerminalMarks(); let cloudToolPlaces = CloudToolPlaces<PaneController>() // and the Cloud chats Mac tabs show in place (cmux#47677), and the Cloud v2 terminals beside them
     /// Tabs a live tree has listed: only those can be gone from it.
     var seenLive: Set<AgentTabKey> = []
     /// The tree each opened or shown tab belongs to, so a tab closed out of sight (by the CLI,
@@ -209,7 +209,7 @@ final class AgentTabStore {
     /// no owner holds (`AgentTabs+Liveness`).
     let livePages = AgentPageLiveness(), orphanSweep = DemandTimer(owner: "AgentTabStore.orphanSweep")
     /// The prewarmed New Tab page, for a first page that has no view yet (NewTabSparePool); the next one follows as `refill` says.
-    var takeSpare: ((AgentPaneSpareRefill) -> AgentPaneView?)?
+    var takeSpare: ((AgentPaneSpareRefill) -> AgentPaneView?)?; var pendingSpareTargetSize: NSSize?
     /// What ``idlePage(for:leaving:take:)`` asks of the windows: whether one shows tab `key` (a pane draws it, or a pane of a shown workspace has it selected; the pane that leaves the tab now is the one pane that does not count, so the same pane of another window of the workspace does; with no windows each tab counts, so no page is idle), and that a pane which holds the tab off screen lets go of the view that the tab gave away.
     var idlePanes: (draws: (String, PaneController?) -> Bool, letGo: (String) -> Void) = ({ _, _ in true }, { _ in })
     /// The prewarmed page once it is connected and drawn, for a tab opening an existing chat of
@@ -606,12 +606,12 @@ final class AgentTabStore {
             return kept
         }
         // An existing chat of this Mac (a sidebar click, Open in Tab, a subagent's pane) adopts the
-        // spare too: it is loaded and connected, and switches to the chat in place.
-        if let session = AgentPaneSpareAdoption(thisMac: kind == .local, session: sessions[tabKey] ?? record.session,
-                                                newTabPage: newTabPages[tabKey] != nil, seeded: seed != nil,
-                                                wake: wakeStates[tabKey].map { !$0.holdsOnlyPlace } ?? false || relaunchWake.mayHold(tabKey.relaunchKeyCandidates))
-            .adoptedCounting(relaunchWake: relaunchWake.mayHold(tabKey.relaunchKeyCandidates), chiefKeeps: chiefKeepsSession, into: retirer.sources),
-           let spare = takeConnectedSpare?(), adoptSpare(spare, key: tabKey, session: session, revealTurn: pendingTurns.removeValue(forKey: tabKey)) {
+        // spare too: it is loaded and connected, and switches to the chat in place. So does a new chat
+        // whose seed a loaded page can take after its handshake (AgentPaneSeedAdopter).
+        let seedAdopts = AgentPaneSeedSpareAdoption(thisMac: kind == .local, session: sessions[tabKey] ?? record.session, newTabPage: newTabPages[tabKey] != nil, seedHandsAfterHandshake: seed?.handsAfterHandshake == true, wake: wakeStates[tabKey] != nil || relaunchWake.mayHold(tabKey.relaunchKeyCandidates), revealsTurn: pendingTurns[tabKey] != nil).adopts
+        let existing: String? = seedAdopts ? nil : AgentPaneSpareAdoption(thisMac: kind == .local, session: sessions[tabKey] ?? record.session, newTabPage: newTabPages[tabKey] != nil, seeded: seed != nil, wake: wakeStates[tabKey].map { !$0.holdsOnlyPlace } ?? false || relaunchWake.mayHold(tabKey.relaunchKeyCandidates))
+            .adoptedCounting(relaunchWake: relaunchWake.mayHold(tabKey.relaunchKeyCandidates), chiefKeeps: chiefKeepsSession, into: retirer.sources)
+        if seedAdopts || existing != nil, let spare = takeConnectedSpare?(), adoptSpare(spare, key: tabKey, session: existing, revealTurn: existing == nil ? nil : pendingTurns.removeValue(forKey: tabKey), seed: seedAdopts ? seed : nil) {
             track(key, in: store, machine: tabKey.machine)
             onPageBuilt?(key)
             return spare
@@ -822,6 +822,13 @@ final class AgentTabStore {
 
     /// The tab still shows the new tab page (it has not become a chat).
     func isNewTabPage(_ key: String, machine: String? = nil) -> Bool { newTabPages[resolvedKey(tabKey(key, machine: machine))] != nil }
+
+    /// Promotes an in-place New Tab composer tab into a live Agent Chat tab with zero reload.
+    func promoteNewTabToChat(_ key: String, machine: String? = nil) {
+        let scoped = resolvedKey(tabKey(key, machine: machine))
+        guard newTabPages.removeValue(forKey: scoped) != nil else { return }
+        views[scoped]?.model.leaveNewTab(); views[scoped]?.applyTheme(); onTabSession()
+    }
 
     /// A chat outside any pane (onboarding's first task, Start Agent's panel), new or on `session`,
     /// on the same daemon and page as the tabs. The caller owns it and closes it.

@@ -463,10 +463,10 @@ enum AgentHandlers {
         }
         let connection = try context.requireConnection()
         let handle = pane.pane.handle
-        let options = SpawnOptions(cwd: tab.cwd, workspace: context.services.workspaceKey(of: pane.pane))
-        let cwd = tab.cwd
-        // A new row is as tall as the agent's row (New Row's G3 rule).
         let rowHeight = pane.workspace?.layoutModel.newRowHeight(below: pane.layoutPaneID) ?? 1000
+        let targetSize = paneForkTerminalSize(pane, destination: TerminalForkPlacement(destination), rowHeight: rowHeight)
+        let options = SpawnOptions(cwd: tab.cwd, size: targetSize, workspace: context.services.workspaceKey(of: pane.pane))
+        let cwd = tab.cwd
         let logger = context.daemon.logger
         let refusals = context.services.refusalHUD, windows = context.services.windows
         let repair = context.services.emptyWorkspaces
@@ -503,7 +503,7 @@ enum AgentHandlers {
                 case .workspace:
                     workspace = key
                     surface = try await WorkspaceCreation.create(key, name: nil, on: connection, repair: repair) { created in
-                        try await WorkspaceCreation.firstTerminal(in: created, cwd: options.cwd, on: connection).surface
+                        try await WorkspaceCreation.firstTerminal(in: created, cwd: options.cwd, size: options.size, on: connection).surface
                     }
                 }
                 if let surface { try await connection.send(surface, text: line) }

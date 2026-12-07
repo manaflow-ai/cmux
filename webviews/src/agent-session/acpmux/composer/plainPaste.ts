@@ -37,7 +37,8 @@ function isVKey(event: Pick<KeyboardEvent, "key" | "code">): boolean {
 }
 
 /// ⌘V alone: an ordinary paste, which ends a plain one still armed.
-const isPlainPasteKeyOff = (event: KeyboardEvent) => isVKey(event) && event.metaKey && !event.shiftKey && !event.ctrlKey;
+const isPlainPasteKeyOff = (event: KeyboardEvent) =>
+  isVKey(event) && event.metaKey && !event.shiftKey && !event.ctrlKey;
 
 type PlainPasteState = {
   /// When the key or the menu last armed a plain paste.

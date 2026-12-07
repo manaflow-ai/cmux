@@ -82,7 +82,8 @@ import {
 } from "./conversation/scrollCoordinates";
 import { scrollWrites, writeScrollBy, writeScrollTop } from "./conversation/scrollController";
 import { AnchoredList } from "./list/AnchoredList";
-import { anchoredListEnabled } from "./list/listFlag";
+import { TanStackTranscript } from "./list/TanStackTranscript";
+import { anchoredListEnabled, tanStackVirtualEnabled } from "./list/listFlag";
 import { createFollowGlide, followRoom } from "./conversation/followGlide";
 import { createTailGlide, type PlacedRows, type TailGlide } from "./conversation/tailGlide";
 import {
@@ -748,7 +749,9 @@ export function VirtualTranscript(props: VirtualTranscriptProps) {
   // A working turn grows the transcript at its end: declare that layout move here so every
   // transcript (chat, pane, galleries), not only App.tsx, gets it.
   useStreamAppendDeclaration(props.working === true);
-  // The anchored list (list/AnchoredList.tsx, clean slate step 4) draws every transcript; its flag turns it off.
+  // Native TanStack Virtual chat scroller (list/TanStackTranscript.tsx) is the default.
+  if (tanStackVirtualEnabled())
+    return <TanStackTranscriptMemo {...(stable as VirtualTranscriptProps)} references={references} />;
   if (anchoredListEnabled())
     return <AnchoredListMemo {...(stable as VirtualTranscriptProps)} references={references} />;
   return <TranscriptViewMemo {...(stable as VirtualTranscriptProps)} references={references} />;
@@ -7975,3 +7978,4 @@ function TranscriptView({
 
 const TranscriptViewMemo = React.memo(TranscriptView);
 const AnchoredListMemo = React.memo(AnchoredList);
+const TanStackTranscriptMemo = React.memo(TanStackTranscript);

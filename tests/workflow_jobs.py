@@ -174,11 +174,15 @@ def _input_reads(text: str) -> list[str]:
     return list(names)
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
+# Use LibYAML when PyYAML ships it, retaining the same duplicate-key constructor.
+_SafeLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _UniqueKeyLoader(_SafeLoader):
     """SafeLoader that refuses a repeated mapping key."""
 
 
-def _unique_mapping(loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
+def _unique_mapping(loader: yaml.constructor.SafeConstructor, node: yaml.MappingNode, deep: bool = False) -> dict:
     # Only the keys written in this mapping count: a `<<: *anchor` merge may supply a key the
     # mapping then overrides, which is how merges are meant to be used.
     seen = set()

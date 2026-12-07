@@ -16,7 +16,7 @@ extension IPhoneHostService {
 
     /// Hands the host what it needs from the app: the bundled hostd, the account's tokens,
     /// the app's daemon socket and acpmux, the chat roots, the computer name, and the
-    /// `mobile.allowIPhoneConnections` and `mobile.siteDataHandoff` settings it follows.
+    /// `mobile.allowIPhoneConnections`, `mobile.siteDataHandoff` and `mobile.phoneFolderAccess` settings it follows.
     ///
     /// - Parameters:
     ///   - auth: The app's Stack session; tokens are read per request, never stored here.
@@ -73,13 +73,10 @@ extension IPhoneHostService {
         let browserHosts: (any MobileHostBrowserHosting)? = IPhoneBrowserHosts.available()
             ? IPhoneBrowserHosts(workRoot: state.appendingPathComponent("browser", isDirectory: true)) : nil
         follow { settings()?.snapshot.mobile.allowIPhoneConnections ?? false }
-        followingSiteDataHandoff?.cancel()
-        // task-owner: lives as long as the app (stop() cancels it); the supervisor replays the choice to each hostd launch
-        followingSiteDataHandoff = Task { [supervisor] in
-            for await enabled in ObservationStream({ settings()?.snapshot.mobile.siteDataHandoff ?? false }) {
-                await supervisor.setSiteDataHandoff(enabled: enabled)
-            }
-        }
+        followingSwitches?.cancel()
+        // task-owner: lives as long as the app (stop() cancels it); the supervisor replays both switches to each hostd launch
+        followingSwitches = supervisor.followSwitches(of: settings)
+        standby.follow({ settings()?.snapshot.mobile.startFromPhone ?? false }, host: self)
         followingAutoApprove?.cancel()
         // task-owner: lives as long as the app (stop() cancels it); one pass each time the setting turns on
         followingAutoApprove = Task { [weak self] in
@@ -88,6 +85,7 @@ extension IPhoneHostService {
             }
         }
         defer {
+            followDaemonColdStart()
             followWorkspaceFolders()
             followBrowserWorkspaceSource()
             followNewChatPicks()
@@ -118,6 +116,13 @@ extension IPhoneHostService {
                     throw DaemonSocketBlocked(reason: reason)
                 }
             },
+            daemonColdStart: { [weak daemon] in
+                guard let daemon else { return IPhoneHostDaemonColdStart() }
+                return IPhoneHostDaemonColdStart(
+                    firstConnectionPending: daemon.connection == nil && daemon.startup == .connecting && !daemon.policyBlock.isBlocked,
+                    expectedSocket: daemon.expectedSocket, restoringMs: daemon.recovery.restoring?.waitedMs,
+                    connected: daemon.connection != nil)
+            },
             acpmux: {
                 guard let host = await acpmuxHost(),
                       let connection = try? await host.handshake(sessionId: nil).connection,
@@ -143,6 +148,7 @@ extension IPhoneHostService {
             browserHosts: browserHosts,
             surfaceHosts: surfaceHosts,
             siteData: siteData,
+            standby: .app(bundleID: bundleID),
             cloudLinks: cloudLinks ?? { MobileHostCloudLinks() },
             pairingSeed: IPhonePairingSeed.fromEnvironment(processEnvironment),
             devAutoApprove: IPhoneDevAutoApprove.fromLaunch(environment: processEnvironment),

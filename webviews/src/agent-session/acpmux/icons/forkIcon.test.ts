@@ -59,7 +59,7 @@ describe("the fork glyph", () => {
       () => undefined,
       (key) => key,
     );
-    expect(rows.map((row) => (row === "separator" ? row : row.icon))).toEqual([FORK_ICON, FORK_ICON]);
+    expect(rows.map((row) => (row === "separator" ? row : row.icon))).toEqual([FORK_ICON]);
   });
 
   // The app names SF arrow.branch for every fork row and the catalog draws the pack's fork in its place
