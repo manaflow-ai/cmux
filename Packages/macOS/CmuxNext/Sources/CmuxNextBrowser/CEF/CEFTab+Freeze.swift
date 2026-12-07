@@ -40,6 +40,15 @@ extension CEFTab: BrowserFreezing {
     /// thawed only when a cmux page takes it as its own browser (`CEFPaneHost.adoptPlaceholder`), which also
     /// gives it its visibility back (`CEFRuntime.thawDevToolsFreeze`); otherwise a take closes it on the next
     /// turn (`CEFPaneHost.closeSparePlaceholder`).
+    /// Freezes the spare placeholder only after its initial navigation has settled. Freezing a page
+    /// mid-load can leave Chromium's TabIcon compositor animation running in its GPU process.
+    func freezeNeverShownPageIfReady() {
+        guard host.freezesPlaceholder, host.placeholder === self,
+              let browserID, !isClosed, isLoadingSettled, !host.placeholderFrozen else { return }
+        host.placeholderFrozen = true
+        freezeNeverShownPage(browserID)
+    }
+
     func freezeNeverShownPage(_ browser: Int32) {
         runtime.postDevToolsFreeze(browser)
     }
