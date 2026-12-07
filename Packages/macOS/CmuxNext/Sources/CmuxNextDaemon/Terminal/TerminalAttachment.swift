@@ -104,7 +104,7 @@ public actor TerminalAttachment: TerminalByteChannel {
     public static func attach(
         endpoint: DaemonEndpoint,
         target: Target,
-        size: CellSize,
+        size: CellSize?,
         claimGeometry: Bool,
         snapshotVersion: UInt16? = nil,
         localHistory: Bool = false,
@@ -146,7 +146,7 @@ public actor TerminalAttachment: TerminalByteChannel {
     /// Output bytes waiting for the consumer (diagnostics, tests).
     public nonisolated var bufferedOutputBytes: Int { queue.bufferedOutputBytes }
 
-    private func open(target: Target, size: CellSize, claimGeometry: Bool, snapshotVersion: UInt16?,
+    private func open(target: Target, size: CellSize?, claimGeometry: Bool, snapshotVersion: UInt16?,
                       localHistory: Bool, clientName: String,
                       device: TerminalSizingDevice?, outputFrames: Bool) async throws {
         let queue = queue
@@ -253,7 +253,7 @@ public actor TerminalAttachment: TerminalByteChannel {
             control.sizeGeneration = newest.generation
             queue.pushWithoutWaiting(.sizeState(newest, participant: participant))
         }
-        if claimGeometry {
+        if claimGeometry, self.surface != Self.unresolvedSurface {
             _ = try await DaemonConnection.perform(
                 SetClientSizingRequest(surface: self.surface, enabled: true, exclusive: true), on: transport)
         }

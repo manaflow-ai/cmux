@@ -47,10 +47,14 @@ struct TerminalKeyBar: View {
             // implemented it in cmux classic ios app cause it did it perfectly"): keys
             // dissolve over 24 pt as they reach the pinned keys, more the farther the row is
             // scrolled, and not at all at rest, drawn in the terminal's background over the
-            // dock's solid backing (`bottomBacking`). The trailing edge keeps iOS's soft scroll
-            // edge effect. `-cmux-mobile-keybar-offset POINTS` (DEBUG) starts it scrolled.
+            // dock's solid backing (`bottomBacking`). Customize Keys is pinned at the trailing
+            // end, so the trailing edge is the same fade mirrored (Aziz, 2026-12-04: "the scroll
+            // edge effect on the right side of the shortcuts scroll should have the exact same
+            // scroll edge effect"): keys dissolve into it as they dissolve into the leading
+            // pinned keys, full while keys lie past the edge, none at the row's end.
+            // `-cmux-mobile-keybar-offset POINTS|end` (DEBUG) starts it scrolled.
             .keyRowScrollEdges(background: Color(uiColor: model.hostTheme?.backgroundColor ?? CmuxMobileGhosttyApp.background),
-                               keyHeight: TerminalDockMetrics.keyRowHeight)
+                               keyHeight: TerminalDockMetrics.keyRowHeight, trailingFade: true)
             // Room above and below the 28 pt row for the glass's touch lift,
             // which the scroller would otherwise clip.
             .contentMargins(.vertical, KeyRowGlass.liftRoom, for: .scrollContent)
@@ -59,12 +63,21 @@ struct TerminalKeyBar: View {
             // pinned keys, so keys dissolve into the gap, not against a line
             // 4 pt short of them.
             .contentMargins(.leading, TerminalDockMetrics.keySpacing, for: .scrollContent)
+            // The gap before Customize Keys is the scroller's trailing inset, the mirror of the
+            // leading one: the scroller, and its trailing fade, run right up to the pinned key.
+            .contentMargins(.trailing, TerminalDockMetrics.keySpacing, for: .scrollContent)
             .frame(height: TerminalDockMetrics.keyRowHeight + 2 * KeyRowGlass.liftRoom)
-            // Pinned at the trailing end, as the leading keys are: the
-            // scroller's trailing edge (and its soft edge) meets it.
-            KeyBarCustomizeKey { customizing = true }
-                .padding(.leading, TerminalDockMetrics.keySpacing)
-                .padding(.trailing, TerminalDockMetrics.horizontalInset)
+            // Pinned at the trailing end, as the leading keys are: the scroller's trailing
+            // edge (and its fade) meets it. Drawn below the scroller in its own glass
+            // container, as the leading keys are (they come first): a Liquid Glass key lenses
+            // what is drawn under it, and drawn above, Customize Keys' leading rim took on the
+            // keys fading beside it (up to 4 luma darker with the band on, iPhone 16 Plus
+            // simulator, 2026-12-05) while the compose key's never changed.
+            GlassEffectContainer(spacing: 0) {
+                KeyBarCustomizeKey { customizing = true }
+                    .padding(.trailing, TerminalDockMetrics.horizontalInset)
+            }
+            .zIndex(-1)
         }
         .sheet(isPresented: $customizing) {
             // The row is always dark (it sits on the terminal); the sheet

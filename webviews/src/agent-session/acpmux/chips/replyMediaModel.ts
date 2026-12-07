@@ -105,7 +105,7 @@ export const webGranted = new Map<string, string>();
 /// How long a player may wait for data with nothing to show before it counts as failed: the native
 /// player's spinner never turns forever over a file that never streams (a granted URL whose ranges
 /// never come, a codec it reads the header of and then stalls on; Leo, 2026-11-22: two tiles that
-/// only spun under "WHAT THE FUCK IS THIS SITUATION MAN WITH THESE ATTACHMENTS!?").
+/// only spun under "What is this situation man with these attachments!?").
 export const PLAYBACK_STALL_MS = 15_000;
 
 /// Watches `video`, asked to play, for a wait that never ends: from now, and from every `waiting` or

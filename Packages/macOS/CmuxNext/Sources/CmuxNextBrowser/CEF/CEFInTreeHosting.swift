@@ -350,12 +350,29 @@ final class CEFInTreeHosting {
         return InTreePageFocus.holdsTheKeyboard(container, in: window)
     }
 
+    /// cmux took the page's focus away (`CEFTab.setFocused(false)`, Chromium's `SetFocus(false)`): the page's view gives
+    /// up its window's first responder too (CMUX-1256). In tree Chromium's focus follows that responder, and a page that
+    /// kept it with its focus gone never got it back: a grant finds the view holding the keyboard and skips
+    /// (``viewHasTheKeyboard(_:)``), the focus model sees the responder in the page and asks nothing, and a press in it
+    /// changes no responder, so `becomeFirstResponder` never focuses it. The page's own Chromium window did this before
+    /// in-tree pages: it lost the key, and the next press made it key again.
+    /// Only `browser`'s own view gives it up: the pane's other tabs share the container, and a blur of a hidden tab
+    /// never takes the keyboard from the shown one.
+    func resignKeyboard(browser: Int32) {
+        guard let container, let window = container.window, let responder = window.firstResponder as? NSView,
+              let view = calls?.contentView(browser) ?? (browser == self.browser ? page : nil),
+              view.isDescendant(of: container),
+              responder === view || responder.isDescendant(of: view) else { return }
+        _ = FocusRoute(.system, "cmux took an in-tree page's focus").moveKeyboard(in: window, to: nil)
+    }
+
     /// Whether `browser`'s main-frame view (its `RenderWidgetHostViewCocoa`) is in the container and has its window's
     /// keyboard.
     func viewHasTheKeyboard(_ browser: Int32) -> Bool {
         guard page != nil, let container, let window = container.window,
+              let responder = window.firstResponder as? NSView,
               let view = calls?.contentView(browser), view.isDescendant(of: container) else { return false }
-        return window.firstResponder === view
+        return responder.isDescendant(of: view)
     }
 
     /// Gives `browser`'s page the keyboard on cmux's behalf (`CEFTab.grantFocus`): Chromium's focus call and the move of
@@ -376,9 +393,13 @@ final class CEFInTreeHosting {
             focus()
             let route = FocusRoute(.person, "cmux grants an in-tree page the keyboard")
             if let view = calls.contentView(browser), view.isDescendant(of: container) {
-                return window.firstResponder === view || route.moveKeyboard(in: window, to: view)
+                // The move's own answer is not the outcome: a move made while AppKit adds the page's view (an attach's
+                // retry, inside `didAddSubview`) answers true and leaves the window its own first responder. Counted as a
+                // grant, it dropped the ask, and a popup's grant after its move found none (CEFInTreePopupFocusTests).
+                if !Self.keyboard(of: window, isIn: view) { _ = route.moveKeyboard(in: window, to: view) }
+                return Self.keyboard(of: window, isIn: view)
             }
-            if browser == self.browser, page.isDescendant(of: container), window.firstResponder !== page {
+            if browser == self.browser, page.isDescendant(of: container), !Self.keyboard(of: window, isIn: page) {
                 _ = route.moveKeyboard(in: window, to: page)
             }
             return false
@@ -394,9 +415,16 @@ final class CEFInTreeHosting {
         return InTreePages.shared.focus.granting(container) {
             focus()
             guard let target = contentView ?? page else { return false }
-            if window.firstResponder === target { return true }
-            return FocusRoute(.person, "cmux grants an in-tree page the keyboard").moveKeyboard(in: window, to: target)
+            if !Self.keyboard(of: window, isIn: target) {
+                _ = FocusRoute(.person, "cmux grants an in-tree page the keyboard").moveKeyboard(in: window, to: target)
+            }
+            return Self.keyboard(of: window, isIn: target)
         }
+    }
+
+    /// Whether `window`'s first responder is `view` or a view inside it.
+    private static func keyboard(of window: NSWindow, isIn view: NSView) -> Bool {
+        (window.firstResponder as? NSView)?.isDescendant(of: view) == true
     }
 }
 
