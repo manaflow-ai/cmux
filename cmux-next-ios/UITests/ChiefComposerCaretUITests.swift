@@ -172,7 +172,8 @@ final class ChiefComposerCaretUITests: XCTestCase {
     /// up and still for seconds; no send, paste, rotation or emoji keyboard just before. This test
     /// turns QuickType off and adds a second keyboard in Settings, then puts the draft in that state
     /// and around it each condition that could differ: the keyboard still moving, after a send,
-    /// after a paste, after a rotation, after the emoji keyboard, scrolled to the top and partway.
+    /// after a paste, after a rotation, after the emoji keyboard, scrolled to the top and partway,
+    /// a finger above the caret's line or sliding up from it, and his second jump's lead-up.
     /// Each ends with short holds on the caret (0.3 to 0.9 s: his edit menu came 0.8 to 0.95 s
     /// after the jump) and a sampled wait; the app's per-frame trace also gives the caret during
     /// each hold (`T58 HOLD`). Run on the iPhone 17 Pro Max, the iPhone 16 Plus and the iPhone Duo.
@@ -193,6 +194,28 @@ final class ChiefComposerCaretUITests: XCTestCase {
         }
         run.tapLineStart(1, "a tap on the caret (edit menu)")
         run.watch(3, "after a tap on the caret")
+
+        // Where his finger may have landed: the video shows no touches, and his caret went to the
+        // field's top edge. A hold above the caret's line (the field's top inset), on the field's
+        // top edge, just above the field, and a hold on the caret that slides up to the edge and
+        // past it.
+        for place in FingerPlace.allCases {
+            run.holdAt(place, 0.8, "a hold \(place.rawValue)")
+            run.watch(3, "after a hold \(place.rawValue)")
+            if !run.keyboard.exists { run.field.tap() }
+            run.tapLineStart(1, "the caret back at the start")
+        }
+
+        // His second jump came after a word selected by a double tap, a tap after the first word,
+        // the space bar as a trackpad back to the start and 2.4 s still.
+        run.doubleTapLastWord("before his second jump: a double tap on the line's last word")
+        run.tapAfterFirstWord("before his second jump: a tap after the first word")
+        run.spaceBarTrackpad(by: -120, "before his second jump: the space bar back to the start")
+        run.watch(2.4, "before his second jump: still")
+        run.tapLineStart(1, "his second jump: a tap on the caret")
+        run.watch(3, "after his second jump's tap")
+        run.holdOnCaret(0.8, "his second jump: a hold on the caret")
+        run.watch(3, "after his second jump's hold")
 
         run.dismissKeyboard("keyboard down")
         run.holdWhileTheKeyboardComesUp("a tap at the start, then a hold while the keyboard is still moving")
@@ -528,7 +551,7 @@ private final class Run {
         } else {
             b.press(forDuration: 0.05, thenDragTo: a, withVelocity: .slow, thenHoldForDuration: 0.3)
         }
-        check(name)
+        check(name, scrolledAway: true)
     }
 
     /// The probe's trace clock (`t=`), to find a stretch of the per-frame trace.
@@ -585,6 +608,51 @@ private final class Run {
         let t1 = traceTime()
         check(name, menuWait: 1.0)
         reportHold(name, from: t0, to: t1)
+    }
+
+    /// A 0.8 s hold at the caret's x somewhere above the caret's line, or on the caret sliding up.
+    func holdAt(_ place: FingerPlace, _ seconds: TimeInterval, _ name: String) {
+        let reading = stable(timeout: 3)
+        let caret = reading.numbers("cr") ?? reading.numbers("crm")
+        let x = (caret.flatMap { $0.count >= 3 ? $0[2] : nil } ?? field.frame.minX + 3) + 1
+        let caretMid = caret.map { ($0[0] + $0[1]) / 2 } ?? field.frame.midY
+        let textTop = reading.visible?.0 ?? field.frame.minY
+        let edge = reading.numbers("cv")?.first ?? field.frame.minY - 4
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        func at(_ y: CGFloat) -> XCUICoordinate { origin.withOffset(CGVector(dx: x, dy: y)) }
+        let t0 = traceTime()
+        switch place {
+        case .topInset: at(textTop + 3).press(forDuration: seconds)
+        case .topEdge: at(edge + 1).press(forDuration: seconds)
+        case .aboveField: at(edge - 6).press(forDuration: seconds)
+        case .slideToEdge:
+            at(caretMid).press(forDuration: seconds, thenDragTo: at(edge + 1), withVelocity: .slow, thenHoldForDuration: 0.3)
+        case .slidePastField:
+            at(caretMid).press(forDuration: seconds, thenDragTo: at(edge - 24), withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        let t1 = traceTime()
+        check(name, menuWait: 1.0)
+        reportHold(name, from: t0, to: t1)
+    }
+
+    /// A double tap near the right end of the first line: its last word selected.
+    func doubleTapLastWord(_ name: String) {
+        let reading = stable(timeout: 3)
+        let pitch = (reading.lineHeight ?? 22) + (reading.leading ?? 0)
+        let top = reading.visible?.0 ?? field.frame.minY
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: field.frame.maxX - 70, dy: top + 10 + 0.5 * pitch)).doubleTap()
+        check(name, menuWait: 1.0)
+    }
+
+    /// A tap after the first line's first word ("the").
+    func tapAfterFirstWord(_ name: String) {
+        let reading = stable(timeout: 3)
+        let pitch = (reading.lineHeight ?? 22) + (reading.leading ?? 0)
+        let top = reading.visible?.0 ?? field.frame.minY
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: field.frame.minX + 34, dy: top + 10 + 0.5 * pitch)).tap()
+        check(name, menuWait: 1.0)
     }
 
     /// The space bar held until the keyboard turns into a trackpad, then dragged `dx` points: the
@@ -815,7 +883,10 @@ private final class Run {
         return problems
     }
 
-    func check(_ name: String, menuWait: TimeInterval = 0.25) {
+    /// `scrolledAway`: the finger just scrolled the field, so the caret may sit on a line scrolled
+    /// out of view (UITextView keeps the selection where it was and clips the caret). There the
+    /// caret must still be drawn where UIKit lays it out, but it may be outside the visible text.
+    func check(_ name: String, menuWait: TimeInterval = 0.25, scrolledAway: Bool = false) {
         Thread.sleep(forTimeInterval: menuWait)
         let r = stable()
         var problems: [String] = []
@@ -831,7 +902,7 @@ private final class Run {
             }
         }
         if let visible = r.visible, r.focused {
-            for (label, caret) in [("drawn caret", r.drawnCaret), ("caret rect", r.caretRect)] {
+            for (label, caret) in [("drawn caret", r.drawnCaret), ("caret rect", r.caretRect)] where !scrolledAway {
                 guard let caret else { continue }
                 // A caret clipped by a point or more is visibly wrong; sub-point rounding (a
                 // scrolled field's 0.67 pt offset) is not.
@@ -840,6 +911,9 @@ private final class Run {
                                            label, caret.top, caret.bottom, visible.0, visible.1,
                                            max(0, visible.0 - caret.top), max(0, caret.bottom - visible.1)))
                 }
+            }
+            if scrolledAway, let caret = r.drawnCaret, caret.top < visible.0 - 1 || caret.bottom > visible.1 + 1 {
+                lag += " caretScrolledAway"
             }
             if let drawn = r.drawnCaret, let rect = r.caretRect, abs(drawn.top - rect.top) > 1.5 {
                 problems.append(String(format: "drawn caret at %.2f, %.2f pt from UIKit's caret rect at %.2f", drawn.top, drawn.top - rect.top, rect.top))
@@ -878,6 +952,15 @@ private final class Run {
             XCTFail("\(look) \(name): \(problems.joined(separator: "; "))\n\(r.summary)")
         }
     }
+}
+
+/// Where a hold lands in `Run.holdAt`, relative to the caret on the first line.
+private enum FingerPlace: String, CaseIterable {
+    case topInset = "on the field's top inset, above the caret's line"
+    case topEdge = "on the field's top edge"
+    case aboveField = "just above the field"
+    case slideToEdge = "on the caret, sliding up to the field's top edge"
+    case slidePastField = "on the caret, sliding up past the field"
 }
 
 /// One frame of the probe.
