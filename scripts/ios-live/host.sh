@@ -1272,7 +1272,7 @@ ensure_device() {
   if [[ -n "$model" ]]; then
     simctl delete unavailable >/dev/null 2>&1 || true  # this set only (simctl is --set "$sims")
     pick="$(device_pick)" || die "no iOS simulator runtime on this host (xcodebuild -downloadPlatform iOS)"
-    IFS=$'\t' read -r runtime dtype what <<<"$pick"
+    IFS=$'\t' read -r runtime dtype what < <(printf '%s\n' "$pick")
   fi
   # Every available device of this name, booted first: a runtime that comes back brings its old phone back beside the
   # one made while it was gone (cmux29 pair 1, 2026-12-07: CE16510A on iOS 27.2 again next to 1D4DD6FB on 27.0).
@@ -1284,7 +1284,7 @@ found = [(d.get("state") != "Booted", rt, d) for rt, devs in json.load(sys.stdin
 for _, rt, d in sorted(found, key=lambda f: f[0]):
     print("\x1f".join([d["udid"], rt, d.get("deviceTypeIdentifier", ""), d.get("state", "")]))' "$device_name")" \
     || die "simctl list devices failed; $device_name left as it is"
-  while IFS=$'\x1f' read -r u rt ty st; do [[ -n "$u" ]] && mine+=("$u"$'\t'"$rt"$'\t'"$ty"); done <<<"$rows"
+  while IFS=$'\x1f' read -r u rt ty st; do [[ -n "$u" ]] && mine+=("$u"$'\t'"$rt"$'\t'"$ty"); done < <(printf '%s\n' "$rows")
   udid=""
   if [[ -z "$model" ]]; then
     [[ ${#mine[@]} -eq 0 ]] || udid="${mine[0]%%$'\t'*}"
@@ -1292,7 +1292,7 @@ for _, rt, d in sorted(found, key=lambda f: f[0]):
     # The first that is device_pick's model on its runtime stays; every other of this name goes.
     for u in ${mine[@]+"${mine[@]}"}; do
       if [[ -z "$keep" && "${u#*$'\t'}" == "$runtime"$'\t'"$dtype" ]]; then keep="${u%%$'\t'*}"; continue; fi
-      IFS=$'\t' read -r u rt ty <<<"$u"
+      IFS=$'\t' read -r u rt ty < <(printf '%s\n' "$u")
       echo "ios-live: $device_name ($u) is ${ty##*.} on ${rt##*.}; deleting it for $what" >&2
       simctl shutdown "$u" >/dev/null 2>&1 || true
       simctl delete "$u" || die "could not delete $device_name ($u)"
@@ -1301,7 +1301,7 @@ for _, rt, d in sorted(found, key=lambda f: f[0]):
   fi
   if [[ -z "$udid" ]]; then
     [[ -n "$pick" ]] || { pick="$(device_pick)" || die "no iOS simulator runtime on this host (xcodebuild -downloadPlatform iOS)"; }
-    IFS=$'\t' read -r runtime dtype what <<<"$pick"
+    IFS=$'\t' read -r runtime dtype what < <(printf '%s\n' "$pick")
     udid="$(sim_create "$device_name" "$dtype" "$runtime")"
     echo "ios-live: made $device_name ($udid): $what" >&2
     [[ -z "$pooled" ]] || slim_device
@@ -1525,7 +1525,7 @@ app_running() {
     app_unknown="no app process, and the device's launchctl list $( ((rc == 124)) && echo "timed out after 20 s" || echo "failed (exit $rc)")"
     return 2
   fi
-  awk -v b="UIKitApplication:$bundle_id" 'index($3, b) == 1 && $1 ~ /^[0-9]+$/ { f = 1 } END { exit !f }' <<<"$listing"
+  awk -v b="UIKitApplication:$bundle_id" 'index($3, b) == 1 && $1 ~ /^[0-9]+$/ { f = 1 } END { exit !f }' < <(printf '%s\n' "$listing")
 }
 # device_tree: "PID RSS_KB" of this device's launchd_sim and everything under it (every process the
 # device runs). Matched by the device's UDID in launchd_sim's arguments, so never another device's.

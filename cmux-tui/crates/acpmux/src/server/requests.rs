@@ -3028,19 +3028,6 @@ async fn dispatch_method(
                 .await
                 .map_err(|e| RpcError::internal(format!("session search stopped: {e}")))?
         }
-        // What a chat said and did is its person's (C5): the local socket and the app only.
-        method::MUX_REVIEW_BRIEF => {
-            if !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
-                return Err(RpcError::method_not_found(method::MUX_REVIEW_BRIEF));
-            }
-            let s = hub.resolve(session_key(&params)?)?;
-            let root = params.get("root").and_then(Value::as_str).map(str::to_owned);
-            // A chat's first brief reads its log: off the runtime.
-            let hub = Arc::clone(hub);
-            tokio::task::spawn_blocking(move || hub.review_brief(&s, root.as_deref()))
-                .await
-                .map_err(|e| RpcError::internal(format!("review brief stopped: {e}")))?
-        }
         // Only the person writes the library: an agent's or a remote client's save could
         // replace a prompt the person types, or shadow one from `agentPane.savedPrompts`.
         method::MUX_PROMPTS_SAVE | method::MUX_PROMPTS_DELETE if !conn.is_person() => {
