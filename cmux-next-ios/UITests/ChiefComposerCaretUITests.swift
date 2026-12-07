@@ -770,6 +770,23 @@ private final class Run {
             .withOffset(CGVector(dx: frame.maxX - 4, dy: bottom - 14)).tap()
     }
 
+    /// A hold that lands on the transcript's last bubble, not on the composer, opens that bubble's
+    /// menu (Reply, Copy, Translate): the menu takes the keyboard down and hides the composer from
+    /// XCUITest. Not the composer's caret: noted, closed with a tap outside it, the keyboard back.
+    /// Returns whether a menu was open.
+    func closeBubbleMenu(_ name: String) -> Bool {
+        let copy = app.buttons["conversation.menu.doc.on.doc"]
+        guard copy.exists else { return false }
+        print("T58 NOTE \(look) | \(name): the gesture opened a transcript bubble's menu, not the composer's; closed")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        _ = copy.waitForNonExistence(timeout: 3)
+        if !keyboard.exists, field.waitForExistence(timeout: 3) {
+            field.tap()
+            _ = keyboard.waitForExistence(timeout: 5)
+        }
+        return true
+    }
+
     /// A drag down the transcript, as a person puts the keyboard away.
     func dismissKeyboard(_ name: String) {
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
@@ -931,10 +948,11 @@ private final class Run {
     /// caret must still be drawn where UIKit lays it out, but it may be outside the visible text.
     func check(_ name: String, menuWait: TimeInterval = 0.25, scrolledAway: Bool = false) {
         Thread.sleep(forTimeInterval: menuWait)
+        let bubbleMenu = closeBubbleMenu(name)
         let r = stable()
         var problems: [String] = []
         var keyboardTop = r.keyboardTop
-        var lag = ""
+        var lag = bubbleMenu ? " bubbleMenuClosed" : ""
         if placeholderMayLag, let placeholder = r.keyboardTop, let notified = r.dockTop {
             if abs(placeholder - notified) > 1 {
                 keyboardTop = notified
