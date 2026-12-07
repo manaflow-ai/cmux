@@ -233,11 +233,45 @@ fn the_raw_tree_carries_a_tab_attention_mark_until_it_clears() {
             .unwrap()
     };
     assert!(tree_tab(&mux)["attention"].is_null());
+    // What each `tab.update` tells subscribers: the tab's own `tab-changed`, carrying the mark as
+    // the tree has it, and no `tree-changed` (which makes a delta client read the whole tree).
+    let events = mux.subscribe();
+    let sent = |events: &crate::MuxEventReceiver| {
+        let (mut deltas, mut tree_changes) = (Vec::new(), 0);
+        for event in events.try_iter() {
+            match event {
+                crate::MuxEvent::TreeChanged => tree_changes += 1,
+                crate::MuxEvent::TreeDelta(delta) => deltas.push(delta),
+                _ => {}
+            }
+        }
+        (deltas, tree_changes)
+    };
     mutate(&mux, "tab.update", json!({"tab": tab, "attention": REASON}), "attention-tree-1");
     let marked = tree_tab(&mux);
     assert_eq!(marked["attention"]["reason"], REASON);
     assert!(marked["attention"]["at_ms"].as_u64().is_some_and(|at| at > 0));
     assert!(marked["attention"].get("request_id").is_none(), "the tree shows only what is drawn");
+    let (deltas, tree_changes) = sent(&events);
+    assert_eq!(tree_changes, 0, "an attention mark sent tree-changed");
+    assert_eq!(deltas.len(), 1, "an attention mark is one tab-changed: {deltas:?}");
+    assert_eq!(deltas[0].kind, crate::TreeDeltaKind::TabChanged);
+    assert_eq!(deltas[0].surface, Some(tabs[1]));
+    assert_eq!(deltas[0].entity["attention"]["reason"], REASON, "the delta carries the mark");
     mutate(&mux, "tab.update", json!({"tab": tab, "attention": null}), "attention-tree-2");
     assert!(tree_tab(&mux)["attention"].is_null());
+    let (deltas, tree_changes) = sent(&events);
+    assert_eq!(tree_changes, 0, "clearing an attention mark sent tree-changed");
+    assert_eq!(deltas.len(), 1, "a cleared mark is one tab-changed: {deltas:?}");
+    assert!(deltas[0].entity["attention"].is_null(), "the delta carries the cleared mark");
+    // Zoom, icon and the unread mark are no field of the tree: a commit of only those sends no
+    // tree event at all.
+    mutate(&mux, "tab.update", json!({"tab": tab, "icon": "🔥"}), "attention-tree-3");
+    mutate(&mux, "tab.update", json!({"tab": tab, "marked_unread": true}), "attention-tree-4");
+    let (deltas, tree_changes) = sent(&events);
+    assert_eq!(
+        (deltas.len(), tree_changes),
+        (0, 0),
+        "an icon or unread mark sent a tree event: {deltas:?}"
+    );
 }
