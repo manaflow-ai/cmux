@@ -4,7 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { setCloudPlanForTest, setCloudTeamsForTest } from "../cloudMachines";
+import { currentCloudPlan, refreshCloudMachines, setCloudPlanForTest, setCloudTeamsForTest } from "../cloudMachines";
 import type { CloudPlanView } from "../cloudPlans";
 import { translate } from "../i18n";
 import { settleReact } from "../../../../test/support/domTeardown";
@@ -86,6 +86,7 @@ async function settle() {
 async function openMenu(
   value: CloudOptionsState = {},
   plan: CloudPlanView = { state: "active", id: "next_plus", maxSize: "md" },
+  listReply?: unknown,
 ) {
   const container = installDom();
   setCloudTeamsForTest([
@@ -97,6 +98,7 @@ async function openMenu(
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const call = async (method: string, params: Record<string, unknown>) => {
     calls.push({ method, params });
+    if (method === "cloudMachine.list" && listReply !== undefined) return listReply;
     if (method === "cloud.snapshot.list")
       return { snapshots: [{ id: "snap_1", name: "nightly", createdAt: "2026-11-30T00:00:00Z" }] };
     return {};
@@ -385,4 +387,56 @@ test("a saved default the plan locks falls back to the app's default row", async
   await openMenu();
   await openSubmenu(translate("cloudOptions.size"));
   expect(defaultTagged()).toEqual(["sm"]);
+});
+
+// https://github.com/manaflow-ai/cmux/issues/76080 (Austin): the Max lock badges showed only some of the time. A
+// signed-in list reply whose plan read failed (`unknown`) replaced the plan the page had read, and `unknown` locks
+// nothing; and a menu opened before any plan was read waited for the next background read.
+const proPlan = { state: "active", id: "next_pro", max_size: "lg" };
+const listReply = (plan: unknown) => ({
+  signedIn: true,
+  loaded: true,
+  machines: [],
+  team: { id: "team_00000000000000000000", name: "Personal", personal: true },
+  teams: [
+    { id: "team_00000000000000000000", name: "Personal", personal: true },
+    { id: "acme", name: "Acme", personal: false },
+  ],
+  plan,
+});
+const expectMaxLocks = () => {
+  for (const size of ["xl", "2xl"]) {
+    expect(sizeRow(size).querySelector("[data-locked]")).not.toBeNull();
+    expect(sizeRow(size).querySelector("[data-plan-lock='next_max']")?.textContent).toBe("Max");
+  }
+  expect(sizeRow("lg").querySelector("[data-locked]")).toBeNull();
+};
+
+test("a later read that cannot say the plan keeps the plan's Max locks", async () => {
+  await openMenu({}, { state: "unknown", id: null, maxSize: null }, listReply(proPlan));
+  expect(currentCloudPlan()).toEqual({ state: "active", id: "next_pro", maxSize: "lg" });
+  // The app's next answer has no plan (its plan read failed): the page keeps Pro, so the locks stay.
+  await act(async () => refreshCloudMachines(async () => listReply({ state: "unknown", id: null, max_size: null })));
+  expect(currentCloudPlan()).toEqual({ state: "active", id: "next_pro", maxSize: "lg" });
+  await openSubmenu(translate("cloudOptions.size"));
+  expectMaxLocks();
+  // A signed-out answer still drops it.
+  await act(async () => refreshCloudMachines(async () => ({ signedIn: false, loaded: false, machines: [] })));
+  expect(currentCloudPlan().state).toBe("unknown");
+});
+
+test("opening the menu before the plan was read reads it, and the Max locks show in that menu", async () => {
+  const { calls } = await openMenu({}, { state: "unknown", id: null, maxSize: null }, listReply(proPlan));
+  expect(calls.filter((entry) => entry.method === "cloudMachine.list")).toEqual([
+    { method: "cloudMachine.list", params: {} },
+  ]);
+  await openSubmenu(translate("cloudOptions.size"));
+  expectMaxLocks();
+});
+
+test("opening the menu with the plan known reads nothing more", async () => {
+  const { calls } = await openMenu({}, { state: "active", id: "next_pro", maxSize: "lg" }, listReply(proPlan));
+  expect(calls.some((entry) => entry.method === "cloudMachine.list")).toBe(false);
+  await openSubmenu(translate("cloudOptions.size"));
+  expectMaxLocks();
 });

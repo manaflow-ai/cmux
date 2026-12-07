@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from "react";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
-import { useCloudPlan, useCloudTeams } from "../cloudMachines";
+import { cloudMachinesHost, refreshCloudMachines, useCloudPlan, useCloudTeams } from "../cloudMachines";
 import { openCloudEnvironment } from "../cloudEnvironment";
 import { environmentForStart } from "../cloudEnvironmentChoice";
 import { cloudCatalogHost } from "../cloudV2Catalog";
@@ -104,7 +104,18 @@ export function CloudOptionsMenu({
       data-fit-title-unit="cloudOptions"
       data-plan-locked={locked || undefined}
     >
-      <Menu open={open} onOpenChange={setOpen}>
+      <Menu
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          // The plan not read yet (or its read failed): read it now, so the size rows lock as the plan says while the
+          // menu is open rather than at the next background read (https://github.com/manaflow-ai/cmux/issues/76080).
+          if (next && plan.state === "unknown")
+            void refreshCloudMachines(
+              call === postNative ? cloudMachinesHost : (method, params) => call(method, params ?? {}),
+            );
+        }}
+      >
         <MenuButton
           className="acpmux-picker-button acpmux-cloud-options-trigger"
           label={name}

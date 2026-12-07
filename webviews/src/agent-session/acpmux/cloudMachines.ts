@@ -317,7 +317,15 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
   return call("cloudMachine.list", fresh ? { fresh: true } : {}).then(
     (reply) => {
       const signedIn = cloudSignedInFromReply(reply);
-      const plan = signedIn ? cloudPlanFromReply(reply) : UNKNOWN_PLAN;
+      const answered = signedIn ? cloudPlanFromReply(reply) : UNKNOWN_PLAN;
+      // A signed-in reply that cannot say the plan right now (the app's plan read failed or timed out, a cold start's
+      // kept list, Cloud v2's list without the app's answer) keeps the active plan this page already read: the account
+      // and team are the same (a team change resets the plan first), and an `unknown` here dropped the size menu's
+      // lock badges at random (https://github.com/manaflow-ai/cmux/issues/76080). A `none` is never kept: it gates.
+      const plan =
+        signedIn === true && answered.state === "unknown" && cloudPlan.state === "active" && current()
+          ? cloudPlan
+          : answered;
       if (current()) {
         const list = cloudMachinesFromReply(reply);
         publishAccount(signedIn);
@@ -329,7 +337,7 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
         publishHostDefaultSize(cloudDefaultSizeFromReply(reply));
         publishLastSeen(cloudLastSeenFromReply(reply));
         publish(list);
-        rereadUnknownPlan(call, signedIn === true && plan.state === "unknown");
+        rereadUnknownPlan(call, signedIn === true && answered.state === "unknown");
       }
       return plan;
     },
