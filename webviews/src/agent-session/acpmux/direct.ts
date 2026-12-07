@@ -2193,6 +2193,27 @@ export class AcpmuxDirectClient {
     this.host = { ...this.host, sessionId, newSession: false, sessionMustExist: true };
   }
 
+  /// Prewarmed tab adopts a new chat's seed (`acpmux-seed-adopt`, AgentPaneSeedAdopter.swift) as if
+  /// handshaken with it: no session yet, and its `session/new` takes the seed's folder, harness and
+  /// model, none of the New Tab page's (a seed without one starts with none).
+  seedNewChat(seed: { cwd?: string; harness?: string; model?: string }): void {
+    const {
+      cwd: _cwd,
+      harness: _harness,
+      model: _model,
+      sessionId: _session,
+      sessionMustExist: _must,
+      ...rest
+    } = this.host;
+    this.host = {
+      ...rest,
+      newSession: true,
+      ...(seed.cwd ? { cwd: seed.cwd } : {}),
+      ...(seed.harness ? { harness: seed.harness } : {}),
+      ...(seed.model ? { model: seed.model } : {}),
+    };
+  }
+
   /// Failed attach: tail leaves, pane says unreadable; `forget` also drops it here and on host.
   /// Unlisted chats keep it, drawn under why (`drawMissingTail`) (Leo, 2026-11-05: "how we're
   /// losing track of these things").
@@ -5579,10 +5600,15 @@ export class AcpmuxDirectClient {
     const route = this.newChatTrustRoute;
     return route ? route.peer : this.host.peer;
   }
-  private trustTarget(): { peer: string } | { sessionId: string } | Record<string, never> {
-    // Trust clicks stay with the shown chat.
-    if (this.selectedSessionId) return { sessionId: this.selectedSessionId };
+  private trustTarget(write = false): { peer?: string; sessionId?: string } {
     const peer = this.trustPeer;
+    if (this.selectedSessionId) {
+      if (write && peer) {
+        const id = this.summary?.sessionId;
+        return { sessionId: typeof id === "string" && id ? id : this.selectedSessionId, peer };
+      }
+      return { sessionId: this.selectedSessionId };
+    }
     return peer ? { peer } : {};
   }
 
@@ -5599,7 +5625,7 @@ export class AcpmuxDirectClient {
     return this.request("acp.trust.set", {
       cwd,
       level,
-      ...this.trustTarget(),
+      ...this.trustTarget(true),
     });
   }
 
