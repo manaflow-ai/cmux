@@ -108,7 +108,7 @@ import Testing
         #expect(record.steps.map(\.name) == ["machine.ensure", "machine.approve"], "\(record.steps)")
     }
 
-    @Test func anApprovedCreateStillPendingAfterTwoMinutesEndsStillPendingAndItsRetryGetsTheSameMachine() async throws {
+    @Test func anApprovedCreateStillPendingAfterTheConnectWaitEndsStillPendingAndItsRetryGetsTheSameMachine() async throws {
         let backend = Backend(), time = Time()
         let start = time.now
         backend.running = { true }
@@ -118,7 +118,7 @@ import Testing
         }
         #expect(approvals.answered == ["req_1"])
         let waited = time.now - start
-        #expect(waited >= .seconds(120) && waited < .seconds(130), "the same-key retries went on for \(waited)")
+        #expect(waited >= CloudStartSession.connectWait && waited < CloudStartSession.connectWait + .seconds(10), "the same-key retries went on for \(waited)")
         #expect(backend.machines.isEmpty)
         // The server finishes the machine; the person's Retry sends the same key and gets it.
         backend.running = { false }
