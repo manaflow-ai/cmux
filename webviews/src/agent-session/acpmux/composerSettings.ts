@@ -63,9 +63,6 @@
 // environment; no cmux.json key): on, a Cloud start names the environment Settings > Cloud > Default
 // Image picked (chatCloudEnvironment.ts). On by default, as the host's flag is: only the host's
 // `false` (CLOUD_ENVIRONMENTS_ENABLED=0 or false) turns it off, and every Cloud start runs on Auto.
-// `cloudLeaseOnOpen` is the launch flag CLOUD_LEASE_ON_OPEN (Swift AgentPaneCloudLeaseOnOpenFlag): on, a
-// composer that opens with Cloud already its target leases its machine at open (cloudComposeReservation.ts
-// `opened`). On by default, as the host's flag is: only the host's `false` (CLOUD_LEASE_ON_OPEN=0) turns it off.
 import { useSyncExternalStore } from "react";
 
 // `symbols`: one row of harness symbols atop the model picker, names on hover (Leo 2026-10-30: "honestly we had a pretty good thing going with teh symbols of the harneses at the top :("). Others stay as choices.
@@ -102,7 +99,6 @@ export type ComposerSettings = {
   composerPlaceholder: string;
   followUpMode: FollowUpMode;
   cloudEnvironments: boolean;
-  cloudLeaseOnOpen: boolean;
 };
 
 export const DEFAULT_COMPOSER: ComposerSettings = {
@@ -127,7 +123,6 @@ export const DEFAULT_COMPOSER: ComposerSettings = {
   composerPlaceholder: "",
   followUpMode: "steer",
   cloudEnvironments: true,
-  cloudLeaseOnOpen: true,
 };
 const KEYS = Object.keys(DEFAULT_COMPOSER) as (keyof ComposerSettings)[];
 type ComposerFlag =
@@ -140,8 +135,7 @@ type ComposerFlag =
   | "harnessSwitch"
   | "scrollToBottomOnSend"
   | "showMachineLoadWarnings"
-  | "cloudEnvironments"
-  | "cloudLeaseOnOpen";
+  | "cloudEnvironments";
 
 export function readComposerSettings(value: unknown): ComposerSettings {
   const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
@@ -177,7 +171,6 @@ export function readComposerSettings(value: unknown): ComposerSettings {
     emptyChatComposerPosition: raw.emptyChatComposerPosition === "center" ? "center" : "bottom",
     followUpMode: readFollowUpMode(raw.followUpMode),
     cloudEnvironments: flag("cloudEnvironments"),
-    cloudLeaseOnOpen: flag("cloudLeaseOnOpen"),
   };
 }
 

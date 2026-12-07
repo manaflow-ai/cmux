@@ -1,0 +1,232 @@
+//! T45: hostd marks a phone's daemon connection as a remote device's lane before any line of the
+//! phone's reaches the daemon. The daemon keeps incognito workspaces off remote devices
+//! (cmux-tui `incognito_remote.rs`) and judges each line when it reads it, but it runs
+//! `set-client-info` later, on the connection's queue; a phone that never sent `remote: true`, or
+//! whose next line was read before its `set-client-info` ran, was treated as the Mac's own view.
+//!
+//! The link, the `daemon` service and the Unix socket are real; only the daemon is fake. It holds
+//! its answer to the mark for a while and records when each line arrived.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use bytes::Bytes;
+use cmux_mobile_host::config::{AcpmuxTarget, ServiceConfig};
+use cmux_mobile_host::pairing::LinkAuth;
+use cmux_mobile_host::services::{Peer, REMOTE_MARK_ID, serve};
+use cmux_mobile_link::{Channel, ChannelEvent, Link, LinkConfig, Role};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::time::Instant;
+
+const MARK_HELD: Duration = Duration::from_millis(300);
+
+/// One accepted connection's lines, in order, each with when it arrived, and when the mark's
+/// answer went out.
+#[derive(Default)]
+struct Connection {
+    lines: Vec<(Value, Instant)>,
+    mark_answered: Option<Instant>,
+}
+
+type Seen = Arc<Mutex<Vec<Arc<Mutex<Connection>>>>>;
+
+/// The event the fake daemon writes in the same write as the mark's answer: it must reach the
+/// phone, so nothing hostd's reader buffered past the answer is lost.
+const AFTER_MARK_EVENT: &str = "t45-after-mark";
+
+/// A daemon that answers every request, holds the mark's answer for [`MARK_HELD`], and answers
+/// the mark with `ok: mark_ok`. Its reader records each line as it arrives, apart from the task
+/// that answers, so a line hostd sends before the mark's answer is seen before it.
+fn fake_daemon(listener: tokio::net::UnixListener, mark_ok: bool) -> (Seen, tokio::task::JoinHandle<()>) {
+    let seen: Seen = Arc::default();
+    let recorded = Arc::clone(&seen);
+    let task = tokio::spawn(async move {
+        let mut clients = tokio::task::JoinSet::new();
+        loop {
+            tokio::select! {
+                accepted = listener.accept() => {
+                    let (stream, _) = accepted.unwrap();
+                    let connection = Arc::new(Mutex::new(Connection::default()));
+                    recorded.lock().unwrap().push(Arc::clone(&connection));
+                    let (read, mut write) = stream.into_split();
+                    let (requests_tx, mut requests_rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
+                    let reading = Arc::clone(&connection);
+                    clients.spawn(async move {
+                        let mut lines = BufReader::new(read).lines();
+                        while let Ok(Some(line)) = lines.next_line().await {
+                            let request: Value = serde_json::from_str(&line).unwrap();
+                            reading.lock().unwrap().lines.push((request.clone(), Instant::now()));
+                            if requests_tx.send(request).is_err() {
+                                return;
+                            }
+                        }
+                    });
+                    clients.spawn(async move {
+                        while let Some(request) = requests_rx.recv().await {
+                            let mut answer = json!({"id": request["id"], "ok": true, "data": request});
+                            let mut out = String::new();
+                            if request["id"] == REMOTE_MARK_ID {
+                                tokio::time::sleep(MARK_HELD).await;
+                                answer["ok"] = json!(mark_ok);
+                                connection.lock().unwrap().mark_answered = Some(Instant::now());
+                                out = format!("{answer}\n{}\n", json!({"event": AFTER_MARK_EVENT}));
+                            }
+                            match request["cmd"].as_str() {
+                                Some("list-workspaces") => answer["data"] = json!({"registry_id": "t45", "workspaces": []}),
+                                Some("list-personal") => answer["data"] = json!({"groups": [], "workspaces": []}),
+                                _ if request["operation"] == "sidebar_layout.get" => answer["result"] = json!({"sections": []}),
+                                _ => {}
+                            }
+                            if out.is_empty() {
+                                out = format!("{answer}\n");
+                            }
+                            if write.write_all(out.as_bytes()).await.is_err() {
+                                return;
+                            }
+                        }
+                    });
+                }
+                _ = clients.join_next(), if !clients.is_empty() => {}
+            }
+        }
+    });
+    (seen, task)
+}
+
+struct Host {
+    phone: Link,
+    host: tokio::task::JoinHandle<()>,
+    daemon: tokio::task::JoinHandle<()>,
+    seen: Seen,
+    _sockets: tempfile::TempDir,
+}
+
+async fn host(mark_ok: bool) -> Host {
+    let sockets = tempfile::tempdir().unwrap();
+    let listener = tokio::net::UnixListener::bind(sockets.path().join("main.sock")).unwrap();
+    let (seen, daemon) = fake_daemon(listener, mark_ok);
+    let config = Arc::new(ServiceConfig {
+        tui_socket_dir: sockets.path().to_owned(),
+        default_session: "main".into(),
+        default_socket: None,
+        file_roots: vec![],
+        acpmux: AcpmuxTarget::Fixed { url: "ws://127.0.0.1:1/".into(), token: None },
+        pairing: None,
+        agent_tab_host: None,
+        uploads_dir: sockets.path().join("uploads"),
+        chief_socket: None,
+        browser: cmux_mobile_host::browser::BrowserConfig::new(None, 1),
+        surface: cmux_mobile_host::surface::SurfaceConfig::new(None, 1),
+    });
+    let (phone_stream, mac_stream) = tokio::io::duplex(64 * 1024);
+    let phone = Link::new(phone_stream, Role::Phone, LinkConfig::default(), None);
+    let mac = Link::new(mac_stream, Role::Mac, LinkConfig::default(), None);
+    let host = tokio::spawn(async move {
+        while let Some(incoming) = mac.accept().await {
+            serve(
+                Arc::clone(&config),
+                Peer {
+                    device_id: "t45-phone".into(),
+                    session_id: "t45-session".into(),
+                    video: None,
+                    session_exposure: None,
+                },
+                Arc::new(LinkAuth::default()),
+                incoming,
+            )
+            .await;
+        }
+    });
+    Host { phone, host, daemon, seen, _sockets: sockets }
+}
+
+impl Host {
+    /// The connection that carried the phone's request `id`.
+    fn connection_with(&self, id: &str) -> Option<Arc<Mutex<Connection>>> {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|connection| connection.lock().unwrap().lines.iter().any(|(line, _)| line["id"] == id))
+            .cloned()
+    }
+
+    async fn stop(self) {
+        self.phone.close("test complete");
+        self.host.abort();
+        self.daemon.abort();
+        let _ = self.host.await;
+        let _ = self.daemon.await;
+    }
+}
+
+async fn next_event(channel: &mut Channel) -> Option<ChannelEvent> {
+    tokio::time::timeout(Duration::from_secs(15), channel.recv()).await.expect("in time")
+}
+
+/// The phone's first line goes out with the channel; hostd's mark reaches the daemon first, with
+/// `remote: true` and the link's device id, and the phone's line follows only once the daemon
+/// answered the mark. The phone never sees the mark's answer, and it gets what the daemon wrote
+/// right behind that answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mark_reaches_the_daemon_and_is_answered_before_the_phones_first_line() {
+    let host = host(true).await;
+    let mut channel = host.phone.open("daemon", json!({})).await.unwrap();
+    channel.send(Bytes::from_static(b"{\"id\":\"p1\",\"cmd\":\"identify\"}\n")).await.unwrap();
+    let mut buffer = Vec::new();
+    let mut received = Vec::new();
+    while !(received.iter().any(|line: &Value| line["id"] == "p1")
+        && received.iter().any(|line: &Value| line["event"] == AFTER_MARK_EVENT))
+    {
+        if let Some(end) = buffer.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = buffer.drain(..=end).collect();
+            received.push(serde_json::from_slice::<Value>(&line).unwrap());
+            continue;
+        }
+        match next_event(&mut channel).await {
+            Some(ChannelEvent::Data(data)) => buffer.extend_from_slice(&data),
+            other => panic!(
+                "the daemon channel ended before the phone's answer and the event: {other:?} {received:?}"
+            ),
+        }
+    }
+    assert!(
+        received.iter().all(|line| line["id"] != REMOTE_MARK_ID),
+        "the mark's answer reached the phone: {received:?}"
+    );
+
+    let connection = host.connection_with("p1").expect("the phone's line reached the daemon");
+    let (lines, answered) = {
+        let connection = connection.lock().unwrap();
+        (connection.lines.clone(), connection.mark_answered)
+    };
+    assert_eq!(
+        lines[0].0,
+        json!({"cmd": "set-client-info", "id": REMOTE_MARK_ID, "remote": true, "device_id": "t45-phone"}),
+        "the connection's first line is hostd's remote mark"
+    );
+    let (_, phone_arrived) = lines.iter().find(|(line, _)| line["id"] == "p1").unwrap();
+    let answered = answered.expect("the mark was answered");
+    assert!(*phone_arrived >= answered, "the phone's line reached the daemon before the mark was answered");
+    channel.close("eof", "").await;
+    host.stop().await;
+}
+
+/// A daemon that refuses the mark gets no phone line: the channel closes `unavailable`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_mark_closes_the_channel_before_any_phone_line() {
+    let host = host(false).await;
+    let mut channel = host.phone.open("daemon", json!({})).await.unwrap();
+    channel.send(Bytes::from_static(b"{\"id\":\"p1\",\"cmd\":\"identify\"}\n")).await.unwrap();
+    let code = match next_event(&mut channel).await {
+        Some(ChannelEvent::Data(data)) => {
+            panic!("the phone got a daemon line: {}", String::from_utf8_lossy(&data))
+        }
+        Some(ChannelEvent::Closed(info)) => info.code,
+        None => "none".into(),
+    };
+    assert_eq!(code, "unavailable");
+    assert!(host.connection_with("p1").is_none(), "the phone's line reached a daemon that refused the mark");
+    host.stop().await;
+}

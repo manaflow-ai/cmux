@@ -365,7 +365,7 @@ def pull_request_event(action: str, base: str = "feat-cmux-next", label: str | N
     return event
 
 
-def gate_runs(event: dict) -> bool:
+def gate_runs(event: dict, controller_gate: str = "") -> bool:
     """Evaluates the fallback gate's `if` for a pull_request event (its operators only)."""
     text = docs.gate_condition().strip()[3:-2]
     text = re.sub(r"fromJSON\('([^']*)'\)", lambda m: repr(__import__("json").loads(m.group(1))), text)
@@ -376,6 +376,7 @@ def gate_runs(event: dict) -> bool:
         "github.event_name": repr("pull_request"),
         "github.event.action": repr(event["action"]),
         "github.event.label.name": repr((event.get("label") or {}).get("name")),
+        "vars.CI_CONTROLLER_DOCS_FALLBACK_GATE": repr(controller_gate),
     }
     for name, value in values.items():
         text = text.replace(name, value)

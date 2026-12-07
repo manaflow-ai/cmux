@@ -40,14 +40,15 @@ enum AgentPanePageHost {
         provider.onEdit = { [weak page] command in page?.performEdit(command.selector) }
         if let page { chatRows.watch(page) }
         // Inject `window.__cmuxNewTabContext` at document start for cold Chromium New Tab loads so the
-        // page renders immediately without a post-mount `newTab.context` round trip (guarded by
-        // sessionStorage so a later reload after becoming a chat never re-injects stale New Tab state).
+        // page renders immediately without a post-mount `newTab.context` round trip. Guarded by
+        // `sessionStorage.__cmuxBecameChat` (set only when transitioning to an actual chat session) so
+        // reloading an untouched New Tab keeps synchronous injection while reloading a chat never re-injects New Tab state.
         page?.initialDocumentScript = { [weak chatModel] in
             guard let model = chatModel, model.sessionId == nil, var newTab = model.newTab else { return nil }
             model.newTabSharedGeneration = nil
             newTab.start = model.startFolders.local(of: model)
             guard let json = model.newTabScriptValue(newTab, always: true) else { return nil }
-            return "try{if(!sessionStorage.getItem('__cmuxInitNT')){sessionStorage.setItem('__cmuxInitNT','1');window.__cmuxNewTabContext=\(json);}}catch(e){window.__cmuxNewTabContext=\(json);}"
+            return "try{if(!sessionStorage.getItem('__cmuxBecameChat')){window.__cmuxNewTabContext=\(json);}}catch(e){window.__cmuxNewTabContext=\(json);}"
         }
         // App health names a stuck chat by its tab's title and workspace.
         page?.healthTabKey = { [weak provider] in provider?.tabKey() }

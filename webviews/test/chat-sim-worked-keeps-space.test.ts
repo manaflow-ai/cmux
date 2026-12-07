@@ -1,6 +1,6 @@
 // Leo, 2026-11-22 21:37Z: "and then when i sent that message it was as if briefliy the worked for disappeared and
 // then reappeared and we just had this crazy flicker where it forgot it just folded and settled and then it acted
-// as if the turn was still going so clearly the lifecycle gets fucked but accounting for space for the worked
+// as if the turn was still going so clearly the lifecycle gets broken but accounting for space for the worked
 // for/working heading should always be there anyways so it disappearing means there's multiple problems".
 //
 // After a turn settles under its "Worked for", a prompt sent must not make the settled turn's heading vanish or
