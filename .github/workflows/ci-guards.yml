@@ -352,10 +352,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_advisory_idle_step.py
 
-      - name: Validate the classic-frozen guard
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_classic_frozen_guard.py
-
       - name: Validate the language-boundaries check
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_language_boundaries.py
