@@ -120,6 +120,31 @@ def alive(pid):
         return True
 
 
+def pty_holders(bundle_id):
+    """Each holder of the app `bundle_id` (`--owner <bundle id>:` on its command line): pid, its `ps` line, how many
+    PTYs it keeps open (distinct devices) and how many descriptors of them. An update must leave this the same: the
+    same holder, as many PTYs."""
+    out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True).stdout
+    commands = {}
+    for line in out.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2 and parts[0].isdigit() and f" --owner {bundle_id}:" in parts[1]:
+            commands[int(parts[0])] = parts[1]
+    if not commands:
+        return []
+    listed = subprocess.run(["lsof", "-nP", "-p", ",".join(map(str, commands))], capture_output=True, text=True).stdout
+    devices, fds = {}, {}
+    for line in listed.splitlines():
+        words = line.split()
+        # COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME: DEVICE is the PTY's major,minor.
+        if len(words) >= 9 and words[-1] == "/dev/ptmx" and words[1].isdigit():
+            pid = int(words[1])
+            devices.setdefault(pid, set()).add(words[5])
+            fds[pid] = fds.get(pid, 0) + 1
+    return [{"pid": pid, "ptys": len(devices.get(pid, ())), "fds": fds.get(pid, 0), "command": command}
+            for pid, command in sorted(commands.items())]
+
+
 class Terminal:
     """A counter in one terminal of the tag's cmux-tui session."""
 

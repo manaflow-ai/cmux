@@ -44,7 +44,7 @@ import threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from sessions import (Agent, Owned, Terminal, UnplacedTerminal, bundle_commit, patch_build_stamp,  # noqa: E402
-                      unplaced_survived, wait_path)
+                      pty_holders, unplaced_survived, wait_path)
 from tag_teardown import TagTeardown  # noqa: E402
 from state_wait import wait_stable  # noqa: E402
 
@@ -61,6 +61,16 @@ SPARKLE_TARBALL_SHA256 = "5cddb7695674ef7704268f38eccaee80e3accbf19e61c1689efff5
 RESTORED_MARKS = ["launch.first_window_frame_committed", "launch.launch_snapshot_shown",
                   "launch.daemon_connected", "launch.daemon_version_handoff", "launch.daemon_snapshot_loaded",
                   "launch.sidebar_rows_shown", "launch.first_terminal_content"]
+
+
+def same_file(a, b):
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+        while True:
+            x, y = fa.read(1 << 20), fb.read(1 << 20)
+            if x != y:
+                return False
+            if not x:
+                return True
 
 
 def log(*parts):
@@ -738,7 +748,13 @@ def main():
             result["v1_commit"], result["v2_commit"] = bundle_commit(v1), bundle_commit(v2)
             log("builds", result["v1_commit"], "->", result["v2_commit"])
             if result["v1_commit"] == result["v2_commit"]:
-                raise SystemExit("--v2-app is the same build as --app")
+                daemon = "Contents/Resources/bin/cmux-tui"
+                if same_file(os.path.join(v1, daemon), os.path.join(v2, daemon)):
+                    raise SystemExit("--v2-app is the same build as --app")
+                # Another daemon under the same build stamp (a dev builder stamps its source tree, not the
+                # commit): stamp v2's daemons apart, so the update takes the handoff a nightly update takes.
+                log("v2's daemon differs under the same build stamp; stamping it apart")
+                stamp_handoff = True
         if stamp_handoff:
             commit = bundle_commit(v2)
             bin2 = os.path.join(v2, "Contents/Resources/bin")
@@ -1066,6 +1082,8 @@ def main():
                 log("unplaced before install", json.dumps(result["unplaced_before_install"]))
                 if gone:
                     raise SystemExit(f"{len(gone)} unplaced terminals ended before the install: the attach did not keep them")
+            result["ptys_before_install"] = pty_holders(i1["CFBundleIdentifier"])
+            print("PTYS-BEFORE " + json.dumps(result["ptys_before_install"]), flush=True)
             result["busy_snapshot"] = rpc(sock, "debug.window_snapshot", {"path": os.path.join(out, "busy-before-install.png")})
             log("busy before install", json.dumps(result["busy_before_install"]))
         if a.readonly_install:
@@ -1166,6 +1184,11 @@ def main():
             result["terminal_survivals"] = [terminal.check(v1, click / 1000, relaunched, handoff=a.handoff)
                                             for terminal in terminals]
             remember_tag()  # the relaunched daemons run now
+            # The holder outlives the update: the same pid, as many PTYs as before the click.
+            result["ptys_after_relaunch"] = pty_holders(i1["CFBundleIdentifier"])
+            print("PTYS-AFTER " + json.dumps(result["ptys_after_relaunch"]), flush=True)
+            before = {(r["pid"], r["ptys"]) for r in result["ptys_before_install"]}
+            result["ptys_unchanged"] = bool(before) and before == {(r["pid"], r["ptys"]) for r in result["ptys_after_relaunch"]}
             result["agent_survivals"] = [agent.check(handoff=a.handoff) for agent in agents]
             # Keep the original single-session keys for existing receipt consumers.
             result["terminal_survival"] = result["terminal_survivals"][0]
