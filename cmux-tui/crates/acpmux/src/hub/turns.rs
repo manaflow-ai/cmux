@@ -266,7 +266,7 @@ impl Hub {
             && !super::subsession_guard::is_family_prompt(opts.provenance.as_ref())
             && !self.own_lane_report(session, opts.provenance.as_ref());
         // The person's own steer goes into any running turn, one another agent's message started
-        // too (Leo, 2026-11-05: "WHY THE FUCK ARE MY MESSAGES BEING QUEUED INSTEAD OF STEERING").
+        // too (Leo, 2026-11-05: "Why are my messages being queued instead of steering").
         let trigger = crate::prompt_provenance::is_trigger(opts.provenance.as_ref());
         let trigger_held = trigger || running.as_ref().is_some_and(|t| t.trigger);
         if steer
@@ -675,7 +675,7 @@ impl Hub {
         let mut shown = (shown_src, turn.masked_preview.clone());
         turn.trigger = trigger;
         // Its sender, set with the turn so no steer and no read sees the turn without it.
-        turn.device = run.full_access_device.clone().filter(|_| control == Control::Web);
+        turn.device = self.turn_device(control, run.full_access_device.as_deref());
         // A queued prompt was accepted when it was queued; any other is, once its checks pass.
         turn.accepted = waiting;
         // Before the turn shows: a Stop from then on fences its unwritten prompt (`cancel.rs`).
@@ -967,6 +967,9 @@ impl Hub {
         let (mut child, agent_sid) = match started {
             Ok(started) => started,
             Err(mut e) => {
+                // An agent that failed to start on the keychain or its preferences may be in a
+                // login that ended: that cause, not Sign in, is what the chat says.
+                Self::retype_if_login_ended(session, &mut e, false).await;
                 // A turn the shutdown settles writes no end of its own (`start_retry.rs`).
                 let failed = self.fail_unless_shutdown_settles(
                     session,

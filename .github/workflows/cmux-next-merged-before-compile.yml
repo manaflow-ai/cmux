@@ -34,7 +34,7 @@ jobs:
     # check starts only when a compile was late (need=true) or the read failed (need empty). vars.CI_POST_MERGE_LINUX_GATE=0
     # turns it off: check runs for every merge, as before. (tests/test_merged_before_compile.py Gate)
     if: ${{ (vars.CI_POST_MERGE_LINUX_GATE || '1') != '0' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 3
     permissions:
       checks: read

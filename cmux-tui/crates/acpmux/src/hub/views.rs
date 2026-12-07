@@ -1418,6 +1418,12 @@ impl Hub {
             // macOS: whether this daemon's agents can read the login keychain
             // (`daemon/login_session.rs`); absent elsewhere.
             "loginSession": daemon_login_session(),
+            // macOS: what the last health check after a failed turn found (`login_session::ended`):
+            // the ended login's sessions, `{ended: false}`, or null before any check. Never asked here.
+            "loginSessionEnded": daemon_login_session_ended(),
+            // macOS: the GUI login this daemon runs in (its audit session id), null for an ssh
+            // login. The app hands off a daemon whose GUI login is not the app's own.
+            "guiSession": daemon_gui_session(),
             "ownHome": crate::daemon::login_placement::own_home(
                 &crate::config::home(),
                 &crate::config::default_home()
@@ -1622,6 +1628,33 @@ fn daemon_login_session() -> Value {
     Value::Null
 }
 
+/// The audit session id of the GUI login this daemon runs in, current or ended; null for an ssh
+/// login, when it cannot be read, and off macOS. One `SessionGetInfo` call, no subprocess.
+fn daemon_gui_session() -> Value {
+    #[cfg(target_os = "macos")]
+    return crate::daemon::login_session::own_gui_session_id().map_or(Value::Null, |id| json!(id));
+    #[cfg(not(target_os = "macos"))]
+    Value::Null
+}
+
+/// `{"daemonSession", "loginSession", "checkedAtMs"}` when the last health check found this
+/// daemon's login ended, `{"ended": false, "checkedAtMs"}` when it found the login current,
+/// null before any check that could read both sessions, and off macOS.
+fn daemon_login_session_ended() -> Value {
+    #[cfg(target_os = "macos")]
+    return match crate::daemon::login_session::last_checked() {
+        Some(c) => match c.ended {
+            Some(e) => {
+                json!({"daemonSession": e.daemon, "loginSession": e.login, "checkedAtMs": c.at_ms})
+            }
+            None => json!({"ended": false, "checkedAtMs": c.at_ms}),
+        },
+        None => Value::Null,
+    };
+    #[cfg(not(target_os = "macos"))]
+    Value::Null
+}
+
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "views_time_breakdown_tests.rs"]
 mod time_breakdown_tests;
@@ -1660,7 +1693,7 @@ fn cloud_v2_agent_brand(model: &str) -> Option<&'static str> {
     ["claude", "codex"].into_iter().find(|known| *known == agent)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod cloud_v2_agent_icon_tests {
     use super::cloud_v2_agent_brand;
 

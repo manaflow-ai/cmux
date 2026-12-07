@@ -29,7 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 STUB_PY = ROOT / "tests/fixtures/model-stub/model_stub.py"
-JOURNEY_TS = ROOT / "scripts/cmux-next/cloud-journey.ts"
+CODEX_CONFIG = ROOT / "tests/fixtures/model-stub/codex_stub_config.py"
 GUEST_DIR = "/home/cmux/.cmux"
 STUB_FILE = f"{GUEST_DIR}/proof-model-stub.py"
 SCRIPT_FILE = f"{GUEST_DIR}/proof-model-stub.json"
@@ -113,11 +113,9 @@ def script(browser_url: str, marker: str, folder_file: str | None,
 
 
 def codex_config_program() -> str:
-    """cloud-journey.ts CODEX_STUB_CONFIG, read from there so the journey and the proof point Codex the same way."""
-    m = re.search(r"export const CODEX_STUB_CONFIG = String\.raw`(.*?)`;", JOURNEY_TS.read_text(encoding="utf-8"), re.S)
-    if not m:
-        raise RuntimeError("cloud-journey.ts has no CODEX_STUB_CONFIG")
-    return m.group(1)
+    """cloud-journey.ts CODEX_STUB_CONFIG: the program it reads (tests/fixtures/model-stub/codex_stub_config.py), so the
+    journey, the move matrix and the proof point Codex the same way."""
+    return CODEX_CONFIG.read_text(encoding="utf-8").rstrip()
 
 
 # cloud-journey.ts claudeStubSettingsProgram's effect: Claude Code's settings.json env points it at the stub (settings
@@ -187,6 +185,20 @@ def start_check_stub(home: str, wait_s: float = 15.0) -> tuple[subprocess.Popen 
     return None, "", f"the check stub wrote no port in {wait_s:.0f} s{stderr_tail()}"
 
 
+# The machine's daemon sets the start's team route and delivered login aside while this file names a loopback stub
+# (acpmux key_check.rs CI_MODEL_STUB_FILE, under CLAUDE_CHOICE_DIR; a test pins the two): the app picks the team
+# route itself for a team account, so without it both agents' made-up logins went to the Cloud service and to
+# ChatGPT (401, the stub logged no request) however settings.json and the `own` choice pointed.
+CI_MODEL_STUB_FILE = "ci-model-stub"
+
+
+def ci_marker_command(port: str) -> str:
+    """Shell that writes the CI model stub marker for PORT (a number, or "$port" expanded by the shell)."""
+    path = shlex.quote(CLAUDE_CHOICE_DIR + "/" + CI_MODEL_STUB_FILE)
+    return (f"mkdir -p {shlex.quote(CLAUDE_CHOICE_DIR)} && "
+            f"printf 'http://127.0.0.1:%s\\n' \"{port}\" > {path}")
+
+
 def install_command(claude: bool, nonce: str, turn: dict, claude_key: str = "") -> str:
     """One shell command for `cmux cloud exec`: write the stub and its script, start it on a free loopback port, check
     it answers with NONCE, and point the agent at it (Claude Code's settings.json ANTHROPIC_BASE_URL, or the journey's
@@ -214,8 +226,32 @@ def install_command(claude: bool, nonce: str, turn: dict, claude_key: str = "") 
         f"echo stub-down; tail -5 {q(LOG_FILE + '.out')}; exit 1; fi; "
         f"python3 {q(GUEST_DIR + '/proof-model-stub-point.py')} \"$port\""
         f"{' ' + q(claude_key) if claude and claude_key else ''}; "
+        f"{ci_marker_command('$port')}; "
         f"echo \"stub-ready $port\""
     )
+
+
+def keep_command(port: str, claude_key: str = "") -> str:
+    """Run right before the start: "@@stub-kept" when settings.json still points Claude at the stub on PORT (and, with a
+    key, the `own` choice stays), else "@@stub-lost" with the file's inode and mtime, then the point program again.
+    cloud-journey.ts stubSettingsKeepProgram does the same for the journey (incident hosted#1677: on a warm machine
+    whose daemon restarted, settings.json lost the stub's base URL between the stub step and the start). The proof
+    had no such step: run 47475882771's turn went to the Cloud edge with the made-up login ("401 OAuth access token
+    is invalid") and the stub logged no request."""
+    q = shlex.quote
+    settings = "/home/cmux/.claude/settings.json"
+    check = ("import json,sys; c=json.load(open(sys.argv[1])); "
+             "sys.exit(0 if (c.get('env') or {}).get('ANTHROPIC_BASE_URL') == 'http://127.0.0.1:' + sys.argv[2] else 1)")
+    own = f" && grep -qx own {q(CLAUDE_CHOICE_DIR + '/claude')} 2>/dev/null" if claude_key else ""
+    return (f"if python3 -I -c {q(check)} {q(settings)} {q(port)} 2>/dev/null{own}; then echo @@stub-kept; "
+            f"else echo \"@@stub-lost settings.json $(stat -c '%i %Y' {q(settings)} 2>/dev/null || echo missing)\"; "
+            f"python3 {q(GUEST_DIR + '/proof-model-stub-point.py')} {q(port)}"
+            f"{' ' + q(claude_key) if claude_key else ''}; fi")
+
+
+def kept(stdout: str) -> bool:
+    """keep_command's output: the stub was still named, or was lost and pointed back."""
+    return "@@stub-kept" in stdout or ("@@stub-lost" in stdout and "settings.json base URL: " in stdout)
 
 
 LOG_COMMAND = f"cat {shlex.quote(LOG_FILE)} 2>/dev/null; true"

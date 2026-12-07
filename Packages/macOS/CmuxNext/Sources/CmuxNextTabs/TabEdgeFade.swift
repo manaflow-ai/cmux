@@ -10,6 +10,10 @@ import QuartzCore
     let mask = CAGradientLayer()
     /// Edges whose fade is shown or fading in (`update`).
     private(set) var edges: (leading: Bool, trailing: Bool) = (false, false)
+    /// The strip starts after a field in its row (``PaneTabRowFieldRow/followsField(_:)``).
+    private var followsField: Bool { strip.map { PaneTabRowFieldRow.followsField($0) } ?? false }
+    /// What the strip keeps before a tab it brings into view at its leading edge; nil: the fade's length.
+    var leadingMargin: CGFloat? { followsField ? 0 : nil }
     private var generation = 0
 
     init(strip: TabStripView) {
@@ -29,11 +33,15 @@ import QuartzCore
         guard let strip else { return }
         let fadeMask = mask, tabsClip = strip.tabsClip
         let width = strip.viewportWidth
-        let edges = width > 0
+        var edges = width > 0
             ? TabScrollMath.fadedEdges(offset: strip.scrollOffset, contentWidth: strip.result.contentWidth, viewportWidth: width)
             : (leading: false, trailing: false)
         // The leading fade starts after the fixed pinned band, which never fades.
         let band = min(strip.scrollMapping.band, width)
+        // After a field, a tab that starts at the edge is whole: the fade would dim it and soften no cut.
+        if followsField, edges.leading, strip.result.slots.contains(where: { (band == 0 || !$0.isPinned) && abs($0.x - band - strip.scrollOffset) < 0.5 }) {
+            edges.leading = false
+        }
         let fade = min(strip.metrics.scrollFadeWidth, max(0, width - band) / 2) / max(width, 1)
         let start = band / max(width, 1)
         fadeMask.frame = tabsClip.bounds

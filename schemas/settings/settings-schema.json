@@ -723,6 +723,7 @@
               "tabs.plusButton",
               "tabs.barPosition",
               "browser.toolbarPosition",
+              "browser.addressBarLayout",
               "tabs.barOrder",
               "appearance.metrics.tabFontSize",
               "appearance.metrics.tabStripHeight",
@@ -1489,8 +1490,7 @@
               "agentPane.scrollToBottomOnSend",
               "agentPane.followUpMode",
               "agentPane.display.ownHarnessUpdatesOnly",
-              "agentPane.display.queueing",
-              "agentPane.display.promptCoach"
+              "agentPane.display.queueing"
             ],
             "title" : {
               "key" : "settings.pageGroup.messageBox",
@@ -1941,13 +1941,36 @@
         "id" : "cloud",
         "lead" : [
           "cloudModels",
-          "cloudEnvironments",
+          "environmentVault",
           "cloudCompute"
         ],
         "symbol" : "cloud",
         "title" : {
           "key" : "settings.category.cloud",
           "text" : "Cloud"
+        },
+        "trail" : [
+
+        ]
+      },
+      {
+        "actions" : [
+
+        ],
+        "aliases" : [
+
+        ],
+        "groups" : [
+
+        ],
+        "id" : "projects",
+        "lead" : [
+          "cloudEnvironments"
+        ],
+        "symbol" : "folder",
+        "title" : {
+          "key" : "settings.category.projects",
+          "text" : "Projects & Setup"
         },
         "trail" : [
 
@@ -2252,7 +2275,9 @@
             "rows" : [
               "mobile.allowIPhoneConnections",
               "mobile.siteDataHandoff",
+              "mobile.phoneFolderAccess",
               "mobile.autoApprovePhones",
+              "mobile.startFromPhone",
               "mobile.terminalSizing"
             ],
             "title" : {
@@ -2264,6 +2289,7 @@
             "key" : "settings.group.phone",
             "rows" : [
               "phone.keepAwake",
+              "phone.keepAwakeWhileConnected",
               "phone.cloudReplica",
               "phone.cloudDesktop"
             ],
@@ -2949,6 +2975,7 @@
           "chief",
           "models",
           "cloud",
+          "projects",
           "automations"
         ],
         "id" : "ai",
@@ -7338,6 +7365,160 @@
     },
     {
       "accepts" : [
+        "separate",
+        "compact"
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.addressBarLayout.separate",
+            "text" : "Separate"
+          },
+          "value" : "separate"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.addressBarLayout.compact",
+            "text" : "Compact"
+          },
+          "value" : "compact"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "separate",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.tabs",
+        "text" : "Tabs"
+      },
+      "help" : {
+        "key" : "settings.browser.addressBarLayout.help",
+        "text" : "Separate gives the search bar its own row. Compact puts it in the tab bar, before the tabs."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "browser.addressBarLayout",
+      "keywords" : [
+        "omnibar",
+        "address bar",
+        "url bar",
+        "browser",
+        "tab row",
+        "tabs",
+        "compact",
+        "separate",
+        "layout"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "browser",
+        "addressBarLayout"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "general",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:browser.addressBarLayout"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.browser.addressBarLayout",
+        "text" : "Search Bar Layout"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
         "aboveToolbar",
         "belowToolbar"
       ],
@@ -9042,7 +9223,7 @@
       },
       "help" : {
         "key" : "settings.tabs.verticalTabs.help",
-        "text" : "Tabs in a list beside the panes. A tab bar's menu changes one workspace."
+        "text" : "Tabs in a list beside the panes, in every workspace."
       },
       "kept_on_reset_all" : false,
       "key" : "tabs.verticalTabs",
@@ -18033,6 +18214,141 @@
         true,
         false
       ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.phone",
+        "text" : "Phone Access"
+      },
+      "help" : {
+        "key" : "settings.phone.keepAwakeWhileConnected.help",
+        "text" : "Also on battery, while a phone is connected and for two minutes after. Closing the lid still puts the Mac to sleep."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "phone.keepAwakeWhileConnected",
+      "keywords" : [
+        "sleep",
+        "awake",
+        "iphone",
+        "phone",
+        "mobile",
+        "battery",
+        "connected",
+        "power"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "phone",
+        "keepAwakeWhileConnected"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "machines",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:phone.keepAwakeWhileConnected"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.phone.keepAwakeWhileConnected",
+        "text" : "Stay Awake While a Phone Is Connected"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
       "agent_refusal" : "privacy",
       "agent_settable" : false,
       "consumers" : [
@@ -19578,157 +19894,6 @@
       "title" : {
         "key" : "settings.cloud.defaultMachineSize",
         "text" : "Default Machine Size"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        "v1",
-        "v2"
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : true,
-      "choices" : [
-        {
-          "title" : {
-            "key" : null,
-            "text" : "Cloud"
-          },
-          "value" : "v1"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.cloudBackendV2",
-            "text" : "Cloud v2 (Experimental)"
-          },
-          "value" : "v2"
-        }
-      ],
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : "v1",
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.cloudWorkspaces",
-        "text" : "Cloud Workspaces"
-      },
-      "help" : {
-        "key" : "settings.cloud.backend.help",
-        "text" : "Which Cloud new Cloud chats start on. Cloud v2 is experimental."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "cloud.backend",
-      "keywords" : [
-        "cloud",
-        "backend",
-        "v2",
-        "experimental",
-        "bridge",
-        "control plane"
-      ],
-      "kind" : "choice",
-      "page_hidden" : true,
-      "path" : [
-        "cloud",
-        "backend"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "__not_a_choice__",
-        1,
-        true
-      ],
-      "section" : "machines",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "options",
-          "offered" : true,
-          "operations" : [
-
-          ],
-          "reason" : null,
-          "row" : "setting:cloud.backend"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.cloud.backend",
-        "text" : "Cloud Backend"
       },
       "validation" : "portable"
     },
@@ -24162,7 +24327,7 @@
       },
       "help" : {
         "key" : "settings.mobile.allowIPhoneConnections.help",
-        "text" : "The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once."
+        "text" : "The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once."
       },
       "kept_on_reset_all" : false,
       "key" : "mobile.allowIPhoneConnections",
@@ -24289,7 +24454,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : false,
+      "default" : true,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.mobile",
@@ -24428,6 +24593,142 @@
       "consumers" : [
         "cmux-next"
       ],
+      "default" : true,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.mobile",
+        "text" : "iPhone"
+      },
+      "help" : {
+        "key" : "settings.mobile.phoneFolderAccess.help",
+        "text" : "After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "mobile.phoneFolderAccess",
+      "keywords" : [
+        "iphone",
+        "phone",
+        "mobile",
+        "folders",
+        "files",
+        "browse"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "mobile",
+        "phoneFolderAccess"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "accounts",
+      "summary" : {
+        "key" : "settings.mobile.phoneFolderAccess.summary",
+        "text" : "iPhones can browse this Mac's folders"
+      },
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:mobile.phoneFolderAccess"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.mobile.phoneFolderAccess",
+        "text" : "Let iPhones Browse Folders"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
       "default" : false,
       "default_label" : null,
       "group" : {
@@ -24552,6 +24853,147 @@
       "title" : {
         "key" : "settings.mobile.autoApprovePhones",
         "text" : "Approve Phone Requests Automatically"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : true,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.mobile",
+        "text" : "iPhone"
+      },
+      "help" : {
+        "key" : "settings.mobile.startFromPhone.help",
+        "text" : "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "mobile.startFromPhone",
+      "keywords" : [
+        "iphone",
+        "phone",
+        "mobile",
+        "start",
+        "launch",
+        "open",
+        "quit",
+        "login",
+        "restart",
+        "background",
+        "standby"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "mobile",
+        "startFromPhone"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "accounts",
+      "summary" : {
+        "key" : "settings.mobile.startFromPhone.summary",
+        "text" : "Paired phones can start cmux when it isn't open"
+      },
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:mobile.startFromPhone"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.mobile.startFromPhone",
+        "text" : "Let Your Phone Start cmux"
       },
       "validation" : "portable"
     },
@@ -76600,147 +77042,6 @@
     },
     {
       "accepts" : [
-        true,
-        false
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : true,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : true,
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.agentChat",
-        "text" : "Agent Chat"
-      },
-      "help" : {
-        "key" : "settings.agentPane.display.promptCoach.help",
-        "text" : "After a chat with many corrections, shows a better first prompt."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "agentPane.display.promptCoach",
-      "keywords" : [
-        "agent",
-        "chat",
-        "acp",
-        "prompt",
-        "coach",
-        "rewrite",
-        "corrections",
-        "tips",
-        "one shot",
-        "first prompt",
-        "copy"
-      ],
-      "kind" : "toggle",
-      "page_hidden" : false,
-      "path" : [
-        "agentPane",
-        "display",
-        "promptCoach"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "true",
-        1,
-        null
-      ],
-      "section" : "appearance",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "toggle",
-          "offered" : true,
-          "operations" : [
-            "palette.toggleSetting"
-          ],
-          "reason" : null,
-          "row" : "setting:agentPane.display.promptCoach"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.agentPane.display.promptCoach",
-        "text" : "Prompt Coach"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
         "thinking",
         "rotate",
         "custom"
@@ -94562,6 +94863,7 @@
     },
     {
       "accepts" : [
+        "glass",
         "dot",
         "leftRail",
         "fill"
@@ -94569,6 +94871,13 @@
       "agent_refusal" : null,
       "agent_settable" : true,
       "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.workspaceColorGlass",
+            "text" : "Glass Tint"
+          },
+          "value" : "glass"
+        },
         {
           "title" : {
             "key" : "settings.choice.workspaceColorDot",
@@ -94594,7 +94903,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : "leftRail",
+      "default" : "glass",
       "default_label" : null,
       "group" : {
         "key" : "settings.group.sidebar",
@@ -94616,6 +94925,7 @@
         "row",
         "background",
         "rail",
+        "glass",
         "bar",
         "dot",
         "highlight",

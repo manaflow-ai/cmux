@@ -788,52 +788,6 @@
           }
         },
         {
-          "key": "cloud.backend",
-          "name": "backend",
-          "note": "Which Cloud a new Cloud chat starts on: `v1` (the default: cloud.startChat, as always) or `v2` (experimental: the TypeScript Cloud in cloud-ts/, through its bridge harness). The agent daemon reads it: with `v2` it offers the `cloud-v2` bridge as a built-in harness (cmux-tui acpmux config/discover.rs `add_cloud_v2`), and the chat page starts a Cloud pick on that harness when the catalog lists it (webviews acpmux cloudV2.ts). `CMUX_CLOUD_V2=1` or `0` in the daemon's environment overrides it; `CMUX_CLOUD_V2_URL` and `CMUX_CLOUD_V2_TOKEN` name the control plane and a token (with none, the bridge signs in as the cmux account). With `v1` nothing of v2 runs.",
-          "title": {
-            "key": "settings.cloud.backend",
-            "text": "Cloud Backend"
-          },
-          "help": {
-            "key": "settings.cloud.backend.help",
-            "text": "Which Cloud new Cloud chats start on. Cloud v2 is experimental."
-          },
-          "kind": "choice",
-          "choices": [
-            {
-              "value": "v1",
-              "title": {
-                "key": null,
-                "text": "Cloud"
-              },
-              "note": "The Cloud every chat uses today."
-            },
-            {
-              "value": "v2",
-              "title": {
-                "key": "settings.choice.cloudBackendV2",
-                "text": "Cloud v2 (Experimental)"
-              },
-              "note": "The TypeScript Cloud (cloud-ts/), through the cloud-v2 bridge harness."
-            }
-          ],
-          "default": "v1",
-          "page_hidden": "Experimental: the palette, the CLI and MCP set it; the Cloud settings page does not offer it until Cloud v2 ships.",
-          "palette_shown": true,
-          "keywords": [
-            "cloud",
-            "backend",
-            "v2",
-            "experimental",
-            "bridge",
-            "control plane"
-          ],
-          "swift_enum": {
-            "name": "CloudBackend"
-          }
-        },
-        {
           "key": "cloud.agentsStartWithoutAsking",
           "title": {
             "key": "settings.cloud.agentsStartWithoutAsking",
@@ -1084,7 +1038,7 @@
           },
           "help": {
             "key": "settings.mobile.allowIPhoneConnections.help",
-            "text": "The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once."
+            "text": "The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once."
           },
           "summary": {
             "key": "settings.mobile.allowIPhoneConnections.summary",
@@ -1102,6 +1056,7 @@
         },
         {
           "key": "mobile.siteDataHandoff",
+          "note": "On by default (T45, Aziz 2026-12-06: a phone the person approved does what the Mac does, \"everything should be allowed by default\"). An explicit false in cmux-next.json or from MDM still turns it off.",
           "title": {
             "key": "settings.mobile.siteDataHandoff",
             "text": "Share Cookies and Site Data on iPhone"
@@ -1115,7 +1070,7 @@
             "text": "Shares cookies and site storage when opening on iPhone"
           },
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "keywords": [
             "iphone",
             "phone",
@@ -1126,6 +1081,31 @@
             "site data",
             "storage",
             "handoff"
+          ]
+        },
+        {
+          "key": "mobile.phoneFolderAccess",
+          "title": {
+            "key": "settings.mobile.phoneFolderAccess",
+            "text": "Let iPhones Browse Folders"
+          },
+          "help": {
+            "key": "settings.mobile.phoneFolderAccess.help",
+            "text": "After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones."
+          },
+          "summary": {
+            "key": "settings.mobile.phoneFolderAccess.summary",
+            "text": "iPhones can browse this Mac's folders"
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "iphone",
+            "phone",
+            "mobile",
+            "folders",
+            "files",
+            "browse"
           ]
         },
         {
@@ -1152,6 +1132,37 @@
             "allow",
             "pair",
             "automatic"
+          ]
+        },
+        {
+          "key": "mobile.startFromPhone",
+          "note": "Starting cmux from a phone (mac-standby-v1, cmux-next-ios/PROTOCOL.md and SECURITY.md \"Starting cmux from a phone\"; decided by Aziz, iOS owner, 2026-12-04). On, with Allow iPhone Connections and a signed-in account: the app registers its login item (MobileStandbyAgent, Contents/Library/LaunchAgents/com.cmux.mobile-standby.plist, which runs the bundled cmux-mobile-host standby) and hostd makes a standby key and standby.json. The helper keeps this Mac listed for paired phones after the app quits and after login, holds no account credential, and starts the app hidden (open -g -j) for a paired phone's signed request. Off: the login item is removed and both files deleted. It cannot wake a sleeping Mac. On by default (T45, Aziz 2026-12-06: \"everything should be allowed by default\"); an explicit false in cmux-next.json or from MDM keeps it off.",
+          "title": {
+            "key": "settings.mobile.startFromPhone",
+            "text": "Let Your Phone Start cmux"
+          },
+          "help": {
+            "key": "settings.mobile.startFromPhone.help",
+            "text": "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep."
+          },
+          "summary": {
+            "key": "settings.mobile.startFromPhone.summary",
+            "text": "Paired phones can start cmux when it isn't open"
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "iphone",
+            "phone",
+            "mobile",
+            "start",
+            "launch",
+            "open",
+            "quit",
+            "login",
+            "restart",
+            "background",
+            "standby"
           ]
         },
         {

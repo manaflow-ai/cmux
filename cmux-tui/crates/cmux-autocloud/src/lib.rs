@@ -53,8 +53,11 @@ enum Cmd {
 
 #[derive(Args, Clone)]
 struct ChatArgs {
-    /// An AutoCloud machine, over the Cloud carrier (needs `login`). Signed in and with no target,
-    /// the chat goes to your AutoCloud machine anyway, starting one when there is none.
+    /// An AutoCloud machine, over the Cloud carrier (needs `cmux autocloud login`, its own sign-in:
+    /// `cmux login` does not carry over). Signed in that way and with no target, the chat goes to
+    /// your AutoCloud machine anyway, starting one when there is none (in builds where Cloud v1 is
+    /// off, it says AutoCloud is not available); not signed in, it stays on this machine and says
+    /// why.
     #[arg(long, conflicts_with_all = ["host", "via", "new_machine", "local"])]
     machine: Option<String>,
     /// Start a new AutoCloud machine for this chat (needs `login`).
@@ -318,15 +321,19 @@ async fn chat(mut args: ChatArgs) -> Result<()> {
         && args.beside.is_empty()
         && !args.local;
     let saved = login::load();
+    let kill_switch = std::env::var(start::KILL_SWITCH).ok();
     let wants_cloud = args.new_machine
-        || (untargeted
-            && start::on_by_default(
-                std::env::var(start::KILL_SWITCH).ok().as_deref(),
-                saved.is_some(),
-            ));
+        || (untargeted && start::on_by_default(kill_switch.as_deref(), saved.is_some()));
+    // The default is AutoCloud: a chat with no target that stays here says why and the fix.
+    let local_note = (untargeted && !wants_cloud)
+        .then(|| start::local_note(kill_switch.as_deref(), saved.is_some()))
+        .flatten();
+    if let Some(note) = &local_note {
+        eprintln!("{note}");
+    }
     if wants_cloud {
         let Some(session) = &saved else {
-            bail!("not signed in: run `cmux-autocloud login` first");
+            bail!("not signed in: run `cmux autocloud login` first");
         };
         let id = start::ensure_machine(
             &start::api_base(&args.api),
@@ -379,6 +386,12 @@ async fn chat(mut args: ChatArgs) -> Result<()> {
         next_prompt: 0,
     };
     app.readiness.advance(Phase::SignedIn);
+    if let Some(note) = local_note
+        && !plain
+    {
+        // The full-screen view covers stderr: the note is the transcript's first line too.
+        app.transcript.items.push(transcript::Item::Note(note));
+    }
 
     let (tx, mut rx) = mpsc::unbounded_channel::<AppEvent>();
     let ctx = Ctx {

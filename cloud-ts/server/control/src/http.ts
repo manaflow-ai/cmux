@@ -2,11 +2,15 @@ import type { CreateThreadRequest, MachineSize, Principal, PromptPart } from "@c
 import type { Control } from "./control.ts";
 import { visibleTo } from "./control.ts";
 import type { FeatureCtx, RouteHandler, RouteRequest, Routes } from "./features/types.ts";
+import { Refused, refusalFields } from "./refusal.ts";
 
 // Runtime-neutral HTTP layer: a route table and a dispatcher that take a Request and give a
 // Response. Bun.serve (server.ts) and a Worker's fetch both call `dispatch`.
 
 const json = (v: unknown, status = 200) => Response.json(v, { status });
+/** An error's answer: a refusal (refusal.ts) keeps its code, details and status; any other error is `status`. */
+const failed = (e: unknown, status: number) =>
+  e instanceof Refused ? json({ error: e.message, ...refusalFields(e) }, e.status) : json({ error: (e as Error).message }, status);
 
 /** The built-in token auth: CLOUD_TS_API_TOKEN as a bearer or ?token=; none set: local admin. */
 export function tokenAuth(req: Request, apiToken: string | undefined): Principal | null {
@@ -38,7 +42,7 @@ export function coreRoutes(control: Control): Routes {
     "GET /v1/machines": (_r, rc) => json({ machines: control.listMachines(rc.principal) }),
     "POST /v1/machines": async (req, rc) => {
       const b = (await req.json().catch(() => ({}))) as { size?: MachineSize; name?: string };
-      const m = await control.createMachine({ size: b.size ?? "sm", name: b.name, teamId: rc.principal?.teamId ?? null });
+      const m = await control.createMachine({ size: b.size ?? "sm", name: b.name, teamId: rc.principal?.teamId ?? null, ownerId: rc.principal?.userId ?? null });
       return json({ machine: control.machineInfo(m) });
     },
     "GET /v1/machines/:id": (req, rc) => {
@@ -67,7 +71,7 @@ export function coreRoutes(control: Control): Routes {
           }
         }
       } catch (e) {
-        return json({ error: (e as Error).message }, 400);
+        return failed(e, 400);
       }
       // Not an action this server has: answer as any unknown route does (plain text), so a client
       // can tell a missing feature from a missing record.
@@ -101,13 +105,26 @@ export function coreRoutes(control: Control): Routes {
         const promptId = await control.prompt(t.id, b.text ?? "", { content: b.content, steer: b.steer });
         return json({ ok: true, promptId });
       } catch (e) {
-        return json({ error: (e as Error).message }, 400);
+        return failed(e, 400);
       }
+    },
+    // The person is writing this chat's next prompt: a sleeping machine is woken now. Answered at once.
+    "POST /v1/threads/:id/wake": (req, rc) => {
+      const t = control.getThread(req.params.id!);
+      if (!t || !visibleTo(rc.principal, t.teamId)) return json({ error: "not found" }, 404);
+      return json({ ok: true, ...control.wakeThread(t.id) });
     },
     "POST /v1/threads/:id/cancel": (req, rc) => {
       const t = control.getThread(req.params.id!);
       if (!t || !visibleTo(rc.principal, t.teamId)) return json({ error: "not found" }, 404);
       control.cancel(t.id);
+      return json({ ok: true });
+    },
+    // Removes the chat and its log; its machine stays. A chat that is starting or running is stopped first.
+    "DELETE /v1/threads/:id": (req, rc) => {
+      const t = control.getThread(req.params.id!);
+      if (!t || !visibleTo(rc.principal, t.teamId)) return json({ error: "not found" }, 404);
+      if (control.deleteThread(t.id) === "running") return json({ error: "the chat is running; stop it first", code: "chat_running" }, 409);
       return json({ ok: true });
     },
   };
@@ -163,13 +180,14 @@ export async function dispatch(
     const params = match(c, req.method, parts);
     if (!params) continue;
     const principal = await authenticate(control, req, apiToken);
-    if (!c.public && !principal) return json({ error: "unauthorized" }, 401);
+    // `not_signed_in`: the code the cmux app's Cloud start card offers Sign in for (protocol ext/plan.ts).
+    if (!c.public && !principal) return json({ error: "unauthorized", code: "not_signed_in" }, 401);
     const r = req as RouteRequest;
     Object.defineProperty(r, "params", { value: params, configurable: true });
     try {
       return await c.handler(r, { principal, url, setIdleTimeout: setIdleTimeout && ((s) => setIdleTimeout(req, s)) });
     } catch (e) {
-      return json({ error: (e as Error).message }, 500);
+      return failed(e, 500);
     }
   }
   return null;

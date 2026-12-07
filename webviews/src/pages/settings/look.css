@@ -121,8 +121,9 @@
       mask-image: none;
     }
 
-    /* Nested links sit inside the expanding group. The folder cutout belongs to top-level tabs. */
-    :root[data-settings-look="refined"]:not([data-settings-folder-tab="pill"]) .settings .sidebar-scroll-viewport:not(:has(.section-link[data-section-link][aria-current])) {
+    /* Nested links sit inside the expanding group. The folder cutout belongs to top-level tabs. The
+       category list hidden while a search shows (SettingsApp) cuts out nothing. */
+    :root[data-settings-look="refined"]:not([data-settings-folder-tab="pill"]) .settings .sidebar-scroll-viewport:not(:has(.section-list:not([hidden]) .section-link[data-section-link][aria-current])) {
       background: var(--cmux-sidebar-surface, transparent);
     }
 
@@ -829,10 +830,10 @@
   transition: color var(--cmux-motion-micro) var(--look-ease);
 }
 
-/* A search starting or ending moves no link's color (SettingsApp `data-searching`): the shown page's
+/* A search starting or ending moves no link's color (the sidebar's `data-searching`, SettingsApp): the shown page's
    link loses its mark as the first key draws the results and takes it back with the key that ends
    them, and a key moves nothing. */
-:root[data-settings-look="refined"] .settings[data-searching] .section-link {
+:root[data-settings-look="refined"] .settings .sidebar[data-searching] .section-link {
   transition: none;
 }
 
@@ -990,6 +991,23 @@
   font-weight: var(--look-weight-medium);
   line-height: 1;
   letter-spacing: -0.005em;
+}
+
+/* A section header's actions (GroupHeader; Cloud Environments' Refresh beside Add environment, issue
+   74462): the rule above draws text buttons 30 px tall but skips icon buttons, which stayed 28 and
+   top-aligned, so Refresh sat high beside its label. The icon button takes the same square, the
+   actions center on one line, and the lead-in starts on its title's edge, not 2 px left of it. */
+:root[data-settings-look="refined"] .settings .group-actions {
+  align-items: center;
+}
+:root[data-settings-look="refined"] .settings .group-actions > .ui-button.ui-btn[data-icon] {
+  width: var(--look-px-30);
+  height: var(--look-px-30);
+  min-height: var(--look-px-30);
+  padding: 0;
+}
+:root[data-settings-look="refined"] .settings .group-header .group-heading > .row-help {
+  margin-inline-start: var(--grid-half-step);
 }
 
 :root[data-settings-look="refined"] .settings :is(.button, .theme-button):not(.ui-btn, .danger, .link-button, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add),
@@ -4440,7 +4458,8 @@
   opacity: 0.78;
 }
 
-:root[data-settings-look="refined"] .settings .sidebar-search-item:is([data-active], [data-selected-hit], :hover) .sidebar-search-icon {
+:root[data-settings-look="refined"] .settings .sidebar-search-item:is([data-active], [data-selected-hit], :hover) .sidebar-search-icon,
+:root[data-settings-look="refined"] .settings .sidebar-search-item:is([data-active], [data-selected-hit], :has([data-popup-open])) .sidebar-search-icon {
   opacity: 1;
 }
 

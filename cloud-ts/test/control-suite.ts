@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { FromControl, MachineInfo, StoredEvent, ThreadInfo, ToControl } from "@cloud-ts/protocol";
+import { StreamClient, TermSession } from "../packages/client/src/streams.ts";
 
 // The control plane's behaviour, checked through its public surface only (HTTP and the live
 // socket), so the same tests run against every runtime: the Bun process (control.test.ts)
@@ -142,6 +143,115 @@ export function controlSuite(name: string, boot: () => Promise<RuntimeUnderTest>
       );
       live.send({ op: "term.close", termId: "t1" });
       live.close();
+    });
+
+    // ---------- features, through the public surface (the same on every runtime) ----------
+
+    const ready = async () => (await api.machines()).find((x) => !x.pooled && x.state === "ready")!;
+
+    test("term feature: a terminal on the binary stream channel echoes what is typed", async () => {
+      const m = await ready();
+      const client = new StreamClient({ baseUrl: rt.url, reconnect: false });
+      let text = "";
+      const dec = new TextDecoder();
+      const term = new TermSession(
+        client,
+        { machineId: m.id, cols: 80, rows: 24, create: { cmd: ["/bin/sh"] }, termId: "suite-t1" },
+        {
+          data(b, done) {
+            text += dec.decode(b, { stream: true });
+            done();
+          },
+          reset() {
+            text = "";
+          },
+          exit() {},
+        },
+      );
+      try {
+        await until(() => term.info);
+        term.write("echo stream-$((40+2))\n");
+        await until(() => text.includes("stream-42"));
+        expect(JSON.stringify(await api.call<unknown>("GET", `/v1/machines/${m.id}/terminals`))).toContain("suite-t1");
+      } finally {
+        await Promise.resolve(term.kill()).catch(() => {});
+        client.close();
+      }
+    });
+
+    test("fs feature: a file is written, read back whole and listed", async () => {
+      const m = await ready();
+      const files = (op: string, path: string, extra = "") => `${rt.url}/v1/machines/${m.id}/files/${op}?path=${encodeURIComponent(path)}${extra}`;
+      const body = "suite file line\n".repeat(8000); // more than one stream frame
+      const put = await fetch(files("content", "suite/a/file.txt", "&mkdirs=1"), { method: "PUT", body });
+      expect(put.status).toBe(200);
+      expect(await (await fetch(files("content", "suite/a/file.txt"))).text()).toBe(body);
+      const list = (await (await fetch(files("list", "suite/a"))).json()) as { entries: { name: string }[] };
+      expect(list.entries.map((e) => e.name)).toEqual(["file.txt"]);
+      expect((await fetch(files("content", "suite/a/missing.txt"))).status).toBe(404);
+    });
+
+    test("net feature: a preview reaches a port on the machine, sandboxed", async () => {
+      const m = await ready();
+      const page = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => new Response(`page ${new URL(req.url).pathname}`, { headers: { "content-type": "text/html", "set-cookie": "a=1" } }) });
+      try {
+        const r = await fetch(`${rt.url}/v1/machines/${m.id}/preview/${page.port}?path=/docs/x`);
+        expect(r.status).toBe(200);
+        expect(await r.text()).toBe("page /docs/x");
+        expect(r.headers.get("content-security-policy")).toContain("sandbox");
+        expect(r.headers.get("set-cookie")).toBeNull();
+      } finally {
+        await page.stop(true);
+      }
+    });
+
+    test("host feature: a registered host is listed for its owner, and gone when its socket closes", async () => {
+      const live = await api.live();
+      live.send({ op: "ext", ns: "host", type: "register", id: "r1", body: { hostId: "suite-mac", name: "Suite Mac", operations: [{ name: "notification.create" }] } });
+      await until(() => live.got.some((x) => x.op === "ext" && x.type === "register.result"));
+      const hosts = () => api.call<{ hosts: { hostId: string }[] }>("GET", "/v1/host/hosts").then((r) => r.hosts.map((h) => h.hostId));
+      expect(await hosts()).toContain("suite-mac");
+      live.close();
+      await until(async () => !(await hosts()).includes("suite-mac"));
+    });
+
+    test("move and folders features: a chunk is stored under its own name only, and a folder's arrival is taken once", async () => {
+      const data = new TextEncoder().encode(`suite chunk ${Math.random()}`);
+      const sha = new Bun.CryptoHasher("sha256").update(data).digest("hex");
+      expect((await fetch(`${rt.url}/v1/move/blobs/${"0".repeat(64)}`, { method: "PUT", body: data })).status).toBe(400);
+      expect((await fetch(`${rt.url}/v1/move/blobs/${sha}`, { method: "PUT", body: data })).status).toBe(200);
+      expect(new Uint8Array(await (await fetch(`${rt.url}/v1/move/blobs/${sha}`)).arrayBuffer())).toEqual(data);
+      const missing = await api.call<{ missing: string[] }>("POST", "/v1/move/blobs/missing", { shas: [sha, "f".repeat(64)] });
+      expect(missing.missing).toEqual(["f".repeat(64)]);
+      const id = `suite${Math.random().toString(36).slice(2, 12)}xx`;
+      const projection = { v: 1, name: "work", root: { n: "", t: "d", m: 0o755, s: 0, mt: 0 } };
+      expect((await fetch(`${rt.url}/v1/folders/${id}`, { method: "POST", body: JSON.stringify({ projection }) })).status).toBe(200);
+      expect((await fetch(`${rt.url}/v1/folders/${id}`, { method: "POST", body: JSON.stringify({ projection }) })).status).toBe(409);
+      // A machine's side of both stores takes the machine's link token, never a person's sign-in or nothing.
+      expect((await fetch(`${rt.url}/v1/move/machine/blobs/${sha}`)).status).toBe(403);
+      expect((await fetch(`${rt.url}/v1/folders/machine/${id}/fetch`, { method: "POST", body: "{}" })).status).toBe(403);
+    });
+
+    test("mcp, model route, github and environments answer on this runtime", async () => {
+      const m = await ready();
+      const rpc = async (body: object) => {
+        const r = await fetch(`${rt.url}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        expect(r.status).toBe(200);
+        return JSON.parse((await r.text()).trim()) as { result?: { tools?: { name: string }[]; content?: { text: string }[]; isError?: boolean }; error?: unknown };
+      };
+      expect((await rpc({ jsonrpc: "2.0", id: 1, method: "tools/list" })).result!.tools!.map((t) => t.name)).toContain("machine_list");
+      const called = await rpc({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "machine_list", arguments: {} } });
+      expect(called.error).toBeUndefined();
+      expect(called.result!.content!.map((c) => c.text).join("")).toContain(m.id);
+      expect(((await (await fetch(`${rt.url}/v1/mcp`)).json()) as { endpoint: string }).endpoint).toBe("/mcp");
+      // No route token, no model call.
+      const model = await fetch(`${rt.url}/v1/model/anthropic/v1/messages`, { method: "POST", headers: { "x-api-key": "cmr_forged" }, body: "{}" });
+      expect([401, 403]).toContain(model.status);
+      expect(await api.call<{ totals: { requests: number } }>("GET", "/v1/model-route/usage")).toMatchObject({ totals: { requests: 0 } });
+      expect(await api.call<{ configured: boolean }>("GET", "/v1/github/status")).toMatchObject({ configured: false });
+      const cb = await fetch(`${rt.url}/v1/github/callback?installation_id=1&state=ghs_forged`, { headers: { accept: "application/json" } });
+      expect(cb.status).toBeGreaterThanOrEqual(400);
+      expect(await api.call<{ environments: unknown[] }>("GET", "/v1/environments")).toEqual({ environments: [] });
     });
   });
 }

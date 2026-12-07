@@ -41,8 +41,8 @@ impl Hub {
     }
 
     /// The person's agent start (`Session::person`) has no deadline: a loaded host may take
-    /// minutes, and Leo: "I TSHOULDN'T FUCKING MATTER IF MY COMPUTER IS LOADED" / "I SHOULD BE
-    /// ALWAYS ABLE TO SATRT NEW FUCKGN CHATS". It ends as the start does: answered, or failed
+    /// minutes, and Leo: "I tshouldn't matter if my computer is loaded" / "I should be
+    /// always able to satrt new chats". It ends as the start does: answered, or failed
     /// because its harness exited, its spawn failed or a stop ended it; or when its harness did
     /// no work at all for `START_HUNG` (`StartWatch`, no-hangs 2026-11-24: a harness waiting on
     /// input or a lock held the person's new chat "starting" forever, and Linux read no harness
@@ -430,7 +430,7 @@ impl Hub {
                     .as_ref()
                     .and_then(crate::agent_credentials::AgentCredential::key_provider)
                     .is_some_and(|provider| crate::recovery::start_connection_key(&mut e, provider))
-                    && crate::recovery::start_sign_in(&mut e, &meta.harness)
+                    && Self::start_sign_in_or_ended(session, &mut e, &meta.harness).await
                 {
                     self.record_probe_error(&meta.harness, e.message.clone()).await;
                 }
@@ -445,7 +445,7 @@ impl Hub {
         }) && let Err(e) = child.request(method::AUTHENTICATE, params).await
         {
             let mut e = Self::explain_start_failure(session, e).await;
-            if crate::recovery::start_sign_in(&mut e, &meta.harness) {
+            if Self::start_sign_in_or_ended(session, &mut e, &meta.harness).await {
                 self.record_probe_error(&meta.harness, e.message.clone()).await;
             }
             return Err(e);
@@ -698,7 +698,7 @@ impl Hub {
                         .is_some_and(|provider| {
                             crate::recovery::start_connection_key(&mut e, provider)
                         })
-                        && crate::recovery::start_sign_in(&mut e, &meta.harness)
+                        && Self::start_sign_in_or_ended(session, &mut e, &meta.harness).await
                     {
                         self.record_probe_error(&meta.harness, e.message.clone()).await;
                     }
