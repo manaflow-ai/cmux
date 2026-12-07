@@ -68,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var ghosttyConfigLiveReload: GhosttyConfigLiveReload?
     /// The system's handler for other apps' sign-ins (`WebAuthSessionHandler`, which owns their broker).
     private var webAuthHandler: WebAuthSessionHandler?
+    private var immersiveLaunchCurtain: ImmersiveLaunchCurtain?
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app")
 
     init(environment: AppEnvironment,
@@ -84,7 +85,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         super.init()
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) { DebugTimings.markLaunch("app.did_finish_launching_entry"); launchReads.shell.show(title: Strings.appName) // stage 0's window, one commit
+    func applicationDidFinishLaunching(_ notification: Notification) { DebugTimings.markLaunch("app.did_finish_launching_entry")
+        if environment.immersiveOnboarding, immersiveLaunchCurtain == nil { let c = ImmersiveLaunchCurtain(); c.show(); immersiveLaunchCurtain = c }
+        launchReads.shell.show(title: Strings.appName) // stage 0's window, one commit
         // task-owner: cloudBootstrap; awaits stage 0's frame, then the CLI read `main` started (its cancel kills that CLI) before services, then the cache refresh after the first frame, cancelled at termination.
         cloudBootstrap = Task { [weak self, cloudEnvironment] in
             guard let self, let settingsTask else { return }; await launchReads.shell.framed()
@@ -188,7 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DebugTimings.markLaunch("dfl.services")
         AppActions.bind(services, laps: binderLaps, deferring: true)
         DebugTimings.markLaunch("dfl.app_actions") // AppActions.bind alone; dfl.bind adds the palette, Ghostty keybinds and terminal hooks
-        firstFrame.whenOpen { [weak services] in guard let services else { return }; binderLaps.restart(); AppActions.bindDeferred(services, laps: binderLaps); DebugTimings.markLaunch("dfl.app_actions_deferred") } // before HandlerCoverage.verify below
+        firstFrame.whenOpen { [weak services] in guard let services else { return }; binderLaps.restart(); AppActions.bindDeferred(services, laps: binderLaps); DebugTimings.markLaunch("dfl.app_actions_deferred"); AgentPaneTailCache.shared.prewarmRecentFromDisk() } // before HandlerCoverage.verify below
         services.palette.bindRegistryActions()
         let ghosttyKeybinds = GhosttyKeybindSync(router: services.keyRouter); self.ghosttyKeybinds = ghosttyKeybinds; ghosttyKeybinds.start()
         // App-scoped Ghostty actions (quit, toggle_visibility, ...) arrive with no surface.
@@ -199,6 +202,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DebugTimings.markLaunch("dfl.settings")
         if services.crashRecovery.recovery.startsUpdaterBeforeWindows { services.updater.start() } // a restart loop: before the daemon and windows, so a build that ends before its first frame can still fetch its fix
         WindowActivation.activateApp()
+        if environment.immersiveOnboarding {
+            let curtain = immersiveLaunchCurtain; immersiveLaunchCurtain = nil
+            await ImmersiveLaunchCurtain.handoff(curtain) { savedOptions in
+                services.onboarding.showImmersiveOnboarding(showDevBar: environment.immersiveOnboardingDevBar, savedPresentationOptions: savedOptions)
+            }
+        }
         launchSettle.install(daemon: services.daemon); launchHold.install(settled: launchSettle.whenSettled, firstFrame: firstFrame)
         daemonPrompts = DaemonPrompts.start(services, afterFrame: firstFrame.whenOpen)
         services.healthFeeds.start() // app health: before the daemon's first ensure
@@ -425,6 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.projectActions.start()
         services.personInput.start(); services.cache.cef.personInput = { [ledger = services.personInput] in ledger.isPerson($0) }
         services.joinConsent.follow(settings: settings)
+        services.readGrantAsk.follow()
         if !environment.noActivate { services.signInEnroll.follow() } // an agent-launched build enrolls no machine
         // Agent-launched builds never take system-wide keys from the person's app, nor a menu bar item; nor does a side copy add a menu bar icon (GuestLaunch).
         if !environment.noActivate { services.globalHotKeys.start() }; if GuestLaunch.showsMenuBarExtra(noActivate: environment.noActivate, bundleID: Bundle.main.bundleIdentifier, environment: ProcessInfo.processInfo.environment) { services.menuBarExtra.follow(settings, background: services.background) }
@@ -566,6 +576,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !SlackConnectedLink.handle(url, scheme: services.linkScheme, show: { try? services.settingsWindow.show(section: .accounts, route: $0) }), !services.accounts.github.finishCompletion(url, auth: auth), OpenedURLRouting(isAuthCallback: { auth.isCallback($0) }, open: { services.externalOpen.open($0) }).route(url) == .auth else { return }
         Task { if await auth.callbackFailed(url) { try? services.settingsWindow.show(section: .accounts) } }
     }
+
+    func applicationDidResignActive(_ notification: Notification) { services?.onboarding.immersiveController?.handleAppDidResignActive() }
+    func applicationDidBecomeActive(_ notification: Notification) { services?.onboarding.immersiveController?.handleAppDidBecomeActive() }
+    func applicationDidChangeScreenParameters(_ notification: Notification) { services?.onboarding.immersiveController?.handleScreenParametersChanged() }
 
     func applicationWillTerminate(_ notification: Notification) {
         cloudBootstrap?.cancel()

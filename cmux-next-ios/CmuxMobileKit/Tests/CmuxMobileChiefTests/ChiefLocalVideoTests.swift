@@ -6,8 +6,8 @@ import Testing
 
 /// Lawrence, 2026-12-05: "like if the agent sends me a video". A recording an agent names on a line of its own
 /// (a path, a `file://` link, a Markdown link or picture, a code span) plays in the phone's Chief as a video bubble:
-/// its first frame and its length, Quick Look plays it on a tap. The phone asks the Mac only for a movie by name
-/// in a folder it may serve; the Mac (cmux-mobile-host `local_video`) decides again by the real path and the bytes.
+/// its first frame and its length, Quick Look plays it on a tap. With no tap the phone reads only a movie by name in
+/// /tmp or a home folder, never a credentials folder or a secret's name, and plays only movie bytes.
 @Suite struct ChiefLocalVideoTests {
     @Test func aRecordingOnItsOwnLineIsAVideo() {
         for line in [

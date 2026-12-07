@@ -37,7 +37,6 @@ async fn upload_rig(transport: Transport) -> UploadRig {
         default_session: "main".into(),
         default_socket: None,
         file_roots: vec![root.clone()],
-        video_roots: Vec::new(),
         acpmux: AcpmuxTarget::Fixed { url: "ws://127.0.0.1:1/".into(), token: None },
         browser: Default::default(),
         surface: Default::default(),

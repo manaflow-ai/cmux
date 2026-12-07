@@ -11,13 +11,13 @@ import Foundation
 /// a line that holds only the recording (a path, a `file://` link, `<path>`, a code span, a Markdown link or
 /// picture) becomes a video bubble: the first frame with a Play mark and the length, and Quick Look plays it.
 ///
-/// The phone reads the file over the paired link's `file-preview` service. The Mac serves a file outside the shared
-/// folders only when it is a movie by name and by its first bytes, in the home folder or /tmp, through no
-/// credentials folder and with no secret's name, checked on the real path (cmux-mobile-host `local_video`,
-/// SECURITY.md `file`). This side asks only for such a name, and checks the bytes again before it plays them.
+/// The phone reads the file over the paired link's `file-preview` service, which serves an approved phone what the
+/// Mac app can read (SECURITY.md, T45; refused when the person turned Let iPhones Browse Folders off, and then the
+/// line stays a link). What loads with no tap is this rule's, as the Mac's Chief pane: a movie by name, in /tmp or a
+/// home folder, through no credentials folder and with no secret's name, at most ``maximumBytes``, and movie bytes.
 enum ChiefLocalVideo {
-    /// Where a Mac's recordings live by spelling: /tmp (and its real path) and the users' home folders. The Mac
-    /// decides the real roots (its home and /tmp); a path elsewhere is never asked for.
+    /// Where a Mac's recordings live by spelling: /tmp (and its real path) and the users' home folders; a path
+    /// elsewhere is never read on its own.
     static let roots = ["/tmp", "/private/tmp", "/Users"]
 
     /// The most a recording may be to load without a tap (`WebMedia.autoMaximumBytes`, as the Mac's pane).
@@ -78,9 +78,9 @@ enum ChiefLocalVideo {
         }
     }
 
-    /// Whether `head` (a file's first bytes) begins a movie, by the Mac's own rule (cmux-mobile-host
-    /// `local_video::movie_bytes`): an ISO base media `ftyp` box that is not audio only, or a QuickTime file's
-    /// leading atom (an older or camera `.mov` may begin with `moov`, `mdat`, `wide`, `free`, `skip` or `pnot`).
+    /// Whether `head` (a file's first bytes) begins a movie: an ISO base media `ftyp` box that is not audio only, or
+    /// a QuickTime file's leading atom (an older or camera `.mov` may begin with `moov`, `mdat`, `wide`, `free`,
+    /// `skip` or `pnot`). A key or a page renamed `.mp4` is never played.
     static func isMovie(_ head: Data) -> Bool {
         let bytes = [UInt8](head.prefix(12))
         guard bytes.count >= 8, let kind = String(bytes: bytes[4..<8], encoding: .ascii) else { return false }

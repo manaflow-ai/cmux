@@ -33,9 +33,6 @@ pub struct ServiceConfig {
     pub default_socket: Option<PathBuf>,
     /// Workspace roots the `file` service may read below. Empty denies all.
     pub file_roots: Vec<PathBuf>,
-    /// Where the `file` service may also serve a movie (`local_video.rs`): the home folder and /tmp.
-    /// Movies only, through no credential folder; empty serves none (an unsupervised hostd, with no pairing).
-    pub video_roots: Vec<PathBuf>,
     pub acpmux: AcpmuxTarget,
     /// Supervised: only phones the Mac approved are served (`pairing.rs`).
     /// None (unsupervised): every admitted link is served.
@@ -497,8 +494,6 @@ impl HostConfig {
                 default_session: env("CMUX_MOBILE_TUI_SESSION").unwrap_or_else(|| "main".into()),
                 default_socket: env("CMUX_MOBILE_TUI_SOCKET").map(PathBuf::from),
                 file_roots,
-                // Only a supervised hostd (the Mac approves each phone) serves movies outside the shared folders.
-                video_roots: if pairing.is_some() { crate::local_video::default_roots() } else { Vec::new() },
                 acpmux,
                 pairing,
                 agent_tab_host: env("CMUX_MOBILE_AGENT_TAB_HOST"),

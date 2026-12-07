@@ -231,13 +231,11 @@ public final class DesignSettings {
     /// call): the `CmuxNextSplitSnapshotOpen` user default (`-CmuxNextSplitSnapshotOpen YES` at launch) or
     /// `debug.motion {"kind":"splitSnapshotOpen","on":true}` turns it on.
     public var splitSnapshotOpen = UserDefaults.standard.bool(forKey: "CmuxNextSplitSnapshotOpen")
-    /// Sidebar slide page hold (goal instant-splits, prototype): while the sidebar's width animation resizes the content
-    /// area, each Chromium page keeps the size it had when the slide began (top-left on its pane, clipped, its backdrop
-    /// beside it) and lays out once at the landing, instead of taking a new size, and Chromium a relayout, in every slide
-    /// frame (nightly c6ff12463 s9-browser-w30: side_open 739 ms, frame p50 117 ms, 42 page resizes, no fence joined).
-    /// Off by default (flipping it is Leo's call): the `CmuxNextSideSlidePageHold` user default or
-    /// `debug.motion {"kind":"sideSlidePageHold","on":true}` turns it on.
-    public var sideSlidePageHold = UserDefaults.standard.bool(forKey: "CmuxNextSideSlidePageHold")
+    /// Sidebar slide page hold: while the sidebar's width animation resizes the content area, each Chromium page
+    /// keeps its pre-slide size (top-left on its pane, clipped, its backdrop beside it) and lays out once at landing
+    /// instead of relayouting every slide frame. On by default; set `CmuxNextSideSlidePageHold` to `false` or
+    /// `debug.motion {"kind":"sideSlidePageHold","on":false}` to disable.
+    public var sideSlidePageHold = (UserDefaults.standard.object(forKey: "CmuxNextSideSlidePageHold") as? Bool) ?? true
     /// `home.channelsEnabled`: the sidebar shows the Channels entry after Home (cx-frn2y); off by default.
     public var homeChannelsEnabled = false
     /// `home.chiefBubbleStyle` is `theme`: the Chief chat's bubbles take the theme's colours; false (the
@@ -527,8 +525,8 @@ public final class DesignSettings {
     public var tabBarOrder: TabBarOrder = .aboveToolbar
     /// `browser.toolbarPosition`: the omnibar row above or below the page.
     public var browserToolbarPosition: ToolbarPosition = .top
-    /// `browser.showLoadingBar`: the progress line under a loading page's toolbar. Off by default.
-    public var browserShowsLoadingBar = false
+    public var browserAddressBarLayout: OmnibarPlacement = .separate // `browser.addressBarLayout`: the address field in that row, or in the tab row
+    public var browserShowsLoadingBar = false // `browser.showLoadingBar`: the progress line under a loading page's toolbar. Off by default.
     /// `appearance.paneBackgrounds`: one background for the window or a copy per pane.
     public var paneBackgrounds: PaneBackgroundMode = .shared
 
