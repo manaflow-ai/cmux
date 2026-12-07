@@ -5,3 +5,4 @@
 # ran the inline block.
 echo "::notice title=cmux-next fast tier (cargo) planner reuse::$RUN_URL passed on the trusted feat-cmux-next push (${SHA:0:12})"
 echo "Planner reused $RUN_URL: it passed on \`${SHA:0:12}\` with the measured input closure (\`$KEY\`)." >> "$GITHUB_STEP_SUMMARY"
+bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-record-replay.sh

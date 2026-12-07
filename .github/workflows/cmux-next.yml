@@ -3744,7 +3744,7 @@ jobs:
         run: bash scripts/ci/pool-warm-target.sh record fast-tier-cargo /home/runner/cmux-next-fast-tier-cargo-warm
 
       - name: Upload fast-tier timing receipt
-        if: ${{ (always()) && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' }}
+        if: ${{ always() && (steps.reuse.outputs.hit == 'true' || (steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true')) }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cmux-next-fast-tier-cargo-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}

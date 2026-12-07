@@ -5,3 +5,4 @@
 # ran the inline block.
 echo "::notice title=cmux-next fast tier (cargo) reused::$RUN_URL passed on the same inputs (${SHA:0:12})"
 echo "Reused $RUN_URL: it passed on \`${SHA:0:12}\` with the same inputs (\`$KEY\`)." >> "$GITHUB_STEP_SUMMARY"
+bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-record-replay.sh
