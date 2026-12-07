@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { NextRequest } from "next/server";
 import middleware from "../proxy";
 import { readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   nextEditionHref,
   nextEditionRoute,
@@ -95,7 +96,7 @@ describe("cmux NEXT copy of the site, after launch", () => {
 });
 
 describe("the product name follows the launch flag", () => {
-  const messagesDir = resolve(import.meta.dir, "../messages");
+  const messagesDir = resolve(dirname(fileURLToPath(import.meta.url)), "../messages");
   const nextMessages = readdirSync(messagesDir)
     .filter((file) => file.endsWith(".json"))
     .map((file) => ({
