@@ -176,6 +176,21 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
     assert!(!local_card.contains("grows THIS machine"), "{local_card}");
 }
 
+/// A local agent learns that its programs act as cmux to macOS, so a scan of other apps' data
+/// asks the person (https://github.com/manaflow-ai/cmux/issues/74412: an agent's
+/// `du -skx ~/Library/Containers`); a Cloud machine has no such folders to warn about.
+#[test]
+fn a_local_card_keeps_agents_out_of_other_apps_data() {
+    let local_card = render(&facts(Place::Local), &enabled(Place::Local, &[]), &no_forks());
+    for needle in
+        ["~/Library/Containers", "~/Library/Group Containers", "du", "leave those two folders out"]
+    {
+        assert!(local_card.contains(needle), "{needle}: {local_card}");
+    }
+    let cloud_card = render(&facts(Place::Cloud), &enabled(Place::Cloud, &[]), &no_forks());
+    assert!(!cloud_card.contains("Library/Containers"), "{cloud_card}");
+}
+
 /// Every harness gets the card on its own rules channel with this machine's real numbers:
 /// Claude in its system prompt, Codex as developer instructions, any other agent in its first
 /// message.

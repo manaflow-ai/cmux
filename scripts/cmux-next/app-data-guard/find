@@ -1,0 +1,97 @@
+#!/bin/bash
+# `find` in cmux-next terminals and agent chats (the bundled bin dir is first on PATH): when an
+# agent runs it, it never walks into other apps' containers, which macOS charges to cmux and
+# asks the person about (cmux-app-data-guard.sh). A walk that would enter ~/Library/Containers
+# or ~/Library/Group Containers prunes them and says so on stderr; everything else, and every
+# find a person runs, goes to the next find on PATH unchanged. Bash 3.2 (macOS /bin/bash).
+here=$(dirname -- "$0")
+. "$here/cmux-app-data-guard.sh"
+real=$(cmux_guard_next find)
+cmux_guard_active || exec "$real" "$@"
+
+# find [-H|-L|-P|-E|-X|-d|-s|-x|-D x|-Ox|-f path]... [path]... [expression]
+head=() expr=() patterns=() notes=()
+paths=0 depth=0 action=0
+add_start() { # a start path: the -path patterns that prune the guarded roots it would enter
+  local rels rel base esc
+  rels=$(cmux_guard_roots_under "$1")
+  [ -n "$rels" ] || return 0
+  base=$1
+  while [ "$base" != / ] && [ "${base%/}" != "$base" ]; do base=${base%/}; done
+  esc=$(cmux_guard_glob_escape "$base")
+  while IFS= read -r rel; do
+    if [ "$rel" = . ]; then
+      patterns+=("$(cmux_guard_glob_escape "$1")")
+      notes+=("$1")
+    else
+      rel_esc=$(cmux_guard_glob_escape "$rel")
+      patterns+=("$esc/$rel_esc" "$esc//$rel_esc")
+      if [ "$base" = / ]; then notes+=("/$rel"); else notes+=("$base/$rel"); fi
+    fi
+  done <<<"$rels"
+}
+
+state=opts
+while [ $# -gt 0 ]; do
+  arg=$1
+  if [ "$state" = opts ]; then
+    case $arg in
+      -f) head+=("$1" "$2"); add_start "$2"; paths=$((paths + 1)); shift 2; continue ;;
+      -D) head+=("$1" "$2"); shift 2; continue ;;
+      -O*) head+=("$1"); shift; continue ;;
+      --) head+=("$1"); shift; state=paths; continue ;;
+      -[HLPEXdsx]*)
+        if [[ ${arg#-} != *[!HLPEXdsx]* ]]; then
+          [[ $arg == *d* ]] && depth=1
+          head+=("$1"); shift; continue
+        fi
+        state=expr ;;
+      *) state=paths ;;
+    esac
+  fi
+  if [ "$state" = paths ]; then
+    case $arg in
+      -*|'('|'!') state=expr ;;
+      *) head+=("$1"); add_start "$1"; paths=$((paths + 1)); shift; continue ;;
+    esac
+  fi
+  case $arg in -depth|-delete) depth=1 ;; esac
+  case $arg in
+    -print|-print0|-printf|-fprint|-fprint0|-fprintf|-exec|-execdir|-ok|-okdir|-ls|-fls|-delete) action=1 ;;
+  esac
+  expr+=("$1")
+  shift
+done
+# GNU find walks `.` when given no path; BSD find needs one and reports its own usage error.
+if [ "$paths" -eq 0 ]; then
+  add_start .
+  [ ${#patterns[@]} -gt 0 ] && head+=(.)
+fi
+[ ${#patterns[@]} -gt 0 ] || exec "$real" "${head[@]}" "${expr[@]}"
+
+if [ "$depth" -eq 1 ]; then
+  # -d, -depth and -delete visit a folder's contents before the folder, so -prune cannot stop
+  # the walk: refuse instead of reading other apps' data.
+  for note in "${notes[@]}"; do
+    cmux_guard_note find "$note" "With -d, -depth or -delete find cannot skip it, so nothing ran; start beside it."
+  done
+  exit 1
+fi
+for note in "${notes[@]}"; do
+  cmux_guard_note find "$note" "Everything beside it was searched."
+done
+
+# options and paths, ( -path P -o ... ) -prune -o ( expression ) [-print]
+prune=('(')
+for pattern in "${patterns[@]}"; do
+  [ ${#prune[@]} -gt 1 ] && prune+=(-o)
+  prune+=(-path "$pattern")
+done
+prune+=(')' -prune -o)
+if [ ${#expr[@]} -gt 0 ]; then
+  prune+=('(' "${expr[@]}" ')')
+  [ "$action" -eq 1 ] || prune+=(-print)
+else
+  prune+=(-print)
+fi
+exec "$real" "${head[@]}" "${prune[@]}"

@@ -68,6 +68,10 @@ lane = "manual"
 reason = "Checks scripts/ci/cmux_machine_channel_twin.py (TWIN_BUILD): a push takes the newest same-v2-tree-key first-parent ancestor's live or passed x86_64 build, stops at the first other key, bounds its job reads, and its wait returns the run once every target's artifact is there and nothing when a build ended without one or the wait runs out; and cmux-machine-channel.yml wires twin_run into the twin waiters and the points. Run python3 tests/test_cmux_machine_channel_twin.py yourself after changing them (no network)."
 
 [[test]]
+path = "tests/test_cmux_next_app_data_guard.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_app_ffi_pin_scope.py"
 lane = "linux-guard"
 
