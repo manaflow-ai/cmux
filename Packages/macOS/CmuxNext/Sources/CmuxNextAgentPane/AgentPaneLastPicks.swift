@@ -50,17 +50,48 @@ public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
     /// page's own copy ends with the launch, so a Cloud chat after a relaunch or an update started in
     /// the machine's default (Auto) instead of the person's last pick (Bypass permissions).
     public var newChatModes: [String: [String: String]]?
+    /// Where the person last picked to start a new chat (the page's lastNewChatPlace.ts, cmux#46019): This
+    /// Mac, Cloud, Auto or another machine. The page's own copy ends with the launch, so Cmd-N after a
+    /// relaunch or an update came back on This Mac (and This Mac's folder) instead of the person's Cloud pick.
+    public var newChatPlace: NewChatPlace?
+
+    /// `{kind: "local" | "cloud" | "auto"}` or `{kind: "machine", peer}`.
+    public nonisolated struct NewChatPlace: Codable, Sendable, Equatable {
+        public var kind: String
+        /// The machine's name, for `machine` only. nil is encoded as no key.
+        public var peer: String?
+
+        public static let kinds: Set<String> = ["local", "cloud", "auto", "machine"]
+
+        public init(kind: String, peer: String? = nil) {
+            self.kind = kind
+            self.peer = peer
+        }
+
+        /// A place from the page; nil for an unknown kind, or a machine with no name (or a name too long).
+        public init?(_ value: Any?) {
+            guard let object = value as? [String: Any], let kind = object["kind"] as? String,
+                  Self.kinds.contains(kind) else { return nil }
+            if kind == "machine" {
+                guard let peer = object["peer"] as? String, !peer.isEmpty, peer.count <= 256 else { return nil }
+                self.init(kind: kind, peer: peer)
+            } else {
+                self.init(kind: kind)
+            }
+        }
+    }
 
     public init(global: Pick? = nil, folders: [FolderPick] = [], cloud: Pick? = nil, harnesses: [Pick] = [],
-                newChatModes: [String: [String: String]]? = nil) {
+                newChatModes: [String: [String: String]]? = nil, newChatPlace: NewChatPlace? = nil) {
         self.global = global
         self.folders = folders
         self.cloud = cloud
         self.harnesses = harnesses
         self.newChatModes = newChatModes
+        self.newChatPlace = newChatPlace
     }
 
-    private enum CodingKeys: String, CodingKey { case global, folders, cloud, harnesses, newChatModes }
+    private enum CodingKeys: String, CodingKey { case global, folders, cloud, harnesses, newChatModes, newChatPlace }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -69,6 +100,9 @@ public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
         cloud = try container.decodeIfPresent(Pick.self, forKey: .cloud)
         harnesses = try container.decodeIfPresent([Pick].self, forKey: .harnesses) ?? []
         newChatModes = try container.decodeIfPresent([String: [String: String]].self, forKey: .newChatModes)
+        // A place a later build names (an unknown kind) reads as none, never as a failed decode of every pick.
+        newChatPlace = (try? container.decodeIfPresent(NewChatPlace.self, forKey: .newChatPlace))
+            .flatMap { $0.flatMap { NewChatPlace.kinds.contains($0.kind) ? $0 : nil } }
     }
 
     /// The agents kept per mode bucket (the page keeps as many).
@@ -149,6 +183,9 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
     /// A permission mode picked (or one the agent refused, `forget`) for a new chat (`newChatMode`):
     /// the mode the next new chat in its bucket starts in (``AgentPaneLastPicks/newChatModes``).
     public var newChatMode: NewChatMode?
+    /// Where a new chat was picked to start (`newChatPlace`): the next new chat's place
+    /// (``AgentPaneLastPicks/newChatPlace``).
+    public var newChatPlace: AgentPaneLastPicks.NewChatPlace?
 
     public nonisolated struct NewChatMode: Sendable, Equatable {
         /// `cloud` (Cloud and Auto) or `local` (This Mac).

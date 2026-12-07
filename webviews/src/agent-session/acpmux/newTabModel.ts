@@ -1,6 +1,7 @@
 import { seedLastPicks } from "./lastPick";
 import { readStartAs, type ChatStartPick } from "./chatStartPick";
 import { seedCloudLastPick } from "./cloudLastPick";
+import { seedNewChatPlace } from "./lastNewChatPlace";
 import { seedNewChatModes } from "./newChatMode";
 import type { AcpmuxSnapshot } from "./model";
 import { MAX_NEW_TAB_ENTRIES, omnibarContext, type OmnibarContext, type OmnibarRow } from "./omnibar";
@@ -150,6 +151,8 @@ export function newTabHost(handshake: { newTab?: unknown; cwd?: unknown }): NewT
   seedCloudLastPick((object.lastPicks as { cloud?: unknown } | undefined)?.cloud);
   // The permission modes last picked for new chats ride there too (AgentPaneLastPicks `newChatModes`).
   seedNewChatModes((object.lastPicks as { newChatModes?: unknown } | undefined)?.newChatModes);
+  // And where a new chat was last picked to start (AgentPaneLastPicks `newChatPlace`, lastNewChatPlace.ts).
+  seedNewChatPlace((object.lastPicks as { newChatPlace?: unknown } | undefined)?.newChatPlace);
   // Chats a page of this Mac listed last: the Chats list's first frame (newtab/warmSnapshot.ts).
   seedWarmNewTab(object.warm);
   const keys = (typeof object.hotkeys === "object" && object.hotkeys !== null ? object.hotkeys : {}) as Record<

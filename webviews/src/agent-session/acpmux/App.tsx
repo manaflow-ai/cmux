@@ -5068,8 +5068,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [autoPick, setAutoPick] = useState<{ page: number; on: boolean }>();
   const autoRemembered = useMemo(
     () => lastNewChatPlace()?.kind === "auto",
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again per new chat (spare adoption included), not per render
-    [newTabGeneration, newTabAdoptions],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again per new chat (spare adoption included) and once the New Tab context (which seeds the app's copy after a relaunch) arrives, not per render
+    [newTabGeneration, newTabAdoptions, newTab !== undefined],
   );
   const autoOn = autoPick?.page === newTabAdoptions ? autoPick.on : autoRemembered;
   // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts, default off): off, the Where menu has no
@@ -8876,8 +8876,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// a pick on another workspace's page counts, including when a prewarmed spare is adopted without remounting.
   const lastPlace = useMemo(
     () => lastNewChatPlace(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again per new chat (spare adoption included), not per render
-    [snapshot.sessionId, newTabGeneration, newTabAdoptions],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again per new chat (spare adoption included) and once the New Tab context (which seeds the app's copy after a relaunch) arrives, not per render
+    [snapshot.sessionId, newTabGeneration, newTabAdoptions, newTab !== undefined],
   );
   /// The folder the default reads: the chat's first, so a later pick never moves it between This Mac
   /// and Cloud (cmux#47677).

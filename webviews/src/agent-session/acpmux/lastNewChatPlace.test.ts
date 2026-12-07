@@ -5,6 +5,7 @@ import {
   pickedStartMachine,
   placeOfRunMode,
   rememberNewChatPlace,
+  seedNewChatPlace,
   type PlaceStore,
 } from "./lastNewChatPlace";
 import { newChatRunLocation } from "./runLocationDefault";
@@ -83,4 +84,34 @@ test("Auto is remembered as Auto and leaves the run location to the folder's def
   rememberNewChatPlace({ kind: "auto" }, kept);
   expect(lastNewChatPlace(kept)).toEqual({ kind: "auto" });
   expect(pickedRunLocation({ kind: "auto" })).toBeUndefined();
+});
+
+// Agent pages' storage ends with the launch: each pick goes to the app too, and the app's copy seeds the
+// next launch's pages, so Cmd-N after a relaunch starts on the last pick, not This Mac.
+test("each pick goes to the app, and the app's copy seeds a page with no pick of its own", () => {
+  const posted: unknown[] = [];
+  const global = globalThis as unknown as { window?: unknown };
+  const before = global.window;
+  global.window = { cmuxAcpmuxActions: { "newTab.remember": (params: unknown) => void posted.push(params) } };
+  try {
+    rememberNewChatPlace({ kind: "auto" }, store());
+    expect(posted).toEqual([{ newChatPlace: { kind: "auto" } }]);
+  } finally {
+    if (before === undefined) delete global.window;
+    else global.window = before;
+  }
+
+  const relaunched = store();
+  seedNewChatPlace({ kind: "cloud" }, relaunched);
+  expect(lastNewChatPlace(relaunched)).toEqual({ kind: "cloud" });
+  // A pick this launch made wins over the app's copy.
+  const picked = store();
+  rememberNewChatPlace({ kind: "machine", peer: "build-box" }, picked);
+  seedNewChatPlace({ kind: "cloud" }, picked);
+  expect(lastNewChatPlace(picked)).toEqual({ kind: "machine", peer: "build-box" });
+  // Anything the app's copy can't name seeds nothing.
+  const empty = store();
+  for (const bad of [undefined, null, "cloud", { kind: "elsewhere" }, { kind: "machine" }])
+    seedNewChatPlace(bad, empty);
+  expect(lastNewChatPlace(empty)).toBeUndefined();
 });

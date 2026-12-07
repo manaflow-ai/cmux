@@ -109,6 +109,8 @@ public final class AgentPaneModel {
     @ObservationIgnored public var cloudAgentPick: @MainActor () -> AgentPaneLastPicks.Pick? = { NewTabChoiceMemory().cloudAgent }
     /// The permission modes last picked for new chats (``AgentPaneLastPicks/newChatModes``), for a chat page's `newTab.cloudPick`.
     @ObservationIgnored public var newChatModes: @MainActor () -> [String: [String: String]]? = { NewTabChoiceMemory().newChatModes }
+    /// Where a new chat was last picked to start (``AgentPaneLastPicks/newChatPlace``), for a chat page's `newTab.cloudPick`.
+    @ObservationIgnored public var newChatPlace: @MainActor () -> AgentPaneLastPicks.NewChatPlace? = { NewTabChoiceMemory().newChatPlace }
     /// The new tab page's style switch picked a template.
     @ObservationIgnored public var onEditNewTab: ((AgentPaneNewTabEdit) -> Void)?
     /// The location bar picked an open tab or workspace (`tab.jump`).
@@ -546,10 +548,12 @@ public final class AgentPaneModel {
 
     /// `newTab.cloudPick`'s answer: Cloud's last folder (`cloudStarted`) and its own agent pick (`cloudAgent`:
     /// harness, model, effort), each when there is one.
-    nonisolated static func cloudPickReply(folder: String?, agent: AgentPaneLastPicks.Pick?, modes: [String: [String: String]]? = nil) -> [String: Any] {
+    nonisolated static func cloudPickReply(folder: String?, agent: AgentPaneLastPicks.Pick?, modes: [String: [String: String]]? = nil,
+                                           place: AgentPaneLastPicks.NewChatPlace? = nil) -> [String: Any] {
         var reply: [String: Any] = [:]
         if let folder { reply["cloudStarted"] = folder }
         if let modes, !modes.isEmpty { reply["newChatModes"] = modes }
+        if let place { reply["newChatPlace"] = place.peer.map { ["kind": place.kind, "peer": $0] } ?? ["kind": place.kind] }
         if let agent {
             var pick: [String: Any] = ["harness": agent.harness]
             if agent.model != AgentPaneLastPicks.defaultModel { pick["model"] = agent.model }
@@ -810,7 +814,7 @@ public final class AgentPaneModel {
             guard sessionId == nil, let newTab = newTabForPage, let object = newTabReply(newTab, always: true) else { return AgentPaneReply.success() }
             return AgentPaneReply.success(["newTab": object])
         // Cloud's last pick names a folder of this Mac or a repository: a chat on another machine gets none.
-        case .newTabCloudPick: return AgentPaneReply.success(remoteChat ? [:] : Self.cloudPickReply(folder: cloudPick(), agent: cloudAgentPick(), modes: newChatModes()))
+        case .newTabCloudPick: return AgentPaneReply.success(remoteChat ? [:] : Self.cloudPickReply(folder: cloudPick(), agent: cloudAgentPick(), modes: newChatModes(), place: newChatPlace()))
         // Another machine's chats are not this Mac's: only a local page's list warms the next page.
         case .newTabWarm(let warm): if !remoteChat { AgentPaneNewTab.warmed = warm }; return AgentPaneReply.success()
         case .newTabInputReady(let token): guard newTab?.inputToken == token else { return Self.unsupported("newTab.inputReady") }; onNewTabInputReady?(token); return AgentPaneReply.success()

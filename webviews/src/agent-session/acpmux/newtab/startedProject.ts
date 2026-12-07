@@ -1,4 +1,5 @@
 import { seedCloudLastPick } from "../cloudLastPick";
+import { seedNewChatPlace } from "../lastNewChatPlace";
 import { seedNewChatModes } from "../newChatMode";
 import { isTemporaryFolder } from "../sessionList";
 
@@ -152,6 +153,8 @@ export function askAppCloudPick(
       seedCloudLastPick((reply as { cloudAgent?: unknown } | undefined)?.cloudAgent);
       // The permission modes last picked for new chats (newChatMode.ts), which this page's storage lost with the launch.
       seedNewChatModes((reply as { newChatModes?: unknown } | undefined)?.newChatModes);
+      // Where a new chat was last picked to start (lastNewChatPlace.ts), lost with the launch too.
+      seedNewChatPlace((reply as { newChatPlace?: unknown } | undefined)?.newChatPlace);
       const picked = (reply as { cloudStarted?: unknown } | undefined)?.cloudStarted;
       if (typeof picked !== "string" || appCloudPick !== undefined || !isCloudPick(picked)) return;
       cloudPickChoices(picked);
