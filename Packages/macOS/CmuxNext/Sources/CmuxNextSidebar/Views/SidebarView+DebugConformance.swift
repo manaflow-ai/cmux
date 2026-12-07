@@ -280,10 +280,10 @@ extension SidebarListViewComponents {
             }
             // Archived and pinned-in-group are the model's marks from the sidebar document (`SidebarDocListing`),
             // written after the pass; the row's own mapping never sets them.
-            var made = made
-            (made.isArchived, made.isPinnedInGroup) = (row.isArchived, row.isPinnedInGroup)
-            guard row != made else { continue }
-            for diff in sidebarConformanceFieldDiffs(row, made) { add("rows", id.rawValue, diff.field, shown: diff.a, fresh: diff.b) }
+            var mapped = made
+            (mapped.isArchived, mapped.isPinnedInGroup) = (row.isArchived, row.isPinnedInGroup)
+            guard row != mapped else { continue }
+            for diff in sidebarConformanceFieldDiffs(row, mapped) { add("rows", id.rawValue, diff.field, shown: diff.a, fresh: diff.b) }
         }
         for id in b.rows.keys where a.rows[id] == nil { add("rows", id.rawValue, "listed", shown: "not listed", fresh: "listed") }
         for (id, group) in a.groups {
@@ -291,10 +291,10 @@ extension SidebarListViewComponents {
                 add("structure", "group:\(id.rawValue)", "listed", shown: "listed", fresh: "not listed")
                 continue
             }
-            var made = made
-            made.isArchived = group.isArchived // the document's mark, as a row's
-            guard group != made else { continue }
-            for diff in sidebarConformanceFieldDiffs(group, made) { add("structure", "group:\(id.rawValue)", diff.field, shown: diff.a, fresh: diff.b) }
+            var mapped = made
+            mapped.isArchived = group.isArchived // the document's mark, as a row's
+            guard group != mapped else { continue }
+            for diff in sidebarConformanceFieldDiffs(group, mapped) { add("structure", "group:\(id.rawValue)", diff.field, shown: diff.a, fresh: diff.b) }
         }
         for id in b.groups.keys where a.groups[id] == nil { add("structure", "group:\(id.rawValue)", "listed", shown: "not listed", fresh: "listed") }
         if a.order != b.order {
