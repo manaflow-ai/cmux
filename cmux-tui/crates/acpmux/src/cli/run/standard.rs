@@ -1470,8 +1470,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             }
             crate::tui_entry::run(client, id).await
         }
-        Command::ResumeHere { session, print } => {
-            crate::cli::resume_here::run(connect(true).await?, &session, print, json_out).await
+        Command::ResumeHere { session, print, stop_background: bg } => {
+            crate::cli::resume_here::run(connect(true).await?, &session, print, json_out, bg).await
         }
         Command::Tail { session, last, follow, since } => {
             crate::cli::session_tail::tail(
