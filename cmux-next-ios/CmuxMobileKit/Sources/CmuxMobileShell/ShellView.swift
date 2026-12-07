@@ -361,6 +361,8 @@ private struct LinkSettingsObserver: ViewModifier {
                 // moment) still shows the page: only the background hides it.
                 // Hidden pages stop painting on the Mac and give up the lane.
                 StreamedBrowserDirectory.shared.setAppActive(phase != .background)
+                // What the browser tabs keep between launches is in its file before the app can be suspended.
+                if phase == .background { NativeBrowserTabs.shared.saveSoon() }
                 // Relative times stop ticking unseen, and read the time at once on return.
                 MinuteClock.shared.setActive(phase != .background)
                 // The notification preview shows these chats' last messages.
