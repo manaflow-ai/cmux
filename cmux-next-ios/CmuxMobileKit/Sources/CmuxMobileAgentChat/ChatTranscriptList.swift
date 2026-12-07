@@ -806,7 +806,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         super.init()
         lookup.showAll = { [weak self] id in self?.showAll(id) }
         // More of the streaming answer is shown: the same reload a store change makes (none while held).
-        pace?.warm = { [layouts = lookup.layouts] text, parse in await layouts.warm(text, parse: parse) }
         pace?.onReveal = { [weak self] in
             guard let self, !self.surface.holdsTranscript else { return }
             self.reload()
@@ -1227,7 +1226,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         defer {
             let spent = reloadStart.duration(to: .now)
             reloadTime += spent
-            pace?.took(Double(spent.components.seconds) + Double(spent.components.attoseconds) / 1e18)
             ChatPerfSignal.count("chat.reloadMs", Double(spent.components.seconds) * 1000 + Double(spent.components.attoseconds) / 1e15)
         }
         // A disclosure opened or closed, or a file was marked viewed: shown rows may change
@@ -1268,8 +1266,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var turns = source.turns()
         // The running answer trails the stream at an even pace; anything not live shows in full.
         if let pace {
-            turns = pace.present(turns, instant: !loaded || surface.holdsTranscript || store.lastChangeWasReplay,
-                                 unpaced: store.isLoadingHistory)
+            turns = pace.present(turns, instant: !loaded || surface.holdsTranscript || store.lastChangeWasReplay || store.isLoadingHistory
+                                 || ChatStreamPace.reducesMotion)
         }
         // While newer turns are on disk the list ends before the newest ones, and so before their asks.
         let endsEarly = source.pagesHistory && store.newerOnDisk > 0

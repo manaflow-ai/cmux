@@ -140,11 +140,7 @@ struct ChatNativeLayout: @unchecked Sendable {
             return ChatNativeLayout(content: .drawn(Drawn(texts: [Text(text: text, frame: CGRect(x: 0, y: 8, width: width, height: size.height))])),
                                     height: 8 + size.height + 20)
         case .block(_, let block):
-            // Made once for the same block (`ChatLayoutCache`): a block that scrolls back in, and an
-            // answer's last block that was laid out off the main thread before it is shown.
-            return ChatLayoutCache.block(block.kind, expanded: expanded, environment: environment) {
-                make(block.kind, expanded: expanded, width: width, styles: styles, wrapCode: environment.wrapCode)
-            }
+            return make(block.kind, expanded: expanded, width: width, styles: styles, wrapCode: environment.wrapCode)
         default:
             return ChatNativeWidgets(width: width, styles: styles).make(kind, id: id, expanded: expanded)
         }
@@ -586,22 +582,6 @@ final class ChatNativeLayouts {
                                     layout: ChatNativeLayout.make(job.kind, id: job.id, expanded: job.expanded, environment: environment))
         }
         madeNow += fresh.count
-    }
-
-    /// Parses `text` (a streaming answer as it will show next, from `parse`, the parse of what it
-    /// showed before) and lays the blocks that changed out, off the main thread; returns the
-    /// parse and the seconds it took. The row's own layout, asked for on the main thread when the
-    /// text shows, is then found made (`ChatLayoutCache.warm`).
-    func warm(_ text: String, parse: MarkdownStreamParse) async -> (parse: MarkdownStreamParse, seconds: Double) {
-        guard let environment else { return (parse, 0) }
-        return await Task.detached(priority: .userInitiated) {
-            let start = CACurrentMediaTime()
-            var parse = parse
-            parse.update(text, isStreaming: true)
-            let changed = parse.displayed.dropFirst(parse.unchangedDisplayed).suffix(24).map(\.kind)
-            ChatLayoutCache.warm(changed, environment: environment)
-            return (parse, CACurrentMediaTime() - start)
-        }.value
     }
 
     /// Lays out `jobs` off the main thread; `ready` gets the ids that landed (still current).

@@ -372,7 +372,7 @@ final class ChatScrollBench: NSObject {
                 // block, a 240-row table, a 150-item list, a 60 KB paragraph), read at its end and
                 // then beside it. A phone's stalls (Aziz's iPhone 16 Plus, 2026-12-07) were each one
                 // stretch of such an answer shown: the phases' `reloadMs` over `reloads` is what one
-                // costs the main thread as the block grows (`paceWarm`: laid out off it first).
+                // costs the main thread as the block grows.
                 steps += [
                     Step(pass: name, name: "giantStreamOn", drive: .streamGiant, seconds: 20, quiet: true),
                     Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
