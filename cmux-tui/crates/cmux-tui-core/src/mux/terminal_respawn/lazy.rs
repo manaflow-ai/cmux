@@ -62,15 +62,20 @@ impl Mux {
 
     /// Whether the lost terminal `terminal_id`, first placed at `slot`, is
     /// parked instead of respawned: lazy start is on, its workspace is not
-    /// the active one, and it ran a plain shell. Under the registry and
-    /// state locks of the respawn decision.
+    /// the active one, and it ran a plain shell: no agent in its relaunch
+    /// record, and none the agent roster saw at work in it when it was lost
+    /// at `lost_at_ms` (an agent whose resume record is missing still
+    /// respawns at once, so its tab shows how to resume it, instead of
+    /// waiting, exited, for its workspace to be shown). Under the registry
+    /// and state locks of the respawn decision; the roster lock is a leaf.
     #[cfg(any(unix, windows))]
     pub(super) fn lazy_restore_parks(
         &self,
         registry: &WorkspaceRegistry,
         state: &State,
-        terminal_id: &str,
+        (terminal_id, public_id): (&str, &TerminalPublicId),
         slot: SurfaceId,
+        lost_at_ms: u64,
     ) -> bool {
         if !self.lazy_start() {
             return false;
@@ -82,10 +87,24 @@ impl Mux {
         if !hidden || self.terminal_respawns.argv(terminal_id).is_some() {
             return false;
         }
-        matches!(
+        let plain_shell = matches!(
             registry.terminal_relaunch_record(terminal_id),
             Ok(Some(record)) if record.kind == RelaunchKind::Shell && record.agent.is_none()
-        )
+        );
+        plain_shell && !self.agent_was_at_work_at_loss(public_id, lost_at_ms)
+    }
+
+    /// Whether the agent roster saw an agent at work in `public_id` when it
+    /// was lost at `lost_at_ms` ([`super::prefill::AgentAtLoss`]).
+    #[cfg(any(unix, windows))]
+    pub(super) fn agent_was_at_work_at_loss(
+        &self,
+        public_id: &TerminalPublicId,
+        lost_at_ms: u64,
+    ) -> bool {
+        let host = self.agent_roster.lock().unwrap_or_else(PoisonError::into_inner);
+        super::prefill::AgentAtLoss::of_roster(&host.roster, public_id.as_str(), lost_at_ms)
+            .is_some_and(|at_loss| at_loss.was_at_work())
     }
 
     /// Park the tabs of the lost plain shell `public_id`
