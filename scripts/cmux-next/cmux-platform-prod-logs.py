@@ -496,7 +496,7 @@ PLATFORM_MSGS = frozenset({
     "workspace machine: extra machine not deleted",
     "workspace machine: machine with internet for an offline chat not deleted",
     "workspace machine: platform scope not written",
-    # Added from cmux-platform main d5621a0b (2026-12-07): these 89 were dropped as `unlisted`, among them
+    # Added from cmux-platform main d5621a0b (2026-12-07): these 84 were dropped as `unlisted`, among them
     # cloud.machine.inbound_repause_confirmed, so a read of a spare that never turned ready (production 2026-12-06
     # 06:02Z) dropped 10 lines about that team's machines.
     "breakglass",
@@ -536,8 +536,6 @@ PLATFORM_MSGS = frozenset({
     "cloud.machine.vm_deleted",
     "cloud.machine_resize",
     "cloud.network.observe",
-    "cloud.own_host.lease_renew_failed",
-    "cloud.own_host.lease_renew_short",
     "cloud.paid_dry_run.set",
     "cloud.pause.disk_clean",
     "cloud.pause.stranded",
@@ -575,9 +573,6 @@ PLATFORM_MSGS = frozenset({
     "mesh.carrier.stale_answer",
     "mesh.device.enroll_wait",
     "mesh.device.intent_stuck_revoked",
-    "own_host.register_failed",
-    "own_host.register_refused",
-    "own_host.registered",
     "scim.roles_synced",
     "team vm retire sync failed",
     "team_scim.roles_set",
