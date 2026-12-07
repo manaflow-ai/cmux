@@ -441,7 +441,7 @@ impl Surface {
             .terminal_metadata
             .lock()
             .unwrap()
-            .admit_program_status_alerts(alerts, std::time::Instant::now());
+            .admit_program_status_alerts(alerts, Instant::now());
         mux.post_terminal_notifications(self.id, notifications);
     }
 

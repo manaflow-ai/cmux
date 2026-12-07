@@ -54,10 +54,14 @@ fn cmux_part(provider: Provider, content: &str) -> Option<String> {
         ),
         _ => return None,
     };
-    let lines = content.lines().collect::<Vec<_>>();
-    let begin = lines.iter().position(|line| line.trim() == start)?;
-    let length = lines[begin..].iter().position(|line| line.trim() == end)?;
-    Some(lines[begin..=begin + length].join("\n"))
+    let mut block = Vec::new();
+    for line in content.lines().skip_while(|line| line.trim() != start) {
+        block.push(line);
+        if line.trim() == end {
+            return Some(block.join("\n"));
+        }
+    }
+    None
 }
 
 /// Rewrites provider `id`'s hooks, in the background, when cmux's part of its
