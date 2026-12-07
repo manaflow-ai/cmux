@@ -220,8 +220,6 @@ final class PerfDashboardCore: Sendable {
         var inFlight = 0
         var failures = 0
         var retryAfter: UInt64 = 0
-        /// Set on the queue by `shutdown()`: no sample is made and no post starts after it.
-        var stopped = false
     }
 
     /// One window's worth of what the other threads wrote.
@@ -245,7 +243,6 @@ final class PerfDashboardCore: Sendable {
     static let maxBatch = 60
 
     let queue = DispatchQueue(label: "dev.cmux.mobile.perf-dashboard", qos: .utility)
-    private let log = Logger(subsystem: "dev.cmux.mobile", category: "perf-dashboard")
     private let endpoint: URL
     private let mainThread: thread_act_t
     private let deviceJSON: Data
@@ -266,15 +263,8 @@ final class PerfDashboardCore: Sendable {
         session = URLSession(configuration: configuration)
     }
 
-    /// Ends the session on the queue, behind any sample that is running. Called from the main thread
-    /// it could end the session between a sample's start and its post: a task made on an ended session
-    /// raises an Objective-C exception, which ends the app (turning the switch off, or changing the
-    /// host, about one second in a thousand).
     func shutdown() {
-        queue.async { [self] in
-            state.withLock { $0.stopped = true }
-            session.invalidateAndCancel()
-        }
+        session.invalidateAndCancel()
     }
 
     // MARK: Inputs (any thread)
@@ -340,8 +330,6 @@ final class PerfDashboardCore: Sendable {
     // MARK: Sampling (on `queue`)
 
     func sample() {
-        // A tick the timer had already handed to the queue when the sampler stopped.
-        guard !state.withLock({ $0.stopped }) else { return }
         let now = DispatchTime.now().uptimeNanoseconds
         let wall = Date().timeIntervalSince1970
         let memory = Self.memory()
@@ -414,12 +402,7 @@ final class PerfDashboardCore: Sendable {
                 ["t": (event.t * 1000).rounded() / 1000, "name": event.name, "detail": event.detail]
             }
         }
-        // `data(withJSONObject:)` raises (it does not throw) for a value JSON cannot hold: asked first.
-        guard JSONSerialization.isValidJSONObject(sample),
-              let data = try? JSONSerialization.data(withJSONObject: sample) else {
-            log.error("perf dashboard: a sample could not be written as JSON; dropped")
-            return
-        }
+        guard let data = try? JSONSerialization.data(withJSONObject: sample) else { return }
         enqueue(data, now: now)
     }
 
@@ -433,7 +416,7 @@ final class PerfDashboardCore: Sendable {
                 state.pending.removeFirst(over)
                 state.inFlight = max(0, state.inFlight - over)
             }
-            guard !state.stopped, state.inFlight == 0, now >= state.retryAfter else { return [] }
+            guard state.inFlight == 0, now >= state.retryAfter else { return [] }
             let batch = Array(state.pending.prefix(Self.maxBatch))
             state.inFlight = batch.count
             return batch
@@ -452,17 +435,10 @@ final class PerfDashboardCore: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         let lock = state
-        let log = log
-        let target = endpoint.absoluteString
-        session.dataTask(with: request) { _, response, error in
-            let status = (response as? HTTPURLResponse)?.statusCode
-            let ok = status.map { (200..<300).contains($0) } ?? false
+        session.dataTask(with: request) { _, response, _ in
+            let ok = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
             let finished = DispatchTime.now().uptimeNanoseconds
-            // The first failure and the first success after failures are said once each, so a
-            // dashboard that stays empty has its reason in the log (-1022: App Transport Security
-            // refused the address; -1009: Local Network is off for the app; -1004: no collector).
-            let (firstFailure, recovered): (Bool, Bool) = lock.withLock { state in
-                let before = state.failures
+            lock.withLock { state in
                 if ok {
                     state.pending.removeFirst(min(state.inFlight, state.pending.count))
                     state.failures = 0
@@ -473,14 +449,6 @@ final class PerfDashboardCore: Sendable {
                     state.retryAfter = finished &+ UInt64(wait * 1_000_000_000)
                 }
                 state.inFlight = 0
-                return (!ok && before == 0 && !state.stopped, ok && before > 0)
-            }
-            if firstFailure {
-                let code = (error as NSError?)?.code ?? 0
-                let domain = (error as NSError?)?.domain ?? "http"
-                log.error("perf dashboard: post to \(target, privacy: .public) failed (\(domain, privacy: .public) \(code), status \(status ?? 0)); retrying with a back-off")
-            } else if recovered {
-                log.notice("perf dashboard: posts to \(target, privacy: .public) go through again")
             }
         }.resume()
     }
