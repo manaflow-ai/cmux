@@ -188,6 +188,11 @@ class SigningDerivationTests(unittest.TestCase):
         self.assertIn("MACOS_RUNNER_26", derived)
         self.assertNotIn("MACOS_RUNNER_15", derived)
 
+    def test_linux_test_overflow_can_use_either_provider(self) -> None:
+        for label in ("blacksmith-4vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-4x8"):
+            with self.subTest(label=label):
+                self.assertTrue(signing.allowed_value("CI_OVERFLOW_LINUX", label))
+
     def test_the_switch_and_checker_read_feat_cmux_next(self) -> None:
         for name in ("ci-cloud-overflow-probe.yml", "ci-repo-variables.yml"):
             text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
