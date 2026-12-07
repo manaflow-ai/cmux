@@ -73,6 +73,19 @@ struct JumpToUnreadLandsOnADotTests {
         #expect(try Self.drawsDot(landed, in: store), "Shift-Command-U landed on \(landed), whose sidebar item draws no blue dot")
     }
 
+    /// An agent that asks after every notification is the latest unread: the key goes to its request first.
+    @Test func anAgentsNewerRequestIsTheLatestUnread() throws {
+        let store = try Self.store()
+        let tab = try #require(Self.workspace(.agentAsks, in: store).screens.first?.panes.first?.tabs.last)
+        tab.applyState(SessionStateMirror.TabRecord(attention: TabAttention(reason: "Approve the deploy", atMs: 9_000,
+                                                                           requestID: String(repeating: "b", count: 32))), progress: nil)
+        let places = store.unreadDotPlaces()
+        let plan = try #require(WindowRules().unreadPlan(.jumpToUnread, createdAt: places.map(\.createdAtMs)))
+        let index = try #require(plan.open, "Shift-Command-U found nothing unread")
+        #expect(places[index].workspace.name == Fixture.agentAsks.rawValue,
+                "Shift-Command-U landed on \(places[index].workspace.name), not the agent that asked last")
+    }
+
     @Test func everyDotIsAPlaceTheKeyCanLandAndNoOther() throws {
         let store = try Self.store()
         let reachable = Set(store.unreadDotPlaces().compactMap { Fixture(rawValue: $0.workspace.name) })
