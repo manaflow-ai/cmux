@@ -127,7 +127,7 @@ def summarize(runs: list, meta: dict | None = None) -> dict:
                      "reproduced": repro.get("reproduced"), "repro_large": repro.get("large"),
                      "perfect": [{"name": p.get("name"), "pass": p.get("pass"), "detail": str(p.get("detail"))[:300]}
                                  for p in report.get("perfect") or []],
-                     "sizes": report.get("sizes"), "warnings": [str(w)[:300] for w in (report.get("warnings") or [])[:6]]})
+                     "sizes": report.get("sizes"), "host_state": report.get("run_here"), "warnings": [str(w)[:300] for w in (report.get("warnings") or [])[:6]]})
         # A metric of a row that ran is a number whatever the verdict said about another row; a run with no arms
         # (skipped, crashed) has none.
         for metric, value in flatten(report).items():
@@ -180,6 +180,16 @@ def side_cell(entry: dict | None) -> str:
     return text
 
 
+def host_cell(state: dict | None) -> str:
+    """What the Mac was doing around one run: load before and after, and the builds of others seen while it was timed."""
+    if not state:
+        return "-"
+    load = lambda text: str(text or "?").split("load averages:")[-1].strip()  # noqa: E731
+    builds = ", ".join(state.get("builds_during") or []) or "none"
+    return (f"load {fmt(load(state.get('uptime_before')))} then {fmt(load(state.get('uptime_after')))}; builds during: {fmt(builds)}"
+            f"<br><small>{fmt(state.get('host'))}, {fmt(state.get('memory_gib'))} GiB, macOS {fmt(state.get('macos'))}, commit {fmt(str(state.get('commit'))[:12])}</small>")
+
+
 def page(summary: dict) -> str:
     meta, runs, metrics = summary.get("meta") or {}, summary["runs"], summary["metrics"]
     two = any(r["side"] == "base" for r in runs) and any(r["side"] == "head" for r in runs)
@@ -198,10 +208,11 @@ def page(summary: dict) -> str:
                          fmt(((r.get("repro_large") or {}).get("watched_owner_runs") or {}).get("AgentPaneLinkPlaces")),
                          word[r.get("reproduced")], fmt((r.get("repro_large") or {}).get("error"))] for r in runs]))
     parts.append("<h2>Runs</h2>" + table(
-        ["run", "verdict", "counts over the bound", "seconds", "sizes reached", "reasons"],
+        ["run", "verdict", "counts over the bound", "seconds", "sizes reached", "the Mac: uptime before and after, other builds during", "reasons"],
         [[f"{r['side']} {r['n']}", f"<b class='{html.escape(str(r['verdict']))}'>{fmt(str(r['verdict']).upper())}</b>",
           f"{r['count_rows_failed']} of {r['count_rows']}", fmt(r.get("seconds")),
           fmt(", ".join(f"{k} {v.get('reached')}/{v.get('wanted')}" for k, v in (r.get("sizes") or {}).items())),
+          host_cell(r.get("host_state")),
           "<br>".join(fmt(x) for x in r["reasons"]) + (f"<br>and {r['reasons_total'] - len(r['reasons'])} more" if r["reasons_total"] > len(r["reasons"]) else "")]
          for r in runs]))
     names = list(dict.fromkeys(p["name"] for r in runs for p in r["perfect"]))

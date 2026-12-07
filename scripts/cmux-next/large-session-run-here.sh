@@ -2,7 +2,8 @@
 # large-session-run-here.sh: the large-session check on this Mac, one commit against another, with no build fleet.
 #
 #   large-session-run-here.sh BASE HEAD [--runs N] [--arms small,large] [--lanes LIST] [--only-lanes LIST]
-#                             [--harness REF] [--who NAME] [--wait] [--detach] [-- BENCH ARGUMENTS...]
+#                             [--harness REF] [--who NAME] [--wait] [--detach] [--allow-small-host]
+#                             [-- BENCH ARGUMENTS...]
 #   large-session-run-here.sh --status | --attach | --stop
 #
 # BASE and HEAD are commits or branches of manaflow-ai/cmux (the same one twice: that commit alone, N times, for a
@@ -25,6 +26,16 @@
 # One run at a time on one Mac: the job's label is the lock, and ~/large-session/lock says who holds it. A second
 # call prints the holder and exits 75 (--wait: waits for it instead).
 #
+# The Mac is shared with other measurements, so the timed part follows their convention: it holds ~/measure.lock (a
+# folder made with mkdir, an `owner` file inside with the task and the start time; it waits while another task holds
+# it and removes only its own), it does not start a build while another task is timing, and it does not start timing
+# while a compiler or build of anybody's is running (it waits, at most LARGE_SESSION_QUIET_WAIT seconds, then exits
+# 75). Each report.json gets `run_here`: the side and commit, `uptime` before and after, and the builds seen on the
+# Mac before, during and after the run.
+#
+# It refuses a Mac whose console user is not this account (the app would get no window), and the 1,500-workspace arm
+# or the huge arm on a Mac with under 32 GiB of memory (--allow-small-host overrides: it would measure swapping).
+#
 # Everything lives under ~/large-session (LARGE_SESSION_ROOT): src (one blobless clone), wt/<sha> (a worktree per
 # built commit), cache (the built apps, the mock agent's cargo target), runs/<id> (reports, logs). It ends only
 # processes it started, by their PIDs, and the tagged bench app (scripts/cmux-next/tag_teardown.py); never a process
@@ -41,6 +52,9 @@ SUITE="scripts/cmux-next/large-session-bench.py"
 # Tried in order for --harness when none is given: the first that fetches and holds the suite.
 HARNESS_REFS="${LARGE_SESSION_HARNESS:-feat-cmux-next-large-session-stress feat-cmux-next}"
 MIN_FREE_GIB="${LARGE_SESSION_MIN_FREE_GIB:-12}"
+MEASURE_LOCK="${LARGE_SESSION_MEASURE_LOCK:-$HOME/measure.lock}"
+QUIET_WAIT="${LARGE_SESSION_QUIET_WAIT:-3600}"
+LOCK_WAIT="${LARGE_SESSION_LOCK_WAIT:-21600}"
 
 say() { printf 'large-session-run: %s\n' "$*"; }
 die() { printf 'large-session-run: %s\n' "$*" >&2; exit "${2:-1}"; }
@@ -91,6 +105,94 @@ follow() {
 }
 
 # ---------------------------------------------------------------- the job (runs in the console session)
+
+# heavy_builds: the compilers and build tools at work on this Mac now, anybody's (one line each: pid, CPU %, name).
+heavy_builds() {
+  ps -axc -o pid=,pcpu=,command= | awk '$2 >= 5 && $3 ~ /^(xcodebuild|swift-frontend|swift-build|swiftc|clang|clang\+\+|rustc|cargo|ld|zig|ibtool|actool|esbuild)$/ { print $1 " " $2 "% " $3 }'
+}
+
+# wait_lock_free: until no other task holds ~/measure.lock (a build must not start under somebody's timing).
+wait_lock_free() {
+  local deadline=$((SECONDS + LOCK_WAIT)) told=0
+  while [[ -d "$MEASURE_LOCK" && "$(cat "$MEASURE_LOCK/large-session-run" 2>/dev/null || true)" != "$(basename "$RUN")" ]]; do
+    (( told )) || say "waiting, before building, for the task that is timing (~/measure.lock): $(head -c 300 "$MEASURE_LOCK/owner" 2>/dev/null || echo '(no owner file)')"
+    told=1
+    (( SECONDS < deadline )) || die "~/measure.lock was still held after $LOCK_WAIT s: $(head -c 300 "$MEASURE_LOCK/owner" 2>/dev/null || true)" 75
+    sleep 30  # the other task's end is the only thing waited for
+  done
+}
+
+# take_measure_lock: this run holds ~/measure.lock from here until it ends (waits while another task holds it).
+take_measure_lock() {
+  local deadline=$((SECONDS + LOCK_WAIT)) told=0
+  until mkdir "$MEASURE_LOCK" 2>/dev/null; do
+    (( told )) || say "waiting for ~/measure.lock: $(head -c 300 "$MEASURE_LOCK/owner" 2>/dev/null || echo '(no owner file)')"
+    told=1
+    (( SECONDS < deadline )) || die "~/measure.lock was still held after $LOCK_WAIT s: $(head -c 300 "$MEASURE_LOCK/owner" 2>/dev/null || true)" 75
+    sleep 30
+  done
+  printf 'large-session %s, run %s, %s\n' "$(head -c 200 "$RUN/owner" 2>/dev/null | cut -d, -f1)" "$(basename "$RUN")" "$(date)" > "$MEASURE_LOCK/owner"
+  basename "$RUN" > "$MEASURE_LOCK/large-session-run"
+  measure_lock_mine=1
+  say "holding ~/measure.lock"
+}
+
+# release_measure_lock: removes ~/measure.lock only when this run made it.
+release_measure_lock() {
+  if [[ "${measure_lock_mine:-0}" == 1 && "$(cat "$MEASURE_LOCK/large-session-run" 2>/dev/null || true)" == "$(basename "$RUN")" ]]; then
+    rm -rf "$MEASURE_LOCK"
+  fi
+  measure_lock_mine=0
+}
+
+# wait_quiet: until no compiler or build runs on this Mac (two looks 10 s apart); exits 75 past QUIET_WAIT.
+wait_quiet() {
+  local deadline=$((SECONDS + QUIET_WAIT)) seen told=0
+  while :; do
+    seen="$(heavy_builds)"
+    if [[ -z "$seen" ]]; then
+      sleep 10
+      seen="$(heavy_builds)"
+      [[ -z "$seen" ]] && return 0
+    fi
+    (( told )) || say "not timing yet: a build is running on this Mac ($(printf '%s' "$seen" | head -n 4 | tr '\n' ';'))"
+    told=1
+    (( SECONDS < deadline )) || die "refused to time: a build was still running after $QUIET_WAIT s ($(printf '%s' "$seen" | head -n 4 | tr '\n' ';'))" 75
+    sleep 30
+  done
+}
+
+# record_host OUT SIDE SHA: adds `run_here` to OUT/report.json: the side, the commit, uptime and builds around the run.
+record_host() {
+  python3 - "$1" "$2" "$3" <<'PY' || true
+import json, os, subprocess, sys
+out, side, sha = sys.argv[1:4]
+def lines(name):
+    try:
+        with open(os.path.join(out, name)) as handle:
+            return [line.strip() for line in handle if line.strip()]
+    except OSError:
+        return []
+path = os.path.join(out, "report.json")
+try:
+    with open(path) as handle:
+        report = json.load(handle)
+except (OSError, ValueError):
+    sys.exit(0)
+if not isinstance(report, dict):
+    sys.exit(0)
+names = lambda rows: sorted({row.split()[-1] for row in rows})
+report["run_here"] = {
+    "side": side, "commit": sha, "host": os.uname().nodename,
+    "memory_gib": int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout or 0) >> 30,
+    "macos": subprocess.run(["sw_vers", "-productVersion"], capture_output=True, text=True).stdout.strip(),
+    "uptime_before": (lines("uptime-before.txt") or [None])[0], "uptime_after": (lines("uptime-after.txt") or [None])[0],
+    "builds_before": lines("builds-before.txt"), "builds_after": lines("builds-after.txt"),
+    "builds_during": names(lines("builds-during.txt")), "build_samples_during": len(lines("builds-during.txt"))}
+with open(path, "w") as handle:
+    json.dump(report, handle, indent=1)
+PY
+}
 
 # worktree SHA: a detached worktree of the commit at $ROOT/wt/SHA (made once).
 worktree() {
@@ -156,7 +258,7 @@ job() {
       *) bench_args+=("$1"); shift ;;
     esac
   done
-  bench_pid="" app_running=""
+  bench_pid="" app_running="" sampler_pid="" measure_lock_mine=0
   # shellcheck disable=SC2329 # run by the trap
   finish() {
     local code=$?
@@ -168,6 +270,8 @@ job() {
     if [[ -n "$app_running" && -n "${harness:-}" ]]; then
       python3 "$harness/scripts/cmux-next/tag_teardown.py" "$app_running" >/dev/null 2>&1 || true
     fi
+    if [[ -n "${sampler_pid:-}" ]]; then kill "$sampler_pid" 2>/dev/null || true; fi
+    release_measure_lock
     echo "$code" > "$RUN/exit"
     rm -rf "$ROOT/lock"
     launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true  # the job's own label: launchd forgets it
@@ -199,6 +303,7 @@ job() {
       && mv "$ROOT/run-here.sh.new" "$ROOT/run-here.sh" && say "installed this harness's runner as $ROOT/run-here.sh"
   fi
 
+  wait_lock_free
   local base_app head_app sides=(head)
   head_app="$(build "$head" | tail -n 1)" || exit 70
   base_app="$head_app"
@@ -207,6 +312,7 @@ job() {
     sides=(base head)
   fi
 
+  take_measure_lock
   local i side app sha out order
   for (( i = 1; i <= runs; i++ )); do
     order=("${sides[@]}")
@@ -216,7 +322,14 @@ job() {
       if [[ "$side" == base ]]; then app="$base_app" sha="$base"; else app="$head_app" sha="$head"; fi
       out="$RUN/$side-$i"
       mkdir -p "$out"
-      say "measuring $side ${sha:0:12}, run $i of $runs (log $out/bench.log)"
+      wait_quiet
+      uptime > "$out/uptime-before.txt"
+      heavy_builds > "$out/builds-before.txt"
+      say "measuring $side ${sha:0:12}, run $i of $runs (log $out/bench.log); uptime:$(cat "$out/uptime-before.txt")"
+      # Other builds that start while this run is timed are written down every 30 s (the suite's own cargo build of
+      # the mock agent is one of them, once per harness).
+      ( while :; do sleep 30; heavy_builds; done ) > "$out/builds-during.txt" 2>/dev/null &
+      sampler_pid=$!
       app_running="$app"
       ( cd "$harness" && CI_SHARED_CACHE_DIR="$ROOT/cache" exec python3 scripts/cmux-next/split-spring-terminal.py \
           --tag "$TAG" --app "$app" --out "$out" --json "$out/report.json" --suite=large-session \
@@ -232,9 +345,16 @@ job() {
       wait "$follow_pid" 2>/dev/null || true
       python3 "$harness/scripts/cmux-next/tag_teardown.py" "$app" >/dev/null 2>&1 || true
       app_running=""
+      kill "$sampler_pid" 2>/dev/null || true
+      wait "$sampler_pid" 2>/dev/null || true
+      sampler_pid=""
+      uptime > "$out/uptime-after.txt"
+      heavy_builds > "$out/builds-after.txt"
+      record_host "$out" "$side" "$sha"
       [[ -f "$out/report.json" ]] || say "NO REPORT from $side run $i (exit $code): the last lines of $out/bench.log: $(tail -n 5 "$out/bench.log" | tr '\n' ' ' | cut -c1-600)"
     done
   done
+  release_measure_lock
   python3 "$harness/scripts/cmux-next/large_session_summary.py" --run "$RUN" --base "$base" --head "$head" \
     --harness "$harness_sha" --host "$(hostname -s)" || code=$?
   say "reports: $(hostname -s):$RUN (summary.html, summary.json, <side>-<n>/report.json)"
@@ -250,7 +370,7 @@ if [[ "${1:-}" == "--job" ]]; then
   job "$@"
 fi
 case "${1:-}" in
-  ""|-h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  ""|-h|--help) sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   --status) status; exit $? ;;
   --attach)
     job_running || die "nothing is running here" 1
@@ -263,16 +383,33 @@ case "${1:-}" in
 esac
 (( $# >= 2 )) || die "usage: $(basename "$0") BASE HEAD [--runs N] [--arms A,B] [--lanes L] [--only-lanes L] [--harness REF] [--who NAME] [--wait] [--detach] [-- BENCH ARGUMENTS]" 2
 
-who="${SSH_CLIENT:-local}" wait_for_lock=0 detach=0 passed=()
+who="${SSH_CLIENT:-local}" wait_for_lock=0 detach=0 small_host_ok=0 passed=() arms="small,large" large_size=1500
 while (( $# )); do
   case "$1" in
     --who) who="$2 (${SSH_CLIENT:-local})"; shift 2 ;;
     --wait) wait_for_lock=1; shift ;;
     --detach) detach=1; shift ;;
+    --allow-small-host) small_host_ok=1; shift ;;
     --) passed+=("$@"); break ;;
     *) passed+=("$1"); shift ;;
   esac
 done
+for (( n = 0; n < ${#passed[@]}; n++ )); do
+  case "${passed[n]}" in
+    --arms) arms="${passed[n+1]:-}" ;;
+    --arms=*) arms="${passed[n]#--arms=}" ;;
+    --large-workspaces) large_size="${passed[n+1]:-1500}" ;;
+    --large-workspaces=*) large_size="${passed[n]#--large-workspaces=}" ;;
+  esac
+done
+console="$(stat -f %Su /dev/console 2>/dev/null || echo '?')"
+[[ "$console" == "$(id -un)" ]] || die "refused: the console user of $(hostname -s) is $console, not $(id -un): an app started from this account gets no window here. Use a Mac whose screen is logged in as $(id -un)" 69
+memory_gib=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+if (( memory_gib < 32 && ! small_host_ok )); then
+  if [[ ",$arms," == *,huge,* ]] || { [[ ",$arms," == *,large,* ]] && (( large_size > 500 )); }; then
+    die "refused: $(hostname -s) has $memory_gib GiB of memory; the $large_size-workspace arm and the huge arm need a Mac with 32 GiB or more (here: --arms small, or --large-workspaces 500 or fewer; --allow-small-host to measure it anyway)" 64
+  fi
+fi
 launchctl print "$DOMAIN" >/dev/null 2>&1 || die "$(id -un) has no console session on this Mac ($DOMAIN): log it in on the screen (auto-login or Screen Sharing)" 69
 mkdir -p "$ROOT/runs"
 # The lock: the folder $ROOT/lock, made atomically by the caller that starts a run and removed by the run's job when it
