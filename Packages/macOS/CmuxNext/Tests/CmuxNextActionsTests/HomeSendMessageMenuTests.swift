@@ -3,8 +3,9 @@ import AppKit
 import Testing
 
 /// u5402 (Oct 20): "Make sure we can send messages in the iMessage UI via right clicking." The
-/// right-click on a workspace, a tab and an agent chat offers Send Message… (the Chief's chat,
-/// about it); selected text in a terminal or a page offers Send To… (Send to Chief is gone,
+/// right-click on a workspace and a tab offers Send Message… (the Chief's chat, about it; now
+/// "Ask Chief About This…"). The agent chat's menu dropped it (Lawrence 2026-12-03,
+/// chat_menu_no_ask_chief.rs); selected text in a terminal or a page offers Send To… (Send to Chief is gone,
 /// Lawrence 2026-12-01: Send To… reaches Chief too); the palette and `cmux chat send` (and so
 /// MCP) offer Send Message To…. Each row runs its catalog
 /// action through the registry, with the right-clicked object as its target.
@@ -26,8 +27,8 @@ struct HomeSendMessageMenuTests {
                                         implied: [], arguments: arguments)
     }
 
-    @Test(arguments: [(ActionMenuContext.workspaceRow, ActionTargetKind.workspace, "ws_1"),
-                      (.tab, .tab, "tab_1"), (.agentChat, .tab, "tab_agent")])
+    // Not the chat menu: Ask Chief About This… left it (chat_menu_no_ask_chief.rs).
+    @Test(arguments: [(ActionMenuContext.workspaceRow, ActionTargetKind.workspace, "ws_1"), (.tab, .tab, "tab_1")])
     func anObjectsMenuOffersSendMessage(context: ActionMenuContext, kind: ActionTargetKind, id: String) throws {
         let target = ActionTargetRef(kind: kind, id: id)
         let run = try #require(allActions(menu(context, target)).first { $0.id == "home.messageAbout" }, "\(context) has no Send Message…")
