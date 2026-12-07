@@ -12,7 +12,9 @@ import {
   activeNewTabBoot,
   dismissNewTabBoot,
   handOffNewTabBoot,
+  leaveNewTabBoot,
   markDocumentBecameChat,
+  newTabBootGoes,
   type BootHandoffTarget,
 } from "../src/agent-session/acpmux/newtab/bootHandoff";
 
@@ -453,5 +455,58 @@ describe("atomic zero-loss hydration & IME-safe handoff", () => {
     markDocumentBecameChat(win);
     expect(win.sessionStorage.getItem("__cmuxBecameChat")).toBe("1");
     expect(win.sessionStorage.getItem("__cmuxInitNT")).toBeNull();
+  });
+});
+
+// Leo, 2026-12-06: "on loading agent chats, the center new tab page composer is there for a while until
+// the transcript properly loads. so you get an invisible text area there, and the focus is also there;
+// the caret blinks in the center." The page's New Tab context had the boot's field up and focused; once
+// the page turned out to be a chat, the boot stayed until the chat's rows were read.
+describe("a page that turns out to be a chat leaves #nt-boot at once", () => {
+  const loading = { rendersMinimalNewTab: false, showsWhatItIs: false, knowsWhatItIs: true };
+
+  test("a chat still loading drops the boot; a New Tab page still settling keeps it", () => {
+    // The chat is named but its transcript is not read yet: the boot goes now, not once it is read.
+    expect(newTabBootGoes({ ...loading, showsChat: true })).toBe(true);
+    // A New Tab page behind a quiet host error, not yet said: the boot stays until the page shows.
+    expect(newTabBootGoes({ ...loading, showsChat: false })).toBe(false);
+    // Nothing known yet: the boot stays.
+    expect(newTabBootGoes({ ...loading, knowsWhatItIs: false, showsChat: true })).toBe(false);
+    // The minimal New Tab page takes the boot's field itself (handOffNewTabBoot).
+    expect(newTabBootGoes({ ...loading, rendersMinimalNewTab: true, showsWhatItIs: true, showsChat: true })).toBe(
+      false,
+    );
+    // Shown as something else (host error said, classic template): the boot goes, as before.
+    expect(newTabBootGoes({ ...loading, showsWhatItIs: true, showsChat: false })).toBe(true);
+  });
+
+  test("the boot's focus goes to the chat's composer, never left mid-page", () => {
+    const { win, doc } = makeBootDom({ context: { template: "minimal" } });
+    initNewTabBoot(doc, win);
+    const bootInput = doc.getElementById("nt-boot-input");
+    expect(doc.activeElement).toBe(bootInput);
+    const composer = doc.createElement("textarea");
+    doc.getElementById("root")!.append(composer);
+
+    leaveNewTabBoot(() => composer.focus(), doc, win);
+
+    expect(doc.getElementById("nt-boot")).toBeNull();
+    expect(doc.documentElement.dataset.ntBootActive).toBeUndefined();
+    expect(doc.activeElement).toBe(composer);
+  });
+
+  test("a boot whose field lost the focus leaves the focus where the person put it", () => {
+    const { win, doc } = makeBootDom({ context: { template: "minimal" } });
+    initNewTabBoot(doc, win);
+    const elsewhere = doc.createElement("input");
+    doc.body.append(elsewhere);
+    elsewhere.focus();
+    let asked = 0;
+
+    leaveNewTabBoot(() => asked++, doc, win);
+
+    expect(doc.getElementById("nt-boot")).toBeNull();
+    expect(asked).toBe(0);
+    expect(doc.activeElement).toBe(elsewhere);
   });
 });

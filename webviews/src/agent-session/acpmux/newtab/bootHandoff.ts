@@ -72,6 +72,46 @@ export function dismissNewTabBoot(
   doc.getElementById("nt-boot")?.remove();
 }
 
+/** What the page knows, for when the prerendered `#nt-boot` has to go (App.tsx). */
+export type NewTabBootLeave = {
+  /** The page draws minimal `NewTabScreen`, which takes the boot's field over itself (`handOffNewTabBoot`). */
+  rendersMinimalNewTab: boolean;
+  /** The page shows what it is (firstPaint.ts `pageShowsWhatItIs`). */
+  showsWhatItIs: boolean;
+  /** The page knows what it is: a chat, a New Tab page or a host error (App.tsx `knowsWhatItIs`). */
+  knowsWhatItIs: boolean;
+  /** A chat is this page now: it left its New Tab context, or its New Tab context names a chat. */
+  showsChat: boolean;
+};
+
+/**
+ * Whether `#nt-boot` goes now. It is a New Tab page's centered composer, focused, over a hidden `#root`.
+ * A page that turned out to be a chat waited for the chat to be read (`showsWhatItIs`) before it went,
+ * so an existing chat's load showed the boot's field mid-page with the caret blinking in it until the
+ * transcript came (Leo, 2026-12-06: "on loading agent chats, the center new tab page composer is there
+ * for a while until the transcript properly loads"). A chat goes to its own loading view at once; a New
+ * Tab page still settling (a quiet host error before the handshake) keeps the boot until it shows.
+ */
+export function newTabBootGoes(state: NewTabBootLeave): boolean {
+  if (state.rendersMinimalNewTab) return false;
+  return state.showsWhatItIs || (state.knowsWhatItIs && state.showsChat);
+}
+
+/**
+ * Dismisses `#nt-boot` for a page that is not the minimal New Tab page; if its field held the focus,
+ * `focusChat` gives it to the page's own composer (the chat's bottom one), never leaving it on nothing.
+ */
+export function leaveNewTabBoot(
+  focusChat: () => void,
+  doc: Document | undefined = typeof document !== "undefined" ? document : undefined,
+  win: Window | null | undefined = doc?.defaultView ?? (typeof window !== "undefined" ? window : undefined),
+): void {
+  const boot = activeNewTabBoot(win);
+  const focused = boot !== undefined && doc?.activeElement === boot.input;
+  dismissNewTabBoot(doc, win);
+  if (focused) focusChat();
+}
+
 /**
  * Performs an IME-safe, atomic single-task handoff from `#nt-boot` into `target`.
  *
