@@ -5,7 +5,7 @@ Maintainers' notes live in private docs; the commands below describe the contrib
 agents use the equivalent private workflow.
 
 **On your own machine** (any contributor's agent; all rules apply):
-- Build on your own Mac, a tagged build, never over the installed cmux: `./scripts/setup.sh` once, then `CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag <tag>`. Python in `scripts/`, `tests/` runs directly; `cmux-tui/` takes a focused `cargo test`.
+- Build on your own Mac, a tagged build, never over the installed cmux: `./scripts/setup.sh` once, then `CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag <tag>`. Python in `scripts/`, `tests/` runs directly; `cmux-tui/` takes a focused `cargo test` (an agent on a Mac with the fleet client: `scripts/cargo-fleet test ...`, the agent cargo guard refuses a local one).
 - Before pushing: `python3 scripts/verify-local.py`, plus `scripts/web-lint.sh` for `webviews/`, `web/`.
 - PR against `feat-cmux-next`; check CI once with `gh pr checks N`; Testing says what you ran and couldn't.
 - Person path (build, test, land, tree map): [docs/start-here.md](docs/start-here.md).
@@ -25,7 +25,7 @@ Put it in your running cmux and use it (screenshot, video, click) before compile
 - Never quit, kill, relaunch or replace the user's cmux (`/Applications/cmux.app`, `com.cmuxterm.app`) or set `CMUX_ALLOW_REPLACING_RUNNING_CMUX`; reproduce in a copy.
 - Never poll GitHub: `gh pr checks N` once; no `--watch`, `gh run watch` or sleep loops.
 - No profanity in code, comments, commit messages, PR titles or copy, quoted or not: reword a teammate's quote in neutral terms (`scripts/check-profanity.py`; the pre-push hook and CI run it).
-- Worktrees: `python3 scripts/cmux_worktree.py add -b BRANCH PATH origin/feat-cmux-next`; never symlink node_modules or share a Cargo target ([worktrees](skills/cmux-dev-workflow/SKILL.md#worktrees)).
+- Worktrees: `python3 scripts/cmux_worktree.py add -b BRANCH PATH origin/feat-cmux-next`; never symlink node_modules or share a Cargo target; `cmux_worktree.py targets` frees done branches' targets (`add` runs it) ([worktrees](skills/cmux-dev-workflow/SKILL.md#worktrees)).
 - Scope searches to your worktree or a subfolder, never `..`, `~`, `/`, `$TMPDIR`.
 - Before every push: `scripts/cmux-next/prepush-gate.py` (the hook runs it), web: `scripts/web-lint.sh`. `--no-verify`/`CMUX_NEXT_CHECKS_SKIP_REASON` only for failures in files you didn't touch, said so ([code rules](docs/cmux-next/code-rules.md), [pushing](skills/cmux-dev-workflow/references/pushing.md)).
 - Classic is frozen: never change [`.github/classic-frozen.txt`](.github/classic-frozen.txt) files (Leo, 2026-11-04); `ios/` is retired, use `cmux-next-ios/`.

@@ -24,7 +24,9 @@ Moved here from the root CLAUDE.md on 2026-11-19 (docs audit); the root keeps a 
   `run-swift-testing-suites.sh`), lints and the Rust check; `isolated` only for the scripts that
   say so. Any other class is refused with `runs as class X` and no step is made.
   Several agents' local SwiftPM test runs pegged the Mac at 100% CPU (2026-10-20). The PATH
-  guards (`~/.local/lib/cmux-local-build-guards`) queue or refuse these; never bypass them.
+  guards (`~/.local/lib/cmux-local-build-guards`) queue or refuse these; never bypass them. Without them, an agent's
+  cargo build in a checkout is still refused at its first link (`scripts/agent-cargo/cc`, from the repo's
+  `.cargo/config.toml`) with the `scripts/cargo-fleet` command that runs it on the fleet.
 - **Wait on GitHub with one shared waiter, never a poll.** Team hosts: one background
   `glaeda-gh wait pr OWNER/REPO#N --sha FULL_SHA` (or `wait run OWNER/REPO/RUN_ID`) per PR or run,
   or the acpmux `run_wait` tool, which uses it. Its daemon waits on GitHub's PR events

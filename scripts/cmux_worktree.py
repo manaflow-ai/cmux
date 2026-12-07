@@ -40,6 +40,19 @@ seed's commit to the one asked for, writing only the files that differ.
         on the removable ones and `git worktree prune` for missing folders.
         An overlay checkout git unregistered but could not delete (its folder
         is a mount point) is finished as `git cow remove` finishes it.
+    targets [--apply] [--idle-hours N] [--root DIR] [--json]
+        Free the Cargo target folders (cmux-tui/target: 22-60 GB each) of
+        checkouts whose branch is done: HEAD landed on origin/feat-cmux-next
+        or origin/main, or the branch's pull request merged or closed with
+        HEAD at its head. Looks at this clone's worktrees and the checkouts
+        of the same origin beside the main checkout. Kept, with the reason:
+        an open PR, commits after the PR, a checkout on feat-cmux-next or
+        main itself or detached, a process working in the checkout, use in
+        the last N hours (default 6), a build holding cargo's lock; never
+        looked at: the main checkout and locked worktrees (the seed).
+        Deletes only target folders, never a worktree or a source file.
+        Lists only, unless --apply. `add` runs `targets --apply` in the
+        background at most every 6 hours (CMUX_WORKTREE_TARGETS_GC=0: never).
 
 Installed as `git-cow` on PATH (any name ending in git-cow), this file is `git cow`:
     git cow add [-b|-B BRANCH | --detach] [--no-track|--track] [-q] PATH [COMMIT]
@@ -79,6 +92,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import struct
@@ -1118,6 +1132,288 @@ def gc(repo: Path, seed_dir: Path, idle_days: float, apply: bool, landing: List[
     return entries
 
 
+# ---------------------------------------------------------------- targets
+
+# A Cargo target folder is regenerable build output, but one per worktree is 22-60 GB on cmux-tui (two thirds
+# of it `incremental`): on 2026-12-06 agent worktrees' targets filled a person's Mac twice, down to 151 MB.
+# `targets` frees the targets of checkouts whose branch is done, and `add` runs it in the background.
+TARGETS_IDLE_HOURS = 6.0
+TARGETS_AUTO_EVERY_S = 6 * 3600
+TARGETS_TRASH_PREFIX = ".cmux-freed-target-"
+GITHUB_REPO_RE = r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$"
+
+
+@dataclass
+class TargetsEntry:
+    checkout: str
+    branch: Optional[str]
+    targets: List[str]
+    bytes: int
+    verdict: str  # free | freed | keep
+    reason: str
+
+
+def _origin_url(checkout: Path) -> str:
+    return git(checkout, "config", "--get", "remote.origin.url", check=False).strip()
+
+
+def _same_remote(a: str, b: str) -> bool:
+    def norm(url: str) -> str:
+        url = url.strip().rstrip("/")
+        return url[:-4] if url.endswith(".git") else url
+    return bool(a) and norm(a) == norm(b)
+
+
+def target_checkouts(repo: Path, roots: List[Path]) -> List[Path]:
+    """This clone's worktrees, then the other checkouts of the same origin directly inside ROOTS (agents also
+    clone the repository beside its worktrees)."""
+    seen: Dict[str, Path] = {}
+    main_checkout = str(common_dir(repo).parent.resolve())
+    for wt in list_worktrees(repo):
+        root = Path(wt["worktree"])
+        # Not the main checkout (gc keeps it too), the seed or another locked worktree.
+        if root.is_dir() and not wt.get("bare") and not wt.get("locked") and str(root.resolve()) != main_checkout:
+            seen.setdefault(str(root.resolve()), root)
+    origin = _origin_url(repo)
+    for parent in roots:
+        try:
+            children = sorted(parent.iterdir())
+        except OSError:
+            continue
+        for child in children:
+            if str(child.resolve()) in seen or str(child.resolve()) == main_checkout or \
+                    not (child / ".git").exists() or not child.is_dir():
+                continue
+            if _same_remote(_origin_url(child), origin):
+                seen[str(child.resolve())] = child
+    return list(seen.values())
+
+
+def cargo_targets(checkout: Path) -> List[Path]:
+    """Each Cargo workspace's target folder in CHECKOUT (beside a tracked Cargo.lock, marked by cargo's
+    CACHEDIR.TAG), and the trash of an earlier interrupted free."""
+    found: List[Path] = []
+    locks = git(checkout, "ls-files", "-z", "--", "Cargo.lock", "**/Cargo.lock", check=False).split("\0")
+    for lock in sorted({os.path.dirname(path) for path in locks if path}):
+        folder = checkout / lock if lock else checkout
+        target = folder / "target"
+        if (target / "CACHEDIR.TAG").is_file() and not target.is_symlink():
+            found.append(target)
+        try:
+            found += sorted(p for p in folder.iterdir() if p.name.startswith(TARGETS_TRASH_PREFIX) and p.is_dir())
+        except OSError:
+            pass
+    return found
+
+
+def tree_bytes(path: Path) -> int:
+    total = 0
+    for folder, dirs, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(folder, name)).st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def _newest_target_use(target: Path) -> Optional[float]:
+    """When cargo last wrote TARGET: its profile folders and their fingerprints change on every build."""
+    times = []
+    for item in [target, *(p for p in target.glob("*") if p.is_dir())]:
+        for path in (item, item / ".fingerprint", item / ".cargo-lock"):
+            try:
+                times.append(path.stat().st_mtime)
+            except OSError:
+                pass
+    return max(times) if times else None
+
+
+def cwd_holders(checkouts: List[Path]) -> Optional[Dict[str, List[str]]]:
+    """For each checkout, the processes whose working folder is inside it ("PID NAME"); None when this
+    machine gives no way to look (then nothing counts as unused)."""
+    inside = {str(c.resolve()).rstrip("/"): [] for c in checkouts}
+
+    def owner(path: str) -> Optional[str]:
+        for root in inside:
+            if path == root or path.startswith(root + "/"):
+                return root
+        return None
+
+    proc = Path("/proc")
+    if (proc / "self" / "cwd").exists():
+        for entry in proc.glob("[0-9]*"):
+            try:
+                root = owner(os.readlink(entry / "cwd"))
+            except OSError:
+                continue
+            if root:
+                try:
+                    name = (entry / "comm").read_text(encoding="utf-8").strip()
+                except OSError:
+                    name = "?"
+                inside[root].append(f"{entry.name} {name}")
+        return inside
+    lsof = shutil.which("lsof") or ("/usr/sbin/lsof" if os.path.exists("/usr/sbin/lsof") else None)
+    if not lsof:
+        return None
+    try:
+        done = subprocess.run([lsof, "-nP", "-w", "-d", "cwd", "-Fpcn"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode not in (0, 1) or not done.stdout:
+        return None
+    pid = name = ""
+    for line in done.stdout.splitlines():
+        tag, value = line[:1], line[1:]
+        if tag == "p":
+            pid, name = value, "?"
+        elif tag == "c":
+            name = value
+        elif tag == "n":
+            root = owner(value)
+            if root and pid != str(os.getpid()):
+                inside[root].append(f"{pid} {name}")
+    return inside
+
+
+def pr_verdict(checkout: Path, branch: str, head: str, gh: str = "gh") -> Tuple[Optional[bool], str]:
+    """(True, why) when BRANCH's pull request is merged or closed with HEAD at (or behind) its head; (False, why)
+    when one is open, HEAD went on past it, or there is none; (None, why) when GitHub could not say."""
+    match = re.search(GITHUB_REPO_RE, _origin_url(checkout))
+    if not match:
+        return None, "origin is not on GitHub"
+    if not shutil.which(gh):
+        return None, "no gh to read the pull request"
+    try:
+        done = subprocess.run([gh, "pr", "list", "--repo", f"{match.group(1)}/{match.group(2)}", "--head", branch,
+                               "--state", "all", "--limit", "20", "--json", "number,state,headRefOid"],
+                              capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        prs = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        prs = None
+    if not isinstance(prs, list):
+        return None, "gh could not read the pull request"
+    if not prs:
+        return False, "no pull request"
+    open_prs = [pr for pr in prs if pr.get("state") == "OPEN"]
+    if open_prs:
+        return False, f"PR #{open_prs[0].get('number')} is open"
+    last = max(prs, key=lambda pr: int(pr.get("number") or 0))
+    oid = str(last.get("headRefOid") or "")
+    state = str(last.get("state") or "").lower()
+    if head != oid and not (oid and git_ok(checkout, "merge-base", "--is-ancestor", head, oid)):
+        return False, f"commits after PR #{last.get('number')} ({state})"
+    return True, f"PR #{last.get('number')} {state}"
+
+
+def _free_target(target: Path) -> None:
+    """Remove TARGET unless cargo is building in it: hold each profile's cargo lock while the folder is renamed
+    away (a build that starts after gets a fresh target), then delete the renamed folder."""
+    if target.name.startswith(TARGETS_TRASH_PREFIX):
+        shutil.rmtree(target)
+        return
+    locks: List[FileLock] = []
+    trash = target.with_name(f"{TARGETS_TRASH_PREFIX}{os.getpid()}-{int(time.time())}")
+    try:
+        for profile in sorted(p for p in target.iterdir() if p.is_dir()):
+            for lock_file in sorted(profile.glob(".cargo*lock")):
+                locks.append(FileLock(lock_file, exclusive=True, blocking=False))
+        os.rename(target, trash)
+    finally:
+        for lock in locks:
+            lock.release()
+    shutil.rmtree(trash)
+
+
+def free_targets(repo: Path, roots: List[Path], idle_hours: float, apply: bool, landing: List[str],
+                 gh: str = "gh", now: Optional[float] = None) -> List[TargetsEntry]:
+    """Sort every checkout with a Cargo target: free (its branch is done and nothing is using it) or keep, with the
+    reason. With APPLY, remove the free ones' target folders, never anything else."""
+    now = time.time() if now is None else now
+    entries: List[TargetsEntry] = []
+    candidates: List[Tuple[Path, List[Path]]] = []
+    for checkout in target_checkouts(repo, roots):
+        targets = cargo_targets(checkout)
+        if targets:
+            candidates.append((checkout, targets))
+    holders = cwd_holders([c for c, _ in candidates])
+    for checkout, targets in candidates:
+        branch = git(checkout, "symbolic-ref", "--quiet", "--short", "HEAD", check=False).strip() or None
+        entry = TargetsEntry(str(checkout), branch, [str(t) for t in targets], sum(tree_bytes(t) for t in targets),
+                             "keep", "")
+        entries.append(entry)
+        head = git(checkout, "rev-parse", "--verify", "--quiet", "HEAD", check=False).strip()
+        refs = [ref for ref in landing if git_ok(checkout, "rev-parse", "--verify", "--quiet", ref)]
+        landed = [ref for ref in refs if head and git_ok(checkout, "merge-base", "--is-ancestor", head, ref)]
+        if branch and any(ref.split("/", 1)[-1] == branch for ref in landing):
+            done, why = False, f"on {branch} itself"
+        elif not branch:
+            done, why = False, "detached HEAD"
+        elif landed:
+            done, why = True, f"HEAD landed on {landed[0]}"
+        else:
+            done, why = pr_verdict(checkout, branch, head, gh)
+        if not done:
+            entry.reason = why if done is False else f"branch state unknown: {why}"
+            continue
+        if holders is None:
+            entry.reason = f"{why}; cannot see which processes work in it"
+            continue
+        held = holders.get(str(checkout.resolve()).rstrip("/"), [])
+        if held:
+            entry.reason = f"{why}; in use: " + ", ".join(held[:3]) + (f" and {len(held) - 3} more" if len(held) > 3 else "")
+            continue
+        used = [t for t in (last_used(checkout), *(_newest_target_use(t) for t in targets)) if t is not None]
+        hours = (now - max(used)) / 3600 if used else None
+        if hours is not None and hours < idle_hours:
+            entry.reason = f"{why}; used {hours:.1f} h ago"
+            continue
+        entry.verdict, entry.reason = "free", why
+        if apply:
+            try:
+                for target in targets:
+                    _free_target(target)
+                entry.verdict = "freed"
+            except BlockingIOError:
+                entry.verdict, entry.reason = "keep", f"{why}; cargo is building in it"
+            except OSError as error:
+                entry.verdict, entry.reason = "keep", f"{why}; could not remove: {error}"
+    return entries
+
+
+def default_target_roots(repo: Path) -> List[Path]:
+    return [common_dir(repo).parent.parent]
+
+
+def targets_stamp(seed_dir: Path) -> Path:
+    return seed_dir.with_name(seed_dir.name + ".targets-gc")
+
+
+def auto_free_targets(repo: Path, seed_dir: Path) -> Optional[int]:
+    """After `add`: at most every TARGETS_AUTO_EVERY_S, free done checkouts' targets in a detached background run
+    (its log beside the seed). CMUX_WORKTREE_TARGETS_GC=0 turns it off. Returns the background pid, if started."""
+    if os.environ.get("CMUX_WORKTREE_TARGETS_GC") == "0":
+        return None
+    stamp = targets_stamp(seed_dir)
+    try:
+        if time.time() - stamp.stat().st_mtime < TARGETS_AUTO_EVERY_S:
+            return None
+    except OSError:
+        pass
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.touch()
+        log_file = open(stamp.with_name(stamp.name + ".log"), "a", encoding="utf-8")
+    except OSError:
+        return None
+    with log_file:
+        child = subprocess.Popen([sys.executable, "-I", str(Path(__file__).resolve()), "-C", str(repo),
+                                  "--seed-dir", str(seed_dir), "targets", "--apply"],
+                                 stdin=subprocess.DEVNULL, stdout=log_file, stderr=log_file, start_new_session=True)
+    return child.pid
+
+
 # ---------------------------------------------------------------- git cow
 
 GIT_WORKTREE_COMMANDS = ("list", "remove", "move", "prune", "lock", "unlock", "repair")
@@ -1182,6 +1478,7 @@ def git_cow_add(argv: List[str]) -> int:
     # A worktree's -C is the repository the user stands in: its common dir picks the seed.
     seed_dir = default_seed_dir(repo)
     result = add(repo, path, commit, flag, branch, seed_dir, cargo, passed)
+    auto_free_targets(repo, seed_dir)
     if want_json:
         print(json.dumps(result.__dict__, indent=2))
     elif "-q" not in passed and "--quiet" not in passed:
@@ -1251,6 +1548,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_gc.add_argument("--landing", action="append", help=f"refs that count as landed (default {', '.join(LANDING_REFS)})")
     p_gc.add_argument("--json", action="store_true")
 
+    p_targets = sub.add_parser("targets", help="list (or --apply: delete) the Cargo targets of done branches' checkouts")
+    p_targets.add_argument("--apply", action="store_true")
+    p_targets.add_argument("--idle-hours", type=float, default=TARGETS_IDLE_HOURS)
+    p_targets.add_argument("--root", action="append", type=Path,
+                           help="also look at the checkouts of the same origin directly in ROOT (default: the folder "
+                                "that holds the main checkout)")
+    p_targets.add_argument("--landing", action="append", help=f"refs that count as landed (default {', '.join(LANDING_REFS)})")
+    p_targets.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     # A stop (SIGTERM) unwinds like an exception, so each `finally` lets go of a git index
     # lock and removes a half-made clone.
@@ -1267,6 +1573,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         elif args.detach:
             flag = "--detach"
         result = add(repo, Path(args.path).absolute(), args.commit, flag, branch, seed_dir, args.cargo)
+        auto_free_targets(repo, seed_dir)
         if args.json:
             print(json.dumps(result.__dict__, indent=2))
         else:
@@ -1297,6 +1604,19 @@ def main(argv: Optional[List[str]] = None) -> int:
                     print(f"{report.status:<12} {report.files:>6} files {report.bytes / 2**30:7.2f} GiB  {report.worktree}")
             verb = "made clones of" if args.apply else "would make clones of"
             print(f"{verb} {total_files} files, {total_bytes / 2**30:.2f} GiB")
+        return 0
+    if args.command == "targets":
+        entries = free_targets(repo, args.root or default_target_roots(repo), args.idle_hours, args.apply,
+                               args.landing or list(LANDING_REFS))
+        if args.json:
+            print(json.dumps([entry.__dict__ for entry in entries], indent=2))
+        else:
+            for entry in sorted(entries, key=lambda e: (e.verdict, e.checkout)):
+                print(f"{entry.verdict:<6} {entry.bytes / 2**30:7.2f} GiB  {entry.checkout}  ({entry.reason})")
+            done = [e for e in entries if e.verdict in ("free", "freed")]
+            verb = "freed" if args.apply else "would free"
+            print(f"{verb} {sum(e.bytes for e in done) / 2**30:.2f} GiB in {len(done)} checkout(s); "
+                  f"kept {sum(e.bytes for e in entries if e.verdict == 'keep') / 2**30:.2f} GiB")
         return 0
     if args.command == "gc":
         entries = gc(repo, seed_dir, args.idle_days, args.apply, args.landing or list(LANDING_REFS))
