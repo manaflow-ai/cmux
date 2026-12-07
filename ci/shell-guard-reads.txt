@@ -485,7 +485,6 @@ scripts/measure/swap-nightly.sh
 scripts/measure/tests/build-tree-removal.test.py
 scripts/mobile-bench/cut.py
 scripts/mobile-dev-launch.sh
-scripts/new-cmux-worktree.sh
 scripts/pages/bundle.mjs
 scripts/pages/gen-strings.mjs
 scripts/pages/pack-pages.mjs
