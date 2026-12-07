@@ -54,8 +54,6 @@ EXEMPT = {
         "submits a fleet-client step that times each harness raw and through acpmux on a quiet fleet Mac; builds nothing here, no Xcode",
     ("chat-move-nightly-readback.yml", "readback-fleet"):
         "submits a fleet-client step that moves a chat in a published NIGHTLY on a display Mac; builds nothing, no Xcode",
-    ("cloud-mvp-nightly-readback.yml", "readback-fleet"):
-        "submits a fleet-client step that reads a published NIGHTLY back on a display Mac; builds nothing, no Xcode",
     ("cmux-next-crash-notice.yml", "notice"):
         "crashes the installed NIGHTLY and reads its restart notice with a shell probe; builds nothing, no Xcode",
     ("nightly-next-launch-smoke.yml", "smoke"):
@@ -126,7 +124,7 @@ EXEMPT = {
     ("cmux-next.yml", "app-compile-fleet"):
         "reads the build fleet's posted compile result (fleet_compile_result.py); "
         "the compile runs on a fleet worker, not on this runner",
-    ("cmux-next.yml", "fast-tier-fleet-mac"):
+    ("cmux-next.yml", "fast-tier-mac-fleet"):
         "mac fallback build-fleet gateway: checks nothing out and only runs "
         "cmux-ci run (package-test-lane.sh suites); the suites build on a "
         "fleet worker, never with this runner's Xcode",

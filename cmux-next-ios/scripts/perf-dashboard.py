@@ -16,8 +16,9 @@ library only (3.9 or later), no network access of its own.
     GET  /export.csv        the same, one row per sample
     POST /clear             forget the samples in memory (the JSONL file stays)
     GET  /bench/scenarios   `~/.cmux/chat-bench/chat-bench list --json`, or {"installed": false}
-    POST /bench/run         {"scenario": NAME} runs `chat-bench run NAME` in the background
+    POST /bench/run         {"scenario": NAME} runs `chat-bench run NAME --replace` in the background
     POST /bench             the same as /bench/run
+    POST /bench/stop        runs `chat-bench stop`: ends the scenario's chats and closes its workspaces
     GET  /bench/status      the last run: scenario, running, exit code, the end of its output
     GET  /health            {"ok": true, ...}
 
@@ -39,6 +40,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 KEEP = 7200  # samples in memory: two hours at one a second
 MAX_BODY = 2 * 1024 * 1024
@@ -251,14 +253,27 @@ class Bench:
         with self.lock:
             if self.last and self.last["running"]:
                 return 409, {"message": f"{self.last['scenario']} is still running"}
-            state = {"scenario": scenario, "running": True, "exit": None, "started": time.time(), "output": ""}
+            state = {"scenario": scenario, "running": True, "exit": None, "started": time.time(), "output": "",
+                     "args": ["run", scenario, "--replace"]}
             self.last = state
         threading.Thread(target=self._work, args=(state,), daemon=True).start()
         return 200, {"installed": True, "started": True, "scenario": scenario}
 
+    def stop(self):
+        if not self.installed():
+            return 404, {"installed": False, "message": "bench tool not installed", "tool": BENCH_TOOL}
+        with self.lock:
+            if self.last and self.last["running"]:
+                return 409, {"message": f"{self.last['scenario']} is still starting or stopping"}
+            state = {"scenario": "stop", "running": True, "exit": None, "started": time.time(), "output": "",
+                     "args": ["stop"]}
+            self.last = state
+        threading.Thread(target=self._work, args=(state,), daemon=True).start()
+        return 200, {"installed": True, "started": True, "scenario": "stop"}
+
     def _work(self, state):
         try:
-            process = subprocess.Popen([BENCH_TOOL, "run", state["scenario"]], stdout=subprocess.PIPE,
+            process = subprocess.Popen([BENCH_TOOL] + state["args"], stdout=subprocess.PIPE,
                                        stderr=subprocess.STDOUT, text=True, errors="replace")
             for line in process.stdout:
                 with self.lock:
@@ -273,7 +288,20 @@ class Bench:
 
     def status(self):
         with self.lock:
-            return {"installed": self.installed(), "last": dict(self.last) if self.last else None}
+            out = {"installed": self.installed(), "last": dict(self.last) if self.last else None}
+        if out["installed"]:
+            # What the tool itself says is up now: a scenario's chats stay after its driver ends.
+            try:
+                done = subprocess.run([BENCH_TOOL, "status", "--json"], capture_output=True, text=True, timeout=20)
+                tool = json.loads(done.stdout)
+                out["tool"] = {k: tool.get(k) for k in ("active", "app_running", "scenario", "elapsed", "seconds",
+                                                        "driver_running", "finished", "errors", "say")}
+                out["tool"]["chats"] = [{k: c.get(k) for k in ("name", "status", "turns", "step", "history_turns",
+                                                               "history_target", "pending_permissions")}
+                                        for c in tool.get("chats") or []]
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                out["tool"] = {"say": f"chat-bench status failed: {error}"}
+        return out
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -373,6 +401,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(403, {"message": "loopback or tailnet only"})
             else:
                 code, value = self.bench.run(body.get("scenario"))
+                self._json(code, value)
+        elif url.path == "/bench/stop":
+            self._drain()
+            if not self._trusted():
+                self._json(403, {"message": "loopback or tailnet only"})
+            else:
+                code, value = self.bench.stop()
                 self._json(code, value)
         else:
             self._drain()
@@ -575,8 +610,11 @@ details{margin:0 20px 30px}summary{cursor:pointer;color:var(--ink2);margin:16px 
   <div class="bar" style="padding:0">
     <select id="scenario" aria-label="Scenario" disabled><option>Loading</option></select>
     <button id="run" disabled>Run</button>
+    <button id="stop" disabled>Stop</button>
     <span id="benchState" class="muted"></span>
   </div>
+  <div id="benchDesc" class="muted" style="margin:8px 0 0"></div>
+  <div id="benchUp" class="muted" style="margin:6px 0 0"></div>
   <div id="benchOut" hidden></div>
 </div>
 
@@ -927,31 +965,54 @@ $("clear").addEventListener("click", async () => { try { await fetch("/clear", {
 $("phoneURL").textContent = "http://THIS-MAC:" + (location.port || "17350") + "/phone";
 
 // ---- benchmark: a thin front for ~/.cmux/chat-bench/chat-bench
+const B = { scenarios: {}, busy: false, timer: 0 };
+function describeScenario() { const s = B.scenarios[$("scenario").value];
+  $("benchDesc").textContent = s && s.description ? s.description + (s.seconds ? " About " + (s.seconds >= 120 ? Math.round(s.seconds / 60) + " min." : s.seconds + " s.") : "") : ""; }
 async function loadBench() {
   const sel = $("scenario"), state = $("benchState");
   try {
     const d = await (await fetch("/bench/scenarios")).json(); sel.textContent = "";
     if (!d.installed) { sel.append(el("option", null, "No scenarios")); state.textContent = "bench tool not installed (" + (d.tool || "~/.cmux/chat-bench/chat-bench") + ")"; return; }
     const list = d.scenarios || [];
-    for (const s of list) { const name = typeof s === "string" ? s : s.name; if (!name) continue; const o = el("option", null, typeof s === "string" || !s.title ? name : s.title + " (" + name + ")"); o.value = name; sel.append(o); }
+    for (const s of list) { const name = typeof s === "string" ? s : s.name; if (!name) continue; const o = el("option", null, typeof s === "string" || !s.title ? name : s.title + " (" + name + ")"); o.value = name; sel.append(o); if (typeof s !== "string") B.scenarios[name] = s; }
     if (!sel.options.length) { sel.append(el("option", null, "No scenarios")); state.textContent = d.message || "The bench tool lists no scenarios."; return; }
-    sel.disabled = false; $("run").disabled = false; state.textContent = "";
+    sel.disabled = false; state.textContent = ""; describeScenario(); benchStatus();
   } catch (e) { state.textContent = "Could not load scenarios."; }
 }
 async function benchStatus() {
-  try { const d = await (await fetch("/bench/status")).json(); const last = d.last; if (!last) return;
-    $("benchState").textContent = last.running ? "Running " + last.scenario : last.scenario + " finished, exit code " + last.exit;
-    $("benchOut").hidden = !last.output; $("benchOut").textContent = last.output || ""; $("run").disabled = last.running || $("scenario").disabled;
-    if (last.running) setTimeout(benchStatus, 1500);
+  clearTimeout(B.timer);
+  try { const d = await (await fetch("/bench/status", { cache: "no-store" })).json(); const last = d.last, tool = d.tool || {};
+    B.busy = !!(last && last.running);
+    let text = "";
+    if (last) text = last.scenario === "stop" ? (last.running ? "Stopping" : (last.exit === 0 ? "Stopped" : "Stop failed, exit code " + last.exit))
+      : (last.running ? "Starting " + last.scenario : (last.exit === 0 ? last.scenario + " started" : last.scenario + " did not start, exit code " + last.exit));
+    $("benchState").textContent = text;
+    $("benchOut").hidden = !(last && last.output); $("benchOut").textContent = last ? last.output || "" : "";
+    let up = "";
+    if (tool.app_running === false) up = "The Mac app the bench tool drives is not running, so no scenario can start.";
+    else if (tool.active) { const chats = tool.chats || [];
+      up = "Up now: " + tool.scenario + ", " + chats.length + " chat" + (chats.length === 1 ? "" : "s") + ", " + (tool.driver_running ? Math.round(tool.elapsed) + " s of about " + tool.seconds + " s" : "finished; its chats stay open until Stop or the next Run") + ".";
+      const c = chats[0]; if (c && tool.driver_running) up += " " + [c.step, c.history_target ? "history " + c.history_turns + "/" + c.history_target : "", c.turns != null ? "turns " + c.turns : "", c.pending_permissions ? "waiting for a permission answer on the phone" : ""].filter(Boolean).join(", ") + ".";
+      if ((tool.errors || []).length) up += " Errors: " + tool.errors.join("; "); }
+    else up = tool.say === "nothing running" ? "Nothing is up." : (tool.say || "");
+    $("benchUp").textContent = up;
+    const ready = !$("scenario").disabled && !B.busy;
+    $("run").disabled = !ready; $("stop").disabled = !ready || !tool.active;
+    $("run").textContent = tool.active && ready ? "Run (replaces " + tool.scenario + ")" : "Run";
+    if (B.busy || tool.driver_running) B.timer = setTimeout(benchStatus, B.busy ? 1500 : 4000);
   } catch (e) {}
 }
-$("run").addEventListener("click", async () => {
-  $("run").disabled = true;
-  try { const r = await fetch("/bench/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scenario: $("scenario").value }) });
-    const d = await r.json(); if (!r.ok) { $("benchState").textContent = d.message || "The run did not start."; $("run").disabled = false; return; } } catch (e) { $("run").disabled = false; return; }
+async function benchPost(path, body) {
+  $("run").disabled = true; $("stop").disabled = true;
+  try { const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+    const d = await r.json(); if (!r.ok) { await benchStatus(); $("benchState").textContent = d.message || "The request was refused."; return; } }
+  catch (e) { await benchStatus(); $("benchState").textContent = "The dashboard server did not answer."; return; }
   benchStatus();
-});
-loadBench(); benchStatus(); poll();
+}
+$("scenario").addEventListener("change", describeScenario);
+$("run").addEventListener("click", () => benchPost("/bench/run", { scenario: $("scenario").value }));
+$("stop").addEventListener("click", () => benchPost("/bench/stop"));
+loadBench(); poll();
 </script>
 </body></html>
 """

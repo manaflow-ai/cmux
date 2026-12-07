@@ -38493,6 +38493,11 @@ Result<Json> Codec<ShutdownDaemonRequest>::encode(const ShutdownDaemonRequest& v
     auto encoded_generation = encode_value(value.generation);
     if (!encoded_generation) return std::move(encoded_generation).error();
     object.emplace("generation", std::move(encoded_generation).value());
+    if (!value.hand_listener_to.is_absent()) {
+        auto encoded = encode_value(value.hand_listener_to);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("hand_listener_to", std::move(encoded).value());
+    }
     if (value.if_idle) {
         auto encoded = encode_value(*value.if_idle);
         if (!encoded) return std::move(encoded).error();
@@ -38538,6 +38543,16 @@ Result<ShutdownDaemonRequest> Codec<ShutdownDaemonRequest>::decode(const Json& v
         auto decoded = decode_value<std::string>(*field_generation);
         if (!decoded) return std::move(decoded).error();
         result.generation = std::move(decoded).value();
+    }
+    const Json* field_hand_listener_to = value.find("hand_listener_to");
+    if (field_hand_listener_to) {
+        if (field_hand_listener_to->is_null()) {
+            result.hand_listener_to = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_hand_listener_to);
+            if (!decoded) return std::move(decoded).error();
+            result.hand_listener_to = Field<std::string>(std::move(decoded).value());
+        }
     }
     const Json* field_if_idle = value.find("if_idle");
     if (field_if_idle) {
@@ -51088,9 +51103,10 @@ constexpr std::array<CommandFieldRequirement, 3> kCommand272FieldRequirements{{
     {"marked_unread", 12U, "notification-mark-unread-v1"},
     {"pinned", 12U, "workspace-pin-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 5> kCommand276FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 6> kCommand276FieldRequirements{{
     {"end_terminals", 12U, "terminal-reap-v1"},
     {"force", 10U, "daemon-handoff-force-v1"},
+    {"hand_listener_to", 12U, "daemon-takeover-v1"},
     {"if_idle", 12U, "daemon-stop-if-idle-v1"},
     {"keep_layout", 12U, "end-terminals-keep-layout-v1"},
     {"restart", 12U, ""},
