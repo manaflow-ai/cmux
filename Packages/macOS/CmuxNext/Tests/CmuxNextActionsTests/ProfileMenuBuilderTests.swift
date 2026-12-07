@@ -111,7 +111,7 @@ struct ProfileMenuBuilderTests {
             "Sample User", "|",
             "New Workspace", "New Window", "|",
             "Extensions", "History", "Cloud", "Settings…", "Check for Updates…", "|",
-            "Help", "Sign Out",
+            "Send Feedback", "Help", "Sign Out",
         ])
         #expect(menu.items.first?.identifier?.rawValue == "profileMenu.person")
         for gone in ["Show Chief", "Show Chief Pet", "Hide Chief Pet", "Bookmarks", "Downloads", "Developers", "New Tab",
@@ -120,6 +120,7 @@ struct ProfileMenuBuilderTests {
         }
         let help = try #require(menu.items.first { $0.identifier?.rawValue == "profileMenu.help" }?.submenu)
         #expect(help.items.contains { $0.identifier?.rawValue == "cmux.action.help.documentation" })
+        #expect(!help.items.contains { $0.identifier?.rawValue == "cmux.action.sendFeedback" })
     }
 
     /// New Workspace and New Window show their shortcuts (⌘N, ⇧⌘N), as the File menu does, and run the File menu's
