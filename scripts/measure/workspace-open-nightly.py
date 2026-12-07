@@ -195,8 +195,25 @@ def open_chat_workspace(app, session, name):
     made = action(app, "agent.openSessionWorkspace", session=session, key=str(uuid.uuid4()), name=name)
     workspace = next((item for item in made.get("created", []) if item.startswith("ws_")), None)
     if not workspace:
-        raise RuntimeError("app returned no workspace for an answered fixture")
+        raise RuntimeError(f"app returned no workspace for {name}: {str(made)[:300]}")
     return workspace
+
+
+def fill_registry(app, count):
+    """Create inactive workspaces through the app without opening an agent session in each one."""
+    created = set()
+    for index in range(1, count + 1):
+        made = action(app, "workspace.newAtBottom")
+        workspace = next((item for item in made.get("created", []) if item.startswith("ws_")), None)
+        if not workspace or workspace in created:
+            raise RuntimeError(f"could not create inactive workspace {index} of {count}: {str(made)[:300]}")
+        created.add(workspace)
+    deadline = time.monotonic() + 45
+    while not created.issubset(bm.workspace_ids(app)):
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"the app did not publish all {count} inactive workspaces")
+        time.sleep(0.25)
+    print(f"workspace-open seeded {count} inactive workspaces", flush=True)
 
 
 def stream_latest(socket, sessions):
@@ -217,7 +234,7 @@ def send_streams(command, env, source, sessions, seconds):
 
 
 def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming=0, *,
-            expected_source=None, artifact_digest=None, relaunch_app=None):
+            expected_source=None, artifact_digest=None, relaunch_app=None, registry_fill=0):
     bundle, socket, pid, info = running_side_copy(side, expected_source)
     app = bm.App(str(bundle), str(socket))
     fixture = str(NEXT_SCRIPTS / "chat_open_agent.py")
@@ -285,12 +302,17 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                     workspace = open_chat_workspace(app, session, name) if workspace_fill else None
                     samples.append((index, route, session, name, workspace))
 
+            if registry_fill:
+                fill_registry(app, registry_fill)
             topology = app.call("snapshot.get")
             shown = len(((topology.get("topology") or topology).get("workspaces")) or [])
-            if workspace_fill and shown < workspace_fill + 2 * pairs:
-                raise RuntimeError(f"only {shown} workspaces appear in the app's topology")
+            expected_workspaces = registry_fill + (workspace_fill + 2 * pairs if workspace_fill else 0)
+            if shown < expected_workspaces:
+                raise RuntimeError(f"only {shown} of at least {expected_workspaces} workspaces appear in the app's topology")
             report["load"] = {"extra_workspaces": workspace_fill, "workspaces_seen": shown,
                               "streaming_chats": streaming, "chunks_per_second_per_chat": STREAM_CHUNKS_PER_SECOND}
+            if registry_fill:
+                report["load"]["inactive_registry_workspaces"] = registry_fill
             executable = bundle / "Contents/MacOS" / info["CFBundleExecutable"]
             predicate = ('subsystem == "com.cmuxterm.app.next" AND category == "chat-open" AND '
                          f"processImagePath == {json.dumps(str(executable))}")
@@ -493,7 +515,7 @@ def measure_copy(args):
             subprocess.run([side, "agents-ready", name, "--timeout", "120"], env=env, check=True)
             measure(Path(env["CMUX_SIDE_ROOT"]) / name, args.report, args.pairs, args.rows, args.timeout,
                     args.workspace_fill, args.streaming, expected_source=args.source, artifact_digest=args.sha256,
-                    relaunch_app=launch if args.relaunch else None)
+                    relaunch_app=launch if args.relaunch else None, registry_fill=args.registry_fill)
         finally:
             command = [side, "remove", name]
             # A shutdown helper can leave a final client.log while remove clears the copy's state.
@@ -515,11 +537,13 @@ if __name__ == "__main__":
     parser.add_argument("--rows", type=int, default=0, help="fixture size; 0 uses one answered turn with tool calls")
     parser.add_argument("--timeout", type=int, default=45, help="seconds allowed for paint per selection")
     parser.add_argument("--workspace-fill", type=int, default=0, help="additional chat workspaces")
+    parser.add_argument("--registry-fill", type=int, default=0, help="additional inactive workspaces without chats")
     parser.add_argument("--streaming", type=int, default=0, help="filled chat workspaces streaming during the samples")
     args = parser.parse_args()
     if not (1 <= args.pairs <= 100 and 0 <= args.rows <= 100000 and args.rows % 2 == 0
-            and 1 <= args.timeout <= 120 and 0 <= args.streaming <= min(args.workspace_fill, 16)
-            and 0 <= args.workspace_fill <= 1500):
+            and 1 <= args.timeout <= 120 and 0 <= args.registry_fill
+            and 0 <= args.streaming <= min(args.workspace_fill, 16)
+            and 0 <= args.workspace_fill and args.workspace_fill + args.registry_fill <= 1500):
         parser.error("expected 1–100 pairs, 0–100000 even rows, 1–120 seconds, 0–1500 additional workspaces, up to 16 streams")
     if args.relaunch and (args.side or not args.streaming):
         parser.error("--relaunch requires a disposable app bundle and at least one verified live stream")
@@ -540,6 +564,7 @@ if __name__ == "__main__":
         parser.error("--sha256 and --source apply to a managed build")
     args.report.parent.mkdir(parents=True, exist_ok=True)
     if args.side:
-        measure(args.side, args.report, args.pairs, args.rows, args.timeout, args.workspace_fill, args.streaming)
+        measure(args.side, args.report, args.pairs, args.rows, args.timeout, args.workspace_fill, args.streaming,
+                registry_fill=args.registry_fill)
     else:
         measure_copy(args)
