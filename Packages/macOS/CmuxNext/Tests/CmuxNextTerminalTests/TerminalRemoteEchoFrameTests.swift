@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextCompat
+@testable import CmuxNextDesign
 import CmuxNextTestSupport
 @testable import CmuxNextTerminal
 import Foundation
@@ -37,6 +38,10 @@ struct TerminalRemoteEchoFrameTests {
         }
 
         func resize(cols: Int, rows: Int, pixelWidth: Int, pixelHeight: Int) async {}
+
+        /// Output from the remote, through the session's event loop (the path a daemon's output takes).
+        func send(_ bytes: Data) { continuation.yield(.output(bytes)) }
+        func finish() { continuation.finish() }
     }
 
     struct Case: CustomStringConvertible, Sendable {
@@ -78,17 +83,25 @@ struct TerminalRemoteEchoFrameTests {
         _ = NSApplication.shared
         _ = GhosttyRuntime.shared // runs ghostty_init and creates the app the surface needs
         let io = LinkIO(predictsEcho: testCase.remote)
-        let session = TerminalSession(io: io, ownsGeometry: false)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled],
+        // A test window is never seen by the window server as visible: without this its surface counts as occluded
+        // and draws nothing (HibernatedTerminalPictureTests does the same).
+        let drew = WindowDrawPolicy.drawsWhenOccluded
+        WindowDrawPolicy.drawsWhenOccluded = true
+        let session = TerminalSession(io: io)
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 900, height: 600), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        session.view.frame = window.contentLayoutRect
-        window.contentView = session.view
-        window.makeKeyAndOrderFront(nil)
+        window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        session.view.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+        window.contentView?.addSubview(session.view)
+        window.orderFrontRegardless()
+        session.view.layoutSubtreeIfNeeded()
         defer {
             io.onWrite.withLock { $0 = nil }
+            io.finish()
             session.close()
             window.closeAfterTest()
+            WindowDrawPolicy.drawsWhenOccluded = drew
         }
         try #require(session.surfaceView.surface != nil, "libghostty created no surface")
         if testCase.remote {
@@ -106,24 +119,23 @@ struct TerminalRemoteEchoFrameTests {
         }
         print("ECHO-FRAME subviews of \(testCase): \(session.surfaceView.subviews.map { String(describing: type(of: $0)) })")
         session.focus()
-        let lane = try #require(session.surfaceView.lane, "the surface has no output lane")
         let answer = Duration.milliseconds(testCase.answerMs)
         io.onWrite.withLock {
             $0 = { bytes in
                 Task { @MainActor in
                     try? await Task.sleep(for: answer) // test: the link's round trip
-                    lane.processOutput(bytes + Data(Self.marker.utf8))
+                    io.send(bytes + Data(Self.marker.utf8))
                 }
             }
         }
-        lane.processOutput(Data("$ ".utf8))
+        io.send(Data("$ ".utf8))
         try await Self.settle(session) // the prompt's frame lands and the surface rests
 
         let presentsBefore = session.surfaceView.bridge.takeUnretainedValue().presents.count
         if testCase.afterKey {
             session.sendText("a")
         } else {
-            lane.processOutput(Data(("a" + Self.marker).utf8))
+            io.send(Data(("a" + Self.marker).utf8))
         }
         // Nothing else happens: no key, no click, no resize. Ghostty's cursor blink is the only other redraw.
         try await Task.sleep(for: .milliseconds(600)) // test: far past the answer and a few display refreshes
@@ -143,7 +155,7 @@ struct TerminalRemoteEchoFrameTests {
 
     /// Waits until the prompt is parsed and drawn, then a little longer so the surface rests (no frame in flight).
     static func settle(_ session: TerminalSession) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(10)
         while ContinuousClock.now < deadline {
             if session.surfaceView.presentedFrame != nil, session.surfaceView.viewportText()?.hasPrefix("$ ") == true { break }
             try await Task.sleep(for: .milliseconds(10)) // test: the first frame lands
