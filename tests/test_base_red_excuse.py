@@ -3383,6 +3383,17 @@ class StatusOnlyChecks(unittest.TestCase):
         name = "land gates (routed step-table checks)"
         self.status = {"context": name, "state": "failure", "description": "failed on the cmux pool (exit 1)",
                        "target_url": "http://pool.example:18765/v1/required-checks?head=" + HEAD}
+        # No base commit carries the status (the pool posts none on the base): the base-status comparison reads the
+        # base's recent commits, and an unmocked read failed the test, not the judgement.
+        original = self.gh.json
+
+        def json(route, *, paginate=False):
+            if "/commits?sha=feat-cmux-next&" in route:
+                self.gh.routes.append(route)
+                return []
+            return original(route, paginate=paginate)
+
+        self.gh.json = json
         with self.assertRaises(excuse.Refused):
             excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[name])
 
@@ -3809,6 +3820,25 @@ class BaseRedWindow(unittest.TestCase):
         self.assertIn("run 30", text)
         self.assertIn("writesTheRequestAfterTheReadyMarkerAndReturnsTheReply() (red on run 29)", text)
         self.assertIn("runs 29", text)
+
+    def test_a_head_failing_tests_that_each_fail_on_a_different_base_run_is_excused(self):
+        """Fire 57's detector (2026-12-06): main runs failed a different subset of one suite each run (hq Fleet tests
+        on runs 47700579166, 47699845646, 47696923541: resume_intact_probe on the newest, git_mirror on the two older).
+        A head test is the base's when any red verdict of the window (BASE_WINDOW within BASE_WINDOW_HOURS, back to
+        the first green) failed it, not only the newest; a head test none of them failed stays the head's (the flaky
+        agent_screen ConsoleUserTest that held hq#49967 failed on no main run)."""
+        third = "✘ Test mirrorKeepsEveryRole() recorded an issue at GitMirrorTests.swift:12:5: Expectation failed"
+        stranger = "✘ Test noArgvNamesTheConsoleUser() recorded an issue at AgentScreenTests.swift:305:9: failed"
+        self.gh.logs[1] = log(SWIFT, TEST_STEP, ISSUE, OTHER, third)
+        self.base(30, 12)  # the newest: OTHER alone
+        self.base(29, 11, (third,))
+        self.base(28, 10, (ISSUE,))
+        text = self.judge()
+        self.assertIn("writesTheRequestAfterTheReadyMarkerAndReturnsTheReply() (red on run 28)", text)
+        self.assertIn("mirrorKeepsEveryRole() (red on run 29)", text)
+        self.gh.logs[1] = log(SWIFT, TEST_STEP, ISSUE, OTHER, third, stranger)
+        with self.assertRaisesRegex(excuse.Refused, "noArgvNamesTheConsoleUser"):
+            self.judge()
 
     def test_the_newest_red_verdict_that_covers_every_test_reads_no_older_log(self):
         self.base(30, 12, (ISSUE,))
@@ -5124,6 +5154,28 @@ class BaseDispatchForPullRequestOnlyWorkflows(unittest.TestCase):
 
         gh.dispatch = refuse
         with self.assertRaisesRegex(excuse.Refused, "could start from this host .*broker refuses POST"):
+            self.judge(gh)
+
+    def test_a_dispatch_github_refuses_never_unjudges_the_red(self):
+        # cmuxterm-hq#49916 at 119856df, 2026-12-06: the real reader raises RequestFailed (an Unread) for the 422, and
+        # judge()'s rate_limit_aware re-raises it as UnreadRead, not a Refused: main() exited 3 ("not judged") on every
+        # retry. The dispatch is no read: the judgement still refuses, naming the missing trigger.
+        gh = SignedHostGitHub()
+        said = ("gh: Workflow does not have 'workflow_dispatch' trigger (HTTP 422)")
+
+        def refuse(repo, workflow, ref):
+            raise excuse._evidence.RequestFailed(
+                ["api", "-X", "POST", f"repos/{repo}/actions/workflows/{workflow}/dispatches"], said)
+
+        gh.dispatch = refuse
+        with self.assertRaisesRegex(excuse.Refused, f"{SIGNED_HOST_FILE} has no workflow_dispatch trigger"):
+            self.judge(gh)
+
+        def time_out(repo, workflow, ref):
+            raise excuse._evidence.Unread("GitHub evidence request exceeded 90 seconds: gh api -X POST")
+
+        gh.dispatch = time_out
+        with self.assertRaisesRegex(excuse.Refused, "could start from this host .*exceeded 90 seconds"):
             self.judge(gh)
 
     def test_the_same_red_on_the_dispatched_base_run_is_excused(self):
@@ -10104,6 +10156,25 @@ class WsCheckPerTest(unittest.TestCase):
                 self.discounted_red(description, flaky_unit="test_c.py")
                 with self.assertRaisesRegex(excuse.Refused, "does not match run 1's WS_CHECK_RESULT"):
                     self.judge()
+
+    def test_a_discounted_status_counting_by_file_discounts_apart_is_read(self):
+        # 2026-12-06: lw#19713 at 67cc708a, "48 failed after discounting 34 on main 5e8dcbc2, 4 by file only: ...",
+        # was refused "names no failed steps". The by-file units are among the discounted: the counts are unchanged.
+        main8 = self.gh.TIP[:8]
+        for description, kwargs in (
+                (f"1 failed after discounting 1 on main {main8}, 1 by file only: test_b.py", {}),
+                (f"1 of 77 steps failed: {self.DEPLOY} [test_b.py] (+1 base red discounted, 1 by file only, "
+                 f"main {main8})", {}),
+                (f"1 failed after discounting 1 on main {main8}, 1 flaky, 1 by file only: test_b.py",
+                 {"flaky_unit": "test_c.py"}),
+                (f"1 of 77 steps failed: {self.DEPLOY} [test_b.py] (+1 base red discounted, 1 flaky, 1 by file only, "
+                 f"main {main8})", {"flaky_unit": "test_c.py"})):
+            with self.subTest(description=description):
+                self.discounted_red(description, **kwargs)
+                with self.assertRaisesRegex(excuse.Refused, "test_[bc]") as caught:  # read: a head-only red stays
+                    self.judge()
+                self.assertNotIn("does not match", str(caught.exception))
+                self.assertNotIn("names no failed steps", str(caught.exception))
 
     def test_a_long_discounted_status_is_excused_only_when_main_fails_its_unit_too(self):
         main8 = self.gh.TIP[:8]
@@ -22051,6 +22122,52 @@ class TestCompileBaseVerdict(unittest.TestCase):
         source = inspect.getsource(excuse.judge)
         self.assertLess(source.index("test_compile_base_verdict("), source.index("other_pr_setup_verdict("))
         self.assertLess(source.index("retargeted_red("), source.index("test_compile_base_verdict("))
+
+
+class FormatRedHidSteps(unittest.TestCase):
+    """hq#49911 (2026-12-06): main's 'gofmt' red skipped every vet and test step of 'go vet + go test'; the head
+    printed main's gofmt diff exactly, was excused, and landed with its own vet and test never run."""
+
+    STEPS_49911 = [("Set up job", "success"), ("Set up runner", "success"), ("Checkout", "success"),
+                   ("Set up Go", "success"), ("gofmt", "failure"), ("go vet", "skipped"),
+                   ("go vet (worker for linux/amd64)", "skipped"), ("go vet (darwin/arm64)", "skipped"),
+                   ("go test (every package but cmd/worker)", "skipped"),
+                   ("fetch the PR base's changed Go test files", "skipped"),
+                   ("go test the PR's changed tests repeatedly (flake check)", "skipped"),
+                   ("go test cmd/loop-ledger (synthetic-failure proof)", "skipped"),
+                   ("controller restart inputs cover go list", "skipped"), ("Post Set up Go", "skipped"),
+                   ("Post Checkout", "success"), ("Complete runner", "success"), ("Complete job", "success")]
+
+    def job(self, steps):
+        return {"name": "go vet + go test", "conclusion": "failure", "run_id": 47702958876,
+                "steps": [{"name": name, "conclusion": conclusion} for name, conclusion in steps]}
+
+    def test_the_49911_job_is_refused_naming_the_steps_it_never_ran(self):
+        why = excuse.format_red_hid_steps("go vet + go test", self.job(self.STEPS_49911))
+        self.assertIsNotNone(why)
+        self.assertIn("'gofmt' skipped 7 later step(s)", why)
+        self.assertIn("go test (every package but cmd/worker)", why)
+        self.assertNotIn("Post Set up Go", why)
+
+    def test_judge_refuses_it_before_comparing_with_the_base(self):
+        source = inspect.getsource(excuse.judge)
+        self.assertLess(source.index("format_red_hid_steps("), source.index("read_head("))
+
+    def test_a_format_step_that_continues_on_error_lets_the_rest_run(self):
+        steps = [(name, "success" if conclusion == "skipped" or name == "gofmt" else conclusion)
+                 for name, conclusion in self.STEPS_49911]
+        steps.insert(-4, ("gofmt is red (its step above lists the files)", "failure"))
+        self.assertIsNone(excuse.format_red_hid_steps("go vet + go test", self.job(steps)))
+
+    def test_a_red_test_step_that_skips_later_steps_is_judged_as_before(self):
+        green = ("gofmt", "go vet", "go vet (worker for linux/amd64)", "go vet (darwin/arm64)")
+        steps = [(name, "failure" if name == "go test (every package but cmd/worker)" else
+                  "success" if name in green else conclusion) for name, conclusion in self.STEPS_49911]
+        self.assertIsNone(excuse.format_red_hid_steps("go vet + go test", self.job(steps)))
+
+    def test_a_format_red_last_in_its_job_is_judged_as_before(self):
+        steps = [("Checkout", "success"), ("go test", "success"), ("gofmt", "failure"), ("Post Checkout", "success")]
+        self.assertIsNone(excuse.format_red_hid_steps("go vet + go test", self.job(steps)))
 
 
 if __name__ == "__main__":

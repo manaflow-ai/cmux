@@ -42,6 +42,11 @@ fn dir(tag: &str) -> PathBuf {
 /// app-server), so acpmux bridges it in process. `adapter`: the fake ACP
 /// agent as the codex-acp adapter (family codex).
 fn hub(d: &Path) -> Arc<Hub> {
+    hub_with(d, json!({}))
+}
+
+/// [`hub`] with `extra` merged into its config.
+fn hub_with(d: &Path, extra: Value) -> Arc<Hub> {
     let codex = d.join("bin").join("codex");
     std::fs::create_dir_all(codex.parent().unwrap()).unwrap();
     std::fs::write(
@@ -50,7 +55,7 @@ fn hub(d: &Path) -> Arc<Hub> {
     )
     .unwrap();
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mut cfg: Config = serde_json::from_value(json!({
+    let mut config = json!({
         "harnesses": {
             "bridge": {"argv": [codex.clone(), "app-server"]},
             "bridge-held": {"argv": [codex.clone(), "app-server"],
@@ -64,8 +69,11 @@ fn hub(d: &Path) -> Arc<Hub> {
         "defaultHarness": "bridge",
         "permissionPolicy": "ask",
         "webRoots": [d.join("work")],
-    }))
-    .unwrap();
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        config[k] = v.clone();
+    }
+    let mut cfg: Config = serde_json::from_value(config).unwrap();
     cfg.store.mode = StoreMode::Memory;
     let store = acpmux::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
     Hub::new(cfg, store)
@@ -527,7 +535,6 @@ async fn a_paired_phone_is_refused_full_access_without_its_setting_and_allowed_w
     let (id, token) = issue_phone(&mut person, "phone-a").await;
     let (other_id, other_token) = issue_phone(&mut person, "phone-b").await;
     let mut phone = Client::device(&hub, &token, false);
-    let mut other = Client::device(&hub, &other_token, false);
     // A phone the person paired is on by default.
     let init = phone.call("initialize", json!({"protocolVersion": 1})).await;
     assert_eq!(init["result"]["_meta"]["acpmux"]["fullAccess"], true, "on by default: {init}");
@@ -535,6 +542,11 @@ async fn a_paired_phone_is_refused_full_access_without_its_setting_and_allowed_w
     for phone_id in [&id, &other_id] {
         assert!(set_full_access(&mut person, phone_id, false).await.get("error").is_none());
     }
+    // The change ended the open connection (`server/pairing.rs` `gate`); the phone connects again.
+    let init = phone.call("initialize", json!({"protocolVersion": 1})).await;
+    assert_eq!(init["error"]["data"]["reason"], "device.full_access_changed", "{init}");
+    let mut phone = Client::device(&hub, &token, false);
+    let mut other = Client::device(&hub, &other_token, false);
     let init = phone.call("initialize", json!({"protocolVersion": 1})).await;
     let meta = &init["result"]["_meta"]["acpmux"];
     assert_eq!(meta["origin"], "remote", "served as the Web, not as a peer: {init}");
@@ -561,6 +573,7 @@ async fn a_paired_phone_is_refused_full_access_without_its_setting_and_allowed_w
         assert_eq!(r["error"]["data"]["reason"], "remote.full_access_required", "{who}: {r}");
     }
     assert!(set_full_access(&mut person, &id, true).await.get("error").is_none());
+    let mut phone = Client::device(&hub, &token, false);
     let init = phone.call("initialize", json!({"protocolVersion": 1})).await;
     assert_eq!(init["result"]["_meta"]["acpmux"]["fullAccess"], true, "{init}");
     let r = phone.call("session/set_mode", marked(full_access(&s))).await;
@@ -594,9 +607,9 @@ async fn canonical_fork_boundaries_keep_the_phones_full_access_requirement() {
     let hub = hub(&d);
     let mut person = Client::person(&hub).await;
     let (device, token) = issue_phone(&mut person, "fork-phone").await;
-    let mut phone = Client::device(&hub, &token, false);
     assert!(set_full_access(&mut person, &device, false).await.get("error").is_none());
     assert!(!hub.pairing.full_access(&device));
+    let mut phone = Client::device(&hub, &token, false);
     let mut local = Client::new(&hub, Origin::Local, ConnAuth::LocalSocket);
     let source = compared_bridge_chat(&mut local, &mut person, &d, "bridge").await;
     assert_ne!(mode_now(&hub, &source), "ask");
@@ -821,5 +834,44 @@ async fn the_web_already_moves_its_bridge_chat_to_read_only_under_ask() {
     assert_eq!(mode_now(&hub, &s), "read-only");
     let r = web.call("session/prompt", prompt(&s)).await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The start level's full access (`defaultPermissionMode: fullAccess`) is the person's pick for
+/// this Mac's own clients: a start may name it, and a running chat may move to it, without the
+/// person (`Hub::may_move_without_person`). The phone with Full access on gets it, as the app
+/// does. With it off, the phone is a Web client (T45) and never starts or moves a chat into it.
+#[tokio::test]
+async fn the_start_levels_full_access_is_the_phones_only_with_its_setting() {
+    let d = dir("start-level");
+    let level = json!({"defaultPermissionMode": "fullAccess", "permissionPolicy": "approve-all"});
+    let hub = hub_with(&d, level);
+    let mut person = Client::person(&hub).await;
+    let (_, on_token) = issue_phone(&mut person, "phone-on").await;
+    let (off_id, off_token) = issue_phone(&mut person, "phone-off").await;
+    assert!(set_full_access(&mut person, &off_id, false).await.get("error").is_none());
+    let mut on = Client::device(&hub, &on_token, false);
+    let mut off = Client::device(&hub, &off_token, false);
+    let start = json!({"cwd": d.join("work"), "mcpServers": [],
+        "_meta": {"acpmux": {"harness": "bridge", "mode": "agent-full-access"}}});
+    let r = on.call("session/new", start.clone()).await;
+    assert_eq!(r["result"]["modes"]["currentModeId"], "agent-full-access", "on: {r}");
+    let r = off.call("session/new", start).await;
+    assert!(r.get("error").is_some() || r["result"]["modes"]["currentModeId"] == "ask", "{r}");
+    // A chat the Mac started, in a mode that asks.
+    let mac = bridge_chat(&mut person, &d).await;
+    let r = person.call("session/set_mode", json!({"sessionId": mac, "modeId": "ask"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let option = json!({"sessionId": mac, "configId": "mode", "value": "agent-full-access"});
+    for (m, params) in
+        [("session/set_mode", full_access(&mac)), ("session/set_config_option", option)]
+    {
+        let r = off.call(m, params).await;
+        assert!(r.get("error").is_some(), "off, {m}: {r}");
+        assert_eq!(mode_now(&hub, &mac), "ask", "off, {m}");
+    }
+    let r = on.call("session/set_mode", full_access(&mac)).await;
+    assert!(r.get("error").is_none(), "on: {r}");
+    assert_eq!(mode_now(&hub, &mac), "agent-full-access");
     let _ = std::fs::remove_dir_all(&d);
 }
