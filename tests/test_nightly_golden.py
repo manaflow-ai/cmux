@@ -140,10 +140,7 @@ class WatchPrimaryTest(unittest.TestCase):
 
 
 class WorkflowWiringTest(unittest.TestCase):
-    def test_promote_reads_the_golden_status_the_workflow_records(self):
-        request = (ROOT / "scripts/cmux-next/request-nightly-next.sh").read_text()
-        self.assertIn(f'"{golden.STATUS_CONTEXT}"', request)
-        self.assertIn("golden_compiled", request)
+    def test_workflow_records_the_golden_status(self):
         workflow = (ROOT / ".github/workflows/nightly-golden-compile.yml").read_text()
         self.assertIn("branches: [feat-cmux-next]", workflow)
         self.assertIn("statuses: write", workflow)

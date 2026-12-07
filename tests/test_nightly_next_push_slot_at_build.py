@@ -532,62 +532,6 @@ for kept in ("Upload nightly variant artifacts", "Keep the nightly-next dSYMs fo
     if kept not in names[release_at:]:
         failures.append(f"{kept!r} stays in nightly-next-one after the feed (the next build reuses its workspace)")
 
-# A newer commit counts as buildable only when main's tick would promote it: its tree-commit marker and a passing
-# Release compile (the tick's precheck). 2026-12-01: baa7ead8 left the free signing Mac at 06:19 and 06:53 for marked
-# commits whose compile verdicts were "superseded" with no pass yet; the tick promoted nothing, retry 2 built baa7ead8
-# from 07:00 and the NEXT feed sat 144 min behind main. The fake curl answers each commit's verdict from VERDICTS.
-MARKED = "e95bf246b8e95bf246b8e95bf246b8e95bf246b8"
-COVER = "ed2fc0a4e183c18f83b175c8d49f4b57b1d4efce"
-
-
-def leave_with_verdicts(verdicts: dict[str, tuple[int, dict]]) -> tuple:
-    import json
-    import shutil
-    with tempfile.TemporaryDirectory() as tree:
-        root = Path(tree)
-        for rel in ("scripts/ci/nightly-steps/resolve-leave-build-slot.sh", "scripts/ci/timeout.sh",
-                    "scripts/cmux-next/lib/origin-net.sh"):
-            (root / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(ROOT / rel, root / rel)
-        (root / "scripts/cmux-next/tree-commit-marker.sh").write_text(
-            f'#!/bin/sh\n[ "$2" = {MARKED} ] && exit 0\nexit 1\n')
-        bin_dir = root / "bin"
-        bin_dir.mkdir()
-        for sha, (code, body) in verdicts.items():
-            (bin_dir / f"verdict-{sha}").write_text(json.dumps(body) + "\n" + str(code))
-        (bin_dir / "curl").write_text(f"""#!/bin/sh
-for a in "$@"; do case "$a" in http*) url="$a" ;; esac; done
-sha="${{url##*/}}"; sha="${{sha%%\\?*}}"
-[ -f {bin_dir}/verdict-$sha ] && cat {bin_dir}/verdict-$sha || printf '{{}}\\n404'
-""")
-        (bin_dir / "curl").chmod(0o755)
-        compare = f'*/compare/*) printf "%s\\n" {MARKED} {FEAT_TIP} ;; esac; case "$2" in'
-        return leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, root=root,
-                             gh_prelude=f'case "$2" in {compare} esac', PATH=f"{bin_dir}:{os.environ['PATH']}")
-
-
-def compile_result(sha: str, state: str, by: str = "") -> tuple[int, dict]:
-    return 200, {"sha": sha, "repo": "o/r", "recipe_version": 2, "configuration": "release-onone", "state": state,
-                 "superseded_by": by or None}
-
-
-BUILDS = ("superseded=false", "")
-for name, verdicts, want in (
-        ("a marked commit with no compile verdict yet", {}, BUILDS),
-        ("a marked commit whose compile is pending", {MARKED: compile_result(MARKED, "running")}, BUILDS),
-        ("a marked commit whose compile failed", {MARKED: compile_result(MARKED, "fail")}, BUILDS),
-        ("a marked commit superseded by a push still compiling",
-         {MARKED: compile_result(MARKED, "superseded", COVER), COVER: compile_result(COVER, "running")}, BUILDS),
-        # A run at the signer builds even for a buildable newer commit: the tick promotes it into another slot.
-        ("a marked commit that compiled", {MARKED: compile_result(MARKED, "pass")}, BUILDS),
-        ("a marked commit superseded by a push that compiled",
-         {MARKED: compile_result(MARKED, "superseded", COVER), COVER: compile_result(COVER, "pass")}, BUILDS),
-        ("a marked commit while the results service is down", {MARKED: (502, {})}, BUILDS)):
-    got = leave_with_verdicts(verdicts)
-    if got != want:
-        failures.append(f"at the slot, {name}: {'build its own commit' if want == BUILDS else 'leave'} "
-                        f"({want!r}), got {got!r}")
-
 if failures:
     print("FAIL: nightly-next push slot at nightly-next-one\n  " + "\n  ".join(failures))
     sys.exit(1)

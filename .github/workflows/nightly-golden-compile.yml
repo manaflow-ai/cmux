@@ -9,8 +9,7 @@ name: nightly golden compile
 # size-optimization settings and app-ffi-op-pin check (scripts/ci/nightly-golden-compile.sh), no web bundles, no
 # signing, no notarization, with the fleet compilation cache. It records the commit status
 # `nightly-golden/compile` and, on success, moves refs/golden/compile forward (scripts/ci/nightly_golden.py).
-# request-nightly-next.sh promotes only a commit with that status green, so a tip that does not compile is skipped,
-# never published broken. A failure alerts at once: an issue labelled nightly-fail-fast naming the error line and
+# A failure alerts at once: an issue labelled nightly-fail-fast naming the error line and
 # the merged PRs since the last golden commit (leo-workspace's nightly_fail_fast watcher puts it in the fleet
 # coordinator's inbox and on NOW).
 #
@@ -90,13 +89,8 @@ jobs:
         env:
           RESULT: ${{ steps.compile.outcome }}
         run: python3 -I scripts/ci/nightly_golden.py record --sha "$BUILD_SHA" --result "$RESULT" --log "$RUNNER_TEMP/golden-compile.log"
-      # The tick promotes a commit only with both its cmux-tui tree published and this compile green
-      # (request-nightly-next.sh). Both workflows keep one run and one pending and a newer push replaces the pending
-      # one, so on a busy branch they settled on different commits and no commit got both: nightly-next stayed at
-      # 5e1a0f8d from 2026-12-06 10:03Z while 168 commits waited (162 refused, 154 for their tree). So a green commit
-      # asks for its own tree through cmux-tui-tree-request.yml, which re-runs the commit's ended push run. While that
-      # run is still active the request starts nothing, so each tick asks again until the commit is promoted
-      # (scripts/cmux-next/ask-golden-tree.sh).
+      # A green commit asks for its own cmux-tui tree through cmux-tui-tree-request.yml, which re-runs the commit's
+      # ended push run (a newer push can replace the tree workflow's pending run, so a green commit could lack a tree).
       - name: Ask for the green commit's cmux-tui tree
         if: ${{ !cancelled() && steps.compile.outcome == 'success' && github.ref == 'refs/heads/feat-cmux-next' }}
         continue-on-error: true

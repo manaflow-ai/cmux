@@ -97,7 +97,7 @@ NIGHTLY_TAIL_JOBS = ("supersede-feat-runs", "fixit-handoff", "record-input-pass"
                      "rerun-deferred-commits", "publish-windows", "publish-tree-windows", "publish-tree-tested",
                      "request-team-signed-tree", "keep-feat-channel", "point-feat-channel", "point-windows-channel",
                      "sweep-commit-manifests", "sweep-pending-tree-notify", "sign-nightly-linux-release",
-                     "point-machine-channel", "point-mac-live-channel", "request-image-roll", "request-nightly-next",
+                     "point-machine-channel", "point-mac-live-channel", "request-image-roll",
                      "notify-unpublished-tree", "drop-build-artifacts")
 NIGHTLY_PINNED_JOBS = NIGHTLY_TREE_JOBS + NIGHTLY_CONTROL_JOBS + NIGHTLY_TAIL_JOBS
 # #75617: vars.CMUX_TUI_NIGHTLY_RUNNER overrides the pin's label; unset, the pin is the nightly label.
@@ -125,7 +125,6 @@ SHORT_JOBS = (
     "point-feat-channel",
     "point-machine-channel",
     "mark-tree-commits",
-    "request-nightly-next",
     "notify-unpublished-tree",
 )
 LINUX_RUNNER_VALUES = (

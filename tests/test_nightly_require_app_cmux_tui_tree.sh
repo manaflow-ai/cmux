@@ -99,7 +99,6 @@ grep -q 'require-app-cmux-tui-tree.sh build-universal/Build/Products/Release/cmu
 resolver_code="$(grep -v '^[[:space:]]*#' "$ROOT/scripts/ci/nightly-steps/resolve-cmux-tui-client-commit.sh")"
 [[ "$resolver_code" != *older-tree-for-tip* ]] \
   || fail "the nightly resolver must not pick an older tree"
-! grep -q 'request_older_tree' "$ROOT/scripts/cmux-next/request-nightly-next.sh" || fail "the tick must not promote on an older tree"
 python3 - "$ROOT/.github/workflows/nightly.yml" <<'PY' || fail "nightly.yml's Bundle the cmux-tui client step must turn the fallback on only with NIGHTLY_TREE_MATCH off (default on), with a 120 s bound, and never set CMUX_TUI_TREE_FROM"
 import sys, re
 s = open(sys.argv[1]).read()

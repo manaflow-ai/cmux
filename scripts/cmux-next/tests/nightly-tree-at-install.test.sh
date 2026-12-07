@@ -29,7 +29,7 @@ source "$ROOT/scripts/cmux-next/tests/lib/git-fixture.sh"
 git_q init "$TMP/src"
 mkdir -p "$TMP/src/cmux-tui" "$TMP/src/scripts/cmux-next" "$TMP/src/scripts/ci/nightly-steps"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$ROOT/scripts/cmux-next/await-tree-client.sh" \
-  "$ROOT/scripts/cmux-next/tree-commit-marker.sh" "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" \
+  "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" \
   "$TMP/src/scripts/cmux-next/"
 cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$TMP/src/scripts/ci/"
 cp "$ROOT/scripts/ci/nightly-steps/await-tree-marker.sh" "$ROOT/scripts/ci/nightly-steps/resolve-tree-pending.sh" \
@@ -401,29 +401,30 @@ reset_cdn; publish_tree "$own"; publish_manifest "$own"
 client_once "$own" "$app"
 check '[[ $status == 0 && $out == "$own" ]]' "one look takes a published tree's publisher"
 
-# The marker gate.
-marker() { # <commit> <key> <publishedBy>
-  mkdir -p "$TMP/cdn/tree-commits"
-  printf '{"commit":"%s","key":"%s","publishedBy":"%s","markedBy":"https://example.test/run/1"}\n' "$1" "$2" "$3" \
-    > "$TMP/cdn/tree-commits/$1.json"
+# The published-tree gate (nightly.yml await-nightly-tree-marker): the installed tree must be published and
+# verified (pin-cmux-tui.sh verify-key) by the commit whose client the build installed.
+# publish_tree_as <key> <publisher>: tree <key> published by <publisher>, with its manifest.
+publish_tree_as() {
+  mkdir -p "$TMP/cdn/tree/$1"
+  printf '%s  cmux-tui-aarch64-apple-darwin\n' "$(sha_of bin)" > "$TMP/cdn/tree/$1/cmux-tui-aarch64-apple-darwin.sha256"
+  printf '{"commit":"%s","key":"%s"}\n' "$2" "$1" > "$TMP/cdn/tree/$1/source.json"
+  publish_manifest "$2"
 }
 gate() { # <installed> -> status, took
   local started; started=$(date +%s); status=0
-  (cd "$TMP/src" && env "${env_common[@]}" BUILD_SHA="$app" KEY="$key" INSTALLED="$1" \
+  (cd "$TMP/src" && env "${env_common[@]}" KEY="$key" INSTALLED="$1" \
     CMUX_TREE_MARKER_WAIT_SECONDS=300 bash scripts/ci/nightly-steps/await-tree-marker.sh >"$TMP/out" 2>&1) || status=$?
   took=$(( $(date +%s) - started ))
 }
-reset_cdn; marker "$app" "$key" "$own"; gate "$own"
-check '[[ $status == 0 ]]' "a marker naming the installed client's commit lets publication run"
-reset_cdn; marker "$app" "$key" "$app"; gate "$own"
-check '[[ $status == 1 ]] && grep -q "installed the client of" "$TMP/out"' "a marker naming another publisher refuses"
-reset_cdn; marker "$app" "$(printf 'e%.0s' {1..40})" "$own"; gate "$own"
-check '[[ $status == 1 ]] && grep -q "not the build" "$TMP/out"' "a marker naming another tree refuses"
-reset_cdn; fake_clock_at 60 "mkdir -p '$TMP/cdn/tree-commits' && printf '{\"commit\":\"$app\",\"key\":\"$key\",\"publishedBy\":\"$own\",\"markedBy\":\"u\"}' > '$TMP/cdn/tree-commits/$app.json'"
+reset_cdn; publish_tree_as "$key" "$own"; gate "$own"
+check '[[ $status == 0 ]]' "a tree published by the installed client's commit lets publication run"
+reset_cdn; publish_tree_as "$key" "$app"; gate "$own"
+check '[[ $status == 1 ]] && grep -q "installed the client of" "$TMP/out"' "a tree published by another commit refuses"
+reset_cdn; fake_clock_at 60 "mkdir -p '$TMP/cdn/tree/$key' '$TMP/cdn/$own' && printf '%s  cmux-tui-aarch64-apple-darwin\\n' '$(sha_of bin)' > '$TMP/cdn/tree/$key/cmux-tui-aarch64-apple-darwin.sha256' && printf '{\"commit\":\"$own\",\"key\":\"$key\"}\\n' > '$TMP/cdn/tree/$key/source.json' && printf '{\"commit\":\"$own\",\"binaries\":{}}' > '$TMP/cdn/$own/manifest.json'"
 gate "$own"
-check '[[ $status == 0 && $took -ge 60 && $took -lt 120 ]]' "the gate waits for a marker written later (took $took s)"
+check '[[ $status == 0 && $took -ge 60 && $took -lt 120 ]]' "the gate waits for a tree published later (took $took s)"
 reset_cdn; gate "$own"
-check '[[ $status == 1 && $took -ge 300 ]] && grep -q "not written in time" "$TMP/out"' "no marker fails at the limit"
+check '[[ $status == 1 && $took -ge 300 ]] && grep -q "not published in time" "$TMP/out"' "an unpublished tree fails at the limit"
 
 # A build that bundled the newest published tree (base's) instead of its own.
 base_key=$(cd "$TMP/src" && python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$base")
@@ -436,18 +437,18 @@ publish_tree_as() {
 }
 gate_fallback() { # <installed> <installed key> -> status, took
   local started; started=$(date +%s); status=0
-  (cd "$TMP/src" && env "${env_common[@]}" BUILD_SHA="$app" KEY="$key" INSTALLED="$1" INSTALLED_KEY="$2" \
+  (cd "$TMP/src" && env "${env_common[@]}" KEY="$key" INSTALLED="$1" INSTALLED_KEY="$2" \
     CMUX_TREE_MARKER_WAIT_SECONDS=300 bash scripts/ci/nightly-steps/await-tree-marker.sh >"$TMP/out" 2>&1) || status=$?
   took=$(( $(date +%s) - started ))
 }
 reset_cdn; publish_tree_as "$base_key" "$base"; gate_fallback "$base" "$base_key"
-check '[[ $status == 0 && $took -lt 20 ]] && grep -q "fallback tree" "$TMP/out"' "a fallback tree published by the installed commit passes at once, with no build-commit marker"
+check '[[ $status == 0 && $took -lt 20 ]] && grep -q "fallback tree" "$TMP/out"' "a fallback tree published by the installed commit passes at once, with no wait"
 reset_cdn; publish_tree_as "$base_key" "$own"; gate_fallback "$base" "$base_key"
 check '[[ $status == 1 ]] && grep -q "installed the client of" "$TMP/out"' "a fallback tree published by another commit refuses"
 reset_cdn; gate_fallback "$base" "$base_key"
 check '[[ $status == 1 && $took -lt 20 ]] && grep -q "is not published" "$TMP/out"' "an unpublished fallback tree refuses"
-reset_cdn; marker "$app" "$key" "$own"; gate_fallback "$own" "$key"
-check '[[ $status == 0 ]]' "INSTALLED_KEY equal to the build's tree keeps the marker gate"
+reset_cdn; publish_tree_as "$key" "$own"; gate_fallback "$own" "$key"
+check '[[ $status == 0 ]]' "INSTALLED_KEY equal to the build's tree is the plain gate"
 
 # The resolver's pending step.
 pending() { # [VAR=value...] -> status, output file

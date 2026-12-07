@@ -1616,23 +1616,6 @@
         "measured": {},
         "why": "Kept in the maintainers' notes."
       },
-      "cmux-tui-artifacts.yml#request-nightly-next": {
-        "size": 4,
-        "failover": 8,
-        "measured": {
-          "32": [
-            337.5,
-            0.4,
-            0.45
-          ],
-          "4": [
-            111.5,
-            0.34,
-            0.53
-          ]
-        },
-        "why": "Kept in the maintainers' notes."
-      },
       "cmux-tui-artifacts.yml#rerun-deferred-commits": {
         "size": 4,
         "failover": 8,

@@ -5960,23 +5960,6 @@ jobs:
           retention-days: 3  # retention-class: report
           overwrite: true
 
-      # This commit's tree-commit marker, the one nightly-next promotion
-      # needs, written here as soon as the tree is verified instead of one
-      # more runner queue later in mark-tree-commits (1-7 min on 2026-10-28).
-      # Only this commit (--window 1); mark-tree-commits still walks the last
-      # 40 from here and from the tip, and the markers are write-once, so a
-      # second write of the same marker is a no-op. A failure here only
-      # leaves the marker to that job.
-      - name: Mark this commit's tree as ready for nightly-next
-        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        continue-on-error: true
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-        run: scripts/cmux-next/tree-commit-marker.sh write --window 1
-
       # Ask main's nightly-next tick now that this commit is promotable. Its
       # workflow_run trigger fires only when this whole run ends, after the
       # Windows legs, the daemon tests and the macOS cross checks (20-40 min
@@ -6392,33 +6375,18 @@ jobs:
           KEY: ${{ needs.tree-preflight.outputs.key }}
         run: scripts/ci/cmux-tui-point-channel.sh windows-feat-cmux-next "$KEY"
 
-  # The tree-commit markers (scripts/cmux-next/tree-commit-marker.sh has the
-  # contract): cmux-tui/tree-commits/<sha>.json for each first-parent commit in
-  # the last 40 of this run's commit whose tree is published and verified.
-  # Main's promote guard and request-nightly-next.sh require one, so main never
-  # needs the tree key; reading it is a CDN GET, no API call. Write-once. A
-  # dispatch on feat-cmux-next (request-nightly-next.sh's backfill) runs it too.
-  # It also walks the last 40 from the branch tip as it is now: newer commits
-  # that share a tree this run published late (a takeover after the owner's
-  # publish failed) ran this job before the tree existed, so only this run can
-  # mark them without a backfill (2026-10-28: a P0 fix's promote waited on it).
-  # It follows the publish, not the daemon tests (2026-10-28): run 40651931144
-  # published its tree, its daemon tests failed fetching Zig packages, and no
-  # commit was marked for hours. Leo, 2026-10-23: "we want no smoke tests". It
-  # runs when this run published the tree or did not try to (a tree already
-  # published, or one another run owns); the script verifies each tree itself
-  # (tree-commit-marker.sh tree-ready), so it never marks an unpublished one.
-  # A nightly-next push marks too: the nightly pushes its build commit there, and that run
-  # builds and publishes the tree while the commit's own feat-cmux-next push run coalesced into
-  # it. Marked only by the next feat-cmux-next push, run 45987983838 (946de8ba, 2026-11-27)
-  # waited 17.9 min in "Wait for the build commit's tree-commit marker" after its tree published.
+  # The jobs after the publish that need the checkout and R2 credentials: the signed Linux release
+  # files of commits that share a published tree, and this commit's hot keys. It follows the publish,
+  # not the daemon tests (2026-10-28). It runs when this run published the tree or did not try to (a
+  # tree already published, or one another run owns). The tree-commit markers it once wrote are gone
+  # (Leo, 2026-12-05: "you always have my ok to remove it"): nightly-next's tick takes the tip.
   mark-tree-commits:
     # R2 credentials. Only a base branch's publish (which moves the channels) records a
     # deployment; a lane branch's commit-addressed upload logs none on its PR.
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
-    name: mark the commits whose tree is ready
+    name: sign the release files of the commits whose tree is ready
     needs: [tree-preflight, publish-tree]
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && needs.tree-preflight.result == 'success' && (needs.publish-tree.result == 'success' || needs.publish-tree.result == 'skipped') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
@@ -6468,18 +6436,6 @@ jobs:
               git reset -q --hard HEAD
             fi
           fi
-
-      - name: Write the tree-commit markers
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-        # --tip-branch: the script fetches the tip (the public repository needs
-        # no credentials) after listing this commit's window.
-        # --unpromoted-from: also every commit nightly-next does not hold yet, so a commit whose tree was
-        # published late (more than 40 commits behind the tip by then) is marked by the next run.
-        run: scripts/cmux-next/tree-commit-marker.sh write --window 40 --tip-branch feat-cmux-next --unpromoted-from nightly-next
 
       # Commits that share a published tree and built nothing (their run adopted an earlier commit's tree)
       # get a signed cmux-tui/<sha>/release.json: an alias of tree/<key>/release.json, which the run that
@@ -7180,104 +7136,6 @@ jobs:
           GH_BUDGET_WAIT_MAX_SECONDS: 3600
         run: bash scripts/ci/gh_budget_wait.sh workflow run cloud-vm-image-roll.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f commit="$GITHUB_SHA"
 
-  # nightly-next is promoted only to a commit whose cmux-tui tree is published
-  # and whose cmux-next Release compile passed, so the nightly builds its tip
-  # with the tip's own nightly.yml and daemon. cmux-next.yml asks when the
-  # Release compile passes; this job asks when the tree is ready (just
-  # published, or already published by an earlier commit with the same key),
-  # so whichever finishes last requests it. It requests the newest
-  # feat-cmux-next push with this tree and a green Release compile, so a
-  # commit whose own run here was replaced by a newer push is not lost.
-  request-nightly-next:
-    name: request nightly-next promotion
-    # A feat-cmux-next run whose tree another run owns (tree-owner-wait
-    # takeover false) asks too, in case that owner already published. Since
-    # such a run no longer waits for the owner (cx-urd.26), a publishing run
-    # on any other branch also asks, for the newest recent feat-cmux-next
-    # commit that shares its key: the owner of a feat-cmux-next commit's key
-    # is often the branch run of the same tree.
-    # After mark-tree-commits (whatever its result): the request needs the marker.
-    needs: [tree-preflight, tree-owner-wait, publish-tree-tested, mark-tree-commits]
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.tree-preflight.result == 'success' && ((github.ref == 'refs/heads/feat-cmux-next' && (needs.tree-preflight.outputs.tree_ready == 'true' || needs.tree-owner-wait.outputs.takeover == 'false' || needs.publish-tree-tested.result == 'success')) || (github.ref != 'refs/heads/feat-cmux-next' && needs.publish-tree-tested.result == 'success')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    # One fetch of the branch's recent history plus a jobs lookup per candidate.
-    timeout-minutes: 15
-    # Secrets only: no deployment. The request's spare token (below) is the cmux-bot App's.
-    environment:
-      name: ci-routing-agent
-      deployment: false
-    permissions:
-      # actions: read finds the Release compile; actions: write dispatches
-      # main's promote-nightly-next.
-      actions: write
-      contents: read
-    steps:
-      # Another branch's run asks from feat-cmux-next's own checkout and
-      # scripts, at the commit it may promote.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          ref: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.sha || 'refs/heads/feat-cmux-next' }}
-          fetch-depth: ${{ github.ref == 'refs/heads/feat-cmux-next' && 1 || 40 }}
-
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            git sparse-checkout disable 2>/dev/null || true
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
-
-      # As request-image-roll: a rate-limited github.token moves each gh call to the cmux-bot App's
-      # token at once (gh_budget_wait.sh, GH_TOKEN_SPARE), so a spent shared budget asks anyway.
-      - name: Mint the request's spare token
-        id: cmux-bot-token
-        if: github.repository == 'manaflow-ai/cmux' && vars.CMUX_BOT_APP_ID != ''
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-actions: write
-
-      - name: Send gh calls through the budget wrapper
-        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 15
-
-      - name: Request nightly-next promotion on main
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
-          # Inside the job's 15 minutes: a wait only when the spare is refused too.
-          GH_BUDGET_WAIT_MAX_SECONDS: 420
-          KEY: ${{ needs.tree-preflight.outputs.key }}
-        run: |
-          set -euo pipefail
-          sha="$(git rev-parse HEAD)"
-          if [[ "$GITHUB_REF" != refs/heads/feat-cmux-next ]]; then
-            # The head may have moved past the commits with this key while
-            # this run built it.
-            found=""
-            while read -r commit; do
-              if [[ "$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$commit" 2>/dev/null)" == "$KEY" ]]; then
-                found="$commit"
-                break
-              fi
-            done < <(git rev-list --first-parent -n 40 HEAD)
-            if [[ -z "$found" ]]; then
-              echo "No recent feat-cmux-next commit has tree $KEY; their own runs ask for their promotion."
-              exit 0
-            fi
-            git checkout -q --detach "$found"
-            sha="$found"
-          fi
-          scripts/cmux-next/request-nightly-next.sh --tree-ready "$sha" --repo "$GITHUB_REPOSITORY"
-
   # A run that took the build and ended without publishing its tree (a failed
   # build or publish) tells the cmux-next runs waiting for that
   # key: same-tree mode with same_tree_state=failed reports it in red at once.
@@ -7434,7 +7292,7 @@ jobs:
   # 300 an hour, must not spend the 1,000-an-hour budget every workflow shares.
   drop-build-artifacts:
     name: drop this run's build artifacts
-    needs: [reject-untrusted-pin-ref, push-gate, coalesce, coalesce-failed, coalesce-ended, supersede-feat-runs, tree-preflight, tree-owner-wait, compile-check-fleet, stop-linux-legs-on-compile-red, build-linux, linux-retry-plan, build-linux-retry, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, record-input-pass, publish-ref-notice, sentry-dsyms, publish, verify-publish, adopt-commit-manifest, rerun-deferred-commits, verify-cdn-publication, publish-windows, macos-cross-shadow, macos-cross-runtime-x86_64, publish-tree, publish-tree-windows, publish-tree-tested, keep-feat-channel, point-feat-channel, point-windows-channel, mark-tree-commits, sweep-commit-manifests, sweep-pending-tree-notify, point-machine-channel, point-mac-live-channel, request-image-roll, request-nightly-next, request-team-signed-tree, sign-nightly-linux-release, notify-unpublished-tree, fixit-handoff]
+    needs: [reject-untrusted-pin-ref, push-gate, coalesce, coalesce-failed, coalesce-ended, supersede-feat-runs, tree-preflight, tree-owner-wait, compile-check-fleet, stop-linux-legs-on-compile-red, build-linux, linux-retry-plan, build-linux-retry, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, record-input-pass, publish-ref-notice, sentry-dsyms, publish, verify-publish, adopt-commit-manifest, rerun-deferred-commits, verify-cdn-publication, publish-windows, macos-cross-shadow, macos-cross-runtime-x86_64, publish-tree, publish-tree-windows, publish-tree-tested, keep-feat-channel, point-feat-channel, point-windows-channel, mark-tree-commits, sweep-commit-manifests, sweep-pending-tree-notify, point-machine-channel, point-mac-live-channel, request-image-roll, request-team-signed-tree, sign-nightly-linux-release, notify-unpublished-tree, fixit-handoff]
     # Not after notify-unpublished-tree ran: it must stay the run's last job so the
     # deferred run it re-runs finds this owner ended (cx-urd.26). Those runs keep
     # their artifacts to the 1-day retention.

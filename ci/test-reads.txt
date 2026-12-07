@@ -45,7 +45,6 @@
 .github/live-runner-labels.txt
 .github/macos-vm-pool.json
 .github/nightly-known-bad.json
-.github/nightly-next-gates.toml
 .github/nightly-publish-gates.json
 .github/nightly-step-coverage.json
 .github/post-merge-batch.json

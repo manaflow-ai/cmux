@@ -3,9 +3,8 @@
 
 nightly-next run 47244232364 (2026-12-04, 1933f5b8) failed at the nightly's op-pin check: its committed pin lagged its
 FFI sources while cmux-app-ffi-f4a57be3, the release of those sources, had been published for 13 minutes. #73593 made
-the nightly pin that release in its own tree (nightly-app-ffi-tip-pin.sh); request-nightly-next.sh's ffi_pin_current
-still asked only the committed pin, so it refused (or, on a direct dispatch, never saw) the commits the nightly can
-build. It now asks the tip-pin script itself (--rev REV --check-only: no write, no wait).
+the nightly pin that release in its own tree (nightly-app-ffi-tip-pin.sh). The check-only mode (--rev REV --check-only: no write, no wait) answers whether a
+commit's pin passes.
 """
 from __future__ import annotations
 
@@ -17,7 +16,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/cmux-next/nightly-app-ffi-tip-pin.sh"
-REQUEST = ROOT / "scripts/cmux-next/request-nightly-next.sh"
 STALE = "1933f5b81822bffe192096364a34ef7bbc6eb4f3"  # pinned 5a9f7df8b9c2; its FFI sources last changed at f4a57be3
 RELEASE = "f4a57be3c9db041cf32b3bad14b9e310cde0c2b7"
 CHECKSUM = "0b09e2f6a4fe7be6f59a03891afc721c26c42c7b11ed0b2d88df764cf6c81c31"
@@ -58,16 +56,6 @@ class CheckOnlyTest(unittest.TestCase):
     def test_rev_without_check_only_pins_nothing(self) -> None:
         run = subprocess.run(["bash", str(SCRIPT), "--rev", STALE], capture_output=True, text=True)
         self.assertEqual(run.returncode, 2)
-
-
-class WiringTest(unittest.TestCase):
-    def test_promotion_asks_the_nightly_pin_step(self) -> None:
-        text = REQUEST.read_text()
-        body = text[text.index("ffi_pin_current() {"):]
-        body = body[:body.index("\n}\n")]
-        self.assertIn("nightly-app-ffi-tip-pin.sh", body)
-        self.assertIn("--check-only", body)
-        self.assertIn('--rev "$1"', body)
 
 
 class TipPinDeepenTests(unittest.TestCase):

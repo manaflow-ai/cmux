@@ -4669,9 +4669,8 @@ jobs:
           path: .publish-tooling
           sparse-checkout: scripts
 
-      - name: Wait for the build commit's tree-commit marker
+      - name: Wait for the installed cmux-tui tree to be published
         env:
-          BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           KEY: ${{ needs.resolve-nightly-cmux-tui-client.outputs.key }}
           INSTALLED: ${{ needs.build-nightly-app.outputs.cmux_tui_commit || needs.resolve-nightly-cmux-tui-client.outputs.commit }}
           INSTALLED_KEY: ${{ needs.build-nightly-app.outputs.cmux_tui_key }}
@@ -6856,10 +6855,9 @@ jobs:
       - name: Put this build's appcast and deltas beside the final DMG
         if: ${{ !env.LEFT_SLOT }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" final-feed
-      - name: Wait for the build commit's tree-commit marker
+      - name: Wait for the installed cmux-tui tree to be published
         if: needs.resolve-nightly-cmux-tui-client.outputs.tree_pending == 'true' && !env.LEFT_SLOT
         env:
-          BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           KEY: ${{ needs.resolve-nightly-cmux-tui-client.outputs.key }}
           INSTALLED: ${{ steps.install_client.outputs.commit || needs.resolve-nightly-cmux-tui-client.outputs.commit }}
           INSTALLED_KEY: ${{ steps.install_client.outputs.key }}

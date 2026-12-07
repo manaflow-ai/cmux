@@ -1398,42 +1398,6 @@ class PathRoutingStructure(unittest.TestCase):
             with patch.object(sys.modules[__name__], "WORKFLOW", workflow):
                 self.test_bot_attempt_three_drops_stale_owned_pool_placement()
 
-    def test_current_feat_push_still_requests_nightly_next(self):
-        jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
-        nightly = jobs["request-nightly-next"]
-        # Main's promote-nightly-next refuses a head whose push run has no successful
-        # "cmux-next Release compile (Xcode 26)" job. Requested after the Linux checks alone, it
-        # ran about 10 minutes before that job finished and refused every head from 00:12Z to
-        # 15:00Z on 2026-10-07 (run 37638104609). The request waits for that job and nothing
-        # else, so an unrelated red never holds the promotion.
-        self.assertEqual(nightly["needs"], "release-compile")
-        self.assertEqual(jobs["release-compile"]["name"], "cmux-next Release compile (Xcode 26)")
-        self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", nightly["if"])
-        self.assertIn("needs.release-compile.result == 'success'", nightly["if"])
-        self.assertNotIn("needs.checks", nightly["if"])
-        # A push run keeps a group of its own and is never cancelled by the workflow group.
-        concurrency = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["concurrency"]
-        push = {"github.event_name": "push", "github.ref": "refs/heads/feat-cmux-next", "github.run_id": "7"}
-        self.assertEqual(evaluate(concurrency["group"], push), "cmux-next-7")
-        self.assertFalse(evaluate(concurrency["cancel-in-progress"], push))
-
-    def test_every_green_feat_push_promotes_without_a_debounce(self):
-        """nightly-next rolls forward to every green head. Promotions are never dropped by a
-        time window; nightly.yml's own concurrency group coalesces them: the running build
-        finishes and only the newest pending one runs next."""
-        jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
-        run = "\n".join(step.get("run", "") for step in jobs["request-nightly-next"]["steps"])
-        self.assertIn("scripts/cmux-next/request-nightly-next.sh", run)
-        # Behavior (requests only a green commit with a published tree) is covered by
-        # scripts/cmux-next/tests/request-nightly-next.test.sh.
-        script = (WORKFLOW.parents[2] / "scripts/cmux-next/request-nightly-next.sh").read_text(encoding="utf-8")
-        self.assertIn("-f promote_nightly_next_sha=", script)
-        self.assertNotIn("promote_nightly_next_debounce=true", script)
-        nightly = load_yaml((WORKFLOW.parent / "nightly.yml").read_text(encoding="utf-8"))
-        group = nightly["concurrency"]["group"]
-        self.assertIn("github.ref_name == 'main' && 'nightly-shared' || github.ref_name", group)
-        self.assertIs(nightly["concurrency"]["cancel-in-progress"], False)
-
     def test_dispatch_runs_every_tier_on_any_ref(self):
         # A dispatch on a pull request's own branch runs the macOS tiers, as one on
         # feat-cmux-next or a next-batch/* branch does (#22303): no job, and no step,
@@ -1444,9 +1408,8 @@ class PathRoutingStructure(unittest.TestCase):
             with self.subTest(job=name):
                 for condition in conditions:
                     self.assertNotIn("startsWith(github.ref, 'refs/heads/next-batch/')", condition)
-        # Nightly promotion and the dogfood artifact stay feat-cmux-next pushes only.
-        self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", jobs["request-nightly-next"]["if"])
-        self.assertNotIn("next-batch", jobs["request-nightly-next"]["if"])
+        # The dogfood artifact stays a feat-cmux-next push only (main's 30-minute tick promotes the nightly).
+        self.assertNotIn("request-nightly-next", jobs)
         self.assertNotIn("next-batch", jobs["request-cmux-next-dev-publish"]["if"])
 
     def test_branch_lookup_uses_git_https_basic_auth_and_a_timeout(self):
@@ -3618,35 +3581,6 @@ printf 200
                            "needs.release-compile-fast.result": result,
                            "needs.release-compile-fast.outputs.verdict": verdict}
                 self.assertEqual(sum(bool(evaluate(job["if"], context)) for job in gate), 1)
-
-    def test_the_fast_admission_gate_requests_promotion_itself(self):
-        # The fast check's own request reached main's promote job before the admission job
-        # existed; the admission job requests once green, after a checkout of the pushed
-        # commit (request-nightly-next.sh refuses any other HEAD). No downstream helper
-        # repeats that request at the same commit (it cost the repository token's reads).
-        jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
-        self.assertFalse(any("request-nightly-next.sh" in step.get("run", "")
-                             for step in jobs["release-compile-fast"]["steps"]))
-        admitted = jobs["release-compile-fast-admission"]
-        self.assertEqual(admitted["permissions"]["actions"], "write")
-        steps = admitted["steps"]
-        request = next(i for i, step in enumerate(steps) if "request-nightly-next.sh" in step.get("run", ""))
-        checkout = next(i for i, step in enumerate(steps) if str(step.get("uses", "")).startswith("actions/checkout@"))
-        self.assertLess(0, checkout)
-        self.assertLess(checkout, request)
-        self.assertNotIn("request-nightly-next-fast", jobs)
-        self.assertEqual([job_id for job_id, job in jobs.items()
-                          if "release-compile-fast-admission" in (job.get("needs") or [])
-                          and any("request-nightly-next.sh" in step.get("run", "") for step in job.get("steps", []))],
-                         [])
-
-    def test_a_green_gate_rerun_requests_promotion_inside_the_gate_job(self):
-        jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
-        gate = jobs["release-compile"]
-        self.assertEqual(gate["permissions"]["actions"], "write")
-        request = next(step for step in gate["steps"] if step.get("name") == "Request nightly-next promotion after this gate")
-        self.assertIn("github.event_name == 'push'", request["if"])
-        self.assertIn("request-nightly-next.sh", request["run"])
 
     def test_generated_files_are_not_branch_wide_serialized(self):
         jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]

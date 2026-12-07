@@ -214,12 +214,6 @@ ALLOWED: dict[str, str] = {
         "the scan reads every loop of a script the step runs; `select` runs no test loop, and the loops it reads run "
         "pin-cmux-tui.sh through a path in a variable and source helpers, which the reader cannot follow",
     # Found once a command the reader cannot read counts as a possible sleep, as well as a possible API call.
-    'cmux-next.yml: Request nightly-next promotion after this gate':
-        "a walk, not a wait: request-nightly-next.sh reads at most CMUX_NIGHTLY_NEXT_RUN_WINDOW (99) first-parent commits once each, with no sleep; a command it runs the reader cannot read counts as a possible sleep (fail closed)",
-    'cmux-next.yml: Request nightly-next promotion on main':
-        "a walk, not a wait: request-nightly-next.sh reads at most CMUX_NIGHTLY_NEXT_RUN_WINDOW (99) first-parent commits once each, with no sleep; a command it runs the reader cannot read counts as a possible sleep (fail closed)",
-    'cmux-tui-artifacts.yml: Request nightly-next promotion on main':
-        "a walk, not a wait: request-nightly-next.sh reads at most CMUX_NIGHTLY_NEXT_RUN_WINDOW (99) first-parent commits once each, with no sleep; a command it runs the reader cannot read counts as a possible sleep (fail closed)",
     'nightly-next-tick.yml: Ask for a nightly of the tip, unless one is running':
         "bounded: one jobs read for each of at most 5 in-progress nightly-next runs (no sleep), at most 12 run-id lookups "
         "5 s apart after the dispatch, then gh run watch of the promote run at a 20 s interval; "
@@ -275,10 +269,7 @@ ALLOWED: dict[str, str] = {
         "helpers through `$repo_root` paths, call no GitHub API and never sleep; a command the reader cannot read "
         "counts as both (fail closed)",
     'nightly.yml: Leave the build slot to a newer nightly-next push':
-        "the scan reads every loop of a script the step runs; this step runs resolve-leave-build-slot.sh without "
-        "IN_SLOT, so it makes at most a few single reads and never reaches newer_marked, the one loop (each newer "
-        "commit checked once, at most NEWER_CHECK_MAX (60) inside NEWER_CHECK_SECONDS (90 s), no sleep), where "
-        "tree-commit-marker.sh runs through a path in a variable the reader counts as both a call and a sleep (fail closed)",
+        "the scan reads every loop of a script the step runs; this step runs resolve-leave-build-slot.sh with a few single bounded reads and no loop",
     'release.yml: Generate Sparkle appcast':
         "drop-previous-nightlies-with-other-sparkle-key.sh: one pass over the downloaded DMGs (hdiutil attach), no "
         "GitHub call and no sleep; a command in it the reader cannot read counts as both (fail closed)",

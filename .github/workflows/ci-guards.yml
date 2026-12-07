@@ -1958,14 +1958,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_git_token_env.py
 
-      - name: Validate registered nightly next web bundles gate
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_nightly_next_web_bundles_gate.py
-
-      - name: The NIGHTLY gate list names each refusal the promotion script prints, once
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_nightly_next_gates.py
-
       - name: The NIGHTLY floor check fails a strong Swift import the floor macOS does not export
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_macho_minos_floor_symbols.py

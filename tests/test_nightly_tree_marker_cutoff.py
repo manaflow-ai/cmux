@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""A verified installed tree does not wait for a per-commit marker alias."""
+"""The installed tree is verified by key (pin-cmux-tui.sh verify-key); no per-commit marker is read."""
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import selectors
@@ -14,7 +13,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 STEP = "scripts/ci/nightly-steps/await-tree-marker.sh"
-MARKER = "scripts/cmux-next/tree-commit-marker.sh"
 KEY = "a" * 40
 OTHER_KEY = "b" * 40
 BUILD = "c" * 40
@@ -26,7 +24,7 @@ class InstalledTreeTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        for relative in (STEP, MARKER):
+        for relative in (STEP,):
             target = self.root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, target)
@@ -106,18 +104,10 @@ fi
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.calls.read_text(), "")
 
-    def test_without_installed_key_the_commit_marker_remains_required(self):
+    def test_without_installed_key_the_build_key_is_verified(self):
         result = self.invoke(INSTALLED_KEY="")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.calls.read_text().splitlines(), ["curl"])
-
-    def test_legacy_marker_checks_key_and_installed_publisher(self):
-        for key, publisher, expected in ((KEY, PUBLISHER, 0), (OTHER_KEY, PUBLISHER, 1),
-                                         (KEY, BUILD, 1)):
-            with self.subTest(key=key, publisher=publisher):
-                body = json.dumps(dict(commit=BUILD, key=key, publishedBy=publisher, markedBy="fixture"))
-                result = self.invoke(INSTALLED_KEY="", MARKER_STATUS="200", MARKER_BODY=body)
-                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls.read_text().splitlines(), ["verify-key " + KEY])
 
     def test_cancellation_during_verification_does_not_become_success(self):
         fifo = self.root / "ready"
