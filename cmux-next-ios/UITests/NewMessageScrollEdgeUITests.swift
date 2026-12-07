@@ -123,7 +123,7 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
     /// middle, seen from the screen's edge (a list's bar of glass buttons, T25), so the rows soften
     /// from the title down to To:'s middle and from the keyboard up to the bar's middle, and show
     /// through the glass's far half. Asserted, from the probe's report: each edge container holds
-    /// its element (To:, the shelf behind the bar's glass) and serves an edge in the automatic style
+    /// its element (To:, the bar) and serves an edge in the automatic style
     /// (ConversationComposeViewController.edgeStyle); UIKit's edge views reach past To:'s bottom and
     /// over the whole bar; and the rows fade in the 24 pt over To: (under the title) and under the
     /// bar's lower half. On the base sheet no row ever passed under either, so nothing there moved.
@@ -170,10 +170,13 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
 
             let edges = reports.flatMap { EdgeProfile.servedEdges(report: $0) }
             let to = edges.first { $0.edge == "top" && $0.container.hasSuffix("ComposeRecipientField") }
-            // The message bar's edge container is a shelf behind its glass, never the bar: glass in a
-            // container takes the edge's glass style (ComposerGlassScrollEdgeTests). The sheet's bar:
-            // the Chief root's own, under the sheet, is walked first.
-            let bar = edges.last { $0.edge == "bottom" && $0.container.hasSuffix("BottomEdgeShelf") }
+            // The message bar's edge container: the bar on iOS 27; on iOS 26 a shelf behind its glass,
+            // never the bar, since glass in a container takes the edge's glass style there
+            // (BottomEdgeShelf.isNeeded, ComposerGlassScrollEdgeTests). The sheet's bar: the Chief
+            // root's own, under the sheet, is walked first.
+            var barContainer = "BottomEdgeShelf"
+            if #available(iOS 27.0, *) { barContainer = "ComposerHostView" }
+            let bar = edges.last { $0.edge == "bottom" && $0.container.hasSuffix(barContainer) }
             guard let to, let bar else {
                 XCTFail("\(look): no edge container on To: (\(to == nil ? "missing" : "found")) or on the message bar (\(bar == nil ? "missing" : "found")):\n\(reports.first ?? "")")
                 app.terminate()
