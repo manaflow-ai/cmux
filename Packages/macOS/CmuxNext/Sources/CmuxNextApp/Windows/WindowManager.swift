@@ -191,9 +191,8 @@ final class WindowManager {
     func restoreWhenLoaded() {
         registry.isLaunching = !restored
         if controllers.isEmpty, !LaunchSnapshotWindow(manager: self).show() {
-            let id = UUID().uuidString.lowercased(); launchWindowID = id
-            makeController(for: WindowRegistry.Window(id: id, frame: services.daemon.launchSnapshotWindows?.lastFrame?.rect,
-                                                      display: services.daemon.launchSnapshotWindows?.lastDisplay))
+            let id = UUID().uuidString.lowercased(); launchWindowID = id; let last = services.daemon.launchSnapshotWindows
+            makeController(for: WindowRegistry.Window(id: id, frame: last?.lastFrame?.rect, display: last?.lastDisplay, displayFrame: last?.lastDisplayFrame?.rect))
         }
         let store = services.daemon.store; DebugTimings.markLaunch("window.restore_wait_start") // the wait on the daemon's first tree
         store.whenLoaded { [weak self] in // in the turn the tree applies, not a main-queue job later (DaemonStore.whenLoaded)
@@ -371,9 +370,8 @@ final class WindowManager {
         states[front] = launch.state
         if let keptWorkspace { select(keptWorkspace, in: launch.state) }
         launch.sidebar.container.restoreIfChanged(width: record.sidebarWidth.map { CGFloat($0) }, presentation: record.sidebarHidden ? .hidden : .shown)
-        if services.environment.testWindow == nil, let frame = restored.window(front)?.frame {
-            let visible = WindowPlacementFallback.visible(frame, display: restored.window(front)?.display)
-            LayoutCacheWindow.place(launch.window, at: LaunchDisplay.placed(visible, defaultSize: WindowController.defaultSize) ?? visible)
+        if services.environment.testWindow == nil, let window = restored.window(front), let frame = window.frame {
+            LayoutCacheWindow.placeRestored(launch.window, frame, display: window.display, displayFrame: window.displayFrame, defaultSize: WindowController.defaultSize)
         }
         return launch
     }
@@ -383,8 +381,8 @@ final class WindowManager {
     private func placeLaunchWindow(_ document: WindowStateDocument) {
         guard services.environment.testWindow == nil, let launch = launchWindowID.flatMap(controller(for:)),
               let frame = document.lastFrame?.rect else { return }
-        let visible = WindowPlacementFallback.visible(frame, display: document.lastDisplay)
-        LayoutCacheWindow.place(launch.window, at: LaunchDisplay.placed(visible, defaultSize: WindowController.defaultSize) ?? visible)
+        LayoutCacheWindow.placeRestored(launch.window, frame, display: document.lastDisplay, displayFrame: document.lastDisplayFrame?.rect,
+                                        defaultSize: WindowController.defaultSize)
     }
 
     func restoresSession(_ id: String) -> Bool { registry.restoresSession(id, launchWindow: launchWindowID, saved: previousLaunch?.windowIDs) }
@@ -400,7 +398,7 @@ final class WindowManager {
         let chosen = pendingFrames.removeValue(forKey: window.id)
         // No saved frame or sidebar (no record, or a window the record lost): the layout cache's, where it last drew.
         let cached = chosen == nil && (restoring || !restored) ? layoutCache?.window(opening: window.id, isLaunch: window.id == launchWindowID) : nil
-        var frame = (window.frame ?? chosen ?? cached.flatMap { layoutCache?.frame(for: $0.id) }).map { WindowPlacementFallback.visible($0, display: window.display) }
+        var frame = (window.frame ?? chosen ?? cached.flatMap { layoutCache?.frame(for: $0.id) }).map { WindowPlacementFallback.visible($0, display: window.display, displayFrame: window.displayFrame) }
         let placement = WindowPlacement.testScreen == nil ? nil : services.environment.testWindow // nil once a parked copy is reopened
         if let placement, let placed = placement.windowFrame(ordinal: placedWindows, visibleFrames: NSScreen.screens.map(\.visibleFrame)) {
             frame = placed
@@ -538,7 +536,7 @@ final class WindowManager {
             guard let window = controller.window, !window.styleMask.contains(.fullScreen) else { continue }
             let display = window.screen.flatMap(WindowPlacementFallback.displayID(of:))
             registry.apply { registry in
-                registry.setGeometry(controller.state.id, frame: window.frame, display: display)
+                registry.setGeometry(controller.state.id, frame: window.frame, display: display, displayFrame: window.screen?.frame)
                 return WindowRegistry.Changes()
             }
         }

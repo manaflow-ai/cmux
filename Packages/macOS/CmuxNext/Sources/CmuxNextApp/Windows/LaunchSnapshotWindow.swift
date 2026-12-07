@@ -32,7 +32,7 @@ struct LaunchSnapshotWindow {
         manager.launchFocus = LaunchFocusChoice(shownAtLaunch: manager.state(for: front).workspaceID)
         manager.registry.provisional[front] = window.workspaceIDs
         // Unregistered (no workspaces), so it is presented at once.
-        manager.makeController(for: WindowRegistry.Window(id: front, frame: window.frame, display: window.display))
+        manager.makeController(for: WindowRegistry.Window(id: front, frame: window.frame, display: window.display, displayFrame: window.displayFrame))
         DebugTimings.markLaunch("launch_snapshot_shown")
         return true
     }
@@ -49,7 +49,7 @@ struct LaunchSnapshotWindow {
         manager.launchWindowID = id
         manager.registry.provisional[id] = workspaces
         let last = manager.services.daemon.launchSnapshotWindows
-        manager.makeController(for: WindowRegistry.Window(id: id, frame: last?.lastFrame?.rect, display: last?.lastDisplay))
+        manager.makeController(for: WindowRegistry.Window(id: id, frame: last?.lastFrame?.rect, display: last?.lastDisplay, displayFrame: last?.lastDisplayFrame?.rect))
         DebugTimings.markLaunch("launch_snapshot_shown")
         return true
     }
