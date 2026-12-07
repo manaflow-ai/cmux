@@ -159,7 +159,7 @@ public struct ScreenSharingPage: View {
                         Spacer(minLength: 8)
                         Button("Try Again") { Task { await service.refresh() } }
                             .font(theme.type.rowTitle.weight(.medium))
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.cmuxPressFillTinted)
                     }
                 }
             case .listed:
