@@ -687,6 +687,10 @@ mac_quit_installed() {
 mac_open() {
   local extra=()
   [[ "$PHONE_MODE" != approve ]] || extra=(--env CMUX_NEXT_IPHONE_APPROVE_FIRST=1)
+  # The account the app signs in from ~/.secrets/cmuxterm-dev.env: a debug build signs in only a declared
+  # one (~/.config/cmux-next/dev-account or CMUX_DEV_AUTH_ACCOUNT; cmux-cloud-config auth.rs), no setup
+  # writes the file, and this launch carries no environment. An email, no secret.
+  [[ -z "${PERSONAL_ACCOUNT:-}" ]] || extra+=(--env "CMUX_DEV_AUTH_ACCOUNT=$PERSONAL_ACCOUNT")
   env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${LOGNAME:-}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
     TMPDIR="${TMPDIR:-/tmp}" "${MAC_OPEN:-/usr/bin/open}" -g --env CMUX_NEXT_NO_ACTIVATE=1 ${extra[@]+"${extra[@]}"} "$MAC_APP"
 }
@@ -753,8 +757,14 @@ mac_start() {
   [[ "$MAC_BUILD_SPACE" == dev:* ]] ||
     { REPORT_MAC="$REPORT_MAC; BLOCKED: the tagged Mac app has no build space of its own (${MAC_BUILD_SPACE:-the default space})"; return 1; }
   local account
-  account="$(mac_py account "$MAC_SOCKET" --timeout 120)" ||
-    { REPORT_MAC="$REPORT_MAC; BLOCKED: the tagged Mac app is not signed in (it signs in from ~/.secrets/cmuxterm-dev.env as ~/.config/cmux-next/dev-account)"; return 1; }
+  if ! account="$(mac_py account "$MAC_SOCKET" --timeout 120)"; then
+    # A copy started before the account was named at launch (an older review.sh, the Tag Opener) stays signed
+    # out: quit it as the person does and start it once more with the account.
+    echo "==> the tagged Mac app is not signed in: quitting it to start it with ${PERSONAL_ACCOUNT:-the personal account}"
+    mac_quit_and_wait && mac_open && mac_py wait-socket "$MAC_SOCKET" --timeout 120 &&
+      account="$(mac_py account "$MAC_SOCKET" --timeout 120)" ||
+      { REPORT_MAC="$REPORT_MAC; BLOCKED: the tagged Mac app is not signed in (it signs in from ~/.secrets/cmuxterm-dev.env as ${PERSONAL_ACCOUNT:-the personal account}, named at launch)"; return 1; }
+  fi
   mac_check_backend || { REPORT_MAC="$REPORT_MAC; BLOCKED: Cloud backend ($REPORT_BACKEND_MAC)"; return 1; }
   if [[ "$account" != "$PERSONAL_ACCOUNT" ]]; then
     REPORT_MAC="$REPORT_MAC; BLOCKED: the tagged Mac app is signed in as $account, not the personal account $PERSONAL_ACCOUNT"

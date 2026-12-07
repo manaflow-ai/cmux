@@ -192,3 +192,15 @@ fn key_check_ci_base_is_loopback_only() {
         assert_eq!(loopback_base(off), None, "{off:?}");
     }
 }
+
+#[test]
+fn key_check_ci_model_stub_marker_reads_a_loopback_base_only() {
+    let home = tempfile::tempdir().unwrap();
+    assert_eq!(ci_model_stub_base(home.path()), None);
+    let dir = home.path().join(crate::codex_cloud_auth::CHOICE_DIR);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(CI_MODEL_STUB_FILE), "http://127.0.0.1:4243\n").unwrap();
+    assert_eq!(ci_model_stub_base(home.path()).as_deref(), Some("http://127.0.0.1:4243"));
+    std::fs::write(dir.join(CI_MODEL_STUB_FILE), "https://api.anthropic.com\n").unwrap();
+    assert_eq!(ci_model_stub_base(home.path()), None);
+}

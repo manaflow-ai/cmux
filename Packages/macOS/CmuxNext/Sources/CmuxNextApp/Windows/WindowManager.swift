@@ -84,7 +84,6 @@ final class WindowManager {
     var cloudList: (CloudService) -> CloudMachineListFacts = \.listFacts
     /// Windows being closed by the registry (not by the user).
     var programmaticCloses: Set<String> = []
-    typealias RestoreStep = WindowRestoreStep
     typealias RestorePhase = WindowRestorePhase
     private(set) var restorePhase: RestorePhase = .waitingLaunch
     var maySaveWindows: Bool { restorePhase == .restored(recordsInstalled: true) }
@@ -111,7 +110,7 @@ final class WindowManager {
     private var contentWaiters: [String: [(workspaceID: String, body: () -> Void)]] = [:] // one-shot waiters per window id
     var incognitoSession: BrowserProfileID? // off-the-record browser profile while any incognito window is open
     var incognitoSpaces: [String: ProfileID] = [:] // window id -> space, deleted with its window
-    let incognitoSpaceMarks = IncognitoSpaceMarks()
+    let incognitoSpaceMarks = IncognitoSpaceMarks(), spaceInstances = SpaceInstances() // and separate windows' spaces (`WindowManager+SharedSpaces`)
     lazy var incognitoLedger = IncognitoWorkspaceLedger.forApplication(bundleIdentifier: Bundle.main.bundleIdentifier)
     var pendingEphemeralWindows: [String] = [] // incognito windows awaiting their ephemeral workspace
     lazy var agentIncognito = AgentIncognitoSessions(offTheRecord: services.browserStores.offTheRecord) { [weak self] in await self?.closeAgentWorkspace($0) }
@@ -314,14 +313,18 @@ final class WindowManager {
         let onboarding = AppOnboardingServices(owner: services.onboarding)
         let isFirstRun = firstWorkspace != nil && document.windows.isEmpty // Meet Chief decides before Home's welcome:
         services.onboarding.chief.begin(freshInstall: isFirstRun && ChiefIntroStore(defaults: .standard).welcomePending)
-        Task {
-            let route = services.onboarding.firstRunRoute(isFirstRun: isFirstRun) // the card first: the migration asks on its cmux Classic row
-            await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
-            await services.onboarding.showFirstRunSteps(route, isFirstRun: isFirstRun)
-            // A new person's first launch: a new agent chat, ready to type (cmux#48416).
-            await services.onboarding.openFirstChat(isFirstRun: isFirstRun)
-            // Then, once per channel: `cmux` in Terminal that would not run this app.
-            await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
+        if services.environment.immersiveOnboarding {
+            if services.onboarding.immersiveController == nil { services.onboarding.showImmersiveOnboarding(showDevBar: services.environment.immersiveOnboardingDevBar) }
+        } else {
+            Task {
+                let route = services.onboarding.firstRunRoute(isFirstRun: isFirstRun) // the card first: the migration asks on its cmux Classic row
+                await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
+                await services.onboarding.showFirstRunSteps(route, isFirstRun: isFirstRun)
+                // A new person's first launch: a new agent chat, ready to type (cmux#48416).
+                await services.onboarding.openFirstChat(isFirstRun: isFirstRun)
+                // Then, once per channel: `cmux` in Terminal that would not run this app.
+                await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
+            }
         }
         transitionRestore(.restored(recordsInstalled: true))
         recordSaver.scheduleSave()
@@ -344,7 +347,7 @@ final class WindowManager {
             return try await windowState.load(timeout: deadline)
         }
         switch await read.run(waitUntilReady: { try await daemon.waitForReadySnapshot() }, load) {
-        case .loaded(let saved): return saved
+        case .loaded(let saved): spaceInstances.load(saved.spaceInstances); return saved // separate windows' spaces before any window lists them
         case .unread(let error):
             daemon.logger.error("saved windows unread, kept unwritten: \(String(describing: error), privacy: .public)")
             return nil

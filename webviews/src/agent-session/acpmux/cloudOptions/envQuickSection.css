@@ -1,0 +1,119 @@
+/* Cloud options > Environment variables (EnvQuickSection.tsx): the environment's variables, masked, and the paste
+   field, in the pane's text tokens, as the MCP servers panel beside it. */
+
+.cloud-options-envq {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-fixed-1);
+  width: 280px;
+  max-width: 100%;
+  color: var(--agent-text);
+}
+
+.cloud-options-envq-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-fixed-2);
+  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2) 0;
+}
+
+.cloud-options-envq-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.cloud-options-envq-vault {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--agent-muted);
+}
+
+.cloud-options-envq-hint,
+.cloud-options-envq-note {
+  margin: 0;
+  padding: 0 var(--ds-space-fixed-2);
+  color: var(--agent-muted);
+}
+
+.cloud-options-envq-status {
+  display: flex;
+  flex-direction: column;
+}
+
+.cloud-options-envq-note[data-tone="error"] {
+  color: var(--agent-danger);
+}
+
+.cloud-options-envq-rows {
+  display: flex;
+  flex-direction: column;
+  max-height: 180px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.cloud-options-envq-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-fixed-1);
+  min-height: 26px;
+  padding: 0 var(--ds-space-fixed-1) 0 var(--ds-space-fixed-2);
+}
+
+.cloud-options-envq-key,
+.cloud-options-envq-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.cloud-options-envq-key {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.cloud-options-envq-value {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--agent-muted);
+}
+
+.cloud-options-envq-tag {
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline-end: var(--ds-space-fixed-1);
+  color: var(--agent-muted);
+}
+
+.cloud-options-envq-action {
+  flex: none;
+}
+
+.cloud-options-envq-add {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 var(--ds-space-fixed-2);
+}
+
+.cloud-options-envq-label {
+  color: var(--agent-muted);
+}
+
+.cloud-options-envq-field {
+  width: 100%;
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.cloud-options-envq-open {
+  align-self: flex-start;
+  margin: 0 var(--ds-space-fixed-2) var(--ds-space-fixed-1);
+}
