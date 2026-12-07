@@ -169,12 +169,13 @@ fn apply_selection(workspace: &mut Value, event: &Value) {
     }
 }
 
-/// The structure and the selection of a tree: what a close changes.
+/// The structure, the selection and the group runs of a tree: what a close changes.
 fn shape(tree: &Value) -> Value {
     let list = |value: &Value, key: &str| value[key].as_array().cloned().unwrap_or_default();
     json!(list(tree, "workspaces").iter().map(|workspace| json!({
         "id": workspace["id"],
         "unread_count": workspace["unread_count"],
+        "screen_groups": workspace["screen_groups"],
         "screens": list(workspace, "screens").iter().map(|screen| json!({
             "id": screen["id"],
             "active": screen["active"],
@@ -185,6 +186,7 @@ fn shape(tree: &Value) -> Value {
                 "id": pane["id"],
                 "active_tab": pane["active_tab"],
                 "focused_at": pane["focused_at"],
+                "tab_groups": pane["tab_groups"],
                 "tabs": list(pane, "tabs").iter().map(|tab| tab["surface"].clone()).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
@@ -209,8 +211,8 @@ fn a_tab_or_pane_close_reaches_a_delta_client_as_exact_deltas_without_tree_chang
     let owner = Owner::start(&dir, "close-deltas", &[NO_MAINTENANCE], READY_BOUND);
     let s = dir.socket();
 
-    // The workspace the closes happen in: pane one with three tabs, a second pane right of it and
-    // a third below pane one, each with one tab.
+    // The workspace the closes happen in: pane one with three tabs, the last two of them in a tab
+    // group, a second pane right of it and a third below pane one, each with one tab.
     let created = data(&s, json!({"cmd": "new-workspace", "name": "target"}));
     let first = created["surface"].clone();
     let tree = data(&s, json!({"cmd": "list-workspaces"}));
@@ -236,6 +238,10 @@ fn a_tab_or_pane_close_reaches_a_delta_client_as_exact_deltas_without_tree_chang
     assert_eq!(one_tabs[0], first, "{screen}");
     let lone_tab = tabs_of(screen, &others[0]);
     assert_eq!(lone_tab.len(), 1, "{screen}");
+    // Pane one's last two tabs in a group: a close before them moves the group's start, a field of
+    // the pane that no close delta carries.
+    let surfaces = [one_tabs[1].clone(), one_tabs[2].clone()];
+    data(&s, json!({"cmd": "create-tab-group", "surfaces": surfaces, "name": "pair"}));
 
     let mut app = subscriber(&s, &["tree-selection-deltas-v1"], Some("deltas"));
     let mut coarse = subscriber(&s, &[], None);
@@ -264,6 +270,10 @@ fn a_tab_or_pane_close_reaches_a_delta_client_as_exact_deltas_without_tree_chang
             assert!(
                 count(app_seen, "selection-changed") > 0,
                 "{label}: the pane's selection moved: {app_seen:?}"
+            );
+            assert!(
+                count(app_seen, "workspace-presentation-changed") > 0,
+                "{label}: the tab group's start moved: {app_seen:?}"
             );
         }
         assert!(
