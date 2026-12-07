@@ -21,7 +21,8 @@
 //! (`LIST_BENCH_CHATS`, `LIST_BENCH_IDLE`, `LIST_BENCH_WORKERS` override the sizes;
 //! `LIST_BENCH_SPARE=1` lets the daemon keep its warm spare harness, which the hermetic
 //! environment turns off; `LIST_BENCH_ASSERT_MS=N` fails when a read during the restart took
-//! longer than N ms or failed).
+//! longer than N ms or failed; `LIST_BENCH_MARK=FILE` writes the daemon's pid to FILE as the restart
+//! begins, for a profile of the restart alone).
 #![cfg(unix)]
 
 #[path = "support/daemon_env.rs"]
@@ -34,6 +35,7 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
     "LIST_BENCH_WORKERS",
     "LIST_BENCH_SPARE",
     "LIST_BENCH_ASSERT_MS",
+    "LIST_BENCH_MARK",
 ]);
 
 use acpmux::god_fixture::{self, Shape};
@@ -133,15 +135,20 @@ fn start(scratch: &Path, home: &Path) -> (Daemon, PathBuf) {
 
 /// One CLI command against the bench's daemon: whether it exited 0, and its stdout.
 fn cli(scratch: &Path, home: &Path, socket: &Path, args: &[&str]) -> (bool, Vec<u8>) {
+    let (ok, out, _) = cli_said(scratch, home, socket, args);
+    (ok, out)
+}
+
+/// [`cli`], with what the command wrote to stderr.
+fn cli_said(scratch: &Path, home: &Path, socket: &Path, args: &[&str]) -> (bool, Vec<u8>, String) {
     let out = daemon_env::command(scratch, daemon_env::Agents::StandIn, &[])
         .args(args)
         .env("ACPMUX_HOME", home)
         .env("ACPMUX_SOCKET", socket)
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
         .output()
         .expect("run the acpmux CLI");
-    (out.status.success(), out.stdout)
+    (out.status.success(), out.stdout, String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
 /// `work` on each of `items`, `workers` at a time.
@@ -164,17 +171,24 @@ struct Reads {
     cli: Vec<(Duration, Option<usize>)>,
     /// `_acpmux/sessions {limit: 50}` on a held socket: (time, whether it answered).
     page: Vec<(Duration, bool)>,
+    /// What the first CLI list that failed said (its stderr, or its stdout when that held no
+    /// list).
+    said: Option<String>,
 }
 
 /// One CLI list and one page read, timed.
 fn read_once(scratch: &Path, home: &Path, socket: &Path, rpc: &mut Rpc, into: &mut Reads) {
     let from = Instant::now();
-    let (ok, out) = cli(scratch, home, socket, &["--json", "session", "list"]);
+    let (ok, out, err) = cli_said(scratch, home, socket, &["--json", "session", "list"]);
     let rows = serde_json::from_slice::<Value>(&out)
         .ok()
         .filter(|_| ok)
         .and_then(|v| v.get("sessions").and_then(Value::as_array).map(Vec::len));
     into.cli.push((from.elapsed(), rows));
+    if rows.is_none() && into.said.is_none() {
+        let out: String = String::from_utf8_lossy(&out).chars().take(300).collect();
+        into.said = Some(format!("exit ok {ok}; stderr: {}; stdout: {out}", err.trim()));
+    }
     let from = Instant::now();
     let page = rpc.call("_acpmux/sessions", json!({"limit": 50}));
     into.page.push((from.elapsed(), page.is_ok()));
@@ -316,6 +330,10 @@ fn a_list_answers_while_every_working_chat_restarts() {
         read_once(scratch, home, socket, &mut rpc, &mut quiet);
     }
 
+    // For a profile of the restart alone: the daemon's pid, written as the restart begins.
+    if let Ok(mark) = std::env::var("LIST_BENCH_MARK") {
+        fs::write(mark, daemon.0.id().to_string()).expect("write LIST_BENCH_MARK");
+    }
     // The restart, with the reader beside it until the last chat was prompted again.
     let done = Arc::new(AtomicBool::new(false));
     let restarted = AtomicUsize::new(0);
@@ -360,6 +378,9 @@ fn a_list_answers_while_every_working_chat_restarts() {
         "  CLI --json session list, restart: {} | failed or empty {failed_cli} | short {short}",
         summary(&times(&during.cli))
     );
+    if let Some(said) = &during.said {
+        println!("  the first CLI list that failed said: {said}");
+    }
     println!("  _acpmux/sessions limit 50, quiet:   {}", summary(&pages(&quiet.page)));
     println!(
         "  _acpmux/sessions limit 50, restart: {} | failed {failed_page}",
