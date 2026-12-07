@@ -31,7 +31,10 @@ THIS_REPO: dict = {
     # (changed paths, Python/shell files it must run, suites it must turn on)
     "cases": [
         (["tests/test_ci_changed_test_files.py"], ["tests/test_ci_changed_test_files.py"], []),
-        (["scripts/ci/test_compile_carry.py"], ["scripts/ci/test_compile_carry.py"], []),
+        # Scripts named like tests that define none: their tests (tests/test_ci_test_compile_carry.py,
+        # tests/test_test_reds.py) run, the scripts do not (cmux#76625: test_reds.py ran with no arguments and failed).
+        (["scripts/ci/test_compile_carry.py"], [], []),
+        (["scripts/ci/test_reds.py", "tests/test_test_reds.py"], ["tests/test_test_reds.py"], []),
         (["scripts/cmux-next/test-gate.sh"], ["scripts/cmux-next/test-gate.sh"], []),
     ],
     "workflow": ".github/workflows/changed-tests.yml",
@@ -90,6 +93,7 @@ class EachKindAloneSelectsItself(unittest.TestCase):
             "scripts/test-thing.py": PASS_MAIN,
             "tools/lw/test_snapshot.py": PASS_MAIN,
             "pkg/thing_test.py": PASS_MAIN,
+            "scripts/test_runner.py": "import argparse\ndef main():\n    argparse.ArgumentParser().parse_args()\n",
             "scripts/test-macos-vm.py": PASS_MAIN,
             "scripts/test-bootstrap.sh": "true\n",
             "podman/test-closure.sh": "true\n",
@@ -124,6 +128,14 @@ class EachKindAloneSelectsItself(unittest.TestCase):
         for p in ("scripts/test-thing.py", "tools/lw/test_snapshot.py", "pkg/thing_test.py"):
             with self.subTest(p):
                 self.check(p, run=[p])
+
+    def test_a_python_file_named_like_a_test_that_defines_none_is_not_one(self):
+        self.check("scripts/test_runner.py")
+        for text in (PASS_MAIN, "import pytest\n", "def test_a():\n    pass\n", "class TestA:\n    pass\n",
+                     "class A(unittest.TestCase):\n    pass\n"):
+            with self.subTest(text=text):
+                self.assertTrue(ctf.defines_tests(text))
+        self.assertFalse(ctf.defines_tests("import argparse\n# def test_x() in a comment is not one\n"))
 
     def test_shell_test_files_run(self):
         self.check("scripts/test-bootstrap.sh", run=["scripts/test-bootstrap.sh"])
