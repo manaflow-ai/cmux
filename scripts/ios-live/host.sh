@@ -1222,34 +1222,41 @@ print("%s\t%s\t%s" % (r["identifier"], phones[-1]["identifier"], what(r, phones[
 # ensure_device [--model]: udid = this slot's or pair's device (by name, in its own set), made when there is none, booted.
 # --model (the commands that install and launch the app after it: rebuild, the app cache, pair-up): first the set's
 # devices whose runtime is gone are deleted (cmux29 pair 1's CE16510A after the host lost iOS 27.2, 2026-12-06), and a
-# device of another model or runtime than device_pick's is deleted and made again, so every phone moves to the iPhone 17
-# Pro on the newest runtime at its next build (a pair pairs its new phone again at the hold's start). The other commands
-# (shot, tap, tree, video, the hold) take the device as it is.
+# device of another model or runtime than device_pick's (or a second one of the same name) is deleted and made again, so
+# every phone moves to the iPhone 17 Pro on the newest runtime at its next build (a pair pairs its new phone again at the
+# hold's start). The other commands (shot, tap, tree, video, the hold) take the device as it is, a booted one first.
 ensure_device() {
-  local model="" pick="" runtime dtype what cur rt
+  local model="" pick="" runtime="" dtype="" what="" u rt ty st keep="" mine=()
   [[ "${1:-}" != --model ]] || model=1
   if [[ -n "$model" ]]; then
     simctl delete unavailable >/dev/null 2>&1 || true  # this set only (simctl is --set "$sims")
     pick="$(device_pick)" || die "no iOS simulator runtime on this host (xcodebuild -downloadPlatform iOS)"
-  fi
-  read -r udid cur < <(simctl list devices -j | python3 -I -c '
-import json, sys
-for rt, devs in json.load(sys.stdin)["devices"].items():
-    for d in devs:
-        if d["name"] == sys.argv[1] and d.get("isAvailable", True):
-            print(d["udid"], "%s\t%s" % (rt, d.get("deviceTypeIdentifier", ""))); raise SystemExit' "$device_name") || true
-  if [[ -n "$udid" && -n "$pick" ]]; then
     IFS=$'\t' read -r runtime dtype what <<<"$pick"
-    if [[ "$cur" != "$runtime"$'\t'"$dtype" ]]; then
-      rt="${cur%%$'\t'*}"
-      echo "ios-live: $device_name ($udid) is ${cur##*.} on ${rt##*.}; making it again as $what" >&2
-      simctl shutdown "$udid" >/dev/null 2>&1 || true
-      simctl delete "$udid" || die "could not delete $device_name ($udid) to make it again as $what"
-      udid=""
-    fi
+  fi
+  # Every available device of this name, booted first: a runtime that comes back brings its old phone back beside the
+  # one made while it was gone (cmux29 pair 1, 2026-12-07: CE16510A on iOS 27.2 again next to 1D4DD6FB on 27.0).
+  while IFS=$'\t' read -r u rt ty st; do [[ -n "$u" ]] && mine+=("$u"$'\t'"$rt"$'\t'"$ty"); done < <(simctl list devices -j | python3 -I -c '
+import json, sys
+found = [(d.get("state") != "Booted", rt, d) for rt, devs in json.load(sys.stdin)["devices"].items() for d in devs
+         if d["name"] == sys.argv[1] and d.get("isAvailable", True)]
+for _, rt, d in sorted(found, key=lambda f: f[0]):
+    print("\t".join([d["udid"], rt, d.get("deviceTypeIdentifier", ""), d.get("state", "")]))' "$device_name")
+  udid=""
+  if [[ -z "$model" ]]; then
+    [[ ${#mine[@]} -eq 0 ]] || udid="${mine[0]%%$'\t'*}"
+  else
+    # The first that is device_pick's model on its runtime stays; every other of this name goes.
+    for u in ${mine[@]+"${mine[@]}"}; do
+      if [[ -z "$keep" && "${u#*$'\t'}" == "$runtime"$'\t'"$dtype" ]]; then keep="${u%%$'\t'*}"; continue; fi
+      IFS=$'\t' read -r u rt ty <<<"$u"
+      echo "ios-live: $device_name ($u) is ${ty##*.} on ${rt##*.}; deleting it for $what" >&2
+      simctl shutdown "$u" >/dev/null 2>&1 || true
+      simctl delete "$u" || die "could not delete $device_name ($u)"
+    done
+    udid="$keep"
   fi
   if [[ -z "$udid" ]]; then
-    [[ -n "$pick" ]] || pick="$(device_pick)" || die "no iOS simulator runtime on this host (xcodebuild -downloadPlatform iOS)"
+    [[ -n "$pick" ]] || { pick="$(device_pick)" || die "no iOS simulator runtime on this host (xcodebuild -downloadPlatform iOS)"; }
     IFS=$'\t' read -r runtime dtype what <<<"$pick"
     udid="$(sim_create "$device_name" "$dtype" "$runtime")"
     echo "ios-live: made $device_name ($udid): $what" >&2

@@ -74,11 +74,11 @@ elif args[:3] == ["list", "devices", "-j"]:
     out = {}
     for d in devs:
         out.setdefault(d["runtime"], []).append({"name": d["name"], "udid": d["udid"], "isAvailable": d["available"],
-                                                 "deviceTypeIdentifier": d["type"], "state": "Booted"})
+                                                 "deviceTypeIdentifier": d["type"], "state": d.get("state", "Booted")})
     print(json.dumps({"devices": out}))
 elif args[:2] == ["list", "devices"]:
     for d in devs:
-        print("    %s (%s) (Booted)" % (d["name"], d["udid"]))
+        print("    %s (%s) (%s)" % (d["name"], d["udid"], d.get("state", "Booted")))
 elif args[:2] == ["delete", "unavailable"]:
     devs[:] = [d for d in devs if d["available"]]; save()
 elif args[:1] == ["delete"]:
@@ -190,8 +190,20 @@ class EnsureDevice(Fixture):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r, re.search(r"^udid=(.*)$", r.stdout, re.M).group(1)
 
-    def phone(self, udid, dtype, rt, available=True, name=NAME):
-        return {"name": name, "udid": udid, "type": DT + dtype, "runtime": RT + rt, "available": available}
+    def phone(self, udid, dtype, rt, available=True, name=NAME, state="Booted"):
+        return {"name": name, "udid": udid, "type": DT + dtype, "runtime": RT + rt, "available": available,
+                "state": state}
+
+    def test_a_runtime_that_came_back_leaves_two_phones_of_the_name_and_a_build_keeps_one(self):
+        # cmux29 pair 1, 2026-12-07: iOS 27.2 came back with its old phone beside the one made on 27.0 meanwhile.
+        self.set_devices([self.phone("MADE-ON-27-0", "iPhone-11-Pro", "27-0"),
+                          self.phone("BACK-ON-27-2", "iPhone-11-Pro", "27-2", state="Shutdown"),
+                          self.phone("GOOD-SHUTDOWN", "iPhone-17-Pro", "27-2", state="Shutdown")])
+        _, plain = self.ensure()
+        self.assertEqual(plain, "MADE-ON-27-0")  # the booted one: the hold's phone stays
+        _, udid = self.ensure("--model")
+        self.assertEqual(udid, "GOOD-SHUTDOWN")
+        self.assertEqual([d["udid"] for d in json.loads(self.devices.read_text())], ["GOOD-SHUTDOWN"])
 
     def test_a_build_makes_an_iphone_11_pro_again_as_an_iphone_17_pro_on_the_newest_runtime(self):
         self.set_devices([self.phone("OLD-11-PRO", "iPhone-11-Pro", "27-0"),
@@ -203,7 +215,9 @@ class EnsureDevice(Fixture):
         calls = self.call_log()
         self.assertIn("simctl --set %s/sims delete unavailable" % self.tmp, calls)
         self.assertIn("simctl --set %s/sims delete OLD-11-PRO" % self.tmp, calls)
-        self.assertIn("is iPhone-11-Pro on iOS-27-0; making it again as iPhone 17 Pro, iOS 27.2 (24B8117)", r.stderr)
+        self.assertIn("(OLD-11-PRO) is iPhone-11-Pro on iOS-27-0; deleting it for iPhone 17 Pro, iOS 27.2 (24B8117)",
+                      r.stderr)
+        self.assertIn("ios-live: made cmux-ios-live-pair-1 (%s): iPhone 17 Pro, iOS 27.2 (24B8117)" % udid, r.stderr)
         self.assertIn("slim", calls)
 
     def test_a_build_moves_an_iphone_17_pro_on_an_older_runtime_to_the_newest(self):
