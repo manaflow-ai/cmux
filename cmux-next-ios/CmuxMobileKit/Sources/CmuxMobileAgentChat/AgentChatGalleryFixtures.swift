@@ -412,12 +412,6 @@ enum AgentChatGalleryFixtures {
             .init(id: "thought-streaming", group: g, title: "Thinking (live: last three lines)", status: .running,
                   events: prompt("t1", "Fix the reconnect delay."),
                   live: [.stream(thoughtText, messageID: "", thought: true, chunk: 5, every: 40)], liveDelay: 300, runningTurn: "t1"),
-            // `DisclosureContent`: a row with nothing under it draws no chevron and takes no tap.
-            .init(id: "thought-nothing-to-open", group: g, title: "A thought with no words: no chevron, nothing to open",
-                  events: turn("t1", "Fix the reconnect delay.", [think("\n"), say("The delay is the ICE timeout.", "t1-m")])),
-            .init(id: "thought-fills", group: g, title: "Thinking with no words yet, then its words arrive: the chevron shows in its place",
-                  status: .running, events: prompt("t1", "Fix the reconnect delay.") + [think("\n")],
-                  live: [.wait(3000), .stream(thoughtText, messageID: "", thought: true, chunk: 5, every: 40)], liveDelay: 300, runningTurn: "t1"),
             .init(id: "thought-codex", group: g, title: "Codex reasoning summary, collapsed", harness: .codex,
                   events: turn("t1", "Fix the reconnect delay.", [think("**Checking the dialer**\n\nThe 8 s matches the ICE timeout; the WireGuard handshake retries at 5 s."), say("Found it: the ICE timeout.", "t1-m")])),
         ]
@@ -534,6 +528,7 @@ enum AgentChatGalleryFixtures {
                                        rawInput: .object(["command": .string("bun run dev")]))),
                       say("The dev server is up on port 5173.", "t1-m"),
                   ]), open: [.tools]),
+            // `DisclosureContent`: a row with nothing under it draws no chevron and takes no tap.
             .init(id: "tool-nothing-to-open", group: g, title: "A call that returned nothing (no chevron, no tap) over one that opens",
                   events: turn("t1", "Is the old dialer still used?", [
                       call(ACPToolCall(id: "s0", title: "Search LegacyDialer", kind: .search, status: .completed, content: [],
@@ -541,7 +536,7 @@ enum AgentChatGalleryFixtures {
                       say("Nothing matches `LegacyDialer`.", "t1-m"),
                       call(read("r1", "cmux-next-ios/rust/cmux-mobile-link/src/dial.rs")),
                       say("The only dialer is `dial()`.", "t1-m2"),
-                  ])),
+                  ]), open: [.worked]),
             .init(id: "tool-group", group: g, title: "Grouped calls (reads, search, run), collapsed",
                   events: turn("t1", "Explore the link code.", [
                       call(read("r1", "cmux-next-ios/rust/cmux-mobile-link/src/lib.rs")), call(read("r2", "cmux-next-ios/rust/cmux-mobile-link/src/dial.rs")),
