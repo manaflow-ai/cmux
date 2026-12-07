@@ -13,6 +13,11 @@ import CmuxNextSidebar
     static func handle(_ params: [String: JSONValue], services: AppServices) -> JSONValue {
         let first = services.windows.controllers.first
         if case let .object(machine)? = params["machine"], let first { return json(Self.machine(machine, services: services, window: first.state)) }
+        // `resolve: [ref]`: each workspace's public id (`ws_…`, as an action answers it) to the id its row has.
+        if let refs = params["resolve"]?.arrayValue?.compactMap(\.stringValue) {
+            let stores = services.machines.daemons.map(\.store)
+            return json(["resolved": Dictionary(refs.compactMap { ref in stores.lazy.compactMap { $0.workspace(resourceID: .init(rawValue: ref))?.id }.first.map { (ref, $0) } }, uniquingKeysWith: { first, _ in first })])
+        }
         if let reply = first?.sidebar.container.sidebarView.debugConformanceCommand(params) { return json(reply) }
         let limit = params["limit"]?.intValue ?? 40
         var total = 0

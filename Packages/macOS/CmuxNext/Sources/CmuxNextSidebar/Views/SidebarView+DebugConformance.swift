@@ -247,22 +247,26 @@ extension SidebarListViewComponents {
         func table(_ sections: [SidebarSection]) -> (rows: [WorkspaceID: SidebarWorkspace], order: [String], groups: [GroupID: SidebarGroup]) {
             var rows: [WorkspaceID: SidebarWorkspace] = [:], order: [String] = [], groups: [GroupID: SidebarGroup] = [:]
             for section in sections {
-                order.append("section:\(section.id)")
+                // A document section (the top band, Pinned) is the model's projection of the layout document, laid
+                // over the pass's sections after it: its rows are compared, its place is the layout level's.
+                var listed = true
+                if case .custom = section.kind { listed = false }
+                if listed { order.append("section:\(section.id)") }
                 for node in section.nodes {
                     switch node {
                     case let .workspace(row):
-                        order.append("w:\(row.id.rawValue)")
+                        if listed { order.append("w:\(row.id.rawValue)") }
                         if rows[row.id] == nil { rows[row.id] = row }
                     case let .group(group):
-                        order.append("g:\(group.id.rawValue)")
+                        if listed { order.append("g:\(group.id.rawValue)") }
                         var bare = group
                         bare.workspaces = []
                         groups[group.id] = bare
                         for row in group.workspaces {
-                            order.append("w:\(row.id.rawValue)")
+                            if listed { order.append("w:\(row.id.rawValue)") }
                             if rows[row.id] == nil { rows[row.id] = row }
                         }
-                    case let .item(item): order.append("i:\(item.id)")
+                    case let .item(item): if listed { order.append("i:\(item.id)") }
                     }
                 }
             }
@@ -274,6 +278,10 @@ extension SidebarListViewComponents {
                 add("rows", id.rawValue, "listed", shown: "listed", fresh: "not listed")
                 continue
             }
+            // Archived and pinned-in-group are the model's marks from the sidebar document (`SidebarDocListing`),
+            // written after the pass; the row's own mapping never sets them.
+            var made = made
+            (made.isArchived, made.isPinnedInGroup) = (row.isArchived, row.isPinnedInGroup)
             guard row != made else { continue }
             for diff in sidebarConformanceFieldDiffs(row, made) { add("rows", id.rawValue, diff.field, shown: diff.a, fresh: diff.b) }
         }
@@ -283,6 +291,8 @@ extension SidebarListViewComponents {
                 add("structure", "group:\(id.rawValue)", "listed", shown: "listed", fresh: "not listed")
                 continue
             }
+            var made = made
+            made.isArchived = group.isArchived // the document's mark, as a row's
             guard group != made else { continue }
             for diff in sidebarConformanceFieldDiffs(group, made) { add("structure", "group:\(id.rawValue)", diff.field, shown: diff.a, fresh: diff.b) }
         }
