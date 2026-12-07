@@ -13,9 +13,11 @@ extension DaemonStore {
         return await SnapshotDiff.computed(tree, against: snapshotMemo.applied, order: snapshotMemo.order, revision: snapshotMemo.revision)
     }
 
-    /// What differs between `tree` and the last applied live snapshot when the memo can vouch for
-    /// the rest, else nil (apply in full): no live snapshot yet, a launch snapshot shown, another
-    /// daemon generation or registry, or a confirmed write since that named no workspace.
+    /// What differs between `tree` and the last applied snapshot when the memo can vouch for
+    /// the rest, else nil (apply in full): no snapshot yet, a launch snapshot that names no daemon,
+    /// another daemon generation or registry, or a confirmed write since that named no workspace.
+    /// The launch snapshot counts as the last applied one when it names its daemon
+    /// (`applyProvisional`): the first live tree of the same daemon is then a diff against it.
     /// A reconnect to the same daemon (same generation and registry) keeps the memo: what the daemon
     /// changed while the link was down is in its tree, so the diff finds it, and what applied here
     /// before the drop is marked dirty (hq#19373, Leo: "a graceful if not imperceptible state
@@ -23,7 +25,7 @@ extension DaemonStore {
     /// no generation cannot prove it is the same daemon, so a new connection's first one applies in full.
     /// `diff` is used when it was computed against the current memo; otherwise the comparison runs here.
     func incrementalDiff(_ tree: DaemonTree, diff: SnapshotDiff?) -> SnapshotDiff? {
-        guard !isProvisional, !snapshotMemo.untracked, !snapshotMemo.applied.isEmpty,
+        guard !snapshotMemo.untracked, !snapshotMemo.applied.isEmpty,
               snapshotMemo.epoch == connectionEpoch || tree.generation != nil,
               snapshotMemo.generation == tree.generation, snapshotMemo.registryID == tree.registryID else { return nil }
         if let diff, diff.revision == snapshotMemo.revision { return diff }

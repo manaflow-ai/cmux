@@ -421,8 +421,13 @@ public final class DaemonStore: StateResourceQueries {
         guard !isLoaded else { return }
         withOverlayLifted {
             applyTree(tree)
-            // A launch snapshot is not the live tree: the first live one applies in full.
-            snapshotMemo.reset()
+            // The records now equal this tree, so it is the memo the first live tree is compared with: a daemon
+            // that kept running across the relaunch (the same generation and registry, which the launch snapshot
+            // names) then applies only the workspaces that differ, not every record of the session a second
+            // time on the main thread (2,000 workspaces: every model applied, indexed and laid again right after
+            // the first frame). A snapshot that names no daemon cannot prove that: the first live tree applies
+            // in full, as before (`incrementalDiff`).
+            if tree.generation != nil, tree.registryID != nil { recordSnapshotMemo(tree) } else { snapshotMemo.reset() }
             isProvisional = true
             // Launch snapshot tabs are restored tabs (pages made from them reload).
             restoredTabIDs = currentTabIDs
