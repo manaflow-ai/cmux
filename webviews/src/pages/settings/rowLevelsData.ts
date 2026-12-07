@@ -439,7 +439,7 @@ export const ROW_LEVELS: {
     "appearance.selection": "hidden",
     "appearance.statusIndicator.iconSet": "hidden",
     "appearance.terminalCellBackgrounds": "hidden",
-    "appearance.theme": "hidden",
+    "appearance.appTheme": "hidden",
     "customize.checklist.enabled": "hidden",
     "customize.doctorNotice": "hidden",
     "history.closed.maxAgeDays": "hidden",

@@ -138,7 +138,7 @@ const SettingRowBody = memo(function SettingRowBody({
             ) : face === "menu" ? (
               <MenuFace row={row} value={state.value} disabled={disabled} labelId={labelId} onOpen={lazy.open} />
             ) : (
-              <Editor row={row} value={state.value} disabled={disabled} labelId={labelId} />
+              <Editor row={row} value={state.value} disabled={disabled} labelId={labelId} syncAppTheme={!searching} />
             )}
           </div>
         </ContextMenu>
