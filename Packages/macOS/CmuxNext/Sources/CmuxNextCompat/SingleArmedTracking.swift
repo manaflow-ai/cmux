@@ -16,18 +16,15 @@ public final class SingleArmedTracking {
     /// Set when a registration is armed, cleared by its change callback (not main-actor isolated).
     nonisolated private let armed = Atomic<Bool>(false)
     /// The registration armed last; cancelled before the next one is armed.
-    private var registration: CancellableTracking?
+    private var registration: CancellableTracking.Held?
     private var shape: [ObjectIdentifier] = []
     /// Registrations armed since init (tests, debug).
     public private(set) var armings = 0
 
     public init() {}
 
-    /// The owner is gone: its armed registration would stay until a value it read changes.
-    deinit { registration?.cancel() }
-
     /// Registrations this tracker armed that have not fired or been cancelled: 0 or 1 (tests).
-    public var armedRegistrations: Int { registration.map { $0.isEnded ? 0 : 1 } ?? 0 }
+    public var armedRegistrations: Int { registration.map { $0.registration.isEnded ? 0 : 1 } ?? 0 }
 
     /// The next ``track(shape:_:onChange:fileID:line:)`` arms again though the armed registration has not fired: an untracked
     /// run found a result that registration did not predict (it read a value no registration observes). The next arming
@@ -42,7 +39,7 @@ public final class SingleArmedTracking {
         armed.store(true, ordering: .releasing)
         self.shape = shape
         armings += 1
-        registration?.cancel()
+        registration = nil // its end cancels it
         let instance = ObjectIdentifier(self), site = ObservationSite(fileID: fileID, line: line)
         let (value, next) = site.tracking {
             CancellableTracking.track(apply) { [weak self] in
@@ -52,7 +49,7 @@ public final class SingleArmedTracking {
                 onChange()
             }
         }
-        registration = next
+        registration = next.held
         return value
     }
 }

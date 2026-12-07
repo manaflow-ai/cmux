@@ -73,6 +73,18 @@ public nonisolated final class CancellableTracking: Sendable {
         trigger.fire()
     }
 
+    /// This registration, cancelled when the returned holder is released: an owner (a view, a loop) keeps the holder in a
+    /// stored property, and its end ends the registration with no `deinit` of its own (a main-actor owner's `deinit` is
+    /// nonisolated).
+    public var held: Held { Held(self) }
+
+    /// Holds a registration and cancels it on release (``held``).
+    public nonisolated final class Held: Sendable {
+        public let registration: CancellableTracking
+        fileprivate init(_ registration: CancellableTracking) { self.registration = registration }
+        deinit { registration.cancel() }
+    }
+
     /// The one value only this registration's tracking reads.
     private nonisolated final class Trigger: Observable, Sendable {
         private let registrar = ObservationRegistrar()

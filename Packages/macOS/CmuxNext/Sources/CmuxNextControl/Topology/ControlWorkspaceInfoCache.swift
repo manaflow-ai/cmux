@@ -190,8 +190,8 @@ public final class ControlWorkspaceInfoCache {
         let listChanged = list.generation.map { generation in stale.withLock { $0.remove(generation) != nil } } ?? true
         if listChanged {
             let generation = track()
-            let models = withObservationTracking(read, onChange: { [weak self] in self?.fired(generation) })
-            list.generation = generation
+            let (models, registration) = CancellableTracking.track(read) { [weak self] in self?.fired(generation) }
+            (list.generation, list.registration) = (generation, registration)
             if !models.elementsEqual(list.models, by: ===) { remap(list, to: models, build: build) }
         }
         patchStale(list, build: build)
@@ -288,6 +288,7 @@ public final class ControlWorkspaceInfoCache {
                 if let entry = entries.removeValue(forKey: key) { forgetEntry(entry) }
             }
             if let generation = list.generation { stale.withLock { _ = $0.remove(generation) } }
+            list.registration?.cancel()
             lists[slot] = nil
         }
     }
