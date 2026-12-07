@@ -72,7 +72,9 @@ HOSTED_SECRET_JOBS = ('sentry-dsyms-nightly', 'sign-release-notes', 'publish-rel
                       'dispatch-published-in', 'nightly-next-variant-from-r2',
                       # #62726: a manual note restore on the literal one-job JIT VM
                       # (test_nightly_owned_minis_only.HOSTED_RESTORE_JOBS).
-                      'restore-historical-notes')
+                      'restore-historical-notes',
+                      # #76134: test_nightly_owned_minis_only.HOSTED_TAIL_JOBS names it (the reserved label since #75351).
+                      'republish-nightly-deltas')
 # Leo, 2026-11-19 (ask-b3e8183722): "why isn't nightly getting priority then? on the linux things". These hosted
 # jobs queued behind the org's busy hosted pool (publish-release-notes waited 24 min on ubuntu-24.04, run
 # 44556480014), so on attempt 1 they take cmux-gcp-nightly-jit-x64 first: one-job GCE VMs (no service account, no
@@ -138,7 +140,6 @@ OWNED_SECRET_JOBS = {
     'generate-nightly-deltas': "Sparkle keys; the signer's label alone (test_nightly_sign_runner.py SECRET_JOBS)",
     'publish-nightly': "release and feed credentials in the push run; the signer's label",
     'nightly-next-pkg': "the .pkg's Installer identity (RFD 0134 cut 2, #54859); the signer's label, after publish",
-    'republish-nightly-deltas': "the nightly's reserved Linux label on every track (RESERVED_LINUX_CONTROLS)",
     'shadow-release-publisher': "the nightly-next R2 keys for the shadow feed (RFD 0217 part 6, #75046); nightly-next "
                                 "only, on the NIGHTLY's own Linux label cmux-need-secret-nightly",
 }
@@ -1193,10 +1194,9 @@ CONTROL_ROUTE_EXEMPT = {
 # Credentialed Linux controls whose every manaflow-ai route is the nightly's reserved Linux label (RESERVED_LINUX), which
 # no pull request job may name (tests/test_ci_nightly_labels_reserved.py): checked as the nightly-only pool is, every
 # attempt and every RUNNER_POOLS value, forks on hosted Ubuntu. job -> why.
-RESERVED_LINUX_CONTROLS = {
-    'republish-nightly-deltas': "R2 and feed uploads need no Mac; #75070 folded its signer arm "
-                                "(vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER, set nowhere) out, and #75351 moved the JIT "
-                                "label it took to the reserved one (test_nightly_next_republish_off_signer.py)",
+RESERVED_LINUX_CONTROLS: dict[str, str] = {
+    # republish-nightly-deltas moved to HOSTED_SECRET_JOBS (#76134 lists it in HOSTED_TAIL_JOBS): every attempt
+    # resolves to RESERVED_LINUX there (hosted_route).
 }
 CONTROL_SCOPES = {
     'attest-nightly-remote-daemon': ('permissions', {'contents': 'read', 'attestations': 'write', 'id-token': 'write'}),
