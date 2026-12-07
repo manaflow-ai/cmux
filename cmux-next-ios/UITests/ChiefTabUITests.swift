@@ -152,8 +152,9 @@ final class ChiefTabUITests: XCTestCase {
         let teams = app.buttons["chief.teams"].firstMatch
         let more = app.buttons["conversation.header.trailing"].firstMatch
         XCTAssertTrue(teams.exists && more.exists, "the header's two circles\n\(app.debugDescription)")
-        // The plain circle puts its glyph's button 2 pt in from the circle, at the same margin as the "…" circle.
-        XCTAssertEqual(teams.frame.minX - 2, app.frame.width - more.frame.maxX, accuracy: 0.75,
+        // Both are the navigation bar's items (the system bar carries them, so a push morphs them):
+        // Teams sits at the bar's leading margin, the same as the "…" item's trailing one.
+        XCTAssertEqual(teams.frame.minX, app.frame.width - more.frame.maxX, accuracy: 0.75,
                        "the Teams circle is the plain one (\(teams.frame), \(more.frame))")
         assertMessageBoxClearsTheTabBar(app)
     }
