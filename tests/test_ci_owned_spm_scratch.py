@@ -1249,6 +1249,20 @@ class SeedRoot(unittest.TestCase):
         self.assertIn("owned_spm_scratch.py seeded", job)
 
 
+    def test_daemon_tests_reuse_a_compatible_kept_seed(self):
+        steps = yaml.safe_load(NEXT_WORKFLOW.read_text())["jobs"]["daemon-test"]["steps"]
+        steps_by_id = {step["id"]: step for step in steps if "id" in step}
+        kept = steps_by_id["seed-kept"]
+        restore = steps_by_id["seed-restore"]
+        self.assertLess(steps.index(kept), steps.index(restore))
+        self.assertIn("steps.spm-root.outputs.seed == '1'", kept["if"])
+        self.assertIn("steps.seed-key.outputs.swift-prefix", kept["env"]["PREFIX"])
+        self.assertIn('seed-kept "$ROOT" "$PREFIX"', kept["run"])
+        self.assertIn("steps.seed-kept.outputs.kept != '1'", restore["if"])
+        replay = next(step for step in steps if step.get("name") == "Replay the seed's input times")
+        self.assertIn("steps.seed-restore.outputs.cache-matched-key", replay["env"]["MATCHED"])
+        self.assertIn('seeded "$ROOT" "$MATCHED"', step_run(replay))
+
     def test_generated_files_builds_and_checks_in_the_seed_root(self):
         """note-410: generated files takes the seed root like the fast tier, restores the seed there, and
         every step that reads the build or writes the checkout runs in that root, not the slot's workspace."""
