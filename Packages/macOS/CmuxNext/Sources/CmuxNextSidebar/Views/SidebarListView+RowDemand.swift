@@ -5,39 +5,37 @@ import AppKit
 /// The feed maps what the list draws first and the other rows in slices, so after a change every row reads, most rows
 /// of a large window are older than their stores for some frames. Two things keep that off the screen:
 ///
-/// - ``windowWorkspaces()`` is the feed's window: each frame's flush maps these rows whatever else waits. It holds
-///   the workspace rows in the realization rect, the rows that have a view, and the members of each group whose
-///   header is among them: a header draws its members' unread total and most urgent state, also for members that
-///   have no row (a folded group) or are far below (a long open one).
+/// - ``windowWorkspaces()`` is the feed's window. Each frame's flush maps its `drawn` rows whatever else waits: the
+///   workspace rows in the realization rect and the rows that have a view. Its `counted` rows go first in the
+///   frame's slice: the members of each group whose header is in the rect, since a header draws its members' unread
+///   total and most urgent state, also for members that have no row (a folded group) or are far below. A header's
+///   total is so right in the next frame when up to a slice of rows changed, and within `ceil(members / slice)`
+///   frames after a write every row reads; the frame's cost never follows the size of a group.
 /// - A row that comes into the rect is asked for before it is drawn: a scroll and a reload ask for all of them in one
 ///   batch (``askForRows(of:in:)``), and ``currentRow(_:_:)`` asks for the one row in `configure`, the one place a
 ///   workspace reaches a row view, so a path that realizes rows by itself (a fold, a drag's layout) is covered too.
 extension SidebarListViewComponents {
-    /// The workspaces this list draws from now: the feed maps their rows in the frame they change.
-    func windowWorkspaces() -> [WorkspaceID] {
+    /// The feed's window: `drawn`, the workspaces whose rows this list draws now (in the realization rect, or with a
+    /// view), and `counted`, the members of the groups whose header is among them.
+    func windowWorkspaces() -> (drawn: [WorkspaceID], counted: [WorkspaceID]) {
         let rect = realizationRect()
-        var ids = rect.isNull ? [] : drawnWorkspaces(of: displayed, in: rect)
-        for key in rowViews.keys {
-            switch key {
-            case let .workspace(id): ids.append(id)
-            case let .group(id): ids += headerMembers(id)
-            default: continue
+        var drawn = rect.isNull ? [] : drawnWorkspaces(of: displayed, in: rect), counted: [WorkspaceID] = []
+        if !rect.isNull {
+            for index in displayed.rowIndices(from: rect.minY, to: rect.maxY) {
+                if case let .group(id) = displayed.rows[index].key { counted += headerMembers(id) }
             }
         }
-        return ids
+        for key in rowViews.keys {
+            if case let .workspace(id) = key { drawn.append(id) }
+        }
+        return (drawn, counted)
     }
 
-    /// The workspaces the rows of `layout` in `rect` draw from: each workspace row's, each group header's members.
+    /// The workspaces whose rows `layout` has in `rect`.
     func drawnWorkspaces(of layout: SidebarLayout, in rect: NSRect) -> [WorkspaceID] {
-        var ids: [WorkspaceID] = []
-        for index in layout.rowIndices(from: rect.minY, to: rect.maxY) {
-            switch layout.rows[index].key {
-            case let .workspace(id): ids.append(id)
-            case let .group(id): ids += headerMembers(id)
-            default: continue
-            }
+        layout.rowIndices(from: rect.minY, to: rect.maxY).compactMap { index in
+            if case let .workspace(id) = layout.rows[index].key { id } else { nil }
         }
-        return ids
     }
 
     /// The workspaces group `id`'s header counts: its own and its subgroups' (`configure`'s roll-up).
@@ -45,12 +43,16 @@ extension SidebarListViewComponents {
         (groupSubtrees[id] ?? [id]).flatMap { groups[$0]?.workspaces.map(\.id) ?? [] }
     }
 
-    /// Maps the waiting rows among `ids` now; true when it mapped one. A change that moves rows shows in this frame.
+    /// Maps the waiting rows among `ids` now; true when it mapped one. A patch that moves rows writes none in place
+    /// (`SidebarModel.patchWorkspaces`): the list takes those rows from the model here, so the views it configures
+    /// next are current, and the rows lay out again in this frame (`moved`).
     @discardableResult
     func askFeed(_ ids: [WorkspaceID]) -> Bool {
         let structure = model.structureRevision
         guard rowDemand.ask(ids) else { return false }
-        if model.structureRevision != structure { rowDemand.moved?() }
+        guard model.structureRevision != structure else { return true }
+        for id in ids { if let row = model.workspace(id) { workspaces[id] = row } }
+        rowDemand.moved?()
         return true
     }
 
@@ -81,19 +83,13 @@ extension SidebarListViewComponents {
         }
         return (ws, slot)
     }
-
-    /// Group `id` for its header, its members mapped first when any waits.
-    func currentGroup(_ id: GroupID) -> SidebarGroup? {
-        if rowDemand.isBehind { askFeed(headerMembers(id)) }
-        return groups[id] ?? model.group(id)
-    }
 }
 
 extension SidebarRowFeed {
     /// Makes `sidebar`'s list this feed's window: a flush maps the rows the list draws first, and the list asks for a
     /// waiting row before it draws it. The app calls it once for a window's feed and sidebar.
     public func draws(in sidebar: SidebarView) {
-        window = { [weak sidebar] in sidebar?.list.windowWorkspaces() ?? [] }
+        window = { [weak sidebar] in sidebar?.list.windowWorkspaces() ?? ([], []) }
         sidebar.list.rowDemand.feed = self
         sidebar.list.rowDemand.moved = { [weak sidebar] in sidebar?.renderInFrame() }
     }

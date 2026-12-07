@@ -176,8 +176,8 @@ public final class SidebarRowFeed {
     private let listingFlips = SidebarListingFlips()
     var dirty = SidebarDirtyRows()
     var flushScheduled = false
-    /// The rows the list draws now and the rows they count (`SidebarRowFeed+Window`); whether a flush left rows waiting.
-    public var window: (@MainActor () -> [WorkspaceID])?
+    /// The rows the list draws now and the rows its headers count (`SidebarRowFeed+Window`); whether a flush left rows waiting.
+    public var window: (@MainActor () -> (drawn: [WorkspaceID], counted: [WorkspaceID]))?
     var behind = false
     private var pass: UInt64 = 0
     /// The by-value inputs of the last pass, and whether a pass since the last `fill` changed them.
@@ -314,7 +314,7 @@ public final class SidebarRowFeed {
     private func fillNow(_ sections: [SidebarSection]) -> [SidebarSection] {
         var parkedNow = false
         for (id, entry) in entries where entry.pass != pass {
-            entries[id] = nil
+            entries[id] = nil; dirty.remove(id) // a forgotten row waits for no flush: named again, it maps as a new row
             // A row mapped with the inputs this pass replaced is not kept: no later pass would map it again.
             guard !inputsChanged, keeps(id) else {
                 disarm(entry)

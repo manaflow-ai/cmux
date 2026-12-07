@@ -20,7 +20,7 @@ import Testing
     static func fixture(rows: Int, from start: Int = 100) -> (Fixture, Window) {
         let fixture = Fixture(rows: rows), window = Window()
         window.ids = Array(fixture.ids[start..<start + drawn])
-        fixture.feed.window = { window.ids }
+        fixture.feed.window = { (window.ids, []) }
         fixture.show()
         _ = fixture.settle()
         return (fixture, window)

@@ -515,7 +515,7 @@ extension SidebarListViewComponents {
             if springsRows, animated { view.springShow(content, width: bounds.width) } else { view.show(content, width: bounds.width, animated: animated) }
         case let (.group(id), view as GroupHeaderRowView):
             // The model's own group when the cache (rebuilt on reload) lags it: a held drag shows the live sections.
-            guard var group = currentGroup(id) else { return }
+            guard var group = groups[id] ?? model.group(id) else { return }
             // `sidebar.showColors` off: the header draws as a group with no color; its stored color stays.
             if !model.showsColors { group.tint = .none } else if let drawn = drawnTints[id] { group.tint = drawn }
             var details = model.groupHeaderDetails

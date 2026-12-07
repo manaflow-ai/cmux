@@ -4,9 +4,10 @@
 /// ``flushRowBudget`` rows keeps the frame short, but in a window of 2,000 workspaces a row in view then waits up to
 /// 32 frames for its turn, and a row scrolled into view in that time is drawn as it was before the change. So:
 ///
-/// - Each flush maps every dirty row of ``window`` (the rows the list has views for or is about to, and the members a
-///   folded group header in view counts), then the oldest ``flushRowBudget`` of the others. Its cost follows what is on
-///   screen, never the workspaces the window holds, and the rows on screen wait for no other row.
+/// - Each flush maps every dirty row the list draws (``window``'s `drawn`: the rows it has views for or is about
+///   to), then ``flushRowBudget`` of the others: first the rows a header in view counts (`counted`: a group's
+///   members, whose unread total and state its header draws), then the oldest. Its cost follows what is on screen,
+///   never the workspaces the window holds, and the rows on screen wait for no other row.
 /// - While rows wait (``isBehind``), the list asks for a row before it hands it to a view (``mapNow(_:)``): a row that
 ///   comes into view by a scroll, a reveal, a fold or a reload is mapped first, then drawn.
 /// - The rest map in the next frames, oldest change first: `ceil(waiting / flushRowBudget)` frames at most. A row
@@ -40,17 +41,21 @@ extension SidebarRowFeed {
             (flushScheduled, behind) = (false, false)
             return nil
         }
-        let ids = take(window?() ?? []) + dirty.take(Self.flushRowBudget)
+        let window = window?()
+        var ids = take(window?.drawn ?? [])
+        let counted = take(window?.counted ?? [], atMost: Self.flushRowBudget)
+        ids += counted + dirty.take(Self.flushRowBudget - counted.count)
         flushScheduled = !dirty.isEmpty
         behind = flushScheduled
         if flushScheduled { schedule { [weak self] in self?.flush() } }
         return ids
     }
 
-    /// The dirty rows among `ids`, each once, taken out.
-    private func take(_ ids: [WorkspaceID]) -> [WorkspaceID] {
+    /// The dirty rows among `ids`, each once, taken out; `limit` of them at most.
+    private func take(_ ids: [WorkspaceID], atMost limit: Int = .max) -> [WorkspaceID] {
         var taken: [WorkspaceID] = []
         for id in ids where dirty.contains(id) {
+            guard taken.count < limit else { break }
             dirty.remove(id)
             taken.append(id)
         }

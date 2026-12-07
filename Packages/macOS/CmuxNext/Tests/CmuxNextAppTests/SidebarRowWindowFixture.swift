@@ -39,6 +39,8 @@ import Testing
     private var live: [SidebarSection] = []
     private var places = SidebarSection.RowPlaces()
     private(set) var maps = 0
+    /// A patch moved rows: the list lays out again after the frame's work, as the app's render does.
+    private var moved = false
     var list: SidebarListView { sidebar.list }
 
     /// `rows` workspaces in a sidebar 1,600 points tall; `group`: the rows that are members of one group, `collapsed`.
@@ -105,7 +107,7 @@ import Testing
         places.patch(changed, in: &live)
         guard !model.patchWorkspaces(changed) else { return }
         model.setSections(live)
-        list.reload(animated: false)
+        moved = true
     }
 
     /// One display frame: the work scheduled before it (the feed's flush). The rows it mapped.
@@ -113,8 +115,22 @@ import Testing
         let before = maps, work = frames.work
         frames.work.removeAll()
         for item in work { item() }
+        showMoved()
         return maps - before
     }
+
+    /// The reload a moving patch asked for (the app: `SidebarView.renderInFrame`, before the frame's commit).
+    func showMoved() {
+        guard moved else { return }
+        moved = false
+        list.reload(animated: false)
+    }
+
+    /// The rows that wait in the feed, in the list's order.
+    var waiting: [WorkspaceID] { ids.filter { feed.waits($0) } }
+
+    /// The workspaces the feed's window draws.
+    var windowRows: Set<WorkspaceID> { Set(list.windowWorkspaces().drawn) }
 
     /// Frames until no work is left: the rows each mapped.
     func settle() -> [Int] {
@@ -142,6 +158,7 @@ import Testing
     func scroll(to id: WorkspaceID) throws {
         let row = try #require(list.displayed.row(for: .workspace(id)), "\(id.rawValue) has no row")
         list.scrollClip(to: row.y, animated: false)
+        showMoved()
         try #require(list.rowViews[.workspace(id)] is WorkspaceRowView, "\(id.rawValue) has no view after the scroll")
     }
 

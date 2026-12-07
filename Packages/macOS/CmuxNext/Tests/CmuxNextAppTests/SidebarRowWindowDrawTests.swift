@@ -26,7 +26,7 @@ import Testing
         for rows in [200, 2_000] {
             let fixture = try Fixture(rows: rows)
             defer { fixture.window.close() }
-            let window = Set(fixture.list.windowWorkspaces())
+            let window = fixture.windowRows
             try #require(window.count >= 15 && window.count <= 120, "the list draws \(window.count) rows")
             #expect(fixture.drawn.isSubset(of: window) && window.count - fixture.drawn.count <= 2, "the feed's window (\(window.count) rows) is not the \(fixture.drawn.count) rows the list has views for")
             fixture.shared.theme = 1
@@ -44,11 +44,11 @@ import Testing
     @Test func aScrollerJumpAcrossAThousandRowsDrawsNoStaleRow() throws {
         let fixture = try Fixture(rows: 2_000)
         defer { fixture.window.close() }
-        let far = fixture.ids[1_200]
-        fixture.cells[far]?.title = "renamed out of view"
         fixture.shared.theme = 1
         fixture.frame()
-        try #require(fixture.feed.waits(far), "the row out of view did not wait: the jump proves nothing")
+        // A row far out of view that the first frame left waiting changes again: it hears nothing more.
+        let far = try #require(fixture.ids[1_200...].first { fixture.feed.waits($0) }, "no row out of view waits: the jump proves nothing")
+        fixture.cells[far]?.title = "renamed out of view"
         let mapped = fixture.maps
         try fixture.scroll(to: far)
         #expect(fixture.staleViews().isEmpty, "the jump drew: \(fixture.staleViews())")
@@ -57,7 +57,7 @@ import Testing
         #expect(fixture.maps - mapped <= fixture.drawn.count + 2, "the jump mapped \(fixture.maps - mapped) rows for \(fixture.drawn.count) drawn")
         #expect(fixture.feed.isBehind, "the jump mapped every row, not the ones it drew")
         // And back, to rows the first frame left waiting above the window it mapped.
-        try fixture.scroll(to: fixture.ids[400])
+        try fixture.scroll(to: try #require(fixture.ids[400...].first { fixture.feed.waits($0) }))
         #expect(fixture.staleViews().isEmpty, "the jump back drew: \(fixture.staleViews())")
     }
 
@@ -66,10 +66,9 @@ import Testing
         defer { Motion.reduceMotionOverride = nil }
         let fixture = try Fixture(rows: 2_000)
         defer { fixture.window.close() }
-        let far = fixture.ids[1_500]
         fixture.shared.theme = 1
         fixture.frame()
-        try #require(fixture.feed.waits(far))
+        let far = try #require(fixture.ids[1_500...].first { fixture.feed.waits($0) }, "no row out of view waits")
         #expect(fixture.sidebar.revealWorkspace(far))
         let shown = try #require((fixture.list.rowViews[.workspace(far)] as? WorkspaceRowView)?.lastConfiguration?.0, "the revealed row has no view")
         #expect(shown.title == fixture.title(far))
@@ -77,6 +76,8 @@ import Testing
     }
 
     @Test func aKeyboardWalkPastTheWindowDrawsNoStaleRow() throws {
+        Motion.reduceMotionOverride = true
+        defer { Motion.reduceMotionOverride = nil }
         let fixture = try Fixture(rows: 2_000)
         defer { fixture.window.close() }
         let model = fixture.model, list = fixture.list
@@ -111,35 +112,55 @@ import Testing
 
     // MARK: 3. Cross-row readers
 
-    /// A folded group's members have no row; its header draws their unread total. The members of a header in view
-    /// are in the feed's window: the total is right in the frame the members change, behind any backlog.
-    @Test func aFoldedGroupsUnreadTotalIsRightInTheFrameItsMembersChange() throws {
-        let fixture = try Fixture(rows: 2_000, group: 5..<405) { $0.groupHeaderDetails.unreadCount = true }
+    /// A folded group's members have no row; its header draws their unread total. Stated bound: the members of a
+    /// header in view go first in each frame's slice, so the total is right in the next frame when up to a slice of
+    /// rows changed, and within `ceil(members / budget)` frames after a write every row reads. No frame maps more
+    /// than the rows drawn and one slice, whatever the group holds.
+    @Test func aFoldedGroupsUnreadTotalIsRightWithinTheStatedFramesAndNoFrameGrowsWithTheGroup() throws {
+        let members = 400, fixture = try Fixture(rows: 2_000, group: 5..<5 + members) { $0.groupHeaderDetails.unreadCount = true }
         defer { fixture.window.close() }
         #expect(try fixture.headerUnread() == UnreadState.none)
-        let window = Set(fixture.list.windowWorkspaces())
+        // Few rows changed: the next frame.
         fixture.cells[fixture.ids[20]]?.unread = 2
-        fixture.cells[fixture.ids[300]]?.unread = 7
+        #expect(fixture.settle() == [1])
+        #expect(try fixture.headerUnread() == .count(2))
+        // Every row changed, two members' unread among them.
+        let window = fixture.windowRows.count
         fixture.shared.theme = 1
-        let first = fixture.frame()
-        #expect(try fixture.headerUnread() == .count(9), "the folded header's total is behind its members")
-        #expect(first == window.count + Self.budget, "the frame mapped \(first): the header's 400 members, the rows drawn and one slice are \(window.count + Self.budget)")
-        #expect(fixture.staleViews().isEmpty)
-        #expect(fixture.feed.isBehind)
+        fixture.cells[fixture.ids[300]]?.unread = 7
+        fixture.cells[fixture.ids[404]]?.unread = 1
+        var frames = 0
+        while try fixture.headerUnread() != .count(10), frames < 1_000 {
+            let mapped = fixture.frame()
+            frames += 1
+            #expect(mapped <= window + Self.budget, "frame \(frames) mapped \(mapped) rows for \(window) drawn: it grew with the group")
+            #expect(fixture.staleViews().isEmpty)
+        }
+        let bound = (members + Self.budget - 1) / Self.budget
+        #expect(frames <= bound, "the folded header's total was right after \(frames) frames; the bound is \(bound)")
+        #expect(fixture.feed.isBehind, "the total waited for every row of the sidebar")
+        print("SIDEBAR-WINDOW-BOUND folded group members=\(members) frames=\(frames) bound=\(bound)")
     }
 
-    /// The header is out of view when its members change: it is drawn with the right total when it scrolls in.
-    @Test func aFoldedGroupScrolledIntoViewDrawsItsMembersTotal() throws {
-        let fixture = try Fixture(rows: 2_000, group: 1_000..<1_400) { $0.groupHeaderDetails.unreadCount = true }
+    /// The header is out of view when its members change, then scrolls in: the same bound from the frame it shows.
+    @Test func aFoldedGroupScrolledIntoViewHasItsMembersTotalWithinTheStatedFrames() throws {
+        let members = 400, fixture = try Fixture(rows: 2_000, group: 1_000..<1_000 + members) { $0.groupHeaderDetails.unreadCount = true }
         defer { fixture.window.close() }
-        fixture.cells[fixture.ids[1_100]]?.unread = 3
-        fixture.cells[fixture.ids[1_399]]?.unread = 4
         fixture.shared.theme = 1
         fixture.frame()
-        try #require(fixture.feed.waits(fixture.ids[1_100]) || fixture.feed.waits(fixture.ids[1_399]), "the members did not wait")
+        let late = Array(fixture.ids[1_000..<1_400].filter { fixture.feed.waits($0) }.suffix(2))
+        try #require(late.count == 2, "the members did not wait")
+        fixture.cells[late[0]]?.unread = 3
+        fixture.cells[late[1]]?.unread = 4
         try fixture.scroll(to: fixture.ids[990])
-        #expect(try fixture.headerUnread() == .count(7), "the header scrolled in with an old total")
+        var frames = 0
+        while try fixture.headerUnread() != .count(7), frames < 1_000 {
+            fixture.frame()
+            frames += 1
+        }
+        #expect(frames <= (members + Self.budget - 1) / Self.budget, "the header's total was right \(frames) frames after it scrolled in")
         #expect(fixture.staleViews().isEmpty)
+        #expect(fixture.feed.isBehind)
     }
 
     /// Projects and Recents keeps a row that needs the person out of "Show more" (`SidebarLayout+Recents`); the model
@@ -149,7 +170,7 @@ import Testing
     @Test func aNeedsYouFlipOutOfViewReachesTheModelWithinTheStatedFrames() throws {
         let fixture = try Fixture(rows: 2_000) { $0.grouping.by = .recents }
         defer { fixture.window.close() }
-        let quiet = fixture.ids[1_700], stormed = fixture.ids[1_800]
+        let quiet = fixture.ids[1_700]
         // Few rows changed: the next frame.
         var structure = fixture.model.structureRevision
         fixture.cells[quiet]?.needsYou = true
@@ -158,9 +179,11 @@ import Testing
         #expect(fixture.model.structureRevision != structure, "the flip did not lay the rows out again")
         // Every row changed: within the bound.
         structure = fixture.model.structureRevision
-        fixture.cells[stormed]?.needsYou = true
         fixture.shared.theme = 1
-        var frames = 0
+        fixture.frame()
+        let stormed = try #require(fixture.waiting.last, "no row waits")
+        fixture.cells[stormed]?.needsYou = true
+        var frames = 1
         while fixture.model.workspace(stormed)?.agentChip != .needsYou, frames < 1_000 {
             fixture.frame()
             frames += 1
@@ -176,11 +199,10 @@ import Testing
     @Test func thePriorityCountDoesNotWaitWithTheRows() throws {
         let fixture = try Fixture(rows: 2_000)
         defer { fixture.window.close() }
-        let far = fixture.ids[1_900]
-        fixture.cells[far]?.needsYou = true
         fixture.shared.theme = 1
         fixture.frame()
-        try #require(fixture.feed.waits(far), "the row did not wait")
+        let far = try #require(fixture.waiting.last, "no row waits")
+        fixture.cells[far]?.needsYou = true
         #expect(fixture.model.workspace(far)?.agentChip == nil, "the row is current: the test proves nothing")
         fixture.sidebar.showPriority(SidebarPriorityPanel(entries: [SidebarPriorityEntry(id: far.rawValue, title: "asks", state: .needsYou)], shown: false))
         #expect(fixture.sidebar.priority?.attentionCount == 1)
@@ -192,7 +214,7 @@ import Testing
     @Test func afterWritesStopEveryRowIsCurrentWithinTheStatedFramesEachMappedOnce() throws {
         let rows = 2_000, fixture = try Fixture(rows: rows)
         defer { fixture.window.close() }
-        let window = Set(fixture.list.windowWorkspaces()).count, before = fixture.maps
+        let window = fixture.windowRows.count, before = fixture.maps
         for theme in 1...5 { fixture.shared.theme = theme } // five writes before the frame: one map a row
         let perFrame = fixture.settle()
         #expect(perFrame.count == (rows - window + Self.budget - 1) / Self.budget, "\(rows) rows took \(perFrame.count) frames")
