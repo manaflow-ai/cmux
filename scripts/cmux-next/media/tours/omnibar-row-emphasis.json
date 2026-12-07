@@ -1,0 +1,18 @@
+{
+ "title": "The omnibar's suggestion rows (Lawrence 2026-12-07, \"weird stuff in omnibar\"): the search for the typed text names its engine, and each row draws in bold what it adds to the typed words, as Chrome's omnibox",
+ "steps": [
+  {"title": "Launch", "wait": 3, "shot": false},
+  {"title": "Dark appearance", "rpc": {"method": "debug.appearance", "params": {"mode": "dark"}}, "wait": 1, "shot": false},
+  {"title": "Browser workspace", "rpc": {"method": "action.run", "params": {"action": "newBrowserWorkspace", "focus": true}}, "wait": 4, "shot": false},
+  {"title": "A visited page (example.com: synthetic)", "rpc": {"method": "debug.omnibar_type", "params": {"text": "https://example.com/"}}, "wait": 6, "shot": false},
+  {"title": "Settle the page", "rpc": {"method": "browser.page.eval", "params": {"script": "1"}}, "optional": "the page reopens once after its first load and asks for a retry", "wait": 2, "shot": false},
+  {"title": "Type a word: the search engine's suggestions arrive under the typed search", "rpc": {"method": "debug.omnibar_type", "params": {"text": "meaning", "commit": false}}, "wait": 3},
+  {"title": "Escape", "rpc": {"method": "debug.key", "params": {"key": "escape"}}, "wait": 0.5, "shot": false},
+  {"title": "Escape again", "rpc": {"method": "debug.key", "params": {"key": "escape"}}, "optional": "the first Escape may already have reverted the text", "wait": 0.5, "shot": false},
+  {"title": "Type part of the visited page's title: its row bolds the typed letters", "rpc": {"method": "debug.omnibar_type", "params": {"text": "exam", "commit": false}}, "wait": 3},
+  {"title": "Escape", "rpc": {"method": "debug.key", "params": {"key": "escape"}}, "wait": 0.5, "shot": false},
+  {"title": "Escape again", "rpc": {"method": "debug.key", "params": {"key": "escape"}}, "optional": "the first Escape may already have reverted the text", "wait": 0.5, "shot": false},
+  {"title": "Light appearance", "rpc": {"method": "debug.appearance", "params": {"mode": "light"}}, "wait": 1.5, "shot": false},
+  {"title": "Light: the same word", "rpc": {"method": "debug.omnibar_type", "params": {"text": "meaning", "commit": false}}, "wait": 3}
+ ]
+}
