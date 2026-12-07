@@ -52,7 +52,7 @@ extension AppServices {
 
     func attachMachineBadgeMenu(_ entry: BrowserEntry) {
         guard let key = entry.state.tabKey else { return }
-        entry.state.machineBadgeMenu = { [weak self] in self?.machineBadgeMenu(key: key) }; remoteLocalhost.attachEgressSwitch(to: entry.state, key: key) { [weak self] in self?.cache.existingBrowser($0) } // and the Cloud browser's egress switch
+        entry.state.machineBadgeMenu = { [weak self] in self?.machineBadgeMenu(key: key) }; remoteLocalhost.attachEgressSwitch(to: entry.state, key: key, browser: { [weak self] in self?.cache.existingBrowser($0) }, recreate: { [weak self] in self?.cache.reroute($0, to: $1) }) // and the Cloud browser's egress switch
     }
 
     func wireBrowserTabMachines() {

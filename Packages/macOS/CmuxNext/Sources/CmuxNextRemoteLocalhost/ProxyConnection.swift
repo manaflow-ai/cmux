@@ -70,7 +70,7 @@ final class ProxyConnection: Sendable {
             proxy.note("refused direct \(head.host):\(head.port) for \(route.machineName)")
             try? await client.sendAll(ProxyResponses.status(403, "Forbidden"))
         case .thisMac(let loopback):
-            await direct(head, rest: rest, loopback: loopback)
+            await direct(head, rest: rest, loopback: loopback, privateNetworks: route.reachesPrivateNetworks)
         }
     }
 
@@ -183,7 +183,9 @@ final class ProxyConnection: Sendable {
     /// `loopback`: the page named this Mac's loopback outright and the route sends it here
     /// (`Route.loopbackFromThisMac`), so a loopback peer is the target, not a rebinding. The proxy's own listeners
     /// stay out of reach.
-    private func direct(_ head: ProxyRequestHead, rest: Data, loopback: Bool = false) async {
+    /// `privateNetworks` false: a peer on this Mac's private networks is refused as loopback is
+    /// (`Route.reachesPrivateNetworks`).
+    private func direct(_ head: ProxyRequestHead, rest: Data, loopback: Bool = false, privateNetworks: Bool = true) async {
         if loopback, proxy.isOwnListener(port: head.port) {
             proxy.count(\.refusedLocal)
             proxy.note("refused \(head.host):\(head.port): the proxy itself")
@@ -204,9 +206,10 @@ final class ProxyConnection: Sendable {
         }
         // A public name that resolved to this Mac's loopback: refuse, so a
         // page served by the remote machine cannot reach this Mac.
-        if !loopback, case .hostPort(let host, _)? = upstream.currentPath?.remoteEndpoint, Self.isLocalOnly(host) {
+        if !loopback, case .hostPort(let host, _)? = upstream.currentPath?.remoteEndpoint,
+           Self.isLocalOnly(host) || (!privateNetworks && Self.isPrivateNetwork(host)) {
             proxy.count(\.refusedLocal)
-            proxy.note("refused \(head.host):\(head.port): resolves to this Mac")
+            proxy.note("refused \(head.host):\(head.port): resolves to this Mac or its network")
             proxy.logger.info("remote-localhost refused \(head.host, privacy: .public): resolves to this Mac")
             try? await client.sendAll(ProxyResponses.status(403, "Forbidden"))
             return
@@ -227,6 +230,15 @@ final class ProxyConnection: Sendable {
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await Self.pipe(from: client, to: upstream) }
             group.addTask { await Self.pipe(from: upstream, to: client) }
+        }
+    }
+
+    static func isPrivateNetwork(_ host: NWEndpoint.Host) -> Bool {
+        switch host {
+        case .ipv4(let address): address.isPrivateNetwork
+        case .ipv6(let address): address.isPrivateNetwork
+        case .name: false
+        @unknown default: false
         }
     }
 

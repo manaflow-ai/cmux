@@ -488,10 +488,12 @@ public final class RemoteLocalhostService {
 
     private func proxiedConfiguration(_ base: BrowserTabConfiguration, machine id: String) async -> BrowserTabConfiguration? {
         guard let proxied = proxyMachines[id] else { return nil }
-        let key = Self.machineKey(registryID: id)
+        let egress = cloudBrowserEgress(machine: id), key = cloudStoreKey(machine: id, egress: proxied.everyHost ? egress : .automatic)
         let port: UInt16
         do {
             port = try await proxy.listen(for: key, route: proxyRoute(proxied, machine: id))
+            // The switch moved while the listener was bound: build the page for the choice now.
+            if proxied.everyHost, cloudBrowserEgress(machine: id) != egress { return await proxiedConfiguration(base, machine: id) }
         } catch {
             logger.error("remote-localhost proxy for \(proxied.name, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             return nil

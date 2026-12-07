@@ -37,7 +37,9 @@ struct CloudBrowserEgressServiceTests {
         #expect(service.cloudBrowser(ofTab: "tab-a")?.name == "Cloud")
         #expect(service.tabs(boundTo: machine) == ["tab-a", "tab-b"])
 
-        #expect(await service.setCloudBrowserEgress(.local, machine: machine))
+        // Localhost changes sides: the tabs move to the other store, never sharing this Mac's localhost data.
+        #expect(await service.setCloudBrowserEgress(.local, machine: machine) == .recreate)
+        #expect(await service.setCloudBrowserEgress(.local, machine: machine) == RemoteLocalhostService.EgressChange.none)
         #expect(service.cloudBrowser(ofTab: "tab-b")?.egress == .local)
         #expect(service.cloudBrowserEgress(machine: machine) == .local)
 
@@ -46,7 +48,7 @@ struct CloudBrowserEgressServiceTests {
         #expect(relaunched.cloudBrowserEgress(machine: machine) == .local)
 
         // Back to automatic: nothing is kept.
-        #expect(await service.setCloudBrowserEgress(.automatic, machine: machine))
+        #expect(await service.setCloudBrowserEgress(.automatic, machine: machine) == .recreate)
         #expect(Self.service(defaults).cloudBrowserEgress(machine: machine) == .automatic)
     }
 
@@ -56,7 +58,7 @@ struct CloudBrowserEgressServiceTests {
         #expect(service.setProxyMachine(ownPorts, name: "Old", port: 41_001, username: "v2-cd", password: Self.secret))
         Self.bind(service, tab: "tab-old", machine: ownPorts)
         #expect(service.cloudBrowser(ofTab: "tab-old") == nil)
-        #expect(await service.setCloudBrowserEgress(.cloud, machine: ownPorts) == false)
+        #expect(await service.setCloudBrowserEgress(.cloud, machine: ownPorts) == RemoteLocalhostService.EgressChange.none)
         #expect(service.cloudBrowser(ofTab: "tab-unbound") == nil)
     }
 
@@ -72,5 +74,17 @@ struct CloudBrowserEgressServiceTests {
         #expect(service.egressSwitch(ofTab: "tab", url: github)
             == BrowserEgressSwitch(choice: .cloud, leavesFromCloud: true, machineName: "Cloud"))
         #expect(service.egressSwitch(ofTab: "other", url: github) == nil)
+    }
+
+    @Test func onlyThisMacsLocalhostGetsAStoreOfItsOwn() async {
+        let service = Self.service(ChatMachineSignInBindingTests.defaults())
+        let machine = RemoteLocalhostService.proxyMachinePrefix + "m_4"
+        service.setProxyMachine(machine, name: "Cloud", port: 41_003, username: "v2-gh", password: Self.secret, everyHost: true)
+        let cloudKey = service.cloudStoreKey(machine: machine, egress: .automatic)
+        #expect(service.cloudStoreKey(machine: machine, egress: .cloud) == cloudKey)
+        #expect(cloudKey == RemoteLocalhostService.machineKey(registryID: machine))
+        #expect(service.cloudStoreKey(machine: machine, egress: .local) != cloudKey)
+        // Between automatic and every site from the machine, localhost stays the machine's: same store, a reload.
+        #expect(await service.setCloudBrowserEgress(.cloud, machine: machine) == .reload)
     }
 }

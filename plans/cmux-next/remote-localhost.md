@@ -74,14 +74,24 @@ The choice is the machine's, not one tab's: every Cloud browser tab of a
 machine shares one store, whose proxy setting names one listener of the app's
 proxy, and the proxy cannot tell the tabs apart. A change replaces the
 listener's route, ends its open connections (a keep-alive or tunnel made on the
-old route carries nothing more) and reloads the machine's tabs. It is kept in
+old route carries nothing more) and reloads the machine's tabs.
+
+"Every site from this Mac" uses a second store and listener (profile x machine
+x this Mac): the machine's `localhost:3000` and this Mac's are different sites
+under one origin, so a cookie, cache or service worker one of them left must
+never apply to the other. Switching to or from it re-makes the machine's tabs'
+pages in the other store (`TabContentCache.reroute`) instead of reloading them. It is kept in
 UserDefaults (`cmux.next.browser.cloudEgress`) across relaunches;
 `debug.remote-localhost` reports it as `cloud_egress`.
 
 What keeps the rebinding protection of this section:
 
 - Automatic and "this Mac" connect public names from this Mac and refuse one
-  whose peer is this Mac's loopback. "This Mac" reaches this Mac's loopback only
+  whose peer is this Mac's loopback. Automatic also refuses this Mac's private
+  networks (RFC 1918, link-local, 100.64.0.0/10, fc00::/7, fe80::/10,
+  multicast): its localhost pages are served by the Cloud machine and must not
+  reach the person's LAN or tailnet through this Mac. "This Mac" is the
+  person's choice to browse as this Mac, so it may. "This Mac" reaches this Mac's loopback only
   when the page named it outright (`localhost`, `127.x`, `::1`), and never the
   proxy's own listeners.
 - "Every site from the machine" resolves nothing here: the app's proxy hands

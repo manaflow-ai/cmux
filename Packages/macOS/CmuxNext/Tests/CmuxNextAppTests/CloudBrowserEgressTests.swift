@@ -54,6 +54,25 @@ nonisolated struct CloudBrowserEgressTests {
         #expect(plain.destination(host: "github.com") == .thisMac(loopback: false))
     }
 
+    @Test func automaticNeverReachesThisMacsNetworks() {
+        for text in ["10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "100.127.1.1",
+                     "127.0.0.1", "0.0.0.0", "224.0.0.1"] {
+            #expect(ProxyConnection.isPrivateNetwork(.ipv4(IPv4Address(text)!)), "\(text)")
+        }
+        for text in ["fe80::1", "fd00::1", "fc12::1", "::1", "::ffff:192.168.1.1", "ff02::1"] {
+            #expect(ProxyConnection.isPrivateNetwork(.ipv6(IPv6Address(text)!)), "\(text)")
+        }
+        for text in ["8.8.8.8", "172.32.0.1", "100.128.0.1", "192.169.0.1"] {
+            #expect(!ProxyConnection.isPrivateNetwork(.ipv4(IPv4Address(text)!)), "\(text)")
+        }
+        #expect(!ProxyConnection.isPrivateNetwork(.ipv6(IPv6Address("2606:4700::1111")!)))
+        let opener = RecordingOpener()
+        #expect(!CloudBrowserEgress.automatic.route(machineName: "m", opener: opener).reachesPrivateNetworks)
+        // The person chose this Mac: its network is theirs to reach.
+        #expect(CloudBrowserEgress.local.route(machineName: "m", opener: opener).reachesPrivateNetworks)
+        #expect(RemoteLocalhostProxy.Route(machineName: "m", opener: opener).reachesPrivateNetworks)
+    }
+
     // MARK: Through the proxy
 
     @Test(.timeLimit(.minutes(1))) func automaticLoadsLocalhostFromTheMachine() async throws {

@@ -37,19 +37,24 @@ public final class RemoteLocalhostProxy: Sendable {
         /// loopback instead of the machine's (a Cloud browser switched to this Mac, ``CloudBrowserEgress/local``).
         /// A public name that resolves to this Mac's loopback is still refused (DNS rebinding).
         public var loopbackFromThisMac: Bool
+        /// Whether a direct connection may reach this Mac's private networks (LAN, link-local, Tailscale). False for
+        /// a Cloud browser's default route, whose localhost pages are served by the Cloud machine.
+        public var reachesPrivateNetworks: Bool
 
         public init(
             machineName: String,
             opener: any LoopbackTunnelOpening,
             allowsDirectDestinations: Bool = true,
             tunnelsEveryHost: Bool = false,
-            loopbackFromThisMac: Bool = false
+            loopbackFromThisMac: Bool = false,
+            reachesPrivateNetworks: Bool = true
         ) {
             self.machineName = machineName
             self.opener = opener
             self.allowsDirectDestinations = allowsDirectDestinations
             self.tunnelsEveryHost = tunnelsEveryHost
             self.loopbackFromThisMac = loopbackFromThisMac
+            self.reachesPrivateNetworks = reachesPrivateNetworks
         }
 
         /// Where a proxy target with literal host `host` goes.

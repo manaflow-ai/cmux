@@ -31,32 +31,51 @@ extension RemoteLocalhostService {
         boundTabs.compactMap { $0.value.machine == id ? $0.key : nil }.sorted()
     }
 
-    /// Sets Cloud browser machine `id`'s egress. When its proxy listener runs, the listener takes the new route at
-    /// once and its open connections end. False for a machine that is not a Cloud browser's.
+    /// The Chromium store and proxy listener key of machine `id` under `egress`: the machine's own key, or a second
+    /// one while localhost is this Mac's (``CloudBrowserEgress/localhostIsThisMac``), so the two localhosts never
+    /// share cookies, caches or service workers.
+    func cloudStoreKey(machine id: String, egress: CloudBrowserEgress) -> String {
+        Self.machineKey(registryID: egress.localhostIsThisMac ? id + "#this-mac" : id)
+    }
+
+    /// What a change of a machine's egress asks of its open tabs.
+    public enum EgressChange: Sendable, Equatable {
+        /// Nothing changed (not a Cloud browser's machine, or the same choice).
+        case none
+        /// Same store, new route: reload the tabs.
+        case reload
+        /// Another store (localhost changed sides): re-create the tabs' pages in it.
+        case recreate
+    }
+
+    /// Sets Cloud browser machine `id`'s egress. A listener of the store it uses takes the new route at once, and
+    /// the connections opened on the old route end.
     @discardableResult
-    public func setCloudBrowserEgress(_ egress: CloudBrowserEgress, machine id: String) async -> Bool {
-        guard let proxied = proxyMachines[id], proxied.everyHost else { return false }
+    public func setCloudBrowserEgress(_ egress: CloudBrowserEgress, machine id: String) async -> EgressChange {
+        guard let proxied = proxyMachines[id], proxied.everyHost else { return .none }
+        let old = cloudBrowserEgress(machine: id)
+        guard old != egress else { return .none }
         var choices = loadedCloudEgress()
         choices[id] = egress == .automatic ? nil : egress
         cloudEgress = choices
         saveCloudEgress(choices)
-        let key = Self.machineKey(registryID: id)
-        guard proxy.machinePorts[key] != nil else { return true }
-        do {
-            _ = try await proxy.listen(for: key, route: proxyRoute(proxied, machine: id))
-        } catch {
-            return true // the next page of the machine binds the listener again with the new route
+        let oldKey = cloudStoreKey(machine: id, egress: old), newKey = cloudStoreKey(machine: id, egress: egress)
+        if proxy.machinePorts[newKey] != nil {
+            // A failed listen leaves the next page of the machine to bind it again with the new route.
+            _ = try? await proxy.listen(for: newKey, route: proxyRoute(proxied, machine: id))
         }
-        proxy.dropConnections(for: key)
-        return true
+        proxy.dropConnections(for: oldKey)
+        return oldKey == newKey ? .reload : .recreate
     }
 
     /// Gives browser tab `key`'s chrome state the omnibar's egress switch, read on every render (a tab bound to its
     /// Cloud machine after this shows it from then on). `browser` finds a live tab's entry, to reload the machine's
     /// tabs after a change.
-    public func attachEgressSwitch(to state: BrowserChromeTabState, key: String, browser: @escaping @MainActor (String) -> BrowserEntry?) {
+    /// `recreate` re-makes a tab's page at a URL with its store looked up again (`TabContentCache.reroute`).
+    public func attachEgressSwitch(to state: BrowserChromeTabState, key: String, browser: @escaping @MainActor (String) -> BrowserEntry?,
+                                   recreate: @escaping @MainActor (String, URL) -> Void) {
         state.egressSwitch = { [weak self] url in self?.egressSwitch(ofTab: key, url: url) }
-        state.onEgressChoice = { [weak self] choice in self?.chooseEgress(choice, fromTab: key, browser: browser) }
+        state.onEgressChoice = { [weak self] choice in self?.chooseEgress(choice, fromTab: key, browser: browser, recreate: recreate) }
     }
 
     /// What tab `key`'s egress switch shows for the page at `url`; nil for a tab that is not a Cloud browser's.
@@ -67,16 +86,21 @@ extension RemoteLocalhostService {
     }
 
     /// Sets the egress of tab `key`'s Cloud machine, then reloads every tab of that machine on its new route (their
-    /// open connections ended with the old one) and redraws their switches.
-    func chooseEgress(_ choice: BrowserEgressSwitch.Choice, fromTab key: String, browser: @escaping @MainActor (String) -> BrowserEntry?) {
+    /// open connections ended with the old one), or re-makes their pages in the other store when localhost changed
+    /// sides, and redraws their switches.
+    func chooseEgress(_ choice: BrowserEgressSwitch.Choice, fromTab key: String, browser: @escaping @MainActor (String) -> BrowserEntry?,
+                      recreate: @escaping @MainActor (String, URL) -> Void) {
         guard let cloud = cloudBrowser(ofTab: key), let egress = CloudBrowserEgress(rawValue: choice.rawValue), egress != cloud.egress else { return }
         // task-owner: one egress change; ends once the proxy took the route and the machine's tabs reloaded.
         Task { [weak self] in
-            guard let self, await setCloudBrowserEgress(egress, machine: cloud.machine) else { return }
+            guard let self else { return }
+            let change = await setCloudBrowserEgress(egress, machine: cloud.machine)
+            guard change != .none else { return }
             for tab in tabs(boundTo: cloud.machine) {
                 guard let entry = browser(tab) else { continue }
                 entry.state.refreshEgressSwitch()
-                if entry.tab.state.url != nil { entry.tab.reload() }
+                guard let url = entry.tab.state.url else { continue }
+                if change == .recreate { recreate(tab, url) } else { entry.tab.reload() }
             }
         }
     }

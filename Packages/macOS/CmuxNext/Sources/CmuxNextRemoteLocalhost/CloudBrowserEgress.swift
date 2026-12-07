@@ -6,7 +6,8 @@ public import Foundation
 ///
 /// The choice is the machine's, not one tab's: every Cloud browser tab of a machine shares one Chromium store, and
 /// that store's proxy setting names one listener of the app's proxy (`RemoteLocalhostProxy`), which cannot tell the
-/// tabs apart. The switch changes the listener's route, so every tab of that machine follows it.
+/// tabs apart. The switch changes the listener's route, so every tab of that machine follows it. `local` uses a
+/// second store and listener (``localhostIsThisMac``): the two localhosts are different sites under one origin.
 public enum CloudBrowserEgress: String, Sendable, CaseIterable, Equatable {
     /// The default: loopback names (`localhost`, `*.localhost`, `127.x`, `::1`) reach the Cloud machine's
     /// localhost, and every other host connects from this Mac.
@@ -37,11 +38,16 @@ public enum CloudBrowserEgress: String, Sendable, CaseIterable, Equatable {
         leavesFromCloud(url: url) ? .local : .cloud
     }
 
+    /// Whether the tab's localhost is this Mac's. Such a choice keeps its pages in a store of its own, so no
+    /// cookie, cache or service worker of the Cloud machine's `localhost` ever applies to this Mac's, or the reverse.
+    public var localhostIsThisMac: Bool { self == .local }
+
     /// The proxy route of a Cloud browser machine reached through `opener` with this choice.
     public func route(machineName: String, opener: any LoopbackTunnelOpening) -> RemoteLocalhostProxy.Route {
         switch self {
         case .automatic:
-            .init(machineName: machineName, opener: opener)
+            // Its localhost pages are the Cloud machine's: they load public sites from this Mac, never its network.
+            .init(machineName: machineName, opener: opener, reachesPrivateNetworks: false)
         case .cloud:
             .init(machineName: machineName, opener: opener, allowsDirectDestinations: false, tunnelsEveryHost: true)
         case .local:
