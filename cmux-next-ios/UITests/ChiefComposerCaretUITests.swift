@@ -450,6 +450,14 @@ private final class Run {
         Thread.sleep(forTimeInterval: 2)
         // The window, the composer and the probe as launched: on the iPhone Duo's outer display
         // (466 pt wide) the composer was laid out above the window's top edge.
+        // The readings so far, kept when an XCUITest error ends the test before finish().
+        test.addTeardownBlock { @MainActor [weak self] in
+            guard let self, !self.finished else { return }
+            let readings = XCTAttachment(string: self.steps.joined(separator: "\n"))
+            readings.name = "\(self.look)-readings-at-teardown.txt"
+            readings.lifetime = .keepAlways
+            self.test.add(readings)
+        }
         let launched = "T58 NOTE \(look) | launched: window \(app.windows.firstMatch.frame) composer \(field.frame) "
             + "hittable \(field.isHittable) probe \(probe.value as? String ?? "-")"
         print(launched)
@@ -857,7 +865,11 @@ private final class Run {
         }
     }
 
+    /// finish() attached the readings.
+    var finished = false
+
     func finish() {
+        finished = true
         let attachment = XCTAttachment(string: steps.joined(separator: "\n"))
         attachment.name = "\(look)-readings.txt"
         attachment.lifetime = .keepAlways
@@ -959,7 +971,12 @@ private final class Run {
                                        glass.1, top - glass.1, top, ChiefComposerCaretUITests.dockedGap))
             }
         }
-        if let expected = r.expectedFieldHeight, let glass = r.glass, !r.scrolls, !r.emojiOnly(field.value as? String) {
+        // The field's value only when XCUITest finds the field: on iOS 26.5 a query in this step once found no
+        // text view at all ("No matches found"), which ended the test with no reading of why.
+        let found = field.exists
+        if !found { problems.append("XCUITest finds no composer text view") }
+        let value = found ? field.value as? String : nil
+        if let expected = r.expectedFieldHeight, let glass = r.glass, !r.scrolls, !r.emojiOnly(value) {
             let height = glass.1 - glass.0
             if abs(height - expected) > 1 {
                 problems.append(String(format: "field %.2f pt tall for %d laid-out lines (%.2f expected)", height, r.lines ?? -1, expected))
