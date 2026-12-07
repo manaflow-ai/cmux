@@ -70,6 +70,26 @@ class Compare(unittest.TestCase):
         self.assertIsNone(summary.compare(summary.spread([]), head)["changed"])
 
 
+class Launch(unittest.TestCase):
+    def arm(self, **more):
+        return dict({"launch_ready_s": 1.3, "churn": {"turns": {"turns": 9}}, "relaunch": {"ready_s": 1.2}}, **more)
+
+    def test_every_arm_up_and_no_crash_report_is_ok(self):
+        runs = [{"side": "head", "n": 1, "report": {"arms": {"small": self.arm(), "huge": {"not_run": "no fixture"}}}}]
+        out = summary.launch_check(runs, [])
+        self.assertEqual((out["launch_ok"], out["arms"], out["launched"], out["alive_at_end"]), (True, 1, 1, 1))
+
+    def test_a_crash_report_or_an_arm_that_died_is_not_ok(self):
+        runs = [{"side": "head", "n": 1, "report": {"arms": {"small": self.arm()}}}]
+        self.assertFalse(summary.launch_check(runs, ["cmux-2026-12-07-150200.ips"])["launch_ok"])
+        died = [{"side": "head", "n": 1, "report": {"arms": {"small": {"launch_ready_s": 1.3, "error": "ConnectionRefusedError"}}}}]
+        out = summary.launch_check(died, [])
+        self.assertFalse(out["launch_ok"])
+        self.assertIn("ConnectionRefusedError", out["problems"][0])
+        self.assertFalse(summary.launch_check([{"side": "head", "n": 1, "report": {"crashed": "small: app did not launch: crashed"}}], [])["launch_ok"])
+        self.assertFalse(summary.launch_check([], [])["launch_ok"])  # nothing launched is not a pass
+
+
 class Summarize(unittest.TestCase):
     def runs(self):
         return ([{"side": "base", "n": n, "report": report(stalled=700 + 20 * n)} for n in (1, 2, 3)]

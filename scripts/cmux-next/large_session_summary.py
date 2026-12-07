@@ -159,6 +159,41 @@ def summarize(runs: list, meta: dict | None = None) -> dict:
     return out
 
 
+def crash_reports(run: str) -> list:
+    """The names of the crash reports the runner found for this run (`crash-reports.txt`), [] when none or no file."""
+    try:
+        with open(os.path.join(run, "crash-reports.txt")) as handle:
+            return [os.path.basename(line.strip()) for line in handle if line.strip()]
+    except OSError:
+        return []
+
+
+def launch_check(runs: list, crashes: list) -> dict:
+    """Whether the built apps launched and stayed up (pure): every arm that ran reached its control socket
+    (`launch_ready_s`), ended without an arm error, no run was `crashed`, and macOS wrote no crash report. A Release
+    build that traps at launch fails here, whatever its Debug tests said."""
+    arms = launched = alive = 0
+    problems = []
+    for run in runs:
+        report = run.get("report") or {}
+        if not report:
+            problems.append(f"{run['side']} {run['n']}: no report")
+        if report.get("crashed"):
+            problems.append(f"{run['side']} {run['n']}: {str(report['crashed'])[:200]}")
+        for name, arm in (report.get("arms") or {}).items():
+            if not isinstance(arm, dict) or arm.get("not_run"):
+                continue
+            arms += 1
+            up = number(arm.get("launch_ready_s")) is not None
+            launched += up
+            ended = up and not arm.get("error") and not arm.get("crashed") and bool(arm.get("relaunch") or arm.get("churn"))
+            alive += ended
+            if not ended:
+                problems.append(f"{run['side']} {run['n']} {name}: {str(arm.get('crashed') or arm.get('error') or 'did not reach its last phase')[:200]}")
+    return {"launch_ok": bool(arms) and launched == arms and alive == arms and not crashes and not problems,
+            "arms": arms, "launched": launched, "alive_at_end": alive, "crash_reports": list(crashes), "problems": problems[:8]}
+
+
 # ---------------------------------------------------------------- the page
 
 def fmt(value) -> str:
@@ -202,6 +237,12 @@ def page(summary: dict) -> str:
     parts = ["<h1>Large-session check</h1>",
              f"<p>Host {fmt(meta.get('host'))}. Base <code>{fmt(meta.get('base'))}</code>, head <code>{fmt(meta.get('head'))}</code>, "
              f"harness <code>{fmt(meta.get('harness'))}</code>. {len(runs)} runs. Folder <code>{fmt(meta.get('run'))}</code>.</p>"]
+    launch = summary.get("launch") or {}
+    if launch:
+        parts.append(f"<p><b class='{'pass' if launch.get('launch_ok') else 'fail'}'>launch_ok: {fmt(launch.get('launch_ok'))}</b>: "
+                     f"{fmt(launch.get('launched'))} of {fmt(launch.get('arms'))} arm launches came up, {fmt(launch.get('alive_at_end'))} ended alive; "
+                     f"crash reports: {len(launch.get('crash_reports') or [])} {fmt(', '.join(launch.get('crash_reports') or []))}"
+                     + "".join(f"<br>{fmt(p)}" for p in launch.get("problems") or []) + "</p>")
     repro = summary["repro"]
     parts.append(f"<h2>The stall of 2026-12-06</h2><p>A new agent chat tab in a workspace that is not on screen, while mock chats "
                  f"stream. On the person's session each tab stalled the main thread 715 to 1,327 ms. "
@@ -277,6 +318,11 @@ def main(argv=None) -> int:
         runs.append({"side": side, "n": int(n), "report": report})
     runs.sort(key=lambda r: (r["n"], r["side"]))
     summary = summarize(runs, {"run": os.path.abspath(opts.run), "base": opts.base, "head": opts.head, "harness": opts.harness, "host": opts.host})
+    summary["launch"] = launch_check(runs, crash_reports(opts.run))
+    one = summary["launch"]
+    print(f"large-session-summary: launch_ok: {str(one['launch_ok']).lower()} ({one['launched']} of {one['arms']} arm launches came up, "
+          f"{one['alive_at_end']} ended alive); crash_reports: {len(one['crash_reports'])}"
+          + (": " + ", ".join(one["crash_reports"][:6]) if one["crash_reports"] else ""), flush=True)
     with open(os.path.join(opts.run, "summary.json"), "w") as handle:
         json.dump(summary, handle, indent=1)
     with open(os.path.join(opts.run, "summary.html"), "w") as handle:

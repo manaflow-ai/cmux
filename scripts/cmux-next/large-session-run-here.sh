@@ -363,6 +363,7 @@ job() {
   trap finish EXIT
   trap 'say "stopped by a signal"; exit 143' TERM INT HUP
 
+  touch "$RUN/started"  # crash reports newer than this are this run's
   say "run $(basename "$RUN") on $(hostname -s) (macOS $(sw_vers -productVersion), $(sysctl -n hw.ncpu) cores, $(( $(sysctl -n hw.memsize) / 1073741824 )) GiB), session $(launchctl managername)"
   [[ "$(launchctl managername)" == Aqua ]] || die "this job is not in the console session ($(launchctl managername)): is $(id -un) logged in on this Mac's screen?" 69
   mkdir -p "$ROOT/wt" "$ROOT/cache"
@@ -493,6 +494,11 @@ job() {
     done
   done
   release_measure_lock
+  # The crash reports macOS wrote for a cmux process since this run started: a Release build that dies at launch (a
+  # trap no Debug test hits) shows here within the run, not in a person's NIGHTLY.
+  find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -name 'cmux*.ips' -newer "$RUN/started" 2>/dev/null | sort > "$RUN/crash-reports.txt" || true
+  mkdir -p "$RUN/crash-reports"
+  while read -r ips; do [[ -n "$ips" ]] && cp "$ips" "$RUN/crash-reports/" 2>/dev/null || true; done < "$RUN/crash-reports.txt"
   python3 "$harness/scripts/cmux-next/large_session_summary.py" --run "$RUN" --base "$base" --head "$head" \
     --harness "$harness_sha" --host "$(hostname -s)" || code=$?
   say "reports: $(hostname -s):$RUN (summary.html, summary.json, <side>-<n>/report.json)"
