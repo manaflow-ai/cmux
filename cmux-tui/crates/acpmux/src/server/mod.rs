@@ -230,6 +230,7 @@ pub(crate) mod remote_guard;
 mod reply_size_tests;
 #[cfg(test)]
 mod request_admission_tests;
+mod request_supersede;
 mod requests;
 mod review_queue;
 mod routes;

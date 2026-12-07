@@ -38,6 +38,9 @@ struct Entry {
     /// Its key among requests sent on two paths (`dual_requests.rs`): a cancel stops whichever
     /// copy runs.
     dual: Option<super::dual_requests::Key>,
+    /// Its key and generation when a newer request of its key makes it moot
+    /// (`request_supersede.rs`).
+    supersede: Option<super::request_supersede::Supersede>,
     cancel: oneshot::Sender<()>,
     _slot: Option<OwnedSemaphorePermit>,
 }
@@ -208,6 +211,7 @@ impl InFlight {
                 method: method.to_owned(),
                 began: std::time::Instant::now(),
                 dual,
+                supersede: None,
                 cancel: tx,
                 _slot: slot,
             },
@@ -254,6 +258,50 @@ impl InFlight {
             .map(|entry| {
                 let _ = entry.cancel.send(());
                 (entry.id, entry.method, entry.dual)
+            })
+            .collect()
+    }
+
+    /// The request of `ticket` is one a newer request of `supersede`'s key makes moot
+    /// ([`Self::supersede`]). Nothing for a request with no entry (a reused id).
+    pub(crate) fn supersedable(
+        &self,
+        ticket: &Ticket,
+        supersede: super::request_supersede::Supersede,
+    ) {
+        let Some(claim) = ticket.claim.as_ref() else {
+            return;
+        };
+        let mut map = self.map();
+        if let Some(entry) =
+            map.get_mut(&claim.key).filter(|entry| entry.generation == claim.generation)
+        {
+            entry.supersede = Some(supersede);
+        }
+    }
+
+    /// A request of `by`'s key and generation was read: every request of its key with an older
+    /// generation is taken as a cancel takes it (its slot freed, its task told to stop, a late
+    /// answer of its own dropped). Returns each taken request's id, method, dual key and the
+    /// answer it gives superseded; the caller answers each.
+    pub(crate) fn supersede(
+        &self,
+        by: &super::request_supersede::Supersede,
+    ) -> Vec<(Id, String, Option<super::dual_requests::Key>, serde_json::Value)> {
+        let mut map = self.map();
+        let keys: Vec<String> = map
+            .iter()
+            .filter(|(_, entry)| entry.supersede.as_ref().is_some_and(|older| by.supersedes(older)))
+            .map(|(key, _)| key.clone())
+            .collect();
+        let taken: Vec<Entry> = keys.iter().filter_map(|key| self.remove(&mut map, key)).collect();
+        drop(map);
+        taken
+            .into_iter()
+            .map(|entry| {
+                let _ = entry.cancel.send(());
+                let answer = entry.supersede.map(|s| s.answer).unwrap_or_default();
+                (entry.id, entry.method, entry.dual, answer)
             })
             .collect()
     }

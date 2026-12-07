@@ -279,6 +279,18 @@ pub(super) async fn serve_connection_from(
                     ));
                     continue;
                 }
+                // A newer request of a key (a chat window's next spec) frees the older ones of its
+                // key at once, in order and before its own slot is taken, and answers them as
+                // superseded (`request_supersede.rs`): they no longer fill the work budget.
+                let supersede = request_supersede::of(&m, params.as_ref());
+                if let Some(by) = &supersede {
+                    for (older, older_method, dual, answer) in conn.in_flight.supersede(by) {
+                        if let Some(key) = dual {
+                            dual_requests::cancel(&key);
+                        }
+                        conn.send_replying(&Message::ok(older, answer), Some(&older_method));
+                    }
+                }
                 let slot = match try_request_slot(&request_slots, &m) {
                     Ok(slot) => slot,
                     Err(()) => {
@@ -341,6 +353,9 @@ pub(super) async fn serve_connection_from(
                 // Registered in order, before the request is spawned: a `$/cancel_request` read
                 // after it finds it, and taking it frees its slot (`in_flight.rs`).
                 let mut ticket = conn.in_flight.begin(&id, &m, slot, dual_key);
+                if let Some(supersede) = supersede {
+                    conn.in_flight.supersedable(&ticket, supersede);
+                }
                 // A pane's stall check: its answer stays behind the records queued before it.
                 let in_order = outbound::asks_in_order(&m, params.as_ref());
                 #[cfg(test)]
