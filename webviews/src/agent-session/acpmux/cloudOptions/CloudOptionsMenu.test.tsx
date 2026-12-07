@@ -282,7 +282,9 @@ test("Environment variables links directly to Settings > Projects & Setup", asyn
   const clicked: string[] = [];
   const origClick = dom!.window.HTMLAnchorElement.prototype.click;
   dom!.window.HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
-    clicked.push(this.href);
+    // In the document while clicked: a Chromium chat hears link clicks only on `window`, which a detached
+    // anchor's click never reaches, so the row opened nothing there.
+    if (this.isConnected) clicked.push(this.href);
   };
   try {
     await act(async () => envRow.click());
@@ -300,7 +302,7 @@ test("a tagged build's Environment variables opens Settings in its own scheme, n
     const clicked: string[] = [];
     const origClick = dom!.window.HTMLAnchorElement.prototype.click;
     dom!.window.HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
-      clicked.push(this.href);
+      if (this.isConnected) clicked.push(this.href);
     };
     try {
       await act(async () => document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!.click());

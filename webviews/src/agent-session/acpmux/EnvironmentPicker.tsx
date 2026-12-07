@@ -37,7 +37,7 @@ import { isCloudMachineRow, retryCloudMachines, useCloudPlan } from "./cloudMach
 import { setCloudV2MachinePick } from "./cloudV2Machines";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend } from "./cloudPlans";
 import { cloudGate } from "./cloudGate";
-import { settingsLink } from "./links";
+import { openAppLink, settingsLink } from "./links";
 import { LockIcon } from "./GitHubIcons";
 import { useLocationOpener, useLocationPopover } from "./locationPopover";
 import { machineColor } from "./machineColor";
@@ -216,9 +216,7 @@ export function EnvironmentPicker({
       return true;
     }
     if (gate === "plan") {
-      const link = document.createElement("a");
-      link.href = settingsLink("cloud");
-      link.click();
+      openAppLink(settingsLink("cloud"));
       return true;
     }
     return false;
