@@ -1,8 +1,13 @@
 public import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
-import ImageIO
-import UniformTypeIdentifiers
+
+nonisolated struct FeedbackCleanupState: Sendable {
+    var pastedTempDir: URL?
+    var copyReset: Task<Void, Never>?
+    var adding: Task<Void, Never>?
+    var sending: Task<Void, Never>?
+}
 
 /// Send Feedback (`sendFeedback`): hairline-canvas composer in the cmux dialog style. Borderless message
 /// editor, inline Reply to row, Attach files (images and videos up to 10 files), Cancel and Send (⌘↵).
@@ -20,19 +25,19 @@ public final class SendFeedbackView: NSView {
     private let metadata: @MainActor () -> FeedbackAppMetadata
     private let chooseImages: ImageChooser
 
-    private(set) var draft = FeedbackDraft()
+    var draft = FeedbackDraft()
     private(set) var isSubmitting = false
     private(set) var didSend = false
     private(set) var isEmailHighlighted = false
     /// The red line's text, nil while it is hidden.
-    private(set) var problemText: String?
+    var problemText: String?
     /// The send in flight (tests await it).
-    private(set) var sending: Task<Void, Never>?
+    var sending: Task<Void, Never>?
     /// The picked files being read (tests await it).
-    private(set) var adding: Task<Void, Never>?
-    /// Per-composer 0700 temp directory for pasted clipboard images, removed on deinit.
-    private var pastedTempDir: URL?
-    private var pastedImageCount = 0
+    var adding: Task<Void, Never>?
+    /// Shared cleanup state read safely from nonisolated deinit without MainActor.assumeIsolated.
+    nonisolated let cleanup = Mutex(FeedbackCleanupState())
+    var pastedImageCount = 0
     private var copyResetTask: Task<Void, Never>?
 
     let titleLabel = ChromeLabel(labelWithString: FeedbackStrings.title)
@@ -116,15 +121,15 @@ public final class SendFeedbackView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     nonisolated deinit {
-        guard Thread.isMainThread else { return } // main-proof: returns off the main thread
-        MainActor.assumeIsolated {
-            copyResetTask?.cancel()
-            adding?.cancel()
-            sending?.cancel()
-            guard let dir = pastedTempDir else { return }
-            Task.detached(priority: .utility) {
-                try? FileManager.checked.removeItem(at: dir)
-            }
+        let dir = cleanup.withLock { state -> URL? in
+            state.copyReset?.cancel()
+            state.adding?.cancel()
+            state.sending?.cancel()
+            return state.pastedTempDir
+        }
+        guard let dir else { return }
+        Task.detached(priority: .utility) {
+            try? FileManager.checked.removeItem(at: dir)
         }
     }
 
@@ -163,105 +168,6 @@ public final class SendFeedbackView: NSView {
         refresh()
     }
 
-    /// Reads the picked files off the main thread, then adds them (``addReadImages(_:)``).
-    func addImages(_ urls: [URL]) {
-        guard !isSubmitting, !didSend else { return }
-        let previous = adding
-        adding = Task { [weak self] in
-            await previous?.value
-            guard !Task.isCancelled else { return }
-            let read = await FeedbackAttachment.read(urls)
-            guard !Task.isCancelled else { return }
-            self?.addReadImages(read)
-        }
-    }
-
-    /// Converts pasted clipboard PNG/TIFF data off the main thread, writes a 0600 file inside a per-composer 0700
-    /// temp directory, and attaches it. Cleans up immediately if the composer closed mid-write.
-    func addPastedImage(_ image: FeedbackPastedImage) {
-        guard !isSubmitting, !didSend else { return }
-        pastedImageCount += 1
-        let index = pastedImageCount
-        let dir = pastedTempDir ?? FileManager.default.temporaryDirectory
-            .appendingPathComponent("cmux-feedback-paste-\(UUID().uuidString)", isDirectory: true)
-        pastedTempDir = dir
-        let previous = adding
-        adding = Task { [weak self] in
-            await previous?.value
-            guard !Task.isCancelled else { return }
-            let url: URL? = await Task.detached(priority: .userInitiated) {
-                let pngData: Data? = switch image {
-                case let .png(data):
-                    data
-                case let .tiff(tiffData):
-                    Self.pngData(fromTIFF: tiffData)
-                }
-                guard let pngData, !pngData.isEmpty else { return nil }
-                do {
-                    try FileManager.checked.createDirectory(
-                        at: dir,
-                        withIntermediateDirectories: true,
-                        attributes: [.posixPermissions: 0o700]
-                    )
-                    let target = dir.appendingPathComponent("screenshot-\(index).png")
-                    try pngData.blockingWrite(to: target, options: .atomic)
-                    try? FileManager.checked.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
-                    return target
-                } catch {
-                    return nil
-                }
-            }.value
-            guard let url else { return }
-            guard let self, !Task.isCancelled else {
-                Task.detached(priority: .utility) { try? FileManager.checked.removeItem(at: url) }
-                return
-            }
-            let read = await FeedbackAttachment.read([url])
-            guard !Task.isCancelled else { return }
-            self.addReadImages(read)
-        }
-    }
-
-    private nonisolated static func pngData(fromTIFF data: Data) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        let out = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(out as CFMutableData, UTType.png.identifier as CFString, 1, nil)
-        else { return nil }
-        CGImageDestinationAddImage(dest, cgImage, nil)
-        guard CGImageDestinationFinalize(dest) else { return nil }
-        return out as Data
-    }
-
-    /// Adds read files: one already attached is skipped, past the limit stops with
-    /// "You can attach up to 10 files.", and one that could not be read says so and the rest still attach.
-    func addReadImages(_ read: [(url: URL, attachment: FeedbackAttachment?)]) {
-        var known = Set(draft.attachments.map(\.standardizedPath))
-        var issue: String?
-        for (url, attachment) in read {
-            let path = url.standardizedFileURL.path
-            if known.contains(path) { continue }
-            if draft.attachments.count >= settings.maxAttachmentCount {
-                issue = FeedbackStrings.tooManyFiles
-                break
-            }
-            guard let attachment else {
-                issue = FeedbackStrings.invalidImageSelection
-                continue
-            }
-            draft.attachments.append(attachment)
-            known.insert(path)
-        }
-        problemText = issue
-        refresh()
-    }
-
-    func removeAttachment(id: UUID) {
-        draft.attachments.removeAll { $0.id == id }
-        problemText = nil
-        refresh()
-    }
-
     /// Whether Send is live: a valid draft, nothing sending, not sent yet.
     var canSubmit: Bool { draft.problem(settings) == nil && !isSubmitting && !didSend }
 
@@ -294,7 +200,7 @@ public final class SendFeedbackView: NSView {
         isSubmitting = true
         refresh()
         let draft = self.draft, metadata = self.metadata(), client = self.client
-        sending = Task { [weak self] in
+        let sendTask = Task { [weak self] in
             let failure: FeedbackSubmissionError?
             do throws(FeedbackSubmissionError) {
                 try await client.submit(draft, metadata: metadata)
@@ -304,6 +210,8 @@ public final class SendFeedbackView: NSView {
             }
             self?.finishSending(failure)
         }
+        sending = sendTask
+        cleanup.withLock { $0.sending = sendTask }
     }
 
     private func finishSending(_ failure: FeedbackSubmissionError?) {
@@ -325,11 +233,13 @@ public final class SendFeedbackView: NSView {
         NSPasteboard.general.setString(settings.foundersEmail, forType: .string)
         foundersButton.showsCopied = true
         copyResetTask?.cancel()
-        copyResetTask = Task { [weak self] in
+        let resetTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(1_400)) // wakeup-allow: one-shot 1.4s reset of header Copied label after click
             guard !Task.isCancelled else { return }
             self?.foundersButton.showsCopied = false
         }
+        copyResetTask = resetTask
+        cleanup.withLock { $0.copyReset = resetTask }
     }
 
     @objc private func attachPressed() {
@@ -374,14 +284,6 @@ public final class SendFeedbackView: NSView {
         return true
     }
 
-    private func droppedMediaURLs(from info: any NSDraggingInfo) -> [URL] {
-        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        guard let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] else {
-            return []
-        }
-        return urls.filter(FeedbackMessageTextView.isSupportedMediaURL)
-    }
-
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
@@ -391,21 +293,5 @@ public final class SendFeedbackView: NSView {
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyColors()
-    }
-
-    /// The system Open panel for images and videos.
-    static let openPanelChooser: ImageChooser = { done in
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = true
-        var types: [UTType] = [.image, .movie]
-        if let webm = UTType(filenameExtension: "webm") { types.append(webm) }
-        panel.allowedContentTypes = types
-        panel.title = FeedbackStrings.attachFilesTitle
-        panel.prompt = FeedbackStrings.attachImagesPrompt
-        panel.begin { response in
-            if response == .OK { done(panel.urls) }
-        }
     }
 }
