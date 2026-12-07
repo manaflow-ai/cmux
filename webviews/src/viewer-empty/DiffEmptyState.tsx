@@ -113,8 +113,7 @@ export function DiffEmptyState({ client, strings, label, onOpened, lost, now }: 
     }
   };
   const mountRef = (element: HTMLDivElement | null) => {
-    // A chat patch tab opens no repository: it has no recents to list.
-    if (!element || loaded.current || lost?.kind === "chatPatch") return;
+    if (!element || loaded.current) return;
     loaded.current = true;
     void load();
   };
@@ -168,7 +167,7 @@ export function DiffEmptyState({ client, strings, label, onOpened, lost, now }: 
         onDrop={onDrop}
         error={error}
       >
-        {lost?.kind === "chatPatch" ? null : step.kind === "list" ? (
+        {step.kind === "list" ? (
           <>
             <div className="ve-actions">
               <button

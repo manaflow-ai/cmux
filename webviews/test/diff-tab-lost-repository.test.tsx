@@ -1,7 +1,7 @@
 // A Diff tab came back from a relaunch as a bare "Open a repository" (#76283): the host now says
 // why in its `{pick: true}` config (`lost`), and the empty state shows it in place of the generic
-// title, above the recents and the folder chooser. A chat's own changes that were not kept have no
-// repository to choose: that tab says how to see them again.
+// title, above the recents and the folder chooser. A chat's own changes that were not kept say how
+// to see them again; the tab can still open a repository instead.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
@@ -119,12 +119,12 @@ test("a restored remote chat's tab names the machine it can no longer reach", as
   expect(shown.detail).toContain("project");
 });
 
-test("a chat's changes that were not kept say how to see them again, with no repository to choose", async () => {
+test("a chat's changes that were not kept say how to see them again, and still offer a repository", async () => {
   const shown = await renderPick({ pick: true, lost: { kind: "chatPatch", path: "notes" } });
   expect(shown.title).toBe("Chat changes not kept");
   expect(shown.detail).toBe("Open Changes in the chat again to see them.");
-  expect(shown.choose).toBe(false);
-  expect(shown.calls).not.toContain("cmux.diff.recents");
+  expect(shown.choose).toBe(true);
+  expect(shown.calls).toContain("cmux.diff.recents");
 });
 
 test("a tab that came back with no record says it lost track; a tab that never had one keeps the plain title", async () => {
