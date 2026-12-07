@@ -132,6 +132,13 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(os.access(WRAPPER, os.X_OK))
         self.assertTrue(os.access(CARGO_FLEET, os.X_OK))
 
+    def test_tools_that_run_their_build_on_this_mac_say_so(self) -> None:
+        # The live daemon and hot-verify build binaries that run here; the guard must not refuse them.
+        for script, value in (("rust-live.py", '"CMUX_LOCAL_CARGO", "rust-live"'),
+                              ("hot-verify.py", '"CMUX_LOCAL_CARGO": "hot-verify"')):
+            with self.subTest(script):
+                self.assertIn(value, (ROOT / "scripts" / "cmux-next" / script).read_text())
+
 
 class CargoFleetTests(unittest.TestCase):
     def setUp(self) -> None:

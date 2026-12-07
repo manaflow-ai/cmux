@@ -724,6 +724,8 @@ class Builder:
             result = self.run_build(["ssh", *ssh_options(self.state), self.host, f"bash -lc {shlex.quote(script)}"])
         else:
             env = dict(os.environ, CMUX_TUI_BUILD_IDENTITY_LIVE=identity, CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD=head)
+            # The daemon this builds runs on this Mac, so the agent cargo guard lets it link here.
+            env.setdefault("CMUX_LOCAL_CARGO", "rust-live")
             if not env.get("RUSTC_WRAPPER") and shutil.which("sccache"):
                 env["RUSTC_WRAPPER"] = "sccache"
             done = threading.Event()
