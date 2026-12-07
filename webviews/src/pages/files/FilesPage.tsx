@@ -5,6 +5,7 @@ import { FileIcon } from "../../file-icons";
 import { focusRoute } from "../../ui/focusRoute";
 import type { Strings } from "../shared/i18n";
 import { ZoomInIcon, ZoomOutIcon } from "./FilesIcons";
+import { FilesEmptyState } from "./FilesEmptyState";
 import { FilesHome } from "./FilesHome";
 import { FileSidebar, type CreateTarget } from "./FileSidebar";
 import { FilesToolbar } from "./FilesToolbar";
@@ -113,7 +114,8 @@ function FileStageViewer({
 
 export function FilesPage({ store, strings }: { store: FilesStore; strings: Strings }) {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  const { root, rows, folders, activeFile, mdMode, recents, canGoBack, canGoForward } = snapshot;
+  const { loaded, root, homeDir, recentFolders, rows, folders, activeFile, mdMode, recents, canGoBack, canGoForward } =
+    snapshot;
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(248);
@@ -188,6 +190,10 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
   const handleBrowseFiles = useCallback(() => setSidebarOpen(true), []);
   const handlePrefetchSearch = useCallback(() => store.prefetchForSearch(), [store]);
   const handleNewRootFile = useCallback(() => handleStartCreate("", "file"), [handleStartCreate]);
+  const handleChooseFolder = useCallback(() => void store.chooseFolder(), [store]);
+  const handleOpenFolder = useCallback((path: string) => void store.openFolder(path), [store]);
+  const handleStartDrag = useCallback((path: string) => store.startDrag(path), [store]);
+  const handleStartDragFolder = useCallback((folderPath: string) => store.startDragFolder(folderPath), [store]);
   const handleToggleWordWrap = useCallback(() => setWordWrap((w) => !w), []);
   const handleToggleMinimap = useCallback(() => setMinimap((m) => !m), []);
   const handleCloseQuickOpen = useCallback(() => setQuickOpen(false), []);
@@ -261,7 +267,21 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
 
   if (snapshot.unavailable) return <p className="files-message">{strings.t("files.page.unavailable")}</p>;
   if (snapshot.failed) return <p className="files-message">{snapshot.failed}</p>;
-  if (!root) return <p className="files-message files-muted">{strings.t("files.page.loading")}</p>;
+  if (!loaded) return <p className="files-message files-muted">{strings.t("files.page.loading")}</p>;
+  if (!root) {
+    return (
+      <div className="fv-root">
+        <FilesEmptyState
+          homeDir={homeDir}
+          recentFolders={recentFolders}
+          notice={snapshot.notice}
+          onChooseFolder={handleChooseFolder}
+          onOpenFolder={handleOpenFolder}
+          onStartDragFolder={handleStartDragFolder}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="fv-root">
@@ -329,6 +349,7 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
               onPickHit={handleSearchPick}
               onBrowseFiles={handleBrowseFiles}
               onNewFile={handleNewRootFile}
+              onChooseFolder={handleChooseFolder}
               onOpenRecent={handleOpenFile}
             />
           )}
@@ -337,6 +358,8 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
         {sidebarOpen ? (
           <FileSidebar
             root={root}
+            homeDir={homeDir}
+            recentFolders={recentFolders}
             rows={rows}
             rootState={folders.get("")}
             selectedPath={snapshot.selected}
@@ -353,6 +376,9 @@ export function FilesPage({ store, strings }: { store: FilesStore; strings: Stri
             onStartCreate={handleStartCreate}
             onCommitCreate={handleCommitCreate}
             onCancelCreate={handleCancelCreate}
+            onChooseFolder={handleChooseFolder}
+            onOpenFolder={handleOpenFolder}
+            onStartDrag={handleStartDrag}
           />
         ) : null}
       </div>

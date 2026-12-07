@@ -398,3 +398,43 @@ test("creates folders, opens initialFile on start, and applies git status badges
   expect(duplicate).toBe(false);
   expect(store.getSnapshot().notice).toBe("A folder with that name already exists.");
 });
+
+test("renders empty state when tab has no folder, opens chosen/recent folders, and triggers native drag", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { FilesPage } = await import("../src/pages/files/FilesPage");
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+  const { createStrings } = await import("../src/pages/shared/i18n");
+  const table = (await import("../src/pages/files/generated/strings.json")).default;
+  const provider = new MockFilesProvider(structuredClone(sampleTree), {
+    folder: null,
+    name: null,
+    home: "/Users/you",
+  });
+  provider.recentFolders = [
+    { path: "/Users/you/code/app", name: "app", openedAt: 2000 },
+    { path: "/Users/you/code/web", name: "web", openedAt: 1000 },
+  ];
+  provider.pickedFolder = { folder: "/Users/you/code/picked", name: "picked" };
+  const store = new FilesStore(provider);
+  act(() => root?.unmount());
+  root = createRoot(host);
+  act(() => root!.render(<FilesPage store={store} strings={createStrings(table)} />));
+  await act(() => store.start());
+  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+
+  expect(host.querySelector(".fv-empty-title")?.textContent).toBe("Open a folder");
+  expect(host.textContent).toContain("Recent Folders");
+  expect(host.textContent).toContain("app");
+
+  await act(() => store.openFolder("/Users/you/code/app"));
+  expect(store.getSnapshot().root?.folder).toBe("/Users/you/code/app");
+  expect(host.querySelector(".fv-sb-root")?.textContent).toBe("app");
+
+  store.startDrag("src");
+  store.startDragFolder("/Users/you/code/web");
+  expect(provider.dragged).toEqual(["src", "/Users/you/code/web"]);
+
+  await act(() => store.chooseFolder());
+  expect(store.getSnapshot().root?.folder).toBe("/Users/you/code/picked");
+});

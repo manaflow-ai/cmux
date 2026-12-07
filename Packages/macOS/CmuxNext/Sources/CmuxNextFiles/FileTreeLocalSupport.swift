@@ -113,6 +113,23 @@ public nonisolated enum FileTreeLocalSupport {
         }
     }
 
+    /// Returns whether `url` exists on disk as a readable directory (and not an app/package bundle).
+    public static func isDirectory(_ url: URL) async -> Bool {
+        let task = Task.detached(priority: .userInitiated) { () -> Bool in
+            if Task.isCancelled { return false }
+            guard let values = try? url.blockingResourceValues(forKeys: [.isDirectoryKey, .isPackageKey]),
+                  values.isDirectory == true, values.isPackage != true else {
+                return false
+            }
+            return FileManager.checked.isReadableFile(atPath: url.path)
+        }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
     /// Creates a local directory off the main actor without creating missing intermediates.
     public static func createDirectory(_ directory: URL) async throws {
         let task = Task.detached(priority: .userInitiated) {

@@ -46,6 +46,7 @@ export const FilesHome = memo(function FilesHome({
   onPickHit,
   onBrowseFiles,
   onNewFile,
+  onChooseFolder,
   onOpenRecent,
 }: {
   searchInputRef: RefObject<HTMLInputElement | null>;
@@ -60,6 +61,7 @@ export const FilesHome = memo(function FilesHome({
   onPickHit(hit: SearchHit): void;
   onBrowseFiles(): void;
   onNewFile(): void;
+  onChooseFolder(): void;
   onOpenRecent(path: string): void;
 }) {
   const trimmed = searchQuery.trim();
@@ -109,6 +111,12 @@ export const FilesHome = memo(function FilesHome({
                   <FilePlusIcon size={16} />
                 </span>
                 <span className="fv-home-row-label">New File</span>
+              </button>
+              <button type="button" className="fv-home-row" onClick={onChooseFolder}>
+                <span className="fv-home-ico">
+                  <FolderIcon open={false} />
+                </span>
+                <span className="fv-home-row-label">Open Folder…</span>
               </button>
             </div>
 

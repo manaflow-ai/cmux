@@ -5,6 +5,7 @@ import { OWNER_SENTENCE, userMessage } from "../shared/userMessage";
 import {
   CLIPBOARD_WRITE,
   FilesOps,
+  type ChooseFolderResult,
   type FileEntry,
   type FileReadResult,
   type FileSaveResult,
@@ -12,7 +13,10 @@ import {
   type GitStatusResult,
   type Listing,
   type MarkdownViewMode,
+  type RecentFolderItem,
+  type RecentFoldersResult,
   type RootInfo,
+  type RootResponse,
 } from "./types";
 
 const SENTENCES = {
@@ -66,7 +70,10 @@ export interface SearchHit {
 }
 
 export interface FilesSnapshot {
+  loaded: boolean;
   root?: RootInfo;
+  homeDir?: string;
+  recentFolders: readonly RecentFolderItem[];
   failed?: string;
   unavailable?: boolean;
   notice?: string;
@@ -112,7 +119,10 @@ function writeStoredRecents(folder: string, items: readonly string[]): void {
 }
 
 export class FilesStore {
+  private loaded = false;
   private root?: RootInfo;
+  private homeDir?: string;
+  private recentFolders: RecentFolderItem[] = [];
   private failed?: string;
   private unavailable = false;
   private notice?: string;
@@ -137,6 +147,8 @@ export class FilesStore {
   private openAttempt = 0;
   private copyAttempt = 0;
   private snapshot: FilesSnapshot = {
+    loaded: false,
+    recentFolders: [],
     rows: [],
     folders: this.folders,
     expanded: new Set(),
@@ -163,18 +175,108 @@ export class FilesStore {
   async start(): Promise<void> {
     if (!this.client) {
       this.unavailable = true;
+      this.loaded = true;
       return this.emit();
     }
+    let info: RootResponse;
     try {
-      this.root = await this.client.call<RootInfo>(FilesOps.root, {});
+      info = await this.client.call<RootResponse>(FilesOps.root, {});
     } catch (error) {
+      this.loaded = true;
       return this.fail(userMessage(error, SENTENCES));
     }
+    this.loaded = true;
+    this.homeDir = info.home;
+    void this.fetchRecentFolders();
+    if (!info.folder) {
+      this.root = undefined;
+      this.emit();
+      return;
+    }
+    this.root = {
+      folder: info.folder,
+      name: info.name || baseName(info.folder) || "/",
+      ...(info.initialFile ? { initialFile: info.initialFile } : {}),
+    };
     this.recents = readStoredRecents(this.root.folder);
     this.emit();
     void this.fetchGitStatus();
     await this.list("");
     if (this.root.initialFile) this.openFile(this.root.initialFile);
+  }
+
+  async chooseFolder(): Promise<boolean> {
+    if (!this.client) return false;
+    this.notice = undefined;
+    try {
+      const result = await this.client.call<ChooseFolderResult>(FilesOps.chooseFolder, {});
+      if (result.cancelled || !result.folder) return false;
+      await this.switchToRoot(result.folder, result.name || baseName(result.folder) || "/");
+      return true;
+    } catch (error) {
+      this.notice = userMessage(error, SENTENCES);
+      this.emit();
+      return false;
+    }
+  }
+
+  async openFolder(path: string): Promise<boolean> {
+    if (!this.client || !path) return false;
+    this.notice = undefined;
+    try {
+      const result = await this.client.call<RootInfo>(FilesOps.openFolder, { path });
+      await this.switchToRoot(result.folder, result.name || baseName(result.folder) || "/");
+      return true;
+    } catch (error) {
+      this.notice = userMessage(error, SENTENCES);
+      this.emit();
+      return false;
+    }
+  }
+
+  startDrag(path: string): void {
+    if (!this.client) return;
+    void this.client.call(FilesOps.startDrag, { path }).catch(() => {});
+  }
+
+  startDragFolder(folderPath: string): void {
+    if (!this.client || !folderPath) return;
+    void this.client.call(FilesOps.startDrag, { folderPath }).catch(() => {});
+  }
+
+  private async switchToRoot(folder: string, name: string): Promise<void> {
+    this.root = { folder, name };
+    this.failed = undefined;
+    this.notice = undefined;
+    this.requests.clear();
+    this.folders = new Map();
+    this.expanded = new Set();
+    this.selected = undefined;
+    this.readSeq++;
+    this.activeFile = null;
+    this.drafts.clear();
+    this.history = [null];
+    this.historyIndex = 0;
+    this.prefetchedSearch = false;
+    this.gitStatuses = {};
+    this.gitVersion++;
+    this.recents = readStoredRecents(folder);
+    this.emit();
+    void this.fetchGitStatus();
+    void this.fetchRecentFolders();
+    await this.list("");
+  }
+
+  private async fetchRecentFolders(): Promise<void> {
+    if (!this.client) return;
+    try {
+      const result = await this.client.call<RecentFoldersResult>(FilesOps.recentFolders, {});
+      if (result.home) this.homeDir = result.home;
+      this.recentFolders = Array.isArray(result.items) ? result.items : [];
+      this.emit();
+    } catch {
+      // Best-effort: older hosts without recentFolders simply omit the list.
+    }
   }
 
   async refresh(): Promise<void> {
@@ -639,7 +741,10 @@ export class FilesStore {
       this.lastGitVersion === this.gitVersion;
     this.lastGitVersion = this.gitVersion;
     this.snapshot = {
+      loaded: this.loaded,
       root: this.root,
+      homeDir: this.homeDir,
+      recentFolders: this.recentFolders,
       failed: this.failed,
       unavailable: this.unavailable,
       notice: this.notice,

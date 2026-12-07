@@ -302,13 +302,75 @@ html[data-cmux-page="files"] body {
 }
 
 .fv-sb-head {
+  position: relative;
   flex: none;
   height: 36px;
-  padding: 0 8px 0 14px;
+  padding: 0 8px 0 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
+}
+
+.fv-sb-root-btn {
+  min-width: 0;
+  flex: 1;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-align: left;
+  cursor: default;
+  transition: background-color 90ms ease-out;
+}
+@media (hover: hover) and (pointer: fine) {
+  .fv-sb-root-btn:hover {
+    background: var(--page-hover);
+  }
+}
+.fv-sb-root-btn[aria-expanded="true"] {
+  background: var(--page-hover);
+}
+.fv-sb-root-chevron {
+  flex: none;
+  color: var(--page-text-3);
+  display: inline-flex;
+  align-items: center;
+  opacity: 0;
+  transition: opacity 90ms ease-out;
+}
+.fv-sb-root-btn:hover .fv-sb-root-chevron,
+.fv-sb-root-btn:has([data-popup-open]) .fv-sb-root-chevron,
+.fv-sb-root-btn[aria-expanded="true"] .fv-sb-root-chevron {
+  opacity: 1;
+}
+.fv-folder-menu {
+  left: 8px;
+  right: 8px;
+  top: calc(100% + 2px);
+  width: auto;
+}
+.fv-folder-menu-label {
+  padding: 4px 9px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--page-text-3);
+}
+.fv-folder-menu-item {
   gap: 8px;
+}
+.fv-folder-menu-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .fv-sb-root {
   flex: 1;
@@ -965,4 +1027,120 @@ html[data-cmux-page="files"] body {
 }
 .files-muted {
   color: var(--page-text-3);
+}
+
+/* No-folder empty state */
+.fv-empty-state {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(56px, 14vh, 128px) 24px 40px;
+}
+.fv-empty-card {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.fv-empty-mark {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--page-separator);
+  background: color-mix(in srgb, var(--page-text) 4%, transparent);
+  color: var(--page-text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+.fv-empty-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--page-text);
+}
+.fv-empty-sub {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--page-text-2);
+}
+.fv-empty-actions {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fv-empty-btn-primary,
+.fv-empty-btn-secondary {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--ds-radius-control);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: default;
+  transition: background-color 90ms ease-out, border-color 90ms ease-out;
+}
+.fv-empty-btn-primary {
+  border: 1px solid color-mix(in srgb, var(--page-text) 18%, transparent);
+  background: color-mix(in srgb, var(--page-text) 10%, transparent);
+  color: var(--page-text);
+}
+@media (hover: hover) and (pointer: fine) {
+  .fv-empty-btn-primary:hover {
+    background: color-mix(in srgb, var(--page-text) 15%, transparent);
+  }
+}
+.fv-empty-btn-secondary {
+  border: 1px solid var(--page-separator);
+  background: transparent;
+  color: var(--page-text-2);
+}
+@media (hover: hover) and (pointer: fine) {
+  .fv-empty-btn-secondary:hover {
+    background: var(--page-hover);
+    color: var(--page-text);
+  }
+}
+.fv-empty-error {
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  color: var(--cmux-app-danger, #e57373);
+}
+.fv-empty-recents {
+  width: 100%;
+  margin-top: 26px;
+}
+.fv-empty-recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fv-empty-tip {
+  margin: 22px 0 0;
+  font-size: 12px;
+  color: var(--page-text-3);
+}
+.fv-empty-drop {
+  position: absolute;
+  inset: 14px;
+  border-radius: 12px;
+  border: 1.5px dashed color-mix(in srgb, var(--page-text) 32%, transparent);
+  background: color-mix(in srgb, var(--cmux-surface-solid, #111316) 84%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: var(--layer-raised, 20);
+}
+.fv-empty-drop-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--page-text);
 }

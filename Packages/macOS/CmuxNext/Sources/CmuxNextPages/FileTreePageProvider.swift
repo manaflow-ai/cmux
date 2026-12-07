@@ -1,17 +1,46 @@
+import AppKit
 public import CmuxNextFiles
 public import CmuxNextSettings
 public import Foundation
 
-/// The owner side of the Files page (`cmux.files.*`, cx-p4rt): `root`, `list`, `read`, `save`, `mkdir`, `gitStatus`, `open`.
+/// One recently opened local folder for the Files empty state and folder switcher.
+public nonisolated struct FileTreeRecentFolder: Sendable, Equatable {
+    public let path: String
+    public let name: String
+    public let openedAt: Double
+
+    public init(path: String, name: String, openedAt: Double) {
+        self.path = path
+        self.name = name
+        self.openedAt = openedAt
+    }
+
+    public static func merge(_ lists: [[FileTreeRecentFolder]], limit: Int = 10) -> [FileTreeRecentFolder] {
+        var byPath: [String: FileTreeRecentFolder] = [:]
+        for item in lists.joined() {
+            if let existing = byPath[item.path], existing.openedAt >= item.openedAt { continue }
+            byPath[item.path] = item
+        }
+        return byPath.values.sorted { $0.openedAt > $1.openedAt }.prefix(limit).map { $0 }
+    }
+}
+
+/// The owner side of the Files page (`cmux.files.*`, cx-p4rt): `root`, `list`, `read`, `save`,
+/// `mkdir`, `gitStatus`, `recentFolders`, `chooseFolder`, `openFolder`, `startDrag`, `open`.
 /// Lives in `CmuxNextPages` so `CmuxNextApp` only wires the session host's remote git closures.
 @MainActor
 public final class FileTreePageProvider: PageProvider {
-    private let folder: URL?, onMachine: Bool
+    private var folder: URL?
+    private let onMachine: Bool
     private let files: any FilePageFiles
-    private let initialFile: String?
+    private var initialFile: String?
     private let noFolderMessage: String, unavailableMessage: String
     private let listRemote: (@MainActor (URL) async throws -> Data?)?
     private let reachesThroughLink: (@MainActor (String) async -> Bool)?
+    private let chooseFolder: (@MainActor () async -> URL?)?
+    private let recentFolders: (@MainActor () async -> [FileTreeRecentFolder])?
+    private let onFolderChanged: (@MainActor (URL) -> Void)?
+    private let startDrag: (@MainActor (URL) -> Bool)?
     private let open: @MainActor (URL) async -> String?
 
     public init(
@@ -23,9 +52,13 @@ public final class FileTreePageProvider: PageProvider {
         unavailableMessage: String,
         listRemote: (@MainActor (URL) async throws -> Data?)? = nil,
         reachesThroughLink: (@MainActor (String) async -> Bool)? = nil,
+        chooseFolder: (@MainActor () async -> URL?)? = nil,
+        recentFolders: (@MainActor () async -> [FileTreeRecentFolder])? = nil,
+        onFolderChanged: (@MainActor (URL) -> Void)? = nil,
+        startDrag: (@MainActor (URL) -> Bool)? = nil,
         open: @escaping @MainActor (URL) async -> String?
     ) {
-        self.folder = folder
+        self.folder = folder?.standardizedFileURL
         self.onMachine = onMachine
         self.files = files
         self.initialFile = initialFile
@@ -33,19 +66,116 @@ public final class FileTreePageProvider: PageProvider {
         self.unavailableMessage = unavailableMessage
         self.listRemote = listRemote
         self.reachesThroughLink = reachesThroughLink
+        self.chooseFolder = chooseFolder
+        self.recentFolders = recentFolders
+        self.onFolderChanged = onFolderChanged
+        self.startDrag = startDrag
         self.open = open
     }
 
+    /// Switches this local tab to `url` (must be a readable local folder) and optionally sets an initial file.
+    @discardableResult
+    public func switchFolder(to url: URL, initialFile: String? = nil) async -> Bool {
+        guard !onMachine else { return false }
+        let clean = url.standardizedFileURL
+        guard await FileTreeLocalSupport.isDirectory(clean) else { return false }
+        folder = clean
+        self.initialFile = initialFile
+        onFolderChanged?(clean)
+        return true
+    }
+
+    /// Native Finder drop target: dropping a folder switches this local tab to it; on an empty tab,
+    /// dropping a file opens its parent folder and opens that file.
+    public func folderDrop(page: PageWebView) -> PageFileDrop {
+        PageFileDrop(
+            accepts: { [weak self] url in
+                guard let self, !self.onMachine, url.isFileURL else { return false }
+                return self.folder == nil || url.hasDirectoryPath
+            },
+            open: { [weak self, weak page] url in
+                guard let self else { return }
+                let isDir = url.hasDirectoryPath
+                let targetFolder = isDir ? url : url.deletingLastPathComponent()
+                let revealName = isDir ? nil : url.lastPathComponent
+                // task-owner: one folder switch per Finder drop; ends when the page reloads
+                Task {
+                    guard await self.switchFolder(to: targetFolder, initialFile: revealName) else {
+                        return NSSound.beep()
+                    }
+                    page?.reload()
+                }
+            }
+        )
+    }
+
     public func call(_ op: String, params: CmuxNextSettings.JSONValue, context: PageCallContext) async throws -> CmuxNextSettings.JSONValue {
-        guard let folder else { throw PageError(code: "cmux.files.no_folder", message: noFolderMessage, retryable: false) }
         switch op {
         case "cmux.files.root":
-            var reply: [String: CmuxNextSettings.JSONValue] = [
-                "folder": .string(folder.path),
-                "name": .string(folder.lastPathComponent),
+            if let folder {
+                var reply: [String: CmuxNextSettings.JSONValue] = [
+                    "folder": .string(folder.path),
+                    "name": .string(folder.lastPathComponent),
+                    "home": .string(FileManager.default.homeDirectoryForCurrentUser.path),
+                ]
+                if let initialFile, !initialFile.isEmpty { reply["initialFile"] = .string(initialFile) }
+                return .object(reply)
+            }
+            guard !onMachine else { throw PageError(code: "cmux.files.no_folder", message: noFolderMessage, retryable: false) }
+            return [
+                "folder": .null,
+                "name": .null,
+                "home": .string(FileManager.default.homeDirectoryForCurrentUser.path),
             ]
-            if let initialFile, !initialFile.isEmpty { reply["initialFile"] = .string(initialFile) }
-            return .object(reply)
+        case "cmux.files.recentFolders":
+            guard !onMachine else { return ["home": .string(""), "items": .array([])] }
+            let items = await (recentFolders?() ?? [])
+            return [
+                "home": .string(FileManager.default.homeDirectoryForCurrentUser.path),
+                "items": .array(items.map {
+                    ["path": .string($0.path), "name": .string($0.name), "openedAt": .number($0.openedAt)]
+                }),
+            ]
+        case "cmux.files.chooseFolder":
+            guard !onMachine, let chooseFolder else {
+                throw PageError(code: "cmux.files.unavailable", message: unavailableMessage, retryable: false)
+            }
+            guard let picked = await chooseFolder() else { return ["cancelled": .bool(true)] }
+            guard await switchFolder(to: picked) else {
+                throw PageError(code: "cmux.files.open_failed", message: unavailableMessage, retryable: false)
+            }
+            return ["folder": .string(picked.standardizedFileURL.path), "name": .string(picked.standardizedFileURL.lastPathComponent)]
+        case "cmux.files.openFolder":
+            guard !onMachine else {
+                throw PageError(code: "cmux.files.unavailable", message: unavailableMessage, retryable: false)
+            }
+            guard let rawPath = params["path"]?.stringValue, rawPath.hasPrefix("/") else {
+                throw PageError.invalidParams("path must be an absolute folder path")
+            }
+            let target = URL(fileURLWithPath: rawPath, isDirectory: true).standardizedFileURL
+            guard await switchFolder(to: target) else {
+                throw PageError(code: "cmux.files.open_failed", message: "That folder could not be opened.", retryable: false)
+            }
+            return ["folder": .string(target.path), "name": .string(target.lastPathComponent)]
+        case "cmux.files.startDrag":
+            guard !onMachine, let startDrag else { return .null }
+            let target: URL
+            if let folderPath = params["folderPath"]?.stringValue, folderPath.hasPrefix("/") {
+                let candidate = URL(fileURLWithPath: folderPath, isDirectory: true).standardizedFileURL
+                guard await FileTreeLocalSupport.isDirectory(candidate) else { return .null }
+                target = candidate
+            } else if let folder {
+                target = try await resolveOffMain(params["path"]?.stringValue, in: folder)
+            } else {
+                return .null
+            }
+            _ = startDrag(target)
+            return .null
+        default:
+            break
+        }
+        guard let folder else { throw PageError(code: "cmux.files.no_folder", message: noFolderMessage, retryable: false) }
+        switch op {
         case "cmux.files.list":
             return try await list(try await resolveOffMain(params["path"]?.stringValue, in: folder))
         case "cmux.files.read":

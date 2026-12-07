@@ -8,6 +8,7 @@ import CmuxNextBrowserTabs
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextFiles
 import CmuxNextFocus
 import CmuxNextLayout
 import CmuxNextSettings
@@ -467,7 +468,11 @@ final class LinkOpener {
             switch item {
             case .web(let url): return pane.newBrowserTab(url: url, background: placed != nil,
                                                           placementOwner: placed != nil, then: placed)
-            case .file(let url): return pane.services.viewers.openFile(url, in: pane, markdown: false, placed: placed)
+            case .file(let url):
+                if FileOpenKind(url: url) == .folder {
+                    return pane.services.viewers.fileTrees.openDropped(folder: url, in: pane, placed: placed)
+                }
+                return pane.services.viewers.openFile(url, in: pane, markdown: false, placed: placed)
             }
         }
         guard let destination else { return make(pane, nil) }

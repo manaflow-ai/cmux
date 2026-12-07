@@ -90,25 +90,19 @@ final class FilesPaneService: InternalPageProvider {
             pendingSelection = nil
             tab.initialFile = selection.lastPathComponent
         }
-        let fileAccess = services.viewers.editorPages.machineFiles(on: nil, noFollow: false)
-        let provider = FileTreePageProvider(
-            folder: tab.folder,
-            onMachine: false,
-            files: fileAccess,
-            initialFile: tab.initialFile,
-            noFolderMessage: FileTreeStrings.noFolder,
-            unavailableMessage: FileTreeStrings.unavailable
-        ) { [weak self] file in
-            guard let self else { return FileTreeStrings.unavailable }
-            return self.openFile(file, from: key)
-        }
-        let native = AppPageNativeProvider(services: services, page: .files)
-        let routes = [PageRoute(prefix: "cmux.files.", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]
-        guard let page = PageWebView(descriptor: .files, routes: routes) else {
+        services.viewers.recents.record(tab.folder, as: .folder)
+        guard let page = services.viewers.fileTrees.makePage(
+            folder: tab.folder, onMachine: false, machine: nil, link: nil,
+            initialFile: tab.initialFile, key: key,
+            onFolderChanged: { [weak self] next in self?.tabs[key]?.folder = next },
+            onOpen: { [weak self] file in
+                guard let self else { return FileTreeStrings.unavailable }
+                return self.openFile(file, from: key)
+            }
+        ) else {
             tabs[key] = tab
             return NSView()
         }
-        native.anchor = { [weak page] in page }
         tab.page = page
         tabs[key] = tab
         return page

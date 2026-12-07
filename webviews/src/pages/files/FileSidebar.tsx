@@ -7,10 +7,20 @@ import { FileIcon } from "../../file-icons";
 import { focusRoute } from "../../ui/focusRoute";
 import { ChevronIcon, FilePlusIcon, FolderIcon, FolderPlusIcon, RefreshIcon } from "./FilesIcons";
 import { parentPath, type FolderState, type Row } from "./store";
-import type { RootInfo } from "./types";
+import type { RecentFolderItem, RootInfo } from "./types";
 
 const ROW_HEIGHT = 29;
 const OVERSCAN = 14;
+const DRAG_SLOP_PX = 6;
+
+function compactParentPath(fullPath: string, homeDir?: string): string {
+  const clean = fullPath.replace(/\/+$/, "");
+  const slash = clean.lastIndexOf("/");
+  const parent = slash <= 0 ? "/" : clean.slice(0, slash);
+  if (homeDir && parent === homeDir) return "~";
+  if (homeDir && parent.startsWith(`${homeDir}/`)) return `~${parent.slice(homeDir.length)}`;
+  return parent;
+}
 
 export interface CreateTarget {
   folder: string;
@@ -28,6 +38,7 @@ const FileTreeRow = memo(function FileTreeRow({
   onToggle,
   onOpenFile,
   onStartCreate,
+  onStartDrag,
 }: {
   row: Row;
   isSelected: boolean;
@@ -35,9 +46,48 @@ const FileTreeRow = memo(function FileTreeRow({
   onToggle(path: string): void;
   onOpenFile(path: string): void;
   onStartCreate(folder: string, kind: "file" | "folder"): void;
+  onStartDrag(path: string): void;
 }) {
   const isDir = row.kind === "directory";
+  const suppressClickRef = useRef(false);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    };
+  }, []);
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    if ((event.target as HTMLElement | null)?.closest("button")) return;
+    dragCleanupRef.current?.();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      dragCleanupRef.current = null;
+    };
+    const onMove = (moveEvent: PointerEvent) => {
+      if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < DRAG_SLOP_PX) return;
+      cleanup();
+      suppressClickRef.current = true;
+      onStartDrag(row.path);
+    };
+    dragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
+  };
+
   const activate = () => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
     if (isDir) onToggle(row.path);
     else onOpenFile(row.path);
   };
@@ -50,6 +100,7 @@ const FileTreeRow = memo(function FileTreeRow({
       aria-expanded={isDir ? row.expanded : undefined}
       className={`fv-tree-row${isDir ? " is-dir" : ""}${isActive ? " is-active" : isSelected ? " is-selected" : ""}`}
       style={{ paddingLeft: `${8 + row.depth * 16}px` }}
+      onPointerDown={handlePointerDown}
       onClick={activate}
     >
       <span className="fv-tree-ico">
@@ -240,8 +291,173 @@ function handleTreeKeyNavigation(
   }
 }
 
+const SidebarHeader = memo(function SidebarHeader({
+  root,
+  homeDir,
+  recentFolders,
+  onRefresh,
+  onStartCreate,
+  onChooseFolder,
+  onOpenFolder,
+  onStartDrag,
+}: {
+  root: RootInfo;
+  homeDir: string | undefined;
+  recentFolders: readonly RecentFolderItem[];
+  onRefresh(): void;
+  onStartCreate(folder: string, kind: "file" | "folder"): void;
+  onChooseFolder(): void;
+  onOpenFolder(path: string): void;
+  onStartDrag(path: string): void;
+}) {
+  const headRef = useRef<HTMLDivElement | null>(null);
+  const rootDragCleanupRef = useRef<(() => void) | null>(null);
+  const rootSuppressClickRef = useRef(false);
+  const [folderMenuOpen, setFolderMenuOpen] = useState(false);
+
+  const otherRecentFolders = useMemo(
+    () => recentFolders.filter((item) => item.path !== root.folder).slice(0, 6),
+    [recentFolders, root.folder],
+  );
+
+  useEffect(() => {
+    if (!folderMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!headRef.current?.contains(event.target as Node)) setFolderMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFolderMenuOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [folderMenuOpen]);
+
+  useEffect(() => {
+    return () => {
+      rootDragCleanupRef.current?.();
+      rootDragCleanupRef.current = null;
+    };
+  }, []);
+
+  const handleRootPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return;
+    rootDragCleanupRef.current?.();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      rootDragCleanupRef.current = null;
+    };
+    const onMove = (moveEvent: PointerEvent) => {
+      if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < DRAG_SLOP_PX) return;
+      cleanup();
+      rootSuppressClickRef.current = true;
+      setFolderMenuOpen(false);
+      onStartDrag("");
+    };
+    rootDragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
+  };
+
+  return (
+    <div className="fv-sb-head" ref={headRef}>
+      <button
+        type="button"
+        className="fv-sb-root-btn"
+        title={`${root.folder} — Click to switch folder, or drag onto a pane`}
+        aria-expanded={folderMenuOpen}
+        aria-haspopup="menu"
+        onPointerDown={handleRootPointerDown}
+        onClick={() => {
+          if (rootSuppressClickRef.current) {
+            rootSuppressClickRef.current = false;
+            return;
+          }
+          setFolderMenuOpen((open) => !open);
+        }}
+      >
+        <span className="fv-sb-root">{root.name}</span>
+        <span className="fv-sb-root-chevron" aria-hidden="true">
+          <ChevronIcon open={true} />
+        </span>
+      </button>
+      <div className="fv-sb-actions">
+        <button type="button" className="fv-sb-btn" aria-label="Refresh files" title="Refresh" onClick={onRefresh}>
+          <RefreshIcon />
+        </button>
+        <button
+          type="button"
+          className="fv-sb-btn"
+          aria-label="New file"
+          title="New File"
+          onClick={() => onStartCreate("", "file")}
+        >
+          <FilePlusIcon size={14} />
+        </button>
+        <button
+          type="button"
+          className="fv-sb-btn"
+          aria-label="New folder"
+          title="New Folder"
+          onClick={() => onStartCreate("", "folder")}
+        >
+          <FolderPlusIcon size={14} />
+        </button>
+      </div>
+
+      {folderMenuOpen ? (
+        <div className="ui-glass ui-popup fv-menu fv-folder-menu" role="menu" aria-label="Switch folder">
+          <button
+            type="button"
+            className="fv-menu-item"
+            role="menuitem"
+            onClick={() => {
+              setFolderMenuOpen(false);
+              onChooseFolder();
+            }}
+          >
+            <span>Choose Folder…</span>
+          </button>
+          {otherRecentFolders.length > 0 ? (
+            <>
+              <div className="fv-menu-sep" />
+              <div className="fv-folder-menu-label">Recent Folders</div>
+              {otherRecentFolders.map((item) => (
+                <button
+                  key={item.path}
+                  type="button"
+                  className="fv-menu-item fv-folder-menu-item"
+                  role="menuitem"
+                  title={item.path}
+                  onClick={() => {
+                    setFolderMenuOpen(false);
+                    onOpenFolder(item.path);
+                  }}
+                >
+                  <span className="fv-folder-menu-name">{item.name}</span>
+                  <span className="fv-menu-meta">{compactParentPath(item.path, homeDir)}</span>
+                </button>
+              ))}
+            </>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+});
+
 export const FileSidebar = memo(function FileSidebar({
   root,
+  homeDir,
+  recentFolders,
   rows,
   rootState,
   selectedPath,
@@ -258,8 +474,13 @@ export const FileSidebar = memo(function FileSidebar({
   onStartCreate,
   onCommitCreate,
   onCancelCreate,
+  onChooseFolder,
+  onOpenFolder,
+  onStartDrag,
 }: {
   root: RootInfo;
+  homeDir: string | undefined;
+  recentFolders: readonly RecentFolderItem[];
   rows: readonly Row[];
   rootState: FolderState | undefined;
   selectedPath: string | undefined;
@@ -276,6 +497,9 @@ export const FileSidebar = memo(function FileSidebar({
   onStartCreate(folder: string, kind: "file" | "folder"): void;
   onCommitCreate(target: CreateTarget, name: string): void;
   onCancelCreate(): void;
+  onChooseFolder(): void;
+  onOpenFolder(path: string): void;
+  onStartDrag(path: string): void;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -354,34 +578,16 @@ export const FileSidebar = memo(function FileSidebar({
   return (
     <aside className="fv-sidebar" style={{ width: `${width}px` }} aria-label="File explorer">
       <div className="fv-sb-resize" onPointerDown={startResize} aria-hidden="true" />
-      <div className="fv-sb-head">
-        <span className="fv-sb-root" title={root.folder}>
-          {root.name}
-        </span>
-        <div className="fv-sb-actions">
-          <button type="button" className="fv-sb-btn" aria-label="Refresh files" title="Refresh" onClick={onRefresh}>
-            <RefreshIcon />
-          </button>
-          <button
-            type="button"
-            className="fv-sb-btn"
-            aria-label="New file"
-            title="New File"
-            onClick={() => onStartCreate("", "file")}
-          >
-            <FilePlusIcon size={14} />
-          </button>
-          <button
-            type="button"
-            className="fv-sb-btn"
-            aria-label="New folder"
-            title="New Folder"
-            onClick={() => onStartCreate("", "folder")}
-          >
-            <FolderPlusIcon size={14} />
-          </button>
-        </div>
-      </div>
+      <SidebarHeader
+        root={root}
+        homeDir={homeDir}
+        recentFolders={recentFolders}
+        onRefresh={onRefresh}
+        onStartCreate={onStartCreate}
+        onChooseFolder={onChooseFolder}
+        onOpenFolder={onOpenFolder}
+        onStartDrag={onStartDrag}
+      />
 
       <div
         className="fv-tree"
@@ -432,6 +638,7 @@ export const FileSidebar = memo(function FileSidebar({
                       onToggle={onToggleDir}
                       onOpenFile={onOpenFile}
                       onStartCreate={onStartCreate}
+                      onStartDrag={onStartDrag}
                     />
                   )}
                 </div>
