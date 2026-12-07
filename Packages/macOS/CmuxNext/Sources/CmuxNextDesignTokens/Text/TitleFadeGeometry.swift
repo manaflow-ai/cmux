@@ -22,6 +22,9 @@ public nonisolated struct TitleFadeGeometry: Equatable, Sendable {
     public var visibleWidth: CGFloat
     /// Padding before the first glyph that the marquee fades across.
     public var leadingPadding: CGFloat
+    /// Leading points that an overlay control covers (a workspace row's left hover pin): the title stays in place
+    /// and fades out behind it, mirroring `visibleWidth` on the trailing edge.
+    public var leadingOcclusion: CGFloat
     /// Padding after `visibleWidth` that the trailing fade may reach into.
     public var trailingPadding: CGFloat
     /// Longest trailing fade.
@@ -46,11 +49,13 @@ public nonisolated struct TitleFadeGeometry: Equatable, Sendable {
     }
 
     public init(textWidth: CGFloat, span: CGFloat, visibleWidth: CGFloat, leadingPadding: CGFloat,
-                trailingPadding: CGFloat, fadeWidth: CGFloat, restWidth: CGFloat? = nil, wordStarts: [WordStart] = []) {
+                trailingPadding: CGFloat, fadeWidth: CGFloat, restWidth: CGFloat? = nil,
+                wordStarts: [WordStart] = [], leadingOcclusion: CGFloat = 0) {
         self.textWidth = max(0, textWidth)
         self.span = max(0, span)
         self.visibleWidth = max(0, min(visibleWidth, span))
         self.leadingPadding = max(0, leadingPadding)
+        self.leadingOcclusion = max(0, min(leadingOcclusion, self.span))
         self.trailingPadding = max(0, trailingPadding)
         self.fadeWidth = max(0, fadeWidth)
         self.restWidth = max(0, min(self.span, restWidth ?? self.span))
@@ -59,6 +64,21 @@ public nonisolated struct TitleFadeGeometry: Equatable, Sendable {
 
     /// The title does not fit before `visibleWidth`.
     public var isTruncated: Bool { span > 0 && textWidth > visibleWidth + 0.5 }
+    /// A leading overlay control covers the start of the title.
+    public var isLeadingOccluded: Bool { span > 0 && leadingOcclusion > 0.5 }
+    /// The title needs its gradient mask (either clipped on the right or overlaid on the left).
+    public var needsMask: Bool { isTruncated || isLeadingOccluded }
+
+    /// Where the leading fade starts ramping from clear to opaque (everything before it stays clear).
+    public var leadingFadeStart: CGFloat { min(span, leadingOcclusion) }
+    /// Where the leading fade reaches fully opaque after an overlay control.
+    public var leadingFadeEnd: CGFloat {
+        guard isLeadingOccluded else { return 0 }
+        let clear = leadingFadeStart
+        let limit = isTruncated ? fadeStart : span
+        let ramp = min(fadeWidth, max(limit - clear, 0) * 0.5)
+        return min(limit, clear + ramp)
+    }
 
     /// Where the title must be clear: the trailing fade ends here or before.
     public var clearEdge: CGFloat { min(span, visibleWidth + trailingPadding) }
@@ -101,7 +121,11 @@ public nonisolated struct TitleFadeGeometry: Equatable, Sendable {
     /// clear, clear.
     public var maskLocations: [CGFloat] {
         let width = max(1, leadingPadding + span)
-        return [0, leadingPadding / width, (leadingPadding + fadeStart) / width, (leadingPadding + fadeEnd) / width, 1]
+        let lead0 = isLeadingOccluded ? (leadingPadding + leadingFadeStart) / width : 0
+        let lead1 = isLeadingOccluded ? (leadingPadding + leadingFadeEnd) / width : leadingPadding / width
+        let trail0 = isTruncated ? (leadingPadding + fadeStart) / width : 1
+        let trail1 = isTruncated ? (leadingPadding + fadeEnd) / width : 1
+        return [lead0, lead1, trail0, trail1, 1]
     }
 
     /// Gradient stops while the marquee has scrolled the title: as ``maskLocations``, but the glyphs that leave on the
@@ -111,6 +135,12 @@ public nonisolated struct TitleFadeGeometry: Equatable, Sendable {
     /// is bad"). The ramp never reaches past half the opaque run before ``fadeStart``.
     public var scrolledMaskLocations: [CGFloat] {
         let width = max(1, leadingPadding + span)
+        if isLeadingOccluded {
+            let lead0 = (leadingPadding + leadingFadeStart) / width
+            let ramp = max(leadingFadeEnd - leadingFadeStart, min(fadeWidth, max(fadeStart - leadingFadeStart, 0) * 0.5))
+            let lead1 = min(leadingPadding + fadeStart, leadingPadding + leadingFadeStart + ramp) / width
+            return [lead0, lead1, (leadingPadding + fadeStart) / width, (leadingPadding + fadeEnd) / width, 1]
+        }
         let ramp = min(max(leadingPadding, fadeWidth), leadingPadding + fadeStart * 0.5)
         return [0, max(leadingPadding, ramp) / width, (leadingPadding + fadeStart) / width, (leadingPadding + fadeEnd) / width, 1]
     }

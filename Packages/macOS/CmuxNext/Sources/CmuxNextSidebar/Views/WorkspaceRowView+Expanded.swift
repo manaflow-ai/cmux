@@ -55,13 +55,15 @@ extension WorkspaceRowView {
         return columns.trailingEdge(before: timeLabel.frame)
     }
 
-    /// Hover pin on the LEFT side of the row (frees the right side for snooze/settle/done actions; aligns with #73048).
+    /// Hover pin overlays the LEFT edge of the row with a smooth fade-in (no layout shift; aligns with #73048).
     func layoutPin(columns: SidebarColumns, showMore: Bool, centerY: CGFloat, control: CGFloat, fades: Bool) -> Bool {
         let pinned = showMore ? isPinned?() : nil
-        setHoverShown(pinSlot, pinned != nil, fades: fades)
+        if pinned != nil {
+            pinSlot.frame = SidebarStyle.leadingPinFrame(columns: columns, centerY: centerY, control: control, scale: window?.backingScaleFactor ?? 2)
+        }
+        setHoverShown(pinSlot, pinned != nil, fades: fades, token: .hoverReveal)
         guard let pinned else { return false }
         pinSlot.made.map { applyPin($0, pinned: pinned) }
-        pinSlot.frame = SidebarStyle.leadingPinFrame(columns: columns, centerY: centerY, control: control, scale: window?.backingScaleFactor ?? 2)
         return true
     }
 

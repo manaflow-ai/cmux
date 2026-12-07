@@ -44,6 +44,7 @@ extension WorkspaceRowView {
         // realization into a main-thread hitch, so those wait for real hover.
         let list = superview as? SidebarListView
         let suppressEffects = list?.hoverFollowsScroll == true || list?.suppressHoverEffects == true
+        fadesNextPin = isHovered && !renaming && !isPlaceholderRow && !suppressEffects
         guard isHovered, !renaming, !isPlaceholderRow, !suppressEffects else {
             marqueeOnLayout = false
             title.stopMarquee()
@@ -102,7 +103,8 @@ extension WorkspaceRowView {
             // Every row's title, named or not ("workspace-1", "~"), reads in the same ink (Lucas 2026-11-12).
             title.textColor = SidebarStyle.nameInk(.title, archived: isArchived)
             let pinCoversLeading = pinSlot.made.map { !$0.isHidden && $0.alphaValue > 0.01 } == true
-            icon.alphaValue = pinCoversLeading ? 0 : (isArchived ? SidebarStyle.archivedAlpha : 1) * SidebarStyle.glyphOpacity
+            let iconAlpha = pinCoversLeading ? 0 : (isArchived ? SidebarStyle.archivedAlpha : 1) * SidebarStyle.glyphOpacity
+            if abs(icon.alphaValue - iconAlpha) > 0.001 { icon.alphaValue = iconAlpha }
             // A detail line is the Codex sidebar's `text-tertiary` (#39956): quieter than the title by a full step.
             // Archived (archiving-DESIGN.md): the title drops to the detail ink, no opacity of its own (Leo 2026-10-27).
             [subtitle, timeLabel, metaLabel, tabCount].forEach { $0.setColor(SidebarStyle.TextInk.tertiary.color) }
@@ -137,10 +139,8 @@ extension WorkspaceRowView {
         let b = NSRect(x: full.minX, y: full.minY, width: full.width, height: full.height - statusHeight)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        // Entering a row should reveal its controls immediately. Keep the
-        // short fade only for clearing them as the pointer leaves.
-        let fades = fadesNextHover && !isHovered
-        defer { fadesNextHover = false; CATransaction.commit() }
+        let fades = fadesNextHover && !isHovered, pinFades = fadesNextPin && isHovered
+        defer { (fadesNextHover, fadesNextPin) = (false, false); CATransaction.commit() }
 
         // A group member's content starts where an ungrouped row's does: no indent for the group
         // (Leo 2026-10-21); the members' line is one layer per group beside the rows
@@ -272,9 +272,9 @@ extension WorkspaceRowView {
         (closeSlot.frame, moreSlot.frame) = (closeFrame, moreFrame)
         // The pill gives way to the hover controls as the column's mark does; they keep their slots.
         if let pillView = agentPillView { fadeOpacity(pillView, to: showsPill && (showClose || showMore) ? 0 : 1, fades: fades) }
-        let showsLeadingPin = layoutPin(columns: columns, showMore: showMore, centerY: moreFrame.midY, control: control, fades: controlFades)
-        let restIconAlpha = (isArchived ? SidebarStyle.archivedAlpha : 1) * SidebarStyle.glyphOpacity
-        fadeOpacity(icon, to: showsLeadingPin ? 0 : restIconAlpha, fades: controlFades)
+        let showsLeadingPin = layoutPin(columns: columns, showMore: showMore, centerY: moreFrame.midY, control: control, fades: pinFades || controlFades)
+        fadeOpacity(icon, to: showsLeadingPin ? 0 : (isArchived ? SidebarStyle.archivedAlpha : 1) * SidebarStyle.glyphOpacity,
+                    fades: pinFades || controlFades, token: pinFades ? .hoverReveal : .hover)
         let overlayStart = [showClose ? closeFrame.minX : nil, showMore ? moreFrame.minX : nil].compactMap { $0 }.min()
         let shownControls = [showClose ? closeFrame : nil, showMore ? moreFrame : nil, showsLeadingPin ? pinSlot.frame : nil].compactMap { $0 }
         let ind = SidebarStyle.indicatorSize
@@ -308,11 +308,7 @@ extension WorkspaceRowView {
             trailing = columns.trailingEdge(before: presenceDots.frame)
         }
 
-        // Without an icon the title starts on lead; with one (or a left rail's kept dot slot), on the text column
-        // (`workspaceTitleX`).
-        // A leading status or leading hover pin reserves the icon column so the title never collides with it.
-        let reservesLeading = statusLeads || showsLeadingPin
-        var textX = SidebarStyle.workspaceTitleX(icon: iconKind, treeDepth: treeDepth, reservesIconSlot: reservesLeading)
+        var textX = SidebarStyle.workspaceTitleX(icon: iconKind, treeDepth: treeDepth, reservesIconSlot: statusLeads)
         if !agentMark.isHidden && agentMarkVariant == .besideTitle {
             agentMark.frame = NSRect(x: textX + Self.labelInset, y: cy - ind / 2, width: ind, height: ind)
             textX = SidebarStyle.titleXAfterLeadingMark(textX)
@@ -328,8 +324,7 @@ extension WorkspaceRowView {
         // The marquee fades glyphs out across the padding left of them.
         let inset = Self.labelInset
         let fadeStart = side > 0 ? icon.frame.maxX : columns.lead
-        // A leading status mark or leading pin owns its slot: the marquee fades out after it, never across it.
-        title.leadingPadding = textX + inset - (reservesLeading ? max(fadeStart, leading + columns.iconBox) : fadeStart)
+        title.leadingPadding = textX + inset - (statusLeads ? max(fadeStart, leading + columns.iconBox) : fadeStart)
         title.fadeWidth = SidebarStyle.titleFadeWidth
         let titleWidth = max(0, textW - inset) // draws at its edge, so it runs to `trailing`
         layoutTextLines(x: textX, inset: inset, titleWidth: titleWidth, width: textW, head: b, top: top, title: th, line: sh)
@@ -345,11 +340,15 @@ extension WorkspaceRowView {
         let driveStart = driveIndicator.isHidden ? nil : driveIndicator.frame.minX
         // The text and marks give way to the controls and to the drive button beside them.
         let coverStart = overlayStart.map { min($0, driveStart ?? $0) }
+        let pinLead = showsLeadingPin ? max(0, pinSlot.frame.maxX - title.frame.minX) : 0
+        title.setLeadingOcclusion(pinLead, animated: pinFades || fades, token: .hoverReveal)
         title.setTrailingOcclusion(coverStart.map { max(0, title.frame.maxX - ($0 - Metrics.space1)) } ?? 0, animated: fades)
         updateCalmTitleTip()
         startMarqueeAfterLayout()
         subtitle.wantsLayer = true
-        subtitle.setTrailingFade(occlusion: coverStart.map { max(0, subtitle.frame.maxX - ($0 - Metrics.space1)) } ?? 0, fade: fade, animated: fades)
+        let subPinLead = showsLeadingPin && !subtitle.isHidden && pinSlot.frame.intersects(subtitle.frame) ? max(0, pinSlot.frame.maxX - subtitle.frame.minX) : 0
+        subtitle.setTrailingFade(occlusion: coverStart.map { max(0, subtitle.frame.maxX - ($0 - Metrics.space1)) } ?? 0, fade: fade,
+                                 animated: (subPinLead > 0 && pinFades) || fades, leadingOcclusion: subPinLead, token: subPinLead > 0 && pinFades ? .hoverReveal : .hover)
         // The hovered controls replace every trailing mark, in every case (Leo 2026-11-22: "in all cases, the hovered
         // buttons should just replace the other ones"): while the ✕, the ⋮ or the pin shows, the dot, the spinner, the
         // status stack, the counts and the time hide in place (no layout shift). Only what a person
@@ -365,7 +364,8 @@ extension WorkspaceRowView {
             let covered = mark === columnMark?.view ? markGivesWay || controlsShow
                 : (controlsShow && !keepsPlace) || (status && coverStart != nil) || coverStart.map { mark.frame.maxX > $0 - Metrics.space1 } == true
             let underControl = Self.covers(shownControls, mark)
-            fadeOpacity(mark, to: covered || underControl ? 0 : 1, fades: fades)
+            let leadPinFade = mark === leadingMark && showsLeadingPin && pinFades
+            fadeOpacity(mark, to: covered || underControl ? 0 : 1, fades: leadPinFade || fades, token: leadPinFade ? .hoverReveal : .hover)
         }
         giveWayToControls(shownControls, fades: fades)
         // Whatever the rules above left drawn, no two icons share a box: the ✕, the ⋮, the pin, the tree chevron, the

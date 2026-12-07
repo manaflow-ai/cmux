@@ -56,15 +56,17 @@ import Testing
         defer { pins.harness.close() }
         let id = SidebarHomePinnedDragHarness.loose[0]
         let rest = try pins.row(id, hovered: false)
+        let restTitleFrame = rest.title.frame
         #expect(!Self.shows(rest.pinSlot.made), "an unpinned row draws a pin at rest")
         let row = try pins.row(id, hovered: true)
         #expect(Self.shows(row.pinButton), "an unpinned row offers no pin on hover")
         #expect(row.pinButton.label == CmuxNextSidebar.Strings.pinWorkspace, "the hover pin reads \(row.pinButton.label)")
         #expect(row.pinButton.accessibilityPerformPress(), "the hover pin did not press")
         #expect(pins.toggled == [id], "the hover pin ran \(pins.toggled), not Pin Workspace on \(id.rawValue)")
-        // Pin sits on the LEFT side of the row, clear of the title, freeing the right side for trailing actions.
+        // Pin overlays on the LEFT side of the row with ZERO layout shift; on a text-only row the title fades under it.
+        #expect(row.title.frame == restTitleFrame, "hovering a text-only row shifted its title from \(restTitleFrame) to \(row.title.frame)")
         #expect(row.pinButton.frame.midX < row.bounds.midX, "the pin \(row.pinButton.frame) is not on the left of \(row.bounds)")
-        #expect(row.pinButton.frame.maxX <= row.title.frame.minX + 0.5, "the left pin overlaps the title")
+        #expect(row.title.leadingOcclusion > 0, "a text-only row's title did not fade behind the overlay left pin")
         #expect(row.pinButton.frame.maxX <= row.moreButton.frame.minX + 0.5, "the pin overlaps the more button")
         #expect(!row.pinButton.frame.intersects(row.closeButton.frame), "the pin overlaps the close")
     }
@@ -89,6 +91,35 @@ import Testing
         #expect(hovered.pinButton.frame.midX < hovered.bounds.midX, "the pin is not on the left")
         #expect(hovered.icon.alphaValue < 0.01, "the leading icon still draws under the left pin")
         #expect(hovered.title.frame == restTitleFrame, "an icon row's title shifted on hover")
+        #expect(hovered.title.leadingOcclusion == 0, "an icon row's title should not need leading occlusion")
+        #expect(hovered.pinButton.frame.maxX <= hovered.title.frame.minX + 0.5, "the left pin overlaps an icon row's title")
+    }
+
+    @Test(.enabled("a window with no screen applies animations at once") { !NSScreen.screens.isEmpty })
+    func leftPinFadesInSmoothlyOnHoverWithoutMovingTitle() throws {
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
+        let pins = Pins(pinned: [])
+        defer { pins.harness.close() }
+        pins.harness.window.orderFrontRegardless()
+        try #require(pins.harness.window.screen != nil)
+        let id = SidebarHomePinnedDragHarness.loose[0]
+        let row = try pins.row(id, hovered: false)
+        let restTitleFrame = row.title.frame
+        row.isHovered = true
+        row.layoutSubtreeIfNeeded()
+        row.displayIfNeeded()
+        #expect(row.title.frame == restTitleFrame, "hover shifted the row's title")
+        #expect(row.pinButton.layer?.animation(forKey: "opacity") != nil, "the left pin snapped instead of fading in smoothly")
+        #expect(row.closeButton.layer?.animation(forKey: "opacity") == nil, "trailing close should remain immediate")
+        #expect(row.moreButton.layer?.animation(forKey: "opacity") == nil, "trailing menu should remain immediate")
+        // Reduce Motion disables the fade-in animation.
+        row.isHovered = false
+        row.layoutSubtreeIfNeeded()
+        Motion.reduceMotionOverride = true
+        row.isHovered = true
+        row.layoutSubtreeIfNeeded()
+        #expect(row.pinButton.layer?.animation(forKey: "opacity") == nil, "Reduce Motion should skip the left pin fade-in")
     }
 
     @Test func aPinnedRowOffersUnpinOnHover() throws {

@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 
 /// A row control that is made the first time it shows (REOPEN-F7). A workspace row used to make its five hover and
 /// content controls (close, more, Unpin, tree fold, audio) with the row and keep them hidden. That is 140 views and
@@ -37,11 +38,12 @@ final class RowControlSlot<Host: NSView, Control: NSView> {
 extension WorkspaceRowView {
     /// `setHoverPainted` for a control that exists only once it has shown: showing makes it, clearing one never made
     /// does nothing. A made control stays in the tree; a hover changes its opacity only (HOVER COMMIT).
-    func setHoverShown<Control: NSView>(_ slot: RowControlSlot<WorkspaceRowView, Control>, _ shown: Bool, fades: Bool) {
+    func setHoverShown<Control: NSView>(_ slot: RowControlSlot<WorkspaceRowView, Control>, _ shown: Bool,
+                                        fades: Bool, token: MotionFade = .hover) {
         if shown {
-            setHoverPainted(slot.control(in: self), true, fades: fades)
+            setHoverPainted(slot.control(in: self), true, fades: fades, token: token)
         } else if let made = slot.made {
-            setHoverPainted(made, false, fades: fades)
+            setHoverPainted(made, false, fades: fades, token: token)
         }
     }
 }

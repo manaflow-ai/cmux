@@ -189,6 +189,7 @@ class SidebarRowView: NSView {
         // A recycled row shows its new content's fill at once.
         fadesNextFill = false
         fadesNextHover = false
+        fadesNextPin = false
         // A row parked mid-move does not finish that move when it comes back (cx-bqm6).
         layer?.removeAllAnimations()
         clipsToBounds = false
@@ -223,6 +224,7 @@ class SidebarRowView: NSView {
         // leaves the old row's buttons behind (Leo 2026-10-20: no exit delay on hover-out).
         fadesNextFill = !isHovered
         fadesNextHover = false
+        fadesNextPin = false
         needsDisplay = true
     }
 
@@ -232,6 +234,7 @@ class SidebarRowView: NSView {
         isHovered = false
         fadesNextFill = false
         fadesNextHover = false
+        fadesNextPin = false
         needsDisplay = true
         needsLayout = true
     }
@@ -242,6 +245,8 @@ class SidebarRowView: NSView {
     /// The next layout came from hover: the row's hover controls reveal or
     /// clear in place (the row's `layout()` clears it).
     var fadesNextHover = false
+    /// The next layout came from a real hover entry: the leading pin overlays in with a smooth fade-in.
+    var fadesNextPin = false
 
     /// Paints `color` on the row's backing layer, fading when hover changed
     /// it. Call from `updateLayer()` inside the theme scope.

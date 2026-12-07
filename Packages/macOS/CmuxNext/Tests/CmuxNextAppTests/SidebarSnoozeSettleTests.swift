@@ -234,9 +234,8 @@ struct SidebarSnoozeSettleTests {
             id: "chat-menu", name: "chat-menu", title: "Ship menu fix", peer: nil, parent: nil,
             state: .idle, since: Date().addingTimeInterval(-60), error: nil, unread: false, project: "cmux"
         )
-        let chats = AgentPriorityChats(marks: AgentPriorityMarks(defaults: nil), stores: [store], checksFailing: { _ in false })
-        let registry = ActionRegistry()
-        registry.register(ActionDescriptor(id: SidebarPriorityRowActions.snooze, title: "Snooze", category: .sidebar))
+        let chats = AgentPriorityChats(marks: AgentPriorityMarks(defaults: nil), stores: [store], checksFailing: { _ in false }, archive: { _, _ in })
+        let registry = ActionRegistry(catalog: ActionCatalog.all)
         SidebarPriorityRowActions(chats: chats).bind(into: registry)
         let target = SidebarPriorityRowActions.target("chat-menu")
         let menu = NSMenu()
