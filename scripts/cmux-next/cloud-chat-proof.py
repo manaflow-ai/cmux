@@ -182,10 +182,10 @@ ADDED_CONNECTIONS: list[dict] = []
 VM_TOKEN_CREATED = False
 
 
-# A Claude chat's `--login` only: Codex never takes it (`none` would leave it signed out; its login is the Mac's broker).
-# The Rust `cmux cloud start-chat` has no --login (run 45643863592: unexpected argument "--login"): the start-chat
-# --help probe below drops it for that CLI, and an older app's CLI that still lists it gets it.
-START_LOGIN = ("--login", args.login) if args.login and claude_chat(args.agent) else ()
+# `--login` goes to no start any more: Cloud v2's start-chat (#75040) has no such word and copies no login from the
+# Mac (its machines' agents run on the Cloud model route, or on the model stub), so --login is accepted and recorded
+# as not sent.
+START_LOGIN = ()
 # --grant-claude-login: the launched app's own cmux.json (0600), removed with its folder when the run ends. It holds
 # the consent a Release build's claude chat on the account's own machine waits for (CloudLoginCopyConsentSetting:
 # only the file can say yes; `settings set` asks a person on screen, which CI has not). Never the shared
@@ -649,7 +649,9 @@ def kill_command(machine: str, *, cleanup: bool = False) -> tuple[int, str, str]
 
 def kill_failure(code: int, out: str, err: str) -> dict:
     """What a failed kill said: its error object's code and message, and its raw stdout and stderr."""
-    return {"stderr": failure_text(err, out) or "kill-machine returned no JSON error",
+    # Only a JSON error is its cause here: failure_text's plain-text fallback would keep the kill's last stderr line,
+    # which run 41867887577's kept only in "raw", cut and scanned.
+    return {"stderr": (failure_text(err, out) if error_object(err, out) else "") or "kill-machine returned no JSON error",
             "raw": {"exit": code, "stdout": raw_output(out), "stderr": raw_output(err)}}
 
 
@@ -708,13 +710,37 @@ BRIDGE_ENV = {key: value for key, value in ENV.items()
                              "CMUX_CLOUD_V2_CREDENTIALS_COMMAND", "CMUX_CLOUD_V2_TOKEN", "CMUX_CLOUD_V2_URL")}
 BRIDGE_ENV.update({"CMUX_CLOUD_V2_TOKEN_COMMAND": json.dumps([CLI, "--json", "auth", "token"]),
                    "CMUX_CLOUD_V2_GITHUB_LOGIN": "off", "CMUX_CLOUD_V2_GIT_IDENTITY": "off"})
+# Cloud v2 is mounted on the selected backend's API (`<api origin>/v1/cloud/v2`, CloudAccountAPI.mount), the address the
+# app hands its own bridge; with no CMUX_CLOUD_V2_URL the bridge asks a control plane on this computer (ECONNREFUSED).
+if args.expected_api_origin:
+    BRIDGE_ENV["CMUX_CLOUD_V2_URL"] = args.expected_api_origin.rstrip("/") + "/v1/cloud/v2"
+
+
+def bridge_refusal(out: str, err: str) -> tuple[str, str]:
+    """A bridge refusal is JSON on stdout: `{"error": MESSAGE, "code": CODE}` (cli-cloud.ts refusalOf, what the NIGHTLY
+    answers), or `{"ok": false, "error": {code, message}}` (cloud-ts/apps/cli). It moves to stderr's last line as
+    `{code, message}`, where error_object and failure_text read a CLI's error."""
+    try:
+        answer = json.loads(out) if out.strip().startswith("{") else {}
+    except json.JSONDecodeError:
+        return out, err
+    if not isinstance(answer, dict):
+        return out, err
+    error = answer.get("error")
+    if isinstance(error, dict) and answer.get("ok") is False:
+        refusal = {"code": error.get("code"), "message": error.get("message"), "details": error.get("details")}
+    elif isinstance(error, str) and isinstance(answer.get("code"), str):
+        refusal = {"code": answer["code"], "message": error, "details": answer.get("details")}
+    else:
+        return out, err
+    return "", f"{err.rstrip()}\n{json.dumps(refusal)}".lstrip()
 
 
 def bridge(*words: str, timeout: int = 120) -> tuple[int, str, str]:
     try:
         done = subprocess.run([BRIDGE, "cloud", *words], env=BRIDGE_ENV, capture_output=True, text=True,
                               timeout=timeout)
-        return done.returncode, done.stdout, done.stderr
+        return (done.returncode, *bridge_refusal(done.stdout, done.stderr))
     except subprocess.TimeoutExpired:
         return 124, "", f"timed out after {timeout}s"
     except OSError as err:
