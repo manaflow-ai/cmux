@@ -818,8 +818,19 @@ request_tree_fallback() {
   [[ "$bound" =~ ^[0-9]+$ ]] || { echo "error: NIGHTLY_NEXT_TREE_FALLBACK_MINUTES must be whole minutes" >&2; return 1; }
   landed="$(git show -s --format=%ct "$sha" 2>/dev/null)" && [[ "$landed" =~ ^[0-9]+$ ]] || return 1
   age=$(( ($(date +%s) - landed) / 60 ))
-  if (( age < bound )); then
-    echo "not requesting ${sha:0:12} on an older tree yet: it landed ${age} min ago (NIGHTLY_NEXT_TREE_FALLBACK_MINUTES ${bound})"
+  # The bound is how long the NIGHTLY has waited, not how old this commit is: under a landing storm the tick asks
+  # the tip, which always landed minutes ago, so a bound on the tip's own age never fired. 2026-12-07 02:31-07:27Z
+  #: every cmux-tui-artifacts run was cancelled by the next push, ticks refused
+  # each tip with "landed 3 min ago", and 149 commits waited 215 min above nightly-next. The oldest commit above
+  # nightly-next (or the published tag) sets the wait; a history too shallow to read it keeps the tip's own age.
+  local base="${promoted:-$published}" oldest oldest_at waited="$age"
+  if [[ -n "$base" ]] && oldest="$(git rev-list --first-parent --reverse "$base..$sha" 2>/dev/null | head -1)" \
+      && [[ -n "$oldest" ]] && oldest_at="$(git show -s --format=%ct "$oldest" 2>/dev/null)" && [[ "$oldest_at" =~ ^[0-9]+$ ]]; then
+    waited=$(( ($(date +%s) - oldest_at) / 60 ))
+    (( waited > age )) || waited="$age"
+  fi
+  if (( waited < bound )); then
+    echo "not requesting ${sha:0:12} on an older tree yet: it landed ${age} min ago and the oldest commit above nightly-next ${waited} min ago (NIGHTLY_NEXT_TREE_FALLBACK_MINUTES ${bound})"
     return 1
   fi
   workflow="$(git show "$sha:.github/workflows/nightly.yml" 2>/dev/null)" || return 1
@@ -837,7 +848,7 @@ request_tree_fallback() {
     echo "not requesting ${sha:0:12} on an older tree: the newest commit with a published tree, ${src:0:12}, is already in the published app"
     return 1
   fi
-  echo "${sha:0:12}: its own tree is unpublished ${age} min after it landed; its nightly builds ${src:0:12}, the newest commit with a published tree (RFD 0021, NIGHTLY_NEXT_TREE_FALLBACK)"
+  echo "${sha:0:12}: its own tree is unpublished ${age} min after it landed (the NIGHTLY has waited ${waited} min); its nightly builds ${src:0:12}, the newest commit with a published tree (RFD 0021, NIGHTLY_NEXT_TREE_FALLBACK)"
   tree_fallback_request="$sha"
   local rc=0
   request "$sha" || rc=$?

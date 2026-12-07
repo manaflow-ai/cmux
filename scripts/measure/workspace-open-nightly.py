@@ -60,19 +60,37 @@ def source_commit(embedded):
     return resolved.stdout.strip() if resolved.returncode == 0 else embedded
 
 
-def fixture_session(binary, env, rows):
-    env = {key: env[key] for key in ("ACPMUX_HOME", "ACPMUX_SOCKET", "HOME", "PATH", "USER", "TMPDIR") if key in env}
-    env["ACPMUX_LOGIN_ENV"] = "0"
-    result = subprocess.run([binary, "new", "--no-parent", "--json", "-d", "-m", bm.FAKE_AGENT_ID, "turn: 1"],
-                            env=env, text=True, capture_output=True, timeout=30, check=True)
-    session = json.loads(result.stdout)["sessionId"]
-    subprocess.run([binary, "wait", session, "--timeout", "30"], env=env,
-                   capture_output=True, timeout=35, check=True)
+def fixture_cli(command, env, source, *args, timeout=35):
+    try:
+        result = subprocess.run([*command, *args], env=env, text=True, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        stderr = (error.stderr or b"").decode("utf-8", "replace").strip()[-2000:]
+        raise RuntimeError(f"{source}: {command[0]} {args[0]} timed out after {timeout}s. {stderr}") from None
+    if result.returncode:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(f"{source}: {command[0]} {args[0]} exited {result.returncode}. {detail[-2000:]}")
+    return result.stdout
+
+
+def local_fixture(chats, index, source, expected_socket=None):
+    # FakeChats retries the app's other daemon sockets when Chief's daemon lacks the harness.
+    try:
+        session = chats.new_session(index)
+    except subprocess.TimeoutExpired as error:
+        stderr = (error.stderr or b"").decode("utf-8", "replace").strip()[-2000:]
+        raise RuntimeError(f"{source}: local fixture {index} timed out. {stderr}") from None
+    if session is None:
+        raise RuntimeError(f"{source}: local fixture {index} could not start. See the acp new error above.")
+    if expected_socket and chats.env["ACPMUX_SOCKET"] != expected_socket:
+        raise RuntimeError(f"{source}: the app fixture daemon changed during setup")
+    return session
+
+
+def seed_history(command, env, source, session, rows):
+    fixture_cli(command, env, source, "wait", session, "--timeout", "30")
     for offset in range(0, rows, ROWS_PER_TURN):
         prompt = f"rows: {min(rows - offset, ROWS_PER_TURN)}"
-        subprocess.run([binary, "send", "--wait", "--quiet", "--timeout", "30", session, prompt],
-                       env=env, capture_output=True, timeout=35, check=True)
-    return session
+        fixture_cli(command, env, source, "send", "--wait", "--quiet", "--timeout", "30", session, prompt)
 
 
 def action(app, operation, **params):
@@ -240,13 +258,10 @@ def stream_latest(socket, sessions):
     return latest
 
 
-def send_streams(binary, env, sessions, seconds):
-    env = {key: env[key] for key in ("ACPMUX_HOME", "ACPMUX_SOCKET", "HOME", "PATH", "USER", "TMPDIR") if key in env}
-    env["ACPMUX_LOGIN_ENV"] = "0"
+def send_streams(command, env, source, sessions, seconds):
     prompt = f"live: {seconds} {STREAM_CHUNKS_PER_SECOND} 0"
     for session in sessions:
-        subprocess.run([binary, "send", "--no-wait", session, prompt], env=env, text=True, capture_output=True,
-                       timeout=15, check=True)
+        fixture_cli(command, env, source, "send", "--no-wait", session, prompt, timeout=15)
 
 
 def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming=0, *,
@@ -255,7 +270,6 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
     app = bm.App(str(bundle), str(socket))
     fixture = str(NEXT_SCRIPTS / "chat_open_agent.py")
     local = bm.FakeChats(app, str(bundle), fixture)
-    local_socket = local.env["ACPMUX_SOCKET"]
     # Seed these before opening the target so fixture work is outside the measured windows.
     load.PEER = f"workspace-open-bench-{uuid.uuid4().hex[:8]}"
     report = {"build": info["CFBundleVersion"], "commit": source_commit(info["CMUXCommit"]),
@@ -265,18 +279,37 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
               "target_fixture": {"chat_panes": 1, "seeded_history_rows": rows}}
     if artifact_digest:
         report.update(commit=expected_source, artifact_sha256=artifact_digest)
+    source = report["commit"]
+    binary = load.bundled_acpmux(str(bundle))
+    local_command = [app.cli_path, "acp"]
+    report["acpmux_version"] = fixture_cli([binary], local.env, source, "--version", timeout=15).strip()
+    print(f"workspace-open source={source} build={report['build']} {report['acpmux_version']}", flush=True)
     with tempfile.TemporaryDirectory(prefix="wsopen-") as scratch:
         peer = load.PeerDaemon(str(bundle), scratch, fixture)
         attempted_connect = False
         try:
             peer.start()
-            binary = load.bundled_acpmux(str(bundle))
-            sessions = [(fixture_session(binary, local.env, rows), fixture_session(peer.binary, peer.env, rows))
-                        for _ in range(pairs)]
+            sessions = []
+            local_socket = None
+            peer_command = [peer.binary]
+            for index in range(1, pairs + 1):
+                local_session = local_fixture(local, index, source, local_socket)
+                local_socket = local.env["ACPMUX_SOCKET"]
+                seed_history(local_command, local.env, source, local_session, rows)
+                made = fixture_cli(peer_command, peer.env, source, "new", "--json", "-d", "-m",
+                                   bm.FAKE_AGENT_ID, "turn: 1")
+                remote_session = json.loads(made)["sessionId"]
+                seed_history(peer_command, peer.env, source, remote_session, rows)
+                sessions.append((local_session, remote_session))
             if not cold_peer:
                 attempted_connect = True
                 report["peer_setup"] = connect_peer(local_socket, peer.entry)
-            background = [fixture_session(binary, local.env, 0) for _ in range(workspace_fill)]
+            # Use the selected daemon for the rest of the run. A second socket could not own this peer link.
+            background = []
+            for index in range(pairs + 1, pairs + workspace_fill + 1):
+                session = local_fixture(local, index, source, local_socket)
+                seed_history(local_command, local.env, source, session, 0)
+                background.append(session)
             background_workspaces = [open_chat_workspace(app, session, f"Background benchmark chat {index}")
                                      for index, session in enumerate(background, 1)]
             if not cold_peer:
@@ -324,7 +357,7 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                         before_send = stream_latest(local_socket, live_sessions)
                         stream_seconds = 4 * pairs * timeout + (150 if relaunch_app else 60)
                         stream_deadline = time.monotonic() + stream_seconds
-                        send_streams(binary, local.env, live_sessions, stream_seconds)
+                        send_streams(local_command, local.env, source, live_sessions, stream_seconds)
                         settled = time.monotonic() + 12
                         while True:
                             earlier = stream_latest(local_socket, live_sessions)
