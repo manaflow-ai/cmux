@@ -554,5 +554,32 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn(step, names)
 
 
+
+class OverloadedHostTests(unittest.TestCase):
+    """NIGHTLY_NEXT_SIGNER_LOAD: a signer whose load is over its cores goes after every other one."""
+
+    def load(self, minutes_ago=5, **hosts):
+        generated = (NOW - dt.timedelta(minutes=minutes_ago)).isoformat().replace("+00:00", "Z")
+        return json.dumps({"generated_at": generated, "hosts": hosts})
+
+    def test_load_over_cores_is_overloaded(self):
+        raw = self.load(cmux15={"load1": 105, "cores": 30}, ultra1={"load1": 3, "cores": 30})
+        self.assertEqual(pick_mod.overloaded_hosts(raw, NOW), {"cmux15"})
+
+    def test_a_stale_or_malformed_reading_demotes_nothing(self):
+        for raw in (self.load(minutes_ago=31, cmux15={"load1": 105, "cores": 30}), "", "{", "[]",
+                    json.dumps({"hosts": {"cmux15": {"load1": 105, "cores": 30}}})):
+            with self.subTest(raw=raw):
+                self.assertEqual(pick_mod.overloaded_hosts(raw, NOW), frozenset())
+
+    def test_the_pick_takes_the_quiet_host_over_the_overloaded_one(self):
+        first, second = pick_mod.DEFAULT_HOSTS
+        host, _, why = pick_mod.pick(fleet(), [], {first})
+        self.assertEqual(host, second, why)
+
+    def test_the_workflow_passes_the_variable_to_the_pick(self):
+        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("NIGHTLY_NEXT_SIGNER_LOAD: ${{ vars.NIGHTLY_NEXT_SIGNER_LOAD }}", text)
+
 if __name__ == "__main__":
     unittest.main()

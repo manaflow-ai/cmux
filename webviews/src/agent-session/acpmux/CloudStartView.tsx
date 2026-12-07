@@ -42,6 +42,14 @@ import { useCloudPlanSubscribe, type CloudPlanSubscribeStore } from "./cloudPlan
 import { CloudLimitActions } from "./CloudLimitActions";
 import type { CloudLimitHandlers } from "./cloudLimitHandlers";
 import { useGitHubPicker, type GitHubPickerStore, gitHubPickerStore, githubFullName } from "./githubRepos";
+import { GitHubCloudSetupCard } from "./GitHubCloudSetupCard";
+import {
+  applyGitHubCloudSetupChoice,
+  githubCloudSetupStateFromStatus,
+  shouldShowGitHubCloudSetup,
+  type GitHubCloudSetupChoice,
+  type GitHubCloudSetupState,
+} from "./githubCloudSetup";
 import "./cloudStart.css";
 import { type ChecklistStep, type QuietStage, quietStage, startupChecklist, stageClock } from "./cloudStartViewModel";
 import { CLOUD_SIGN_IN_ANSWERS } from "./cloudSignIn";
@@ -526,14 +534,24 @@ function ConnectGitHubAction({
   store,
   repository,
   onConnected,
+  githubSetup,
+  onGitHubSetupChoice,
 }: {
   store?: GitHubPickerStore;
   repository?: string;
   onConnected?: () => void;
+  githubSetup?: GitHubCloudSetupState;
+  onGitHubSetupChoice?: (choice: GitHubCloudSetupChoice) => void;
 }) {
   const t = useT();
   const picker = store ?? gitHubPickerStore();
   const github = useGitHubPicker(picker);
+  const [localSetup, setLocalSetup] = useState<GitHubCloudSetupState | undefined>(githubSetup);
+  const [prevPropSetup, setPrevPropSetup] = useState<GitHubCloudSetupState | undefined>(githubSetup);
+  if (githubSetup !== prevPropSetup) {
+    setPrevPropSetup(githubSetup);
+    setLocalSetup(githubSetup);
+  }
   const waiting = useRef<(() => void) | undefined>(undefined);
   const retry = useRef(onConnected);
   useEffect(() => {
@@ -560,6 +578,32 @@ function ConnectGitHubAction({
         });
     });
   };
+  const setupState = localSetup ?? githubCloudSetupStateFromStatus(github.state.status);
+  if (shouldShowGitHubCloudSetup(setupState)) {
+    const choose = (choice: GitHubCloudSetupChoice) => {
+      if (localSetup) setLocalSetup(applyGitHubCloudSetupChoice(localSetup, choice));
+      onGitHubSetupChoice?.(choice);
+      if (choice === "app") {
+        void picker.setAuthMode("app", undefined, { triggerConnect: false });
+        connect();
+      } else if (choice === "local") {
+        void picker.setAuthMode("local").then(() => {
+          if (mounted.current) retry.current?.();
+        });
+      } else {
+        void picker.setAuthMode("none");
+      }
+    };
+    return (
+      <GitHubCloudSetupCard
+        {...(setupState.localAccount ? { localAccount: setupState.localAccount } : {})}
+        {...(github.state.connectError ? { error: github.state.connectError } : {})}
+        onChooseApp={() => choose("app")}
+        onChooseLocal={() => choose("local")}
+        onSkip={() => choose("none")}
+      />
+    );
+  }
   return (
     <>
       <button
@@ -662,6 +706,8 @@ export function CloudStartView({
   onSetUpDismiss,
   onOpenNewCloudChat,
   githubStore,
+  githubSetup,
+  onGitHubSetupChoice,
   planStore,
   limitHandlers,
   onReviewConsent = () => cloudInference.reviewForStart(),
@@ -700,6 +746,10 @@ export function CloudStartView({
   onOpenNewCloudChat?: () => void;
   /// The GitHub connection Connect GitHub uses (`seed.needs_github`); the page's own when absent (galleries and tests pass theirs).
   githubStore?: GitHubPickerStore;
+  /// Optional first-time Cloud GitHub setup state override (tests and galleries; defaults to `githubStore` status).
+  githubSetup?: GitHubCloudSetupState;
+  /// Optional callback notified when the user picks an option on the first-time Cloud GitHub setup card.
+  onGitHubSetupChoice?: (choice: GitHubCloudSetupChoice) => void;
   /// The pricing card's Subscribe and its wait for the plan (cloudPlanSubscribe.ts); the page's own when absent.
   planStore?: CloudPlanSubscribeStore;
   /// A plan limit's Buy credits, Manage billing and Use my own login (CloudLimitActions.tsx); the app's own actions
@@ -1161,6 +1211,8 @@ export function CloudStartView({
           {needsGitHub && (
             <ConnectGitHubAction
               {...(githubStore ? { store: githubStore } : {})}
+              {...(githubSetup ? { githubSetup } : {})}
+              {...(onGitHubSetupChoice ? { onGitHubSetupChoice } : {})}
               {...(start.repository ? { repository: start.repository } : {})}
               {...(start.retryable && onRetry ? { onConnected: onRetry } : {})}
             />

@@ -185,8 +185,12 @@ export class LiveSocket {
     };
     ws.onmessage = (e) => {
       const m = JSON.parse(String(e.data)) as FromControl;
-      if (m.op === "event") this.subs.set(m.threadId, m.e.seq);
-      if (m.op === "snapshot") this.subs.set(m.threadId, m.events.at(-1)?.seq ?? this.subs.get(m.threadId) ?? 0);
+      // Only advance seq for threads we are still subscribed to: an in-flight frame arriving after
+      // `unsub` must not re-subscribe this thread on the next reconnect.
+      if (m.op === "event" && this.subs.has(m.threadId)) this.subs.set(m.threadId, m.e.seq);
+      if (m.op === "snapshot" && this.subs.has(m.threadId)) {
+        this.subs.set(m.threadId, m.events.at(-1)?.seq ?? m.thread.lastSeq ?? this.subs.get(m.threadId) ?? 0);
+      }
       if (m.op === "ext" && m.id && this.extWaiters.has(m.id)) {
         this.extWaiters.get(m.id)!(m);
         this.extWaiters.delete(m.id);
@@ -207,8 +211,9 @@ export class LiveSocket {
     const s = JSON.stringify(m);
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(s);
     // A sub made before the socket opened goes out from `subs` on open; queueing it too
-    // would subscribe twice and deliver the snapshot twice.
-    else if (m.op !== "sub") this.queue.push(s);
+    // would subscribe twice and deliver the snapshot twice. An unsub before open already removed
+    // the thread from `subs`, so nothing needs to be queued.
+    else if (m.op !== "sub" && m.op !== "unsub") this.queue.push(s);
   }
 
   /** Ext request over the socket, resolved by the reply with the same id. */
