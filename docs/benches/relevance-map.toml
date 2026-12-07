@@ -6452,11 +6452,6 @@ paths = ["webviews/src/protocol/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/protocol"]
 
 [[unit]]
-name = "web:review-brief"
-paths = ["webviews/src/review-brief/**"]
-tests = ["bash scripts/ci/run-webviews-tests.sh src/review-brief"]
-
-[[unit]]
 name = "web:shiki-packed"
 paths = ["webviews/src/shiki-packed/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/shiki-packed"]
