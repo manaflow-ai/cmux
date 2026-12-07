@@ -61,6 +61,17 @@ class Test(unittest.TestCase):
                       [g[0] for g in mod.selected(["cmux.xcworkspace/contents.xcworkspacedata"])])
         self.assertNotIn("XCStrings structure", [g[0] for g in mod.selected(["webviews/src/x.tsx"])])
 
+    def test_route_output_uses_the_same_guard_selection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            changed = Path(tmp) / "paths"
+            for path, expected in (("docs/readme.md", "false"), ("Resources/example.xcstrings", "true")):
+                with self.subTest(path=path):
+                    changed.write_text(path + "\n")
+                    out = subprocess.check_output(
+                        ["python3", "-I", str(ROOT / "scripts/ci/fast_gate_static_checks.py"),
+                         "--route", "--changed", str(changed)], text=True)
+                    self.assertEqual(out.strip(), expected)
+
     def test_only_a_new_red_fails(self):
         merge = {"a": (1, "", 0.0), "b": (1, "", 0.0), "c": (0, "", 0.0)}
         base = {"a": (0, "", 0.0), "b": (1, "", 0.0)}

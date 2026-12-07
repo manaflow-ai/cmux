@@ -725,4 +725,93 @@ describe("security: PlatformEdge (CLOUD_TS_GITHUB_EDGE_URL) zero-token zero-expi
       rmSync(dataDir, { recursive: true, force: true });
     }
   }, 30_000);
+
+  test("split GIT/API edge URLs work, active Mac proxy takes precedence for its repo, and 401 auth.unauthenticated disables edge cleanly", async () => {
+    const dataDir = join(tmp, "edge-split-data");
+    const edgeSeen: string[] = [];
+    let forceEdgeUnauth = false;
+    const edgeServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(req) {
+        const u = new URL(req.url);
+        edgeSeen.push(`${req.method} ${u.pathname}`);
+        if (forceEdgeUnauth) {
+          return Response.json(
+            { ok: false, error: { code: "auth.unauthenticated", message: "this machine's platform edge token is not valid" } },
+            { status: 401 },
+          );
+        }
+        if (u.pathname === "/v1/cloud/github/api/repos/acme/app-repo/pulls") {
+          return Response.json([{ number: 11, source: "platform-edge" }]);
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    const app = await start({
+      port: 0,
+      dataDir,
+      pool: {},
+      warmAgents: "",
+      idlePauseMs: 0,
+      development: false,
+      features: [githubFeature({ fetch: fakeGithub(Date.now).fetch })],
+      env: {
+        ...process.env,
+        CLOUD_TS_GITHUB_GIT_EDGE_URL: `http://127.0.0.1:${edgeServer.port}/v1/cloud/git/github.com`,
+        CLOUD_TS_GITHUB_API_EDGE_URL: `http://127.0.0.1:${edgeServer.port}/v1/cloud/github/api`,
+      },
+    });
+
+    try {
+      const mRes = (await fetch(`${app.url}/v1/machines`, { method: "POST", body: JSON.stringify({ size: "sm" }) }).then((r) => r.json())) as { machine: MachineInfo };
+      const deadline = Date.now() + 20_000;
+      while (!app.control.isLinked(mRes.machine.id)) {
+        if (Date.now() > deadline) throw new Error("machine did not link");
+        await Bun.sleep(10);
+      }
+
+      // Register a Mac reverse proxy session for `alice/mac-repo` on the same machine that has PlatformEdge configured.
+      await app.control.ctx.requestMachine(mRes.machine.id, GITHUB_NS, "proxy.session", {
+        sessionId: "sess_mac_1",
+        repo: "alice/mac-repo",
+        user: "alice",
+        host: "github.com",
+        enabled: true,
+      });
+
+      const mStatus = await app.control.ctx.requestMachine<GithubMachineStatus>(mRes.machine.id, GITHUB_NS, "status");
+      expect(mStatus.proxyUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+
+      // 1. Non-proxy repo routes to split PlatformEdge API URL (`/v1/cloud/github/api/repos/acme/app-repo/pulls`).
+      const appRes = await fetch(`${mStatus.proxyUrl}/api/repos/acme/app-repo/pulls`);
+      expect(appRes.status).toBe(200);
+      expect(await appRes.json()).toEqual([{ number: 11, source: "platform-edge" }]);
+      expect(edgeSeen).toContain("GET /v1/cloud/github/api/repos/acme/app-repo/pulls");
+
+      // 2. Mac proxy repo does NOT hit PlatformEdge — it relays to the control plane (403 here since sess_mac_1 has no thread).
+      const beforeCount = edgeSeen.length;
+      const macRes = await fetch(`${mStatus.proxyUrl}/api/repos/alice/mac-repo/pulls`);
+      expect(macRes.status).toBe(403);
+      expect(await macRes.text()).toContain("session does not belong to this machine");
+      expect(edgeSeen.length).toBe(beforeCount);
+
+      // 3. Remove the Mac proxy session, then simulate a pre-existing VM whose PlatformEdge returns 401 auth.unauthenticated.
+      await app.control.ctx.requestMachine(mRes.machine.id, GITHUB_NS, "proxy.session", {
+        sessionId: "sess_mac_1",
+        enabled: false,
+      });
+      forceEdgeUnauth = true;
+      const unauthRes = await fetch(`${mStatus.proxyUrl}/api/repos/acme/app-repo/pulls`);
+      expect(unauthRes.status).toBe(401);
+
+      // Edge should now be disabled cleanly so gitconfig no longer rewrites https://github.com/ to loopback.
+      const afterStatus = await app.control.ctx.requestMachine<GithubMachineStatus>(mRes.machine.id, GITHUB_NS, "status");
+      expect(afterStatus.proxyUrl).toBeNull();
+    } finally {
+      app.stop();
+      edgeServer.stop(true);
+    }
+  }, 60_000);
 });
