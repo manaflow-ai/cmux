@@ -435,7 +435,7 @@ impl Beat {
 
     /// A heartbeat the hub took, covering every request so far: what the heartbeat loop does,
     /// for a test of a reader that waits on it.
-    #[cfg(test)]
+    #[cfg(all(test, acpmux_tests_hub))]
     pub(crate) fn take_for_test(&self) {
         self.taken(self.covers());
     }
