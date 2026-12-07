@@ -20,6 +20,14 @@ extension HistoryLocation {
         if page != nil || other.page != nil { return page == other.page }
         return key.machine == other.key.machine && workspace == other.workspace
     }
+
+    /// With workspace steps (the default) a step is its workspace: it stays a place while that workspace is open on
+    /// the step's machine (`machine`: the one that has it now), also after the tab the step remembers closed (an
+    /// agent or the CLI closed it, a restore gave it a new id), unless it is the item `shown`. Lawrence 2026-12-07:
+    /// "i'm doing cmd opt ,. and i swear it's missing some": Back and Forward skipped each workspace whose tab closed.
+    public func isOpenWorkspaceStep(scope: HistoryStepScope, openOn machine: String?, shown: HistoryLocation?) -> Bool {
+        scope == .workspaces && page == nil && machine == key.machine && !(shown?.isSameSidebarItem(as: self) ?? false)
+    }
 }
 
 extension LocationTrail {

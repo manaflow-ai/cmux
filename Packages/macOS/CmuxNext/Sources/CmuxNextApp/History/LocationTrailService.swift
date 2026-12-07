@@ -211,8 +211,7 @@ final class LocationTrailService {
             case .forward: return services.registry.perform("browserForward")
             }
         }
-        let shown = trail.current?.location
-        let reachable = { (location: HistoryLocation) in self.isAvailable(location, shown: shown) }
+        let shown = trail.current?.location, reachable = { self.isAvailable($0, shown: shown) }
         let entry: LocationTrail.Entry? = switch direction {
         case .back, .backSession: trail.back(scope: scope, isAvailable: reachable)
         case .forward: trail.forward(scope: scope, isAvailable: reachable)
@@ -306,10 +305,7 @@ final class LocationTrailService {
             guard let route = TopPageRoute(rawValue: page) else { return false }
             return TopPages.show(route, services: services, in: services.windows.states[location.window]) != nil
         }
-        if services.revealTab(location.key.tab) { return true }
-        // A workspace step whose tab closed: its workspace, with the tab it shows now (``isAvailable(_:)``).
-        guard stepScope == .workspaces, isWorkspaceOpen(location) else { return false }
-        return services.revealWorkspace(location.workspace, onMachine: location.key.machine)
+        return services.revealTab(location.key.tab) || isOpenWorkspaceStep(location, shown: nil) && services.revealWorkspace(location.workspace)
     }
 
     // MARK: Clearing

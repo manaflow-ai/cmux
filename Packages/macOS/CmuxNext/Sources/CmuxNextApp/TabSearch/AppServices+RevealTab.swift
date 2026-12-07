@@ -37,13 +37,9 @@ extension AppServices {
         return showRevealed(tab.id, in: pane, workspace: workspace, intent: intent)
     }
 
-    /// Shows workspace `id` on the named machine with the tab it has selected, the way ``revealTab(_:intent:)`` shows a
-    /// tab: a Back / Forward step whose tab closed (Go Back, workspace steps). False when no connected machine has it.
-    @discardableResult
-    func revealWorkspace(_ id: String, onMachine machineID: String, intent: WindowActivation.Intent = .raise) -> Bool {
-        guard let found = machines.workspace(id: id), found.1.machineID == machineID,
-              let window = windows.reveal(workspaceID: found.0.id) else { return false }
-        let workspace = found.0
+    /// Shows workspace `id` with the tab it has selected, as ``revealTab(_:intent:)`` shows a tab (a Go Back step whose tab closed).
+    func revealWorkspace(_ id: String, intent: WindowActivation.Intent = .raise) -> Bool {
+        guard let workspace = machines.workspace(id: id)?.0, let window = windows.reveal(workspaceID: id) else { return false }
         show(in: window, workspace: workspace, pane: nil, tab: nil)
         if let nsWindow = window.window { showJumpWindow(nsWindow, intent) }
         return true
