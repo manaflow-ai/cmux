@@ -15,12 +15,13 @@
 //! read. A rewrite of a prompt column to the same length with no time bump is the one change a key
 //! misses; the whole table is read again at least every [`FULL_AFTER`], so it shows by then.
 //!
-//! Reading every row's key was still a few milliseconds per write for 3,000 threads, in each acpmux
-//! daemon. Codex bumps `updated_at_ms` to the turn's time on each write, so a write that bumped a
-//! row is read through Codex's index on that column: the rows at or past the newest time read
-//! last. Every key is read again when no such row changed (a rename, an archive), when the rows do
-//! not add up to the table's count (one went), and at least every [`KEYS_AFTER`] (a change with no
-//! bump in the same burst as one with a bump).
+//! Reading every row's key into Rust was still a few milliseconds per write for 3,000 threads, in
+//! each acpmux daemon. Codex bumps `updated_at_ms` to the turn's time on each write, so the rows a
+//! write bumped are read through Codex's index on that column (the rows at or past the newest time
+//! read last). They are the whole change only when the table, summed inside SQLite as one digest of
+//! every row's key ([`ROW_HASH`]), is what the last read plus those rows give: then nothing
+//! else changed. Any other change (a rename, an archive or a removed row, alone or in the same
+//! burst as a bumped write) leaves the digest off, and every row's key is read.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -28,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use rusqlite::types::Value;
+use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, Row};
 
 use crate::entry::{AdapterKind, ChatEntry, Resume, TitleSource};
@@ -38,9 +39,8 @@ use crate::text::title_line;
 /// The longest a same-length prompt rewrite without a time bump goes unseen while Codex writes.
 const FULL_AFTER: Duration = Duration::from_secs(300);
 
-/// The longest a change without a time bump goes unseen when a write that bumped another thread's
-/// time came in the same burst (see [`Query::bumped`]).
-const KEYS_AFTER: Duration = Duration::from_secs(30);
+/// The SQL function that hashes one row's id and key ([`row_hash`]), summed by [`Query::digest`].
+const ROW_HASH: &str = "cmux_row_hash";
 
 /// Columns whose value is part of a row's key: every small one the query reads or filters on.
 const KEYED_VALUES: &[&str] = &[
@@ -77,8 +77,8 @@ struct Known {
     schema: String,
     /// When the whole table was last read.
     full_at: Instant,
-    /// When every row's key was last read.
-    keys_at: Instant,
+    /// The sum of every row's [`row_hash`]: what [`Query::digest`] answers while no row changed.
+    digest: i64,
     /// The newest `updated_at_ms` any row had then (None: no such column, or no row).
     newest: Option<i64>,
     /// Every thread row by id, with the entry it gives (None: filtered out, or spawned).
@@ -112,6 +112,8 @@ struct Query {
     /// The keys of the rows whose `updated_at_ms` is at least `?1`, read through Codex's index on
     /// it, when the table has the column.
     bumped: Option<String>,
+    /// The row count and the sum of every row's [`ROW_HASH`] of its id and key.
+    digest: String,
 }
 
 impl Query {
@@ -180,7 +182,11 @@ impl Query {
         let keys = format!("SELECT id, {} FROM threads", keyed.join(", "));
         let bumped =
             cols.contains("updated_at_ms").then(|| format!("{keys} WHERE updated_at_ms >= ?1"));
-        Ok(Self { sql, filters: filters.join(" AND "), keys, child, bumped })
+        let digest = format!(
+            "SELECT count(*), coalesce(sum({ROW_HASH}(id, {})), 0) FROM threads WHERE typeof(id) = 'text'",
+            keyed.join(", ")
+        );
+        Ok(Self { sql, filters: filters.join(" AND "), keys, child, bumped, digest })
     }
 
     /// Every row's key. A row whose id is not text is never a chat a read can return.
@@ -259,6 +265,7 @@ pub(super) fn query_threads(db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
     // Taken out for this read: a read that fails leaves none, and the next one reads whole.
     let known = KNOWN.lock().ok().and_then(|mut known| known.remove(&root));
     let conn = open_read_only(db)?;
+    add_row_hash(&conn)?;
     // One snapshot for the schema, the queries built from it, the keys and the rows: a write
     // between them is read on its own burst.
     let snapshot = conn.unchecked_transaction()?;
@@ -272,37 +279,36 @@ pub(super) fn query_threads(db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
             && known.full_at.elapsed() < FULL_AFTER
     });
     // Codex bumps a thread's `updated_at_ms` on each turn: the rows bumped since the last read,
-    // read through its index on the column, are the ones a write changed when they account for
-    // every row the table holds now. Else (a write with no bump: a rename, an archive; a removed
-    // row; [`KEYS_AFTER`] since every key was read) every row's key is read: a few milliseconds
-    // for 3,000 threads, paid on each Codex write while it was the only way.
+    // read through its index on the column, are the whole change when the table's digest is the
+    // last read's with those rows in it. Else (a rename, an archive, a removed row, alone or beside
+    // a bumped write) every row's key is read into Rust. The digest is one SQLite pass over the
+    // keyed columns, no allocation: exact, but its cost grows with the table (2026-12-06: 5.4 ms
+    // for 3,000 bench threads, about 46 ms for a 26,837-thread `state_5.sqlite` whose rows carry
+    // their late columns in overflow pages).
     let bumped = match &known {
-        Some(Known { newest: Some(newest), keys_at, rows, .. })
-            if keys_at.elapsed() < KEYS_AFTER =>
-        {
+        Some(Known { newest: Some(newest), rows, digest, .. }) => {
             match query.bumped(&conn, *newest)? {
-                // The newest row comes back unchanged on each read: a write that bumped no row
-                // changed something else.
-                Some(bumped)
-                    if bumped
-                        .iter()
-                        .any(|(id, key)| rows.get(id).is_none_or(|(held, _)| held != key)) =>
-                {
-                    let added = bumped.keys().filter(|id| !rows.contains_key(*id)).count();
-                    let count: i64 = conn.query_row(
-                        "SELECT count(*) FROM threads WHERE typeof(id) = 'text'",
-                        [],
-                        |row| row.get(0),
-                    )?;
-                    (usize::try_from(count).ok() == Some(rows.len() + added)).then_some(bumped)
+                Some(bumped) => {
+                    // What the table sums to when the bumped rows are the whole change.
+                    let mut expected = (rows.len() as i64, *digest);
+                    for (id, key) in &bumped {
+                        if let Some((held, _)) = rows.get(id) {
+                            expected.0 -= 1;
+                            expected.1 = expected.1.wrapping_sub(row_hash_of(id, held));
+                        }
+                        expected.0 += 1;
+                        expected.1 = expected.1.wrapping_add(row_hash_of(id, key));
+                    }
+                    let found: (i64, i64) =
+                        conn.query_row(&query.digest, [], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                    (found == expected).then_some(bumped)
                 }
-                _ => None,
+                None => None,
             }
         }
         _ => None,
     };
     let mut full_at = known.as_ref().map(|known| known.full_at);
-    let mut keys_at = known.as_ref().map(|known| known.keys_at);
     let mut newest = known.as_ref().and_then(|known| known.newest);
     let (mut rows, spawned) = known.map(|known| (known.rows, known.children)).unwrap_or_default();
     // The keys of the rows to compare: the bumped ones, or every row.
@@ -312,7 +318,6 @@ pub(super) fn query_threads(db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
             let keys = query.keys(&conn)?;
             // A row is read again when its key changed; one the keys do not name is gone.
             rows.retain(|id, (key, _)| keys.get(id) == Some(key));
-            keys_at = Some(Instant::now());
             newest = None;
             keys
         }
@@ -364,12 +369,60 @@ pub(super) fn query_threads(db: &Path) -> rusqlite::Result<Vec<ChatEntry>> {
         if known.len() >= MAX_HOMES {
             known.clear();
         }
-        let now = Instant::now();
-        let (full_at, keys_at) = (full_at.unwrap_or(now), keys_at.unwrap_or(now));
+        let full_at = full_at.unwrap_or_else(Instant::now);
+        let digest =
+            rows.iter().fold(0i64, |sum, (id, (key, _))| sum.wrapping_add(row_hash_of(id, key)));
         let db = db.to_path_buf();
-        known.insert(root, Known { db, file, schema, full_at, keys_at, newest, rows, children });
+        known.insert(root, Known { db, file, schema, full_at, newest, digest, rows, children });
     }
     Ok(entries)
+}
+
+/// One row's hash of its id and key: FNV-1a over each value's type and bytes, cut to 31 bits so
+/// SQLite's integer `sum` over any table that fits in memory cannot overflow. [`ROW_HASH`] hashes
+/// the same values on SQLite's side.
+fn row_hash<'a>(values: impl Iterator<Item = ValueRef<'a>>) -> i64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |bytes: &[u8]| {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for value in values {
+        match value {
+            ValueRef::Null => eat(&[0]),
+            ValueRef::Integer(n) => {
+                eat(&[1]);
+                eat(&n.to_le_bytes());
+            }
+            ValueRef::Real(x) => {
+                eat(&[2]);
+                eat(&x.to_bits().to_le_bytes());
+            }
+            ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+                eat(&[if matches!(value, ValueRef::Text(_)) { 3 } else { 4 }]);
+                eat(&(bytes.len() as u64).to_le_bytes());
+                eat(bytes);
+            }
+        }
+    }
+    (hash & 0x7fff_ffff) as i64
+}
+
+fn row_hash_of(id: &str, key: &Key) -> i64 {
+    row_hash(std::iter::once(ValueRef::Text(id.as_bytes())).chain(key.iter().map(ValueRef::from)))
+}
+
+/// Registers [`ROW_HASH`] on `conn`.
+fn add_row_hash(conn: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    conn.create_scalar_function(
+        ROW_HASH,
+        -1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| Ok(row_hash((0..ctx.len()).map(|at| ctx.get_raw(at)))),
+    )
 }
 
 /// A key's `updated_at` time in milliseconds (its second value).

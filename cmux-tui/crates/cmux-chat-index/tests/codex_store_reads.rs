@@ -180,6 +180,44 @@ fn a_thread_update_merges_that_thread_not_the_index() {
     assert_eq!(chats(&index), fresh(&codex));
 }
 
+/// A change with no time bump that comes in the same burst as a write that bumped another thread
+/// (a rename while another thread runs a turn) shows on that burst, not on a later full read.
+#[test]
+fn a_change_without_a_bump_beside_a_bumped_write_shows_at_once() {
+    let home = tempfile::tempdir().unwrap();
+    let codex = home.path().join(".codex");
+    let writer = codex_db(&codex);
+    let mut index = ChatIndex::new(vec![root(&codex)]);
+    index.rescan_all();
+    let bump = |i: usize| {
+        writer
+            .execute(
+                "update threads set updated_at_ms = (select max(updated_at_ms) from threads) + 1000
+                 where id = ?1",
+                [id(i)],
+            )
+            .unwrap();
+    };
+    // A bumped write alone first: the reader knows the newest time.
+    bump(5);
+    index.paths_changed(&wal(&codex));
+    assert_eq!(chats(&index), fresh(&codex));
+    let steps: &[(&str, &str)] = &[
+        ("a rename", "update threads set name = 'Login work' where id = ?1"),
+        ("the same name's length", "update threads set name = 'Login wore' where id = ?1"),
+        ("archived", "update threads set archived = 1 where id = ?1"),
+        ("a cwd", "update threads set cwd = '/work/api' where id = ?1"),
+        ("deleted", "delete from threads where id = ?1"),
+    ];
+    for (n, (what, sql)) in steps.iter().enumerate() {
+        bump(40 + n);
+        writer.execute(sql, [id(60)]).unwrap();
+        let changes = index.paths_changed(&wal(&codex));
+        assert!(!changes.is_empty(), "{what}");
+        assert_eq!(chats(&index), fresh(&codex), "after {what} beside a bumped write");
+    }
+}
+
 /// Codex writes some columns without bumping `updated_at_ms` (`UPDATE threads SET name = ?`,
 /// `SET title = ?`): those changes, removals and spawn edges still reach the index.
 #[test]
