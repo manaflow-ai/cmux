@@ -1541,6 +1541,11 @@ class Arm:
                 left_out[name] = refused[0]
             else:
                 keys[name] = combo
+        # The report's list is what the bursts really run (the kinds module wrote its own before the checks above).
+        said = (self.report.get("kinds") or {}).get("combos")
+        if isinstance(said, dict):
+            said["in_bursts"] = sorted(name for name in keys if name.startswith("kind_"))
+            said.setdefault("left_out", {}).update({name: why for name, why in left_out.items() if name.startswith("kind_")})
         return keys, sidebar
 
     def ensure_split(self) -> bool:
