@@ -331,3 +331,50 @@ test("a read that could not ask (the page's connection is not up yet) asks again
   await down("cloudMachine.list", {});
   expect(never).toBeGreaterThan(after);
 });
+
+test("a read the host refused (no start folder) asks once, then holds the next reads back, longer each time", async () => {
+  // A page no workspace holds has no agent-home: the relay refuses every hidden chat's start
+  // (`transport.path_invalid`, `path.no_start_folder`). Five asks per read and no hold flooded the log ~9 a minute.
+  let tries = 0;
+  const waits: number[] = [];
+  let clock = 1_000;
+  const refusal = Object.assign(new Error("refused"), {
+    code: "transport.path_invalid",
+    reason: "path.no_start_folder",
+  });
+  const port: CloudV2MachinesPort = {
+    on: () => true,
+    told: async () => {
+      tries += 1;
+      throw refusal;
+    },
+    ask: async () => ({}),
+    confirmDelete: () => true,
+  };
+  const host = async () => ({ signedIn: true, loaded: true, machines: [{ id: "v1", name: "old", stage: "ready" }] });
+  const call = cloudV2MachinesCall(
+    port,
+    host,
+    () => clock,
+    async (ms) => void waits.push(ms),
+  );
+  expect(cloudMachinesFromReply(await call("cloudMachine.list", {}))).toEqual([
+    { id: "v1", name: "old", stage: "ready" },
+  ]);
+  expect(tries).toBe(1);
+  expect(waits).toEqual([]);
+  // Held a minute, a fresh read too (the plan's rereads ask fresh).
+  clock += 59_000;
+  await call("cloudMachine.list", { fresh: true });
+  expect(tries).toBe(1);
+  clock += 2_000;
+  await call("cloudMachine.list", {});
+  expect(tries).toBe(2);
+  // The second refusal in a row holds two minutes.
+  clock += 61_000;
+  await call("cloudMachine.list", {});
+  expect(tries).toBe(2);
+  clock += 60_000;
+  await call("cloudMachine.list", {});
+  expect(tries).toBe(3);
+});
