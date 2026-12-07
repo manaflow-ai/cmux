@@ -47,7 +47,13 @@ struct TerminalRemoteEchoFrameTests {
         var afterKey: Bool
         /// Milliseconds between the key reaching the remote and its answer reaching the surface's lane.
         var answerMs: Int
-        var description: String { "remote=\(remote) predict=\(predict) afterKey=\(afterKey) answerMs=\(answerMs)" }
+        /// Subviews over the surface: `.asIs` keeps what the session made (a remote terminal's prediction overlay),
+        /// `.none` takes every subview off the surface view, `.plainLayer` adds a hidden layer-backed view to it.
+        var subviews: Subviews = .asIs
+        enum Subviews: String, Sendable { case asIs, none, plainLayer }
+        var description: String {
+            "remote=\(remote) predict=\(predict) afterKey=\(afterKey) answerMs=\(answerMs) subviews=\(subviews.rawValue)"
+        }
     }
 
     nonisolated static let cases: [Case] = [
@@ -57,6 +63,10 @@ struct TerminalRemoteEchoFrameTests {
         Case(remote: true, predict: false, afterKey: false, answerMs: 8),
         Case(remote: false, predict: false, afterKey: true, answerMs: 8),
         Case(remote: false, predict: false, afterKey: false, answerMs: 8),
+        Case(remote: true, predict: false, afterKey: true, answerMs: 8, subviews: .none),
+        Case(remote: true, predict: false, afterKey: false, answerMs: 8, subviews: .none),
+        Case(remote: false, predict: false, afterKey: true, answerMs: 8, subviews: .plainLayer),
+        Case(remote: false, predict: false, afterKey: false, answerMs: 8, subviews: .plainLayer),
     ]
 
     /// The marker the remote writes after each echoed key: its cell must show glyph pixels.
@@ -84,6 +94,16 @@ struct TerminalRemoteEchoFrameTests {
             let engine = try #require(session.echo?.engine, "a remote IO's session has no prediction engine")
             engine.set(enabled: testCase.predict, remote: true)
         }
+        switch testCase.subviews {
+        case .asIs: break
+        case .none: session.surfaceView.subviews.forEach { $0.removeFromSuperview() }
+        case .plainLayer:
+            let plain = NSView(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
+            plain.wantsLayer = true
+            plain.isHidden = true
+            session.surfaceView.addSubview(plain)
+        }
+        print("ECHO-FRAME subviews of \(testCase): \(session.surfaceView.subviews.map { String(describing: type(of: $0)) })")
         session.focus()
         let lane = try #require(session.surfaceView.lane, "the surface has no output lane")
         let answer = Duration.milliseconds(testCase.answerMs)
