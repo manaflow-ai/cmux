@@ -1,0 +1,52 @@
+import CmuxNextActions
+import CmuxNextDesign
+@testable import CmuxNextSettings
+import CmuxNextTestSupport
+import Foundation
+import Testing
+
+/// A button that joins the browser toolbar's default list reaches people who stored their own list
+/// before it existed. cmux#51248 (2026-11-25) moved the tab's browser profile out of the address bar
+/// into a toolbar button pinned by default, but a `browser.toolbarButtons` stored earlier (any Show in
+/// Toolbar pick writes the whole list; Lawrence's pinned DevTools in October) never named it, so the
+/// profile button never showed for him (Lawrence 2026-12-06: "bring back browser profile button").
+@MainActor @Suite(.serialized) struct BrowserToolbarJoinedDefaultsTests {
+    let home = FileManager.default.temporaryDirectory.appending(path: "cn-toolbar-joined-\(UUID().uuidString)")
+    var url: URL { home.appending(path: "cmux-next.json") }
+
+    func controller(_ text: String, managed: ManagedPreferences = ManagedPreferences()) async throws -> SettingsController {
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+        let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
+                                          managedReader: FixedManagedPreferenceReader(managed), managedWatchFiles: [])
+        await settings.reload()
+        return settings
+    }
+
+    func marker() throws -> UserDefaults {
+        let suite = "cn-toolbar-joined-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        return defaults
+    }
+
+    func stored(_ settings: SettingsController) async throws -> [String]? {
+        guard case .array(let items)? = try await settings.file.value(at: BrowserToolbarButtonsSetting.configPath) else { return nil }
+        return items.compactMap(\.stringValue)
+    }
+
+    /// Lawrence's file: DevTools pinned before the profile button existed. After the launch pass the
+    /// toolbar pins the profile button and keeps his DevTools.
+    @Test func aListStoredBeforeTheProfileButtonGainsIt() async throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        let settings = try await controller(#"{ "browser": { "toolbarButtons": ["media", "zoom", "downloads", "devTools"] } }"#)
+        #expect(!BrowserToolbarButtonsSetting.current(settings).pinned.contains("profile"), "the stored list hides the profile button before the pass")
+
+        await settings.runLaunchMigrations(marker: try marker())
+
+        let pinned = BrowserToolbarButtonsSetting.current(settings).pinned
+        #expect(pinned.contains("profile"), "the profile button is still unpinned: \(pinned)")
+        #expect(pinned.contains("devTools"), "the person's own pin was lost: \(pinned)")
+        #expect(try await stored(settings) == ["media", "zoom", "downloads", "devTools", "profile"])
+    }
+}
