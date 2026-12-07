@@ -19,6 +19,8 @@ import Testing
         var firstScreenRate: Int? = 60
         private(set) var keyWindowAsks = 0
         private(set) var firstScreenAsks = 0
+        /// RED BRANCH ONLY: reads of `NSScreen.main` (the base's behavior, behind a seam).
+        private(set) var mainScreenAsks = 0
         lazy var rate = WindowlessScreen<Int>(
             keyWindowValue: { [unowned self] in
                 self.keyWindowAsks += 1
@@ -27,6 +29,10 @@ import Testing
             firstScreenValue: { [unowned self] in
                 self.firstScreenAsks += 1
                 return self.firstScreenRate
+            },
+            mainScreenValue: { [unowned self] in
+                self.mainScreenAsks += 1
+                return self.keyWindowRate ?? self.firstScreenRate
             })
     }
 
@@ -37,6 +43,7 @@ import Testing
         world.keyWindowRate = 120
         for _ in 0..<asks { #expect(world.rate.value == 120) }
         // One read of a value kept on the key window per ask, and nothing else: before, one `NSScreen.main` each.
+        #expect(world.mainScreenAsks == 0, "\(asks) asks with no window read NSScreen.main \(world.mainScreenAsks) times")
         #expect(world.keyWindowAsks == asks, "\(world.keyWindowAsks) reads of the key window's screen for \(asks) asks")
         #expect(world.firstScreenAsks == 0, "the first screen is not read while a window is key: \(world.firstScreenAsks)")
     }
