@@ -36,9 +36,13 @@ fn cache_root(home: &Path) -> Option<String> {
 pub(super) fn add_to_request(request: &mut Value, root: &str) {
     match request.get("method").and_then(Value::as_str) {
         Some("thread/start" | "thread/resume" | "thread/fork")
-            if request.pointer("/params/sandbox").and_then(Value::as_str) == Some("workspace-write") =>
+            if request.pointer("/params/sandbox").and_then(Value::as_str)
+                == Some("workspace-write") =>
         {
-            let config = &mut request["params"]["config"];
+            let Some(params) = request.get_mut("params").and_then(Value::as_object_mut) else {
+                return;
+            };
+            let config = params.entry("config").or_insert(Value::Null);
             if config.is_null() {
                 *config = json!({});
             }
@@ -48,10 +52,14 @@ pub(super) fn add_to_request(request: &mut Value, root: &str) {
             }
         }
         Some("turn/start" | "thread/settings/update")
-            if request.pointer("/params/sandboxPolicy/type").and_then(Value::as_str)
+            if request
+                .pointer("/params/sandboxPolicy/type")
+                .and_then(Value::as_str)
                 == Some("workspaceWrite") =>
         {
-            add_root(&mut request["params"]["sandboxPolicy"]["writableRoots"], root);
+            if let Some(roots) = request.pointer_mut("/params/sandboxPolicy/writableRoots") {
+                add_root(roots, root);
+            }
         }
         _ => {}
     }
@@ -65,7 +73,7 @@ fn add_root(roots: &mut Value, root: &str) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
 
@@ -137,6 +145,14 @@ mod tests {
         assert_eq!(cache_root(home.path()), None);
         std::fs::remove_file(&cache).unwrap();
         std::fs::create_dir(&cache).unwrap();
-        assert_eq!(cache_root(home.path()), cache.canonicalize().unwrap().into_os_string().into_string().ok());
+        assert_eq!(
+            cache_root(home.path()),
+            cache
+                .canonicalize()
+                .unwrap()
+                .into_os_string()
+                .into_string()
+                .ok()
+        );
     }
 }
