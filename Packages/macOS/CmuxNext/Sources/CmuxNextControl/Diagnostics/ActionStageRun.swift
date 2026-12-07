@@ -25,7 +25,10 @@ import Foundation
 /// - `work_done`: every task the handlers reported for the run ended (the daemon answered its commands);
 /// - `ack`: the daemon's objects replaced the stand-ins in the app's state (``Probes/acked``);
 /// - `content`: the content was ready (``Probes/content``: a prompt drawn, a page painted, a chat's page ready);
-/// - `focus`: the keyboard was where the action leaves it (``Probes/focused``).
+/// - `focus`: the keyboard was where the action leaves it (``Probes/focused``);
+/// - `live`: nothing stood in for the content any more (``Probes/standIn`` nil): the first pixels of a run may be a
+///   picture the app keeps on purpose (what showed before, a launch image), so the time to live content is its own
+///   number, and `stand_in_at_chrome` says what the chrome frame showed.
 /// `input_wait_ms` is the time the request waited for the main thread before all of them (`sent_at`, the client's
 /// clock): what a key pressed during a stall waits in the event queue.
 ///
@@ -40,7 +43,7 @@ public final class ActionStageRun {
     public enum Stage: String, CaseIterable, Sendable {
         case dispatched, handler, local, commit, chrome
         case workDone = "work_done"
-        case ack, content, focus
+        case ack, content, focus, live
     }
 
     /// What the run reads to find its stages. A nil probe is a stage the action does not have: it is reported null
@@ -170,6 +173,7 @@ public final class ActionStageRun {
         if marks[.ack] == nil, probes.acked?() == true { mark(.ack) }
         if marks[.content] == nil, probes.content?() == true { mark(.content) }
         if marks[.focus] == nil, probes.focused?() == true { mark(.focus) }
+        if marks[.live] == nil, let standIn = probes.standIn, standIn() == nil { mark(.live) }
     }
 
     /// The end of a main run loop pass, after its commit.
@@ -217,6 +221,7 @@ public final class ActionStageRun {
         if probes.acked != nil { wanted.append(.ack) }
         if probes.content != nil { wanted.append(.content) }
         if probes.focused != nil { wanted.append(.focus) }
+        if probes.standIn != nil { wanted.append(.live) }
         if workPending { wanted.append(.workDone) }
         return wanted.filter { marks[$0] == nil }
     }

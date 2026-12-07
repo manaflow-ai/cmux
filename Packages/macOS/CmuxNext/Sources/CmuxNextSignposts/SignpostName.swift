@@ -41,7 +41,7 @@ public nonisolated enum SignpostName: Sendable, Hashable, CaseIterable, CustomSt
     /// to its last stage (content ready, focus landed) or the run's deadline. Message: `id=<run id>`.
     case actionStages
     /// One stage of a staged run reached (an event inside ``actionStages``): `id=<run id> stage=<dispatched|
-    /// handler|local|commit|chrome|work_done|ack|content|focus> ms=<milliseconds after the run began>`.
+    /// handler|local|commit|chrome|work_done|ack|content|focus|live> ms=<milliseconds after the run began>`.
     case actionStage
 
     // MARK: motion (reserved: PL-motion-core, DisplayLinkDriver)

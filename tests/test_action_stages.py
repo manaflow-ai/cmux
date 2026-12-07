@@ -74,10 +74,11 @@ class Summary(unittest.TestCase):
         self.assertFalse(stages.applied({"refused": True}))
         self.assertEqual(stages.made(stages.summary([reply(), missed, {"refused": True}])), 1)
 
-    def test_a_picture_standing_in_for_content_misses_the_target(self):
-        row = stages.summary([dict(reply(), stand_in_at_chrome="launch_image"), reply()])
+    def test_a_picture_the_app_keeps_is_reported_with_the_time_to_live_content_and_is_no_miss(self):
+        row = stages.summary([dict(reply(live=210.0), stand_in_at_chrome="launch_image"), reply(live=14.0)])
         self.assertEqual(row["stand_ins"], ["chrome:launch_image"])
-        self.assertIn("a picture stood in", row["target"]["why"][-1])
+        self.assertEqual(row["stages_ms"]["live"]["max"], 210.0)
+        self.assertTrue(row["target"]["ok"], row["target"])
 
     def test_the_lane_passes_only_when_every_row_of_every_phase_met_the_target(self):
         good, late = stages.summary([reply()]), stages.summary([reply(commit=64.0, chrome=80.0, frames=5)])

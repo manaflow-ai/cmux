@@ -6,8 +6,7 @@ agents are up, and keeps the result as `arms.<arm>.competitors.stages`. This lan
 app's own `debug.action_stages`): every row once with the session quiet, then again while the mock chats stream.
 
 `chrome_next_frame` is the bench's pass line "action chrome in the next frame": true only when every row of both
-phases met the target (applied in the handler's turn, a turn of at most 20 ms, the chrome within two display frames, no
-picture standing in for content). `misses` names each row that did not, and why.
+phases met the target (applied in the handler's turn, a turn of at most 20 ms, the chrome within two display frames). `misses` names each row that did not, and why.
 
 `after_launch` (the bench runs it right after its relaunch, where its hook has one) is the same keys round after round
 for the first two minutes after the launch, while the saved session comes back and the mock chats take turns again.
