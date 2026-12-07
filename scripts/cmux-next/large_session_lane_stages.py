@@ -8,6 +8,9 @@ app's own `debug.action_stages`): every row once with the session quiet, then ag
 `chrome_next_frame` is the bench's pass line "action chrome in the next frame": true only when every row of both
 phases met the target (applied in the handler's turn, a turn of at most 20 ms, the chrome within two display frames, no
 picture standing in for content). `misses` names each row that did not, and why.
+
+`after_launch` (the bench runs it right after its relaunch, where its hook has one) is the same keys round after round
+for the first two minutes after the launch, while the saved session comes back and the mock chats take turns again.
 """
 
 from __future__ import annotations
@@ -63,3 +66,9 @@ def run(arm) -> dict:
     if verdict is not None:
         out["chrome_next_frame"] = verdict
     return out
+
+
+def after_launch(arm, began: float) -> dict:
+    """Layout keys round after round for the first two minutes after the relaunch (action_stages.measure_launch)."""
+    rows = action_stages.measure_launch(arm, began)
+    return dict(rows, misses=misses({"after_launch": rows}))
