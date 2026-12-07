@@ -3193,15 +3193,10 @@ def owner_route(repo: Path, ranges: list, listing=None, coordinator: str | None 
         branch = git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip() or None
     except (Exception, SystemExit):
         branch = None
-    # Who committed in each area decides its role lane, not a name that happens to start with the area word (the
-    # 2026-11-28 sidebar-bench-chiefs-61230-2 misroutes, owner_live step 2). A test's listing reads commits only when
-    # it gives WORKED; with no agent-link key here no lane holds by name: the push goes to the coordinator.
-    key = None if given else live.link_key()
+    # Only an `owns=` tag holds an area (owner_live.holder): no commit history is read, no name is matched.
     out = []
     for area, (cell, doc, files, head) in hits.items():
-        mine = worked if given else (
-            live.worked_by(live.area_work(repo, area_globs.get(area, [])), key) if key else None)
-        who, how = live.holder(cell, rows, coordinator, area, pusher, branch, mine)
+        who, how = live.holder(cell, rows, coordinator, area, pusher, branch)
         if not who:
             out.append(f"owner: {area}: {how}. Tag a holder: `acpmux session tag SESSION owns={live.tag_hint(area, cell)}`.")
             continue
