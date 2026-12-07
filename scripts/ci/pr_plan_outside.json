@@ -10,7 +10,6 @@
   "ci-pr-superseded-cancel.yml",
   "ci.yml",
   "cloud-chief-machine.yml",
-  "cloud-journey-pr.yml",
   "cloud-vm-guest-install.yml",
   "cloudflare-relay.yml",
   "cmux-browser-host-release.yml",
@@ -60,11 +59,9 @@
   "ios-sim-screenshot-loop.yml",
   "iroh-v2.yml",
   "measure-swift-typecheck.yml",
-  "migrate-journey-pr.yml",
   "nightly-next-canary.yml",
   "nightly-next-launch-smoke.yml",
   "nightly-next-update-e2e.yml",
-  "pause-ab.yml",
   "pool-build-path.yml",
   "pr-body-checks.yml",
   "pr-checks.yml",
@@ -84,7 +81,6 @@
   "terminal-hang-diagnostics.yml",
   "test-ios.yml",
   "vault-e2e.yml",
-  "vm-hassle.yml",
   "web-complexity.yml",
   "zero-to-going.yml"
  ]

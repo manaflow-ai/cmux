@@ -152,9 +152,6 @@ ALLOWED = {
     ("scripts/cmux-next/own-machine-parity.ts", 'mktemp -d "\\${TMPDIR:-/tmp}/owp-${run}-XXXXXX"'):
         "a mktemp -d template in the command string bsh runs on machine B: mktemp makes it there, and the line after "
         "checks it printed a path",
-    ("scripts/cmux-next/vm-hassle.ts", "const stage = `/tmp/vm-hassle-${ctx.tag}-${id}`;"):
-        "a path in the Cloud machine the run made, a single-account VM of its own, written through its fs/write API; "
-        "the name also carries a randomUUID request id",
     ("scripts/measure/cu-driver-eval/cueval-guest.sh", 'sock="${TMPDIR:-/tmp}/cmux-tui-$(id -u)/cmux-app-nightly.sock"'):
         "the Nightly daemon's own per-user socket (cmux-tui names and makes that folder), only waited on with -S, "
         "never made, inside the guest VM the run boots",

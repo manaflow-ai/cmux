@@ -320,14 +320,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cloud_capture_provision.py
 
-      - name: Validate the Cloud chat proof script
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_cloud_chat_proof.py
-
-      - name: Validate the Cloud chat proof failure evidence
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_cloud_chat_proof_failure_evidence.py
-
       - name: Validate the cmux login GitHub Action (OIDC exchange, RFD 0183)
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cloud_login_action.py
@@ -595,10 +587,6 @@ jobs:
       - name: Validate the cmux-tui target selection and the channel's targets_matrix
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_tui_select_targets.py
-
-      - name: Validate the journey key migration wiring
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_migrate_journey_key.py
 
       - name: Validate the web bundle matrix
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1112,19 +1100,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight-agent-chat' }}
         run: bun test scripts/cmux-next/ui-preview-settle.test.ts
 
-      # The Auto journey's S4 phone sends, and the deploy check's retries: a failed Cloud journey runs once more, and db-release waits out a
+      # The deploy check's retries: a failed Cloud journey runs once more, and db-release waits out a
       # full database (fake bun and fake connect; no network, no secret).
       - name: Validate the Cloud journey and deploy gate retries
         if: ${{ !cancelled() && matrix.group == 'preflight-agent-chat' }}
         run: |
-          python3 tests/test_auto_journal_nightly_artifact.py
-          bun test scripts/cmux-next/auto-journal-nightly-recovery.test.ts scripts/cmux-next/auto-journey-socket.test.ts scripts/cmux-next/auto-journey-s4.test.ts scripts/cmux-next/autocloud-sync-probe.test.ts scripts/cmux-next/autocloud-readiness.test.ts scripts/cmux-next/cloud-journey.test.ts scripts/cmux-next/cloud-journey-retry.test.ts scripts/cmux-next/cloud-journey-first-text.test.ts scripts/cmux-next/cloud-journey-window.test.ts scripts/cmux-next/cloud-journey-preclaim-login.test.ts scripts/cmux-next/cloud-journey-teammate.test.ts
-
-      # The staging test account sweep's picker: age, state, activity and creator decide what goes (pure; no
-      # network, no secret).
-      - name: Validate the staging test account sweep picker
-        if: ${{ !cancelled() && matrix.group == 'preflight-agent-chat' }}
-        run: bun test scripts/cmux-next/cloud-test-sweep.test.ts
+          bun test scripts/cmux-next/cloud-journey.test.ts scripts/cmux-next/cloud-journey-retry.test.ts scripts/cmux-next/cloud-journey-first-text.test.ts scripts/cmux-next/cloud-journey-window.test.ts scripts/cmux-next/cloud-journey-preclaim-login.test.ts scripts/cmux-next/cloud-journey-teammate.test.ts
 
       # The machine vault E2E harness: cleanup, refusal, skip and leak paths (fake fetch and
       # fake CLIs; no network, no secret).
@@ -2098,10 +2079,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_job_reuse.py
 
-      - name: Validate registered migrate journey verdict
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_migrate_journey_verdict.py
-
       - name: Validate registered nightly release product key
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_release_product_key.py
@@ -2249,10 +2226,6 @@ jobs:
       - name: Validate registered postmerge batch flag
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_postmerge_batch_flag.py
-
-      - name: Validate registered proof model stub
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_proof_model_stub.py
 
       - name: Validate Python HTTP servers bind without a reverse lookup
         if: ${{ !cancelled() && matrix.group == 'ci' }}

@@ -25,9 +25,9 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 DISPATCH_ONLY = {"workflow_dispatch", "workflow_call"}
 
 REGISTERED = frozenset({
-    "accounts-nightly-probe.yml", "acpmux-sim-sweep.yml", "auto-journey.yml", "billing-nightly.yml",
-    "build-ghosttykit.yml", "cloud-capture-provision.yml", "cloud-chat-proof.yml",
-    "chat-size-ladder.yml", "cloud-rd-link-readback.yml", "cloud-vm-dogfood.yml", "cloud-vm-image-bake.yml",
+    "accounts-nightly-probe.yml", "acpmux-sim-sweep.yml", "billing-nightly.yml",
+    "build-ghosttykit.yml", "cloud-capture-provision.yml",
+    "chat-size-ladder.yml", "cloud-vm-dogfood.yml", "cloud-vm-image-bake.yml",
     "cloud-vm-image-promote.yml", "cloud-vm-migrate.yml", "cmux-actions.yml",
     "cmux-api-prod-logs.yml", "cmux-next-agent-conn-chaos.yml", "cmux-next-daemon-macos-shadow.yml", "cmux-next-dev-daily.yml",
     "cmux-next-fast-gates.yml", "cmux-next-frame-pacing.yml", "cmux-next-notices.yml", "cmux-next-perf-bench.yml",

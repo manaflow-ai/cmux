@@ -35,10 +35,6 @@ EXEMPTIONS: dict[str, str] = {
     "cmux-tui-spec.yml": "pull requests start every run and the `changes` job decides from the diff "
     "(cmux-tui-spec-changed.py); the push list is the same decision made by GitHub. The pull request trigger lists "
     "only `types`, because feat-cmux-next requires `clippy (changed cmux-tui packages)` and a required check must report",
-    # #55455: the push runs only the `seed` job, which fills the R2 dependency cache from its key's inputs; the
-    # journey itself runs on pull requests, on the CLI paths it dials through.
-    "cloud-journey-pr.yml": "push seeds the R2 cargo cache from its key's inputs (Cargo.lock, rust-toolchain.toml, "
-    "cloud-journey-cargo-key.sh); pull requests run the journey on the CLI paths it exercises",
     # #56329: pull requests get the before/after receipt only for the component library; the base push takes
     # webviews/** whole (which contains each pull_request path) and the gallery's build inputs.
     "gallery-advisory.yml": "push covers webviews/** and the gallery's build inputs on feat-cmux-next; pull requests "

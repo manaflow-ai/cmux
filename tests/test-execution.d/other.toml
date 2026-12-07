@@ -84,10 +84,6 @@ path = "tests/test_attachment_caps_guard.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_auto_journal_nightly_artifact.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_backdrop_art_generator.py"
 lane = "linux-guard"
 
@@ -812,14 +808,6 @@ path = "tests/test_merged_compile_gate.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_migrate_journey_key.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_migrate_journey_verdict.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_mirror_checkout_keeps_credentials.py"
 lane = "linux-guard"
 
@@ -1035,10 +1023,6 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 path = "tests/test_privacy_hosts_from_gate.py"
 lane = "manual"
 reason = "Pins that scripts/privacy_hosts_from_gate.py drops a hand row for a host the generated table lists; in CI the same rule is enforced by test_egress_gate (doc is generated) and test_outbound_hosts (listed twice). Run python3 tests/test_privacy_hosts_from_gate.py after changing the script (under a second)."
-
-[[test]]
-path = "tests/test_proof_model_stub.py"
-lane = "linux-guard"
 
 [[test]]
 path = "tests/test_prune_nightly_release_assets.py"

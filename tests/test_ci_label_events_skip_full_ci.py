@@ -55,14 +55,14 @@ GUARDED: dict[str, tuple[str, ...]] = {
     # adding ready-to-land (or full-ci) re-runs it there; no other label starts a run.
     **{name: ("full-ci", "ready-to-land") for name in (
         "auth-refresh-tests.yml", "backend.yml", "billing.yml", "chat-open-perf-report.yml",
-        "cloud-chief-machine.yml", "cloud-journey-pr.yml", "cloud-vm-guest-install.yml",
+        "cloud-chief-machine.yml", "cloud-vm-guest-install.yml",
         "cloudflare-relay.yml", "cmux-cloud-cli.yml", "cmux-next-car-guards.yml",
         "cmux-next-hot-verify.yml",
         "cmux-next-pr-autofix.yml", "cmux-next-shell-integration.yml",
         "cmux-vm-clients.yml", "cmux-vm-cloud.yml", "cmux-vnc.yml", "ios-e2e.yml",
         "iroh-v2.yml", "measure-swift-typecheck.yml", "relay-tls.yml", "release-rails.yml",
         "signing-keychain-macos.yml", "terminal-hang-diagnostics.yml", "test-ios.yml",
-        "rust-workspaces.yml", "cmux-tui-spec.yml", "session-move-tests.yml", "migrate-journey-pr.yml",
+        "rust-workspaces.yml", "cmux-tui-spec.yml", "session-move-tests.yml",
         "cmux-next-ios-gestures.yml", "ios-sim-screenshot-loop.yml")},
     # Heavy-at-land: its request job runs only on the labeled event that adds ready-to-land or full-ci
     # (tests/test_ci_ios_verify_auto_at_land.py).
