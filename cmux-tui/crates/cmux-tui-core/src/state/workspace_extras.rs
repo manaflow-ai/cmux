@@ -1,7 +1,7 @@
 //! The state fields of workspace values (`extra`), read for many workspaces at one time.
 //!
 //! A workspace value shows its state rows in `extra`: its presentation (title, color, icon,
-//! description, task status), the ephemeral flag, its kind and app, its agent folder, the
+//! description, task status and pin, the ephemeral flag, its kind and app, its agent folder, the
 //! provenance of its name, who made it, and its key. Reading them takes one statement for each
 //! state table (7 statements), whatever the number of workspaces: each statement takes the ids as
 //! one JSON array (`json_each`) and finds the rows of each id through the primary key of each
@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 
 /// `workspace-description-v1`, `workspace-status-v1` and the identity fields: absent until set.
 const PRESENTATION: &str =
-    "SELECT entry.value, p.title, p.color, p.icon, p.description, p.task_status
+    "SELECT entry.value, p.title, p.color, p.icon, p.description, p.task_status, p.pinned
      FROM json_each(?1) AS entry
      CROSS JOIN resource_workspaces AS rw ON rw.public_id = entry.value
      CROSS JOIN workspace_presentation AS p ON p.workspace_key = rw.workspace_key";
@@ -111,6 +111,9 @@ pub(crate) fn workspace_extras(connection: &Connection, ids: &[&str]) -> anyhow:
             if let Some(value) = row.get::<_, Option<String>>(column)? {
                 fields.insert(name.into(), json!(value));
             }
+        }
+        if row.get::<_, i64>(6)? != 0 {
+            fields.insert("pinned".into(), json!(true));
         }
         Ok(())
     })?;
