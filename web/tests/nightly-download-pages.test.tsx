@@ -141,7 +141,7 @@ describe("nightly download pages", () => {
       expect(html).toContain(`>${text}<`);
     }
     // Without JavaScript the real capture shows instead.
-    expect(html).toMatch(/<noscript>.*hero-dark\.webp.*<\/noscript>/s);
+    expect(html).toMatch(/<noscript>[\s\S]*hero-dark\.webp[\s\S]*<\/noscript>/);
   });
 
   test("/next only shows captures that ship with the site", () => {
