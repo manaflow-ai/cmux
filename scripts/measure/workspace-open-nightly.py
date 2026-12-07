@@ -147,9 +147,11 @@ def select_workspace(app, events, session, workspace, timeout, app_process=None)
     action(app, "goToWorkspace", workspace=workspace, focus=True, wait=False)
     sample = wait_for_paint(events, session, begin, started + timeout)
     if sample["status"] == "painted":
+        painted = sample.pop("paint_epoch")
         if app_process:
             sample.update(cpu_delta(before_cpu, cpu_sample(*app_process), started))
-        sample["selection_ms"] = round((sample.pop("paint_epoch") - begin) * 1000, 2)
+            sample["paint_to_cpu_sample_ms"] = round((time.time() - painted) * 1000, 2)
+        sample["selection_ms"] = round((painted - begin) * 1000, 2)
     return sample
 
 
@@ -305,7 +307,12 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                               flush=True)
 
                     if relaunch_app:
-                        report["relaunch"] = measure_relaunch(side, bundle, socket, pid, session, events,
+                        _, _, local_session, _, local_workspace = next(item for item in reversed(samples) if item[1] == "local")
+                        if session != local_session:
+                            selected = select_workspace(app, events, local_session, local_workspace, timeout)
+                            if selected["status"] != "painted":
+                                raise RuntimeError("could not paint the local workspace before relaunch")
+                        report["relaunch"] = measure_relaunch(side, bundle, socket, pid, local_session, events,
                                                             relaunch_app, local_socket, live_sessions, expected_source)
                     if live_sessions:
                         later = stream_latest(local_socket, live_sessions)
@@ -323,6 +330,9 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
             with report_path.open("x") as handle:
                 json.dump(report, handle, indent=2)
                 handle.write("\n")
+            if streaming and (any(item["status"] != "painted" for item in report["samples"])
+                              or (relaunch_app and report["relaunch"]["status"] != "painted")):
+                raise RuntimeError("some streaming benchmark samples had no session-matched transcript paint")
         finally:
             try:
                 if attempted_connect:
@@ -345,15 +355,22 @@ def measure_relaunch(side, bundle, socket, pid, session, events, launch, daemon_
         try:
             sample = wait_for_paint(events, session, begin, started + 90)
             if sample["status"] == "painted":
-                # A matching event means this app is running. Locate the copy by its exact executable
-                # alongside its new renderer counters before slower socket and daemon assertions.
-                _, _, new_pid, _ = running_side_copy(side, source)
-                if new_pid == pid:
-                    raise RuntimeError("relaunch reused the original process")
+                restarted = [proc for proc, _, command in bm.process_table()
+                             if proc != pid and bm.is_app_process(command, str(bundle))]
+                if len(restarted) != 1:
+                    raise RuntimeError("could not identify the restarted benchmark app process")
+                new_pid, = restarted
                 sample.update(cpu_delta((0, {}), cpu_sample(new_pid, bundle), started))
-                sample["relaunch_to_paint_ms"] = round((sample.pop("paint_epoch") - begin) * 1000, 2)
+                painted = sample.pop("paint_epoch")
+                sample["paint_to_cpu_sample_ms"] = round((time.time() - painted) * 1000, 2)
+                sample["relaunch_to_paint_ms"] = round((painted - begin) * 1000, 2)
+                # There is no prior renderer sample while the app is quit.
+                sample["renderer_processes_exited"] = None
             if launcher.wait(timeout=120):
                 raise RuntimeError("could not relaunch the side instance")
+            _, _, pid_on_disk, _ = running_side_copy(side, source)
+            if pid_on_disk == pid or (sample["status"] == "painted" and pid_on_disk != new_pid):
+                raise RuntimeError("relaunch updated the wrong side instance")
         finally:
             if launcher.poll() is None:
                 launcher.terminate()
@@ -363,7 +380,16 @@ def measure_relaunch(side, bundle, socket, pid, session, events, launch, daemon_
     advanced = sum(old != new for old, new in zip(stream_before, stream_after))
     if advanced != len(live_sessions):
         raise RuntimeError(f"only {advanced} of {len(live_sessions)} streams advanced across reconnect")
-    sample.update(daemon_pids=sorted(before), verified_advancing_streams=advanced)
+    timings = bm.App(str(bundle), str(socket)).call("debug.timings") or {}
+    marks = timings.get("launch_ms_since_process_start") or {}
+    snapshot_start, snapshot_end = marks.get("daemon.snapshot_start"), marks.get("daemon.snapshot_end")
+    if isinstance(snapshot_start, (int, float)) and isinstance(snapshot_end, (int, float)) and snapshot_end >= snapshot_start:
+        sample["daemon_snapshot_ms"] = round(snapshot_end - snapshot_start, 2)
+        sample["daemon_snapshot_start_ms_since_process_start"] = snapshot_start
+    zero = timings.get("process_start_epoch_ms")
+    if sample["status"] == "painted" and isinstance(zero, (int, float)):
+        sample["process_start_to_paint_ms"] = round(painted * 1000 - zero, 2)
+    sample.update(target_route="local", daemon_pids=sorted(before), verified_advancing_streams=advanced)
     return sample
 
 
