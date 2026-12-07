@@ -778,7 +778,11 @@ class Arm:
         started = time.monotonic()
         if self.agents:
             reply = self.cli("dev", "stress-mock", "seed", "--tag", self.bench.tag, "--count", str(self.agents),
-                             "--groups", "8", "--terminals", str(min(200, max(2, self.agents // 3))), "--mock", self.mock, "--json",
+                             "--groups", "8", "--terminals", str(min(200, max(2, self.agents // 3))), "--mock", self.mock,
+                             # The mock asks for an approval on about one turn in eight and nobody answers: with the
+                             # default 120 s such a turn held its chat for two minutes, so a phase measured approval
+                             # timeouts, and the small arm's churn finished no turn at all (all its chats were waiting).
+                             "--approval-timeout", str(self.opts.approval_timeout), "--json",
                              timeout=self.opts.seed_timeout)
             seed["mock"] = {k: reply.get(k) for k in ("ok", "chats", "terminals", "made", "failed", "firstFailure", "error")}
             seed["mock"]["seconds"] = round(time.monotonic() - started, 1)
@@ -1250,7 +1254,10 @@ class Arm:
         except OSError:
             pass
         out["agent_processes"] = self.agent_census()
+        out["approval_timeout_s"] = self.opts.approval_timeout
         self.report.setdefault("turn_runs", []).append(dict(out, run=run))
+        # A turn waiting for an approval ends by itself after the timeout: the next phase starts on chats that are free.
+        time.sleep(self.opts.approval_timeout + 2)
         # `agents.died`: one entry per agent that died, which is a turn that failed or was cut (never an ended process).
         self.report["agents"].setdefault("died", []).extend(
             [f"{run}: a turn failed"] * int(out.get("failed") or 0) + [f"{run}: a turn was cut"] * int(out.get("cut") or 0))
@@ -1883,6 +1890,7 @@ def main(argv=None) -> int:
     ap.add_argument("--only-lanes", default="", help="run only these lanes (comma list); empty: every lane --lanes allows")
     ap.add_argument("--lanes", default="all", help="competitor lanes to run (large_session_lane_<name>.py): all, none, or names")
     ap.add_argument("--rate", type=float, default=2.0)
+    ap.add_argument("--approval-timeout", type=int, default=5, help="seconds a mock turn waits for an approval nobody gives")
     ap.add_argument("--load-chat-tabs", type=int, default=5, help="new agent chat tabs made off screen while the mock chats "
                     "stream (the 2026-12-06 stall, as keys-test measured it); 0: none")
     ap.add_argument("--load-gap", type=float, default=4.0, help="seconds between those chat tabs")
