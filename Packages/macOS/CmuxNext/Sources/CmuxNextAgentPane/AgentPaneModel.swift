@@ -566,8 +566,8 @@ public final class AgentPaneModel {
     }
     /// The page's host is another machine's (cx-k21v): it never becomes this Mac's prewarmed spare.
     @ObservationIgnored public var neverPooled = false
-    /// Its page was closed (``AgentPaneView/close()``): it is no longer a live page (``AgentPageLiveness``).
-    @ObservationIgnored public internal(set) var pageClosed = false
+    /// Its page was closed (``AgentPaneView/close()``): it is no longer a live page (``AgentPageLiveness``), and its dev build cards stop watching.
+    @ObservationIgnored public internal(set) var pageClosed = false { didSet { if pageClosed { attentionTabs?.devBuilds.drop(page: ObjectIdentifier(self)) } } }
     /// When this tab's page got each step of opening (``AgentPageStamps``), reported by `agent.chat.perf` as `page_stamps`.
     public var pageStamps = AgentPageStamps()
     /// What a new chat inherits from the tab it was opened from.
@@ -824,6 +824,7 @@ public final class AgentPaneModel {
             return AgentPaneReply.success()
         case .attentionOpen where !transport.gestures.consume(): return Self.transportFailure(.gestureRequired)
         case .attentionOpen(let tab): return attentionTabs?.open(tab) == true ? AgentPaneReply.success() : Self.unsupported("chat.attention.open")
+        case .devBuildWatch(let tags): return attentionTabs.map { AgentPaneReply.success($0.devBuilds.watch(tags, page: ObjectIdentifier(self))) } ?? Self.unsupported("devBuild.watch")
         case .runAction(let id, let session, let environment, let handoff, let app, let repo, let returnTo, let org, let mode, let queued, let hasDraft, let sessions, let priority):
             return runAction(id, session: session, environment: environment, handoff: handoff, app: app, repo: repo, returnTo: returnTo, org: org,
                              mode: mode, queued: queued, hasDraft: hasDraft, sessions: sessions, priority: priority)

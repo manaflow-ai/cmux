@@ -121,6 +121,7 @@
     "composer.copy.staged": "composer.copy.staged",
     "customizations.menu": "customizations.menu",
     "designSelection.released": "designSelection.released",
+    "devBuild.watch": "devBuild.watch",
     "diag.flicker": "diag.flicker",
     "dictation.audio": "dictation.audio",
     "dictation.cancel": "dictation.cancel",
