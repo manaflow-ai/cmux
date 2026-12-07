@@ -11,7 +11,8 @@ import unittest
 from unittest.mock import patch
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "cmux-next"))
+PUBLISHER = Path(__file__).resolve().parents[1] / "scripts/cmux-next/publish_language_packs.py"
+sys.path.insert(0, str(PUBLISHER.parent))
 import publish_language_packs as publisher
 
 
