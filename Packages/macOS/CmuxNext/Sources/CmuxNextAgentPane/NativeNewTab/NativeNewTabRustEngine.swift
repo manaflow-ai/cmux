@@ -33,17 +33,24 @@ final class NativeNewTabRustEngine {
     }
 
     /// Releases the Rust session handle deterministically when dropped, even from nonisolated `deinit`.
-    private final class SessionHandle: @unchecked Sendable {
-        var id: UInt64?
+    private final class SessionHandle: Sendable {
+        private let state = Mutex<UInt64?>(nil)
+
+        var id: UInt64? {
+            get { state.withLock { $0 } }
+            set { state.withLock { $0 = newValue } }
+        }
 
         func clear() {
-            guard let id else { return }
-            self.id = nil
-            Self.drop(id)
+            let previous = state.withLock { id -> UInt64? in
+                defer { id = nil }
+                return id
+            }
+            if let previous { Self.drop(previous) }
         }
 
         deinit {
-            if let id { Self.drop(id) }
+            if let previous = state.withLock({ $0 }) { Self.drop(previous) }
         }
 
         private nonisolated static func drop(_ session: UInt64) {

@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextBrowser
 import CmuxNextActions
 import CmuxNextDaemon
