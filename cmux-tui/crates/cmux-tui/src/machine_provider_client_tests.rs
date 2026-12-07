@@ -415,6 +415,7 @@ fn lifecycle_and_workspace_snapshot_partial_failure_cleans_pending_requests() {
 fn lifecycle_failure_does_not_wait_for_silent_workspace_snapshot() {
     let socket = TestSocket::bind();
     let listener = socket.listener();
+    let (returned, caller_returned) = mpsc::channel();
     let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().expect("accept control socket");
         let mut reader = BufReader::new(stream.try_clone().expect("clone control socket"));
@@ -445,7 +446,9 @@ fn lifecycle_failure_does_not_wait_for_silent_workspace_snapshot() {
                 },
             ),
         );
-        thread::sleep(Duration::from_millis(200));
+        caller_returned
+            .recv_timeout(Duration::from_secs(1))
+            .expect("caller should return before the provider closes the connection");
     });
 
     let (provider, _) = ProviderClient::connect_authenticated(
@@ -466,6 +469,7 @@ fn lifecycle_failure_does_not_wait_for_silent_workspace_snapshot() {
     assert!(matches!(error, ProviderClientError::Provider(_)));
     assert!(started.elapsed() < Duration::from_millis(400));
     assert!(provider.inner.pending.lock().unwrap().is_empty());
+    returned.send(()).expect("server should still hold the connection");
     server.join().expect("join fake provider");
 }
 
