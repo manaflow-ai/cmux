@@ -112,7 +112,7 @@ extension SettingsWindowService {
     func pageDerivedNumbers() -> [String: JSONValue] {
         SettingsUnsetSizes(terminalFontSize: GhosttyRuntime.shared.configuredFontSize,
                            backingScale: services.windows.active?.window?.backingScaleFactor ?? 2)
-            .derivedNumbers(windowOpacity: derivedNumber(at: WindowBackgroundSetting.opacityPath))
+            .derivedNumbers(shown: shownScope)
     }
 
     /// The wallpaper grid's choices (``BackdropCatalogStore``: built off main, again after a

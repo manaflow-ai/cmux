@@ -83,6 +83,7 @@ public final class SettingsApplier {
         if design.inactiveWindowDim != snapshot.inactiveWindowDim { design.inactiveWindowDim = snapshot.inactiveWindowDim }
         if design.wallpaperTint != snapshot.wallpaperTint { design.wallpaperTint = snapshot.wallpaperTint }
         if design.wallpaperLighting != snapshot.wallpaperLighting { design.wallpaperLighting = snapshot.wallpaperLighting }
+        BackdropVideoPlayers.shared.playback = WindowBackgroundSetting.videoPlayback(in: snapshot.root) // tells only on a change
         if design.liveWallpaperFrameRate != snapshot.liveWallpaperFrameRate {
             design.liveWallpaperFrameRate = snapshot.liveWallpaperFrameRate
         }

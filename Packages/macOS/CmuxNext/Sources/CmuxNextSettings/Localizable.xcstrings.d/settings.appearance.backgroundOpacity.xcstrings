@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Opacity"
+            "value" : "Window Opacity"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "العتامة"
+            "value" : "عتامة النافذة"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Neprozirnost"
+            "value" : "Neprozirnost prozora"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uigennemsigtighed"
+            "value" : "Vinduets uigennemsigtighed"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deckkraft"
+            "value" : "Fensterdeckkraft"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Opacidad"
+            "value" : "Opacidad de la ventana"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Opacité"
+            "value" : "Opacité de la fenêtre"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Opacità"
+            "value" : "Opacità della finestra"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "不透明度"
+            "value" : "ウインドウの不透明度"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ភាពស្រអាប់"
+            "value" : "ភាពស្រអាប់នៃបង្អួច"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "불투명도"
+            "value" : "윈도우 불투명도"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Opasitet"
+            "value" : "Vindusopasitet"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Krycie"
+            "value" : "Krycie okna"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Opacidade"
+            "value" : "Opacidade da janela"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Непрозрачность"
+            "value" : "Непрозрачность окна"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ความทึบ"
+            "value" : "ความทึบของหน้าต่าง"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Opaklık"
+            "value" : "Pencere opaklığı"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Непрозорість"
+            "value" : "Непрозорість вікна"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Độ mờ đục"
+            "value" : "Độ mờ đục của cửa sổ"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "不透明度"
+            "value" : "窗口不透明度"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "不透明度"
+            "value" : "視窗不透明度"
           }
         }
       }

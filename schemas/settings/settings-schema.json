@@ -345,7 +345,10 @@
               "appearance.backgroundRecents",
               "appearance.displayBackgrounds",
               "appearance.displayBackgroundRotations",
-              "appearance.paneBackgrounds"
+              "appearance.paneBackgrounds",
+              "appearance.pictureOpacity",
+              "appearance.backgroundBlurRadius",
+              "appearance.backgroundVideoPlayback"
             ],
             "title" : {
               "key" : "settings.group.windowBackground",
@@ -44944,7 +44947,7 @@
       },
       "help" : {
         "key" : "settings.appearance.backgroundOpacity.help",
-        "text" : "How much of the theme color covers the material behind the window."
+        "text" : "How much the window hides the desktop behind it."
       },
       "kept_on_reset_all" : false,
       "key" : "appearance.backgroundOpacity",
@@ -44977,7 +44980,7 @@
       "section" : "appearance",
       "summary" : {
         "key" : "settings.appearance.backgroundOpacity.summary",
-        "text" : "Theme color over the backdrop"
+        "text" : "Desktop through the window"
       },
       "surfaces" : {
         "cli" : {
@@ -45066,7 +45069,159 @@
       },
       "title" : {
         "key" : "settings.appearance.backgroundOpacity",
-        "text" : "Opacity"
+        "text" : "Window Opacity"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        0,
+        1,
+        0.5
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : null,
+      "default_label" : {
+        "key" : "settings.default.theme",
+        "text" : "Theme"
+      },
+      "group" : {
+        "key" : "settings.group.windowBackground",
+        "text" : "Window Background"
+      },
+      "help" : {
+        "key" : "settings.appearance.pictureOpacity.help",
+        "text" : "How strongly the picture or video shows over the theme color."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "appearance.pictureOpacity",
+      "keywords" : [
+        "wallpaper",
+        "picture",
+        "image",
+        "video",
+        "background",
+        "transparency",
+        "dim",
+        "veil",
+        "strength"
+      ],
+      "kind" : "number",
+      "page_hidden" : false,
+      "path" : [
+        "appearance",
+        "pictureOpacity"
+      ],
+      "placeholder" : null,
+      "range" : {
+        "max" : 1,
+        "min" : 0,
+        "placeholder" : 0.4,
+        "step" : 0.05,
+        "unit" : "fraction"
+      },
+      "refuses" : [
+        -1,
+        2,
+        "1"
+      ],
+      "section" : "appearance",
+      "summary" : {
+        "key" : "settings.appearance.pictureOpacity.summary",
+        "text" : "Picture over the theme color"
+      },
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:appearance.pictureOpacity"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.appearance.pictureOpacity",
+        "text" : "Picture Opacity"
       },
       "validation" : "portable"
     },
@@ -45240,6 +45395,151 @@
       "title" : {
         "key" : "settings.appearance.backgroundBlur",
         "text" : "Material"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        0,
+        64,
+        32
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : null,
+      "default_label" : {
+        "key" : "settings.source.ghostty",
+        "text" : "Ghostty config"
+      },
+      "group" : {
+        "key" : "settings.group.windowBackground",
+        "text" : "Window Background"
+      },
+      "help" : {
+        "key" : "settings.appearance.backgroundBlurRadius.help",
+        "text" : "How much Frosted blurs the desktop and the picture."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "appearance.backgroundBlurRadius",
+      "keywords" : [
+        "blur",
+        "frosted",
+        "radius",
+        "background-blur",
+        "glass"
+      ],
+      "kind" : "number",
+      "page_hidden" : false,
+      "path" : [
+        "appearance",
+        "backgroundBlurRadius"
+      ],
+      "placeholder" : null,
+      "range" : {
+        "max" : 64,
+        "min" : 0,
+        "placeholder" : 20,
+        "step" : 1,
+        "unit" : "points"
+      },
+      "refuses" : [
+        -64,
+        128,
+        "1"
+      ],
+      "section" : "appearance",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:appearance.backgroundBlurRadius"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.appearance.backgroundBlurRadius",
+        "text" : "Blur Radius"
       },
       "validation" : "portable"
     },
@@ -45818,6 +46118,167 @@
       "title" : {
         "key" : "settings.appearance.liveWallpaperFrameRate",
         "text" : "Live Wallpaper Frame Rate"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "visible",
+        "focused",
+        "paused"
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.backgroundVideoPlayback.visible",
+            "text" : "While Visible"
+          },
+          "value" : "visible"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.backgroundVideoPlayback.focused",
+            "text" : "While Focused"
+          },
+          "value" : "focused"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.backgroundVideoPlayback.paused",
+            "text" : "Never"
+          },
+          "value" : "paused"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "visible",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.windowBackground",
+        "text" : "Window Background"
+      },
+      "help" : {
+        "key" : "settings.appearance.backgroundVideoPlayback.help",
+        "text" : "A paused video shows a still frame. Videos always pause when hidden or in Low Power Mode."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "appearance.backgroundVideoPlayback",
+      "keywords" : [
+        "video",
+        "wallpaper",
+        "background",
+        "pause",
+        "battery",
+        "energy",
+        "motion",
+        "play"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "appearance",
+        "backgroundVideoPlayback"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "appearance",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:appearance.backgroundVideoPlayback"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.appearance.backgroundVideoPlayback",
+        "text" : "Play Video Backgrounds"
       },
       "validation" : "portable"
     },

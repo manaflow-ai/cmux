@@ -49,6 +49,9 @@ export const ROW_LEVELS: {
     "appearance.backgroundRotation": "hidden",
     "appearance.paneBackgrounds": "hidden",
     "appearance.inactiveWindowDim": "hidden",
+    // Background's finer controls open under its More Options (the two opacities and Material lead).
+    "appearance.backgroundBlurRadius": "more",
+    "appearance.backgroundVideoPlayback": "more",
     "appearance.wallpaperTint": "hidden",
     "appearance.displayBackgrounds": "hidden",
     "appearance.displayBackgroundRotations": "hidden",

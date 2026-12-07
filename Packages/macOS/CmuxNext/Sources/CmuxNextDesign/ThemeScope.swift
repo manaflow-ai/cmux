@@ -39,14 +39,14 @@ public final class ThemeScope {
         if let shown, shown.pinsBackdrop { return shown.backdropSelection }
         return pinsNoBackdrop ? nil : selectedBackdropSelection ?? parent?.backdropSelection
     }
-    /// The glass tint over art: the one a workspace chose (``pinBackdropTint(_:)``; a room reads
-    /// its shown workspace's), else the window Opacity the user set (``setWindowBackdropTint(_:)``,
-    /// inherited from the app); nil keeps the work's own tint. The legibility floor still applies
-    /// on top.
+    /// The glass tint over art: the one a workspace chose (``pinBackdropTint(_:)``; a room reads its shown
+    /// workspace's), else `1 - appearance.pictureOpacity` (``setWindowBackdropTint(_:)``, inherited from
+    /// the app); nil keeps the work's own tint. The legibility floor still applies on top.
     public var backdropTintOpacity: Double? { shown?.pinnedTint ?? pinnedTint ?? inheritedWindowTint }
     private var pinnedTint: Double?
-    /// `appearance.backgroundOpacity` as a tint over art, set on the app's scope.
+    /// `1 - appearance.pictureOpacity` and `appearance.backgroundOpacity` over art, set on the app's scope.
     private var windowTint: Double?
+    var windowOpacity: Double? // ThemeScope+WindowOpacity.swift
     private var inheritedWindowTint: Double? { windowTint ?? parent?.inheritedWindowTint }
     /// Whether ``pinBackdrop(_:)`` gave this scope a background of its own.
     private var pinsBackdrop: Bool { pinsNoBackdrop || isPinned }
@@ -136,10 +136,9 @@ public final class ThemeScope {
         }
     }
 
-    /// The window Opacity the user set (`appearance.backgroundOpacity`), as the tint over art for
-    /// this scope and every descendant without a workspace tint of its own: 0...1 like a
-    /// workspace's, so 100% covers the picture fully and the slider moves the window one way
-    /// only (it fell back to the work's lighter tint at 100%). nil (unset) keeps the work's tint.
+    /// The theme color over art the user set (`1 - appearance.pictureOpacity`), for this scope and
+    /// every descendant without a workspace tint of its own: 0...1 like a workspace's, so 100%
+    /// covers the picture fully. nil (unset) keeps the work's tint.
     public func setWindowBackdropTint(_ tint: Double?) {
         ThemeRepaint.batch {
             let tint = tint.flatMap { $0.isFinite ? min(max($0, 0), WindowBackdrop.maximumWorkspaceTint) : nil }
@@ -173,7 +172,7 @@ public final class ThemeScope {
     /// as last painted: a child repaints for its parent's change only when what it inherits moved.
     private struct BackdropKey: Equatable {
         var selection: BackdropSelection?
-        var tint: Double?
+        var tint, windowOpacity: Double?
         var surfaces: SurfaceBackgrounds
         var tuning: AppearanceTuning
     }
@@ -181,8 +180,8 @@ public final class ThemeScope {
 
     /// Repaints this scope's views for a background change, then each child whose inherited
     /// background changed with it (a child with its own pick keeps its views as they are).
-    private func repaintBackdropArt(force: Bool = true) {
-        let key = BackdropKey(selection: backdropSelection, tint: backdropTintOpacity,
+    func repaintBackdropArt(force: Bool = true) {
+        let key = BackdropKey(selection: backdropSelection, tint: backdropTintOpacity, windowOpacity: backdropWindowOpacity,
                               surfaces: surfaceBackgrounds, tuning: appearanceTuning)
         guard force || key != displayedBackdrop else { return }
         let previous = displayedBackdrop

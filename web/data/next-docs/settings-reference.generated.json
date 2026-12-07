@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 905,
+  "count": 908,
   "sections": [
     {
       "id": "general",
@@ -3585,6 +3585,19 @@
           ]
         },
         {
+          "key": "appearance.backgroundBlurRadius",
+          "title": "Blur Radius",
+          "help": "How much Frosted blurs the desktop and the picture.",
+          "kind": "number",
+          "default": null,
+          "group": "Window Background",
+          "range": {
+            "min": 0,
+            "max": 64,
+            "unit": "points"
+          }
+        },
+        {
           "key": "appearance.backgroundDark",
           "title": "Dark Picture",
           "help": "Unset, it shows the light picture.",
@@ -3642,8 +3655,8 @@
         },
         {
           "key": "appearance.backgroundOpacity",
-          "title": "Opacity",
-          "help": "How much of the theme color covers the material behind the window.",
+          "title": "Window Opacity",
+          "help": "How much the window hides the desktop behind it.",
           "kind": "number",
           "default": null,
           "group": "Window Background",
@@ -3684,6 +3697,19 @@
           "kind": "string_map",
           "default": null,
           "group": "Window Background"
+        },
+        {
+          "key": "appearance.backgroundVideoPlayback",
+          "title": "Play Video Backgrounds",
+          "help": "A paused video shows a still frame. Videos always pause when hidden or in Low Power Mode.",
+          "kind": "choice",
+          "default": "visible",
+          "group": "Window Background",
+          "values": [
+            "visible",
+            "focused",
+            "paused"
+          ]
         },
         {
           "key": "appearance.borders",
@@ -4350,6 +4376,19 @@
             "shared",
             "perPane"
           ]
+        },
+        {
+          "key": "appearance.pictureOpacity",
+          "title": "Picture Opacity",
+          "help": "How strongly the picture or video shows over the theme color.",
+          "kind": "number",
+          "default": null,
+          "group": "Window Background",
+          "range": {
+            "min": 0,
+            "max": 1,
+            "unit": "fraction"
+          }
         },
         {
           "key": "appearance.previousGlass",

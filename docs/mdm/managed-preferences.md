@@ -259,12 +259,15 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `appearance.experimentalControls` | boolean | `false` |  | Experimental Appearance Controls. Applies Hue and Saturation to the window's tint. Off, they have no effect. |
 | `appearance.settingsBetaChips` | boolean | `false` |  | Beta Chips in Settings. Marks experimental settings with a Beta chip. |
 | `appearance.glassControls` | boolean | `false` |  | Glass Controls. Draws the knobs of the switches and sliders in Settings as glass. |
-| `appearance.backgroundOpacity` | real |  | 0 to 1 | Opacity. How much of the theme color covers the material behind the window. |
+| `appearance.backgroundOpacity` | real |  | 0 to 1 | Window Opacity. How much the window hides the desktop behind it. |
+| `appearance.pictureOpacity` | real |  | 0 to 1 | Picture Opacity. How strongly the picture or video shows over the theme color. |
 | `appearance.backgroundBlur` | string |  | `frosted`, `glass`, `glass-clear`, `none` | Material. Unset, the window follows Ghostty's background-opacity and background-blur. |
+| `appearance.backgroundBlurRadius` | real |  | 0 to 64 | Blur Radius. How much Frosted blurs the desktop and the picture. |
 | `appearance.inactiveWindowDim` | real | `0` | 0 to 1 | Dim Inactive Windows. How much windows behind the front one are tinted. 0 keeps them the same. |
 | `appearance.wallpaperTint` | boolean | `true` |  | Tint with Desktop Wallpaper. The glass takes the colors of your desktop picture. |
 | `appearance.wallpaperLighting` | boolean | `false` |  | Wallpaper Lighting. Treats the wallpaper as a light source: glass edges facing its brightest part catch its color, the composer glows with it, and the glass leans toward its hue. |
 | `appearance.liveWallpaperFrameRate` | string | `"30"` | `15`, `30`, `60` | Live Wallpaper Frame Rate. The most frames per second a live wallpaper draws. A wallpaper may ask for fewer; it stops drawing when the window is hidden, idle or on Low Power Mode. |
+| `appearance.backgroundVideoPlayback` | string | `"visible"` | `visible`, `focused`, `paused` | Play Video Backgrounds. A paused video shows a still frame. Videos always pause when hidden or in Low Power Mode. |
 | `appearance.terminalCellBackgrounds` | string | `"opaque"` | `opaque`, `window`, `tint`, `tintWindow` | Terminal Cell Backgrounds. How program-painted cell backgrounds (a TUI's message band, status line) draw over a translucent window or wallpaper: opaque (default), at the window's opacity (window), fading near-background greys to a tint (tint), or both (tintWindow). |
 | `appearance.glassTransparency` | real | `0` | 0 to 1 | Glass Transparency. How much of the desktop or wallpaper shows through the glass. |
 | `appearance.hue` | real | `0.5` | 0 to 1 | Hue. Shift the tint color around the hue wheel. |

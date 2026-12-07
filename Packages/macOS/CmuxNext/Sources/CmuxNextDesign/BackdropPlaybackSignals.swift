@@ -5,7 +5,7 @@ import CmuxNextDesignTokens
 /// The events a moving backdrop (``BackdropVideoView``, ``BackdropLiveView``) runs or rests on, watched
 /// for one view's window: its occlusion, miniaturize, key and main state and close; the app hiding;
 /// the thermal state; Reduce Motion and the animation speed; the screens sleeping and the session
-/// switching; Low Power Mode. It keeps whether the screens sleep and whether the session is
+/// switching; Low Power Mode. The window's focus (``WindowKeyFamily``) tells it directly. It keeps whether the screens sleep and whether the session is
 /// inactive (no API reads those), and tells its owner which kind of event came; the owner reads
 /// everything else itself when it decides.
 ///
@@ -30,6 +30,8 @@ final class BackdropPlaybackSignals {
     private var observers: [MainActorObservation] = []
     /// The app's Low Power Mode (``LowPowerMode/system``, the `debug.low_power_mode` override included).
     private var powerObservation: LowPowerModeObservation?
+    /// The window watched now, so ``stop()`` leaves its key family.
+    private weak var window: NSWindow?
 
     /// Signals go to `changed`, on the main thread.
     init(_ changed: @escaping @MainActor (Signal) -> Void) {
@@ -40,6 +42,8 @@ final class BackdropPlaybackSignals {
     func watch(_ window: NSWindow?) {
         stop()
         guard let window else { return }
+        self.window = window
+        WindowKeyFamily.of(window).playbackSignals.add(self)
         powerObservation = LowPowerMode.system.observe { [weak self] _ in self?.changed(.changed) }
         let app = NotificationCenter.default, workspace = NSWorkspace.shared.notificationCenter
         var names: [(NotificationCenter, Notification.Name, AnyObject?)] = [
@@ -62,7 +66,12 @@ final class BackdropPlaybackSignals {
     private func stop() {
         observers = []
         powerObservation = nil
+        if let window { WindowKeyFamily.existing(of: window)?.playbackSignals.remove(self) }
+        window = nil
     }
+
+    /// The window's focus flipped (``WindowKeyFamily``): Play Video Backgrounds' While Focused may change.
+    func refresh() { changed(.changed) }
 
     private func note(_ name: Notification.Name) {
         switch name {

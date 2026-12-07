@@ -73,7 +73,11 @@ import Testing
         let work = try #require(BackdropSelection(id: Self.work))
         scope.setBackdropSelection(work)
         scope.setSurfaceBackgrounds(SurfaceBackgrounds(overrides: [.sidebar: SurfaceBackground(opacity: 0.97)]))
-        let window = scope.shownWindowOpacity
+        // The surface lies on the theme color over the picture (the veil), apart from the window's
+        // opacity: unset, the picture covers the desktop and the veil is the work's tint.
+        #expect(scope.shownWindowOpacity == 1)
+        let window = WindowBackdrop(scope.tokens, selection: scope.backdropSelection, tintOpacity: scope.backdropTintOpacity,
+                                    windowOpacity: scope.backdropWindowOpacity).tintOpacity
         #expect(window < 0.97)
 
         let fill = scope.perform { Palette.surfaceOverride(.sidebar) }

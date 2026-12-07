@@ -19,7 +19,7 @@ public extension WindowBackdrop {
                                        reduceTransparency: Bool = ReduceTransparency.shared.isEnabled) -> WindowBackdrop {
         WindowBackdrop(scope.tokens, reduceTransparency: reduceTransparency, art: scope.backdropArt,
                        selection: scope.backdropSelection, tuning: scope.appearanceTuning,
-                       tintOpacity: scope.backdropTintOpacity)
+                       tintOpacity: scope.backdropTintOpacity, windowOpacity: scope.backdropWindowOpacity)
     }
 
     /// Whether drag previews over this backdrop draw on glass.

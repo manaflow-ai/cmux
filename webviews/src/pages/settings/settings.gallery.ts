@@ -727,10 +727,10 @@ Object.assign(variants, {
     note: "Harnesses while the first look has found nothing yet: it says it is checking.",
     harnesses: { loading: true, problem: null, harnesses: [] },
   }),
-  // Change Background… (cx-t2x.4): the picker on Appearance, with its Opacity slider.
+  // Change Background… (cx-t2x.4): the picker on Appearance, with Window Opacity and Picture Opacity.
   backdrops: variant("appearance", {
     focus: "appearance.background",
-    options: { values: { "appearance.background": "starryNight", "appearance.backgroundOpacity": 0.6 } },
+    options: { values: { "appearance.background": "starryNight", "appearance.backgroundOpacity": 0.8, "appearance.pictureOpacity": 0.5 } },
     host: {
       ...host,
       backdrops: [{ id: "starryNight", title: "Sample night", attribution: "Gallery sample thumbnail" }],
@@ -746,7 +746,7 @@ Object.assign(variants, {
       wait('[data-card="backdrop"]'),
       { selector: '[data-card="backdrop"] button[aria-pressed="true"]', action: "focus" },
     ],
-    note: "Change Background…: the art picker and its Opacity slider on Appearance, with a public-safe sample thumbnail.",
+    note: "Change Background…: the art picker, Window Opacity and Picture Opacity on Appearance, with a public-safe sample thumbnail.",
   }),
   // David Beyer (Nov 20) could not find a sidebar font size: General opens on one Text Size and density pick.
   "general-text-size": variant("general", {

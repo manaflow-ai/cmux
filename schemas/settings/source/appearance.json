@@ -1272,15 +1272,15 @@
           "name": "opacity",
           "title": {
             "key": "settings.appearance.backgroundOpacity",
-            "text": "Opacity"
+            "text": "Window Opacity"
           },
           "help": {
             "key": "settings.appearance.backgroundOpacity.help",
-            "text": "How much of the theme color covers the material behind the window."
+            "text": "How much the window hides the desktop behind it."
           },
           "summary": {
             "key": "settings.appearance.backgroundOpacity.summary",
-            "text": "Theme color over the backdrop"
+            "text": "Desktop through the window"
           },
           "kind": "number",
           "swift_owner": {
@@ -1305,6 +1305,52 @@
             "background-opacity",
             "blur",
             "glass"
+          ],
+          "note": "The window's opacity: how much of the desktop and the windows behind it the window hides, with or without a picture (WindowBackdrop). Over a picture an unset value keeps the picture covering the desktop. Before 2026-12 it was also the tint over a picture; SettingsController.migratePictureOpacity moved that meaning to appearance.pictureOpacity."
+        },
+        {
+          "key": "appearance.pictureOpacity",
+          "name": "pictureOpacity",
+          "note": "How strongly the background picture, video or live wallpaper shows over the theme color, apart from the window's opacity (WindowBackdrop: the theme tint over the picture is 1 minus this). Unset: the theme's own legible tint (ThemeTokens.wallpaperTintOpacity). A workspace's own Opacity over its picture overrides it.",
+          "title": {
+            "key": "settings.appearance.pictureOpacity",
+            "text": "Picture Opacity"
+          },
+          "help": {
+            "key": "settings.appearance.pictureOpacity.help",
+            "text": "How strongly the picture or video shows over the theme color."
+          },
+          "summary": {
+            "key": "settings.appearance.pictureOpacity.summary",
+            "text": "Picture over the theme color"
+          },
+          "kind": "number",
+          "swift_owner": {
+            "type": "WindowBackgroundSetting",
+            "prefixed": true
+          },
+          "range": {
+            "min": 0,
+            "max": 1,
+            "step": 0.05,
+            "unit": "fraction",
+            "placeholder": 0.4
+          },
+          "default": null,
+          "default_label": {
+            "key": "settings.default.theme",
+            "text": "Theme"
+          },
+          "keywords": [
+            "wallpaper",
+            "picture",
+            "image",
+            "video",
+            "background",
+            "transparency",
+            "dim",
+            "veil",
+            "strength"
           ]
         },
         {
@@ -1378,6 +1424,43 @@
           "consumers": [
             "cmux-browser",
             "cmux-next"
+          ]
+        },
+        {
+          "key": "appearance.backgroundBlurRadius",
+          "name": "blurRadius",
+          "note": "The Frosted material's blur radius in points, for the desktop behind the window and the picture alike (WindowBackgroundOverride.resolved). Unset: the Ghostty config's background-blur radius, else 20. 0 turns Frosted into a plain see-through window.",
+          "title": {
+            "key": "settings.appearance.backgroundBlurRadius",
+            "text": "Blur Radius"
+          },
+          "help": {
+            "key": "settings.appearance.backgroundBlurRadius.help",
+            "text": "How much Frosted blurs the desktop and the picture."
+          },
+          "kind": "number",
+          "swift_owner": {
+            "type": "WindowBackgroundSetting",
+            "prefixed": true
+          },
+          "range": {
+            "min": 0,
+            "max": 64,
+            "step": 1,
+            "unit": "points",
+            "placeholder": 20
+          },
+          "default": null,
+          "default_label": {
+            "key": "settings.source.ghostty",
+            "text": "Ghostty config"
+          },
+          "keywords": [
+            "blur",
+            "frosted",
+            "radius",
+            "background-blur",
+            "glass"
           ]
         },
         {
@@ -1505,6 +1588,62 @@
             "motion",
             "background",
             "battery"
+          ]
+        },
+        {
+          "key": "appearance.backgroundVideoPlayback",
+          "note": "When a video background plays (BackdropVideoView). visible: whenever someone can see it (not hidden, covered, asleep, in Low Power Mode, hot or under Reduce Motion). focused: also only while its window is focused (WindowKeyFamily). paused: never; its still frame shows.",
+          "title": {
+            "key": "settings.appearance.backgroundVideoPlayback",
+            "text": "Play Video Backgrounds"
+          },
+          "help": {
+            "key": "settings.appearance.backgroundVideoPlayback.help",
+            "text": "A paused video shows a still frame. Videos always pause when hidden or in Low Power Mode."
+          },
+          "kind": "choice",
+          "swift_owner": {
+            "type": "WindowBackgroundSetting",
+            "prefixed": true
+          },
+          "swift_enum": {
+            "name": "BackgroundVideoPlayback",
+            "generated": false,
+            "module": "CmuxNextDesign"
+          },
+          "choices": [
+            {
+              "value": "visible",
+              "title": {
+                "key": "settings.choice.backgroundVideoPlayback.visible",
+                "text": "While Visible"
+              }
+            },
+            {
+              "value": "focused",
+              "title": {
+                "key": "settings.choice.backgroundVideoPlayback.focused",
+                "text": "While Focused"
+              }
+            },
+            {
+              "value": "paused",
+              "title": {
+                "key": "settings.choice.backgroundVideoPlayback.paused",
+                "text": "Never"
+              }
+            }
+          ],
+          "default": "visible",
+          "keywords": [
+            "video",
+            "wallpaper",
+            "background",
+            "pause",
+            "battery",
+            "energy",
+            "motion",
+            "play"
           ]
         },
         {

@@ -35,6 +35,8 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
     /// The art's own opacity: 1, or ``windowGlassArtOpacity`` under Window Glass (the Clear Glass
     /// material over art, cx-t2x.6), so the desktop and the windows behind read through it a little.
     public var artOpacity: Double = 1
+    /// The theme color's share over the picture this backdrop was made with (nil: none was given).
+    public private(set) var veil: Double?
     /// How much of the art covers what is behind a Window Glass window: most of it, so the art leads
     /// and the desktop shows only a little. At 0.55 the desktop was nearly half the picture (Leo,
     /// 2026-11-07: "the point is to have the art show through and be shown nicely / the desktop ehhh i
@@ -107,38 +109,88 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
     /// The window the tokens' resolved opacity and blur describe: the one
     /// place chrome, panes and the window root read painting from.
     ///
-    /// Over a picture, readability comes from the window's own controls, applied the same way
-    /// whatever the picture is (Leo, 2026-10-20): the tint is the Opacity asked for, the material
-    /// blurs (Frosted blurs the picture, glass refracts it). No picture raises the tint to a
-    /// legibility floor and no work brings a tint of its own.
+    /// Over a picture two controls decide it, apart (Lawrence, 2026-12-06: "separate settings for
+    /// window transparency vs background image/video transparency"): how much of the theme color
+    /// veils the picture (`tintOpacity`: a workspace's own, else `1 - appearance.pictureOpacity`,
+    /// else the theme's legible ``ThemeTokens/wallpaperTintOpacity``), and how much of the desktop
+    /// the window hides (`windowOpacity`, `appearance.backgroundOpacity`). Unset, the picture
+    /// covers the desktop as it always did (Window Glass lets ``windowGlassArtOpacity`` through).
+    /// The material blurs (Frosted blurs the picture, glass refracts it); no picture raises the
+    /// tint to a legibility floor.
     ///
     /// - Parameter tokens: The theme tokens of the view's scope.
-    /// - Parameter reduceTransparency: The user's Reduce Transparency setting.
+    /// - Parameter reduceTransparency: The user's Reduce Transparency setting; on, the window is
+    ///   opaque and shows no picture, whatever the two opacities say.
     /// - Parameter art: Bundled art below the window's material and tint.
-    /// - Parameter tintOpacity: The tint over art the user chose (`ThemeScope.backdropTintOpacity`:
-    ///   a workspace's own, else the window Opacity); at most ``maximumWorkspaceTint``. Unset,
-    ///   over art the theme's own ``ThemeTokens/wallpaperTintOpacity``.
+    /// - Parameter tintOpacity: The veil over a picture (`ThemeScope.backdropTintOpacity`: a
+    ///   workspace's own, else `1 - appearance.pictureOpacity`); at most ``maximumWorkspaceTint``.
+    ///   Unset, over art the theme's own ``ThemeTokens/wallpaperTintOpacity`` (or, while
+    ///   `windowOpacity` is unset too, a translucent Ghostty config's `background-opacity`).
+    /// - Parameter windowOpacity: The window's opacity over a picture (`ThemeScope.backdropWindowOpacity`,
+    ///   `appearance.backgroundOpacity`); nil keeps the picture covering what is behind.
     public init(_ tokens: ThemeTokens, reduceTransparency: Bool = false, art: BackdropArt? = nil,
                 selection: BackdropSelection? = nil, tuning: AppearanceTuning = .identity,
-                texture: BackdropTexture = .default, tintOpacity workspaceTint: Double? = nil) {
+                texture: BackdropTexture = .default, tintOpacity workspaceTint: Double? = nil,
+                windowOpacity: Double? = nil) {
         let resolvedSelection = selection ?? art.map(BackdropSelection.art)
-        let opacity = if resolvedSelection != nil, let workspaceTint {
+        let windowOpacity = resolvedSelection == nil ? nil : windowOpacity.map { min(max($0, 0), 1) }
+        let veil = if resolvedSelection != nil, let workspaceTint {
             min(max(workspaceTint, 0), Self.maximumWorkspaceTint)
-        } else if resolvedSelection == nil || tokens.backgroundOpacity < 1 {
+        } else if resolvedSelection == nil || (windowOpacity == nil && tokens.backgroundOpacity < 1) {
             tokens.backgroundOpacity
         } else {
             tokens.wallpaperTintOpacity
         }
-        self.init(backgroundOpacity: opacity, backgroundBlur: tokens.backgroundBlur,
+        let split = windowOpacity.map { Self.layers(windowOpacity: $0, veil: veil) }
+        self.init(backgroundOpacity: split?.tint ?? veil, backgroundBlur: tokens.backgroundBlur,
                   reduceTransparency: reduceTransparency)
-        // Window Glass: the Clear Glass setting (`background-blur` -2, frosted where Liquid Glass
-        // is missing) over art; the desktop and the windows behind read through the art.
-        let windowGlass = resolvedSelection != nil && !isOpaque && tokens.backgroundBlur == -2
-        if windowGlass { artOpacity = Self.windowGlassArtOpacity }
+        self.veil = resolvedSelection == nil ? nil : veil
+        if let split {
+            artOpacity = split.art
+        } else if resolvedSelection != nil, !isOpaque, tokens.backgroundBlur == -2 {
+            // Window Glass: the Clear Glass setting (`background-blur` -2, frosted where Liquid
+            // Glass is missing) over art; the desktop and the windows behind read through the art.
+            artOpacity = Self.windowGlassArtOpacity
+        }
         if resolvedSelection != nil, material == .frosted { artBlurRadius = windowBlurRadius }
         self.art = art
         self.selection = resolvedSelection
         self.tuning = tuning
         self.texture = texture
+    }
+
+    /// The art's opacity and the tint over it that show a picture veiled by `veil` (the theme
+    /// color's share over the picture) in a window `windowOpacity` opaque: the window hides
+    /// `windowOpacity` of the desktop, and of what it shows, `veil` is the theme color.
+    ///
+    /// The art lies under the tint, so the desktop shows through both: `(1 - tint)(1 - art)`
+    /// is `1 - windowOpacity`, and the picture's share `(1 - tint) art` is
+    /// `windowOpacity (1 - veil)`.
+    ///
+    /// ```swift
+    /// WindowBackdrop.layers(windowOpacity: 1, veil: 0.6)   // (art: 1, tint: 0.6): today's look
+    /// WindowBackdrop.layers(windowOpacity: 0.5, veil: 0.6) // (art: 0.29, tint: 0.3): half the desktop shows
+    /// ```
+    public static func layers(windowOpacity: Double, veil: Double) -> (art: Double, tint: Double) {
+        let window = min(max(windowOpacity, 0), 1), veil = min(max(veil, 0), 1)
+        // A window that hides the desktop: the picture fully, under the veil as it always was.
+        guard window < 1 else { return (1, veil) }
+        let tint = window * veil // below 1, so 1 - tint is never 0
+        return (min(max(window * (1 - veil) / (1 - tint), 0), 1), tint)
+    }
+
+    /// How much of what is behind the window it hides: the art and the tint over it together.
+    public var windowOpacity: Double {
+        if isOpaque { return 1 }
+        let art = selection == nil ? 0 : artOpacity
+        return 1 - (1 - tintOpacity) * (1 - art)
+    }
+
+    /// How strongly the picture shows of what the window shows (1 minus the theme color's share
+    /// over it); nil without a picture.
+    public var pictureOpacity: Double? {
+        guard selection != nil else { return nil }
+        if isOpaque { return 0 }
+        return 1 - (veil ?? tintOpacity)
     }
 }

@@ -25,7 +25,7 @@ extension PaneContentView {
         let scope = paneScope
         let backdrop = WindowBackdrop(scope.tokens, reduceTransparency: ReduceTransparency.shared.isEnabled, art: scope.backdropArt,
                                       selection: scope.backdropSelection, tuning: scope.appearanceTuning,
-                                      tintOpacity: scope.backdropTintOpacity)
+                                      tintOpacity: scope.backdropTintOpacity, windowOpacity: scope.backdropWindowOpacity)
         return PaneBackdropPlan.resolve(mode: DesignSettings.shared.paneBackgrounds, own: backdropState.pin, tint: backdropState.tint,
                                         backdrop: backdrop, inheritedHasArt: scope.parent?.backdropSelection != nil,
                                         themeArt: DesignSettings.shared.flourishes.paneArt(at: backdropState.artIndex))

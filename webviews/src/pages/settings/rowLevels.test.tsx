@@ -146,8 +146,7 @@ test("the active pane highlight color shows directly on Tabs and Panes inside th
   expect(card?.querySelector('[data-row-key="focusRing.enabled"]')).not.toBeNull();
 });
 
-test("BackgroundShelf snaps opacity to 100% on None and restores last wallpaper opacity or 80% default", async () => {
-  window.localStorage.removeItem("cmux.settings.lastWallpaperOpacity");
+test("BackgroundShelf leaves Window Opacity alone: a picture and None change only the picture", async () => {
   page = await renderPage({
     path: "/settings/appearance",
     mock: { values: { "appearance.background": "none", "appearance.backgroundOpacity": 1 } },
@@ -156,23 +155,23 @@ test("BackgroundShelf snaps opacity to 100% on None and restores last wallpaper 
     [...page!.container.querySelectorAll<HTMLButtonElement>(".bg-shelf-grid .bg-shelf-tile")].find(
       (btn) => btn.querySelector(".bg-shelf-name")?.textContent?.trim() === label,
     )!;
+  const value = (key: string) => page!.store.getSnapshot().rows.get(key)?.value;
 
-  // From None at 100% with no prior wallpaper opacity, picking Desktop applies 80% default visibility.
+  // An opaque window stays opaque under a picture: the picture covers it, Picture Opacity sets its strength.
   await click(tile("Desktop"));
-  expect(page.store.getSnapshot().rows.get("appearance.background")?.value).toBe("desktop");
-  expect(page.store.getSnapshot().rows.get("appearance.backgroundOpacity")?.value).toBe(0.8);
+  expect(value("appearance.background")).toBe("desktop");
+  expect(value("appearance.backgroundOpacity")).toBe(1);
+  expect(value("appearance.pictureOpacity") ?? null).toBeNull();
 
-  // User adjusts opacity to 65% while on Desktop, then clicks None -> snaps to 100%.
+  // A see-through window keeps its opacity through None and back.
   await act(async () => {
     await page!.store.set("appearance.backgroundOpacity", 0.65);
   });
   await settle();
   await click(tile("None"));
-  expect(page.store.getSnapshot().rows.get("appearance.background")?.value).toBe("none");
-  expect(page.store.getSnapshot().rows.get("appearance.backgroundOpacity")?.value).toBe(1);
-
-  // Clicking Desktop again restores the remembered 65% opacity.
+  expect(value("appearance.background")).toBe("none");
+  expect(value("appearance.backgroundOpacity")).toBe(0.65);
   await click(tile("Desktop"));
-  expect(page.store.getSnapshot().rows.get("appearance.background")?.value).toBe("desktop");
-  expect(page.store.getSnapshot().rows.get("appearance.backgroundOpacity")?.value).toBe(0.65);
+  expect(value("appearance.background")).toBe("desktop");
+  expect(value("appearance.backgroundOpacity")).toBe(0.65);
 });
