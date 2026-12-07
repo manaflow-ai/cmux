@@ -4,7 +4,8 @@ set -euo pipefail
 # The production deployment is pinned to the expected project and account. The
 # scope probes catch a Worker whose production secrets were populated from dev.
 readonly account_id="${CLOUDFLARE_ACCOUNT_ID:-}"
-readonly expected_account="0c1675e0def6de1ab3a50a4e17dc5656"
+# The account is pinned by its SHA-256, so the public repo does not carry the ID itself.
+readonly expected_account_sha256="${IROH_V2_EXPECTED_ACCOUNT_SHA256:-638d05bf6a133823e82b3c786f6ef6d77902eaaa1c2ee34444e2d2c82a963dc6}"
 readonly environment="${1:-production}"
 case "$environment" in
   production)
@@ -23,7 +24,8 @@ case "$environment" in
 esac
 readonly worker_url="https://${worker_name}.debussy.workers.dev"
 
-if [[ "$account_id" != "$expected_account" ]]; then
+account_sha256="$(printf '%s' "$account_id" | python3 -c 'import hashlib,sys;print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' 2>/dev/null || true)"
+if [[ -z "$account_id" || "$account_sha256" != "$expected_account_sha256" ]]; then
   echo "refusing production deploy: invalid production account configuration" >&2
   exit 2
 fi

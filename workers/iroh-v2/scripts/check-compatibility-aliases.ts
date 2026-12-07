@@ -1,4 +1,7 @@
-const expectedAccount = "0c1675e0def6de1ab3a50a4e17dc5656";
+import { createHash } from "node:crypto";
+
+// The account is pinned by its SHA-256, so the public repo does not carry the ID itself.
+const expectedAccountSha256 = process.env.IROH_V2_EXPECTED_ACCOUNT_SHA256 ?? "638d05bf6a133823e82b3c786f6ef6d77902eaaa1c2ee34444e2d2c82a963dc6";
 const pairs = [
   ["cmux-iroh-v2", "cmux-v2"],
   ["cmux-iroh-v2-staging", "cmux-v2-staging"],
@@ -24,7 +27,7 @@ export function assertAliasSafe(canonical: Settings, alias: Settings | null, tar
 async function main(): Promise<void> {
   const account = process.env.CLOUDFLARE_ACCOUNT_ID;
   const token = process.env.CLOUDFLARE_API_TOKEN;
-  if (account !== expectedAccount || !token) throw new Error("Expected Cloudflare account and API token are required");
+  if (!account || createHash("sha256").update(account).digest("hex") !== expectedAccountSha256 || !token) throw new Error("Expected Cloudflare account and API token are required");
   async function settings(name: string, optional = false): Promise<Settings | null> {
     const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/${name}/settings`, {
       headers: { Authorization: `Bearer ${token}` },
