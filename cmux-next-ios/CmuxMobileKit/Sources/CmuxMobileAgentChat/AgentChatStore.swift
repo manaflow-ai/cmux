@@ -376,6 +376,11 @@ public final class AgentChatStore {
     private var seenPromptIDs: Set<String> = []
     /// Bumps on every streamed change (follow-mode scroll keys off it).
     public private(set) var revision = 0
+    /// Of those, the ones that only brought more of the running turn's answer or thought (a token).
+    @ObservationIgnored public private(set) var textRevisions = 0
+    /// `revision` less the tokens: it changes when anything but the running answer's text does. A
+    /// list far from that answer reads it to tell a token from a change it must show now.
+    public var structureRevision: Int { revision &- textRevisions }
     /// Turn and row ids (`TurnRow.id`) that came in as replayed history (a `.batch`: the
     /// transcript on open, or what a reattach caught up on). They are drawn in place: no
     /// insert animation, no haptic. Only what arrives after the replay boundary animates.
@@ -1059,6 +1064,12 @@ public final class AgentChatStore {
     private func applyEvent(_ event: AgentSessionEvent) {
         if !spilledTurnIDs.isEmpty || !newerSpilledIDs.isEmpty, replaysSpilledTurn(event) { return }
         revision &+= 1
+        if case .update(let update) = event {
+            switch update {
+            case .agentMessageChunk, .agentThoughtChunk: textRevisions &+= 1
+            default: break
+            }
+        }
         lastChangeWasReplay = false
         placeBottomStackInstantly = false
         if gapFiller != nil { noteNewer(event) }
@@ -1782,6 +1793,13 @@ public final class AgentChatStore {
     private var newerEdge: Int? {
         guard newerOnDisk > 0 else { return nil }
         return liveFirstID.flatMap { id in turns.lastIndex { $0.id == id } } ?? turns.count
+    }
+
+    /// The newest turns, kept in memory while turns before them are on disk and the list ends
+    /// before them (empty otherwise): what Jump to bottom shows next.
+    public var newestKept: ArraySlice<AgentTurn> {
+        guard let edge = newerEdge else { return [] }
+        return turns[edge...]
     }
 
     /// The turns a list shows: all of them, or the reader's window while newer ones are on disk.

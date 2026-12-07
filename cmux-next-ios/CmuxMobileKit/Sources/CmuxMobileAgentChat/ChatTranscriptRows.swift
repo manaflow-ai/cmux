@@ -169,6 +169,9 @@ final class ChatTranscriptBuilder {
         var firstGap: Double
         var rows: [ChatRow]
     }
+    /// Turns `build` is not given whose rows are kept all the same (the chat's newest turns while
+    /// the list ends before them): a jump to them builds none of them again.
+    var keeps: () -> [String] = { [] }
     private var generation = 0
     /// The chat's senders' tones: each session that sent a message, from when the chat first heard
     /// from it (`AgentTones`, as the Mac tones a chat's agents).
@@ -229,9 +232,12 @@ final class ChatTranscriptBuilder {
             out.append(rows)
         }
         if memos.count > turns.count + 8 {
-            let live = Set(turns.map(\.id))
-            memos = memos.filter { live.contains($0.key) }
-            blockRows = blockRows.filter { live.contains($0.value.turnID) }
+            let kept = keeps()
+            if memos.count > turns.count + 8 + kept.count {
+                let live = Set(turns.map(\.id)).union(kept)
+                memos = memos.filter { live.contains($0.key) }
+                blockRows = blockRows.filter { live.contains($0.value.turnID) }
+            }
         }
         return out
     }
