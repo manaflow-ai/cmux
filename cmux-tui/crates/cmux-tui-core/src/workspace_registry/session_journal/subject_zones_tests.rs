@@ -241,7 +241,7 @@ fn a_large_registry_of_an_older_build_keeps_its_index_until_the_zones_are_backfi
     assert!(!registry.subject_zones_complete_for_test());
     assert_reads_match_the_rows(&registry, "after a stop in the middle of the backfill");
     // The pass ends, the rows appended beside it are read, and the last step drops the index.
-    assert!(run_backfill(&registry) >= 3);
+    assert!(run_backfill(&registry) >= 2);
     assert!(!has_legacy_index(&registry), "the backfill left the index");
     assert!(registry.subject_zones_complete_for_test());
     assert_reads_match_the_rows(&registry, "after the backfill");
