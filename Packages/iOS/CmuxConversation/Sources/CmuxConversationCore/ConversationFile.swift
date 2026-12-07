@@ -9,20 +9,17 @@ public struct ConversationFileInfo: Sendable, Hashable, Codable {
     /// Uniform type identifier, e.g. "com.adobe.pdf".
     public var uti: String
     public var byteCount: Int64
-    /// A movie's length in seconds, when known (its bubble says it in place of the size).
-    public var duration: Double?
 
-    public init(name: String, uti: String, byteCount: Int64, duration: Double? = nil) {
+    public init(name: String, uti: String, byteCount: Int64) {
         self.name = name
         self.uti = uti
         self.byteCount = byteCount
-        self.duration = duration
     }
 
     /// Infers the type from the name's extension, then from `mimeType`;
     /// unknown files are `public.data`.
-    public init(name: String, mimeType: String?, byteCount: Int64, duration: Double? = nil) {
-        self.init(name: name, uti: Self.uti(name: name, mimeType: mimeType), byteCount: byteCount, duration: duration)
+    public init(name: String, mimeType: String?, byteCount: Int64) {
+        self.init(name: name, uti: Self.uti(name: name, mimeType: mimeType), byteCount: byteCount)
     }
 
     public var type: UTType { UTType(uti) ?? .data }
@@ -30,17 +27,8 @@ public struct ConversationFileInfo: Sendable, Hashable, Codable {
     /// Images sent as files still open in the photo viewer.
     public var isImage: Bool { type.conforms(to: .image) }
 
-    /// A movie: its bubble draws a Play mark on its first frame, and Quick Look plays it.
-    public var isMovie: Bool { type.conforms(to: .movie) }
-
-    /// "0:10", "1:02:05": a movie's length as Messages and Photos write it; nil when unknown.
-    public var formattedLength: String? {
-        // A broken movie may claim any length: past about 31 years it is not a length (and Int() would trap).
-        guard let duration, duration.isFinite, duration >= 0, duration < 1e9 else { return nil }
-        let seconds = Int(duration.rounded(.down))
-        let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
-        return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, rest) : String(format: "%d:%02d", minutes, rest)
-    }
+    /// A movie (MP4, QuickTime): sent as a video, with its poster.
+    public var isVideo: Bool { type.conforms(to: .movie) }
 
     /// The MIME type the upload declares.
     public var mimeType: String { type.preferredMIMEType ?? "application/octet-stream" }
@@ -72,10 +60,13 @@ public struct ConversationFileInfo: Sendable, Hashable, Codable {
 public struct ConversationPendingFile: Sendable, Hashable, Codable {
     public var data: Data
     public var info: ConversationFileInfo
+    /// A video's length, size and poster: the file goes as a video (`ConversationVideoBackend`).
+    public var video: ConversationVideoInfo?
 
-    public init(data: Data, info: ConversationFileInfo) {
+    public init(data: Data, info: ConversationFileInfo, video: ConversationVideoInfo? = nil) {
         self.data = data
         self.info = info
+        self.video = video
     }
 
     /// `name`'s type; a picked image becomes a photo attachment instead.

@@ -30,7 +30,10 @@ final class ConversationImageLoader {
         let session = session
         let task = Task<UIImage?, Never>.detached(priority: .userInitiated) {
             let data: Data?
-            if let local = attachment.localData {
+            if attachment.kind == .video {
+                // A video draws its poster (made here, or read from the owner), never its bytes.
+                data = attachment.video?.poster
+            } else if let local = attachment.localData {
                 data = local
             } else if let url = attachment.url {
                 data = try? await session.data(from: url).0
@@ -54,13 +57,9 @@ final class ConversationImageLoader {
     }
 
     /// The attachment's original bytes as a local file named for Quick Look
-    /// (a document keeps its name; a photo is "Photo.<ext>").
-    func fileURL(for attachment: ConversationAttachment) async -> URL? {
-        // A file already on this phone (a movie read from the Mac) opens where it is: no copy. A kept
-        // transcript may name a copy that is gone (a relaunch removes them): then there is no file.
-        if attachment.localData == nil, let url = attachment.url, url.isFileURL {
-            return FileManager.default.fileExists(atPath: url.path) ? url : nil
-        }
+    /// (a document keeps its name; a photo is "Photo.<ext>"). `provided`: bytes
+    /// read elsewhere (a video read from the owner to play).
+    func fileURL(for attachment: ConversationAttachment, data provided: Data? = nil) async -> URL? {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("ConversationAttachments", isDirectory: true)
             .appendingPathComponent(attachment.id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_"), isDirectory: true)
@@ -71,7 +70,9 @@ final class ConversationImageLoader {
         let session = session
         return await Task.detached(priority: .userInitiated) { () -> URL? in
             let data: Data?
-            if let local = attachment.localData {
+            if let provided {
+                data = provided
+            } else if let local = attachment.localData {
                 data = local
             } else if let url = attachment.url {
                 data = try? await session.data(from: url).0

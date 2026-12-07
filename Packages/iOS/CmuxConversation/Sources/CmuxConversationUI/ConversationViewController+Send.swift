@@ -29,6 +29,8 @@ extension ConversationViewController: ConversationComposerViewDelegate {
     }
 
     func composerDidTapSend(_ composer: ConversationComposerView) {
+        // A video still preparing holds every send (Send stays gray until it is ready).
+        guard !composer.isPreparingAttachments else { return }
         // Every typed send comes here (Send, Return, the effect picker): the gate sees each.
         let heldEffect = effects.pendingSendEffect
         guard sendGateAllows(retry: { [weak self, weak composer] in
@@ -58,7 +60,9 @@ extension ConversationViewController: ConversationComposerViewDelegate {
         }
         let files = attachments.compactMap(\.file)
         // Create the flight before the row exists so the row inserts hidden.
-        let flight = SendFlight(text: text, attachments: photos.map(\.image), fieldFrame: fieldFrame, textFrame: textFrame)
+        // The bubble stacks photos, then videos by their posters (the store's order).
+        let media = photos + attachments.filter { $0.video != nil }
+        let flight = SendFlight(text: text, attachments: media.map(\.image), fieldFrame: fieldFrame, textFrame: textFrame)
         // A bubble effect replaces the flight: the bubble makes its entrance in
         // place. A reply joins the open thread instead (`refreshReplyThread`).
         // Reduce Motion: no flight; the row lands in its slot at once.

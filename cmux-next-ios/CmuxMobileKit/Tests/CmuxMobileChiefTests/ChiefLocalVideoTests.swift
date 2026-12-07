@@ -7,7 +7,7 @@ import Testing
 
 /// Lawrence, 2026-12-05: "like if the agent sends me a video". A recording an agent names on a line of its own
 /// (a path, a `file://` link, a Markdown link or picture, a code span) plays in the phone's Chief as a video bubble:
-/// its first frame and its length, Quick Look plays it on a tap. With no tap the phone reads only a movie by name in
+/// its first frame and its length, played full screen on a tap (the conversation's own video bubble). With no tap the phone reads only a movie by name in
 /// /tmp or a home folder, never a credentials folder or a secret's name, and plays only movie bytes.
 @Suite struct ChiefLocalVideoTests {
     @Test func aRecordingOnItsOwnLineIsAVideo() {
@@ -83,19 +83,21 @@ import Testing
     @Test func aLoadedRecordingBecomesAVideoBubbleWithItsLength() throws {
         let wire = ChiefWire(identity: .standard)
         let copy = URL(fileURLWithPath: "/var/tmp/copy/sidebar-fix.mp4")
-        let movie = ChiefMacMovie(url: copy, byteCount: 1_234_567, duration: 10.2)
+        let movie = ChiefMacMovie(url: copy, byteCount: 1_234_567, video: ConversationVideoInfo(durationMs: 10_200, width: 1280, height: 720))
         let text = "Recorded the sidebar fix:\n![the recording](/tmp/cmux-record/sidebar-fix.mp4)"
         let message = try #require(wire.message(object(text, author: ChiefIdentity.standard.chiefID), peerReadSeq: 0,
                                                 movies: ["/tmp/cmux-record/sidebar-fix.mp4": movie]))
         #expect(message.text == "Recorded the sidebar fix:")
         let video = try #require(message.attachments.first)
         #expect(message.attachments.count == 1)
-        #expect(video.kind == .file)
+        #expect(video.kind == .video)
+        #expect(message.videoAttachments.count == 1)
         #expect(video.url == copy)
         #expect(video.file?.name == "sidebar-fix.mp4")
-        #expect(video.file?.isMovie == true)
+        #expect(video.file?.isVideo == true)
         #expect(video.file?.byteCount == 1_234_567)
-        #expect(video.file?.formattedLength == "0:10")
+        #expect(video.video?.clock == "0:10")
+        #expect(video.width == 1280 && video.height == 720)
         #expect(message.links.isEmpty, "the recording's line left with its link")
     }
 
@@ -103,7 +105,7 @@ import Testing
     /// shows the video).
     @Test func aMessageWithAMentionKeepsItsLines() throws {
         let wire = ChiefWire(identity: .standard)
-        let movie = ChiefMacMovie(url: URL(fileURLWithPath: "/var/tmp/x.mp4"), byteCount: 1, duration: 1)
+        let movie = ChiefMacMovie(url: URL(fileURLWithPath: "/var/tmp/x.mp4"), byteCount: 1, video: ConversationVideoInfo(durationMs: 1_000, width: 0, height: 0))
         var object = object("Recorded:\n/tmp/a.mp4\n@You look", author: ChiefIdentity.standard.chiefID)
         object["parts"] = [["type": "text", "text": "Recorded:\n/tmp/a.mp4\n@You look",
                             "runs": [["mention": "user_local", "start": 21, "length": 4]]]]
@@ -122,7 +124,7 @@ import Testing
 
     @Test func myOwnTextIsNeverTurnedIntoAVideo() throws {
         let wire = ChiefWire(identity: .standard)
-        let movie = ChiefMacMovie(url: URL(fileURLWithPath: "/var/tmp/x.mp4"), byteCount: 1, duration: 1)
+        let movie = ChiefMacMovie(url: URL(fileURLWithPath: "/var/tmp/x.mp4"), byteCount: 1, video: ConversationVideoInfo(durationMs: 1_000, width: 0, height: 0))
         let message = try #require(wire.message(object("/tmp/x.mp4", author: ChiefIdentity.standard.meID), peerReadSeq: 0,
                                                 movies: ["/tmp/x.mp4": movie]))
         #expect(message.text == "/tmp/x.mp4")
@@ -149,7 +151,7 @@ private final class AskedPaths: @unchecked Sendable {
         let copy = URL(fileURLWithPath: "/var/tmp/copy/sidebar-fix.mp4")
         let movies = ChiefMacMovies { path in
             asked.add(path)
-            return path.hasSuffix(".mp4") ? ChiefMacMovie(url: copy, byteCount: 2_000, duration: 4) : nil
+            return path.hasSuffix(".mp4") ? ChiefMacMovie(url: copy, byteCount: 2_000, video: ConversationVideoInfo(durationMs: 4_000, width: 0, height: 0)) : nil
         }
         let backend = ChiefDaemonBackend(client: client, movies: movies)
         var events = backend.events().makeAsyncIterator()
@@ -169,7 +171,7 @@ private final class AskedPaths: @unchecked Sendable {
         let message = try #require(redrawn)
         #expect(message.text == "Recorded it:\n/tmp/notes.txt")
         #expect(message.attachments.map(\.url) == [copy])
-        #expect(message.attachments.first?.file?.formattedLength == "0:04")
+        #expect(message.attachments.first?.video?.clock == "0:04")
         #expect(asked.all == ["/tmp/cmux-record/sidebar-fix.mp4"])
 
         // Recorded again to the same path: a later message reads its own copy.

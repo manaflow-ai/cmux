@@ -176,6 +176,12 @@ extension ConversationViewController {
                 return true
             },
         ]
+        for video in message.videoAttachments {
+            actions.append(UIAccessibilityCustomAction(name: ConversationVideoStrings.playAction) { [weak self] _ in
+                self?.playVideo(video, from: nil)
+                return true
+            })
+        }
         if message.replyCount > 0 {
             actions.append(UIAccessibilityCustomAction(name: ConversationAccessibilityText.openThreadAction) { [weak self] _ in
                 self?.openThread(rootID: message.id)

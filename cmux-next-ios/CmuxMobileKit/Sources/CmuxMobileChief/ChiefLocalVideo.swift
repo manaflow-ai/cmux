@@ -2,6 +2,9 @@
 import AVFoundation
 #endif
 import CmuxConversationCore
+#if canImport(CmuxConversationUI)
+import CmuxConversationUI
+#endif
 import CmuxEgress
 import CmuxMobileArtifacts
 import Foundation
@@ -9,7 +12,8 @@ import Foundation
 /// A recording an agent names in a Chief message, played on the phone (Lawrence, 2026-12-05: "like if the agent
 /// sends me a video"). On the Mac the Chief pane plays it in place (HomeWebVideos, by `WebMedia.localVideo`); here
 /// a line that holds only the recording (a path, a `file://` link, `<path>`, a code span, a Markdown link or
-/// picture) becomes a video bubble: the first frame with a Play mark and the length, and Quick Look plays it.
+/// picture) becomes the conversation's video bubble (`ConversationAttachment.Kind.video`): the first frame with a
+/// play mark and the length, played full screen on a tap, as a video sent from the phone.
 ///
 /// The phone reads the file over the paired link's `file-preview` service, which serves an approved phone what the
 /// Mac app can read (SECURITY.md, T45; refused when the person turned Let iPhones Browse Folders off, and then the
@@ -94,18 +98,18 @@ enum ChiefLocalVideo {
 
 /// A recording of the Mac's, read to a local copy on this phone (``ChiefLocalVideo``).
 public struct ChiefMacMovie: Sendable {
-    /// The local copy Quick Look reads.
+    /// The local copy the player reads.
     public let url: URL
     public let byteCount: Int64
-    /// Seconds, when AVFoundation reads it.
-    public let duration: Double?
+    /// Its length, display size and first frame, as a video sent from the phone has them.
+    public let video: ConversationVideoInfo
     /// Keeps the copy on disk while a message shows it (a `ManagedPreviewFile`).
     let keep: (any Sendable)?
 
-    public init(url: URL, byteCount: Int64, duration: Double?, keep: (any Sendable)? = nil) {
+    public init(url: URL, byteCount: Int64, video: ConversationVideoInfo, keep: (any Sendable)? = nil) {
         self.url = url
         self.byteCount = byteCount
-        self.duration = duration
+        self.video = video
         self.keep = keep
     }
 
@@ -116,22 +120,21 @@ public struct ChiefMacMovie: Sendable {
         try? handle.close()
         guard ChiefLocalVideo.isMovie(head) else { return nil }
         let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
-        var duration: Double?
-        #if canImport(AVFoundation)
-        if let time = try? await AVURLAsset(url: url).load(.duration), time.isNumeric {
-            duration = time.seconds
-        }
+        var video = ConversationVideoInfo(durationMs: 0, width: 0, height: 0)
+        #if canImport(CmuxConversationUI)
+        // The same facts and poster a video sent from the phone gets (one rule for both).
+        video = await ConversationVideoImport.describe(AVURLAsset(url: url))
         #endif
-        return ChiefMacMovie(url: url, byteCount: size, duration: duration, keep: keep)
+        return ChiefMacMovie(url: url, byteCount: size, video: video, keep: keep)
     }
 
     /// The video bubble for the recording at `path` in message `messageID` (the same path in a later message
     /// is a new recording, with its own first frame).
     func attachment(path: String, messageID: String) -> ConversationAttachment {
         ConversationAttachment(
-            id: "mac-video:\(messageID):\(path)", kind: .file, width: 0, height: 0, url: url,
-            file: ConversationFileInfo(name: (path as NSString).lastPathComponent, mimeType: nil, byteCount: byteCount,
-                                       duration: duration)
+            id: "mac-video:\(messageID):\(path)", kind: .video, width: video.width, height: video.height, url: url,
+            file: ConversationFileInfo(name: (path as NSString).lastPathComponent, mimeType: nil, byteCount: byteCount),
+            video: video
         )
     }
 }
