@@ -128,7 +128,8 @@ struct DensityControlsProportionTests {
             checkButtons(buttons, in: chrome)
             let bar = chrome.addressBar
             let barRadius = try #require(bar.pill.layer?.cornerRadius)
-            #expect(abs(barRadius - Metrics.buttonCornerRadius(proportionalTo: bar.bounds.height)) <= 0.5)
+            // The bar at rest is a tab: the tab's corner on the tab's height (Lucas 2026-12-05).
+            #expect(abs(barRadius - Metrics.tabCornerRadius) <= 0.01, "\(preset): the bar's corner is \(barRadius), a tab's \(Metrics.tabCornerRadius)")
             #expect(barRadius < bar.bounds.height / 2)
             let frame = chrome.convert(bar.bounds, from: bar)
             for button in buttons where !button.isHiddenOrHasHiddenAncestor {

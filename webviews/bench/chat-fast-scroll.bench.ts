@@ -434,7 +434,8 @@ const { createServer } = await import("vite");
 const vite = await createServer({
   mode: "production",
   configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
-  server: { port: 0, host: "127.0.0.1", strictPort: false },
+  // A bench reads no edits: no file watcher (a shared host runs out of inotify instances, EMFILE, and the warm stalls).
+  server: { port: 0, host: "127.0.0.1", strictPort: false, watch: null },
   logLevel: "error",
 });
 const results: Record<string, unknown>[] = [];

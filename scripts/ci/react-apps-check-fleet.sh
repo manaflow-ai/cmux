@@ -112,7 +112,7 @@ tests() {
     echo "no touched test: the checks were this head's run (webviews_pr_shards.py --direct-out)"
     return 0
   fi
-  (cd webviews && env -u CMUX_WEB_TEST_SHARD_HEAD_START CMUX_WEB_TEST_FILES="$(cat "$out/tests")" \
+  (cd webviews && env -u CMUX_WEB_TEST_SHARD_HEAD_START -u CMUX_WEB_TEST_FILES CMUX_WEB_TEST_FILES_FROM="$out/tests" \
     CMUX_WEB_TEST_SHARD=1 CMUX_WEB_TEST_SHARD_COUNT=1 CMUX_WEB_TEST_SKIP_BASE=0 \
     CMUX_WEB_TEST_RESULTS="$out/head-results.json" CMUX_WEB_TEST_RAW_LOG_DIR="$out/raw-logs" \
     CMUX_PR_CHANGED_FILES="$out/changed" CMUX_NEXT_STYLE_GUARDS=warn BASE_REF=HEAD^1 \

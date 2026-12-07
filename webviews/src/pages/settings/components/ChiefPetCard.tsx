@@ -102,12 +102,10 @@ function Rail() {
 
 export function ChiefPetCard({
   focus = null,
-  query = "",
   visibleRows = null,
 }: {
   focus?: string | null;
-  query?: string;
-  /** Search results pass the matching Look rows; the normal page shows the whole card. */
+  /** Search results pass the matching Look rows (shown as results: with their keys); the normal page shows the whole card. */
   visibleRows?: ReadonlySet<string> | null;
 }) {
   const store = useStore();
@@ -200,11 +198,15 @@ export function ChiefPetCard({
       )}
       {(bubbleRow || colors.length > 0 || feedRow) && (
         <div className="rows">
-          {bubbleRow && <SettingRow row={bubbleRow} query={query} focused={focus === CHIEF_BUBBLE_STYLE} />}
+          {bubbleRow && (
+            <SettingRow row={bubbleRow} searching={visibleRows !== null} focused={focus === CHIEF_BUBBLE_STYLE} />
+          )}
           {colors.map((row) => (
-            <SettingRow key={row.key} row={row} query={query} focused={focus === row.key} />
+            <SettingRow key={row.key} row={row} searching={visibleRows !== null} focused={focus === row.key} />
           ))}
-          {feedRow && <SettingRow row={feedRow} query={query} focused={focus === CHIEF_FEED_IN_CHIEF} />}
+          {feedRow && (
+            <SettingRow row={feedRow} searching={visibleRows !== null} focused={focus === CHIEF_FEED_IN_CHIEF} />
+          )}
         </div>
       )}
     </section>

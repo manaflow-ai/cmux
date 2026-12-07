@@ -123,7 +123,7 @@ review_resolve_phones() {
     [[ -n "$line" ]] && connected+=("$line")
   done < <(review_connected_phones || true)
   for line in ${connected[@]+"${connected[@]}"}; do
-    IFS=$'\t' read -r udid name model transport <<<"$line"
+    IFS=$'\t' read -r udid name model transport < <(printf '%s\n' "$line")
     owner="$(review_phone_owner "$udid" "$transport")"
     case "$owner" in
       yes) ;;
