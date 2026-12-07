@@ -128,6 +128,7 @@ jobs:
           filter: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository) && 'blob:none' || '' }}
           sparse-checkout: |
             scripts/ci/pr_router.py
+            scripts/ci/pr_merge_diff.py
             scripts/ci/pr_router.json
             scripts/ci/pr_plan_shadow.py
             scripts/ci/pr_plan_outside.json

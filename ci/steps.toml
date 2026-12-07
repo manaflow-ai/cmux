@@ -360,6 +360,7 @@ inputs = [
   "scripts/ci/react-apps-check-fleet.sh",
   "scripts/ci/pr_router.json",
   "scripts/ci/pr_router.py",
+  "scripts/ci/pr_merge_diff.py",
   "scripts/ci/workflow_paths_cover_inputs.py",
   "scripts/cmux-next/web-bundle-key.py",
   "scripts/cmux-next/build-web-bundles.sh",
@@ -1215,6 +1216,7 @@ inputs = [
   "ci/run",
   "scripts/ci/ci_steps.py",
   "scripts/ci/pr_router.py",
+  "scripts/ci/pr_merge_diff.py",
   "tests/test_ci_step_table.py",
 ]
 run = 'python3 tests/test_ci_step_table.py'
