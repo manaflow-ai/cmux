@@ -14,7 +14,7 @@ import Testing
 @MainActor @Suite(.serialized)
 struct ChatHeaderWakesDoNotGrowWithSessionTests {
     /// The chat whose state changes; every other chat must stay asleep.
-    static let target = "s7"
+    nonisolated static let target = "s7"
 
     /// A fake Rust: each move step draws a new view, and the target's hybrid start names a new `sinceMs` on each read.
     nonisolated final class Core: @unchecked Sendable {
