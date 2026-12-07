@@ -577,7 +577,7 @@ public final class AgentPaneModel {
     /// When this tab's page got each step of opening (``AgentPageStamps``), reported by `agent.chat.perf` as `page_stamps`.
     public var pageStamps = AgentPageStamps()
     /// What a new chat inherits from the tab it was opened from.
-    @ObservationIgnored private(set) var seed: AgentPaneSeedSource?
+    @ObservationIgnored private(set) var seed: AgentPaneSeedSource?; @ObservationIgnored var seedAdoptionPaint = AgentPaneSeedAdoptionPaint() // a new chat adopted this spare (AgentPaneSeedAdopter): the New Tab screen's late paint report is no chat's
 
     public init(
         host: any AgentPaneHostProviding,
@@ -669,12 +669,12 @@ public final class AgentPaneModel {
     /// New Tab page: the model is that tab's from here, as if its handshake had named the session
     /// (``AgentPaneView/adoptSession(_:revealTurn:)``). Its first paint is ahead again: the pane
     /// keeps its cover until the page draws the chat. False, changing nothing, for a page that is
-    /// not an untouched, connected New Tab page.
+    /// not an untouched, connected New Tab page. `session` nil: a new chat adopted it with `seed` (``AgentPaneSeedAdopter``).
     @discardableResult
-    public func adoptSpareSession(_ session: String) -> Bool {
+    public func adoptSpareSession(_ session: String?, seed: AgentPaneSeedSource? = nil) -> Bool {
         guard sessionId == nil, newTab != nil, hasHandshake, !userTouched, !remoteChat, !neverPooled else { return false }
-        sessionId = session
-        transport.sessions.add(session)
+        (sessionId, self.seed, seedAdoptionPaint.phase) = (session, seed ?? self.seed, session == nil ? .pending : .none)
+        if let session { transport.sessions.add(session) }
         newTab = nil
         // The spare's start folder was no tab's; the chat's folder comes with its session.
         handshakeCwd = nil
@@ -772,7 +772,7 @@ public final class AgentPaneModel {
             if newTab == nil { AgentPaneLaunchTimings.shared.inputEchoed(at: echoedAt) }
             return AgentPaneReply.success()
         case .painted(let fromKeptTail, let settled, let copy, let live, let newTabDrawn, let boot):
-            if newTab != nil, newTabDrawn == false { return AgentPaneReply.success() }
+            if newTab != nil ? newTabDrawn == false : seedAdoptionPaint.ignores(newTabDrawn: newTabDrawn) { return AgentPaneReply.success() }
             if boot { if let newTab, newTab.parked != true { AgentPaneLaunchTimings.shared.mark("agent_pane.newtab_boot_painted"); bootPaint.mark() }; return AgentPaneReply.success() }
             AgentPaneLaunchTimings.shared.mark(newTab != nil ? "agent_pane.newtab_painted" : "agent_pane.painted")
             if newTab == nil { pageStamps.mark("first_frame") }
@@ -830,9 +830,9 @@ public final class AgentPaneModel {
             return AgentPaneReply.success()
         case .attentionOpen where !transport.gestures.consume(): return Self.transportFailure(.gestureRequired)
         case .attentionOpen(let tab): return attentionTabs?.open(tab) == true ? AgentPaneReply.success() : Self.unsupported("chat.attention.open")
-        case .runAction(let id, let session, let environment, let handoff, let app, let repo, let returnTo, let org, let mode, let queued, let hasDraft, let sessions, let priority):
+        case .runAction(let id, let session, let environment, let handoff, let app, let repo, let returnTo, let org, let mode, let queued, let hasDraft, let sessions, let priority, let section):
             return runAction(id, session: session, environment: environment, handoff: handoff, app: app, repo: repo, returnTo: returnTo, org: org,
-                             mode: mode, queued: queued, hasDraft: hasDraft, sessions: sessions, priority: priority)
+                             mode: mode, queued: queued, hasDraft: hasDraft, sessions: sessions, priority: priority, section: section)
         case .editorsList: return onEditorsList.map { AgentPaneReply.success($0()) } ?? Self.unsupported("editors.list")
         case .jump(let target, let id): guard newTab != nil, let onJump else { return Self.unsupported("tab.jump") }; onJump(target, id); return AgentPaneReply.success()
         case .chooseFolder where remoteChat: return Self.unsupported("workspace.chooseFolder")

@@ -130,7 +130,7 @@ import Testing
     }
 
     /// Chromium's model: no indent. The members keep the loose rows' x and each open group, colored or not, runs a
-    /// rail beside them in its color; there is no block.
+    /// rail inside their edge, over their fills, in its color; there is no block.
     @Test(arguments: [GroupTint.none, GroupTint.palette(.blue)])
     func chipMembersKeepTheLooseRowsXAndRunARail(tint: GroupTint) throws {
         let (sidebar, window) = Self.sidebar(.chip, tint: tint)
@@ -141,7 +141,7 @@ import Testing
         #expect(member.frame.minX == loose.frame.minX, "a chip's member sits at \(member.frame.minX), loose rows at \(loose.frame.minX)")
         let line = try #require(list.groupLineViews.lines.first { $0.group == Self.group }, "an open chip group has no line")
         #expect(!line.isBlock, "a chip group drew a block")
-        #expect(line.frame.maxX <= member.frame.minX, "the rail \(line.frame) runs under the members' fills")
+        #expect(line.frame.minX == member.frame.minX + SidebarStyle.groupRailOffset(), "the rail \(line.frame) sits off the members' edge")
         #expect(line.color == tint, "the rail is \(line.color), the group's color is \(tint)")
     }
 
