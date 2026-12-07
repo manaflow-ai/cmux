@@ -873,3 +873,40 @@ fn the_session_a_resume_moves_to_takes_the_resume_record() {
     assert_eq!(relaunch_agent(&mux, &terminal_id), Some(("claude".into(), forked.into())));
     assert_eq!(snapshot_session(), forked);
 }
+
+/// Lazy start parks a lost plain shell of a hidden workspace until it is
+/// shown. A terminal whose agent was at work when it was lost is no plain
+/// shell, even when its resume record is missing: it respawns at once, so
+/// its tab shows how to resume it. On 2026-12-07 the hidden tabs of agents
+/// with no resume record stayed exited until someone opened them.
+#[test]
+fn an_agent_at_work_when_its_terminal_was_lost_is_never_parked() {
+    let mux = test_mux();
+    let new_terminal = || mux.new_workspace(None, None).unwrap().terminal_public_id().cloned().unwrap();
+    let (working, idle, shell) = (new_terminal(), new_terminal(), new_terminal());
+    let mut key = 0;
+    let mut run = |terminal_id: &TerminalPublicId, event: &str, session: &str| {
+        key += 1;
+        mux.append_journal_ingress(
+            &claude_hook(terminal_id, event, serde_json::json!({"session_id": session})),
+            "test",
+            &format!("hook-{key}"),
+        )
+        .unwrap();
+    };
+    run(&working, "SessionStart", "a0b1c2d3-0000-4000-8000-000000000001");
+    run(&working, "UserPromptSubmit", "a0b1c2d3-0000-4000-8000-000000000001");
+    run(&idle, "SessionStart", "a0b1c2d3-0000-4000-8000-000000000002");
+    run(&idle, "UserPromptSubmit", "a0b1c2d3-0000-4000-8000-000000000002");
+    run(&idle, "Stop", "a0b1c2d3-0000-4000-8000-000000000002");
+    settled(&mux);
+    let now = crate::workspace_registry::unix_epoch_ms().unwrap();
+    assert!(mux.agent_was_at_work_at_loss(&working, now + 1));
+    assert!(mux.agent_was_at_work_at_loss(&working, now + 3 * 3_600_000), "mid-turn at any loss");
+    assert!(mux.agent_was_at_work_at_loss(&idle, now + 1), "a turn that just ended is mid-loop");
+    assert!(
+        !mux.agent_was_at_work_at_loss(&idle, now + 3 * 3_600_000),
+        "idle for hours: the person's to bring back, the tab may park"
+    );
+    assert!(!mux.agent_was_at_work_at_loss(&shell, now + 1), "a plain shell parks");
+}
