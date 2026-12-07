@@ -96,6 +96,30 @@ impl SplitNode {
         }
     }
 
+    /// Sibling pane that naturally absorbs focus when `target` is removed from the split tree.
+    pub fn close_sibling(&self, target: &PaneId) -> Option<PaneId> {
+        match self {
+            Self::Leaf(_) => None,
+            Self::Split { first, second, .. } => {
+                if matches!(first.as_ref(), Self::Leaf(id) if id == target) {
+                    second.leaves().into_iter().next()
+                } else if matches!(second.as_ref(), Self::Leaf(id) if id == target) {
+                    first.leaves().into_iter().last()
+                } else if first.contains(target) {
+                    first
+                        .close_sibling(target)
+                        .or_else(|| second.leaves().into_iter().next())
+                } else if second.contains(target) {
+                    second
+                        .close_sibling(target)
+                        .or_else(|| first.leaves().into_iter().last())
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
     /// Remove leaf `target`, collapsing its parent split into its remaining sibling.
     /// Returns `Ok(None)` if `target` was the only leaf in the tree.
     pub fn remove_leaf(self, target: &PaneId) -> Result<Option<Self>, Self> {

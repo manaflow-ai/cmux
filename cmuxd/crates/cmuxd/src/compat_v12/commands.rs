@@ -17,15 +17,15 @@ use crate::compat_v12::sizing_cmds::{
     handle_snapshot_request, handle_vt_state_cmd,
 };
 use crate::compat_v12::surface_cmds::{
-    handle_attach_surface, handle_close_tabs, handle_close_terminal, handle_focus_tab,
-    handle_last_command, handle_list_notifications, handle_read_screen, handle_read_scrollback,
-    handle_rename_tab, handle_reopen_tab, handle_send_input, handle_send_key,
+    handle_attach_surface, handle_focus_tab, handle_last_command, handle_list_notifications,
+    handle_read_screen, handle_read_scrollback, handle_rename_tab, handle_send_input,
+    handle_send_key,
 };
 use crate::compat_v12::tree::{V12Meta, build_daemon_tree, build_v12_identify, numeric_handle};
 use crate::compat_v12::workspace_cmds::{
-    handle_close_pane, handle_close_workspace, handle_focus_pane, handle_focus_workspace,
-    handle_move_tab_to_workspace, handle_move_workspace, handle_rename_workspace,
-    workspace_mutation_json,
+    handle_close_pane, handle_close_tabs, handle_close_terminal, handle_close_workspace,
+    handle_focus_pane, handle_focus_workspace, handle_move_tab_to_workspace, handle_move_workspace,
+    handle_rename_workspace, handle_reopen_tab, workspace_mutation_json,
 };
 use crate::runtime::DaemonRuntime;
 use cmuxd_kernel::KernelCommand;

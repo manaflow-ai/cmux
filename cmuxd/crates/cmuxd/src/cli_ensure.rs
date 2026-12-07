@@ -5,7 +5,7 @@ use cmuxd_net::connect_local_raw;
 use serde_json::{Value, json};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -150,7 +150,7 @@ pub async fn run_server_cli(cmd: ServerCliCommand) -> i32 {
             }
             0
         }
-        ServerAction::Status => match probe_identify(&cmd.socket).await {
+        ServerAction::Status => match probe_identify(&cmd.socket, Duration::from_secs(2)).await {
             Some((pid, generation)) => {
                 emit_result(
                     cmd.json_output,
@@ -190,11 +190,65 @@ pub async fn run_server_cli(cmd: ServerCliCommand) -> i32 {
             }
             0
         }
-        ServerAction::Ensure => {
-            if let Some((pid, generation)) = probe_identify(&cmd.socket).await {
+        ServerAction::Ensure => ensure_daemon(&cmd).await,
+    }
+}
+
+async fn ensure_daemon(cmd: &ServerCliCommand) -> i32 {
+    let probe_timeout = Duration::from_millis(500);
+    if let Some((pid, generation)) = probe_identify(&cmd.socket, probe_timeout).await {
+        emit_result(
+            cmd.json_output,
+            "running",
+            &cmd.session,
+            &cmd.socket,
+            pid,
+            &generation,
+        );
+        return 0;
+    }
+
+    // Serialize concurrent `server ensure` invocations per socket so racing callers
+    // never double-spawn daemons against the same socket path.
+    let _lock_guard = acquire_ensure_lock(&cmd.socket).await;
+
+    if let Some((pid, generation)) = probe_identify(&cmd.socket, probe_timeout).await {
+        emit_result(
+            cmd.json_output,
+            "running",
+            &cmd.session,
+            &cmd.socket,
+            pid,
+            &generation,
+        );
+        return 0;
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut attempts: u32 = 0;
+    let mut last_error: Option<String> = None;
+
+    while Instant::now() < deadline && attempts < 6 {
+        attempts += 1;
+        let (mut child, stderr_log) = match spawn_detached_daemon(cmd, attempts) {
+            Ok(pair) => pair,
+            Err(err) => {
+                eprintln!(
+                    "{}",
+                    json!({ "code": "server.spawn_failed", "message": err.to_string() })
+                );
+                return 1;
+            }
+        };
+
+        while Instant::now() < deadline {
+            if let Some((pid, generation)) = probe_identify(&cmd.socket, probe_timeout).await {
+                if let Some(ref p) = stderr_log {
+                    let _ = std::fs::remove_file(p);
+                }
                 emit_result(
                     cmd.json_output,
-                    "running",
+                    "started",
                     &cmd.session,
                     &cmd.socket,
                     pid,
@@ -202,19 +256,13 @@ pub async fn run_server_cli(cmd: ServerCliCommand) -> i32 {
                 );
                 return 0;
             }
-            if let Err(err) = spawn_detached_daemon(&cmd) {
-                eprintln!(
-                    "{}",
-                    json!({ "code": "server.spawn_failed", "message": err.to_string() })
-                );
-                return 1;
-            }
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while Instant::now() < deadline {
-                if let Some((pid, generation)) = probe_identify(&cmd.socket).await {
+            if let Ok(Some(status)) = child.try_wait() {
+                let diag = read_and_cleanup_log(stderr_log.as_deref());
+                // Another daemon instance may have won the socket right as this child tried to bind.
+                if let Some((pid, generation)) = probe_identify(&cmd.socket, probe_timeout).await {
                     emit_result(
                         cmd.json_output,
-                        "started",
+                        "running",
                         &cmd.session,
                         &cmd.socket,
                         pid,
@@ -222,21 +270,65 @@ pub async fn run_server_cli(cmd: ServerCliCommand) -> i32 {
                     );
                     return 0;
                 }
-                tokio::time::sleep(Duration::from_millis(25)).await;
+                let is_bind_race = diag.contains("already in use")
+                    || diag.contains("Address already in use")
+                    || diag.contains("SocketInUse");
+                if is_bind_race && attempts < 6 && Instant::now() < deadline {
+                    last_error = Some(format!("cmuxd exited ({status}): {diag}"));
+                    tokio::time::sleep(Duration::from_millis(75)).await;
+                    break;
+                }
+                let msg = if diag.is_empty() {
+                    format!(
+                        "cmuxd exited prematurely ({status}) before answering identify on {}",
+                        cmd.socket.display()
+                    )
+                } else {
+                    format!("cmuxd exited ({status}): {diag}")
+                };
+                eprintln!(
+                    "{}",
+                    json!({ "code": "server.spawn_failed", "message": msg })
+                );
+                return 1;
             }
-            eprintln!(
-                "{}",
-                json!({
-                    "code": "server.start_timeout",
-                    "message": format!("cmuxd did not answer identify on {}", cmd.socket.display()),
-                })
-            );
-            1
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        if let Some(ref p) = stderr_log {
+            let _ = std::fs::remove_file(p);
         }
     }
+
+    let detail = match last_error {
+        Some(err) => format!(
+            "cmuxd did not answer identify on {} ({err})",
+            cmd.socket.display()
+        ),
+        None => format!("cmuxd did not answer identify on {}", cmd.socket.display()),
+    };
+    eprintln!(
+        "{}",
+        json!({
+            "code": "server.start_timeout",
+            "message": detail,
+        })
+    );
+    1
 }
 
-fn spawn_detached_daemon(cmd: &ServerCliCommand) -> std::io::Result<()> {
+fn read_and_cleanup_log(path: Option<&Path>) -> String {
+    let Some(p) = path else {
+        return String::new();
+    };
+    let text = std::fs::read_to_string(p).unwrap_or_default();
+    let _ = std::fs::remove_file(p);
+    text.trim().chars().take(512).collect()
+}
+
+fn spawn_detached_daemon(
+    cmd: &ServerCliCommand,
+    attempt: u32,
+) -> std::io::Result<(Child, Option<PathBuf>)> {
     let exe = std::env::current_exe()?;
     let mut child = Command::new(exe);
     child
@@ -251,22 +343,102 @@ fn spawn_detached_daemon(cmd: &ServerCliCommand) -> std::io::Result<()> {
     if let Some(pid) = cmd.exit_with_pid {
         child.arg("--exit-with-pid").arg(pid.to_string());
     }
+    let stderr_log = create_startup_log_file(&cmd.socket, attempt);
+    let stderr_stdio = match &stderr_log {
+        Some((file, _)) => Stdio::from(file.try_clone()?),
+        None => Stdio::null(),
+    };
+    let log_path = stderr_log.map(|(_, path)| path);
     child
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(stderr_stdio);
 
     #[cfg(unix)]
     crate::detach_unix::configure_detached(&mut child);
     #[cfg(windows)]
     crate::detach_windows::configure_detached(&mut child);
 
-    let _ = child.spawn()?;
-    Ok(())
+    let spawned = child.spawn()?;
+    Ok((spawned, log_path))
 }
 
-async fn probe_identify(socket: &Path) -> Option<(u32, String)> {
-    let stream = connect_local_raw(socket).await.ok()?;
+fn create_startup_log_file(socket: &Path, attempt: u32) -> Option<(std::fs::File, PathBuf)> {
+    #[cfg(unix)]
+    {
+        let parent = socket.parent()?;
+        let _ = std::fs::create_dir_all(parent);
+        let name = socket
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("cmuxd");
+        let path = parent.join(format!(
+            ".{name}.start.{}.{attempt}.log",
+            std::process::id()
+        ));
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&path)
+            .ok()?;
+        Some((file, path))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (socket, attempt);
+        None
+    }
+}
+
+struct EnsureLockGuard {
+    #[cfg(unix)]
+    _file: std::fs::File,
+}
+
+async fn acquire_ensure_lock(socket: &Path) -> Option<EnsureLockGuard> {
+    #[cfg(unix)]
+    {
+        let lock_path = {
+            let parent = socket.parent()?;
+            let _ = std::fs::create_dir_all(parent);
+            let name = socket
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("cmuxd");
+            parent.join(format!(".{name}.ensure.lock"))
+        };
+        tokio::task::spawn_blocking(move || {
+            use std::os::fd::AsRawFd;
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .read(true)
+                .write(true)
+                .truncate(false)
+                .open(&lock_path)
+                .ok()?;
+            let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+            if rc != 0 {
+                return None;
+            }
+            Some(EnsureLockGuard { _file: file })
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = socket;
+        None
+    }
+}
+
+async fn probe_identify(socket: &Path, timeout: Duration) -> Option<(u32, String)> {
+    let stream = tokio::time::timeout(timeout, connect_local_raw(socket))
+        .await
+        .ok()?
+        .ok()?;
     let (r, mut w) = tokio::io::split(stream);
     w.write_all(b"{\"id\":1,\"cmd\":\"identify\"}\n")
         .await
@@ -274,7 +446,7 @@ async fn probe_identify(socket: &Path) -> Option<(u32, String)> {
     w.flush().await.ok()?;
     let mut line = String::new();
     let mut br = BufReader::new(r);
-    let n = tokio::time::timeout(Duration::from_secs(2), br.read_line(&mut line))
+    let n = tokio::time::timeout(timeout, br.read_line(&mut line))
         .await
         .ok()?
         .ok()?;

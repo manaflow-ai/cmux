@@ -53,6 +53,8 @@ impl DaemonRuntime {
         }
 
         let ids = seed_id_gen_from_state(&state);
+        let terminals = TerminalManager::default();
+        terminals.seed_counter(ids.terminal.saturating_add(1));
         let agents = AgentEngine::open(state_dir)?;
         let (event_tx, _) = broadcast::channel(1024);
         let generation = SystemTime::now()
@@ -68,7 +70,7 @@ impl DaemonRuntime {
                 log,
                 durable,
             }),
-            terminals: TerminalManager::default(),
+            terminals,
             agents,
             event_tx,
             socket_path,

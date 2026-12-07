@@ -137,9 +137,13 @@ impl DaemonServer {
         if let Some(handle) = noise_task {
             let _ = handle.await;
         }
+        // Compact kernel/agent state while still owning the socket, then release the
+        // listener immediately so a rapid relaunch (`server ensure`) can bind cleanly
+        // while child PTYs finish reaping in parallel.
+        self.runtime.compact_all();
+        drop(self.server);
         self.runtime.agents.shutdown_all();
         self.runtime.terminals.close_all();
-        self.runtime.compact_all();
         Ok(())
     }
 }

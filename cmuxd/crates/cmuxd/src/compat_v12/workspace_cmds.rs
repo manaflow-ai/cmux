@@ -2,12 +2,12 @@
 
 use crate::compat_v12::helpers::{
     V12CommandOutcome, default_user_cwd, find_pane_by_handle, find_tab_by_handle,
-    find_workspace_by_param,
+    find_terminal_for_surface, find_workspace_by_param,
 };
-use crate::compat_v12::tree::{V12Meta, numeric_handle, workspace_uuid};
+use crate::compat_v12::tree::{V12Meta, numeric_handle, terminal_wire_id, workspace_uuid};
 use crate::runtime::DaemonRuntime;
 use cmuxd_kernel::KernelCommand;
-use cmuxd_proto::{KernelEvent, TerminalId};
+use cmuxd_proto::{KernelEvent, TabId, TerminalId};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
@@ -134,10 +134,156 @@ pub(crate) fn handle_close_pane(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12Comm
     let Some(pane_id) = find_pane_by_handle(rt, pane_h) else {
         return V12CommandOutcome::err("not_found", "pane not found");
     };
+    let end_terms: Vec<TerminalId> = rt
+        .lock_kernel()
+        .state
+        .tabs
+        .values()
+        .filter(|t| t.pane_id == pane_id)
+        .filter_map(|t| t.terminal_id.clone())
+        .collect();
     ok_or_err(
         rt.apply_command(KernelCommand::ClosePane { pane_id }),
-        |_| json!({}),
+        |_| {
+            for tid in end_terms {
+                let exit_code = rt.terminals.close(&tid).ok().flatten();
+                let _ = rt.apply_command(KernelCommand::CloseTerminal {
+                    terminal_id: tid,
+                    exit_code,
+                });
+            }
+            json!({})
+        },
     )
+}
+
+pub(crate) fn handle_close_tabs(
+    rt: &Arc<DaemonRuntime>,
+    meta: &Arc<Mutex<V12Meta>>,
+    msg: &Value,
+) -> V12CommandOutcome {
+    let mut handles = Vec::new();
+    if let Some(s) = msg.get("surface").and_then(Value::as_u64) {
+        handles.push(s);
+    }
+    if let Some(arr) = msg.get("surfaces").and_then(Value::as_array) {
+        for v in arr {
+            if let Some(s) = v.as_u64()
+                && !handles.contains(&s)
+            {
+                handles.push(s);
+            }
+        }
+    }
+    if handles.is_empty() {
+        return V12CommandOutcome::err("invalid_params", "missing surface");
+    }
+    if handles.iter().any(|&h| find_tab_by_handle(rt, h).is_none()) {
+        return V12CommandOutcome::err("not_found", "unknown surface");
+    }
+    let mut closed = Vec::new();
+    let mut ended_terms = Vec::new();
+    for h in handles {
+        if let Some(tid) = find_terminal_for_surface(rt, h) {
+            let wire_id = {
+                let m = meta.lock().unwrap_or_else(|e| e.into_inner());
+                terminal_wire_id(&tid, &m)
+            };
+            let exit_code = rt.terminals.close(&tid).ok().flatten();
+            let _ = rt.apply_command(KernelCommand::CloseTerminal {
+                terminal_id: tid,
+                exit_code,
+            });
+            ended_terms.push(json!({
+                "terminal_id": wire_id,
+                "terminal_incarnation": "1",
+            }));
+        }
+        if let Some(tab_id) = find_tab_by_handle(rt, h)
+            && rt.apply_command(KernelCommand::CloseTab { tab_id }).is_ok()
+        {
+            closed.push(h);
+        }
+    }
+    let mut reply = json!({
+        "closed": closed,
+        "terminals": ended_terms,
+        "resource_revision": rt.workspace_revision(),
+        "replayed": false,
+    });
+    if let Some(tx) = msg.get("transaction").and_then(Value::as_str)
+        && let Some(obj) = reply.as_object_mut()
+    {
+        obj.insert("transaction".into(), Value::String(tx.to_string()));
+    }
+    V12CommandOutcome::ok_mutating(reply)
+}
+
+pub(crate) fn handle_reopen_tab(rt: &Arc<DaemonRuntime>) -> V12CommandOutcome {
+    match rt.apply_command(KernelCommand::UndoCloseTab { pane_id: None }) {
+        Ok(_) => V12CommandOutcome::ok_mutating(json!({})),
+        Err(e) => V12CommandOutcome::err(&e.code, e.message),
+    }
+}
+
+pub(crate) fn handle_close_terminal(
+    rt: &Arc<DaemonRuntime>,
+    meta: &Arc<Mutex<V12Meta>>,
+    msg: &Value,
+) -> V12CommandOutcome {
+    let raw = msg.get("terminal_id").and_then(Value::as_str).unwrap_or("");
+    let Some(tid) = meta
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .resolve_terminal(raw)
+    else {
+        return V12CommandOutcome::err("not_found", "terminal not found");
+    };
+    let (known_in_kernel, was_kernel_alive, hosting_tabs): (bool, bool, Vec<TabId>) = {
+        let store = rt.lock_kernel();
+        let meta_rec = store.state.terminals.get(&tid);
+        let tabs: Vec<TabId> = store
+            .state
+            .tabs
+            .values()
+            .filter(|t| t.terminal_id.as_ref() == Some(&tid))
+            .map(|t| t.id.clone())
+            .collect();
+        (
+            meta_rec.is_some() || !tabs.is_empty(),
+            meta_rec.is_some_and(|m| m.alive),
+            tabs,
+        )
+    };
+    let live_in_mgr = rt.terminals.info(&tid).is_ok();
+    if !known_in_kernel && !live_in_mgr {
+        return V12CommandOutcome::err("not_found", "terminal not found");
+    }
+    let already_closed = !live_in_mgr && !was_kernel_alive && hosting_tabs.is_empty();
+    let first_surface = hosting_tabs.first().map(|t| numeric_handle(t.as_str()));
+    let exit_code = rt.terminals.close(&tid).ok().flatten();
+    let _ = rt.apply_command(KernelCommand::CloseTerminal {
+        terminal_id: tid.clone(),
+        exit_code,
+    });
+    for tab_id in hosting_tabs {
+        let _ = rt.apply_command(KernelCommand::CloseTab { tab_id });
+    }
+    let wire_id = {
+        let m = meta.lock().unwrap_or_else(|e| e.into_inner());
+        terminal_wire_id(&tid, &m)
+    };
+    V12CommandOutcome::ok_mutating(json!({
+        "surface": first_surface,
+        "terminal_id": wire_id,
+        "terminal_incarnation": "1",
+        "already_closed": already_closed,
+        "closed": true,
+        "exit_code": exit_code,
+        "terminal_revision": rt.workspace_revision(),
+        "registry_id": rt.registry_id,
+        "generation": rt.generation.to_string(),
+    }))
 }
 
 pub(crate) fn handle_move_tab_to_workspace(

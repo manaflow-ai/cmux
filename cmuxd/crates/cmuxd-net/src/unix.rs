@@ -6,7 +6,7 @@ use cmuxd_proto::{
 };
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
@@ -15,6 +15,7 @@ use tokio::net::{UnixListener, UnixStream};
 pub struct UnixSocketServer {
     path: PathBuf,
     listener: UnixListener,
+    bound_identity: Option<(u64, u64)>,
 }
 
 impl UnixSocketServer {
@@ -45,7 +46,12 @@ impl UnixSocketServer {
 
         let listener = UnixListener::bind(&path)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-        Ok(Self { path, listener })
+        let bound_identity = fs::symlink_metadata(&path).ok().map(|m| (m.dev(), m.ino()));
+        Ok(Self {
+            path,
+            listener,
+            bound_identity,
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -70,6 +76,12 @@ impl UnixSocketServer {
 
 impl Drop for UnixSocketServer {
     fn drop(&mut self) {
+        if let Some((dev, ino)) = self.bound_identity
+            && let Ok(meta) = fs::symlink_metadata(&self.path)
+            && (meta.dev() != dev || meta.ino() != ino)
+        {
+            return;
+        }
         let _ = fs::remove_file(&self.path);
     }
 }

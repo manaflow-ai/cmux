@@ -2,15 +2,16 @@
 
 use crate::compat_v12::attach_stream::{ActiveAttach, ByteAttachState, SnapshotAttachState};
 use crate::compat_v12::helpers::{
-    V12CommandOutcome, V12ConnState, extract_input_bytes, find_tab_by_handle,
+    V12CommandOutcome, V12ConnState, default_user_cwd, extract_input_bytes, find_tab_by_handle,
     find_terminal_for_surface, resolve_surface_terminal,
 };
 use crate::compat_v12::tree::{V12Meta, terminal_wire_id};
 use crate::runtime::DaemonRuntime;
 use cmuxd_kernel::KernelCommand;
+use cmuxd_proto::TerminalId;
 use cmuxd_term::{
-    deflate_history_chunks, host_snapshot_version, size_state_json, snapshot_ready_event,
-    vt_state_event,
+    PtySpawnSpec, deflate_history_chunks, host_snapshot_version, size_state_json,
+    snapshot_ready_event, vt_state_event,
 };
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
@@ -117,6 +118,12 @@ pub(crate) fn handle_attach_surface(
     // Cleanly detach any prior attachment on this connection before opening a new one.
     if let Some(prev) = conn.active_attach.take() {
         let _ = rt.terminals.detach_view(prev.terminal_id(), prev.lease());
+    }
+
+    // If this terminal tab was recovered from durable journal state after a daemon restart
+    // and does not have a live PTY in this process yet, materialize its PTY on demand.
+    if let Err(err) = ensure_terminal_materialized(rt, &tid, initial_size) {
+        return V12CommandOutcome::err("internal", err);
     }
 
     let identity = conn.sizing_identity();
@@ -396,86 +403,37 @@ pub(crate) fn handle_rename_tab(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12Comm
     }
 }
 
-pub(crate) fn handle_close_tabs(
+fn ensure_terminal_materialized(
     rt: &Arc<DaemonRuntime>,
-    meta: &Arc<Mutex<V12Meta>>,
-    msg: &Value,
-) -> V12CommandOutcome {
-    let mut handles = Vec::new();
-    if let Some(s) = msg.get("surface").and_then(Value::as_u64) {
-        handles.push(s);
+    tid: &TerminalId,
+    initial_size: Option<(u16, u16)>,
+) -> Result<(), String> {
+    if rt.terminals.info(tid).is_ok() {
+        return Ok(());
     }
-    if let Some(arr) = msg.get("surfaces").and_then(Value::as_array) {
-        for v in arr {
-            if let Some(s) = v.as_u64() {
-                handles.push(s);
-            }
-        }
-    }
-    if handles.is_empty() {
-        return V12CommandOutcome::err("invalid_params", "missing surface");
-    }
-    if handles.iter().any(|&h| find_tab_by_handle(rt, h).is_none()) {
-        return V12CommandOutcome::err("not_found", "unknown surface");
-    }
-    let mut closed = Vec::new();
-    let mut ended_terms = Vec::new();
-    for h in handles {
-        if let Some(tid) = find_terminal_for_surface(rt, h) {
-            let wire_id = {
-                let m = meta.lock().unwrap_or_else(|e| e.into_inner());
-                terminal_wire_id(&tid, &m)
-            };
-            let _ = rt.terminals.close(&tid);
-            let _ = rt.apply_command(KernelCommand::CloseTerminal {
-                terminal_id: tid,
-                exit_code: None,
-            });
-            ended_terms.push(json!({
-                "terminal_id": wire_id,
-                "terminal_incarnation": "1",
-            }));
-        }
-        if let Some(tab_id) = find_tab_by_handle(rt, h)
-            && rt.apply_command(KernelCommand::CloseTab { tab_id }).is_ok()
-        {
-            closed.push(h);
-        }
-    }
-    V12CommandOutcome::ok_mutating(json!({
-        "closed": closed,
-        "terminals": ended_terms,
-        "resource_revision": rt.workspace_revision(),
-        "replayed": false,
-    }))
-}
-
-pub(crate) fn handle_reopen_tab(rt: &Arc<DaemonRuntime>) -> V12CommandOutcome {
-    match rt.apply_command(KernelCommand::UndoCloseTab { pane_id: None }) {
-        Ok(_) => V12CommandOutcome::ok_mutating(json!({})),
-        Err(e) => V12CommandOutcome::err(&e.code, e.message),
-    }
-}
-
-pub(crate) fn handle_close_terminal(
-    rt: &Arc<DaemonRuntime>,
-    meta: &Arc<Mutex<V12Meta>>,
-    msg: &Value,
-) -> V12CommandOutcome {
-    let raw = msg.get("terminal_id").and_then(Value::as_str).unwrap_or("");
-    let Some(tid) = meta
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .resolve_terminal(raw)
-    else {
-        return V12CommandOutcome::err("not_found", "terminal not found");
+    let meta_opt = {
+        let store = rt.lock_kernel();
+        store.state.terminals.get(tid).cloned()
     };
-    let exit_code = rt.terminals.close(&tid).ok().flatten();
-    let _ = rt.apply_command(KernelCommand::CloseTerminal {
-        terminal_id: tid,
-        exit_code,
-    });
-    V12CommandOutcome::ok_mutating(json!({ "exit_code": exit_code }))
+    let Some(meta) = meta_opt else {
+        return Err(format!("terminal {tid} not found"));
+    };
+    let (cols, rows) = initial_size.unwrap_or((meta.cols.max(1), meta.rows.max(1)));
+    let cwd = if !meta.cwd.is_empty() && std::path::Path::new(&meta.cwd).is_dir() {
+        meta.cwd
+    } else {
+        default_user_cwd()
+    };
+    let spec = PtySpawnSpec {
+        cwd: Some(cwd),
+        cols: cols.max(1),
+        rows: rows.max(1),
+        ..Default::default()
+    };
+    rt.terminals
+        .spawn(Some(tid.clone()), spec)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 pub(crate) fn handle_read_screen(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOutcome {

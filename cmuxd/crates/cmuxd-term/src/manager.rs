@@ -147,6 +147,12 @@ impl TerminalManager {
         }
     }
 
+    /// Advance the auto-ID counter so new terminals never collide with persisted IDs after restart.
+    pub fn seed_counter(&self, min_next: u64) {
+        self.next_counter
+            .fetch_max(min_next.max(1), Ordering::SeqCst);
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<TerminalOutputChunk> {
         self.tx.subscribe()
     }
@@ -390,9 +396,38 @@ impl TerminalManager {
     }
 
     pub fn close_all(&self) {
-        let ids: Vec<TerminalId> = lock_unpoison(&self.sessions).keys().cloned().collect();
-        for id in ids {
-            let _ = self.close(&id);
+        let removed: Vec<Arc<ManagedTerminal>> = {
+            let mut map = lock_unpoison(&self.sessions);
+            let keys: Vec<TerminalId> = map.keys().cloned().collect();
+            keys.into_iter().filter_map(|k| map.remove(&k)).collect()
+        };
+        if removed.is_empty() {
+            return;
+        }
+        for sess in &removed {
+            sess.inner.shutdown.store(true, Ordering::SeqCst);
+            sess.inner.alive.store(false, Ordering::SeqCst);
+            broadcast_tap_frame(&sess.inner, AttachFrame::Exited);
+        }
+        let handles: Vec<_> = removed
+            .into_iter()
+            .map(|sess| {
+                std::thread::spawn(move || {
+                    let existing = *lock_unpoison(&sess.inner.exit_code);
+                    if existing.is_none() {
+                        let code = lock_unpoison(&sess.inner.pty).terminate_and_reap();
+                        if let Some(c) = code {
+                            *lock_unpoison(&sess.inner.exit_code) = Some(c);
+                        }
+                    }
+                    if let Some(h) = lock_unpoison(&sess.reader).take() {
+                        let _ = h.join();
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            let _ = h.join();
         }
     }
 

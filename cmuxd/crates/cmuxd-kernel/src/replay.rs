@@ -239,10 +239,14 @@ impl KernelState {
                 to_workspace_id,
                 to_pane_id,
             } => {
+                let mut emptied_src_screen = None;
                 if let Some(src) = self.panes.get_mut(from_pane_id) {
                     src.tab_order.retain(|id| id != tab_id);
                     if src.active_tab.as_ref() == Some(tab_id) {
                         src.active_tab = src.tab_order.last().cloned();
+                    }
+                    if src.tab_order.is_empty() && from_pane_id != to_pane_id {
+                        emptied_src_screen = Some(src.screen_id.clone());
                     }
                 }
                 if let Some(tab) = self.tabs.get_mut(tab_id) {
@@ -254,6 +258,14 @@ impl KernelState {
                         dst.tab_order.push(tab_id.clone());
                     }
                     dst.active_tab = Some(tab_id.clone());
+                }
+                if let Some(screen_id) = emptied_src_screen
+                    && self
+                        .screens
+                        .get(&screen_id)
+                        .is_some_and(|scr| scr.layout.leaves().len() > 1)
+                {
+                    self.remove_pane(&screen_id, from_pane_id, record.ts_ms);
                 }
             }
             KernelEvent::TerminalBound {
@@ -388,14 +400,17 @@ impl KernelState {
         let Some(scr) = self.screens.get_mut(screen_id) else {
             return;
         };
+        let sibling = scr.layout.close_sibling(pane_id);
         let old_layout = std::mem::replace(&mut scr.layout, SplitNode::Leaf(pane_id.clone()));
         match old_layout.remove_leaf(pane_id) {
             Ok(Some(new_layout)) => {
                 scr.layout = new_layout;
                 if &scr.active_pane == pane_id
-                    && let Some(first_leaf) = scr.layout.leaves().into_iter().next()
+                    && let Some(next_pane) = sibling
+                        .filter(|s| scr.layout.contains(s))
+                        .or_else(|| scr.layout.leaves().into_iter().next())
                 {
-                    scr.active_pane = first_leaf;
+                    scr.active_pane = next_pane;
                 }
                 if let Some(pane) = self.panes.remove(pane_id) {
                     for tab_id in pane.tab_order {
@@ -415,6 +430,7 @@ impl KernelState {
     }
 
     fn close_tab_in_pane(&mut self, pane_id: &PaneId, tab_id: &TabId, ts_ms: u64) {
+        let mut emptied_screen = None;
         if let Some(pane) = self.panes.get_mut(pane_id) {
             let prev_idx = pane
                 .tab_order
@@ -430,9 +446,20 @@ impl KernelState {
                     Some(pane.tab_order[idx].clone())
                 };
             }
+            if pane.tab_order.is_empty() {
+                emptied_screen = Some(pane.screen_id.clone());
+            }
         }
         if let Some(tab) = self.tabs.remove(tab_id) {
             self.push_closed_tab(tab, ts_ms);
+        }
+        if let Some(screen_id) = emptied_screen
+            && self
+                .screens
+                .get(&screen_id)
+                .is_some_and(|scr| scr.layout.leaves().len() > 1)
+        {
+            self.remove_pane(&screen_id, pane_id, ts_ms);
         }
     }
 

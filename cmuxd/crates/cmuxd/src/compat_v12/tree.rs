@@ -57,14 +57,26 @@ impl V12Meta {
         if let Some(tid) = self.wire_to_terminal.get(raw) {
             return Some(tid.clone());
         }
-        if let Some(stripped) = raw.strip_prefix("term_") {
-            if let Some(tid) = self.wire_to_terminal.get(stripped) {
-                return Some(tid.clone());
-            }
-            return Some(TerminalId::new(format!("term-{stripped}")));
+        let stripped = raw.strip_prefix("term_").unwrap_or(raw);
+        if let Some(tid) = self.wire_to_terminal.get(stripped) {
+            return Some(tid.clone());
         }
         if raw.starts_with("term-") {
             return Some(TerminalId::new(raw));
+        }
+        if let Some(rest) = raw.strip_prefix("term_")
+            && rest.chars().all(|c| c.is_ascii_digit())
+            && !rest.is_empty()
+        {
+            return Some(TerminalId::new(format!("term-{rest}")));
+        }
+        if stripped.len() == 32
+            && stripped.bytes().all(|b| b.is_ascii_hexdigit())
+            && let Ok(v) = u128::from_str_radix(stripped, 16)
+            && v > 0
+            && v <= u128::from(u64::MAX)
+        {
+            return Some(TerminalId::from_counter(v as u64));
         }
         None
     }
@@ -325,13 +337,17 @@ fn serialize_tab(tab: &Tab, state: &KernelState, rt: &DaemonRuntime, meta: &V12M
                     let info = rt.terminals.info(tid).ok();
                     let osc = rt.terminals.osc_state(tid).ok();
                     let tid_wire = terminal_wire_id(tid, meta);
-                    let fallback_cwd = state.terminals.get(tid).map(|m| m.cwd.clone());
+                    let meta_rec = state.terminals.get(tid);
+                    let fallback_cwd = meta_rec.map(|m| m.cwd.clone());
+                    let fallback_cols = meta_rec.map(|m| m.cols).unwrap_or(80);
+                    let fallback_rows = meta_rec.map(|m| m.rows).unwrap_or(24);
+                    let fallback_alive = meta_rec.is_some_and(|m| m.alive);
                     (
                         Some(tid_wire.clone()),
                         Some(format!("term_{tid_wire}")),
-                        info.as_ref().map(|i| i.cols).unwrap_or(80),
-                        info.as_ref().map(|i| i.rows).unwrap_or(24),
-                        info.as_ref().map(|i| i.alive).unwrap_or(false),
+                        info.as_ref().map(|i| i.cols).unwrap_or(fallback_cols),
+                        info.as_ref().map(|i| i.rows).unwrap_or(fallback_rows),
+                        info.as_ref().map(|i| i.alive).unwrap_or(fallback_alive),
                         osc.as_ref()
                             .and_then(|o| o.title.clone())
                             .unwrap_or_else(|| tab.title.clone()),
