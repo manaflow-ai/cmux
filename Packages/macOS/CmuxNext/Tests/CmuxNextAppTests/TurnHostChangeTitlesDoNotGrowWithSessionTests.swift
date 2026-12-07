@@ -18,10 +18,11 @@ import Testing
 @MainActor @Suite(.serialized)
 struct TurnHostChangeTitlesDoNotGrowWithSessionTests {
     /// `count` workspaces, each one pane holding an agent chat and a terminal; the chat of workspace `other` is on
-    /// `otherHost`, every other chat on `host`.
+    /// `otherHost`, every other chat on `host`. A chat's record is titled with its page's address, as real ones are:
+    /// only such a chat asks for the name that reads the turn-state store (a tab with a title of its own never does).
     private static func tree(_ count: UInt64, host: String, other: UInt64, otherHost: String) -> DaemonTree {
         DaemonTree(workspaces: (1...count).map { id in
-            var chat = TabSnapshot(surface: SurfaceID(rawValue: id), kind: .conversation, title: "chat \(id)")
+            var chat = TabSnapshot(surface: SurfaceID(rawValue: id), kind: .conversation, title: "about:blank")
             chat.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: id == other ? otherHost : host, session: "s-\(id)", harness: "claude"))
             let pane = PaneSnapshot(id: PaneID(rawValue: id), tabs: [chat, TabSnapshot(surface: SurfaceID(rawValue: 1_000_000 + id), kind: .pty)])
             let screen = ScreenSnapshot(id: ScreenID(rawValue: id), layout: .leaf(PaneID(rawValue: id)), panes: [pane])
