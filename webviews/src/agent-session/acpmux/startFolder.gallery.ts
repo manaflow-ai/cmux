@@ -9,6 +9,14 @@ import { noChat, session } from "../../gallery/fixtures/acpmux";
 const AGENT_HOME = "/Users/you/Library/Application Support/cmux/agent-home/6b16a112-289d-4467-9675-8e6feee99481";
 
 const WORKTREE = "/Users/you/.cmux/worktrees/cmux/fix-sidebar";
+const CLONE_WORKTREE = "/Users/you/.cmux/worktrees/api/lane";
+
+/// A GitHub repository the person added as a project (addedRepos.ts), so the folder menu lists it as a row.
+const addRepo = (ctx: Parameters<Play>[0], fullName: string) =>
+  ctx.document.defaultView?.localStorage.setItem(
+    "cmux.acpmux.addedGitHubRepos.v1",
+    JSON.stringify([{ fullName, private: true, at: Date.now() }]),
+  );
 
 /// A new chat in a project folder can create a worktree from the expanded project.
 const inProject = noChat([session({ sessionId: "cmux", title: "Fix the sidebar", cwd: "/Users/you/src/cmux" })], {
@@ -124,6 +132,44 @@ export default agentPaneEntry({
         );
         if (ctx.document.querySelector(".acpmux-worktree-creating"))
           throw new Error("the creating line outlived the worktree");
+      },
+    },
+    "github-clone-in-chat": {
+      note: "Play (cmux#76281): a GitHub repository picked with This Mac, then Send while it is cloned: the prompt leaves the composer at once and the chat shows it with Preparing acme/api… as its first step; once the worktree is made the prompt goes to the agent there.",
+      ready: { newSession: true },
+      native: {
+        "github.status": { state: "ready", repos_scope: "all" },
+        "github.repos.list": { repos: [{ full_name: "acme/api", private: true, default_branch: "main" }], truncated: false },
+        "github.repos.checkout": {
+          value: { root: CLONE_WORKTREE, branch: "cmux/lane", base: "main", checkout: "/Users/you/cmux/repos/acme/api" },
+          replayed: false,
+        },
+        "workspace.useFolder": { status: "ok", cwd: CLONE_WORKTREE },
+      },
+      nativeDelayMs: { "github.repos.checkout": 1500 },
+      snapshot: inProject,
+      play: async (ctx) => {
+        addRepo(ctx, "acme/api");
+        await ctx.click({ selector: '[aria-label="Folder"]' });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-location-menu"));
+        await ctx.click({ selector: '.acpmux-location-menu .ui-combobox-item[aria-label*="acme/api"]' });
+        await ctx.type("1+1", { selector: ".acpmux-composer-box [contenteditable], .acpmux-composer-box textarea" });
+        await ctx.press("Enter");
+        const shown = () => ctx.document.querySelector(".acpmux-local-clone-start");
+        await ctx.waitFor(shown);
+        if (!shown()?.querySelector(".cv-user")?.textContent?.includes("1+1"))
+          throw new Error("the chat does not show the sent prompt while the repository is cloned");
+        if (!shown()?.textContent?.includes("acme/api")) throw new Error("the clone step does not name the repository");
+        // The composer is free meanwhile: the prompt left it.
+        if (ctx.document.querySelector(".acpmux-composer-box")?.textContent?.includes("1+1"))
+          throw new Error("the prompt stayed in the composer");
+        // Then the chat starts in the worktree and the prompt goes to the agent.
+        await ctx.waitFor(() => !shown(), { capMs: 10_000 });
+        await ctx.waitFor(() =>
+          [...ctx.document.querySelectorAll(".cv-user")].some((row) => row.textContent?.includes("1+1")),
+        );
+        if (!ctx.document.querySelector('[aria-label="Folder"]')?.textContent?.includes("lane"))
+          throw new Error("the chat did not start in the repository's worktree");
       },
     },
     "worktree-setup-runs": {

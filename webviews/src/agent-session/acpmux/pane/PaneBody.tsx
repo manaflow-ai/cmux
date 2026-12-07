@@ -45,6 +45,7 @@ import { StyleSwitch } from "../newtab/StyleSwitch";
 import { screenTemplate, shownTemplate, pageStyle, pickNewTabStyle } from "../newtab/templates";
 import { newTabPageSubmit } from "../newtab/pageSubmit";
 import type { ComposerAttachment, DroppedKind, KnownPaths } from "../attachments";
+import { LocalCloneStart, type HeldCloneDraft } from "../localCloneStart";
 import { EmptyState } from "../EmptyState";
 import { projectName } from "../emptyStateModel";
 import { TourStartContext } from "../repoTour/tourBlockModel";
@@ -205,6 +206,8 @@ export type PaneBodyDeps = NewTabShown &
     statusIsland: IslandState | undefined;
     needsYou: ReturnType<typeof useNeedsYou>;
     freshView: boolean;
+    /// A prompt sent while its GitHub repository gets ready here (cmux#76281): the chat shows it with that step.
+    heldGitHubDraft: HeldCloneDraft | undefined;
     emptyChatComposerPosition: EmptyChatComposerPosition;
     reviewing: boolean;
     inspectorOpen: boolean;
@@ -547,6 +550,7 @@ export function drawPaneBody({
   needsYou,
   showNewTab,
   freshView,
+  heldGitHubDraft,
   emptyChatComposerPosition,
   reviewing,
   inspectorOpen,
@@ -1702,6 +1706,8 @@ export function drawPaneBody({
                   />
                 ) : freshView && pastTurns && (!pastWaitsForTrust || trustAsk.ask) ? (
                   <PastChat turns={pastTurns} {...(githubRepository ? { githubRepository } : {})} />
+                ) : heldGitHubDraft && freshView && !snapshot.sessionId ? (
+                  <LocalCloneStart draft={heldGitHubDraft} />
                 ) : cloudStartShown ? (
                   <CloudStartView
                     start={cloudStart}
