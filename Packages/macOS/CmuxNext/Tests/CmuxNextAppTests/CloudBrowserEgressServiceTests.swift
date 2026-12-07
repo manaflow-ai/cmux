@@ -109,7 +109,7 @@ struct CloudBrowserEgressServiceTests {
         #expect(recreated.map(\.0) == ["tab-blank", "tab-loaded"])
         #expect(recreated.map(\.1) == [nil, loadedURL])
         #expect(blankTab.commands.isEmpty)
-        #expect(loadedTab.commands.isEmpty)
+        #expect(loadedTab.commands == [.load(loadedURL)])
 
         // Local -> cloud: localhost changes back to the Cloud machine, recreating both tabs again.
         recreated.removeAll()
@@ -121,7 +121,7 @@ struct CloudBrowserEgressServiceTests {
         await service.chooseEgress(.automatic, fromTab: "tab-loaded", browser: { entries[$0] }, recreate: { recreated.append(($0, $1)) })?.value
         #expect(recreated.isEmpty)
         #expect(blankTab.commands.isEmpty)
-        #expect(loadedTab.commands == [.reload])
+        #expect(loadedTab.commands == [.load(loadedURL), .reload])
     }
 
     @Test func switchingStoresClosesOldStoreListener() async throws {
