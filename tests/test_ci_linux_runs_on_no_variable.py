@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 MAC = re.compile(r"macos|mini|xcode|ios|glaeda-nightly|windows|cmux-mac", re.I)
-LINUX = re.compile(r"linux|ubuntu|cmux-gcp|blacksmith-\d+vcpu-ubuntu", re.I)
+LINUX = re.compile(r"linux|ubuntu|cmux-need-|blacksmith-\d+vcpu-ubuntu", re.I)
 # fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either.
 VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|needs\.|'))", re.I)
 OVERFLOW_SWITCH = re.compile(
@@ -41,7 +41,7 @@ OVERFLOW_SWITCH = re.compile(
     # A job in the L or XL size class first takes the size-matched overflow label while the switch is on.
     r"(?:vars\.CI_OVERFLOW_LINUX\s*&&\s*vars\.CI_OVERFLOW_LINUX_X?L\s*\|\|\s*)?"
     # A secret-free job on the pr-control or gate JIT label overflows the same way (tests/test_ci_overflow_holds_no_secret.py).
-    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'(?:cmux-linux|cmux-gcp-(?:pr-control|gate)-jit-x64)'\s*}}\s*$")
+    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'(?:cmux-linux|cmux-need-gate(?:-control)?)'\s*}}\s*$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
 MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
