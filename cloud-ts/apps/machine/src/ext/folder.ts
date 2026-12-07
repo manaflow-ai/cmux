@@ -4,13 +4,14 @@ import { join } from "node:path";
 import type { Ext } from "@cloud-ts/protocol";
 import type { FolderManifest, MachineFolderProjectRequest, MachineFolderRestoreRequest, MachineFolderRestoreResponse } from "@cloud-ts/protocol/ext/folder";
 import { FOLDER_NS } from "@cloud-ts/protocol/ext/folder";
+import { portableGitRemote } from "@cloud-ts/protocol/ext/github";
 import type { BlobRef } from "@cloud-ts/protocol/ext/move";
 import { type BlobIO, git, sha256 } from "../../../../packages/client/src/move-git.ts";
 
 /** Where a move keeps the state both sides agree on (move-git.ts). */
 const MOVE_REF = "refs/cmux/move";
 import { controlBlobs } from "./move.ts";
-import { projectFolder, unprojectAll } from "./projection.ts";
+import { projectFolder, projectionChanged, showAgain, unprojectAll } from "./projection.ts";
 import type { MachineApi, MachineExt } from "./types.ts";
 
 // The machine's half of a folder start (protocol/src/ext/folder.ts): fetch the folder's chunks
@@ -75,8 +76,10 @@ export async function restoreFolder(m: FolderManifest, dest: string, io: BlobIO)
   const dotGit = join(dest, ".git");
   // The parents of these commits did not travel.
   if (g.shallow.length) writeFileSync(join(dotGit, "shallow"), `${g.shallow.join("\n")}\n`);
-  if (g.remote && !/[\n"\\]/.test(g.remote))
-    appendFileSync(join(dotGit, "config"), `[remote "origin"]\n\turl = ${g.remote}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`);
+  // An older client may still name a proxy of the person's computer in front of GitHub: GitHub's own URL is written.
+  const remote = g.remote ? portableGitRemote(g.remote) : undefined;
+  if (remote && !/[\n"\\]/.test(remote))
+    appendFileSync(join(dotGit, "config"), `[remote "origin"]\n\turl = ${remote}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`);
   // The same branch (or detached commit), staged index and files on disk as on the person's
   // computer; the refs a later Bring Back builds on (move-git.ts `markSynced`).
   const refs = [g.branch ? `update refs/heads/${g.branch} ${g.head}` : null, `update ${MOVE_REF}/head ${g.head}`, `update ${MOVE_REF}/index ${g.index}`, `update ${MOVE_REF}/worktree ${g.worktree}`];
@@ -96,12 +99,22 @@ async function restore(b: MachineFolderRestoreRequest, api: MachineApi): Promise
   return { cwd: dest, ms: Math.round(performance.now() - t0) };
 }
 
+/** The folders shown from the person's computer being shown again after the agent started anew (projection.ts `showAgain`). */
+let again: Promise<unknown> = Promise.resolve();
+
 export const folder: MachineExt = {
   ns: FOLDER_NS,
+  init(api) {
+    if (process.platform === "linux") again = showAgain(api).catch(() => {});
+  },
+  // A session whose folder is one of those starts in it only once it is there again.
+  ready: () => again.then(() => {}),
   async handle(msg: Ext, api: MachineApi) {
     if (msg.type === "restore") return api.reply(msg, await restore(msg.body as MachineFolderRestoreRequest, api));
     // A folder too big to copy: shown from the person's computer as it is read (projection.ts).
     if (msg.type === "project") return api.reply(msg, await projectFolder(msg.body as MachineFolderProjectRequest, api));
+    // Something changed in a projected folder on the person's computer: ask what, now.
+    if (msg.type === "changed") return projectionChanged((msg.body as { id?: unknown })?.id);
     if (msg.id) api.reply(msg, { error: `unknown folder request ${msg.type}` });
   },
   shutdown() {

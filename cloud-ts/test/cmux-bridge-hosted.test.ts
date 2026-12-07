@@ -89,8 +89,8 @@ function bridge(env: Record<string, string>) {
 const printed = (o: Record<string, unknown>) => JSON.stringify({ access_token: "acct.jwt.one", expires_in: 600, api_origin: "https://cmux-api.test", ...o });
 
 test("the token command's team is read, and only a shared team is named", () => {
-  expect(parseMinted(printed({ team: "team_shared" }))).toEqual({ token: "acct.jwt.one", expiresIn: 600, team: "team_shared" });
-  expect(parseMinted(printed({}))).toEqual({ token: "acct.jwt.one", expiresIn: 600 });
+  expect(parseMinted(printed({ team: "team_shared" }))).toEqual({ token: "acct.jwt.one", expiresIn: 600, team: "team_shared", apiOrigin: "https://cmux-api.test" });
+  expect(parseMinted(printed({}))).toEqual({ token: "acct.jwt.one", expiresIn: 600, apiOrigin: "https://cmux-api.test" });
   expect(teamToSend("team_shared")).toBe("team_shared");
   // A person's own team is the token's own: nothing is sent for it.
   expect(teamToSend("team_0123456789abcdef0123")).toBeUndefined();
@@ -182,7 +182,7 @@ test("the hosted backend's codes are the card's codes", () => {
 });
 
 test.each([
-  [401, "auth.required", "sign in", "not_signed_in", "Cloud v2 did not accept this cmux account"],
+  [401, "auth.required", "sign in", "not_signed_in", "Cloud did not accept this cmux account"],
   [403, "auth.sso_required", "Your team requires single sign-on. Sign in again.", "not_signed_in", "requires single sign-on"],
   [403, "team.not_member", "You are not a member of this team.", "cloud_team_switching", "not a member"],
   [503, "owner.unreachable", "Cloud could not reach this account. Try again.", "cloud_plan_unavailable", "could not reach"],
@@ -201,3 +201,20 @@ test.each([
     b.stop();
   }
 }, 30_000);
+
+test("a model login nobody sent again is Set up Cloud for the chat's agent", () => {
+  expect(gateCode("cloud_model_login_needed")).toBe("cloud_setup_required");
+  // The model route names its API family: the card names the agent that signs in to it.
+  expect(gateRefusal({ code: "cloud_model_login_needed", message: "no login", details: { family: "anthropic", reason: "missing" } })).toEqual({
+    code: "cloud_setup_required",
+    message: "no login",
+    details: { family: "claude", reason: "missing" },
+  });
+  expect(gateRefusal({ code: "cloud_model_login_needed", message: "no login", details: { family: "openai" } }).details).toEqual({ family: "codex" });
+  // No family said: the chat's own agent.
+  expect(gateRefusal({ code: "cloud_model_login_needed", message: "no login" }, "codex")).toEqual({ code: "cloud_setup_required", message: "no login", details: { family: "codex" } });
+  // A refusal that already names the agent keeps it.
+  expect(gateRefusal({ code: "cloud_setup_required", message: "m", details: { family: "claude" } }, "codex").details).toEqual({ family: "claude" });
+  // A start that could not finish keeps its own code: the card's plain failure with Retry.
+  expect(gateRefusal({ code: "cloud_start_failed", message: "the start was lost" }, "claude")).toEqual({ code: "cloud_start_failed", message: "the start was lost" });
+});

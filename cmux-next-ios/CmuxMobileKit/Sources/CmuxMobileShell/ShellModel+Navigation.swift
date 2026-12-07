@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileAgentChat
+import CmuxMobileChief
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileSettings
@@ -12,7 +13,11 @@ enum ShellNavigationStep {
     /// Workspaces shows exactly `path`. A page already up is replaced in place and built again
     /// (`rebuild`: also when it is the same page, so it opens again on the tab just asked for).
     case workspaces([Workspace], rebuild: Bool)
-    case home(NavigationPath)
+    /// Workspaces shows `workspace`'s page, at `tabID` when one is named (a link, a tapped
+    /// notification, a Feed item), decided from the pages in the stack when this step runs
+    /// (``ShellModel/placeWorkspacePage(_:tabID:)``): its page already up stays and shows the tab.
+    case workspacePage(Workspace, tabID: String?)
+    case chief(NavigationPath)
     case feed([AgentChatDestination])
     case settings([SettingsRoute])
 
@@ -20,8 +25,8 @@ enum ShellNavigationStep {
     var pathTab: RootTab? {
         switch self {
         case .tab: nil
-        case .workspaces: .workspaces
-        case .home: .home
+        case .workspaces, .workspacePage: .workspaces
+        case .chief: .chief
         case .feed: .feed
         case .settings: .settings
         }
@@ -51,6 +56,21 @@ extension ShellModel {
     func navigate(_ steps: [ShellNavigationStep]) {
         navigator.queue.append(contentsOf: steps)
         runNavigation()
+    }
+
+    /// Opens a conversation from the Chief tab (New Message, the "…" menu, a composer's Forward):
+    /// the main Chief is the tab's root, so it comes back to the root; any other is pushed over it.
+    func openInChief(_ route: HomeConversationRoute) {
+        switch ChiefTabStep.make(route, primary: ChiefSources.shared.primaryPlace) {
+        case let .root(focusesComposer):
+            if focusesComposer { ChiefSources.shared.primary.openComposer(with: "") }
+            if !chiefPath.isEmpty { navigate([.chief(NavigationPath())]) }
+        case let .chief(chief): chiefPath.append(chief)
+        case let .agent(destination): chiefPath.append(destination)
+        case let .mac(conversation): chiefPath.append(conversation)
+        case let .cloud(conversation): chiefPath.append(conversation)
+        case .none: break
+        }
     }
 
     /// Opens `workspace` on Workspaces as code does: the tab, then the page (an open page is replaced in place).
@@ -89,8 +109,10 @@ extension ShellModel {
             // LinkOverOpenWorkspaceUITests).
             if !workspacesPath.isEmpty, !path.isEmpty { workspacePage &+= 1 }
             workspacesPath = path
-        case .home(let path):
-            homePath = path
+        case .workspacePage(let workspace, let tabID):
+            placeWorkspacePage(workspace, tabID: tabID)
+        case .chief(let path):
+            chiefPath = path
         case .feed(let path):
             feedPath = path
         case .settings(let path):

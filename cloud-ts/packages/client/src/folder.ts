@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { FolderGit, FolderManifest } from "@cloud-ts/protocol/ext/folder";
 import { FOLDER_MAX_BYTES, FOLDER_MAX_FILES } from "@cloud-ts/protocol/ext/folder";
+import { portableGitRemote } from "@cloud-ts/protocol/ext/github";
 import type { BlobRef } from "@cloud-ts/protocol/ext/move";
 import { MOVE_CHUNK_BYTES } from "@cloud-ts/protocol/ext/move";
 import type { CloudClient } from "./index.ts";
@@ -134,7 +135,8 @@ export async function prepareFolder(cwd: string, o: { historyMaxBytes?: number }
     // `git fetch --deepen` on the machine brings more from the remote).
     const shallowHere = (await git(root, ["rev-parse", "--is-shallow-repository"])).stdout.trim() === "true";
     full = !shallowHere && (await packedBytes(root)) <= (o.historyMaxBytes ?? HISTORY_MAX_BYTES);
-    const remote = (await git(root, ["config", "--get", "remote.origin.url"], { ok: true })).stdout.trim().replace(/(\w+:\/\/)[^/@\s]+@/, "$1");
+    // A proxy of this computer in front of GitHub (a git cache or gate on loopback) is no use on the machine: GitHub's own URL goes.
+    const remote = portableGitRemote((await git(root, ["config", "--get", "remote.origin.url"], { ok: true })).stdout.trim().replace(/(\w+:\/\/)[^/@\s]+@/, "$1"));
     g = { branch: s.branch, head: s.head, index: s.index, worktree: s.worktree, tree: s.tree, shallow: full ? [] : [s.head], subdir: "", ...(remote ? { remote } : {}) };
   } else {
     root = mkdtempSync(join(tmpdir(), "cmux-folder-"));

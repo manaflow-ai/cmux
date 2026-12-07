@@ -5,7 +5,12 @@ name: nightly-next tick
 # feat-cmux-next tip and asks main's nightly.yml to move nightly-next to that exact commit; the push run on
 # nightly-next builds it (own cmux-tui tree, #74821) and publishes when green. No per-commit tree precondition,
 # no tree-commit marker window, no backfill. A nightly that has started is never cancelled or superseded: when
-# one is running at the tick, this tick is skipped (the next one, 30 minutes on, takes the then-current tip).
+# one is building at the tick, this tick is skipped (the next one, 30 minutes on, takes the then-current tip).
+# "Building" is the run's nightly-next-one job (the build, sign and feed write), not the whole run: a run whose
+# nightly-next-one has finished only runs its post-publish tail (GitHub release, deltas, dSYMs, variants), which
+# took a median 38 min and up to 100 min after the feed write (13 published builds, 2026-12-03..05), and holding
+# the next build behind it broke the 30-minute interval. Its wake-nightly-next-tick dispatch now starts the next
+# build at once. vars.NIGHTLY_NEXT_TICK_HOLD_WHOLE_RUN=on restores the whole-run hold.
 # A refusal by the promote job fails this tick; it is never reported as success. A dispatch with `sha` asks for
 # exactly that commit. The old chain (request-nightly-next.sh and its tree-ready walk, backfill, the tree-commit
 # marker window) no longer feeds this tick; Leo: "you always have my ok to remove it", so it is removed next.
@@ -118,6 +123,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_SHA: ${{ inputs.sha }}
+          HOLD_WHOLE_RUN: ${{ vars.NIGHTLY_NEXT_TICK_HOLD_WHOLE_RUN }}
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
@@ -126,9 +132,18 @@ jobs:
             sha="$(gh api "repos/$repo/git/ref/heads/feat-cmux-next" -q .object.sha)"
           fi
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=nightly-next tick::not a 40-hex commit: $sha"; exit 1; }
-          # A started nightly is never cancelled or superseded: skip this tick while one runs.
+          # A started nightly is never cancelled or superseded: skip this tick while one builds.
+          # Building = its nightly-next-one job is not completed (absent counts as building, so a run still in
+          # decide holds too); a run past it only runs its post-publish tail and holds nothing. Reads fail closed.
           if [[ -z "$REQUESTED_SHA" ]]; then
-            running="$(gh api "repos/$repo/actions/workflows/nightly.yml/runs?branch=nightly-next&status=in_progress&per_page=5" -q '.workflow_runs[].id' | head -n 1)"
+            runs="$(gh api "repos/$repo/actions/workflows/nightly.yml/runs?branch=nightly-next&status=in_progress&per_page=5" -q '.workflow_runs[].id')"
+            running=""
+            for run in $runs; do
+              if [[ "$HOLD_WHOLE_RUN" == on ]]; then running="$run"; break; fi
+              one="$(gh api "repos/$repo/actions/runs/$run/jobs?filter=latest&per_page=100" -q '[.jobs[] | select(.name == "nightly-next-one")][0].status // "absent"' || echo unreadable)"
+              if [[ "$one" != completed ]]; then running="$run"; break; fi
+              echo "nightly run $run finished its build (nightly-next-one); only its post-publish tail runs, which holds nothing"
+            done
             if [[ -n "$running" ]]; then
               echo "::notice title=nightly-next tick::skipped: nightly run $running is still building; the next tick takes the then-current tip"
               exit 0

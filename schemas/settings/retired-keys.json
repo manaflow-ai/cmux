@@ -9,6 +9,13 @@
       "until": "2027-02-02"
     },
     {
+      "key": "agentPane.display.promptCoach",
+      "reason": "the prompt coach card in chats was removed",
+      "why": "Austin asked to remove the card that rewrote a chat's first prompt after several corrections (cmux#74913), so the setting has nothing to control.",
+      "since": "2026-12-04",
+      "until": "2027-02-02"
+    },
+    {
       "key": "developerTools.overloadNotice",
       "reason": "the overload warning in chats was removed",
       "why": "The banner it turned on is gone (#55840), so the setting has nothing to control.",

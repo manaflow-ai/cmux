@@ -132,6 +132,23 @@ elif [[ -n "$slot" ]]; then
   pooled=1
 fi
 [[ "$slot_count" =~ ^[1-9][0-9]?$ ]] || { echo "ios-live: bad IOS_LIVE_SLOTS_PER_HOST $slot_count" >&2; exit 1; }
+# The most slots this host's cores and RAM hold (RFD 0106: capacity from measured hardware, never a fixed count): one
+# slot per 4 cores and per 12 GiB, whichever is fewer, at least 1; host.own.conf's slots (whoever runs the host) wins.
+# A client's or host.conf's count above it is clamped: cmux10s and cmux11s (14 cores, 48 GiB) ran slots=6 from a take's
+# count, and six simulators with their test builds held their load average at 250-940 (2026-12-05).
+slot_cap() {
+  local own cores mem n
+  own="$(host_own slots)"
+  if [[ "$own" =~ ^[1-9][0-9]?$ ]]; then echo "$own"; return; fi
+  cores="$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+  mem="$(sysctl -n hw.memsize 2>/dev/null || echo 0)"
+  n=$(( cores / 4 ))
+  if [[ "$mem" =~ ^[0-9]+$ ]] && (( mem > 0 )) && (( mem / 12884901888 < n )); then n=$(( mem / 12884901888 )); fi
+  (( n >= 1 )) || n=1
+  echo "$n"
+}
+slot_cap_n="$(slot_cap)"
+(( 10#$slot_count <= slot_cap_n )) || slot_count="$slot_cap_n"
 # The client always sends IOS_LIVE_MIN_FREE_GIB, so a caller's floor never carries over to the next caller; host.conf
 # (the last take's) is for the launchd supervisor, which has no client env. Base 10: "040" is 40, not octal 32.
 min_free="${IOS_LIVE_MIN_FREE_GIB:-$(host_conf min_free_gib)}"; min_free="${min_free:-40}"
@@ -231,6 +248,11 @@ if [[ -x "$HOME/.bun/bin/bun" ]]; then export PATH="$HOME/.bun/bin:$PATH"; fi
 # No fleet tools folder (a laptop, the tests) must not stop the script: ls fails there and pipefail would end it.
 fleet_bun="$(ls -d /Users/Shared/cmux-build-fleet/tools/bun-[0-9]* 2>/dev/null | sort -t- -k2 -V | tail -n 1 || true)"
 if [[ -n "$fleet_bun" && -x "$fleet_bun/bun" ]]; then export PATH="$fleet_bun:$PATH"; fi
+# Node too, the fleet's newest (tools/node-X.Y.Z/bin): the webviews build needs 22.18 or newer, and an ios-pool mini's
+# account may have none on PATH. 2026-12-05: cmux25 and cmux28 pair 1 Mac builds stopped after an hour at "the
+# webviews app build needs node 22.18 or newer on PATH (found: none)" with node 24.22.1 in the fleet tools.
+fleet_node="$(ls -d /Users/Shared/cmux-build-fleet/tools/node-[0-9]* 2>/dev/null | sort -t- -k2 -V | tail -n 1 || true)"
+if [[ -n "$fleet_node" && -x "$fleet_node/bin/node" ]]; then export PATH="$fleet_node/bin:$PATH"; fi
 
 # own_home DIR: a run's own HOME, as build-fleet gives each step one (HOME=<job>/home): pair-e2e's keychain refuses the
 # account's ("the rig's keychain needs the step's own HOME"), so a held pair and an ios-live pair-e2e run use DIR. The
@@ -254,7 +276,7 @@ tui_client_env() {
   [[ -x "$client" ]] && export CMUX_TUI_CLIENT_LOCAL="$client"
 }
 now_ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
-simctl() { xcrun simctl --set "$sims" "$@"; }
+simctl() { pick_xcode; xcrun simctl --set "$sims" "$@"; }
 state_get() { python3 -c 'import json,sys
 try: print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))
 except Exception: print("")' "$root/state.json" "$1"; }
@@ -389,9 +411,103 @@ sys.exit(4 if passed else 3)
 }
 
 # --- checkout, toolchain, device ---------------------------------------------------------------
+# pick_xcode: match the installed CoreSimulator.framework version when xcode-select lags behind it.
+# On macOS hosts where xcode-select lags behind CoreSimulator.framework (2026-12-05), bare
+# EXPECTED_VERSION=1051.55) while CoreSimulator.framework was 1174.21 (Xcode_27.2), so every bare
+# `xcrun simctl` triggered `xcodebuild -runFirstLaunch` and hung supervise-host.sh for 23-78 min.
 pick_xcode() {
   [[ -n "${DEVELOPER_DIR:-}" ]] && return 0
-  DEVELOPER_DIR="$(xcode-select -p)"; export DEVELOPER_DIR
+  local d cur exp cand cexp
+  d="$(xcode-select -p 2>/dev/null || true)"
+  local cs_plist="${IOS_LIVE_CORESIM_PLIST:-/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/Info.plist}"
+  if [[ -n "$d" && -f "$cs_plist" && -x /usr/libexec/PlistBuddy ]]; then
+    cur="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$cs_plist" 2>/dev/null || true)"
+    exp="$(sed -n 's/^EXPECTED_VERSION="\([^"]*\)".*/\1/p' "$d/usr/bin/simctl" 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$cur" && -n "$exp" && "$exp" != "$cur" ]]; then
+      for cand in ${IOS_LIVE_XCODE_APPS:-/Applications/Xcode*.app}; do
+        cand="$cand/Contents/Developer"
+        [[ -f "$cand/usr/bin/simctl" ]] || continue
+        cexp="$(sed -n 's/^EXPECTED_VERSION="\([^"]*\)".*/\1/p' "$cand/usr/bin/simctl" 2>/dev/null | head -n 1 || true)"
+        if [[ "$cexp" == "$cur" ]]; then
+          d="$cand"
+          break
+        fi
+      done
+    fi
+  fi
+  [[ -z "$d" ]] || { DEVELOPER_DIR="$d"; export DEVELOPER_DIR; }
+}
+
+# sim_boot_and_wait SET UDID [BOOT_TIMEOUT_S] [WAIT_TIMEOUT_S]: serialize iOS simulator boots across
+# all callers on this host (ios-live and cmux-build-fleet CI steps share /tmp/cmux-ios-sim-boot.d).
+# A fresh iOS simulator boot spawns ~245 processes (~200 runnable simultaneously); 4-5 concurrent
+# boots on a 14-core Mac Mini drove load past 900 and stretched 15 s boots past 12 min
+# (14-core macOS simulator hosts, 2026-12-05). Releases once bootstatus -b returns.
+sim_boot_and_wait() {
+  pick_xcode
+  local set_dir="${1:-}" udid="${2:?}" boot_to="${3:-0}" wait_to="${4:-0}"
+  local slots="${CMUX_IOS_SIM_BOOT_SLOTS:-1}"
+  [[ "$slots" =~ ^[1-9][0-9]?$ ]] || slots=1
+  python3 -I - "${CMUX_IOS_SIM_BOOT_LOCK_DIR:-/tmp/cmux-ios-sim-boot.d}" "$slots" "${CMUX_IOS_SIM_BOOT_WAIT_S:-300}" "$set_dir" "$udid" "$boot_to" "$wait_to" <<'PYBOOT'
+import fcntl, os, subprocess, sys, time
+lock_dir, slots, lock_wait = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
+set_dir, udid = sys.argv[4], sys.argv[5]
+boot_to = float(sys.argv[6]) if float(sys.argv[6]) > 0 else None
+wait_to = float(sys.argv[7]) if float(sys.argv[7]) > 0 else None
+old_umask = os.umask(0)
+try:
+    os.makedirs(lock_dir, mode=0o1777, exist_ok=True)
+    try: os.chmod(lock_dir, 0o1777)
+    except OSError: pass
+finally:
+    os.umask(old_umask)
+t0 = time.monotonic()
+held = None
+warned = False
+while held is None:
+    for i in range(1, slots + 1):
+        path = os.path.join(lock_dir, f"boot.{i}.lock")
+        old_u = os.umask(0)
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+        except OSError:
+            continue
+        finally:
+            os.umask(old_u)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held = fd
+            break
+        except OSError:
+            os.close(fd)
+    if held is not None:
+        break
+    if time.monotonic() - t0 >= lock_wait:
+        sys.stderr.write(f"ios-live: sim boot lock wait exceeded {int(lock_wait)}s; proceeding\n")
+        sys.stderr.flush()
+        break
+    if not warned:
+        sys.stderr.write(f"ios-live: waiting for host simulator boot slot (max {slots} concurrent)\n")
+        sys.stderr.flush()
+        warned = True
+    time.sleep(1.0)
+base = ["xcrun", "simctl"] + (["--set", set_dir] if set_dir else [])
+rc = 0
+try:
+    try:
+        subprocess.run(base + ["boot", udid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=boot_to)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        rc = subprocess.run(base + ["bootstatus", udid, "-b"], stdout=subprocess.DEVNULL, timeout=wait_to).returncode
+    except subprocess.TimeoutExpired:
+        rc = 124
+finally:
+    if held is not None:
+        try: os.close(held)
+        except OSError: pass
+sys.exit(rc)
+PYBOOT
 }
 
 # ensure_axe: `axe` on PATH, the host's own when it has one, else the pinned release under tools_root.
@@ -496,9 +612,15 @@ build_slot_count() {
 #   shim SHIM_DIR TOOL ARG... TOOL (xcodebuild, cargo) from PATH after SHIM_DIR; only a build action takes a slot.
 # A caller that holds a slot (IOS_LIVE_BUILD_SLOT, set for the build) takes no second one. With every slot held it says
 # so once (stderr, and FILE), keeps WAIT_FILE.waiting.PID while it waits, polls every IOS_LIVE_BUILD_POLL s (5), then
-# appends "START_MS END_MS" of its wait to WAIT_FILE.
+# appends "START_MS END_MS" of its wait to WAIT_FILE. The holder of slot I is in LOCK_DIR/build.I.holder.
+# Warm prep builds (IOS_LIVE_WARM=1, the warm keeper's _warm-one) give way to real ones: a warm build runs at nice 10 or
+# more and leads its own process group; it takes no slot while a real build waits (LOCK_DIR/build.want.PID, kept by a
+# real build until it has a slot); and a real build that finds every slot held stops a warm build holding one (SIGTERM
+# to its group, SIGKILL after IOS_LIVE_PREEMPT_KILL_S, default 60), then takes that slot. The warm keeper builds again
+# at a later tick. cmux13s-mac-mini (1 build slot), 2026-12-06: a warm test tree build held the only slot for about
+# 65 min (xcodebuild pid 53034 from 14:13Z) while a pair swap and another agent's build-for-testing waited.
 build_slot_py='
-import fcntl, os, signal, socket, sys, time
+import fcntl, json, os, signal, socket, sys, time
 mode, lock_dir, n, wait_file, args = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5:]
 say = args.pop(0)[len("--say="):] if args and args[0].startswith("--say=") else ""
 XCODE_BUILDS = {"build", "build-for-testing", "test", "archive", "analyze", "install", "installsrc", "docbuild"}
@@ -556,16 +678,64 @@ def redirect():
 if os.environ.get("IOS_LIVE_BUILD_SLOT"):
     redirect(); os.execvp(argv[0], argv)
 
+warm = os.environ.get("IOS_LIVE_WARM") == "1"
+kill_after = float(os.environ.get("IOS_LIVE_PREEMPT_KILL_S") or 60)
+
+def tell(line):
+    sys.stderr.write(line); sys.stderr.flush()
+    if say:
+        with open(say, "a") as f: f.write(line)
+
+def alive(pid):
+    try: os.kill(pid, 0)
+    except ProcessLookupError: return False
+    except PermissionError: return True
+    return True
+
+def real_waiting():  # a real build waits for a slot (its build.want.PID, the process alive); stale files go
+    try: names = os.listdir(lock_dir)
+    except OSError: return False
+    for name in names:
+        if not name.startswith("build.want."): continue
+        try: pid = int(name[len("build.want."):])
+        except ValueError: continue
+        if alive(pid): return True
+        try: os.remove(os.path.join(lock_dir, name))
+        except OSError: pass
+    return False
+
+stopped = {}
+def preempt():  # every slot held: stop the warm builds holding one (their records name them; a warm one leads its group)
+    for i in range(1, n + 1):
+        try:
+            with open(os.path.join(lock_dir, "build.%d.holder" % i)) as f: h = json.load(f)
+            pid = int(h["pid"])
+        except Exception: continue
+        if h.get("warm") is not True or pid <= 1 or pid == os.getpid() or not alive(pid): continue
+        try:
+            if os.getpgid(pid) != pid: continue
+            if pid not in stopped:
+                os.killpg(pid, signal.SIGTERM); stopped[pid] = time.time()
+                tell("ios-live: stopped the warm prep build holding build slot %d (pid %d: %s): a real build comes first; %s\n"
+                     % (i, pid, h.get("label", "?"), label))
+            elif stopped[pid] and time.time() - stopped[pid] >= kill_after:
+                os.killpg(pid, signal.SIGKILL); stopped[pid] = 0
+        except OSError: pass
+
 def gone(signum, frame):
     raise SystemExit(128 + signum)
 for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
     signal.signal(s, gone)
 os.makedirs(lock_dir, exist_ok=True)
 poll = float(os.environ.get("IOS_LIVE_BUILD_POLL") or 5)
-t0, marker, held = time.time(), None, None
+t0, marker, held, want = time.time(), None, None, None
 try:
+    if not warm:
+        want = os.path.join(lock_dir, "build.want.%d" % os.getpid())
+        open(want, "w").close()
     while held is None:
-        for i in range(1, n + 1):
+        yielding = warm and real_waiting()
+        for i in ([] if yielding else range(1, n + 1)):
             path = os.path.join(lock_dir, "build.%d.lock" % i)
             fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
             try:
@@ -573,27 +743,37 @@ try:
             except OSError:
                 os.close(fd)
                 continue
-            held = (fd, path)
+            held = (fd, path, i)
             break
-        else:
+        if held is None:
             if marker is None:
                 marker = "%s.waiting.%d" % (wait_file, os.getpid())
                 open(marker, "w").close()
-                line = ("ios-live: waiting for a build slot: %s runs at most %d builds at once (IOS_LIVE_BUILD_SLOTS); %s\n"
-                        % (socket.gethostname().split(".")[0], n, label))
-                sys.stderr.write(line); sys.stderr.flush()
-                if say:
-                    with open(say, "a") as f: f.write(line)
+                tell("ios-live: waiting for a build slot: %s runs at most %d builds at once (IOS_LIVE_BUILD_SLOTS)%s; %s\n"
+                     % (socket.gethostname().split(".")[0], n, ", and a warm build lets a real one go first" if yielding else "",
+                        label))
+            if not warm:
+                preempt()
             time.sleep(poll)
     if marker is not None:
         with open(wait_file, "a") as f:
             f.write("%d %d\n" % (t0 * 1000, time.time() * 1000))
 finally:
-    if marker is not None:
-        try: os.remove(marker)
-        except OSError: pass
+    for f in (marker, want):
+        if f is not None:
+            try: os.remove(f)
+            except OSError: pass
 for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
     signal.signal(s, signal.SIG_DFL)
+if warm:
+    try: os.setpriority(os.PRIO_PROCESS, 0, max(10, os.getpriority(os.PRIO_PROCESS, 0)))
+    except OSError: pass
+    try: os.setpgid(0, 0)
+    except OSError: pass
+try:
+    with open(os.path.join(lock_dir, "build.%d.holder" % held[2]), "w") as f:
+        json.dump({"pid": os.getpid(), "warm": warm, "label": label, "since": int(time.time())}, f)
+except OSError: pass
 os.set_inheritable(held[0], True)
 os.environ["IOS_LIVE_BUILD_SLOT"] = held[1]
 redirect()
@@ -668,20 +848,33 @@ elif head.group(1) == "shots" and not re.search(r"^- screens: \d+ s$", text, re.
 test_device="iPhone,17,Pro"
 # device_say DEVICE: "iPhone 17 Pro, iOS 27.2 (24B8117)", the device type and runtime the run gets, by
 # scripts/ci/ios_sim_runtime.py of this slot's test tree (else its app checkout); the bare name when neither is there.
+# With CMUX_CI_IOS_SIM_RUNTIME (the run's runtime, `ios-live test --runtime BUILD`) it names that runtime, as the step
+# picks it; when the host has none of those builds it prints the ones it has and returns 3. Before, it always named the
+# newest runtime: a run asked for iOS 26.5 (23F77) said "iOS 27.2 (24B8117)" and booted 26.5 (2026-12-06).
 device_say() {
-  local py="" d
-  [[ "$1" != appstore ]] || { echo "the 6.9-inch iPhone the appstore= scene takes"; return 0; }
+  local py="" d out rc=0
+  [[ "$1" != appstore ]] || { echo "the 6.9-inch iPhone the appstore= scene takes${CMUX_CI_IOS_SIM_RUNTIME:+, iOS runtime $CMUX_CI_IOS_SIM_RUNTIME}"; return 0; }
   for d in "$root/test-src" "$root/src"; do
     if [[ -f "$d/scripts/ci/ios_sim_runtime.py" ]]; then py="$d/scripts/ci/ios_sim_runtime.py"; break; fi
   done
-  [[ -n "$py" ]] && bounded 30 xcrun simctl list -j runtimes devicetypes 2>/dev/null | python3 -I -c '
-import importlib.util, json, sys
+  if [[ -n "$py" ]]; then
+    out="$(bounded 30 xcrun simctl list -j runtimes devicetypes 2>/dev/null | python3 -I -c '
+import importlib.util, json, os, re, sys
 spec = importlib.util.spec_from_file_location("ios_sim_runtime", sys.argv[1])
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 listing = json.load(sys.stdin)
-rt, _, name = m.select(listing, [], sys.argv[2])
+declared = [b for b in re.split(r"[\s,]+", os.environ.get("CMUX_CI_IOS_SIM_RUNTIME", "").strip()) if b]
+ios = [x for x in listing.get("runtimes", []) if x.get("isAvailable") and x.get("platform") == "iOS"]
+if declared and not any(x.get("buildversion") in declared for x in ios):
+    have = ", ".join("%s (%s)" % (x.get("name", x.get("identifier")), x.get("buildversion")) for x in ios) or "none"
+    print("iOS runtime %s is not on this host; it has %s" % (" or ".join(declared), have)); sys.exit(3)
+rt, _, name = m.select(listing, declared, sys.argv[2])
 r = next(x for x in listing["runtimes"] if x["identifier"] == rt)
-print("%s, %s (%s)" % (name, r.get("name", rt), r.get("buildversion", "?")))' "$py" "$1" 2>/dev/null || echo "${1//,/ }"
+print("%s, %s (%s)" % (name, r.get("name", rt), r.get("buildversion", "?")))' "$py" "$1" 2>/dev/null)" || rc=$?
+    [[ "$rc" != 3 ]] || { echo "$out"; return 3; }
+    [[ "$rc" != 0 || -z "$out" ]] || { echo "$out"; return 0; }
+  fi
+  echo "${1//,/ }${CMUX_CI_IOS_SIM_RUNTIME:+, iOS runtime $CMUX_CI_IOS_SIM_RUNTIME}"
 }
 
 # The Rust FFI is the slow part (about 5 min cold). It is rebuilt only when its inputs change: from
@@ -833,12 +1026,13 @@ app_cache_xcode() {
   echo "$v"
 }
 # app_cache_sha REF: the commit an `up` at REF builds, with no checkout: a full sha as it is, the tip of $branch from
-# GitHub (as checkout reads it). Nothing for any other ref, or when GitHub does not answer: that `up` builds as before.
+# GitHub (as checkout reads it). Nothing for any other ref, or when GitHub does not answer (git says why on stderr):
+# that `up` builds as before.
 app_cache_sha() {
   local s=""
   if [[ "$1" =~ ^[0-9a-f]{40}$ ]]; then echo "$1"; return 0; fi
   [[ "$1" == "origin/$branch" ]] || return 0
-  s="$(set -o pipefail; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote "$repo_url" "refs/heads/$branch" 2>/dev/null | cut -f1)" || s=""
+  s="$(set -o pipefail; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote "$repo_url" "refs/heads/$branch" | cut -f1)" || s=""
   [[ "$s" =~ ^[0-9a-f]{40}$ ]] && echo "$s"
   return 0
 }
@@ -901,6 +1095,26 @@ app_cache_install() {
   cat "$root/state.json"
 }
 
+# sim_create NAME TYPE RUNTIME: `simctl create`, once more after a stale CoreSimulatorService is restarted. A service up
+# for days can lose a runtime it still lists as available: every create in a device set says "runtime path not found"
+# with the runtime mounted and Ready (cmux25 pair 1, 2026-12-05: this user's service up 4d11h; a restart fixed it).
+# Only when no simulator of this user runs (no launchd_sim), so no booted device of another slot or pair goes down.
+# The service is signalled through launchd by its job label in this user's domain, never by a name or pattern:
+# a pattern also matches any other process whose arguments name the service (the fleet rule lint).
+sim_create() {
+  local err out
+  err="$(mktemp -t sim-create)"
+  if out="$(simctl create "$@" 2>"$err")"; then rm -f "$err"; printf '%s\n' "$out"; return 0; fi
+  cat "$err" >&2
+  if ! grep -q "runtime path not found" "$err" || pgrep -u "$(id -u)" -x launchd_sim >/dev/null; then
+    rm -f "$err"; die "simctl create $* failed (above)"
+  fi
+  rm -f "$err"
+  echo "ios-live: $(date -u +%FT%TZ) simctl create: runtime path not found with no simulator running; restarting this user's CoreSimulatorService and creating again" >&2
+  launchctl kill SIGTERM "user/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService" || true
+  sleep 2
+  simctl create "$@"
+}
 ensure_device() {
   udid="$(simctl list devices -j | python3 -c '
 import json, sys
@@ -918,12 +1132,11 @@ print(r[-1]["identifier"] if r else "")')"
 import json, sys
 t = [x["identifier"] for x in json.load(sys.stdin)["devicetypes"] if x["name"].startswith("iPhone") and "Pro" in x["name"] and "Max" not in x["name"]]
 print(t[-1])')"
-    udid="$(simctl create "$device_name" "$dtype" "$runtime")"
+    udid="$(sim_create "$device_name" "$dtype" "$runtime")"
     [[ -z "$pooled" ]] || slim_device
   fi
   if ! simctl list devices | grep -F "$udid" | grep -q Booted; then
-    simctl boot "$udid"
-    simctl bootstatus "$udid" -b >/dev/null
+    sim_boot_and_wait "$sims" "$udid"
     simctl ui "$udid" appearance dark >/dev/null 2>&1 || true
     keyboard_intro_off
     [[ -z "$pooled" ]] || animations_off
@@ -983,9 +1196,14 @@ install_and_launch() {
   else
     simctl install "$udid" "$app"
     simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
-    local envs=()
+    local envs=() setup=()
     for w in ${words[@]+"${words[@]}"}; do envs+=("SIMCTL_CHILD_$w"); done
-    env ${envs[@]+"${envs[@]}"} xcrun simctl --set "$sims" launch "$udid" "$bundle_id" ${launch_args[@]+"${launch_args[@]}"} >/dev/null
+    # A pair's phone is a fresh install signed in at launch, which drops the plist's setupComplete: without the argument
+    # every launch (supervise, swap) opened on setup's intro over the shell (cmux28, cmux13s pairs, 2026-12-05; the
+    # pair e2e's SETUP_DONE). First, so a launch argument of the caller's still wins.
+    [[ -z "$pair" ]] || setup=(-cmuxMobile.setupComplete YES)
+    env ${envs[@]+"${envs[@]}"} xcrun simctl --set "$sims" launch "$udid" "$bundle_id" ${setup[@]+"${setup[@]}"} \
+      ${launch_args[@]+"${launch_args[@]}"} >/dev/null
   fi
 }
 
@@ -1092,9 +1310,31 @@ for devs in json.load(sys.stdin)["devices"].values():
     for d in devs:
         if d["name"] == sys.argv[1] and d.get("isAvailable", True): print(d["udid"], d["state"]); raise SystemExit' "$device_name"; }
 device_state() { local u s; read -r u s < <(find_udid) || true; echo "${s:-missing}"; }
-app_running() {  # the app has a live process in the device's launchd
-  bounded 20 xcrun simctl --set "$sims" spawn "$udid" launchctl list 2>/dev/null \
-    | awk -v b="UIKitApplication:$bundle_id" 'index($3, b) == 1 && $1 ~ /^[0-9]+$/ { f = 1 } END { exit !f }'
+# app_running: 0 when this device's app runs, 1 when it does not, 2 when this pass cannot tell (app_unknown says why).
+# A simulator app is a process of this Mac whose executable lies in its own device's data folder
+# (SIMS/UDID/data/Containers/Bundle/Application/UUID/NAME.app/EXE), so the host's process list shows it at once, and the
+# UDID in that path is this device's alone: another slot's or pair's app never counts. Only when the list shows none
+# does it ask the device's launchd (`simctl spawn launchctl list`), and a listing that times out or fails is "cannot
+# tell", never "not running". That listing alone was the check before supervisor_version 11: it took 22-24 s on cmux29
+# (2026-12-06, at load 3 as at load 20), its 20 s bound read as "not running", and supervise relaunched pair 1's running
+# app every ~3 min (~130 s each), which blocked every phone leg run on that pair.
+# app_name (the built app's NAME.app, from state.json's app) narrows the list to that app; empty, any app counts.
+app_running() {
+  local mark="/$udid/data/Containers/Bundle/Application/" line rest bundle listing rc=0
+  app_unknown=""
+  while IFS= read -r line; do
+    # In the executable's own path (argv[0], before any space), not in another command's arguments.
+    [[ "$line" == /*"$mark"* && "${line%%"$mark"*}" != *" "* ]] || continue
+    rest="${line#*"$mark"}"; rest="${rest#*/}"; bundle="${rest%%/*}"
+    [[ "$bundle" == *.app && "$rest" == "$bundle"/* ]] || continue
+    if [[ -z "${app_name:-}" || "$bundle" == "$app_name" ]]; then return 0; fi
+  done < <(ps -A -ww -o command= 2>/dev/null | grep -F -- "$mark")  # grep first: bash reads a pipe a byte at a time
+  listing="$(bounded 20 xcrun simctl --set "$sims" spawn "$udid" launchctl list 2>/dev/null)" || rc=$?
+  if (( rc != 0 )); then
+    app_unknown="no app process, and the device's launchctl list $( ((rc == 124)) && echo "timed out after 20 s" || echo "failed (exit $rc)")"
+    return 2
+  fi
+  awk -v b="UIKitApplication:$bundle_id" 'index($3, b) == 1 && $1 ~ /^[0-9]+$/ { f = 1 } END { exit !f }' <<<"$listing"
 }
 # device_tree: "PID RSS_KB" of this device's launchd_sim and everything under it (every process the
 # device runs). Matched by the device's UDID in launchd_sim's arguments, so never another device's.
@@ -1116,14 +1356,14 @@ kill_device_tree() {
   kill -TERM $pids 2>/dev/null || true; sleep 2; kill -KILL $pids 2>/dev/null || true
 }
 boot_once() {
-  bounded 90 xcrun simctl --set "$sims" boot "$udid" >/dev/null 2>&1 || true  # "current state: Booting" is fine
-  bounded 120 xcrun simctl --set "$sims" bootstatus "$udid" -b >/dev/null 2>&1 || return 1
+  sim_boot_and_wait "$sims" "$udid" 90 120 >/dev/null 2>&1 || return 1
   simctl ui "$udid" appearance dark >/dev/null 2>&1 || true
   animations_off
 }
 # recover_device: Booted again, the gentlest way that works; sets how. Never erases, never touches
 # another device, never quits Simulator.
 recover_device() {
+  pick_xcode
   how=boot; boot_once && return 0
   how="shutdown, boot"; bounded 60 xcrun simctl --set "$sims" shutdown "$udid" >/dev/null 2>&1 || true; boot_once && return 0
   how="killed its launchd_sim, boot"; kill_device_tree
@@ -1143,7 +1383,8 @@ json.dump(s, open(path + ".tmp", "w"), indent=1); os.replace(path + ".tmp", path
 # the drive lock (`try`), so it never races a swap. A slot nobody has built yet is left alone.
 supervise_one() {
   bundle_id="$(state_get bundle_id)"; [[ -n "$bundle_id" ]] || return 0
-  local st cause="" t0 result=ok top
+  local st cause="" t0 result=ok top running=0
+  app_name="$(state_get app)"; app_name="${app_name%/}"; app_name="${app_name##*/}"
   read -r udid st < <(find_udid) || true
   [[ -n "${udid:-}" ]] || { echo "ios-live supervise: $device_name is missing; the next up recreates it" >&2; return 0; }
   t0=$(now_ms); how=""
@@ -1151,7 +1392,14 @@ supervise_one() {
     cause="device $st"
     recover_device || result="device did not boot"
   fi
-  if [[ "$result" == ok ]] && ! app_running; then
+  [[ "$result" != ok ]] || app_running || running=$?
+  # Cannot tell (no app process, and the device's listing timed out or failed): no relaunch this pass, the next looks again.
+  (( running != 2 )) || echo "ios-live supervise: $(date -u +%FT%TZ) $device_name: cannot tell whether the app runs ($app_unknown); no relaunch this pass"
+  if (( running == 1 )); then
+    # A pair's hold owns its phone's first launch: a hold that started after supervise_all saw pair.json has moved
+    # it aside and stopped the phone (cmux_next_pair_e2e.py quiet_phone), and a launch now pairs the phone before the
+    # hold asks, so the hold never sees it pair and starts again (cmux13s-mac-mini pair 1, 2026-12-05).
+    [[ -z "$pair" || -f "$root/pair.json" ]] || return 0
     cause="${cause:+$cause; }app not running"
     if ! bounded 120 bash "$self" _launch >"$root/logs/supervise-launch.log" 2>&1; then
       # Booted but no launch: a wedged device. Shut it down, boot, try once more.
@@ -1195,13 +1443,25 @@ supervise_all() {
     disk_cap_tick
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="" IOS_LIVE_PAIR="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
-  # A slot the disk cap holds has no driver: it is left alone.
+  pick_xcode
+  # Held slots stay up. Slots held by the disk cap, or unleased/expired slots above warm_cap_slots,
+  # have their idle booted simulators shut down so capped/unleased slots do not accumulate launchd_sim
+  # trees for 20+ hours (macOS simulator hosts, 2026-12-05).
   for d in "$base_root"/slots/*/; do
     n="$(basename "$d")"
     [[ "$n" =~ ^[1-9][0-9]?$ ]] || continue
-    python3 -I -c 'import json, sys, time
-o = json.load(open(sys.argv[1]))
-sys.exit(0 if o.get("until", 0) > time.time() and o.get("owner") != sys.argv[2] else 1)' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || continue
+    slot_state="$(python3 -I -c 'import json, sys, time
+try: o = json.load(open(sys.argv[1]))
+except Exception: print("free"); raise SystemExit
+if o.get("until", 0) <= time.time(): print("free")
+elif o.get("owner") == sys.argv[2]: print("cap")
+else: print("held")' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || echo free)"
+    if [[ "$slot_state" != held ]]; then
+      if [[ "$slot_state" == cap || "$n" -gt "$warm_cap_slots" ]] && [[ -d "$d/sims" ]]           && pgrep -f "$d/sims/" >/dev/null 2>&1           && ! lock_busy "$d/lease/drive.lock" && ! lock_busy "$d/lease/test.lock"; then
+        (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="$n" with_lock try "$d/lease/drive.lock" bash "$self" _shutdown-idle)           && echo "ios-live supervise: $(date -u +%FT%TZ) slot $n ($slot_state): shut down idle simulator" || true
+      fi
+      continue
+    fi
     disk_cap_tick
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
@@ -1229,8 +1489,9 @@ sys.exit(0 if o.get("until", 0) > time.time() and o.get("owner") != sys.argv[2] 
 #   - under the floor plus one cold slot the supervisor trims (_disk-trim, in the background, at most every 10 min),
 #     until the volume is back over that mark: test runs that ended over 2 h ago with nothing open in them (lsof), then
 #     the build products of free slots, the highest slot first: the FFI cargo targets older builds left behind
-#     (cmux-next-ios/rust/target, which every build since the FFI cache removes anyway), then the test tree's host-side
-#     cargo target (test-src/cmux-tui/target), then test-dd. Only in a slot that is free (or the cap's own hold) and whose drive and test locks it
+#     (cmux-next-ios/rust/target, which every build since the FFI cache removes anyway), then pair-e2e's kept Mac
+#     DerivedData (test-dd/mac-dd, ~14 GiB, cmux-next-ios-sim.sh), the test tree's host-side cargo target
+#     (test-src/cmux-tui/target), then test-dd. Only in a slot that is free (or the cap's own hold) and whose drive and test locks it
 #     takes, so no build or run is using it. Never a held slot, a pair, a person slot, a checkout or a running app's build.
 # IOS_LIVE_MIN_FREE_GIB=0 turns the cap off with the floor; IOS_LIVE_SUPERVISE=0 leaves the holds and trims off.
 disk_py() {  # disk_py room | cap | trim
@@ -1382,8 +1643,9 @@ def old_runs(i, s):
         remove(i, d, "test run %s (ended %.1f h ago)" % (x, age / 3600))
 def leftovers(i, s):
     for rel in ("src/cmux-next-ios/rust/target", "test-src/cmux-next-ios/rust/target"): remove(i, os.path.join(s, rel), rel)
-def builds(i, s):  # the host-side cargo target first: test-dd keeps the next test run of a slot warm
-    for rel in ("test-src/cmux-tui/target", "test-dd"):
+def builds(i, s):  # the kept Mac DerivedData of pair-e2e (only a rerun of its tree uses it), the host-side cargo target, then
+    # test-dd, which keeps the next test run of a slot warm
+    for rel in ("test-dd/mac-dd", "test-src/cmux-tui/target", "test-dd"):
         cur = holder(i)  # a take since in_slot looked (its up and test runs wait for the locks held here) keeps the rest
         if done() or (cur and cur.get("owner") != cap): return
         remove(i, os.path.join(s, rel), rel)
@@ -1415,6 +1677,72 @@ if os.fork(): sys.exit(0)
 fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
 os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2)
 os.execvp(sys.argv[2], sys.argv[2:])' "$@"
+}
+
+# root_security_session: this shell runs in the root Security session, as a Tailscale SSH login does (tailscaled starts
+# /usr/bin/login; reach to cmux25 and cmux28 lands there, while cmux12s and cmux13s answer with macOS sshd). The Security
+# framework then reads the system preference domain: its default keychain is /Library/Keychains/System.keychain, and the
+# user search list a run sets (pair-e2e's RigKeychain, `security ... -d user`) never reaches the run's Mac app. Every
+# Keychain write of that app goes to System.keychain and gets errSecWrPerm (-61): "paired phones not saved:
+# keychainRefused", so the phone is never trusted past hostd's auth channel (cmux28/2, run 20261205T231944Z-13980).
+# IOS_LIVE_TEST_SESSION=gui or here forces the answer.
+root_security_session() {
+  case "${IOS_LIVE_TEST_SESSION:-}" in gui) return 0 ;; here) return 1 ;; esac
+  [[ "$(security default-keychain 2>/dev/null)" == *'"/Library/Keychains/System.keychain"'* ]]
+}
+
+# test_gui_job TDIR SELF: the test run (SELF _test-run TDIR) as a one-shot launchd job in the user's GUI domain, so it
+# runs in the user's Security session (root_security_session) whatever session called it. It answers once the run has
+# written TDIR/pid, as test-start's own fork does. The job gets the caller's environment (its plist, 0600, is deleted
+# once launchd has it); it stays loaded after it ends, until test_reap_jobs boots it out.
+test_gui_job() {
+  python3 -I -c 'import os, plistlib, subprocess, sys, time
+tdir, me = sys.argv[1], sys.argv[2]
+domain = "gui/%d" % os.getuid()
+label = "com.cmux.ios-live.test." + os.path.basename(tdir)
+drop = ("TERM", "TERM_PROGRAM", "SHLVL", "_", "PWD", "OLDPWD", "SECURITYSESSIONID", "LaunchInstanceID", "TMUX")
+env = {k: v for k, v in os.environ.items()
+       if k not in drop and not k.startswith(("SSH_", "XPC_", "__CF"))}
+script = "echo $$ >\"$1/pid\" || exit 1; exec bash \"$2\" _test-run \"$1\" </dev/null >>\"$1/run.log\" 2>&1"
+job = {"Label": label, "ProgramArguments": ["/bin/bash", "-c", script, "ios-live-test", tdir, me],
+       "EnvironmentVariables": env, "WorkingDirectory": os.path.expanduser("~"), "RunAtLoad": True,
+       "ProcessType": "Standard"}
+path = os.path.join(tdir, "launchd.plist")
+with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+    plistlib.dump(job, f)
+with open(os.path.join(tdir, "launchd-label"), "w") as f:
+    f.write(label + "\n")
+r = subprocess.run(["launchctl", "bootstrap", domain, path], capture_output=True, text=True)
+os.unlink(path)  # it held the caller environment; launchd keeps its own copy
+if r.returncode != 0:
+    sys.stderr.write("ios-live: launchctl bootstrap %s failed (%d): %s\n" % (domain, r.returncode, r.stderr.strip()))
+    sys.exit(1)
+end = time.time() + 30
+while time.time() < end:
+    try:
+        if open(os.path.join(tdir, "pid")).read().strip().isdigit():
+            sys.exit(0)
+    except OSError:
+        pass
+    time.sleep(0.2)
+subprocess.run(["launchctl", "bootout", domain + "/" + label], capture_output=True)
+sys.stderr.write("ios-live: the test run did not start in %s in 30 s\n" % domain)
+sys.exit(1)' "$@"
+}
+
+# test_reap_jobs: boots out the launchd jobs of this slot's test runs that have ended (test_gui_job): a one-shot job
+# stays loaded after its run.
+test_reap_jobs() {
+  local f t pid label
+  for f in "$root"/tests/*/launchd-label; do
+    [[ -f "$f" ]] || continue
+    t="${f%/launchd-label}"
+    pid="$(tr -d '[:space:]' <"$t/pid" 2>/dev/null)" || pid=""
+    if [[ ! -f "$t/rc" ]] && [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then continue; fi
+    label="$(cat "$f")"
+    launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
+    rm -f "$f"
+  done
 }
 
 # disk_cap_tick: the holds, and a trim under the mark (floor + one cold slot), at most one start per 10 min.
@@ -1520,7 +1848,9 @@ sys.exit(0 if time.time() - os.stat(sys.argv[1]).st_mtime < 60 else 1)' "$tipf" 
   fi
   [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || return 0
   app_cache_entry "$tip" >/dev/null || return 0
-  for ((n = 1; n <= slot_count; n++)); do
+  # Only fill unleased slots up to warm_cap_slots; never boot slots held by ios-live-disk-cap
+  # or excess slots beyond warm_cap_slots.
+  for ((n = 1; n <= warm_cap_slots && n <= slot_count; n++)); do
     d="$base_root/slots/$n"
     base="$(python3 -I -c 'import json,sys
 try: print(json.load(open(sys.argv[1])).get("base",""))
@@ -1532,8 +1862,8 @@ sys.exit(0 if time.time() - os.stat(sys.argv[1]).st_mtime < 600 else 1)' "$d/log
 try: o = json.load(open(sys.argv[1]))
 except Exception: o = {}
 print(o.get("owner", "") if o.get("until", 0) > time.time() else "")' "$d/lease/owner.json" 2>/dev/null)"
-    [[ -z "$who" || "$who" == "$cap_owner" ]] || continue
-    detach "$base_root/logs/fill.log" bash "$self" _fill-one "$n" "$tip" "${who:-ios-live-warm}"
+    [[ -z "$who" ]] || continue
+    detach "$base_root/logs/fill.log" bash "$self" _fill-one "$n" "$tip" "ios-live-warm"
     return 0
   done
 }
@@ -1549,7 +1879,14 @@ plist_label=com.cmux.ios-live.supervise
 # are renewed before each slot's supervise-one, the trim says why it keeps a finished run, 8: the app cache: fill_tick
 # brings free slots up at the tip from it, the warm keeper keeps its slots' own DerivedData at the tip, host.own.conf
 # build_slots and cold_slot_gib).
-supervisor_version=8
+# 9: pick_xcode matches CoreSimulator.framework so supervise never triggers Xcode_26.6 -runFirstLaunch,
+# host-wide sim boot lock (sim_boot_and_wait) serializes simulator boots, and supervise shuts down idle
+# simulators on disk-cap or unleased slots above warm_cap_slots (fill_tick skips disk-cap slots).
+# 10: warm builds give way to real ones (_warm-one's legs run as IOS_LIVE_WARM=1 at nice 10; build_slot_py), and the
+# disk trim removes pair-e2e's kept Mac DerivedData (test-dd/mac-dd) first.
+# 11: app_running reads the app from the host's process list (by the device's UDID in its path), asks the device's
+# launchctl only when that shows none, and a listing that times out skips the pass instead of relaunching a live app.
+supervisor_version=11
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -1690,12 +2027,14 @@ min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
     if [[ "${IOS_LIVE_LOCKED:-}" != "$base_root/logs/warm.lock" ]]; then with_lock try "$base_root/logs/warm.lock" bash "$self" _warm-one "$@"; fi
     echo "$(date -u +%FT%TZ) warm slot $n at ${tip:0:12}: start"
     t0=$(now_ms); rc=0
+    # Both legs at nice 10 and as warm builds (IOS_LIVE_WARM=1, build_slot_py): a real build waiting for a build slot
+    # goes first, and stops a warm build that holds one; the leg then fails and the next tick builds again.
     # publish: built in the slot's own DerivedData (that is what keeps a swap there warm), and stored in the app cache.
-    IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" IOS_LIVE_APP_CACHE=publish nice -n 10 bash "$self" up ios-live-warm "$tip" >/dev/null 2>&1 || rc=$?
+    IOS_LIVE_WARM=1 IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" IOS_LIVE_APP_CACHE=publish nice -n 10 bash "$self" up ios-live-warm "$tip" >/dev/null 2>&1 || rc=$?
     echo "$(date -u +%FT%TZ) warm slot $n: up exit $rc in $(( ($(now_ms) - t0) / 1000 )) s"
     if [[ "$rc" == 0 ]]; then
       t1=$(now_ms); rc2=0
-      id="$(IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" bash "$self" test-start ios-live-warm "$tip" build | tail -n 1)" || rc2=$?
+      id="$(IOS_LIVE_WARM=1 IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" nice -n 10 bash "$self" test-start ios-live-warm "$tip" build | tail -n 1)" || rc2=$?
       # Until the run is done or died (test-status): a run that died with no rc no longer holds the warm keeper for good.
       st="test-start exit $rc2"
       while [[ "$rc2" == 0 ]]; do
@@ -1753,6 +2092,9 @@ except Exception: print(0)' "$root/state.json")" ;;
     ps -A -o command= | grep -c '[l]aunchd_sim ' || true ;;
 
   supervise) supervise_all ;;
+  _shutdown-idle)
+    pick_xcode
+    bounded 60 xcrun simctl --set "$sims" shutdown all >/dev/null 2>&1 || true ;;
   supervise-one) supervise_one ;;
   supervise-install) supervise_install ;;
   _launch)  # the app launched again from its last build, with the slot's launch env (supervise)
@@ -1801,15 +2143,31 @@ except Exception: print(0)' "$root/state.json")" ;;
     dev=""
     for a in ${args[@]+"${args[@]}"}; do case "$a" in device=*) dev="${a#device=}" ;; appstore=*) dev=appstore ;; esac; done
     dev_how=""; [[ -n "$dev" ]] || { dev="$test_device"; args+=("device=$dev"); dev_how=" (the default; device=NAME for another)"; }
-    echo "device: $(device_say "$dev")$dev_how"
+    # The runtime: CMUX_CI_IOS_SIM_RUNTIME (`ios-live test --runtime BUILD` sends it), else the newest that has the
+    # device. Kept in TDIR/runtime, which _test-run hands the step; a host without that build starts no run.
+    runtime="${CMUX_CI_IOS_SIM_RUNTIME:-}"
+    [[ -z "$runtime" || "$runtime" =~ ^[0-9]{2}[A-Z][0-9]{1,5}[a-z]?([ ,]+[0-9]{2}[A-Z][0-9]{1,5}[a-z]?)*$ ]] \
+      || die "CMUX_CI_IOS_SIM_RUNTIME wants simulator runtime builds such as 23F77, got '$runtime'"
+    [[ -z "$runtime" ]] || dev_how+=" (runtime $runtime, as asked)"
+    rc=0; said="$(device_say "$dev")" || rc=$?
+    [[ "$rc" != 3 ]] || die "no test run here: $said"
+    echo "device: $said$dev_how"
     id="$(date -u +%Y%m%dT%H%M%SZ)-$$"; tdir="$root/tests/$id"; mkdir -p "$tdir"
+    [[ -z "$runtime" ]] || echo "$runtime" >"$tdir/runtime"
     [[ -z "$patch" ]] || cp "$patch" "$tdir/patch"
     printf '%q ' "${args[@]}" >"$tdir/args"
     echo "$ref" >"$tdir/ref"; echo "$owner" >"$tdir/owner"; now_ms >"$tdir/queued_ms"
     # The run's end, written now while there is room (test_run_end rewrites it in place on a full disk).
     printf '%-15s\n' died >"$tdir/rc.pending"
-    # Runs older than a day go (their evidence was fetched or is not wanted).
+    # Runs older than a day go (their evidence was fetched or is not wanted), after their launchd jobs.
+    test_reap_jobs
     find "$root/tests" -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} + 2>/dev/null || true
+    # In the root Security session (a Tailscale SSH login, root_security_session) the run starts in the user's GUI
+    # session instead, so pair-e2e's Mac app saves its paired phones in the run's keychain.
+    if root_security_session && launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+      echo "ios-live: this login's Security session is the root one (its default keychain is System.keychain): the run starts in gui/$(id -u)" >>"$tdir/run.log"
+      test_gui_job "$tdir" "$self" || die "the test run could not start in $(id -un)'s GUI session"
+    else
     # Its own session (setsid, then a second fork), so the end of this reach session does not take it with it. The run
     # writes its pid (the same through with_lock's execs) to TDIR/pid before this answers, so test-status can tell a
     # run that is gone from one still running.
@@ -1831,12 +2189,19 @@ fd = os.open(tdir + "/run.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
 os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2)
 os.closerange(3, 1024)  # no descriptor of the caller (the reach session pipes) stays open for as long as the run
 os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir" "$self" _test-run "$tdir"
+    fi
     echo "$id" ;;
   _test-run)  # one test run at a time per slot (lease/test.lock), in $root/test-src with $root/test-dd
     # Its compiles take build slots through the shims first on its PATH (build_shims); its FFI uses the host's cache.
     tdir="${1:?}"
     if [[ "${IOS_LIVE_LOCKED:-}" != "$root/lease/test.lock" ]]; then with_lock wait "$root/lease/test.lock" bash "$self" _test-run "$@"; fi
     unset IOS_LIVE_BUILD_SLOT
+    # The warm keeper's test tree build (_warm-one) runs at nice 10 or more whichever way it started: test-start's own
+    # fork keeps its caller's nice, a run in the user's GUI session (test_gui_job) starts at launchd's 0.
+    if [[ "${IOS_LIVE_WARM:-}" == 1 ]]; then
+      python3 -I -c 'import os, sys
+p = int(sys.argv[1]); os.setpriority(os.PRIO_PROCESS, p, max(10, os.getpriority(os.PRIO_PROCESS, p)))' "$$" 2>/dev/null || true
+    fi
     # rc gets the step's exit code (step_rc), set only once the step has run: a run that ends before it (a checkout that
     # failed, a full disk) writes "died", never a test verdict (test_run_end, at the top).
     step_rc=""
@@ -1853,6 +2218,8 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir" "$self" _test-run "$tdir"
     [[ "${1:-}" != pair-e2e ]] || (cd "$src" && tui_client_env && echo "${CMUX_TUI_CLIENT_LOCAL:-}" >"$tdir/tui-client")
     [[ ! -s "$tdir/tui-client" ]] || signin_env+=("CMUX_TUI_CLIENT_LOCAL=$(cat "$tdir/tui-client")")
     [[ "${1:-}" != pair-e2e ]] || own_home "$tdir/home"
+    # The runtime test-start took (TDIR/runtime), and no other: ios_sim_runtime.py picks only that build.
+    if [[ -s "$tdir/runtime" ]]; then export CMUX_CI_IOS_SIM_RUNTIME="$(cat "$tdir/runtime")"; else unset CMUX_CI_IOS_SIM_RUNTIME; fi
     ffi_cache_env; build_shims "$tdir"
     rm -rf "$src/cmux-next-ios/rust/target"  # the FFI builds in the cache's warm cargo targets (ffi_cache_env)
     (cd "$src" && env PATH="$tdir/bin:$PATH" ${signin_env[@]+"${signin_env[@]}"} CMUX_DERIVED_DATA_SLOT="$root/test-dd" \
@@ -1884,6 +2251,7 @@ json.dump({"wait_s": round((t[1]-t[0]+b)/1000,1), "run_s": round((end-t[1]-b)/10
     # the run ended with no exit code from its step (rc says died, or there is no rc and the run's process is gone;
     # LINE is run.log's last line)
     tdir="$root/tests/${1:?test-status ID}"; [[ -d "$tdir" ]] || die "no test run ${1}"
+    [[ ! -f "$tdir/launchd-label" || ! -f "$tdir/rc" ]] || test_reap_jobs
     # rc is read again after the pid: a run that wrote it and exited between the two reads is done, not died.
     if [[ ! -f "$tdir/rc" ]] && ! test_run_alive "$tdir" && [[ ! -f "$tdir/rc" ]]; then
       echo "died $(test_run_last_line "$tdir")"

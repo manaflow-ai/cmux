@@ -196,7 +196,8 @@ public final class TerminalSession {
     /// - Parameter blankClock: The clock of the blank-pane check after a reveal; tests pass a manual clock.
     /// - Parameter historyFind: The daemon's whole-history search that Cmd-F uses; nil searches the screen only.
     public init(io: any TerminalIO, ownsGeometry: Bool = true, localEcho: TerminalLocalEchoPreference? = nil,
-                blankClock: any Clock<Duration> = ContinuousClock(), historyFind: (any TerminalFindHistory)? = nil) {
+                blankClock: any Clock<Duration> = ContinuousClock(), historyFind: (any TerminalFindHistory)? = nil,
+                initialFrame: NSRect? = nil, initialScale: CGFloat? = nil) {
         self.io = io
         predictsLocalEcho = localEcho?.predicts ?? true
         // Settings > Experiments > Terminal History Find, on by default (Leo's ask, cmux#53180): turned off keeps Ghostty's screen search.
@@ -209,10 +210,12 @@ public final class TerminalSession {
         let (outgoing, continuation) = AsyncStream<TerminalOutgoing>.makeStream(bufferingPolicy: .unbounded)
         input = TerminalInputSink(continuation: continuation)
 
-        view = TerminalHostView()
+        let hostView = TerminalHostView(initialFrame: initialFrame, initialScale: initialScale)
+        view = hostView
         echo = io.predictsEcho
             ? TerminalEchoPredictor(engine: TerminalEchoPrediction(enabled: predictsLocalEcho, remote: true)) : nil
-        surfaceView = TerminalSurfaceView(io: ioMode, input: input, session: nil, prediction: echo?.engine)
+        let surfaceRect = initialFrame.map { hostView.targetSurfaceFrame(for: $0.size) }
+        surfaceView = TerminalSurfaceView(io: ioMode, input: input, session: nil, prediction: echo?.engine, initialFrame: surfaceRect, initialScale: initialScale)
         surfaceView.bridge.takeUnretainedValue().installLinkFilter(nil)
         surfaceView.session = self
         surfaceView.ownsGeometry = ownsGeometry
@@ -249,9 +252,7 @@ public final class TerminalSession {
         }
 
         eventsTask = Self.consume(io.events, probeSource: io.typingProbeSource, changes: frameChanges, for: self)
-        // The first grid report fired inside the surface init, before
-        // `session` was set; report it now.
-        surfaceView.updateSurfaceSize(forceReport: true)
+        // Defer first grid report until the view is shown with valid non-zero target layout bounds.
         #if DEBUG || CMUX_BENCH_HOOKS
         if NewTerminalTrace.shared.isArmed { traceSurfaceCreated(io: io) }
         #endif
@@ -471,16 +472,16 @@ public final class TerminalSession {
         view.onClose = nil
         onClose?()
         surfaceView.clipboardRequests.cancelPendingWrite()
-        surfaceView.cancelGridReport()
-        eventsTask?.cancel()
-        eventsTask = nil
+        eventsTask?.cancel(); eventsTask = nil
+        writerTask?.cancel(); writerTask = nil
         closeCancels.forEach { $0.cancel() }
         closeCancels = []
         input.finish()
-        frameHold.end() // a held frame has no time limit: it goes with the session, not with the object
+        frameHold.end()
         blankWatch.cancel()
         echo?.close()
         surfaceView.removeFromSuperview()
+        surfaceView.tearDownSurface()
     }
 
     // MARK: Events
@@ -565,9 +566,11 @@ public final class TerminalSession {
             await applyCanonicalGrid(TerminalGridSize(columns: columns, rows: rows))
         case .exited:
             model.hasExited = true
+            frameHold.end()
         case .status(let status):
             model.connection = status
             model.hasExited = status == .exited
+            if status == .exited { frameHold.end() }
             surfaceView.updateReflowPreview()
             view.showStatus(status)
             view.showSizedFor(sizing.linkChanged(connected: status == .connected))
@@ -593,14 +596,11 @@ public final class TerminalSession {
         input.reconnect()
     }
 
-    /// Ghostty has no reset API, so a new replay goes into a new surface
-    /// that takes the old one's place (cmux-tui-contract.md 3.2).
     private func swapSurface() {
-        let old = surfaceView
-        old.clipboardRequests.cancelPendingWrite()
-        old.cancelGridReport() // detached: its waiting grid is not this session's any more
+        let old = surfaceView; old.clipboardRequests.cancelPendingWrite(); old.cancelGridReport(); old.flushRevealRedraws()
         let wasFirstResponder = old.isFirstResponder
-        let fresh = TerminalSurfaceView(io: ioMode, input: input, session: self, prediction: echo?.engine)
+        let reuseFrame: NSRect? = old.frame.width >= 1 && old.frame.height >= 1 ? old.frame : nil
+        let fresh = TerminalSurfaceView(io: ioMode, input: input, session: self, prediction: echo?.engine, initialFrame: reuseFrame, initialScale: old.resolvedBackingScale)
         swappedSurfaces += 1
         #if DEBUG || CMUX_BENCH_HOOKS
         if NewTerminalTrace.shared.isArmed { traceSurfaceSwapped(fresh) }
@@ -613,14 +613,13 @@ public final class TerminalSession {
         fresh.bridge.takeUnretainedValue().linkFilter.setWorkingDirectory(model.workingDirectory)
         view.install(fresh)
         echo?.attach(to: fresh)
-        frameHold.begin(old: old, fresh: fresh, in: view) // no empty frame until the fresh one draws (cx-6so.23)
+        frameHold.begin(old: old, fresh: fresh, in: view)
         applyTheme(to: fresh, clearing: false, animated: false)
-        TerminalFontScale(old).carry(to: fresh) // after the theme: its config update can reset the size
-        // Nothing was parsed into the fresh surface yet: no drain needed.
+        TerminalFontScale(old).carry(to: fresh)
+        old.tearDownSurface()
         if let canonicalGrid { fresh.applyAnnouncedGrid(canonicalGrid) }
         if wasFirstResponder { FocusRoute(.system, "a terminal surface swapped").moveKeyboard(in: fresh.window, to: fresh) }
         surfaceHasContent = false
-        // The fresh surface has no search; an open find bar searches it again.
         find.surfaceReplaced()
     }
 

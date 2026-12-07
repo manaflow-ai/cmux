@@ -84,8 +84,8 @@ public enum TerminalConnectionState: Sendable, Equatable {
         }
     }
 
-    /// The quiet line by the composer once an outage has lasted
-    /// `QuietStatusGate.threshold` (nil: attached). Plain words, never a
+    /// The quiet line in the page's top toast once an outage has lasted
+    /// `LinkNoticeGrace.delay` (nil: attached). Plain words, never a
     /// transport error ("daemon channel closed").
     public var quietLine: String? {
         func named(_ mac: String?) -> String { mac.flatMap { $0.isEmpty ? nil : $0 } ?? "your Mac" }

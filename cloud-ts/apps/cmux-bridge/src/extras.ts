@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
 import type { AgentKind, CreateThreadRequest, MachineInfo, MachineSize, RepoRef, ThreadInfo } from "@cloud-ts/protocol";
+import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
 import type { GithubThreadOptions } from "@cloud-ts/protocol/ext/github";
 import { setPolicy } from "../../../packages/client/src/move.ts";
 import { AcpmuxSocket, type LocalChats, socketPath } from "./acpmux.ts";
@@ -10,6 +11,7 @@ import { type GithubPicker, GithubLogin, githubPicker } from "./github.ts";
 import { type MachineList, machineList, machinePick, machinesAsk, wakeForStart } from "./machines.ts";
 import { hostIdOf, serveChats } from "./host.ts";
 import { AutoCloud, type MoveDeps, type MoveFailure, MoveRegistry, comeBack, failureOf, movePaths, toCloud } from "./moves.ts";
+import { PREWARM_ASK_WAIT_MS, Prewarmer, prewarmTarget } from "./prewarm.ts";
 import type { SessionRecord, SessionStore } from "./state.ts";
 
 // What a Cloud v2 chat does beyond its turns, and the one channel the composer page has to ask
@@ -30,6 +32,10 @@ import type { SessionRecord, SessionStore } from "./state.ts";
 //                                                 store (`cloud.environment.*`); a start only names the picked one
 //   cloud_machine    <machine id>[:/folder on it]       a pick of the start: one of the person's machines
 //   cloud_machines   list | resume:<id> | pause:<id> | delete:<id>            the machine list and its menu
+//   cloud_prewarm    [<size>]:[<agent>]                 the person writes a Cloud draft: a standby machine for
+//                                                        its start, where the backend makes them (prewarm.ts)
+//   cloud_wake       typing                             the person writes this chat's next prompt: its machine,
+//                                                        if it sleeps, is woken now. Said to nobody
 //
 // A move takes longer than a page waits for an option, so `cloud_move_from` and `cloud_move`
 // answer at once and the work goes on; every answer carries where things stand in
@@ -49,6 +55,13 @@ export const CLOUD = {
   catalog: "cloud_catalog",
   machine: "cloud_machine",
   machines: "cloud_machines",
+  prewarm: "cloud_prewarm",
+  wake: "cloud_wake",
+  /// Included models and their data tiers (`status`), and the person's own choices: `agree` and `revoke` (that the
+  /// named provider may retain and use prompts and outputs), `team:on` and `team:off` (a shared team's admin), `agree:team`
+  /// (an admin's one press: the team's switch on and their own agreement).
+  /// The answer is `_meta["cmux.cloud"].inference`. A page sets `agree` only on the person's own press.
+  inference: "cloud_inference",
 } as const;
 const IDS = new Set<string>(Object.values(CLOUD));
 
@@ -61,15 +74,21 @@ export type BridgeHost = {
   store: SessionStore;
   statePath: string;
   size: MachineSize;
+  /** The size a new chat gets when it picks none (the person's default size setting), where the host reads one. */
+  defaultSize?(): MachineSize;
   log(line: string): void;
   persist(s: ExtSession): void;
   /** Whether a turn runs in the chat. */
   busy(s: ExtSession): boolean;
   /** Make the chat show `thread`, and draw the thread's log after `from` as its history. */
   bind(s: ExtSession, thread: ThreadInfo, from: number): Promise<void>;
+  /** Tells cmux the chat's `_meta` again (a `session_info_update`): a move's start and end are said this way. */
+  announce?(s: ExtSession): void;
+  /** The person's model login for a chat (`key`: the chat whose connection is asked for), as a start sends it. */
+  login?(key: string, agent: AgentKind, model?: string): Promise<ModelCredentials | undefined>;
 };
 
-type Job = { state: "moving" | "returning" | "done" | "failed"; to: "cloud" | "local"; error?: MoveFailure; backupRef?: string | null; skipped?: string[] };
+type Job = { state: "moving" | "returning" | "done" | "failed"; to: "cloud" | "local"; /** When the move was asked for: names this move among the chat's. */ at?: number; error?: MoveFailure; backupRef?: string | null; skipped?: string[] };
 type Env = Record<string, string | undefined>;
 
 export class Extras {
@@ -80,9 +99,12 @@ export class Extras {
   private readonly pickers = new Map<string, { at: number; picker: GithubPicker }>();
   /** A `cloud_catalog` answer, carried the same way. */
   private readonly catalogs = new Map<string, { at: number; catalog: CatalogAnswer }>();
+  private readonly inferences = new Map<string, { at: number; inference: unknown }>();
+  private readonly checkouts = new Map<string, { at: number; url: string }>();
   /** The machine list of a `cloud_machines` ask or of a chat told it unasked, carried the same way. */
   private readonly lists = new Map<string, { at: number; list: MachineList }>();
   private readonly auto: AutoCloud;
+  private readonly prewarmer: Prewarmer;
   private readonly deps: MoveDeps;
   private local: LocalChats | null = null;
   private hosting: { stop(): void } | null = null;
@@ -96,6 +118,7 @@ export class Extras {
     const paths = movePaths(host.statePath);
     this.registry = new MoveRegistry(paths.registry);
     this.github = new GithubLogin(host.client, env, host.log);
+    this.prewarmer = new Prewarmer(host.client, host.log);
     this.local = local ?? null;
     const self = this;
     this.deps = {
@@ -107,6 +130,7 @@ export class Extras {
       hostId: hostIdOf(env),
       home: env.CMUX_CLOUD_V2_HARNESS_HOME || undefined,
       size: host.size,
+      ...(host.login ? { login: (key: string, agent: AgentKind, model?: string) => host.login!(key, agent, model) } : {}),
       log: host.log,
     };
     this.auto = new AutoCloud(this.deps, { lockPath: paths.lock, renewMs: Number(env.CMUX_CLOUD_V2_AUTO_RENEW_MS) || undefined });
@@ -143,9 +167,45 @@ export class Extras {
       case CLOUD.catalog:
         this.catalogs.set(s.id, { at: Date.now(), catalog: await catalogAsk(this.host.client, value) });
         return;
+      case CLOUD.inference: {
+        // `checkout`, `checkout:pack_25` (an older page names a kind there: one balance, so it is not read): the
+        // payment page of one pack, as the backend makes it. Refused in the backend's words where nothing is sold.
+        const buy = /^checkout(?::([\w-]+))?$/.exec(value);
+        if (buy) {
+          const pack = buy[1]?.startsWith("pack_") ? buy[1] : "pack_10";
+          const made = await this.host.client.call<{ url?: unknown }>("POST", "/v1/model-route/credits/checkout", { pack, success_url: "https://cmux.com/", cancel_url: "https://cmux.com/" });
+          // Only a web page over TLS is ever handed on.
+          if (typeof made?.url !== "string" || !/^https:\/\//i.test(made.url)) throw new Error("purchases are not available here");
+          this.checkouts.set(s.id, { at: Date.now(), url: made.url });
+          return;
+        }
+        // `agree:team` is a team admin's one press: the mode on for the team and their own agreement, in one request (a
+        // press is spent once, so the two cannot be two asks).
+        const change = { agree: { consent: true }, "agree:team": { team_enabled: true, consent: true }, revoke: { consent: false }, "team:on": { team_enabled: true }, "team:off": { team_enabled: false } }[value];
+        if (!change && value !== "status") throw new Error(`cloud_inference takes status, agree, agree:team, revoke, team:on, team:off or checkout, not ${value.slice(0, 40)}`);
+        if (change) await this.host.client.call("PUT", "/v1/model-route/retention", change);
+        this.inferences.set(s.id, { at: Date.now(), inference: await this.host.client.call("GET", "/v1/model-route/inference") });
+        return;
+      }
       case CLOUD.machines:
         this.lists.set(s.id, { at: Date.now(), list: await machinesAsk(this.host.client, value) });
         return;
+      case CLOUD.wake:
+        // A hint: answered at once, and a refusal (a backend without the route, a machine that cannot wake) is the
+        // prompt's to say when it is sent.
+        if (s.threadId) void this.host.client.wake(s.threadId).catch((e: unknown) => this.host.log(`wake for typing: ${(e as Error).message}`));
+        return;
+      case CLOUD.prewarm: {
+        // The person writes a Cloud draft: a standby for the start that follows. Said to nobody. Answered once the
+        // backend has the ask (or PREWARM_ASK_WAIT_MS passed): the page asks from a session of its own and ends it
+        // on the answer, which ends this process, and an ask still on its way then never arrived.
+        const target = prewarmTarget(value);
+        const warm = this.prewarmer.warm({ size: target.size ?? this.host.defaultSize?.() ?? this.host.size, agent: target.agent ?? (this.env.CMUX_CLOUD_V2_AGENT || "claude") });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([warm, new Promise<void>((done) => (timer = setTimeout(done, Number(this.env.CMUX_CLOUD_V2_PREWARM_ASK_WAIT_MS) || PREWARM_ASK_WAIT_MS)))]);
+        clearTimeout(timer);
+        return;
+      }
     }
     if (s.threadId) throw new Error("this pick is made before the chat starts");
     if (id === CLOUD.environment) s.start = { ...s.start, environmentId: value || undefined };
@@ -166,12 +226,20 @@ export class Extras {
   private run(s: ExtSession, job: Job, work: () => Promise<Partial<Job> | void>) {
     const running = this.jobs.get(s.id);
     if (running?.state === "moving" || running?.state === "returning") throw new Error("this chat is already moving");
-    this.jobs.set(s.id, job);
+    // The page may ask a chat only on the person's press, so it cannot poll `cloud_move status`: the move's start
+    // and its end are said to the chat unasked, and the page reads them from the chat's journal. `at` names this
+    // move there, so an earlier move's end is never read as this one's.
+    job = { ...job, at: Date.now() };
+    const set = (next: Job) => {
+      this.jobs.set(s.id, next);
+      this.host.announce?.(s);
+    };
+    set(job);
     void work().then(
-      (r) => this.jobs.set(s.id, { ...job, ...r, state: "done" }),
+      (r) => set({ ...job, ...r, state: "done" }),
       (e) => {
         this.host.log(`move failed: ${(e as Error).message}`);
-        this.jobs.set(s.id, { ...job, state: "failed", error: failureOf(e) });
+        set({ ...job, state: "failed", error: failureOf(e) });
       },
     );
   }
@@ -299,9 +367,22 @@ export class Extras {
     return thread;
   }
 
-  /** The start's fields beyond the picks: environment, snapshot, variables, GitHub login. */
-  async startFields(s: ExtSession): Promise<Partial<CreateThreadRequest> & GithubThreadOptions> {
-    const out: Partial<CreateThreadRequest> & GithubThreadOptions = { ...this.github.startFields() };
+  /** Begins what a start reads from this computer (the GitHub login and git identity), before the start asks. */
+  warmStart(): void {
+    this.github.warm();
+  }
+
+  /** The start's GitHub field, read without holding the bridge still (github.ts `startFieldsSoon`). */
+  githubFields(): Promise<GithubThreadOptions> {
+    return this.github.startFieldsSoon();
+  }
+
+  /**
+   * The start's fields beyond the picks: environment, snapshot, variables, GitHub login. `github` is the GitHub
+   * field when the caller read it already (`githubFields`, side by side with the start's other reads).
+   */
+  async startFields(s: ExtSession, github?: GithubThreadOptions): Promise<Partial<CreateThreadRequest> & GithubThreadOptions> {
+    const out: Partial<CreateThreadRequest> & GithubThreadOptions = { ...(github ?? (await this.github.startFieldsSoon())) };
     if (s.start?.environmentId) out.environmentId = s.start.environmentId;
     // Variables by reference are read on this computer now; a value given outright wins. Names only are logged.
     const read = s.start?.envRefs ? resolveRefs(s.start.noFolder ? undefined : s.cwd, s.start.envRefs) : undefined;
@@ -352,15 +433,23 @@ export class Extras {
     const cataloged = this.catalogs.get(s.id);
     const catalog = cataloged && Date.now() - cataloged.at < 5000 ? cataloged.catalog : undefined;
     if (cataloged && !catalog) this.catalogs.delete(s.id);
+    const asked = this.inferences.get(s.id);
+    const inference = asked && Date.now() - asked.at < 5000 ? asked.inference : undefined;
+    if (asked && !inference) this.inferences.delete(s.id);
+    const bought = this.checkouts.get(s.id);
+    const checkout = bought && Date.now() - bought.at < 5000 ? { url: bought.url } : undefined;
+    if (bought && !checkout) this.checkouts.delete(s.id);
     const listed = this.lists.get(s.id);
     const machines = listed && Date.now() - listed.at < 5000 ? listed.list : undefined;
     if (listed && !machines) this.lists.delete(s.id);
     return {
+      ...(inference ? { inference } : {}),
+      ...(checkout ? { checkout } : {}),
       ...(machines ? { machines } : {}),
       ...(picker ? { githubPicker: picker } : {}),
       ...(catalog ? { catalog } : {}),
       ...(entry ? { moved: { chatId: entry.chatId, local: entry.local ?? null, place: entry.place, policy: entry.policy } } : {}),
-      ...(job ? { move: { state: job.state, to: job.to, ...(job.error ?? {}), ...(job.backupRef ? { backupRef: job.backupRef } : {}), ...(job.skipped?.length ? { skipped: job.skipped } : {}) } } : {}),
+      ...(job ? { move: { state: job.state, to: job.to, ...(job.at ? { at: job.at } : {}), ...(job.error ?? {}), ...(job.backupRef ? { backupRef: job.backupRef } : {}), ...(job.skipped?.length ? { skipped: job.skipped } : {}) } } : {}),
       ...(github ? { github } : {}),
     };
   }

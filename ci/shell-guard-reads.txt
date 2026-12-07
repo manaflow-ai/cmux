@@ -63,6 +63,8 @@ ci/steps.toml
 ci/swift_incremental_diagnostics.py
 ci/verify-binary-archs.sh
 ci/zig-tarball-r2.sh
+cloud-ts/.gitignore
+cloud-ts/apps/cmux-bridge/src/main.ts
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ListStressRig.swift
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefLiveLayoutPerformanceTests.swift
@@ -92,6 +94,7 @@ cmux-tui/build-support/notices/REVIEW.md
 cmux-tui/build-support/notices/toolchains/toolchain_notices.py
 cmux-tui/build-support/notices/toolchains/toolchains.json
 cmux-tui/crates/acpmux/Cargo.toml
+cmux-tui/crates/acpmux/data/protected-folders.json
 cmux-tui/crates/cmux-launch-preread/Cargo.toml
 cmux-tui/crates/cmux-remote-browser-host/Cargo.lock
 cmux-tui/crates/cmux-tailnet/go-version
@@ -126,6 +129,7 @@ plans/cmux-next/web-ota.md
 schemas/keymap/key-styles.json
 scripts/agent-pane/bundle.mjs
 scripts/agent-pane/paneCssComments.mjs
+scripts/agent-pane/prerenderNewTab.mjs
 scripts/agent-pane/snapshotCss.mjs
 scripts/agent-pane/tailwind-css.mjs
 scripts/blacksmith-testbox-busy.sh
@@ -196,6 +200,7 @@ scripts/ci/ios-sim-fetch-commit.sh
 scripts/ci/ios_ffi_cache.py
 scripts/ci/ios_grid_parity.py
 scripts/ci/ios_launch_samples.py
+scripts/ci/ios_pair_mac_dd.py
 scripts/ci/ios_runner_pool.py
 scripts/ci/ios_sim_enospc.py
 scripts/ci/ios_sim_runtime.py
@@ -238,6 +243,7 @@ scripts/ci/nightly-steps/release-build-summary.sh
 scripts/ci/nightly-steps/report-nightly-failure.cjs
 scripts/ci/nightly-steps/require-app-cmux-tui-tree.sh
 scripts/ci/nightly-steps/resolve-cmux-tui-client-commit.sh
+scripts/ci/nightly-steps/resolve-tree-pending.sh
 scripts/ci/nightly_build_inputs.py
 scripts/ci/nightly_build_state.py
 scripts/ci/nightly_fallback_covers.py
@@ -266,6 +272,7 @@ scripts/ci/relocate_package_framework_rpaths.py
 scripts/ci/resolve-cmux-tui-client-commit.sh
 scripts/ci/resolve-notarization-recovery.py
 scripts/ci/restore-app-host-test-product.sh
+scripts/ci/restore-linux-gnu-copies.sh
 scripts/ci/resume-nightly-notarization.sh
 scripts/ci/resume-stapled-app-notarization.sh
 scripts/ci/run-in-console-session.sh
@@ -312,6 +319,7 @@ scripts/cmux-next/build-agent-activity-web.sh
 scripts/cmux-next/build-agent-pane-web.sh
 scripts/cmux-next/build-app-ffi.sh
 scripts/cmux-next/build-cef-shim.sh
+scripts/cmux-next/build-cloud-v2-bridge.sh
 scripts/cmux-next/build-cmux-tui-client.sh
 scripts/cmux-next/build-mobile-host.sh
 scripts/cmux-next/build-optchat-chief.sh
@@ -320,6 +328,7 @@ scripts/cmux-next/build-pages-web.sh
 scripts/cmux-next/build-screen-sharing-helper.sh
 scripts/cmux-next/build-web-bundles.sh
 scripts/cmux-next/build-web-host.sh
+scripts/cmux-next/bundle-acpmux.sh
 scripts/cmux-next/bundle-cmux-tui.sh
 scripts/cmux-next/bundle-screen-sharing-helper.sh
 scripts/cmux-next/bundle-size-budget.json
@@ -542,6 +551,7 @@ tests/test_ci_github_egress_direct.sh
 tests/test_ci_guard_check_isolation.py
 tests/test_ci_homebrew_cask_macos_dependency.sh
 tests/test_ci_init_submodule.sh
+tests/test_ci_macos_xcode_selection.py
 tests/test_ci_member_tests_oom_rerun.sh
 tests/test_ci_nightly_prune_python_compat.sh
 tests/test_ci_nightly_xcode_selection.sh

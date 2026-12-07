@@ -1,0 +1,26 @@
+{
+  "id": "chief-send-waits-for-link",
+  "title": "A Chief message sent while the link to the Mac drops says \"Waiting for <Mac>…\", never Not Delivered, and goes out once when the link is back (the same client id, so the Mac's op ledger never posts it twice); the Mac's refusal is still Not Delivered with Try Again",
+  "source": [
+    "regression:chief-send-waits-for-link"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ChiefSendLinkDropTests"
+  ],
+  "ui": [
+    "ChiefSendLinkDropUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/send_outbox.rs",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefSendOutbox.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefSession.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefOfflineBackend.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefDaemonBackend.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefMockBackend.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationStore.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationSendOutbox.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationRunPlan.swift",
+    "cmux-next-ios/UITests/ChiefSendLinkDropUITests.swift"
+  ]
+}
