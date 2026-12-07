@@ -127,7 +127,7 @@ struct CloudStartSessionTests {
     }
 
     @Test func aPlannedClaudeDestinationIsKeptWhileWaitingForSignIn() {
-        let setup = CloudMachineRoute.NeedsClaudeLogin(machine: "vm_planned")
+        let setup = CloudMachineRoute.NeedsMachineLogin(machine: "vm_planned")
         #expect(setup.machine == "vm_planned")
         #expect(!CloudMoveCLI.StartChatPlan.strands(setup))
     }
