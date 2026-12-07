@@ -51,6 +51,8 @@ final class SidebarListDrag {
     var band = SidebarGroupBand()
     /// Where the dragged workspaces started (what Cmd-Z puts them back to).
     var origin: DropPosition?
+    /// True once the drag has snapped to a slot other than its starting place (avoids a click on initial lift).
+    var hasLeftOrigin = false
     /// The row a drop grouped with: its new group renames in place once the drag has landed and the rows have settled.
     var renameOnLand: WorkspaceID?
     /// The last pointer y in the list and the drag's vertical direction.

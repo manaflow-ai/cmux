@@ -79,7 +79,7 @@ extension TabCell {
                 if known.insert(id).inserted { order.append(part) }
                 parts[id] = Part(position: part.position, size: part.bounds.size, opacity: part.opacity)
             }
-            let feet = runsIntoCard && gooFill == nil ? CornerFlush.current.feetRadius : 0
+            let feet = runsIntoCard && gooFill == nil ? min(CornerFlush.current.feetRadius, cornerFoot + 1) : 0
             return (parts, pathTitle, visibility, opens ? Self.revealRects(pill: backgroundLayer.frame, separator: separatorLayer.frame, feet: feet) : [])
         }
         CATransaction.begin()

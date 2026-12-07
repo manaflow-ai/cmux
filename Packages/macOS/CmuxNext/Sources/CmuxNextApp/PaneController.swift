@@ -497,10 +497,12 @@ final class PaneController: SurfacePresenter, PresentablePane {
         }
         let morph = AgentPaneView.showOmnibarRow(presented, key: key, after: rowBefore, machine: daemon.machineID, services: services)
         DebugTabSwitch.mark(self, "content"); if let presented { DebugTabSwitch.kind(self, presented.kind.rawValue) }
+        let pendingBrowser = presented == nil && key.map({ services.cache.pendingBrowsers.contains($0) }) == true
+        view.stripView.activeTabSiteChromeARGB = pendingBrowser ? nil : (presented?.view as? BrowserChromeView)?.activeSiteChromeARGB
         if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel() } }
         DebugTabSwitch.mark(self, "stripSync")
         // Pending browser stand-in (cold Chromium or WebKit): keep the pane's toolbar row with an empty address instead of going bare.
-        if presented == nil, key.map({ services.cache.pendingBrowsers.contains($0) }) == true, let chrome = view.browserChrome.chrome {
+        if pendingBrowser, let chrome = view.browserChrome.chrome {
             chrome.awaitNewTab(); if view.content !== chrome { _ = view.show(chrome) }
         } else { BenchSpans.measure("switch.view") { _ = view.show(presented?.view) } }
         CATransaction.commit()

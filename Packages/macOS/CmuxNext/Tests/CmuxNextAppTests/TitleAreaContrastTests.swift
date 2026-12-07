@@ -271,13 +271,8 @@ import Testing
         let saved = (design.chromeStyle, design.titleAreaTone)
         defer { (design.chromeStyle, design.titleAreaTone) = saved }
         design.titleAreaTone = .oneColor
-        design.chromeStyle = .blocks
-        guard !CornerFlush.current.isOn else { return }
+        design.chromeStyle = .shell
         #expect(Metrics.titleAreaShadeScale == design.titleAreaContrast)
-        if design.titleAreaContrast == 1 {
-            #expect(Metrics.mainPaneChromeShade(isDark: true) == Metrics.mainPaneChromeShadeBase(isDark: true),
-                    "One Color flattened the blocks style")
-        }
     }
 
     /// #40282 made the flush corner the default, which made `Metrics.mainPaneCurved` true under the stock chrome,

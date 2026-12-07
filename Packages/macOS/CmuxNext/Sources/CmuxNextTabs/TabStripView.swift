@@ -126,6 +126,22 @@ public final class TabStripView: NSView {
             reportCornerLead()
         }
     }
+    /// Active website chrome color (0xAARRGGBB) from the visible browser tab, or nil for non-website tabs.
+    /// Connected Tab Sheet matches the active folder tab and its fillets to this color.
+    public var activeTabSiteChromeARGB: UInt32? {
+        didSet {
+            guard oldValue != activeTabSiteChromeARGB else { return }
+            applyActiveSiteChrome()
+            if CornerFlush.current.isOn { CornerFlushChrome.stripDidChange(self) }
+        }
+    }
+
+    private func applyActiveSiteChrome() {
+        for (id, cell) in cells {
+            let next = id == model.selectedID ? activeTabSiteChromeARGB : nil
+            if cell.siteChromeARGB != next { cell.siteChromeARGB = next }
+        }
+    }
 
     /// Builds right-click menus from the App's action registry. With no
     /// provider (or a nil menu for a chip), right-clicking a chip opens the
@@ -598,7 +614,8 @@ public final class TabStripView: NSView {
         // One gap before the first tab and after the last, the pill's top gap on this screen's pixel grid
         // (`Metrics.tabStripEndGap`, `TabStripMetrics.endGap(scale:)`).
         let padding = metrics.endGap(scale: window?.backingScaleFactor ?? 2)
-        let leading = padding
+        // Both Shell and Connected Tab Sheet start the first tab flush with the card's leading edge.
+        let leading = (isPaneTabRow && CornerFlush.isShellActive) ? 0 : padding
         windowControlsInset = computeWindowControlsInset()
         let top = computeTabTop(); if top != appliedTabTop { appliedTabTop = top; PaneTabRowFieldRow.relay(from: self) } // a field in the tab row sits on the tabs' top
         let viewport = max(0, bounds.width - leading - padding - titlebarTrailingRoom - windowControlsInset - (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0))

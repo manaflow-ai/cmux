@@ -2432,16 +2432,10 @@
       "default" : "flat",
       "description" : "Whether panes sit in one rounded card, and where lines are drawn.",
       "enum" : [
-        "default",
-        "card",
-        "card-outlined",
         "flat",
-        "flat-sidebar-line",
-        "bare",
-        "panes",
-        "two-tone",
-        "floating",
-        "blocks"
+        "flat-no-border",
+        "shell",
+        "connected-tab-sheet"
       ],
       "title" : "Window Style",
       "type" : "string"

@@ -24,12 +24,14 @@ public final class PaneContentAreaView: NSView {
     private weak var chromeClipRoot: NSView?
     private var chromeClipCard: CGRect?
     private var chromeClipRadius: CGFloat = 0
+    private var chromeClipSquareTopLeading = false
 
-    /// Clips content below the tab row to the window's card, so its own fills cannot paint under the corner wedges.
-    public func setChromeClip(card: CGRect?, radius: CGFloat, in root: NSView) {
+    /// Clips content below the tab row to its island card (or window card), so its own fills cannot paint past rounded corners.
+    public func setChromeClip(card: CGRect?, radius: CGFloat, squareTopLeading: Bool = false, in root: NSView) {
         chromeClipRoot = root
         chromeClipCard = card
         chromeClipRadius = radius
+        chromeClipSquareTopLeading = squareTopLeading
         updateChromeClip()
     }
 
@@ -48,12 +50,16 @@ public final class PaneContentAreaView: NSView {
             return
         }
         let radius = min(chromeClipRadius, rect.width / 2, rect.height / 2)
+        let allCorners: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        let topLeading: CACornerMask = isFlipped ? .layerMinXMinYCorner : .layerMinXMaxYCorner
+        let corners = chromeClipSquareTopLeading ? allCorners.subtracting(topLeading) : allCorners
         let mask = layer.mask ?? CALayer()
-        guard layer.mask == nil || mask.frame != rect || mask.cornerRadius != radius else { return }
+        guard layer.mask == nil || mask.frame != rect || mask.cornerRadius != radius || mask.maskedCorners != corners else { return }
         mask.name = CALayer.cmuxCardClipName
         mask.frame = rect
         mask.cornerRadius = radius
         mask.cornerCurve = .circular
+        mask.maskedCorners = corners
         mask.backgroundColor = CGColor(gray: 0, alpha: 1) // colour-allow: alpha-only clip coverage; this colour is never displayed
         layer.mask = mask
         chromeClipReaders.notifyGeometryChange()
@@ -264,6 +270,7 @@ public final class PaneContentAreaView: NSView {
 
     public override func layout() { // perf-hot: 4ms motion-frame
         super.layout()
+        updateChromeClip()
         follow(handing: false)
     }
 

@@ -5,8 +5,8 @@ import GhosttyNextKit
 /// The terminal's padding inside its pane's content border
 /// (`window-padding-x`, `window-padding-y`, `window-padding-balance`).
 /// cmux loads `cmuxDefault` before the user's Ghostty files, so the first
-/// cell sits `PaneChromeMetrics.terminalTextInset` inside the border unless
-/// the user set their own padding, which then applies as written.
+/// cell sits concentrically inside the card's corner (`Metrics.terminalDefaultPadding`)
+/// unless the user set their own padding, which then applies as written.
 public struct TerminalPadding: Equatable, Sendable {
     public var leading: CGFloat
     public var trailing: CGFloat
@@ -18,17 +18,17 @@ public struct TerminalPadding: Equatable, Sendable {
     /// Ghostty's defaults (2 pt on every side, no balance).
     public static let ghosttyDefault = TerminalPadding(leading: 2, trailing: 2, top: 2, bottom: 2, balanced: false)
 
-    /// cmux's default: `PaneChromeMetrics.terminalTextInset` on every side,
+    /// cmux's default: `Metrics.terminalDefaultPadding` on every side,
     /// no balance, so the grid's leftover goes to the right and bottom and
-    /// the left and top insets are exact.
-    public static let cmuxDefault: TerminalPadding = {
-        let inset = PaneChromeMetrics.terminalTextInset
+    /// the top-leading cell sits concentrically inside the card's corner.
+    public static var cmuxDefault: TerminalPadding {
+        let inset = Metrics.terminalDefaultPadding
         return TerminalPadding(leading: inset, trailing: inset, top: inset, bottom: inset, balanced: false)
-    }()
+    }
 
     /// Config lines for `cmuxDefault`, loaded before the user's files.
     static var cmuxDefaultConfigLines: [String] {
-        let inset = Int(PaneChromeMetrics.terminalTextInset)
+        let inset = Int(Metrics.terminalDefaultPadding)
         return ["window-padding-x = \(inset)", "window-padding-y = \(inset)", "window-padding-balance = false"]
     }
 }

@@ -13,7 +13,7 @@ extension ScreenContentView {
     func showsIdleLine(_ kind: DividerHandleView.Kind) -> Bool {
         let style = context.style
         if kind.usesRowSeparator { return style.showsRowSeparator }
-        if case let .split(id) = kind, hiddenDividers.contains(id) { return false }
+        if case let .split(id) = kind, style.shellIslands || hiddenDividers.contains(id) { return false }
         if case let .columnEdge(column) = kind {
             // Where a split draws its line: the style's, or a theme's split divider color (`DividerHandleView`).
             guard let edge = baseGeometry.columnEdges.first(where: { $0.column == column }),

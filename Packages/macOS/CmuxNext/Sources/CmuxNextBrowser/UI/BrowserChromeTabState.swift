@@ -121,6 +121,20 @@ public final class BrowserChromeTabState: Sendable {
     var find: (query: String, matchCase: Bool)?
     var isOmnibarHidden = false
     var wakingAddress: BrowserTabState?
+    /// Last website chrome color and host shown for this tab so hibernation, wakes, and tab switches never flash.
+    public private(set) var lastSiteChromeARGB: UInt32?
+    private var lastSiteChromeHost: String?
+
+    public func rememberSiteChrome(_ argb: UInt32, for url: URL?) {
+        lastSiteChromeARGB = argb
+        lastSiteChromeHost = url?.host()?.lowercased()
+    }
+
+    func carriedSiteChromeARGB(for url: URL?) -> UInt32? {
+        guard let argb = lastSiteChromeARGB else { return nil }
+        guard let host = url?.host()?.lowercased(), let remembered = lastSiteChromeHost else { return argb }
+        return host == remembered ? argb : nil
+    }
     /// Whether this tab has the keyboard in its window: its page, address bar, find bar or docked DevTools.
     /// The host writes it from the window's focus (``BrowserEntry/followKeyboard(focusedTab:key:window:)``);
     /// the cookie import card shows only while it is true, never over a terminal, chat or Home.
@@ -162,6 +176,7 @@ struct BrowserChromeTabSwitch {
                 // The same tab again (the new tab went before its page came): what it showed comes back.
                 restore(from: state)
                 BrowserPageArea(container: chrome.contentContainer).show(chrome.tab.contentView)
+                chrome.syncToolbarChromeTheme(animated: false)
             }
             if tab !== chrome.tab { chrome.tab = tab }
             return

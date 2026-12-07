@@ -4917,16 +4917,10 @@
 			<string>appearance.chromeStyle</string>
 			<key>pfm_range_list</key>
 			<array>
-				<string>default</string>
-				<string>card</string>
-				<string>card-outlined</string>
 				<string>flat</string>
-				<string>flat-sidebar-line</string>
-				<string>bare</string>
-				<string>panes</string>
-				<string>two-tone</string>
-				<string>floating</string>
-				<string>blocks</string>
+				<string>flat-no-border</string>
+				<string>shell</string>
+				<string>connected-tab-sheet</string>
 			</array>
 			<key>pfm_title</key>
 			<string>Window Style</string>

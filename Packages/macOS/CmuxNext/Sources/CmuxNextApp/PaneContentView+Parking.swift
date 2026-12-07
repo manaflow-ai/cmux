@@ -78,6 +78,7 @@ extension PaneContentView {
         guard view.superview === contentHost else { return }
         (view as? AgentPaneView)?.onNativeToolOwnerChange = nil
         (view as? AgentPaneView)?.onNativeToolMenuRequested = nil
+        (view as? BrowserChromeView)?.onSiteChromeARGBChange = nil
         guard view is PaneParkableContent else {
             view.removeFromSuperview()
             refreshNativeToolOwner()

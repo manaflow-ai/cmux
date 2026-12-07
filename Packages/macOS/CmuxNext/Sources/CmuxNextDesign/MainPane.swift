@@ -60,7 +60,7 @@ extension Metrics {
     /// like, no more drag divider highlight or anything like that." The default folder tab keeps both.
     public static var cardEdgeIsSidebarSeam: Bool {
         let tunable = ChromeTunables.mainPaneCurved
-        let flush: Bool? = CornerFlush.isChosen ? true : nil
+        let flush: Bool? = (CornerFlush.isShellActive || CornerFlush.isChosen) ? true : nil
         return tunable.override ?? flush ?? DesignSettings.shared.chromeStyle.curvedMainPane ?? tunable.defaultValue
     }
     /// Floating panes (`appearance.chromeStyle` floating): every pane is its
@@ -110,15 +110,29 @@ extension Metrics {
     /// on the frame above the card, not inside it.
     public static func mainPaneCornerRadius(windowCornerRadius: CGFloat) -> CGFloat {
         guard mainPaneCurved, !floatingPanes, ChromeTunables.mainPaneCornerRadius.override == nil else { return mainPaneCornerRadius }
-        // The flush corner: concentric with the window across its 4 pt gap (12 pt in a 16 pt window).
-        let flush = CornerFlush.current
-        if flush.isOn { return windowCornerRadius > 0 ? max(0, windowCornerRadius - flush.gap) : flush.cardRadius }
+        // Shell and Connected Tab Sheet: 11 pt rounded card concentric with macOS 26's 16 pt window.
+        if CornerFlush.isShellActive { return TabLayoutStyle.current.cardCornerRadius(windowCornerRadius: windowCornerRadius) }
         let gutter = mainPaneGutter
         if gutter == 0 { return DesignSettings.shared.titlebar == .standard ? 0 : max(0, windowCornerRadius - PaneTabRowRim.height) }
         // Chrome's tab radius sizes the card the strip nests in, so the first pill stays concentric with it.
         if mainPaneRoundsFromTabs { return chromeRowConcentricCardRadius(windowCornerRadius: windowCornerRadius) }
         return windowConcentricCornerRadius(windowCornerRadius: windowCornerRadius, edgeInset: max(gutter, PaneTabRowRim.height),
                                             setting: DesignSettings.shared.paneChrome.cornerRadius.map(scale))
+    }
+
+    /// Default padding inside a terminal pane so the sharp 90-degree cell grid sits concentrically
+    /// clear of the rounded card's corners (`ConcentricContainer.textInset` = `max(terminalTextInset, cardRadius)`).
+    /// Square panes (`cardRadius == 0`) keep `PaneChromeMetrics.terminalTextInset` (4 pt).
+    public static var terminalDefaultPadding: CGFloat {
+        let cardRadius: CGFloat
+        if floatingPanes {
+            cardRadius = paneCornerRadius
+        } else if mainPaneCurved {
+            cardRadius = mainPaneCornerRadius(windowCornerRadius: standardWindowCornerRadius)
+        } else {
+            cardRadius = paneCornerRadius
+        }
+        return max(PaneChromeMetrics.terminalTextInset, cardRadius.rounded())
     }
 
     /// Whether the curved main pane rounds from its tabs (``chromeRowConcentricCardRadius(windowCornerRadius:)``):
@@ -206,8 +220,7 @@ extension Metrics {
     public static var titleAreaShadeScale: CGFloat {
         let design = DesignSettings.shared
         guard CornerFlush.current.isOn else { return design.titleAreaContrast }
-        // `flush-goo` is two tones, the strip's and the pane's (Leo, 2026-11-18: "the two tone thing"): the goo needs
-        // the frame's shade to show at all, so it tones the frame under One Color too. Gooey tabs resolve to Subtle Tone.
+        if design.chromeStyle.drawsShell { return design.titleAreaContrast }
         let toned = design.effectiveTitleAreaTone != .oneColor || CornerFlush.current == .goo
         return toned ? TitleAreaTone.subtleShare * design.titleAreaContrast : 0
     }

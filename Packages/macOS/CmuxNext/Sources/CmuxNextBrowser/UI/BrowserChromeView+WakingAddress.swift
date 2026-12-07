@@ -16,6 +16,7 @@ extension BrowserChromeView {
         guard asleep.url != nil else { return }
         wakingAddress = asleep
         updateAddress(for: tab.state)
+        syncToolbarChromeTheme(animated: false)
     }
 
     /// Writes the omnibar's address and lock for the page's `live` state, or the held one

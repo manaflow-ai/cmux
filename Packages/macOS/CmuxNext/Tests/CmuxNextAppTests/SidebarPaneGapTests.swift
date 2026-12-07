@@ -29,7 +29,7 @@ import Testing
         let design = DesignSettings.shared
         let before = design.chromeStyle
         defer { design.chromeStyle = before }
-        let (window, root) = root(style: .card)
+        let (window, root) = root(style: .shell)
         defer { window.close() }
 
         let sidebar = root.sidebar
@@ -46,7 +46,7 @@ import Testing
         let design = DesignSettings.shared
         let before = design.chromeStyle
         defer { design.chromeStyle = before }
-        let (window, root) = root(style: .flatSidebarLine)
+        let (window, root) = root(style: .flat)
         defer { window.close() }
 
         #expect(root.sidebar.paneReach == 0)
@@ -54,28 +54,11 @@ import Testing
         #expect(root.sidebar.handleFrameForTesting().minY == 0)
     }
 
-    /// Two-Tone shades the chrome around the card, and its card edge alone barely reads (a 0.02 shade in light
-    /// themes), so the sidebar's line runs the window's full height beside the card, as in the flat styles (Leo
-    /// 2026-11-12: "in two-tone mode, it, like, the one between the sidebar and the transcript disappears").
-    @Test func twoToneDrawsTheSidebarLineBesideTheCard() throws {
-        let design = DesignSettings.shared
-        let before = (design.chromeStyle, design.sidebarSurface)
-        defer { design.chromeStyle = before.0; design.sidebarSurface = before.1 }
-        design.sidebarSurface = .separate
-        let (window, root) = root(style: .twoTone)
-        defer { window.close() }
-
-        #expect(root.sidebar.paneReach > 0, "Two-Tone is a curved card")
-        let line = root.sidebar.handleLineFrameInRoot()
-        #expect(line.minY <= root.contentHost.frame.minY + 0.01, "the line stops above the card: \(line), card \(root.contentHost.frame)")
-        #expect(line.maxY >= root.contentHost.frame.maxY - 0.01)
-    }
-
     @Test func rightSidebarHitTestsUseSuperviewCoordinatesAndRespectVisibility() throws {
         let design = DesignSettings.shared
         let before = design.chromeStyle
         defer { design.chromeStyle = before }
-        let (window, root) = root(style: .card)
+        let (window, root) = root(style: .shell)
         defer { window.close() }
         root.sidebarSide = .right
         root.layoutSubtreeIfNeeded()
@@ -102,7 +85,7 @@ import Testing
         let design = DesignSettings.shared
         let before = design.chromeStyle
         defer { design.chromeStyle = before }
-        let (window, root) = root(style: .card)
+        let (window, root) = root(style: .shell)
         defer { window.close() }
 
         let sidebar = root.sidebar
@@ -137,14 +120,14 @@ import Testing
         let design = DesignSettings.shared
         let before = design.chromeStyle
         defer { design.chromeStyle = before }
-        let (window, root) = root(style: .card)
+        let (window, root) = root(style: .shell)
         defer { window.close() }
 
         let cardLineX = root.sidebar.handleLineFrameInRoot().midX
         let cardReach = root.sidebar.paneReach
         #expect(cardReach > 0)
 
-        design.chromeStyle = .flatSidebarLine
+        design.chromeStyle = .flat
         root.applyMainPane()
         root.sidebar.apply()
         root.layoutSubtreeIfNeeded()

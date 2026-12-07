@@ -172,6 +172,7 @@ extension TabStripView {
         for cell in cells.values where (cell.innerPath?.end ?? .infinity) <= now + 0.02 { cell.layoutLayers() }
         // Masks whose path ended come off (or stay, exact, for what still moves).
         if occlusionEnds.values.contains(where: { $0 <= now + 0.02 }) { updateOcclusion(settle: 0.02) }
+        if movesInFlight.isEmpty { reportCornerLead() }
     }
 
     /// Masks the tabs the selected pill covers now and along every move in flight (`TabOcclusion`).

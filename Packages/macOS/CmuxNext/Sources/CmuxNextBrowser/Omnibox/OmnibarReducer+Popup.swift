@@ -33,7 +33,16 @@ nonisolated extension OmnibarStep {
             return
         }
         let count = state.popup.rows.count
-        let current = state.popup.highlighted ?? 0
+        guard let current = state.popup.highlighted else {
+            if delta > 0 {
+                select(0)
+            } else if wraps {
+                select(count - 1)
+            } else {
+                handled = false
+            }
+            return
+        }
         let next = current + delta
         if wraps {
             select(((next % count) + count) % count)
@@ -52,7 +61,7 @@ nonisolated extension OmnibarStep {
         state.popup.hover = nil
         state.popup.source = .keyboard
         state.lastEditKind = nil
-        if row > 0 {
+        if row > 0 || state.isZeroPrefix {
             state.edit.selection = Self.caretAtEnd(state.fieldText)
         } else if state.edit.inlineCompletion.isEmpty {
             state.edit.selection = Self.caretAtEnd(state.edit.userText)
@@ -123,6 +132,13 @@ nonisolated extension OmnibarStep {
             handled = false
             return
         }
+        if state.isZeroPrefix, let selected = state.popup.selected, state.popup.rows.indices.contains(selected) {
+            state.popup.selected = nil
+            state.popup.hover = nil
+            state.popup.source = .keyboard
+            state.edit.selection = state.phase == .focused ? Self.all(state.fieldText) : Self.caretAtEnd(state.edit.userText)
+            return
+        }
         if state.phase == .editing, let selected = state.popup.selected, selected > 0, state.popup.rows.indices.contains(selected) {
             // RevertTemporaryTextAndPopup: back to the default row.
             select(0)
@@ -180,7 +196,29 @@ nonisolated extension OmnibarStep {
 
     mutating func suggestionsArrived(_ rows: [BrowserSuggestion], generation: UInt64) {
         // Only the latest query counts; anything else is stale.
-        guard generation == state.generation, state.phase == .editing else { return }
+        guard generation == state.generation, state.hasFocus else { return }
+        if state.isZeroPrefix {
+            if let selected = state.popup.selected, state.popup.rows.indices.contains(selected) {
+                let chosen = state.popup.rows[selected]
+                guard let index = rows.firstIndex(where: { $0.url == chosen.url }) else { return }
+                state.popup.rows = rows
+                state.popup.selected = index
+                state.popup.stale = false
+                return
+            }
+            guard !rows.isEmpty else {
+                closePopup()
+                return
+            }
+            let wasOpen = !state.popup.rows.isEmpty
+            state.popup.rows = rows
+            state.popup.selected = nil
+            state.popup.hover = nil
+            state.popup.source = .keyboard
+            state.popup.stale = false
+            if !wasOpen { state.popup.pointer = nil }
+            return
+        }
         if let selected = state.popup.selected, selected > 0, state.popup.rows.indices.contains(selected) {
             // The user is arrowing through rows: keep their row, or keep the
             // rows they are looking at when it is gone.

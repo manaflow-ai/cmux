@@ -61,7 +61,11 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     /// on hover or while dragging, and never as hover feedback beside the
     /// curved main pane: the card's edge is the seam there, and the glow
     /// (``glow``) marks the hover. The hit area and the resize cursor stay.
-    var isLineVisible: Bool { restingLineWidth > 0 || ((isHovered || isDragging) && !Metrics.cardEdgeIsSidebarSeam) }
+    /// In the rounded shell (`CornerFlush.isShellActive`) no line or glow is drawn.
+    var isLineVisible: Bool {
+        guard !CornerFlush.isShellActive else { return false }
+        return restingLineWidth > 0 || ((isHovered || isDragging) && !Metrics.cardEdgeIsSidebarSeam)
+    }
 
     /// The drawn width: the border's, else the divider hairline.
     var lineWidth: CGFloat { restingLineWidth > 0 ? restingLineWidth : Metrics.lineWidth(Metrics.dividerThickness) }
@@ -94,6 +98,7 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
 
     override func layout() {
         super.layout()
+        updateLine()
         updateLineFrame()
     }
 
@@ -105,10 +110,14 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
         // "you've slightly regressed the border thing, the border divider."
         let minY = restingLineWidth > 0 ? 0 : min(max(0, lineMinY), bounds.height)
         line.frame = CGRect(x: edgeOffset - width / 2, y: minY, width: width, height: bounds.height - minY)
+        let suppressLine = CornerFlush.isShellActive
+        wallpaperRim.isHidden = suppressLine
         CATransaction.commit()
         // The glow runs the whole edge, also where the line keeps to the titlebar band beside the card.
         glow.place(along: CGRect(x: line.frame.minX, y: 0, width: width, height: bounds.height), vertical: true)
-        wallpaperRim.place(CGRect(x: line.frame.minX, y: 0, width: max(1, width), height: bounds.height), cornerRadius: 0, lineWidth: max(1, width))
+        if !suppressLine {
+            wallpaperRim.place(CGRect(x: line.frame.minX, y: 0, width: max(1, width), height: bounds.height), cornerRadius: 0, lineWidth: max(1, width))
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -159,10 +168,14 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
         pointerHover?.refresh()
     }
 
+    func refreshStyle() {
+        updateLine()
+        updateLineFrame()
+    }
+
     private func updateLine() {
-        // Hover and drag light it in every style, beside the curved main pane too. Leo, 2026-11-12:
-        // "there's no more drag divider highlight".
-        glow.set(isDragging ? .dragging : isHovered ? .hovered : .rest)
+        // Hover and drag light it in every style, except in the rounded shell where the resize edge stays invisible.
+        glow.set(CornerFlush.isShellActive ? .rest : (isDragging ? .dragging : isHovered ? .hovered : .rest))
         let target: Float = isLineVisible ? 1 : 0
         guard line.opacity != target else { return }
         Motion.sidebar.set(line, "opacity", to: target, fade: .hover)
