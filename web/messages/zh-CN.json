@@ -3649,6 +3649,18 @@
           "caption": "终端旁的 Chromium 标签页，工具栏里有扩展按钮。",
           "alt": "一列 Ghostty 终端，旁边是一列 Chromium 浏览器，显示着 Ghostty 文档，浏览器工具栏里有扩展按钮和配置文件标记"
         },
+        "agentsSide": {
+          "caption": "Claude Code 和 Codex 旁边的聊天，它们各自在自己的 Ghostty 终端中运行。",
+          "alt": "一个 cmux 窗口，左侧是智能体聊天，右侧两个终端窗格中运行着 Claude Code 和 Codex"
+        },
+        "diff": {
+          "caption": "智能体聊天旁边是它正在生成的差异。",
+          "alt": "一个 cmux 窗口，左侧是智能体聊天，右侧是带有新增和删除行的 Swift 差异"
+        },
+        "newTab": {
+          "caption": "新标签页：一个输入框，用于输入问题、命令或 URL。",
+          "alt": "一个 cmux 窗口，在 Starry Night 壁纸上显示新标签页：一个用于输入问题、命令或 URL 的输入框，上方有项目和机器选择器"
+        },
         "screens": {
           "caption": "一个工作区中的多个屏幕，显示在屏幕栏里。",
           "alt": "一个工作区的三个屏幕以标签形式显示在屏幕栏中"
