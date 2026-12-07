@@ -615,6 +615,12 @@ golden_compiled() { # <sha>: 0 golden or not held to it, 1 red, 3 no compile yet
   return 3
 }
 
+golden_allows_promotion() { # <sha>
+  golden_compiled "$1" && return 0
+  echo "not promoting ${1:0:12}: $golden_reason; the newest older commit with a golden compile is promoted"
+  return 1
+}
+
 # request <sha>: 0 = requested or already on nightly-next, 1 = not promotable
 # (no gate, stale strings), 2 = the dispatch itself failed (an API error) or
 # the promoting run has no node to check the strings with (the caller exits 1).
@@ -639,10 +645,7 @@ request() { # <sha>
     return 1
   fi
   # The golden compile: only a commit the nightly's own Xcode compiled in Release is promoted.
-  local golden_rc=0
-  golden_compiled "$1" || golden_rc=$?
-  if (( golden_rc != 0 )); then
-    echo "not promoting ${1:0:12}: $golden_reason; the newest older commit with a golden compile is promoted"
+  if ! golden_allows_promotion "$1"; then
     precheck_refused=1
     return 1
   fi
@@ -835,6 +838,11 @@ request_tree_fallback() {
   fi
   workflow="$(git show "$sha:.github/workflows/nightly.yml" 2>/dev/null)" || return 1
   grep -qxE '[[:space:]]*NIGHTLY_NEXT_TREE_AT_INSTALL: v1[[:space:]]*' < <(printf '%s\n' "$workflow") || return 1
+  # The fallback requests only this SHA. Check its golden compile before searching 50 commits for a tree it
+  # could use. Let request() retain its earlier "already on nightly-next" answers for the tick's ancestry walk.
+  if ! already_promoted "$sha" && ! app_unchanged "$sha"; then
+    golden_allows_promotion "$sha" || return 1
+  fi
   if ! found="$(env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY CMUX_TUI_TREE_DISPATCH=0 CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 \
       CMUX_TUI_TREE_SEARCH_COMMITS=50 CMUX_TUI_TREE_MAX_AGE_HOURS=24 \
       CMUX_TUI_TREE_SAME_PATHS=".github/workflows/nightly.yml Native/OptChat/optchat-chief/Cargo.lock scripts/ci/nightly-steps" \
