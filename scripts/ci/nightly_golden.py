@@ -201,28 +201,76 @@ def record(repo: str, sha: str, result: str, log_text: str, run_url: str) -> int
         print(f"::error title=nightly golden verdict lost::{STATUS_CONTEXT}={state} on {sha} could not be "
               "written; the promote cannot see this compile. Re-run this step or post the status.")
     if state == "success":
-        move_golden(repo, sha)
-        return 0 if posted else 1
+        moved = move_golden(repo, sha)
+        return 0 if posted and moved else 1
     if not posted:
         return 1
     return alert(repo, sha, log_text, "golden compile", run_url) if state == "failure" else 0
 
 
-def move_golden(repo: str, sha: str) -> None:
-    """refs/golden/compile only ever moves forward: a late compile of an older commit leaves it alone."""
-    current = last_golden(repo)
-    ref = GOLDEN_REF.removeprefix("refs/")
-    if not current:
-        gh_call(f"repos/{repo}/git/refs", "-f", f"ref={GOLDEN_REF}", "-f", f"sha={sha}")
-        return
-    if current == sha:
-        return
+def read_golden(repo: str) -> tuple[str, str]:
+    """(state, sha): state is "ok", "missing" (404, no ref yet) or "error" (unreadable: say nothing about the ref)."""
+    out = subprocess.run(["gh", "api", f"repos/{repo}/git/ref/{GOLDEN_REF.removeprefix('refs/')}"],
+                         capture_output=True, text=True, timeout=60)
+    if out.returncode == 0:
+        try:
+            return "ok", json.loads(out.stdout)["object"]["sha"]
+        except (ValueError, KeyError, TypeError):
+            return "error", ""
+    if "404" in out.stderr or "Not Found" in out.stderr:
+        return "missing", ""
+    print(f"nightly_golden: reading {GOLDEN_REF} failed: {out.stderr.strip()[:200]}", file=sys.stderr)
+    return "error", ""
+
+
+def _golden_at_or_past(repo: str, sha: str) -> bool:
+    """True when the ref (re-read, not trusted from the write's reply) is sha or a descendant of it."""
+    state, now = read_golden(repo)
+    if state != "ok":
+        return False
+    if now == sha:
+        return True
     try:
-        cmp = gh_json(f"repos/{repo}/compare/{current}...{sha}")
+        return (gh_json(f"repos/{repo}/compare/{sha}...{now}") or {}).get("status") in ("ahead", "identical")
     except Exception:  # noqa: BLE001
-        return
-    if cmp.get("status") in ("ahead",):
-        gh_call(f"repos/{repo}/git/refs/{ref}", "-X", "PATCH", "-f", f"sha={sha}", "-F", "force=false")
+        return False
+
+
+def move_golden(repo: str, sha: str) -> bool:
+    """refs/golden/compile only ever moves forward: a late compile of an older commit leaves it alone.
+
+    True when the ref is at sha (or already past it) once this returns; False when it is not, with an ::error
+    annotation, so the caller fails the step and the recovery path runs. A write's HTTP error (a 504 on 12-06 left
+    the ref behind for hours while the step stayed green) is never dropped: the ref is re-read after the write,
+    and a single further write is tried only when the re-read shows it did not move.
+    """
+    ref = GOLDEN_REF.removeprefix("refs/")
+    for attempt in (1, 2):
+        state, current = read_golden(repo)
+        if state == "error":
+            wrote = False
+        elif current == sha:
+            return True
+        elif state == "missing":
+            wrote = gh_call(f"repos/{repo}/git/refs", "-f", f"ref={GOLDEN_REF}", "-f", f"sha={sha}")
+        else:
+            try:
+                status = (gh_json(f"repos/{repo}/compare/{current}...{sha}") or {}).get("status")
+            except Exception as exc:  # noqa: BLE001
+                print(f"nightly_golden: compare {current[:12]}...{sha[:12]} failed: {exc}", file=sys.stderr)
+                status = None
+            if status in ("behind", "diverged", "identical"):
+                return True  # a late compile of an older commit: the ref stays
+            wrote = status == "ahead" and gh_call(
+                f"repos/{repo}/git/refs/{ref}", "-X", "PATCH", "-f", f"sha={sha}", "-F", "force=false")
+        # The write's own answer is not trusted either way: the ref is read back.
+        if _golden_at_or_past(repo, sha):
+            return True
+        print(f"nightly_golden: attempt {attempt}: {GOLDEN_REF} did not move to {sha[:12]} (write ok: {wrote})",
+              file=sys.stderr)
+    print(f"::error title=nightly golden ref not moved::{GOLDEN_REF} did not move to {sha} after the write and one "
+          "re-attempt; the promote still sees the older golden commit. Re-run this step.")
+    return False
 
 
 def watch_primary(repo: str, run_id: str, attempt: str) -> int:

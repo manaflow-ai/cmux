@@ -176,8 +176,7 @@ pub(crate) fn names_subagent(line: &[u8]) -> bool {
             kind,
             b"tool_call" | b"tool_call_update" | b"tool_call.replay" | b"tool_call_update.replay"
         )
-    }) && (memchr::memmem::find(line, b"\"spawnAgent\"").is_some()
-        || memchr::memmem::find(line, b"\"subagent\":{").is_some())
+    }) && (super::SPAWN_AGENT.in_line(line) || super::SUBAGENT_OBJECT.in_line(line))
 }
 
 /// The folder of a chat's copies, beside its `events`.
