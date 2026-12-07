@@ -255,12 +255,14 @@ SETTLED_READS = {"vars": 2, "inputs": 2, "needs": 4}
 # controller's grant reads (hq build-fleet/internal/sched grant.go SizeOf), never a host.
 # A job may also name the warm family it keeps a tree for, "cmux-warm-<family>" (hq build-fleet/internal/sched
 # warm.go WarmLabelPrefix, family [a-z0-9][a-z0-9-]{0,39}): a preference for the Mac whose kept tree is nearest
-# the job's commit, never a host, and allowed only inside the grant label's array.
-GRANT_SIZE_LABEL = (r'"cmux-(?:size-[0-9]{1,2}c|mem-[0-9]{1,3}g|sim-[0-9]{1,2}|disk-[0-9]{1,4}g'
-                    r'|warm-[a-z0-9][a-z0-9-]{0,39})"')
+# the job's commit, never a host, and allowed only inside the grant label's array. Xcode version labels are
+# capabilities too, for example `xcode-27.2`, and the scheduler uses them to keep simulator jobs on the pinned toolchain.
+GRANT_LABEL = (r'"cmux-(?:size-[0-9]{1,2}c|mem-[0-9]{1,3}g|sim-[0-9]{1,2}|disk-[0-9]{1,4}g'
+               r'|warm-[a-z0-9][a-z0-9-]{0,39})"'
+               r'|"xcode-[0-9]{1,2}(?:\.[0-9]+){1,2}"')
 SCHEDULER_GRANT = re.compile(
     r"format\(\s*'cmux-\{0\}-\{1\}-(?:linux|mac)'\s*,\s*github\.run_id\s*,\s*github\.run_attempt\s*\)"
-    r"|fromJSON\(\s*format\(\s*'\[\s*\"cmux-\{0\}-\{1\}-(?:linux|mac)\"(?:\s*,\s*" + GRANT_SIZE_LABEL + r")*\s*\]'"
+    r"|fromJSON\(\s*format\(\s*'\[\s*\"cmux-\{0\}-\{1\}-(?:linux|mac)\"(?:\s*,\s*" + GRANT_LABEL + r")*\s*\]'"
     r"\s*,\s*github\.run_id\s*,\s*github\.run_attempt\s*\)\s*\)")
 
 

@@ -574,6 +574,8 @@ class SingleHostFallbacks(unittest.TestCase):
                       "${{ format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt) }}",
                       "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-sim-1\",\"cmux-size-6c\",\"cmux-mem-16g\"]', "
                       "github.run_id, github.run_attempt)) }}",
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-sim-1\",\"xcode-27.2\"]', "
+                      "github.run_id, github.run_attempt)) }}",
                       # RFD 0106 warm affinity (cmuxterm-hq#49137 sched/warm.go): `cmux-warm-<family>` after the grant.
                       "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-warm-golden\"]', "
                       "github.run_id, github.run_attempt)) }}",
