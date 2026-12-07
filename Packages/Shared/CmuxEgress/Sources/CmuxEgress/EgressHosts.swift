@@ -5,6 +5,8 @@ enum EgressHosts {
         "*.*.wdev.cmux.dev",
         "*.atlassian.net",
         "*.r2.cloudflarestorage.com",
+        "account-api-staging.cmux.dev",
+        "account-api.cmux.dev",
         "accounts.google.com",
         "ai-gateway.vercel.sh",
         "aiplatform.googleapis.com",

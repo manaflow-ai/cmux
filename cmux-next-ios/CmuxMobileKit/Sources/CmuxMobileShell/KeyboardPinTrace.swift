@@ -64,6 +64,18 @@ final class KeyboardPinTrace: NSObject {
     private var shownTranscript: ObjectIdentifier?
     private var lastKeyboardTop: CGFloat?
     private var lastComposerTop: CGFloat?
+    /// The vertical scroll indicator against the chrome over its scroll view and the composer under
+    /// it (`ScrollIndicatorEdges`, ComposerScrollIndicatorUITests), since that scroll view showed.
+    private var indicatorMeter = ScrollIndicatorEdgeMeter()
+    private var meteredScroll: ObjectIdentifier?
+    /// `-cmux-mobile-scroll-indicator-probe`: the indicator flashes on each frame where its track or
+    /// the content moved, so UIKit lays the thumb out at the new place (a faded thumb keeps that
+    /// frame) and recordings show it. Never on a still screen: a thumb flashed every frame kept the
+    /// app from going idle, and each XCUITest query waited for it.
+    private let flashesIndicators = CommandLine.arguments.contains(KeyboardPinTrace.scrollIndicatorFlag)
+    /// What the last flash saw: the edges, the insets, the offset and the content's height.
+    private var flashedState: [CGFloat] = []
+    static let scrollIndicatorFlag = "-cmux-mobile-scroll-indicator-probe"
 
     private override init() {
         let url = Self.traceURL
@@ -149,6 +161,7 @@ final class KeyboardPinTrace: NSObject {
             parts.append(String(format: "field=%@ fy=%.2f fb=%.2f fx=%.1f fw=%.1f fr=%d",
                                 field.accessibilityIdentifier ?? "?", rect.minY, rect.maxY, rect.minX, rect.width,
                                 field.isFirstResponder ? 1 : 0))
+            parts.append(Self.caretReading(field, in: window))
             // Timed when read: a late callback still carries its frame's timestamp.
             let keyboardTop = Self.keyboardRect(in: window)?.minY ?? window.bounds.maxY
             fieldSteps.add(time: CACurrentMediaTime() - start, bottom: rect.maxY, keyboardTop: keyboardTop)
@@ -233,6 +246,7 @@ final class KeyboardPinTrace: NSObject {
         }
         lastKeyboardTop = keyboardTop
         lastComposerTop = composerTop
+        parts.append(indicatorReading(in: window))
         let line = parts.joined(separator: " ")
         // Built in parts: one array literal of all of them took the type checker past its limit.
         let openingLog: String = opening.log.isEmpty ? "-" : opening.log.joined(separator: ",")
@@ -265,6 +279,7 @@ final class KeyboardPinTrace: NSObject {
             openingParts.joined(separator: " "),
             restingParts.joined(separator: " "),
             followParts.joined(separator: " "),
+            indicatorMeter.summary,
             "demo=\(demo)",
             "file=" + filePath,
             "fjlog=" + jumpLog,
@@ -272,6 +287,183 @@ final class KeyboardPinTrace: NSObject {
         ].joined(separator: " ")
         probe.accessibilityValue = line + " " + summary
         write(line)
+    }
+
+    /// The vertical scroll indicator of the surface on screen (`ScrollIndicatorEdgesSource`), as
+    /// drawn: `ith=<thumb top>,<thumb bottom>,<opacity>` (`-` when UIKit drew none), the edges it
+    /// should run between `ie=<chrome bottom>,<composer top>`, where the content rests
+    /// (`iat=top|bottom|mid|short`), and what sets the track: the insets
+    /// (`ivi=<top>,<bottom>`), whether UIKit adds the safe area (`iaa`), the scroll view's safe
+    /// area (`isa=<top>,<bottom>`) and frame on screen (`isf=<top>,<bottom>`).
+    private func indicatorReading(in window: UIWindow) -> String {
+        guard let found = Self.indicatorSource(in: window), let edges = found.source.indicatorEdges(in: window) else {
+            return "ith=- ie=-"
+        }
+        let scroll = found.scroll
+        let id = ObjectIdentifier(scroll)
+        if meteredScroll != id {
+            meteredScroll = id
+            indicatorMeter = ScrollIndicatorEdgeMeter()
+        }
+        let probe = MobileKeyboardProbe()
+        if flashesIndicators {
+            let vi = scroll.verticalScrollIndicatorInsets
+            let state = [edges.chromeBottom, edges.composerTop, vi.top, vi.bottom, scroll.contentOffset.y,
+                         scroll.contentSize.height, scroll.bounds.height].map { ($0 * 2).rounded() / 2 }
+            if state != flashedState {
+                flashedState = state
+                scroll.flashScrollIndicators()
+            }
+        }
+        let frame = probe.onScreen(scroll, in: window)
+        let inset = scroll.adjustedContentInset
+        let y = scroll.contentOffset.y
+        let scrolls = scroll.contentSize.height + inset.top + inset.bottom > scroll.bounds.height + 1
+        let atTop = scrolls && abs(y + inset.top) <= 0.5
+        let atBottom = scrolls && abs(y - (scroll.contentSize.height + inset.bottom - scroll.bounds.height)) <= 0.5
+        var parts: [String] = []
+        if let thumb = Self.verticalIndicator(of: scroll) {
+            let rect = probe.onScreen(thumb, in: window)
+            let opacity = (thumb.layer.presentation() ?? thumb.layer).opacity
+            parts.append(String(format: "ith=%.2f,%.2f,%.2f", rect.minY, rect.maxY, opacity))
+            // Judged while it shows: a faded thumb is not laid out again until the next flash.
+            if scrolls, opacity > 0.01, rect.height > 1 {
+                indicatorMeter.add(time: CACurrentMediaTime() - start, thumbMinY: rect.minY, thumbMaxY: rect.maxY,
+                                   chromeBottom: edges.chromeBottom, composerTop: edges.composerTop,
+                                   atTop: atTop, atBottom: atBottom)
+            }
+        } else {
+            parts.append("ith=-")
+        }
+        let vi = scroll.verticalScrollIndicatorInsets
+        let safe = scroll.safeAreaInsets
+        parts.append(String(format: "ie=%.2f,%.2f iat=%@ ivi=%.2f,%.2f iaa=%d isa=%.1f,%.1f isf=%.2f,%.2f",
+                            edges.chromeBottom, edges.composerTop,
+                            !scrolls ? "short" : atBottom ? "bottom" : atTop ? "top" : "mid",
+                            vi.top, vi.bottom, scroll.automaticallyAdjustsScrollIndicatorInsets ? 1 : 0,
+                            safe.top, safe.bottom, frame.minY, frame.maxY))
+        return parts.joined(separator: " ")
+    }
+
+    /// The surface whose indicator the probe measures: the one whose scroll view shows the most of
+    /// itself in the window (a workspace's tab pages keep their neighbours laid out beside it).
+    static func indicatorSource(in window: UIWindow) -> (source: any ScrollIndicatorEdgesSource, scroll: UIScrollView)? {
+        var best: (source: any ScrollIndicatorEdgesSource, scroll: UIScrollView)?
+        var bestArea: CGFloat = 0
+        func walk(_ view: UIView) {
+            guard !view.isHidden, view.alpha > 0.01 else { return }
+            if let source = view.next as? any ScrollIndicatorEdgesSource, let scroll = source.indicatorScrollView,
+               scroll.window === window {
+                let visible = MobileKeyboardProbe().onScreen(scroll, in: window).intersection(window.bounds)
+                let area = visible.isNull ? 0 : visible.width * visible.height
+                if area > bestArea {
+                    best = (source, scroll)
+                    bestArea = area
+                }
+            }
+            for sub in view.subviews { walk(sub) }
+        }
+        walk(window)
+        return best
+    }
+
+    /// The vertical scroll indicator UIKit draws in `scroll` (a private subview, or one level down
+    /// in a container of UIKit's), nil when none.
+    static func verticalIndicator(of scroll: UIScrollView) -> UIView? {
+        func isVertical(_ view: UIView) -> Bool {
+            NSStringFromClass(type(of: view)).contains("ScrollIndicator") && view.bounds.height > view.bounds.width
+        }
+        if let direct = scroll.subviews.last(where: isVertical) { return direct }
+        for sub in scroll.subviews where !(sub is UICollectionViewCell) && NSStringFromClass(type(of: sub)).hasPrefix("_") {
+            if let nested = sub.subviews.last(where: isVertical) { return nested }
+        }
+        return nil
+    }
+
+    /// Chief's caret and the field it shows in, as drawn (ChiefComposerCaretUITests; Aziz,
+    /// 2026-12-06: "the cursor for the text I'm writing ... gets focused above the single line I'm
+    /// looking at outside visible bounds"). On screen, in points: `cr=<top>,<bottom>,<x>,<opacity>`
+    /// UIKit's drawn cursor (`cr=-` when it draws none; `crn=` cursor views in the window, `crk=` the
+    /// one's class and `crp=` its superview's), `crm=<top>,<bottom>,<x>` the caret rect
+    /// UIKit gives for the selection's end, `vis=<top>,<bottom>` the text's visible region (the text
+    /// view's bounds within the field's glass), `gl=<top>,<bottom>` the glass, then the text view's
+    /// `tvo=` content offset, `tvc=` content height, `tvh=` bounds height and `tvs=` scrolling, the
+    /// selection `sel=<location>,<length>`, the text's UTF-16 length `tl=`, the laid-out lines `ln=`
+    /// (the empty line after a final newline counts), `lp=<line height>,<leading>`, and
+    /// `cv=<top>,<bottom>` the composer the glass sits in and `cc=<top>,<bottom>` the view that holds
+    /// it. Only for a TextKit 1 field (Chief's): reading `layoutManager` turns a TextKit 2 view into
+    /// TextKit 1.
+    static func caretReading(_ field: UIView, in window: UIWindow) -> String {
+        guard let text = field as? UITextView, text.textLayoutManager == nil else { return "cr=- crm=-" }
+        let probe = MobileKeyboardProbe()
+        let visible = probe.onScreen(text, in: window)
+        var glass: UIView? = text.superview
+        while let current = glass, !(current is UIVisualEffectView) { glass = current.superview }
+        let glassRect = glass.map { probe.onScreen($0, in: window) } ?? visible
+        let shown = visible.intersection(glassRect)
+        var parts: [String] = []
+        // UIKit's cursor view, wherever its selection display put it in the window (the text view,
+        // or a container beside it): the one nearest the text view.
+        var cursors: [UIView] = []
+        func collect(_ view: UIView) {
+            if view.isHidden { return }
+            if NSStringFromClass(type(of: view)).localizedCaseInsensitiveContains("cursor"), view.bounds.width < 8, view.bounds.height > 4 {
+                cursors.append(view)
+                return
+            }
+            view.subviews.forEach(collect)
+        }
+        collect(window)
+        let cursor = cursors.first { $0.isDescendant(of: text) } ?? cursors.first { glass.map($0.isDescendant(of:)) ?? false }
+            ?? cursors.min { abs(probe.onScreen($0, in: window).midY - visible.midY) < abs(probe.onScreen($1, in: window).midY - visible.midY) }
+        if let cursor {
+            let rect = probe.onScreen(cursor, in: window)
+            let opacity = (cursor.layer.presentation() ?? cursor.layer).opacity
+            parts.append(String(format: "cr=%.2f,%.2f,%.2f,%.2f crn=%d crk=%@ crp=%@", rect.minY, rect.maxY, rect.minX, opacity, cursors.count,
+                                NSStringFromClass(type(of: cursor)), cursor.superview.map { NSStringFromClass(type(of: $0)) } ?? "-"))
+        } else {
+            parts.append("cr=- crn=0")
+        }
+        if let range = text.selectedTextRange {
+            let rect = Self.onScreen(text.caretRect(for: range.end), of: text, in: window)
+            parts.append(String(format: "crm=%.2f,%.2f,%.2f", rect.minY, rect.maxY, rect.minX))
+        } else {
+            parts.append("crm=-")
+        }
+        let manager = text.layoutManager
+        var lines = 0
+        manager.enumerateLineFragments(forGlyphRange: manager.glyphRange(for: text.textContainer)) { _, _, _, _, _ in lines += 1 }
+        if !manager.extraLineFragmentRect.isEmpty { lines += 1 }
+        let font = text.font ?? UIFont.preferredFont(forTextStyle: .body)
+        let selection = text.selectedRange
+        parts.append(String(format: "vis=%.2f,%.2f gl=%.2f,%.2f tvo=%.2f tvc=%.2f tvh=%.2f tvs=%d sel=%d,%d tl=%d ln=%d lp=%.3f,%.3f",
+                            shown.minY, shown.maxY, glassRect.minY, glassRect.maxY, text.contentOffset.y,
+                            text.contentSize.height, text.bounds.height, text.isScrollEnabled ? 1 : 0,
+                            selection.location, selection.length, (text.text as NSString?)?.length ?? 0, lines,
+                            font.lineHeight, font.leading))
+        let composer = glass?.superview
+        for (key, view) in [("cv", composer), ("cc", composer?.superview)] {
+            if let view {
+                let rect = probe.onScreen(view, in: window)
+                parts.append(String(format: "%@=%.2f,%.2f", key, rect.minY, rect.maxY))
+            } else {
+                parts.append("\(key)=-")
+            }
+        }
+        return parts.joined(separator: " ")
+    }
+
+    /// `rect` in `view`'s bounds, on screen as drawn (presentation layers, as `MobileKeyboardProbe`).
+    static func onScreen(_ rect: CGRect, of view: UIView, in window: UIWindow) -> CGRect {
+        var layer: CALayer? = view.layer
+        var result = rect
+        while let current = layer, current !== window.layer {
+            let drawn = current.presentation() ?? current
+            guard let superlayer = current.superlayer else { break }
+            result = drawn.convert(result, to: superlayer.presentation() ?? superlayer)
+            layer = superlayer
+        }
+        return result
     }
 
     /// The keyboard as drawn, window coordinates; nil when none is on screen.
@@ -314,27 +506,32 @@ final class KeyboardPinTrace: NSObject {
         return nil
     }
 
-    /// The chat surface on screen (`ChatBottomPinSource`): the one whose
-    /// transcript shows the most of itself in the window (a workspace's tab
-    /// pages keep their neighbours laid out beside the one shown).
+    /// The chat surface on screen (`ChatBottomPinSource`): the one holding the
+    /// composer field that has the keyboard, else the one whose transcript
+    /// shows the most of itself in the window (a workspace's tab pages keep
+    /// their neighbours laid out beside the one shown). A conversation under a
+    /// sheet shows more of itself than the sheet's own: the Chief tab's root
+    /// under New Message, whose conversation under To: is the one typed in.
     static func pinSource(in window: UIWindow) -> (source: any ChatBottomPinSource, transcript: UIScrollView, page: UIView)? {
-        var best: (source: any ChatBottomPinSource, transcript: UIScrollView, page: UIView)?
-        var bestArea: CGFloat = 0
+        var shown: [(source: any ChatBottomPinSource, transcript: UIScrollView, page: UIView, area: CGFloat)] = []
+        var typedIn: UIView?
         func walk(_ view: UIView) {
             guard !view.isHidden, view.alpha > 0.01 else { return }
             if let source = view.next as? any ChatBottomPinSource, let transcript = source.chatPinTranscript,
                transcript.window === window {
                 let visible = MobileKeyboardProbe().onScreen(transcript, in: window).intersection(window.bounds)
                 let area = visible.isNull ? 0 : visible.width * visible.height
-                if area > bestArea {
-                    best = (source, transcript, view)
-                    bestArea = area
-                }
+                if area > 0 { shown.append((source, transcript, view, area)) }
+            }
+            if typedIn == nil, view.isFirstResponder, let id = view.accessibilityIdentifier, fieldIDs.contains(id) {
+                typedIn = view
             }
             for sub in view.subviews { walk(sub) }
         }
         walk(window)
-        return best
+        let holding = typedIn.map { field in shown.filter { field.isDescendant(of: $0.page) } } ?? []
+        // The first of the largest, as the walk meets them.
+        return (holding.isEmpty ? shown : holding).max { $0.area < $1.area }.map { ($0.source, $0.transcript, $0.page) }
     }
 
     /// The newest row drawn in a transcript (the lowest visible cell of a collection view, else the

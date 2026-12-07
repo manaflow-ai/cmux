@@ -211,4 +211,49 @@ struct NativeNewTabSpareTests {
             }
         }
     }
+
+    @Test func nativeAdoptionsKeepMultipleKeysAndDropAllClearsThem() async throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        AppActions.bind(services)
+        services.windows.ordersWindowsIn = false
+        let directory = FileManager.default.temporaryDirectory.appending(path: "native-adoptions-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appending(path: "cmux.json")
+        try Data(#"{"tabs":{"nativeNewTabPage":true}}"#.utf8).write(to: url)
+        let settings = SettingsController(writer: TestSettingsWriter(), registry: services.registry, design: DesignSettings(), fileURL: url,
+                                          managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
+        await settings.reload()
+        services.settings = settings
+
+        let store = services.machines.local.store
+        let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-local","generation":"g1"}"#.utf8))
+        store.noteHandshake(identity)
+        store.connectionState = .connected(identity)
+        store.apply(snapshot: Self.tree())
+        let controller = try #require(services.windows.openWindow(workspaces: ["native-ws"], frame: CGRect(x: 200, y: 200, width: 1100, height: 720)))
+        defer {
+            controller.teardown()
+            controller.window?.close()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        for _ in 0..<200 where controller.workspaceContent?.panes.count != 1 { try await Task.sleep(for: .milliseconds(10)) }
+        let window = try #require(controller.window)
+        let pool = services.newTabSpares
+        pool.retarget(window)
+
+        pool.warmNative()
+        let first = try #require(pool.takeNative(for: "tab-a"))
+        pool.warmNative()
+        let second = try #require(pool.takeNative(for: "tab-b"))
+        #expect(first !== second)
+        #expect(pool.hasNativeAdoption("tab-a"), "second takeNative must not wipe an unclaimed earlier adoption")
+        #expect(pool.hasNativeAdoption("tab-b"))
+
+        pool.dropAll()
+        #expect(!pool.hasNativeAdoption("tab-a"))
+        #expect(!pool.hasNativeAdoption("tab-b"))
+        #expect(pool.claimNative("tab-a") == nil)
+        #expect(pool.claimNative("tab-b") == nil)
+    }
 }

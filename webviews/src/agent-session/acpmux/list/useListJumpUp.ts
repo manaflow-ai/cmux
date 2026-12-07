@@ -86,7 +86,7 @@ const settled = (idle: IdleTracker, _read: number, layout: Parameters<IdleTracke
 /// `latestShown`: Jump to latest shows, so Jump up waits. `toLatest`: Jump to latest's own move, for
 /// a way back that leads to the latest row. `left`: a jump takes the view from what held it (Find).
 export function useListJumpUp(
-  engine: ListEngine,
+  engine: Pick<ListEngine, "following" | "place" | "placeUnder" | "showsPoint" | "watch" | "scrollToRow">,
   scroller: React.RefObject<HTMLElement | null>,
   view: {
     rows: readonly AcpmuxRow[];

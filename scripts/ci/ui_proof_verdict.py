@@ -1005,7 +1005,10 @@ def look_failed(reason: str, pr: str | int = "N", again: bool = False) -> tuple[
     """The (state, description) of a look that could not run: failure, with its reason and the next step."""
     why = " ".join((reason or "no reason given").split())
     then = "one more look is queued" if again else LOOK_CMD.format(pr=pr)
-    return "failure", f"{LOOK_FAILED}: {why}; {then}"[:140]
+    # A look that could not run is no verdict on the PR. With one more look started, that look answers: the status
+    # stays pending (the land waits, the stale sweep bounds it at 6 h); the second look's own result run, which
+    # starts no third, posts the failure. Without one, nothing is coming and the failure stands.
+    return ("pending" if again else "failure"), f"{LOOK_FAILED}: {why}; {then}"[:140]
 
 
 def look_failed_unless_declared(body: str | None, reason: str, pr: str | int = "N",
