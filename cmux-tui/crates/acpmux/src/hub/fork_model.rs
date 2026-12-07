@@ -24,6 +24,23 @@ pub(super) struct OwnModel {
     pub heads: Vec<String>,
 }
 
+/// Checks an explicit fork `mode` against the parent's modes before making the fork, except on a
+/// `cloud-v2` fork whose model can switch agents (`apply_fork_start` checks against the target
+/// agent's refreshed modes after `start_on_model`).
+pub(super) fn check_parent_mode(
+    parent: &SessionMeta,
+    own_model: Option<&OwnModel>,
+    mode: &str,
+) -> Result<(), RpcError> {
+    if own_model.is_some()
+        && (parent.harness == crate::config::CLOUD_V2_PROFILE
+            || parent.family.as_deref() == Some(crate::config::CLOUD_V2_PROFILE))
+    {
+        return Ok(());
+    }
+    super::fork_subagent::check_mode(parent, mode)
+}
+
 /// `requested` as one of `listed` names it, or None when `listed` has models and none of
 /// them is it. Tried as written, then without a leading `HEAD/` of `heads` (`claude/haiku`
 /// is `haiku` on Claude Code), then as `HEAD/MODEL` of the first head (`big-pickle` is
