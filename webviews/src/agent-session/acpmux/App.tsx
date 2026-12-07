@@ -13101,6 +13101,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     forkPendingLine,
     composer,
     artifact,
+    artifactCovers,
     liveArtifact,
     artifactVersionList,
     setArtifact,
