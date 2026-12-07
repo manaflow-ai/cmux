@@ -41,14 +41,23 @@ extension CloudDaemon {
         case forgotten
     }
 
-    /// Carries this Mac's own gh login to machine `id` (Leo, 2026-11-25: "Convienient beats all. Just make good
-    /// ui for it so people flow."). Bounded by `deadline`: a start never waits on it longer.
-    /// nil, with nothing sent, when `on` is false (`cloud.useMyGitHubLogin` off).
-    /// `CMUX_GITHUB_LOGIN_SYNC=1` (RFD 0241): the bundled cmux decides (`sync-github-login`), `on` false too;
-    /// `policyOff` (an administrator's policy, not the person, turned it off) goes as `policy_off`.
+    /// Synchronizes this Mac's own `gh` login with machine `id` via RFD 0241 (`sync-github-login`),
+    /// enabled by default unless `CMUX_GITHUB_LOGIN_SYNC` is `0` or `false`.
+    /// Bounded by `deadline`: a start never waits on it longer.
+    /// `on` false sends `off` (or `policy_off` when `policyOff` is true) so previously carried logins
+    /// are actively forgotten when the user opts out or an administrator policy disables sharing.
     public func carryGitHubLogin(_ id: String, if on: Bool, policyOff: Bool = false, deadline: Duration = .seconds(25)) async -> GitHubLoginCarry? {
-        let sync = ProcessInfo.processInfo.environment["CMUX_GITHUB_LOGIN_SYNC"] == "1"
+        let sync = Self.gitHubLoginSyncEnabled()
         return on || sync ? await carryGitHubLogin(id, fields: sync ? ["op": "sync-github-login", "setting": Self.gitHubLoginSetting(on: on, policyOff: policyOff)] : ["op": "use-github-login"], deadline: deadline) : nil
+    }
+
+    /// Whether RFD 0241 `sync-github-login` lifecycle management is enabled: on by default unless
+    /// `CMUX_GITHUB_LOGIN_SYNC` is explicitly `0` or `false`.
+    static func gitHubLoginSyncEnabled(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        guard let raw = environment["CMUX_GITHUB_LOGIN_SYNC"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
+            return true
+        }
+        return raw != "0" && raw != "false"
     }
 
     /// The `setting` field of `sync-github-login`: `on`, `off` (the person's), or `policy_off`.

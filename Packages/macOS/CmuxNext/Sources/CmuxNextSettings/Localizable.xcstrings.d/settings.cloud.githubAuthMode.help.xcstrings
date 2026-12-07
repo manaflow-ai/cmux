@@ -1,0 +1,66 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.cloud.githubAuthMode.help" : {
+      "comment" : "Settings > Cloud: explanation of Cloud GitHub Auth Mode.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كيفية مصادقة أجهزة Cloud مع GitHub: تطبيق cmux GitHub أو تسجيل دخول GitHub CLI المحلي كخيار احتياطي أو بدون مصادقة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie sich Cloud-Maschinen bei GitHub authentifizieren: über die cmux GitHub-App, deinen lokalen GitHub-CLI-Login als Fallback oder gar nicht."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How Cloud machines authenticate with GitHub: the cmux GitHub App, your local GitHub CLI login as a fallback, or none."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cómo se autentican las máquinas de Cloud con GitHub: la aplicación GitHub de cmux, tu inicio de sesión local de GitHub CLI como respaldo o ninguno."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comment les machines Cloud s’authentifient auprès de GitHub : l’application GitHub cmux, votre connexion locale GitHub CLI en secours ou aucune."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud マシンが GitHub に認証する方法を選択します：cmux GitHub アプリ、フォールバックとしてのローカル GitHub CLI ログイン、またはなし。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 머신이 GitHub에 인증하는 방식입니다: cmux GitHub 앱, 폴백으로 로컬 GitHub CLI 로그인 또는 사용 안 함."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 机器向 GitHub 认证的方式：使用 cmux GitHub 应用、将本地 GitHub CLI 登录作为回退，或不使用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 機器向 GitHub 驗證的方式：使用 cmux GitHub 應用程式、將本機 GitHub CLI 登入作為備援，或不使用。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
