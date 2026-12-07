@@ -183,6 +183,8 @@ const REBUILT_TABLES: [&str; 8] = [
     "journal_segment_reducer_records",
     "journal_segment_reducer_packs",
     "journal_subject_index",
+    // Derived from the subject rows the build writes (`subject_zones.rs`).
+    "journal_subject_zones",
     "journal_event_index",
     "journal_pruned_ranges",
 ];

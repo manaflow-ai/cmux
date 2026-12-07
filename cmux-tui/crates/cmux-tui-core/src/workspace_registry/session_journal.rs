@@ -284,8 +284,6 @@ pub(crate) fn create_session_journal_schema(transaction: &Transaction<'_>) -> an
            id TEXT NOT NULL,
            PRIMARY KEY(sequence, kind, id)
          ) WITHOUT ROWID;
-         CREATE INDEX IF NOT EXISTS journal_subject_index_by_subject_sequence
-           ON journal_subject_index(kind, id, sequence);
          CREATE TABLE IF NOT EXISTS journal_event_index (
            event_id TEXT PRIMARY KEY NOT NULL,
            sequence INTEGER UNIQUE NOT NULL CHECK(sequence > 0),
@@ -312,11 +310,6 @@ pub(crate) fn create_session_journal_schema(transaction: &Transaction<'_>) -> an
            BEFORE DELETE ON session_journal
          BEGIN
            SELECT RAISE(ABORT, 'session journal is append-only');
-         END;
-         CREATE TRIGGER IF NOT EXISTS journal_subject_index_reject_update
-           BEFORE UPDATE ON journal_subject_index
-         BEGIN
-           SELECT RAISE(ABORT, 'journal subject index is append-only');
          END;
          CREATE TRIGGER IF NOT EXISTS journal_subject_index_reject_delete
            BEFORE DELETE ON journal_subject_index
@@ -350,6 +343,7 @@ pub(crate) fn create_session_journal_schema(transaction: &Transaction<'_>) -> an
                  AND json_type(subject.value, '$.id') = 'text';",
         )?;
     }
+    subject_zones::settle_subject_zones(transaction)?;
     ensure_session_journal_content_schema(transaction)?;
     ensure_journal_event_index_schema(transaction)?;
     transaction.execute_batch(output_cleanup::PRUNED_RANGES_SCHEMA)?;
@@ -926,6 +920,7 @@ pub(crate) fn append_journal_record(
          FROM json_each(?2)",
         )?
         .execute(params![sequence, subjects_json])?;
+    subject_zones::insert_subject_zones(transaction, sequence, &subjects_json)?;
     u64::try_from(sequence).context("journal sequence is negative")
 }
 
@@ -1642,37 +1637,15 @@ fn query_session_journal_after_subjects(
         "cursor.invalid: journal sequence {sequence} is ahead of {head_sequence}"
     );
     let requested_json = canonical_json(&serde_json::to_value(subjects)?)?;
-    let mut statement = connection.prepare_cached(
-        "SELECT DISTINCT indexed.sequence
-         FROM json_each(?1) AS requested
-         JOIN journal_subject_index AS indexed
-           INDEXED BY journal_subject_index_by_subject_sequence
-           ON indexed.kind = json_extract(requested.value, '$.kind')
-          AND indexed.id = json_extract(requested.value, '$.id')
-         WHERE indexed.sequence > ?2
-         ORDER BY indexed.sequence ASC
-         LIMIT ?3",
-    )?;
-    let sequences = statement
-        .query_map(
-            params![
-                requested_json,
-                i64::try_from(sequence).context("journal sequence exceeds SQLite range")?,
-                i64::try_from(limit).context("journal page limit exceeds SQLite range")?,
-            ],
-            |row| row.get::<_, i64>(0),
-        )?
-        .map(|row| {
-            u64::try_from(row?).map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    0,
-                    rusqlite::types::Type::Integer,
-                    Box::new(error),
-                )
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(statement);
+    let sequences = subject_zones::subject_sequences_after(
+        connection,
+        &requested_json,
+        i64::try_from(sequence).context("journal sequence exceeds SQLite range")?,
+        i64::try_from(limit).context("journal page limit exceeds SQLite range")?,
+    )?
+    .into_iter()
+    .map(|sequence| u64::try_from(sequence).context("journal sequence is negative"))
+    .collect::<anyhow::Result<Vec<_>>>()?;
     let records = query_session_journal_sequences(connection, &sequences)?;
     let scanned_through = if sequences.len() == limit {
         sequences.last().copied().unwrap_or(sequence)
@@ -2183,6 +2156,7 @@ pub(crate) mod kind_read_tests;
 mod live_terminal;
 pub(crate) mod reducer_records;
 pub(crate) mod resource_record;
+pub(crate) mod subject_zones;
 use digest_reader::DigestReader;
 pub(crate) use resource_record::{append_resource_journal_record, journal_resource_record};
 #[cfg(test)]

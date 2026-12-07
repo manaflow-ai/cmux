@@ -242,6 +242,7 @@ fn migrate_resource_api_frontend_projection_envelopes(
 const JOURNAL_HISTORY_TABLES: [&str; 9] = [
     "session_journal",
     "journal_subject_index",
+    "journal_subject_zones",
     "journal_event_index",
     "journal_segments",
     "journal_checkpoints",

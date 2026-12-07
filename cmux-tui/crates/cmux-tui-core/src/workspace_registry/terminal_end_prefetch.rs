@@ -6,8 +6,9 @@
 //! anyone (`terminal.adopt_hosts`, 0.8-1.5 s for 462 terminals on a 41.6 GB
 //! registry). 60% of that was cold page reads: each end appends a journal
 //! record whose subjects (the terminal, its tabs, panes, screens and
-//! workspaces) go into `journal_subject_index_by_subject_sequence`, keyed by
-//! random public ids, so every insert lands on a leaf no earlier step read.
+//! workspaces) are looked up in `journal_subject_zones` (and, in a registry
+//! that still has an older build's index, written to it), keyed by random
+//! public ids, so each one lands on a leaf no earlier step read.
 //!
 //! A background thread started right after the registry opens reads those
 //! leaves on read-only connections of its own, in parallel, while restore
@@ -67,23 +68,30 @@ pub(crate) fn terminal_end_prefetch_keys(
     Ok(keys)
 }
 
-/// The probe of one key: it reads the leaf the key's next insert lands on.
-const SUBJECT_PROBE: &str = "SELECT sequence FROM journal_subject_index WHERE kind = ?1 AND id = ?2
-     ORDER BY sequence DESC LIMIT 1";
+use super::session_journal::subject_zones::{LEGACY_INDEX_PROBE, ZONE_PROBE, legacy_index_exists};
+
 const EVENT_PROBE: &str = "SELECT revision FROM terminal_events WHERE terminal_id = ?1
      ORDER BY revision DESC LIMIT 1";
 
 /// Read every key of `shard` on `connection`, two prepared statements.
 fn probe_all(connection: &Connection, shard: &[PrefetchKey]) -> anyhow::Result<()> {
-    let mut subjects = connection.prepare(SUBJECT_PROBE)?;
+    let mut subjects = connection.prepare(ZONE_PROBE)?;
+    // The leaf of an older build's index, while the registry has it: each append still writes it.
+    let mut legacy = if legacy_index_exists(connection)? {
+        Some(connection.prepare(LEGACY_INDEX_PROBE)?)
+    } else {
+        None
+    };
     let mut events = connection.prepare(EVENT_PROBE)?;
     for (kind, id) in shard {
-        let mut rows = if kind == "terminal_events" {
-            events.query([id])?
-        } else {
-            subjects.query([kind, id])?
-        };
-        let _ = rows.next()?;
+        if kind == "terminal_events" {
+            let _ = events.query([id])?.next()?;
+            continue;
+        }
+        let _ = subjects.query([kind, id])?.next()?;
+        if let Some(legacy) = legacy.as_mut() {
+            let _ = legacy.query([kind, id])?.next()?;
+        }
     }
     Ok(())
 }
