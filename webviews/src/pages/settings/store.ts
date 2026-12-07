@@ -394,10 +394,7 @@ export class SettingsStore {
       this.listen("cmux.settings.devices.changed", (devices) =>
         this.queryClient.setQueryData(settingsKeys.devices, devices),
       ),
-      this.listen("cmux.settings.models.changed", (models) => {
-        if (models.personal.available) this.modelsRead(true);
-        this.queryClient.setQueryData(settingsKeys.models, models);
-      }),
+      this.listen("cmux.settings.models.changed", (models) => this.modelsPushed(models)),
       // Extension installed, removed or saved (hot reload): Extensions re-reads.
       this.listen("cmux.settings.extensions.changed", () => {
         for (const listener of this.extensionListeners) listener();
@@ -2094,6 +2091,26 @@ export class SettingsStore {
     } catch {
       // A host without this stream: the page still works, it only misses live updates.
     }
+  }
+
+  /** A pushed Models state. The host pushes the card's state on any change of it (a Cloud runner's
+   * link, the team's keys), and before the card's first acpmux read that state says unavailable
+   * without having asked (cmux#74437). Such a push never stands in for a read: seeded into the
+   * cache, it made the section's `ensureQueryData` skip the read, so the card showed its error until
+   * Try again. A later unavailable push re-reads quietly, as an unavailable read does. */
+  private modelsPushed(models: ModelsState): void {
+    if (models.personal.available) {
+      this.modelsRead(true);
+      this.queryClient.setQueryData(settingsKeys.models, models);
+      return;
+    }
+    const state = this.queryClient.getQueryState<ModelsData>(settingsKeys.models);
+    // Never read: the section's own read asks the host when it opens.
+    if (state?.data === undefined) return;
+    // A read in flight or a re-read already scheduled answers for this push. The re-read is scheduled
+    // before the write, so the page the write redraws already draws it as loading, not as the error.
+    if (state.fetchStatus !== "fetching" && this.modelsRetryTimer === undefined) this.modelsRead(false);
+    this.queryClient.setQueryData(settingsKeys.models, models);
   }
 
   /** One Models read's outcome: an available one ends the re-reads; an unavailable one schedules

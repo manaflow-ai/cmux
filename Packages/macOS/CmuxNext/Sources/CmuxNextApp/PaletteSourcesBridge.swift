@@ -157,7 +157,8 @@ enum PaletteSourcesBridge {
             let subagents = ChiefSubagentIDs.live
             let closing = TabSearchFactsBuilder.closing(services), resolver = TabTitleResolver(services: services)
             let lastActive = TabSearchFactsBuilder.lastActive(services)
-            return services.machines.allWorkspaces.map { workspace, daemon in // another machine's rows name it
+            let windows = services.windows
+            return services.machines.allWorkspaces.filter { !windows.isOfOtherInstance($0.0.id) }.map { workspace, daemon in // another machine's rows name it; a separate window's are its own
                 let tabs = workspace.screens.flatMap(\.panes).flatMap(\.tabs)
                 // A lone tab is its workspace (Go to Workspace lists no row of its own): its words find this row.
                 let live = tabs.filter { !closing.contains($0.id) }, lone = live.count == 1 && !HomeRules.isHome(workspace) ? live.first : nil
@@ -217,7 +218,8 @@ enum PaletteSourcesBridge {
             let selected = services.windows.active?.focusedPane?.selectedTab?.id
             // The strip's title rule: an agent chat by its chat, never its record's `about:blank`.
             var titles = TabTitleResolver(services: services)
-            return services.machines.allWorkspaces.map(\.0).flatMap { workspace in
+            let windows = services.windows
+            return services.machines.allWorkspaces.map(\.0).filter { !windows.isOfOtherInstance($0.id) }.flatMap { workspace in // a separate window's are its own
                 titles.workspaceName = AgentChatTabTitle.workspaceName(workspace)
                 return workspace.screens.flatMap(\.panes).flatMap(\.tabs).map { tab in
                     PaletteTab(id: tab.id, title: titles.title(tab),
