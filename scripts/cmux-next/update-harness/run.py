@@ -599,7 +599,7 @@ def main():
     ap.add_argument("--sessions", action="store_true",
                     help="run a terminal counter and an agent turn across the update and check they survive")
     ap.add_argument("--agent-count", type=int, default=1, help="active FIFO-gated turns with --sessions (default: 1)")
-    ap.add_argument("--terminal-count", type=int, default=1, help="running counters with --sessions (default: 1)")
+    ap.add_argument("--terminal-count", type=int, default=1, help="running counters with --sessions (1 to 64, default: 1)")
     ap.add_argument("--v2-app", help="update to this build instead of a copy of --app (an old build to a new one); "
                                      "the two builds' daemons differ, so the update takes the real daemon handoff")
     ap.add_argument("--unplaced-count", type=int, default=0,
@@ -679,8 +679,11 @@ def main():
                          "download-error (the archive is missing) -> the check failed card and the failure sheet "
                          "content with Download Manually")
     a = ap.parse_args()
-    if not 1 <= a.agent_count <= 32 or not 1 <= a.terminal_count <= 32:
-        ap.error("session counts must be between 1 and 32")
+    if not 1 <= a.agent_count <= 32:
+        ap.error("--agent-count takes 1 to 32")
+    # Up to 64 terminals: an update must keep a heavy session (50+ terminals) on one holder.
+    if not 1 <= a.terminal_count <= 64:
+        ap.error("--terminal-count takes 1 to 64")
     if not a.sessions and (a.agent_count != 1 or a.terminal_count != 1 or a.unplaced_count):
         ap.error("session counts need --sessions")
     if not 0 <= a.unplaced_count <= 32:
