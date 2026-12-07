@@ -1013,13 +1013,13 @@ async fn git_untracked_file_patch(git: &SessionGit, path: String, budget: u64) -
             "/dev/null",
         ])
         .arg(path);
-    let mut patch = Vec::new();
+    let mut output = Vec::new();
     let mut bytes_written = 0;
     // `--no-index` exits 1 when the files differ, which an added file always does.
-    stream_git_stdout(command, &[0, 1], &mut patch, &mut bytes_written, budget)
+    stream_git_stdout(command, &[0, 1], &mut output, &mut bytes_written, budget)
         .await
         .ok()?;
-    Some(patch)
+    Some(output)
 }
 
 /// Untracked, non-ignored paths relative to `repo`, bounded so a huge
