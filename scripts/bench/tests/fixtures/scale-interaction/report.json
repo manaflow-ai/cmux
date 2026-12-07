@@ -1,0 +1,3108 @@
+{
+ "app": "/tmp/bench/apps/cmux DEV scalebench.app",
+ "churn_lanes": 50,
+ "fixture": {
+  "chiefs": 5,
+  "lanes": 50,
+  "local_host": "install:mac-00000000-0000-0000-0000-000000000000",
+  "owned": 50,
+  "workspaces": 63
+ },
+ "fixture_lanes": {
+  "chiefs": 5,
+  "lanes": 50,
+  "local_host": "install:mac-00000000-0000-0000-0000-000000000000",
+  "owned": 0,
+  "workspaces": 13
+ },
+ "host": "bench-mac",
+ "host_memory": {
+  "light": {
+   "free_percent": 74,
+   "swap": "total = 4096.00M used = 2609.88M"
+  },
+  "scale": {
+   "free_percent": 74,
+   "swap": "total = 4096.00M used = 2609.88M"
+  }
+ },
+ "measured": {
+  "seconds": 10.2,
+  "shown": {
+   "grid": {
+    "focused_as": "pane_9598e7bc585fb2df978cac1cb6ef9a68",
+    "pane": "pane_9598e7bc585fb2df978cac1cb6ef9a68",
+    "panes": 14,
+    "shown_as": "a22edd7f-a7b8-4351-8db4-64f0e55faea6",
+    "workspace": "ws_d41c63fe57a2b7d7afd4f4910a9e8978"
+   },
+   "strip": {
+    "focused_as": "pane_12efa6a1f51d1e19ab345d01b2a05177",
+    "pane": "pane_12efa6a1f51d1e19ab345d01b2a05177",
+    "panes": 6,
+    "shown_as": "da6d6661-9105-4fa1-9b1d-a024ca1b5404",
+    "workspace": "ws_d53250fcd0e62596ed26435d35a44287"
+   }
+  }
+ },
+ "phases": {
+  "light": {
+   "browser_switch": {
+    "contention": 1.01,
+    "frames": {
+     "frames": 214,
+     "main_max_ms": 43.38545832433738,
+     "main_over_8_3_ms": 14,
+     "main_p50_ms": 0.21554165869019926,
+     "main_p95_ms": 9.415958309546113,
+     "main_total_ms": 313.232040964067,
+     "max_ms": 47.79766665888019,
+     "missed": 6,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 6,
+      "presented_late": 0
+     },
+     "over_16_7_ms": 5,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 8.333291683811694,
+     "p99_ms": 42.73141664452851,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "chromium": {
+      "apply_ms": {
+       "max": 19.94,
+       "missed": 0,
+       "n": 4,
+       "p50": 17.98,
+       "p95": 19.94
+      },
+      "commit_end_ms": {
+       "max": 29.99,
+       "missed": 0,
+       "n": 4,
+       "p50": 27.31,
+       "p95": 29.99
+      },
+      "commit_ms": {
+       "max": 29.46,
+       "missed": 0,
+       "n": 4,
+       "p50": 26.87,
+       "p95": 29.46
+      },
+      "input_ms": {
+       "max": 1.03,
+       "missed": 0,
+       "n": 4,
+       "p50": 0.96,
+       "p95": 1.03
+      },
+      "late_end_vsyncs": {
+       "max": 0,
+       "missed": 0,
+       "n": 4,
+       "p50": 0,
+       "p95": 0
+      },
+      "late_vsyncs": {
+       "max": 0,
+       "missed": 0,
+       "n": 4,
+       "p50": 0,
+       "p95": 0
+      },
+      "n": 4
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "apply_ms": 17.58379166130908,
+      "commit_end_ms": 27.309458324452862,
+      "commit_ms": 26.871874986682087,
+      "input_ms": 1.027666701702401,
+      "late_end_vsyncs": 0,
+      "late_vsyncs": 0,
+      "op": "chromium"
+     },
+     {
+      "apply_ms": 17.981041659368202,
+      "commit_end_ms": 25.873041682643816,
+      "commit_ms": 25.405791675439104,
+      "input_ms": 0.9637916809879243,
+      "late_end_vsyncs": 0,
+      "late_vsyncs": 0,
+      "op": "chromium"
+     }
+    ],
+    "seconds": 1.95,
+    "stalls": {
+     "count": 1,
+     "frames": [
+      [
+       "CmuxNextApp partial apply forwarder for closure #1 @Swift.MainActor @Sendable () -> () in CmuxNextControl.ContentPresentationScheduler.(present in _CC17E0B86CC6",
+       35.0,
+       1
+      ],
+      [
+       "CmuxNextApp static CmuxNextApp.BenchSpans.measure<A>(Swift.String, () throws -> A) throws -> A",
+       35.0,
+       1
+      ]
+     ],
+     "frames_over_8_3ms": 15,
+     "max_gap_ms": 35.0,
+     "max_ms": 35.0,
+     "recorded": 1,
+     "threshold_ms": 33,
+     "total_ms": 35.0,
+     "worst": [
+      {
+       "cpu_ms": 33.3,
+       "duration_ms": 35.0,
+       "frames": [
+        "libsystem_pthread.dylib pthread_mutex_unlock",
+        "Chromium Embedded Framework cef_zip_reader_create",
+        "Chromium Embedded Framework cef_zip_reader_create"
+       ],
+       "task": null
+      }
+     ]
+    }
+   },
+   "column_focus": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 707,
+     "main_max_ms": 16.25341665931046,
+     "main_over_8_3_ms": 25,
+     "main_p50_ms": 2.9986666631884873,
+     "main_p95_ms": 7.088624988682568,
+     "main_total_ms": 2112.838833447313,
+     "max_ms": 16.70295832445845,
+     "missed": 9,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 9,
+      "presented_late": 0
+     },
+     "over_16_7_ms": 1,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 8.333291683811694,
+     "p99_ms": 16.666583309415728,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "run": {
+      "apply_ms": {
+       "max": 1.06,
+       "missed": 0,
+       "n": 20,
+       "p50": 0.67,
+       "p95": 0.94
+      },
+      "commit_end_ms": {
+       "max": 16.59,
+       "missed": 0,
+       "n": 20,
+       "p50": 9.79,
+       "p95": 16.02
+      },
+      "commit_ms": {
+       "max": 15.24,
+       "missed": 0,
+       "n": 20,
+       "p50": 8.71,
+       "p95": 14.78
+      },
+      "late_end_vsyncs": {
+       "max": 1,
+       "missed": 0,
+       "n": 20,
+       "p50": 0,
+       "p95": 1
+      },
+      "late_vsyncs": {
+       "max": 1,
+       "missed": 0,
+       "n": 20,
+       "p50": 0,
+       "p95": 1
+      },
+      "n": 20,
+      "settled_ms": {
+       "max": 1.05,
+       "missed": 0,
+       "n": 20,
+       "p50": 0.67,
+       "p95": 0.94
+      }
+     }
+    },
+    "panes_after": 6,
+    "rows": [
+     {
+      "apply_ms": 0.8864166447892785,
+      "commit_end_ms": 16.589374979957938,
+      "commit_ms": 14.778874989133328,
+      "late_end_vsyncs": 1,
+      "late_vsyncs": 1,
+      "op": "run",
+      "settled_ms": 0.8792916487436742
+     },
+     {
+      "apply_ms": 0.8840416558086872,
+      "commit_end_ms": 13.464749994454905,
+      "commit_ms": 12.532833323348314,
+      "late_end_vsyncs": 0,
+      "late_vsyncs": 0,
+      "op": "run",
+      "settled_ms": 0.8795000030659139
+     }
+    ],
+    "seconds": 5.98,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 13,
+     "max_gap_ms": 15.9,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "idle": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 698,
+     "main_max_ms": 1.6100833308883011,
+     "main_over_8_3_ms": 0,
+     "main_p50_ms": 0.1914583262987435,
+     "main_p95_ms": 0.42804170516319573,
+     "main_total_ms": 159.10083314520307,
+     "max_ms": 8.333291683811694,
+     "missed": 0,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 0,
+      "presented_late": 0
+     },
+     "over_16_7_ms": 0,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 8.333291683811694,
+     "p99_ms": 8.333291683811694,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {},
+    "panes_after": 14,
+    "rows": [],
+    "seconds": 5.82,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 0,
+     "max_gap_ms": 0.8,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "new_column": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 434,
+     "main_max_ms": 24.696458305697888,
+     "main_over_8_3_ms": 21,
+     "main_p50_ms": 0.7227499736472964,
+     "main_p95_ms": 7.831791677745059,
+     "main_total_ms": 754.4571257312782,
+     "max_ms": 30.598374985856935,
+     "missed": 15,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 14,
+      "presented_late": 1
+     },
+     "over_16_7_ms": 6,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 8.333291683811694,
+     "p99_ms": 19.40137500059791,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "close_column": {
+      "call_ms": {
+       "max": 10.07,
+       "missed": 0,
+       "n": 2,
+       "p50": 4.71,
+       "p95": 10.07
+      },
+      "n": 2,
+      "state_ms": {
+       "max": 22.28,
+       "missed": 0,
+       "n": 2,
+       "p50": 10.49,
+       "p95": 22.28
+      }
+     },
+     "new_column": {
+      "call_ms": {
+       "max": 60.55,
+       "missed": 0,
+       "n": 2,
+       "p50": 58.0,
+       "p95": 60.55
+      },
+      "n": 2,
+      "state_ms": {
+       "max": 66.36,
+       "missed": 0,
+       "n": 2,
+       "p50": 61.0,
+       "p95": 66.36
+      }
+     }
+    },
+    "panes_after": 6,
+    "rows": [
+     {
+      "call_ms": 58.0,
+      "op": "new_column",
+      "state_ms": 61.0
+     },
+     {
+      "call_ms": 10.07,
+      "op": "close_column",
+      "state_ms": 22.28
+     }
+    ],
+    "seconds": 3.81,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 11,
+     "max_gap_ms": 20.0,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "new_workspace": {
+    "contention": 1.01,
+    "frames": {
+     "frames": 233,
+     "main_max_ms": 41.92524997051805,
+     "main_over_8_3_ms": 20,
+     "main_p50_ms": 0.2310833369847387,
+     "main_p95_ms": 14.65095832827501,
+     "main_total_ms": 500.29437470948324,
+     "max_ms": 41.83033332810737,
+     "missed": 16,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 14,
+      "presented_late": 2
+     },
+     "over_16_7_ms": 12,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 16.66658333851956,
+     "p99_ms": 32.85108334966935,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "new": {
+      "chrome_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "committed_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "confirmed_ms": {
+       "max": 118.43,
+       "missed": 0,
+       "n": 2,
+       "p50": 109.08,
+       "p95": 118.43
+      },
+      "frames_to_visible": {
+       "max": 6,
+       "missed": 0,
+       "n": 2,
+       "p50": 2,
+       "p95": 6
+      },
+      "key_ms": {
+       "max": 15.87,
+       "missed": 0,
+       "n": 2,
+       "p50": 4.61,
+       "p95": 15.87
+      },
+      "n": 2,
+      "page_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "visible_ms": {
+       "max": 42.15,
+       "missed": 0,
+       "n": 2,
+       "p50": 13.02,
+       "p95": 42.15
+      }
+     }
+    },
+    "panes_after": 1,
+    "rows": [
+     {
+      "chrome_ms": null,
+      "committed_ms": null,
+      "confirmed_ms": 118.426583,
+      "frames_to_visible": 6,
+      "key_ms": 15.870291,
+      "op": "new",
+      "page_ms": null,
+      "visible_ms": 42.145583
+     },
+     {
+      "chrome_ms": null,
+      "committed_ms": null,
+      "confirmed_ms": 109.083625,
+      "frames_to_visible": 2,
+      "key_ms": 4.606833,
+      "op": "new",
+      "page_ms": null,
+      "visible_ms": 13.015333
+     }
+    ],
+    "seconds": 2.26,
+    "stalls": {
+     "count": 1,
+     "frames": [
+      [
+       "CmuxNextApp CmuxNextApp.WorkspaceContentController.panePresenceDidChange(_: CmuxNextLayout.LayoutIdentifier<CmuxNextLayout.LayoutTag.Pane>, presence: CmuxNextLa",
+       41.1,
+       1
+      ],
+      [
+       "CmuxNextApp CmuxNextApp.WindowRootView.(withdraw in _995CFBEC307CC0680116324503AD20E4)(__C.NSView) -> ()",
+       41.1,
+       1
+      ]
+     ],
+     "frames_over_8_3ms": 16,
+     "max_gap_ms": 41.1,
+     "max_ms": 41.1,
+     "recorded": 1,
+     "threshold_ms": 33,
+     "total_ms": 41.1,
+     "worst": [
+      {
+       "cpu_ms": 39.7,
+       "duration_ms": 41.1,
+       "frames": [
+        "CmuxNextApp partial apply forwarder for closure #1 ((key: CmuxNextTabs.AgentTabKey, value: A)) -> (key: CmuxNextTabs.AgentTabKey, value: A) in CmuxNextTabs.Agen",
+        "CmuxNextApp (extension in Swift):Swift.Collection.map<A, B where B1: Swift.Error>((A.Element) throws(B1) -> A1) throws(B1) -> Swift.Array<A1>",
+        "CmuxNextApp CmuxNextTabs.AgentTabMap.entries.getter : Swift.Array<(key: CmuxNextTabs.AgentTabKey, value: A)>"
+       ],
+       "task": null
+      }
+     ]
+    }
+   },
+   "pane_focus": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 217,
+     "main_max_ms": 12.874833366367966,
+     "main_over_8_3_ms": 4,
+     "main_p50_ms": 0.19212497863918543,
+     "main_p95_ms": 4.576791718136519,
+     "main_total_ms": 186.25366620835848,
+     "max_ms": 16.66658333851956,
+     "missed": 4,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 4,
+      "presented_late": 0
+     },
+     "over_16_7_ms": 0,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 8.333291683811694,
+     "p99_ms": 16.66658333851956,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "run": {
+      "apply_ms": {
+       "max": 1.23,
+       "missed": 0,
+       "n": 3,
+       "p50": 0.64,
+       "p95": 1.23
+      },
+      "commit_end_ms": {
+       "max": 11.63,
+       "missed": 0,
+       "n": 3,
+       "p50": 7.76,
+       "p95": 11.63
+      },
+      "commit_ms": {
+       "max": 11.31,
+       "missed": 0,
+       "n": 3,
+       "p50": 6.82,
+       "p95": 11.31
+      },
+      "late_end_vsyncs": {
+       "max": 0,
+       "missed": 0,
+       "n": 3,
+       "p50": 0,
+       "p95": 0
+      },
+      "late_vsyncs": {
+       "max": 0,
+       "missed": 0,
+       "n": 3,
+       "p50": 0,
+       "p95": 0
+      },
+      "n": 3,
+      "settled_ms": {
+       "max": 1.23,
+       "missed": 0,
+       "n": 3,
+       "p50": 0.64,
+       "p95": 1.23
+      }
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "apply_ms": 1.2302083487156779,
+      "commit_end_ms": 11.628083331743255,
+      "commit_ms": 11.306083353701979,
+      "late_end_vsyncs": 0,
+      "late_vsyncs": 0,
+      "op": "run",
+      "settled_ms": 1.2260000221431255
+     },
+     {
+      "apply_ms": 0.5906250153202564,
+      "commit_end_ms": 7.760416658129543,
+      "commit_ms": 6.820416660048068,
+      "late_end_vsyncs": 0,
+      "late_vsyncs": 0,
+      "op": "run",
+      "settled_ms": 0.5882916739210486
+     }
+    ],
+    "seconds": 1.85,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 1,
+     "max_gap_ms": 12.4,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "sidebar_scroll": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 503,
+     "main_max_ms": 2.4362916592508554,
+     "main_over_8_3_ms": 0,
+     "main_p50_ms": 0.20570831838995218,
+     "main_p95_ms": 0.8444583509117365,
+     "main_total_ms": 160.90808348963037,
+     "max_ms": 8.333291683811694,
+     "missed": 0,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 0,
+      "presented_late": 0
+     },
+     "over_16_7_ms": 0,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 8.333291683811694,
+     "p99_ms": 8.333291683811694,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {},
+    "panes_after": 14,
+    "rows": [],
+    "seconds": 4.2,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 0,
+     "max_gap_ms": 0.9,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "split_down": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 383,
+     "main_max_ms": 55.20858330419287,
+     "main_over_8_3_ms": 14,
+     "main_p50_ms": 0.28274997021071613,
+     "main_p95_ms": 6.9523749116342515,
+     "main_total_ms": 621.3496655109338,
+     "max_ms": 41.66645833174698,
+     "missed": 14,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 12,
+      "presented_late": 2
+     },
+     "over_16_7_ms": 10,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 8.333291683811694,
+     "p99_ms": 26.184041664237157,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "close_pane": {
+      "call_ms": {
+       "max": 17.83,
+       "missed": 0,
+       "n": 2,
+       "p50": 16.25,
+       "p95": 17.83
+      },
+      "n": 2,
+      "state_ms": {
+       "max": 33.89,
+       "missed": 0,
+       "n": 2,
+       "p50": 33.89,
+       "p95": 33.89
+      }
+     },
+     "split": {
+      "chrome_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "committed_ms": {
+       "max": 42.64,
+       "missed": 1,
+       "n": 2,
+       "p50": 42.64,
+       "p95": 42.64
+      },
+      "confirmed_ms": {
+       "max": 75.25,
+       "missed": 0,
+       "n": 2,
+       "p50": 68.0,
+       "p95": 75.25
+      },
+      "frames_to_visible": {
+       "max": 7,
+       "missed": 0,
+       "n": 2,
+       "p50": 5,
+       "p95": 7
+      },
+      "key_ms": {
+       "max": 17.26,
+       "missed": 0,
+       "n": 2,
+       "p50": 14.69,
+       "p95": 17.26
+      },
+      "n": 2,
+      "page_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "visible_ms": {
+       "max": 54.9,
+       "missed": 0,
+       "n": 2,
+       "p50": 39.88,
+       "p95": 54.9
+      }
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "chrome_ms": null,
+      "committed_ms": null,
+      "confirmed_ms": 75.247125,
+      "frames_to_visible": 5,
+      "key_ms": 14.69075,
+      "op": "split",
+      "page_ms": null,
+      "visible_ms": 39.879709
+     },
+     {
+      "call_ms": 16.25,
+      "op": "close_pane",
+      "state_ms": 33.89
+     }
+    ],
+    "seconds": 3.47,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 16,
+     "max_gap_ms": 19.8,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "split_right": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 386,
+     "main_max_ms": 34.65587497339584,
+     "main_over_8_3_ms": 14,
+     "main_p50_ms": 0.2256666193716228,
+     "main_p95_ms": 6.317125080386177,
+     "main_total_ms": 543.5371251078323,
+     "max_ms": 32.27937500923872,
+     "missed": 17,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 16,
+      "presented_late": 1
+     },
+     "over_16_7_ms": 10,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 8.333291683811694,
+     "p99_ms": 22.127999982330948,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "close_pane": {
+      "call_ms": {
+       "max": 10.8,
+       "missed": 0,
+       "n": 2,
+       "p50": 10.45,
+       "p95": 10.8
+      },
+      "n": 2,
+      "state_ms": {
+       "max": 49.74,
+       "missed": 0,
+       "n": 2,
+       "p50": 28.35,
+       "p95": 49.74
+      }
+     },
+     "split": {
+      "chrome_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "committed_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "confirmed_ms": {
+       "max": 62.27,
+       "missed": 0,
+       "n": 2,
+       "p50": 55.21,
+       "p95": 62.27
+      },
+      "frames_to_visible": {
+       "max": 4,
+       "missed": 0,
+       "n": 2,
+       "p50": 4,
+       "p95": 4
+      },
+      "key_ms": {
+       "max": 11.97,
+       "missed": 0,
+       "n": 2,
+       "p50": 11.28,
+       "p95": 11.97
+      },
+      "n": 2,
+      "page_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "visible_ms": {
+       "max": 31.39,
+       "missed": 0,
+       "n": 2,
+       "p50": 29.96,
+       "p95": 31.39
+      }
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "chrome_ms": null,
+      "committed_ms": null,
+      "confirmed_ms": 55.207917,
+      "frames_to_visible": 4,
+      "key_ms": 11.281042,
+      "op": "split",
+      "page_ms": null,
+      "visible_ms": 29.96125
+     },
+     {
+      "call_ms": 10.8,
+      "op": "close_pane",
+      "state_ms": 49.74
+     }
+    ],
+    "seconds": 3.45,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 16,
+     "max_gap_ms": 18.2,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "tab": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 438,
+     "main_max_ms": 57.28812504094094,
+     "main_over_8_3_ms": 22,
+     "main_p50_ms": 0.2615833654999733,
+     "main_p95_ms": 7.330458320211619,
+     "main_total_ms": 745.9496247174684,
+     "max_ms": 48.7580833141692,
+     "missed": 18,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 15,
+      "presented_late": 3
+     },
+     "over_16_7_ms": 13,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 8.333291683811694,
+     "p99_ms": 36.11020831158385,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "close": {
+      "key_ms": {
+       "max": 14.65,
+       "missed": 0,
+       "n": 2,
+       "p50": 9.14,
+       "p95": 14.65
+      },
+      "n": 2,
+      "visible_ms": {
+       "max": 30.19,
+       "missed": 0,
+       "n": 2,
+       "p50": 25.68,
+       "p95": 30.19
+      }
+     },
+     "open": {
+      "key_ms": {
+       "max": 48.46,
+       "missed": 0,
+       "n": 2,
+       "p50": 34.16,
+       "p95": 48.46
+      },
+      "n": 2,
+      "visible_ms": {
+       "max": 79.54,
+       "missed": 0,
+       "n": 2,
+       "p50": 62.04,
+       "p95": 79.54
+      }
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "key_ms": 48.461917,
+      "op": "open",
+      "visible_ms": 79.542292
+     },
+     {
+      "key_ms": 14.652416,
+      "op": "close",
+      "visible_ms": 25.68225
+     }
+    ],
+    "seconds": 4.05,
+    "stalls": {
+     "count": 3,
+     "frames": [
+      [
+       "CmuxNextApp partial apply forwarder for closure #1 @Swift.MainActor @Sendable () -> () in CmuxNextControl.ContentPresentationScheduler.(present in _CC17E0B86CC6",
+       84.2,
+       2
+      ],
+      [
+       "CmuxNextApp CmuxNextActions.RegistryKeyBindings.run(_: CmuxNextActions.KeyBinding, keyContext: CmuxNextActions.ActionContext, target: Swift.Optional<CmuxNextAct",
+       84.2,
+       2
+      ]
+     ],
+     "frames_over_8_3ms": 21,
+     "max_gap_ms": 49.3,
+     "max_ms": 49.3,
+     "recorded": 3,
+     "threshold_ms": 33,
+     "total_ms": 117.3,
+     "worst": [
+      {
+       "cpu_ms": 47.6,
+       "duration_ms": 49.3,
+       "frames": [
+        "CmuxNextApp initializeWithCopy value witness for CmuxNextApp.NewTabPageHandler",
+        "libswiftCore.dylib _ZL24tuple_initializeWithCopyILb0ELb0EEPN5swift11OpaqueValueES2_S2_PKNS0_14TargetMetadataINS0_9InProcessEEE",
+        "libswiftCore.dylib Swift.Dictionary._Variant.lookup(A) -> Swift.Optional<B>"
+       ],
+       "task": null
+      }
+     ]
+    }
+   },
+   "tab_switch": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 434,
+     "main_max_ms": 47.433750005438924,
+     "main_over_8_3_ms": 33,
+     "main_p50_ms": 0.3050833474844694,
+     "main_p95_ms": 11.699458351358771,
+     "main_total_ms": 894.0762504644226,
+     "max_ms": 42.29987500002608,
+     "missed": 27,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 24,
+      "presented_late": 3
+     },
+     "over_16_7_ms": 18,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 13.703125005122274,
+     "p99_ms": 36.45629165112041,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "agent": {
+      "apply_ms": {
+       "max": 30.92,
+       "missed": 0,
+       "n": 2,
+       "p50": 9.37,
+       "p95": 30.92
+      },
+      "commit_end_ms": {
+       "max": 42.06,
+       "missed": 0,
+       "n": 2,
+       "p50": 35.21,
+       "p95": 42.06
+      },
+      "commit_ms": {
+       "max": 40.23,
+       "missed": 0,
+       "n": 2,
+       "p50": 32.1,
+       "p95": 40.23
+      },
+      "input_ms": {
+       "max": 0.65,
+       "missed": 0,
+       "n": 2,
+       "p50": 0.51,
+       "p95": 0.65
+      },
+      "late_end_vsyncs": {
+       "max": 2,
+       "missed": 0,
+       "n": 2,
+       "p50": 0,
+       "p95": 2
+      },
+      "late_vsyncs": {
+       "max": 2,
+       "missed": 0,
+       "n": 2,
+       "p50": 0,
+       "p95": 2
+      },
+      "n": 2
+     },
+     "chromium": {
+      "apply_ms": {
+       "max": 20.13,
+       "missed": 0,
+       "n": 4,
+       "p50": 14.89,
+       "p95": 20.13
+      },
+      "commit_end_ms": {
+       "max": 33.4,
+       "missed": 0,
+       "n": 4,
+       "p50": 32.79,
+       "p95": 33.4
+      },
+      "commit_ms": {
+       "max": 32.13,
+       "missed": 0,
+       "n": 4,
+       "p50": 31.27,
+       "p95": 32.13
+      },
+      "input_ms": {
+       "max": 1.01,
+       "missed": 0,
+       "n": 4,
+       "p50": 0.51,
+       "p95": 1.01
+      },
+      "late_end_vsyncs": {
+       "max": 2,
+       "missed": 0,
+       "n": 4,
+       "p50": 2,
+       "p95": 2
+      },
+      "late_vsyncs": {
+       "max": 2,
+       "missed": 0,
+       "n": 4,
+       "p50": 2,
+       "p95": 2
+      },
+      "n": 4
+     },
+     "terminal": {
+      "apply_ms": {
+       "max": 15.36,
+       "missed": 0,
+       "n": 4,
+       "p50": 6.41,
+       "p95": 15.36
+      },
+      "commit_end_ms": {
+       "max": 30.3,
+       "missed": 0,
+       "n": 4,
+       "p50": 18.91,
+       "p95": 30.3
+      },
+      "commit_ms": {
+       "max": 29.96,
+       "missed": 0,
+       "n": 4,
+       "p50": 18.11,
+       "p95": 29.96
+      },
+      "input_ms": {
+       "max": 1.45,
+       "missed": 0,
+       "n": 4,
+       "p50": 0.55,
+       "p95": 1.45
+      },
+      "late_end_vsyncs": {
+       "max": 1,
+       "missed": 0,
+       "n": 4,
+       "p50": 1,
+       "p95": 1
+      },
+      "late_vsyncs": {
+       "max": 1,
+       "missed": 0,
+       "n": 4,
+       "p50": 1,
+       "p95": 1
+      },
+      "n": 4
+     },
+     "webkit": {
+      "apply_ms": {
+       "max": 10.04,
+       "missed": 0,
+       "n": 2,
+       "p50": 8.97,
+       "p95": 10.04
+      },
+      "commit_end_ms": {
+       "max": 38.88,
+       "missed": 0,
+       "n": 2,
+       "p50": 17.76,
+       "p95": 38.88
+      },
+      "commit_ms": {
+       "max": 38.37,
+       "missed": 0,
+       "n": 2,
+       "p50": 16.35,
+       "p95": 38.37
+      },
+      "input_ms": {
+       "max": 0.49,
+       "missed": 0,
+       "n": 2,
+       "p50": 0.47,
+       "p95": 0.49
+      },
+      "late_end_vsyncs": {
+       "max": 3,
+       "missed": 0,
+       "n": 2,
+       "p50": 0,
+       "p95": 3
+      },
+      "late_vsyncs": {
+       "max": 3,
+       "missed": 0,
+       "n": 2,
+       "p50": 0,
+       "p95": 3
+      },
+      "n": 2
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "apply_ms": 15.362416685093194,
+      "commit_end_ms": 30.302291677799076,
+      "commit_ms": 29.963833338115364,
+      "input_ms": 1.4510833425447345,
+      "late_end_vsyncs": 1,
+      "late_vsyncs": 1,
+      "op": "terminal"
+     },
+     {
+      "apply_ms": 12.004166666883975,
+      "commit_end_ms": 32.786041643703356,
+      "commit_ms": 31.27079166006297,
+      "input_ms": 0.45245836372487247,
+      "late_end_vsyncs": 2,
+      "late_vsyncs": 2,
+      "op": "chromium"
+     }
+    ],
+    "seconds": 4.04,
+    "stalls": {
+     "count": 2,
+     "frames": [
+      [
+       "AppKit -[NSApplication(NSEventRouting) nextEventMatchingMask:untilDate:inMode:dequeue:]",
+       70.0,
+       2
+      ],
+      [
+       "AppKit _DPSBlockUntilNextEventMatchingListInMode",
+       70.0,
+       2
+      ]
+     ],
+     "frames_over_8_3ms": 27,
+     "max_gap_ms": 36.0,
+     "max_ms": 36.0,
+     "recorded": 2,
+     "threshold_ms": 33,
+     "total_ms": 70.0,
+     "worst": [
+      {
+       "cpu_ms": 29.7,
+       "duration_ms": 36.0,
+       "frames": [
+        "libsystem_platform.dylib _platform_memmove",
+        "QuartzCore _ZN2CA6Render7Encoder4growEm",
+        "QuartzCore _ZN2CA6Render7Encoder17encode_data_asyncEPKvmPFvS3_PvES4_"
+       ],
+       "task": null
+      }
+     ]
+    }
+   },
+   "terminal": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 311,
+     "main_max_ms": 35.77637497801334,
+     "main_over_8_3_ms": 12,
+     "main_p50_ms": 0.16037499881349504,
+     "main_p95_ms": 7.678374968236312,
+     "main_total_ms": 396.16787459817715,
+     "max_ms": 41.66645833174698,
+     "missed": 9,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 7,
+      "presented_late": 2
+     },
+     "over_16_7_ms": 8,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 8.333291683811694,
+     "p99_ms": 22.601750009926036,
+     "refresh_ms": 8.333333360496908
+    },
+    "ops": {
+     "close": {
+      "call_ms": {
+       "max": 11.52,
+       "missed": 0,
+       "n": 2,
+       "p50": 6.24,
+       "p95": 11.52
+      },
+      "n": 2,
+      "state_ms": {
+       "max": 35.68,
+       "missed": 0,
+       "n": 2,
+       "p50": 15.56,
+       "p95": 35.68
+      }
+     },
+     "open": {
+      "chrome_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "committed_ms": {
+       "max": 27.47,
+       "missed": 0,
+       "n": 2,
+       "p50": 24.2,
+       "p95": 27.47
+      },
+      "confirmed_ms": {
+       "max": 84.45,
+       "missed": 0,
+       "n": 2,
+       "p50": 67.69,
+       "p95": 84.45
+      },
+      "frames_to_visible": {
+       "max": 5,
+       "missed": 0,
+       "n": 2,
+       "p50": 4,
+       "p95": 5
+      },
+      "key_ms": {
+       "max": 10.41,
+       "missed": 0,
+       "n": 2,
+       "p50": 9.16,
+       "p95": 10.41
+      },
+      "n": 2,
+      "page_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "visible_ms": {
+       "max": 35.08,
+       "missed": 0,
+       "n": 2,
+       "p50": 32.78,
+       "p95": 35.08
+      }
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "chrome_ms": null,
+      "committed_ms": 27.469875,
+      "confirmed_ms": 84.446792,
+      "frames_to_visible": 5,
+      "key_ms": 10.406875,
+      "op": "open",
+      "page_ms": null,
+      "visible_ms": 35.082
+     },
+     {
+      "call_ms": 6.24,
+      "op": "close",
+      "state_ms": 15.56
+     }
+    ],
+    "seconds": 2.74,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 12,
+     "max_gap_ms": 19.9,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "workspace": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 221,
+     "main_max_ms": 25.232083164155483,
+     "main_over_8_3_ms": 10,
+     "main_p50_ms": 0.5581666482612491,
+     "main_p95_ms": 7.346458325628191,
+     "main_total_ms": 532.7206243819091,
+     "max_ms": 29.10308333230205,
+     "missed": 12,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 11,
+      "presented_late": 1
+     },
+     "over_16_7_ms": 5,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 12.563374999444932,
+     "p99_ms": 22.779458347940817,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "warm": {
+      "apply_ms": {
+       "max": 20.93,
+       "missed": 0,
+       "n": 4,
+       "p50": 14.38,
+       "p95": 20.93
+      },
+      "commit_end_ms": {
+       "max": 37.12,
+       "missed": 0,
+       "n": 4,
+       "p50": 22.75,
+       "p95": 37.12
+      },
+      "commit_ms": {
+       "max": 35.76,
+       "missed": 0,
+       "n": 4,
+       "p50": 21.39,
+       "p95": 35.76
+      },
+      "late_end_vsyncs": {
+       "max": 1,
+       "missed": 0,
+       "n": 4,
+       "p50": 0,
+       "p95": 1
+      },
+      "late_vsyncs": {
+       "max": 1,
+       "missed": 0,
+       "n": 4,
+       "p50": 0,
+       "p95": 1
+      },
+      "n": 4
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "apply_ms": 20.928083336912096,
+      "commit_end_ms": 37.11899998597801,
+      "commit_ms": 35.76083332882263,
+      "late_end_vsyncs": 1,
+      "late_vsyncs": 1,
+      "op": "warm"
+     },
+     {
+      "apply_ms": 13.920416648034006,
+      "commit_end_ms": 21.359166654292494,
+      "commit_ms": 20.12899998226203,
+      "late_end_vsyncs": 0,
+      "late_vsyncs": 0,
+      "op": "warm"
+     }
+    ],
+    "seconds": 2.0,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 5,
+     "max_gap_ms": 21.8,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "zoom": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 369,
+     "main_max_ms": 28.408791666151956,
+     "main_over_8_3_ms": 13,
+     "main_p50_ms": 0.22575000184588134,
+     "main_p95_ms": 6.571208301465958,
+     "main_total_ms": 533.4593747684266,
+     "max_ms": 29.90629166015424,
+     "missed": 14,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 13,
+      "presented_late": 1
+     },
+     "over_16_7_ms": 6,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 8.333291683811694,
+     "p99_ms": 24.252541654277593,
+     "refresh_ms": 8.333333360496908
+    },
+    "ops": {
+     "unzoom": {
+      "call_ms": {
+       "max": 10.4,
+       "missed": 0,
+       "n": 2,
+       "p50": 6.9,
+       "p95": 10.4
+      },
+      "n": 2
+     },
+     "zoom": {
+      "call_ms": {
+       "max": 5.04,
+       "missed": 0,
+       "n": 2,
+       "p50": 3.19,
+       "p95": 5.04
+      },
+      "n": 2
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "call_ms": 5.04,
+      "op": "zoom"
+     },
+     {
+      "call_ms": 10.4,
+      "op": "unzoom"
+     }
+    ],
+    "seconds": 3.26,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 8,
+     "max_gap_ms": 28.9,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   }
+  },
+  "scale": {
+   "browser_switch": {
+    "contention": 1.01,
+    "frames": {
+     "frames": 208,
+     "main_max_ms": 34.83312501339242,
+     "main_over_8_3_ms": 12,
+     "main_p50_ms": 0.2947083848994225,
+     "main_p95_ms": 10.43887494597584,
+     "main_total_ms": 306.26933337771334,
+     "max_ms": 37.261916673742235,
+     "missed": 9,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 9,
+      "presented_late": 0
+     },
+     "over_16_7_ms": 7,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 10.589249985059723,
+     "p99_ms": 35.405750008067116,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "chromium": {
+      "apply_ms": {
+       "max": 17.35,
+       "missed": 0,
+       "n": 4,
+       "p50": 17.26,
+       "p95": 17.35
+      },
+      "commit_end_ms": {
+       "max": 39.72,
+       "missed": 0,
+       "n": 4,
+       "p50": 38.37,
+       "p95": 39.72
+      },
+      "commit_ms": {
+       "max": 39.39,
+       "missed": 0,
+       "n": 4,
+       "p50": 38.05,
+       "p95": 39.39
+      },
+      "input_ms": {
+       "max": 1.3,
+       "missed": 0,
+       "n": 4,
+       "p50": 1.27,
+       "p95": 1.3
+      },
+      "late_end_vsyncs": {
+       "max": 2,
+       "missed": 0,
+       "n": 4,
+       "p50": 2,
+       "p95": 2
+      },
+      "late_vsyncs": {
+       "max": 2,
+       "missed": 0,
+       "n": 4,
+       "p50": 2,
+       "p95": 2
+      },
+      "n": 4
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "apply_ms": 16.372041660360992,
+      "commit_end_ms": 27.05366665031761,
+      "commit_ms": 26.794749981490895,
+      "input_ms": 0.9690416918601841,
+      "late_end_vsyncs": 0,
+      "late_vsyncs": 0,
+      "op": "chromium"
+     },
+     {
+      "apply_ms": 16.35270833503455,
+      "commit_end_ms": 38.3739166718442,
+      "commit_ms": 38.048083340981975,
+      "input_ms": 1.272666675504297,
+      "late_end_vsyncs": 2,
+      "late_vsyncs": 2,
+      "op": "chromium"
+     }
+    ],
+    "seconds": 1.91,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 17,
+     "max_gap_ms": 19.5,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "column_focus": {
+    "contention": 1.01,
+    "frames": {
+     "frames": 708,
+     "main_max_ms": 18.01554166013375,
+     "main_over_8_3_ms": 9,
+     "main_p50_ms": 3.087625023908913,
+     "main_p95_ms": 5.551666574319825,
+     "main_total_ms": 2076.6446241759695,
+     "max_ms": 21.442500001285225,
+     "missed": 10,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 9,
+      "presented_late": 1
+     },
+     "over_16_7_ms": 3,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 8.333291683811694,
+     "p99_ms": 16.666583309415728,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "run": {
+      "apply_ms": {
+       "max": 1.06,
+       "missed": 0,
+       "n": 20,
+       "p50": 0.53,
+       "p95": 0.85
+      },
+      "commit_end_ms": {
+       "max": 20.31,
+       "missed": 0,
+       "n": 20,
+       "p50": 9.86,
+       "p95": 16.35
+      },
+      "commit_ms": {
+       "max": 18.4,
+       "missed": 0,
+       "n": 20,
+       "p50": 8.93,
+       "p95": 15.67
+      },
+      "late_end_vsyncs": {
+       "max": 1,
+       "missed": 0,
+       "n": 20,
+       "p50": 0,
+       "p95": 1
+      },
+      "late_vsyncs": {
+       "max": 1,
+       "missed": 0,
+       "n": 20,
+       "p50": 0,
+       "p95": 1
+      },
+      "n": 20,
+      "settled_ms": {
+       "max": 1.05,
+       "missed": 0,
+       "n": 20,
+       "p50": 0.53,
+       "p95": 0.84
+      }
+     }
+    },
+    "panes_after": 6,
+    "rows": [
+     {
+      "apply_ms": 1.057708344887942,
+      "commit_end_ms": 20.314916677307338,
+      "commit_ms": 18.397458334220573,
+      "late_end_vsyncs": 1,
+      "late_vsyncs": 1,
+      "op": "run",
+      "settled_ms": 1.048625010298565
+     },
+     {
+      "apply_ms": 0.40491667459718883,
+      "commit_end_ms": 8.984666666947305,
+      "commit_ms": 8.049291674979031,
+      "late_end_vsyncs": 0,
+      "late_vsyncs": 0,
+      "op": "run",
+      "settled_ms": 0.40324998553842306
+     }
+    ],
+    "seconds": 6.0,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 6,
+     "max_gap_ms": 16.9,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "idle": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 696,
+     "main_max_ms": 6.10441662138328,
+     "main_over_8_3_ms": 0,
+     "main_p50_ms": 0.3573333378881216,
+     "main_p95_ms": 0.5944583390373737,
+     "main_total_ms": 281.0434580605943,
+     "max_ms": 8.333291683811694,
+     "missed": 0,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 0,
+      "presented_late": 0
+     },
+     "over_16_7_ms": 0,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 8.333291683811694,
+     "p99_ms": 8.333291683811694,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {},
+    "panes_after": 14,
+    "rows": [],
+    "seconds": 5.81,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 0,
+     "max_gap_ms": 2.2,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "new_column": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 423,
+     "main_max_ms": 31.142083316808566,
+     "main_over_8_3_ms": 23,
+     "main_p50_ms": 0.6847917102277279,
+     "main_p95_ms": 8.887166681233793,
+     "main_total_ms": 874.8014585289638,
+     "max_ms": 29.857583343982697,
+     "missed": 25,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 19,
+      "presented_late": 6
+     },
+     "over_16_7_ms": 13,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 14.510250010062009,
+     "p99_ms": 22.45787499123253,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "close_column": {
+      "call_ms": {
+       "max": 9.19,
+       "missed": 0,
+       "n": 2,
+       "p50": 4.72,
+       "p95": 9.19
+      },
+      "n": 2,
+      "state_ms": {
+       "max": 24.48,
+       "missed": 0,
+       "n": 2,
+       "p50": 18.97,
+       "p95": 24.48
+      }
+     },
+     "new_column": {
+      "call_ms": {
+       "max": 71.06,
+       "missed": 0,
+       "n": 2,
+       "p50": 59.94,
+       "p95": 71.06
+      },
+      "n": 2,
+      "state_ms": {
+       "max": 79.28,
+       "missed": 0,
+       "n": 2,
+       "p50": 60.39,
+       "p95": 79.28
+      }
+     }
+    },
+    "panes_after": 6,
+    "rows": [
+     {
+      "call_ms": 71.06,
+      "op": "new_column",
+      "state_ms": 79.28
+     },
+     {
+      "call_ms": 4.72,
+      "op": "close_column",
+      "state_ms": 18.97
+     }
+    ],
+    "seconds": 3.82,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 19,
+     "max_gap_ms": 21.9,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "new_workspace": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 232,
+     "main_max_ms": 60.424125025747344,
+     "main_over_8_3_ms": 22,
+     "main_p50_ms": 0.37783337756991386,
+     "main_p95_ms": 15.685750055126846,
+     "main_total_ms": 633.4435423777904,
+     "max_ms": 56.26529164146632,
+     "missed": 20,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 18,
+      "presented_late": 2
+     },
+     "over_16_7_ms": 15,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 18.686916679143906,
+     "p99_ms": 41.24304166180082,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "new": {
+      "chrome_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "committed_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "confirmed_ms": {
+       "max": 173.08,
+       "missed": 0,
+       "n": 2,
+       "p50": 133.72,
+       "p95": 173.08
+      },
+      "frames_to_visible": {
+       "max": 6,
+       "missed": 0,
+       "n": 2,
+       "p50": 3,
+       "p95": 6
+      },
+      "key_ms": {
+       "max": 23.55,
+       "missed": 0,
+       "n": 2,
+       "p50": 6.17,
+       "p95": 23.55
+      },
+      "n": 2,
+      "page_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "visible_ms": {
+       "max": 44.21,
+       "missed": 0,
+       "n": 2,
+       "p50": 17.36,
+       "p95": 44.21
+      }
+     }
+    },
+    "panes_after": 1,
+    "rows": [
+     {
+      "chrome_ms": null,
+      "committed_ms": null,
+      "confirmed_ms": 173.078125,
+      "frames_to_visible": 6,
+      "key_ms": 23.553708,
+      "op": "new",
+      "page_ms": null,
+      "visible_ms": 44.213875
+     },
+     {
+      "chrome_ms": null,
+      "committed_ms": null,
+      "confirmed_ms": 133.716125,
+      "frames_to_visible": 3,
+      "key_ms": 6.170958,
+      "op": "new",
+      "page_ms": null,
+      "visible_ms": 17.359375
+     }
+    ],
+    "seconds": 2.34,
+    "stalls": {
+     "count": 1,
+     "frames": [
+      [
+       "libswiftCore.dylib dispatch thunk of Swift.Encodable.encode(to: Swift.Encoder) throws -> ()",
+       43.4,
+       1
+      ],
+      [
+       "libswiftCore.dylib Swift._KeyedEncodingContainerBox.encode<A, B where A1: Swift.Encodable, B1: Swift.CodingKey>(_: A1, forKey: B1) throws -> ()",
+       43.4,
+       1
+      ]
+     ],
+     "frames_over_8_3ms": 24,
+     "max_gap_ms": 43.4,
+     "max_ms": 43.4,
+     "recorded": 1,
+     "threshold_ms": 33,
+     "total_ms": 43.4,
+     "worst": [
+      {
+       "cpu_ms": 42.0,
+       "duration_ms": 43.4,
+       "frames": [
+        "libswiftCore.dylib merged assignWithTake value witness for (extension in Swift):Swift.ClosedRange< where A: Swift.Strideable, A.Stride: Swift.SignedInteger>.Ind",
+        "libswiftCore.dylib merged assignWithTake value witness for (extension in Swift):Swift.ClosedRange< where A: Swift.Strideable, A.Stride: Swift.SignedInteger>.Ind",
+        "Foundation outlined assign with take of Swift.Optional<Swift.CodingKey>"
+       ],
+       "task": null
+      }
+     ]
+    }
+   },
+   "pane_focus": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 215,
+     "main_max_ms": 19.947250024415553,
+     "main_over_8_3_ms": 5,
+     "main_p50_ms": 0.37191668525338173,
+     "main_p95_ms": 3.283083438873291,
+     "main_total_ms": 217.46979118324816,
+     "max_ms": 20.370875019580126,
+     "missed": 7,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 5,
+      "presented_late": 2
+     },
+     "over_16_7_ms": 2,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 8.333291683811694,
+     "p99_ms": 16.66658333851956,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "run": {
+      "apply_ms": {
+       "max": 2.0,
+       "missed": 0,
+       "n": 3,
+       "p50": 0.58,
+       "p95": 2.0
+      },
+      "commit_end_ms": {
+       "max": 22.14,
+       "missed": 0,
+       "n": 3,
+       "p50": 12.79,
+       "p95": 22.14
+      },
+      "commit_ms": {
+       "max": 20.43,
+       "missed": 0,
+       "n": 3,
+       "p50": 11.93,
+       "p95": 20.43
+      },
+      "late_end_vsyncs": {
+       "max": 1,
+       "missed": 0,
+       "n": 3,
+       "p50": 0,
+       "p95": 1
+      },
+      "late_vsyncs": {
+       "max": 1,
+       "missed": 0,
+       "n": 3,
+       "p50": 0,
+       "p95": 1
+      },
+      "n": 3,
+      "settled_ms": {
+       "max": 2.0,
+       "missed": 0,
+       "n": 3,
+       "p50": 0.58,
+       "p95": 2.0
+      }
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "apply_ms": 2.0043750118929893,
+      "commit_end_ms": 22.141374996863306,
+      "commit_ms": 20.425000024260953,
+      "late_end_vsyncs": 1,
+      "late_vsyncs": 1,
+      "op": "run",
+      "settled_ms": 1.99687501299195
+     },
+     {
+      "apply_ms": 0.5807083216495812,
+      "commit_end_ms": 12.785166676621884,
+      "commit_ms": 11.93312500254251,
+      "late_end_vsyncs": 0,
+      "late_vsyncs": 0,
+      "op": "run",
+      "settled_ms": 0.5784583336208016
+     }
+    ],
+    "seconds": 1.86,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 3,
+     "max_gap_ms": 16.4,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "sidebar_scroll": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 507,
+     "main_max_ms": 37.03245832002722,
+     "main_over_8_3_ms": 2,
+     "main_p50_ms": 0.3764999855775386,
+     "main_p95_ms": 1.5032083611004055,
+     "main_total_ms": 322.35383315128274,
+     "max_ms": 45.903791673481464,
+     "missed": 1,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 1,
+      "presented_late": 0
+     },
+     "over_16_7_ms": 1,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 8.333291683811694,
+     "p99_ms": 8.333291683811694,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {},
+    "panes_after": 14,
+    "rows": [],
+    "seconds": 4.28,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 3,
+     "max_gap_ms": 24.9,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "split_down": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 386,
+     "main_max_ms": 55.043250002199784,
+     "main_over_8_3_ms": 20,
+     "main_p50_ms": 0.3614999877754599,
+     "main_p95_ms": 8.503625023877248,
+     "main_total_ms": 682.8730006527621,
+     "max_ms": 51.708041661186144,
+     "missed": 19,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 19,
+      "presented_late": 0
+     },
+     "over_16_7_ms": 12,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 10.598624998237938,
+     "p99_ms": 28.074833331629634,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "close_pane": {
+      "call_ms": {
+       "max": 18.55,
+       "missed": 0,
+       "n": 2,
+       "p50": 9.99,
+       "p95": 18.55
+      },
+      "n": 2,
+      "state_ms": {
+       "max": 64.95,
+       "missed": 0,
+       "n": 2,
+       "p50": 37.58,
+       "p95": 64.95
+      }
+     },
+     "split": {
+      "chrome_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "committed_ms": {
+       "max": 49.82,
+       "missed": 1,
+       "n": 2,
+       "p50": 49.82,
+       "p95": 49.82
+      },
+      "confirmed_ms": {
+       "max": 101.58,
+       "missed": 0,
+       "n": 2,
+       "p50": 85.58,
+       "p95": 101.58
+      },
+      "frames_to_visible": {
+       "max": 8,
+       "missed": 0,
+       "n": 2,
+       "p50": 4,
+       "p95": 8
+      },
+      "key_ms": {
+       "max": 18.65,
+       "missed": 0,
+       "n": 2,
+       "p50": 18.14,
+       "p95": 18.65
+      },
+      "n": 2,
+      "page_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "visible_ms": {
+       "max": 61.17,
+       "missed": 0,
+       "n": 2,
+       "p50": 29.32,
+       "p95": 61.17
+      }
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "chrome_ms": null,
+      "committed_ms": null,
+      "confirmed_ms": 85.577875,
+      "frames_to_visible": 4,
+      "key_ms": 18.14025,
+      "op": "split",
+      "page_ms": null,
+      "visible_ms": 29.3225
+     },
+     {
+      "call_ms": 18.55,
+      "op": "close_pane",
+      "state_ms": 64.95
+     }
+    ],
+    "seconds": 3.55,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 22,
+     "max_gap_ms": 32.9,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "split_right": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 381,
+     "main_max_ms": 47.35029162839055,
+     "main_over_8_3_ms": 19,
+     "main_p50_ms": 0.3522917104419321,
+     "main_p95_ms": 7.706000003963709,
+     "main_total_ms": 672.1115001419093,
+     "max_ms": 38.826833333587274,
+     "missed": 18,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 17,
+      "presented_late": 1
+     },
+     "over_16_7_ms": 13,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 10.145875014131889,
+     "p99_ms": 32.747749995905906,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "close_pane": {
+      "call_ms": {
+       "max": 14.72,
+       "missed": 0,
+       "n": 2,
+       "p50": 14.57,
+       "p95": 14.72
+      },
+      "n": 2,
+      "state_ms": {
+       "max": 33.64,
+       "missed": 0,
+       "n": 2,
+       "p50": 31.12,
+       "p95": 33.64
+      }
+     },
+     "split": {
+      "chrome_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "committed_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "confirmed_ms": {
+       "max": 70.27,
+       "missed": 0,
+       "n": 2,
+       "p50": 66.11,
+       "p95": 70.27
+      },
+      "frames_to_visible": {
+       "max": 6,
+       "missed": 0,
+       "n": 2,
+       "p50": 5,
+       "p95": 6
+      },
+      "key_ms": {
+       "max": 17.78,
+       "missed": 0,
+       "n": 2,
+       "p50": 14.67,
+       "p95": 17.78
+      },
+      "n": 2,
+      "page_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "visible_ms": {
+       "max": 44.53,
+       "missed": 0,
+       "n": 2,
+       "p50": 34.21,
+       "p95": 44.53
+      }
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "chrome_ms": null,
+      "committed_ms": null,
+      "confirmed_ms": 66.110666,
+      "frames_to_visible": 5,
+      "key_ms": 14.666916,
+      "op": "split",
+      "page_ms": null,
+      "visible_ms": 34.210541
+     },
+     {
+      "call_ms": 14.72,
+      "op": "close_pane",
+      "state_ms": 31.12
+     }
+    ],
+    "seconds": 3.48,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 19,
+     "max_gap_ms": 25.8,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "tab": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 431,
+     "main_max_ms": 74.47337498888373,
+     "main_over_8_3_ms": 20,
+     "main_p50_ms": 0.38104166742414236,
+     "main_p95_ms": 7.043374993372709,
+     "main_total_ms": 839.7709167911671,
+     "max_ms": 61.3701666588895,
+     "missed": 21,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 16,
+      "presented_late": 5
+     },
+     "over_16_7_ms": 17,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 8.815666660666466,
+     "p99_ms": 42.87812500842847,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "close": {
+      "key_ms": {
+       "max": 26.37,
+       "missed": 0,
+       "n": 2,
+       "p50": 11.65,
+       "p95": 26.37
+      },
+      "n": 2,
+      "visible_ms": {
+       "max": 64.36,
+       "missed": 0,
+       "n": 2,
+       "p50": 44.05,
+       "p95": 64.36
+      }
+     },
+     "open": {
+      "key_ms": {
+       "max": 38.94,
+       "missed": 0,
+       "n": 2,
+       "p50": 33.98,
+       "p95": 38.94
+      },
+      "n": 2,
+      "visible_ms": {
+       "max": 80.96,
+       "missed": 0,
+       "n": 2,
+       "p50": 46.8,
+       "p95": 80.96
+      }
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "key_ms": 33.9845,
+      "op": "open",
+      "visible_ms": 46.8035
+     },
+     {
+      "key_ms": 26.374709,
+      "op": "close",
+      "visible_ms": 64.355417
+     }
+    ],
+    "seconds": 4.09,
+    "stalls": {
+     "count": 4,
+     "frames": [
+      [
+       "libswift_Concurrency.dylib _ZN5swift34runJobInEstablishedExecutorContextEPNS_3JobENS_17SerialExecutorRefENS_15TaskExecutorRefE",
+       74.3,
+       2
+      ],
+      [
+       "Chromium Embedded Framework ChromeWebAppShortcutCopierMain",
+       74.0,
+       2
+      ]
+     ],
+     "frames_over_8_3ms": 24,
+     "max_gap_ms": 40.0,
+     "max_ms": 40.0,
+     "recorded": 4,
+     "threshold_ms": 33,
+     "total_ms": 148.0,
+     "worst": [
+      {
+       "cpu_ms": 39.1,
+       "duration_ms": 40.0,
+       "frames": [
+        "Chromium Embedded Framework ChromeWebAppShortcutCopierMain",
+        "Chromium Embedded Framework ChromeWebAppShortcutCopierMain",
+        "Chromium Embedded Framework ChromeWebAppShortcutCopierMain"
+       ],
+       "task": null
+      }
+     ]
+    }
+   },
+   "tab_switch": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 430,
+     "main_max_ms": 49.43979164818302,
+     "main_over_8_3_ms": 36,
+     "main_p50_ms": 0.402124976972118,
+     "main_p95_ms": 14.782791666220874,
+     "main_total_ms": 1019.8143742163666,
+     "max_ms": 54.290333326207474,
+     "missed": 30,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 27,
+      "presented_late": 3
+     },
+     "over_16_7_ms": 23,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 17.23366667283699,
+     "p99_ms": 35.947083350038156,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "agent": {
+      "apply_ms": {
+       "max": 11.61,
+       "missed": 0,
+       "n": 2,
+       "p50": 7.37,
+       "p95": 11.61
+      },
+      "commit_end_ms": {
+       "max": 52.6,
+       "missed": 0,
+       "n": 2,
+       "p50": 25.02,
+       "p95": 52.6
+      },
+      "commit_ms": {
+       "max": 49.26,
+       "missed": 0,
+       "n": 2,
+       "p50": 20.8,
+       "p95": 49.26
+      },
+      "input_ms": {
+       "max": 0.64,
+       "missed": 0,
+       "n": 2,
+       "p50": 0.46,
+       "p95": 0.64
+      },
+      "late_end_vsyncs": {
+       "max": 3,
+       "missed": 0,
+       "n": 2,
+       "p50": 1,
+       "p95": 3
+      },
+      "late_vsyncs": {
+       "max": 3,
+       "missed": 0,
+       "n": 2,
+       "p50": 1,
+       "p95": 3
+      },
+      "n": 2
+     },
+     "chromium": {
+      "apply_ms": {
+       "max": 24.67,
+       "missed": 0,
+       "n": 4,
+       "p50": 21.84,
+       "p95": 24.67
+      },
+      "commit_end_ms": {
+       "max": 51.18,
+       "missed": 0,
+       "n": 4,
+       "p50": 38.17,
+       "p95": 51.18
+      },
+      "commit_ms": {
+       "max": 50.45,
+       "missed": 0,
+       "n": 4,
+       "p50": 37.04,
+       "p95": 50.45
+      },
+      "input_ms": {
+       "max": 1.35,
+       "missed": 0,
+       "n": 4,
+       "p50": 1.16,
+       "p95": 1.35
+      },
+      "late_end_vsyncs": {
+       "max": 3,
+       "missed": 0,
+       "n": 4,
+       "p50": 1,
+       "p95": 3
+      },
+      "late_vsyncs": {
+       "max": 3,
+       "missed": 0,
+       "n": 4,
+       "p50": 1,
+       "p95": 3
+      },
+      "n": 4
+     },
+     "terminal": {
+      "apply_ms": {
+       "max": 17.46,
+       "missed": 0,
+       "n": 4,
+       "p50": 11.7,
+       "p95": 17.46
+      },
+      "commit_end_ms": {
+       "max": 32.64,
+       "missed": 0,
+       "n": 4,
+       "p50": 21.97,
+       "p95": 32.64
+      },
+      "commit_ms": {
+       "max": 32.35,
+       "missed": 0,
+       "n": 4,
+       "p50": 21.1,
+       "p95": 32.35
+      },
+      "input_ms": {
+       "max": 0.9,
+       "missed": 0,
+       "n": 4,
+       "p50": 0.86,
+       "p95": 0.9
+      },
+      "late_end_vsyncs": {
+       "max": 1,
+       "missed": 0,
+       "n": 4,
+       "p50": 1,
+       "p95": 1
+      },
+      "late_vsyncs": {
+       "max": 1,
+       "missed": 0,
+       "n": 4,
+       "p50": 1,
+       "p95": 1
+      },
+      "n": 4
+     },
+     "webkit": {
+      "apply_ms": {
+       "max": 11.53,
+       "missed": 0,
+       "n": 2,
+       "p50": 10.94,
+       "p95": 11.53
+      },
+      "commit_end_ms": {
+       "max": 28.83,
+       "missed": 0,
+       "n": 2,
+       "p50": 24.64,
+       "p95": 28.83
+      },
+      "commit_ms": {
+       "max": 27.53,
+       "missed": 0,
+       "n": 2,
+       "p50": 23.65,
+       "p95": 27.53
+      },
+      "input_ms": {
+       "max": 1.09,
+       "missed": 0,
+       "n": 2,
+       "p50": 0.73,
+       "p95": 1.09
+      },
+      "late_end_vsyncs": {
+       "max": 1,
+       "missed": 0,
+       "n": 2,
+       "p50": 1,
+       "p95": 1
+      },
+      "late_vsyncs": {
+       "max": 1,
+       "missed": 0,
+       "n": 2,
+       "p50": 1,
+       "p95": 1
+      },
+      "n": 2
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "apply_ms": 17.458958347560838,
+      "commit_end_ms": 32.64133332413621,
+      "commit_ms": 32.34716667793691,
+      "input_ms": 0.8649583614896983,
+      "late_end_vsyncs": 1,
+      "late_vsyncs": 1,
+      "op": "terminal"
+     },
+     {
+      "apply_ms": 7.7825000043958426,
+      "commit_end_ms": 11.27179164905101,
+      "commit_ms": 10.531916661420837,
+      "input_ms": 0.5566666950471699,
+      "late_end_vsyncs": 0,
+      "late_vsyncs": 0,
+      "op": "chromium"
+     }
+    ],
+    "seconds": 4.08,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 36,
+     "max_gap_ms": 31.2,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "terminal": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 302,
+     "main_max_ms": 42.59012499824166,
+     "main_over_8_3_ms": 19,
+     "main_p50_ms": 0.34658334334380925,
+     "main_p95_ms": 13.64999994984828,
+     "main_total_ms": 561.3802916195709,
+     "max_ms": 42.10229168529622,
+     "missed": 15,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 13,
+      "presented_late": 2
+     },
+     "over_16_7_ms": 14,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 10.602916678180918,
+     "p99_ms": 33.64883331232704,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "close": {
+      "call_ms": {
+       "max": 19.14,
+       "missed": 0,
+       "n": 2,
+       "p50": 17.05,
+       "p95": 19.14
+      },
+      "n": 2,
+      "state_ms": {
+       "max": 41.98,
+       "missed": 0,
+       "n": 2,
+       "p50": 41.96,
+       "p95": 41.98
+      }
+     },
+     "open": {
+      "chrome_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "committed_ms": {
+       "max": 35.99,
+       "missed": 0,
+       "n": 2,
+       "p50": 30.9,
+       "p95": 35.99
+      },
+      "confirmed_ms": {
+       "max": 109.65,
+       "missed": 0,
+       "n": 2,
+       "p50": 94.7,
+       "p95": 109.65
+      },
+      "frames_to_visible": {
+       "max": 5,
+       "missed": 0,
+       "n": 2,
+       "p50": 5,
+       "p95": 5
+      },
+      "key_ms": {
+       "max": 17.96,
+       "missed": 0,
+       "n": 2,
+       "p50": 15.48,
+       "p95": 17.96
+      },
+      "n": 2,
+      "page_ms": {
+       "max": null,
+       "missed": 2,
+       "n": 2,
+       "p50": null,
+       "p95": null
+      },
+      "visible_ms": {
+       "max": 41.38,
+       "missed": 0,
+       "n": 2,
+       "p50": 36.78,
+       "p95": 41.38
+      }
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "chrome_ms": null,
+      "committed_ms": 30.89525,
+      "confirmed_ms": 94.704083,
+      "frames_to_visible": 5,
+      "key_ms": 15.47925,
+      "op": "open",
+      "page_ms": null,
+      "visible_ms": 36.778708
+     },
+     {
+      "call_ms": 19.14,
+      "op": "close",
+      "state_ms": 41.96
+     }
+    ],
+    "seconds": 2.85,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 28,
+     "max_gap_ms": 20.4,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "workspace": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 221,
+     "main_max_ms": 21.978458360536024,
+     "main_over_8_3_ms": 23,
+     "main_p50_ms": 1.2061249872203916,
+     "main_p95_ms": 9.577916702255607,
+     "main_total_ms": 644.405874889344,
+     "max_ms": 26.212749973637983,
+     "missed": 18,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 18,
+      "presented_late": 0
+     },
+     "over_16_7_ms": 5,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 16.66658333851956,
+     "p99_ms": 19.6307500009425,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "warm": {
+      "apply_ms": {
+       "max": 23.78,
+       "missed": 0,
+       "n": 4,
+       "p50": 16.94,
+       "p95": 23.78
+      },
+      "commit_end_ms": {
+       "max": 35.11,
+       "missed": 0,
+       "n": 4,
+       "p50": 32.48,
+       "p95": 35.11
+      },
+      "commit_ms": {
+       "max": 33.24,
+       "missed": 0,
+       "n": 4,
+       "p50": 29.97,
+       "p95": 33.24
+      },
+      "late_end_vsyncs": {
+       "max": 1,
+       "missed": 0,
+       "n": 4,
+       "p50": 1,
+       "p95": 1
+      },
+      "late_vsyncs": {
+       "max": 1,
+       "missed": 0,
+       "n": 4,
+       "p50": 1,
+       "p95": 1
+      },
+      "n": 4
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "apply_ms": 23.780291667208076,
+      "commit_end_ms": 35.11237501516007,
+      "commit_ms": 33.24449999490753,
+      "late_end_vsyncs": 0,
+      "late_vsyncs": 0,
+      "op": "warm"
+     },
+     {
+      "apply_ms": 13.68625002214685,
+      "commit_end_ms": 28.92487501958385,
+      "commit_ms": 26.686958357458934,
+      "late_end_vsyncs": 1,
+      "late_vsyncs": 1,
+      "op": "warm"
+     }
+    ],
+    "seconds": 2.05,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 14,
+     "max_gap_ms": 25.2,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   },
+   "zoom": {
+    "contention": 1.0,
+    "frames": {
+     "frames": 367,
+     "main_max_ms": 34.12204165942967,
+     "main_over_8_3_ms": 18,
+     "main_p50_ms": 0.38654168020002544,
+     "main_p95_ms": 8.099875005427748,
+     "main_total_ms": 624.2304170737043,
+     "max_ms": 39.02066664886661,
+     "missed": 16,
+     "missed_split": {
+      "commit_late": 0,
+      "main_late": 15,
+      "presented_late": 1
+     },
+     "over_16_7_ms": 7,
+     "p50_ms": 8.333291654707864,
+     "p95_ms": 10.032083315309137,
+     "p99_ms": 22.409708326449618,
+     "refresh_ms": 8.333333331393078
+    },
+    "ops": {
+     "unzoom": {
+      "call_ms": {
+       "max": 13.39,
+       "missed": 0,
+       "n": 2,
+       "p50": 12.34,
+       "p95": 13.39
+      },
+      "n": 2
+     },
+     "zoom": {
+      "call_ms": {
+       "max": 8.38,
+       "missed": 0,
+       "n": 2,
+       "p50": 3.4,
+       "p95": 8.38
+      },
+      "n": 2
+     }
+    },
+    "panes_after": 14,
+    "rows": [
+     {
+      "call_ms": 8.38,
+      "op": "zoom"
+     },
+     {
+      "call_ms": 12.34,
+      "op": "unzoom"
+     }
+    ],
+    "seconds": 3.28,
+    "stalls": {
+     "count": 0,
+     "frames": [],
+     "frames_over_8_3ms": 16,
+     "max_gap_ms": 25.8,
+     "max_ms": 0,
+     "recorded": 0,
+     "threshold_ms": 33,
+     "total_ms": 0,
+     "worst": []
+    }
+   }
+  }
+ },
+ "runs": 2,
+ "seed": {
+  "chat_seconds": 1.1,
+  "chat_workspaces": 50,
+  "errors": [],
+  "mixed_seconds": 17.4
+ },
+ "session": {
+  "chat_fallbacks": 0,
+  "chat_workspaces": 50,
+  "column_workspaces": 1,
+  "grid_panes": 14,
+  "grid_workspaces": 1,
+  "made": {
+   "chat": 14,
+   "chromium": 33,
+   "column": 5,
+   "pane": 33,
+   "terminal": 59,
+   "webkit": 15,
+   "workspace": 10
+  },
+  "notes": [
+   "New Column made no pane in ws_2bb88bcdf5a57eee8d9efe1872f71423 (refusals: [\"newColumn: {'code': 'unavailable', 'data': {'action': 'newColumn', 'not_run': True, 'reason': 'pane:pane_45807005616247bd8fd1dbbe9a0bda53 is not shown in any window', 'sta\"])"
+  ],
+  "page_kind": "chromium",
+  "page_workspaces": 1,
+  "refusals": [
+   "newColumn: {'code': 'unavailable', 'data': {'action': 'newColumn', 'not_run': True, 'reason': 'pane:pane_45807005616247bd8fd1dbbe9a0bda53 is not shown in any window', 'sta"
+  ],
+  "terminal_limit": {
+   "limit": 511,
+   "used": 17
+  },
+  "terminal_workspaces": 5
+ },
+ "wanted": {
+  "busy_terminals": 30,
+  "column_workspaces": 1,
+  "grid_terminals": 3,
+  "grid_workspaces": 1,
+  "held": 1,
+  "page_workspaces": 1,
+  "strip_columns": 6,
+  "terminal_workspaces": 5,
+  "vdisplay": 120.0,
+  "workspaces": 50
+ }
+}
