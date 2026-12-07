@@ -124,3 +124,9 @@ fn the_note_names_the_direction() {
     assert!(note(&params("cloud move")).starts_with("Moving the chat to Cloud"));
     assert!(note(&params("cloud bring-back")).starts_with("Bringing the chat back"));
 }
+
+#[test]
+fn the_start_note_names_the_direction_before_any_answer() {
+    assert!(start_note(&params("cloud move")).starts_with("Moving the chat to Cloud: started"));
+    assert!(start_note(&params("cloud bring-back")).starts_with("Bringing the chat back"));
+}
