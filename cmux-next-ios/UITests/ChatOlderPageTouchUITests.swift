@@ -69,18 +69,20 @@ final class ChatOlderPageTouchUITests: XCTestCase {
         XCTAssertTrue(abs(moved) <= 2, "the reader's row moved \(moved) pt as the page landed (open \(before.minY), rested \(rested.minY), after \(newest.frame.minY))")
     }
 
-    /// The page lands while the list springs back from a quick pull.
+    /// The page lands while the list springs back from a pull: pulls repeat across the moment it
+    /// comes (5 s after the open), each let go with no speed, so none of them flings the list.
     @MainActor
     func testAPageLandingDuringTheSpringBackKeepsTheReadersRow() {
-        // The page comes 5 s after the open; the pulls repeat across that moment, so one of them
-        // is springing back when it lands.
         let (app, newest, older) = open(delay: 5)
         defer { app.terminate() }
         let before = newest.frame
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
         var pulls = 0
-        while !older.exists, pulls < 40 {
-            start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 60)), withVelocity: .fast, thenHoldForDuration: 0)
+        var after = 0
+        // Two more once it is in: the one in the air when it landed is among those before.
+        while after < 1, pulls < 40 {
+            if older.exists { after += 1 }
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 40)), withVelocity: .slow, thenHoldForDuration: 0.3)
             pulls += 1
         }
         _ = XCTWaiter().wait(for: [XCTestExpectation(description: "the list comes to rest")], timeout: 2)
@@ -88,9 +90,8 @@ final class ChatOlderPageTouchUITests: XCTestCase {
         XCTAssertTrue(older.exists, "the older page landed\n\(app.debugDescription)")
         XCTAssertTrue(newest.exists, "the row the reader was on is still on screen after \(pulls) pulls\n\(app.debugDescription)")
         let moved = newest.frame.minY - before.minY
-        // Each pull is 60 pt; the pulls after the landing scroll the longer list, so the row may be
-        // lower by those, never thrown a page away.
-        XCTAssertTrue(moved >= -2 && moved <= 200, "the reader's row moved \(moved) pt over \(pulls) pulls")
+        // A pull on the longer list scrolls it 40 pt and it stays; two of them at most.
+        XCTAssertTrue(moved >= -2 && moved <= 90, "the reader's row moved \(moved) pt over \(pulls) pulls")
     }
 
     @MainActor
