@@ -51,7 +51,7 @@ import { pendingSpeed } from "./pendingSpeed";
 import { fastModeIsOn, nextFastModeValue } from "./fastModeState";
 import { type StringKey, useT } from "./i18n";
 import { ModelPicker } from "./ModelPicker";
-import { pickerFaceHarness } from "./modelPickerModel";
+import { CLAUDE_STDIO_KIND, pickerFaceHarness } from "./modelPickerModel";
 import { AgentOptionsMenu } from "./AgentOptionsMenu";
 import { OnNewTab } from "./newTabComposer";
 import { listedNoDefault } from "./newtab/chipDefaults";
@@ -1139,6 +1139,11 @@ export function ComposerPickers({
   // the Cloud send carries): this Mac's start and last-shown levels never go to the machine
   // (model-picker-local-cloud-state).
   const cloudStartChip = (snapshot.startsOnCloud === true || snapshot.cloudPicker === true) && !summary?.sessionId;
+  // Before a session, Claude Code's chats offer Ultracode on a model that runs Extra High (its harness's
+  // kind, as the menu's other models list it).
+  const heldUltracode = pickerEntries.some(
+    (entry) => entry.kind === CLAUDE_STDIO_KIND && (entry.id === chipHarness || entry.acpmuxHarness === chipHarness),
+  );
   const heldValue =
     (heldPick && heldPick.harness === chipHarness ? heldPick.value : undefined) ??
     (startLevel && startLevel.harness === chipHarness ? startLevel.value : undefined) ??
@@ -1497,7 +1502,12 @@ export function ComposerPickers({
         }
       : heldLevels.length > 1 && chipHarness && !profileDeclaresNoEffort
         ? {
-            levels: heldLevels,
+            // Claude Code's Ultracode last, as its session lists it (2026-12-06: a New Tab's "opus
+            // ultracode" over its own Opus showed no Ultracode row and checked no level).
+            levels:
+              heldUltracode && heldLevels.some((choice) => choice.id === "xhigh")
+                ? [...heldLevels, { id: ULTRACODE, name: t("effort.level.ultracode") }]
+                : heldLevels,
             current: heldValue,
             onPick: (value) => {
               pending.current = undefined;
