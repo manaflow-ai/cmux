@@ -113,4 +113,27 @@ import Testing
         #expect(store.sparse.agentGlanceRevision == glanceRev)
         #expect(store.sparse.faviconsRevision == faviconRev)
     }
+
+    @Test func reentrantRegistrationDuringKeyedDeliveryIsPreserved() {
+        let store = Self.makeStore(workspaces: 10)
+        var firstHits = 0
+        var secondHits = 0
+        var secondToken: DaemonBusToken?
+        let firstToken = store.bus.onWorkspace("ws-3") { _ in
+            firstHits += 1
+            if secondToken == nil {
+                secondToken = store.bus.onWorkspace("ws-3") { _ in secondHits += 1 }
+            }
+        }
+        defer { firstToken.cancel(); secondToken?.cancel() }
+
+        let tab = store.tab(surface: SurfaceID(rawValue: 1003))!
+        tab.setTitle("First", activity: nil)
+        #expect(firstHits == 1)
+        #expect(secondHits == 0)
+
+        tab.setTitle("Second", activity: nil)
+        #expect(firstHits == 2)
+        #expect(secondHits == 1)
+    }
 }

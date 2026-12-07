@@ -223,13 +223,14 @@ public final class DaemonEntityBus {
     }
 
     private func deliverKeyed<K: Hashable>(_ batch: DaemonDeltaBatch, key: K, in table: inout [K: [UInt64: Listener<DaemonDeltaBatch>]]) {
-        guard var map = table[key] else { return }
+        guard let map = table[key] else { return }
         var dead: [UInt64] = []
         for (id, listener) in Array(map) {
             if listener.active.withLock({ $0 }) { listener.body(batch) } else { dead.append(id) }
         }
-        for id in dead { map[id] = nil }
-        table[key] = map.isEmpty ? nil : map
+        guard !dead.isEmpty, var current = table[key] else { return }
+        for id in dead { current[id] = nil }
+        table[key] = current.isEmpty ? nil : current
     }
 
     private func allocateID() -> UInt64 {

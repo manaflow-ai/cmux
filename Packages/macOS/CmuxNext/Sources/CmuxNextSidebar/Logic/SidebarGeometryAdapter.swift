@@ -60,10 +60,13 @@ final class SidebarGeometryAdapter {
     func reprojectVisible(in list: SidebarListView) -> Bool {
         guard list.shownDrag == nil, list.external == nil, list.settling == nil, list.landing == nil else { return false }
         let opts = list.options(includeGap: false)
+        guard opts.blockHeights == list.drawnBlockHeights else { return false }
         guard applyMetrics(list.metrics, options: opts, to: &list.displayed) else { return false }
         list.spliceBase = nil
         list.poolRowHeight = nil
+        list.spacePages.showsFullLayout(metrics: nil, structure: list.model.structureRevision)
         list.updateDocumentHeight()
+        list.decorations.frame = list.bounds
         list.withRowGeometry {
             for (key, view) in list.rowViews {
                 guard let idx = list.displayed.position(of: key) else { continue }
@@ -75,6 +78,7 @@ final class SidebarGeometryAdapter {
             }
         }
         list.realizeVisibleRows()
+        _ = list.groupLineViews.update(list.groupLines(list.displayed), from: [], in: list, above: list.decorations, animated: false)
         return true
     }
 

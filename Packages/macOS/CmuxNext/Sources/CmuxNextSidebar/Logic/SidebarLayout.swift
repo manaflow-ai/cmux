@@ -35,16 +35,19 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
 
     public static let empty = SidebarLayout(rows: [], totalHeight: 0, gapY: nil, gapHeight: 0, gapShift: 0)
 
-    public func row(for key: SidebarRowKey) -> SidebarRow? {
-        guard let i = index.position(of: key) else { return nil }
+    func resolvedRow(at i: Int) -> SidebarRow {
         var r = rows[i]; if let p = projectedGeometry, let f = p.tree.frame(at: i, metrics: p.metrics) { (r.y, r.height) = (f.y, f.height) }; return r
     }
+    mutating func materializeProjectedGeometry() {
+        guard let p = projectedGeometry else { return }; p.tree.forEachFrame(metrics: p.metrics) { i, y, h in rows[i].y = y; rows[i].height = h }; projectedGeometry = nil
+    }
+    public func row(for key: SidebarRowKey) -> SidebarRow? { index.position(of: key).map(resolvedRow(at:)) }
     func position(of key: SidebarRowKey) -> Int? { index.position(of: key) }
 
     /// Replaces `rows[range]` with `new` and moves every row after them by `dy` (a group's fold,
     /// `folding`): the cost is the replaced rows plus one move per later row; no key is hashed again.
     mutating func replaceRows(_ range: Range<Int>, with new: [SidebarRow], shiftingFollowingBy dy: CGFloat) {
-        if let p = projectedGeometry { p.tree.forEachFrame(metrics: p.metrics) { i, y, h in rows[i].y = y; rows[i].height = h }; projectedGeometry = nil }; rows.replaceSubrange(range, with: new)
+        materializeProjectedGeometry(); rows.replaceSubrange(range, with: new)
         if dy != 0 {
             Self.shiftY(of: &rows, from: range.lowerBound + new.count, by: dy)
             totalHeight += dy
@@ -78,7 +81,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     /// every row after it by the difference: one vector add of their y, as a fold; no row is built again and no key is
     /// hashed again, so the cost is the same at 100 rows as at 10,000.
     mutating func resizeRow(at position: Int, to height: CGFloat, content: WorkspaceRowContent) {
-        if let p = projectedGeometry { p.tree.forEachFrame(metrics: p.metrics) { i, y, h in rows[i].y = y; rows[i].height = h }; projectedGeometry = nil }; let dy = height - rows[position].height
+        materializeProjectedGeometry(); let dy = height - rows[position].height
         rows[position].height = height
         rows[position].content = content
         guard dy != 0 else { return }
@@ -122,10 +125,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     }
 
     public func row(at y: CGFloat) -> SidebarRow? {
-        if let p = projectedGeometry {
-            guard let i = p.tree.index(atY: y, metrics: p.metrics) else { return nil }
-            var r = rows[i]; if let f = p.tree.frame(at: i, metrics: p.metrics) { r.y = f.y; r.height = f.height }; return r
-        }
+        if let p = projectedGeometry { return p.tree.index(atY: y, metrics: p.metrics).map(resolvedRow(at:)) }
         guard let i = lastIndex(startingAtOrBefore: y) else { return nil }
         if y < rows[i].maxY { return rows[i] }
         guard i + 1 < rows.count else { return nil }

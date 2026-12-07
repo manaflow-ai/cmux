@@ -43,7 +43,7 @@ extension SidebarListViewComponents {
     func findStuckHeader(in layout: SidebarLayout) -> SidebarStuckHeader? {
         guard sticksHeaders, let top = stickyTop,
               let hit = layout.stuckHeader(at: top, topLevel: topLevelGroup) else { return nil }
-        let row = layout.rows[hit.position]
+        let row = layout.resolvedRow(at: hit.position)
         guard case let .group(group) = row.key else { return nil }
         var frame = frame(for: row)
         frame.origin.y = hit.y
@@ -77,9 +77,10 @@ extension SidebarListViewComponents {
     func updateVeiledRows() {
         var covered: Set<SidebarRowKey> = []
         if let stuck = stuckHeader, let band = stuckBand, var index = displayed.lastIndex(startingAtOrBefore: band.minY) {
-            let rows = displayed.rows
-            while index < rows.count, rows[index].y < band.maxY {
-                let row = rows[index]
+            let count = displayed.rows.count
+            while index < count {
+                let row = displayed.resolvedRow(at: index)
+                guard row.y < band.maxY else { break }
                 if row.key != stuck.key, row.y + row.height / 2 >= band.minY, row.y + row.height / 2 < band.maxY { covered.insert(row.key) }
                 index += 1
             }

@@ -97,4 +97,37 @@ import Testing
         feed.setViewport(nil)
         #expect(feed.armedRowCount == count)
     }
+
+    @Test func projectedGeometryPreservesStuckHeaderAccuracyAcrossDensities() {
+        let groupID = GroupID("grp-1")
+        let members = (0..<40).map { i in
+            SidebarWorkspace(id: WorkspaceID("ws-\(i)"), machineID: MachineID("local"), title: "Workspace \(i)")
+        }
+        let group = SidebarGroup(id: groupID, name: "Group 1", workspaces: members)
+        let section = SidebarSection(kind: .custom(SidebarCustomSection(id: "local", title: "Local")), nodes: [.group(group)])
+        let compact = SidebarLayoutMetrics(
+            topPadding: 4, bottomPadding: 8, sectionHeaderHeight: 22, sectionSpacing: 8,
+            rowHeight: 26, rowHeightWithSubtitle: 40, rowSpacing: 1, emptySectionHeight: 24
+        )
+        let spacious = SidebarLayoutMetrics(
+            topPadding: 10, bottomPadding: 16, sectionHeaderHeight: 28, sectionSpacing: 16,
+            rowHeight: 36, rowHeightWithSubtitle: 54, rowSpacing: 4, emptySectionHeight: 32
+        )
+        let opts = SidebarLayoutOptions()
+        var layout = SidebarLayout.make(sections: [section], metrics: compact, options: opts)
+        let expected = SidebarLayout.make(sections: [section], metrics: spacious, options: opts)
+
+        let adapter = SidebarGeometryAdapter()
+        adapter.sync(layout: layout, metrics: compact, options: opts)
+        #expect(adapter.applyMetrics(spacious, options: opts, to: &layout))
+
+        for probeY in stride(from: CGFloat(60), to: expected.totalHeight - 20, by: 73) {
+            let actualHit = layout.stuckHeader(at: probeY) { $0 }
+            let expectedHit = expected.stuckHeader(at: probeY) { $0 }
+            #expect(actualHit?.position == expectedHit?.position)
+            if let a = actualHit, let e = expectedHit {
+                #expect(abs(a.y - e.y) < 1e-6)
+            }
+        }
+    }
 }
