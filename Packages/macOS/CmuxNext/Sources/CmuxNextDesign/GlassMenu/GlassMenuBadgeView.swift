@@ -46,8 +46,8 @@ final class GlassMenuBadgeView: NSView {
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.space2),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.space2),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: MenuMetrics.iconGap),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -MenuMetrics.iconGap),
             label.topAnchor.constraint(equalTo: topAnchor, constant: 2),
             label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
         ])
