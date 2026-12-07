@@ -96,19 +96,18 @@ import Testing
         #expect(compact.puzzle.rows.count == 32, "the Extensions puzzle draws \(compact.puzzle.rows.count) rows at 2x: want 32 (16 pt)")
     }
 
-    /// Compact's star keeps Chrome's own outline: 205 px² of ink at 27 rows, every lit row whole (an outline a pixel
-    /// heavier had 1.24 times the ink).
+    /// Compact's star keeps Chrome's own rounded outline: ~255 px² of ink at 27 rows, every lit row whole.
     @Test func compactsStarHasChromesOutline() throws {
         let compact = try Self.glyphs(.compact)
-        #expect(abs(compact.star.area - 205) <= 205 * 0.03, "the star has \(compact.star.area) px² of ink at 2x: want Chrome's outline, 205")
+        #expect(abs(compact.star.area - 255) <= 255 * 0.03, "the star has \(compact.star.area) px² of ink at 2x: want Chrome's rounded outline, 255")
         #expect((compact.star.rows.first ?? 0) > 0.15 && (compact.star.rows.last ?? 0) > 0.15,
                 "the star's edge rows are \(compact.star.rows.first ?? 0) and \(compact.star.rows.last ?? 0) lit: want no faint row")
     }
 
-    /// Default's star is Chrome's 15 pt and 1 more: 32 rows (16 pt) at 2x, Chrome's own outline (291 px² of ink).
+    /// Default's star is Chrome's 15 pt and 1 more: 32 rows (16 pt) at 2x, Chrome's own rounded outline (~363 px² of ink).
     @Test func defaultsStarIs16() throws {
         let cozy = try Self.glyphs(.cozy)
-        #expect(abs(cozy.star.area - 291) <= 291 * 0.03, "the star has \(cozy.star.area) px² of ink at 2x: want Chrome's outline, 291")
+        #expect(abs(cozy.star.area - 363) <= 363 * 0.03, "the star has \(cozy.star.area) px² of ink at 2x: want Chrome's rounded outline, 363")
         #expect(cozy.star.rows.count == 32, "the star draws \(cozy.star.rows.count) rows at 2x: want 32 (16 pt)")
         #expect(cozy.starOn.rows.count == 32, "the filled star draws \(cozy.starOn.rows.count) rows at 2x: want 32 (16 pt)")
     }

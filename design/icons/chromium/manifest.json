@@ -2,7 +2,7 @@
  "upstream": "https://chromium.googlesource.com/chromium/src",
  "revision": "0a8499369da55c38809d3a06ad8d301c9cdba2ab",
  "license": "BSD-3-Clause (design/icons/chromium/src/LICENSE)",
- "note": "Chrome's shipping rounded toolbar set (features::kRoundedIcons is enabled by default at this revision). `canvas` picks the representation when a file has several. `fit` scales an icon about its ink so the ink's longer side is that many units of the 24 grid, centered: all toolbar glyphs share the 14.4 (0.60) ink keyline that every density preset scales (DensityTokens.toolbarGlyphInkRatio), and stop/close/find/play/pause keep their exact prior keylines.",
+ "note": "Chrome's shipping rounded toolbar set (features::kRoundedIcons is enabled by default at this revision). `canvas` picks the representation when a file has several. `fit` scales an icon about its ink so the ink's longer side is that many units of the 24 grid, centered: toolbar glyphs share the 14.4 (0.60) ink keyline that every density preset scales (DensityTokens.toolbarGlyphInkRatio); the rounded bookmark star fits to 14.2 so its ink height stays 13.5 (matching OmnibarMetrics.starInkRatio and all five density presets' exact 2x row counts); stop/close/downloads.active/find/play/pause keep their prior keylines.",
  "icons": [
   {
    "name": "browser.toolbar.back",
@@ -169,7 +169,7 @@
    "name": "browser.omnibox.star",
    "file": "components/omnibox/browser/vector_icons/star.icon",
    "canvas": 20,
-   "fit": 14.4,
+   "fit": 14.2,
    "meaning": "Address bar Bookmark this tab (Chrome kStarIcon)",
    "sf": "star"
   },
@@ -177,7 +177,7 @@
    "name": "browser.omnibox.star.active",
    "file": "components/omnibox/browser/vector_icons/star_filled.icon",
    "canvas": 20,
-   "fit": 14.4,
+   "fit": 14.2,
    "meaning": "Address bar page is bookmarked (Chrome kStarFilledIcon)",
    "sf": "star.fill"
   },

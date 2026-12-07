@@ -8,15 +8,16 @@ import Testing
 /// justifications ... Why is the puzzle icon so ... big?"): every browser toolbar glyph has the back
 /// arrow's ink box, centered, and every surface reads the shared tokens.
 @MainActor @Suite struct TopIconFamilyTests {
-    /// The browser toolbar's glyphs: navigation, the bookmark star, the Extensions puzzle and the
-    /// pinnable buttons. Each one's ink must be the back arrow's.
+    /// The browser toolbar's glyphs: navigation, the Extensions puzzle and the pinnable buttons.
+    /// Each one's ink must match the back arrow's 14.4 keyline. The rounded bookmark star fits to
+    /// 14.2 so its ink height stays 13.5 across all five densities (`OmnibarTrailingGlyphsTests`).
     private static let toolbarGlyphs: [IconName] = [
         .browserToolbarBack, .browserToolbarForward, .browserToolbarReload,
-        .browserOmniboxStar, .browserOmniboxStarActive,
         .browserToolbarExtensions, .browserToolbarExtensionsCrashed,
         .browserToolbarDownloads, .browserToolbarProfile, .browserToolbarDevtools, .browserToolbarMedia,
         .browserToolbarZoomIn, .browserToolbarZoomOut, .browserToolbarBookmarks,
     ]
+    private static let starGlyphs: [IconName] = [.browserOmniboxStar, .browserOmniboxStarActive]
 
     /// The ink of an icon's Line drawing on the 24 grid: the union of its fill layers' outlines.
     private static func ink(_ name: IconName) -> CGRect? {
@@ -33,6 +34,13 @@ import Testing
             let box = try #require(Self.ink(name), "\(name.rawValue) has no Line fill")
             #expect(abs(max(box.width, box.height) - keyline) < 0.1,
                     "\(name.rawValue)'s ink is \(box.size), the back arrow's long side is \(keyline)")
+            #expect(abs(box.midX - 12) < 0.1 && abs(box.midY - 12) < 0.1,
+                    "\(name.rawValue)'s ink is centered at \(box.midX), \(box.midY), not the grid's 12, 12")
+        }
+        for name in Self.starGlyphs {
+            let box = try #require(Self.ink(name), "\(name.rawValue) has no Line fill")
+            #expect(abs(box.height - 13.5) < 0.1,
+                    "\(name.rawValue)'s ink height is \(box.height), want 13.5")
             #expect(abs(box.midX - 12) < 0.1 && abs(box.midY - 12) < 0.1,
                     "\(name.rawValue)'s ink is centered at \(box.midX), \(box.midY), not the grid's 12, 12")
         }
