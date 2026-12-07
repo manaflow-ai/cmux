@@ -71,7 +71,7 @@ const menuRows = (): ChatMenuItem[] => [
     onSelect: () => undefined,
   },
   "separator",
-  { key: "sideChat", label: "New side chat", icon: "agent.chat.new", onSelect: () => undefined },
+  { key: "sideChat", label: "New Side Chat", icon: "agent.chat.new", onSelect: () => undefined },
   { key: "fork", label: "Fork", icon: FORK_ICON, onSelect: () => undefined },
   { key: "forkTo", label: "Fork to…", icon: FORK_ICON, onSelect: () => undefined },
   "separator",
