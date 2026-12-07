@@ -32,7 +32,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Try another build of cmux here: a PR, branch or commit (undo puts it back)"
+            "value" : "Try a PR, branch or commit in cmux or a copy beside it (undo puts it back)"
           }
         },
         "es" : {
@@ -56,7 +56,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "別の cmux ビルドをここで試す: PR、ブランチ、コミット (undo で元に戻す)"
+            "value" : "PR、ブランチ、コミットをこの cmux または横のコピーで試します (undo で元に戻します)"
           }
         },
         "km" : {

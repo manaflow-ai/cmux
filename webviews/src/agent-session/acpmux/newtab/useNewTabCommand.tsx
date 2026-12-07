@@ -92,7 +92,7 @@ export function useNewTabCommand(
       refuse(t("composer.cmuxCustomizeHere"));
       return true;
     }
-    if (command.command.action === "appTry" && actions.startsElsewhere?.()) {
+    if ((command.command.action === "try" || command.command.action === "appTry") && actions.startsElsewhere?.()) {
       refuse(t("composer.cmuxTryHere"));
       return true;
     }

@@ -41,6 +41,7 @@ pub mod agent_login;
 pub mod agent_sandbox;
 pub mod agent_text;
 pub mod agent_tools;
+pub mod app_try_run;
 mod artifacts_fs;
 pub mod artifacts_sync;
 pub mod attach;

@@ -704,8 +704,15 @@ impl Mirrors {
             }
         }
         Self::filled(dir)
-            && Self::fetch(git(), dir, upstream_url, authorization, "fetch upstream", CLONE_SYNC_LIMIT)
-                .await
+            && Self::fetch(
+                git(),
+                dir,
+                upstream_url,
+                authorization,
+                "fetch upstream",
+                CLONE_SYNC_LIMIT,
+            )
+            .await
             && Self::has_all(dir, wants).await
     }
 
