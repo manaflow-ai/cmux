@@ -15,7 +15,8 @@ import Testing
 /// must then hold the echo: the marker the remote wrote after the echoed key has glyph pixels in its cell. A frame that
 /// is presented after the parse but drawn from the state before it does not pass (the typing probe's `contents` mark
 /// counted such a frame as the echo's).
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(2)),
+                  .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" }))
 struct TerminalRemoteEchoFrameTests {
     /// The session's writer hands each write to the remote.
     nonisolated final class LinkIO: TerminalIO {
