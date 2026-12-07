@@ -401,7 +401,7 @@ class Evidence(unittest.TestCase):
         self.assertIn("glaeda-linux-arm64", value[runner_pools.DEAD_KEY])
         # Once its queue no longer waits, its recent start clears the mark and the pool comes back to the fleet.
         later = NOW + dt.timedelta(minutes=10)
-        drained = self.owned_linux_snapshot(queued=1, running=2, oldest=2, started_ago=dt.timedelta(minutes=1))
+        drained = self.owned_linux_snapshot(queued=1, running=2, oldest=1, started_ago=dt.timedelta(minutes=1))
         drained["generated_at"] = runner_pools.iso(later - dt.timedelta(minutes=2))
         drained["label_started"] = {"glaeda-linux-arm64": runner_pools.iso(later - dt.timedelta(minutes=3))}
         dead, started, _ = runner_pools.label_evidence(None, drained, now=later)
@@ -587,7 +587,7 @@ class Evidence(unittest.TestCase):
 
     def test_idle_runners_do_not_count_before_the_stall_cutoff_and_a_bad_reading_keeps_the_queue_rule(self) -> None:
         label, quiet = self.gcp_stall_snapshot(idle=0)
-        quiet["pools"][label]["oldest_queued_minutes"] = 2
+        quiet["pools"][label]["oldest_queued_minutes"] = runner_pools.OWNED_STALL_MINUTES - 0.5
         self.assertNotIn(label, runner_pools.label_evidence(None, quiet, now=NOW)[0])
         for reading in ({}, {"idle": None}, {"idle": "400"}, {"idle": True}, {"idle": -1}):
             with self.subTest(reading=reading):
@@ -664,7 +664,8 @@ class Evidence(unittest.TestCase):
         self.assertIn("glaeda-linux-arm64", dead)
 
     def test_an_owned_linux_vm_label_keeping_up_is_serving(self) -> None:
-        snapshot = self.owned_linux_snapshot(queued=2, running=2, oldest=4, started_ago=dt.timedelta(minutes=2))
+        # Under the 2 min cutoff (OWNED_STALL_MINUTES): a short wait while it starts jobs is serving.
+        snapshot = self.owned_linux_snapshot(queued=2, running=2, oldest=1, started_ago=dt.timedelta(minutes=2))
         dead, started, _ = runner_pools.label_evidence(None, snapshot, now=NOW)
         self.assertNotIn("glaeda-linux-arm64", dead)
         self.assertIn("glaeda-linux-arm64", started)
