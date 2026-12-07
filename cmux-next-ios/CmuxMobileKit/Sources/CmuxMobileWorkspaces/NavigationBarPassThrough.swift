@@ -16,6 +16,13 @@ import UIKit
 @MainActor
 enum NavigationBarPassThrough {
     private static var installed = false
+    #if DEBUG
+    /// Touches a marked bar let through, and touches it kept (its controls): read by UI tests from
+    /// the marker's element (`workspace.navPassThrough`).
+    static var passed = 0
+    static var kept = 0
+    static var debugLine: String { "installed=\(installed) passed=\(passed) kept=\(kept)" }
+    #endif
     nonisolated(unsafe) private static var key: UInt8 = 0
 
     /// Marks `bar`: touches off its controls pass through to the page under it (true), or not.
@@ -62,7 +69,11 @@ extension UINavigationBar {
     @objc func cmuxPassThroughHitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = cmuxPassThroughHitTest(point, with: event)
         guard let hit, NavigationBarPassThrough.passes(self) else { return hit }
-        return NavigationBarPassThrough.isControl(hit, in: self) ? hit : nil
+        let keeps = NavigationBarPassThrough.isControl(hit, in: self)
+        #if DEBUG
+        if event?.type == .touches { if keeps { NavigationBarPassThrough.kept += 1 } else { NavigationBarPassThrough.passed += 1 } }
+        #endif
+        return keeps ? hit : nil
     }
 }
 
@@ -76,11 +87,27 @@ struct NavigationBarPassThroughMarker: UIViewControllerRepresentable {
         private weak var marked: UINavigationBar?
 
         override func loadView() {
+            #if DEBUG
+            let view = DebugView()
+            view.isAccessibilityElement = true
+            view.accessibilityIdentifier = "workspace.navPassThrough"
+            #else
             let view = UIView()
-            view.isUserInteractionEnabled = false
             view.isAccessibilityElement = false
+            #endif
+            view.isUserInteractionEnabled = false
             self.view = view
         }
+
+        #if DEBUG
+        /// The pass-through counts as the element's value, read fresh on each query.
+        final class DebugView: UIView {
+            override var accessibilityValue: String? {
+                get { MainActor.assumeIsolated { NavigationBarPassThrough.debugLine } }
+                set {}
+            }
+        }
+        #endif
 
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
