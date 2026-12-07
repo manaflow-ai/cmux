@@ -24,7 +24,8 @@ extension WindowManager {
         // A window not opened yet (`openView`) asks for what it would list.
         guard WindowProfiles.membership(machines) != nil, registry.window(id) == nil || sharesSpaces(id, in: registry) else { return [] }
         var shared: [String] = []
-        for other in registry.windows where other.id != id && sharesSpaces(other.id, in: registry) {
+        let spaceInstance = spaceInstances.instance(of: profile) // a window of another instance never shares (`SpaceInstances`)
+        for other in registry.windows where other.id != id && sharesSpaces(other.id, in: registry) && instance(ofWindow: other.id) == spaceInstance {
             let key = other.id + "\u{1F}" + profile.rawValue
             if let known = cache[key] { shared += known; continue }
             let owned = WindowProfiles.visible(other.ownedIDs, profile: profile, machines: machines).filter { workspace in

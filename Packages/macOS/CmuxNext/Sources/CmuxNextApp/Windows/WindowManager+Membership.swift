@@ -61,6 +61,7 @@ extension WindowManager {
         // The last incognito window left (closed, or its last workspace
         // closed): its browser data goes.
         endIncognitoSessionIfUnused()
+        endOrphanInstances()
         recordIncognitoWorkspaces()
         recordSaver.scheduleSave()
     }
@@ -312,13 +313,7 @@ extension WindowManager {
         // (New Window opens a new one) used to list them unseen while the window they left closed: in no sidebar.
         // The first that another space shows decides (one still unreported, or already shown here, switches nothing).
         // A window on its own incognito space never leaves it (`switchProfile`).
-        // Switcher hidden (#48355): the window keeps its view, and workspaces of another space join it (a pin, as Move to Space).
-        if incognitoSpaces[windowID] == nil, let state = states[windowID], keepsView(state) {
-            pin(ids, to: state.profileID, selectIn: select ? windowID : nil)
-        } else if select, !keepingSpace, incognitoSpaces[windowID] == nil, let state = states[windowID],
-           let room = ids.lazy.compactMap({ WindowProfiles.room(of: $0, current: state.profileID, machines: self.services.machines) }).first {
-            state.enterProfile(room)
-        }
+        enterSpace(of: ids, in: windowID, select: select, keepingSpace: keepingSpace) // `WindowManager+Instances`
         transition(select: select ? [windowID: ids] : [:], gesture: true) { $0.move(ids, to: windowID) }
         return true
     }
