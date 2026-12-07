@@ -237,8 +237,7 @@ final class PaneCommitMotion {
                 coming.append(host)
             }
         }
-        let stayed = Self.stayed(among: staying, at: act) // a close's grower whose content does not ride (`+Arrive`)
-        var changes = staying.filter { change in change.old != change.new && !stayed.contains { $0.host === change.host } }
+        var changes = staying.filter { $0.old != $0.new }
         var riders = changes.map(\.host)
         // An unzoom's other panes show at their places from this frame, with no move: they need not ride.
         for host in act == .unzoom ? [] : coming {
@@ -260,12 +259,12 @@ final class PaneCommitMotion {
             && (last?.host === changes[0].host || changes[0].host.holdsContentForMove))
         guard !changes.isEmpty, time > 0, covered, closes, riders.allSatisfy({ $0.content.paneRidesCommitMotion }) else {
             MotionTrace.note("layout.commit: \(act) in one frame (panes that change: \(changes.count), time: \(time), covered: \(covered), "
-                + "closes: \(closes), \(Self.ride(of: riders + stayed.map { $0.host })))")
+                + "closes: \(closes), \(Self.ride(of: riders)))")
             finish()
             return .none
         }
         let endTime = max(remaining, time)
-        if MotionTrace.isEnabled { noteMoves(act, changes, time: time, stayed: stayed.count, on: screen) }
+        if MotionTrace.isEnabled { noteMoves(act, changes, time: time, stayed: 0, on: screen) }
         serial += 1
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -280,7 +279,7 @@ final class PaneCommitMotion {
             let seen = Set(cutTargets.map(ObjectIdentifier.init))
             cutTargets.append(contentsOf: returning.filter { !seen.contains(ObjectIdentifier($0)) })
         }
-        cut(cutTargets, by: changes + stayed, act.spring)
+        cut(cutTargets, by: changes, act.spring)
         for change in changes {
             beginRiding(change.host)
             guard let layer = change.host.layer else { continue }
