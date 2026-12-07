@@ -99,6 +99,7 @@ import {
   heldOptionPick,
   isEffortOption,
   isFastModeOption,
+  ULTRACODE,
 } from "./heldOptions";
 import {
   type KeptStartMode,
@@ -468,10 +469,10 @@ export function ComposerPickers({
     t,
   );
   // Claude Code's Ultracode: a switch beside the levels, offered where the model runs Extra High. It rides the free effort option (ultracode on, Extra High off): acpmux's own `ultracode` id is a mode switch the app would confirm with a sheet.
-  // Only a session takes it: before one (a New Tab) the start keeps only the model's listed levels.
-  const ultracodeOption = summary?.sessionId
-    ? summary.configOptions?.find((option) => option.id === "ultracode")
-    : undefined;
+  // Before a session (a New Tab) the switch holds it as the effort pick and sends it once Claude Code's
+  // session offers the switch (heldOptions.ts `heldOptionPick`); the row shows where the harness's last
+  // session listed it or a pick holds it (harnessSwitch.ts).
+  const ultracodeOption = summary?.configOptions?.find((option) => option.id === ULTRACODE);
   const ultracode: SpeedSection | undefined =
     ultracodeOption && efforts.some((choice) => choice.id === "xhigh")
       ? {
@@ -1639,9 +1640,6 @@ export function ComposerPickers({
         <ModelPicker
           catalog={pickerEntries}
           {...(pickerCatalog?.searchWords ? { searchWords: pickerCatalog.searchWords } : {})}
-          // Before a session (a New Tab) the start keeps only the levels a model lists, so a held Ultracode
-          // was lost (2026-12-06): the menu does not offer it there, and shows what lands.
-          {...(summary?.sessionId ? {} : { ultracode: false })}
           harness={harness}
           model={shown}
           {...(predictedModel ? { predictedModel } : {})}

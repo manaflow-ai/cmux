@@ -46,7 +46,6 @@ import {
   effortWords,
   landedEffort,
   landedFast,
-  MODE_EFFORT,
   modelWordTable,
   modelWords,
   parseQuery,
@@ -249,10 +248,6 @@ function modelIndex(
 const ULTRACODE: readonly string[] = ["ultracode"];
 const NO_MODES: readonly string[] = [];
 const harnessModes = (entry: HarnessChoice) => (entry.kind === CLAUDE_STDIO_KIND ? ULTRACODE : NO_MODES);
-/// Where no pick can land a mode (ModelPicker `ultracode` false), a query naming it ("opus ultracode")
-/// searches, ranks and lands as the level that mode runs at.
-const asLevel = (typed: ParsedQuery, holdsMode: boolean): ParsedQuery =>
-  holdsMode || !typed.mode ? typed : { ...typed, effort: MODE_EFFORT[typed.mode] ?? typed.effort, mode: undefined };
 
 /// A model as a row of compact-menu tab `family`, with its providers' rows if several.
 function quickRow(family: string, model: ModelChoice): QuickModel {
@@ -963,8 +958,6 @@ export function ModelPicker(given: ModelPickerProps) {
   );
   // The words besides model names, and each model's other names: built in, plus the delivered catalog's.
   const searchWords = props.searchWords;
-  // Ultracode is found and shown only where a pick can land it (`ultracode`).
-  const holdsUltracode = props.ultracode !== false;
   const spellings = useMemo(() => queryWords(searchWords), [searchWords]);
   const searchOptions = useMemo((): SearchOptions<ModelChoice, HarnessChoice> => {
     const table = modelWordTable(searchWords);
@@ -974,10 +967,7 @@ export function ModelPicker(given: ModelPickerProps) {
       own: (entry) => entry.ids.includes(harness ?? ""),
     };
   }, [searchWords, harness]);
-  const parsed = useMemo(
-    () => asLevel(parseQuery(query, vocabulary, spellings), holdsUltracode),
-    [query, vocabulary, spellings, holdsUltracode],
-  );
+  const parsed = useMemo(() => parseQuery(query, vocabulary, spellings), [query, vocabulary, spellings]);
   // Switch Model's keys (Ctrl-Cmd-M by default) after the chip's tooltip.
   const switchModelShortcut = useShortcut(SHORTCUT_ACTIONS.switchModel);
   const searching = query.trim() !== "";
@@ -1468,7 +1458,7 @@ export function ModelPicker(given: ModelPickerProps) {
       if (!rows) {
         // Counted for tests: one search per typed text, not one per menu render.
         acpmuxPerf.render("modelPicker:quickSearch");
-        rows = search(asLevel(parseQuery(text, vocabulary, spellings), holdsUltracode));
+        rows = search(parseQuery(text, vocabulary, spellings));
         if (kept.size >= 64) kept.delete(kept.keys().next().value!);
         kept.set(text, rows);
       }
@@ -1487,7 +1477,6 @@ export function ModelPicker(given: ModelPickerProps) {
     signInNoteFor,
     fastText,
     harnessFixed,
-    holdsUltracode,
   ]);
   // The compact menu's rail (Leo 2026-10-18): Starred if any model is starred, then each startable
   // harness with numbered top models and the rest under More models.
@@ -1534,7 +1523,7 @@ export function ModelPicker(given: ModelPickerProps) {
         name: entry.name,
         ...(startEffort ? { startEffort } : {}),
         accountFamily: entry.family ?? entry.acpmuxHarness ?? entry.id,
-        ...(entry.kind === CLAUDE_STDIO_KIND && holdsUltracode ? { ultracode: true } : {}),
+        ...(entry.kind === CLAUDE_STDIO_KIND ? { ultracode: true } : {}),
         ...(hasAgentMark(entry.mark ?? entry.id) ? { mark: entry.mark ?? entry.id } : {}),
         models: shown.map(tabRow),
         more: more.map(tabRow),
@@ -1679,7 +1668,6 @@ export function ModelPicker(given: ModelPickerProps) {
     signedOut,
     claudeConnect,
     unavailableText,
-    holdsUltracode,
   ]);
   /// A compact-menu pick: this harness's model lands in place; another harness's starts a chat there.
   /// A searched row with effort or fast mode lands as one combo. Returns true when the pick sets its
@@ -1706,10 +1694,7 @@ export function ModelPicker(given: ModelPickerProps) {
   };
   useEffect(() =>
     registerModelCommand((text) => {
-      const typed = asLevel(
-        parseQuery(text, effortWords(harnesses.flatMap((entry) => entry.models)), spellings),
-        holdsUltracode,
-      );
+      const typed = parseQuery(text, effortWords(harnesses.flatMap((entry) => entry.models)), spellings);
       if (!typed.effort && !typed.mode && !typed.fast) return undefined;
       // A submitted command must match every word, including the last.
       // A command lands exactly what it names: the search lists a model that lacks the level at its

@@ -6,7 +6,7 @@ import { isDefaultChoice } from "./defaultChoice";
 import { harnessProfiles, type HarnessProfiles } from "./harnessProfiles";
 import { lastModel } from "./lastPick";
 import { harnessFamilyMenu } from "./harnessModes";
-import { heldOptionPick, isEffortOption, isFastModeOption } from "./heldOptions";
+import { heldOptionPick, isEffortOption, isFastModeOption, ULTRACODE } from "./heldOptions";
 import { isTrustRefusal } from "./trustRefusal";
 // Outside render: the store reads the pane language when building a string.
 import { translate as t } from "./i18n";
@@ -1371,7 +1371,7 @@ export function applySwitch(
   // one too: the chip and menu show it held, not the start's off (2026-12-06: a typed Fast on a New
   // Tab showed off after a reopen).
   const heldFast = Object.entries(config.options).find(([id]) => isFastModeOption({ id }));
-  const configOptions =
+  const withFast =
     heldFast && !withEffort?.some(isFastModeOption)
       ? [
           ...(withEffort ?? []),
@@ -1383,12 +1383,28 @@ export function applySwitch(
           },
         ]
       : withEffort;
+  // A held Ultracode (only Claude Code's picks name it) is drawn as Claude Code's session reports it:
+  // Extra High, with its Ultracode switch on, which a harness whose last session this page did not
+  // see gets here (2026-12-06: "opus ultracode" on a New Tab checked no level).
+  const heldUltracode = heldEffort?.[1] === ULTRACODE;
+  const configOptions =
+    heldUltracode && !withFast?.some((option) => option.id === ULTRACODE)
+      ? [
+          ...(withFast ?? []),
+          { id: ULTRACODE, category: "model_config", currentValue: "on", options: [{ value: "off" }, { value: "on" }] },
+        ]
+      : withFast;
   const held = { ...config.options };
   for (const [configId, value] of Object.entries(config.options)) {
     // A session lists its model's levels; a held effort is one the composer offered for the picked model.
     const pick = heldOptionPick(configId, value, configOptions ?? [], { anyEffortLevel: true });
     if (pick && !(pick.configId in held)) held[pick.configId] = pick.value;
+    if (heldUltracode && configId === heldEffort?.[0]) {
+      held[configId] = "xhigh";
+      if (pick) held[pick.configId] = "xhigh";
+    }
   }
+  if (heldUltracode) held[ULTRACODE] = "on";
   const shownModes = modes ?? heldModes;
   const summary: Summary = {
     ...(live ?? { sessionId: "", turnCount: 0, cwd: raw.summary?.cwd ?? intent.cwd }),

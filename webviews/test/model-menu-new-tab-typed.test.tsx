@@ -4,8 +4,9 @@
 // reopened. Reported from a dev build on 2026-12-06: "opus ultracode" over a held GPT-6.2 Sol showed
 // Ultracode checked on Opus 5.5, but the chat started at Medium and the reopened menu checked no
 // level; over a held Opus 5.5 it showed no Ultracode row and checked nothing, yet Return sent
-// Ultracode. A start keeps only the levels a model lists, so before a session the menu offers no
-// Ultracode: "ultracode" finds the model at Extra High, the level Ultracode runs at.
+// Ultracode. The start dropped a held Ultracode (no level the model lists); it now sends it where
+// Claude Code's session offers its switch (heldOptions.ts), and the menu shows it held. Lawrence, on a
+// fix that offered Extra High in its place: "did you just remove opus ultracode?? we need it".
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
@@ -281,35 +282,19 @@ test("a New Tab holding GPT-6.2 Sol at High: \"gpt 6.2 sol fast\" holds Fast at 
   expect(column()).toBe("Low=false, Medium=false, High=true, Extra High=false, Max=false, Fast=true");
 });
 
-test("a New Tab holding GPT-6.2 Sol: \"opus ultracode\" shows and starts Opus 5.5 at Extra High, no Ultracode", async () => {
+const ULTRACODE_OFF = { id: "ultracode", name: "Ultracode", currentValue: "off", options: [{ value: "off" }, { value: "on" }] };
+
+test("a New Tab holding GPT-6.2 Sol: \"opus ultracode\" shows Ultracode and starts Opus 5.5 holding it", async () => {
   const app = await mountNewTab("codex", "gpt-6.2-sol", [EFFORT("high"), FAST], { effort: "high" });
   await open();
   await search("opus ultracode");
   expect(highlighted()).toBe("Opus 5.5");
-  const shown = column();
-  expect(shown).not.toContain("Ultracode");
-  expect(shown).toContain("Extra High=true");
+  expect(column()).toContain("Ultracode=true");
   await press("Enter");
-  expect(app.calls).toEqual([["harness", "claude", "claude-opus-5-5", { effort: "xhigh" }]]);
-  await open();
-  expect(column(), JSON.stringify(app.state())).toContain("Extra High=true");
+  expect(app.calls).toEqual([["harness", "claude", "claude-opus-5-5", { effort: "ultracode" }]]);
 });
 
-test("a New Tab holding Opus 5.5 at Medium: \"opus ultracode\" shows and holds Extra High, no Ultracode", async () => {
-  const app = await mountNewTab("claude", "claude-opus-5-5", [EFFORT("medium"), FAST], { effort: "medium" });
-  await open();
-  await search("opus ultracode");
-  expect(highlighted()).toBe("Opus 5.5");
-  const shown = column();
-  expect(shown).not.toContain("Ultracode");
-  expect(shown).toContain("Extra High=true");
-  await press("Enter");
-  expect(app.calls).toEqual([["option", "effort", "xhigh"]]);
-  await open();
-  expect(column()).toContain("Extra High=true");
-});
-
-test("a New Tab's /model opus ultracode lands Opus 5.5 at Extra High, as the menu shows it", async () => {
+test("a New Tab's /model opus ultracode starts Opus 5.5 holding Ultracode", async () => {
   const app = await mountNewTab("codex", "gpt-6.2-sol", [EFFORT("high"), FAST], { effort: "high" });
   const { runModelCommand } = await import("../src/agent-session/acpmux/pickerOpeners");
   let result: unknown;
@@ -318,7 +303,7 @@ test("a New Tab's /model opus ultracode lands Opus 5.5 at Extra High, as the men
   });
   await settle();
   expect(result).toBe(true);
-  expect(app.calls).toEqual([["harness", "claude", "claude-opus-5-5", { effort: "xhigh" }]]);
+  expect(app.calls).toEqual([["harness", "claude", "claude-opus-5-5", { effort: "ultracode" }]]);
 });
 
 test("a started Codex chat: \"opus ultracode\" switches to Claude Code and turns Ultracode on once the session offers it", async () => {
@@ -492,4 +477,32 @@ test("the New Tab page with Fast held on: \"sonnet 5.5 high\" (no Fast) keeps th
   await press("Enter");
   await settle();
   expect(app.calls, JSON.stringify(app.calls)).not.toContainEqual(["option", "fast-mode", "off"]);
+});
+
+// The page's own switch: a held Ultracode is drawn as Claude Code's session reports it (Extra High with
+// Ultracode on), so the reopened menu checks Ultracode, not a level the chat would not run.
+test("the New Tab page: \"opus ultracode\" over Opus 5.5 at Medium holds Ultracode, and the reopened menu shows it", async () => {
+  const app = await mountPage("claude", "claude-opus-5-5", [EFFORT("medium"), FAST, ULTRACODE_OFF]);
+  await open();
+  await search("opus ultracode");
+  expect(highlighted()).toBe("Opus 5.5");
+  expect(column()).toContain("Ultracode=true");
+  await press("Enter");
+  await settle();
+  expect(app.calls).toEqual([["option", "effort", "ultracode"]]);
+  expect(JSON.stringify(app.held())).toContain('"effort":"ultracode"');
+  await open();
+  expect(column(), JSON.stringify(app.calls)).toContain("Ultracode=true");
+});
+
+test("the New Tab page over GPT-6.2 Sol: \"opus ultracode\" starts Claude Code holding Ultracode, and the reopened menu shows it", async () => {
+  const app = await mountPage("codex", "gpt-6.2-sol", [EFFORT("high"), FAST]);
+  await open();
+  await search("opus ultracode");
+  expect(column()).toContain("Ultracode=true");
+  await press("Enter");
+  await settle();
+  expect(app.calls).toEqual([["harness", "claude", "claude-opus-5-5", { effort: "ultracode" }]]);
+  await open();
+  expect(column(), JSON.stringify(app.calls)).toContain("Ultracode=true");
 });

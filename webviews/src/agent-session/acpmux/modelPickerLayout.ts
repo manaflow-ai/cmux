@@ -42,9 +42,6 @@ export type ModelPickerProps = {
   /// The delivered catalog's search words (modelQuery.ts `SearchWords`): other spellings of efforts and
   /// modes, and models' other names, added to the built-in ones.
   searchWords?: SearchWords;
-  /// False where a pick cannot land Claude Code's Ultracode: a chat with no session yet (a New Tab),
-  /// whose start keeps only the levels the model lists. The menu then neither shows nor finds it.
-  ultracode?: boolean;
   onLand(model: string, effort?: string): void;
   onEffort(value: string): void;
   fastMode?: {
