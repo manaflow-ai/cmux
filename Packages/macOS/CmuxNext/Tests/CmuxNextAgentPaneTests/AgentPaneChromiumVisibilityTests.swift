@@ -236,6 +236,38 @@ struct AgentPaneChromiumVisibilityTests {
         #expect(chromium.visibility.last == false)
     }
 
+    /// A Cloud start draws the machine's chat out of sight first (``AgentPaneView/paintParked(in:size:within:)``), and its
+    /// pane then takes the page out of that parking in the same window, at the size it drew at: no window move and no
+    /// layout of the page. Drawn there, the page had told Chromium it was hidden (PageWebView+AwayDrawing), and nothing
+    /// told it again: the Cloud chat showed a blank pane until a workspace switch hid and showed it
+    /// (https://github.com/manaflow-ai/cmux/issues/76216).
+    @Test func aChatTakenFromItsParkingIntoAPaneInTheSameWindowShowsToChromium() async throws {
+        let (view, chromium, window) = try await pane()
+        defer { view.page?.close(); window.close() }
+        view.loadingView.leave(over: view.pageContent, fades: false)
+        let size = NSRect(x: 0, y: 0, width: 800, height: 600)
+        window.setContentSize(size.size)
+        view.layoutSubtreeIfNeeded()
+        let page = try #require(view.page)
+        page.notePainted()
+        view.model.markPainted()
+        // It drew its frame at this size out of sight already: away, it reports hidden.
+        page.awayDrawing.drawnSize = page.bounds.size
+        let host = NSView(frame: size)
+        window.contentView = host
+        let parking = PageOffscreenParking(frame: PageOffscreenParking.frame(in: host.bounds, size: size.size))
+        (parking.identifier, parking.autoresizingMask) = (AgentPaneView.paintParkingID, [])
+        host.addSubview(parking)
+        parking.addSubview(view)
+        try #require(view.frame.size == size.size && page.awayDrawing.drawnSize == page.bounds.size, "setup: parked at the size it drew at")
+        try #require(chromium.visibility.last == false, "setup: a chat that drew out of sight reports hidden")
+        // The pane takes it: same window, same size.
+        host.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        #expect(page.window === window && page.bounds.size == page.awayDrawing.drawnSize)
+        #expect(chromium.visibility.last == true, "a chat taken from its parking into a pane stayed hidden to Chromium: a blank pane")
+    }
+
     /// A page view tells a new Chromium page whether it shows in the same run that makes the page its own. Until it
     /// tells, the page counts as not shown, and the lookup of the pane under a page window answers no view for it.
     /// The row reads the page view at each turn of the main actor from the start, and at the first turn that has the
