@@ -19,7 +19,7 @@ import Foundation
 
 let args = CommandLine.arguments
 guard args.count >= 3, let pid = pid_t(args[1]) else {
-    FileHandle.standardError.write("usage: ax-press PID trusted|dump|press ANCHOR LABEL|has TEXT\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: ax-press PID trusted|dump|press ANCHOR LABEL|click ANCHOR LABEL|set ANCHOR LABEL|has TEXT|focused TEXT|frame ANCHOR [field:]LABEL\n".data(using: .utf8)!)
     exit(2)
 }
 let verb = args[2]
