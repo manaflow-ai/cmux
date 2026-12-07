@@ -318,7 +318,7 @@ jobs:
             --frame component --out "$RUNNER_TEMP/head-all.json"
 
           # The head build, the base build and the browser setup share nothing, so they run at
-          # once on the runner's 8 CPUs instead of one after another: in series they were ~2.4,
+          # once on a runner with the memory for it (below) instead of one after another: in series they were ~2.4,
           # ~1.7 and ~0.4 minutes of a 7-minute job (#41952, 2026-11-12). Each logs to its own
           # file, printed in a group when it ends; the step waits for all three before it goes on.
           head_build() {
@@ -353,7 +353,30 @@ jobs:
             # The Mac's UI face on Linux: Inter, not DejaVu Sans (pin-browser-test-font.sh, as gallery-health).
             "$GITHUB_WORKSPACE/scripts/ci/pin-browser-test-font.sh"
           }
-          for part in head_build base_build browser_setup; do
+          # Each gallery build peaks at several GiB (rolldown over ~8,000 modules). Two at once, with their
+          # bun installs and the browser setup, are more than an 8 GiB runner holds: on every Namespace 4x8
+          # overflow runner the kernel killed the head build (exit 137) and the receipt rendered no frame
+          # (2026-12-07: cmux#76688 run 47885453326, and runs 47821188677, 47822590631, 47827202985,
+          # 47835954306, 47887267921), while a 16 GiB Blacksmith 4vcpu runner passed (run 47838973232).
+          # The overflow runner is whatever CI_OVERFLOW_LINUX names, so the job reads the memory it got:
+          # under GALLERY_PARALLEL_MIN_GIB the base build starts when the head build ends, and the two
+          # renders below run one after another.
+          mem_kib=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo 2>/dev/null || true)
+          mem_gib=$(( ${mem_kib:-0} / 1048576 ))
+          GALLERY_PARALLEL_MIN_GIB=14
+          if [ "$mem_gib" -ge "$GALLERY_PARALLEL_MIN_GIB" ]; then
+            one_at_a_time=
+            echo "gallery: ${mem_gib} GiB of memory; the head and base builds run at once"
+          else
+            one_at_a_time=1
+            echo "gallery: ${mem_gib} GiB of memory, under ${GALLERY_PARALLEL_MIN_GIB}; the head and base builds and the renders run one after another"
+          fi
+          head_rc=
+          for part in browser_setup head_build base_build; do
+            if [ "$part" = base_build ] && [ -n "$one_at_a_time" ]; then
+              head_rc=0
+              wait "$pid_head_build" || head_rc=$?
+            fi
             ( set -euo pipefail; "$part" ) > "$RUNNER_TEMP/$part.log" 2>&1 &
             eval "pid_$part=\$!"
           done
@@ -361,7 +384,11 @@ jobs:
           for part in head_build base_build browser_setup; do
             rc=0
             pid_var="pid_$part"
-            wait "${!pid_var}" || rc=$?
+            if [ "$part" = head_build ] && [ -n "$head_rc" ]; then
+              rc=$head_rc  # waited for above, before the base build started
+            else
+              wait "${!pid_var}" || rc=$?
+            fi
             echo "::group::$part (exit $rc)"
             cat "$RUNNER_TEMP/$part.log"
             echo "::endgroup::"
@@ -407,7 +434,12 @@ jobs:
               return 1
             fi
           }
+          base_rc=
           for stage in base head; do
+            if [ "$stage" = head ] && [ -n "$one_at_a_time" ]; then
+              base_rc=0
+              wait "$pid_base" || base_rc=$?
+            fi
             ( set -euo pipefail; render_stage "$stage" ) > "$RUNNER_TEMP/render-$stage.log" 2>&1 &
             eval "pid_$stage=\$!"
           done
@@ -415,7 +447,11 @@ jobs:
           for stage in base head; do
             rc=0
             pid_var="pid_$stage"
-            wait "${!pid_var}" || rc=$?
+            if [ "$stage" = base ] && [ -n "$base_rc" ]; then
+              rc=$base_rc  # waited for above, before the head render started
+            else
+              wait "${!pid_var}" || rc=$?
+            fi
             echo "::group::render $stage (exit $rc)"
             cat "$RUNNER_TEMP/render-$stage.log"
             echo "::endgroup::"
