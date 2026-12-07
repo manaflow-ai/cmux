@@ -36,6 +36,20 @@ extension DaemonConnection {
         }
     }
 
+    /// The daemon ended the event subscription of connection `serial` with `overflow` (this client
+    /// fell behind its 4,096-event mailbox) and kept the socket open: without a new `subscribe` the
+    /// store heard no event again while every request still answered (workspaces closed by the
+    /// daemon stayed in their windows, splits on them failed). A failure leaves it to the
+    /// connection: a dropped socket reconnects and subscribes in its handshake.
+    func resubscribe(serial: UInt64) async {
+        guard isReady, self.serial == serial, configuration.role != .pageRelay else { return }
+        do {
+            _ = try await request(SubscribeRequest(treeEvents: configuration.treeEvents))
+        } catch {
+            logger.error("resubscribe after overflow failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
     /// Routes stream lifecycle the reader saw: reopen a stream that ended
     /// with `gap`.
     func sessionStreamEvent(_ item: SessionStreamItem, serial: UInt64) async {

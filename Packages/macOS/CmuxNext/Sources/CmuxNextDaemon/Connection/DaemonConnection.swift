@@ -50,7 +50,7 @@ public actor DaemonConnection {
     let configuration: Configuration
     private let endpointProvider: EndpointProvider
     let clock: any Clock<Duration>
-    private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "daemon")
+    let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "daemon")
     private var phase: Phase = .idle
     private(set) var serial: UInt64 = 0
     /// The open `session.events` stream id (`DaemonConnection+SessionEvents`).
@@ -339,6 +339,17 @@ public actor DaemonConnection {
                     if case .sessionState(let item) = envelope.event, item.endsStream {
                         // task-owner: hop onto the actor; a stale serial is ignored there
                         Task { await self?.sessionStreamEvent(item, serial: serial) }
+                    }
+                    if case .overflow = envelope.event, gate.hold() {
+                        // The daemon ended this subscription (the app fell behind) and keeps the socket: subscribe
+                        // again before the store hears of it, so the resync it asks for comes after the new
+                        // stream started and no event falls between the two. Later lines wait in the gate.
+                        // task-owner: one subscribe request with the control deadline; the gate opens either way
+                        Task {
+                            await self?.resubscribe(serial: serial)
+                            gate.open(first: envelope) { continuation.yield($0) }
+                        }
+                        return
                     }
                     gate.deliver(envelope) { continuation.yield($0) }
                 },
