@@ -180,28 +180,50 @@ impl Hub {
 
     /// The host records as the full-access bound reads them, or `None` when they cannot be read.
     pub(super) fn read_host_records() -> Option<HostRecords> {
-        let dir = agent_host::hosts_dir();
-        let (good, bad) = agent_host::load_records(&dir).ok()?;
+        Self::read_host_records_in(&agent_host::hosts_dir()).map(|(records, _)| records)
+    }
+
+    /// [`Hub::read_host_records`] as the rows' view keeps it (`host_view.rs`).
+    pub(super) fn read_host_evidence(dir: &Path) -> Option<super::host_view::HostEvidence> {
+        let (records, held) = Self::read_host_records_in(dir)?;
+        Some(super::host_view::HostEvidence { live: records.live, held, dir: dir.to_owned() })
+    }
+
+    /// The host records of `dir`, and of the live ones each host whose lock was found held, with
+    /// the nonce that names its lock.
+    fn read_host_records_in(dir: &Path) -> Option<(HostRecords, HashMap<String, String>)> {
+        let (good, bad) = agent_host::load_records(dir).ok()?;
         let mut unreadable = std::collections::HashSet::new();
-        let mut live: std::collections::HashSet<String> = good
-            .into_iter()
-            .filter(|(_, r)| {
-                agent_host::liveness(&dir, &r.session_id, &r.start_nonce) != Liveness::Dead
-            })
-            .map(|(_, r)| r.session_id)
-            .collect();
+        let mut live = std::collections::HashSet::new();
+        let mut held = HashMap::new();
+        for (_, r) in good {
+            match agent_host::liveness(dir, &r.session_id, &r.start_nonce) {
+                Liveness::Dead => continue,
+                Liveness::Live => {
+                    held.insert(r.session_id.clone(), r.start_nonce);
+                }
+                Liveness::Unknown => {}
+            }
+            live.insert(r.session_id);
+        }
         for b in bad {
             // A dead host's unreadable record must not block the session.
-            if let Some(nonce) = &b.start_nonce
-                && agent_host::liveness(&dir, &b.session_id, nonce) == Liveness::Dead
-            {
-                let _ = crate::home_fs::remove_file(&b.path);
-                continue;
+            if let Some(nonce) = &b.start_nonce {
+                match agent_host::liveness(dir, &b.session_id, nonce) {
+                    Liveness::Dead => {
+                        let _ = crate::home_fs::remove_file(&b.path);
+                        continue;
+                    }
+                    Liveness::Live => {
+                        held.insert(b.session_id.clone(), nonce.clone());
+                    }
+                    Liveness::Unknown => {}
+                }
             }
             unreadable.insert(b.session_id.clone());
             live.insert(b.session_id);
         }
-        Some(HostRecords { live, unreadable })
+        Some((HostRecords { live, unreadable }, held))
     }
 
     /// Reach `child`, this session's hosted agent, again over a new link when its link was lost
@@ -525,6 +547,13 @@ impl Hub {
     /// before agents may spawn; a prompt to a kept session may still adopt
     /// its host first (`readopt`).
     pub async fn adopt_agent_hosts(self: &Arc<Self>) {
+        self.adopt_agent_hosts_pass().await;
+        // What the pass ended, removed or could not adopt: the rows' view reads the records
+        // again and follows each host left with no agent here to its death (`host_view.rs`).
+        self.hosts_adopted();
+    }
+
+    async fn adopt_agent_hosts_pass(self: &Arc<Self>) {
         // MDM's off (start-mode.json, loaded with the hub), read once for this adoption with the
         // count of offs, so one pushed while it runs counts too (`OffLatch`, #23322 review 68).
         let off = self.off_latch();
@@ -606,6 +635,7 @@ impl Hub {
     ) -> bool {
         if agent_host::liveness(dir, &record.session_id, &record.start_nonce) == Liveness::Dead {
             agent_host::remove_artifacts(dir, &record);
+            self.hosts_changed(None);
             return false;
         }
         let Some(session) = self.session_by_id(&record.session_id) else {
@@ -632,6 +662,7 @@ impl Hub {
             .await;
             if ended {
                 agent_host::remove_artifacts(dir, &record);
+                self.hosts_changed(None);
             } else {
                 self.hold_unresolved(Some(&record.session_id)).await;
             }
@@ -695,10 +726,12 @@ impl Hub {
         if end_host_blocking(dir.clone(), session.id.clone(), nonce, host_pid).await {
             if let Some(record) = record {
                 agent_host::remove_artifacts(&dir, &record);
+                self.hosts_changed(None);
             } else if let Some(b) = bad.iter().find(|b| b.session_id == session.id) {
                 let _ = crate::home_fs::remove_file(&b.path);
             }
             self.append(session, "mux", "host_ended", json!({}));
+            self.hosts_changed(Some(&session.id));
         } else {
             tracing::warn!(session = %session.id, "could not end its unadopted agent host");
         }
@@ -785,6 +818,7 @@ impl Hub {
             .await;
             if ended {
                 agent_host::remove_artifacts(&dir, &record);
+                self.hosts_changed(None);
                 hold.take();
             }
             tracing::warn!(session = %session.id, ended, "agent host ended at adoption: its start was cut by the restart, so the chat has no agent session; the next prompt starts it again");
@@ -807,6 +841,7 @@ impl Hub {
             .await;
             if ended {
                 agent_host::remove_artifacts(&dir, &record);
+                self.hosts_changed(None);
                 // Ended: nothing it had can be written now.
                 hold.take();
             }
@@ -1628,6 +1663,7 @@ impl Hub {
         .await;
         if ended {
             agent_host::remove_artifacts(&dir, record);
+            self.hosts_changed(None);
         } else {
             tracing::warn!(session = %session.id, "could not end an agent host that did not answer");
         }

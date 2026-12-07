@@ -595,8 +595,26 @@ pub fn random_hex(bytes: usize) -> Result<String> {
     Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Tests only: how often this thread read the host records ([`load_records`]). Per thread, so a
+/// test that builds rows on its own thread counts its own reads and no other test's.
+#[cfg(test)]
+pub(crate) mod record_loads {
+    thread_local! {
+        static LOADS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+    pub(super) fn count() {
+        LOADS.with(|l| l.set(l.get() + 1));
+    }
+    /// The reads this thread has made so far.
+    pub(crate) fn here() -> u64 {
+        LOADS.with(std::cell::Cell::get)
+    }
+}
+
 /// Every record in `dir`: those this build reads, and those it cannot.
 pub fn load_records(dir: &Path) -> Result<(Vec<(PathBuf, HostRecord)>, Vec<UnreadableRecord>)> {
+    #[cfg(test)]
+    record_loads::count();
     // Debug builds only: while the file `ACPMUX_TEST_HOST_RECORDS_FAIL_FILE` names exists, the
     // records cannot be read, as on a disk that fails, so the daemon's integration tests can drive
     // that path. Release builds have no seam.
