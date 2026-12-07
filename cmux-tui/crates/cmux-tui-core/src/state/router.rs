@@ -497,9 +497,9 @@ pub(crate) fn dispatch(
             patch_result(mux, commit)
         }
         Op::TabGroupClose => {
-            let group = string(fields, "tab_group").unwrap_or_default();
-            let (_, commit) =
-                mux.tab_group_close(strip_request(&request)?, &group).map_err(state_error)?;
+            let (_, commit) = mux
+                .tab_group_close_from_fields(strip_request(&request)?, fields)
+                .map_err(state_error)?;
             patch_result(mux, commit)
         }
         // One bulk preset: one commit, one closed group (cx-gzh.5).
@@ -1026,6 +1026,7 @@ fn personal_change(
             icon: string(fields, "icon"),
             theme: string(fields, "theme"),
             index: index(fields, "index"),
+            created_by: fields.get("created_by").cloned(),
         },
         Op::RoomUpdate => {
             require_any(

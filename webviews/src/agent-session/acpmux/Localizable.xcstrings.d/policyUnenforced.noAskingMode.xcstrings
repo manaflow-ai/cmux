@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "policyUnenforced.noAskingMode" : {
+      "comment" : "Agent pane: transcript note where acpmux logged that the chat's harness has no mode that asks before acting, so it cannot keep the chat's permission policy; {policy} is a permission policy name (policy.* strings)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "هذا الوكيل لا يسأل أبدًا قبل أي تغيير، لذا لا أثر لـ «{policy}»"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ovaj agent nikad ne pita prije promjene, pa „{policy}” nema učinka"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Denne agent spørger aldrig før en ændring, så “{policy}” har ingen virkning"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieser Agent fragt nie vor einer Änderung, daher hat „{policy}“ keine Wirkung"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This agent never asks before a change, so “{policy}” has no effect"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Este agente nunca pregunta antes de un cambio, así que «{policy}» no tiene efecto"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cet agent ne demande jamais avant une modification, donc « {policy} » n’a aucun effet"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Questo agente non chiede mai prima di una modifica, quindi «{policy}» non ha effetto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "このエージェントは変更前に確認しないため、「{policy}」は適用されません"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ភ្នាក់ងារនេះមិនដែលសួរមុនពេលផ្លាស់ប្តូរទេ ដូច្នេះ “{policy}” គ្មានប្រសិទ្ធភាព"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "이 에이전트는 변경 전에 묻지 않으므로 “{policy}”는 적용되지 않습니다"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Denne agenten spør aldri før en endring, så «{policy}» har ingen virkning"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ten agent nigdy nie pyta przed zmianą, więc „{policy}” nie działa"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Este agente nunca pergunta antes de uma alteração, então “{policy}” não tem efeito"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Этот агент никогда не спрашивает перед изменением, поэтому «{policy}» не действует"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เอเจนต์นี้ไม่เคยถามก่อนเปลี่ยนแปลง ดังนั้น “{policy}” จึงไม่มีผล"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu ajan bir değişiklikten önce asla sormaz, bu yüzden “{policy}” etkisizdir"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Цей агент ніколи не питає перед зміною, тому «{policy}» не діє"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tác tử này không bao giờ hỏi trước khi thay đổi, nên “{policy}” không có tác dụng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "此代理在更改前从不询问，因此“{policy}”不起作用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "此代理程式在變更前從不詢問，因此「{policy}」不起作用"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

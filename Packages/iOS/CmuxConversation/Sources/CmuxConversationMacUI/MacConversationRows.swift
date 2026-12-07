@@ -259,6 +259,7 @@ enum MacConversationRowBuilder {
         switch status {
         case .none: return .none
         case .notDelivered: return .notDelivered
+        case let .waiting(text): return .status(text)
         case .deliveredQuietly: return .status(ConversationStatusStrings.deliveredQuietly)
         case .delivered:
             return .status(String(localized: "conversation.status.delivered", defaultValue: "Delivered", bundle: .module))

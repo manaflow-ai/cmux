@@ -129,6 +129,15 @@ type Ws =
 /// A WebSocket client with the listener token, `origin` (None: no header),
 /// and a first frame `initialize` carrying `local_token`.
 async fn hello(d: &Daemon, origin: Option<&str>, local_token: Option<&str>) -> (Ws, Value) {
+    try_hello(d, origin, local_token).await.expect("the daemon closed the connection")
+}
+
+/// `hello`, or None when the daemon closed the connection instead of answering `initialize`.
+async fn try_hello(
+    d: &Daemon,
+    origin: Option<&str>,
+    local_token: Option<&str>,
+) -> Option<(Ws, Value)> {
     let mut req = d.ws.as_str().into_client_request().unwrap();
     let h = req.headers_mut();
     h.insert("authorization", format!("Bearer {}", d.listener_token).parse().unwrap());
@@ -143,8 +152,21 @@ async fn hello(d: &Daemon, origin: Option<&str>, local_token: Option<&str>) -> (
     let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": 1, "clientInfo": {"name": "test"}, "_meta": {"acpmux": meta}}});
     ws.send(Message::Text(init.to_string().into())).await.unwrap();
-    let reply = answer(&mut ws, 1).await;
-    (ws, reply)
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(30), ws.next())
+            .await
+            .expect("an answer or a close in time");
+        match frame {
+            Some(Ok(Message::Text(t))) => {
+                let v: Value = serde_json::from_str(&t).unwrap();
+                if v.get("id") == Some(&json!(1)) {
+                    return Some((ws, v));
+                }
+            }
+            Some(Ok(Message::Close(_)) | Err(_)) | None => return None,
+            Some(Ok(_)) => {}
+        }
+    }
 }
 
 async fn answer(ws: &mut Ws, id: i64) -> Value {
@@ -209,9 +231,9 @@ async fn a_paired_or_relayed_hello_with_the_token_stays_remote() {
     let own = d.ws.replace("ws://", "http://");
     let (_, init) = hello(&d, Some(own.trim_end_matches('/')), Some(&token)).await;
     assert_eq!(origin_of(&init), "remote", "{init}");
-    // The app's page without the token.
-    let (_, init) = hello(&d, Some(PANE), None).await;
-    assert_eq!(origin_of(&init), "remote", "{init}");
+    // The app's page without the token is never served as remote: it is closed, to connect
+    // again with the token (`a_pane_without_this_launchs_token_connects_again_as_local`).
+    assert!(try_hello(&d, Some(PANE), None).await.is_none(), "an unproved pane was served");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -230,8 +252,10 @@ async fn the_token_is_new_at_every_launch_private_and_never_in_a_reply() {
     d.launch();
     let second = d.local_token();
     assert_ne!(first, second);
-    let (_, init) = hello(&d, Some(PANE), Some(&first)).await;
-    assert_eq!(origin_of(&init), "remote", "the previous launch's token opens nothing");
+    assert!(
+        try_hello(&d, Some(PANE), Some(&first)).await.is_none(),
+        "the previous launch's token opens nothing: the pane is closed to read this launch's"
+    );
     let (_, init) = hello(&d, Some(PANE), Some(&second)).await;
     assert_eq!(origin_of(&init), "local");
 }
@@ -294,9 +318,10 @@ async fn the_pane_archives_and_marks_a_chat_unread_over_its_own_connection() {
 }
 
 /// New side chat (cx-jlzsf): the pane tags the fork it made as a side chat
-/// of its chat with `_acpmux/side`, which sets only the `side` tag.
+/// of its chat with `_acpmux/side`, which sets only the `side` tag, and only on a fork of that
+/// chat or a session the same connection created (the repo tour's task).
 #[tokio::test(flavor = "multi_thread")]
-async fn the_pane_marks_a_fork_as_its_chats_side_chat() {
+async fn the_pane_marks_only_a_fork_or_its_own_new_session_as_its_chats_side_chat() {
     let d = Daemon::start("side-chat");
     let token = d.local_token();
     let (mut app, init) = hello(&d, Some(PANE), Some(&token)).await;
@@ -310,9 +335,14 @@ async fn the_pane_marks_a_fork_as_its_chats_side_chat() {
         ids.push(new["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{new}")).to_owned());
     }
     let (chat, fork) = (&ids[0], &ids[1]);
+    // A session someone else created is not this connection's to hide (`Hub::mark_side`, whose
+    // unit test tags a real fork): another pane's connection is refused and it stays untagged.
+    let (mut other, _) = hello(&d, Some(PANE), Some(&token)).await;
+    let side = call(&mut other, 5, "_acpmux/side", json!({"sessionId": fork, "chat": chat})).await;
+    assert_eq!(side["error"]["data"]["reason"], json!("side.not_fork"), "{side}");
+    // The repo tour's task: the connection that created the session with `session/new` tags it.
     let side = call(&mut app, 5, "_acpmux/side", json!({"sessionId": fork, "chat": chat})).await;
     assert_eq!(side["result"]["tags"]["side"], json!(chat), "{side}");
-    assert!(side["result"]["tags"].as_object().is_some_and(|t| t.len() == 1), "{side}");
     // Never its own side chat, never of an unknown chat, and the chat is required.
     for (id, params) in [
         (6, json!({"sessionId": chat, "chat": chat})),
@@ -324,6 +354,52 @@ async fn the_pane_marks_a_fork_as_its_chats_side_chat() {
         let refused = call(&mut app, id, "_acpmux/side", params.clone()).await;
         assert!(refused.get("error").is_some(), "{params}: {refused}");
     }
+}
+
+/// The person's own prompt refused on the Mac the chat started on (Leo, 2026-12-06: "Not sent:
+/// Only the cmux app on this Mac can control a Claude chat started on this Mac", and "the fact
+/// that it even happens in the first place"). The daemon log named it: "a pane connection ...
+/// without this launch's LocalApp token: served as remote-origin", 38 minutes after the daemon
+/// started. A pane that read no token or another launch's was served as remote-origin for its
+/// whole life, so every Claude chat of the Mac refused it (D13) until the person closed and
+/// reopened the chat. Now the daemon puts its token back in the file and closes that
+/// connection: the app connects again, reads the file anew and is local.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pane_without_this_launchs_token_connects_again_as_local() {
+    let d = Daemon::start("pane-heal");
+    let token = d.local_token();
+    let file = d.home.join("run/localapp.token");
+    // The file is gone (something removed it after this launch wrote it): the pane reads none.
+    std::fs::remove_file(&file).unwrap();
+    assert!(try_hello(&d, Some(PANE), None).await.is_none(), "an unproved pane was served");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), token, "the token is put back");
+    // The file holds another launch's token: the pane reads and sends that one.
+    let other = "0".repeat(64);
+    std::fs::write(&file, &other).unwrap();
+    assert!(try_hello(&d, Some(PANE), Some(&other)).await.is_none(), "a stale pane was served");
+    assert_eq!(d.local_token(), token, "the token is put back");
+    // The app's reconnect: the file read again, as `AcpmuxConnection(endpoint:home:)` does.
+    let (_, init) = hello(&d, Some(PANE), Some(&d.local_token())).await;
+    assert_eq!(origin_of(&init), "local", "{init}");
+}
+
+/// An app that can never read the token (no home, an unreadable file) is not closed without
+/// end: after a bounded run of closes it is served as remote-origin, as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pane_that_never_has_the_token_is_served_as_remote_after_a_bounded_run() {
+    let d = Daemon::start("pane-bound");
+    let started = std::time::Instant::now();
+    let mut closes = 0;
+    let init = loop {
+        assert!(started.elapsed() < Duration::from_secs(60), "never served: {closes} closes");
+        match try_hello(&d, Some(PANE), None).await {
+            Some((_, init)) => break init,
+            None => closes += 1,
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    assert_eq!(origin_of(&init), "remote", "{init}");
+    assert!(closes >= 5, "closed only {closes} times before it was served as remote");
 }
 
 /// A stop right after the ready line is a clean stop: SIGTERM ends the

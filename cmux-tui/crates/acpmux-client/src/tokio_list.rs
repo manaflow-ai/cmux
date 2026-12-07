@@ -22,7 +22,7 @@ use crate::wire::{
     Position, Sub,
 };
 use crate::{Change, Client};
-use acpmux_list_types::Summary;
+use acpmux_list_types::{RowKey, Summary};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
@@ -34,6 +34,11 @@ pub const KEYS_PER_PAGE: usize = 100;
 /// Rows of a walk's first page, its window. Later pages are cut by the hub's row and byte
 /// bounds.
 const WALK_WINDOW_ROWS: u16 = 100;
+
+/// One transport read. It lives on the heap with its connection, never in a future: a reader
+/// polls these futures on a small worker thread (cmux-tui-core's `mux-agent-attach`, 256 KiB),
+/// and a 16 KiB array in each future overflowed it on every Cloud machine (#73990).
+const READ_BUF_BYTES: usize = 16 * 1024;
 
 /// What [`open`] gives: a list connection, or the transport back for the v1 path.
 pub enum Opened<R, W> {
@@ -57,6 +62,11 @@ pub enum Read {
     /// Rows by key, [`KEYS_PER_PAGE`] a request, in any view. A key's activity time is not part
     /// of its identity: `0` reads the row whatever its time.
     Keys(Vec<ListKey>),
+    /// `root`'s family by `page` with `family` (a table filter, page-only, on `all`): its hot
+    /// part depth first, page by page, or with `cold` the snapshot's part. A page says
+    /// [`Rows::cold_unread`] and [`Rows::deeper`]; the caller asks again for what it wants of
+    /// those: this read is one filter, never a walk of the kin.
+    Family { root: RowKey, cold: bool },
 }
 
 /// One page of a read.
@@ -67,6 +77,10 @@ pub struct Rows {
     pub missing: Vec<ListKey>,
     /// Keys of another origin's chats that nothing here holds: not a deletion.
     pub unknown: Vec<ListKey>,
+    /// A family read's hot part has kin in the snapshot's part (said on its last page).
+    pub cold_unread: bool,
+    /// A family read's rows at the depth bound (64) that have hot children of their own.
+    pub deeper: Vec<ListKey>,
 }
 
 /// A connection upgraded to the list surface.
@@ -74,6 +88,8 @@ pub struct ListConnection<R, W> {
     client: Client<Summary>,
     reader: R,
     writer: W,
+    /// The transport's read buffer ([`READ_BUF_BYTES`]), kept off every future's stack.
+    read_buf: Box<[u8]>,
     /// Bytes read from the transport that the client has not taken yet.
     pending: Vec<u8>,
     origins: HashMap<String, OriginState>,
@@ -92,10 +108,13 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let mut connection = ListConnection {
+    // Boxed from the start: the connection (its client, maps and buffers) is not part of the
+    // `open` future, which a caller may poll on a small stack.
+    let mut connection = Box::new(ListConnection {
         client: Client::new(["list"]),
         reader,
         writer,
+        read_buf: vec![0_u8; READ_BUF_BYTES].into_boxed_slice(),
         pending: Vec::new(),
         origins: HashMap::new(),
         next_sid: 1,
@@ -103,11 +122,12 @@ where
         unhanded_peak: 0,
         pages_asked: 0,
         bytes_received: 0,
-    };
+    });
     match connection.upgrade().await? {
-        None => Ok(Opened::List(Box::new(connection))),
+        None => Ok(Opened::List(connection)),
         Some(bytes) => {
-            Ok(Opened::Fallback { reader: connection.reader, writer: connection.writer, bytes })
+            let ListConnection { reader, writer, .. } = *connection;
+            Ok(Opened::Fallback { reader, writer, bytes })
         }
     }
 }
@@ -130,9 +150,8 @@ where
     async fn upgrade(&mut self) -> io::Result<Option<Vec<u8>>> {
         self.client.connected();
         self.flush().await?;
-        let mut buf = [0_u8; 16 * 1024];
         loop {
-            let n = self.reader.read(&mut buf).await?;
+            let n = self.reader.read(&mut self.read_buf).await?;
             if n == 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
@@ -140,7 +159,7 @@ where
                 ));
             }
             self.bytes_received = self.bytes_received.saturating_add(n as u64);
-            let bytes = buf.get(..n).unwrap_or_default();
+            let bytes = self.read_buf.get(..n).unwrap_or_default();
             let used = self.client.received(bytes);
             match self.client.next_change() {
                 Some(Change::Fallback(rest)) => return Ok(Some(rest)),
@@ -152,9 +171,10 @@ where
             }
             // An accepted upgrade queues the client's hello.
             if let Some(hello) = self.client.take_send() {
+                // Kept before the writes: `bytes` is the connection's own buffer.
+                self.pending.extend_from_slice(bytes.get(used..).unwrap_or_default());
                 self.writer.write_all(&hello).await?;
                 self.flush().await?;
-                self.pending.extend_from_slice(bytes.get(used..).unwrap_or_default());
                 return Ok(None);
             }
         }
@@ -175,7 +195,6 @@ where
     /// The next change of any subscription on this connection, reading the transport as needed.
     /// Origin records are kept as they pass.
     async fn next_change(&mut self) -> io::Result<Change<Summary>> {
-        let mut buf = [0_u8; 16 * 1024];
         loop {
             self.flush().await?;
             if let Some(change) = self.client.next_change() {
@@ -208,7 +227,7 @@ where
                     continue;
                 }
             }
-            let n = self.reader.read(&mut buf).await?;
+            let n = self.reader.read(&mut self.read_buf).await?;
             if n == 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
@@ -216,7 +235,7 @@ where
                 ));
             }
             self.bytes_received = self.bytes_received.saturating_add(n as u64);
-            self.pending.extend_from_slice(buf.get(..n).unwrap_or_default());
+            self.pending.extend_from_slice(self.read_buf.get(..n).unwrap_or_default());
         }
     }
 
@@ -257,17 +276,30 @@ where
             Read::Walk { view, filter } => (*view, filter.clone(), WALK_WINDOW_ROWS),
             // The window of a read by key carries the origins; its one row is not given.
             Read::Keys(_) => (ListView::Live, None, 1),
+            // A table filter is page-only and on `all`: the sub names none, its one row is
+            // not given, and each page carries the filter.
+            Read::Family { root, cold } => (
+                ListView::All,
+                Some(ListFilter {
+                    family: Some(root.clone()),
+                    cold: *cold,
+                    ..ListFilter::default()
+                }),
+                1,
+            ),
         };
         let sid = self.sid("read");
         let mut sub = Sub::new(sid.clone(), "list").around(Anchor::End, rows);
         sub.view = Some(view);
-        sub.filter = filter.clone();
+        // A table filter goes on each page, never on the sub (the hub refuses it there).
+        sub.filter = if matches!(read, Read::Family { .. }) { None } else { filter.clone() };
         self.client.subscribe(sub).map_err(|error| protocol(error.to_string()))?;
         self.pages_asked = self.pages_asked.saturating_add(1);
         let state = match read {
             Read::Window { .. } => ReadState::Window,
             Read::Walk { .. } => ReadState::Walk { after: None },
             Read::Keys(keys) => ReadState::Keys { keys: keys.into() },
+            Read::Family { .. } => ReadState::Family { after: None },
         };
         Ok(Reading { connection: self, sid, view, filter, state, window_taken: false })
     }
@@ -345,6 +377,10 @@ enum ReadState {
     Keys {
         keys: VecDeque<ListKey>,
     },
+    /// The key the next family page starts after; `None` for its first page.
+    Family {
+        after: Option<ListKey>,
+    },
     Done,
 }
 
@@ -394,8 +430,8 @@ where
                 ReadState::Window | ReadState::Walk { .. } | ReadState::Done => {
                     Some(ReadState::Done)
                 }
-                // The window of a read by key only carried the origins.
-                ReadState::Keys { .. } => None,
+                // The window of a read by key or of a family only carried the origins.
+                ReadState::Keys { .. } | ReadState::Family { .. } => None,
             };
             if let Some(next) = next {
                 self.state = next;
@@ -441,7 +477,33 @@ where
                     keys.push_front(key);
                 }
                 self.state = ReadState::Keys { keys };
-                Ok(Some(Rows { rows: reply.rows, missing: reply.missing, unknown: reply.unknown }))
+                Ok(Some(Rows {
+                    rows: reply.rows,
+                    missing: reply.missing,
+                    unknown: reply.unknown,
+                    ..Rows::default()
+                }))
+            }
+            ReadState::Family { after } => {
+                let mut page = self.page(self.filter.clone());
+                page.after = after.map(Position::List);
+                self.ask(page)?;
+                let Reply::Page(reply) = self.reply().await? else {
+                    return Err(protocol("a second window for one read"));
+                };
+                self.hand();
+                if reply.has_after {
+                    let key = reply
+                        .after_key
+                        .ok_or_else(|| protocol("a page with hasAfter and no afterKey"))?;
+                    self.state = ReadState::Family { after: Some(key) };
+                }
+                Ok(Some(Rows {
+                    rows: reply.rows,
+                    cold_unread: reply.cold_unread,
+                    deeper: reply.deeper,
+                    ..Rows::default()
+                }))
             }
         }
     }

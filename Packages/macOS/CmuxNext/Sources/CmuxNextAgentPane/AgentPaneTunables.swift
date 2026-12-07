@@ -127,13 +127,13 @@ public nonisolated enum AgentPaneHarnessPlacement: String, Sendable, CaseIterabl
     public var tunableTitle: String {
         switch self {
         case .symbols:
-            String(localized: "agentPane.harnessPlacement.symbols", defaultValue: "Top row of harness symbols", bundle: .module)
+            String(localized: "agentPane.harnessPlacement.symbols", defaultValue: "Top row of harness symbols", bundle: .localizedModule)
         case .left:
-            String(localized: "agentPane.harnessPlacement.left", defaultValue: "Left rail with names", bundle: .module)
+            String(localized: "agentPane.harnessPlacement.left", defaultValue: "Left rail with names", bundle: .localizedModule)
         case .top:
-            String(localized: "agentPane.harnessPlacement.top", defaultValue: "Top strip with names", bundle: .module)
+            String(localized: "agentPane.harnessPlacement.top", defaultValue: "Top strip with names", bundle: .localizedModule)
         case .compact:
-            String(localized: "agentPane.harnessPlacement.compact", defaultValue: "Compact left rail", bundle: .module)
+            String(localized: "agentPane.harnessPlacement.compact", defaultValue: "Compact left rail", bundle: .localizedModule)
         }
     }
 }
@@ -193,8 +193,8 @@ public nonisolated struct AgentPaneTunables {
     /// Environment, Context, Connectors, Changes, Servers, Subagents, Background tasks and Outputs,
     /// with a header toggle that shows and hides it. On by default; off brings back the summary card.
     /// It is the shipped Session Info, not a dev-only surface: #26390 switched it off with those, which
-    /// put the old summary card back in every build (Leo, 2026-10-31: "omfg we already previouls
-    /// yfucking built that shit").
+    /// put the old summary card back in every build (Leo, 2026-10-31: "we already previouls
+    /// built that stuff").
     /// Listed in TunableCatalog on its own line, outside `all`, so it does not churn with that list.
     /// It was `agent.inspector`, the panel's old name; ``registerRenames(_:)`` keeps a saved choice.
     public static let sessionInfo = Tunable<Bool>.toggle(
@@ -228,13 +228,6 @@ public nonisolated struct AgentPaneTunables {
         "agentChat.headerMotion", .panes, "Chat header icon motion",
         help: "How the agent chat's top-right icons move: still (shipped), a cue (the pressed plate grows, a dot while the turn runs), a spring (icons arrive and make room), or a morph (an icon becomes the pane's tab, hover previews it). Follows the agent pane's Motion setting.",
         default: .still, code: "AgentPaneTunables.headerMotion")
-
-    /// Claude Code desktop's in-session status in an agent chat: the live plan card and the recap
-    /// card. Off by default; each open agent page follows a change (``AgentPaneView/sessionStatus``).
-    public static let sessionStatus = Tunable<Bool>.toggle(
-        "agent.sessionStatus", PageTunables.section, "In-session status (plan card, recap card)",
-        help: "Agent chats show the live plan card and the recap card.",
-        default: false, code: "AgentPaneTunables.sessionStatus")
 
     /// Which done thoughts fold to one line that opens to their text (webviews
     /// conversation/ThoughtRow.tsx): every one by default (Leo 2026-10-20), or, as before, only a
@@ -276,9 +269,9 @@ public nonisolated struct AgentPaneTunables {
 
     public static let harnessPlacement = Tunable<AgentPaneHarnessPlacement>.choice(
         "agent.harnessPlacement", PageTunables.section,
-        String(localized: "agentPane.harnessPlacement.title", defaultValue: "Model picker harness placement", bundle: .module),
+        String(localized: "agentPane.harnessPlacement.title", defaultValue: "Model picker harness placement", bundle: .localizedModule),
         help: String(localized: "agentPane.harnessPlacement.help",
-                     defaultValue: "Compare a named left rail, a wrapping top strip and a compact left rail.", bundle: .module),
+                     defaultValue: "Compare a named left rail, a wrapping top strip and a compact left rail.", bundle: .localizedModule),
         default: .symbols, code: "AgentPaneTunables.harnessPlacement")
 
     /// Repaints every window when ``turnActionsPlacement`` changes, so open agent pages get it with
@@ -299,40 +292,13 @@ public nonisolated struct AgentPaneTunables {
 
     @MainActor private static var turnActionsPlacementFollow: Task<Void, Never>?
 
-    /// The page's `<html>` `data-*` attributes from these tunables and the Needs you App Store item.
-    @MainActor static var documentAttributes: [String: String] {
-        attributes(topStripStyle: topStripStyle.value, thoughtHeader: thoughtHeader.value,
-                   thoughtFoldThreshold: thoughtFoldThreshold.value,
-                   needsYou: needsYouStyle(installed: needsYouInstalled(), debug: needsYou.value),
-                   needsYouPill: needsYouPill.value, iconFamily: IconFamily.tunable.value)
-    }
-
-    static func attributes(topStripStyle: AgentPaneTopStripStyle,
-                           thoughtHeader: AgentPaneThoughtHeader = .duration,
-                           thoughtFoldThreshold: AgentPaneThoughtFoldThreshold = .every,
-                           needsYou: AgentPaneNeedsYouStyle = .pinned, needsYouPill: Bool = true,
-                           iconFamily: IconFamily = .pack) -> [String: String] {
-        var attributes: [String: String] = [:]
-        if needsYou != .pinned { attributes["needs-you"] = needsYou.rawValue }
-        if !needsYouPill { attributes["needs-you-pill"] = "off" }
-        if thoughtFoldThreshold != .every { attributes["thought-fold-threshold"] = thoughtFoldThreshold.rawValue }
-        if thoughtHeader != .duration { attributes["thought-header"] = thoughtHeader.rawValue }
-        if topStripStyle != .default { attributes["top-strip"] = topStripStyle.rawValue }
-        // Debug Settings `icons.family`: the page lays the same overlay over its icon pack (iconPack.ts).
-        if let overlay = iconFamily.overlay { attributes["icon-family"] = overlay }
-        return attributes
-    }
-
-    /// `documentAttributes` as a script run at document start, for the pane's own web view. Names
-    /// and values are the fixed lowercase strings above, so they need no escaping.
-    @MainActor static var documentScript: String? {
-        let attributes = documentAttributes
-        guard !attributes.isEmpty else { return nil }
-        let sets = attributes.keys.sorted().map { name in
-            "document.documentElement.setAttribute('data-\(name)', '\(attributes[name] ?? "")');"
-        }.joined(separator: " ")
-        // At document start the parser may not have made <html> yet; the page's scripts run later.
-        return "(() => { const set = () => { \(sets) }; if (document.documentElement) set(); else document.addEventListener('readystatechange', set, { once: true }); })();"
+    /// The page's `<html>` `data-*` attributes from these tunables and the Needs you App Store item,
+    /// and their document-start script: Rust's `agent_pane_document` decides both (+Rust.swift).
+    @MainActor static var pageDocument: Document {
+        document(topStripStyle: topStripStyle.value, thoughtHeader: thoughtHeader.value,
+                 thoughtFoldThreshold: thoughtFoldThreshold.value,
+                 needsYou: needsYouStyle(installed: needsYouInstalled(), debug: needsYou.value),
+                 needsYouPill: needsYouPill.value, iconFamily: IconFamily.tunable.value)
     }
 
     /// The composer's reasoning menu draws a stepped slider from Faster to Smarter instead of its
@@ -392,15 +358,15 @@ public nonisolated struct AgentPaneTunables {
             reasoningSlider.descriptor,
             reasoningSliderStyle.descriptor,
             updatePeersAutomatically.descriptor,
-            sessionStatus.descriptor,
             nativeSessionInfo.descriptor,
             sidebarPreviewVariant.descriptor,
-            subagentTray.descriptor,
             suggestedTasks.descriptor,
             systemDictation.descriptor,
             terminalButtonAdds.descriptor,
             headerControls.descriptor,
             headerMotion.descriptor,
+            headerIcons.descriptor,
+            topRightLayout.descriptor,
             thoughtFoldThreshold.descriptor,
             thoughtHeader.descriptor,
             topStripStyle.descriptor,

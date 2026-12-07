@@ -11,8 +11,12 @@ source "$SCRIPT_DIR/lib/dev-secrets.sh"
 source "$SCRIPT_DIR/lib/stop-app-instances.sh"
 # shellcheck source=lib/cmux-dev-shim-install
 source "$SCRIPT_DIR/lib/cmux-dev-shim-install"
+# shellcheck source=scripts/lib/swiftpm-seed.sh
+source "$SCRIPT_DIR/lib/swiftpm-seed.sh"
 # shellcheck source=scripts/lib/dev-sign-identity.sh
 source "$SCRIPT_DIR/lib/dev-sign-identity.sh"
+# shellcheck source=scripts/lib/reload-log-path.sh
+source "$SCRIPT_DIR/lib/reload-log-path.sh"
 
 APP_NAME="cmux DEV"
 BUNDLE_ID="com.cmuxterm.app.debug"
@@ -50,6 +54,12 @@ AUTH_PROFILE=""
 AUTH_EXPECTED_ACCOUNT=""
 CLI_PATH=""
 NO_GLOBAL_CLI_LINKS="${CMUX_RELOAD_NO_GLOBAL_CLI_LINKS:-0}"
+# A fleet CI step (the worker sets CI_SHARED_CACHE_DIR) shares /tmp with other GUI accounts on the Mac: the global CLI
+# links and last-* pointers there are one account's, so the next account's step died on "Permission denied" (scale
+# fixture). Such a step publishes none unless CMUX_RELOAD_NO_GLOBAL_CLI_LINKS=0 says so.
+if [[ -z "${CMUX_RELOAD_NO_GLOBAL_CLI_LINKS:-}" && -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+  NO_GLOBAL_CLI_LINKS=1
+fi
 # Matches CmuxStateDirectory (non-TCC ~/.local/state/cmux) where the app/CLI now
 # read the last-socket-path markers (https://github.com/manaflow-ai/cmux/issues/5146).
 # Resolve the real account home via getpwuid (the same syscall
@@ -540,7 +550,7 @@ select_cmux_shim_target() {
   local path_entry=""
   local candidate=""
 
-  IFS=':' read -r -a path_entries <<< "${PATH:-}"
+  IFS=':' read -r -a path_entries < <(printf '%s\n' "${PATH:-}")
   for path_entry in "${path_entries[@]}"; do
     [[ -z "$path_entry" ]] && continue
     # PATH may contain a literal ~/ prefix; expand that spelling deliberately.
@@ -718,6 +728,9 @@ usage() {
   cat <<'EOF'
 Usage: ./scripts/reload.sh --tag <name> [options]
 
+A web or daemon change needs no build: `cmux app try .` copies your NIGHTLY and
+swaps your code into the copy. This script is for changes that need a build.
+
 Options:
   --tag <name>           Required. Short tag for parallel builds (e.g., feature-xyz-lol).
                          Sets app name, bundle id, and derived data path unless overridden.
@@ -737,7 +750,8 @@ Options:
                          direct Tailscale transport). cmux-next builds default to local
                          backend mode without it, and Cloud is then unavailable.
   --prod-auth            Point this tagged Debug build at production Stack auth
-                         and cmux APIs.
+                         and cmux APIs; cmux NEXT launches on the production Cloud
+                         (CMUX_NEXT_CLOUD_ENV=prod), where your cmux.com account signs in.
                          Without it, tagged builds use the shared dev backend, which
                          needs a cmuxterm-hq checkout. Outside one, set
                          CMUX_DEV_BACKEND_MODE=local to use http://localhost:<port>.
@@ -778,7 +792,7 @@ Options:
                          ONLY_ACTIVE_ARCH=YES), the app and its bundled helpers,
                          instead of Release's universal arm64 + x86_64. For an app
                          that only runs here: benches and local Release dogfood.
-                         The default in a fleet measurement step; CMUX_RELOAD_NATIVE_ARCH=1
+                         The default in any fleet step (CMUX_CI_STEP_CLASS set); CMUX_RELOAD_NATIVE_ARCH=1
                          turns it on, CMUX_RELOAD_NATIVE_ARCH=0 off. Shipped builds
                          never use reload.sh, so they stay universal.
   --no-global-cli-links  Do not update /tmp/cmux-cli, /tmp/cmux-last-cli-path,
@@ -904,6 +918,14 @@ reload_is_measurement_step() {
   [[ "${CMUX_CI_STEP_CLASS:-}" == exclusive ]]
 }
 
+# Any fleet step (cmux-ci run, either class) builds an app only to run it on this Mac, so it builds this Mac's
+# architecture alone. A light step built universal: launch-tti at b2db2d59 (step 8775fd97, --class light) failed
+# its Release link of CmuxNextApp for x86_64 after 2074 s, on the CCmuxAppFFI xcframework that has no x86_64 slice.
+# CMUX_RELOAD_NATIVE_ARCH=0 still asks one for universal.
+reload_is_fleet_step() {
+  [[ -n "${CMUX_CI_STEP_CLASS:-}" ]]
+}
+
 # A measurement step's DerivedData sits in the checkout's .build, which the build worker keeps between
 # steps when the step runs in a warm checkout of its own (cmuxterm-hq build-fleet/cmd/worker/step_warm.go:
 # one checkout path per slot, cleaned with `git clean -ffdx -e .build`). Xcode keys DerivedData by the
@@ -913,6 +935,17 @@ reload_is_measurement_step() {
 # (warmBuildOutcome); a build cut short leaves none, and the worker drops that .build.
 measurement_derived_data_path() {
   echo "$(cd "$SCRIPT_DIR/.." && pwd -P)/.build/DerivedData/cmux-measure"
+}
+
+# The command that builds: xcodebuild. A measurement step's kept DerivedData can hold a module of the app
+# FFI that is older than its header, and that build fails with exit 65 ("has been modified since the module
+# file ... was built"), so its xcodebuild runs through stale-module-second-build.sh: after that failure it
+# clears the folder's build state and builds one more time. The helper runs inside the xcodebuild lock.
+set_xcodebuild_command() {
+  XCODEBUILD_COMMAND=(xcodebuild)
+  if reload_is_measurement_step && [[ "$DERIVED_DATA" == "$(measurement_derived_data_path)" ]]; then
+    XCODEBUILD_COMMAND=("$SCRIPT_DIR/cmux-next/stale-module-second-build.sh" "$DERIVED_DATA" "$RELOAD_LOG" xcodebuild)
+  fi
 }
 
 # A tag only changes the bundle id, names, socket and state files. None of those
@@ -1018,6 +1051,19 @@ validate_app_bundle() {
     "$SCRIPT_DIR/cmux-next/check-version-surfaces.sh" "$app_path" \
       || echo "warning: the built app's version surfaces disagree (see above)" >&2
   fi
+}
+
+# Points the old `/tmp/cmux-<tag>` path at this build's DerivedData (a convenience for scripts that still read it).
+# Best effort: on a Mac shared by several accounts (fleet minis: cmux and cmuxci-gui-0N), /tmp is sticky and the
+# link may be another account's, so it can be neither removed nor replaced. That must not fail a reload whose build
+# already succeeded (scale-fixture step 3bfccc5e on cmux27, 2026-12-03: `rm: /tmp/cmux-split-spring: Permission
+# denied` after BUILD SUCCEEDED); the warning says why the link is stale.
+link_tmp_compat_derived_data() {
+  local target="$1" link="$2"
+  if ! rm -rf "$link" 2>/dev/null || ! ln -s "$target" "$link" 2>/dev/null; then
+    echo "==> warning: could not point $link at $target (another account's?); left as is" >&2
+  fi
+  return 0
 }
 
 # Prints the rm -rf targets that hold a tag's build, each escaped for a shell. A DerivedData
@@ -1283,7 +1329,7 @@ if [[ -z "$NATIVE_ARCH" ]]; then
   case "${CMUX_RELOAD_NATIVE_ARCH:-}" in
     1) NATIVE_ARCH=1 ;;
     0) NATIVE_ARCH=0 ;;
-    *) if reload_is_measurement_step; then NATIVE_ARCH=1; else NATIVE_ARCH=0; fi ;;
+    *) if reload_is_fleet_step; then NATIVE_ARCH=1; else NATIVE_ARCH=0; fi ;;
   esac
 fi
 
@@ -1461,6 +1507,15 @@ if [[ "${CMUX_ALLOW_LOW_SPACE_BUILD:-}" != "1" ]]; then
   echo "==> cmux-next: lifting the local build guard's floor for this build"
   export CMUX_ALLOW_LOW_SPACE_BUILD=1
 fi
+# pin-cmux-tui.sh (fetch, fetch-acpmux, the Bundle cmux-tui phase's key and path) memoizes its tree
+# keys here, addressed by commit, key script and inputs list: one reload computed the same keys
+# about ten times. An explicit CMUX_TUI_TREE_KEY_CACHE wins; set empty, every key is computed.
+if [[ -z "${CMUX_TUI_TREE_KEY_CACHE+x}" ]] &&
+  cmux_tui_key_cache="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && [[ -d "$cmux_tui_key_cache" ]]; then
+  export CMUX_TUI_TREE_KEY_CACHE="$cmux_tui_key_cache/cmux-tui-tree-keys"
+  # Entries are 41 bytes, a few per commit reloaded; ones older than 30 days go (recomputed on use).
+  find "$CMUX_TUI_TREE_KEY_CACHE" -type f -mtime +30 -delete 2>/dev/null || true
+fi
 if [[ -n "${CMUX_NEXT_TUI_BIN:-}" ]]; then
   echo "==> cmux-next: bundling cmux-tui from CMUX_NEXT_TUI_BIN=$CMUX_NEXT_TUI_BIN"
 else
@@ -1499,22 +1554,14 @@ fi
 
 # cmux-next's agent pane starts the acpmux daemon from Resources/bin. A miss
 # builds it on a build host (CI, fleet, nx-remote: build-acpmux.sh
-# --check-build-allowed decides); a developer machine reuses the
-# commit-addressed cache but never runs Cargo.
+# --check-build-allowed decides); anywhere else it fetches the acpmux published
+# for this checkout's cmux-tui tree, and never runs Cargo (resolve-acpmux.sh).
 if [[ -n "${CMUX_NEXT_ACPMUX_BIN:-}" ]]; then
   echo "==> cmux-next: bundling acpmux from CMUX_NEXT_ACPMUX_BIN=$CMUX_NEXT_ACPMUX_BIN"
-elif [[ -x "$PWD/scripts/cmux-next/build-acpmux.sh" ]]; then
-  if acpmux_cached="$("$PWD/scripts/cmux-next/build-acpmux.sh" --cached-only --print-path 2>/dev/null)"; then
-    export CMUX_NEXT_ACPMUX_BIN="$acpmux_cached"
-    echo "==> cmux-next: bundling cached acpmux from $CMUX_NEXT_ACPMUX_BIN"
-  elif "$PWD/scripts/cmux-next/build-acpmux.sh" --check-build-allowed; then
-    "$PWD/scripts/cmux-next/build-acpmux.sh" || exit 1
-    export CMUX_NEXT_ACPMUX_BIN="$("$PWD/scripts/cmux-next/build-acpmux.sh" --cached-only --print-path)"
-    echo "==> cmux-next: bundling acpmux built on this host from $CMUX_NEXT_ACPMUX_BIN"
-  else
-    echo "error: no cached acpmux for this checkout, and this machine never runs Cargo; build through nx-remote or the fleet, or set CMUX_NEXT_ACPMUX_BIN" >&2
-    exit 1
-  fi
+elif [[ -x "$PWD/scripts/cmux-next/resolve-acpmux.sh" ]]; then
+  CMUX_NEXT_ACPMUX_BIN="$("$PWD/scripts/cmux-next/resolve-acpmux.sh" --repo "$PWD")" || exit 1
+  export CMUX_NEXT_ACPMUX_BIN
+  echo "==> cmux-next: bundling acpmux from $CMUX_NEXT_ACPMUX_BIN"
 fi
 
 # The Home Chief's brain host (Native/OptChat/optchat-chief, see
@@ -1550,6 +1597,25 @@ if [[ -z "${CMUX_NEXT_MOBILE_HOST_BIN:-}" && -x "$PWD/scripts/cmux-next/build-mo
   fi
 fi
 [[ -n "${CMUX_NEXT_MOBILE_HOST_BIN:-}" ]] && echo "==> cmux-next: bundling cmux-mobile-host from $CMUX_NEXT_MOBILE_HOST_BIN"
+
+# The Screen Sharing helper (plans/cmux-next/screen-sharing-helper.md): the cmux.rd/1 host in
+# its own signed app, which holds the Screen Recording and Accessibility grants so a grant
+# never relaunches cmux. Same rule as cmux-mobile-host: fleet and CI builds compile it on a
+# miss and require it; a local reload bundles a cached build when one exists and otherwise
+# builds an app that shares its screen from its own process (never Cargo on the developer Mac).
+if [[ "$BUILD_CONFIGURATION" == "Release" || "$NATIVE_ARCH" -eq 1 ]]; then
+  export CMUX_NEXT_SCREEN_HELPER_ARCHS="${CMUX_NEXT_SCREEN_HELPER_ARCHS:-$RELOAD_HELPER_ARCHS}"
+fi
+if [[ -z "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" && -x "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" ]]; then
+  if cmux_screen_helper_cached="$("$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" --cached-only --print-path 2>/dev/null)"; then
+    export CMUX_NEXT_SCREEN_HELPER_BIN="$cmux_screen_helper_cached"
+  elif "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" --check-build-allowed; then
+    "$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" || exit 1
+    export CMUX_NEXT_SCREEN_HELPER_BIN="$("$PWD/scripts/cmux-next/build-screen-sharing-helper.sh" --cached-only --print-path)"
+    export CMUX_NEXT_REQUIRE_SCREEN_HELPER=1
+  fi
+fi
+[[ -n "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" ]] && echo "==> cmux-next: bundling the Screen Sharing helper from $CMUX_NEXT_SCREEN_HELPER_BIN"
 
 # The web bundles (agent pane, pages, Agent Activity, webviews
 # app) are build output, not committed: they are built from the sources before
@@ -1588,10 +1654,11 @@ fi
 
 # Quiet logging: capture all noisy build output (xcodebuild, zig, codesign,
 # plistbuddy, etc.) to a single log file. On success we print only a one-line
-# summary plus the App/CLI paths. On failure we dump the log.
-RELOAD_LOG="/tmp/cmux-reload-${TAG_SLUG}.log"
+# summary plus the App/CLI paths. On failure we dump the log. The log is in a folder of this account's own
+# (scripts/lib/reload-log-path.sh, which readers ask for the path): another account's log at a shared name used to end
+# the reload here, before it built.
+RELOAD_LOG="$(cmux_reload_log_open "$TAG_SLUG")" || { echo "error: reload.sh could not open a log for tag $TAG_SLUG" >&2; exit 1; }
 RELOAD_START_TIME="$(date +%s)"
-: > "$RELOAD_LOG"
 
 BUILD_PRODUCTS_DEBUG_DIR=""
 XCODEBUILD_SOURCE_APP_NAME="$APP_NAME"
@@ -1642,6 +1709,9 @@ reload_finalize() {
     echo
     echo "App path:"
     echo "  $APP_PATH"
+    # Sharing a build means a line, not a zipped bundle (docs/cmux-next/hot-reload.md, "Share your build").
+    echo "Share it with a teammate (one line to send; a SHA when the commit is merged):"
+    echo "  cmux app share --app $(printf '%q' "$APP_PATH")"
   fi
   if [[ -n "${CMUX_DEV_ORIGIN:-}" ]]; then
     echo
@@ -1751,6 +1821,7 @@ fi
 XCODEBUILD_ARGS=(
   -project cmux.xcodeproj
   -scheme cmux
+  -skipPackagePluginValidation
   -configuration "$BUILD_CONFIGURATION"
   -destination 'platform=macOS'
 )
@@ -1791,10 +1862,6 @@ XCODEBUILD_ARGS+=(MARKETING_VERSION="$CMUX_NEXT_VERSION")
 if [[ "$BUILD_CONFIGURATION" == Release ]]; then
   XCODEBUILD_ARGS+=(CODE_SIGN_ENTITLEMENTS=)
 fi
-# The helper is assembled before Xcode emits the host's processed Info.plist.
-# Pass the final tagged display name explicitly so its TCC entry matches the
-# app the user is dogfooding instead of falling back to the untagged product.
-XCODEBUILD_ARGS+=(CMUX_CUA_HELPER_DISPLAY_NAME="cmux Computer Use")
 if [[ "$PROD_AUTH" -eq 1 ]]; then
   XCODEBUILD_ARGS+=(-xcconfig "$SCRIPT_DIR/../config/IrohRelayPolicyProduction.xcconfig")
 fi
@@ -1837,6 +1904,23 @@ if [[ "${CMUX_LIVE_CODE_BUILD:-0}" == "1" ]]; then
   SWIFT_OTHER_FLAGS+=" $(live_code_swift_flags)"
   echo "==> live code build: $(live_code_targets | wc -l | tr -d ' ') CmuxNext targets at -Onone, testable and a file at a time${CMUX_LIVE_CODE_INTERPOSABLE_LIST:+, interposable as listed in $CMUX_LIVE_CODE_INTERPOSABLE_LIST}"
 fi
+if [[ "${CMUX_LINK_ORDER_PROBE:-0}" == "1" ]]; then
+  # The link order probe build (scripts/measure/link-order.sh): every Swift, C and Objective-C function calls a
+  # coverage guard on its first run (Packages/macOS/CmuxNext/Sources/CmuxNextLinkOrder). Swift takes coverage only
+  # beside a sanitizer: undefined adds no checks to Swift code. The framework defines and exports the guards
+  # (Package.swift reads CMUX_LINK_ORDER_PROBE too); every other image links them as dynamic lookups. Symbols stay
+  # in the binary so link-order.py can name each address. Never a build anyone runs as their app.
+  [[ "$BUILD_CONFIGURATION" == "Release" ]] || { echo "error: CMUX_LINK_ORDER_PROBE=1 needs a Release build (--release or --config bench)" >&2; exit 2; }
+  SWIFT_OTHER_FLAGS+=" -sanitize=undefined -sanitize-coverage=func,trace-pc-guard"
+  # shellcheck disable=SC2016 # Xcode expands $(inherited)
+  XCODEBUILD_ARGS+=(
+    'OTHER_CFLAGS=$(inherited) -DCMUX_LINK_ORDER_PROBE=1 -fsanitize-coverage=func,trace-pc-guard'
+    # -Xlinker, not -Wl,: SwiftPM product frameworks (CmuxNextApp) link through swiftc, which rejects -Wl,.
+    'OTHER_LDFLAGS=$(inherited) -Xlinker -U -Xlinker ___sanitizer_cov_trace_pc_guard -Xlinker -U -Xlinker ___sanitizer_cov_trace_pc_guard_init'
+    STRIP_INSTALLED_PRODUCT=NO COPY_PHASE_STRIP=NO DEPLOYMENT_POSTPROCESSING=NO
+  )
+  echo "==> link order probe build: coverage guards on every function's first call"
+fi
 if [[ "$SWIFT_FRONTEND_WORKAROUND" -eq 1 || "${CMUX_SWIFT_FRONTEND_WORKAROUND:-}" == "1" || "${CMUX_SWIFT_DISABLE_GLOBAL_ISEL:-}" == "1" ]]; then
   SWIFT_FRONTEND_WORKAROUND_EFFECTIVE=1
   echo "==> Swift frontend workaround enabled for this reload"
@@ -1868,16 +1952,28 @@ if reload_skips_app_module_emission "$(selected_xcode_version)"; then
   # rebuild ~13 s faster on a 12-core runner. lldb's po/expr in app frames need
   # the module: set CMUX_RELOAD_APP_EMIT_MODULE=1 to emit it again. Xcode 26.2
   # and 26.3 emit it without being asked; see reload_skips_app_module_emission.
+  # The cmux target is now a stub (App/main.swift); the app's code is the
+  # CmuxNextApp package target (Packages/macOS/CmuxNext), which only
+  # CmuxNextAppTests imports and which the stub calls through @_silgen_name, not
+  # an import. Its separate emit-module job type-checked all of its 150k lines on
+  # every edit: a one-line AppDelegate.swift edit cost 74-78 s of compile in
+  # scripts/measure/dev-loop-ceiling.sh against a 1.85 s floor. It gets the same
+  # three settings.
   # shellcheck disable=SC2016 # Xcode expands $(TARGET_NAME), not the shell
   XCODEBUILD_ARGS+=(
     'SWIFT_USE_INTEGRATED_DRIVER=$(CMUX_RELOAD_INTEGRATED_DRIVER_$(TARGET_NAME):default=YES)'
     CMUX_RELOAD_INTEGRATED_DRIVER_cmux=NO
+    CMUX_RELOAD_INTEGRATED_DRIVER_CmuxNextApp=NO
     'SWIFT_INSTALL_MODULE=$(CMUX_RELOAD_INSTALL_MODULE_$(TARGET_NAME):default=YES)'
     CMUX_RELOAD_INSTALL_MODULE_cmux=NO
+    CMUX_RELOAD_INSTALL_MODULE_CmuxNextApp=NO
   )
   # shellcheck disable=SC2016
   SWIFT_OTHER_FLAGS+=' $(CMUX_RELOAD_SWIFT_FLAGS_$(TARGET_NAME))'
-  XCODEBUILD_ARGS+=(CMUX_RELOAD_SWIFT_FLAGS_cmux=-no-emit-module-separately)
+  XCODEBUILD_ARGS+=(
+    CMUX_RELOAD_SWIFT_FLAGS_cmux=-no-emit-module-separately
+    CMUX_RELOAD_SWIFT_FLAGS_CmuxNextApp=-no-emit-module-separately
+  )
 fi
 if [[ "$SWIFT_OTHER_FLAGS" != '$(inherited)' ]]; then
   XCODEBUILD_ARGS+=("OTHER_SWIFT_FLAGS=$SWIFT_OTHER_FLAGS")
@@ -1902,12 +1998,35 @@ xcodebuild_lock_dir() {
 }
 
 XCODEBUILD_LOCK_DIR="$(xcodebuild_lock_dir)"
-XCODEBUILD_LOCK_CONCURRENCY="${CMUX_XCODEBUILD_LOCK_CONCURRENCY:-5}"
+# How many tagged builds run at once on this machine. On a personal Mac:
+# max(1, min(cores / 6, RAM GiB / 16)) (cores: hw.physicalcpu). A Chief-driven
+# M5 Pro (15 cores, 48 GB) ran 118 swift-frontend at load 300 with swap full
+# (2026-11-23); this gives it 2, an 8 GB Mac 1. A build over the limit waits
+# in the queue below (never refused). CI runners (CI or GITHUB_ACTIONS set) keep
+# 5: they are build hosts. CMUX_XCODEBUILD_LOCK_CONCURRENCY=N overrides both.
+machine_build_slots() {
+  if [[ -n "${CI:-}${GITHUB_ACTIONS:-}" ]]; then
+    echo 5
+    return
+  fi
+  local cores mem_bytes by_cores by_ram slots
+  cores="$(sysctl -n hw.physicalcpu 2>/dev/null || echo 0)"
+  mem_bytes="$(sysctl -n hw.memsize 2>/dev/null || echo 0)"
+  is_positive_integer "$cores" || { echo 5; return; }
+  is_positive_integer "$mem_bytes" || { echo 5; return; }
+  by_cores=$(( cores / 6 ))
+  by_ram=$(( mem_bytes / 1073741824 / 16 ))
+  slots=$(( by_cores < by_ram ? by_cores : by_ram ))
+  (( slots < 1 )) && slots=1
+  echo "$slots"
+}
+XCODEBUILD_LOCK_CONCURRENCY="${CMUX_XCODEBUILD_LOCK_CONCURRENCY:-$(machine_build_slots)}"
 if ! is_positive_integer "$XCODEBUILD_LOCK_CONCURRENCY"; then
   echo "error: xcodebuild lock concurrency must be a positive integer" >&2
   exit 1
 fi
-XCODEBUILD_LOCK_WAIT_SECONDS="${CMUX_XCODEBUILD_LOCK_WAIT_SECONDS:-1800}"
+# A queued build waits up to 4 h by default: the slot limit queues work, it does not fail it.
+XCODEBUILD_LOCK_WAIT_SECONDS="${CMUX_XCODEBUILD_LOCK_WAIT_SECONDS:-14400}"
 if ! is_positive_integer "$XCODEBUILD_LOCK_WAIT_SECONDS"; then
   echo "error: xcodebuild lock wait timeout must be a positive integer" >&2
   exit 1
@@ -1918,9 +2037,13 @@ build_commit="$(git rev-parse --verify -q HEAD 2>/dev/null || true)"
 build_dirty=false
 [[ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]] && build_dirty=true
 # Xcode 26's SWBBuildService is a per-user singleton. Too many concurrent
-# xcodebuild invocations can trample that daemon, so cap reload.sh builds at
-# five per user while still allowing useful parallel tagged builds.
+# xcodebuild invocations can trample that daemon, and parallel builds swap a
+# laptop to a halt, so reload.sh builds take one of XCODEBUILD_LOCK_CONCURRENCY
+# slots (machine_build_slots above).
+# Runner slots sharing one SwiftPM artifact cache: seed it first (scripts/lib/swiftpm-seed.sh).
+seed_swiftpm_binary_artifacts "$SCRIPT_DIR/.."
 XCODEBUILD_STARTED=1
+set_xcodebuild_command
 python3 -c '
 import array
 import fcntl
@@ -2040,10 +2163,34 @@ def wait_for_any_slot():
 
 fd, slot, lock_path = try_acquire_any_slot()
 if fd is None:
+    waiting = 0
+    try:
+        for name in os.listdir(lock_dir):
+            if not name.startswith("waiting-"):
+                continue
+            try:
+                os.kill(int(name[len("waiting-"):]), 0)
+                waiting += 1
+            except (ValueError, ProcessLookupError):
+                try:
+                    os.unlink(os.path.join(lock_dir, name))
+                except OSError:
+                    pass
+            except OSError:
+                waiting += 1
+    except OSError:
+        pass
     msg = (
-        f"==> xcodebuild concurrency limit reached ({concurrency}); "
-        "waiting for the next available slot...\n"
+        f"==> queued: this machine runs {concurrency} tagged build(s) at once "
+        f"(cores and memory; CMUX_XCODEBUILD_LOCK_CONCURRENCY=N sets it), "
+        f"#{waiting + 1} in line; waiting for a slot. "
+        "`cmux-ci build` builds on the fleet instead.\n"
     )
+    marker = os.path.join(lock_dir, f"waiting-{os.getpid()}")
+    try:
+        open(marker, "w").close()
+    except OSError:
+        marker = None
     # reload.sh saves the original stderr on fd 4 before redirecting to the
     # log file. Surface the wait notice to the terminal so the user knows
     # they are queued, not hung. Fall back to stderr (the log) if fd 4 is
@@ -2053,13 +2200,20 @@ if fd is None:
     except OSError:
         sys.stderr.write(msg)
         sys.stderr.flush()
-    fd, slot, lock_path = wait_for_any_slot()
+    try:
+        fd, slot, lock_path = wait_for_any_slot()
+    finally:
+        if marker:
+            try:
+                os.unlink(marker)
+            except OSError:
+                pass
 
 try:
     os.execvp(command[0], command)
 except OSError as exc:
     raise SystemExit(f"error: exec: {exc}")
-' "$XCODEBUILD_LOCK_DIR" "$XCODEBUILD_LOCK_CONCURRENCY" "$XCODEBUILD_LOCK_WAIT_SECONDS" xcodebuild "${XCODEBUILD_ARGS[@]}"
+' "$XCODEBUILD_LOCK_DIR" "$XCODEBUILD_LOCK_CONCURRENCY" "$XCODEBUILD_LOCK_WAIT_SECONDS" "${XCODEBUILD_COMMAND[@]}" "${XCODEBUILD_ARGS[@]}"
 sleep 0.2
 if LC_ALL=C grep -q 'BUILD INTERRUPTED' "$RELOAD_LOG"; then
   echo "error: xcodebuild reported ** BUILD INTERRUPTED **; refusing to reuse DerivedData app artifacts" >&2
@@ -2112,6 +2266,9 @@ if [[ -z "${APP_PATH}" || ! -d "${APP_PATH}" ]]; then
   echo "${APP_NAME}.app not found in DerivedData" >&2
   exit 1
 fi
+if [[ "${CMUX_LIVE_CODE_BUILD:-0}" == "1" ]]; then
+  live_code_copy_resource_bundles "$APP_PATH"
+fi
 validate_app_bundle "$APP_PATH" "$APP_EXECUTABLE_NAME"
 XCODEBUILD_OUTPUT_VALID=1
 
@@ -2129,8 +2286,7 @@ if [[ "$BUILD_ONLY" -ne 1 && -n "${TAG_SLUG:-}" ]]; then
   TMP_COMPAT_DERIVED_LINK="/tmp/cmux-${TAG_SLUG}"
   if [[ "$DERIVED_DATA" != "$TMP_COMPAT_DERIVED_LINK" ]]; then
     ABS_DERIVED_DATA="$(cd "$DERIVED_DATA" && pwd)"
-    rm -rf "$TMP_COMPAT_DERIVED_LINK"
-    ln -s "$ABS_DERIVED_DATA" "$TMP_COMPAT_DERIVED_LINK"
+    link_tmp_compat_derived_data "$ABS_DERIVED_DATA" "$TMP_COMPAT_DERIVED_LINK"
   fi
 fi
 
@@ -2162,8 +2318,10 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
       CMUX_SOCKET_PATH_VALUE="/tmp/cmux-debug-${TAG_SLUG}.sock"
       CMUX_DEBUG_LOG="/tmp/cmux-debug-${TAG_SLUG}.log"
       CMUX_AUTH_CALLBACK_SCHEME_VALUE="cmux-dev-${TAG_SLUG}"
-      if [[ "$BUILD_ONLY" -ne 1 ]]; then
-        echo "$CMUX_DEBUG_LOG" > /tmp/cmux-last-debug-log-path || true
+      if [[ "$BUILD_ONLY" -ne 1 && "$NO_GLOBAL_CLI_LINKS" != "1" ]]; then
+        # Best effort and quiet: another account's file here (fleet Macs run jobs as separate GUI users sharing /tmp)
+        # is "Permission denied", which is not this build's failure.
+        { echo "$CMUX_DEBUG_LOG" > /tmp/cmux-last-debug-log-path; } 2>/dev/null || true
       fi
       /usr/libexec/PlistBuddy -c "Add :LSEnvironment dict" "$INFO_PLIST" 2>/dev/null || true
       set_plist_url_scheme "$INFO_PLIST" "$CMUX_AUTH_CALLBACK_SCHEME_VALUE"
@@ -2216,6 +2374,11 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
       set_plist_env "$INFO_PLIST" CMUX_VM_API_BASE_URL "$CMUX_DEV_API_BASE_URL_VALUE"
       if [[ "$PROD_AUTH" -eq 1 ]]; then
         set_plist_env "$INFO_PLIST" CMUX_AUTH_ENVIRONMENT production
+        # cmux NEXT picks its Cloud at launch (cmux-cloud-environment `resolve`), and a DEV bundle's default is
+        # the dev Workers, with their own accounts. A production build (cmux-ci build cmux --production, the
+        # fleet's default for a build made for a person) seeds every launch with production, where the person's
+        # own cmux.com account signs in. Leo: "why is the stuff so weird to log in to dev builds?"
+        set_plist_env "$INFO_PLIST" CMUX_NEXT_CLOUD_ENV prod
       fi
       if [[ -n "$AUTH_CREDENTIALS_FILE" ]]; then
         set_plist_env "$INFO_PLIST" CMUX_AUTH_CREDENTIALS_FILE "$AUTH_CREDENTIALS_FILE"
@@ -2250,16 +2413,20 @@ if [[ -d "$PWD/ghostty" ]]; then
     "$PWD/scripts/build-ghostty-cli-helper.sh" --output "$GHOSTTY_HELPER_DEST"
   fi
 fi
-CMUX_CUA_HELPER_APP="$APP_PATH/Contents/Library/cmux Computer Use.app"
-if [[ -x "$CMUX_CUA_HELPER_APP/Contents/MacOS/cmux-cua" ]]; then
-  echo "Preserving Xcode-built cmux Computer Use helper at $CMUX_CUA_HELPER_APP"
-else
-  "$PWD/scripts/build-cmux-cua.sh" --output "$PWD/build/cmux-cua/cmux-cua" \
-    --helper-app "$CMUX_CUA_HELPER_APP"
+# The Screen Sharing helper, when this build has its binary (CMUX_NEXT_SCREEN_HELPER_BIN, above)
+# but the app came out without it: the Xcode phase's only declared output is its stamp in
+# TARGET_TEMP_DIR, so a reused DerivedData (fleet slots) whose app bundle was removed or rebuilt
+# while the stamp stayed skips the phase, and the app falls back to sharing from its own process.
+# Bundle the same binary into the final app here, named and signed as the phase would.
+cmux_screen_helper_bins=("$APP_PATH/Contents/Library/"*" Helper.app/Contents/MacOS/cmux-screen-sharing")
+if [[ -x "${cmux_screen_helper_bins[0]}" ]]; then
+  echo "Preserving Xcode-built Screen Sharing helper at ${cmux_screen_helper_bins[0]%/Contents/MacOS/*}"
+elif [[ -n "${CMUX_NEXT_SCREEN_HELPER_BIN:-}" && -x "$PWD/scripts/cmux-next/bundle-screen-sharing-helper.sh" ]]; then
+  echo "==> cmux-next: the Bundle Screen Sharing helper phase did not run; bundling it into $APP_PATH"
+  env CONFIGURATION="$BUILD_CONFIGURATION" CMUX_NEXT_REQUIRE_SCREEN_HELPER=1 \
+    EXPANDED_CODE_SIGN_IDENTITY="${CMUX_DEV_SIGN_IDENTITY:-}" CMUX_TIMESTAMP=none \
+    "$PWD/scripts/cmux-next/bundle-screen-sharing-helper.sh" --app "$APP_PATH" || exit 1
 fi
-# A dev build uses a Developer ID helper from an installed release, NIGHTLY or
-# RC, or none. Drop an ad-hoc helper an older build left in this app.
-"$PWD/scripts/cmux-cua-helper-trust.sh" drop-unsigned "$APP_PATH"
 # The Bundle cmux-tui phase already placed the same-tree cmux-tui (or the pin
 # with CMUX_NEXT_TUI_MODE=pin, or CMUX_NEXT_TUI_BIN); refuse anything else.
 cmux_next_tui_version="$APP_PATH/Contents/Resources/bin/cmux-tui.version"
@@ -2273,7 +2440,6 @@ case "$cmux_next_tui_source" in
     exit 1
     ;;
 esac
-"$PWD/scripts/install-coderouter-client.sh" "$APP_PATH"
 if command -v xattr >/dev/null 2>&1; then
   xattr -cr "$APP_PATH" || true
 fi
@@ -2313,6 +2479,14 @@ if [[ -n "$TAG" && "$BUILD_ONLY" -ne 1 ]]; then
   # fails (stopping this script under set -e) when the app is still running.
   cmux_stop_app_instances "$BUNDLE_ID" "$TAG_PROCESS_PATTERN" \
     "${XCODEBUILD_SOURCE_APP_PATH:+$XCODEBUILD_SOURCE_APP_PATH/Contents/MacOS/${PRODUCT_APP_NAME}}"
+  # That quit keeps the old build's helpers (the terminal owner, acpmux, the Chief host, files-host),
+  # as a shipped app's quit does; the build is being replaced, so end the tree the old bundle
+  # started, also for a build older than its own reaper (issue 55842, scripts/dev-build.py).
+  # CMUX_DEV_KEEP_HELPERS=1 keeps them, to test that terminals survive a reload.
+  if [[ "${CMUX_DEV_KEEP_HELPERS:-0}" != 1 && "$NAME_SET" -eq 0 && "$TAG_SLUG" != next ]]; then
+    python3 "$SCRIPT_DIR/dev-build.py" stop --tag "$TAG_SLUG" \
+      || echo "warning: some processes of the old ${APP_NAME} build are still running (scripts/dev-build.py list)" >&2
+  fi
   # Tagged --launch runs are handed off to launchd so they survive the terminal
   # or automation process that invoked reload.sh. Remove a still-registered
   # prior job before publishing the replacement bundle.
@@ -2376,6 +2550,19 @@ if [[ "$CAN_PUBLISH_RELOAD_STATE" -eq 1 && "$NO_GLOBAL_CLI_LINKS" != "1" ]]; the
 fi
 
 if [[ "$LAUNCH" -eq 1 ]]; then
+  # The agent chat that launches a tag owns it: `dev-build.py stop --all-idle` ends the build once
+  # that chat is closed (issue 55842).
+  if [[ -n "${TAG_SLUG:-}" && -n "${ACPMUX_SESSION_ID:-}" ]]; then
+    python3 "$SCRIPT_DIR/dev-build.py" claim --tag "$TAG_SLUG" --quiet || true
+  fi
+  # Every launch also ends the other tags nobody uses any more: an app whose chat closed or has
+  # been idle for CMUX_DEV_BUILD_IDLE_HOURS, or helpers whose app is gone (issue 63351: nothing
+  # ran the sweep, and a Mac kept a 42-hour-idle chat's build and its 83 processes). --detach runs
+  # it in its own session and returns at once (log: ~/.local/state/cmux/dev-builds/sweep.log), so
+  # the launch never waits on it. CMUX_DEV_BUILD_SWEEP=0 skips it.
+  if [[ -n "${TAG_SLUG:-}" && "${CMUX_DEV_BUILD_SWEEP:-1}" != 0 ]]; then
+    python3 "$SCRIPT_DIR/dev-build.py" stop --all-idle --except "$TAG_SLUG" --detach </dev/null || true
+  fi
   if [[ -z "$TAG" ]]; then
     # Non-tag mode: kill any running instance (across any DerivedData path) to avoid socket conflicts.
     cmux_stop_app_instances "$BUNDLE_ID" "/${BASE_APP_NAME}.app/Contents/MacOS/${BASE_APP_NAME}"
@@ -2462,7 +2649,7 @@ if [[ "$LAUNCH" -eq 1 ]]; then
     CMUX_VM_API_BASE_URL="$CMUX_DEV_API_BASE_URL_VALUE"
   )
   if [[ "$PROD_AUTH" -eq 1 ]]; then
-    TAG_LAUNCH_ENV+=(CMUX_AUTH_ENVIRONMENT=production)
+    TAG_LAUNCH_ENV+=(CMUX_AUTH_ENVIRONMENT=production CMUX_NEXT_CLOUD_ENV=prod)
   fi
   # cmux-next Debug builds load the agent pane from this loopback Vite dev
   # server instead of the bundled page (webviews/src/agent-session/acpmux/README.md).
@@ -2555,8 +2742,8 @@ if [[ "$LAUNCH" -eq 1 ]]; then
       exit 1
     fi
   else
-    echo "/tmp/cmux-debug.sock" > /tmp/cmux-last-socket-path || true
-    echo "/tmp/cmux-debug.log" > /tmp/cmux-last-debug-log-path || true
+    { echo "/tmp/cmux-debug.sock" > /tmp/cmux-last-socket-path; } 2>/dev/null || true
+    { echo "/tmp/cmux-debug.log" > /tmp/cmux-last-debug-log-path; } 2>/dev/null || true
     if [[ -n "${CMUX_SOCKET_PATH_VALUE:-}" ]]; then
       # Ensure explicit socket paths win even if the caller has CMUX_* overrides.
       LAUNCH_CMD=("${OPEN_CLEAN_ENV[@]}" "${TAG_LAUNCH_ENV[@]}" CMUX_SOCKET_PATH="$CMUX_SOCKET_PATH_VALUE" CMUXD_UNIX_PATH="$CMUXD_SOCKET" open -g "$APP_PATH")

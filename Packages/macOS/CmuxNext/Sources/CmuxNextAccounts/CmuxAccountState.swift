@@ -4,7 +4,7 @@ public import Foundation
 /// and where a sign-in in progress stands. The App reads it from Cloud auth.
 public struct CmuxAccountState: Equatable, Sendable {
     public var signedIn: Bool
-    /// A masked account label (`c…@o…`), never the full email.
+    /// The signed-in account's email address (or display name when no email is present).
     public var label: String?
     /// A sign-in is in progress (its popup or browser page is open).
     public var signingIn: Bool
@@ -15,8 +15,18 @@ public struct CmuxAccountState: Equatable, Sendable {
     /// auth's reasons are not in this app's catalogs, and their diagnostic
     /// details stay in the log.
     public var failed: Bool
+    /// A dev build's Cloud backend, as the row's note shows it (`CloudRuntimeSelection.developerBackendLabel`):
+    /// which backend this build talks to, and whether a launch or the tag's `backend.json` chose it. Nil in
+    /// release and RC builds, which never show it.
+    public var backend: String?
+    /// What Sign In signs in to ("Signs in to cmux.com", "Signs in to Development backend · dev-abc.cmux.dev"),
+    /// the line under the signed-out row's Sign In; nil shows none.
+    public var signInBackend: String?
 
-    public init(signedIn: Bool, label: String? = nil, signingIn: Bool = false, waitingForBrowser: Bool = false, failed: Bool = false) {
+    public init(signedIn: Bool, label: String? = nil, signingIn: Bool = false, waitingForBrowser: Bool = false, failed: Bool = false,
+                backend: String? = nil, signInBackend: String? = nil) {
+        self.backend = backend
+        self.signInBackend = signInBackend
         self.signedIn = signedIn
         self.label = label
         self.signingIn = signingIn

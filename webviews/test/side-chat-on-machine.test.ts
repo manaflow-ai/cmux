@@ -34,6 +34,16 @@ test("a Cloud chat's side chat needs its machine connected and a turn to copy", 
   expect(sideChatRefusal(snapshot({ canFork: true }), "local")).toBeUndefined();
 });
 
+test("a chat opened from its settled view forks through that view's turn end (cmux#65863)", () => {
+  // The rows hold no turn end yet; the settled view's stands in, as it did for /fork.
+  expect(sideChatRefusal(snapshot({ sideChatOnMachine: true, rows: [] }), "machine", 4)).toBeUndefined();
+  expect(sideChatRefusal(snapshot({ canFork: true, rows: [] }), "local")).toBe("nothingYet");
+  expect(sideChatRefusal(snapshot({ canFork: true, rows: [] }), "local", 4)).toBeUndefined();
+  // A stand-in never makes an unserved fork possible.
+  expect(sideChatRefusal(snapshot({ rows: [] }), "local", 4)).toBe("unavailable");
+  expect(sideChatRefusal(snapshot({ connection: "disconnected", rows: [] }), "machine", 4)).toBe("unavailable");
+});
+
 test("the chat menu offers New side chat on a Cloud chat", () => {
   const opened: number[] = [];
   const row = sideChatRow({ canFork: true, throughSeq: 4, place: "machine" }, (seq) => opened.push(seq));

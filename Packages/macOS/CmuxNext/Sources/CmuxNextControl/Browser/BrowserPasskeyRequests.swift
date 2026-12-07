@@ -40,6 +40,10 @@ public actor BrowserPasskeyRequests {
     private let ttl: Duration
     private let now: @Sendable () -> ContinuousClock.Instant
     private var pending: [String: Pending] = [:]
+    /// How the last answered requests ended, newest last, so an agent that waits reads `triggered` or `failed`
+    /// after the person's click instead of `unknown` (at most ``outcomeLimit``).
+    private var outcomes: [(id: String, status: BrowserPasskeyStatus)] = []
+    private static let outcomeLimit = 64
 
     /// - Parameters:
     ///   - host: the app's panes, windows and banners.
@@ -71,7 +75,8 @@ public actor BrowserPasskeyRequests {
         for id in replaced { await host.withdraw(id) }
         let id = UUID().uuidString
         if await host.isInFront(tabID: tabID) {
-            try await trigger()
+            try await host.handOver(tabID: tabID, during: trigger)
+            remember(id, .triggered)
             return Raised(id: id, status: .triggered)
         }
         let request = BrowserPasskeyRequest(id: id, tabID: tabID, agent: agent, site: site, reason: reason)
@@ -89,16 +94,29 @@ public actor BrowserPasskeyRequests {
         guard let request = pending.removeValue(forKey: id) else { return .unknown }
         guard now() < request.expires else {
             await host.withdraw(id)
+            remember(id, .expired)
             return .expired
         }
-        try await host.reveal(tabID: request.request.tabID)
-        try await request.trigger()
+        do {
+            try await host.reveal(tabID: request.request.tabID)
+            try await host.handOver(tabID: request.request.tabID, during: request.trigger)
+        } catch {
+            remember(id, .failed)
+            throw error
+        }
+        remember(id, .triggered)
         return .triggered
     }
 
-    /// Whether request `id` still waits for the person (`pending`), else `unknown` or `expired`.
+    /// Whether request `id` still waits for the person (`pending`), how it ended (`triggered`: the person clicked
+    /// it, or the tab was in front; `failed`; `expired`), or `unknown` (replaced, or never raised).
     public func status(_ id: String) -> BrowserPasskeyStatus {
-        guard let request = pending[id] else { return .unknown }
+        guard let request = pending[id] else { return outcomes.last { $0.id == id }?.status ?? .unknown }
         return now() < request.expires ? .pending : .expired
+    }
+
+    private func remember(_ id: String, _ status: BrowserPasskeyStatus) {
+        outcomes.append((id, status))
+        if outcomes.count > Self.outcomeLimit { outcomes.removeFirst(outcomes.count - Self.outcomeLimit) }
     }
 }

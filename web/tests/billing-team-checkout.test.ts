@@ -113,6 +113,9 @@ describe("explicit team checkout", () => {
     expect((params.subscription_data as { metadata: unknown }).metadata).toMatchObject({ stackTeamId: "team-b", stackUserId: USER_ID });
     expect(currentUser?.hasPermission).toHaveBeenCalledWith(teamB, "team_admin");
     expect(createCustomer).toHaveBeenCalledWith({ name: "Team B", metadata: { stackTeamId: "team-b", app: "cmux" } });
+    // The session is created under a key for this team, plan and interval, so a repeated request reuses it.
+    const options = (createSession.mock.calls[0] as unknown[])[1] as { idempotencyKey?: string };
+    expect(options.idempotencyKey).toStartWith("checkout/team/team-b/team/month/");
   });
 
   test("allows checkout for a Team whose member count exceeds Stripe's default adjustable maximum", async () => {
@@ -217,8 +220,20 @@ describe("explicit team checkout", () => {
     const response = await checkoutPost({ plan: "team" });
 
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ error: "team_id_required" });
+    // The page it names is on the origin that answered (staging links to staging, not cmux.com).
+    expect(await response.json()).toEqual({
+      error: "team_id_required",
+      actionCode: "open_teams",
+      action: "https://cmux.test/dashboard/teams",
+    });
     expect(createSession).not.toHaveBeenCalled();
+  });
+
+  test("POST refusals keep command actions and put page actions on the answering origin", async () => {
+    const refused = await (await checkoutPost({ plan: "team", teamId: "team-a" })).json();
+    expect(refused.action).toBe("https://cmux.test/dashboard/teams");
+    const command = await (await checkoutPost({ plan: "nope" })).json();
+    expect(command).toMatchObject({ error: "invalid_plan", action: "cmux billing checkout --plan <go|pro|max>" });
   });
 
   test("POST team refuses non-admins, non-members and the personal entry", async () => {
@@ -256,7 +271,11 @@ describe("explicit team checkout", () => {
     const response = await checkoutPost({ plan: "team", teamId: "team-b" });
 
     expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ error: "billing_unavailable" });
+    expect(await response.json()).toEqual({
+      error: "billing_unavailable",
+      actionCode: "open_pricing",
+      action: "https://cmux.test/pricing",
+    });
     expect(createPortal).not.toHaveBeenCalled();
   });
 });

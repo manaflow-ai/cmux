@@ -66,7 +66,7 @@ def drive(driver, out: Path) -> None:
         state = driver.call("browser.page.state", {}, timeout=20)
         driver.save("browser_resize", {"error": "the probe page never ran in a Chromium tab", "opened": opened, "state": state})
         return
-    time.sleep(1.5)
+    driver.settle("the probe page's window and layout")
 
     drags = []
     for dx, dy in ((300, 150), (-300, -150), (300, 150), (-300, -150)):
@@ -80,10 +80,13 @@ def drive(driver, out: Path) -> None:
         drags.append(trace)
         time.sleep(0.6)
     frames_dir = out / "browser-resize-frames"
+    (frames_dir / "frames.json").unlink(missing_ok=True)  # an earlier run's file would end the wait below at once
     record = driver.call("debug.window_record", {"dir": str(frames_dir), "seconds": 2.0})
-    time.sleep(0.1)
+    time.sleep(0.1)  # sleep-ok: the recording's lead-in, frames at rest before the drag
     recorded = driver.drag_corner(300, 150)
-    time.sleep(2.2)
+    # The drag back stays out of the recording: wait for it to end (its frames.json written).
+    if "error" not in record:
+        driver.recorded(frames_dir, 2.0)
     driver.drag_corner(-300, -150)
     driver.save("browser_resize", {"drags": drags, "opened": opened, "record": record, "recorded_drag": recorded})
 
@@ -142,7 +145,9 @@ def judge_drag(trace: dict, refresh: float) -> dict:
         "frames": len(samples),
         "host_moving_frames": moving,
         "host_lag": {"p50": _percentile(host_lags, 0.5), "max": max(host_lags, default=0)},
-        "window_lag": {"p50": _percentile(window_lags, 0.5), "max": max(window_lags, default=0)},
+        # No sample with a page window (in-tree pages, or a page that never got one): not measured, never a 0.
+        "window_lag": ({"p50": _percentile(window_lags, 0.5), "max": max(window_lags, default=0)}
+                       if any(width >= 0 for _, width in page_window) else None),
         "layout_lag": {"p50": round(_percentile(layout_lags, 0.5), 2), "p95": round(_percentile(layout_lags, 0.95), 2),
                        "max": round(max(layout_lags, default=0.0), 2), "measured": len(layout_lags)},
         "stale_frames": stale,
@@ -169,7 +174,7 @@ def judge(data: dict, refresh: float) -> dict:
         "stale_frames": sum(drag["stale_frames"] for drag in measured),
         "moving_frames": sum(drag["host_moving_frames"] for drag in measured),
         "host_lag_max": max(drag["host_lag"]["max"] for drag in measured),
-        "window_lag_max": max(drag["window_lag"]["max"] for drag in measured),
+        "window_lag_max": max((drag["window_lag"]["max"] for drag in measured if drag["window_lag"]), default=None),
     }
 
 
@@ -179,5 +184,7 @@ def markdown_row(verdict: dict) -> str:
     return ("| browser_resize | ok | | | | Chromium page laid out at its host's width "
             f"{verdict['layout_lag_p50']:g}/{verdict['layout_lag_p95']:g}/{verdict['layout_lag_max']:g} frames after it "
             f"(p50/p95/max), stale in {verdict['stale_frames']} of {verdict['moving_frames']} moving frames; "
-            f"host trails window ≤{verdict['host_lag_max']} and page window trails host ≤{verdict['window_lag_max']} frames "
-            "(reported only) |")
+            f"host trails window ≤{verdict['host_lag_max']} frames and "
+            + ("no page window to time" if verdict["window_lag_max"] is None
+               else f"page window trails host ≤{verdict['window_lag_max']} frames")
+            + " (reported only) |")

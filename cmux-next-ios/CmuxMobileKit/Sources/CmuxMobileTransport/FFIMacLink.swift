@@ -4,7 +4,20 @@ import Foundation
 
 /// Dials Macs through the Rust cmux-mobile-link core (WebRTC or WireGuard).
 public struct FFIMacLinkDialer: MacLinkDialer {
-    public init() {}
+    /// A dev build's `X-Cmux-Build-Space` value (`dev:<slug>`), nil to send none, or the refusal of a
+    /// misconfigured dev build (`CMUXBuildSpaceError`), which dials nothing. The Rust core puts the
+    /// value on every cmux-mobile-api request and the signaling upgrade it makes.
+    let buildSpace: Result<String?, any Error>
+
+    public init(buildSpace: Result<String?, any Error>) {
+        self.buildSpace = buildSpace
+    }
+
+    /// The build space is process state in the Rust core, set before each call that reaches the
+    /// service, like the keepalive setting. Throws, setting nothing, for a misconfigured dev build.
+    private func applyBuildSpaceToCore() throws {
+        setBuildSpace(value: try buildSpace.get())
+    }
 
     /// Settings → Transport → Ultra mode (`CmuxMobilePreferences.Key.ultra`, the same
     /// `UserDefaults` key; this module does not link CmuxMobileDesign): "off", "auto" or
@@ -17,6 +30,17 @@ public struct FFIMacLinkDialer: MacLinkDialer {
         let observer = StateObserver()
         // Settings → Transport → Align Keepalives, read at each dial like Ultra mode.
         KeepaliveBeat.applySettingToCore()
+        try applyBuildSpaceToCore()
+        #if DEBUG
+        // `CMUX_MOBILE_DEV_TAILSCALE=off`: act as an iPhone whose Tailscale app is off (the rig's
+        // and the screenshots' "Tailscale not running"), whatever its interfaces say.
+        if transport == .tailnet, ProcessInfo.processInfo.environment["CMUX_MOBILE_DEV_TAILSCALE"] == "off" {
+            if TailscaleOnly.fallsBack() {
+                return try await dial(endpoint, transport: .wireGuard, accessToken: accessToken)
+            }
+            throw LinkError(code: LinkError.tailscaleOffPhone, message: "Tailscale is off (CMUX_MOBILE_DEV_TAILSCALE=off)")
+        }
+        #endif
         do {
             let handle = try await connectWithOptions(
                 baseUrl: endpoint.baseURL.absoluteString,
@@ -26,12 +50,22 @@ public struct FFIMacLinkDialer: MacLinkDialer {
                 macDeviceId: endpoint.macDeviceID,
                 transport: transport.ffi,
                 options: ConnectOptions(relayOnly: endpoint.relayOnly, blockUdp: endpoint.blockUDP,
+                                        proxyOnly: endpoint.proxyOnly, dropWireguard: endpoint.dropWireGuard,
+                                        forceRelay: endpoint.forceRelay,
                                         noVideoLane: endpoint.browserVideoOnChannel,
                                         ultra: Self.ultra()),
                 observer: observer
             )
             return FFIMacLink(handle: handle, transport: transport, observer: observer)
         } catch let error as CmuxMobileError {
+            if transport == .tailnet, let tailnet = error.tailnetLinkError() {
+                // Settings → Transport → Fall Back to WireGuard: Tailscale is not usable for this
+                // dial, so reach the Mac the built-in way instead (the status line says WireGuard).
+                if tailnet.isTailscaleUnavailable, TailscaleOnly.fallsBack() {
+                    return try await dial(endpoint, transport: .wireGuard, accessToken: accessToken)
+                }
+                throw tailnet
+            }
             throw error.linkError
         }
     }
@@ -39,6 +73,7 @@ public struct FFIMacLinkDialer: MacLinkDialer {
     public func prewarm(baseURL: URL, teamID: String, deviceID: String, accessToken: String) async -> [(String, Double)] {
         // The signaling socket opened here reads the setting at its ticks.
         KeepaliveBeat.applySettingToCore()
+        guard (try? applyBuildSpaceToCore()) != nil else { return [] }
         return await CmuxMobileLinkFFI.prewarm(baseUrl: baseURL.absoluteString, token: accessToken, teamId: teamID, deviceId: deviceID)
             .map { ($0.name, $0.millis) }
     }
@@ -48,7 +83,8 @@ public struct FFIMacLinkDialer: MacLinkDialer {
     }
 
     public func networkChanged(baseURL: URL, teamID: String, deviceID: String, accessToken: String) async -> [(String, Double)] {
-        await CmuxMobileLinkFFI.networkChanged(baseUrl: baseURL.absoluteString, token: accessToken, teamId: teamID, deviceId: deviceID)
+        guard (try? applyBuildSpaceToCore()) != nil else { return [] }
+        return await CmuxMobileLinkFFI.networkChanged(baseUrl: baseURL.absoluteString, token: accessToken, teamId: teamID, deviceId: deviceID)
             .map { ($0.name, $0.millis) }
     }
 }
@@ -87,6 +123,8 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
 
     var connectedPath: LinkPathKind? { handle.path().kind }
 
+    var peerScope: String { handle.peerScope() }
+
     var receivedAgo: Duration? { .milliseconds(handle.receivedAgoMs()) }
 
     var trafficAgo: Duration? { .milliseconds(handle.trafficAgoMs()) }
@@ -94,6 +132,8 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
     var timings: [(String, Double)] {
         handle.timings().map { ($0.name, $0.millis) }
     }
+
+    var linkReading: LinkReading? { LinkReading(handle.report()) }
 
     func ping() async throws -> UInt32 {
         do { return try await handle.ping() } catch let error as CmuxMobileError { throw error.linkError }
@@ -136,6 +176,10 @@ extension FFIMacLink: BrowserStreamOpening {
 
     func openLocalhost(port: UInt16) async throws -> any LinkChannel {
         try await openChannel(service: "localhost", args: ["port": String(port)])
+    }
+
+    func openSiteData(tab: String, url: String, trigger: String) async throws -> any LinkChannel {
+        try await openChannel(service: "site-data", args: ["surface": tab, "url": url, "trigger": trigger])
     }
 
     func openSurface(tab: String, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection {
@@ -282,12 +326,84 @@ final class StateObserver: LinkObserver, @unchecked Sendable {
     }
 }
 
-extension TransportKind {
-    var ffi: Transport { self == .webRTC ? .webRtc : .wireGuard }
+extension LinkReading {
+    init(_ report: LinkReport) {
+        self.init(
+            transport: report.transport.name, path: report.path.name,
+            localCandidate: report.localCandidate?.name, remoteCandidate: report.remoteCandidate?.name,
+            rttMillis: report.rttMillis, rttP50Millis: report.rttP50Millis,
+            echoMillis: report.echoMillis, echoP50Millis: report.echoP50Millis, echoSamples: report.echoSamples,
+            sendBytesPerSecond: report.sendBytesPerSecond, receiveBytesPerSecond: report.receiveBytesPerSecond)
+    }
+}
+
+/// The Rust side's stable names (`PathLabel::as_str`, `CandidateKind::as_str`, `transport_name`).
+extension LinkPathLabel {
+    var name: String {
+        switch self {
+        case .directLan: "direct-lan"
+        case .directInternet: "direct-internet"
+        case .directTailnet: "direct-tailnet"
+        case .turn: "turn"
+        case .turnTls: "turn-tls"
+        case .httpsRelay: "https-relay"
+        case .noPath: "none"
+        }
+    }
+}
+
+extension LinkCandidateKind {
+    var name: String {
+        switch self {
+        case .host: "host"
+        case .serverReflexive: "srflx"
+        case .peerReflexive: "prflx"
+        case .relay: "relay"
+        case .tailnet: "tailnet"
+        }
+    }
 }
 
 extension Transport {
-    var kind: TransportKind { self == .webRtc ? .webRTC : .wireGuard }
+    var name: String {
+        switch self {
+        case .webRtc: "webrtc"
+        case .wireGuard: "wireguard"
+        case .tailnet: "tailnet"
+        }
+    }
+}
+
+extension TransportKind {
+    var ffi: Transport {
+        switch self {
+        case .webRTC: .webRtc
+        case .wireGuard: .wireGuard
+        case .tailnet: .tailnet
+        }
+    }
+}
+
+extension Transport {
+    var kind: TransportKind {
+        switch self {
+        case .webRtc: .webRTC
+        case .wireGuard: .wireGuard
+        case .tailnet: .tailnet
+        }
+    }
+}
+
+extension TailnetFailure {
+    var code: String {
+        switch self {
+        case .phoneOff: LinkError.tailscaleOffPhone
+        case .macOff: LinkError.tailscaleOffMac
+        case .unreachable: LinkError.tailscaleUnreachable
+        case .noAnswer: LinkError.tailscaleNoAnswer
+        case .serviceTooOld: LinkError.tailscaleUnsupported
+        }
+    }
 }
 
 extension LinkPath {
@@ -296,6 +412,7 @@ extension LinkPath {
         case .direct: .direct
         case .turn: .turn
         case .turnTls: .turnTLS
+        case .httpsRelay: .httpsRelay
         case .noPath: .noPath
         }
     }
@@ -313,12 +430,22 @@ extension MediaState {
 }
 
 extension CmuxMobileError {
+    /// A Tailscale-only dial's own failure, from the Rust error's text (`tailnet_failure`).
+    func tailnetLinkError() -> LinkError? {
+        let message: String
+        switch self {
+        case .Refused(_, let text), .Transport(let text), .Signaling(let text): message = text
+        default: return nil
+        }
+        return tailnetFailure(message: message).map { LinkError(code: $0.code, message: message) }
+    }
+
     var linkError: LinkError {
         switch self {
         case .InvalidArgument(let message): LinkError(code: "invalid_argument", message: message)
         case .Signaling(let message): LinkError(code: "signaling", message: message)
         case .Refused(let code, let message): LinkError(code: code, message: message)
-        case .Timeout: LinkError(code: "timeout", message: "The Mac didn't answer in time.")
+        case .Timeout: LinkError(code: "timeout", message: "link request timed out")
         case .Transport(let message): LinkError(code: "transport", message: message)
         case .Closed(let message): LinkError(code: "closed", message: message)
         }

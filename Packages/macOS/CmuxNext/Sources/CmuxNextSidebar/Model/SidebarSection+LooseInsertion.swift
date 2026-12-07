@@ -23,21 +23,8 @@ nonisolated extension SidebarSection {
     /// Where `new` adds one loose workspace node to `old` with nothing else changed: the same sections in the same
     /// order, every other section equal, and in the one that changed the same shell and the same nodes but the one.
     /// Nil for any other change. One compare per node, no layout.
-    static func looseInsertion(from old: [SidebarSection], to new: [SidebarSection]) -> (section: Int, node: Int)? {
-        guard old.count == new.count else { return nil }
-        var found: (section: Int, node: Int)?
-        for s in old.indices where old[s] != new[s] {
-            guard found == nil, new[s].nodes.count == old[s].nodes.count + 1 else { return nil }
-            var (oldShell, newShell) = (old[s], new[s])
-            (oldShell.nodes, newShell.nodes) = ([], [])
-            guard oldShell == newShell else { return nil }
-            let (before, after) = (old[s].nodes, new[s].nodes)
-            // The first node that differs is the new one; every node after it is the old one before it.
-            let k = before.indices.first { before[$0] != after[$0] } ?? before.count
-            guard case .workspace = after[k], after[(k + 1)...].elementsEqual(before[k...]) else { return nil }
-            found = (s, k)
-        }
-        return found
+    static func looseInsertion(_ pair: RustSidebarSections.Pair) -> (section: Int, node: Int)? {
+        pair.call("loose_insertion", as: RustSectionsPlace.self).map { ($0.section, $0.node) }
     }
 }
 
@@ -64,35 +51,53 @@ public nonisolated struct SidebarRowRemoval: Sendable {
 nonisolated extension SidebarSection {
     /// Where `new` takes one loose workspace node out of `old` with nothing else changed (`looseInsertion` the other
     /// way): its section and node index in `old`. Nil for any other change. One compare per node, no layout.
-    static func looseRemoval(from old: [SidebarSection], to new: [SidebarSection]) -> (section: Int, node: Int)? {
-        looseInsertion(from: new, to: old)
+    static func looseRemoval(_ pair: RustSidebarSections.Pair) -> (section: Int, node: Int)? {
+        pair.call("loose_removal", as: RustSectionsPlace.self).map { ($0.section, $0.node) }
     }
 
     /// Where `new` moves one loose workspace node of `old` (in its section or to another), with nothing else changed:
     /// the sections with the node taken out (`middle`), the removal in `old`, and the insertion `middle` to `new`.
     /// Nil for any other change. A few compares per node, no layout.
-    static func looseMove(from old: [SidebarSection], to new: [SidebarSection])
+    static func looseMove(_ pair: RustSidebarSections.Pair)
         -> (middle: [SidebarSection], removal: (section: Int, node: Int), insertion: (section: Int, node: Int))? {
-        guard old.count == new.count else { return nil }
-        let changed = old.indices.filter { old[$0] != new[$0] }
-        guard changed.count == 1 || changed.count == 2 else { return nil }
-        for s in changed where old[s].nodes.count >= new[s].nodes.count {
-            let (before, after) = (old[s].nodes, new[s].nodes)
-            // The moved node is where the nodes first differ (it moved down) or last differ (it moved up).
-            let first = before.indices.first { $0 >= after.count || before[$0] != after[$0] }
-            var (i, j) = (before.count - 1, after.count - 1)
-            while i >= 0, j >= 0, before[i] == after[j] { (i, j) = (i - 1, j - 1) }
-            var candidates: [Int] = []
-            for k in [first, i >= 0 ? i : nil].compactMap({ $0 }) where !candidates.contains(k) { candidates.append(k) }
-            for k in candidates {
-                guard case let .workspace(moved) = before[k] else { continue }
-                var middle = old
-                middle[s].nodes.remove(at: k)
-                guard let added = looseInsertion(from: middle, to: new),
-                      case let .workspace(back) = new[added.section].nodes[added.node], back.id == moved.id else { continue }
-                return (middle, (s, k), added)
-            }
-        }
-        return nil
+        guard let move = pair.call("loose_move", as: RustSidebarSections.Move.self) else { return nil }
+        var middle = pair.old
+        middle[move.removal.section].nodes.remove(at: move.removal.node)
+        return (middle, (move.removal.section, move.removal.node), (move.insertion.section, move.insertion.node))
+    }
+}
+
+/// A set of the sections that only adds and takes out loose workspace rows, several at once or across sections (the
+/// daemon's batch of sessions started and ended, a row moved to another computer's list): the list takes each gone row
+/// out of the layout it shows and splices each new one in (`SidebarLayout.removeLoose`, then `insertLoose`), instead of
+/// laying every row out again (cmuxterm-hq#13493: at 10,789 sessions a full layout per change is O(sessions)).
+public nonisolated struct SidebarLooseEdits: Sendable {
+    /// One changed section: the rows it lost and gained.
+    struct Section: Sendable {
+        /// The section as the set left it.
+        let section: SidebarSection
+        /// The node indices, ascending, in the section before the set, of the rows it lost, and their workspaces.
+        let removedNodes: [Int]
+        let removed: [SidebarWorkspace]
+        /// The node indices, ascending, in `section`, of the rows it gained.
+        let insertedNodes: [Int]
+    }
+
+    /// `SidebarModel.sectionsRevision` before the set and after it (as `SidebarRowInsertion`).
+    let from: UInt64
+    let to: UInt64
+    /// `SidebarModel.contentRevision` after the set.
+    let content: UInt64
+    let sections: [Section]
+}
+
+nonisolated extension SidebarSection {
+    /// Where `new` only takes loose workspace nodes out of `old` and adds others, every other node equal and in the
+    /// same order: per changed section, the node indices taken out (in `old`) and added (in `new`). A workspace that
+    /// leaves one section for another is taken out of one and added to the other. Nil for any other change: a section's
+    /// shell, a group, an item, a row's content, an order change inside a section, or a workspace taken out and added
+    /// back in the same section. One compare per node of a changed section, no layout.
+    static func looseEdits(_ pair: RustSidebarSections.Pair) -> [(section: Int, removed: [Int], inserted: [Int])]? {
+        pair.call("loose_edits", as: RustSidebarSections.Edits.self)?.edits.map { ($0.section, $0.removed, $0.inserted) }
     }
 }

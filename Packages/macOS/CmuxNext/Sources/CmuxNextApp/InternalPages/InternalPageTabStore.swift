@@ -29,7 +29,8 @@ final class InternalPageTabStore {
     @ObservationIgnored var createStoreTab: @MainActor (PaneID, DaemonService, String, String?, ClientTransactionID, ConversationTabSplit?) async throws
         -> (created: PageTabCreated, sequence: UInt64?) = { pane, daemon, page, route, transaction, split in
         guard let connection = daemon.connection else { throw DaemonError.notConnected }
-        var request = NewConversationTabRequest(page: page, route: route, pane: pane, origin: InternalPageTabStore.createOrigin,
+        let target = try await daemon.store.daemonTarget(pane)
+        var request = NewConversationTabRequest(page: page, route: route, pane: target, origin: InternalPageTabStore.createOrigin,
                                                 mutationID: UUID().uuidString.lowercased(), transaction: transaction)
         request.split = split // in a new pane right of `pane`, one daemon commit (`conversation-tab-split-v1`)
         let response = try await connection.request(request)
@@ -221,8 +222,8 @@ final class InternalPageTabStore {
                       failed onFailed: (@MainActor ((any Error)?) -> Void)? = nil, requiresSurface: Bool = false) -> InternalPageView? {
         let store = daemon.store
         let homePlacement = HomeDockOpens.opensBeside(model, services: services)
-        // Home's dock alone, no caller's placement: made in its new column right of it in one commit, shown in this turn (as a link, #33548).
-        let splits = homePlacement && onCreated == nil && pane != nil && ActionRunScope.viewChangeAllowed() && store.isLonePinnedDock(model.handle)
+        // Home's dock alone (taking tabs or not), no caller's placement: made in its new column right of it in one commit, shown in this turn (as a link, #33548).
+        let splits = onCreated == nil && pane != nil && ActionRunScope.viewChangeAllowed() && store.isLonePinnedDock(model.handle)
             && [DaemonCapability.conversationTabSplit, .pinnedDockAlone, .splitClientKeys].allSatisfy { daemon.supports($0.rawValue) }
         // A foreground page in Home is selected by its destination placement, never while its
         // provisional tab still belongs to the dock: that would release OutboundTab too early.

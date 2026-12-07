@@ -23,7 +23,7 @@ const selectorRoles: Record<string, string> = {
   ".cv-iconbtn svg": "icon",
   ".acpmux-lineage__icon": "lead",
   ".acpmux-location-leading svg": "lead",
-  ".acpmux-location-picker:last-child svg": "trail",
+  '.acpmux-location-picker[data-kind="branch"] svg': "trail",
   ".acpmux-access-trigger svg": "lead",
   ".acpmux-trust-ask-icon": "lead",
   ".acpmux-queued-kind": "lead",
@@ -247,7 +247,7 @@ export const gridScenes: GridScene[] = [
     ".acpmux-composer-strip",
     ".acpmux-location-leading svg",
     ".acpmux-location-label",
-    ".acpmux-location-picker:last-child svg",
+    '.acpmux-location-picker[data-kind="branch"] svg',
   ),
   stack(
     "stack.trust",
@@ -425,14 +425,15 @@ export const gridScenes: GridScene[] = [
     level: "fail",
   },
   // HostError.tsx's folder harness card is the shared inline notice (ui/Notice.tsx), on the same
-  // card grid (grid.md 5.6): padding 12, radius 12, its action row 8 under the text.
+  // card grid (grid.md 5.6): padding 12, its action row 8 under the text. Its corner is concentric with
+  // its buttons (ui/notice.css): the button corner plus the card padding, not the card radius.
   {
     ...scene("cards.notice", "agent-pane.host-error", "enable", ".acpmux-host-error .ui-notice", [
       value("edge: padding", ":scope", "padding", token("cards-padding")),
       value("edge: padding top", ":scope", "padding-top", token("cards-padding")),
       value("edge: padding bottom", ":scope", "padding-bottom", token("cards-padding")),
       from("action row", ".ui-notice-actions > :first-child", "top", point(".ui-notice-text", "bottom"), token("gap")),
-      value("radius", ":scope", "radius", token("cards-radius")),
+      value("radius", ":scope", "radius", `calc(var(--ds-radius-control) + ${token("cards-padding")})`),
     ]),
     level: "fail" as const,
   },
@@ -539,11 +540,16 @@ export const gridScenes: GridScene[] = [
 // These are omissions in the current component design, not selector fallbacks. All other
 // missing selectors fail fixture coverage so renames cannot produce a green warning run.
 const absentBySurface: Record<string, Record<string, string>> = {
+  "stack.strip": {
+    '.acpmux-location-picker[data-kind="branch"] svg':
+      "The chat composer shows its branch below the card (ComposerBranch), so the strip has no trailing mark.",
+  },
   "stack.trust": {
     ".acpmux-trust-ask-icon": "TrustAsk renders text and buttons without a leading mark.",
   },
   "stack.queued": {
-    ".acpmux-queued-kind": "Ordinary queued prompts have no leading mark; only steering entries render kind.",
+    ".acpmux-queued-kind":
+      "Ordinary queued prompts have no leading mark; a subagent retry is the only row that renders a kind.",
   },
   "menu.context": {
     ".ui-menu-icon": "The context-menu open fixture has text-only actions.",

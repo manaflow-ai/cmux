@@ -4,6 +4,7 @@ import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTransport
 import Foundation
+import os
 import Testing
 @testable import CmuxMobileLive
 
@@ -51,6 +52,10 @@ import Testing
         }
     }
 
+    /// The coordinator's clock: its links' heartbeats and probe bounds, the idle close and its
+    /// other timers move only when a test moves it, never because the runner was slow.
+    let clock = LinkTestClock()
+
     func coordinator(store: AppStore, feed: FeedStore, dialer: PerMacDialer) -> LiveCoordinator {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cmux-mobile-multimac-feed-\(UUID().uuidString)")
         let snapshots = LiveSnapshotStore(directory: directory)
@@ -68,12 +73,18 @@ import Testing
             api: LiveAPI(baseURL: URL(string: "https://\(host)")!, session: ServiceStub.session()) { _ in "token" },
             identity: DeviceIdentity(link: UUID().uuidString, presence: UUID().uuidString),
             userID: userID, deviceName: "iPhone", transport: .wireGuard, dialer: dialer,
-            feedStore: feed, snapshots: snapshots
+            feedStore: feed, snapshots: snapshots, clock: clock
         )
     }
 
     func emptyStore() -> AppStore {
         AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
+    }
+
+    /// Ends a test: its coordinator stopped, the clock lets every timer still waiting go.
+    func end(_ live: LiveCoordinator) {
+        live.stop()
+        clock.stop()
     }
 
     func settle(_ done: () -> Bool) async {
@@ -100,7 +111,7 @@ import Testing
         defer { UserDefaults.standard.removeObject(forKey: Self.teamKey) }
         let feed = FeedStore(items: [])
         let live = coordinator(store: emptyStore(), feed: feed, dialer: PerMacDialer())
-        defer { live.stop() }
+        defer { end(live) }
         #expect(feed.actions != nil)
     }
 
@@ -110,9 +121,10 @@ import Testing
         let feed = FeedStore(items: [])
         let live = coordinator(store: emptyStore(), feed: feed,
                                dialer: PerMacDialer(acpmux: Self.acpmux(Answers()), silentNotifications: true))
-        defer { live.stop() }
+        defer { end(live) }
         live.showing(macIDs: ["m1"])
-        #expect(await live.waitUntil(within: .seconds(3)) { live.sessions["m1"]?.acpmux.isReady == true })
+        await settle { live.sessions["m1"]?.acpmux.isReady == true }
+        #expect(live.sessions["m1"]?.acpmux.isReady == true)
         let session = try #require(live.sessions["m1"])
         session.terminalFeed.requestDeadline = .milliseconds(20)
         let request = try #require(session.terminalFeed.request)
@@ -132,13 +144,14 @@ import Testing
         defer { UserDefaults.standard.removeObject(forKey: Self.teamKey) }
         let store = emptyStore()
         let live = coordinator(store: store, feed: FeedStore(items: []), dialer: PerMacDialer())
-        defer { live.stop() }
+        defer { end(live) }
         store.teams[0].macs.append(MacDevice(id: "sleeping", name: "Demo sleeping Mac", isOnline: false))
         let (entered, record) = AsyncStream<String>.makeStream()
         let (release, resume) = AsyncStream<Void>.makeStream()
         var started = Set<String>()
         let deadline = Task {
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            // A watchdog only: it ends the streams if the two calls never both enter.
+            do { try await Task.sleep(for: .seconds(60)) } catch { return } // test: a watchdog that only ends a hang; it is cancelled once both calls enter
             record.finish()
             resume.finish()
         }
@@ -168,9 +181,10 @@ import Testing
         let store = emptyStore()
         let dialer = PerMacDialer(acpmux: Self.acpmux(Answers()))
         let live = coordinator(store: store, feed: feed, dialer: dialer)
-        defer { live.stop() }
+        defer { end(live) }
         live.showing(macIDs: ["m1"])
-        #expect(await live.waitUntil(within: .seconds(3)) { live.sessions["m1"]?.acpmux.isReady == true })
+        await settle { live.sessions["m1"]?.acpmux.isReady == true }
+        #expect(live.sessions["m1"]?.acpmux.isReady == true)
         let session = try #require(live.sessions["m1"])
         let link = try #require(session.currentLink)
         let dials = dialer.dialCount("m1")
@@ -180,7 +194,8 @@ import Testing
         // End the channel's receive stream while its Mac link stays connected.
         // Do not reset the hub or inject a diagnostic: teardown must do that.
         await channel.close(code: "eof", reason: "remote closed")
-        #expect(await live.waitUntil(within: .seconds(3)) { !session.acpmux.isReady })
+        await settle { !session.acpmux.isReady }
+        #expect(!session.acpmux.isReady)
         #expect(session.acpmux.lastError != nil)
         await feed.refresh()
         #expect(feed.refreshError != nil)
@@ -195,6 +210,125 @@ import Testing
         #expect(feed.item(id: "ask-perm-m1") != nil)
     }
 
+    /// Leo 2026-11-21: "i keep seeing "the mac didnt answer in time" i dont want to see that".
+    /// A read that stalls or loses its channel asks the hub's `onStall`, which the coordinator
+    /// answers with a fresh channel on the same link: no redial, no prompt, ready again.
+    @Test func aStalledChannelIsRebuiltOnTheSameLinkWithoutARedial() async throws {
+        UserDefaults.standard.removeObject(forKey: Self.teamKey)
+        defer { UserDefaults.standard.removeObject(forKey: Self.teamKey) }
+        let store = emptyStore()
+        let dialer = PerMacDialer(acpmux: Self.acpmux(Answers()))
+        let live = coordinator(store: store, feed: FeedStore(items: []), dialer: dialer)
+        defer { end(live) }
+        live.showing(macIDs: ["m1"])
+        await settle { live.sessions["m1"]?.acpmux.isReady == true }
+        let session = try #require(live.sessions["m1"])
+        let link = try #require(session.currentLink)
+        let dials = dialer.dialCount("m1")
+        let channel = try await link.openChannel(service: "acpmux", args: [:])
+        await session.acpmux.bind(channel)
+        await channel.close(code: "eof", reason: "remote closed")
+        await settle { !session.acpmux.isReady }
+        #expect(!session.acpmux.isReady)
+
+        let onStall = try #require(session.acpmux.onStall, "the coordinator wires the hub's recovery")
+        await onStall()
+
+        #expect(session.currentLink === link)
+        #expect(dialer.dialCount("m1") == dials)
+        #expect(session.acpmux.isReady)
+        #expect(session.chatsError == nil)
+    }
+
+    /// Moves the coordinator's clock until `done`, at most `steps` seconds of it: the agents
+    /// channel's recovery waits on that clock (``AgentsChannelKeeper/delays``).
+    func advance(steps: Int = 120, until done: () -> Bool) async {
+        for _ in 0..<steps where !done() {
+            clock.advance(by: .seconds(1))
+            for _ in 0..<20 where !done() { try? await Task.sleep(for: .milliseconds(2)) } // test: lets the rebind run
+        }
+    }
+
+    /// Aziz, I62 (2026-12-03): creating an agent chat on the phone said "Agents on Aziz's MacBook
+    /// Pro (NIGHTLY) aren't connected. Try again in a moment." The Mac app had just restarted its
+    /// agents, so the phone's `acpmux` channel closed while its link stayed up, and nothing opened
+    /// another until the person pressed the Feed's Retry or the link redialed. Now the coordinator
+    /// reopens it on the same link by itself: no redial, no Retry.
+    @Test func aClosedAgentsChannelComesBackOnItsOwn() async throws {
+        UserDefaults.standard.removeObject(forKey: Self.teamKey)
+        defer { UserDefaults.standard.removeObject(forKey: Self.teamKey) }
+        let dialer = PerMacDialer(acpmux: Self.acpmux(Answers()))
+        let live = coordinator(store: emptyStore(), feed: FeedStore(items: []), dialer: dialer)
+        defer { end(live) }
+        live.showing(macIDs: ["m1"])
+        await settle { live.sessions["m1"]?.acpmux.isReady == true }
+        let session = try #require(live.sessions["m1"])
+        let link = try #require(session.currentLink)
+        let dials = dialer.dialCount("m1")
+        let channel = try await link.openChannel(service: "acpmux", args: [:])
+        await session.acpmux.bind(channel)
+        #expect(session.acpmux.isReady)
+        await channel.close(code: "eof", reason: "the Mac restarted its agents")
+        await settle { !session.acpmux.isReady }
+
+        await advance { session.acpmux.isReady }
+
+        #expect(session.acpmux.isReady, "the agents channel came back with nobody retrying")
+        #expect(session.currentLink === link, "on the same link")
+        #expect(dialer.dialCount("m1") == dials, "no redial")
+        #expect(session.chatsError == nil)
+    }
+
+    /// I62: the link's own first bind failed (the Mac's agents were still starting): it is tried
+    /// again until it binds, instead of leaving agents off for as long as the link lives.
+    @Test func aFailedFirstAgentsBindIsTriedAgain() async throws {
+        UserDefaults.standard.removeObject(forKey: Self.teamKey)
+        defer { UserDefaults.standard.removeObject(forKey: Self.teamKey) }
+        let refusals = OSAllocatedUnfairLock(initialState: 2)
+        let answer = Self.acpmux(Answers())
+        let dialer = PerMacDialer(acpmux: { mac, data in
+            let method = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["method"] as? String
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if method == "initialize", refusals.withLock({ left in defer { left -= 1 }; return left > 0 }) {
+                let id = object?["id"].map { "\($0)" } ?? "null"
+                return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32000,"message":"agents are starting"}}"#.utf8)]
+            }
+            return answer(mac, data)
+        })
+        let live = coordinator(store: emptyStore(), feed: FeedStore(items: []), dialer: dialer)
+        defer { end(live) }
+        live.showing(macIDs: ["m1"])
+        await settle { live.sessions["m1"]?.acpmux.lastError != nil || live.sessions["m1"]?.acpmux.isReady == true }
+        let session = try #require(live.sessions["m1"])
+
+        await advance { session.acpmux.isReady }
+
+        #expect(session.acpmux.isReady, "bound once the Mac's agents answered")
+        #expect(dialer.dialCount("m1") == 1, "on the first link")
+    }
+
+    /// I62: while the agents channel comes back, New Agent Chat stays offered (never a tap that
+    /// says agents aren't connected); opening it waits for the channel, or needs none.
+    @Test func newAgentChatStaysOfferedWhileAgentsComeBack() async throws {
+        UserDefaults.standard.removeObject(forKey: Self.teamKey)
+        defer { UserDefaults.standard.removeObject(forKey: Self.teamKey) }
+        let dialer = PerMacDialer(acpmux: Self.acpmux(Answers()))
+        let live = coordinator(store: emptyStore(), feed: FeedStore(items: []), dialer: dialer)
+        defer { end(live) }
+        live.showing(macIDs: ["m1"])
+        await settle { live.sessions["m1"]?.acpmux.isReady == true && live.sessions["m1"]?.creation.canManage(on: "m1") == true }
+        let session = try #require(live.sessions["m1"])
+        let link = try #require(session.currentLink)
+        let channel = try await link.openChannel(service: "acpmux", args: [:])
+        await session.acpmux.bind(channel)
+        await channel.close(code: "eof", reason: "the Mac restarted its agents")
+        await settle { !session.acpmux.isReady }
+
+        #expect(session.creation.tabKinds(on: "m1").contains(.agentChat), "New Agent Chat is offered")
+        #expect(!session.creation.unavailableTabKinds(on: "m1").contains { $0.kind.family == NewTabKind.agentChat.family },
+                "never listed as unavailable")
+    }
+
     /// The user's report: the second Mac's agent asks, the first Mac is the
     /// chosen one, and both are connected. Deny reaches the second Mac only.
     @Test func anAskFromTheOtherMacIsAnsweredOnThatMac() async throws {
@@ -204,7 +338,7 @@ import Testing
         let feed = FeedStore(items: [])
         let store = emptyStore()
         let live = coordinator(store: store, feed: feed, dialer: PerMacDialer(acpmux: Self.acpmux(answers)))
-        defer { live.stop() }
+        defer { end(live) }
         // The Feed shows every Mac.
         live.showing(macIDs: nil)
         await settle { feed.item(id: "ask-perm-m1") != nil && feed.item(id: "ask-perm-m2") != nil }
@@ -227,7 +361,7 @@ import Testing
         let store = emptyStore()
         let dialer = PerMacDialer(acpmux: Self.acpmux(answers))
         let live = coordinator(store: store, feed: feed, dialer: dialer)
-        defer { live.stop() }
+        defer { end(live) }
         live.showing(macIDs: ["m1"])
         await settle { feed.item(id: "ask-perm-m1") != nil }
         #expect(dialer.dialCount("m2") == 0)
@@ -257,12 +391,17 @@ import Testing
         let store = emptyStore()
         let dialer = PerMacDialer(acpmux: Self.acpmux(answers))
         let live = coordinator(store: store, feed: feed, dialer: dialer)
-        defer { live.stop() }
+        defer { end(live) }
         live.linkPolicy = MacLinkPolicy(idleAfter: .milliseconds(200))
         live.showing(macIDs: nil)
         await settle { feed.item(id: "ask-perm-m2") != nil }
-        // Only the first Mac is on screen now: the second Mac's link closes.
+        // Only the first Mac is on screen now: the second Mac's link closes once it was idle
+        // for `idleAfter` on the coordinator's clock.
         live.showing(macIDs: ["m1"])
+        #expect(store.macConnection["m2"] != nil, "closed before it was idle")
+        let idle = clock.now.advanced(by: .milliseconds(200))
+        await settle { clock.isSleeping(until: idle) }
+        clock.advance(by: .milliseconds(200))
         await settle { store.macConnection["m2"] == nil }
         #expect(store.macConnection["m2"] == nil)
         #expect(dialer.dialCount("m2") == 1)

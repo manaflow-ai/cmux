@@ -15,6 +15,8 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 root="$PWD"
+# measure_remove_scratch: a build tree here holds a read-only Go module cache, which a bare rm -rf cannot remove.
+. scripts/measure/remove-scratch.sh
 arms="" bench_args=()
 for arg in "$@"; do
   case "$arg" in
@@ -59,7 +61,7 @@ check_free() {
     echo "devtools-calls: warning: $free GiB free on the home volume of $host before $1, under the $need_gib GiB floor (reload.sh's 40 GiB floor after the arm's ~2 GiB setup); running anyway" >&2
   fi
 }
-IFS=',' read -r -a arm_list <<< "$arms"
+IFS=',' read -r -a arm_list < <(printf '%s\n' "$arms")
 for arm in "${arm_list[@]}"; do
   label="${arm%%:*}" sha="${arm#*:}"
   if ! [[ "$label" =~ ^[a-z][a-z0-9]{0,11}$ && "$sha" =~ ^[0-9a-f]{40}$ ]]; then
@@ -74,7 +76,7 @@ for arm in "${arm_list[@]}"; do
   if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
     depth=()
     [ "$(git rev-parse --is-shallow-repository)" = true ] && depth=(--depth=1)
-    git fetch -q --no-tags ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$sha"
+    git fetch --no-recurse-submodules -q --no-tags ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$sha"
   fi
   git worktree add -q --detach "$tree" "$sha"
   trees+=("$tree")
@@ -113,11 +115,11 @@ for arm in "${arm_list[@]}"; do
   mv "$app" "$out/apps/$label/"
   app="$out/apps/$label/$(basename "$app")"
   rm -rf "$derived"
-  git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || rm -rf "$tree"
+  git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || { measure_remove_scratch "$tree"; git -C "$root" worktree prune; }
   echo "DEVTOOLS-CALLS-ARM $label $sha $app (free after build: $(df -g "$HOME" | awk 'NR == 2 {print $4}') GiB)"
   apps+=(--app "$label=$app")
 done
 mkdir -p artifacts
 # A fleet step has no LaunchServices session: the bench launches the app binaries directly.
-CMUX_BENCH_LAUNCH=direct python3 scripts/cmux-next/devtools-calls-bench.py "${apps[@]}" \
+CMUX_BENCH_LAUNCH=direct python3 scripts/cmux-next/devtools-calls-bench.py ${apps[@]+"${apps[@]}"} \
   --json artifacts/devtools-calls.json ${bench_args[@]+"${bench_args[@]}"}

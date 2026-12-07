@@ -37,6 +37,8 @@ enum RoomHandlers {
             let adoptable = windows.adoptableWorkspaces(in: room.id, for: windowID)
             windows.state(for: windowID).enterProfile(room.id)
             if adoptable.isEmpty {
+                // Its workspaces show in another window: the new window is one more view of them (rule 6), never a new workspace beside them.
+                if windows.openView(id: windowID, of: room.id) != nil { return }
                 Task { await windows.createWorkspace(into: windowID, newTabPage: invocation.origin == .user) }
             } else {
                 windows.openWindow(id: windowID, workspaces: adoptable)
@@ -73,13 +75,11 @@ enum RoomHandlers {
         }
         for color in GroupColor.allCases {
             bind(ActionID(rawValue: "space.color.\(color.rawValue)")) { invocation in
-                let room = try context.room(invocation)
-                update(room.id, context) { try await $0.updateProfile($1, color: .set(color.rawValue)) }
+                try update(context.room(invocation).id, context) { try await $0.updateProfile($1, color: .set(color.rawValue)) }
             }
         }
         bind("space.clearColor") { invocation in
-            let room = try context.room(invocation)
-            update(room.id, context) { try await $0.updateProfile($1, color: .clear) }
+            try update(context.room(invocation).id, context) { try await $0.updateProfile($1, color: .clear) }
         }
         bind("space.setIcon") { invocation in
             let room = try context.room(invocation)
@@ -118,12 +118,12 @@ enum RoomHandlers {
                 return
             }
             let patch = try RoomDefaultsArguments.patch(invocation)
-            context.services.roomDefaults.apply(patch, to: room.id, context)
+            context.services.roomDefaults.apply(to: room.id, on: context.services.machines.local) { patch.applied(to: $0) }
         }
         // Destructive: the palette asks first (RoomConfirmation.clearDefaultsPrompt); automation passes `confirm`.
         bind("space.clearDefaults") { invocation in
             let room = try context.room(invocation)
-            context.services.roomDefaults.apply(.clear, to: room.id, context)
+            context.services.roomDefaults.apply(to: room.id, on: context.services.machines.local) { RoomDefaultsArguments.Patch.clear.applied(to: $0) }
         }
         bind("space.delete") { invocation in
             let room = try context.room(invocation)
@@ -145,7 +145,12 @@ enum RoomHandlers {
             }
         }
         // The only space (the Default space, which the daemon keeps) is refused with its reason before any question.
-        context.setTargetReason("space.delete") { (try? context.room($0)).flatMap { RefusalStrings.spaceDelete($0.id, in: context.services.machines.local.store) } }
+        func deleteReason(_ invocation: ActionInvocation) -> String? {
+            (try? context.room(invocation)).flatMap { RefusalStrings.spaceDelete($0.id, in: context.roomStore) }
+        }
+        context.setTargetReason("space.delete", deleteReason)
+        // Without an explicit target, the palette acts on the active window’s Space.
+        ActionTargetTitles.setPaletteReason("space.delete", in: registry) { deleteReason(ActionInvocation()) }
         bind("space.moveLeft") { try move($0, context) { from, _ in from - 1 } }
         bind("space.moveRight") { try move($0, context) { from, _ in from + 1 } }
         bind("space.moveToStart") { try move($0, context) { _, _ in 0 } }
@@ -211,7 +216,7 @@ enum RoomHandlers {
                     enter(id, state)
                 } else {
                     try await startNewSpace(id, from: inNewWindow ? nil : active?.id, windows: services.windows,
-                                            newTabPage: inNewWindow && invocation.origin == .user)
+                                            newTabPage: invocation.origin == .user) // a person's: a chat (David Beyer, 2026-11-20)
                 }
                 return nil
             } catch {
@@ -220,7 +225,7 @@ enum RoomHandlers {
         })
     }
 
-    /// Gives the new, empty space `profile` its first workspace. A run that
+    /// Gives the new, empty space `profile` its first workspace (a chat with `newTabPage`, else a terminal). A run that
     /// may change the view shows the space in window `windowID`
     /// (`switchProfile`, which creates the workspace there). Any other run
     /// (a script, the CLI without `focus`) files the workspace, pinned to
@@ -231,9 +236,9 @@ enum RoomHandlers {
     private static func startNewSpace(_ profile: ProfileID, from windowID: String?, windows: WindowManager, newTabPage: Bool = false) async throws {
         if let windowID, let state = windows.states[windowID], windows.registry.value.window(windowID)?.isOpen == true {
             if ActionRunScope.viewChangeAllowed() {
-                windows.switchProfile(profile, in: state)
+                windows.switchProfile(profile, in: state, opensNewTabPage: newTabPage)
             } else {
-                _ = try await windows.createWorkspace(WorkspaceSpawn(profile: profile), into: windowID)
+                _ = try await windows.createWorkspace(WorkspaceSpawn(profile: profile, newTabPage: newTabPage), into: windowID)
             }
             return
         }
@@ -244,13 +249,17 @@ enum RoomHandlers {
         _ = try await windows.createWorkspace(spawn, into: newWindow)
     }
 
-    /// New Window (Cmd-Shift-N, the palette, `cmux app new-window`, MCP): a new window on a new space with
-    /// its own first workspace (spaces-overhaul-DESIGN.md rule 3), through New Space's one path. Without
-    /// spaces on the local daemon (no `profiles-v1`, personal state not loaded) a plain new window.
+    /// New Window (Cmd-Shift-N, the palette, `cmux app new-window`, MCP). Spaces shown: a window on the current space
+    /// (a window is a view of a space, as in Arc). Hidden: a new space with its own first workspace (spaces-overhaul-DESIGN.md
+    /// rule 3). Without spaces on the local daemon (no `profiles-v1`, personal state not loaded) a plain new window.
     static func newWindow(_ invocation: ActionInvocation, _ context: AppActionContext) {
-        let services = context.services, local = services.machines.local
+        let services = context.services, local = services.machines.local, windows = services.windows
         guard local.supports(DaemonCapability.profiles.rawValue), local.store.personal.isLoaded else {
-            services.windows.newWindow(holdingKeysFrom: services.windows.active?.window)
+            windows.newWindow(holdingKeysFrom: windows.active?.window)
+            return
+        }
+        if windows.spacesShown, let shown = context.activeWindow?.state, windows.incognitoSpaces[shown.id] == nil {
+            windows.newWindow(space: shown.profileID, holdingKeysFrom: windows.active?.window)
             return
         }
         try? create(invocation: invocation, context, action: "newWindow", inNewWindow: true) // create only throws for a bad argument; New Window passes none it reads
@@ -276,47 +285,5 @@ enum RoomHandlers {
     static func update(_ id: ProfileID, _ context: AppActionContext,
                        _ body: @escaping @Sendable (DaemonConnection, ProfileID) async throws -> Void) {
         context.services.machines.local.send("update-profile") { try await body($0, id) }
-    }
-}
-
-/// Set and Clear Space Terminal Defaults… for one space, one at a time, each merging its named fields
-/// into the defaults the daemon holds when it runs (`list-personal`), never into the app's mirror,
-/// which lags a reply: two quick partial runs (`--cwd /a`, then `--env '{"X":"1"}'`) would both read
-/// the old mirror, and the second's whole-object write would drop the first's field. One per app
-/// (``AppServices/roomDefaults``).
-@MainActor
-final class RoomDefaultsUpdates {
-    /// The newest run per space; the next run waits for it. Each entry ends with its run and is then
-    /// removed, unless a newer run replaced it.
-    private var tails: [ProfileID: (token: UUID, done: Task<Void, Never>)] = [:]
-
-    /// Ends its stream when the command's body has run, or when the body is dropped unrun (no daemon
-    /// connection): the body holds the only reference, so the next run never waits forever.
-    private final class Finish: Sendable {
-        let signal: AsyncStream<Void>.Continuation
-        init(_ signal: AsyncStream<Void>.Continuation) { self.signal = signal }
-        nonisolated deinit { signal.finish() }
-    }
-
-    /// Whether a run for `id` has not finished yet (its write may not have reached the mirror).
-    func inFlight(_ id: ProfileID) -> Bool { tails[id] != nil }
-
-    func apply(_ patch: RoomDefaultsArguments.Patch, to id: ProfileID, _ context: AppActionContext) {
-        let previous = tails[id]?.done
-        // Nothing is ever yielded; the stream only ends, so one slot is plenty.
-        let (finished, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let finish = Finish(signal)
-        let token = UUID()
-        tails[id] = (token, Task { @MainActor [weak self] in
-            for await _ in finished {}
-            if self?.tails[id]?.token == token { self?.tails[id] = nil }
-        })
-        context.services.machines.local.send("update-profile") { connection in
-            defer { finish.signal.finish() }
-            await previous?.value
-            let current = try await connection.listPersonal().profiles.first(where: { $0.id == id })?.defaults
-            let defaults = patch.applied(to: current)
-            try await connection.updateProfile(id, defaults: defaults.isEmpty ? .clear : .set(defaults))
-        }
     }
 }

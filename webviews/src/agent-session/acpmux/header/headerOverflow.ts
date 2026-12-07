@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
+import { TAB_ROW_ACCESSORY } from "./tabRow";
 
 /// One quick-action button's share of the row at the default interface size: its 24px square and
 /// the 2px gap (header.css). useHeaderFold measures the real pitch, which scales with the interface
@@ -42,9 +44,45 @@ export function measuredPitch(tools: HTMLElement): number {
 
 const px = (value: string) => Number.parseFloat(value) || 0;
 
-/// The number of trailing quick-action buttons that do not fit the header the `tools` ref sits
-/// in. Event-driven: a ResizeObserver on the header and its trailing group, ended on unmount.
-export function useHeaderFold(tools: RefObject<HTMLElement | null>, count: number): number {
+/// A pane's fold as the divider moves (Leo, 2026-11-29: "i feel like when things get small, its browser icon then
+/// terminal icon should gradually just shrink out of view, leaving only the session info, then leaving only hte
+/// ellipsis"): `fold` items are gone, and the next one in the fold order is `shrink` px narrower than its pitch, so the
+/// row loses exactly the overflow on every step instead of a whole button at a threshold. `over` is how far the
+/// row's natural width (nothing folded or shrunk) passes its room.
+export function headerFoldPlan(
+  over: number,
+  count: number,
+  pitch: number | readonly number[] = HEADER_TOOL_PITCH,
+): { fold: number; shrink: number } {
+  // Each item's own share of the row (the panel toggle need not be a quick action's square): one pitch for all, or
+  // one per item in fold order.
+  const step = (index: number) => {
+    const value = typeof pitch === "number" ? pitch : (pitch[index] ?? HEADER_TOOL_PITCH);
+    return value > 0 ? value : HEADER_TOOL_PITCH;
+  };
+  if (count <= 0 || over <= 0) return { fold: 0, shrink: 0 };
+  let fold = 0;
+  let left = over;
+  while (fold < count && left >= step(fold)) left -= step(fold++);
+  return { fold, shrink: fold < count ? left : 0 };
+}
+
+/// The element of fold-order entry `id` in the header's tools: a quick action's button, or the panel toggle
+/// (Session Info or the summary, PanelToggle.tsx) for ``HEADER_FOLD_PANEL``.
+export const HEADER_FOLD_PANEL = "panel";
+const foldTarget = (tools: HTMLElement, id: string) =>
+  tools.querySelector<HTMLElement>(
+    id === HEADER_FOLD_PANEL ? ".acpmux-header-panel-toggle" : `[data-quick-action="${id}"]`,
+  );
+
+/// How many of `order` (the fold order: the first folds first) do not fit the header the `tools` ref sits in.
+/// The one at the edge shrinks by the rest of the overflow, written straight on its element from the resize
+/// observer, between the browser's layout and its paint: a divider step redraws no React tree, and the row's
+/// trailing "..." stays on the pane's edge in the same frame (Leo, 2026-11-29: "it just simply doesnt follow the
+/// divider when moving"). React draws again only when a whole item folds or comes back.
+export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: readonly string[]): number {
+  const count = order.length;
+  const key = order.join(" ");
   const [fold, setFold] = useState(0);
   const folded = useRef(0);
   folded.current = Math.min(fold, count);
@@ -55,13 +93,28 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, count: numbe
     let element = tools.current;
     const header = element?.closest<HTMLElement>(".acpmux-header");
     while (element && header && element.parentElement !== header) element = element.parentElement;
-    if (!element || !header || count <= 0 || typeof ResizeObserver === "undefined") {
+    const ids = key ? key.split(" ") : [];
+    let shrunk: { target: HTMLElement; px: number } | undefined;
+    const unshrink = () => {
+      if (!shrunk) return;
+      shrunk.target.removeAttribute("data-header-shrink");
+      shrunk.target.style.removeProperty("--acpmux-fold-shrink");
+      shrunk.target.style.removeProperty("--acpmux-fold-base");
+      shrunk.target.style.removeProperty("--acpmux-fold-left");
+      shrunk = undefined;
+    };
+    if (!element || !header || ids.length <= 0 || typeof ResizeObserver === "undefined") {
       setFold(0);
       return;
     }
+    const row = element;
+    const shares = new Map<string, { width: number; step: number }>();
     const measure = () => {
       // A header not laid out (a hidden pane) has no width to fit: fold nothing until it shows.
-      if (header.clientWidth <= 0) return setFold(0);
+      if (header.clientWidth <= 0) {
+        unshrink();
+        return setFold(0);
+      }
       const style = getComputedStyle(header);
       const room =
         header.clientWidth -
@@ -69,15 +122,57 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, count: numbe
         px(style.paddingRight) -
         px(style.columnGap) -
         HEADER_LEADING_RESERVE;
-      const width = element.getBoundingClientRect().width;
+      // The row's accessories (tabRow.ts TAB_ROW_ACCESSORY) take only the room the tools leave:
+      // a button never folds to make room for one (Leo, 2026-11-22: "the icons on the top right have gotten
+      // displaced due to putting things on a line").
+      let width = row.getBoundingClientRect().width;
+      for (const accessory of row.querySelectorAll<HTMLElement>(`[${TAB_ROW_ACCESSORY}]`)) {
+        const box = accessory.getBoundingClientRect().width;
+        if (box > 0) width -= box + px(getComputedStyle(row).columnGap);
+      }
       const pitch = tools.current ? measuredPitch(tools.current) : HEADER_TOOL_PITCH;
-      setFold(headerFoldCount(width, folded.current, room, count, pitch));
+      // Each item's share as last drawn whole: the panel toggle can be wider than a quick action's square, and
+      // counting it as one square brought it back into a row it did not fit, which folded it again a frame later.
+      const gap = px(getComputedStyle(row).columnGap);
+      ids.forEach((id, index) => {
+        if (index < folded.current) return;
+        const item = tools.current ? foldTarget(tools.current, id) : null;
+        if (!item || item === shrunk?.target) return;
+        const box = item.getBoundingClientRect().width;
+        if (box > 0) shares.set(id, { width: box, step: box + gap });
+      });
+      const steps = ids.map((id) => shares.get(id)?.step ?? pitch);
+      // The row's natural width, whatever is folded or shrunk now: the answer never depends on the last
+      // one, so there is no flip-flop at an edge.
+      const natural = width + steps.slice(0, folded.current).reduce((sum, step) => sum + step, 0) + (shrunk?.px ?? 0);
+      const plan = headerFoldPlan(natural - room, ids.length, steps);
+      // The observer reports between the browser's layout and its paint: commit the fold now, so a
+      // header that does not fit is folded in the frame that first draws it, not one frame later.
+      if (plan.fold !== folded.current) flushSync(() => setFold(plan.fold));
+      const target = plan.shrink > 0 && tools.current ? foldTarget(tools.current, ids[plan.fold]) : null;
+      if (shrunk && shrunk.target !== target) unshrink();
+      if (!target) return;
+      // Rounded to a device pixel's quarter: a sub-pixel width change on every step would lay the row out again
+      // for nothing.
+      const shrink = Math.round(plan.shrink * 4) / 4;
+      const share = shares.get(ids[plan.fold]!) ?? { width: pitch - gap, step: pitch };
+      target.setAttribute("data-header-shrink", "");
+      target.style.setProperty("--acpmux-fold-base", `${share.width}px`);
+      target.style.setProperty("--acpmux-fold-shrink", `${shrink}px`);
+      target.style.setProperty("--acpmux-fold-left", `${Math.max(0, 1 - shrink / share.step)}`);
+      shrunk = { target, px: shrink };
     };
+    // No read in this layout effect. Here it forced a style and layout of the whole page in the
+    // middle of a chat's first commit, before the transcript placed its rows (about 19 ms of an
+    // attach, goal chat-attach-p95). The observer's first report, which observe() always sends,
+    // comes after the browser's own layout of that frame, where these reads cost nothing extra.
     const observer = new ResizeObserver(measure);
     observer.observe(header);
-    observer.observe(element);
-    measure();
-    return () => observer.disconnect();
-  }, [tools, count]);
+    observer.observe(row);
+    return () => {
+      observer.disconnect();
+      unshrink();
+    };
+  }, [tools, key]);
   return Math.min(fold, count);
 }

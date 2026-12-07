@@ -12,6 +12,7 @@ import CmuxNextSettings
 import Foundation
 import CmuxNextWakeups
 import typealias CmuxNextDaemon.SurfaceID
+import class CmuxNextDaemon.PaneModel
 
 /// Owns one file page's tabs (diff-host S6 `cmux.markdown`, S7 `cmux.editor`): pane tabs, one
 /// ``FilePageProvider`` and page view per tab, one shared look per page (its settings section,
@@ -180,6 +181,19 @@ final class FilePageService: InternalPageProvider {
             tabs[key]?.page?.reload()
         }
         return key
+    }
+
+    /// `file` as a new tab of `model`, a pane no window shows (an agent's workspace off screen): the
+    /// tab goes into the daemon's model unselected and shows when its workspace shows (user, 2026-11-18).
+    func open(_ file: URL, parkedIn model: PaneModel, of daemon: DaemonService, window: WindowController, userChose: Bool) -> Bool {
+        guard daemon.isLocal, services.pages.keepsRoutes(daemon) else { return false }
+        let files = machineFiles(on: daemon), real = files.canonical(file), key = LocalPageTab.makeKey(kind.page)
+        tabs[key] = Tab(file: real, userChose: userChose, readOnly: false, recoveredText: nil, reveal: nil, files: files, machine: "local")
+        guard services.pages.openStoreTab(kind.page, in: model, of: daemon, services: services, controller: nil, window: window, focus: false, key: key) != nil else {
+            tabs[key] = nil
+            return false
+        }
+        return true
     }
 
     /// The files of `machine` (#25581): this Mac's disk (nil or the local daemon), or the machine's daemon over its own
@@ -402,7 +416,7 @@ final class FilePageService: InternalPageProvider {
         provider.reveal = tab.reveal
         tab.reveal = nil
         let native = AppPageNativeProvider(services: services, page: kind.descriptor)
-        let routes = [PageRoute(prefix: kind.namespace + ".", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]
+        let routes = [PageRoute(prefix: kind.namespace + ".", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)] + annotationRoutes(provider, key: key)
         guard let page = PageWebView(descriptor: kind.descriptor, routes: routes, options: Self.engineOptions, surface: kind.surface,
                                      dynamicResources: kind == .markdown ? provider : nil) else {
             return NSView()
@@ -413,7 +427,7 @@ final class FilePageService: InternalPageProvider {
         }
         page.onOpenExternal = { [weak self] url in self?.openExternal(url, from: key) }
         page.fileDrop = fileDrop(provider: provider, page: page, key: key)
-        // One menu: Copy; Comment…, Quote in Chat, Send to Chief and Send To… on a selection; Reset
+        // One menu: Copy; Comment…, Quote in Chat and Send To… on a selection; Reset
         // Column Widths on a table (viewer-comments-DESIGN.md).
         installSelectionMenu(on: page, key: key, then: kind == .markdown ? Self.tableMenu(provider: provider, page: page) : nil)
         // Unsaved edits app health's reload must keep: reported ones no save has covered (a remote file's has no crash draft) or the shared quit document's.
@@ -426,9 +440,9 @@ final class FilePageService: InternalPageProvider {
     }
 
     /// The Markdown omnibar above a markdown tab's page (plans/cmux-next/markdown-omnibar-DESIGN.md):
-    /// the browser's omnibar row showing the file's path, its git state and the Share menu.
+    /// the browser's omnibar row showing the file's path, with the Share menu.
     func makeTopBar(for key: String) -> NSView? {
-        // Its repo chip, Share menu and live links read and serve this Mac's file: none for a file of
+        // Its Share menu and live links read and serve this Mac's file: none for a file of
         // another machine (the page then names its file itself).
         guard kind == .markdown, let tab = tabs[key], tab.files.isLocal, let page = tab.page else { return nil }
         let actions = MarkdownOmnibarActions(

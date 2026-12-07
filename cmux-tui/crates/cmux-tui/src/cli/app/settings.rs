@@ -121,6 +121,7 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
         ("set", [path, value]) => {
             // A JSON value when it parses as one, else the literal string.
             let value = serde_json::from_str(value).unwrap_or(Value::String((*value).clone()));
+            let value = super::super::command::clamp_value(resolve_alias(path), value)?;
             ("settings.set", json!({ "path": resolve_alias(path), "value": value }))
         }
         ("reset", [path]) => ("settings.reset", json!({ "path": resolve_alias(path) })),
@@ -133,49 +134,6 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     // With --confirm a person answers: no client deadline cancels the wait.
     let timeout = if confirm { None } else { Some(READ_TIMEOUT) };
     Ok(AppCommand::Call { method, params, timeout, pick: None })
-}
-
-/// The app a `settings set tabs.newTabApp ID` names, when it is a plain id; None for any other write.
-pub(super) fn new_tab_app_written(method: &str, params: &Value) -> Option<String> {
-    (method == "settings.set" && params["path"].as_str() == Some("tabs.newTabApp"))
-        .then(|| params["value"].as_str().map(str::to_owned))
-        .flatten()
-        .filter(|id| !id.is_empty())
-}
-
-/// The note after `settings set tabs.newTabApp ID` when the app cannot draw New Tab pages now:
-/// the setting is kept (an app installed later is picked up), but nothing is silent. `detail` is
-/// the daemon's `apps.catalog.get` answer for ID, or its refusal. None when the app is installed,
-/// enabled, shown and implements `cmux.newtab/1`.
-pub(crate) fn new_tab_app_note(app: &str, detail: Result<&Value, &str>) -> Option<String> {
-    let reset = "cmux draws its own New Tab page until it can; `cmux settings reset tabs.newTabApp` clears it";
-    let detail = match detail {
-        Ok(detail) => detail,
-        Err(error) if error.starts_with("apps.unknown") => {
-            return Some(format!(
-                "note: no extension named {app} is loaded in cmux (`cmux ext list`); {reset}."
-            ));
-        }
-        // The daemon could not say: the write stands and no guess is printed.
-        Err(_) => return None,
-    };
-    let install = &detail["install"];
-    let flag = |name: &str| install[name].as_bool() == Some(true);
-    let problem = if install.is_null() || !flag("installed") {
-        "is not installed (`cmux apps install` it, or run `cmux ext dev` in its folder)"
-    } else if install["enabled"].as_bool() == Some(false) {
-        "is turned off"
-    } else if flag("hidden") {
-        "is hidden"
-    } else if !detail["implements"]
-        .as_array()
-        .is_some_and(|places| places.iter().any(|place| place.as_str() == Some("cmux.newtab/1")))
-    {
-        "has no New Tab page (its cmux-app.json does not implement cmux.newtab/1)"
-    } else {
-        return None;
-    };
-    Some(format!("note: {app} {problem}; {reset}."))
 }
 
 /// The line printed before a `--confirm` wait, so the person knows the
@@ -249,10 +207,27 @@ pub(super) fn validate(path: &std::path::Path, named: bool) -> Result<Value, Val
     };
     let state = local_state(FileRead::Text(text));
     let snapshot = state.snapshot();
+    // Keys the file names the old way still apply through their new names
+    // (schemas/settings/retired-keys.json); they are a warning, and the
+    // file is left as it is.
+    let notices = cmux_config::migrations::migrate(&snapshot.file).1;
+    let deprecated: Vec<Value> = notices
+        .iter()
+        .map(|notice| {
+            let mut entry = serde_json::to_value(notice).unwrap_or(Value::Null);
+            entry.set("message", json!(notice.message()));
+            entry
+        })
+        .collect();
     if snapshot.diagnostics.is_empty() {
-        return Ok(json!({ "file": file, "exists": true, "valid": true, "diagnostics": [] }));
+        let mut answer = json!({ "file": file, "exists": true, "valid": true, "diagnostics": [] });
+        if !deprecated.is_empty() {
+            answer.set("deprecated", Value::Array(deprecated));
+        }
+        return Ok(answer);
     }
-    let mut lines = Vec::new();
+    let mut lines: Vec<String> =
+        notices.iter().map(|notice| format!("deprecated: {}", notice.message())).collect();
     let mut diagnostics = Vec::new();
     for diagnostic in &snapshot.diagnostics {
         let accepted = expected(&snapshot.file, &diagnostic.path);
@@ -268,7 +243,7 @@ pub(super) fn validate(path: &std::path::Path, named: bool) -> Result<Value, Val
     Err(json!({
         "code": "settings.invalid",
         "message": format!("cmux: {file}\n  {}", lines.join("\n  ")),
-        "details": { "file": file, "diagnostics": diagnostics },
+        "details": { "file": file, "diagnostics": diagnostics, "deprecated": deprecated },
         "retryable": false,
     }))
 }
@@ -299,7 +274,13 @@ fn describe(accepted: &Accepted) -> Option<String> {
             format!("one of {}, or {shape}", choices.join(", "))
         }
         Accepted::Shape(shape) => (*shape).to_owned(),
+        Accepted::Document { schema, reason } => format!("a {schema} document ({reason})"),
         Accepted::Domain { name, .. } => format!("a {name} name"),
+        // A nested value: where it went wrong; `cmux settings schema` has the whole shape.
+        Accepted::Json { .. } => match accepted.first_problem() {
+            Some(problem) => format!("a value of its shape (cmux settings schema); {problem}"),
+            None => "a value of its shape (cmux settings schema)".to_owned(),
+        },
     })
 }
 

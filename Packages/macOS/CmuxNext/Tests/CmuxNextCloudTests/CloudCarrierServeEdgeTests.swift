@@ -83,6 +83,17 @@ import Testing
         await serve.stop()
     }
 
+    /// A helper that accepts the connect but never answers it must end the app's link with an actionable error.
+    /// Its late answer is ignored after the waiter has timed out, so it cannot resume a continuation twice.
+    @Test func aSilentSupervisorConnectFailsAtTheAppDeadline() async throws {
+        let cli = try Self.standIn(answer: "sleep 1")
+        let serve = CloudCarrierServe(connector: try Self.connector(cli), socket: Self.socket,
+                                      connectDeadline: .milliseconds(50))
+        let expected = CloudLinkError.helperNotRunning(reason: "cmux carrier supervise did not answer connect within 0.05 seconds")
+        await #expect(throws: expected) { try await serve.socketPath() }
+        await serve.stop()
+    }
+
     /// A stop ends the supervisor (its child with it) for good: later connects fail closed and start nothing.
     @Test func aStopIsTerminal() async throws {
         let cli = try Self.standIn()
@@ -97,18 +108,47 @@ import Testing
         #expect(Self.text(folder, "launches").split(separator: "\n").count == 1, "no new supervisor")
     }
 
-    /// A park goes to the running supervisor, which keeps serving the next connect.
-    @Test func aParkGoesToTheSupervisor() async throws {
+    /// A park goes to the running supervisor, which then exits: a paused machine keeps no process (#68465).
+    /// The next connect starts a fresh supervisor and gets the socket.
+    @Test func aParkEndsTheSupervisorAndTheNextConnectStartsAnother() async throws {
         let cli = try Self.standIn()
         let folder = cli.deletingLastPathComponent()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let serve = CloudCarrierServe(connector: try Self.connector(cli), socket: Self.socket)
+        let streams = CloudCarrierStreams()
+        let serve = CloudCarrierServe(connector: try Self.connector(cli, streams: streams), socket: Self.socket)
         _ = try await serve.socketPath()
         await serve.park()
+        #expect(try await Self.eventually(folder, "stdin", contains: #""park":true"#))
+        #expect(streams.count == 0, "a parked serve holds no supervisor")
+        #expect(await serve.refusal == .disconnected(reason: "closed"))
         #expect(try await serve.socketPath() == Self.socket, "a resume connects again")
+        #expect(Self.text(folder, "launches").split(separator: "\n").count == 2, "the resume started a fresh supervisor")
         let lines = Self.text(folder, "stdin").split(separator: "\n").map(String.init)
         #expect(lines.firstIndex { $0.contains(#""park":true"#) }.map { $0 < lines.count - 2 } == true, "the park came before the next connect")
         await serve.stop()
+    }
+
+    /// 120 machines connected, then all paused: no supervisor process stays alive (#68465; before, all 120 did).
+    @Test func parkingManyMachinesLeavesNoSupervisorRunning() async throws {
+        let cli = try Self.standIn(answer: "echo $$ >> \"$d/pids\"; " + Self.ready)
+        let folder = cli.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let serves = try (0..<120).map { _ in
+            CloudCarrierServe(connector: try Self.connector(cli), socket: Self.socket)
+        }
+        for serve in serves { _ = try await serve.socketPath() }
+        let pids = Self.text(folder, "pids").split(separator: "\n").compactMap { Int32($0) }
+        #expect(pids.count == 120)
+        for serve in serves { await serve.park() }
+        let deadline = ContinuousClock.now + .seconds(20)
+        var alive = pids.filter { kill($0, 0) == 0 }
+        while !alive.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+            alive = pids.filter { kill($0, 0) == 0 }
+        }
+        print("carrier supervise processes for 120 parked machines: \(alive.count) (before #68465's fix: 120)")
+        #expect(alive.isEmpty, "\(alive.count) supervisors still run for parked machines")
+        for serve in serves { await serve.stop() }
     }
 
     /// An account end (``CloudCarrierStreams/endAll()``) tells the supervisor at once and fences the serve.

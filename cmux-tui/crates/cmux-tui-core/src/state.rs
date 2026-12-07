@@ -44,6 +44,9 @@ pub(crate) mod closed_history_store;
 mod closed_history_tests;
 #[cfg(test)]
 mod closed_layout_tests;
+pub(crate) mod closed_pane_chain;
+#[cfg(test)]
+mod closed_pane_chain_tests;
 mod closed_pane_split;
 #[cfg(test)]
 mod closed_relaunch_tests;
@@ -93,6 +96,7 @@ mod last_workspace_closes_space_tests;
 pub(crate) mod layout_bulk;
 #[cfg(test)]
 mod layout_bulk_tests;
+pub(crate) mod layout_sizing;
 #[cfg(test)]
 mod mixed_order_tests;
 #[cfg(test)]
@@ -135,6 +139,7 @@ pub(crate) mod router;
 mod screen_group_icon_tests;
 pub(crate) mod screen_state_store;
 pub(crate) mod screens;
+pub(crate) mod sidebar_doc_create;
 pub(crate) mod sidebar_doc_legacy;
 pub(crate) mod sidebar_doc_ops;
 pub(crate) mod sidebar_doc_order;

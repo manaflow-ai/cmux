@@ -11,6 +11,15 @@ typealias WorkspaceClose = CmuxNextAppCore.WorkspaceClose
 typealias WorkspaceSpawnSidebar = CmuxNextAppCore.WorkspaceSpawnSidebar
 typealias WorkspaceSelectionCloseFlow = CmuxNextAppCore.WorkspaceSelectionCloseFlow
 typealias BulkClosePlan<Object> = CmuxNextAppCore.BulkClosePlan<Object>
+typealias WorkspaceLayoutRefs = CmuxNextAppCore.WorkspaceLayoutRefs
+
+@MainActor extension MachineRegistry: WorkspaceRefMachines {
+    func forEachRemoteDaemon(_ body: (DaemonService) -> Void) {
+        for item in cloud { body(item.daemon) }
+        for item in ssh { body(item.daemon) }
+        for item in servers { body(item.daemon) }
+    }
+}
 
 @MainActor extension SidebarBridge: WorkspaceSpawnSidebar {
     var sections: [SidebarRowSection] { model.sections }
@@ -57,7 +66,7 @@ extension AppServices: WindowAccessProviding {
     }
 
     func ownerWindowID(workspaceID: String) -> String? {
-        windows.registry.value.owner(of: workspaceID)
+        windows.actingWindow(for: workspaceID)
     }
 }
 

@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileMarkdown
+import CmuxMobileModel
 import UIKit
 
 /// What a native transcript row is laid out for: its width, the text size and the
@@ -206,15 +207,20 @@ struct ChatNativeLayout: @unchecked Sendable {
                 let markerFont = item.ordinal != nil ? UIFont.monospacedDigitSystemFont(ofSize: body.pointSize, weight: .regular) : body
                 let marker = NSAttributedString(string: item.ordinal.map { "\($0)." } ?? (item.depth == 0 ? "•" : "◦"),
                                                 attributes: [.font: markerFont, .foregroundColor: UIColor.secondaryLabel])
-                let size = measure(marker, width: .greatestFiniteMagnitude)
+                // As drawn (no leading), so its line sits where the item's first line does.
+                let size = measureDrawn(marker, width: .greatestFiniteMagnitude)
                 markerWidth = max(14, size.width)
                 drawn.texts.append(Text(text: marker, frame: CGRect(x: lead + markerWidth - size.width, y: y, width: size.width, height: size.height)))
             }
             let x = lead + markerWidth + 8
             let text = ChatInlineText.make(item.text, font: body, color: .label)
-            let size = measure(text, width: max(width - x, 20))
-            drawn.texts.append(Text(text: text, frame: CGRect(x: x, y: y, width: max(width - x, 20), height: size.height)))
-            y += size.height
+            // The label hugs the text it draws: `measure` adds the font's leading to every line,
+            // which UILabel does not draw, and UILabel centers its text in a taller frame. That
+            // pushed an item's first line down by half a leading per line, below its marker. Items
+            // are 8 pt apart, as `MarkdownListView`, whatever their length.
+            let drawnHeight = measureDrawn(text, width: max(width - x, 20)).height
+            drawn.texts.append(Text(text: text, frame: CGRect(x: x, y: y, width: max(width - x, 20), height: drawnHeight)))
+            y += drawnHeight
             if index < list.items.count - 1 { y += 8 }
         }
         return ChatNativeLayout(content: .drawn(drawn), height: y)
@@ -419,7 +425,11 @@ enum ChatInlineText {
                 if intent.contains(.code) {
                     mono = true
                     attributes[.backgroundColor] = UIColor.cmuxMobileFill
-                    if link == nil, let path = MarkdownFilePath(text)?.url { link = path }
+                    if link == nil, let path = MarkdownFilePath(text)?.url {
+                        link = path
+                    } else if link == nil, let url = URL(string: text), CmuxLink(url: url) != nil {
+                        link = url
+                    }
                 }
             }
             var runFont = font
@@ -526,6 +536,40 @@ final class ChatNativeLayouts {
         let layout = ChatNativeLayout.make(row.kind, id: row.id, expanded: expanded, environment: environment)
         entries[row.id] = Entry(revision: revision, expanded: expanded, layout: layout)
         return layout
+    }
+
+    /// The layouts of `jobs`, made before this returns on every core at once: rows the list shows
+    /// in this frame (a jump to the newest turn puts two screens of them in at once, and one after
+    /// another on the main thread they took 50 ms of it, three frames).
+    func makeTogether(_ jobs: [Job]) {
+        guard let environment else { return }
+        let fresh = jobs.filter { !has($0.id, revision: $0.revision, expanded: $0.expanded) }
+        guard fresh.count > 1 else { return }
+        #if DEBUG
+        let start = CACurrentMediaTime()
+        defer { ChatRowCost.add("together", "sync", CACurrentMediaTime() - start) }
+        #endif
+        let made = Together(count: fresh.count)
+        DispatchQueue.concurrentPerform(iterations: fresh.count) { index in
+            let job = fresh[index]
+            made.set(index, ChatNativeLayout.make(job.kind, id: job.id, expanded: job.expanded, environment: environment))
+        }
+        for (index, job) in fresh.enumerated() {
+            entries[job.id] = Entry(revision: job.revision, expanded: job.expanded, layout: made.layouts[index])
+        }
+        madeNow += fresh.count
+    }
+
+    /// The layouts `makeTogether` makes, each written once by the core that made it.
+    private final class Together: @unchecked Sendable {
+        private let lock = NSLock()
+        private(set) var layouts: [ChatNativeLayout?]
+        init(count: Int) { layouts = Array(repeating: nil, count: count) }
+        func set(_ index: Int, _ layout: ChatNativeLayout?) {
+            lock.lock()
+            layouts[index] = layout
+            lock.unlock()
+        }
     }
 
     /// Lays out `jobs` off the main thread; `ready` gets the ids that landed (still current).

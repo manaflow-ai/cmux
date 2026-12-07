@@ -9,6 +9,7 @@ use acpmux_book::index::{
     DiskSnapshot, IndexEdition, IndexLog, OriginRecord, OriginState, ReadSide, RowKey, SortKey,
     Summary, SummaryIndex, replay_generation_logs,
 };
+use acpmux_list_types::resume::ResumeErrorClass;
 use arc_swap::ArcSwap;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -38,6 +39,7 @@ mod mirror_gates;
 #[cfg(test)]
 mod mirror_tests;
 mod origins;
+mod relay;
 pub use acpmux_book::index::MirrorMark;
 #[cfg(test)]
 mod peer_tests;
@@ -48,6 +50,10 @@ pub use mirror::{
     TakeoverTurns, UnitChange,
 };
 pub use origins::{MAX_ORIGINS, Source, refused_held_rows};
+pub use relay::{
+    PageRelay, RELAY_BUSY, RELAY_FAILED, RELAY_IN_FLIGHT, RELAY_PAGE_DEADLINE, RelayAnswer,
+    RelayError, RelayFailed, RelayFuture, Relayed, RelayedPage,
+};
 
 pub use crate::wire::{DeltaFrame, Window};
 
@@ -107,6 +113,8 @@ struct Pending {
     controls: std::collections::BTreeMap<UpdateKey, std::collections::VecDeque<PendingUpdate>>,
     /// Origins whose unit failed its append and waits in the writer's retry.
     retrying: std::collections::HashSet<Arc<str>>,
+    /// The origin whose unit the last turn took last: the next turn's units start after it.
+    turn_after: Option<UpdateKey>,
 }
 
 impl Pending {
@@ -220,32 +228,56 @@ impl UpdateQueue {
 
     /// At most `limit` updates, and units of at most `unit_changes` changes
     /// together (one unit at least): an origin's unit past that count waits in
-    /// its slot, with what queued behind it, for the next turn.
+    /// its slot, with what queued behind it, for the next turn. Origin records
+    /// go first; the origins' slots start after the one whose unit the last
+    /// turn took last, so a unit the cap passed over is taken before any unit
+    /// queued after it (decision 279), and once the cap passes over a unit no
+    /// later unit is taken in that turn.
     fn take_batch_limit(
         &self,
         limit: usize,
         unit_changes: usize,
     ) -> Vec<(UpdateKey, PendingUpdate)> {
         let Ok(mut pending) = self.pending.lock() else { return Vec::new() };
+        let pending = &mut *pending;
         let mut batch = Vec::new();
         let mut changes = 0;
-        let mut waiting = Vec::new();
-        while batch.len() < limit {
-            let Some((key, mut updates)) = pending.controls.pop_first() else { break };
-            if let Some(PendingUpdate::Unit { unit, .. }) = updates.front() {
-                if changes > 0 && changes + unit.changes.len() > unit_changes {
-                    waiting.push((key, updates));
-                    continue;
+        let mut passed_over = false;
+        let mut last = None;
+        // The controls hold at most 512 keys (`enqueue`), so the order costs one pass of them.
+        let (mut sources, records): (Vec<UpdateKey>, Vec<UpdateKey>) =
+            pending.controls.keys().cloned().partition(|key| matches!(key, UpdateKey::Source(_)));
+        let split = pending
+            .turn_after
+            .as_ref()
+            .map_or(0, |after| sources.partition_point(|key| key <= after));
+        // `partition_point` is at most the length, so the rotation stays in bounds.
+        sources.rotate_left(split);
+        let order = records.into_iter().chain(sources);
+        for key in order {
+            if batch.len() >= limit {
+                break;
+            }
+            let Some(updates) = pending.controls.get_mut(&key) else { continue };
+            while batch.len() < limit {
+                if let Some(PendingUpdate::Unit { unit, .. }) = updates.front() {
+                    if passed_over || (changes > 0 && changes + unit.changes.len() > unit_changes) {
+                        passed_over = true;
+                        break;
+                    }
+                    changes += unit.changes.len();
+                    last = Some(key.clone());
                 }
-                changes += unit.changes.len();
+                let Some(update) = updates.pop_front() else { break };
+                batch.push((key.clone(), update));
             }
-            let Some(update) = updates.pop_front() else { continue };
-            if !updates.is_empty() {
-                pending.controls.insert(key.clone(), updates);
+            if updates.is_empty() {
+                pending.controls.remove(&key);
             }
-            batch.push((key, update));
         }
-        pending.controls.extend(waiting);
+        if last.is_some() {
+            pending.turn_after = last;
+        }
         let keys: Vec<_> = pending.rows.keys().take(limit - batch.len()).cloned().collect();
         batch.extend(keys.into_iter().filter_map(|key| {
             pending.rows.remove(&key).map(|value| (UpdateKey::Row(key.0), value))
@@ -343,7 +375,7 @@ impl ListReceiver {
         let bytes = {
             let history = self.history.lock().ok()?;
             let first = history.first_seq();
-            let last = history.last_seq().unwrap_or_else(|| self.published.load().seq());
+            let last = history.recorded_through(self.published.load().seq());
             if cursor >= last {
                 return None;
             }
@@ -440,7 +472,7 @@ impl ListReceiver {
             }
         } else {
             let history = self.history.lock().ok()?;
-            let last = history.last_seq().unwrap_or_else(|| self.published.load().seq());
+            let last = history.recorded_through(self.published.load().seq());
             // A live pump consumes exactly one operation. A replay captures
             // its target once and may consume several bounded spans.
             let target = through.unwrap_or(cursor.saturating_add(1)).min(last);
@@ -509,6 +541,8 @@ pub struct Hub {
     peer_history: Arc<Mutex<Option<PeerHistory>>>,
     folder_state: Arc<Mutex<folders::FolderState>>,
     page_provider: Arc<Mutex<Option<Arc<dyn PageProvider>>>>,
+    /// The relay a local page that names another origin asks (row 8b).
+    relay: Arc<relay::RelayState>,
     sources: Arc<ArcSwap<HashMap<String, Source>>>,
     rebuild_requested: Arc<AtomicBool>,
     rebuild_count: Arc<AtomicU64>,
@@ -523,6 +557,16 @@ pub struct Hub {
 /// Supplies rows that are outside the hot summary index for a bounded keyed page.
 pub trait PageProvider: Send + Sync {
     fn row(&self, key: &RowKey) -> std::io::Result<Option<Arc<Summary>>>;
+    /// A page of view `all` filtered by `origin`, another machine, read from outside the
+    /// index when the relay does not take that origin (decision 265), in the list's order.
+    /// `None`: this provider has no such read, and the index answers as before.
+    fn view_page(
+        &self,
+        _origin: &str,
+        _request: &crate::wire::Page,
+    ) -> std::io::Result<Option<crate::wire::PageResult<Arc<Summary>>>> {
+        Ok(None)
+    }
 }
 
 /// Explicit name for the published summary hub used by later actors.
@@ -620,6 +664,41 @@ pub enum HubError {
 }
 
 impl HubError {
+    /// What this error means to a resume (`acpmux_list_types::resume`), by
+    /// variant and io kind, never by message text. Exhaustive on purpose: a
+    /// new variant must be classified here.
+    pub fn resume_class(&self) -> ResumeErrorClass {
+        match self {
+            // The cursor is older than the log holds: resync from a snapshot.
+            HubError::CursorGone => ResumeErrorClass::GapTooOld,
+            // The unit does not follow the origin's mark: the stream it
+            // continued was replaced, so it starts again from the mark.
+            HubError::UnitOutOfOrder => ResumeErrorClass::GapTooOld,
+            HubError::Log(error) => ResumeErrorClass::from_io_kind(error.kind()),
+            // The writer stopped (the daemon shuts down or restarts) or still
+            // loads: a later attempt against the next writer may pass.
+            HubError::WriterGone => ResumeErrorClass::Transient,
+            // A unit of the origin is still queued, or the origin is leaving:
+            // both settle on their own.
+            HubError::UnitQueueFull | HubError::UnitHeld => ResumeErrorClass::Transient,
+            // Ownership and bounds refusals are not credentials: retrying the
+            // same request is refused the same way.
+            HubError::SourceRefused { .. }
+            | HubError::OriginLimit
+            | HubError::HeldRowLimit
+            | HubError::UnitRowLimit
+            | HubError::ForgedOrigin(_) => ResumeErrorClass::Unknown,
+            // Bad input, or a store that failed in a way no retry mends.
+            HubError::WrongStream(_)
+            | HubError::InvalidWindow
+            | HubError::InvalidPage
+            | HubError::InvalidParams(_)
+            | HubError::HydrationFailed
+            | HubError::Frame(_)
+            | HubError::MissingSummary(_) => ResumeErrorClass::Unknown,
+        }
+    }
+
     fn page_error(error: std::io::Error) -> Self {
         if error.kind() == std::io::ErrorKind::InvalidInput {
             Self::InvalidParams(error.to_string())
@@ -791,6 +870,7 @@ impl Hub {
             peer_history: peer_history.clone(),
             folder_state: folder_state.clone(),
             page_provider: Arc::new(Mutex::new(None)),
+            relay: Arc::default(),
             sources: sources.clone(),
             rebuild_requested: rebuild_requested.clone(),
             rebuild_count: rebuild_count.clone(),
@@ -1043,9 +1123,14 @@ impl Hub {
         }
     }
 
+    /// The seq a resume from `cursor` catches up to. `Ok(None)` is the
+    /// [`ResumeErrorClass::GapTooOld`] case: the history no longer holds the
+    /// cursor, and its step ([`NextStep::FullResync`]) is a fresh window.
+    ///
+    /// [`NextStep::FullResync`]: acpmux_list_types::resume::NextStep::FullResync
     pub fn resume_target(&self, cursor: u64) -> Result<Option<u64>, HubError> {
         let history = self.history.lock().map_err(|_| HubError::WriterGone)?;
-        let target = history.last_seq().unwrap_or_else(|| self.published.load().seq());
+        let target = history.recorded_through(self.published.load().seq());
         if cursor > target
             || history.first_seq().is_some_and(|first| cursor.saturating_add(1) < first)
             || (history.first_seq().is_none() && cursor != target)
@@ -1065,6 +1150,11 @@ impl Hub {
             .unwrap_or(0)
     }
 
+    /// [`Hub::resume_target`] for the peer projection: `Ok(None)` is the
+    /// [`ResumeErrorClass::GapTooOld`] case, answered with a fresh window
+    /// ([`NextStep::FullResync`]).
+    ///
+    /// [`NextStep::FullResync`]: acpmux_list_types::resume::NextStep::FullResync
     pub fn peer_resume_target(&self, cursor: u64) -> Result<Option<u64>, HubError> {
         let slot = self.peer_history.lock().map_err(|_| HubError::WriterGone)?;
         let Some(history) = slot.as_ref() else { return Ok(None) };
@@ -1571,6 +1661,9 @@ impl Hub {
             None if request.before.is_none() && request.after.is_none() => (None, ReadSide::After),
             _ => return Err(HubError::InvalidPage),
         };
+        if let Some(frame) = self.provider_view_page(request)? {
+            return Ok(frame);
+        }
         let index = self.snapshot();
         let page = if matches!(request.view, Some(crate::wire::ListView::Live)) {
             index
@@ -1613,6 +1706,35 @@ impl Hub {
             return Err(HubError::InvalidPage);
         }
         Ok(frame)
+    }
+
+    /// A view page of another origin the provider answers (decision 265), framed for `request`.
+    fn provider_view_page(&self, request: &crate::wire::Page) -> Result<Option<Frame>, HubError> {
+        let Some(origin) = relay::relayed_view_origin(request) else { return Ok(None) };
+        let Some(provider) = self.page_provider.lock().ok().and_then(|slot| slot.clone()) else {
+            return Ok(None);
+        };
+        let Some(page) = provider.view_page(origin, request).map_err(HubError::page_error)? else {
+            return Ok(None);
+        };
+        let reply = crate::wire::PageResult {
+            sid: request.sid.clone(),
+            rows: page.rows.iter().map(Arc::as_ref).collect::<Vec<_>>(),
+            has_before: page.has_before,
+            has_after: page.has_after,
+            cold_unread: page.cold_unread,
+            deeper: page.deeper,
+            before_key: page.before_key,
+            after_key: page.after_key,
+            missing: Vec::new(),
+            unknown: Vec::new(),
+            rest: Vec::new(),
+        };
+        let frame = Frame::json(FrameKind::Page, &reply)?;
+        if frame.encoded_len() > request.max_bytes as usize {
+            return Err(HubError::InvalidPage);
+        }
+        Ok(Some(frame))
     }
 
     fn page_error(&self, error: std::io::Error) -> HubError {
@@ -1922,6 +2044,7 @@ impl HubWriter {
         );
         let summary = Arc::new(record.summary.clone());
         let event = SummaryEvent { seq: record.seq, summary };
+        self.hold_history(current.seq(), record.seq);
         self.publish_folder_index(next, &folder_ops);
         self.record_history(ListItem::Summary(event.clone()));
         self.publish(event.clone());
@@ -1995,6 +2118,7 @@ impl HubWriter {
             return Ok(false);
         };
         let folder_ops = next.folder_changes(&current, current.get_row(key).as_deref(), None);
+        self.hold_history(current.seq(), seq);
         self.publish_folder_index(next, &folder_ops);
         self.record_history(ListItem::Gone {
             seq,
@@ -2022,6 +2146,14 @@ impl HubWriter {
             if seq > state.cursor && !state.ended {
                 subscriber.notify.notify_one();
             }
+        }
+    }
+
+    /// Called before publishing an index whose ops `(committed, through]` are appended
+    /// next: a list reader between the two waits for them and is not told it lagged.
+    pub(super) fn hold_history(&self, committed: u64, through: u64) {
+        if let Ok(mut history) = self.history.lock() {
+            history.hold(committed, through);
         }
     }
 

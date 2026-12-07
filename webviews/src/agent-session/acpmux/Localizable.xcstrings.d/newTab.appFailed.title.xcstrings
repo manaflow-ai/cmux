@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "newTab.appFailed.title" : {
+      "comment" : "Agent pane: New Tab notice title when the extension picked in the setting 'New Tab App' (tabs.newTabApp) could not draw the page; cmux draws its own page under it. {app} is the extension id, such as local/clock.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "تعذّر على {app} رسم صفحة علامة التبويب الجديدة هذه."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} nije mogao iscrtati ovu stranicu nove kartice."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} kunne ikke tegne denne Ny fane-side."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} konnte diese Neuer-Tab-Seite nicht zeichnen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{app} could not draw this New Tab page."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} no pudo dibujar esta página de nueva pestaña."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} n’a pas pu afficher cette page Nouvel onglet."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} non è riuscita a disegnare questa pagina Nuova scheda."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} はこの新規タブページを描画できませんでした。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} មិនអាចគូរទំព័រផ្ទាំងថ្មីនេះបានទេ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app}이(가) 이 새 탭 페이지를 그리지 못했습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} kunne ikke tegne denne Ny fane-siden."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} nie mogło narysować tej strony nowej karty."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} não conseguiu desenhar esta página de nova aba."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} не удалось отрисовать эту страницу новой вкладки."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} วาดหน้าแท็บใหม่นี้ไม่ได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} bu Yeni Sekme sayfasını çizemedi."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} не вдалося відобразити цю сторінку нової вкладки."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} không vẽ được trang Tab mới này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} 无法绘制此新标签页。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{app} 無法繪製此新分頁頁面。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

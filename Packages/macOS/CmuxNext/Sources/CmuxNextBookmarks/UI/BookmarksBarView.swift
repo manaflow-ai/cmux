@@ -23,6 +23,9 @@ public final class BookmarksBarView: NSView {
     private var menus: [BookmarkFolderMenu] = []
     private var isStale = true
     private var iconObservation: Task<Void, Never>?
+    /// The current drag: whether it carries a bar item (read once per drag) and the slot its
+    /// indicator shows, so a pointer move inside one slot reads no pasteboard and moves no layer.
+    var barDrag: BarDrag?
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -104,6 +107,8 @@ public final class BookmarksBarView: NSView {
 
     public override func layout() {
         super.layout()
+        // Items moved: a drag's indicator is placed again on its next move, even in the same slot.
+        barDrag?.shownIndex = nil
         let inset = Metrics.paneChromeInset
         let itemHeight = Metrics.controlHeight
         let y = (bounds.height - itemHeight) / 2
@@ -186,10 +191,17 @@ public final class BookmarksBarView: NSView {
         folderMenu.menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: view, gap: 2), in: view)
     }
 
-    public override func menu(for event: NSEvent) -> NSMenu? { source?.contextMenu(for: nil)?.themeRows(in: themeScope.fullStrength) }
+    public override func menu(for event: NSEvent) -> NSMenu? { NSMenu.withoutSystemItems(source?.contextMenu(for: nil)?.themeRows(in: themeScope.fullStrength)) }
 
     // MARK: Drag and drop (BookmarksBarView+Drag)
 
     var barItems: [BookmarkBarItemView] { items }
     var dropLayer: CALayer { dropIndicator }
+}
+
+/// One drag over the bookmarks bar, keyed by `draggingSequenceNumber`.
+struct BarDrag {
+    let sequence: Int
+    let isBarItem: Bool
+    var shownIndex: Int?
 }

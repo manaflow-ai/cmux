@@ -57,18 +57,18 @@ app="$(reload "$out/reload-2.log" "$@" CMUX_LIVE_CODE_INTERPOSABLE_LIST="$out/in
 while IFS= read -r module; do
   commands="$(grep -E -- "-module-name $module " "$log" || true)"
   [[ -n "$commands" ]] || continue
-  total="$(grep -c . <<<"$commands")"
-  wmo="$(grep -c -- "-whole-module-optimization" <<<"$commands" || true)"
-  onone="$(grep -c -- "-Onone" <<<"$commands" || true)"
-  testing="$(grep -c -- "-enable-testing" <<<"$commands" || true)"
+  total="$(grep -c . < <(printf '%s\n' "$commands"))"
+  wmo="$(grep -c -- "-whole-module-optimization" < <(printf '%s\n' "$commands") || true)"
+  onone="$(grep -c -- "-Onone" < <(printf '%s\n' "$commands") || true)"
+  testing="$(grep -c -- "-enable-testing" < <(printf '%s\n' "$commands") || true)"
   # The engine's `#if DEBUG || CMUX_BENCH_HOOKS || CMUX_LIVE_CODE`: without one, it compiles to nothing.
-  defined="$(grep -cE -- "-D (DEBUG|CMUX_BENCH_HOOKS|CMUX_LIVE_CODE)( |$)|-D(DEBUG|CMUX_BENCH_HOOKS|CMUX_LIVE_CODE)( |$)" <<<"$commands" || true)"
+  defined="$(grep -cE -- "-D (DEBUG|CMUX_BENCH_HOOKS|CMUX_LIVE_CODE)( |$)|-D(DEBUG|CMUX_BENCH_HOOKS|CMUX_LIVE_CODE)( |$)" < <(printf '%s\n' "$commands") || true)"
   if [[ "$module" == CmuxNextApp || "$module" == CmuxNextLiveCode || "$wmo" != 0 || "$onone" != "$total" || "$testing" != "$total" ]]; then
     echo "live-code build: $module frontend commands: $total, whole-module: $wmo, -Onone: $onone, -enable-testing: $testing, live code defined: $defined" >&2
   fi
 done < <(live_code_targets)
 live_code_check "$bin" "$out" || exit 1
 echo "live-code build: built in $((SECONDS - build_start)) s"
-grep -E -- "-module-name CmuxNext[A-Za-z0-9_]* " "$log" > "$out/cmuxnext-commands.log" || true
+grep -E -- "-module-name (CmuxNext[A-Za-z0-9_]*|$(live_code_shared_modules | paste -sd '|' -)) " "$log" > "$out/cmuxnext-commands.log" || true
 printf '%s\n' "$app" > "$out/app-path"
 echo "$app"

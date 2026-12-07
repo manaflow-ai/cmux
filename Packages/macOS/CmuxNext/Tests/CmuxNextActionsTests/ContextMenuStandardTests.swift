@@ -71,8 +71,8 @@ struct ContextMenuStandardTests {
         }
     }
 
-    /// The tab bar's +: the kinds of tab (Mac Screen too), then the ways to pick one. No Inspect
-    /// Element: it inspects web content only (InspectElementScopeTests).
+    /// The tab bar's +: the kinds of tab (New Cloud Chat under New Agent Chat, #48202; Mac Screen too), then the ways to pick one. No Point at
+    /// Element: the + is not an object to point at (InspectElementScopeTests).
     @Test func newTabMenuListsTheKindsFirst() {
         let entries = menus.entries(for: .newTab)
         let ids = entries.map { entry -> String in
@@ -82,7 +82,7 @@ struct ContextMenuStandardTests {
             default: "?"
             }
         }
-        #expect(ids == ["newSurface", "openBrowser.chromium", "palette.newAgentChat", "macScreen.open", "—", "browserProfile.newTab", "newTab.page"])
+        #expect(ids == ["newSurface", "openBrowser.chromium", "palette.newAgentChat", "palette.newCloudChat", "macScreen.open", "—", "browserProfile.newTab", "newTab.page"])
     }
 
     /// Delete, Remove and Forget rows (a trash icon) end their menu, after a separator.

@@ -1,13 +1,14 @@
 /// `browser.links` in cmux.json: what modified link clicks do in browser
-/// tabs of both engines. Chrome's defaults, except Command-click, which opens
-/// the link where `layout.linkPlacement` puts every link (`linkPlacement`:
-/// by default the pane right of the page, else a new split there; user
-/// 2026-10-20: "cmd click on links needs to always open in the right"):
+/// tabs of both engines. Chrome's defaults: Command-click and middle click
+/// open a background tab right after the page, Shift-Command-click a selected
+/// one (user 2026-12-01: "we need to match chrome's behavior"; from
+/// 2026-10-20 to then Command-click defaulted to `linkPlacement`, where
+/// `layout.linkPlacement` puts every link, which is still a choice):
 ///
 /// ```jsonc
 /// "browser": {
 ///   "links": {
-///     "cmdClick": "linkPlacement",
+///     "cmdClick": "backgroundTab",
 ///     "cmdShiftClick": "foregroundTab",
 ///     "shiftClick": "newWindow",
 ///     "optionClick": "download",
@@ -40,22 +41,16 @@ public nonisolated struct BrowserLinkClickSetting: Sendable, Hashable {
     ] }
 
     /// Missing keys are defaults with no diagnostic; a bad value is that
-    /// key's default plus a diagnostic.
+    /// key's default plus a diagnostic (Rust `link_rules.clicks`).
     static func parse(_ root: JSONValue) -> (BrowserLinkClickSetting, [SettingsDiagnostic]) {
+        let reply = SettingsRust.answer("link_rules.clicks", ["root": root.keeping([configPath])])
         var setting = fallback
-        guard let links = root.value(at: configPath) else { return (setting, []) }
-        guard case .object(let members) = links else {
-            return (setting, [SettingsDiagnostic(kind: .invalidValue, path: "browser.links", message: "expected an object")])
-        }
-        let choices = Action.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")
-        var diagnostics: [SettingsDiagnostic] = []
         for (name, field) in keys {
-            guard let value = members[name] else { continue }
-            if let text = value.stringValue, let action = Action(rawValue: text) {
-                setting[keyPath: field] = action
-            } else {
-                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "browser.links.\(name)", message: "expected one of \(choices)"))
-            }
+            if let action = reply["clicks"]?[name]?.stringValue.flatMap(Action.init(rawValue:)) { setting[keyPath: field] = action }
+        }
+        let diagnostics = (reply["problems"]?.arrayValue ?? []).compactMap { item -> SettingsDiagnostic? in
+            guard let path = item["path"]?.stringValue, let message = item["message"]?.stringValue else { return nil }
+            return SettingsDiagnostic(kind: .invalidValue, path: path, message: message)
         }
         return (setting, diagnostics)
     }

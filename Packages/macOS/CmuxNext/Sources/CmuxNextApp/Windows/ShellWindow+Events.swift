@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextBridge
 import CmuxNextDesign
 
 extension ShellWindow {
@@ -8,13 +9,11 @@ extension ShellWindow {
     /// A pane's cursor-rect policy (`cursorRectHold`) sees every event first. An Option-press on a
     /// top-row tab bar's empty space drags its pane instead (`PaneSwapDrag`).
     override func sendEvent(_ event: NSEvent) {
+        if WindowOverlayHost.takeEventFromBelow(event, in: self) { return } // a press or scroll on a toast is the toast's
         cursorRectHold?.windowWillSend(event, in: self)
         if presses.willSend(event, in: self) { return } // a divider press keeps the page's key; others' first click
         // A press in a workspace shown beside the focused one (`sidebar.multiView`) focuses it before it lands there.
-        switch event.type {
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown: (windowController as? WindowController)?.focusOnScreenWorkspace(at: event.locationInWindow)
-        default: break
-        }
+        if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) { (windowController as? WindowController)?.focusOnScreenWorkspace(at: event.locationInWindow) }
         guard event.type == .leftMouseDown, !event.modifierFlags.contains(.control), // control-press: a right-click
               TitlebarDragPolicy.decide(at: event.locationInWindow, in: self) == .movesWindow, !PaneSwapDrag.claims(event, in: self) else {
             return super.sendEvent(event)
@@ -51,18 +50,63 @@ extension ShellWindow {
             return
         }
         guard let controller = windowController as? WindowController else { return }
+        // A control of an overlay on the window itself (in-tree pages) holds the keys as the overlay panel did: the
+        // focus model, which never heard of the panel's first responder, does not hear of this one either.
+        if WindowOverlayHost.isInWindowOverlayView(firstResponder as? NSView, in: self) { return }
         controller.focus.responderDidChange(FocusResponderClassifier.classify(firstResponder, in: controller), source: .current)
     }
 
     override func becomeKey() {
         BenchSpans.mark("key.become") // debug.new_tab bench_create's key_changes
         cursorRectHold?.windowKeyStateWillChange(self)
-        super.becomeKey()
+        DebugTimings.markLaunch("window.present.become_key_start"); super.becomeKey(); DebugTimings.markLaunch("window.present.become_key_done") // startup-tti: show_start -> ordered_front split (marks the first only)
+        focusLog?.keyChanged(self, becameKey: true, route: routeInFlight)
     }
 
     override func resignKey() {
         BenchSpans.mark("key.resign")
+        focusLog?.keyChanged(self, becameKey: false, route: routeInFlight)
         cursorRectHold?.windowKeyStateWillChange(self)
         super.resignKey()
+    }
+}
+
+/// The window's share of in-tree pages (`InTreePages`): the page focus rule of its one responder gate, and the keyboard
+/// of an overlay that sits on the window itself instead of its panel.
+extension ShellWindow {
+    /// Whether the gate refuses making `responder`, a view of an in-tree Chromium page, the first responder: the page
+    /// takes the keys only for the person's input aimed at it, a focus-model move to its pane, a routed move naming
+    /// it (`routeTarget`), cmux's own grant (`InTreePageFocus.granting`), or a move inside the page that already has the
+    /// keyboard (Chromium's focus restore to its new view). Chromium focusing a page that does not have the keyboard,
+    /// `CefBrowserHost::SetFocus` outside a grant and a page's `window.focus()` are refused. False for every other
+    /// responder and with the mode off.
+    func refusesInTreePage(_ responder: NSResponder?, routeTarget: NSResponder?) -> Bool {
+        guard InTreePages.shared.isActive, responder is NSView else { return false }
+        let controller = windowController as? WindowController
+        let event = (NSApp as? CmuxApplication)?.isHandlingSendEvent() == true ? controller?.services.inputDispatch.event : nil
+        return InTreePages.shared.focus.refuses(responder, in: self, event: event, focusModelApplies: focus?.isApplying == true,
+                                               focusedPane: { controller?.focus.currentState().pane },
+                                               paneOf: { controller?.inTreePagePane(of: $0) }, routeTarget: routeTarget)
+    }
+
+    /// Tab in an in-window modal overlay moves inside it (its panel's key view loop did).
+    override func selectNextKeyView(_ sender: Any?) {
+        if WindowOverlayHost.cycleInWindowModal(of: self, forward: true) { return }
+        super.selectNextKeyView(sender)
+    }
+
+    override func selectPreviousKeyView(_ sender: Any?) {
+        if WindowOverlayHost.cycleInWindowModal(of: self, forward: false) { return }
+        super.selectPreviousKeyView(sender)
+    }
+}
+
+extension WindowController {
+    /// The cmux pane an in-tree page container shows in: the pane whose view holds it, as `FocusResponderClassifier`
+    /// classifies every responder (nil when it is in no pane). The browser cannot say: it knows its own tab key
+    /// (`tab-…`), never the pane (`pane_…`), and a tab moves between panes.
+    func inTreePagePane(of view: NSView) -> String? {
+        guard let panes = content?.panes.values else { return nil }
+        return panes.first { view.isDescendant(of: $0.view) }?.paneKey
     }
 }
