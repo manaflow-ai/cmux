@@ -3,7 +3,7 @@
 #
 #   large-session-run-here.sh BASE HEAD [--runs N] [--arms small,large] [--lanes LIST] [--only-lanes LIST]
 #                             [--harness REF] [--who NAME] [--wait] [--detach] [--allow-small-host] [--build-only]
-#                             [--loaded-ok] [--tag TAG] [--fixture 1500,15000]
+#                             [--loaded-ok] [--tag TAG] [--fixture 1500,15000] [--head-app APP] [--base-app APP]
 #                             [-- BENCH ARGUMENTS...]
 #   large-session-run-here.sh --status | --attach | --stop
 #
@@ -28,6 +28,9 @@
 # DerivedData folder; pass --who. A built app stays at ~/large-session/builds/<full sha>/ (a link into the cache; the six apps
 # used last are kept), so another task on the Mac that needs the bench app of the same commit takes it from there
 # instead of building it; --build-only builds (or finds) the two commits' apps, prints the paths and measures nothing.
+#
+# --head-app and --base-app take a built `cmux DEV <tag>.app` for that side instead of building it (a commit this Mac
+# cannot build, such as a side branch with no published cmux-tui); HEAD or BASE still names the commit in the report.
 #
 # --fixture SIZES builds (or finds) the saved-session fixtures of those sizes for HEAD's app and launches the app on
 # each (scripts/perf-bench/session_fixture.py launch): build time, size, launch and memory, no suite. The suite's huge
@@ -317,7 +320,7 @@ job() {
   shift
   local base_ref="$1" head_ref="$2"
   shift 2
-  local runs=1 harness_ref="" bench_args=() code=0 build_only=0 loaded_ok=0 fixture_sizes=""
+  local runs=1 harness_ref="" bench_args=() code=0 build_only=0 loaded_ok=0 fixture_sizes="" given_head_app="" given_base_app=""
   while (( $# )); do
     case "$1" in
       --runs) runs="$2"; shift 2 ;;
@@ -327,6 +330,8 @@ job() {
       --tag-who) TAG_WHO="$2"; shift 2 ;;
       --tag) FIXED_TAG="$2"; shift 2 ;;
       --fixture) fixture_sizes="$2"; shift 2 ;;
+      --head-app) given_head_app="$2"; shift 2 ;;
+      --base-app) given_base_app="$2"; shift 2 ;;
       --arms|--lanes|--only-lanes) bench_args+=("$1" "$2"); shift 2 ;;
       --) shift; bench_args+=("$@"); break ;;
       *) bench_args+=("$1"); shift ;;
@@ -379,11 +384,24 @@ job() {
   fi
 
   wait_lock_free
-  local base_app head_app sides=(head)
-  head_app="$(build "$head" | tail -n 1)" || exit 70
+  local base_app head_app sides=(head) given
+  for given in "$given_head_app" "$given_base_app"; do
+    [[ -z "$given" || -d "$given/Contents/MacOS" ]] || die "no app bundle at $given" 66
+  done
+  if [[ -n "$given_head_app" ]]; then
+    head_app="$given_head_app"
+    say "head ${head:0:12}: the app given, $head_app (not built here; the commit is taken on the caller's word)"
+  else
+    head_app="$(build "$head" | tail -n 1)" || exit 70
+  fi
   base_app="$head_app"
-  if [[ "$base" != "$head" ]]; then
-    base_app="$(build "$base" | tail -n 1)" || exit 70
+  if [[ "$base" != "$head" || -n "$given_base_app" ]]; then
+    if [[ -n "$given_base_app" ]]; then
+      base_app="$given_base_app"
+      say "base ${base:0:12}: the app given, $base_app (not built here)"
+    else
+      base_app="$(build "$base" | tail -n 1)" || exit 70
+    fi
     sides=(base head)
   fi
 
@@ -483,7 +501,7 @@ if [[ "${1:-}" == "--job" ]]; then
   job "$@"
 fi
 case "${1:-}" in
-  ""|-h|--help) sed -n '2,53p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  ""|-h|--help) sed -n '2,56p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   --status) status; exit $? ;;
   --attach)
     job_running || die "nothing is running here" 1
