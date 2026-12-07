@@ -23,19 +23,20 @@ import Testing
     static func session(_ index: Int) -> String { "chat-fan-out-s\(index)" }
     static func surface(_ index: Int) -> SurfaceID { SurfaceID(rawValue: UInt64(index + 1) * 100 + 1) }
 
-    /// Workspace `key`: one pane holding one agent chat tab of its own session.
-    static func workspace(_ key: String, index: Int) -> WorkspaceSnapshot {
+    /// Workspace `key`: one pane holding one agent chat tab of its own session. `titled` false: the tab has no title
+    /// of its own, so its row asks the title rule's fallback (the subagent names, then the chat's title).
+    static func workspace(_ key: String, index: Int, titled: Bool = true) -> WorkspaceSnapshot {
         let base = UInt64(index + 1) * 100
         var chat = TabSnapshot(surface: surface(index), kind: .conversation, cwd: "/tmp/\(key)")
-        chat.title = "chat \(key)"
+        chat.title = titled ? "chat \(key)" : ""
         chat.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: host, session: session(index), harness: "claude"))
         let pane = PaneSnapshot(id: PaneID(rawValue: base), tabs: [chat])
         let screen = ScreenSnapshot(id: ScreenID(rawValue: base), layout: .leaf(PaneID(rawValue: base)), panes: [pane])
         return WorkspaceSnapshot(id: WorkspaceHandle(rawValue: UInt64(index + 1)), key: WorkspaceKey(rawValue: key), name: key, screens: [screen])
     }
 
-    static func tree(_ keys: [String]) -> DaemonTree {
-        var tree = DaemonTree(registryID: "s-local", workspaces: keys.enumerated().map { workspace($1, index: $0) })
+    static func tree(_ keys: [String], titled: Bool = true) -> DaemonTree {
+        var tree = DaemonTree(registryID: "s-local", workspaces: keys.enumerated().map { workspace($1, index: $0, titled: titled) })
         tree.personal = PersonalState(groups: [], workspaces: keys.enumerated().map { index, key in
             PersonalWorkspace(sessionID: "s-local", workspaceKey: WorkspaceKey(rawValue: key), index: index, group: nil)
         })
@@ -53,7 +54,7 @@ import Testing
 
         /// `count` chat rows; the chats from `recorded` on have no session record (acpmux no longer lists their session,
         /// or the watch has not sent it yet), as many of a long-lived sidebar's chats do.
-        init(count: Int = SidebarChatRowFanOutTests.count, recorded: Int? = nil) throws {
+        init(count: Int = SidebarChatRowFanOutTests.count, recorded: Int? = nil, titled: Bool = true) throws {
             _ = NSApplication.shared
             keys = SidebarChatRowFanOutTests.keys(count)
             AgentTurnStateStore.shared.mirroredHosts.insert(SidebarChatRowFanOutTests.host)
@@ -67,7 +68,7 @@ import Testing
             let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-local","generation":"g1"}"#.utf8))
             store.noteHandshake(identity)
             store.connectionState = .connected(identity)
-            store.apply(snapshot: SidebarChatRowFanOutTests.tree(keys))
+            store.apply(snapshot: SidebarChatRowFanOutTests.tree(keys, titled: titled))
             let record = try JSONDecoder().decode(WindowRecord.self, from: Data(#"{"id":"chat-fan-out","workspace_key":"chat-fan-out-home"}"#.utf8))
             state = WindowState(record: record)
             services.windows.registry.provisional[state.id] = keys
@@ -79,7 +80,7 @@ import Testing
         func pass() {
             feed.beginPass(inputs: 0)
             let sections = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, members: keys,
-                                                  profile: state.profileID, pageFace: services.sidebarPageFace,
+                                                  profile: state.profileID, selection: self.state.selection, pageFace: services.sidebarPageFace,
                                                   tabTitle: SidebarBridge.tabTitle(services), rows: feed.rowSource)
             listed = feed.fill(sections).flatMap(\.workspaces).count
         }
@@ -187,10 +188,54 @@ import Testing
 
     /// A subagent pane's page names what it shows (`chat.subagentShown`, many a minute while subagents stream): its
     /// own tab's title changes, and no chat row reads it again, at 40 rows as at 400. Each chat row's title reads
-    /// `SubagentTabTitles` for its own tab; before, a write for any tab woke every one.
+    /// `SubagentTabTitles` for its own tab; before, a write for any tab woke every one. The rows here observe what
+    /// they read (a feed that hears no row changes).
     @Test(arguments: [40, 400]) func aSubagentPaneShowingAnotherSubagentMapsNoChatRow(count: Int) throws {
         let fixture = try Fixture(count: count, recorded: count)
         defer { fixture.tearDown() }
+        Self.expectNoChatRowMaps(fixture, count: count, window: "observing")
+    }
+
+    /// The same with the rows driven as a window's are: a row maps when a writer names its workspace, and a tab's
+    /// new name names that tab alone (`SubagentTabTitles.rows`). Not audited no row observes anything (a release
+    /// build's window); audited each also observes its reads (a debug build's), and no name may be counted a miss.
+    @Test(arguments: [40, 400], [false, true]) func aSubagentPaneShowingAnotherSubagentMapsNoKeyedChatRow(count: Int, audits: Bool) throws {
+        let fixture = try Fixture(count: count, recorded: count)
+        defer { fixture.tearDown() }
+        fixture.feed.hears(SubagentTabTitles.shared.rows, audits: audits)
+        fixture.frame()
+        Self.expectNoChatRowMaps(fixture, count: count, window: audits ? "keyed-audited" : "keyed")
+        fixture.frame()
+        fixture.frame()
+        #expect(fixture.feed.keyMisses.isEmpty, "a subagent name was counted a miss for \(fixture.feed.keyMisses.count) of \(count) rows")
+    }
+
+    /// The one cost that is left, pinned so it cannot grow unseen. A chat tab with no title of its own asks the
+    /// title rule's fallback, which reads the subagent names, and those are a sparse `ObservedMap`: the readers of a
+    /// tab with no name share one observation of its key set, so that thousands of tab titles make no slot and no
+    /// observation entry each. In an AUDITED window (the rows also observe their reads) a tab's FIRST name
+    /// therefore wakes each such row: each maps once at most, comes out as it was, and is no miss. A later name for
+    /// that tab maps no row. A window that does not audit (a release build's) maps none for either.
+    @Test(arguments: [false, true]) func aTabsFirstSubagentNameMapsAnUntitledChatRowOnceAtMost(audits: Bool) throws {
+        let count = Self.count, fixture = try Fixture(count: count, recorded: count, titled: false)
+        defer { fixture.tearDown() }
+        fixture.feed.hears(SubagentTabTitles.shared.rows, audits: audits)
+        fixture.frame()
+        let tab = "chat-fan-out-subagent-pane-\(UUID().uuidString)"
+        let first = fixture.cost { SubagentTabTitles.shared.show("subagent", inTab: tab, tone: 0, mark: nil) }
+        let second = fixture.cost { SubagentTabTitles.shared.show("another subagent", inTab: tab, tone: 1, mark: nil) }
+        fixture.frame()
+        fixture.frame()
+        print("SIDEBAR-CHAT-FAN-OUT subagent-first-name untitled n=\(count) audits=\(audits) first=\(first) second=\(second)")
+        #expect(first.mapped <= (audits ? count : 0), "a tab's first subagent name mapped \(first.mapped) of \(count) rows (audits \(audits))")
+        #expect(second.mapped == 0, "a tab's second subagent name mapped \(second.mapped) of \(count) rows")
+        #expect(fixture.feed.keyMisses.isEmpty, "a subagent name was counted a miss for \(fixture.feed.keyMisses.count) of \(count) rows")
+        SubagentTabTitles.shared.bind("none", of: "none", toTab: tab) { $0 != tab }
+    }
+
+    /// Ten names for one subagent pane's tab (a tab no listed workspace holds), then the last one again: no chat
+    /// row of `fixture` maps for any of them.
+    static func expectNoChatRowMaps(_ fixture: Fixture, count: Int, window: String) {
         let tab = "chat-fan-out-subagent-pane-\(UUID().uuidString)"
         var maps: [Int] = []
         for step in 0..<10 {
@@ -201,7 +246,7 @@ import Testing
             maps.append(shown.mapped)
         }
         let again = fixture.cost { SubagentTabTitles.shared.show("subagent 9", inTab: tab, tone: 0, mark: nil) }
-        print("SIDEBAR-CHAT-FAN-OUT subagent-shown n=\(count) maps=\(maps) same-value=\(again)")
+        print("SIDEBAR-CHAT-FAN-OUT subagent-shown \(window) n=\(count) maps=\(maps) same-value=\(again)")
         #expect(maps.allSatisfy { $0 == 0 }, "a subagent pane's subagentShown mapped \(maps) of \(count) chat rows")
         #expect(again.mapped == 0)
         SubagentTabTitles.shared.bind("none", of: "none", toTab: tab) { $0 != tab }

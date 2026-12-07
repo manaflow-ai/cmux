@@ -1,6 +1,6 @@
 import AppKit
 public import CmuxNextActions
-import CmuxNextCompat
+public import CmuxNextCompat
 public import CmuxNextControl
 public import CmuxNextDaemon
 public import CmuxNextWakeups
@@ -29,7 +29,7 @@ public final class DaemonService {
     /// Its connections echo `placement-shift-v1` (this build orders sidebar rows from the
     /// sidebar document; ``DaemonConnectionConfiguration/echoesPlacementShift``).
     let echoesPlacementShift: Bool
-    public let store = DaemonStore()
+    public let store: DaemonStore
     #if DEBUG || CMUX_BENCH_HOOKS
     /// `debug.creation.hold` / `debug.creation.release`: this daemon's creations whose reply a test holds.
     public let creationHold = DebugCreationHold()
@@ -127,8 +127,8 @@ public final class DaemonService {
     ///   - mainWork: The app's main-thread scheduler (``MainWorkScheduler``), built at its composition
     ///     root and passed by init; a remote machine's service gets the same one (one main thread, one
     ///     budget). The service keeps only the batcher it builds on it (a test passes one it ticks by hand).
-    public init(machineID: String = "local", echoesPlacementShift: Bool = false, mainWork: MainWorkScheduler) {
-        self.machineID = machineID
+    public init(machineID: String = "local", echoesPlacementShift: Bool = false, mainWork: MainWorkScheduler, rows: WorkspaceRowChanges) {
+        self.machineID = machineID; store = DaemonStore(rows: rows) // `rows`: the app's sidebar row changes, which this machine's store reports to
         self.echoesPlacementShift = echoesPlacementShift
         // Each batch is a recorded frame task of `daemon.store.drain` (main-thread-scheduling.md G4).
         drainScheduler = FrameBatcher(owner: "daemon.store.drain", frameOn: mainWork)

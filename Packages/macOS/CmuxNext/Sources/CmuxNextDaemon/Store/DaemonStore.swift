@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 public import CmuxNextWakeups
 public import Foundation
 public import Observation
@@ -90,14 +90,11 @@ public final class DaemonStore: StateResourceQueries {
     public let session = SessionStateStore()
     /// Recent notifications, newest last (bounded).
     public internal(set) var notifications: [DaemonNotification] = []
-    /// What the sidebar shows of a tab's unread notification
-    /// (`notificationText(for:)`): each live notification's text by id, and
-    /// the ledger's newest unread text by surface, seeded at connect.
-    /// Each observed one key at a time (`ObservedMap`): a sidebar row reads its own tab's text, so a notification
-    /// posted to another workspace maps no other row again (TYPING UNDER LOAD F6: every row with an unread tab
-    /// re-mapped on every `notify`).
-    @ObservationIgnored let notificationTexts = ObservedMap<NotificationID, String>()
-    @ObservationIgnored let ledgerNotificationTexts = ObservedMap<SurfaceID, String>()
+    /// What the sidebar shows of a tab's unread notification (`notificationText(for:)`, ``NotificationTexts``).
+    @ObservationIgnored let notificationTexts = NotificationTexts()
+    /// Where a record of this store says that its workspace's sidebar row changed (`StoreRecords+RowChanges.swift`),
+    /// one report per apply. The app passes its one instance to every store.
+    public let rows: WorkspaceRowChanges
     /// True once the first snapshot is applied.
     public internal(set) var isLoaded = false { didSet { sequenceFacts &+= 1 } }
     /// True while the tree is the daemon's launch snapshot (drawn before
@@ -266,13 +263,11 @@ public final class DaemonStore: StateResourceQueries {
     /// (``TabModel/agentSession``) at every check, where a host is compared exactly (#36015's `listedHere`
     /// rule). Every other store has none, so another machine's listing keeps the host it saved.
     @ObservationIgnored public var formerLocalHosts: [String: String] = [:] {
-        didSet {
-            guard formerLocalHosts != oldValue else { return }
-            for tab in index.tabsBySurface.values where tab.formerLocalHosts != formerLocalHosts { tab.formerLocalHosts = formerLocalHosts }
-        }
+        didSet { if formerLocalHosts != oldValue { rows.batch { index.setFormerLocalHosts(formerLocalHosts) } } }
     }
 
-    public init() {}
+    /// `rows`: the app's sidebar row changes; this store's records report there.
+    public init(rows: WorkspaceRowChanges) { self.rows = rows }
 
     // MARK: Lookup (O(1))
 
@@ -457,7 +452,7 @@ public final class DaemonStore: StateResourceQueries {
     /// Seeds agent state (`list-agents`), e.g. after connect.
     public func apply(agents: [AgentStatus]) {
         self.agents.seed(agents)
-        for tab in tabsBySurface.values { tab.setAgent(self.agents.status(for: tab)) }
+        rows.batch { for tab in tabsBySurface.values { tab.setAgent(self.agents.status(for: tab)) } }
     }
 
     private func noteConnected() {

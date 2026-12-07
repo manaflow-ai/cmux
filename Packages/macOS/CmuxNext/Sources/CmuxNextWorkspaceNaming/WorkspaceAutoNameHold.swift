@@ -25,6 +25,8 @@ public final class WorkspaceAutoNameHold {
     /// on), else the name the same namer gave last, else nil.
     func settle(workspace: String, namer: String, label: String?) -> String? {
         guard let label else { return held[workspace]?[namer] }
+        // No row is named here: this runs in the row's own map, and the held name is read only when the same namer
+        // gives none, which a write that names this row (the tab's title going) brings.
         if held[workspace]?[namer] != label { held[workspace, default: [:]][namer] = label }
         return label
     }
@@ -34,6 +36,7 @@ public final class WorkspaceAutoNameHold {
     func launcherNamed(workspace: String, name: String, session: String, matches: Bool) -> Bool {
         let key = session + "\u{0}" + name
         if matches {
+            // No row is named here either: written in the row's own map, read by its next one.
             if launcherNamed[workspace] != key { launcherNamed[workspace] = key }
             return true
         }
@@ -42,6 +45,8 @@ public final class WorkspaceAutoNameHold {
 
     /// The user named `workspace`: nothing held for it outlives that name.
     func forget(workspace: String) {
+        // No row is named here: the reader forgets in the row's own map (`WorkspaceAutoNameReader.label`), which shows
+        // the person's name already.
         if held[workspace] != nil { held[workspace] = nil }
     }
 }

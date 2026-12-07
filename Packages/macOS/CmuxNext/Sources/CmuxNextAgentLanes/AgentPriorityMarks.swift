@@ -1,6 +1,6 @@
 public import CmuxNextAgentActivity
+public import CmuxNextCompat
 public import CmuxNextSidebar
-import CmuxNextCompat
 public import Foundation
 public import Observation
 
@@ -10,7 +10,7 @@ public import Observation
 /// result) it shows again.
 @Observable @MainActor
 public final class AgentPriorityMarks {
-    public static let shared = AgentPriorityMarks(defaults: .standard)
+    public static let shared = AgentPriorityMarks(defaults: .standard, rows: WorkspaceRowChanges())
 
     public nonisolated struct State: Codable, Hashable, Sendable {
         public var pinned: Set<String> = []
@@ -56,6 +56,12 @@ public final class AgentPriorityMarks {
             guard let snooze = snoozed[id] else { return false }
             return snooze.stamp == stamp && now < snooze.until
         }
+
+        /// Whether session `id` has the same marks here as in `other`.
+        func sameMarks(_ id: String, as other: State) -> Bool {
+            pinned.contains(id) == other.pinned.contains(id) && archived.contains(id) == other.archived.contains(id)
+                && read[id] == other.read[id] && snoozed[id] == other.snoozed[id] && placed[id] == other.placed[id]
+        }
     }
 
     /// Every mark, for a reader of all of them (the Priority view, the Dock menu). A setter writes it only when
@@ -70,13 +76,42 @@ public final class AgentPriorityMarks {
 
     @ObservationIgnored private let defaults: UserDefaults?
     private static let key = "cmux.next.sidebar.priorityMarks"
+    /// Where a changed mark names its session (``WorkspaceRowChanges``): the app sets its own, once.
+    @ObservationIgnored public var rows: WorkspaceRowChanges
 
     /// `defaults` nil keeps the marks in memory only (tests).
-    public init(defaults: UserDefaults?) {
-        self.defaults = defaults
+    public init(defaults: UserDefaults?, rows: WorkspaceRowChanges) {
+        (self.defaults, self.rows) = (defaults, rows)
         let saved = defaults?.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(State.self, from: $0) }
         state = saved ?? State()
         for (id, stamp) in state.read { readCells[id] = stamp }
+    }
+
+    #if DEBUG
+    /// Marks that are reported to nobody (tests).
+    public convenience init(defaults: UserDefaults?) { self.init(defaults: defaults, rows: WorkspaceRowChanges()) }
+    #endif
+
+    /// The one place the marks are written: `change` edits them, and each of `sessions` (the ones it can touch)
+    /// whose marks are others after it gets its read cell (``readStamp(_:)``) and is named, by the lane's id (the
+    /// acpmux session id a chat tab's `agentSession.session` is): the rows of the workspaces that show that chat
+    /// read its marks. A change that leaves every mark as it was writes nothing, so it wakes no reader of
+    /// `state`; one that leaves a session's marks as they were names nothing for it; the folds and the filter
+    /// are no row's.
+    private func write(_ sessions: some Sequence<String> = [String](), _ change: (inout State) -> Void) {
+        let before = state
+        var next = before
+        change(&next)
+        guard next != before else { return }
+        state = next
+        rows.batch {
+            for id in sessions where !next.sameMarks(id, as: before) {
+                readCells[id] = next.read[id]
+                rows.changed(session: id)
+            }
+        }
+        // Read marks went (a prune): the cells of chats with none go too, with the ones only read while absent.
+        if next.read.count < before.read.count { readCells.compact { next.read[$0] != nil } }
     }
 
     /// The stamp `id` was marked read on (`state.read[id]`); observes that chat's cell only.
@@ -91,30 +126,35 @@ public final class AgentPriorityMarks {
     public func markRead(_ lane: AgentActivityLane) {
         let stamp = Self.stamp(lane)
         guard state.read[lane.id] != stamp else { return }
-        state.read[lane.id] = stamp
-        readCells[lane.id] = stamp
+        write([lane.id]) { $0.read[lane.id] = stamp }
     }
 
     public func togglePin(_ id: String) {
-        if state.pinned.remove(id) == nil { state.pinned.insert(id) }
+        write([id]) { if $0.pinned.remove(id) == nil { $0.pinned.insert(id) } }
     }
 
     public func snooze(_ lane: AgentActivityLane, for duration: TimeInterval = 60 * 60, now: Date = Date()) {
-        state.snoozed[lane.id] = State.Snooze(stamp: Self.stamp(lane), until: now.addingTimeInterval(duration))
+        let snooze = State.Snooze(stamp: Self.stamp(lane), until: now.addingTimeInterval(duration))
+        guard state.snoozed[lane.id] != snooze else { return }
+        write([lane.id]) { $0.snoozed[lane.id] = snooze }
     }
 
     /// Hides the chat; its pin stays until acpmux stops listing it, so a refused archive keeps it.
-    public func archive(_ id: String) { if !state.archived.contains(id) { state.archived.insert(id) } }
+    public func archive(_ id: String) {
+        write([id]) { $0.archived.insert(id) }
+    }
 
     /// Undoes `archive` when acpmux refused it, so the chat is not hidden here only.
-    public func unarchive(_ id: String) { if state.archived.contains(id) { state.archived.remove(id) } }
+    public func unarchive(_ id: String) {
+        write([id]) { $0.archived.remove(id) }
+    }
 
-    public func setCollapsed(_ collapsed: Bool) { if state.collapsed != collapsed { state.collapsed = collapsed } }
+    public func setCollapsed(_ collapsed: Bool) { write { $0.collapsed = collapsed } }
 
-    public func setFilter(_ filter: SidebarPriorityFilter) { if state.filter != filter { state.filter = filter } }
+    public func setFilter(_ filter: SidebarPriorityFilter) { write { $0.filter = filter } }
 
     /// Opens or folds the Archived fold.
-    public func setArchivedOpen(_ open: Bool) { if state.archivedOpen != open { state.archivedOpen = open } }
+    public func setArchivedOpen(_ open: Bool) { write { $0.archivedOpen = open } }
 
     /// The person dragged `id` in the Priority view, which now shows `order`: it keeps that place,
     /// and each chat dragged before keeps the place it shows at now. `moved` are other chats whose
@@ -125,7 +165,8 @@ public final class AgentPriorityMarks {
         for (index, other) in order.enumerated() where other == id || moved.contains(other) || placed[other] != nil {
             placed[other] = index
         }
-        if placed != state.placed { state.placed = placed }
+        guard placed != state.placed else { return }
+        write(placed.keys) { $0.placed = placed }
     }
 
     /// Drops the marks of sessions acpmux no longer lists, so the saved marks stay small.
@@ -137,8 +178,9 @@ public final class AgentPriorityMarks {
         next.snoozed = next.snoozed.filter { ids.contains($0.key) }
         next.placed = next.placed.filter { ids.contains($0.key) }
         guard next != state else { return }
-        state = next
-        readCells.compact { next.read[$0] != nil }
+        // Each session a mark of which went.
+        let marked = state.pinned.union(state.archived).union(state.read.keys).union(state.snoozed.keys).union(state.placed.keys)
+        write(marked.subtracting(ids)) { $0 = next }
     }
 
     private func save() {

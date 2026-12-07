@@ -102,6 +102,10 @@ import PackageDescription
 //   CmuxNextAgentCursorVisibility -> CCmuxAppFFI, AgentCursor (visibility of a cursor target: snapshot in,
 //     visible / hidden anchor / not drawn out, from cmux-focus-core's rules through the typed app FFI call;
 //     no AppKit; the App builds the snapshot from the live models)
+//   CmuxNextSidebarRowKeys -> AgentActivity, AgentLanes, AgentPane, Bridge, Compat, Daemon, DaemonService, Design, Favicons,
+//     Layout, Settings, Sidebar, Tabs, WorkspaceNaming (which workspaces read a tab, a surface, a pane, a session or a
+//     terminal: the resolvers of `WorkspaceRowChanges`, asked of every machine's store; and the wiring of the app's row
+//     changes over the stores a row reads, behind `SidebarRowKeysHost`: the sinks' check, the values every row reads)
 //   CmuxNextWorkspaceNaming -> Bridge, BrowserCore, Compat, Daemon, DesignTokens (hq#1957: the name a workspace takes from a moved
 //     tab or its front tab, and the one-time rename; pure rules; the App supplies its pages and the rename command)
 //   CmuxNextAgentActivity -> Design (Agent activity pane: computer use sessions, timeline, prototype layouts;
@@ -521,6 +525,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextSettingsWindow",
                 "CmuxNextSidebar",
                 "CmuxNextSidebarActions",
+                "CmuxNextSidebarRowKeys",
                 "CmuxNextSignposts",
                 "CmuxNextStash",
                 "CmuxNextTabs",
@@ -1500,6 +1505,26 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         // takes, and the name a default-named workspace takes from its front tab
         // (live label, or variant B's one-time rename). Pure rules; the App
         // supplies its browser pages, New Tab pages and the rename command.
+        .target(
+            name: "CmuxNextSidebarRowKeys",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextAgentActivity",
+                "CmuxNextAgentLanes",
+                "CmuxNextAgentPane",
+                "CmuxNextBridge",
+                "CmuxNextCompat",
+                "CmuxNextDaemon",
+                "CmuxNextDaemonService",
+                "CmuxNextDesign",
+                "CmuxNextFavicons",
+                "CmuxNextLayout",
+                "CmuxNextSettings",
+                "CmuxNextSidebar",
+                "CmuxNextTabs",
+                "CmuxNextWorkspaceNaming",
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
         .target(
             name: "CmuxNextWorkspaceNaming",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py

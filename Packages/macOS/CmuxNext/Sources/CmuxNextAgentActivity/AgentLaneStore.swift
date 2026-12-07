@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import CmuxNextWakeups
 public import Foundation
 public import Observation
@@ -14,9 +15,11 @@ public import Observation
 /// (sidebar-lag-DESIGN.md).
 @Observable @MainActor
 public final class AgentLaneStore {
-    public static let shared = AgentLaneStore()
+    public static let shared = AgentLaneStore(rows: WorkspaceRowChanges())
     /// The Chief home's lanes (its subagents), apart from this Mac's own: the Priority view reads both.
-    public static let chief = AgentLaneStore()
+    public static let chief = AgentLaneStore(rows: WorkspaceRowChanges())
+    /// Where the store says which sessions' rows changed (``WorkspaceRowChanges``): the app sets its own, once.
+    @ObservationIgnored public var rows: WorkspaceRowChanges
 
     /// Keyed by session id; empty while the watch is down. Writing it updates the per-session
     /// cells of ``lane(_:)`` and ``links(_:)`` whose value changed, and notifies readers of the whole map.
@@ -28,22 +31,42 @@ public final class AgentLaneStore {
         set {
             let before = stateWatchers.isEmpty ? [:] : storage
             defer { if !stateWatchers.isEmpty { tellStates(from: before) } }
-            if storage != newValue { revision &+= 1 }
             // This write tells every whole-map reader: a pending step notice has nothing left to tell.
             if stepNoticePending {
                 stepNoticePending = false
                 stepNotice.cancel()
             }
-            withMutation(keyPath: \.lanes) { storage = newValue }
-            waiting = Set(newValue.compactMap { $0.value.state == .input ? $0.key : nil })
-            if waitingSessions != waiting { waitingSessions = waiting }
-            working = Set(newValue.compactMap { $0.value.state == .working ? $0.key : nil })
-            if workingSessions != working { workingSessions = working }
-            unread = Set(newValue.compactMap { $0.value.unread ? $0.key : nil })
-            syncCells()
-            syncChiefParticipants()
-            syncNames()
+            // One report for the page: each session whose lane came, went or changed, and those a changed Chief names.
+            rows.batch {
+                let gone = storage.keys.filter { newValue[$0] == nil }
+                var changed = false
+                withMutation(keyPath: \.lanes) {
+                    for session in gone { changed = write(session, nil) || changed }
+                    for (session, lane) in newValue { changed = write(session, lane) || changed }
+                }
+                if changed { revision &+= 1 }
+                waiting = Set(newValue.compactMap { $0.value.state == .input ? $0.key : nil })
+                if waitingSessions != waiting { waitingSessions = waiting }
+                working = Set(newValue.compactMap { $0.value.state == .working ? $0.key : nil })
+                if workingSessions != working { workingSessions = working }
+                unread = Set(newValue.compactMap { $0.value.unread ? $0.key : nil })
+                syncCells()
+                syncChiefParticipants()
+                syncNames()
+            }
         }
+    }
+
+    /// The one place a lane is written: `session`'s lane becomes `lane` (nil: it ended). A lane that differs is
+    /// stored, indexed for the rows that read it through another's key (``LaneRowIndex``), and its session's rows
+    /// are named; the same lane again does nothing. Returns whether it differed.
+    private func write(_ session: String, _ lane: AgentActivityLane?) -> Bool {
+        let before = storage[session]
+        guard before != lane else { return false }
+        storage[session] = lane
+        rowIndex.move(session, from: before, to: lane)
+        rows.changed(session: session)
+        return true
     }
 
     /// The sessions whose lane waits for the person (`.input`: a permission prompt or a question),
@@ -78,10 +101,10 @@ public final class AgentLaneStore {
             // A step of the session's output (its step, preview, activity or times): the session's cell is told now
             // (`syncCell` below) and whole-map readers at most every `stepNoticeDelay`, so many working agents no
             // longer rerun every whole-map reader on the main thread at each streamed step.
-            storage[session] = lane
+            _ = write(session, lane)
             noticeStepLater()
         } else {
-            withMutation(keyPath: \.lanes) { storage[session] = lane }
+            withMutation(keyPath: \.lanes) { _ = write(session, lane) }
         }
         let wasWaiting = waiting.contains(session)
         if lane?.state == .input { waiting.insert(session) } else { waiting.remove(session) }
@@ -205,9 +228,19 @@ public final class AgentLaneStore {
         let identities = Dictionary(storage.values.compactMap { lane -> (String, String)? in
             Self.chiefOwnership(lane).map { ($0[0], $0[1]) }
         }, uniquingKeysWith: { first, _ in first })
-        if chiefParticipants != identities { chiefParticipants = identities }
+        guard chiefParticipants != identities else { return }
+        let before = chiefParticipants
+        chiefParticipants = identities
+        // Only the rows that read a changed entry: a chat of this Mac whose `parent` is that entry's key.
+        rows.batch {
+            for key in Set(before.keys).union(identities.keys) where before[key] != identities[key] {
+                for session in rowIndex.children(of: key) { rows.changed(session: session) }
+            }
+        }
     }
     @ObservationIgnored private var storage: [String: AgentActivityLane] = [:]
+    /// Which sessions' rows read a Chief's entry or a pull request's answer, kept by ``write(_:_:)``.
+    @ObservationIgnored private var rowIndex = LaneRowIndex()
     /// Counts the writes that changed a lane (``set(_:_:)``, ``lanes``' setter), observed: a reader that only needs to
     /// know that some lane changed (`agent_chat.changed`, AppProviderChangeFeed.agentChats) reads this one number
     /// instead of every lane. Reading ``lanes`` there mapped and compared every lane on the main thread at each agent
@@ -221,8 +254,12 @@ public final class AgentLaneStore {
     /// The watch is up and has delivered its page: `lanes` is every session, not a gap.
     public var live = false {
         didSet {
+            guard oldValue != live else { return }
             // Going down, keep the sessions it showed (before `lanes` is emptied), for the gap; a page ends the gap.
-            if oldValue, !live { beforeGap = Set(storage.keys) } else if live, beforeGap != nil { beforeGap = nil }
+            guard live else { return beforeGap = Set(storage.keys) }
+            let gap = beforeGap
+            if gap != nil { beforeGap = nil }
+            wentLive(after: gap, listing: storage.keys)
         }
     }
 
@@ -243,7 +280,13 @@ public final class AgentLaneStore {
     /// Home's agent pills count from a session's start without being told of every step.
     public private(set) var sessionStarts: [String: Date] = [:]
 
-    public init() {}
+    /// `rows`: where the store says which sessions' rows changed.
+    public init(rows: WorkspaceRowChanges) { self.rows = rows }
+
+    #if DEBUG
+    /// A store that reports to nobody (tests).
+    public convenience init() { self.init(rows: WorkspaceRowChanges()) }
+    #endif
 
     /// The lane of `session`, observing that session only: another session's change does not
     /// notify the reader.
@@ -266,6 +309,18 @@ public final class AgentLaneStore {
     /// The chat key for `session`, observing only the chat binding. A turn-state update leaves
     /// this value alone, so chat-history projections do not re-scan every tab while an agent works.
     public func chat(_ session: String) -> String? { cell(session).chat }
+
+    /// This Mac's sessions whose lane asks for the pull request of one of `keys` (its folder, or a pull request URL
+    /// it opened), read without observing any lane and without a pass over the lanes (``LaneRowIndex``).
+    public func sessions(asking keys: some Sequence<String>) -> Set<String> {
+        keys.reduce(into: Set<String>()) { $0.formUnion(rowIndex.sessions(asking: $1)) }
+    }
+
+    /// The pull request answers of `keys` (folders, pull request URLs) changed: the rows of the sessions asking for
+    /// one read it through their lane (the Red CI of their chip), so the store that knows who asks names them.
+    public func rowsChanged(asking keys: some Sequence<String>) {
+        rows.batch { for session in sessions(asking: keys) { rows.changed(session: session) } }
+    }
 
     private func cell(_ session: String) -> AgentLaneCell {
         if let cell = cells[session] { return cell }

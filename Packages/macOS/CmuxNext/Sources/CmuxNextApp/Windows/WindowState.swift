@@ -1,4 +1,5 @@
 import CmuxNextBridge
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextFocus
 import CmuxNextLayout
@@ -57,7 +58,7 @@ final class WindowState: CloseSelectionWindow {
     private(set) var workspaceRecency: [String] = []
     /// Machine that holds `workspaceID` (`local` or a Cloud machine id).
     var machineID: String = MachineRegistry.localID
-    let selection = TabSelectionMemory()
+    let selection: TabSelectionMemory
     /// This window's focus state machine: the only owner of focus, last
     /// focused pane per workspace, and browser focus mode. Never persisted.
     let focus: FocusCoordinator
@@ -111,8 +112,10 @@ final class WindowState: CloseSelectionWindow {
     /// keep `full_screen` while it is set.
     var restoresFullScreen = false
 
-    init(id: String = UUID().uuidString.lowercased(), workspaceID: String? = nil, machineID: String? = nil, focusInput: FocusInput) {
-        (self.id, focus) = (id, FocusCoordinator(machine: FocusMachine(input: focusInput)))
+    /// `rows`: where this window's tab memory says whose sidebar row changed.
+    init(id: String = UUID().uuidString.lowercased(), workspaceID: String? = nil, machineID: String? = nil, focusInput: FocusInput,
+         rows: WorkspaceRowChanges) {
+        (self.id, focus, selection) = (id, FocusCoordinator(machine: FocusMachine(input: focusInput)), TabSelectionMemory(rows: rows))
         self.workspaceID = workspaceID
         self.machineID = machineID ?? MachineRegistry.localID
     }
@@ -127,8 +130,8 @@ extension WindowState {
     }
 
     /// The state saved for one window.
-    convenience init(record: WindowRecord, focusInput: FocusInput) {
-        self.init(id: record.id, focusInput: focusInput)
+    convenience init(record: WindowRecord, focusInput: FocusInput, rows: WorkspaceRowChanges) {
+        self.init(id: record.id, focusInput: focusInput, rows: rows)
         adopt(record)
     }
 

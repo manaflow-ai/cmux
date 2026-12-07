@@ -39,7 +39,7 @@ import CmuxNextSidebar
             guard let host = try? SSHHost(destination: SSHDestination(parsing: "bench@churn-\(index).invalid")).named("Churn \(index)") else { continue }
             let session = SSHMachineSession(host: host, binary: URL(fileURLWithPath: "/usr/bin/false"),
                                             paths: SSHPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("cn-churn-\(index)", isDirectory: true)),
-                                            environment: { [:] }, mainWork: services.mainWork)
+                                            environment: { [:] }, mainWork: services.mainWork, rows: services.rowChanges)
             services.machines.add(session); DaemonChurnFixture.seed(session.daemon.store, index: index)
             for workspace in session.daemon.store.workspaces { services.windows.claim(workspaceID: workspace.id, in: window, select: false) }
         }

@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import CmuxNextDaemon
 public import Foundation
 public import Observation
@@ -456,45 +457,7 @@ public nonisolated struct AgentTurnStates: Hashable, Sendable {
 /// redraws only the tabs and rows that read that chat, never every agent tab.
 @Observable @MainActor
 public final class AgentTurnStateStore {
-    public static let shared = AgentTurnStateStore()
-
-    /// One session's mirrored facts.
-    @Observable @MainActor
-    final class Session {
-        var state: AgentTurnState?
-        /// A remote chat's (``AgentTurnStateStore/noteRemote(_:host:machine:)``) live page wires, by each wire's
-        /// token: its ``state`` holds only while one is attached, and goes when the last one detaches.
-        @ObservationIgnored var remoteWires: Set<String> = []
-        /// Each acpmux peer's row of this session id (chats of other machines), by peer.
-        var peers: [String: AgentPeerRow] = [:]
-        /// The last message (expanded sidebar rows, cx-13w3.1).
-        var lastMessage: String?
-        var muted = false
-        /// The chat's title (`AgentTurnStates.title`), for a chat tab the user has not named.
-        var title: String?
-        /// The chat's real title, excluding its session name and first prompt.
-        var generatedTitle: String?
-        /// The launcher/session name, when it is user-readable rather than harness-generated.
-        var sessionName: String?
-        /// Who the session is (acpmux `displayName`, `formerNames`, `icon`).
-        var identity: AgentSessionIdentity?
-        /// ``identity``'s icon drawn once (``AgentTurnStateStore/iconArt(for:)``); cleared when the identity changes.
-        @ObservationIgnored var iconArt: HarnessIconLookup.Art??
-        /// The model and running turn (`AgentChatDetail`), for the hover card.
-        var detail: AgentChatDetail?
-        /// The session whose agent started this one (acpmux `startedBy`); nil for a root. Not
-        /// observed: only a chat page's open request reads it.
-        @ObservationIgnored var startedBy: String?
-        /// The chat's recent prompts, waits and finished turns (u3320), read when a hover card
-        /// opens; not observed (a new moment redraws nothing).
-        @ObservationIgnored var timeline = AgentTimeline()
-        /// The watch that wrote this record last (``AgentTurnStateStore/localSource``, or a
-        /// mirrored acpmux's host): a page of one watch replaces only its own sessions.
-        @ObservationIgnored var source = AgentTurnStateStore.localSource
-        /// The store's write count when the watch last wrote this record: past
-        /// ``AgentTurnStateStore/recordCap`` the idle records written longest ago go first.
-        @ObservationIgnored var lastWrite: UInt64 = 0
-    }
+    public static let shared = AgentTurnStateStore(rows: WorkspaceRowChanges()) // made before the app is, which sets ``rows`` once
 
     /// The source of the app's own acpmux watch.
     public nonisolated static let localSource = "local"
@@ -553,7 +516,7 @@ public final class AgentTurnStateStore {
     /// Only the watch feed's writes make a record; reads never do. A record leaves when acpmux
     /// deletes its chat or its watch's whole list no longer has it (``sessionEnded(_:)``), and
     /// past ``recordCap`` the idle records written longest ago go.
-    @ObservationIgnored var sessions: [String: Session] = [:]
+    @ObservationIgnored private(set) var sessions: [String: Session] = [:]
     /// One signal per session read while it had no record (``existing(_:)``): the record's first write fires that
     /// session's signal only, so its reader reads again then. A store-wide "a record was made" count here woke every
     /// reader of every record-less chat (each sidebar row of an old chat, in each window) whenever any session got its
@@ -564,7 +527,23 @@ public final class AgentTurnStateStore {
     /// (``AgentTurnStateStore/remoteKey(host:session:)``): what each chat's page read of its summary over its
     /// remote wire (``noteRemote(_:host:machine:)``). No watch of this Mac reaches those machines' acpmux, so without
     /// them a Cloud chat's tab and workspace never took its title (cmux#55668).
-    @ObservationIgnored var remoteSessions: [String: Session] = [:]
+    @ObservationIgnored private(set) var remoteSessions: [String: Session] = [:]
+    /// The one write of the records: `record` is the one under `key` from now (nil: none), in ``sessions`` or, for
+    /// `remote`, in ``remoteSessions``. A reader that found none hears its own signal (``awaited``), and the rows that
+    /// show the record's session are named: they read this record now, or the defaults again. Returns the one before.
+    @discardableResult
+    func keep(_ record: Session?, key: String, remote: Bool = false) -> Session? {
+        let old = remote ? remoteSessions[key] : sessions[key]
+        guard old !== record else { return old }
+        if remote { remoteSessions[key] = record } else { sessions[key] = record }
+        if record != nil, let signal = awaited.removeValue(forKey: key) { signal.made &+= 1 }
+        if let id = (record ?? old)?.id { rowChanged(id) }
+        return old
+    }
+    /// Where a write says whose sidebar row changed (``rowChanged(_:)``), and the sessions one write changed so far.
+    @ObservationIgnored public var rows: WorkspaceRowChanges
+    @ObservationIgnored var rowWrites = 0
+    @ObservationIgnored var rowsDirty: Set<String> = []
     /// The machine (this Mac's id of the remote daemon) each host's names came from: a host is only ever one machine's,
     /// and a host two machines claim is ``contestedRemoteHost`` and noted from no machine again.
     @ObservationIgnored var remoteHostMachines: [String: String] = [:]
@@ -597,12 +576,13 @@ public final class AgentTurnStateStore {
     /// (DiffPageRuntime+Warm.swift; a chat nobody sees owes it until it shows, `AgentPaneOwedWork`).
     @ObservationIgnored public var turnEndedObservers: [(_ session: String, _ folder: String?) -> Void] = []
 
-    public init() {}
+    public init(rows: WorkspaceRowChanges) { self.rows = rows }
 
     // MARK: Writes (the watch feed)
 
     /// Sets one session's turn state; writes only a change.
     public func setState(_ state: AgentTurnState?, session: String) {
+        rowWrites += 1; defer { endRowWrite() }
         let record = record(session)
         guard record.state != state else { return }
         if record.state == .working { workingSessions -= 1 }
@@ -626,13 +606,14 @@ public final class AgentTurnStateStore {
     public func apply(session: String, sessionName: String? = nil, state: AgentTurnState?, lastMessage: String?, muted: Bool, title: String?,
                       generatedTitle: String? = nil, identity: AgentSessionIdentity? = nil, detail: AgentChatDetail?, recordsTimeline: Bool = true,
                       source: String = AgentTurnStateStore.localSource, peer: AgentPeerRow? = nil, peerName: String? = nil) {
+        rowWrites += 1; defer { endRowWrite() }
         let held = record(session)
         held.source = source
         if let name = peerName ?? peer?.name {
             if recordsTimeline, held.peers[name]?.state == .working, peer?.state != .working { turnEnded(session, folder: (detail ?? held.detail)?.cwd) }
             if held.peers[name] != peer { held.peers[name] = peer }
-            writeFacts(held, sessionName: sessionName, lastMessage: lastMessage, muted: muted, title: title, generatedTitle: generatedTitle,
-                       identity: identity, detail: detail)
+            writeFacts(held, session: session, sessionName: sessionName, lastMessage: lastMessage, muted: muted, title: title,
+                       generatedTitle: generatedTitle, identity: identity, detail: detail)
             return
         }
         if recordsTimeline, held.state == .working, state != .working { turnEnded(session, folder: (detail ?? held.detail)?.cwd) }
@@ -643,8 +624,8 @@ public final class AgentTurnStateStore {
             }
         }
         setState(state, session: session)
-        writeFacts(held, sessionName: sessionName, lastMessage: lastMessage, muted: muted, title: title, generatedTitle: generatedTitle,
-                   identity: identity, detail: detail)
+        writeFacts(held, session: session, sessionName: sessionName, lastMessage: lastMessage, muted: muted, title: title,
+                   generatedTitle: generatedTitle, identity: identity, detail: detail)
         // A peer's row (returned above) is another daemon's session; a closing watch (no timeline) knows nothing
         // new, so its archived chats stay listed while it reconnects.
         if detail != nil || recordsTimeline {
@@ -657,17 +638,14 @@ public final class AgentTurnStateStore {
     }
 
     /// Writes a record's chat facts; only what changed.
-    private func writeFacts(_ record: Session, sessionName: String?, lastMessage: String?, muted: Bool, title: String?, generatedTitle: String?,
-                            identity: AgentSessionIdentity?, detail: AgentChatDetail?) {
+    private func writeFacts(_ record: Session, session: String, sessionName: String?, lastMessage: String?, muted: Bool, title: String?,
+                            generatedTitle: String?, identity: AgentSessionIdentity?, detail: AgentChatDetail?) {
         if record.lastMessage != lastMessage { record.lastMessage = lastMessage }
         if record.muted != muted { record.muted = muted }
         if record.title != title { record.title = title }
         if record.generatedTitle != generatedTitle { record.generatedTitle = generatedTitle }
         if record.sessionName != sessionName { record.sessionName = sessionName }
-        if record.identity != identity {
-            record.identity = identity
-            record.iconArt = nil
-        }
+        if record.identity != identity { record.identity = identity; record.iconArt = nil }
         if record.detail != detail { record.detail = detail }
     }
 
@@ -680,6 +658,7 @@ public final class AgentTurnStateStore {
                         identities: [String: AgentSessionIdentity] = [:], details: [String: AgentChatDetail],
                         source: String = AgentTurnStateStore.localSource, peers: [String: [String: AgentPeerRow]] = [:], keeping: Set<String> = [],
                         keepingPeers: [String: Set<String>] = [:], only: Set<String>? = nil) {
+        rowWrites += 1; defer { endRowWrite() }
         let own: [String]
         let ids: Set<String>
         let isListed: (String) -> Bool
@@ -726,6 +705,7 @@ public final class AgentTurnStateStore {
     /// `source`'s sessions, leaving every other fact as it is; writes only what changed. A session
     /// the store does not hold from `source` is skipped: the watch has not listed it.
     public func applyUsage(_ usage: [String: AgentChatDetail], source: String = AgentTurnStateStore.localSource) {
+        rowWrites += 1; defer { endRowWrite() }
         for (id, numbers) in usage {
             guard let record = sessions[id], record.source == source else { continue }
             let detail = (record.detail ?? AgentChatDetail()).withUsage(of: numbers)
@@ -736,6 +716,7 @@ public final class AgentTurnStateStore {
     /// `source`'s watch closed: nothing live is known of its sessions. Titles stay: a tab keeps
     /// reading as its chat while the watch reconnects.
     public func clearLive(source: String = AgentTurnStateStore.localSource) {
+        rowWrites += 1; defer { endRowWrite() }
         for (id, record) in sessions where record.source == source {
             apply(session: id, sessionName: record.sessionName, state: nil, lastMessage: nil, muted: false, title: record.title,
                   generatedTitle: record.generatedTitle, identity: record.identity, detail: nil, recordsTimeline: false, source: source)
@@ -748,6 +729,6 @@ public final class AgentTurnStateStore {
     public func removePeerRow(_ peer: String, session: String) {
         guard let record = sessions[session] else { return }
         if record.peers[peer] != nil { record.peers[peer] = nil }
-        if record.isBlank { sessions[session] = nil }
+        if record.isBlank { keep(nil, key: session) }
     }
 }

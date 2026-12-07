@@ -1,6 +1,6 @@
 public import Foundation
 import os
-import CmuxNextCompat
+public import CmuxNextCompat
 
 /// A new chat's typed text from before it has an acpmux session (cx-z5vd), by tab, in a JSON file
 /// beside the launch snapshot: after a relaunch that tab opens as the chat with its draft, not as
@@ -34,11 +34,16 @@ public final class AgentUnsentDrafts {
     /// a machine); another machine's tab keeps its own slot (``slot(_:machine:)``), so closing a remote
     /// tab whose id a local tab also has never clears the local tab's draft.
     let localMachine: () -> String?
+    /// Where a tab that gets or loses its draft is named (``WorkspaceRowChanges``): a restored blank chat with a
+    /// draft is no New Tab page, so its workspace's sidebar row reads ``hasDraft(_:machine:)``.
+    public let rows: WorkspaceRowChanges
 
     /// - Parameter files: The app's state files (`AppServices`), so the file has one writer.
-    public init(file: URL?, files: AgentPaneStateFiles, localMachine: @escaping () -> String? = { nil }) {
+    /// - Parameter rows: Where a tab that gets or loses its draft is named; the tabs the file held are named here.
+    public init(file: URL?, files: AgentPaneStateFiles, localMachine: @escaping () -> String? = { nil }, rows: WorkspaceRowChanges) {
         self.file = file
         self.localMachine = localMachine
+        self.rows = rows
         store = file.map(files.at)
         drafts = [:]
         undelivered = [:]
@@ -46,8 +51,8 @@ public final class AgentUnsentDrafts {
         guard let store else { return }
         let data = store.read()
         if let data, let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
-            drafts = decoded
             undelivered = decoded
+            rows.batch { for (slot, text) in decoded { put(text, in: slot) } }
         } else {
             // No file, or one this run could not read or decode: the first save, on the file's queue
             // (no disk check here, on the main thread), sets aside whatever file is there by then.
@@ -57,8 +62,32 @@ public final class AgentUnsentDrafts {
     }
 
     /// The file in the tag's state directory (beside the launch snapshot).
+    public convenience init(directory: URL?, files: AgentPaneStateFiles, localMachine: @escaping () -> String? = { nil }, rows: WorkspaceRowChanges) {
+        self.init(file: directory?.appending(path: Self.fileName), files: files, localMachine: localMachine, rows: rows)
+    }
+
+    #if DEBUG
+    /// Drafts that are reported to nobody (tests).
+    public convenience init(file: URL?, files: AgentPaneStateFiles, localMachine: @escaping () -> String? = { nil }) {
+        self.init(file: file, files: files, localMachine: localMachine, rows: WorkspaceRowChanges())
+    }
+
+    /// Drafts that are reported to nobody (tests).
     public convenience init(directory: URL?, files: AgentPaneStateFiles, localMachine: @escaping () -> String? = { nil }) {
-        self.init(file: directory?.appending(path: Self.fileName), files: files, localMachine: localMachine)
+        self.init(directory: directory, files: files, localMachine: localMachine, rows: WorkspaceRowChanges())
+    }
+    #endif
+
+    /// The one place a draft is written: slot `slot` keeps `text` (nil: nothing). A slot that goes from no draft to
+    /// one, or back, names its tab; another text for a tab that had one changes no row, and the same text again
+    /// writes nothing. A window's leftover slot is no tab's. Returns whether the slot's text is another one.
+    @discardableResult
+    private func put(_ text: String?, in slot: String) -> Bool {
+        let before = drafts[slot]
+        guard before != text else { return false }
+        drafts[slot] = text
+        if (before == nil) != (text == nil), !slot.hasPrefix(Self.leftoverPrefix) { rows.changed(tab: tab(ofSlot: slot).key) }
+        return true
     }
 
     /// Where tab `key` of `machine` keeps its draft: the bare id on this Mac (or no machine), else
@@ -147,7 +176,8 @@ public final class AgentUnsentDrafts {
     }
 
     /// A window's slot among the tabs' drafts: no tab id has this prefix.
-    static func leftoverKey(_ window: String) -> String { "left-in-new-chat:" + window }
+    static func leftoverKey(_ window: String) -> String { leftoverPrefix + window }
+    private static let leftoverPrefix = "left-in-new-chat:"
 
     /// Whether tab `key` (of `machine`) holds a new chat's typed text (its close earns an undo toast).
     public func hasDraft(_ key: String, machine: String? = nil) -> Bool { drafts[slot(key, machine: machine)] != nil }
@@ -194,8 +224,7 @@ public final class AgentUnsentDrafts {
     public func set(_ text: String, for key: String, machine: String? = nil) -> Bool {
         let key = slot(key, machine: machine)
         let value = Self.isBlank(text) ? nil : text
-        guard drafts[key] != value else { return true }
-        drafts[key] = value
+        guard put(value, in: key) else { return true }
         if value == nil { undelivered.removeValue(forKey: key) }
         save()
         return true
@@ -204,8 +233,8 @@ public final class AgentUnsentDrafts {
     /// The store gave provisional tab `key` of `machine` its id `real`.
     public func move(_ key: String, to real: String, machine: String? = nil) {
         let (key, real) = (slot(key, machine: machine), slot(real, machine: machine))
-        guard key != real, let text = drafts.removeValue(forKey: key) else { return }
-        drafts[real] = text
+        guard key != real, let text = drafts[key] else { return }
+        rows.batch { put(nil, in: key); put(text, in: real) }
         if let kept = undelivered.removeValue(forKey: key) { undelivered[real] = kept }
         save()
     }

@@ -22,8 +22,9 @@ public final class WindowRegistryStore {
     /// Each workspace's window kind, observed one workspace at a time: true while an incognito window lists it or it is
     /// discarded with a closed one, false while a normal window lists it, nil while no window does. A sidebar row reads
     /// its own workspace's entry, never `value`, so a workspace made, closed or moved elsewhere maps no other row again
-    /// (TYPING UNDER LOAD F6: every row read the whole registry).
-    public let incognitoByWorkspace = ObservedMap<String, Bool>()
+    /// (TYPING UNDER LOAD F6: every row read the whole registry). Read only: ``answer(_:_:)`` is its one writer.
+    public var incognitoByWorkspace: WorkspaceWindowAnswers<Bool> { WorkspaceWindowAnswers(map: incognitoAnswers) }
+    private let incognitoAnswers = ObservedMap<String, Bool>()
     /// The close-selection rule's state for the workspaces of every window: who opened which, and the pick after a
     /// close (`WindowCloseSelection`). One instance for all windows: each relation is keyed by its window, and a window
     /// that lists a workspace as a guest answers for it as its owner does (`repairSelection`).
@@ -32,7 +33,11 @@ public final class WindowRegistryStore {
     /// no window lists it. An observer of ONE workspace (its link places, its shown name) reads its own entry, never
     /// `value`: a read of `value` there made one workspace made or closed wake one observer per workspace of the
     /// session (WORKSPACE LIST 800: 826 workspaces named again per list change, about 100 ms of main thread).
-    public let ownerByWorkspace = ObservedMap<String, String>()
+    /// Read only: ``answer(_:_:)`` is its one writer.
+    public var ownerByWorkspace: WorkspaceWindowAnswers<String> { WorkspaceWindowAnswers(map: ownerAnswers) }
+    private let ownerAnswers = ObservedMap<String, String>()
+    /// Where a workspace whose window kind or owner changed is named: its sidebar row reads both.
+    public let rows: WorkspaceRowChanges
     /// The window kind and owner last written to `incognitoByWorkspace` and `ownerByWorkspace` for each workspace they
     /// answer for. Plain, not observed: the next refresh compares against it, so an answer that did not change costs
     /// no read or write of an observed entry.
@@ -43,7 +48,8 @@ public final class WindowRegistryStore {
     @ObservationIgnored public private(set) var gatherSources: Set<String> = []
     @ObservationIgnored private var gathering = false
 
-    public init() {}
+    /// `rows`: the app's sidebar row changes.
+    public init(rows: WorkspaceRowChanges) { self.rows = rows }
 
     /// Runs `body`, a Move Space into window `id` that takes workspaces from `givers`: the givers stop viewing shared
     /// spaces, `id` views them again, and a space the gather's own repairs give a window does not end its entry.
@@ -165,7 +171,7 @@ public final class WindowRegistryStore {
     }
 
     /// The window that lists `workspaceID` (`value.owner(of:)`); observes that workspace's entry only.
-    public func owner(ofWorkspace workspaceID: String) -> String? { ownerByWorkspace[workspaceID] }
+    public func owner(ofWorkspace workspaceID: String) -> String? { ownerAnswers[workspaceID] }
 
     /// Writes the window kind and owner of each workspace whose answer changed, and of no other: one new workspace
     /// writes its own two entries, in a large session as in one of 60 (`membershipWork.answerWrites`).
@@ -181,16 +187,36 @@ public final class WindowRegistryStore {
             for id in window.workspaceIDs where next[id] == nil && !window.guests.contains(id) { next[id] = (incognito: incognito, owner: window.id) }
         }
         for id in value.discarding { next[id] = (incognito: true, owner: next[id]?.owner) }
-        for (id, old) in answered where next[id] == nil {
-            incognitoByWorkspace[id] = nil
-            membershipWork.answerWrites += 1
-            if old.owner != nil { ownerByWorkspace[id] = nil; membershipWork.answerWrites += 1 }
+        // One report for the membership turn, each workspace whose answer changed once.
+        let gone = answered.keys.filter { next[$0] == nil }
+        rows.batch {
+            for id in gone { answer(id, nil) }
+            for (id, new) in next { answer(id, new) }
         }
-        for (id, answer) in next {
-            let old = answered[id]
-            if old?.incognito != answer.incognito { incognitoByWorkspace[id] = answer.incognito; membershipWork.answerWrites += 1 }
-            if old?.owner != answer.owner { ownerByWorkspace[id] = answer.owner; membershipWork.answerWrites += 1 }
-        }
-        answered = next
+    }
+
+    /// The one write of a workspace's window kind and owner (nil: no window lists it): compares with the answer last
+    /// written, writes the entries that differ and names the workspace's row; an answer that did not change does none.
+    private func answer(_ id: String, _ new: (incognito: Bool, owner: String?)?) {
+        let old = answered[id]
+        guard old?.incognito != new?.incognito || old?.owner != new?.owner else { return }
+        if old?.incognito != new?.incognito { incognitoAnswers[id] = new?.incognito; membershipWork.answerWrites += 1 }
+        if old?.owner != new?.owner { ownerAnswers[id] = new?.owner; membershipWork.answerWrites += 1 }
+        answered[id] = new
+        rows.changed(id)
     }
 }
+
+/// One of ``WindowRegistryStore``'s per-workspace answers, read only: `answers[id]` observes workspace `id`'s entry.
+public struct WorkspaceWindowAnswers<Value: Equatable> {
+    let map: ObservedMap<String, Value>
+
+    public subscript(id: String) -> Value? { map[id] }
+}
+
+#if DEBUG
+extension WindowRegistryStore {
+    /// A store whose row changes nobody hears: tests. A Release build has no such init.
+    public convenience init() { self.init(rows: WorkspaceRowChanges()) }
+}
+#endif

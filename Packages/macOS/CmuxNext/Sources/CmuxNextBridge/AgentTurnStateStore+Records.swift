@@ -19,11 +19,11 @@ extension AgentTurnStateStore {
             record.lastWrite = writes
             return record
         }
-        let record = Session()
+        let record = Session(id: session, store: self)
         record.lastWrite = writes
-        sessions[session] = record
-        // Only the readers that waited for this session hear it (``awaited``), never every record-less reader.
-        if let signal = awaited.removeValue(forKey: session) { signal.made &+= 1 }
+        // Only the readers that waited for this session hear it (``awaited``), never every record-less reader;
+        // a row that read no record (the defaults) reads this one now.
+        keep(record, key: session)
         if sessions.count > recordCap { dropIdleRecords() }
         return record
     }
@@ -68,7 +68,9 @@ extension AgentTurnStateStore {
     /// Drops `id`'s record. Its readers observed its facts, not the dictionary: each fact goes
     /// back to empty first (what a purge's push wrote before), so a tab that showed it redraws.
     private func forget(_ id: String) {
-        guard let record = sessions.removeValue(forKey: id) else { return }
+        rowWrites += 1; defer { endRowWrite() }
+        // A reader finds no record now (``existing(_:)``), whatever the record held.
+        guard let record = keep(nil, key: id) else { return }
         if record.state != nil {
             if record.state == .working { workingSessions -= 1 } // the count stays this Mac's working records
             record.state = nil

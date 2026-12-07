@@ -468,7 +468,7 @@ extension CaptureSceneRegistry {
             let resolver = CloudEndedLinkResolver(error: .unsupported)
             let session = CloudMachineSession(machine: CloudMachine(id: id, status: .running, displayName: name),
                                               appLink: CloudLinkSession(key: CloudLinkKey(machine: id), resolver: resolver),
-                                              localIdentity: { nil }, mainWork: services.mainWork)
+                                              localIdentity: { nil }, mainWork: services.mainWork, rows: services.rowChanges)
             services.machines.add(session)
             // Connected, as the account's list leaves a running machine: a connecting one draws no rows.
             _ = session.daemon.store.apply(.connected(DaemonIdentity(registryID: "s-\(id)", generation: "capture"),
@@ -765,7 +765,7 @@ extension CaptureSceneRegistry {
             let resolver = CloudEndedLinkResolver(error: machine.error)
             let session = CloudMachineSession(machine: CloudMachine(id: machine.id, status: .running, displayName: machine.name),
                                               appLink: CloudLinkSession(key: CloudLinkKey(machine: machine.id), resolver: resolver),
-                                              localIdentity: { nil }, mainWork: services.mainWork)
+                                              localIdentity: { nil }, mainWork: services.mainWork, rows: services.rowChanges)
             services.machines.add(session)
             // The tree a machine that ran leaves: connected once, with a workspace.
             _ = session.daemon.store.apply(.connected(DaemonIdentity(registryID: "s-\(machine.id)", generation: "capture"),

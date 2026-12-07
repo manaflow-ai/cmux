@@ -1,5 +1,5 @@
 import Foundation
-import CmuxNextCompat
+public import CmuxNextCompat
 import CmuxNextDesign
 public import Observation
 
@@ -12,7 +12,9 @@ public import Observation
 /// title rule reads it (``title(ofTab:)``) after any name the person gave the tab.
 @MainActor @Observable
 public final class SubagentTabTitles {
-    public static let shared = SubagentTabTitles()
+    public static let shared = SubagentTabTitles(rows: WorkspaceRowChanges())
+    /// Where a tab whose name changed is named (``WorkspaceRowChanges``): the app sets its own, once.
+    @ObservationIgnored public var rows: WorkspaceRowChanges
 
     /// Each subagent's name as its page sent it, by session and subagent id.
     @ObservationIgnored private var names: [String: String] = [:]
@@ -32,7 +34,31 @@ public final class SubagentTabTitles {
     /// The state of the subagent each subagent pane's tab shows, by tab id (``showFacts(_:inTab:)``).
     @ObservationIgnored private let tabFacts = ObservedMap<String, SubagentTabFacts>(sparse: true)
 
-    public init() {}
+    /// `rows`: where a tab whose name changed is named.
+    public init(rows: WorkspaceRowChanges) { self.rows = rows }
+
+    #if DEBUG
+    /// Names that are reported to nobody (tests).
+    public convenience init() { self.init(rows: WorkspaceRowChanges()) }
+    #endif
+
+    /// What a subagent pane's tab shows: its name, its identity ink, the harness mark and its subagent's state.
+    private nonisolated struct Entry: Equatable {
+        var title: String?, tone: Int?, mark: String?, facts: SubagentTabFacts?
+    }
+
+    /// The one place a tab's entries are written: `change` edits what tab `tab` shows, each part that is another
+    /// one is stored (its own readers alone are told), and the tab is named when its name is another one. A sidebar
+    /// row reads only the name (the tab title rule's ``title(ofTab:)``); the ink, the mark and the state are the
+    /// tab strip's, which observes them. The same entries again write and name nothing.
+    private func write(_ tab: String, _ change: (inout Entry) -> Void) {
+        let before = Entry(title: tabs[tab], tone: tabTones[tab], mark: tabMarks[tab], facts: tabFacts[tab])
+        var entry = before
+        change(&entry)
+        guard entry != before else { return }
+        (tabs[tab], tabTones[tab], tabMarks[tab], tabFacts[tab]) = (entry.title, entry.tone, entry.mark, entry.facts)
+        if entry.title != before.title { rows.changed(tab: tab) }
+    }
 
     /// The longest name a tab keeps.
     public static let limit = 200
@@ -50,13 +76,14 @@ public final class SubagentTabTitles {
     /// Gives tab `tab`, a new pane on subagent `agent` of `session`, that subagent's name, when one
     /// was recorded. `isOpen` drops the names of tabs that closed.
     public func bind(_ agent: String, of session: String, toTab tab: String, isOpen: (String) -> Bool = { _ in true }) {
+        // The entries of closed tabs go as any entry does, then their slots.
+        for closed in Set(tabs.keys + tabTones.keys + tabFacts.keys + tabMarks.keys) where !isOpen(closed) { write(closed) { $0 = Entry() } }
         tabs.compact(keeping: isOpen)
         tabTones.compact(keeping: isOpen)
         tabFacts.compact(keeping: isOpen)
         tabMarks.compact(keeping: isOpen)
-        tabs[tab] = names[Self.key(session, agent)]
-        tabTones[tab] = tones[Self.key(session, agent)]
-        tabMarks[tab] = marks[Self.key(session, agent)]
+        let key = Self.key(session, agent)
+        write(tab) { ($0.title, $0.tone, $0.mark) = (names[key], tones[key], marks[key]) }
     }
 
     /// Tab `tab` now shows a subagent named `title`, or (nil or blank) its chat again: a subagent pane
@@ -64,19 +91,20 @@ public final class SubagentTabTitles {
     /// Review of #28497 at 995299ff: the name bound at open stayed on the tab through those.
     /// While a shown subagent's name is loading, `keepingTitle` updates only the identity ink.
     public func show(_ title: String?, inTab tab: String, tone: Int? = nil, keepingTitle: Bool = false, mark: String? = nil) {
-        if !keepingTitle {
-            let trimmed = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            tabs[tab] = trimmed.isEmpty ? nil : String(trimmed.prefix(Self.limit))
+        write(tab) {
+            if !keepingTitle {
+                let trimmed = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                $0.title = trimmed.isEmpty ? nil : String(trimmed.prefix(Self.limit))
+            }
+            ($0.tone, $0.mark) = (AgentIdentityTone.valid(tone), mark)
         }
-        tabTones[tab] = AgentIdentityTone.valid(tone)
-        tabMarks[tab] = mark
     }
 
     /// Tab `tab` now shows a subagent in state `facts`, or (nil) its chat again. Leo, 2026-11-07, on a
     /// finished subagent's tab that read "Working · 4m" like its chat: "is this your sub-agent, or is
     /// this literally just a duplicate of you?"
     public func showFacts(_ facts: SubagentTabFacts?, inTab tab: String) {
-        tabFacts[tab] = facts
+        write(tab) { $0.facts = facts }
     }
 
     /// The state of the subagent tab `tab` shows, nil for any other tab and while it shows its chat.

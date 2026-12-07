@@ -1,3 +1,4 @@
+import CmuxNextAgentActivity
 import CmuxNextAgentPane
 import CmuxNextWakeups
 import Foundation
@@ -12,10 +13,17 @@ import Observation
 /// every stale github.com URL in one batched GraphQL read (`read(urls:)`), never one call per folder
 /// or pull request; a failed read keeps the last answers. The
 /// chat header's chip shares those two calls, so the sidebar asks seldom and never stalls it.
+///
+/// A sidebar row reads an answer through its chats' lanes (the Red CI of its chip,
+/// ``SidebarSessionTreeFeed/checksFailing(_:)``), so each answer that changes names the sessions asking for it
+/// (`AgentLaneStore.rowsChanged(asking:)`: the lanes know who asks, and name the workspaces showing them). The
+/// rows' pull request badge is not read from here: the list draws it from `SidebarSessionTree.pullRequests`.
 @MainActor @Observable
 final class SidebarPullRequestStore {
-    /// By folder or URL; a folder whose branch has no pull request has none.
+    /// By folder or URL; a folder whose branch has no pull request has none. Written by ``write(_:)`` alone.
     private(set) var answers: [String: AgentPanePullRequest] = [:]
+    /// The lanes whose sessions ask for the answers: they name the rows of a changed one.
+    @ObservationIgnored private let lanes: AgentLaneStore
     @ObservationIgnored private var asked: [String: ContinuousClock.Instant] = [:]
     @ObservationIgnored private var asking: Set<String> = []
     /// Failed reads in a row, by URL: each doubles its wait, up to ``maximumBackoff``.
@@ -29,9 +37,23 @@ final class SidebarPullRequestStore {
     @ObservationIgnored private let recheck = DemandTimer(owner: "sidebar.pullRequests.recheck")
     @ObservationIgnored private let freshness: Duration
 
-    init(reader: AgentChatPullRequestReader = AgentChatPullRequestReader(), freshness: Duration = .seconds(300)) {
+    init(reader: AgentChatPullRequestReader = AgentChatPullRequestReader(), freshness: Duration = .seconds(300),
+         lanes: AgentLaneStore = .shared) {
         self.reader = reader
         self.freshness = freshness
+        self.lanes = lanes
+    }
+
+    /// The one place the answers are written: each of `changes` becomes its key's answer (nil: it has none now).
+    /// The keys whose answer is another one are stored in one write of the map, and the sessions asking for them
+    /// are named; an answer read again unchanged (every recheck, mostly) writes and names nothing.
+    private func write(_ changes: [String: AgentPanePullRequest?]) {
+        let changed = changes.filter { answers[$0.key] != $0.value }
+        guard !changed.isEmpty else { return }
+        var next = answers
+        for (key, answer) in changed { next[key] = answer }
+        answers = next
+        lanes.rowsChanged(asking: changed.keys)
     }
 
     /// Asks again for each of `asks` (a folder, or a pull request's `https://` URL) whose answer is
@@ -46,8 +68,8 @@ final class SidebarPullRequestStore {
         shown = asks
         // Drop what the tree no longer shows (closed workspaces, ended sessions).
         let kept = asks.union(asking)
-        let pruned = answers.filter { kept.contains($0.key) }
-        if pruned.count != answers.count { answers = pruned } // a set always notifies the tree's observation
+        // Written only when some answer goes: a set always notifies the tree's observation.
+        write(Dictionary(uniqueKeysWithValues: answers.keys.filter { !kept.contains($0) }.map { ($0, AgentPanePullRequest?.none) }))
         asked = asked.filter { kept.contains($0.key) }
         failures = failures.filter { kept.contains($0.key) }
         scheduleRecheck()
@@ -72,16 +94,15 @@ final class SidebarPullRequestStore {
             let read = await fetch(reader, keys)
             guard let self else { return }
             asking.subtract(keys)
+            var landed: [String: AgentPanePullRequest?] = [:]
             // A folder or URL whose read failed keeps its last answer and waits longer; one GitHub has
             // no pull request for clears.
             for key in keys {
-                guard let answer = read[key] else {
-                    failures[key, default: 0] += 1
-                    continue
-                }
+                guard let answer = read[key] else { failures[key, default: 0] += 1; continue }
                 failures[key] = nil
-                if answers[key] != answer { answers[key] = answer }
+                landed[key] = .some(answer)
             }
+            write(landed)
             scheduleRecheck()
         }
     }

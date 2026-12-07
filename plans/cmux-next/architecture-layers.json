@@ -64,6 +64,7 @@
     "CmuxNextHistoryPages": {"layer": "ui"},
     "CmuxNextTaskManagerPage": {"layer": "ui"},
     "CmuxNextSidebarActions": {"layer": "ui", "mixes": ["domain"], "plan": "domain once CmuxNextSidebar's Store splits from its views (owner a590)"},
+    "CmuxNextSidebarRowKeys": {"layer": "ui", "mixes": ["domain"], "note": "holds no view: which workspaces' sidebar rows read a key, and the wiring of the app's row changes over the stores a row reads", "plan": "domain once those stores (Sidebar, AgentPane, AgentLanes, AgentActivity, Layout, Tabs, Favicons, DesignSettings) split from their views"},
     "CmuxNextAgentUpdates": {"layer": "service"},
     "CmuxNextAgentIntegrations": {"layer": "service"},
     "CmuxNextWorkspaceRepair": {"layer": "service"},

@@ -1,4 +1,5 @@
 import CmuxNextCloud
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextRemote
 import CmuxNextSidebar
@@ -38,21 +39,20 @@ final class ServerMachineSession {
     /// The app's own bundled `cmux` (overlay route bridge), nil when missing.
     @ObservationIgnored private let cli: URL?
 
-    /// - Parameter mainWork: The app's main-thread scheduler (the local daemon's), for the server's event batches.
+    /// - Parameter mainWork: The app's main-thread scheduler (the local daemon's), for the server's event batches; `rows`: the app's sidebar row changes, which its store reports to.
     init(reach: ServerReach, binary: URL?, paths: SSHPaths, environment: @escaping @Sendable () async -> [String: String],
-         localIdentity: @escaping @MainActor () -> DaemonIdentity?, cli: URL? = nil, mainWork: MainWorkScheduler) {
-        self.reach = reach
-        self.cli = cli
+         localIdentity: @escaping @MainActor () -> DaemonIdentity?, cli: URL? = nil, mainWork: MainWorkScheduler, rows: WorkspaceRowChanges) {
+        self.reach = reach; self.cli = cli
         self.localIdentity = localIdentity
         switch reach.route {
         case .ssh(let host):
             let link = binary.map { SSHMachineSession(host: host, binary: $0, paths: paths, environment: environment, machineID: reach.machineID,
-                                                      mainWork: mainWork) }
+                                                      mainWork: mainWork, rows: rows) }
             self.link = link
-            daemon = link?.daemon ?? DaemonService(machineID: reach.machineID, echoesPlacementShift: true, mainWork: mainWork)
+            daemon = link?.daemon ?? DaemonService(machineID: reach.machineID, echoesPlacementShift: true, mainWork: mainWork, rows: rows)
         case .unix, .overlay:
             link = nil
-            daemon = DaemonService(machineID: reach.machineID, echoesPlacementShift: true, mainWork: mainWork)
+            daemon = DaemonService(machineID: reach.machineID, echoesPlacementShift: true, mainWork: mainWork, rows: rows)
         }
         emptyWorkspaces = link?.emptyWorkspaces ?? EmptyWorkspaceRepair(daemon: daemon)
     }

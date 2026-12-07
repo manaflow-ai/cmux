@@ -65,7 +65,7 @@ extension TerminalChatHandler {
                 }
                 // Its look, as soon as the daemon made the tab and before its cell first draws: the line is typed after that (a
                 // round trip), and the cell read as a new shell's (its folder) for those frames.
-                target.newTerminalTab(cwd: cwd, typing: line, whenMade: { tabs.terminalChat.keep(face, on: $0) }, then: waits ? NewTabSlot.placing(after: tab, services: services, then: opened)
+                target.newTerminalTab(cwd: cwd, typing: line, whenMade: { surface in tabs.terminalChat.keep(face, on: surface) }, then: waits ? NewTabSlot.placing(after: tab, services: services, then: opened)
                     : NewTabSlot.placing(replacing: tab.id, onMachine: target.daemon.machineID, services: services, then: opened))
             }
             if work.isEmpty { tabs.terminalHandOffs[key] = nil }

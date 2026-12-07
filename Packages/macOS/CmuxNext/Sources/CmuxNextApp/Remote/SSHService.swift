@@ -320,7 +320,7 @@ final class SSHService {
     private func makeSession(_ host: SSHHost) -> SSHMachineSession? {
         guard let binary else { return nil }
         let session = SSHMachineSession(host: host, binary: binary, paths: paths, environment: Self.environment,
-                                        mainWork: mainWork)
+                                        mainWork: mainWork, rows: machines.local.store.rows)
         session.daemon.workTracker = machines.local.workTracker
         session.daemon.onPaneNotReady = machines.local.onPaneNotReady
         session.daemon.paneNotReadyText = machines.local.paneNotReadyText

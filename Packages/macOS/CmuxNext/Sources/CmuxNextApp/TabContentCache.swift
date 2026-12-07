@@ -22,9 +22,7 @@ private let fallbackLogger = Logger(subsystem: "com.cmuxterm.app.next", category
 final class TabContentCache {
     private let daemon: DaemonService
     var terminals: [String: TerminalEntry] = [:]
-    var browsers: [String: BrowserEntry] = [:] {
-        didSet { if browsers.count != oldValue.count { pageRequests.media.tabsChanged(); pageInstalls.bump(Set(browsers.keys).symmetricDifference(oldValue.keys), installed: false); for key in oldValue.keys where browsers[key] == nil { openTabFeed.stop(key) } } } // a page that left takes its Switch to Tab row
-    }
+    private(set) lazy var browsers = RowKeyedMap<String, BrowserEntry>(presence: { [weak self] key, now in guard let self else { return }; self.pageRequests.media.tabsChanged(); self.pageInstalls.bump([key], installed: false); if now == nil { self.openTabFeed.stop(key); self.rowPages.stop(key) } }) // each tab's live page; a sidebar row reads whether its tab has one (the page's own state: `rowPages`): a tab whose page came or went is bumped (`pageInstalls`), which names its rows, and a page that left takes its Switch to Tab row; an entry put in place of another says nothing here (its install bumps)
     let openTabFeed = OmniboxOpenTabFeed() // the omnibar engines' open-tab indexes, kept as pages open, navigate and close
     var ledger = SurfaceLedger<String, ObjectIdentifier>(capacity: WarmSetBudget.standard.terminalCapacity)
     var presenters: [ObjectIdentifier: WeakPresenter] = [:]
@@ -62,7 +60,7 @@ final class TabContentCache {
     var onProfileHistoryDropped: ((BrowserProfileID) -> Void)?
     /// Incognito pages' history and page installs (`TabContentCache+Incognito`).
     var incognitoMemory = IncognitoPageMemory()
-    let pageInstalls = PageInstallCounter()
+    let pageInstalls: PageInstallCounter, rowPages: BrowserPageRowInputs, rows: WorkspaceRowChanges // and each live page's row face, said by tab to the app's row changes
     /// Tab `key`'s browser profile: an incognito window's, else nil (default).
     var browserProfile: ((String) -> BrowserProfileID?)?
     let browserTabs: BrowserTabService
@@ -120,17 +118,16 @@ final class TabContentCache {
 
     init(daemon: DaemonService, cef: CEFEngine = CEFEngine(stores: .inMemory(), signInCallbacks: CEFSignInCallbacks()), fileInput: any WebFileInputAnswering,
          afterFrame: @escaping (@escaping @MainActor () -> Void) -> Void = { AfterFrameCommit().run($0) },
-         resizes: ResizeCoordinator = ResizeCoordinator(), memoryPressure: MemoryPressureEvents? = nil, localhost: RemoteLocalhostService? = nil) {
-        self.daemon = daemon
+         resizes: ResizeCoordinator = ResizeCoordinator(), memoryPressure: MemoryPressureEvents? = nil, localhost: RemoteLocalhostService? = nil, rows: WorkspaceRowChanges) {
+        self.daemon = daemon; (self.rows, pageInstalls, rowPages) = (rows, PageInstallCounter(rows: rows), BrowserPageRowInputs(rows: rows))
         self.cef = cef
         webKit = WebKitEngine(fileInput: fileInput, stores: cef.stores, spareTab: WebKitSpareTab(memoryPressure: memoryPressure))
-        self.afterFrame = afterFrame
-        self.resizes = resizes
+        self.afterFrame = afterFrame; self.resizes = resizes
         browserRouting = SignInBrowserRouting(localhost: localhost, offTheRecord: cef.stores.offTheRecord)
         browserTabs = BrowserTabService(daemon: daemon, cef: cef, privacy: BrowserTabPrivacy { [weak localhost] in
             localhost?.isSignInApprovalTab($0) == true
         })
-        browserTabs.onIncognitoStartURLStored = { [weak self] tabID in self?.pageInstalls.bump([tabID], installed: false) }
+        browserTabs.onIncognitoStartURLStored = { [weak self] tabID in self?.pageInstalls.bump([tabID], installed: false) } // names the tab's rows
         browserTabs.isShown = { [weak self] key in self?.shownPages.contains(key) ?? false }
         wireNotices()
     }
@@ -390,7 +387,7 @@ final class TabContentCache {
         browsers[key] = entry
         openTabFeed.follow(page, key: key) { [weak self] page in self?.suggestionEngine(forPage: page) }
         if let tab = page as? CEFTab { (tab.onReadyForKeys, tab.onLaunchMark) = ({ [weak self] in self?.onBrowserReady?(key) }, { DebugTimings.markLaunch($0) }) } // ready for keys (a restored page: its document loaded); its launch marks
-        pageInstalls.bump([key])
+        pageInstalls.bump([key]); rowPages.follow(page, key: key) // the bump names its rows: its row shows the live page from here (and its proxied store, adopted above)
         // Pages are kept by hibernation, never by the terminal warm set.
         ledger.setRetained(key, false)
         contentDidMount(key)
@@ -435,7 +432,7 @@ final class TabContentCache {
 
     /// The tab id whose page is `page`.
     func key(of page: any BrowserTab) -> String? {
-        browsers.first { $0.value.tab === page }?.key
+        browsers.all.first { $0.value.tab === page }?.key
     }
     /// The tab closed: free everything it held (a conversation tab's view: `onRelease`).
     func release(_ key: String, displacing: Bool = true) { // displacing false: the pane keeps its view (a stand-in's moved to its daemon tab)

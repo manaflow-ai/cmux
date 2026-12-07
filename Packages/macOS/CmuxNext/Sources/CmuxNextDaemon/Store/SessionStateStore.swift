@@ -106,7 +106,8 @@ public final class SessionStateStore {
         case .tab(let id):
             if let tab = store.index.tabsByResource[id] { Self.lay(mirror, over: tab) }
         case .terminal(let id):
-            if let tab = store.index.tabsByTerminalResource[id] { Self.lay(mirror, over: tab) }
+            // Every view of the terminal: each tab that shows it draws its progress and status, in its own workspace's row.
+            for tab in store.index.tabs(terminalResource: id) { Self.lay(mirror, over: tab) }
         case .closed:
             publishClosed()
         case .stash:

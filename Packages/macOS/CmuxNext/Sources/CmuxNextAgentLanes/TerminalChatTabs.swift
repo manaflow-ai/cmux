@@ -1,7 +1,7 @@
 import CmuxAgentBrands
 public import CmuxNextAgentActivity
 public import CmuxNextAgentPane
-import CmuxNextCompat
+public import CmuxNextCompat
 public import CmuxNextDaemon
 import CmuxNextHistory
 public import CmuxNextTabs
@@ -58,20 +58,50 @@ public final class TerminalChatTabs {
     ///   its agent calls its session (Claude Code: `claude-1-jolly-pony` for a chat named "claude one").
     /// - A terminal whose chat takes the conversation back reads as it did at the switch until its tab closes. Its
     ///   agent ends first, so its own title is its folder for the frames before the chat's tab takes its cell.
-    /// Read by the one title rule (the app's `TabTitleResolver.page`), one key each (`ObservedMap`).
+    /// Read by the one title rule (the app's `TabTitleResolver.page`), one key each (`ObservedMap`), and so by the
+    /// sidebar row of each workspace with a tab on that surface. Written by ``wear(_:on:)`` alone.
     private let faces = ObservedMap<SurfaceID, Face>(sparse: true)
+    /// The surfaces whose look is a chat's (``Face/run``), by that chat: ``surfaces(wearing:)``.
+    private var wearing: [String: Set<SurfaceID>] = [:]
+    /// Where a changed look names its surface (``WorkspaceRowChanges``).
+    public let rows: WorkspaceRowChanges
     /// The conversations (`harness:session`) a chat takes from a terminal right now (the handler's `takeOver`).
     private var taking: Set<String> = []
     private let defaults: UserDefaults
     private static let holdersKey = "cmux.agent-tabs.terminal-holders"
     public static let holdersKept = 200
 
-    public init(defaults: UserDefaults) {
-        self.defaults = defaults
+    public init(defaults: UserDefaults, rows: WorkspaceRowChanges) {
+        (self.defaults, self.rows) = (defaults, rows)
         if let saved = defaults.dictionary(forKey: Self.holdersKey) as? [String: [String: String]] {
             holders = saved.compactMapValues { pair in pair["tab"].flatMap { tab in pair["machine"].map { Holder(tab: tab, machine: $0) } } }
         }
     }
+
+    #if DEBUG
+    /// Looks that are reported to nobody (tests).
+    public convenience init(defaults: UserDefaults) { self.init(defaults: defaults, rows: WorkspaceRowChanges()) }
+    #endif
+
+    /// The one place a look is written: the terminal on `surface` reads as `face` (nil: as itself). A look that is
+    /// another one is stored, kept in ``surfaces(wearing:)``, and its surface is named, for the rows of the
+    /// workspaces with a tab on it; the same look again does nothing.
+    private func wear(_ face: Face?, on surface: SurfaceID) {
+        let before = faces[surface]
+        guard before != face else { return }
+        if let run = before?.run {
+            wearing[run]?.remove(surface)
+            if wearing[run]?.isEmpty == true { wearing[run] = nil }
+        }
+        faces[surface] = face
+        if let run = face?.run { wearing[run, default: []].insert(surface) }
+        rows.changed(surface: surface.rawValue)
+    }
+
+    /// The terminals that read as chat `run` now (an acpmux run's id, the session id its lane is keyed by): the title
+    /// each shows is that chat's lane's (``title(of:lane:named:)``), so a change of that lane concerns the rows of
+    /// the workspaces with a tab on one of these surfaces too. No pass over the looks.
+    public func surfaces(wearing run: String) -> Set<SurfaceID> { wearing[run] ?? [] }
 
     /// The conversation (`harness:session`) whose last hand-off opened terminal `tab` of `machine`, when one did.
     /// `machine` is asked only for a tab id a hand-off recorded.
@@ -112,29 +142,27 @@ public final class TerminalChatTabs {
 
     /// The terminal on `surface` reads as `face` until ``dropFace(_:)``; nil keeps nothing.
     public func keep(_ face: Face?, on surface: SurfaceID) {
-        if let face { faces[surface] = face }
+        if let face { wear(face, on: surface) }
     }
 
     /// The terminal on `surface` reads as itself again.
-    public func dropFace(_ surface: SurfaceID) { faces.removeValue(forKey: surface) }
+    public func dropFace(_ surface: SurfaceID) { wear(nil, on: surface) }
 
     /// The look the terminal on `surface` keeps now, and that look again (none: as itself): a switch that changes it
     /// and is refused puts back what was there (the hand-off's, whose agent still runs the conversation).
     public func look(on surface: SurfaceID) -> Face? { faces[surface] }
-    public func put(back face: Face?, on surface: SurfaceID) {
-        if let face { faces[surface] = face } else { faces.removeValue(forKey: surface) }
-    }
+    public func put(back face: Face?, on surface: SurfaceID) { wear(face, on: surface) }
 
     /// The terminal on `surface` no longer reads as chat `run` (its hand-off's look). A look kept since for another
     /// reason stays: the chat takes the conversation back, and the terminal reads as it did until its tab closes.
     public func dropFace(_ surface: SurfaceID, of run: String) {
-        if faces[surface]?.run == run { faces.removeValue(forKey: surface) }
+        if faces[surface]?.run == run { wear(nil, on: surface) }
     }
 
     /// No terminal reads as chat `run` any more: a hand-off that failed after its terminal was made (the daemon made
     /// the tab and refused the typed line) left the chat's look on a new shell.
     public func dropFaces(of run: String) {
-        for entry in faces.entries where entry.value.run == run { faces.removeValue(forKey: entry.key) }
+        for surface in surfaces(wearing: run) { wear(nil, on: surface) }
     }
 
     /// Whether terminal `tab` keeps the look it had when its chat took the conversation back (no chat's own): nothing

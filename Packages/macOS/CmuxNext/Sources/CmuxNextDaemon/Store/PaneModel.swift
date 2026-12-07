@@ -9,8 +9,8 @@ public final class PaneModel: Identifiable {
     public internal(set) var resourceID: ResourceID?
     public internal(set) var name: String?
     /// Daemon default tab; the window keeps its own selection.
-    public internal(set) var defaultTabIndex: Int
-    public internal(set) var focusedAt: UInt64
+    public internal(set) var defaultTabIndex: Int { didSet { if defaultTabIndex != oldValue { rowChanged() } } }
+    public internal(set) var focusedAt: UInt64 { didSet { if focusedAt != oldValue { rowChanged() } } }
     /// The tabs in order. A write while the store holds the list (``holdTabs()``) changes the record at once and
     /// publishes nothing: ``publishHeldTabs()`` publishes the net change one time.
     public internal(set) var tabs: [TabModel] {
@@ -29,7 +29,7 @@ public final class PaneModel: Identifiable {
     /// The first tab, set only when it is another tab (at each write of ``tabs``; while the store holds the list, one
     /// time at the hold's end): an observer of the first tab (a window's Home, `WorkspaceModel.isWindowHome`) does not
     /// wake for a tab added after it in the pane.
-    public private(set) var firstTab: TabModel?
+    public private(set) var firstTab: TabModel? { didSet { if firstTab !== oldValue { rowChanged() } } }
     public internal(set) var tabGroups: [TabGroupModel]
     /// Group spans over `tabs`, recomputed only when tabs or groups change.
     public private(set) var groupSpans: [TabGroupSpan] = []
@@ -53,8 +53,10 @@ public final class PaneModel: Identifiable {
     /// the rest one time.
     private func writeTabs(_ change: (inout [TabModel]) -> Void) {
         guard tabsBeforeHold == nil else { return change(&tabList) }
+        let before = tabList
         withMutation(keyPath: \.tabs) { change(&tabList) }
         adoptUnread()
+        if !before.elementsEqual(tabList, by: ===) { rowChanged() }
         noteFirstTab()
     }
 
@@ -73,8 +75,10 @@ public final class PaneModel: Identifiable {
         guard let before = tabsBeforeHold else { return }
         tabsBeforeHold = nil
         liftedTabs = [:]
-        if !before.elementsEqual(tabList, by: ===) { withMutation(keyPath: \.tabs) {} }
+        let changed = !before.elementsEqual(tabList, by: ===)
+        if changed { withMutation(keyPath: \.tabs) {} }
         adoptUnread()
+        if changed { rowChanged() }
         noteFirstTab()
         recomputeSpans()
     }

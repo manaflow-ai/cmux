@@ -20,20 +20,25 @@ final class AgentTurnHosts {
     /// Whether a chat of `host` has its facts here; observes `host` only.
     func feeds(_ host: String) -> Bool { fed[host] == true }
 
-    func setLocal(_ host: String?) {
-        guard host != local else { return }
+    /// Whether the host changed. Only the store's ``AgentTurnStateStore/localHost`` writes it (below), which
+    /// says so to the sidebar's rows.
+    fileprivate func setLocal(_ host: String?) -> Bool {
+        guard host != local else { return false }
         let old = local
         local = host
         if let old, !mirrored.contains(old) { fed[old] = nil }
         if let host { fed[host] = true }
+        return true
     }
 
-    func setMirrored(_ hosts: Set<String>) {
-        guard hosts != mirrored else { return }
+    /// Whether the hosts changed. Only the store's ``AgentTurnStateStore/mirroredHosts`` writes it (below).
+    fileprivate func setMirrored(_ hosts: Set<String>) -> Bool {
+        guard hosts != mirrored else { return false }
         let old = mirrored
         mirrored = hosts
         for host in old.subtracting(hosts) where host != local { fed[host] = nil }
         for host in hosts.subtracting(old) { fed[host] = true }
+        return true
     }
 }
 
@@ -42,7 +47,7 @@ extension AgentTurnStateStore {
     /// here (its acpmux runs elsewhere).
     public var localHost: String? {
         get { hosts.local }
-        set { hosts.setLocal(newValue) }
+        set { if hosts.setLocal(newValue) { hostsChanged() } }
     }
 
     /// The hosts of other acpmux daemons on this Mac whose watch also feeds this store (the
@@ -50,7 +55,7 @@ extension AgentTurnStateStore {
     /// their titles and states here as this Mac's do.
     public var mirroredHosts: Set<String> {
         get { hosts.mirrored }
-        set { hosts.setMirrored(newValue) }
+        set { if hosts.setMirrored(newValue) { hostsChanged() } }
     }
 
     /// Whether a chat of `host` has its facts here (this Mac's or a mirrored acpmux's); observes `host` only.

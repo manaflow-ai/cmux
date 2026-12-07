@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextSidebar
@@ -14,7 +15,12 @@ import CmuxNextIcons
 /// put into a page. Content addressed, so one decoded image serves every owner that names it.
 @MainActor @Observable
 final class IconAssetImages {
-    static let shared = IconAssetImages()
+    static let shared = IconAssetImages(rows: WorkspaceRowChanges())
+
+    /// The sidebar row changes a landed image is said to; the app's composition root sets its own, once.
+    @ObservationIgnored var rows: WorkspaceRowChanges
+
+    init(rows: WorkspaceRowChanges) { self.rows = rows }
 
     /// Point size an asset is drawn for (sidebar and tab icons), rendered at ``scale``.
     nonisolated static let side: CGFloat = 32
@@ -46,9 +52,18 @@ final class IconAssetImages {
                 return
             }
             guard let image = await Self.decoded(blob.data, mediaType: blob.mediaType) else { return }
-            self?.images[icon] = image
+            self?.landed(icon, image)
         }
         return nil
+    }
+
+    /// The one write of ``images``: asset `icon` decoded to `image`. An asset lands once (content addressed, never
+    /// read again), and every row may draw it: the mapping asks by icon alone (``sidebarIcon(owner:)``; a row's own
+    /// icon, its group's chip, a status icon), so the rows that asked are not known here, and all are said.
+    func landed(_ icon: String, _ image: SidebarFavicon) {
+        guard images[icon] == nil else { return }
+        images[icon] = image
+        rows.changedAll("IconAssetImages.images")
     }
 
     /// ``image(_:owner:)`` of `owner`'s assets as the sidebar mapping draws them.

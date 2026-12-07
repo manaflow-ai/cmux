@@ -58,7 +58,7 @@ public struct WorkspaceAutoNameReader {
                 hold: WorkspaceAutoNameHold, allowsLegacyDefaults: @escaping @MainActor (WorkspaceModel) -> Bool = { _ in true },
                 homeShellTitle: @escaping @MainActor (WorkspaceModel) -> String? = { _ in nil },
                 onThisMac: @escaping @MainActor (WorkspaceModel) -> Bool = { _ in false },
-                cloudStarts: AgentCloudStartTitles = AgentCloudStartTitles(),
+                cloudStarts: AgentCloudStartTitles,
                 shown: @escaping @MainActor (TabModel) -> TabModel? = { _ in nil }) {
         self.enabled = enabled
         self.isNewTabPage = isNewTabPage
@@ -239,3 +239,21 @@ public struct WorkspaceAutoNameReader {
         return url?.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
     }
 }
+
+#if DEBUG
+extension WorkspaceAutoNameReader {
+    /// A reader with no Cloud chat starts (tests). A Release build has no such init, so the app's reader cannot
+    /// miss the app's titles.
+    public init(enabled: @escaping @MainActor () -> Bool, isNewTabPage: @escaping @MainActor (TabModel) -> Bool,
+                livePage: @escaping @MainActor (TabModel) -> LivePage?, incognitoTitle: @escaping @MainActor (TabModel) -> String??,
+                terminal: @escaping @MainActor (TabModel) -> NewWorkspaceName.Tab, turns: AgentTurnStateStore = .shared,
+                hold: WorkspaceAutoNameHold, allowsLegacyDefaults: @escaping @MainActor (WorkspaceModel) -> Bool = { _ in true },
+                homeShellTitle: @escaping @MainActor (WorkspaceModel) -> String? = { _ in nil },
+                onThisMac: @escaping @MainActor (WorkspaceModel) -> Bool = { _ in false },
+                shown: @escaping @MainActor (TabModel) -> TabModel? = { _ in nil }) {
+        self.init(enabled: enabled, isNewTabPage: isNewTabPage, livePage: livePage, incognitoTitle: incognitoTitle, terminal: terminal,
+                  turns: turns, hold: hold, allowsLegacyDefaults: allowsLegacyDefaults, homeShellTitle: homeShellTitle, onThisMac: onThisMac,
+                  cloudStarts: AgentCloudStartTitles(), shown: shown)
+    }
+}
+#endif

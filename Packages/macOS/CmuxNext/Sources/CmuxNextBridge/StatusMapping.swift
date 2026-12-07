@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import CmuxNextDaemon
 public import CmuxNextDesign
 public import CmuxNextTabs
@@ -11,7 +12,8 @@ import Foundation
 /// `extra.busy`; `workspace_status` entries and OSC 9;4 terminal progress
 /// once the app reads them).
 public struct StatusMapping {
-    public static let shared = Self()
+    /// The app's mapping: made before the app is, so the app sets ``rows`` once.
+    public static let shared = Self(rows: WorkspaceRowChanges())
 
     /// The local acpmux turn states (agent chat tabs).
     let turns: AgentTurnStateStore
@@ -20,11 +22,30 @@ public struct StatusMapping {
     /// Shared workspace-row seen state for every mapped status source.
     let statusSeen: SidebarStatusSeenStore
 
-    public init(turns: AgentTurnStateStore = .shared, seen: ProgramStatusSeenStore = .shared,
-                statusSeen: SidebarStatusSeenStore = .init()) {
+    /// `rows`: where a look at a workspace's status says whose sidebar row changed (the mapping's own
+    /// ``SidebarStatusSeenStore`` reports there).
+    public init(turns: AgentTurnStateStore = .shared, seen: ProgramStatusSeenStore = .shared, rows: WorkspaceRowChanges) {
+        self.init(turns: turns, seen: seen, statusSeen: SidebarStatusSeenStore(rows: rows))
+    }
+
+    /// A mapping over a seen store the caller made (with its own ``SidebarStatusSeenStore/rows``).
+    public init(turns: AgentTurnStateStore = .shared, seen: ProgramStatusSeenStore = .shared, statusSeen: SidebarStatusSeenStore) {
         self.turns = turns
         self.seen = seen
         self.statusSeen = statusSeen
+    }
+
+    #if DEBUG
+    /// A mapping whose row changes nobody hears (tests).
+    public init(turns: AgentTurnStateStore = .shared, seen: ProgramStatusSeenStore = .shared) {
+        self.init(turns: turns, seen: seen, rows: WorkspaceRowChanges())
+    }
+    #endif
+
+    /// Where this mapping's looks say whose sidebar row changed. The app sets it once on ``shared``.
+    public var rows: WorkspaceRowChanges {
+        get { statusSeen.rows }
+        nonmutating set { statusSeen.rows = newValue }
     }
 
     /// Marks every source that contributes a workspace row as seen.
