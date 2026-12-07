@@ -2,7 +2,7 @@
   "description" : "Managed settings for cmux (every channel). Keys are cmux.json key paths; capitalized keys are policy keys. Forced values lock the setting; non-forced values replace its default. Exception: agents.chats.roots adds locked roots to the user list; agents.chats.enabled and agents.chats.discovery can only be forced off.",
   "properties" : {
     "agentPane.attachmentView" : {
-      "default" : "strip",
+      "default" : "inline",
       "description" : "How pictures and files show in the composer and in sent messages.",
       "enum" : [
         "inline",

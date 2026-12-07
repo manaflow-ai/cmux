@@ -5,11 +5,11 @@
 // composer's button row offers Show. The page sets the value at once and asks the host to write it
 // (`pane.showContextUsage`, `pane.showDictation`), which pushes it back, also on the next launch.
 // `agentPane.attachmentView` rides the same event as `attachmentView`: how pictures and files show
-// in every composer and in sent messages, "strip" (in a row over the text, the default: one place for
-// an attachment, Leo 2026-11-25) or "inline" (in the text where each was added, chosen from the
-// composer's right-click). "both" (text and row, which showed each attachment twice) reads as "strip".
-// It is only a look: a draft's text, its attachment marks and their order are the same in every
-// view, so switching never changes what is sent. Anything else reads as "strip".
+// in every composer and in sent messages, "inline" (in the text where each was added, the default)
+// or "strip" (in a row over the text, chosen from the composer's right-click). "both" (text and
+// row, which showed each attachment twice) reads as "inline". It is only a look: a draft's text,
+// its attachment marks and their order are the same in every view, so switching never changes what
+// is sent. Anything else reads as "inline".
 // One value, three writers, no precedence: Settings' Attachment View, the composer's right-click
 // (composer/attachmentViewMenu.ts) and a sent prompt's right-click (Swift AgentPaneContextMenu
 // `attachmentViewRows`, `chat.menu.attachmentView`) each write `agentPane.attachmentView`, so the
@@ -108,7 +108,7 @@ export const DEFAULT_COMPOSER: ComposerSettings = {
   dictationShortcut: "",
   spellChecking: false,
   composerVimKeys: false,
-  attachmentView: "strip",
+  attachmentView: "inline",
   scrollToBottomOnSend: true,
   reasoningSlider: false,
   reasoningSliderStyle: "accent",
@@ -142,8 +142,8 @@ export function readComposerSettings(value: unknown): ComposerSettings {
   const flag = (key: ComposerFlag) => (typeof raw[key] === "boolean" ? raw[key] : DEFAULT_COMPOSER[key]);
   const reasoningSliderStyle: ReasoningSliderStyle = raw.reasoningSliderStyle === "minimal" ? "minimal" : "accent";
   // "both" drew every attachment twice, in the text and in the tray (Leo, 2026-11-25: "why are there
-  // both"): it reads as the tray.
-  const attachmentView: AttachmentView = raw.attachmentView === "inline" ? "inline" : "strip";
+  // both"): it reads as the default inline view, one place only.
+  const attachmentView: AttachmentView = raw.attachmentView === "strip" ? "strip" : "inline";
   return {
     showContextUsage: flag("showContextUsage"),
     showDictation: flag("showDictation"),
