@@ -203,6 +203,10 @@ fn a_change_gate_answers_whether_it_asks_and_never_toasts_a_routine_change() {
     );
     assert_eq!(
         ok(c"cloud_handler_change_gate", json!({"action": "palette.cloud.fork"})),
+        json!({"asks": false, "toast": false})
+    );
+    assert_eq!(
+        ok(c"cloud_handler_change_gate", json!({"action": "cloudSomethingNew"})),
         json!({"asks": true, "toast": false})
     );
     assert_eq!(call(c"cloud_handler_change_gate", b"{}").0, ERR_INVALID);
