@@ -48,8 +48,8 @@ import Testing
 
     // MARK: Nothing asks
 
-    /// A default launch shows no window for an existing install; capture builds and `--skip-onboarding`
-    /// show nothing; `--onboarding` runs the first-run steps instead. No step asks about cmux's tools.
+    /// A default launch runs no first-run steps; capture builds and `--skip-onboarding` skip onboarding;
+    /// `--onboarding` runs the first-run steps. No step asks about cmux's tools.
     @Test func noLaunchAsksAboutCmuxTools() async throws {
         typealias Steps = OnboardingWindowPresenter.LaunchSteps
         #expect(!OnboardingModel.Step.allCases.map(\.rawValue).contains("agentTools"))

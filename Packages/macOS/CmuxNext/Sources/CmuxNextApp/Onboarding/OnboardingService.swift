@@ -211,6 +211,7 @@ final class OnboardingService {
     func showFirstRunSteps(_ route: FirstRunSetup.Route?, isFirstRun: Bool) async {
         guard await presenter.showLaunchSteps(services.environment.launchSteps, isFirstRun: isFirstRun, forced: services.environment.immersiveOnboarding, onboarding: { [weak self, env = services.environment] in // the curtain may have shown it
             if self?.immersiveController == nil { self?.showImmersiveOnboarding(showDevBar: env.immersiveOnboardingDevBar) }; await self?.immersiveEnded.untilEnded(presented: self?.immersiveController != nil) }), route == .windows else { return } // a fading one still counts: it ends soon
+        await presenter.untilClosed() // a tool window already open stays first: Agents opens after it
         await presenter.showFirstRunSteps(isFirstRun: isFirstRun, source: signInHarnesses) {
             UserDefaults.standard.set(true, forKey: OnboardingWindowPresenter.historyShownKey)
         }

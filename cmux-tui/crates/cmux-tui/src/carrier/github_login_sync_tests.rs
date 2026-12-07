@@ -232,7 +232,16 @@ fn a_wiped_machine_gets_it_again() {
 }
 
 #[test]
-fn flagged_off_by_default() {
+fn enabled_by_default_and_disabled_only_when_explicitly_off() {
+    assert!(is_enabled_value(None));
+    assert!(is_enabled_value(Some("")));
+    assert!(is_enabled_value(Some("1")));
+    assert!(is_enabled_value(Some("true")));
+    assert!(!is_enabled_value(Some("0")));
+    assert!(!is_enabled_value(Some(" 0 ")));
+    assert!(!is_enabled_value(Some("false")));
+    assert!(!is_enabled_value(Some("FALSE")));
+    assert!(!is_enabled_value(Some("False")));
     let line = answer_text(false, "{}");
     assert_eq!(line, json!({"ok": false, "error_code": "disabled"}));
 }

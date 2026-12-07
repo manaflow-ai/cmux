@@ -430,5 +430,4 @@ import Testing
         #expect(offered.allSatisfy { $0.preview?.hasPrefix("data:image/png;base64,") == true })
         #expect(offered.dropFirst().allSatisfy { !$0.name.isEmpty })
     }
-
 }

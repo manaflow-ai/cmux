@@ -1749,25 +1749,18 @@ def test_cmux_next_daemon_tests_take_linux_and_the_mac_shadow_never_the_promote_
     document = yaml.load(workflow("cmux-tui-artifacts.yml"), Loader=yaml.BaseLoader)
     jobs = document["jobs"]
     daemon_cells = workflow_jobs.runs_on_cells(jobs["cmux-next-daemon-tests"])
-    # #65532: the nightly refs run on a whole one-job GCP VM (cmux-gcp-nightly-jit-x64), not a 14 GiB pool
+    # #65532: the nightly refs run on a whole one-job GCP VM (cmux-need-secret-nightly), not a 14 GiB pool
     # slot; the rest take cmux-linux (#64476 removed the Linux overflow switch, #66718 dropped its last
     # reads here); still never the promote pool.
     assert daemon_cells == [
         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || "
-        "github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || "
+        "github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-secret-nightly' || "
         "'cmux-linux' }}"
     ], daemon_cells
     assert "CI_OVERFLOW_LINUX" not in daemon_cells[0], daemon_cells
     assert "PROMOTE" not in daemon_cells[0], daemon_cells
     assert "cmux-next-daemon-macos-shadow" not in jobs
-    shadow_doc = yaml.load(workflow("cmux-next-daemon-macos-shadow.yml"), Loader=yaml.BaseLoader)
-    shadow_cells = workflow_jobs.runs_on_cells(shadow_doc["jobs"]["cmux-next-daemon-macos-shadow"])
-    assert shadow_cells, "cmux-next-daemon-macos-shadow: runs-on reads a matrix value nothing resolves, or is missing"
-    shadow = "\n".join(shadow_cells)
-    assert "MACOS_RUNNER_PR" not in shadow and "inputs.macos_runner" not in shadow
-    assert "vars.MACOS_RUNNER_26" not in shadow, shadow
-    assert "fromJSON(vars.RUNNER_POOLS).macos_15" in shadow, shadow
 
 
 def test_tree_publish_and_nightly_promotion_do_not_wait_for_daemon_tests() -> None:

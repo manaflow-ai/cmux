@@ -621,7 +621,7 @@
 {"file":"pages/markdown/MarkdownPage.tsx","kind":"raw-button","count":2}
 {"file":"pages/markdown/MarkdownPage.tsx","kind":"title-attribute","count":1}
 {"file":"pages/markdown/OutlineRail.tsx","kind":"raw-button","count":2}
-{"file":"pages/markdown/styles.css","kind":"own-shell","count":3}
+{"file":"pages/markdown/styles.css","kind":"own-shell","count":2}
 {"file":"pages/markdown/WidthField.tsx","kind":"title-attribute","count":1}
 {"file":"pages/onboarding/AgentsStep.tsx","kind":"title-attribute","count":2}
 {"file":"pages/onboarding/ImportStep.tsx","kind":"title-attribute","count":1}
@@ -693,7 +693,6 @@
 {"file":"prototypes/table-chart/Inline.tsx","kind":"raw-button","count":2}
 {"file":"prototypes/table-chart/shared.tsx","kind":"raw-button","count":4}
 {"file":"prototypes/table-chart/table-chart.css","kind":"own-shell","count":1}
-{"file":"review-brief/ReviewBrief.tsx","kind":"raw-button","count":2}
 {"file":"sidebar/AllChatsDesigns.tsx","kind":"title-attribute","count":1}
 {"file":"sidebar/ProjectCapsDesigns.css","kind":"own-shell","count":2}
 {"file":"sidebar/ProjectCapsDesigns.tsx","kind":"raw-button","count":4}

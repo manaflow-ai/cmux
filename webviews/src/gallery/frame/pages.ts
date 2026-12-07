@@ -275,12 +275,10 @@ export async function mountDiffPage(state: DiffPageVariant, context: StageContex
           appearance: context.appearance,
           labels,
           commentsSend: state.commentsSend,
-          reviewBrief: state.reviewBrief != null,
         },
         ops: [
           "cmux.diff.comments",
           ...(state.fingerprintError ? ["cmux.diff.git.fingerprint"] : []),
-          ...(state.reviewBrief != null ? ["cmux.diff.brief"] : []),
           ...(state.summaries ? ["cmux.diff.summary", "cmux.diff.summaryCheck"] : []),
         ],
       }),
@@ -301,7 +299,6 @@ export async function mountDiffPage(state: DiffPageVariant, context: StageContex
         if (state.fingerprintError) throw new HostError(state.fingerprintError.code, state.fingerprintError.message);
         return { fingerprint: hash(patch) };
       },
-      "cmux.diff.brief": () => state.reviewBrief,
       "cmux.diff.summaryCheck": () =>
         state.summaries && "refused" in state.summaries
           ? { ready: false, reason: state.summaries.refused }

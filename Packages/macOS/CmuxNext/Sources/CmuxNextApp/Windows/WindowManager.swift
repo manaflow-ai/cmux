@@ -110,7 +110,7 @@ final class WindowManager {
     private var contentWaiters: [String: [(workspaceID: String, body: () -> Void)]] = [:] // one-shot waiters per window id
     var incognitoSession: BrowserProfileID? // off-the-record browser profile while any incognito window is open
     var incognitoSpaces: [String: ProfileID] = [:] // window id -> space, deleted with its window
-    let incognitoSpaceMarks = IncognitoSpaceMarks()
+    let incognitoSpaceMarks = IncognitoSpaceMarks(), spaceInstances = SpaceInstances() // and separate windows' spaces (`WindowManager+SharedSpaces`)
     lazy var incognitoLedger = IncognitoWorkspaceLedger.forApplication(bundleIdentifier: Bundle.main.bundleIdentifier)
     var pendingEphemeralWindows: [String] = [] // incognito windows awaiting their ephemeral workspace
     lazy var agentIncognito = AgentIncognitoSessions(offTheRecord: services.browserStores.offTheRecord) { [weak self] in await self?.closeAgentWorkspace($0) }
@@ -343,7 +343,7 @@ final class WindowManager {
             return try await windowState.load(timeout: deadline)
         }
         switch await read.run(waitUntilReady: { try await daemon.waitForReadySnapshot() }, load) {
-        case .loaded(let saved): return saved
+        case .loaded(let saved): spaceInstances.load(saved.spaceInstances); return saved // separate windows' spaces before any window lists them
         case .unread(let error):
             daemon.logger.error("saved windows unread, kept unwritten: \(String(describing: error), privacy: .public)")
             return nil

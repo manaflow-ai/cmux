@@ -53,6 +53,12 @@ constexpr ContentType kContentTypes[] = {
     {"backgroundSync", CEF_CONTENT_SETTING_TYPE_BACKGROUND_SYNC},
     {"autoPictureInPicture", CEF_CONTENT_SETTING_TYPE_AUTO_PICTURE_IN_PICTURE},
     {"thirdPartySignIn", CEF_CONTENT_SETTING_TYPE_FEDERATED_IDENTITY_API},
+#if defined(CEF_API_VERSION_14500) && CEF_API_ADDED(14500)
+    {"localNetwork", CEF_CONTENT_SETTING_TYPE_LOCAL_NETWORK},
+    {"loopbackNetwork", CEF_CONTENT_SETTING_TYPE_LOOPBACK_NETWORK},
+#elif defined(CEF_API_VERSION_13600) && CEF_API_ADDED(13600)
+    {"localNetwork", CEF_CONTENT_SETTING_TYPE_LOCAL_NETWORK_ACCESS},
+#endif
 };
 
 bool LookupType(const char* name, cef_content_setting_types_t* out) {
