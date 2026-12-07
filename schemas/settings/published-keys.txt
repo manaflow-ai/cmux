@@ -447,6 +447,7 @@ cloud.autoCloud
 cloud.backend
 cloud.defaultImage
 cloud.defaultMachineSize
+cloud.githubAuthMode
 cloud.newWorkspaceFolder
 cloud.newWorkspacesInCloud
 cloud.turnCheckpoints
@@ -1029,6 +1030,7 @@ ui.animations.sidebar
 ui.animations.tabs
 ui.animations.web
 ui.calm
+ui.haptics.dragReorder
 ui.paneAnimations
 ui.reducedBackgrounds
 updates.automatic

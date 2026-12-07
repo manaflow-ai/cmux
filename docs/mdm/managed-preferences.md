@@ -368,6 +368,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `ui.animations.indicators` | boolean | `true` |  | Animate Spinners and Progress. Spinners turn, status dots pulse and attention flashes blink. |
 | `ui.animations.feedback` | boolean | `true` |  | Animate Highlights and Colors. Hover, press, focus and theme color changes ease in. |
 | `ui.animations.web` | boolean | `true` |  | Animate cmux Web Pages. Animations in cmux's own pages, such as chats and New Tab. Websites are unchanged. |
+| `ui.haptics.dragReorder` | boolean | `true` |  | Drag-to-Reorder Haptics. Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings > Trackpad. |
 | `appearance.surfaces.sidebar.color` | string |  |  | Sidebar Color |
 | `appearance.surfaces.sidebar.opacity` | real |  | 0 to 1 | Sidebar Opacity |
 | `appearance.surfaces.tabBar.color` | string |  |  | Tab Bar Color |

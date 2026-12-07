@@ -8,7 +8,7 @@ import CmuxNextDesignTokens
 extension GlassMenu {
     /// Applies `look` to the panel and its rows (the rows read it as they load).
     func applyLook(_ look: MenuLook) {
-        let radius = look.cornerRadius ?? GlassMenuMaterial.cornerRadius
+        let radius = look.cornerRadius ?? GlassMenuMaterial.menuCornerRadius
         surface.cornerRadius = radius
         if let host = panel.contentView as? PopupHostView {
             host.cornerRadius = radius

@@ -40,15 +40,25 @@ import { useHarnessUpdates } from "./harnessUpdateList";
 import { HarnessUpdatesSection, HarnessUpdateButton } from "./HarnessUpdates";
 import { CHAT_COLUMN, MODEL_PICKER_MIN_HEIGHT, type ModelPickerProps } from "./modelPickerLayout";
 import { curatedSections, modelSections } from "./modelSections";
-import { ModelSearchIndex } from "./modelSearch";
+import { ModelSearchIndex, FUZZY_TIER, type SearchOptions } from "./modelSearch";
 import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
-import { effortWords, modelEffort, parseQuery, settledWords, type ParsedQuery } from "./modelQuery";
+import {
+  effortWords,
+  parseQuery,
+  settledWords,
+  type ParsedQuery,
+  landedEffort,
+  landedFast,
+  modelWordTable,
+  modelWords,
+  queryWords,
+} from "./modelQuery";
 import { matchStrength, newestFirst, newestFirstBySection, newestFirstInPlaces } from "./modelRank";
 import { groupVariants } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 import { relevantModelSections } from "./relevantModels";
-import { type QuickFamily, type QuickModel, familyTabs, leadRoute } from "./quickModelMenuModel";
+import { type QuickFamily, type QuickModel, familyTabs, leadRoute, isAntigravityRoute } from "./quickModelMenuModel";
 import { QuickModelColumns } from "./QuickModelColumns";
 import { EffortPicker } from "./EffortPicker";
 import { PickerChoiceGroup } from "./PickerChoiceGroup";
@@ -241,13 +251,24 @@ function choicesFor(entry: HarnessChoice | undefined, lang?: string): ModelChoic
 /// The search index of `entries`' models, each with its harness, in rail order: the compact menu's
 /// before its kept index is made (a `/model` command before the picker opened). An index made here
 /// reuses the last one's prepared fields.
-function modelIndex(entries: readonly HarnessChoice[], lang?: string): ModelSearchIndex<ModelChoice, HarnessChoice> {
+function modelIndex(
+  entries: readonly HarnessChoice[],
+  lang: string | undefined,
+  options: SearchOptions<ModelChoice, HarnessChoice>,
+): ModelSearchIndex<ModelChoice, HarnessChoice> {
   return new ModelSearchIndex(
     entries,
     (entry) => choicesFor(entry, lang),
     (entry) => entry.name,
+    options,
   );
 }
+
+/// The modes a harness offers that a query can name: acpmux's own Claude Code backend offers Ultracode
+/// (modelPickerModel.ts CLAUDE_STDIO_KIND).
+const ULTRACODE: readonly string[] = ["ultracode"];
+const NO_MODES: readonly string[] = [];
+const harnessModes = (entry: HarnessChoice) => (entry.kind === CLAUDE_STDIO_KIND ? ULTRACODE : NO_MODES);
 
 /// A model as a row of compact-menu tab `family`, with its providers' rows if several.
 function quickRow(family: string, model: ModelChoice): QuickModel {
@@ -965,7 +986,18 @@ export function ModelPicker(given: ModelPickerProps) {
     () => (modelsNeeded ? effortWords(harnesses.flatMap((entry) => entry.models)) : new Set<string>()),
     [harnesses, modelsNeeded],
   );
-  const parsed = useMemo(() => parseQuery(query, vocabulary), [query, vocabulary]);
+  // The words besides model names, and each model's other names: built in, plus the delivered catalog's.
+  const searchWords = props.searchWords;
+  const spellings = useMemo(() => queryWords(searchWords), [searchWords]);
+  const searchOptions = useMemo((): SearchOptions<ModelChoice, HarnessChoice> => {
+    const table = modelWordTable(searchWords);
+    return {
+      words: (model) => modelWords(table, model),
+      modes: harnessModes,
+      own: (entry) => entry.ids.includes(harness ?? ""),
+    };
+  }, [searchWords, harness]);
+  const parsed = useMemo(() => parseQuery(query, vocabulary, spellings), [query, vocabulary, spellings]);
   // Switch Model's keys (Ctrl-Cmd-M by default) after the chip's tooltip.
   const switchModelShortcut = useShortcut(SHORTCUT_ACTIONS.switchModel);
   const searching = query.trim() !== "";
@@ -982,8 +1014,9 @@ export function ModelPicker(given: ModelPickerProps) {
       harnesses.filter((entry) => entry.pickable && !blockedProfile(entry) && !missingHere(entry) && offered(entry)),
       (entry) => choicesFor(entry, lang),
       (entry) => entry.name,
+      searchOptions,
     );
-  }, [modelsNeeded, harnesses, missingHere, offered, lang]);
+  }, [modelsNeeded, harnesses, missingHere, offered, lang, searchOptions]);
   const owners = useMemo(() => {
     const owner = new Map<ModelChoice, HarnessChoice>();
     if (!modelsNeeded) return owner;
@@ -1305,9 +1338,13 @@ export function ModelPicker(given: ModelPickerProps) {
     // model keeps the chat's nearest level and its Fast where supported (#48444: model, reasoning and Fast
     // are independent; Codex resets its level on a switch).
     const carries = !searching && !(model.id === props.model && owner.ids.includes(harness ?? ""));
-    const effort = searching ? modelEffort(model, parsed.effort) : carries ? carriedEffort(model) : undefined;
+    const effort = searching
+      ? landedEffort(model, parsed, harnessModes(owner).includes(parsed.mode ?? ""))
+      : carries
+        ? carriedEffort(model)
+        : undefined;
     const fast = searching
-      ? parsed.fast
+      ? landedFast(model, parsed)
       : carries && model.fast && fastMode !== undefined && fastModeIsOn(fastMode)
         ? true
         : undefined;
@@ -1363,18 +1400,28 @@ export function ModelPicker(given: ModelPickerProps) {
       quickSearchable,
       (entry) => choicesFor(entry, lang),
       (entry) => entry.name,
+      searchOptions,
     );
-  }, [modelsNeeded, hasQuickMenu, quickSearchable, lang]);
+  }, [modelsNeeded, hasQuickMenu, quickSearchable, lang, searchOptions]);
   // One answer per typed text while what it reads stays the same: the menu asks again on each of its
   // renders (its row count reads `find("")`), and the same text is the same rows. A query handed in
   // already parsed (a typed /model command) is searched as given.
   const quickSearch = useMemo(() => {
     const kept = new Map<string, QuickModel[]>();
+    // Legacy Gemini CLI beside a working Antigravity (the Antigravity tab's preferred route, `leadRoute`)
+    // lists after the ready harnesses, as one a pick signs in first: its sign-in reads unknown until its
+    // own probe fails, and a start on it then fails (2026-12-06, a new profile: "neon xhigh" started a
+    // signed-out Gemini CLI chat while Antigravity still listed only "default"). A chat that runs on
+    // Gemini CLI keeps its place, as `leadRoute` keeps it.
+    const antigravityWorks = quickSearchable.some((entry) => isAntigravityRoute(entry.id) && !needsSetup(entry));
+    const behindAntigravity = (entry: HarnessChoice) =>
+      antigravityWorks && entry.id === "gemini" && !entry.ids.includes(harness ?? "");
     const search = (typed: ParsedQuery): QuickModel[] => {
-      // Harnesses set up here first, then those a pick signs in first.
-      const rank = (entry: HarnessChoice) => (needsSetup(entry) ? 1 : 0);
+      // Harnesses set up here first, then those a pick signs in first, then legacy Gemini CLI beside a
+      // working Antigravity (`behindAntigravity`).
+      const rank = (entry: HarnessChoice) => (needsSetup(entry) || behindAntigravity(entry) ? 1 : 0);
       // A search before the picker ever opened (a typed /model command) has no kept index and makes one.
-      const index = quickIndex ?? modelIndex(quickSearchable, lang);
+      const index = quickIndex ?? modelIndex(quickSearchable, lang, searchOptions);
       const found = index.findInOrder(typed);
       // The words the matches were found by: all of them, unless none fit and an effort still being
       // typed waited.
@@ -1401,10 +1448,13 @@ export function ModelPicker(given: ModelPickerProps) {
         const model = groupOf.get(match) ?? match;
         if (seen.has(model)) return [];
         seen.add(model);
-        const effort = modelEffort(model, typed.effort);
+        const effort = landedEffort(model, typed, index.offersMode(at, typed));
+        const fast = landedFast(model, typed);
+        // Placed as the index places the harness (ModelSearchIndex.find), by the words the matches were found by.
+        const tier = index.tier(at, words === typed.words ? typed : { ...typed, words }) + (index.holdsWords(at, text) ? 0 : FUZZY_TIER);
         // The menu heads each harness's matches with its name; one a pick signs in first says so.
         const setup = signInNoteFor(entry);
-        const hint = [model.provider, effort, typed.fast ? fastText : undefined, setup].filter(Boolean).join(" · ");
+        const hint = [model.provider, effort, fast ? fastText : undefined, setup].filter(Boolean).join(" · ");
         const row = quickRow(entry.id, model);
         return [
           {
@@ -1414,7 +1464,8 @@ export function ModelPicker(given: ModelPickerProps) {
             ...(rank(entry) > 0 ? { rank: rank(entry) } : {}),
             ...(setup ? { setupNote: setup } : {}),
             ...(effort ? { effort } : {}),
-            ...(typed.fast ? { fast: true } : {}),
+            ...(fast ? { fast } : {}),
+            ...(tier > 0 ? { tier } : {}),
             // As the full picker ranks (ModelSearchIndex.find): a match only by letters in order or
             // a typo comes after every match that holds the typed words.
             match: index.holdsWords(at, text) ? matchStrength(model.name, words) : 4,
@@ -1437,7 +1488,7 @@ export function ModelPicker(given: ModelPickerProps) {
       if (!rows) {
         // Counted for tests: one search per typed text, not one per menu render.
         acpmuxPerf.render("modelPicker:quickSearch");
-        rows = search(parseQuery(text, vocabulary));
+        rows = search(parseQuery(text, vocabulary, spellings));
         if (kept.size >= 64) kept.delete(kept.keys().next().value!);
         kept.set(text, rows);
       }
@@ -1445,6 +1496,8 @@ export function ModelPicker(given: ModelPickerProps) {
     };
   }, [
     vocabulary,
+    spellings,
+    searchOptions,
     needsSetup,
     quickIndex,
     quickSearchable,
@@ -1672,11 +1725,18 @@ export function ModelPicker(given: ModelPickerProps) {
   };
   useEffect(() =>
     registerModelCommand((text) => {
-      const typed = parseQuery(text, effortWords(harnesses.flatMap((entry) => entry.models)));
-      if (!typed.effort && !typed.fast) return undefined;
+      const typed = parseQuery(text, effortWords(harnesses.flatMap((entry) => entry.models)), spellings);
+      if (!typed.effort && !typed.mode && !typed.fast) return undefined;
       // A submitted command must match every word, including the last.
+      // A command lands exactly what it names: the search lists a model that lacks the level at its
+      // nearest one, which a command does not take.
+      const named = typed.mode ?? typed.effort;
       const candidates = quickSearch(text, { ...typed, typing: undefined }).filter(
-        (row) => !row.disabled && !row.setupNote,
+        (row) =>
+          !row.disabled &&
+          !row.setupNote &&
+          (!named || row.effort?.toLowerCase() === named) &&
+          (!typed.fast || row.fast === true),
       );
       const currentRoute = candidates.filter((row) => row.family === current?.id);
       const matches = currentRoute.length ? currentRoute : candidates;
@@ -2636,8 +2696,11 @@ export function ModelPicker(given: ModelPickerProps) {
                           showMark={starredView || searching}
                           mark={owner?.mark ?? owner?.id}
                           combo={
-                            searching && (parsed.effort || parsed.fast)
-                              ? [modelEffort(model, parsed.effort), parsed.fast ? fastText : undefined]
+                            searching && (parsed.effort || parsed.mode || parsed.fast)
+                              ? [
+                                  landedEffort(model, parsed, !!owner && harnessModes(owner).includes(parsed.mode ?? "")),
+                                  landedFast(model, parsed) ? fastText : undefined,
+                                ]
                                   .filter(Boolean)
                                   .join(" · ")
                               : undefined

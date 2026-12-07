@@ -41972,7 +41972,7 @@
         {
           "kind" : "string",
           "name" : "topic",
-          "required" : true
+          "required" : false
         }
       ],
       "cli" : "guiOnly",
@@ -41998,7 +41998,7 @@
         "title_table" : "Localizable"
       },
       "palette_suggested" : null,
-      "title" : "cmux Documentation…",
+      "title" : "cmux Documentation",
       "title_key" : "action.help.documentation",
       "title_table" : "ActionCatalog"
     },
