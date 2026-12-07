@@ -126,6 +126,11 @@ def summary(replies: list, at_frame: bool = False) -> dict:
     terminal = [r["terminal_ms"] for r in ran if isinstance(r.get("terminal_ms"), dict)]
     if terminal:
         out["terminal_ms"] = {name: (spread([t.get(name) for t in terminal]) or {}).get("p50") for name in terminal[0]}
+    chat = [r["chat_ms"] for r in ran if isinstance(r.get("chat_ms"), dict)]
+    if chat:
+        marks = {name: (spread([c.get(name) for c in chat]) or {}).get("p50") for name in chat[0]}
+        out["chat_ms"] = dict(sorted(((k, v) for k, v in marks.items() if v is not None), key=lambda item: item[1]))
+        out["chat_engines"] = sorted({str(r.get("chat_engine")) for r in ran if r.get("chat_engine")})
     spans: dict = {}
     for r in ran:
         for span in r.get("spans") or []:
@@ -200,6 +205,18 @@ class Driver:
             params["content"] = content
         return self.arm.call("debug.action_stages", params, timeout=60)
 
+    def chat_stage(self) -> dict:
+        """A new agent chat tab, with the app's own chat-open trace around it (`debug.chat_open_trace`: the page's
+        steps from its window to its first paint), so the row says where the time to a ready chat goes: `chat_ms`."""
+        armed = self.arm.call("debug.chat_open_trace", {"action": "arm"}, timeout=20).get("armed") is True
+        reply = self.stage("new_chat_tab", "tab", run="new.agentChat.tab")
+        if armed:
+            trace = self.arm.call("debug.chat_open_trace", {"action": "finish"}, timeout=20)
+            if isinstance(reply, dict) and isinstance(trace.get("marks_ms"), dict):
+                reply["chat_ms"] = trace["marks_ms"]
+                reply["chat_engine"] = trace.get("engine")
+        return reply
+
     def row(self, name: str, body, rounds: int | None = None, before=None, after=None, at_frame: bool = False):
         """`body()` (one staged run) `rounds` times, each between `before()` and `after()` (plain actions)."""
         replies, misses = [], 0
@@ -240,7 +257,7 @@ class Driver:
         time.sleep(0.5)
         row("new_browser_tab", lambda: stage("new_browser_tab", "tab", run="openBrowser", url=arm.pages.url()), after=lambda: act("closeTab"))
         if arm.report["agents"].get("chats"):
-            row("new_chat_tab", lambda: stage("new_chat_tab", "tab", run="new.agentChat.tab"), after=lambda: act("closeTab"))
+            row("new_chat_tab", lambda: self.chat_stage(), after=lambda: act("closeTab"))
         # Panes.
         row("split_right", lambda: stage("split_right", "pane_added", key=("d", "command")), after=lambda: act("closePane"))
         row("split_down", lambda: stage("split_down", "pane_added", key=("d", "command", "shift")), after=lambda: act("closePane"))

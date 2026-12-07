@@ -99,6 +99,12 @@ class Summary(unittest.TestCase):
         self.assertFalse(stages.summary(rounds)["target"]["ok"])
         self.assertTrue(stages.summary(rounds, at_frame=True)["target"]["ok"])
 
+    def test_a_chat_row_keeps_the_page_steps_in_the_order_they_ran(self):
+        row = stages.summary([dict(reply(), chat_ms={"page_painted": 610.0, "pane_made": 4.0, "committed": 220.0, "hold_end": None},
+                                   chat_engine="chromium")] * 2)
+        self.assertEqual(list(row["chat_ms"].items()), [("pane_made", 4.0), ("committed", 220.0), ("page_painted", 610.0)])
+        self.assertEqual(row["chat_engines"], ["chromium"])
+
     def test_compare_pairs_the_rows_both_arms_ran(self):
         small = {"split_right": stages.summary([reply()]), "rename": stages.summary([{"error": "x"}])}
         large = {"split_right": stages.summary([reply(commit=90.0, chrome=100.0, frames=6)]), "rename": stages.summary([reply()])}
