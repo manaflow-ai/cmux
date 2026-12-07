@@ -57,6 +57,10 @@ use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 
+// A Claude chat's transcript past 256 MiB continues on a fresh one, with surgery's swap.
+#[path = "transcript_rollover.rs"]
+pub(crate) mod transcript_rollover;
+
 pub const SETTING_ENABLED: &str = "agents.harnessMagic.surgery.enabled";
 pub const SETTING_KEEP_TURNS: &str = "agents.harnessMagic.surgery.keepTurns";
 pub const SETTING_MIN_CHARS: &str = "agents.harnessMagic.surgery.minChars";

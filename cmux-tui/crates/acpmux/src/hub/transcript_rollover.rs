@@ -1,4 +1,4 @@
-//! Part of `Hub`; see `hub/mod.rs`. A Claude chat's transcript stays under a size bound: past
+//! Part of `Hub`; see `hub/mod.rs` (declared in `surgery.rs`, whose swap it uses). A Claude chat's transcript stays under a size bound: past
 //! [`ROLLOVER_BYTES`] (256 MiB) the chat moves to a fresh continuation transcript (Leo
 //! 2026-12-07: "wait but why is that in cmux-infra and not in cmux?").
 //!
@@ -203,7 +203,7 @@ impl Hub {
     ) -> Result<Value, RpcError> {
         let Some(bound) = bound else { return Ok(refused("off")) };
         if self.shutting_down() {
-            return Err(super::shutdown::shutting_down_error());
+            return Err(crate::hub::shutdown::shutting_down_error());
         }
         let meta = session.meta();
         let (is_claude, env) = self.harness_env(&meta).await;
