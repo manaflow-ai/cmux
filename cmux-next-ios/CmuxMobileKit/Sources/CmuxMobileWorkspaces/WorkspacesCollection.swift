@@ -1884,7 +1884,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// actions and menus act on the workspace as it is; a row's own actions read it when they run
     /// (`WorkspaceListRow`).
     nonisolated private static func keepsCell(_ before: WorkspacesListItem, _ after: WorkspacesListItem) -> Bool {
-        PerfTrial.rowLook ? before.looksLike(after) : before == after
+        before.looksLike(after)
     }
 
     struct Move: Equatable {
