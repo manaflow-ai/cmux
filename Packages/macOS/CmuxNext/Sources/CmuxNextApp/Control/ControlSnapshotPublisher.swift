@@ -40,8 +40,7 @@ final class ControlSnapshotPublisher {
     nonisolated private let topologyDirty = Atomic<Bool>(false)
     private let tracking = SingleArmedTracking() // each stale CLI read armed another one (cmuxterm-hq#6338, stack 2)
     /// Topology builds and sequence-only publishes since start (tests, debug).
-    private(set) var builds = 0
-    private(set) var sequencePublishes = 0
+    private(set) var (builds, sequencePublishes) = (0, 0)
 
     init(router: ControlRouter, services: AppServices, frames: any ControlFrameSource, notifications: NotificationCenter = .default) {
         self.router = router
@@ -52,6 +51,7 @@ final class ControlSnapshotPublisher {
 
     func start() {
         workspaceInfos.onStale = { [weak self] in self?.modelChanged() }
+        workspaceInfos.onTitlesStale { [snapshots = router.snapshots] in snapshots.markStale() } // inside the mutation: a read before the hop builds the new title
         // Read-your-writes for local state: a CLI mutation's effect on focus or selection is in the snapshot before
         // the next request is read. A work-queue frame only marks the snapshot stale; the next read builds it
         // (`ControlSnapshotStore.fresh`), once for any number of frames, and a read waiting on its barrier now.

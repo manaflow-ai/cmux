@@ -20,6 +20,7 @@ import Testing
 /// of 10 workspaces and in one of 1,000, for a change only one chat's title reads (its tab becomes a New Tab page):
 /// - the publisher's tracking does not wake (it woke once before the titles moved out: it held that title's reads);
 /// - the next publish names one workspace's chats, and visits as many workspaces at 1,000 as at 10;
+/// - the snapshot is stale inside the change, so a control read that comes before the publish builds the new title;
 /// - the published titles are what a fresh build makes.
 /// It counts builds, visits and wakes, never time: the copy itself is inside Observation and has no counter.
 @MainActor @Suite(.serialized)
@@ -85,7 +86,7 @@ struct ControlSnapshotTitlesOutsideTrackingTests {
     /// The cost of one chat's title change in a session of `count` workspaces, and of the publish after it. One
     /// synchronous stretch from the publisher's first publish to the end, so no other main-actor work is counted.
     private static func costOfOneTitleChange(workspaces count: UInt64) throws -> Cost {
-        let rig = rig(workspaces: count)
+        let rig = Self.rig(workspaces: count)
         defer { rig.publisher.stop() }
         let cache = rig.publisher.workspaceInfos
         try #require(cache.tabTitles.workspaceBuilds == Int(count), "fixture: the first publish named \(cache.tabTitles.workspaceBuilds) of \(count) workspaces' chats")
@@ -95,6 +96,8 @@ struct ControlSnapshotTitlesOutsideTrackingTests {
 
         let wakes = ObservationWakes()
         ObservationWakes.$current.withValue(wakes) { showNewTabPage(on: chat, rig) }
+        // Inside the change, before any hop: a control read now builds the snapshot instead of answering with the old title.
+        #expect(rig.router.snapshots.isStale, "one chat's title change left the snapshot fresh at \(count) workspaces: a read before the publish answers with the old title")
         let publisherWakes = wakes.bySite.filter { $0.key.hasPrefix("CmuxNextApp/ControlSnapshotPublisher.swift:") }.values.reduce(0, +)
 
         let (builds, visits) = (cache.tabTitles.workspaceBuilds, cache.workspaceVisits)
