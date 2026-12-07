@@ -23,7 +23,7 @@ const MAX_MODELS: usize = 2_000;
 const MAX_TEXT: usize = 200;
 const EFFORTS: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 /// `disabled`: the model never shows and never starts a chat; the catalog in use drops it
-/// ([`super::feed::drop_disabled`]) after the feed overlay, so the feed never brings it back.
+/// (`drop_disabled` in `catalog/mod.rs`).
 const STATUSES: &[&str] = &["preview", "deprecated", "disabled"];
 
 /// Hosts a harness's `docsUrl` may point at. Any other URL is dropped.
@@ -72,7 +72,8 @@ pub struct CatalogHarness {
     /// offer this entry's models even when the harness's own menu does not name them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runs_any_model: Option<bool>,
-    /// The public-feed rules this entry's models come from (`super::feed`).
+    /// The public-feed rules the catalog server selected this entry's models with. The daemon
+    /// reads them but does not apply them: the server's publish already did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feed: Option<HarnessFeed>,
     pub models: Vec<HarnessModel>,
