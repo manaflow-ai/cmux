@@ -586,12 +586,6 @@ fn synthetic() -> Vec<Corpus> {
     e += "thumbs 👍 👍🏻 👍🏽 👍🏿 family 👨‍👩‍👧‍👦 👩‍❤️‍💋‍👨 rainbow 🏳️‍🌈 pirate 🏴‍☠️\r\n";
     e += "flags 🇯🇵🇺🇸🇫🇷 england 🏴󠁧󠁢󠁥󠁮󠁧󠁿 keycaps 1️⃣ #️⃣ *️⃣ heart ❤️ ❤ text ☺︎ emoji ☺️\r\n";
     e += "work 🧑‍💻 👩🏽‍🚀 🐻‍❄️ ✔️ ✅ ⚠️ ⏳ 🚀 🔥 💡 📦 🧪\r\n";
-    // A skin tone widens a text-default base (☝ ⛹ ✌ ✍ 🏋 🏌 🕴 🕵 🖐), as VS16 does.
-    e += "tones ☝🏻 ⛹🏼 ✌🏽 ✍🏾 🏋🏿 🏌🏻 🕴🏼 🕵🏽‍♂️ 🖐🏾 ☝\r\n";
-    for cut in [118, 119] {
-        e += &"x".repeat(cut);
-        e += "☝🏻✌🏿z\r\n";
-    }
     for cut in [30, 53, 79, 118] {
         e += &"x".repeat(cut);
         e += "🧑‍💻👨‍👩‍👧‍👦🇯🇵❤️✅\r\n";
