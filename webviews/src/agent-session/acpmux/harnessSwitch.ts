@@ -1008,10 +1008,14 @@ export class HarnessSwitch {
       // Claude Code reports a chat on Ultracode as its effort at Extra High with its Ultracode switch on,
       // never as effort "ultracode": a held Ultracode is checked and drawn by that switch, so one already
       // on is not sent again and the drawn pick settles once the switch reports on.
+      const ultracodeWasOn =
+        isEffortOption({ id: pick.configId }) &&
+        pick.value !== ULTRACODE &&
+        offered?.find((option) => option.id === ULTRACODE)?.currentValue === "on";
       const switchId = pick.value === ULTRACODE && offered?.some((option) => option.id === ULTRACODE) ? ULTRACODE : undefined;
       const drawn = switchId ? { configId: ULTRACODE, value: "on" } : pick;
       const current = offered?.find((option) => option.id === drawn.configId)?.currentValue ?? undefined;
-      if (!switchesModel && current === drawn.value) continue;
+      if (!switchesModel && !ultracodeWasOn && current === drawn.value) continue;
       // The ticket is bound to this config pick. `heldOptionPick` may rename an effort or Fast option
       // to the opened harness's id; the native relay accepts those aliases.
       applied.push(
@@ -1023,6 +1027,7 @@ export class HarnessSwitch {
               ...(current !== undefined && { from: current }),
               value: drawn.value,
             });
+            if (ultracodeWasOn) settled.options.push({ configId: ULTRACODE, from: "on", value: "off" });
           }, pickRefused),
       );
     }
