@@ -9,7 +9,7 @@ cd "$(dirname "$0")/../.."
 args=()
 for arg in "$@"; do
   case "$arg" in
-    build=*|artifact=*|app-zip=*|sha256=*|source=*|pairs=*|rows=*|timeout=*|workspace-fill=*|streaming=*) args+=("--$arg") ;;
+    build=*|artifact=*|app-zip=*|sha256=*|source=*|pairs=*|rows=*|timeout=*|workspace-fill=*|registry-fill=*|streaming=*) args+=("--$arg") ;;
     relaunch) args+=("--relaunch") ;;
     *) printf 'Unknown argument %s\n' "$arg" >&2; exit 2 ;;
   esac
