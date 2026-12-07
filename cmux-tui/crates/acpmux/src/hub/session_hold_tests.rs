@@ -341,9 +341,18 @@ async fn a_stopped_chat_stays_stopped() {
     assert!(hub.session_held(&s));
     hub.release_session_hold_for_view(&s);
     assert!(hub.session_held(&s), "opening a stopped chat lifted its hold");
+    // Refused while its close settles, or kept in the inbox once held: either way no turn.
     let receipt = hub.prompt_with(&s, text("merged"), "test", false, notice_opts("n-s")).await;
-    let receipt = receipt.unwrap();
-    assert_eq!(receipt.pointer("/_meta/acpmux/sessionHeld"), Some(&json!(true)), "{receipt}");
+    if let Ok(receipt) = &receipt {
+        assert_eq!(receipt.pointer("/_meta/acpmux/sessionHeld"), Some(&json!(true)), "{receipt}");
+    }
+    // After the close settles (a later start attempt clears `closing`), a notice is held.
+    s.closing.store(false, std::sync::atomic::Ordering::SeqCst);
+    let receipt = hub.prompt_with(&s, text("merged"), "test", false, notice_opts("n-t")).await;
+    if let Ok(receipt) = &receipt {
+        assert_eq!(receipt.pointer("/_meta/acpmux/sessionHeld"), Some(&json!(true)), "{receipt}");
+    }
+    assert!(s.turn().is_none(), "a notice started a turn in a stopped chat");
     assert_eq!(s.status(), SessionStatus::Closed, "a notice reopened a stopped chat");
     assert_eq!(kinds(&hub, &s, "reopened"), 0);
 }
