@@ -194,7 +194,7 @@ final class TabContentCache {
     // MARK: Browsers
 
     func browser(for key: String, url: URL?, profile: BrowserProfileID? = nil, loadsAfterFrame: Bool = false) -> BrowserEntry {
-        if let entry = browsers[key] { return entry }
+        if let entry = browsers[key] ?? webKit.takeTabAhead(BrowserTabID(rawValue: key)).map({ install($0, for: key) }) { return entry } // a stand-in's page, loading since its key's turn
         let profile = profile ?? browserProfile?(key) ?? .default
         if let page = MachineBrowserPages(cache: self).page(key: key, url: url, profile: profile) { return install(page, for: key) }
         let tab = webKit.makeWebKitTab(id: BrowserTabID(rawValue: key), profile: profile, initialURL: pageRequests.staysOffThisMacLocalhost(key) ? nil : url, loadsAfter: loadsAfterFrame ? afterFrame : nil)
@@ -225,7 +225,7 @@ final class TabContentCache {
            !pendingBrowsers.contains(key), let page = ChromiumNewTabNow(cache: self).page(tab, url: url) { return tracked(install(page, for: key), tab) }
         // Cold Chromium or WebKit stand-ins defer page creation until after the key's frame commits.
         if isStandIn, framedStandIns.insert(key).inserted, pendingBrowsers.insert(key).inserted {
-            afterFrame { [weak self] in if self?.pendingBrowsers.remove(key) != nil { self?.onBrowserReady?(key) } }
+            if tab.browserEngine != BrowserEngineTag.cef.rawValue, let url, MachineBrowserRecord(url: url) == nil, !pageRequests.staysOffThisMacLocalhost(key) { webKit.makeTabAhead(id: BrowserTabID(rawValue: key), profile: browserProfile?(key) ?? .default, url: url) }; afterFrame { [weak self] in if self?.pendingBrowsers.remove(key) != nil { self?.onBrowserReady?(key) } } // a WebKit page loads from this turn; the pane takes it after the frame
             return nil
         }
         if !browserTabs.wasOpenedHere(tab) {
@@ -445,7 +445,7 @@ final class TabContentCache {
         if displacing { pageRequests.services?.tabMirrors.remove(key) }
         if let owner = ledger.remove(key), displacing { presenters[owner]?.value?.surfaceWasDisplaced(key) }
         applyLifecycle(lifecycle.send(.removed(key)))
-        pendingMounts[key] = nil; framedStandIns.remove(key); pendingBrowsers.remove(key); standInTerminals.forget(key)
+        pendingMounts[key] = nil; framedStandIns.remove(key); pendingBrowsers.remove(key); standInTerminals.forget(key); webKit.takeTabAhead(BrowserTabID(rawValue: key))?.close()
         if displacing { pageFrames?.remove(key); cardPictures?.remove(key); terminalCards.forget(key) } // a closed tab's last pictures go with it
         hibernation?.forget(key)
         agentMarks.forget(key)
