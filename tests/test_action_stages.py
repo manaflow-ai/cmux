@@ -12,6 +12,7 @@ import os, sys, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "cmux-next"))
 import action_stages as stages  # noqa: E402
+import large_session_lane_stages as lane  # noqa: E402
 
 
 def reply(local_in_turn=True, wait=1.0, frames=1, missing=(), **ms):
@@ -77,6 +78,15 @@ class Summary(unittest.TestCase):
         row = stages.summary([dict(reply(), stand_in_at_chrome="launch_image"), reply()])
         self.assertEqual(row["stand_ins"], ["chrome:launch_image"])
         self.assertIn("a picture stood in", row["target"]["why"][-1])
+
+    def test_the_lane_passes_only_when_every_row_of_every_phase_met_the_target(self):
+        good, late = stages.summary([reply()]), stages.summary([reply(commit=64.0, chrome=80.0, frames=5)])
+        self.assertTrue(lane.chrome_next_frame({"quiet": {"split_right": good}, "streaming": {"split_right": good}}))
+        phases = {"quiet": {"split_right": good}, "streaming": {"split_right": late, "rename": stages.summary([{"error": "x"}])}}
+        self.assertFalse(lane.chrome_next_frame(phases))
+        self.assertEqual(len(lane.misses(phases)), 2)
+        self.assertIn("streaming split_right: the action's own turn took 64 ms", lane.misses(phases)[0])
+        self.assertIsNone(lane.chrome_next_frame({"quiet": {"error": "this build has no debug.action_stages"}}))
 
     def test_compare_pairs_the_rows_both_arms_ran(self):
         small = {"split_right": stages.summary([reply()]), "rename": stages.summary([{"error": "x"}])}
