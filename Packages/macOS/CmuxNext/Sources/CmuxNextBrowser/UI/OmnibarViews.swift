@@ -228,7 +228,7 @@ final class OmnibarPillView: NSView {
     /// `fade`: how the ring shows on a hover change (`ChromeHover.fade`); a
     /// state change (editing, card) eases. The fill eases in and out
     /// (`ChromeHover.paint`).
-    private func refresh(animated: Bool, fade: MotionFade? = .hover) {
+    func refresh(animated: Bool, fade: MotionFade? = .hover) {
         let ring = state == .editing ? OmnibarStyle.ringWidth : 0
         let glassy = drawsGlass && state != .card
         glass?.isHidden = !glassy
@@ -250,10 +250,22 @@ final class OmnibarPillView: NSView {
                     case .editing: .clear
                     case .card: OmnibarStyle.cardFill
                     }
+                } else if look.backgroundOpacity == 0 {
+                    // Bare / borderless flat bar: transparent on the New Tab page, active-tab fill on browser pages,
+                    // elevated fill while editing, and card fill when the suggestion dropdown is open.
+                    fill = switch state {
+                    case .idle:
+                        if isInNewTabRow {
+                            (isHovering && DesignSettings.shared.showsHoverFills) ? Palette.hoverFill : .clear
+                        } else {
+                            (isHovering && DesignSettings.shared.showsHoverFills) ? Palette.pressedFill : (tabFill ?? Palette.selectionFill)
+                        }
+                    case .editing: Palette.elevatedBackground
+                    case .card: OmnibarStyle.cardFill
+                    }
                 } else {
-                    // The flat fill (`AddressBarSurface`): a tonal step over the
-                    // toolbar that keeps a see-through window's transparency.
-                    fill = state == .idle ? (isHovering || look.backgroundOpacity > 0 ? nil : tabFill) ?? OmnibarStyle.barFill(barState, coverage: look.backgroundOpacity) : OmnibarStyle.cardFill
+                    // Explicit opaque coverage (`browser.omnibar.backgroundOpacity > 0`).
+                    fill = state == .idle ? OmnibarStyle.barFill(barState, coverage: look.backgroundOpacity) : OmnibarStyle.cardFill
                 }
                 // The backing layer takes no implicit action, so the fill
                 // fades with an explicit animation: it eases between rest,
