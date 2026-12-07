@@ -89,4 +89,62 @@ extension LargeSessionObservationTests {
         #expect(listWalk == 0, "one chat's change walked \(listWalk) listed workspaces of \(count)")
         #expect(mapped == 1, "one chat's change mapped \(mapped) workspaces")
     }
+
+    /// One workspace's state set in the live tree is what a write of the whole tree with that state gives: the same
+    /// value, `statesRevision` for a plain state and `shapeRevision` when the workspace starts or stops needing the
+    /// person, and nothing for the same state or while the tree is off.
+    @Test func settingOneAgentStateMatchesAWriteOfTheTree() {
+        let a = SidebarWorkspaceID("a"), b = SidebarWorkspaceID("b")
+        let tree = SidebarSessionTree(defaults: UserDefaults(suiteName: "tree-state-\(UUID().uuidString)")!, showsStarted: true)
+        tree.setAgentState(.running, for: a)
+        #expect(tree.state == nil, "a state written into a tree that is off")
+        tree.state = SidebarSessionTreeState(parents: [b: a], states: [a: .running, b: .idle])
+        var (shape, states) = (tree.shapeRevision, tree.statesRevision)
+
+        tree.setAgentState(.idle, for: a)
+        #expect(tree.state == SidebarSessionTreeState(parents: [b: a], states: [a: .idle, b: .idle]))
+        #expect((tree.shapeRevision, tree.statesRevision) == (shape, states + 1))
+        (shape, states) = (tree.shapeRevision, tree.statesRevision)
+
+        tree.setAgentState(.idle, for: a)
+        #expect((tree.shapeRevision, tree.statesRevision) == (shape, states), "the same state moved a revision")
+
+        tree.setAgentState(.blocked, for: b)
+        #expect(tree.state == SidebarSessionTreeState(parents: [b: a], states: [a: .idle, b: .blocked]))
+        #expect(tree.state?.needsPerson == [b])
+        #expect((tree.shapeRevision, tree.statesRevision) == (shape + 1, states), "starting to need the person is a shape change")
+        (shape, states) = (tree.shapeRevision, tree.statesRevision)
+
+        tree.setAgentState(nil, for: b)
+        #expect(tree.state == SidebarSessionTreeState(parents: [b: a], states: [a: .idle]))
+        #expect(tree.state?.needsPerson == [])
+        #expect((tree.shapeRevision, tree.statesRevision) == (shape + 1, states))
+    }
+
+    /// The lane store tells a state watcher of the one session whose state changed, for a single write and a write
+    /// of the whole map, and not of a step; `ties` is the links without the state.
+    @Test func laneStoreTellsStateWatchersOfTheChangedSession() {
+        let lanes = AgentLaneStore()
+        var told: [String] = []
+        let watcher = lanes.watchStates { told.append($0) }
+        lanes.set("one", Self.treeLane("one", .working))
+        lanes.set("two", Self.treeLane("two", .idle))
+        #expect(told == ["one", "two"])
+        #expect(lanes.ties("one") != nil && lanes.ties("one") == lanes.ties("two"), "ties differ by the state alone")
+        told = []
+        lanes.set("one", AgentActivityLane(id: "one", name: "one", title: "one", peer: nil, parent: nil, state: .working,
+                                           since: nil, error: nil, step: "reading"))
+        #expect(told.isEmpty, "a step of a session's output told the state watchers")
+        lanes.set("one", Self.treeLane("one", .input))
+        #expect(told == ["one"])
+        #expect(lanes.state(of: "one") == .input)
+        #expect(lanes.ties("one")?.state == .idle)
+        told = []
+        lanes.lanes = ["two": Self.treeLane("two", .working), "three": Self.treeLane("three", .idle)]
+        #expect(Set(told) == ["one", "two", "three"])
+        told = []
+        lanes.removeStateWatcher(watcher)
+        lanes.set("two", nil)
+        #expect(told.isEmpty)
+    }
 }
