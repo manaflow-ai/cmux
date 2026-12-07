@@ -157,8 +157,8 @@ pub(crate) fn prepare_in_background() {
 /// First on a holder's command line: room for the status the holder
 /// writes there (`cmux_holder::STATUS_FLAG`), so `ps` says whether cmux
 /// uses it now, by which pid, and that ending it closes its terminals. Its
-/// `--owner` mark names only the daemon that started it: on 2026-12-06 an
-/// agent took a live holder for an orphan by that mark and killed it.
+/// `--owner` mark names only the daemon that started it, so after a daemon
+/// restart that mark alone reads as an orphan.
 fn status_args() -> [String; 2] {
     [cmux_holder::STATUS_FLAG.to_owned(), cmux_holder::reserved_status()]
 }

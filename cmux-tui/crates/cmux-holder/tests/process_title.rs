@@ -1,14 +1,11 @@
 //! What `ps` shows for a holder says whether cmux uses it now.
 //!
-//! 2026-12-06 23:52 PT: a live holder (434 shells, every terminal of the
-//! person's cmux) showed `ps` only `cmux-holder --socket ... --owner
-//! com.cmuxterm.app.nightly:-@1210`, with parent pid 1 and an age of 44 h.
-//! `@1210` was the daemon that started it; the daemon serving it then had
-//! another pid. An agent read that line as "an orphaned holder that leaks
-//! PTYs" and killed it and every shell under it. So the line must say, while
-//! a daemon is linked, that it is in use, by which pid, how many terminals
-//! it keeps open, and that ending it closes them; and while no daemon is
-//! linked, that it waits for cmux and ends its terminals by itself.
+//! A holder's `--owner` mark names only the daemon that started it; after
+//! a daemon restart its parent is launchd and that pid is gone, so the line
+//! alone reads as an orphan. The holder must say, while a daemon is
+//! linked, that it is in use, by which pid, how many terminals it keeps
+//! open, and that ending it closes them; while no daemon is linked, that it
+//! waits for cmux and ends its terminals by itself.
 
 #![cfg(any(target_vendor = "apple", target_os = "linux"))]
 
@@ -52,8 +49,7 @@ fn ps_command_with(pid: u32, needle: &str) -> String {
     }
 }
 
-/// Round trip one PING: the holder ran the turn that linked this daemon,
-/// so it wrote its title.
+/// Round trip one PING: the holder read every frame sent before it.
 fn sync(client: &mut HolderClient, nonce: u64) {
     client.ping(nonce).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -102,7 +98,9 @@ fn ps_says_a_linked_holder_is_in_use_and_by_which_daemon() {
     client.spawn(1, &request).unwrap();
     sync(&mut client, 1);
 
-    let linked = ps_command(pid);
+    // The holder answers the PING before the end of the turn that writes
+    // its title: wait for the title.
+    let linked = ps_command_with(pid, "1 open terminal");
     let daemon = format!("cmux pid {}", std::process::id());
     assert!(linked.contains("--status in use"), "a linked holder says it is in use: {linked:?}");
     assert!(linked.contains(&daemon), "it names the daemon linked now ({daemon}): {linked:?}");
@@ -140,7 +138,7 @@ fn a_holder_without_the_slot_keeps_its_command_line() {
 
 /// A SIGTERM from anyone but launchd leaves a linked holder and its
 /// terminals running, and the holder writes who sent it beside its token
-/// file (`holder-signals.log`). On 2026-12-06 nothing recorded the sender.
+/// file (`holder-signals.log`).
 #[test]
 fn a_refused_sigterm_is_logged_with_its_sender() {
     let dir = support::unique_dir("cmps");
@@ -188,7 +186,7 @@ fn a_refused_sigterm_is_logged_with_its_sender() {
         text.contains(&format!("refused SIGTERM from pid {me} (")),
         "the sender is named: {text:?}"
     );
-    assert!(text.contains("1 terminals open"), "{text:?}");
+    assert!(text.contains("; 1 open terminal;"), "{text:?}");
     assert!(text.contains(&format!("linked cmux pid {me}")), "{text:?}");
     assert!(ps_command(pid).contains("in use"), "the holder still runs");
 

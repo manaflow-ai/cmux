@@ -92,6 +92,17 @@ class MatchTests(unittest.TestCase):
         reused = table((30, 1, "/usr/bin/python3 other.py"))
         self.assertEqual(self.matched(reused, teardown), [])
 
+    def test_a_holder_stays_found_when_its_status_changes(self):
+        # A holder rewrites its `--status` in place: `in use` while the daemon is linked, `waiting for cmux` after.
+        teardown = self.teardown()
+        linked = "cmux-holder --status in use: 2 open terminals of cmux pid 11; ending this closes them    --socket /tmp/cmux-hd-501/ab.sock"
+        waiting = "cmux-holder --status waiting for cmux: 2 open terminals; ends them by itself       --socket /tmp/cmux-hd-501/ab.sock"
+        self.assertEqual(self.matched(table((11, 1, f"{APP}{TUI}"), (30, 11, linked), (31, 30, "-zsh")), teardown),
+                         [11, 30, 31])
+        self.assertEqual(self.matched(table((30, 1, waiting), (31, 30, "-zsh")), teardown), [30, 31])
+        # Another program with the same pid and start is still not the holder.
+        self.assertEqual(self.matched(table((30, 1, "/usr/bin/python3 other.py")), teardown), [])
+
     def test_a_reused_pid_with_the_same_command_is_another_process(self):
         # A shell of the tag exits; another login shell (the person's cmux, another agent's build) gets its pid.
         teardown = self.teardown()

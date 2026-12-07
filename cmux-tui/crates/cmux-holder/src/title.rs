@@ -2,12 +2,11 @@
 //!
 //! A holder outlives every daemon (its parent is launchd once its first
 //! daemon is gone) and its `--owner` mark names the daemon that started
-//! it, which a later daemon replaces. On 2026-12-06 an agent short of PTYs
-//! read such a line (`--owner ...@1210`, parent 1, 44 h old) as a leaked,
-//! orphaned holder and killed it with its 434 shells: every terminal of the
-//! person's cmux, served by a live daemon all along. So the holder says in
-//! its own command line, while it runs, whether a daemon uses it now (and
-//! which), how many terminals it keeps open, and that ending it closes them.
+//! it, which a later daemon replaces. Read alone, such a line looks like a
+//! leaked, orphaned holder, and ending one ends every terminal of its
+//! session. So the holder says in its own command line, while it runs,
+//! whether a daemon uses it now (and which), how many terminals it keeps
+//! open, and that ending it closes them.
 //!
 //! The daemon reserves the room: [`STATUS_FLAG`] and [`reserved_status`]
 //! (spaces) first on the holder's command line. The holder overwrites that
@@ -66,9 +65,10 @@ pub(crate) struct Title {
 
 impl Title {
     /// Find the value after [`STATUS_FLAG`] in this process's arguments.
-    /// Call before any thread exists; the holder is single-threaded.
+    /// Only the holder's loop writes them; nothing else in the process
+    /// reads or writes its argument area after startup.
     pub(crate) fn find() -> Self {
-        // SAFETY: the holder is single-threaded; see `os_slot`.
+        // SAFETY: nothing else reads or writes the argument area; see `os_slot`.
         Self { slot: unsafe { os_slot() }, shown: None }
     }
 
@@ -98,7 +98,7 @@ impl Title {
 ///
 /// # Safety
 ///
-/// No other thread may read or write the process's arguments meanwhile.
+/// No other code may read or write the process's argument area meanwhile.
 #[cfg(target_vendor = "apple")]
 unsafe fn os_slot() -> Option<(usize, usize)> {
     // SAFETY: dyld's own argc/argv, valid for the life of the process.
@@ -126,7 +126,7 @@ unsafe fn os_slot() -> Option<(usize, usize)> {
 ///
 /// # Safety
 ///
-/// No other thread may read or write the process's arguments meanwhile.
+/// No other code may read or write the process's argument area meanwhile.
 #[cfg(target_os = "linux")]
 unsafe fn os_slot() -> Option<(usize, usize)> {
     let stat = std::fs::read_to_string("/proc/self/stat").ok()?;

@@ -13,7 +13,7 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::ring::Ring;
@@ -354,15 +354,20 @@ pub(crate) fn token_file_adopts(path: &Path, token: &[u8; 32]) -> bool {
 static SIGNAL_WRITE: AtomicI32 = AtomicI32::new(-1);
 /// launchd (or init) asked the holder to end: logout or shutdown.
 static TERMINATE: AtomicBool = AtomicBool::new(false);
-/// The sender of the last SIGTERM the holder refused (0: none since the
-/// loop last read it): the loop writes it to [`SIGNALS_LOG`].
-static REFUSED_SIGTERM_FROM: AtomicI32 = AtomicI32::new(0);
+/// No refused SIGTERM since the loop last looked: a pid no sender has
+/// (`si_pid` is 0 for a sender in another pid namespace).
+const NO_SENDER: i32 = i32::MIN;
+/// The sender of the last SIGTERM the holder refused ([`NO_SENDER`]: none
+/// since the loop last read it); the loop writes it to [`SIGNALS_LOG`]. Two
+/// senders within one turn: the last one is logged, with the count.
+static REFUSED_SIGTERM_FROM: AtomicI32 = AtomicI32::new(NO_SENDER);
+static REFUSED_SIGTERMS: AtomicU32 = AtomicU32::new(0);
 
-/// Beside `holder.token`: one line per SIGTERM the holder refused, with
-/// the sender's pid and program. On 2026-12-06 an agent sent a live
-/// holder SIGTERM (refused), then SIGKILL to it and its 548 descendants;
-/// nothing recorded who.
+/// Beside the session's token file: one line per turn in which the holder
+/// refused a SIGTERM, with the sender's pid and program, so a kill that
+/// follows has a name. At most [`SIGNALS_LOG_MAX`] bytes.
 pub const SIGNALS_LOG: &str = "holder-signals.log";
+const SIGNALS_LOG_MAX: u64 = 64 * 1024;
 
 /// Whether this process reaches its login session's services, through which
 /// user lookups go. A process that outlives its login session keeps a dead
@@ -433,7 +438,8 @@ extern "C" fn on_sigterm(_: libc::c_int, info: *mut libc::siginfo_t, _: *mut lib
     if sender == 1 {
         TERMINATE.store(true, Ordering::Relaxed);
     } else {
-        REFUSED_SIGTERM_FROM.store(sender.max(-1), Ordering::Relaxed);
+        REFUSED_SIGTERM_FROM.store(sender, Ordering::Relaxed);
+        REFUSED_SIGTERMS.fetch_add(1, Ordering::Relaxed);
     }
     wake_loop();
 }
@@ -520,25 +526,32 @@ impl Holder {
     /// Write who sent the SIGTERM the holder just refused to
     /// [`SIGNALS_LOG`] beside its token file. Best effort.
     fn log_refused_sigterm(&self) {
-        let sender = REFUSED_SIGTERM_FROM.swap(0, Ordering::Relaxed);
-        if sender == 0 {
+        let sender = REFUSED_SIGTERM_FROM.swap(NO_SENDER, Ordering::Relaxed);
+        let count = REFUSED_SIGTERMS.swap(0, Ordering::Relaxed);
+        if sender == NO_SENDER {
             return;
         }
         let Some(dir) = self.token_file.as_deref().and_then(Path::parent) else { return };
+        let log = dir.join(SIGNALS_LOG);
+        if std::fs::metadata(&log).is_ok_and(|meta| meta.len() >= SIGNALS_LOG_MAX) {
+            return;
+        }
         let wall = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
         let linked = self.link.as_ref().and_then(|link| link.peer_pid);
+        let n = self.terminals.len();
         let line = format!(
-            "{} refused SIGTERM from pid {sender} ({}); {} terminals open; linked cmux pid {}\n",
+            "{} refused SIGTERM from pid {sender} ({}){}; {n} open terminal{}; linked cmux pid {}\n",
             wall.as_secs(),
             program_of(sender).unwrap_or_else(|| "?".to_owned()),
-            self.terminals.len(),
+            if count > 1 { format!(", {count} this turn") } else { String::new() },
+            if n == 1 { "" } else { "s" },
             linked.map_or_else(|| "none".to_owned(), |pid| pid.to_string()),
         );
         let _ = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(dir.join(SIGNALS_LOG))
-            .and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()));
+            .open(&log)
+            .and_then(|mut file| io::Write::write_all(&mut file, line.as_bytes()));
     }
 
     fn show_title(&mut self) {
@@ -1768,7 +1781,8 @@ fn program_of(pid: i32) -> Option<String> {
     let mut buffer = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     // SAFETY: the buffer is PROC_PIDPATHINFO_MAXSIZE bytes.
     let len = unsafe { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
-    (len > 0).then(|| String::from_utf8_lossy(&buffer[..len as usize]).into_owned())
+    buffer.truncate(usize::try_from(len).ok().filter(|len| *len > 0)?);
+    Some(String::from_utf8_lossy(&buffer).into_owned())
 }
 
 #[cfg(target_os = "linux")]
