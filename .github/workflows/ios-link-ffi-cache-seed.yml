@@ -42,7 +42,8 @@ jobs:
   key:
     name: CmuxMobileLinkFFI.xcframework key
     if: ${{ github.repository == 'manaflow-ai/cmux' }}
-    runs-on: cmux-linux
+    # No secret, no write permission, no environment: a small key job: it reads Namespace first, then Blacksmith.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     outputs:
       inputs: ${{ steps.key.outputs.inputs }}
