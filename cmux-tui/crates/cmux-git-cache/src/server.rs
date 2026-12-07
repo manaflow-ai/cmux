@@ -56,9 +56,9 @@ pub struct Config {
 }
 
 /// A git-side stall in the mirror (a walk over many promisor packs, a held lock, a very large ref
-/// store on a loaded host) once held fetches through the cache for 127 to 145 s while the same
-/// one-commit fetch straight from github.com took 24 s. Past this bound the fetch goes to
-/// github.com, and the mirror keeps working behind it.
+/// store on a loaded host) once held fetches through the cache for several times as long as the
+/// same fetch straight from github.com. Past this bound the fetch goes to github.com, and the
+/// mirror keeps working behind it.
 pub const MIRROR_BOUND: Duration = Duration::from_secs(20);
 
 impl Config {
