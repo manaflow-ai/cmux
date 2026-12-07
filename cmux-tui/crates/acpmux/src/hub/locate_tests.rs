@@ -286,3 +286,106 @@ fn a_chat_back_from_a_hub_machine_is_the_one_its_id_names_before_that_machine_he
     let reply = hub.locate(other, false, true).expect("a hub row of another id");
     assert_eq!(reply["session"]["peer"], "machine-b", "{reply}");
 }
+
+/// A hub with `chats` idle chats named `lane-N` (ids `chat-N`, agent sessions `agent-N`), one of
+/// them a sub-session `lane-1/ci-3` with a given handle and a bead, and one closed.
+fn hub_of(chats: usize) -> Arc<Hub> {
+    let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+    for index in 0..chats {
+        let mut meta = json!({
+            "schema": crate::store::META_SCHEMA, "id": format!("chat-{index}"),
+            "name": format!("lane-{index}"), "harness": "claude", "family": "claude",
+            "agentSessionId": format!("agent-{index}"), "cwd": "/tmp", "status": "idle",
+            "createdAt": 1, "updatedAt": 1 + index as u64
+        });
+        if index == 0 {
+            meta["name"] = json!("lane-1/ci-3");
+            meta["handle"] = json!("mango");
+            meta["tags"] = json!({"bead:cx-ab1.2": {"value": "1"}});
+        }
+        if index == 1 && chats > 2 {
+            meta["status"] = json!("closed");
+        }
+        hub.insert_test_session(serde_json::from_value(meta).unwrap());
+    }
+    hub
+}
+
+/// Every form a key takes: what a lookup finds among the rows it builds is what it finds among
+/// every row, live or closed, so no chat a key named before is now missed.
+#[test]
+fn a_lookup_finds_among_the_rows_it_builds_what_it_finds_among_every_row() {
+    let hub = hub_of(40);
+    let keys = [
+        "chat-7",
+        "chat-1",
+        "chat-",
+        "chat-3",
+        "lane-7",
+        "lane-",
+        "lane-1/ci-3",
+        "ci-3",
+        "mango",
+        "MANGO",
+        "agent-9",
+        "local/chat-7",
+        "local/lane-7",
+        "local/lane-",
+        "local/ci-3",
+        "local/mango",
+        "LOCAL/chat-7",
+        "cx-ab1.2",
+        "other/chat-7",
+        "nobody",
+        "7",
+        "lane-1",
+    ];
+    let every = |_: &SessionMeta| true;
+    let none = |_: &RemoteSession| false;
+    for key in keys {
+        let names = Names::new(key, None, false);
+        let named = |m: &SessionMeta| names.may_name_here(m, "local");
+        for closed in [false, true] {
+            let all = hub.located_summaries_for(&none, &every, closed, true);
+            let built = hub.located_summaries_for(&none, &named, closed, true);
+            assert_eq!(
+                ids(&by_key_exact(&built, key, "local")),
+                ids(&by_key_exact(&all, key, "local")),
+                "{key:?} exactly, closed {closed}"
+            );
+            assert_eq!(
+                ids(&by_key(&built, key, "local")),
+                ids(&by_key(&all, key, "local")),
+                "{key:?}, closed {closed}"
+            );
+        }
+    }
+    // A bead-only lookup and a link's.
+    let bead = Names::new("cx-ab1.2", None, true);
+    let built = hub.located_summaries_for(&none, &|m| bead.may_name_here(m, "local"), false, true);
+    assert_eq!(ids(&by_bead(&built, "cx-ab1.2")), ["chat-0"]);
+    let to = link("https://cmux.com/deeplink/agent?harness=claude&session=agent-9");
+    let linked = Names::new("x", Some(&to), false);
+    let built =
+        hub.located_summaries_for(&none, &|m| linked.may_name_here(m, "local"), false, true);
+    assert_eq!(ids(&by_link(&built, &to, "local").unwrap()), ["chat-9"]);
+}
+
+/// A lifecycle command names one chat (`acpmux send NAME`, `session stop NAME`): its lookup
+/// builds that chat's row, beside 2 chats or 200. It built every chat's row before, and with
+/// 1,500 chats and 200 of them restarted through the CLI that was 55% of the daemon's CPU.
+#[test]
+fn a_lookup_of_one_chat_builds_one_row_beside_2_chats_or_200() {
+    for chats in [2, 200] {
+        let hub = hub_of(chats);
+        let none = |_: &RemoteSession| false;
+        for key in ["chat-0", "lane-1/ci-3", "mango", "agent-0", "local/chat-0"] {
+            let names = Names::new(key, None, false);
+            let named = |m: &SessionMeta| names.may_name_here(m, "local");
+            let built = hub.located_summaries_for(&none, &named, false, true);
+            assert_eq!(built.len(), 1, "{key:?} beside {chats} chats builds one row");
+            let found = hub.locate(key, false, false).unwrap();
+            assert_eq!(found["session"]["sessionId"], "chat-0", "{key:?} beside {chats} chats");
+        }
+    }
+}
