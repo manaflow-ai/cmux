@@ -19,7 +19,8 @@ struct ProfileMenuAccountStyleTests {
 
         let rows = menu.items.map { $0.isSeparatorItem ? "-" : ($0.identifier?.rawValue ?? $0.title) }
         #expect(rows == ["profileMenu.person", "-", "profileMenu.team", "profileMenu.team", "-",
-                         "cmux.action.openSettings", "cmux.action.chief.openUsage", "-", "profileMenu.help", "-",
+                         "cmux.action.openSettings", "cmux.action.chief.openUsage", "cmux.action.palette.openCloudPane",
+                         "cmux.action.palette.checkForUpdates", "-", "profileMenu.help", "-",
                          "cmux.action.palette.auth.signOut"])
         let usage = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.chief.openUsage" })
         #expect(usage.title == "Usage")
@@ -48,7 +49,7 @@ struct ProfileMenuAccountStyleTests {
     /// The app menu's rows stay in the app menu.
     @Test func noAppRows() {
         let ids = Self.builder().makeAccount(who: ["Sample User"]).items.compactMap { $0.identifier?.rawValue }
-        for id in ["newTab", "newWindow", "palette.openCloudPane", "palette.checkForUpdates"] {
+        for id in ["newTab", "newWindow", "palette.checkForUpdates"] {
             #expect(!ids.contains("cmux.action.\(id)"))
         }
         #expect(!ids.contains("profileMenu.currentProfile"))
@@ -77,7 +78,7 @@ struct ProfileMenuAccountStyleTests {
 
     private static func registry() -> ActionRegistry {
         let registry = ActionRegistry.standard()
-        let ids: [ActionID] = ["openSettings", "chief.openUsage", "accounts.show", "openTeamPicker", "palette.auth.signOut",
+        let ids: [ActionID] = ["openSettings", "chief.openUsage", "palette.openCloudPane", "palette.checkForUpdates", "accounts.show", "openTeamPicker", "palette.auth.signOut",
                                "palette.auth.signIn", "help.documentation", "palette.searchShortcuts", "updates.whatsNew",
                                "sendFeedback", "newTab", "newWindow", "palette.openCloudPane", "palette.checkForUpdates"]
         for id in ids { registry.bind(id) {} }

@@ -130,7 +130,6 @@ struct AgentPaneMenuLookTests {
             "-",
             AgentPaneMenuStrings.pinAsChapter,
             AgentPaneMenuStrings.forkFromHere,
-            AgentForkMenu.title,
             "-",
             AgentPaneMenuStrings.searchTheWeb,
             AgentPaneMenuStrings.askAboutThis,

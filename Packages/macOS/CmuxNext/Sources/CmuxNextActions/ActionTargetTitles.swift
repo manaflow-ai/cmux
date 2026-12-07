@@ -69,6 +69,7 @@ public enum ActionTargetTitles {
     /// extra subtitle/tooltip descriptor in right-click menus (#66977). The CLI, MCP and palette
     /// still receive the refusal reason from ``ActionTargetReasons``.
     static let quietDisabledRows: Set<ActionID> = [
+        "closeTabsToRight",
         "palette.closeOtherWorkspaces",
         "palette.closeWorkspacesBelow",
         "workspace.archiveOtherWorkspaces",
