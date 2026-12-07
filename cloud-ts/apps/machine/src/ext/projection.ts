@@ -28,6 +28,7 @@ import { controlHttpBase, controlIdentity } from "../identity.ts";
 import { ERRNO, P9Error, type P9Node, type P9Tree, serveP9 } from "./projection-9p.ts";
 import { serveNfs4 } from "./projection-nfs4.ts";
 import { startHydration } from "./projection-hydrate.ts";
+import { chatFolderPath } from "./home-path.ts";
 import type { MachineApi } from "./types.ts";
 
 // The machine's half of a projected folder (protocol/src/ext/folder.ts): a folder of the
@@ -1175,7 +1176,10 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   const id = safe(b.id);
   const base = join(api.home, ".cloud-ts", "projection", id);
   const [lower, upper, work, cache] = ["lower", "upper", "work", "cache"].map((d) => join(base, d)) as [string, string, string, string];
-  const dest = join(api.chatsDir, "folders", safe(b.sessionId), safe(b.projection.name));
+  // The chat's folder under ~/chats says the folder is this chat's (`showAgain`); the folder itself is shown at its path
+  // from home, as on the person's computer, when the machine has that path free (home-path.ts).
+  mkdirSync(join(api.chatsDir, "folders", safe(b.sessionId)), { recursive: true });
+  const dest = chatFolderPath({ home: api.home, chatsDir: api.chatsDir, sessionId: b.sessionId, name: b.projection.name, from: b.projection.home });
   for (const d of [lower, upper, work, cache, dest]) mkdirSync(d, { recursive: true });
   const transport = projectionTransport(await kernelFilesystems());
   // Said before anything is mounted or asked of the person's computer: the copy takes a folder up to its caps, and nothing here takes this one.
