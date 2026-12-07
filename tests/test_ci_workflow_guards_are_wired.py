@@ -224,10 +224,6 @@ UNWIRED: set[str] = {
     # nightly-next-one, that the next notes start from the live feed, and the tick wake; run it by hand after
     # changing nightly.yml's concurrency, nightly-next-one or wake-nightly-next-tick.
     "tests/test_nightly_next_push_slot_at_build.py",
-    # lane = "manual" for the same rule. It checks the single nightly-next loop: one push group held through the
-    # GitHub release, the rest of the tail dispatched, and the retry at the newest head; run it by hand after
-    # changing decide, retry-nightly-next or dispatch-published-in.
-    "tests/test_nightly_next_single_loop.py",
     # lane = "manual" for the same rule. It checks that retry-nightly-next's third failure in a row comments on the
     # nightly-next-feed-stale issue (nightly_next_retry_exhausted.py) and that the job may write issues; run it by hand
     # after changing retry-ask-push-group.sh, that script or the job's permissions.
@@ -248,6 +244,9 @@ UNWIRED: set[str] = {
     # lane = "manual" for the same rule. It checks that nightly-next-one's Release compile has its own step bound;
     # run it by hand after changing that step or the job's timeout.
     "tests/test_nightly_next_build_step_bound.py",
+    # lane = "manual" for the same rule. It runs decide's browser-import block from nightly.yml in node and
+    # checks the outputs the build and publish jobs read; run it by hand after changing that block.
+    "tests/test_nightly_next_notary_full_import.py",
     # lane = "manual" for the same rule (their tests/test-execution.toml entries say so: wiring them as
     # linux-guard reddened tooling-tests on every pull request). Run each by hand after changing what it reads:
     # .github/runners.json linux_sizes or a Blacksmith Linux runs-on (#30360);
