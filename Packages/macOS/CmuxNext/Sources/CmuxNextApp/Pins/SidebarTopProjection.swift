@@ -40,11 +40,11 @@ struct SidebarWorkspaceItems {
     /// entry is closed or another device's (drawn dimmed by the fallback).
     /// `pageFace` is the face the list's rows read (`AppServices.sidebarPageFace`): a site's item shows its favicon once it loads.
     static func workspaceInfos(_ layout: SidebarLayoutDocument, refs: WorkspaceLayoutRefs, autoNames: Bool = true, pageFace: @escaping (WorkspaceModel, TabModel, TabModel?) -> SidebarMapping.PageFace = { _, _, _ in .init() },
-                               showsUnread: Bool = true, faces: SidebarFaceBatch? = nil) -> [LayoutItemRef: SidebarItemInfo] {
+                               frontedTab: @escaping (TabModel) -> TabModel? = { _ in nil }, showsUnread: Bool = true, faces: SidebarFaceBatch? = nil) -> [LayoutItemRef: SidebarItemInfo] {
         var seen = Set<LayoutItemRef>()
         let items = layout.sections.flatMap(\.items).filter { $0.ref.kind == LayoutItemRef.workspaceKind && seen.insert($0.ref).inserted }
             .compactMap { item in refs.workspace(for: item.ref).map { (ref: item.ref, workspace: $0.0, machine: MachineID($0.1.machineID)) } }
-        let infos = SidebarMapping.shared.tileInfos(items.map { ($0.workspace, $0.machine) }, pageFace: pageFace, homeShellTitle: homeShellTitle(autoNames), showsUnread: showsUnread, faces: faces)
+        let infos = SidebarMapping.shared.tileInfos(items.map { ($0.workspace, $0.machine) }, pageFace: pageFace, frontedTab: frontedTab, homeShellTitle: homeShellTitle(autoNames), showsUnread: showsUnread, faces: faces)
         return Dictionary(zip(items.map(\.ref), infos), uniquingKeysWith: { first, _ in first })
     }
 

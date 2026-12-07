@@ -12,6 +12,7 @@ import CmuxNextLayout
 import CmuxNextSettings
 import CmuxNextSidebar
 import CmuxNextSidebarActions
+import CmuxNextTabs
 import Observation
 
 /// Feeds one window's sidebar from the daemon store and turns sidebar
@@ -220,7 +221,7 @@ final class SidebarBridge {
             return spaceCache.sections(for: key) {
                 Self.sections(machines, doc: services.sidebarDoc, members: registry.members(of: windowState.id), profile: ProfileID(rawValue: key.rawValue),
                               hidesHome: layout.document.hidesHome, selection: windowState.selection,
-                              newTabPages: Self.newTabPages(agentTabs, in: machines.local.store), muted: notifications.preferences.mutedWorkspaces,
+                              newTabPages: Self.newTabPages(agentTabs, in: machines.local.store), frontedChats: agentTabs.frontedChats, muted: notifications.preferences.mutedWorkspaces,
                               top: SidebarTopProjection.make(layout, machines: machines, room: key.rawValue), pageFace: services.sidebarPageFace,
                               tabTitle: Self.tabTitle(services), harnessIcons: { [weak services] in services?.harnessIconLookup ?? .none })
             }
@@ -372,14 +373,14 @@ final class SidebarBridge {
     /// `newTabPages` are the New Tab page tabs (`AgentTabs.pageTabs`); `muted` rows draw the muted mark.
     static func sections(_ machines: MachineRegistry, doc: SidebarDocument, members: [String],
                          profile: ProfileID, hidesHome: Bool = true, selection: @autoclosure @escaping () -> TabSelectionMemory = .init(),
-                         newTabPages: Set<String> = [], rowNewTabPages: AgentTabStore? = nil, muted: Set<String> = [], top: SidebarTopProjection = .legacy,
+                         newTabPages: Set<String> = [], rowNewTabPages: AgentTabStore? = nil, frontedChats: CloudFrontedChats? = nil, muted: Set<String> = [], top: SidebarTopProjection = .legacy,
                          pageFace: @escaping PageFace = { _, _, _ in nil }, tabTitle: TabTitle? = nil, rows: SidebarMapping.RowSource? = nil,
                          listing: SidebarMapping.ListingSource? = nil, workspaceFilter: @escaping (WorkspaceModel) -> Bool = {
                              AgentLaneStore.shared.keepsWorkspace($0, turns: AgentTurnStateStore.shared)
                          }, harnessIcons: @escaping () -> HarnessIconLookup = { .none }, faces: SidebarFaceBatch? = nil) -> [SidebarRowSection] {
         let visible = WindowProfiles.visible(members, profile: profile, machines: machines)
         let filtered = SidebarRowSection.filter(sections(machines, doc: doc, profile: profile, hidesHome: hidesHome, selection: selection(), newTabPages: newTabPages,
-                                                         rowNewTabPages: rowNewTabPages, muted: muted, pageFace: pageFace, tabTitle: tabTitle, rows: rows,
+                                                         rowNewTabPages: rowNewTabPages, frontedChats: frontedChats, muted: muted, pageFace: pageFace, tabTitle: tabTitle, rows: rows,
                                                          listing: listing, workspaceFilter: workspaceFilter, harnessIcons: harnessIcons, faces: faces),
                                                 members: Set(ClosingWorkspaces.shared.survivors(visible)))
         return top.apply(to: filtered, machines: machines)
@@ -410,7 +411,7 @@ final class SidebarBridge {
     /// `selection` is read by each row's mapping (lazily), so a tab switch re-maps rows, not the sidebar.
     static func sections(_ machines: MachineRegistry, doc: SidebarDocument, profile: ProfileID, hidesHome: Bool = true,
                          selection: @autoclosure @escaping () -> TabSelectionMemory = .init(), newTabPages: Set<String> = [],
-                         rowNewTabPages: AgentTabStore? = nil, muted: Set<String> = [],
+                         rowNewTabPages: AgentTabStore? = nil, frontedChats: CloudFrontedChats? = nil, muted: Set<String> = [],
                          pageFace: @escaping PageFace = { _, _, _ in nil }, tabTitle: TabTitle? = nil, rows: SidebarMapping.RowSource? = nil,
                          listing: SidebarMapping.ListingSource? = nil, workspaceFilter: @escaping (WorkspaceModel) -> Bool = {
                              AgentLaneStore.shared.keepsWorkspace($0, turns: AgentTurnStateStore.shared)
@@ -418,15 +419,13 @@ final class SidebarBridge {
         let showsUnread = DesignSettings.shared.attention.showsOnSidebar
         let selectedTab = { (pane: PaneModel) in selection().selection(in: pane.id) }
         let groupIcon = IconAssetImages.shared.sidebarIcon(owner: machines.local)
-        let localHolds = { (id: String) in machines.local.store.workspace(id: id) != nil }
-        let rowPages = { (restored: Bool) in rowNewTabPages.map { tabs in { RestoredNewTabPages.shows($1, of: $0, in: tabs, restored: restored) } as (WorkspaceModel, TabModel) -> Bool } }
+        let localHolds = { (id: String) in machines.local.store.workspace(id: id) != nil }, rowPages = { (restored: Bool) in rowNewTabPages.map { tabs in { RestoredNewTabPages.shows($1, of: $0, in: tabs, restored: restored) } as (WorkspaceModel, TabModel) -> Bool } }
         var sections = SidebarMapping.shared.sections(PersonalSidebar.sections(of: machines.local, room: profile, machines: machines, doc: doc),
                                                machine: machine(for: machines.local, name: Strings.localMachine, kind: .local),
                                                hidesHomeWorkspace: hidesHome, showsUnread: showsUnread, muted: muted, selectedTab: selectedTab, focusedPane: { selection().focusedPane(in: $0.id) },
                                                newTabPages: newTabPages, isNewTabPage: rowPages(true), newTabTitle: Strings.untitledBrowser, pageFace: pageFace,
-                                               tabTitle: tabTitle, notificationText: machines.local.store.notificationText(for:),
-                                               iconAsset: groupIcon, rowSource: rows, listing: listing, workspaceFilter: workspaceFilter,
-                                               harnessIcons: harnessIcons, faces: faces)
+                                               tabTitle: tabTitle, notificationText: { machines.daemon(forTab: $0).store.notificationText(for: $0) }, frontedTab: CloudFrontedNotificationRouter.tabLookup(fronts: frontedChats ?? rowNewTabPages?.frontedChats, localMachineID: machines.local.machineID) { machines.session($0)?.daemon.store },
+                                               iconAsset: groupIcon, rowSource: rows, listing: listing, workspaceFilter: workspaceFilter, harnessIcons: harnessIcons, faces: faces)
         let remotes: [(DaemonService, SidebarMachine, Bool, String?)] = machines.cloud.map { ($0.daemon, CloudCreationRows.machine($0, compatibility: machines.compatibility(of: $0.daemon), limits: machines.cloudLimits,
                                                                                  updates: machines.updates), showsUnread, Strings.untitledTerminal) }
             + machines.ssh.map { ($0.daemon, sshMachine($0, machines: machines), true, String?.none) }

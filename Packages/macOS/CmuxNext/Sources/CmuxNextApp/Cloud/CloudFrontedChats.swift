@@ -1,6 +1,7 @@
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextAppCore
+import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextCloud
 import CmuxNextCloudUI
@@ -113,6 +114,17 @@ extension CloudFrontedChats {
     /// so the tab strip shows the machine name (or "Cloud Chat") instead of "New Tab".
     static func fallbackTitle(for tab: TabModel, services: AppServices) -> String? {
         front(shownBy: tab, services.agentTabs).map { services.machines.machineName($0.machine) ?? "Cloud Chat" }
+    }
+
+    static func showsUnreadDot(_ workspace: WorkspaceModel, services: AppServices) -> Bool {
+        CloudFrontedNotificationRouter.showsUnreadDot(workspace, localMachineID: services.machines.local.machineID,
+                                                      fronts: services.agentTabs.frontedChats) { services.machines.daemon(machine: $0)?.store }
+    }
+
+    static func frontedTabs(in workspace: WorkspaceModel, services: AppServices) -> [(tab: TabModel, daemon: DaemonService)] {
+        CloudFrontedNotificationRouter.frontedTabs(in: workspace, localMachineID: services.machines.local.machineID,
+                                                   fronts: services.agentTabs.frontedChats) { services.machines.daemon(machine: $0)?.store }
+            .map { ($0, services.machines.daemon(forTab: $0)) }
     }
 }
 

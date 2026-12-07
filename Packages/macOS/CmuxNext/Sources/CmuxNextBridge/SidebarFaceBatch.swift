@@ -89,13 +89,14 @@ public final class SidebarFaceBatch {
     /// its display title); `branded` whether its agent has a brand mark or its chat's harness its own icon.
     /// `focusedPane` is the pane id the window last focused in the workspace: it ranks as the most recently
     /// focused pane, over the daemon's `focused_at` (a default the app never writes); nil keeps the daemon's.
-    func append(_ workspace: WorkspaceModel, local: Bool, status: String?, selectedTab: (PaneModel) -> String?,
-                focusedPane: String? = nil,
-                newTabPages: Set<String>, listTitle: (TabModel) -> String, branded: (TabModel) -> Bool) {
+    func append(_ workspace: WorkspaceModel, local: Bool, status: String?, selectedTab: (PaneModel) -> String?, focusedPane: String? = nil,
+                newTabPages: Set<String>, listTitle: (TabModel) -> String, branded: (TabModel) -> Bool, frontedTab: (TabModel) -> TabModel? = { _ in nil }) {
+        var extraUnread = 0
         var row = stage(workspace, selectedTab: selectedTab, focusedPane: focusedPane) { tab in
-            let title = listTitle(tab)
-            listTitles.append(title)
-            return encode(tab, newTabPage: newTabPages.contains(tab.id), listTitle: title, branded: branded(tab))
+            let title = listTitle(tab); listTitles.append(title)
+            let fronted = frontedTab(tab), effective = fronted ?? tab
+            if let fronted, fronted !== tab, fronted.hasUnread, !tab.hasUnread { extraUnread += 1 }
+            return encode(tab, effective: effective, newTabPage: fronted == nil && newTabPages.contains(tab.id), listTitle: title, branded: branded(effective))
         }
         if let status = workspace.status {
             for entry in status.entries {
@@ -109,7 +110,7 @@ public final class SidebarFaceBatch {
         }
         if local { row.flags |= Bit.local }
         if workspace.markedUnread { row.flags |= Bit.workspaceMarkedUnread }
-        row.unread_count = UInt64(clamping: max(workspace.unreadCount, 0))
+        row.unread_count = UInt64(clamping: max(workspace.unreadCount, 0) + extraUnread)
         row.status = add(status)
         row.entry_count = UInt32(clamping: entries.count) - row.entry_start
         workspaces.append(row)
@@ -168,9 +169,10 @@ public final class SidebarFaceBatch {
 
     /// What the picks read of every tab (`front_tab`, `work_tab`, `label_tab`'s chats, `face_tab`, `chat_tab`):
     /// its kind, whether it is a chat, a page, an app or a New Tab page, and its agent's state. No text.
-    private func structure(_ tab: TabModel, newTabPage: Bool) -> CmuxSidebarFaceTab {
+    private func structure(_ tab: TabModel, effective: TabModel? = nil, newTabPage: Bool) -> CmuxSidebarFaceTab {
+        let source = effective ?? tab
         var row = CmuxSidebarFaceTab()
-        row.kind = switch tab.kind {
+        row.kind = switch source.kind {
         case .pty: 0
         case .browser: 1
         case .remoteTerminal: 2
@@ -180,11 +182,11 @@ public final class SidebarFaceBatch {
         row.title = Self.absent
         row.list_title = Self.absent
         row.cwd = Self.absent
-        if tab.agentSession != nil { row.flags |= Bit.chat }
-        if tab.page != nil { row.flags |= Bit.page }
-        if tab.appTab != nil { row.flags |= Bit.app }
+        if source.agentSession != nil { row.flags |= Bit.chat }
+        if tab.page != nil && effective == nil { row.flags |= Bit.page }
+        if tab.appTab != nil && effective == nil { row.flags |= Bit.app }
         if newTabPage { row.flags |= Bit.newTabPage }
-        row.agent = switch tab.agent?.state {
+        row.agent = switch source.agent?.state {
         case nil: 0
         case .working?: 1
         case .blocked?: 2
@@ -203,19 +205,20 @@ public final class SidebarFaceBatch {
         if tab.titleActivity != nil { row.flags |= Bit.titleActivity }
     }
 
-    private func encode(_ tab: TabModel, newTabPage: Bool, listTitle: String, branded: Bool) -> CmuxSidebarFaceTab {
-        var row = structure(tab, newTabPage: newTabPage)
-        addShellFacts(tab, to: &row)
+    private func encode(_ tab: TabModel, effective: TabModel, newTabPage: Bool, listTitle: String, branded: Bool) -> CmuxSidebarFaceTab {
+        var row = structure(tab, effective: effective === tab ? nil : effective, newTabPage: newTabPage)
+        addShellFacts(effective, to: &row)
         var flags = row.flags
         func mark(_ on: Bool, _ bit: UInt32) { if on { flags |= bit } }
         row.list_title = add(listTitle)
-        mark(!(tab.name?.isEmpty ?? true), Bit.named)
+        mark(!(tab.name?.isEmpty ?? true) || !(effective.name?.isEmpty ?? true), Bit.named)
         mark(branded, Bit.branded)
-        mark(tab.hasUnread, Bit.hasUnread)
-        mark(tab.markedUnread, Bit.markedUnread)
-        mark(tab.attention != nil, Bit.attention)
+        mark(tab.hasUnread || effective.hasUnread, Bit.hasUnread)
+        mark(tab.markedUnread || effective.markedUnread, Bit.markedUnread)
+        mark(tab.attention != nil || effective.attention != nil, Bit.attention)
         row.flags = flags
-        row.progress_state = switch tab.progress?.state {
+        let progress = effective.progress ?? tab.progress
+        row.progress_state = switch progress?.state {
         case nil: 0
         case .normal?: 1
         case .error?: 2
@@ -223,11 +226,11 @@ public final class SidebarFaceBatch {
         case .paused?: 4
         }
         // Int32.min is the no-value marker; a report below it clamps one above.
-        row.progress_value = tab.progress?.value.map { Int32(clamping: max($0, Int(Int32.min) + 1)) } ?? Int32.min
-        row.notification = tab.notification?.notification.rawValue ?? 0
-        row.attention_at_ms = tab.attention?.atMs ?? 0
-        row.agent_updated_ms = tab.agent?.updatedAtMs ?? 0
-        row.notification_created_ms = tab.notification?.createdAtMs ?? 0
+        row.progress_value = progress?.value.map { Int32(clamping: max($0, Int(Int32.min) + 1)) } ?? Int32.min
+        row.notification = (effective.hasUnread ? effective.notification?.notification.rawValue : nil) ?? tab.notification?.notification.rawValue ?? 0
+        row.attention_at_ms = effective.attention?.atMs ?? tab.attention?.atMs ?? 0
+        row.agent_updated_ms = max(tab.agent?.updatedAtMs ?? 0, effective.agent?.updatedAtMs ?? 0)
+        row.notification_created_ms = max(tab.notification?.createdAtMs ?? 0, effective.notification?.createdAtMs ?? 0)
         return row
     }
 

@@ -50,12 +50,14 @@ extension NotificationCenterService {
 
     /// Where the tab is for the user now (status-indicators.md): drawn by a visible window, while cmux is active, and
     /// whether it is the key window's focused content. A tab on an inactive screen, under a top page or scrolled off is not.
-    func visibility(of located: LocatedTab) -> TerminalVisibility {
+    func visibility(of located: LocatedTab, machine: String? = nil) -> TerminalVisibility {
         guard let services else { return .hidden }
+        let target = frontingTarget(for: located, machine: machine)
+        let resolvedMachine = target.machine ?? owner(of: target.located.tab)?.machineID ?? services.machines.local.machineID
         // One window must both draw the tab (``WindowController/showsOnScreen(_:in:)``) and be visible; flags
         // from different windows never combine.
         let shown = services.windows.controllers.contains { controller in
-            controller.showsOnScreen(located.tab.id, in: located.pane) && (controller.window?.occlusionState.contains(.visible) ?? false)
+            controller.showsOnScreen(target.located.tab.id, in: target.located.pane) && (controller.window?.occlusionState.contains(.visible) ?? false)
         }
         var visibility = TerminalVisibility.hidden
         visibility.appActive = services.appActiveSource()
@@ -63,7 +65,7 @@ extension NotificationCenterService {
             visibility.tabSelected = true
             visibility.paneOnScreen = true
             visibility.windowShown = true
-            visibility.focused = isViewed(located.tab.id)
+            visibility.focused = isViewed(target.located.tab.id, onMachine: resolvedMachine)
         }
         return visibility
     }

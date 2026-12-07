@@ -300,8 +300,8 @@ final class PaneController: SurfacePresenter, PresentablePane {
             (item.title, item.icon) = (page.title, page.icon)
             if let path = services.pages.documentPath(of: tab) { item.subtitle = daemon.isLocal ? (path as NSString).abbreviatingWithTildeInPath : path } // its hover card's path
         } else if let mark = titles.chatMark(tab) { item.icon = mark }
-        // A Home tab dots while any Home conversation is unread, as the sidebar's Home item counts them.
-        if HomeService.isHomeTab(page: tab.page, app: tab.appTab?.app), !services.home.unreadConversations.isEmpty { item.isUnread = true }
+        // A Home tab dots while any Home conversation is unread; a Cloud-fronted Mac tab mirrors its Cloud chat's dot.
+        if (HomeService.isHomeTab(page: tab.page, app: tab.appTab?.app) && !services.home.unreadConversations.isEmpty) || CloudFrontedChats.shown(by: tab, services: services)?.showsUnread == true { item.isUnread = true }
         item.groupID = tab.tabGroup.map { TabGroupID($0.rawValue) }
         if !DesignSettings.shared.attention.showsOnTab { item.isUnread = false }
         if services.agentTabs.terminalChat.freezes(tab, machine: daemon.machineID) { item = TerminalChatTabs.unmarked(item) } // a terminal its chat takes over changes nothing until it closes
