@@ -246,6 +246,12 @@ enum HomeMapping {
             if markdown, let split = pictureParts(piece, media: media, tabled) { return split }
             return tabled(piece)
         }
+        // An agent's ```cmux-card fences are cards between its words (HomeCardRowProvider); a compare card is its
+        // picture table. The words around them map as below.
+        if markdown, case .text(let whole, let mentions) = p, mentions.isEmpty, HomeCardRowProvider.installed != nil,
+           let split = cardParts(whole, { piece in parts(.text(piece), media: media, progress: progress, markdown: markdown, links: links) }) {
+            return split
+        }
         if case .text(let whole, let mentions) = p, mentions.isEmpty, let diagrams = HomeDiagramRowProvider.installed,
            let split = diagramParts(whole, diagrams: diagrams, text) {
             return split
@@ -438,6 +444,27 @@ enum HomeMapping {
         }
         flush()
         return drew ? out : nil
+    }
+
+    /// `text` cut at its ```` ```cmux-card ```` fences (CmuxHomeCore ``ChatCardText``): the words by `textParts`, each
+    /// card a card row, a compare card its picture table (by `textParts`, so it draws as a before-and-after table).
+    /// nil when the text holds no card (it then maps as it always did; a refused fence stays code).
+    static func cardParts(_ text: String, _ textParts: (String) -> [Part]) -> [Part]? {
+        let cut = ChatCardText(text)
+        guard cut.hasCards else { return nil }
+        var out: [Part] = []
+        for segment in cut.segments {
+            switch segment {
+            case .text(let words):
+                if !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { out += textParts(words) }
+            case .card(let card, let raw):
+                if case .compare = card { out += textParts(card.markdown); continue }
+                let lines = raw.split(separator: "\n", omittingEmptySubsequences: false)
+                let body = lines.dropFirst().dropLast().joined(separator: "\n")
+                if let row = HomeCardRowProvider.part(body: body) { out.append(row) } else { out += textParts(card.markdown) }
+            }
+        }
+        return out
     }
 
     /// One HomeStore part as MessagesLab parts, without diagrams (`parts`).

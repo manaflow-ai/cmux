@@ -1,0 +1,137 @@
+{
+  "description": "Chat cards: a ```cmux-card fence whose body is one JSON object (docs/cmux-next/chat-cards.md). Read by every client that parses cards: the Mac Home transcript and the iPhone (CmuxHomeCore Cards/), the agent chat pane (webviews conversation/chatCard.ts) and the `cmux chat card` CLI (cmux-tui cli/chat_send/card.rs). `card` null: the body is refused (`refusal` names the field) and the fence stays code. `fallback` is the Markdown a client without that card kind shows in the fence's place.",
+  "cases": [
+    {
+      "name": "screen sharing to a named machine",
+      "body": "{\"card\":\"screen\",\"machine\":\"cmux-lawrence-2\"}",
+      "card": "screen",
+      "fallback": "Screen Sharing: [cmux-lawrence-2](vnc://cmux-lawrence-2)"
+    },
+    {
+      "name": "screen sharing with its address",
+      "body": "{\"card\":\"screen\",\"machine\":\"cmux-lawrence-2\",\"address\":\"cmuxs-macbook-pro-2\",\"note\":\"Icon Composer is open\"}",
+      "card": "screen",
+      "fallback": "Screen Sharing: [cmux-lawrence-2](vnc://cmuxs-macbook-pro-2) · Icon Composer is open"
+    },
+    {
+      "name": "a machine name with a space is refused",
+      "body": "{\"card\":\"screen\",\"machine\":\"my mac\"}",
+      "card": null,
+      "refusal": "machine"
+    },
+    {
+      "name": "an address with a scheme is refused",
+      "body": "{\"card\":\"screen\",\"machine\":\"mini\",\"address\":\"vnc://mini\"}",
+      "card": null,
+      "refusal": "address"
+    },
+    {
+      "name": "a note's length counts what a reader sees: 140 family emoji (five code points each) fit",
+      "body": "{\"card\":\"screen\",\"machine\":\"mini\",\"note\":\"👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧\"}",
+      "card": "screen",
+      "fallback": "Screen Sharing: [mini](vnc://mini) · 👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧"
+    },
+    {
+      "name": "141 of them do not",
+      "body": "{\"card\":\"screen\",\"machine\":\"mini\",\"note\":\"👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧\"}",
+      "card": null,
+      "refusal": "note"
+    },
+    {
+      "name": "a page preview",
+      "body": "{\"card\":\"preview\",\"url\":\"http://localhost:5173/settings\",\"title\":\"Settings page\"}",
+      "card": "preview",
+      "fallback": "[Settings page](http://localhost:5173/settings)"
+    },
+    {
+      "name": "a page preview without a title shows its host",
+      "body": "{\"card\":\"preview\",\"url\":\"https://github.com/manaflow-ai/cmux/pull/1\"}",
+      "card": "preview",
+      "fallback": "[github.com](https://github.com/manaflow-ai/cmux/pull/1)"
+    },
+    {
+      "name": "a preview of a file URL is refused",
+      "body": "{\"card\":\"preview\",\"url\":\"file:///etc/passwd\"}",
+      "card": null,
+      "refusal": "url"
+    },
+    {
+      "name": "a before and after compare",
+      "body": "{\"card\":\"compare\",\"title\":\"Sidebar\",\"columns\":[\"Before\",\"After\"],\"rows\":[{\"label\":\"Light\",\"shots\":[\"/tmp/b-light.png\",\"/tmp/a-light.png\"]},{\"label\":\"Dark\",\"shots\":[\"/tmp/b-dark.png\",\"/tmp/a-dark.png\"]}]}",
+      "card": "compare",
+      "fallback": "**Sidebar**\n\n| | Before | After |\n|---|---|---|\n| Light | ![Light · Before](/tmp/b-light.png) | ![Light · After](/tmp/a-light.png) |\n| Dark | ![Dark · Before](/tmp/b-dark.png) | ![Dark · After](/tmp/a-dark.png) |"
+    },
+    {
+      "name": "three variants",
+      "body": "{\"card\":\"compare\",\"columns\":[\"A\",\"B\",\"C\"],\"rows\":[{\"label\":\"Light\",\"shots\":[\"/tmp/a.png\",\"/tmp/b.png\",\"https://example.com/c.png\"]}]}",
+      "card": "compare",
+      "fallback": "| | A | B | C |\n|---|---|---|---|\n| Light | ![Light · A](/tmp/a.png) | ![Light · B](/tmp/b.png) | ![Light · C](https://example.com/c.png) |"
+    },
+    {
+      "name": "a row with a missing shot is refused",
+      "body": "{\"card\":\"compare\",\"columns\":[\"Before\",\"After\"],\"rows\":[{\"label\":\"Light\",\"shots\":[\"/tmp/b.png\"]}]}",
+      "card": null,
+      "refusal": "rows"
+    },
+    {
+      "name": "a relative shot path is refused",
+      "body": "{\"card\":\"compare\",\"columns\":[\"Before\",\"After\"],\"rows\":[{\"label\":\"Light\",\"shots\":[\"b.png\",\"/tmp/a.png\"]}]}",
+      "card": null,
+      "refusal": "shots"
+    },
+    {
+      "name": "a money question",
+      "body": "{\"card\":\"question\",\"id\":\"mobbin\",\"question\":\"Buy Mobbin for the design gallery ($120/year)?\",\"reason\":\"money\",\"options\":[{\"label\":\"Buy it\",\"reply\":\"buy Mobbin\"},{\"label\":\"Skip\",\"reply\":\"skip Mobbin\"}]}",
+      "card": "question",
+      "fallback": "**Buy Mobbin for the design gallery ($120/year)?**\nReply `buy Mobbin` or `skip Mobbin`."
+    },
+    {
+      "name": "a reply defaults to its label",
+      "body": "{\"card\":\"question\",\"id\":\"q-2\",\"question\":\"Delete the 47 idle lanes?\",\"reason\":\"destructive\",\"options\":[{\"label\":\"Delete\",\"style\":\"destructive\"},{\"label\":\"Keep\"},{\"label\":\"Keep 10\"}]}",
+      "card": "question",
+      "fallback": "**Delete the 47 idle lanes?**\nReply `Delete`, `Keep` or `Keep 10`."
+    },
+    {
+      "name": "a question with no reason is refused",
+      "body": "{\"card\":\"question\",\"id\":\"q\",\"question\":\"Which color?\",\"options\":[{\"label\":\"Red\"},{\"label\":\"Blue\"}]}",
+      "card": null,
+      "refusal": "reason"
+    },
+    {
+      "name": "a taste question is refused: questions are for money, legal, destructive, credential and setup choices only",
+      "body": "{\"card\":\"question\",\"id\":\"q\",\"question\":\"Which color?\",\"reason\":\"taste\",\"options\":[{\"label\":\"Red\"},{\"label\":\"Blue\"}]}",
+      "card": null,
+      "refusal": "reason"
+    },
+    {
+      "name": "one option is no choice",
+      "body": "{\"card\":\"question\",\"id\":\"q\",\"question\":\"OK?\",\"reason\":\"setup\",\"options\":[{\"label\":\"OK\"}]}",
+      "card": null,
+      "refusal": "options"
+    },
+    {
+      "name": "five options are too many",
+      "body": "{\"card\":\"question\",\"id\":\"q\",\"question\":\"Which?\",\"reason\":\"setup\",\"options\":[{\"label\":\"1\"},{\"label\":\"2\"},{\"label\":\"3\"},{\"label\":\"4\"},{\"label\":\"5\"}]}",
+      "card": null,
+      "refusal": "options"
+    },
+    {
+      "name": "two options with one reply are refused",
+      "body": "{\"card\":\"question\",\"id\":\"q\",\"question\":\"Merge?\",\"reason\":\"destructive\",\"options\":[{\"label\":\"Yes\",\"reply\":\"merge\"},{\"label\":\"Sure\",\"reply\":\"merge\"}]}",
+      "card": null,
+      "refusal": "options"
+    },
+    {
+      "name": "an unknown card kind is refused",
+      "body": "{\"card\":\"poll\",\"question\":\"x\"}",
+      "card": null,
+      "refusal": "card"
+    },
+    {
+      "name": "not JSON is refused",
+      "body": "screen cmux-lawrence-2",
+      "card": null,
+      "refusal": "json"
+    }
+  ]
+}

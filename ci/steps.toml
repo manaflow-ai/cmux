@@ -4005,6 +4005,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/change_background/*",
   "cmux-tui/crates/cmux-tui/src/cli/chat_cd/*",
   "cmux-tui/crates/cmux-tui/src/cli/chat_send/*",
+  "cmux-tui/crates/cmux-tui/src/cli/chat_send/card/*",
   "cmux-tui/crates/cmux-tui/src/cli/chat_start/*",
   "cmux-tui/crates/cmux-tui/src/cli/chat_start/local_repo/*",
   "cmux-tui/crates/cmux-tui/src/cli/chief/*",

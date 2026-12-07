@@ -113,6 +113,8 @@ final class HomeProjection: @preconcurrency ChatIntents {
     let media = HomeMedia()
     /// Thumbnails of the pictures agent tables name by path or web address.
     let tablePictures = HomeTablePictures()
+    /// What this Mac knows about the chat cards shown (HomeProjection+Cards.swift).
+    let cards = HomeCardLive()
     /// The shimmer over table pictures that are still loading.
     let tableShimmer = HomeTableShimmer()
     /// Inline video playback in the bubbles.
@@ -201,11 +203,13 @@ final class HomeProjection: @preconcurrency ChatIntents {
         // A finished picture redraws only the rows that show it (not every attachment row shown).
         media.onReady = { [weak self] hash in self?.refreshAttachments(only: hash) }
         tablePictures.onReady = { [weak self] source in self?.refreshTablePictures(source: source) }
+        cards.onChange = { [weak self] in self?.refreshCards() }
     }
 
     func start() {
         controller.approvalDecision = { [weak self] ref, allow in _ = self?.decideApproval(ref, allow: allow) }
         controller.turnFailureAction = { [weak self] ref, action in self?.turnFailureAction(ref, action) }
+        controller.cardAction = { [weak self] ref, action in self?.cardAction(ref, action) }
         refresh()
         noteObservedInputs()
         observe()
@@ -223,6 +227,8 @@ final class HomeProjection: @preconcurrency ChatIntents {
         controller.intents = nil
         controller.approvalDecision = nil
         controller.turnFailureAction = nil
+        controller.cardAction = nil
+        cards.stop()
     }
 
     // MARK: HomeStore -> projection
@@ -231,6 +237,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
         defer {
             refreshApprovalStates()
             refreshTurnFailureStates()
+            refreshCards()
         }
         refreshPasses += 1
         if sendWhenConfirmed, homeStore.isConfirmed(conversation) {

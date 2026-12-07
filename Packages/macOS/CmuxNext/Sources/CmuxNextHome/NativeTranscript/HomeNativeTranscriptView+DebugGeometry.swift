@@ -7,6 +7,9 @@ extension HomeNativeTranscriptView {
         transcript.debugApprovalCards()
     }
 
+    /// Read-only chat cards on screen and their button boxes (window points, bottom-left origin).
+    public func debugChatCards() -> [[String: Any]] { transcript.debugChatCards() }
+
     /// The typing bubble in window points (bottom-left origin), for home-typing-still.py.
     public func debugTypingState() -> [String: Any] {
         guard let rect = debugTypingBubbleFrame(), let size = window?.frame.size else {
@@ -18,7 +21,8 @@ extension HomeNativeTranscriptView {
         return result
     }
 
-    /// Visible rows in window points, top to bottom: home-typing-still.py and home-hidden-messages.py.
+    /// Visible rows in window points, top to bottom: home-typing-still.py and home-hidden-messages.py; with the
+    /// chat cards on screen and their button boxes (home-cards-shots.py).
     public func debugRowsState() -> [String: Any] {
         guard let size = window?.frame.size else { return ["ok": false, "error": "no window"] }
         let rows: [[String: Any]] = debugRowFrames().map { row in
@@ -30,7 +34,8 @@ extension HomeNativeTranscriptView {
         return ["ok": !rows.isEmpty, "rows": rows, "windowWidth": Double(size.width),
                 "scale": Double(window?.backingScaleFactor ?? 0), "trim": Double(debugTranscriptWidthTrim),
                 "hostRight": Double(debugHostFrame.maxX), "windowHeight": Double(size.height),
-                "hostX": Double(debugHostOrigin.x), "hostY": Double(debugHostOrigin.y)]
+                "hostX": Double(debugHostOrigin.x), "hostY": Double(debugHostOrigin.y),
+                "cards": debugChatCards()]
     }
 
     static func debugBox(_ rect: CGRect) -> [String: Double] {

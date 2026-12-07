@@ -21,6 +21,8 @@
 //! wait HOST/NAME` waits for a chat on another machine; `cmux chat read|wait --to …` stays the
 //! Chief's.
 
+/// `cmux chat card KIND ...`: a chat card's fence, to send with `cmux chat send --to chief --text "$(cmux chat card ...)"` (card.rs).
+mod card;
 #[cfg(test)]
 mod tests;
 
@@ -112,6 +114,9 @@ pub(super) enum Place {
 /// `Some(exit code)` when `args` is a send to a session: `chat send SESSION …` (no `--to`) or
 /// `chat … --resume SESSION …`.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+    if let Some(code) = card::run_if_requested(args) {
+        return Some(code);
+    }
     let (mut global, command) = super::parse_globals(args).ok()?;
     if let Some((verb, words)) = session_verb(&command) {
         return Some(read_or_wait(&mut global, verb, words));
