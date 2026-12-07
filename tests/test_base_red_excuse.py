@@ -208,6 +208,9 @@ class FakeGitHub:
     workflows: dict[int, int] = {}
 
     def log(self, repo, job):
+        if isinstance(job.get("legs"), list):  # as GitHub.log: a split base check's legs (joined_legs)
+            job["leg_logs"] = [self.log(repo, leg) for leg in job["legs"]]
+            return "\n".join(job["leg_logs"])
         return frame_legacy(job, self.logs[job["id"]])
 
 
@@ -4444,6 +4447,51 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
         with self.assertRaisesRegex(excuse.Refused, "pass or do not run on feat-cmux-next run 40: .*webkit > send"):
             self.judge(gh)
 
+    def split_base(self, head, reds, running=()):
+        def leg_log(leg, fails):  # each red under the step that prints it on the head (linux_log's order)
+            steps = {SINGLE_SIZE: "security-holes", PERSISTED: "persisted-formats"}
+            runs = [line for fail in fails for line in (fail, "Ran 10 tests in 0.100s", "FAILED (failures=1)")]
+            return log(leg, LINUX_STEP, *runs, *(f"##[error]step {steps[fail]} exited 1; see its log group"
+                                                 for fail in fails), "##[error]Process completed with exit code 1.")
+
+        """'base linux' as four legs 'base linux (I/4)' (2026-12-06): leg I is red on REDS[I] (a tuple of test
+        lines), green when it has none, still running when I is in RUNNING."""
+        gh = PipelineLinuxBaseGitHub(head=head)
+        del gh.jobs[4], gh.logs[4]
+        for index in range(1, 5):
+            job_id, leg = 40 + index, f"{BASE_LINUX} ({index}/4)"
+            gh.jobs[job_id] = failed_job(job_id, 40, PUSHED_BASE_SHA, leg, LINUX_STEP)
+            gh.logs[job_id] = leg_log(leg, reds.get(index, ()))
+            if index in running:
+                gh.jobs[job_id].update(status="in_progress", conclusion=None)
+            elif not reds.get(index):
+                gh.jobs[job_id]["conclusion"] = "success"
+                for step in gh.jobs[job_id]["steps"]:
+                    step["conclusion"] = "success"
+        return gh
+
+    def test_a_red_in_any_split_leg_of_base_linux_is_the_bases(self):
+        # The base linux leg split in four (cmux-next-base-linux.yml): an exact match on 'base linux' found no check
+        # in any new run, and every 'pr pipeline / linux' red would be refused as having no base verdict.
+        self.assertTrue(excuse.leg_of("base linux (3/4)", BASE_LINUX))
+        self.assertFalse(excuse.leg_of("base linux (3/4) extra", BASE_LINUX))
+        self.assertFalse(excuse.leg_of("base linuxx (3/4)", BASE_LINUX))
+        self.assertIn(BASE_LINUX, excuse.SPLIT_BASE_CHECKS)
+        # the red is in leg 3, another red in leg 1: both legs' logs are the base's
+        text = self.judge(self.split_base((SINGLE_SIZE, PERSISTED), {1: (PERSISTED,), 3: (SINGLE_SIZE,)}))
+        self.assertIn(f"excused '{PIPELINE_LINUX}'", text)
+        self.assertIn("run 40", text)
+        # a red the legs do not share still blocks, by test
+        with self.assertRaisesRegex(excuse.Refused, "pass or do not run on feat-cmux-next run 40: "
+                                    "test_repo_registry_is_clean"):
+            self.judge(self.split_base((SINGLE_SIZE, PERSISTED), {3: (SINGLE_SIZE,)}))
+        # every leg green: the base is green, so the PR's red is its own
+        with self.assertRaisesRegex(excuse.Refused, "is not red on feat-cmux-next run 40 \\(success\\)"):
+            self.judge(self.split_base((SINGLE_SIZE,), {}))
+        # three legs green and one still running: no verdict yet from that run, never a green one
+        with self.assertRaisesRegex(excuse.Refused, "no feat-cmux-next run of its workflow has a verdict"):
+            self.judge(self.split_base((SINGLE_SIZE,), {}, running=(2,)))
+
     def test_a_green_base_linux_run_blocks(self):
         with self.assertRaisesRegex(excuse.Refused, "is not red on feat-cmux-next run 40 \\(success\\), workflow "
                                     "cmux-next-base-linux.yml"):
@@ -4474,9 +4522,14 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
                         text = text.replace("${{ matrix.%s }}" % key, str(value))
                     yield {**json.loads(text), "name": json.loads(text).get("name", job_id)}
 
+            # The check itself, or its shard legs 'CHECK (I/N)' (joined_legs), which run the same job.
             pushed_jobs = [leg for job_id, job in pushed["jobs"].items() for leg in legs(job_id, job)
-                           if leg["name"] == base_check]
-            self.assertEqual((len(callee_jobs), len(pushed_jobs)), (1, 1), (check, base_check))
+                           if excuse.leg_of(leg["name"], base_check)]
+            self.assertEqual(len(callee_jobs), 1, check)
+            self.assertTrue(pushed_jobs, base_check)
+            if len(pushed_jobs) > 1:
+                counts = {int(excuse.LEG_SHARD.fullmatch(leg["name"][len(base_check):]).group(2)) for leg in pushed_jobs}
+                self.assertEqual(counts, {len(pushed_jobs)}, base_check)
 
             def step_table_jobs(job):
                 # `ci/run run --job NAME`, or `--job "$VAR"` with VAR set in the step's env.
@@ -4488,7 +4541,8 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
 
             # The same ci/steps.toml job, run by ci/run, on both sides.
             self.assertTrue(step_table_jobs(callee_jobs[0]))
-            self.assertEqual(step_table_jobs(callee_jobs[0]), step_table_jobs(pushed_jobs[0]))
+            for leg in pushed_jobs:
+                self.assertEqual(step_table_jobs(callee_jobs[0]), step_table_jobs(leg))
             pushes = (pushed.get(True, pushed.get("on")) or {}).get("push") or {}
             self.assertIn(branch, pushes.get("branches") or [])
             pr_pushes = (pr.get(True, pr.get("on")) or {}).get("push") or {}
