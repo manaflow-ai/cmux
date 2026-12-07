@@ -1734,6 +1734,13 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                     self.assertEqual(runs_on[0].split(" #", 1)[0].strip(),
                                      "runs-on: " + FORK_BRANCH_PREFIX + "'" + GATE_JIT_LABEL + "' }}")
 
+    def test_a_generic_size_tier_cannot_run_a_job_that_needs_a_fresh_machine(self) -> None:
+        tier = "cmux-linux-4vcpu"
+        self.assertTrue(runner_label_errors(tier))
+        self.assertTrue(runner_label_errors(f"${{{{ {FORK_LINUX_BRANCH} || '{tier}' }}}}"))
+        self.assertEqual(runner_label_errors(
+            f"${{{{ {FORK_LINUX_BRANCH} || 'blacksmith-4vcpu-ubuntu-2404' }}}}"), [])
+
     def test_the_gate_label_passes_only_as_the_literal_operand_ahead_of_the_trusted_selector(self) -> None:
         # A trusted-token gate may lead with cmux-gcp-gate-jit-x64 (one VM per job, deleted after it). Only that
         # literal, behind CI_GATE_SKIP_FLEET, ahead of the exact selector passes; anything else still fails.
