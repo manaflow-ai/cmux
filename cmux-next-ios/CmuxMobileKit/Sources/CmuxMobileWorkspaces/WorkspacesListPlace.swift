@@ -54,6 +54,11 @@ struct WorkspacesListGeometry: Equatable {
         return (place < 0 ? Self.pad : track - Self.pad - short, short)
     }
 
+    /// The place that puts that indicator's top at `top` (a finger holds it there).
+    func place(barTop top: CGFloat) -> CGFloat {
+        travel > 0 ? min(max((top - Self.pad) / travel, 0), 1) : 0
+    }
+
     /// At `place`: the row of the whole list at the top of the screen, and how far into the rows
     /// held the list is scrolled then (outside them: before 0, or past their end).
     func rowAtTop(_ place: CGFloat) -> CGFloat { row > 0 ? place * range / row : 0 }
@@ -61,8 +66,8 @@ struct WorkspacesListGeometry: Equatable {
 }
 
 /// Where the Workspaces list is among all its rows (`geometry`), and, for an indicator that is
-/// not the list's own (`WorkspacesIndicatorProxy`), sending the list to a place among them
-/// (`seek`).
+/// not the list's own (`WorkspacesScrollKnob`, `WorkspacesIndicatorProxy`), sending the list to a
+/// place among them (`seek`).
 ///
 /// Inside the pages held a place is an offset. Outside them the list is asked for the pages
 /// there (`ask`, the way Reveal in List gets its page), and the rows show when they are in
@@ -79,7 +84,7 @@ final class WorkspacesListPlace {
     var pageOfRow: ((Int) -> Int)?
     var ask: ((Range<Int>) -> Void)?
 
-    /// Another indicator sends the list to places through this (`proxy`).
+    /// Another indicator sends the list to places through this (`app`, `proxy`).
     private(set) var seeks = false
     /// A place whose pages are not held yet: the pages asked for, and since when.
     private var seeking: (place: CGFloat, asked: Range<Int>, since: CFTimeInterval)?
@@ -99,13 +104,13 @@ final class WorkspacesListPlace {
     }
 
     /// Whose indicator the list shows, read with each model the list is given: the list's own
-    /// (the system's) unless the proxy's stands in for it.
+    /// (the system's) unless the app's or the proxy's stands in for it.
     func refresh(_ mode: WorkspacesIndicatorMode) {
         guard let list else { return }
-        let own = mode != .proxy
+        let own = mode == .system || mode == .length
         if list.showsVerticalScrollIndicator != own { list.showsVerticalScrollIndicator = own }
-        guard seeks != (mode == .proxy) else { return }
-        seeks = mode == .proxy
+        guard seeks == own else { return }
+        seeks = !own
         if !seeks { seeking = nil }
     }
 

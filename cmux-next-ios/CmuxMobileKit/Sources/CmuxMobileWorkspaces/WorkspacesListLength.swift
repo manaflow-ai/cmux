@@ -2,10 +2,13 @@
 import CmuxMobileModel
 import UIKit
 
-/// Whose scroll indicator the Workspaces list shows, and over what (`devswitch.workspaces.knob`).
-/// The list holds only the pages of workspaces around the screen (`WorkspacesListPages`), so the
-/// system's indicator on the list as it is shows the place in those pages, not in the whole list.
+/// Whose scroll indicator the Workspaces list shows, and over what. The list holds only the pages
+/// of workspaces around the screen (`WorkspacesListPages`), so the system's indicator on the list
+/// as it is shows the place in those pages, not in the whole list.
 enum WorkspacesIndicatorMode: String, CaseIterable {
+    /// The app draws the indicator, at the place in the whole list, and a finger on it scrolls
+    /// the whole list (`WorkspacesScrollKnob`). The list keeps its pages and its length.
+    case app
     /// The list is as long as all its rows: its layout keeps room for the rows of the pages it
     /// does not hold (`WorkspacesListLength`), and the pages under the screen come in the frame
     /// the screen reaches them. The indicator is the list's own, the system's: it is at the place
@@ -19,18 +22,24 @@ enum WorkspacesIndicatorMode: String, CaseIterable {
     /// The system's, on the list as long as its pages: the place in the pages held.
     case system
 
-    static let standard: Self = .system
+    static let standard: Self = .app
 
-    /// The switch, whatever VoiceOver says.
+    /// What was chosen, whatever VoiceOver says: the developer switch where a build has it
+    /// (`devswitch.workspaces.knob`: DEBUG and Demo builds, their benches and rigs), then cmux
+    /// INTERNAL's own choice as this launch read it (Settings > Internal, `InternalSettings`),
+    /// then `standard`.
     static var chosen: Self {
-        UserDefaults.standard.string(forKey: DevSwitches.keyPrefix + "workspaces.knob").flatMap(Self.init(rawValue:)) ?? standard
+        if let mode = UserDefaults.standard.string(forKey: DevSwitches.keyPrefix + "workspaces.knob").flatMap(Self.init(rawValue:)) {
+            return mode
+        }
+        return InternalSettings.launchWorkspacesIndicator.flatMap(Self.init(rawValue:)) ?? standard
     }
 
     /// The mode in use. With VoiceOver on, an indicator that is not the list's own gives way to
     /// the list's own: VoiceOver reads and adjusts that one.
     @MainActor static var current: Self {
         let mode = chosen
-        if UIAccessibility.isVoiceOverRunning, mode == .proxy { return .system }
+        if UIAccessibility.isVoiceOverRunning, mode == .proxy || mode == .app { return .system }
         return mode
     }
 }
