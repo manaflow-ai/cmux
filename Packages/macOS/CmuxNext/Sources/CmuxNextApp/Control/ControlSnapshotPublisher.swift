@@ -32,7 +32,7 @@ final class ControlSnapshotPublisher {
     private var isStopped = false
     private var observers: [MainActorObservation] = []
     /// Per-workspace control values kept between publishes (cx-9c8m).
-    private let workspaceInfos = ControlWorkspaceInfoCache()
+    let workspaceInfos = ControlWorkspaceInfoCache()
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "control.snapshot")
     /// Something the last build read changed since it ran. Set in the observation callback, which runs
     /// synchronously inside the mutation, so a sequence change that follows in the same batch sees it.
