@@ -106,6 +106,7 @@ fn the_labels_are_the_ones_leo_named() {
         ("workspaceRow", "Copy Workspace Link"),
         ("tab", "Copy Tab Link"),
         ("pane", "Copy Pane Link"),
+        ("tabStrip", "Copy Pane Link"),
         ("cloudMachine", "Copy Machine Link"),
         ("agentTab", "Copy Chat Link"),
         ("agentChatHeader", "Copy chat link"),

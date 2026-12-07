@@ -138,6 +138,8 @@ pub const COPY_LINKS: &[CopyLink] = &[
     CopyLink { object: LinkObject::Workspace, source: Source::Action { menu: "workspaceRow", action: "palette.copyWorkspaceLink" } },
     CopyLink { object: LinkObject::Tab, source: Source::Action { menu: "tab", action: "palette.copySurfaceLink" } },
     CopyLink { object: LinkObject::Pane, source: Source::Action { menu: "pane", action: "palette.copyPaneLink" } },
+    // The tab bar's empty area: the pane's own right-click, its target the pane.
+    CopyLink { object: LinkObject::Pane, source: Source::Action { menu: "tabStrip", action: "palette.copyPaneLink" } },
     CopyLink { object: LinkObject::Machine, source: Source::Action { menu: "cloudMachine", action: "cloudCopyLink" } },
     // Hand-built menus.
     // The tab menu on an agent chat tab: Copy Tab Link copies the chat's link and says so
