@@ -68,7 +68,7 @@ QUIET_WAIT="${LARGE_SESSION_QUIET_WAIT:-3600}"
 LOCK_WAIT="${LARGE_SESSION_LOCK_WAIT:-21600}"
 
 say() { printf 'large-session-run: %s\n' "$*"; }
-die() { printf 'large-session-run: %s\n' "$*" >&2; exit "${2:-1}"; }
+die() { printf 'large-session-run: %s\n' "$1" >&2; exit "${2:-1}"; }
 
 # A job launchd holds whose process is alive. One whose process is gone (it was killed before it could clean up) is
 # no run: its label is taken away before the next start.
