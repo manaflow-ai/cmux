@@ -68,7 +68,11 @@ RAW = yaml.safe_load(WORKFLOW_TEXT)
 # GitHub-hosted ubuntu-24.04, which starts nothing in manaflow-ai (Leo, 2026-11-21: "the ci must flow").
 # The #75351 move put the hosted tail jobs and republish-nightly-deltas on the nightly Linux label that the pinned and
 # memory-heavy jobs also name; each job's own expectation below says how it takes it.
-JIT_LABEL = "cmux-gcp-nightly-x64"
+# The reserved nightly Linux label that the pinned, credentialed, matrix-control and memory-heavy jobs take on their first
+# attempt. The one-job JIT VM of the tail jobs below is the same label since #75351, so the two names are kept apart here:
+# a job is a tail job only through HOSTED_* (its own expectation), never because it names the reserved label.
+RESERVED_NIGHTLY_LABEL = "cmux-gcp-nightly-x64"
+JIT_LABEL = RESERVED_NIGHTLY_LABEL
 
 
 def hosted_route(name: str, attempt: object) -> str:
@@ -150,7 +154,7 @@ NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubunt
 # attempt, which no elastic slot serves, as a rerun on cmux-linux can land on an elastic slot and die. A departure from RFD 0021 for
 # these advisory jobs only (docs/ci/nightly-workflow-notes.md#note-52).
 RESERVED_MEMORY_JOBS = ("check-nightly-app-store-shelf",)
-RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-x64' }}"
+RESERVED_MEMORY_RUNS_ON = f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{RESERVED_NIGHTLY_LABEL}' }}}}"
 # The pinned ones that hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917, tests/test_gh_budget_wait.py):
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
 # nightly-only route instead (test_nightly_trusted_routing.py).
