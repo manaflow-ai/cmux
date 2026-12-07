@@ -41,7 +41,7 @@ fn find<'a>(summary: &'a Summary, id: &str) -> &'a Meter {
 fn a_stub_account_reads_as_five_meters() {
     let summary = summarize(&plan_answer(), Some(&usage_answer()), Some(&awake()));
     assert!(summary.has_plan);
-    assert_eq!(summary.plan_name, "Pro");
+    assert_eq!(summary.plan_name, "cmux NEXT Pro");
     assert_eq!(summary.upgrade_plan.as_deref(), Some("next_max"));
     assert_eq!(summary.period_end_ms, Some(1_798_761_600_000));
     let ids: Vec<_> = summary.meters.iter().map(|meter| meter.id).collect();
