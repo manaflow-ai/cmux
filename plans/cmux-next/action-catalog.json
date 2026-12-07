@@ -97259,7 +97259,7 @@
       "arguments" : [
         {
           "isAskedInPalette" : false,
-          "isRequired" : true,
+          "isRequired" : false,
           "isSuppliedByTarget" : false,
           "isTargetDescription" : false,
           "isTargetName" : false,
@@ -97326,7 +97326,7 @@
       "targets" : [
 
       ],
-      "title" : "cmux Documentation…",
+      "title" : "cmux Documentation",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false

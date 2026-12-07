@@ -417,6 +417,29 @@ out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" 
   /bin/bash "$SCRIPT" compile-rust "$cbase") 2>&1) || fail "compile-rust capped pass failed: $out"
 grep -q '^clippy-changed incremental=0 jobs=2 wrapper=unset seed=1 scope=1 --repo --base --lints-on-changed-lines$' "$TMP/calls" || fail "compile-rust did not cap jobs at 2 (10 GiB/job): $(calls)"
 rm -f "$TMP/bin/go" "$TMP/bin/zig" "$TMP/calls"
+
+# Land-gates on fleet has no Actions summary file. Its log still needs both step timings on a red run.
+L="$TMP/land-gates"
+mkdir -p "$L/scripts/ci" "$L/ci"
+cp "$ROOT/scripts/ci/ci_steps.py" "$L/scripts/ci/"
+printf '%s\n' \
+  '[jobs]' 'linux = "fixture"' \
+  '[step.good]' 'job = "linux"' 'land_gate = true' 'inputs = ["fixture.txt"]' 'run = "true"' \
+  '[step.bad]' 'job = "linux"' 'land_gate = true' 'inputs = ["fixture.txt"]' 'run = "false"' >"$L/ci/steps.toml"
+git_fixture_init "$L"
+git -C "$L" add -A
+git -C "$L" -c user.email=t@t -c user.name=t commit -qm base
+lbase=$(git -C "$L" rev-parse HEAD)
+touch "$L/fixture.txt"
+git -C "$L" add fixture.txt
+git -C "$L" -c user.email=t@t -c user.name=t commit -qm head
+W="$L"
+ARGS=(land-gates "$lbase")
+status=0; out=$(run CMUX_CI_STEP_KEY=k CI_STEP_RESULTS=off) || status=$?
+[[ "$status" == 1 ]] || fail "a red land gate must exit 1, got $status: $out"
+grep -Eq '\| good \| yes \| [^|]+ \| passed \| [0-9]+\.[0-9] \|' < <(printf '%s\n' "$out") || fail "missing passing gate duration: $out"
+grep -Eq '\| bad \| yes \| [^|]+ \| exit 1 \| [0-9]+\.[0-9] \|' < <(printf '%s\n' "$out") || fail "missing failing gate duration: $out"
+
 ARGS=(deploy)
 run CMUX_CI_STEP_KEY=k >/dev/null && fail "accepted an unknown mode"
 [[ -z "$(calls)" ]] || fail "tools ran for a refused request: $(calls)"

@@ -96,7 +96,7 @@ extension AgentTurnStateStore {
 
     /// Whether a chat of `host` has its facts here: this Mac's or a mirrored acpmux's.
     private func isMirrored(_ host: String) -> Bool {
-        host == localHost || mirroredHosts.contains(host)
+        feeds(host)
     }
 
     // MARK: Reads
