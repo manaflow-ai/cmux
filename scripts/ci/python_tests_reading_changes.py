@@ -51,7 +51,7 @@ def changed(paths_file: str | None) -> list[str]:
 
 
 def select(files: list[str], root: Path = ROOT) -> list[dict]:
-    plan = focused_tests.plan(root, files)
+    plan = focused_tests.plan(root, files, names_data=False)
     return [t for t in plan["python"] if t["lane"] == LANE]
 
 

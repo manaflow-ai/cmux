@@ -352,18 +352,78 @@ def _chain(node: ast.AST) -> str | None:
     return None
 
 
+# A call that opens or lists what it is given: its string argument is a read (`open("docs/x.md")`, `load_toml(p)`).
+OPENS = re.compile(r"open|read|load|parse|exists|is_file|is_dir|glob|walk|listdir|scandir|stat|^Path$|^PurePath$|^join$",
+                   re.IGNORECASE)
+# A method that writes the path it is called on: a fixture tree's file, not a read of the checkout's.
+WRITES = {"write_text", "write_bytes", "mkdir", "touch", "symlink_to", "hardlink_to", "unlink", "rmdir", "rename",
+          "replace"}
+
+
+def _callee(call: ast.Call) -> str:
+    return call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", "")
+
+
+def _joined(nodes) -> set[str]:
+    """The names these statements join onto a path (`x / NAME`) or hand to an opener (`open(NAME)`)."""
+    out: set[str] = set()
+    for stmt in nodes:
+        for n in ast.walk(stmt):
+            if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div) and isinstance(n.right, ast.Name):
+                out.add(n.right.id)
+            elif isinstance(n, ast.Call) and OPENS.search(_callee(n)):
+                out.update(a.id for a in n.args if isinstance(a, ast.Name))
+    return out
+
+
 def declared_reads(text: str) -> set[str]:
-    """The repo-relative paths a Python source spells out: string constants and Path-division chains
-    (`ROOT / "docs" / "privacy.md"`, `ROOT / ".github" / "workflows"`). Whether one is a file or a directory is
-    decided against the tree by test_reads()."""
+    """The repo-relative paths a Python source reads from the tree, spelled out: a Path-division chain
+    (`ROOT / "docs" / "privacy.md"`, `ROOT / ".github" / "workflows"`), a string an opener is given (`open("x/y")`,
+    `load_toml("x/y.toml")`), a constant a name holds that the source joins or opens (`LOCK = "cmux-tui/Cargo.lock"`,
+    then `ROOT / LOCK`; an UPPER_CASE module constant counts), or a loop's path that its body joins or opens.
+    A path spelled only as data does not count: one in a list handed to the code under test
+    (`route(["cmux-tui/Cargo.lock"])`), a fixture tree's key or a fixture write (`(repo / p).write_text(...)`), a
+    comment. #76039 (2026-12-06): 30 tests spelled cmux-tui/Cargo.lock that way, a lockfile change selected them all
+    and the step ran past its 900 s. Whether a path is a file or a directory is decided against the tree by
+    test_reads()."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return set()
+    parent: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parent[child] = node
+    joined = _joined([tree])
+
+    def is_div(node: ast.AST | None) -> bool:
+        return isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)
+
+    def reads(node: ast.AST) -> bool:
+        top = node
+        while is_div(parent.get(top)):
+            top = parent[top]
+        up = parent.get(top)
+        if isinstance(up, ast.Attribute) and up.attr in WRITES:
+            return False  # a fixture write
+        if top is not node or is_div(node):
+            return True  # ROOT / "docs" / "privacy.md", ROOT / "docs/privacy.md"
+        if isinstance(up, ast.Call) and node in up.args and OPENS.search(_callee(up)):
+            return True
+        if isinstance(up, (ast.Assign, ast.AnnAssign)):
+            names = up.targets if isinstance(up, ast.Assign) else [up.target]
+            return any(isinstance(n, ast.Name) and (n.id in joined or n.id.isupper()) for n in names)
+        loop = parent.get(up) if isinstance(up, (ast.Tuple, ast.List)) else None
+        if isinstance(loop, ast.For) and loop.iter is up and isinstance(loop.target, ast.Name):
+            return loop.target.id in _joined(loop.body)
+        return False
+
     found: set[str] = set()
     for node in ast.walk(tree):
-        value = _chain(node) if isinstance(node, (ast.Constant, ast.BinOp)) else None
-        if value and len(value) < 200 and "\n" not in value and " " not in value:
+        if not isinstance(node, (ast.Constant, ast.BinOp)) or is_div(parent.get(node)):
+            continue  # a chain is read whole, from its top
+        value = _chain(node)
+        if value and len(value) < 200 and "\n" not in value and " " not in value and reads(node):
             found.add(value.strip("/").removeprefix("./"))
     return found
 
@@ -439,7 +499,9 @@ def distinctive(path: str) -> str | None:
     return name
 
 
-def plan(root: Path, files: list[str]) -> dict:
+def plan(root: Path, files: list[str], names_data: bool = True) -> dict:
+    """NAMES_DATA False (python_tests_reading_changes.py): a test that only spells a data path (outside
+    BASENAME_DIRS: a lockfile, a manifest, a doc) is not selected for it; its readers are, through test_reads()."""
     swift_tests, registry = SwiftTests(root), lanes(root)
     users = None
     corpus = python_tests(root)
@@ -522,7 +584,7 @@ def plan(root: Path, files: list[str]) -> dict:
                 python.setdefault(test, f"reads {via} (reaches {path})")
                 hit = True
         name = distinctive(path)
-        for test, text in corpus.items():
+        for test, text in (corpus.items() if names_data or path.startswith(BASENAME_DIRS) else ()):
             if test != path and (path in text or (name and name in text)):
                 python.setdefault(test, f"names {path if path in text else name}")
                 hit = True
