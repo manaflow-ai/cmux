@@ -658,12 +658,14 @@ def run(arm) -> dict:
 
 def after_relaunch(arm, began: float):
     """Called by the bench after its relaunch on the saved session (`began`: time.monotonic() when the launch started):
-    adds the restore row to this arm's lane result, in place."""
+    adds the restore row to this arm's lane result, in place, and returns its rounds."""
     lane = getattr(arm, "tab_content_lane", None)
     if lane is None:
-        return
+        return {"error": "the lane did not run before the relaunch"}
     lane.arm = arm
     try:
         lane.restored(time.time() - (time.monotonic() - began))
     except Exception as error:  # noqa: BLE001
         lane.result["restore_error"] = f"{type(error).__name__}: {error}"
+        return {"error": lane.result["restore_error"]}
+    return {"pairs": lane.pairs.get("browser_restore_after_launch:heavy_js")}
