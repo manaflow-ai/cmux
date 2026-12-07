@@ -3,13 +3,14 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextTestSupport
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// A browser tab's row without Back, Forward and Reload (``BrowserChromeView``'s `navigation: false`), and the move
 /// between a row with them and one without (``BrowserChromeView/setShowsNavigation(_:animated:)``). Both rows rest at
 /// the same place to the pixel as a row made that way, and a slide ends there. The app makes a browser tab's row with
 /// navigation and a New Tab page's without (`BrowserTabRowFieldTests`): a pane that goes between the two slides.
-@MainActor @Suite(.serialized, .closesItsWindows) struct BrowserNavigationRowTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct BrowserNavigationRowTests {
     struct Rest: Equatable {
         var field: NSRect
         var groupShown: Bool

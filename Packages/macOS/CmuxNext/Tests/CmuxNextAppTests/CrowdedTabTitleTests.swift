@@ -2,13 +2,14 @@ import AppKit
 import CmuxNextDesign
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence msg 19596 (26 tabs in one pane): "all here is … which is not very helpful". A crowded
 /// tab's title area was a few points wide and the title layer middle-truncated it, so CoreText drew
 /// the ellipsis alone. A tab shows the start of its title, faded at its end (Chrome, Helium); since
 /// 2026-11-07 never a "…" at all (Lawrence, beside Chrome: "Austin's…(7 days)").
-@MainActor @Suite(.serialized, .closesItsWindows) struct CrowdedTabTitleTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct CrowdedTabTitleTests {
     private struct Harness {
         let window: NSWindow
         let strip: TabStripView

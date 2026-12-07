@@ -2,12 +2,13 @@ import AppKit
 import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// `experiments.agentBadges` on sidebar rows (taste build 5). Leo: "sidebar rows get one tinted status pill (Running,
 /// Needs approval, Done); variant: a thin light beam travels along the row edge while an agent runs." Off by default,
 /// and off draws the shipped row.
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct SidebarAgentPillTests {
     static let id = WorkspaceID("pill-row")
 

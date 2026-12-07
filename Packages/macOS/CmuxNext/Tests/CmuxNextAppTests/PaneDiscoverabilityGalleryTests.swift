@@ -6,11 +6,12 @@ import CmuxNextActions
 import CmuxNextTestSupport
 import Foundation
 import ImageIO
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Native stills for the pane creation controls. The first frame is the existing compact plus;
 /// the next two show the pane's type affordance and the persistent creation actions.
-@MainActor @Suite(.serialized, .closesItsWindows) struct PaneDiscoverabilityGalleryTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct PaneDiscoverabilityGalleryTests {
     static let packageRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 

@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextDesign
 import CmuxNextTestSupport
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Review of #40387 (follow-up): a popup and a hover card are child windows of the app window
@@ -13,7 +14,7 @@ import Testing
 ///
 /// A window enters a live resize through AppKit's notification, which a test posts to a private
 /// center for its own window. Every test is synchronous.
-@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct LiveResizePopupMotionTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows, .inTreePagesOff) struct LiveResizePopupMotionTests {
     private static let pivot = CGPoint(x: 150, y: 200)
 
     /// `body` runs with a tracker on a private center in place of the app's.

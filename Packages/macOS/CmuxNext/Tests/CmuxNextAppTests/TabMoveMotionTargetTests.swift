@@ -3,6 +3,7 @@ import AppKit
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo 2026-11-06, the motion targets: "every affected element moves together from its start to its end position,
@@ -22,7 +23,7 @@ import Testing
 /// out of sight, where Core Animation would never end the move), so these cases need a display worker (`--display`);
 /// without a screen they are skipped.
 @MainActor
-@Suite(.serialized, .closesItsWindows)
+@Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct TabMoveMotionTargetTests {
     static func hasDisplay() -> Bool { !NSScreen.screens.isEmpty }
 

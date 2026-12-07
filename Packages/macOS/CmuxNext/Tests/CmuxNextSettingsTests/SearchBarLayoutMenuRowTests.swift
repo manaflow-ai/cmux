@@ -2,12 +2,13 @@ import AppKit
 import CmuxNextActions
 import CmuxNextDesign
 @testable import CmuxNextSettings
+import CmuxNextDesignTestSupport
 import Testing
 
 /// "Search Bar Layout" in the tab bar's empty-area menu (``SearchBarLayoutMenuRow``): it sits above the vertical tabs
 /// rows (Lucas 2026-12-04: "order this above turn on vertical tabs"), and its submenu shows the two layouts, the one
 /// in effect checked. A choice writes that layout.
-@MainActor @Suite(.serialized) struct SearchBarLayoutMenuRowTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct SearchBarLayoutMenuRowTests {
     static let title = "Search Bar Layout"
 
     /// The tab bar's menu as the app makes it, with every row shown.

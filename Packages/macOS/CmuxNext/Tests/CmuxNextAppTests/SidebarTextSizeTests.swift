@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence msg 17752 (2026-10-30, a ChatGPT sidebar screenshot): "we also need option for sidebar
@@ -11,7 +12,7 @@ import Testing
 /// at 2x: 14 pt titles on a 31 pt row pitch. Default keeps the original 12 pt on 26 pt. Every size
 /// keeps a group header as tall as a workspace row and a title inside its row. Each case prints a
 /// `TEXTSIZE|` line so a fleet log shows the measured numbers.
-@MainActor @Suite(.serialized) struct SidebarTextSizeTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct SidebarTextSizeTests {
     private static let group = GroupID("grp-text")
     private static let member = WorkspaceID("ws-text-member")
     private static let loose = WorkspaceID("ws-text-loose")

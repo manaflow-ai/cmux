@@ -2,13 +2,14 @@ import AppKit
 @testable import CmuxNextPages
 import CmuxNextDesign
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Issue 38049: the first-run Bring your history page (since removed) drew at `app.uiScale` alone, larger than the
 /// Chief chat it covers whenever Agent Chat Zoom was below 1, and Cmd-- could not shrink it. A page
 /// that follows the chat zoom shows `uiScale` times `agentPane.zoom`, live, in the web view itself;
 /// any other page keeps `uiScale`.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.designSettingsHeld, .serialized)
 struct PageWebViewChatZoomTests {
     private let root: URL
     private let descriptor = PageDescriptor(id: "test.chat-zoom", resource: "chat-zoom", namespaces: [])

@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextDesign
 @testable import CmuxNextTabs
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Gallery of a terminal agent's tab beside a GUI agent chat's (Leo 2026-11-24: "both of them rn are just
@@ -10,7 +11,7 @@ import Testing
 /// soft rounded square of the tab's tint), the same pair for Codex, and a plain terminal. Written under
 /// `terminal-agent-mark-gallery/` as `strip-<light|dark>.png`, bundled to `terminal-agent-mark-gallery.tar` for
 /// `cmux-ci run --artifact`. Screens only; it asserts no taste. `CMUX_TEST_REQUIRE_GUI=1`.
-@MainActor @Suite(.serialized, .closesItsWindows) struct AATerminalAgentMarkGalleryTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct AATerminalAgentMarkGalleryTests {
     static let size = CGSize(width: 900, height: TabStripView.preferredHeight)
     static let scale: CGFloat = 3
 

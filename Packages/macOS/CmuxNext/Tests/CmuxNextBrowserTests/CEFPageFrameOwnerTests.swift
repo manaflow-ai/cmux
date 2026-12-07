@@ -4,6 +4,7 @@ import CmuxNextDesign
 import CmuxNextTestSupport
 import Foundation
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// FRAME OWNER REFACTOR S5 (cmux-ad m14, Lawrence 2026-11-05: "during key resizes AND divider drags, in every frame every
@@ -13,7 +14,7 @@ import Testing
 /// (lead, cmux-ad m14): Chromium's resize wait runs on its UI thread, the app's main thread, so S5 gives every page window
 /// a deadline of 0 (fork API 27: no pre-commit wait, no GPU transaction, no post-commit wait). Before S5 a key resize held
 /// the page at its start size (the old frame, anchored and clipped) and no page was hosted.
-@MainActor @Suite(.serialized, .closesItsWindows) struct CEFPageFrameOwnerTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct CEFPageFrameOwnerTests {
     /// The main thread's budget for a page's wait in one resize frame: none (cmux-ad m14, lead: the main thread never waits
     /// for a page).
     static let mainThreadWaitBudgetMs: Int32 = 0

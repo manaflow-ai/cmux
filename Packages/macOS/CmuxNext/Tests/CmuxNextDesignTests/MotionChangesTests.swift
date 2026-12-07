@@ -1,10 +1,11 @@
 import AppKit
 @testable import CmuxNextDesign
+import CmuxNextDesignTestSupport
 import Testing
 
 /// One direct subscription carries every motion-setting change (Leo #26385, #25671): Home and the
 /// Chief pet subscribe here instead of each observing the cmux and system notifications.
-@MainActor @Suite(.serialized) struct MotionChangesTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct MotionChangesTests {
     @Test func eachChangeReachesASubscriberUntilItEnds() {
         let system = NotificationCenter()
         let changes = MotionChanges(systemCenter: system)

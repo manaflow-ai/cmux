@@ -7,6 +7,7 @@ import CmuxNextDesign
 @testable import CmuxNextMobileHost
 import CmuxNextSidebar
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// What ONE change in ONE workspace costs two more readers that join an item of every workspace (or of every live
@@ -23,7 +24,7 @@ import Testing
 /// - the chat history: the Earlier window's spec names every chat an open tab shows (`exclude`), sorted, so one chat
 ///   more or less sorts and sends that list again (one key per open agent chat, not per workspace or tab).
 /// Each test compares the reader's result with the join of everything after each step. Deterministic: no GUI, no timing.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.designSettingsHeld, .serialized)
 struct ReaderObservationCostTests {
     /// The most items one change of one workspace may visit in the reader: its own map (1 or 2 evaluations) and the
     /// keys that changed (a folder or a chat before, one now). The same at 60 and at 826 workspaces.

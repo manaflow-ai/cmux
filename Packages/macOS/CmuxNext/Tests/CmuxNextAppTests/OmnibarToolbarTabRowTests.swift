@@ -3,12 +3,13 @@ import AppKit
 import CmuxNextBrowserCore
 @testable import CmuxNextDesign
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lucas 2026-12-05: "in compact for the markdown editor there are 2 omnibars". The Markdown tab's own omnibar row
 /// (``OmnibarToolbarView``) takes its pane's tab row in the compact layout, at a browser tab's places
 /// (``TabRowFieldPlaces``), so the pane does not put its own field there over it.
-@MainActor @Suite(.serialized, .closesItsWindows) struct OmnibarToolbarTabRowTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct OmnibarToolbarTabRowTests {
     static let offer = PaneTabRowFieldOffer(height: 41, tabTop: 5.5, tabHeight: 30, leading: 5, tabInset: 5, width: 1400,
                                             trailingInset: 60, gap: 5, dims: false)
     static func placement(_ value: OmnibarPlacement?) { DesignSettings.shared.browserAddressBarLayout = value ?? .separate }

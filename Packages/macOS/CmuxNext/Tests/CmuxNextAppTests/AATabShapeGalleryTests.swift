@@ -7,6 +7,7 @@ import CmuxNextTestSupport
 import CmuxTheme
 import Foundation
 import ImageIO
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The tab shape gallery (`appearance.tabShape`; Leo, 2026-11-18: "the blockiness of tabs both horizontal the the
@@ -18,7 +19,7 @@ import Testing
 /// selection through three tabs and three sidebar rows under gooey: the flare moves with the selection and no tab or
 /// row moves. Written under `tab-shape-gallery/` with `all.png`, bundled to `tab-shape-gallery.tar` for
 /// `cmux-ci run --artifact`. Runs only with `CMUX_TEST_REQUIRE_GUI=1`; the no-jump check runs always.
-@MainActor @Suite(.serialized, .closesItsWindows) struct AATabShapeGalleryTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct AATabShapeGalleryTests {
     /// The gallery's looks: the two tab shapes, and the goo, which is the flush corner's `flush-goo` (one setting per look).
     enum Look: String, CaseIterable {
         case block, rounded, gooey

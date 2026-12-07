@@ -6,13 +6,14 @@ import CmuxNextAgentPane
 import CmuxNextDaemon
 import CmuxNextDesign
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lucas 2026-12-05: "for compact, cmd L inside a chat should take you to the omnibar". With the address field in the
 /// tab row (`OmnibarPlacement.compact`) a tab with no field of its own (a chat, a terminal) shows the pane's own field
 /// there. Focus Location Bar passed it by: in a chat the composer took the keyboard, in a terminal a New Tab page
 /// opened. The pane's own field takes it while it shows. Runs the app against a same-tree cmux-tui daemon.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
+@MainActor @Suite(.designSettingsHeld, .serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
 struct FocusLocationInThePanesOwnFieldTests {
     @Test func focusLocationFocusesThePanesOwnFieldOfATerminalAndOfAChat() async throws {
         try await PinnedPageTests.withApp { services, connection in

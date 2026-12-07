@@ -7,13 +7,14 @@ import CmuxNextDesign
 import CmuxNextRemote
 import CmuxNextSettings
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 import UserNotifications
 
 /// The system banner for a tab an agent marked (tab-attention-v1): one per request, none for marks
 /// made before launch, withdrawn when the mark clears, and its Show (or a click) goes to the tab
 /// through the one shared Go to; posting it moves nothing.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.designSettingsHeld, .serialized)
 struct AttentionBannerTests {
     private static func item(_ tab: String, at: UInt64, reason: String = "Log in to GitHub") -> AgentPaneAttentionTabs.Item {
         AgentPaneAttentionTabs.Item(tabId: tab, reason: reason, workspaceTitle: "cmux next", tabTitle: "GitHub", atMs: at)

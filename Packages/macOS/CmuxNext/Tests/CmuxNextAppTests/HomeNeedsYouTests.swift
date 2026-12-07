@@ -11,6 +11,7 @@ import CmuxNextTestSupport
 import Darwin
 import Foundation
 import Observation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Chief Home's pinned Needs you section (Leo, via his Chief: "a pinned Needs you view in Chief
@@ -20,7 +21,7 @@ import Testing
 /// transcript, so showing or hiding it moves no message. It is opt-in (Leo 2026-11-03: "I just
 /// wanted to see permission things, period, not a pinned thing by default. Toggle-on, yes"): off by
 /// default (`feed.needsYouInChief`), nothing is pinned and the Feed still lists the requests.
-@MainActor @Suite(.serialized, .closesItsWindows) struct HomeNeedsYouTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct HomeNeedsYouTests {
     /// The daemon's Needs you view with `ids` waiting; `live` false is a view before the owner answered.
     private static func needsYou(_ ids: [String], live: Bool = true) -> String {
         let entries = ids.map { #"{"id":"\#($0)","item":{"id":"\#($0)","type":"request","kind":"approve","state":"open"}}"# }

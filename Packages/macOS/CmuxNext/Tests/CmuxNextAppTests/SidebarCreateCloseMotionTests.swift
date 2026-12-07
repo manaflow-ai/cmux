@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo 2026-11-22, with a recording of the Mac sidebar: "the sidebar workspace creation is just [broken] again.
@@ -19,7 +20,7 @@ import Testing
 /// - its y moves one way from where it was to where it ends (no jump back, no overshoot past either end);
 /// - every listed row in the visible part of the list has a view (no blank slot);
 /// - at most one row draws the selection.
-@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarCreateCloseMotionTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct SidebarCreateCloseMotionTests {
     typealias Flicker = SidebarGroupFlickerTests
     typealias Piece = SidebarGroupFlickerTests.Piece
 

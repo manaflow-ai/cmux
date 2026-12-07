@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-03: "make sure size of the pinned summary thing reflect size of ui compactness i chose".
@@ -12,7 +13,7 @@ import Testing
 /// padding, icon column, text, widths, tab rows and disclosure equal ``SidebarRowTokens/hoverCard``; and every
 /// size grows with the text size and never shrinks from compact to comfortable. Each case prints a
 /// `PINNEDSIZE|` line so a fleet log shows the measured numbers.
-@MainActor @Suite(.serialized, .closesItsWindows) struct PinnedSummaryDensityTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct PinnedSummaryDensityTests {
     nonisolated struct Setting: CustomStringConvertible, Sendable {
         let density: SidebarDensity
         let textSize: SidebarTextSize

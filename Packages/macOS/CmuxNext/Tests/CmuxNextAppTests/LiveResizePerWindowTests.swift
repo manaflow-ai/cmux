@@ -4,6 +4,7 @@ import AppKit
 @testable import CmuxNextLayout
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Motion design removal 10 (plans/cmux-next/motion-first-principles-DESIGN.md): a live resize or
@@ -13,7 +14,7 @@ import Testing
 /// A window enters a live resize through AppKit's `willStartLiveResize` notification, which a
 /// test posts to a private center for its own window (AppKit's resize tracking needs a real
 /// pointer). Every test is synchronous, so the tracker it installs cannot leak into another test.
-@MainActor @Suite(.serialized, .closesItsWindows) struct LiveResizePerWindowTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct LiveResizePerWindowTests {
     final class Panes: LayoutPaneContentProvider {
         func makeContentView(for pane: CmuxNextLayout.PaneID) -> NSView { NSView() }
     }

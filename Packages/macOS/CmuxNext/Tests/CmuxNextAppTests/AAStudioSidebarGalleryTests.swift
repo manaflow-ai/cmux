@@ -7,6 +7,7 @@ import AppKit
 import CmuxNextTestSupport
 import CmuxTheme
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Studio's sidebar, drawn through the real sidebar (Leo 2026-11-18 on the Studio look: "there is nothing in the
@@ -17,7 +18,7 @@ import Testing
 /// folder`), each thread's age at the right of its title (`sidebar.showTimestamps`), its status and pull request, a
 /// neutral selected row (`appearance.selection`), in dark, light and ember. Set CMUX_TEST_REQUIRE_GUI=1 to write PNGs
 /// under `studio-sidebar-gallery/` with `all.png`, bundled to `studio-sidebar-gallery.tar` for `cmux-ci run --artifact`.
-@MainActor @Suite(.serialized, .closesItsWindows) struct AAStudioSidebarGalleryTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct AAStudioSidebarGalleryTests {
     init() { Motion.reduceMotionOverride = true }
 
     enum LookColors: String { case dark, light, ember }

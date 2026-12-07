@@ -4,12 +4,13 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lucas 2026-12-01: the omnibar's editing ring draws inset inside the bar's own bounds, whole,
 /// while the bar sits one tab gap under the tabs, so it never clips at the content area's edge or
 /// bleeds toward the tabs and matches the New Tab omnibar.
-@MainActor @Suite(.serialized, .closesItsWindows) struct OmnibarRingAboveClipTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct OmnibarRingAboveClipTests {
     @Test(arguments: [DensityPreset.compact, .cozy, .comfortable, .spacious])
     func theRingIsInsetInsideTheBar(preset: DensityPreset) throws {
         let design = DesignSettings.shared

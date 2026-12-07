@@ -3,6 +3,7 @@ import CmuxNextDesign
 import CmuxNextTestSupport
 @testable import CmuxNextLayout
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// A pane whose content is a page's picture (a browser page, a chat) rides its pane's move as each pane does, and its
@@ -22,7 +23,7 @@ import Testing
 /// that a view of the pages' kind fills (``Picture``), so these rows hold the layout's part only. What a page's layer
 /// shows is not read here.
 @MainActor
-@Suite(.closesItsWindows) struct PaneContentRidesTests {
+@Suite(.designSettingsHeld, .closesItsWindows) struct PaneContentRidesTests {
     typealias Commit = PaneLayoutCommitTests
     typealias Motion = PaneCommitMotionTests
 

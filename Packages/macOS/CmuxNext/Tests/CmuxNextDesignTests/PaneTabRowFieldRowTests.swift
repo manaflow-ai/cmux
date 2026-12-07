@@ -1,12 +1,13 @@
 import AppKit
 @testable import CmuxNextDesign
 import CmuxNextDesignTokens
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The pane's side of the address field in the tab row (``PaneTabRowFieldRow``, `OmnibarPlacement`): the pane offers
 /// its tab row to the shown view's field, the strip takes what the field leaves, and a view with no field gets the
 /// pane's own field row.
-@MainActor @Suite(.serialized) struct PaneTabRowFieldRowTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct PaneTabRowFieldRowTests {
     final class Field: NSView, PaneTabRowFieldHosting {
         var answer: PaneTabRowFieldTake?
         var offers: [PaneTabRowFieldOffer?] = []

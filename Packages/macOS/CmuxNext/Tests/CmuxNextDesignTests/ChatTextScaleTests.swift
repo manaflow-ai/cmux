@@ -1,6 +1,7 @@
 @testable import CmuxNextDesign
 import CoreGraphics
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The agent chat and the Chief chat draw at Default's size at every density (user 2026-11-16: "make it so
@@ -8,7 +9,7 @@ import Testing
 /// spacious too). The host writes the
 /// chat's text scale beside the density's (`--cmux-chat-text-scale`); each case reads it from the script the
 /// app runs in the chat's page, as the page does.
-@MainActor @Suite(.serialized) struct ChatTextScaleTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct ChatTextScaleTests {
     private func chatTextScale(_ preset: DensityPreset) -> Double? {
         let design = DesignSettings.shared
         let saved = design.densityTokens

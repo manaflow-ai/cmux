@@ -4,13 +4,14 @@ import CmuxNextPages
 import CmuxNextSettings
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The sidebar's group editor is the React page webviews/src/pages/group-editor in one warm panel
 /// (GroupEditorService). Group editors are menus (#26400, #27056): the card shows in one step, fully
 /// drawn, once the page has painted the group, never fading or growing in; a typed name commits when
 /// the editor closes; a call from an earlier open edits nothing.
-@MainActor @Suite(.serialized, .closesItsWindows) struct GroupEditorServiceTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct GroupEditorServiceTests {
     final class Record {
         var renames: [String] = []
         var colors: [GroupColor] = []

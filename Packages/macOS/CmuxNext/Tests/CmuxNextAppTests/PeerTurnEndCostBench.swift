@@ -6,6 +6,7 @@ import CmuxNextBridge
 @testable import CmuxNextDaemon
 import CmuxNextDesign
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Design audit 2026-11-18, finding 7: main-thread time of one acpmux peer's turn end (its
@@ -13,7 +14,7 @@ import Testing
 /// 1,600 tabs, with 10,000 sessions listed and 30 peers. Prints one `PEER-TURN-END` line. Off unless
 /// `CMUX_PEER_TURN_END_BENCH=1` (scripts/measure/swift-test-bench.sh `enable=`); built only from APIs base has,
 /// so `restore_from=` measures base's sources with this same harness.
-@MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["CMUX_PEER_TURN_END_BENCH"] == "1"))
+@MainActor @Suite(.designSettingsHeld, .serialized, .enabled(if: ProcessInfo.processInfo.environment["CMUX_PEER_TURN_END_BENCH"] == "1"))
 struct PeerTurnEndCostBench {
     static let tabs = 1_600, tabsPerWorkspace = 10, sessions = 10_000, peers = 30, peerRows = 100, rounds = 2_000
 

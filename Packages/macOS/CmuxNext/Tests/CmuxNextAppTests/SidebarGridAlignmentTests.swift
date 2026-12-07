@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The decided sidebar grid (leo-workspace design/grid.md 5.4), in points from the sidebar edge. No window or
@@ -10,7 +11,7 @@ import Testing
 /// `lead` differs from grid.md: grid.md puts the highlight 8 from the edge and lead 8 inside it; the highlight keeps
 /// base's list inset (6 compact, 8 comfortable), and an iconless title starts the row's content inset inside it, the
 /// room its text has above and below (Lawrence 2026-11-09, `SidebarStyle.contentInset`); text stays lead + icon box + 8.
-@MainActor @Suite(.serialized) struct SidebarGridAlignmentTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct SidebarGridAlignmentTests {
     nonisolated enum Kind: String, CaseIterable, Sendable {
         case workspace, item, app, link, sectionHeader, done, showMore, group
     }

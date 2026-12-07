@@ -5,6 +5,7 @@ import CmuxNextDesignTokens
 import CmuxNextTestSupport
 import CmuxTheme
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The Studio look's settled and archived chats, drawn through the real sidebar (Leo 2026-11-19: "the actual
@@ -15,7 +16,7 @@ import Testing
 /// `sidebar.settleFinished` on with each project's "Settled (N)" row closed, `open-*` with them open, `risen-dark`
 /// after a settled thread got a new turn. Set CMUX_TEST_REQUIRE_GUI=1 to write PNGs under `studio-settled-gallery/`
 /// with `all.png`, bundled to `studio-settled-gallery.tar` for `cmux-ci run --artifact`.
-@MainActor @Suite(.serialized, .closesItsWindows) struct AAStudioSettledGalleryTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct AAStudioSettledGalleryTests {
     init() { Motion.reduceMotionOverride = true }
 
     struct Variant {

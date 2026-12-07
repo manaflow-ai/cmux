@@ -1,11 +1,12 @@
 @testable import CmuxNextDesign
 import CmuxNextDesignTokens
 import CoreGraphics
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Tabs follow the workspace rows at every density (Lawrence 2026-11-11; Lucas 2026-11-14: sidebar rows and tabs one
 /// height and one text size): Helium's and Chrome's 30 pt vertical tab row at Default and Comfortable.
-@MainActor @Suite(.serialized) struct TabsFollowRowsTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct TabsFollowRowsTests {
     @Test(arguments: DensityPreset.allCases)
     func aTabIsTheDensitysRow(preset: DensityPreset) {
         let design = DesignSettings.shared

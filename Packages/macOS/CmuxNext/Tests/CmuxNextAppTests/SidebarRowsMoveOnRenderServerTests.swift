@@ -5,13 +5,14 @@ import CmuxNextBridge
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo 2026-10-21: "right now adding a workspace at the top ... it pushes all the stuff down". The rows
 /// below an insert make room on the render server's spring (`RowMotion.animate`, `SidebarDragSpring`): each
 /// row's frame is at its slot at once and an additive spring carries what is on screen there, so the main
 /// thread writes no row frame per display frame. AppKit's spring wrote every moving row's frame each frame.
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct SidebarRowsMoveOnRenderServerTests {
     /// The local machine's section with the workspaces `ids`, in that order.
     private static func sections(_ ids: [Int]) -> [CmuxNextSidebar.SidebarSection] {

@@ -2,13 +2,14 @@ import CmuxNextDesign
 @testable import CmuxNextTerminal
 import CmuxTheme
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Pages that show code (diff, markdown, editor) draw it in the terminal's face: every page theme
 /// carries the family the terminal uses, cmux.json's `terminal.fontFamily`, else the Ghostty
 /// config's own `font-family` (appearance.ts `hostTerminalFontFamily`).
 @MainActor
-struct TerminalFontWebThemeTests {
+@Suite(.designSettingsHeld) struct TerminalFontWebThemeTests {
     private func sentFamily() throws -> Any? {
         let theme = WebTheme(ThemeTokens.derive(from: ThemeInput(background: ThemeRGB(hex: 0x101018), foreground: ThemeRGB(hex: 0xE8E8F0))))
         let payload = try #require(JSONSerialization.jsonObject(with: Data(theme.payloadJSON.utf8)) as? [String: Any])

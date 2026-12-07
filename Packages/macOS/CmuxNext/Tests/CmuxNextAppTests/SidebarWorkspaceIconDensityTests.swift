@@ -1,12 +1,13 @@
 import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextDesignTestSupport
 import Testing
 
 /// A workspace icon follows the sidebar density (Leo 2026-11-03: "generally we can have stuff more dynamically sized
 /// for compact/etc rn i think it's just a one size for these workspace icons"): its glyph fills the density's icon
 /// column, so comfortable draws it larger than compact, and compact keeps its old size.
-@MainActor @Suite(.serialized) struct SidebarWorkspaceIconDensityTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct SidebarWorkspaceIconDensityTests {
     private struct Drawn: Equatable {
         var glyph: CGFloat
         var symbol: CGFloat

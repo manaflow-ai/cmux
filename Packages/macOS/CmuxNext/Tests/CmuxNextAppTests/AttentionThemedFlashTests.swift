@@ -4,6 +4,7 @@ import AppKit
 import CmuxNextDesign
 @testable import CmuxNextLayout
 import CmuxNextSettings
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo (2026-10-21): "I don't think we should have blinky on turn end for GUI... and if we have
@@ -13,7 +14,7 @@ import Testing
 /// default, cmuxterm-hq#2959) and a flash count (`blinkCount` 2, `agentChatBlinkCount` 1); an agent
 /// chat the person is looking at never rings, a burst of turn ends pulses once, and Reduce Motion
 /// is static.
-@MainActor @Suite(.serialized) struct AttentionThemedFlashTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct AttentionThemedFlashTests {
     static let notificationBlue = [57, 130, 245]
 
     static func rgb(_ color: CGColor?) -> [Int] {

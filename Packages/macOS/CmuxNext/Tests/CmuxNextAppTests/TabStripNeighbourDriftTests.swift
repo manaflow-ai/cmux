@@ -5,6 +5,7 @@ import CmuxNextActions
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo (ask-b513dbd9ed, "tab-open jank"): "this details moves aroud". Per animation frame, what the Mac tab strip moves
@@ -22,7 +23,7 @@ import Testing
 /// The seam is `TabCloseMotionTests`': the strip lives in pane content in no window (`Motion.canAnimate` lets it animate),
 /// and each tick is read from the layers' animations at begin plus k/120 s (`MotionPath`, the render server's own
 /// evaluation), not at real time.
-@MainActor @Suite(.serialized) struct TabStripNeighbourDriftTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct TabStripNeighbourDriftTests {
     /// Anchors this suite measured drifting (`case.anchor.check`): each runs as a known issue.
     static let knownDrifts: Set<String> = []
 

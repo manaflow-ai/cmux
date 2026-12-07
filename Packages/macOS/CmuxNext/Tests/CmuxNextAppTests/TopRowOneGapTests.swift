@@ -6,6 +6,7 @@ import CmuxNextDesign
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The top row of a real window, measured from its views at every density (user 2026-11-19, msg 40554: "top padding is
@@ -20,7 +21,7 @@ import Testing
 ///
 /// and the traffic lights, the toolbar band's buttons and the tab share the tab's center line, also after the window's
 /// title changes (AppKit lays its titlebar out again then, without the root view's layout).
-@MainActor @Suite(.serialized, .closesItsWindows) struct TopRowOneGapTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct TopRowOneGapTests {
     /// One workspace whose pane shows a browser tab (so the omnibar row is there), with a terminal tab beside it.
     static func tree() -> DaemonTree {
         let pane = PaneSnapshot(id: PaneID(rawValue: 1), activeTab: 0, tabs: [

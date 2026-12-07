@@ -3,6 +3,7 @@ import AppKit
 import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// AppKit runs the window's layout pass (`-[NSWindow layoutIfNeeded]`) before every display, also when no view needs
@@ -12,7 +13,7 @@ import Testing
 /// which the window's pass laid out a view twice (cmux21, macOS 27, fleet Debug build; a1250, 2026-11-20). A pass that
 /// lays out no view moves no button: AppKit's own titlebar tiling is a layout, and a move outside any pass reaches the
 /// lights' owner (`TrafficLightsOwner`) in its own call. A real `ShellWindow` with the app's root view.
-@MainActor @Suite(.serialized, .closesItsWindows) struct WindowPassTrafficLightsTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct WindowPassTrafficLightsTests {
     private func window() -> (ShellWindow, WindowRootView) {
         _ = NSApplication.shared
         // The window tells a pass that laid out a view from one that did not by the guard's layout count (installed at

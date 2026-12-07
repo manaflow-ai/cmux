@@ -2,12 +2,13 @@ import AppKit
 import CmuxNextDesign
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence msg 20243: the pinned icon-only tabs sat against the first normal tab, with a gap that
 /// matched nothing else in the strip. The pinned group ends in one subtle divider, and the space on
 /// each side of it is the space between any two tabs.
-@MainActor @Suite(.serialized, .closesItsWindows) struct PinnedTabGroupGapTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct PinnedTabGroupGapTests {
     private struct Harness {
         let window: NSWindow
         let strip: TabStripView

@@ -2,12 +2,13 @@ import AppKit
 import CmuxNextCompat
 import CmuxTheme
 @testable import CmuxNextDesign
+import CmuxNextDesignTestSupport
 import Testing
 
 /// `appearance.agentGlow`: the backdrop stays calm while agents idle, washes while one works and
 /// glows in its machine's color while one waits on the person; the view draws nothing while calm.
 @MainActor
-@Suite struct BackdropAgentGlowTests {
+@Suite(.designSettingsHeld) struct BackdropAgentGlowTests {
     private static let red = ThemeRGB(hex: 0xFF0000)
     private static let blue = ThemeRGB(hex: 0x0000FF)
     private static func color(_ machine: String) -> ThemeRGB { machine == "my-vm" ? red : blue }

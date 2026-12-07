@@ -4,6 +4,7 @@ import CmuxNextDesignTokens
 @testable import CmuxNextHome
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The user, 2026-11-19 (msg 42221): "more than traffic lights btw, stuff in the home imessage chief ui shifts around
@@ -12,7 +13,7 @@ import Testing
 /// the traffic lights (the window's sidebar hidden) the lights took the top row and the search field the row under them;
 /// clear of the lights (the sidebar shown beside Home) the search field took the top row. A sidebar toggle moves Home
 /// sideways only: what Home lays out keeps its height in the window, lights over it or not.
-@MainActor @Suite(.serialized, .closesItsWindows) struct HomeListStaysPutOnSidebarToggleTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct HomeListStaysPutOnSidebarToggleTests {
     @Test(arguments: [DensityPreset.compact, .spacious])
     func homesListKeepsItsLineWhenTheSidebarToggles(density: DensityPreset) throws {
         _ = NSApplication.shared

@@ -3,12 +3,13 @@ import AppKit
 import Foundation
 import ImageIO
 import os
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo, 2026-10-20: "where is the background auto switching like your macOS background?" Where the
 /// desktop shows through the window, the theme tint takes the desktop picture's hue
 /// (`appearance.wallpaperTint`) and follows it to a new picture or Space.
-@MainActor @Suite struct WallpaperTintTests {
+@MainActor @Suite(.designSettingsHeld) struct WallpaperTintTests {
     private nonisolated static let blue = WallpaperTint(red: 0.15, green: 0.3, blue: 0.75)
     private nonisolated static let red = WallpaperTint(red: 0.8, green: 0.2, blue: 0.15)
     private static let darkGrey = NSColor(srgbRed: 0.12, green: 0.12, blue: 0.12, alpha: 1)

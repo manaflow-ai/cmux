@@ -3,12 +3,13 @@ import AppKit
 @testable import CmuxNextSidebar
 @testable import CmuxNextTabs
 import CmuxNextSettings
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo 2026-11-19: "needs you" as motion, "some of them maybe just as customizations lol if it affects default
 /// looks". A waiting tab and sidebar row glow gently until seen, instead of the badge, behind
 /// `notifications.attention.mark` `glow`; the badge stays the default (Lawrence keeps defaults).
-@MainActor @Suite(.serialized) struct NeedsYouGlowTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct NeedsYouGlowTests {
     private func withLook<T>(_ look: AttentionMarkLook, loops: Bool = true, _ body: () throws -> T) rethrows -> T {
         let attention = DesignSettings.shared.attention
         let speed = DesignSettings.shared.animationSpeed
