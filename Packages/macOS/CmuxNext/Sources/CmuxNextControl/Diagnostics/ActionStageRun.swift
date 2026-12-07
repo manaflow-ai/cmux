@@ -173,7 +173,16 @@ public final class ActionStageRun {
         if marks[.ack] == nil, probes.acked?() == true { mark(.ack) }
         if marks[.content] == nil, probes.content?() == true { mark(.content) }
         if marks[.focus] == nil, probes.focused?() == true { mark(.focus) }
-        if marks[.live] == nil, let standIn = probes.standIn, standIn() == nil { mark(.live) }
+        // A picture can come after the first read (a launch image read off the main thread, a hold that starts at the
+        // daemon's answer): `live` counts only once the content is ready where that is probed, and a picture that
+        // shows again takes the mark back.
+        if let standIn = probes.standIn {
+            if standIn() != nil {
+                marks[.live] = nil
+            } else if marks[.live] == nil, probes.content == nil || marks[.content] != nil {
+                mark(.live)
+            }
+        }
     }
 
     /// The end of a main run loop pass, after its commit.

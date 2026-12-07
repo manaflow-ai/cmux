@@ -29,9 +29,8 @@ def misses(phases: dict) -> list:
     for phase, rows in phases.items():
         if not isinstance(rows, dict):
             continue
-        if rows.get("error") and not any(isinstance(row, dict) for row in rows.values()):
+        if rows.get("error"):  # the phase ended early: the rows so far are no pass
             out.append(f"{phase}: {rows['error']}")
-            continue
         for name, row in rows.items():
             if not isinstance(row, dict):
                 continue
@@ -75,5 +74,5 @@ def after_relaunch(arm, began: float) -> dict:
     try:
         rows = action_stages.measure_launch(arm, began)
     finally:
-        turns = arm.end_turns(driver, log, wait=5)
+        turns = arm.end_turns(driver, log, wait=5) if driver else None
     return dict(rows, turns=turns, misses=misses({"after_relaunch": rows}))
